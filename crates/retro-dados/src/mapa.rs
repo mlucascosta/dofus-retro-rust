@@ -241,6 +241,45 @@ impl Celula {
     }
 }
 
+/// Giro e espelhamento das camadas de uma célula (bits que [`CamposDaCelula`] não cobre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CamadasDaCelula {
+    /// Giro do chão, em quartos de volta (0 a 3).
+    pub giro_do_chao: u8,
+    pub chao_espelhado: bool,
+    /// Giro do objeto 1, em quartos de volta (0 a 3).
+    pub giro_do_objeto1: u8,
+    pub objeto1_espelhado: bool,
+    pub objeto2_espelhado: bool,
+}
+
+impl Celula {
+    /// Giro e espelhamento: chão em `d1 & 0x30` e `d4 & 0x02`; objeto 1 em `d7 & 0x30` e `d7 & 0x08`; objeto 2
+    /// espelhado em `d7 & 0x04`. Ver `ESPECIFICACOES/03-mapa.md`.
+    pub fn camadas(&self) -> CamadasDaCelula {
+        let d = self.bruto;
+        CamadasDaCelula {
+            giro_do_chao: (d[1] & 0x30) >> 4,
+            chao_espelhado: d[4] & 2 != 0,
+            giro_do_objeto1: (d[7] & 0x30) >> 4,
+            objeto1_espelhado: d[7] & 8 != 0,
+            objeto2_espelhado: d[7] & 4 != 0,
+        }
+    }
+
+    /// Mesma célula com outro giro e espelhamento (para montar mapas sintéticos).
+    pub fn com_camadas(mut self, c: &CamadasDaCelula) -> Self {
+        let d = &mut self.bruto;
+        d[1] = (d[1] & !0x30) | ((c.giro_do_chao & 3) << 4);
+        d[4] = (d[4] & !2) | (u8::from(c.chao_espelhado) << 1);
+        d[7] = (d[7] & !0x3C)
+            | ((c.giro_do_objeto1 & 3) << 4)
+            | (u8::from(c.objeto1_espelhado) << 3)
+            | (u8::from(c.objeto2_espelhado) << 2);
+        self
+    }
+}
+
 /// Corta o texto claro em células.
 pub fn ler_celulas(claro: &str) -> Result<Vec<Celula>, ErroDeDados> {
     let b = claro.as_bytes();

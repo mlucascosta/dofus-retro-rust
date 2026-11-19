@@ -27,6 +27,7 @@ name = "conversor"
 version = "0.1.0"
 dependencies = [
  "retro-dados",
+ "serde_json",
 ]
 
 [[package]]

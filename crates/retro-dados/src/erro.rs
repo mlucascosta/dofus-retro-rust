@@ -48,6 +48,7 @@ impl fmt::Display for ErroDeDados {
                 write!(f, "caractere fora do alfabeto das células na posição {posicao} (chave errada?)")
             }
             E::TamanhoDeCelulas(n) => write!(f, "{n} caracteres não formam células de 10"),
+            E::Formato(m) => write!(f, "formato de destino: {m}"),
         }
     }
 }

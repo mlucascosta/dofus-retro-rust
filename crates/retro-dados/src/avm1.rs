@@ -30,6 +30,8 @@ pub struct Maquina {
     caixas: Vec<Caixa>,
     pilha: Vec<V>,
     constantes: Vec<String>,
+    /// Caixa do objeto `this` (o próprio arquivo), criada no primeiro uso.
+    raiz: Option<usize>,
 }
 
 fn u16_em(d: &[u8], i: usize) -> Result<u16, ErroDeDados> {
@@ -43,6 +45,15 @@ fn u32_em(d: &[u8], i: usize) -> Result<[u8; 4], ErroDeDados> {
 impl Maquina {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn raiz(&mut self) -> usize {
+        if let Some(r) = self.raiz {
+            return r;
+        }
+        self.caixas.push(Caixa::Objeto(BTreeMap::new()));
+        self.raiz = Some(self.caixas.len() - 1);
+        self.caixas.len() - 1
     }
 
     fn tirar(&mut self) -> Result<V, ErroDeDados> {
@@ -88,7 +99,12 @@ impl Maquina {
                 0x1C => {
                     let nome = self.tirar()?;
                     let nome = self.chave(&nome);
-                    let v = self.variaveis.get(&nome).cloned().unwrap_or(V::Simples(Valor::Indefinido));
+                    let v = if nome == "this" || nome == "_root" {
+                        // `this.campo = valor` nos documentos: o próprio arquivo é o objeto; os campos viram variáveis
+                        V::Ref(self.raiz())
+                    } else {
+                        self.variaveis.get(&nome).cloned().unwrap_or(V::Simples(Valor::Indefinido))
+                    };
                     self.pilha.push(v);
                 }
                 0x1D | 0x3C => {
@@ -303,7 +319,14 @@ impl Maquina {
 
     /// As variáveis definidas até aqui, com objetos e listas já montados.
     pub fn variaveis(&self) -> BTreeMap<String, Valor> {
-        self.variaveis.iter().map(|(k, v)| (k.clone(), self.materializar(v, 0))).collect()
+        let mut out: BTreeMap<String, Valor> =
+            self.variaveis.iter().map(|(k, v)| (k.clone(), self.materializar(v, 0))).collect();
+        if let Some(Caixa::Objeto(m)) = self.raiz.map(|r| &self.caixas[r]) {
+            for (k, v) in m {
+                out.entry(k.clone()).or_insert_with(|| self.materializar(v, 0));
+            }
+        }
+        out
     }
 }
 

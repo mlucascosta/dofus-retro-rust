@@ -40,14 +40,47 @@ mesmas sondas. Assim cada lado é provado contra o original e nunca os dois muda
 | C11 | Caminho (A* em grade losango, diagonais, células andáveis, altura) | mesmo caminho que o servidor aceita em 1.000 pares de células sorteados | a fazer |
 | C12 | Linha de visão e zonas de feitiço | igual ao servidor em casos sorteados | a fazer |
 | C13 | Desenho do mapa (fundo, chão, objetos, ordem de profundidade) | mapa de teste com arte própria; posições conferidas com o cliente original lado a lado | a fazer |
-| C14 | Figuras animadas: ler a figura (animações, quadros, peças, casas de cor) | JSON com nomes de animação e quadros de uma figura sintética e de uma real | a fazer (ver item 4 do pedido; ferramenta Python do autor já faz em parte) |
+| C14 | Figuras animadas: formato de destino (folha + máscara + metadados) e leitor | leitor com teste sintético; conversor cobrindo todas as animações das 1.112 figuras | parcial (leitor de metadados feito: `destino::Folha`; conversor do autor cobre parte) |
 | C15 | Figuras: desenhar (vetor → imagem) e pintar pelas casas de cor | personagem 80 desenhado e pintado igual ao original, a olho do autor | a fazer |
 | C16 | Montaria (camadas da frente e de trás), equipamentos encaixados | cavaleiro na montaria 7002 | a fazer |
 | C17 | Interface: entrada, servidores, personagens, criação | entrar e criar pela janela | a fazer |
 | C18 | Interface de jogo: barra, chat, mapa do mundo, inventário, feitiços, atributos | cada tela com teste de interação | a fazer |
 | C19 | Interface de luta: posicionamento, linha do tempo, PA/PM, alcance | luta completa pela janela | a fazer |
 | C20 | NPC, diálogo, missões, trocas, banco, ofícios | cada tela contra o servidor | a fazer |
-| C21 | Som: efeitos e músicas pelo índice do idioma `audio` | toca a música do mapa | a fazer |
+| C21 | Som: efeitos e músicas pelo índice do idioma `audio` | toca a música do mapa | parcial (índice no pacote; extração e reprodução a fazer) |
+| C22 | Pacote de dados: conversores de todas as famílias de SWF | `retro-conversor indice` sem nenhuma entrada pendente | parcial (mapas e idioma) |
+
+## Destino de cada SWF
+
+Regra do autor: nenhum `.swf` pode ser necessário para rodar o jogo em Rust (ver `ESPECIFICACOES/04-destino-dos-swf.md`).
+Contagens reais da pasta do cliente 1.39.8 (19.513 `.swf`) e da pasta de idioma (532). "Código" = quantos arquivos
+têm código embutido. Conversor e leitor: **pronto**, **parcial**, **não começado**. O destino é o pacote de dados
+(`ESPECIFICACOES/06-pacote-de-dados.md`), fora do repositório.
+
+| Família | Arquivos | Código | Conteúdo | Destino | Conversor | Leitor Rust |
+|---|---|---|---|---|---|---|
+| `data/maps` (mapas) | 9.460 | 9.460 | dado (células cifradas) | mapa claro (texto) | **pronto** (`retro-conversor mapas`: 9.245 com a chave do servidor; os outros pela ferramenta da ferramentas externas + `importar-mapas`) | **pronto** (`MapaClaro`) |
+| idioma (`lang/swf`, 38 tipos × 7 línguas × 2 versões) | 532 | 532 | dado | JSON `idioma-1` | **pronto** (`retro-conversor idioma`: 266 vigentes em 2,5 s) | **pronto** (`idioma_de_json`; tipos com campos nomeados: a fazer, C9) |
+| `audio/musics.swf` | 1 (42 sons, 83 MB) | 0 | som MP3 | `sons/musicas/*.mp3` + índice | não começado (exportação de som do JPEXS no roteiro da ferramentas externas) | parcial (índice no `Pacote`; tocar: a fazer) |
+| `audio/effects.swf` | 1 (905 sons, 8 MB) | 1 | som MP3 | `sons/efeitos/*.mp3` + índice | não começado (idem) | parcial (idem) |
+| `clips/sprites` (figuras, inclui `accessories`, `chevauchor`) | 1.112 | 1.028 | arte vetorial animada **com código**: pintura por casa de cor, som por quadro, fim de animação | figura (folha + máscara + `folha.json`) | parcial (`figura_para_folha.py` do autor: algumas animações por figura, depende do JPEXS) | parcial (`Folha`: metadados e casas; pixels e pintura a fazer) |
+| `clips/items` | 5.669 | 354 | ícones vetoriais (535 com bitmap); 354 com código de pintura pela cor do portador | PNG; figura quando pintado | não começado | não começado |
+| `clips/spells` | 815 | 524 | animação vetorial **com código procedural** (origem/destino, ângulo, aleatório) | figura + `efeito.json` | não começado | não começado |
+| `clips/artworks/big` | 775 | 106 | ilustração vetorial; 106 com pintura | PNG (+ máscara) | não começado | não começado |
+| `clips/artworks/mini`, `faces`, `servers`, `breeds`, `illu`, `symbols` | 107 / 96 / 77 / 48 / 45 / 12 | 37 / 72 / 0 / 36 / 44 / 1 | ilustrações; faces e breeds pintadas | PNG (+ máscara) | não começado | não começado |
+| `clips/gfx` (chão `g1`, `g2`; objetos `o1`–`o12`; `cell`) | 15 | 14 | arte de mapa; objetos animados com quadro aleatório | atlas por número + `ancoras.json` | não começado | não começado |
+| `clips/` soltos (`ground`, `objects`, `cells`, `circle`, `flag`, `highlight`, `ready`, ícones de estado e efeito...) | 16 | 5 | reúnem `gfx` e marcadores de mapa/luta | interface (PNG/folha) | não começado | não começado |
+| `clips/emblems` (`up`, `back`, `customset`) | 151 | 0 | emblemas de guilda | PNG | não começado | não começado |
+| `clips/challenges`, `jobs`, `alignments`, `smileys`, `emotes`, `gifts`, `extra`, `maps`, `auras` | 48 / 38 / 29 / 25 / 21 / 18 / 11 / 5 / 4 | 0 / 0 / 4 / 1 / 0 / 9 / 1 / 1 / 4 | ícones e pequenas animações; auras com temporizador | PNG / folha (+ efeito nas auras) | não começado | não começado |
+| `clips/cinematics` | 11 | 11 | cenas com bitmap, texto e som | folha + som + roteiro | não começado | não começado |
+| `data/docs` | 808 | 777 | documentos do jogo (livros, cartas), montados por código | dados de documento + tela | não começado | não começado |
+| `data/tutorials` | 91 | 91 | roteiros de tutorial | dados de roteiro | não começado | não começado |
+| programa: `loader.swf`, `preloader.swf`, `modules/core.swf`, `modules/soma.swf` | 4 | 4 | só código (o jogo) | o próprio motor em Rust | — | o porte inteiro (seção Cliente) |
+
+**Caminho completo hoje (conversor + leitor prontos): 2 de 17 famílias (linhas da tabela)** (mapas e idioma). Parciais: figuras e sons.
+
+Índice do pacote: `retro-conversor indice` lista cada `.swf` do cliente e cada som do idioma `audio` (no cliente
+local: 20.585 entradas com o idioma convertido; 9.511 já convertidas, todo o resto marcado como pendente).
 
 ## Servidor (sistemas do dossiê 02)
 
