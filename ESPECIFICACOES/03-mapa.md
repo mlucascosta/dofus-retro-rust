@@ -38,7 +38,8 @@ As chaves reais, preparadas, têm de 128 a 400 bytes.
 | objeto 2 (14 bits) | `((d0 & 0x02) << 12) | ((d7 & 0x01) << 12) | (d8 << 6) | d9` |
 | interativo | `(d7 & 0x02) >> 1` |
 
-Alguns bits não têm campo conhecido; a célula guarda os 10 valores brutos.
+Giro e espelhamento do chão e dos objetos: ver `08-graficos-de-mapa.md` (`Celula::camadas`). Os bits restantes não
+têm campo conhecido; a célula guarda os 10 valores brutos.
 
 ## 4. Geometria
 

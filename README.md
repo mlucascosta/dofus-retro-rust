@@ -23,10 +23,10 @@
 | Pasta | O que é | Estado |
 |---|---|---|
 | `crates/retro-protocolo` | quadros nos dois sentidos, cifra da senha, ids tipados, mensagens de entrada/personagem/mapa/movimento | feito, testado |
-| `crates/retro-dados` | leitor de SWF, executor do código dos arquivos de dados, idioma, mapa (decifração e células) | feito, testado |
-| `crates/conversor` | `retro-conversor`: idioma → JSON, mapas → texto claro, índice do pacote de dados (`pacote.json`) | idioma e mapas prontos; demais famílias pendentes |
+| `crates/retro-dados` | leitor de SWF, executor do código dos arquivos de dados, idioma, mapa (decifração e células) e os leitores de todos os formatos de destino: PNG, folha de quadros (`folha-2`), sons, gráficos de mapa (peças de cada célula), efeitos, leiautes de tela, documentos, índice do pacote | feito, testado |
+| `crates/conversor` | `retro-conversor`: idioma → JSON, mapas → texto claro, documentos e tutoriais → JSON, índice do pacote de dados (`pacote.json`, com família e falhas) e tabela de completude | pronto; a arte e o som são convertidos pelos conversores da ferramentas externas |
 | `crates/cliente-sem-tela` | binário que entra, lista, cria, escolhe e entra no mapa; com `--cliente`, decifra o arquivo do mapa | feito; testado contra servidor falso |
-| `ESPECIFICACOES/` | protocolo, idioma, mapa, destino dos SWF, figura, pacote de dados | |
+| `ESPECIFICACOES/` | protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes | |
 | `PORTE.md` | tudo o que falta, em ordem, com critério de pronto | |
 
 ## Como rodar
@@ -51,4 +51,5 @@ O jogo em Rust não abre nenhum `.swf`. Tudo o que é visual e sonoro, e todos o
 computador do autor (`retro-conversor` e o roteiro `gerar_pacote_de_dados.sh` da ferramentas externas), **fora de qualquer
 repositório**, indicada por `DOFUS_RETRO_DADOS`. Ver `ESPECIFICACOES/06-pacote-de-dados.md`.
 
-Requer Rust 1.85 ou mais novo. Dependências externas: `flate2` (zlib) e `serde_json` (formatos de destino).
+Requer Rust 1.85 ou mais novo. Dependências externas: `flate2` (zlib, também para PNG) e `serde_json` (formatos de
+destino).
