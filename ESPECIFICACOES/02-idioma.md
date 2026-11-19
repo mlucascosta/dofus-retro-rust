@@ -1,6 +1,6 @@
 # 02 — Arquivos de idioma
 
-Implementação: `crates/retro-dados` (`swf`, `avm1`, `idioma`).
+Implementação: `crates/retro-data` (`swf`, `avm1`, `lang`, `typed_lang`).
 
 ## 1. Onde estão
 
@@ -50,3 +50,51 @@ Cada arquivo grava variáveis de controle (`VERSION`, `FILE_BEGIN`, `FILE_END`) 
 (por exemplo, uma letra para o tipo: objeto cujas chaves são os números das entradas). O significado dos campos de
 cada tipo está no dossiê do cliente (fora deste repositório) e será especificado aqui tipo a tipo quando o porte
 chegar a ele.
+
+## 5. Tipos lidos com campos nomeados (C9)
+
+O porte tipa só o que a janela usa agora; o resto continua como valor genérico. Os arquivos ficam no pacote em
+`idioma/<tipo>_<língua>.json` (`idioma-1`). Regra de leitura: cada entrada é um objeto numerado (ou lista com
+buracos); a entrada com campo obrigatório faltando ou de outro tipo é **pulada e contada** (`ignoradas`), nunca
+derruba a leitura. Campo opcional faltando vira valor neutro (texto vazio, zero, lista vazia).
+
+| Arquivo | Variável | Entrada | Campos usados |
+|---|---|---|---|
+| `maps` | `MA.m` | mapa do mundo | `x`, `y` (coordenadas, obrigatórias), `sa` (subárea, obrigatória) |
+| `maps` | `MA.sa` | subárea | `n` nome, `a` área, `m` lista de músicas (uso não achado) |
+| `maps` | `MA.a`, `MA.sua` | área, superárea | `n` nome, `sua` superárea; a superárea é só o nome |
+| `audio` | `AUM`, `AUE` | música, efeito | `f` arquivo, `l` laço, `v` volume 0–100 (padrão 100), `o` deslocamento |
+| `audio` | `AUA` | ambiente | `bg` sons de fundo, `n` esporádicos, `mind`/`maxd` intervalo em segundos |
+| `audio` | `AUMC`, `AUEC`, `AUAC` | constantes | nome legível → número |
+| `classes` | `G` | classe | `sn` nome curto, `ln` nome longo, `d` descrição, `s` feitiços iniciais |
+| `items` | `I.u`, `I.t` | item, tipo de item | `n` nome, `t` tipo, `g` gráfico (liga ao acessório), `l` nível; tipo: `n` |
+| `spells` | `S` | feitiço | `n` nome, `d` descrição, `l1` a `l6` níveis (tabela abaixo) |
+| `monsters` | `M` | monstro | `n` nome e `g` figura (obrigatórios), `b` raça, `a` alinhamento (−1 nenhum), `d`, `k`, `s` (indicadores não decifrados), `g1`…`g10` graus: `l` nível, `r` 7 resistências, raros `lp`, `ap`, `mp` |
+| `monsters` | `MR`, `MSR` | raça, super-raça | `n` nome, `s` a de cima (número em texto); a chave pode ser −1 |
+| `dialog` | `D.q`, `D.a` | pergunta, resposta | o texto, pelo número que o servidor manda |
+| `npc` | `N.d`, `N.a` | não jogável, ação | `n` nome, `a` ações oferecidas; ação: o nome. A aparência vem do servidor |
+
+**Nível de feitiço** (`SpellLevel`): lista de 21 posições. Significados deduzidos dos valores e dos campos de nível
+do servidor de referência; a posição 11 não foi decifrada (0 em 97 % dos níveis).
+
+| Posição | Campo | Posição | Campo |
+|---|---|---|---|
+| 0 | efeitos normais | 11 | não decifrado |
+| 1 | efeitos de golpe crítico (nulo = nenhum) | 12 | lançamentos por turno (0 = sem limite) |
+| 2 | custo em PA | 13 | lançamentos por alvo por turno |
+| 3, 4 | alcance mínimo e máximo | 14 | turnos entre lançamentos |
+| 5 | golpe crítico, "1 em N" (0 = nunca) | 15 | zona de cada efeito, duas letras cada (`12`) |
+| 6 | falha crítica, "1 em N" | 16, 17 | estados exigidos, estados que impedem |
+| 7 | só em linha | 18 | nível mínimo do personagem |
+| 8 | precisa de linha de visão | 19 | falha crítica encerra o turno |
+| 9 | precisa de célula livre | 20 | número único do nível |
+| 10 | alcance pode ser aumentado | | |
+
+Cada efeito: `[efeito, parâmetro 1, parâmetro 2, parâmetro 3, turnos, chance %, condição, dados]` (parâmetro
+ausente = nulo; dados como `1d3+8`). Nível com outro formato é pulado e contado.
+
+"Área (Subárea)" e as coordenadas do mapa do mundo dão o rótulo do mapa na interface. Conferência nos arquivos
+reais (atrás de `DOFUS_RETRO_IDIOMA`, teste `typed_lang`): as contagens de mapas, subáreas, áreas, classes,
+itens e feitiços batem com o dossiê; 9.569 níveis de feitiço lidos, nenhum pulado; 1.553 monstros (7.909 graus), 78
+raças, 20 super-raças, 1.191 não jogáveis e 8 ações. Perguntas e respostas: 7.459 e 6.857 (o dossiê dá 7.365 e
+6.842, de uma leitura anterior; o teste só exige mais de 7.000 e 6.500).

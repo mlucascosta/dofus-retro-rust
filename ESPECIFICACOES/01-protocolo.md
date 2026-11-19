@@ -2,7 +2,7 @@
 
 Especificação em palavras próprias, montada por observação do tráfego (cliente falso em Python do autor,
 sonda de movimento) e por leitura dirigida do servidor emulador. Nenhum trecho de código foi copiado.
-Implementação: `crates/retro-protocolo`.
+Implementação: `crates/retro-protocol`.
 
 ## 1. Transporte
 

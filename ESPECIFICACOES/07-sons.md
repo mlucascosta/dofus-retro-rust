@@ -1,6 +1,6 @@
 # 07 — Sons: arquivos, índice e regra de música por mapa
 
-Leitor: `retro_dados::som` (`IndiceDeSons`, `quadro_mp3`, `duracao_mp3`, `trilha_do_mapa`).
+Leitor: `retro_data::sound` (`SoundIndex`, `mp3_frame`, `mp3_duration`, `map_track`).
 Conversor: perfil `sons` dos conversores da ferramentas externas (sem desenhista externo).
 
 ## Origem
@@ -52,7 +52,7 @@ Lido do programa original (ferramentas externas):
 
 1. Ao terminar de carregar um mapa: se `ambianceId` do mapa > 0, começa o ambiente com esse número (`AUA`); se
    `musicId` > 0, começa a música com esse número, em laço. Mapa com 0 não troca o que já está tocando.
-   (`retro_dados::som::trilha_do_mapa`.)
+   (`retro_data::sound::map_track`.)
 2. Ao fim de uma luta, volta a música do mapa (`musicId`).
 3. Música de luta: o programa lê números de `AUMC` por nome (`FIGHT_<região>`); **qual nome usa em cada luta não foi
    achado** (precisa do programa). Hipótese: pela superárea/área do mapa.

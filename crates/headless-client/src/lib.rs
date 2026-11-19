@@ -1,0 +1,455 @@
+//! Headless client: does over the network what the game client does until it stands still on the first map.
+//!
+//! Steps: login (version, account, encrypted password, queue), server list, server selection (retrying while the game
+//! server has not yet announced itself to the login), entering the game with the ticket, character list, creation if
+//! the character does not exist, selection, game creation, map and map content. With the client folder, opens the map
+//! file and decrypts the cells with the received key. With step targets (C6), walks on the map like the step probe:
+//! requests the path, waits for the server notice, reports the end of the action and follows the map change.
+//!
+//! [`fake_server`] has the synthetic world for the tests and for the window demo.
+
+pub mod fake_server;
+
+use retro_data::destination::PlainMap;
+use retro_data::map::{Cell, MapFile};
+use retro_game::grid::Grid;
+use retro_game::pathfinding::{compress, find_path, PathOptions};
+use retro_game::texts;
+use retro_protocol::frame::{client_frame, Flow, FrameReader};
+use retro_protocol::ids::CellId;
+use retro_protocol::ids::{BreedId, Color, Gender, ServerId};
+use retro_protocol::map::ActorChange;
+use retro_protocol::path::{Direction, MovePath, Step};
+use retro_protocol::{cipher, ClientMessage as C, ServerMessage as S};
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Login address, `host:port`.
+    pub login: String,
+    pub account: String,
+    pub password: String,
+    pub name: String,
+    pub breed: BreedId,
+    pub gender: Gender,
+    pub server: ServerId,
+    pub version: String,
+    /// Client folder (with `data/maps`), to check and decrypt the map file.
+    pub client_dir: Option<PathBuf>,
+    /// How many times to request the server while it answers "unavailable".
+    pub server_attempts: u32,
+    pub retry_delay: Duration,
+    /// Wait before opening the game (the login tells the game through another channel).
+    pub wait_before_game: Duration,
+    pub timeout: Duration,
+    /// Whether the game host returned by the login should be replaced by the login host (useful behind a redirect).
+    pub use_login_host: bool,
+    /// Data pack (`mapas/<id>_<date>.txt`), to know the cells and find the path.
+    pub pack: Option<PathBuf>,
+    /// Steps to take after entering the map, in order.
+    pub targets: Vec<StepTarget>,
+    /// How long to wait per walked cell before reporting the end of the action (the original client waits for the
+    /// animation).
+    pub time_per_cell: Duration,
+    /// How long to wait, after the end of the action, for a map change.
+    pub change_wait: Duration,
+}
+
+/// A step requested from the headless client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepTarget {
+    /// Walks to the cell along the shortest path (needs the map cells).
+    Cell(u16),
+    /// Sends a straight segment as given, without checking (like the step probe: direction and cell).
+    Straight { direction: u8, cell: u16 },
+}
+
+impl StepTarget {
+    /// `300` (cell) or `b300` (direction and cell, like the probe).
+    pub fn read(s: &str) -> Option<Self> {
+        let mut cs = s.chars();
+        match cs.next()? {
+            c @ 'a'..='h' => Some(StepTarget::Straight { direction: c as u8 - b'a', cell: cs.as_str().parse().ok()? }),
+            _ => Some(StepTarget::Cell(s.parse().ok()?)),
+        }
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            login: "127.0.0.1:450".into(),
+            account: "tester".into(),
+            password: "tester".into(),
+            name: "Provador".into(),
+            breed: BreedId(8),
+            gender: Gender::Male,
+            server: ServerId(601),
+            version: retro_protocol::CLIENT_VERSION.into(),
+            client_dir: None,
+            server_attempts: 15,
+            retry_delay: Duration::from_secs(2),
+            wait_before_game: Duration::from_secs(2),
+            timeout: Duration::from_secs(30),
+            use_login_host: false,
+            pack: None,
+            targets: Vec::new(),
+            time_per_cell: Duration::from_millis(300),
+            change_wait: Duration::from_millis(1500),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ClientError {
+    Net(std::io::Error),
+    Protocol(retro_protocol::ProtocolError),
+    /// The server closed the connection while waiting for something.
+    Closed {
+        expected: &'static str,
+        recent: Vec<String>,
+    },
+    TimedOut {
+        expected: &'static str,
+        recent: Vec<String>,
+    },
+    /// The server refused a step (the text says which and why).
+    Refused(String),
+    /// Failure opening or decrypting the map file.
+    Map(String),
+}
+
+impl fmt::Display for ClientError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ClientError::Net(e) => f.write_str(&texts::probe_network_error(e)),
+            ClientError::Protocol(e) => f.write_str(&texts::probe_protocol_error(e)),
+            ClientError::Closed { expected, recent } => f.write_str(&texts::probe_closed(expected, recent)),
+            ClientError::TimedOut { expected, recent } => f.write_str(&texts::probe_timed_out(expected, recent)),
+            ClientError::Refused(m) => f.write_str(m),
+            ClientError::Map(m) => f.write_str(&texts::probe_map_file(m)),
+        }
+    }
+}
+
+impl std::error::Error for ClientError {}
+
+impl From<std::io::Error> for ClientError {
+    fn from(e: std::io::Error) -> Self {
+        ClientError::Net(e)
+    }
+}
+
+impl From<retro_protocol::ProtocolError> for ClientError {
+    fn from(e: retro_protocol::ProtocolError) -> Self {
+        ClientError::Protocol(e)
+    }
+}
+
+/// A connection to the login or game server, reading typed messages.
+pub struct Connection {
+    stream: TcpStream,
+    reader: FrameReader,
+    /// Last received messages that were not the expected ones (for diagnostics).
+    pub recent: Vec<String>,
+    /// Received messages that were not the expected ones, since the last time they were taken.
+    pub seen: Vec<S>,
+}
+
+impl Connection {
+    pub fn connect(address: SocketAddr, time: Duration) -> Result<Self, ClientError> {
+        let stream = TcpStream::connect_timeout(&address, time)?;
+        stream.set_nodelay(true)?;
+        Ok(Connection { stream, reader: FrameReader::new(Flow::FromServer), recent: Vec::new(), seen: Vec::new() })
+    }
+
+    /// Sends the messages in a single packet (one line each).
+    pub fn send(&mut self, messages: &[C]) -> Result<(), ClientError> {
+        let lines: Vec<String> = messages.iter().map(C::write).collect();
+        self.stream.write_all(&client_frame(&lines))?;
+        Ok(())
+    }
+
+    /// Waits for the first message for which `accept` returns true; the others go to `recent`.
+    pub fn wait_for(
+        &mut self,
+        expected: &'static str,
+        time: Duration,
+        accepted: impl Fn(&S) -> bool,
+    ) -> Result<S, ClientError> {
+        let end = Instant::now() + time;
+        let mut buf = [0u8; 65536];
+        loop {
+            while let Some(t) = self.reader.next_message() {
+                let m = S::read_or_raw(&t);
+                if accepted(&m) {
+                    return Ok(m);
+                }
+                if self.seen.len() < 4096 {
+                    self.seen.push(m);
+                }
+                self.recent.push(t.chars().take(60).collect());
+                if self.recent.len() > 12 {
+                    self.recent.remove(0);
+                }
+            }
+            let now = Instant::now();
+            if now >= end {
+                return Err(ClientError::TimedOut { expected, recent: self.recent.clone() });
+            }
+            self.stream.set_read_timeout(Some((end - now).max(Duration::from_millis(50))))?;
+            match self.stream.read(&mut buf) {
+                Ok(0) => return Err(ClientError::Closed { expected, recent: self.recent.clone() }),
+                Ok(n) => self.reader.feed(&buf[..n])?,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+fn resolve(address: &str) -> Result<SocketAddr, ClientError> {
+    address.to_socket_addrs()?.next().ok_or_else(|| {
+        ClientError::Net(std::io::Error::new(std::io::ErrorKind::NotFound, texts::address_without_ip(address)))
+    })
+}
+
+/// What the probe gathered, besides the printed steps.
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    pub steps: Vec<String>,
+    pub character: Option<i64>,
+    pub map: Option<u32>,
+    pub cells: Option<usize>,
+    /// Maps visited, in order (the first one is the entry map).
+    pub maps: Vec<u32>,
+    /// Cell where it ended.
+    pub final_cell: Option<i32>,
+}
+
+/// Runs the whole probe, writing each step to `out`.
+pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
+    let mut r = Report::default();
+    let mut ok = |r: &mut Report, text: String| {
+        let _ = writeln!(out, "{}", texts::probe_ok(&text));
+        let _ = out.flush();
+        r.steps.push(text);
+    };
+    let time = o.timeout;
+
+    // ----- login -----
+    let end_login = resolve(&o.login)?;
+    let mut login = Connection::connect(end_login, time)?;
+    let key = match login.wait_for("HC", time, |m| matches!(m, S::LoginKey(_)))? {
+        S::LoginKey(k) => k,
+        _ => unreachable!(),
+    };
+    login.send(&[C::Version(o.version.clone())])?;
+    login.send(&[C::Account(o.account.clone()), C::Password(cipher::encrypt_password(&o.password, &key)?)])?;
+    login.send(&[C::RequestQueue])?;
+    match login.wait_for("AlK/AlE", time, |m| matches!(m, S::AccountAccepted { .. } | S::AccountRefused { .. }))? {
+        S::AccountRefused { reason, detail } => {
+            return Err(ClientError::Refused(texts::probe_account_refused(&reason, &detail)))
+        }
+        _ => ok(&mut r, texts::probe_account_accepted(&o.account)),
+    }
+    login.send(&[C::RequestServers])?;
+    login.wait_for("AxK", time, |m| matches!(m, S::AccountServers { .. }))?;
+    let mut reply = None;
+    for attempt in 0..o.server_attempts.max(1) {
+        login.send(&[C::SelectServer(o.server)])?;
+        let m = login.wait_for("AYK/AXE", time, |m| matches!(m, S::GameAddress { .. } | S::ServerRefused(_)))?;
+        if matches!(&m, S::ServerRefused(x) if x == "d") && attempt + 1 < o.server_attempts {
+            std::thread::sleep(o.retry_delay);
+            continue;
+        }
+        reply = Some(m);
+        break;
+    }
+    let (host, port, ticket) = match reply {
+        Some(S::GameAddress { host, port, ticket }) => (host, port, ticket),
+        Some(S::ServerRefused(x)) => return Err(ClientError::Refused(texts::probe_server_refused(&o.server, &x))),
+        _ => return Err(ClientError::Refused(texts::PROBE_NO_SERVER_REPLY.into())),
+    };
+    let host = if o.use_login_host { end_login.ip().to_string() } else { host };
+    ok(&mut r, texts::probe_game_address(&host, port));
+
+    // ----- game -----
+    std::thread::sleep(o.wait_before_game);
+    let mut game = Connection::connect(resolve(&format!("{host}:{port}"))?, time)?;
+    game.wait_for("HG", time, |m| matches!(m, S::GameHello))?;
+    game.send(&[C::SendTicket(ticket)])?;
+    if let S::TicketRefused =
+        game.wait_for("ATK/ATE", time, |m| matches!(m, S::TicketAccepted(_) | S::TicketRefused))?
+    {
+        return Err(ClientError::Refused(texts::PROBE_TICKET_REFUSED.into()));
+    }
+    game.send(&[C::RequestRegionalVersion])?;
+    game.wait_for("AV", time, |m| matches!(m, S::RegionalVersion(_)))?;
+    game.send(&[C::RequestCharacters])?;
+    let list = |m: &S| matches!(m, S::CharacterList { .. });
+    let mut characters = match game.wait_for("ALK", time, list)? {
+        S::CharacterList { characters, .. } => characters,
+        _ => unreachable!(),
+    };
+    ok(&mut r, texts::probe_character_list(characters.len()));
+    if !characters.iter().any(|p| p.name == o.name) {
+        game.send(&[C::CreateCharacter {
+            name: o.name.clone(),
+            breed: o.breed,
+            gender: o.gender,
+            colors: [Color::NONE; 3],
+        }])?;
+        if let S::CreationRefused(reason) =
+            game.wait_for("AAK/AAE", time, |m| matches!(m, S::CreationAccepted | S::CreationRefused(_)))?
+        {
+            return Err(ClientError::Refused(texts::probe_creation_refused(&o.breed, &reason)));
+        }
+        characters = match game.wait_for("ALK", time, list)? {
+            S::CharacterList { characters, .. } => characters,
+            _ => unreachable!(),
+        };
+        ok(&mut r, texts::probe_character_created(&o.name, &o.breed));
+    } else {
+        ok(&mut r, texts::probe_character_existed(&o.name));
+    }
+    let p = characters
+        .iter()
+        .find(|p| p.name == o.name)
+        .ok_or_else(|| ClientError::Refused(texts::probe_missing_after_creation(&o.name)))?;
+    ok(&mut r, texts::probe_character_level(&p.name, &p.level, &p.sprite));
+    r.character = Some(p.id.0);
+    game.send(&[C::SelectCharacter(p.id)])?;
+    let long = time * 2;
+    if let S::SelectionRefused =
+        game.wait_for("ASK/ASE", long, |m| matches!(m, S::SelectedCharacter(_) | S::SelectionRefused))?
+    {
+        return Err(ClientError::Refused(texts::PROBE_SELECTION_REFUSED.into()));
+    }
+    game.send(&[C::CreateGame(1)])?;
+    let (map, data, key) = match game.wait_for("GDM", long, |m| matches!(m, S::MapData { .. }))? {
+        S::MapData { map, data, key } => (map, data, key),
+        _ => unreachable!(),
+    };
+    ok(&mut r, texts::probe_entered_map(&p.name, &map));
+    r.map = Some(map.0);
+    game.send(&[C::RequestMapContent])?;
+    game.seen.clear();
+    game.wait_for("GDK", long, |m| matches!(m, S::MapComplete))?;
+    ok(&mut r, texts::PROBE_MAP_CONTENT.into());
+    r.maps.push(map.0);
+    let mut my_cell = actor_cell(&game.seen, p.id.0);
+    let mut grid = o.pack.as_ref().and_then(|pack| grid_from_pack(pack, map.0, &data.0));
+
+    if let Some(folder) = &o.client_dir {
+        let prefix = format!("{}_{}", map.0, data.0);
+        let dir = folder.join("data").join("maps");
+        let found = std::fs::read_dir(&dir)
+            .map_err(|e| ClientError::Map(format!("{}: {e}", dir.display())))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| {
+                p.file_name().is_some_and(|n| {
+                    let n = n.to_string_lossy();
+                    n.starts_with(&prefix) && n.ends_with(".swf")
+                })
+            })
+            .ok_or_else(|| ClientError::Map(texts::probe_no_map_file(&prefix)))?;
+        let file = MapFile::open(&found).map_err(|e| ClientError::Map(e.to_string()))?;
+        let cells = file.cells(&key.0).map_err(|e| ClientError::Map(texts::probe_not_decrypted(&e)))?;
+        let walkable = cells.iter().filter(|c| c.walkable()).count();
+        ok(
+            &mut r,
+            texts::probe_map_decrypted(
+                &found.file_name().unwrap_or_default().to_string_lossy(),
+                file.width,
+                file.height,
+                cells.len(),
+                walkable,
+            ),
+        );
+        r.cells = Some(cells.len());
+        grid = Some(Grid::from_cells(file.width, file.height, &cells));
+    }
+
+    // ----- steps (C6) -----
+    for target in &o.targets {
+        let from = my_cell.ok_or_else(|| ClientError::Refused(texts::PROBE_UNKNOWN_CELL.into()))?;
+        let path = match *target {
+            StepTarget::Straight { direction, cell } => MovePath(vec![Step {
+                direction: Direction::new(direction)
+                    .ok_or_else(|| ClientError::Refused(texts::PROBE_BAD_DIRECTION.into()))?,
+                cell: CellId(cell),
+            }]),
+            StepTarget::Cell(c) => {
+                let g = grid.as_ref().ok_or_else(|| ClientError::Map(texts::PROBE_NEEDS_CELLS.into()))?;
+                let cells = find_path(g, from, i32::from(c), &PathOptions::default())
+                    .ok_or_else(|| ClientError::Refused(texts::probe_no_path(from, c)))?;
+                compress(g, from, &cells, false)
+                    .ok_or_else(|| ClientError::Refused(texts::PROBE_PATH_NOT_COMPRESSED.into()))?
+            }
+        };
+        game.send(&[C::RequestMove(path.clone())])?;
+        let reply = game.wait_for("GA", time, |m| match m {
+            S::Movement { actor, .. } => *actor == p.id.0,
+            S::ActionRefused => true,
+            _ => false,
+        })?;
+        let S::Movement { action, path: notice, .. } = reply else {
+            ok(&mut r, texts::probe_path_refused(&path.to_string(), from));
+            continue;
+        };
+        let walked_cells = grid
+            .as_ref()
+            .and_then(|g| {
+                retro_game::pathfinding::expand(g, from, &MovePath(notice.0.iter().skip(1).copied().collect()), false)
+            })
+            .map_or(1, |v| v.len().max(1));
+        std::thread::sleep(o.time_per_cell * walked_cells as u32);
+        let end = notice.destination().map_or(from, |c| i32::from(c.0));
+        game.send(&[C::ActionFinished(action)])?;
+        my_cell = Some(end);
+        ok(&mut r, texts::probe_walked(from, end, &path.to_string(), action));
+        match game.wait_for("GDM", o.change_wait, |m| matches!(m, S::MapData { .. })) {
+            Ok(S::MapData { map: new_map, data, .. }) => {
+                game.seen.clear();
+                game.send(&[C::RequestMapContent])?;
+                game.wait_for("GDK", long, |m| matches!(m, S::MapComplete))?;
+                my_cell = actor_cell(&game.seen, p.id.0);
+                grid = o.pack.as_ref().and_then(|pack| grid_from_pack(pack, new_map.0, &data.0));
+                let previous = r.maps.last().copied().unwrap_or_default();
+                r.maps.push(new_map.0);
+                ok(
+                    &mut r,
+                    texts::probe_changed_map(previous, new_map.0, &my_cell.map_or("?".into(), |c| c.to_string())),
+                );
+            }
+            Ok(_) | Err(ClientError::TimedOut { .. }) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    r.final_cell = my_cell;
+    Ok(r)
+}
+
+/// The cell of actor `id` in its last entry in the actor messages.
+pub fn actor_cell(seen: &[S], id: i64) -> Option<i32> {
+    seen.iter().rev().find_map(|m| match m {
+        S::MapActors(v) => v.iter().rev().find_map(|x| match x {
+            ActorChange::Enter(a) | ActorChange::Change(a) if a.id() == Some(id) => a.cell().map(|c| i32::from(c.0)),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+/// Map grid from the data pack (`mapas/<id>_<date>.txt`).
+pub fn grid_from_pack(pack: &std::path::Path, map: u32, data: &str) -> Option<Grid> {
+    let text = std::fs::read_to_string(pack.join("mapas").join(format!("{map}_{data}.txt"))).ok()?;
+    let m = PlainMap::read(&text).ok()?;
+    let cells: &[Cell] = &m.cells;
+    Some(Grid::from_cells(m.width, m.height, cells))
+}

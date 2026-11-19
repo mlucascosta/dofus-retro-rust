@@ -1,0 +1,494 @@
+//! Messages the server (login or game) sends to the client.
+//!
+//! The prefix has no fixed length (`HC`, `AlK`, `GDM`...): parsing tries from the most specific to the most general.
+//! What is unknown becomes [`ServerMessage::Unknown`], with the whole text.
+
+use crate::error::ProtocolError;
+use crate::ids::*;
+use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
+use crate::path::MovePath;
+
+/// A server in the status list (`AH`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerStatus {
+    pub id: ServerId,
+    /// 0 off, 1 on, 2 saving (values used by the emulator).
+    pub state: u8,
+    pub completeness: u32,
+    pub can_enter: bool,
+}
+
+/// A character in the account list (`ALK`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterSummary {
+    pub id: CharacterId,
+    pub name: String,
+    pub level: u32,
+    pub sprite: SpriteId,
+    pub colors: [Color; 3],
+    /// Equipment look, as it came (comma-separated list).
+    pub equipment: String,
+    pub merchant: bool,
+    pub server: ServerId,
+    /// Trailing fields (dead and death count in heroic mode), as they came.
+    pub rest: Vec<String>,
+}
+
+/// The selected character (`ASK`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedCharacter {
+    pub id: CharacterId,
+    pub name: String,
+    pub level: u32,
+    /// -1 when the character is transformed.
+    pub breed: i32,
+    pub gender: u8,
+    pub sprite: SpriteId,
+    pub colors: [Color; 3],
+    /// Inventory, as it came (list of objects separated by `;`).
+    pub inventory: String,
+}
+
+/// Refusal reason on creation (`AAE`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreationRefusal {
+    /// `a`: name already taken.
+    NameTaken,
+    /// `f`: the account has no free slot left.
+    AccountFull,
+    /// `F`: general failure (invalid name, breed refused...).
+    Failed,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerMessage {
+    // ----- login -----
+    /// `HC<key>`: the login gives the password cipher key.
+    LoginKey(String),
+    /// `AlK<0|1>`: account accepted (1 = moderator).
+    AccountAccepted { moderator: bool },
+    /// `AlE<reason><detail>`: account refused (f wrong credentials, v version, b banned, d already connected...).
+    AccountRefused { reason: char, detail: String },
+    /// `Ad<nickname>`.
+    Nickname(String),
+    /// `Ac<number>`: community.
+    Community(i32),
+    /// `AH<id;state;completion;can>|...`: server statuses.
+    ServerStatuses(Vec<ServerStatus>),
+    /// `AQ<question>`: secret question.
+    SecretQuestion(String),
+    /// `Af<fields|...>`: position in the login queue, as it came.
+    Queue(Vec<String>),
+    /// `AxK<subscription>|<server,characters>|...`: servers where the account has characters.
+    AccountServers { subscription_ms: i64, servers: Vec<(ServerId, u32)> },
+    /// `AYK<host>:<port>;<ticket>`: where the game is and the ticket to enter.
+    GameAddress { host: String, port: u16, ticket: Ticket },
+    /// `AXE<reason>`: server refused (d unavailable, f full, r no permission...).
+    ServerRefused(String),
+
+    // ----- game: entry and characters -----
+    /// `HG`: the game greets on connect.
+    GameHello,
+    /// `ATK<rest>`: ticket accepted.
+    TicketAccepted(String),
+    /// `ATE`: ticket refused.
+    TicketRefused,
+    /// `AV<number>`: regional version.
+    RegionalVersion(String),
+    /// `ALK<subscription>|<count>|<character>|...`.
+    CharacterList { subscription_ms: i64, characters: Vec<CharacterSummary> },
+    /// `AAK`: character created.
+    CreationAccepted,
+    /// `AAE<reason>`.
+    CreationRefused(CreationRefusal),
+    /// `ASK|...`.
+    SelectedCharacter(SelectedCharacter),
+    /// `ASE`: selection refused.
+    SelectionRefused,
+
+    // ----- game: map and movement -----
+    /// `GCK|<state>|<name>`: the game was created for the character.
+    GameCreated { state: i32, name: String },
+    /// `GDM|<map>|<date>|<key>`: enter this map (open the `<map>_<date>` file and decrypt it with the key).
+    MapData { map: MapId, data: MapDate, key: MapKey },
+    /// `GDK`: finished sending the map content.
+    MapComplete,
+    /// `GA<action>;1;<actor>;<path>`: someone walks.
+    Movement { action: u32, actor: i64, path: MovePath },
+    /// `GA;0`: the action request was refused.
+    ActionRefused,
+    /// Other game actions (`GA<action>;<kind>;<fields...>`), as they came.
+    GameAction { action: Option<u32>, kind: i32, fields: Vec<String> },
+    /// `GM|...`: actors enter, change or leave the map.
+    MapActors(Vec<ActorChange>),
+    /// `GDF|<cell;state;interactive>|...`: state of the interactive objects.
+    MapObjects(Vec<InteractiveState>),
+    /// `GDO+<cell;item;extra>` or `GDO-<cell>`: object placed on or removed from the ground.
+    GroundObject(GroundObject),
+    /// `fC<n>`: how many fights there are on the map.
+    FightsOnMap(u32),
+    /// `As...`: character stats.
+    Stats(Stats),
+    /// `Ow<used>|<max>`: pods.
+    Pods { used: i64, max: i64 },
+    /// `SL<id~level~position>;...`: spells the character knows.
+    Spells(Vec<LearnedSpell>),
+    /// `cMK...`: chat message.
+    Chat(ChatMessage),
+    /// `BN`: nothing (empty acknowledgement).
+    Nothing,
+    /// `Im<code>[;params]`: info message by the text number in the lang (the first digit of the code is the kind; the
+    /// params, separated by `~`, go into the text).
+    Info { code: String, params: Option<String> },
+
+    /// Anything else, kept whole.
+    Unknown(String),
+}
+
+fn num<T: std::str::FromStr>(text: &str, field: &str, name: &str) -> Result<T, ProtocolError> {
+    field.parse().map_err(|_| ProtocolError::malformed(text, format!("{name} is not a number: {field:?}")))
+}
+
+fn hex_colors(text: &str, c: &[&str]) -> Result<[Color; 3], ProtocolError> {
+    let one =
+        |s: &str| Color::from_hex(s).ok_or_else(|| ProtocolError::malformed(text, format!("invalid color: {s:?}")));
+    Ok([one(c[0])?, one(c[1])?, one(c[2])?])
+}
+
+impl ServerMessage {
+    pub fn read(t: &str) -> Result<Self, ProtocolError> {
+        use ServerMessage as M;
+        let m = if let Some(r) = t.strip_prefix("HC") {
+            M::LoginKey(r.to_owned())
+        } else if t == "HG" {
+            M::GameHello
+        } else if let Some(r) = t.strip_prefix("AlK") {
+            M::AccountAccepted { moderator: r == "1" }
+        } else if let Some(r) = t.strip_prefix("AlE") {
+            let mut cs = r.chars();
+            let reason = cs.next().ok_or_else(|| ProtocolError::malformed(t, "no reason"))?;
+            M::AccountRefused { reason, detail: cs.collect() }
+        } else if let Some(r) = t.strip_prefix("AxK") {
+            let mut parts = r.split('|');
+            let subscription_ms = num(t, parts.next().unwrap_or(""), "subscription")?;
+            let mut servers = Vec::new();
+            for p in parts.filter(|p| !p.is_empty()) {
+                let (s, n) = p.split_once(',').ok_or_else(|| ProtocolError::malformed(t, "server without comma"))?;
+                servers.push((num(t, s, "server")?, num(t, n, "count")?));
+            }
+            M::AccountServers { subscription_ms, servers }
+        } else if let Some(r) = t.strip_prefix("AYK") {
+            let (end, ticket) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "no ticket"))?;
+            let (host, port) =
+                end.rsplit_once(':').ok_or_else(|| ProtocolError::malformed(t, "address without port"))?;
+            M::GameAddress { host: host.to_owned(), port: num(t, port, "port")?, ticket: Ticket(ticket.to_owned()) }
+        } else if let Some(r) = t.strip_prefix("AXE") {
+            M::ServerRefused(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("AH") {
+            let mut v = Vec::new();
+            for p in r.split('|').filter(|p| !p.is_empty()) {
+                let c: Vec<&str> = p.split(';').collect();
+                if c.len() < 4 {
+                    return Err(ProtocolError::malformed(t, "server with fewer than 4 fields"));
+                }
+                v.push(ServerStatus {
+                    id: num(t, c[0], "server")?,
+                    state: num(t, c[1], "state")?,
+                    completeness: num(t, c[2], "completeness")?,
+                    can_enter: c[3] == "1",
+                });
+            }
+            M::ServerStatuses(v)
+        } else if let Some(r) = t.strip_prefix("Ad") {
+            M::Nickname(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Ac") {
+            M::Community(num(t, r, "community")?)
+        } else if let Some(r) = t.strip_prefix("AQ") {
+            M::SecretQuestion(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Af") {
+            M::Queue(r.split('|').map(str::to_owned).collect())
+        } else if let Some(r) = t.strip_prefix("ATK") {
+            M::TicketAccepted(r.to_owned())
+        } else if t == "ATE" {
+            M::TicketRefused
+        } else if let Some(r) = t.strip_prefix("AV") {
+            M::RegionalVersion(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("ALK") {
+            read_list(t, r)?
+        } else if t == "AAK" {
+            M::CreationAccepted
+        } else if let Some(r) = t.strip_prefix("AAE") {
+            M::CreationRefused(match r {
+                "a" => CreationRefusal::NameTaken,
+                "f" => CreationRefusal::AccountFull,
+                "F" => CreationRefusal::Failed,
+                o => CreationRefusal::Other(o.to_owned()),
+            })
+        } else if let Some(r) = t.strip_prefix("ASK|") {
+            read_selected(t, r)?
+        } else if t == "ASE" {
+            M::SelectionRefused
+        } else if let Some(r) = t.strip_prefix("GCK|") {
+            let (e, name) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "no name"))?;
+            M::GameCreated { state: num(t, e, "state")?, name: name.to_owned() }
+        } else if let Some(r) = t.strip_prefix("GDM|") {
+            let c: Vec<&str> = r.split('|').collect();
+            if c.len() < 3 {
+                return Err(ProtocolError::malformed(t, "GDM needs map, date and key"));
+            }
+            M::MapData { map: num(t, c[0], "map")?, data: MapDate(c[1].to_owned()), key: MapKey(c[2].to_owned()) }
+        } else if t == "GDK" {
+            M::MapComplete
+        } else if let Some(r) = t.strip_prefix("GA") {
+            read_action(t, r)?
+        } else if let Some(r) = t.strip_prefix("GM|") {
+            M::MapActors(r.split('|').map(ActorChange::read).collect())
+        } else if let Some(r) = t.strip_prefix("GDF") {
+            let items: Option<Vec<InteractiveState>> =
+                r.split('|').filter(|i| !i.is_empty()).map(InteractiveState::read).collect();
+            match items {
+                Some(v) if r.is_empty() || r.starts_with('|') => M::MapObjects(v),
+                _ => M::Unknown(t.to_owned()),
+            }
+        } else if let Some(r) = t.strip_prefix("GDO") {
+            let mut cs = r.chars();
+            let placed = match cs.next() {
+                Some('+') => true,
+                Some('-') => false,
+                _ => return Ok(M::Unknown(t.to_owned())),
+            };
+            let mut c = cs.as_str().split(';');
+            let cell = num(t, c.next().unwrap_or(""), "cell")?;
+            M::GroundObject(GroundObject { placed, cell, rest: c.map(str::to_owned).collect() })
+        } else if let Some(r) = t.strip_prefix("fC") {
+            M::FightsOnMap(num(t, r, "fights")?)
+        } else if let Some(r) = t.strip_prefix("As") {
+            M::Stats(Stats::read(r))
+        } else if let Some(r) = t.strip_prefix("Ow") {
+            let (u, m) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "Ow without maximum"))?;
+            M::Pods { used: num(t, u, "used")?, max: num(t, m, "max")? }
+        } else if let Some(r) =
+            t.strip_prefix("SL").filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            let v: Option<Vec<LearnedSpell>> = r.split(';').filter(|i| !i.is_empty()).map(LearnedSpell::read).collect();
+            M::Spells(v.ok_or_else(|| ProtocolError::malformed(t, "spell without id~level"))?)
+        } else if let Some(r) = t.strip_prefix("cMK") {
+            M::Chat(ChatMessage::read(r).ok_or_else(|| ProtocolError::malformed(t, "chat without id, name or text"))?)
+        } else if t == "BN" {
+            M::Nothing
+        } else if let Some(r) = t.strip_prefix("Im") {
+            match r.split_once(';') {
+                Some((c, p)) => M::Info { code: c.to_owned(), params: Some(p.to_owned()) },
+                None => M::Info { code: r.to_owned(), params: None },
+            }
+        } else {
+            M::Unknown(t.to_owned())
+        };
+        Ok(m)
+    }
+
+    /// Parses and, if the content is malformed, returns it as unknown (never fails).
+    pub fn read_or_raw(t: &str) -> Self {
+        Self::read(t).unwrap_or_else(|_| ServerMessage::Unknown(t.to_owned()))
+    }
+
+    pub fn write(&self) -> String {
+        use ServerMessage as M;
+        match self {
+            M::LoginKey(k) => format!("HC{k}"),
+            M::AccountAccepted { moderator } => format!("AlK{}", u8::from(*moderator)),
+            M::AccountRefused { reason, detail } => format!("AlE{reason}{detail}"),
+            M::Nickname(a) => format!("Ad{a}"),
+            M::Community(c) => format!("Ac{c}"),
+            M::ServerStatuses(v) => {
+                let items: Vec<String> = v
+                    .iter()
+                    .map(|s| format!("{};{};{};{}", s.id, s.state, s.completeness, u8::from(s.can_enter)))
+                    .collect();
+                format!("AH{}", items.join("|"))
+            }
+            M::SecretQuestion(p) => format!("AQ{p}"),
+            M::Queue(c) => format!("Af{}", c.join("|")),
+            M::AccountServers { subscription_ms, servers } => {
+                let mut s = format!("AxK{subscription_ms}");
+                for (id, n) in servers {
+                    s.push_str(&format!("|{id},{n}"));
+                }
+                s
+            }
+            M::GameAddress { host, port, ticket } => format!("AYK{host}:{port};{}", ticket.0),
+            M::ServerRefused(m) => format!("AXE{m}"),
+            M::GameHello => "HG".to_owned(),
+            M::TicketAccepted(r) => format!("ATK{r}"),
+            M::TicketRefused => "ATE".to_owned(),
+            M::RegionalVersion(v) => format!("AV{v}"),
+            M::CharacterList { subscription_ms, characters } => {
+                let mut s = format!("ALK{subscription_ms}|{}", characters.len());
+                for p in characters {
+                    s.push_str(&format!(
+                        "|{};{};{};{};{};{};{};{};{};{}",
+                        p.id,
+                        p.name,
+                        p.level,
+                        p.sprite,
+                        p.colors[0].hexadecimal(),
+                        p.colors[1].hexadecimal(),
+                        p.colors[2].hexadecimal(),
+                        p.equipment,
+                        u8::from(p.merchant),
+                        p.server
+                    ));
+                    for r in &p.rest {
+                        s.push(';');
+                        s.push_str(r);
+                    }
+                }
+                s
+            }
+            M::CreationAccepted => "AAK".to_owned(),
+            M::CreationRefused(r) => format!(
+                "AAE{}",
+                match r {
+                    CreationRefusal::NameTaken => "a",
+                    CreationRefusal::AccountFull => "f",
+                    CreationRefusal::Failed => "F",
+                    CreationRefusal::Other(o) => o,
+                }
+            ),
+            M::SelectedCharacter(p) => format!(
+                "ASK|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                p.id,
+                p.name,
+                p.level,
+                p.breed,
+                p.gender,
+                p.sprite,
+                p.colors[0].hexadecimal(),
+                p.colors[1].hexadecimal(),
+                p.colors[2].hexadecimal(),
+                p.inventory
+            ),
+            M::SelectionRefused => "ASE".to_owned(),
+            M::GameCreated { state, name } => format!("GCK|{state}|{name}"),
+            M::MapData { map, data, key } => format!("GDM|{map}|{}|{}", data.0, key.0),
+            M::MapComplete => "GDK".to_owned(),
+            M::Movement { action, actor, path } => format!("GA{action};1;{actor};{path}"),
+            M::ActionRefused => "GA;0".to_owned(),
+            M::GameAction { action, kind, fields } => {
+                let mut s = format!("GA{};{kind}", action.map(|a| a.to_string()).unwrap_or_default());
+                for c in fields {
+                    s.push(';');
+                    s.push_str(c);
+                }
+                s
+            }
+            M::MapActors(v) => {
+                let items: Vec<String> = v.iter().map(ActorChange::write).collect();
+                format!("GM|{}", items.join("|"))
+            }
+            M::MapObjects(v) => {
+                let mut s = "GDF".to_owned();
+                for o in v {
+                    s.push('|');
+                    s.push_str(&o.write());
+                }
+                s
+            }
+            M::GroundObject(o) => {
+                let mut s = format!("GDO{}{}", if o.placed { '+' } else { '-' }, o.cell);
+                for r in &o.rest {
+                    s.push(';');
+                    s.push_str(r);
+                }
+                s
+            }
+            M::FightsOnMap(n) => format!("fC{n}"),
+            M::Stats(a) => format!("As{}", a.write()),
+            M::Pods { used, max } => format!("Ow{used}|{max}"),
+            M::Spells(v) => {
+                let items: Vec<String> = v.iter().map(LearnedSpell::write).collect();
+                format!("SL{}", items.join(";"))
+            }
+            M::Chat(c) => c.write(),
+            M::Nothing => "BN".to_owned(),
+            M::Info { code, params } => match params {
+                Some(p) => format!("Im{code};{p}"),
+                None => format!("Im{code}"),
+            },
+            M::Unknown(t) => t.clone(),
+        }
+    }
+}
+
+fn read_list(t: &str, r: &str) -> Result<ServerMessage, ProtocolError> {
+    let mut parts = r.split('|');
+    let subscription_ms = num(t, parts.next().unwrap_or(""), "subscription")?;
+    let count: usize = num(t, parts.next().unwrap_or(""), "count")?;
+    let mut characters = Vec::new();
+    for p in parts.filter(|p| !p.is_empty()) {
+        let c: Vec<&str> = p.split(';').collect();
+        if c.len() < 10 {
+            return Err(ProtocolError::malformed(t, "character with fewer than 10 fields"));
+        }
+        characters.push(CharacterSummary {
+            id: num(t, c[0], "id")?,
+            name: c[1].to_owned(),
+            level: num(t, c[2], "level")?,
+            sprite: num(t, c[3], "sprite")?,
+            colors: hex_colors(t, &c[4..7])?,
+            equipment: c[7].to_owned(),
+            merchant: c[8] == "1",
+            server: num(t, c[9], "server")?,
+            rest: c[10..].iter().map(|s| (*s).to_owned()).collect(),
+        });
+    }
+    if characters.len() != count {
+        return Err(ProtocolError::malformed(t, "the count does not match the list"));
+    }
+    Ok(ServerMessage::CharacterList { subscription_ms, characters })
+}
+
+fn read_selected(t: &str, r: &str) -> Result<ServerMessage, ProtocolError> {
+    let c: Vec<&str> = r.splitn(10, '|').collect();
+    if c.len() < 9 {
+        return Err(ProtocolError::malformed(t, "ASK with fewer than 9 fields"));
+    }
+    Ok(ServerMessage::SelectedCharacter(SelectedCharacter {
+        id: num(t, c[0], "id")?,
+        name: c[1].to_owned(),
+        level: num(t, c[2], "level")?,
+        breed: num(t, c[3], "breed")?,
+        gender: num(t, c[4], "gender")?,
+        sprite: num(t, c[5], "sprite")?,
+        colors: hex_colors(t, &c[6..9])?,
+        inventory: c.get(9).map(|s| (*s).to_owned()).unwrap_or_default(),
+    }))
+}
+
+fn read_action(t: &str, r: &str) -> Result<ServerMessage, ProtocolError> {
+    // r = "<optional action>;<kind>;<fields...>"
+    let mut c = r.split(';');
+    let action_text = c.next().unwrap_or("");
+    let action = if action_text.is_empty() {
+        None
+    } else {
+        match action_text.parse::<u32>() {
+            Ok(a) => Some(a),
+            // GAS, GAF and other fight ones: not typed yet
+            Err(_) => return Ok(ServerMessage::Unknown(t.to_owned())),
+        }
+    };
+    let kind: i32 = match c.next() {
+        Some(x) => num(t, x, "kind")?,
+        None => return Ok(ServerMessage::Unknown(t.to_owned())),
+    };
+    let fields: Vec<String> = c.map(str::to_owned).collect();
+    if action.is_none() && kind == 0 && fields.is_empty() {
+        return Ok(ServerMessage::ActionRefused);
+    }
+    if let (Some(action), 1, [actor, path]) = (action, kind, fields.as_slice()) {
+        return Ok(ServerMessage::Movement { action, actor: num(t, actor, "actor")?, path: MovePath::read(path)? });
+    }
+    Ok(ServerMessage::GameAction { action, kind, fields })
+}

@@ -1,0 +1,533 @@
+//! Map messages: actors (`GM`), interactive object states (`GDF`), objects on the ground (`GDO`), character stats
+//! (`As`), pods (`Ow`), spells (`SL`), info (`Im`) and chat (`cMK`). Specification:
+//! `ESPECIFICACOES/11-mensagens-de-mapa.md`.
+//!
+//! General rule of tolerant parsing: each item keeps the fields as they came, and the typed fields are read from
+//! them. So `write(read(x)) == x` even when the server sends fields this reader does not understand, and a field
+//! that cannot be read becomes none, without breaking the message.
+
+use crate::ids::{CellId, Color, SpriteId};
+
+fn field<T: std::str::FromStr>(c: &[String], i: usize) -> Option<T> {
+    c.get(i).and_then(|s| s.trim().parse().ok())
+}
+
+// ---------------------------------------------------------------- actors (GM)
+
+/// What kind of actor it is, from the sixth field of the item (positive `breed` for a character; negative numbers
+/// for the other kinds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActorKind {
+    /// Player character, with the breed.
+    Character { breed: u16 },
+    /// NPC (-4).
+    Npc,
+    /// Monster group on the map (-3).
+    MonsterGroup,
+    /// Merchant (character in shop mode, -5).
+    Merchant,
+    /// Monster in a fight (-2) or summoned creature (-1).
+    Fighter(i32),
+    /// Other negative numbers (tax collector, prism, mount in a paddock...).
+    Other(i32),
+}
+
+impl ActorKind {
+    pub fn from_number(n: i32) -> Self {
+        match n {
+            n if n > 0 => ActorKind::Character { breed: u16::try_from(n).unwrap_or(0) },
+            -4 => ActorKind::Npc,
+            -3 => ActorKind::MonsterGroup,
+            -5 => ActorKind::Merchant,
+            -1 | -2 => ActorKind::Fighter(n),
+            n => ActorKind::Other(n),
+        }
+    }
+}
+
+/// A sprite with scale, in the `sprite^scale` format (scale in percent; `width x height` when they differ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScaledSprite {
+    pub sprite: SpriteId,
+    /// Horizontal and vertical scale in percent.
+    pub scale: (u32, u32),
+}
+
+impl ScaledSprite {
+    pub fn read(s: &str) -> Option<Self> {
+        let (f, e) = s.split_once('^').unwrap_or((s, "100"));
+        let sprite = SpriteId(f.trim().parse().ok()?);
+        let scale = match e.split_once('x') {
+            Some((x, y)) => (x.parse().ok()?, y.parse().ok()?),
+            None => {
+                let v = e.parse().ok()?;
+                (v, v)
+            }
+        };
+        Some(ScaledSprite { sprite, scale })
+    }
+
+    pub fn write(&self) -> String {
+        if self.scale.0 == self.scale.1 {
+            format!("{}^{}", self.sprite, self.scale.0)
+        } else {
+            format!("{}^{}x{}", self.sprite, self.scale.0, self.scale.1)
+        }
+    }
+}
+
+/// An actor on the map, as the server describes it in a `GM` item (`cell;direction;bonus;id;name;kind;sprite;...`).
+///
+/// The fields stay as they came (`fields`); the methods read the ones this client uses. The fields after the sprite
+/// change meaning according to the kind (see specification 11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub fields: Vec<String>,
+}
+
+impl Actor {
+    pub fn cell(&self) -> Option<CellId> {
+        field(&self.fields, 0)
+    }
+    pub fn direction(&self) -> Option<u8> {
+        field::<u8>(&self.fields, 1).filter(|d| *d < 8)
+    }
+    pub fn id(&self) -> Option<i64> {
+        field(&self.fields, 3)
+    }
+    /// Name (character), model number (NPC) or numbers of the group's monsters, comma separated.
+    pub fn name(&self) -> &str {
+        self.fields.get(4).map_or("", String::as_str)
+    }
+    pub fn kind(&self) -> Option<ActorKind> {
+        let t = self.fields.get(5)?;
+        let number = t.split(',').next()?.trim().parse().ok()?;
+        Some(ActorKind::from_number(number))
+    }
+    /// Actor sprites. Character and NPC have one (the character may carry a pet after the comma); a monster group has
+    /// one per monster.
+    pub fn sprites(&self) -> Vec<ScaledSprite> {
+        self.fields.get(6).map(|s| s.split(',').filter_map(ScaledSprite::read).collect()).unwrap_or_default()
+    }
+    pub fn sprite(&self) -> Option<ScaledSprite> {
+        self.sprites().into_iter().next()
+    }
+    /// Gender (0 or 1), for character and NPC.
+    pub fn gender(&self) -> Option<u8> {
+        match self.kind()? {
+            ActorKind::Character { .. } | ActorKind::Npc => field(&self.fields, 7),
+            _ => None,
+        }
+    }
+    /// The three colors (hexadecimal in the protocol), when the kind has them.
+    pub fn colors(&self) -> Option<[Color; 3]> {
+        let i = match self.kind()? {
+            ActorKind::Character { .. } => 9,
+            ActorKind::Npc => 8,
+            ActorKind::Merchant => 7,
+            _ => return None,
+        };
+        let c = |k: usize| Color::from_hex(self.fields.get(k)?.trim());
+        Some([c(i)?, c(i + 1)?, c(i + 2)?])
+    }
+    /// Accessory looks: weapon, hat, cape, pet, shield (item numbers in hexadecimal; empty = none). Living items may
+    /// carry `number~kind~look`: only the number is kept.
+    pub fn accessories(&self) -> Vec<Option<u32>> {
+        let i = match self.kind() {
+            Some(ActorKind::Character { .. }) => 12,
+            Some(ActorKind::Npc) => 11,
+            Some(ActorKind::Merchant) => 10,
+            _ => return Vec::new(),
+        };
+        read_accessories(self.fields.get(i).map_or("", String::as_str))
+    }
+    /// Mount (mounted character): the field as it came, empty when on foot.
+    pub fn mount(&self) -> Option<&str> {
+        match self.kind()? {
+            ActorKind::Character { .. } => {
+                self.fields.get(self.fields.len().checked_sub(3)?).map(String::as_str).filter(|s| !s.is_empty())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn read(s: &str) -> Self {
+        Actor { fields: s.split(';').map(str::to_owned).collect() }
+    }
+
+    pub fn write(&self) -> String {
+        self.fields.join(";")
+    }
+
+    /// Builds a character in the field order the server uses (for fake servers and tests).
+    #[allow(clippy::too_many_arguments)]
+    pub fn character(
+        id: i64,
+        name: &str,
+        breed: u16,
+        gender: u8,
+        cell: CellId,
+        direction: u8,
+        sprite: SpriteId,
+        colors: [Color; 3],
+        accessories: &[Option<u32>],
+    ) -> Self {
+        let fields = vec![
+            cell.to_string(),
+            direction.to_string(),
+            "0".into(),
+            id.to_string(),
+            name.into(),
+            breed.to_string(),
+            format!("{sprite}^100"),
+            gender.to_string(),
+            "0,0,0,0".into(),
+            colors[0].hexadecimal(),
+            colors[1].hexadecimal(),
+            colors[2].hexadecimal(),
+            write_accessories(accessories),
+            "0".into(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            "0".into(),
+            String::new(),
+            "0".into(),
+            String::new(),
+        ];
+        Actor { fields }
+    }
+
+    /// Builds an NPC (for fake servers and tests).
+    pub fn npc(id: i64, model: u32, cell: CellId, direction: u8, sprite: SpriteId) -> Self {
+        let fields = vec![
+            cell.to_string(),
+            direction.to_string(),
+            "0".into(),
+            id.to_string(),
+            model.to_string(),
+            "-4".into(),
+            format!("{sprite}^100"),
+            "0".into(),
+            "-1".into(),
+            "-1".into(),
+            "-1".into(),
+            ",,,,".into(),
+            String::new(),
+            "0".into(),
+        ];
+        Actor { fields }
+    }
+
+    /// Builds a monster group (for fake servers and tests).
+    pub fn monster_group(id: i64, cell: CellId, direction: u8, monsters: &[(u32, SpriteId, u32)]) -> Self {
+        let list = |f: &dyn Fn(&(u32, SpriteId, u32)) -> String| monsters.iter().map(f).collect::<Vec<_>>().join(",");
+        let mut fields = vec![
+            cell.to_string(),
+            direction.to_string(),
+            "0".into(),
+            id.to_string(),
+            list(&|m| m.0.to_string()),
+            "-3".into(),
+            list(&|m| format!("{}^100", m.1)),
+            list(&|m| m.2.to_string()),
+        ];
+        for _ in monsters {
+            fields.push("-1,-1,-1".into());
+            fields.push("0,0,0,0".into());
+        }
+        fields.push(String::new());
+        Actor { fields }
+    }
+}
+
+/// Reads the accessory look list (`weapon,hat,cape,pet,shield` in hexadecimal).
+pub fn read_accessories(s: &str) -> Vec<Option<u32>> {
+    if s.is_empty() {
+        return Vec::new();
+    }
+    s.split(',')
+        .map(|a| {
+            let number = a.split('~').next().unwrap_or("");
+            u32::from_str_radix(number.trim(), 16).ok()
+        })
+        .collect()
+}
+
+pub fn write_accessories(a: &[Option<u32>]) -> String {
+    let mut v: Vec<String> = a.iter().map(|x| x.map(|n| format!("{n:x}")).unwrap_or_default()).collect();
+    while v.len() < 5 {
+        v.push(String::new());
+    }
+    v.join(",")
+}
+
+/// A `GM` item: enters (`+`), changes (`~`) or leaves (`-id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActorChange {
+    Enter(Actor),
+    Change(Actor),
+    Leave(i64),
+    /// Item that does not start with `+`, `~` or `-number` (or is empty): kept as it came.
+    Raw(String),
+}
+
+impl ActorChange {
+    pub fn read(s: &str) -> Self {
+        if let Some(r) = s.strip_prefix('+') {
+            ActorChange::Enter(Actor::read(r))
+        } else if let Some(r) = s.strip_prefix('~') {
+            ActorChange::Change(Actor::read(r))
+        } else if let Some(id) = s.strip_prefix('-').and_then(|r| r.parse().ok()) {
+            ActorChange::Leave(id)
+        } else {
+            ActorChange::Raw(s.to_owned())
+        }
+    }
+
+    pub fn write(&self) -> String {
+        match self {
+            ActorChange::Enter(a) => format!("+{}", a.write()),
+            ActorChange::Change(a) => format!("~{}", a.write()),
+            ActorChange::Leave(id) => format!("-{id}"),
+            ActorChange::Raw(s) => s.clone(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- objects (GDF, GDO)
+
+/// State of the interactive object of a cell (`GDF|cell;state;interactive`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractiveState {
+    pub cell: CellId,
+    /// Frame or animation state of the object.
+    pub state: u32,
+    /// Whether it can be used now; none when the field did not come.
+    pub interactive: Option<bool>,
+}
+
+impl InteractiveState {
+    pub fn read(s: &str) -> Option<Self> {
+        let c: Vec<&str> = s.split(';').collect();
+        Some(InteractiveState {
+            cell: c.first()?.parse().ok()?,
+            state: c.get(1)?.parse().ok()?,
+            interactive: c.get(2).map(|x| *x == "1"),
+        })
+    }
+    pub fn write(&self) -> String {
+        match self.interactive {
+            Some(i) => format!("{};{};{}", self.cell, self.state, u8::from(i)),
+            None => format!("{};{}", self.cell, self.state),
+        }
+    }
+}
+
+/// Object placed on the ground or removed (`GDO+cell;item;extra` or `GDO-cell`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundObject {
+    /// True for `+` (placed), false for `-` (removed).
+    pub placed: bool,
+    pub cell: CellId,
+    /// Fields after the cell (item model and an extra number), as they came.
+    pub rest: Vec<String>,
+}
+
+impl GroundObject {
+    pub fn model(&self) -> Option<u32> {
+        field(&self.rest, 0)
+    }
+}
+
+// ---------------------------------------------------------------- stats (As)
+
+/// Character stats (`As`): groups separated by `|`, values by `,`. The groups stay as they came; the methods read the
+/// ones the minimal UI uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stats {
+    pub groups: Vec<String>,
+}
+
+/// Indices of the `As` groups (see specification 11).
+mod group {
+    pub const EXPERIENCE: usize = 0;
+    pub const KAMAS: usize = 1;
+    pub const CAPITAL: usize = 2;
+    pub const SPELL_POINTS: usize = 3;
+    pub const LIFE: usize = 5;
+    pub const ENERGY: usize = 6;
+    pub const INITIATIVE: usize = 7;
+    pub const PROSPECTING: usize = 8;
+    pub const AP: usize = 9;
+    pub const MP: usize = 10;
+    pub const STRENGTH: usize = 11;
+}
+
+/// A stat in parts: base, equipment, gifts, effects and (when present) total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stat {
+    pub base: i64,
+    pub equipment: i64,
+    pub gifts: i64,
+    pub effects: i64,
+    pub total: Option<i64>,
+}
+
+impl Stat {
+    /// Total: the field when present; otherwise the sum of the parts.
+    pub fn value(&self) -> i64 {
+        self.total.unwrap_or(self.base + self.equipment + self.gifts + self.effects)
+    }
+}
+
+impl Stats {
+    pub fn read(s: &str) -> Self {
+        Stats { groups: s.split('|').map(str::to_owned).collect() }
+    }
+    pub fn write(&self) -> String {
+        self.groups.join("|")
+    }
+    fn numbers(&self, g: usize) -> Vec<i64> {
+        self.groups.get(g).map(|x| x.split(',').filter_map(|n| n.trim().parse().ok()).collect()).unwrap_or_default()
+    }
+    fn one(&self, g: usize) -> Option<i64> {
+        self.numbers(g).first().copied()
+    }
+    /// Experience: current, level minimum, next level minimum.
+    pub fn experience(&self) -> Option<(i64, i64, i64)> {
+        let n = self.numbers(group::EXPERIENCE);
+        Some((*n.first()?, *n.get(1)?, *n.get(2)?))
+    }
+    pub fn kamas(&self) -> Option<i64> {
+        self.one(group::KAMAS)
+    }
+    pub fn capital(&self) -> Option<i64> {
+        self.one(group::CAPITAL)
+    }
+    pub fn spell_points(&self) -> Option<i64> {
+        self.one(group::SPELL_POINTS)
+    }
+    /// Current and maximum life.
+    pub fn life(&self) -> Option<(i64, i64)> {
+        let n = self.numbers(group::LIFE);
+        Some((*n.first()?, *n.get(1)?))
+    }
+    pub fn energy(&self) -> Option<(i64, i64)> {
+        let n = self.numbers(group::ENERGY);
+        Some((*n.first()?, *n.get(1)?))
+    }
+    pub fn initiative(&self) -> Option<i64> {
+        self.one(group::INITIATIVE)
+    }
+    pub fn prospecting(&self) -> Option<i64> {
+        self.one(group::PROSPECTING)
+    }
+    fn stat(&self, g: usize) -> Option<Stat> {
+        let n = self.numbers(g);
+        Some(Stat {
+            base: *n.first()?,
+            equipment: *n.get(1)?,
+            gifts: *n.get(2)?,
+            effects: *n.get(3)?,
+            total: n.get(4).copied(),
+        })
+    }
+    pub fn ap(&self) -> Option<Stat> {
+        self.stat(group::AP)
+    }
+    pub fn mp(&self) -> Option<Stat> {
+        self.stat(group::MP)
+    }
+    /// Strength, vitality, wisdom, chance, agility, intelligence (in this order, from group 11 on).
+    pub fn traits(&self) -> Vec<Stat> {
+        (0..6).filter_map(|k| self.stat(group::STRENGTH + k)).collect()
+    }
+
+    /// Builds minimal stats (for fake servers and tests): experience, kamas, capital, spell points, neutral alignment,
+    /// life, energy, initiative, prospecting, AP, MP and six characteristics.
+    pub fn minimal(life: (i64, i64), ap: i64, mp: i64, kamas: i64) -> Self {
+        let mut g = vec![
+            "0,0,110".to_owned(),
+            kamas.to_string(),
+            "0".into(),
+            "0".into(),
+            "0~0,0,0,0,0,0".into(),
+            format!("{},{}", life.0, life.1),
+            "10000,10000".into(),
+            "100".into(),
+            "100".into(),
+            format!("{ap},0,0,0,{ap}"),
+            format!("{mp},0,0,0,{mp}"),
+        ];
+        for _ in 0..6 {
+            g.push("0,0,0,0".into());
+        }
+        Stats { groups: g }
+    }
+}
+
+// ---------------------------------------------------------------- spells (SL)
+
+/// A spell the character knows (`id~level~position`, position in hexadecimal; outside the bar the server uses a high
+/// number).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearnedSpell {
+    pub id: u32,
+    pub level: u8,
+    /// Position on the bar (1 to 30) as it came, in hexadecimal.
+    pub position: String,
+}
+
+impl LearnedSpell {
+    /// Position on the bar, if it is on it (1 to 30).
+    pub fn in_bar(&self) -> Option<u8> {
+        u8::from_str_radix(&self.position, 16).ok().filter(|p| (1..=30).contains(p))
+    }
+    pub fn read(s: &str) -> Option<Self> {
+        let mut c = s.split('~');
+        Some(LearnedSpell {
+            id: c.next()?.parse().ok()?,
+            level: c.next()?.parse().ok()?,
+            position: c.next().unwrap_or("").to_owned(),
+        })
+    }
+    pub fn write(&self) -> String {
+        format!("{}~{}~{}", self.id, self.level, self.position)
+    }
+}
+
+// ---------------------------------------------------------------- info and chat
+
+/// Chat message (`cMK<channel>|<id>|<name>|<text>[|<extra>]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    /// Channel: empty for the map channel; one symbol for the others (group, guild, trade...).
+    pub channel: String,
+    pub id: i64,
+    pub name: String,
+    pub text: String,
+    /// Fields after the text (mentioned objects), as they came.
+    pub extra: Vec<String>,
+}
+
+impl ChatMessage {
+    pub fn read(r: &str) -> Option<Self> {
+        let (channel, rest) = r.split_once('|')?;
+        let mut c = rest.splitn(4, '|');
+        let id = c.next()?.parse().ok()?;
+        let name = c.next()?.to_owned();
+        let text = c.next()?.to_owned();
+        let extra = c.next().map(|e| e.split('|').map(str::to_owned).collect()).unwrap_or_default();
+        Some(ChatMessage { channel: channel.to_owned(), id, name, text, extra })
+    }
+    pub fn write(&self) -> String {
+        let mut s = format!("cMK{}|{}|{}|{}", self.channel, self.id, self.name, self.text);
+        for e in &self.extra {
+            s.push('|');
+            s.push_str(e);
+        }
+        s
+    }
+}

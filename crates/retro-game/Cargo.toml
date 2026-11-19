@@ -1,0 +1,16 @@
+[package]
+name = "retro-game"
+description = "Windowless, deterministic client core: grid and pathfinding, line of sight, game state, animations, scene, software compositor, sound choice, minimal UI, player texts and synthetic data pack."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+retro-data = { path = "../retro-data" }
+serde_json = "1"
+font8x8 = "0.3"
+
+[lints]
+workspace = true

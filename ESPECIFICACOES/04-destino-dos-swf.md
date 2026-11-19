@@ -9,15 +9,15 @@ repositório; o código que estava dentro dos SWF vira comportamento do motor, e
 
 | Formato | Para | Especificação | Leitor em Rust |
 |---|---|---|---|
-| `idioma-1` (JSON) | arquivos de idioma | `02-idioma.md` | `retro_dados::destino::idioma_de_json` |
-| mapa claro (texto) | mapas | `03-mapa.md` | `retro_dados::destino::MapaClaro::ler` |
-| `folha-2` (pasta: `folha.json` + páginas PNG + máscaras) | **toda a arte**: figuras, itens, ilustrações, feitiços, gráficos de mapa, interface, arte do programa | `05-figura.md` | `retro_dados::folha::FolhaDeQuadros` (PNG: `retro_dados::png`) |
-| `sons-1` (MP3 como veio + `sons/sons.json`) | músicas e efeitos sonoros | `07-sons.md` | `retro_dados::som::IndiceDeSons` |
-| peças do mapa (calculadas) + folhas de `graficos-de-mapa/` | desenhar um mapa | `08-graficos-de-mapa.md` | `retro_dados::grafico_de_mapa` |
-| `efeito-1` (`efeito.json` ao lado da folha) | feitiços, auras, cinemáticas | `09-efeitos.md` | `retro_dados::efeito::Efeito` |
-| `leiaute-1` (um JSON por tela) | moldes de tela do programa | `10-interface-e-leiautes.md` | `retro_dados::leiaute::Leiaute` |
-| `documento-1` (JSON) | documentos e tutoriais | `10-interface-e-leiautes.md` | `retro_dados::destino::documento_de_json` |
-| índice `pacote-1` | o pacote inteiro | `06-pacote-de-dados.md` | `retro_dados::pacote::Pacote` |
+| `idioma-1` (JSON) | arquivos de idioma | `02-idioma.md` | `retro_data::destination::lang_from_json` |
+| mapa claro (texto) | mapas | `03-mapa.md` | `retro_data::destination::PlainMap::read` |
+| `folha-2` (pasta: `folha.json` + páginas PNG + máscaras) | **toda a arte**: figuras, itens, ilustrações, feitiços, gráficos de mapa, interface, arte do programa | `05-figura.md` | `retro_data::sheet::FrameSheet` (PNG: `retro_data::png`) |
+| `sons-1` (MP3 como veio + `sons/sons.json`) | músicas e efeitos sonoros | `07-sons.md` | `retro_data::sound::SoundIndex` |
+| peças do mapa (calculadas) + folhas de `graficos-de-mapa/` | desenhar um mapa | `08-graficos-de-mapa.md` | `retro_data::map_graphics` |
+| `efeito-1` (`efeito.json` ao lado da folha) | feitiços, auras, cinemáticas | `09-efeitos.md` | `retro_data::effect::Effect` |
+| `leiaute-1` (um JSON por tela) | moldes de tela do programa | `10-interface-e-leiautes.md` | `retro_data::layout::Layout` |
+| `documento-1` (JSON) | documentos e tutoriais | `10-interface-e-leiautes.md` | `retro_data::destination::document_from_json` |
+| índice `pacote-1` | o pacote inteiro | `06-pacote-de-dados.md` | `retro_data::pack::DataPack` |
 
 ## Mapa claro
 

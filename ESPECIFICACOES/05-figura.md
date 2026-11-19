@@ -1,8 +1,8 @@
 # 05 — Folha de quadros (`folha-2`): o formato de toda a arte convertida
 
 Toda arte do cliente (figuras, itens, ilustrações, feitiços, gráficos de mapa, interface) vira uma **pasta de folha**.
-Leitor: `retro_dados::folha::FolhaDeQuadros` (`folha-2`). O formato antigo (`folha.json` com `base.png` e
-`mascara.png` únicos, sem campo `formato`) continua lido por `retro_dados::destino::Folha`, só por compatibilidade.
+Leitor: `retro_data::sheet::FrameSheet` (`folha-2`). O formato antigo (`folha.json` com `base.png` e
+`mascara.png` únicos, sem campo `formato`) continua lido por `retro_data::destination::Sheet`, só por compatibilidade.
 
 ## Arquivos
 
@@ -70,7 +70,7 @@ Como o conversor chega a uma âncora exata (e por que a de antes errava):
 
 O programa pinta peças pelas cores do personagem (casas 1 a 5; 1 a 3 são as cores escolhidas pelo jogador, dedução).
 O conversor faz uma segunda cópia do arquivo em que cada peça pintável vira a cor-chave chapada da sua casa; onde as
-duas versões diferem, o ponto vai para a máscara. Leitura: `casa_do_ponto` (cor-chave mais próxima, tolerância 96).
+duas versões diferem, o ponto vai para a máscara. Leitura: `point_slot` (cor-chave mais próxima, tolerância 96).
 A regra exata de mistura da cor com o desenho **ainda não foi conferida** com o cliente aberto (a prévia multiplica).
 
 ## Eventos por quadro

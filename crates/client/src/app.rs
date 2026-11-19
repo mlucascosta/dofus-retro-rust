@@ -1,0 +1,175 @@
+//! The windowless application: ties together UI, game state, resources, network and sound. The windowed shell only
+//! calls [`App::step`], [`App::event`] and [`App::frame`]; the tests do the same, without a window.
+
+use crate::net::{Connection, Incoming};
+use retro_data::destination::PlainMap;
+use retro_data::png::Image;
+use retro_game::compositor::{CpuCompositor, Painter};
+use retro_game::resources::Resources;
+use retro_game::sound::SoundCommand;
+use retro_game::state::{GameState, Output};
+use retro_game::texts;
+use retro_game::ui::{Event, Request, Ui};
+
+/// Who plays sound (the shell with audio); without the `sound` feature, nobody.
+pub trait SoundPlayer {
+    fn play(&mut self, c: &SoundCommand);
+}
+
+/// Keeps the commands (for tests and for running without audio).
+#[derive(Default)]
+pub struct SilentPlayer {
+    pub heard: Vec<SoundCommand>,
+}
+
+impl SoundPlayer for SilentPlayer {
+    fn play(&mut self, c: &SoundCommand) {
+        if self.heard.len() < 10_000 {
+            self.heard.push(c.clone());
+        }
+    }
+}
+
+pub struct App {
+    pub ui: Ui,
+    pub game: GameState,
+    pub resources: Option<Resources>,
+    pub login: String,
+    pub player: Box<dyn SoundPlayer>,
+    connection: Option<Connection>,
+    compositor: CpuCompositor,
+    /// Original client folder (with `data/maps`), to open maps the data pack does not have.
+    pub client_dir: Option<std::path::PathBuf>,
+}
+
+impl App {
+    pub fn new(resources: Option<Resources>, login: String, player: Box<dyn SoundPlayer>) -> Self {
+        App {
+            ui: Ui::new(resources.as_ref()),
+            game: GameState::new(0x5eed),
+            resources,
+            login,
+            player,
+            connection: None,
+            compositor: CpuCompositor::default(),
+            client_dir: None,
+        }
+    }
+
+    fn notify(&mut self, t: impl Into<String>) {
+        self.ui.notice = Some(t.into());
+    }
+
+    fn run(&mut self, requests: Vec<Request>) {
+        let mut queue = std::collections::VecDeque::from(requests);
+        while let Some(p) = queue.pop_front() {
+            match p {
+                Request::ConnectLogin => {
+                    let login = self.login.clone();
+                    self.connect(&login);
+                }
+                Request::ConnectGame { host, port } => {
+                    if let Some(c) = self.connection.take() {
+                        c.close();
+                    }
+                    self.connect(&format!("{host}:{port}"));
+                }
+                Request::Send(m) => {
+                    if let Some(c) = &mut self.connection {
+                        if let Err(e) = c.send(&m) {
+                            self.notify(texts::network_error(&e));
+                        }
+                    }
+                }
+                Request::Game(Output::Send(m)) => queue.push_back(Request::Send(m)),
+                Request::Game(Output::Sound(c)) => self.player.play(&c),
+                Request::Game(Output::LoadMap { map, data, key }) => {
+                    let plain = self.open_map(map.0, &data.0, &key.0);
+                    match (plain, &self.resources) {
+                        (Some(plain), Some(rec)) => {
+                            let s = self.game.map_loaded(rec, plain);
+                            queue.extend(s.into_iter().map(Request::Game));
+                        }
+                        _ => self.notify(texts::map_not_in_pack(i64::from(map.0))),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The map from the data pack (plain) or, without it, the original file decrypted with the key.
+    fn open_map(&self, id: u32, data: &str, key: &str) -> Option<PlainMap> {
+        if let Some(m) = self.resources.as_ref().and_then(|r| r.map(id, Some(data))) {
+            return Some(m);
+        }
+        let folder = self.client_dir.as_ref()?.join("data").join("maps");
+        let prefix = format!("{id}_{data}");
+        let file = std::fs::read_dir(&folder)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix)))?;
+        let a = retro_data::map::MapFile::open(file).ok()?;
+        PlainMap::from_file(&a, key).ok()
+    }
+
+    fn connect(&mut self, address: &str) {
+        match Connection::open(address) {
+            Ok(c) => self.connection = Some(c),
+            Err(e) => self.notify(texts::could_not_connect(address, &e)),
+        }
+    }
+
+    /// Reads the network and advances the game clock.
+    pub fn step(&mut self, now_ms: u64) {
+        let mut arrivals = Vec::new();
+        if let Some(c) = &self.connection {
+            while let Ok(x) = c.arrivals.try_recv() {
+                arrivals.push(x);
+            }
+        }
+        for x in arrivals {
+            match x {
+                Incoming::Message(m) => {
+                    let p = self.ui.message(&m, &mut self.game);
+                    self.run(p);
+                }
+                Incoming::Closed(reason) => {
+                    // the login closes after sending the game address: only report it if nobody opened another connection
+                    if self.ui.screen == retro_game::ui::Screen::Game {
+                        self.notify(reason);
+                    }
+                }
+            }
+        }
+        if let Some(rec) = &mut self.resources {
+            let s = self.game.advance(rec, now_ms);
+            self.run(s.into_iter().map(Request::Game).collect());
+        }
+    }
+
+    pub fn event(&mut self, e: Event) {
+        let p = self.ui.event(e, &mut self.game);
+        self.run(p);
+    }
+
+    /// The current frame, in pixels (742 × 556).
+    pub fn frame(&mut self) -> &Image {
+        let scene = self.ui.scene(&self.game, self.resources.as_mut());
+        match &mut self.resources {
+            Some(r) => self.compositor.draw(&scene, r),
+            None => self.compositor.draw(&scene, &mut NoPages),
+        }
+    }
+}
+
+struct NoPages;
+
+impl retro_game::resources::PageSource for NoPages {
+    fn page(&mut self, _: retro_game::resources::SheetId, _: usize) -> Option<&retro_game::resources::Pages> {
+        None
+    }
+    fn keys(&self, _: retro_game::resources::SheetId) -> Vec<(u8, [u8; 3])> {
+        Vec::new()
+    }
+}

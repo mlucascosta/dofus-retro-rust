@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/retro-protocolo", "crates/retro-dados", "crates/cliente-sem-tela", "crates/conversor"]
+members = ["crates/retro-protocol", "crates/retro-data", "crates/retro-game", "crates/headless-client", "crates/converter", "crates/client"]
 
 [workspace.package]
 version = "0.1.0"

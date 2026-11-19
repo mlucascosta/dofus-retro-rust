@@ -1,6 +1,6 @@
 # 09 — Efeitos: feitiços, auras e cinemáticas
 
-Leitor: `retro_dados::efeito::Efeito` (arquivo `efeito.json`, `formato: efeito-1`) junto com a folha da mesma pasta
+Leitor: `retro_data::effect::Effect` (arquivo `efeito.json`, `formato: efeito-1`) junto com a folha da mesma pasta
 (`05-figura.md`). Conversor: perfil `feiticos` (e `interface`, para auras e cinemáticas) da ferramentas externas.
 
 ## Origem

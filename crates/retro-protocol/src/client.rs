@@ -1,0 +1,185 @@
+//! Messages the client sends.
+//!
+//! The first three login lines have no prefix (version, account, encrypted password); that is why parsing takes the
+//! phase of the conversation ([`ClientPhase`]). After that, every message has a prefix.
+
+use crate::cipher::PREFIX;
+use crate::error::ProtocolError;
+use crate::ids::*;
+use crate::path::MovePath;
+
+/// Where the client is in the conversation, to parse the lines without prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientPhase {
+    /// First line on the login: the version.
+    AwaitingVersion,
+    /// After the version: the account and then the encrypted password (`#1...`).
+    AwaitingAccount,
+    /// Everything else.
+    Normal,
+}
+
+/// Movement action number inside `GA`.
+pub const ACTION_MOVE: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientMessage {
+    /// Client version, without prefix (e.g. `1.39.8`).
+    Version(String),
+    /// Account name, without prefix.
+    Account(String),
+    /// Password already encrypted with the login key (`#1...`).
+    Password(String),
+    /// `Af`: asks for the login queue.
+    RequestQueue,
+    /// `Ax`: requests the servers where the account has characters.
+    RequestServers,
+    /// `AX<id>`: selects the game server.
+    SelectServer(ServerId),
+    /// `AT<ticket>`: hands the ticket to the game.
+    SendTicket(Ticket),
+    /// `AV`: requests the regional version.
+    RequestRegionalVersion,
+    /// `AL`: requests the character list.
+    RequestCharacters,
+    /// `AA<name>|<breed>|<gender>|<color1>|<color2>|<color3>`: creates a character (colors in decimal, -1 = none).
+    CreateCharacter { name: String, breed: BreedId, gender: Gender, colors: [Color; 3] },
+    /// `AS<id>`: selects the character.
+    SelectCharacter(CharacterId),
+    /// `GC<kind>`: creates the game (1 = normal game).
+    CreateGame(u8),
+    /// `GI`: requests the map content (who is there, objects...).
+    RequestMapContent,
+    /// `GA001<path>`: asks to walk.
+    RequestMove(MovePath),
+    /// `GKK<action>`: the action finished on the client (end of the walk animation).
+    ActionFinished(u32),
+    /// `GKE<action>|<cell>`: the action was interrupted on the cell.
+    ActionInterrupted { action: u32, cell: CellId },
+    /// `BM<channel>|<text>|`: speaks in the chat (`*` is the map channel).
+    Speak { channel: char, text: String },
+    /// `Gp<cell>`: picks the starting cell in the fight placement phase.
+    Place(CellId),
+    /// `GR1` / `GR0`: ready (or not) to start the fight.
+    Ready(bool),
+    /// `Gt`: passes the turn.
+    PassTurn,
+    /// `GA300<spell>;<cell>`: casts a spell on a cell.
+    CastSpell { spell: u32, cell: CellId },
+    /// `ping`.
+    Ping,
+    /// Any other line, kept whole.
+    Unknown(String),
+}
+
+fn num<T: std::str::FromStr>(text: &str, field: &str, name: &str) -> Result<T, ProtocolError> {
+    field.parse().map_err(|_| ProtocolError::malformed(text, format!("{name} is not a number: {field:?}")))
+}
+
+impl ClientMessage {
+    pub fn read(t: &str, phase: ClientPhase) -> Result<Self, ProtocolError> {
+        use ClientMessage as M;
+        match phase {
+            ClientPhase::AwaitingVersion => return Ok(M::Version(t.to_owned())),
+            ClientPhase::AwaitingAccount => {
+                return Ok(if t.starts_with(PREFIX) { M::Password(t.to_owned()) } else { M::Account(t.to_owned()) });
+            }
+            ClientPhase::Normal => {}
+        }
+        let m = if t == "Af" {
+            M::RequestQueue
+        } else if t == "Ax" {
+            M::RequestServers
+        } else if let Some(r) = t.strip_prefix("AX") {
+            M::SelectServer(num(t, r, "server")?)
+        } else if let Some(r) = t.strip_prefix("AT") {
+            M::SendTicket(Ticket(r.to_owned()))
+        } else if t == "AV" {
+            M::RequestRegionalVersion
+        } else if t == "AL" {
+            M::RequestCharacters
+        } else if let Some(r) = t.strip_prefix("AA") {
+            let c: Vec<&str> = r.split('|').collect();
+            if c.len() != 6 {
+                return Err(ProtocolError::malformed(t, "AA needs 6 fields"));
+            }
+            let color = |s: &str| Color::from_decimal(s).ok_or_else(|| ProtocolError::malformed(t, "invalid color"));
+            let gender: u8 = num(t, c[2], "gender")?;
+            M::CreateCharacter {
+                name: c[0].to_owned(),
+                breed: num(t, c[1], "breed")?,
+                gender: Gender::from_number(gender)
+                    .ok_or_else(|| ProtocolError::malformed(t, "gender outside 0 and 1"))?,
+                colors: [color(c[3])?, color(c[4])?, color(c[5])?],
+            }
+        } else if let Some(r) = t.strip_prefix("AS") {
+            M::SelectCharacter(num(t, r, "character")?)
+        } else if let Some(r) = t.strip_prefix("GC") {
+            M::CreateGame(num(t, r, "kind")?)
+        } else if t == "GI" {
+            M::RequestMapContent
+        } else if let Some(r) = t.strip_prefix("GA001") {
+            M::RequestMove(MovePath::read(r)?)
+        } else if let Some(r) = t.strip_prefix("GKK") {
+            M::ActionFinished(num(t, r, "action")?)
+        } else if let Some(r) = t.strip_prefix("GKE") {
+            let (a, c) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "GKE without cell"))?;
+            M::ActionInterrupted { action: num(t, a, "action")?, cell: num(t, c, "cell")? }
+        } else if let Some(r) = t.strip_prefix("BM") {
+            let mut cs = r.chars();
+            let channel = cs.next().ok_or_else(|| ProtocolError::malformed(t, "BM without channel"))?;
+            let rest = cs.as_str().strip_prefix('|').ok_or_else(|| ProtocolError::malformed(t, "BM without |"))?;
+            M::Speak { channel, text: rest.strip_suffix('|').unwrap_or(rest).to_owned() }
+        } else if let Some(r) = t.strip_prefix("Gp") {
+            M::Place(num(t, r, "cell")?)
+        } else if t == "GR1" || t == "GR0" {
+            M::Ready(t == "GR1")
+        } else if t == "Gt" {
+            M::PassTurn
+        } else if let Some(r) = t.strip_prefix("GA300") {
+            let (f, c) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA300 without cell"))?;
+            M::CastSpell { spell: num(t, f, "spell")?, cell: num(t, c, "cell")? }
+        } else if t == "ping" {
+            M::Ping
+        } else {
+            M::Unknown(t.to_owned())
+        };
+        Ok(m)
+    }
+
+    /// The message line (without the `\n` and the zero byte; see [`crate::frame::client_frame`]).
+    pub fn write(&self) -> String {
+        use ClientMessage as M;
+        match self {
+            M::Version(v) => v.clone(),
+            M::Account(c) => c.clone(),
+            M::Password(s) => s.clone(),
+            M::RequestQueue => "Af".to_owned(),
+            M::RequestServers => "Ax".to_owned(),
+            M::SelectServer(s) => format!("AX{s}"),
+            M::SendTicket(b) => format!("AT{}", b.0),
+            M::RequestRegionalVersion => "AV".to_owned(),
+            M::RequestCharacters => "AL".to_owned(),
+            M::CreateCharacter { name, breed, gender, colors } => format!(
+                "AA{name}|{breed}|{}|{}|{}|{}",
+                gender.number(),
+                colors[0].decimal(),
+                colors[1].decimal(),
+                colors[2].decimal()
+            ),
+            M::SelectCharacter(id) => format!("AS{id}"),
+            M::CreateGame(t) => format!("GC{t}"),
+            M::RequestMapContent => "GI".to_owned(),
+            M::RequestMove(c) => format!("GA001{c}"),
+            M::ActionFinished(a) => format!("GKK{a}"),
+            M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
+            M::Speak { channel, text } => format!("BM{channel}|{text}|"),
+            M::Place(c) => format!("Gp{c}"),
+            M::Ready(p) => format!("GR{}", u8::from(*p)),
+            M::PassTurn => "Gt".to_owned(),
+            M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
+            M::Ping => "ping".to_owned(),
+            M::Unknown(t) => t.clone(),
+        }
+    }
+}

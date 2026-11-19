@@ -1,0 +1,188 @@
+//! The scene: **the drawing contract** between the game and whoever draws (`ESPECIFICACOES/13-cena-e-desenho.md`).
+//!
+//! The core builds a [`Scene`] — ordered list of pieces (crop of a sheet page, position, anchor, signed scale =
+//! flip, rotation, colors per slot, transparency), rectangles and texts. Whoever draws (this crate's software
+//! compositor, a light window, or another shell) only needs the scene and the sheet pages; it knows nothing about
+//! maps, actors or animations.
+
+use crate::grid::Grid;
+use crate::resources::{Resources, SheetId};
+use retro_data::destination::PlainMap;
+use retro_data::map_graphics::{map_pieces, MapLayer};
+
+/// A sheet piece to draw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub sheet: SheetId,
+    pub page: usize,
+    /// Crop on the page (x, y, width, height), in sheet pixels.
+    pub crop: (u32, u32, u32, u32),
+    /// Crop point (sheet pixels) that sits over the origin.
+    pub anchor: (f32, f32),
+    /// Sheet pixels per scene pixel.
+    pub zoom: f32,
+    /// Origin in the scene, in scene pixels.
+    pub x: f32,
+    pub y: f32,
+    /// Horizontal and vertical scale; negative = flip.
+    pub scale: (f32, f32),
+    /// Rotation in quarter turns, clockwise, after the scale.
+    pub rotation: u8,
+    /// Color of each slot (1 to 5; index 0 = slot 1), when the piece is painted through the mask.
+    pub colors: Option<[Option<u32>; 5]>,
+    /// Opacity from 0 to 1.
+    pub alpha: f32,
+}
+
+/// Scene item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Drawing {
+    Piece(Piece),
+    /// Filled rectangle (RGBA).
+    Rect {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: [u8; 4],
+    },
+    /// Text in an 8 × 8 bitmap font (integer scale).
+    Text {
+        x: f32,
+        y: f32,
+        text: String,
+        color: [u8; 4],
+        scale: u32,
+    },
+}
+
+/// Drawing order: layer, then depth, then insertion order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DrawOrder {
+    pub layer: u8,
+    pub depth: i64,
+}
+
+/// Drawing layers. Actors and map layer-2 objects share the `WORLD` layer, sorted by depth.
+pub mod layer {
+    pub const BACKGROUND: u8 = 0;
+    pub const GROUND: u8 = 1;
+    pub const OBJECT1: u8 = 2;
+    pub const WORLD: u8 = 3;
+    pub const OVERLAY: u8 = 4;
+    pub const UI: u8 = 10;
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Scene {
+    pub width: u32,
+    pub height: u32,
+    pub background: [u8; 4],
+    items: Vec<(DrawOrder, usize, Drawing)>,
+}
+
+impl Scene {
+    pub fn new(width: u32, height: u32, background: [u8; 4]) -> Self {
+        Scene { width, height, background, items: Vec::new() }
+    }
+
+    pub fn push(&mut self, order: DrawOrder, d: Drawing) {
+        let n = self.items.len();
+        self.items.push((order, n, d));
+    }
+
+    /// The items in drawing order (the first one is at the bottom).
+    pub fn items(&self) -> Vec<(&DrawOrder, &Drawing)> {
+        let mut v: Vec<&(DrawOrder, usize, Drawing)> = self.items.iter().collect();
+        v.sort_by_key(|(o, n, _)| (*o, *n));
+        v.into_iter().map(|(o, _, d)| (o, d)).collect()
+    }
+
+    pub fn count(&self) -> usize {
+        self.items.len()
+    }
+}
+
+/// Protocol colors (three slots) → the five slots of the piece.
+pub fn slot_colors(c: &[retro_protocol::ids::Color; 3]) -> Option<[Option<u32>; 5]> {
+    if c.iter().all(|x| x.0.is_none()) {
+        return None;
+    }
+    Some([c[0].0, c[1].0, c[2].0, None, None])
+}
+
+/// Puts the whole map in the scene (background, ground, objects 1 and 2) at instant `now_ms`, with the map origin at
+/// (`dx`, `dy`). Rules in `08-graficos-de-mapa.md`; animated ones move with time, with a random start frame when the
+/// animation is marked `aleatorio`. Returns how many pieces found no graphic.
+pub fn for_map(
+    scene: &mut Scene,
+    rec: &mut Resources,
+    map: &PlainMap,
+    now_ms: u64,
+    seed: u64,
+    offset: (f32, f32),
+) -> usize {
+    let mut missing = 0;
+    for p in map_pieces(map) {
+        let Some((sheet, anim)) = rec.map_graphics(&p) else {
+            missing += 1;
+            continue;
+        };
+        let (n, fps, random) = {
+            let f = rec.sheet(sheet);
+            let a = &f.animations[anim];
+            (a.frames.len(), f.frames_per_second, a.random)
+        };
+        let frame = match p.fixed_frame {
+            Some(q) => (q as usize).min(n.saturating_sub(1)),
+            None if n > 1 => {
+                let start = if random { crate::animation::random_frame(seed, p.cell, p.number, n) } else { 0 };
+                let fps = if fps > 0.0 { fps } else { 12.0 };
+                (start + (now_ms as f64 * fps / 1000.0) as usize) % n
+            }
+            None => 0,
+        };
+        let Some(mut piece) = rec.piece(sheet, anim, frame) else {
+            missing += 1;
+            continue;
+        };
+        piece.x = p.x + offset.0;
+        piece.y = p.y + offset.1;
+        piece.scale = p.scale;
+        piece.rotation = p.rotation;
+        let order = match p.layer {
+            MapLayer::Background => DrawOrder { layer: layer::BACKGROUND, depth: 0 },
+            MapLayer::Ground => DrawOrder { layer: layer::GROUND, depth: p.depth as i64 },
+            MapLayer::Object1 => DrawOrder { layer: layer::OBJECT1, depth: p.depth as i64 },
+            MapLayer::Object2 => DrawOrder { layer: layer::WORLD, depth: p.depth as i64 },
+        };
+        scene.push(order, Drawing::Piece(piece));
+    }
+    missing
+}
+
+/// Depth of an actor on cell `c`: in front of object 2 of the same cell (which uses `c × 100`).
+pub fn actor_depth(c: i32) -> i64 {
+    i64::from(c) * 100 + 50
+}
+
+/// Highlight diamond on a cell (cursor, path), as two thin rectangles do not work: diamond points.
+pub fn by_diamond(scene: &mut Scene, grid: &Grid, c: i32, color: [u8; 4], offset: (f32, f32)) {
+    let (cx, cy) = grid.center(c);
+    let (cx, cy) = (cx + offset.0, cy + offset.1);
+    for i in 0..27 {
+        let t = i as f32 / 26.0;
+        let (w, h) = (26.5, 13.5);
+        for (px, py) in [
+            (cx - w + t * w, cy - t * h),
+            (cx + t * w, cy - h + t * h),
+            (cx + w - t * w, cy + t * h),
+            (cx - t * w, cy + h - t * h),
+        ] {
+            scene.push(
+                DrawOrder { layer: layer::OBJECT1, depth: i64::MAX },
+                Drawing::Rect { x: px - 1.0, y: py - 1.0, width: 2.0, height: 2.0, color },
+            );
+        }
+    }
+}

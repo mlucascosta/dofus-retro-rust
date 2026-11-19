@@ -1,0 +1,12 @@
+[package]
+name = "retro-protocol"
+description = "Dofus Retro 1.39.8 network protocol (login and game): framing, password cipher, typed messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

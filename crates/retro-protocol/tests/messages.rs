@@ -1,0 +1,174 @@
+//! Round trip of the typed messages, with hand-built protocol texts (synthetic data).
+
+use retro_protocol::ids::*;
+use retro_protocol::path::MovePath;
+use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter, ServerStatus};
+use retro_protocol::{ClientMessage as C, ClientPhase, ServerMessage as S};
+
+fn server_back(text: &str) -> S {
+    let m = S::read(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assert_eq!(m.write(), text, "write(read(x)) != x");
+    assert_eq!(S::read(&m.write()).unwrap(), m);
+    m
+}
+
+#[test]
+fn server_login() {
+    assert_eq!(server_back("HCqwertyuiopasdfghjklzxcvbnmqwert"), S::LoginKey("qwertyuiopasdfghjklzxcvbnmqwert".into()));
+    assert_eq!(server_back("AlK1"), S::AccountAccepted { moderator: true });
+    assert_eq!(server_back("AlEf"), S::AccountRefused { reason: 'f', detail: String::new() });
+    assert_eq!(server_back("AlEk1|2|3"), S::AccountRefused { reason: 'k', detail: "1|2|3".into() });
+    assert_eq!(server_back("Adfulano"), S::Nickname("fulano".into()));
+    assert_eq!(server_back("Ac0"), S::Community(0));
+    assert_eq!(
+        server_back("AH601;1;110;1|602;0;110;0"),
+        S::ServerStatuses(vec![
+            ServerStatus { id: ServerId(601), state: 1, completeness: 110, can_enter: true },
+            ServerStatus { id: ServerId(602), state: 0, completeness: 110, can_enter: false },
+        ])
+    );
+    assert_eq!(server_back("AQpergunta+secreta"), S::SecretQuestion("pergunta+secreta".into()));
+    assert_eq!(
+        server_back("Af0|0|0|1|-1"),
+        S::Queue(vec!["0".into(), "0".into(), "0".into(), "1".into(), "-1".into()])
+    );
+    assert_eq!(
+        server_back("AxK31536000000|601,2"),
+        S::AccountServers { subscription_ms: 31536000000, servers: vec![(ServerId(601), 2)] }
+    );
+    assert_eq!(server_back("AxK0"), S::AccountServers { subscription_ms: 0, servers: vec![] });
+    assert_eq!(
+        server_back("AYK127.0.0.1:5555;b1lh3t3"),
+        S::GameAddress { host: "127.0.0.1".into(), port: 5555, ticket: Ticket("b1lh3t3".into()) }
+    );
+    assert_eq!(server_back("AXEd"), S::ServerRefused("d".into()));
+}
+
+#[test]
+fn server_characters() {
+    assert_eq!(server_back("HG"), S::GameHello);
+    assert_eq!(server_back("ATK0"), S::TicketAccepted("0".into()));
+    assert_eq!(server_back("ATE"), S::TicketRefused);
+    assert_eq!(server_back("AV0"), S::RegionalVersion("0".into()));
+    assert_eq!(server_back("ALK86400000|0"), S::CharacterList { subscription_ms: 86400000, characters: vec![] });
+    let list = server_back("ALK86400000|2|7;Teste;1;80;-1;ff00aa;-1;,,,,;0;601;0|9;Outro;200;91;1;2;3;a,b;1;601;1;4");
+    match list {
+        S::CharacterList { characters, .. } => {
+            assert_eq!(
+                characters[0],
+                CharacterSummary {
+                    id: CharacterId(7),
+                    name: "Teste".into(),
+                    level: 1,
+                    sprite: SpriteId(80),
+                    colors: [Color(None), Color(Some(0xff00aa)), Color(None)],
+                    equipment: ",,,,".into(),
+                    merchant: false,
+                    server: ServerId(601),
+                    rest: vec!["0".into()],
+                }
+            );
+            assert_eq!(characters[1].rest, vec!["1".to_string(), "4".to_string()]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(server_back("AAK"), S::CreationAccepted);
+    assert_eq!(server_back("AAEa"), S::CreationRefused(CreationRefusal::NameTaken));
+    assert_eq!(server_back("AAEF"), S::CreationRefused(CreationRefusal::Failed));
+    assert_eq!(
+        server_back("ASK|7|Teste|1|8|0|80|-1|ff00aa|-1|"),
+        S::SelectedCharacter(SelectedCharacter {
+            id: CharacterId(7),
+            name: "Teste".into(),
+            level: 1,
+            breed: 8,
+            gender: 0,
+            sprite: SpriteId(80),
+            colors: [Color(None), Color(Some(0xff00aa)), Color(None)],
+            inventory: String::new(),
+        })
+    );
+    assert_eq!(server_back("ASE"), S::SelectionRefused);
+}
+
+#[test]
+fn server_map_and_movement() {
+    assert_eq!(server_back("GCK|1|Teste"), S::GameCreated { state: 1, name: "Teste".into() });
+    assert_eq!(
+        server_back("GDM|10354|0706131721|4a6f"),
+        S::MapData { map: MapId(10354), data: MapDate("0706131721".into()), key: MapKey("4a6f".into()) }
+    );
+    assert_eq!(server_back("GDK"), S::MapComplete);
+    assert_eq!(
+        server_back("GA0;1;7;aeSbeT"),
+        S::Movement { action: 0, actor: 7, path: MovePath::read("aeSbeT").unwrap() }
+    );
+    assert_eq!(server_back("GA;0"), S::ActionRefused);
+    assert_eq!(server_back("GA;2;7;"), S::GameAction { action: None, kind: 2, fields: vec!["7".into(), "".into()] });
+    assert_eq!(
+        server_back("GM|+300;1;0;7;Teste;8;80^100;0"),
+        S::MapActors(vec![retro_protocol::map::ActorChange::Enter(retro_protocol::map::Actor::read(
+            "300;1;0;7;Teste;8;80^100;0"
+        ))])
+    );
+    assert_eq!(server_back("BN"), S::Nothing);
+    assert_eq!(server_back("Im189"), S::Info { code: "189".into(), params: None });
+}
+
+#[test]
+fn unknown_stay_raw() {
+    for t in ["XYZ", "GAS7", "cC+*#$p%i:?!", "SLo+", "GDX1"] {
+        assert_eq!(server_back(t), S::Unknown(t.into()));
+    }
+}
+
+#[test]
+fn malformed_are_errors_and_can_become_raw() {
+    for t in ["GDM|x|y", "AYKsemporta;b", "ALK1|2|1;a;b", "AxKabc"] {
+        assert!(S::read(t).is_err(), "{t}");
+        assert_eq!(S::read_or_raw(t), S::Unknown(t.into()));
+    }
+}
+
+fn client_back(text: &str, phase: ClientPhase) -> C {
+    let m = C::read(text, phase).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assert_eq!(m.write(), text);
+    m
+}
+
+#[test]
+fn login_client() {
+    assert_eq!(client_back("1.39.8", ClientPhase::AwaitingVersion), C::Version("1.39.8".into()));
+    assert_eq!(client_back("tester", ClientPhase::AwaitingAccount), C::Account("tester".into()));
+    assert_eq!(client_back("#1LIab", ClientPhase::AwaitingAccount), C::Password("#1LIab".into()));
+    assert_eq!(client_back("Af", ClientPhase::Normal), C::RequestQueue);
+    assert_eq!(client_back("Ax", ClientPhase::Normal), C::RequestServers);
+    assert_eq!(client_back("AX601", ClientPhase::Normal), C::SelectServer(ServerId(601)));
+}
+
+#[test]
+fn game_client() {
+    let n = ClientPhase::Normal;
+    assert_eq!(client_back("ATb1lh3t3", n), C::SendTicket(Ticket("b1lh3t3".into())));
+    assert_eq!(client_back("AV", n), C::RequestRegionalVersion);
+    assert_eq!(client_back("AL", n), C::RequestCharacters);
+    assert_eq!(
+        client_back("AATeste|8|1|-1|16711680|-1", n),
+        C::CreateCharacter {
+            name: "Teste".into(),
+            breed: BreedId(8),
+            gender: Gender::Female,
+            colors: [Color(None), Color(Some(0xff0000)), Color(None)],
+        }
+    );
+    assert_eq!(client_back("AS7", n), C::SelectCharacter(CharacterId(7)));
+    assert_eq!(client_back("GC1", n), C::CreateGame(1));
+    assert_eq!(client_back("GI", n), C::RequestMapContent);
+    assert_eq!(client_back("GA001beT", n), C::RequestMove(MovePath::read("beT").unwrap()));
+    assert_eq!(client_back("GKK0", n), C::ActionFinished(0));
+    assert_eq!(client_back("GKE0|300", n), C::ActionInterrupted { action: 0, cell: CellId(300) });
+    assert_eq!(client_back("ping", n), C::Ping);
+    assert_eq!(client_back("BD", n), C::Unknown("BD".into()));
+    assert!(C::read("AAsó|8|0", n).is_err());
+    assert!(C::read("AATeste|8|2|-1|-1|-1", n).is_err());
+}

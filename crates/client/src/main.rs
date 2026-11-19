@@ -1,0 +1,154 @@
+//! `client`: the game with a window.
+//!
+//! On the Mac, with the data pack and the server running:
+//!   DOFUS_RETRO_DADOS=~/DofusDados cargo run --release -p client --features window,sound
+//! Without data pack and server (synthetic world, to see the window working):
+//!   cargo run --release -p client --features window,sound -- --synthetic
+
+use client::app::{App, SilentPlayer, SoundPlayer};
+use retro_game::resources::Resources;
+use retro_game::texts;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+struct Options {
+    login: String,
+    account: String,
+    password: String,
+    server: Option<u16>,
+    pack: Option<PathBuf>,
+    client: Option<PathBuf>,
+    synthetic: bool,
+    headless: Option<f64>,
+    capture: Option<PathBuf>,
+}
+
+fn read_options() -> Result<Options, String> {
+    let mut o = Options {
+        login: "127.0.0.1:450".into(),
+        account: String::new(),
+        password: String::new(),
+        server: None,
+        pack: retro_data::destination::data_dir(),
+        client: None,
+        synthetic: false,
+        headless: None,
+        capture: None,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or_else(|| texts::option_needs_value(&a));
+        match a.as_str() {
+            "--login" => o.login = value()?,
+            "--account" => o.account = value()?,
+            "--password" => o.password = value()?,
+            "--server" => o.server = Some(value()?.parse().map_err(|_| texts::INVALID_SERVER)?),
+            "--pack" => o.pack = Some(value()?.into()),
+            "--client-dir" => o.client = Some(value()?.into()),
+            "--synthetic" => o.synthetic = true,
+            "--headless" => o.headless = Some(value()?.parse().map_err(|_| texts::INVALID_SECONDS)?),
+            "--capture" => o.capture = Some(value()?.into()),
+            "-h" | "--help" => return Err(String::new()),
+            other => return Err(texts::unknown_option(other)),
+        }
+    }
+    Ok(o)
+}
+
+fn player() -> Box<dyn SoundPlayer> {
+    #[cfg(feature = "sound")]
+    {
+        match client::audio::RodioPlayer::new() {
+            Ok(t) => return Box::new(t),
+            Err(e) => eprintln!("{}", texts::no_sound(&e)),
+        }
+    }
+    Box::new(SilentPlayer::default())
+}
+
+fn main() -> ExitCode {
+    let mut o = match read_options() {
+        Ok(o) => o,
+        Err(e) => {
+            if !e.is_empty() {
+                eprintln!("{e}");
+            }
+            eprintln!("{}", texts::CLIENT_HELP);
+            return ExitCode::from(2);
+        }
+    };
+    if o.synthetic {
+        let folder = std::env::temp_dir().join(format!("dofus-retro-sintetico-{}", std::process::id()));
+        if let Err(e) = retro_game::synthetic::write_pack(&folder) {
+            eprintln!("{}", texts::synthetic_pack_not_written(&e));
+            return ExitCode::from(1);
+        }
+        let cfg = headless_client::fake_server::WorldConfig::default();
+        let (account, password) = (cfg.account.clone(), cfg.password.clone());
+        match headless_client::fake_server::FakeServer::start(cfg) {
+            Ok(s) => o.login = format!("127.0.0.1:{}", s.login_port),
+            Err(e) => {
+                eprintln!("{}", texts::fake_server_not_started(&e));
+                return ExitCode::from(1);
+            }
+        }
+        o.pack = Some(folder);
+        o.account = account;
+        o.password = password;
+        let pack = o.pack.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        println!("{}", texts::synthetic_world(&pack, &o.login));
+    }
+    let resources = match &o.pack {
+        Some(p) => match Resources::open(p, "pt") {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("{}", texts::data_pack_error(&p.display().to_string(), &e));
+                return ExitCode::from(1);
+            }
+        },
+        None => {
+            eprintln!("{}", texts::NO_DATA_PACK);
+            None
+        }
+    };
+    let mut app = App::new(resources, o.login.clone(), player());
+    app.client_dir = o.client.clone();
+    app.ui.account = o.account.clone();
+    app.ui.password = o.password.clone();
+    app.ui.preferred_server = o.server.map(retro_protocol::ids::ServerId);
+
+    if let Some(secs) = o.headless {
+        let start = Instant::now();
+        while start.elapsed().as_secs_f64() < secs {
+            app.step(start.elapsed().as_millis() as u64);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        if let Some(file) = &o.capture {
+            let img = app.frame().clone();
+            if let Err(e) = std::fs::write(file, retro_data::png::write(&img)) {
+                eprintln!("{}", texts::capture_error(&e));
+                return ExitCode::from(1);
+            }
+        }
+        println!("{}", texts::final_screen(&app.ui.screen, &app.ui.notice));
+        return ExitCode::SUCCESS;
+    }
+
+    #[cfg(feature = "window")]
+    {
+        match client::window::run(app) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{}", texts::window_error(&e));
+                ExitCode::from(1)
+            }
+        }
+    }
+    #[cfg(not(feature = "window"))]
+    {
+        let _ = app;
+        eprintln!("{}", texts::BUILT_WITHOUT_WINDOW);
+        ExitCode::from(2)
+    }
+}

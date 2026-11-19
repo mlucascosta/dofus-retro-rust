@@ -1,6 +1,6 @@
 # 08 — Gráficos de mapa: chão, objetos, fundos e como desenhar um mapa
 
-Leitor: `retro_dados::grafico_de_mapa` (`pecas_do_mapa`, `GraficosDeMapa`, `canto_na_tela`). Conversor: perfil
+Leitor: `retro_data::map_graphics` (`map_pieces`, `MapGraphics`, `screen_corner`). Conversor: perfil
 `graficos` da ferramentas externas.
 
 ## Origem e destino
@@ -14,9 +14,9 @@ Leitor: `retro_dados::grafico_de_mapa` (`pecas_do_mapa`, `GraficosDeMapa`, `cant
 Cada arquivo vira **uma folha** (`05-figura.md`) com uma animação por número exportado (`nome` e `numero` = o número;
 `aleatorio` = o código do símbolo sorteia o quadro inicial). Arquivo sem nomes exportados vai inteiro (animação
 `raiz`). Desenho em zoom 1 (pixels do cliente original); a âncora é a origem do símbolo, que o programa põe no ponto
-da célula dado por `posicao_na_tela`.
+da célula dado por `screen_position`.
 
-Há números repetidos entre arquivos de objetos (646, segundo o dossiê). `GraficosDeMapa` usa o primeiro na ordem
+Há números repetidos entre arquivos de objetos (646, segundo o dossiê). `MapGraphics` usa o primeiro na ordem
 alfabética das pastas; **qual o programa usa não foi conferido** (os arquivos são reunidos por outro arquivo, que
 importa os doze).
 
@@ -30,11 +30,11 @@ importa os doze).
 | objeto 1 espelhado | `d7 & 0x08` |
 | objeto 2 espelhado | `d7 & 0x04` |
 
-Leitura: `Celula::camadas()`; montagem sintética: `Celula::com_camadas`.
+Leitura: `Cell::layers()`; montagem sintética: `Cell::with_layers`.
 
 ## Regras de desenho (lidas do programa original)
 
-Para cada célula **ativa**, na posição de `posicao_na_tela` (`03-mapa.md`):
+Para cada célula **ativa**, na posição de `screen_position` (`03-mapa.md`):
 
 1. **Fundo**: se `backgroundNum` > 0, o símbolo de fundo com esse número na origem do mapa, atrás de tudo.
 2. **Chão** (se o número ≠ 0): se a inclinação ≠ 1, o símbolo fica **parado no quadro da inclinação** (quadro
@@ -46,8 +46,8 @@ Para cada célula **ativa**, na posição de `posicao_na_tela` (`03-mapa.md`):
 5. Ordem: camadas fundo < chão < objeto 1 < objeto 2; dentro da camada, por índice da célula (objeto 2 usa
    profundidade célula × 100, para que figuras possam ficar entre objetos de células vizinhas).
 
-`pecas_do_mapa(&MapaClaro)` devolve exatamente essa lista (camada, célula, número, x, y, giro, escala, quadro fixo,
-interativo, profundidade). O canto de uma peça sem giro é `origem − âncora ÷ zoom` (`canto_na_tela`).
+`map_pieces(&PlainMap)` devolve exatamente essa lista (camada, célula, número, x, y, giro, escala, quadro fixo,
+interativo, profundidade). O canto de uma peça sem giro é `origem − âncora ÷ zoom` (`screen_corner`).
 
 ## Conferência nos arquivos reais (19/11/2026, nuvem, 2 núcleos)
 

@@ -42,15 +42,15 @@ variável de ambiente `DOFUS_RETRO_DADOS`.
 ```
 
 - `id` único e estável; `caminho` relativo, sem `..`; `familia` é uma das 17 linhas da tabela "Destino de cada SWF"
-  do `PORTE.md` (`retro_dados::pacote::FAMILIAS`).
+  do `PORTE.md` (`retro_data::pack::FAMILIES`).
 - `estado`: `convertido` (o destino existe: arquivo, ou pasta não vazia), `falhou` (o registro do conversor diz que
   a última tentativa falhou; `motivo` traz o porquê) ou `pendente`.
 - Tipos: `idioma`, `mapa`, `figura`, `ilustracao`, `item`, `feitico`, `grafico_de_mapa`, `interface`, `musica`,
   `efeito_sonoro`, `ambiente`, `documento`, `tutorial`.
 - **Todo recurso do jogo original tem entrada**, convertido ou não: cada `.swf` do cliente (exceto idioma e os dois de
   áudio) e cada som (do `sons/sons.json`, quando os sons já foram extraídos; antes disso, das listas do idioma
-  `audio`). Assim o pacote diz sozinho o que falta. Gerado por `retro-conversor indice <cliente> <pacote>`.
-- `retro-conversor completude <pacote>` imprime a tabela por família (total, convertidos, falhas, pendentes, %);
-  `Pacote::completude()` dá os mesmos números.
+  `audio`). Assim o pacote diz sozinho o que falta. Gerado por `retro-converter index <cliente> <pacote>`.
+- `retro-converter completeness <pacote>` imprime a tabela por família (total, convertidos, falhas, pendentes, %);
+  `DataPack::completeness()` dá os mesmos números.
 - Versão: o campo `formato` muda quando o formato muda de jeito incompatível; o leitor recusa formato desconhecido.
   `familia` e `falhou` foram acrescentados sem trocar a versão (índices antigos leem com família vazia).

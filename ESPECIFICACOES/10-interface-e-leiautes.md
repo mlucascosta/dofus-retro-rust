@@ -15,7 +15,7 @@ contínuo ganha `fluxo.mp3` (os blocos MP3 da linha do tempo, juntos).
 
 Cada tela da interface do programa original tem um **molde**: um clipe exportado com nome `UI_<tela>` no `loader.swf`
 (há variantes `_TripleFramerate`). O molde é dado, não código: os componentes que ele põe no primeiro quadro.
-Destino: `interface/programa/loader/moldes/UI_<tela>.json`. Leitor: `retro_dados::leiaute::Leiaute`.
+Destino: `interface/programa/loader/moldes/UI_<tela>.json`. Leitor: `retro_data::layout::Layout`.
 
 | Campo | Conteúdo |
 |---|---|
@@ -39,8 +39,8 @@ do idioma (`02-idioma.md`), com `formato: documento-1`, em `documentos/<nome>.js
   imagens apontam para `data/docs/swf/<n>.swf`, que vira folha em `interface/data/docs/swf/<n>`), `chapters`;
 - tutorial: `mapID`, `rootBlocID`, `rootExitBlocID`, `canCancel` (em parte), `actions` (blocos de ação do roteiro).
 
-Conversor: `retro-conversor documentos <cliente> <pacote>` (o mesmo executor do idioma, agora com `this`). Leitura:
-`retro_dados::destino::documento_de_json` (campos genéricos; tipos com campos nomeados ficam para as telas de
+Conversor: `retro-converter docs <cliente> <pacote>` (o mesmo executor do idioma, agora com `this`). Leitura:
+`retro_data::destination::document_from_json` (campos genéricos; tipos com campos nomeados ficam para as telas de
 documento e tutorial). Medido: 867 de 867 em 0,2 s.
 
 `data/docs/jpg/*.jpg` (2 mapas do mundo) são copiados como estão (`interface/data/docs/jpg/`), sem conversão.

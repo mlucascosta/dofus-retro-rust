@@ -1,0 +1,15 @@
+[package]
+name = "headless-client"
+description = "Headless client: logs in, lists, creates and selects a character and enters the map, step by step."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+retro-data = { path = "../retro-data" }
+retro-game = { path = "../retro-game" }
+
+[lints]
+workspace = true

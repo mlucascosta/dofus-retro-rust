@@ -1,0 +1,18 @@
+[package]
+name = "converter"
+description = "Converts the client data SWF files (lang, maps, documents) into the target formats read by the Rust game."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "retro-converter"
+path = "src/main.rs"
+
+[dependencies]
+retro-data = { path = "../retro-data" }
+serde_json = "1"
+
+[lints]
+workspace = true

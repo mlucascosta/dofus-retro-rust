@@ -6,6 +6,19 @@ que ficam fora deste repositório.
 
 Estados: **feito** (com teste), **parcial**, **a fazer**.
 
+## Migração para inglês (19/11/2026)
+
+Regra do autor: código (crates, módulos, arquivos, tipos, funções, campos, variáveis, constantes, features, testes,
+opções de linha de comando, comentários e mensagens de commit) em inglês; texto de jogador em português do Brasil num
+lugar só (`retro_game::texts`; o conversor tem `converter::texts`); documentos em português. Glossário:
+`ESPECIFICACOES/00-glossario.md`. Feita como mudança mecânica (mesmos 88 testes, mesmos casos).
+
+| # | Item | Critério de pronto | Estado |
+|---|---|---|---|
+| M1 | Código em inglês, textos de jogador em `texts` | fmt, clippy `-D warnings` (com e sem `window,sound`), os 88 testes | **feito** |
+| M2 | Chaves do pacote de dados em inglês (mudar junto com os conversores) | formatos `folha-2`, `sons-1`, `efeito-1`, `leiaute-1`, `documento-1`, `pacote-1` e as chaves dos arquivos com nomes em inglês, conversores Python da ferramentas externas e leitores Rust mudados no mesmo dia, pacote regenerado no Mac | a fazer (hoje os tipos Rust estão em inglês e leem as chaves em português) |
+| M3 | Roteiro `gerar_pacote_de_dados.sh` (ferramentas externas) com os nomes novos | chama `target/release/retro-converter` e `cargo build --release -p converter` | a fazer pelo autor (o conversor ainda aceita os subcomandos antigos; o caminho do binário mudou) |
+
 ## Ordem proposta
 
 Primeiro um cliente em Rust que fala com o servidor the reference de verdade (o servidor Java continua sendo a referência
@@ -14,7 +27,7 @@ mesmas sondas. Assim cada lado é provado contra o original e nunca os dois muda
 
 | Fase | Entrega | Critério de saída |
 |---|---|---|
-| A | Protocolo de entrada + dados + cliente sem tela | `cliente-sem-tela` passa contra o the reference no Mac (feito contra servidor falso aqui) |
+| A | Protocolo de entrada + dados + cliente sem tela | `headless-client` passa contra o the reference no Mac (feito contra servidor falso aqui) |
 | B | Ver o mapa: janela que desenha células, chão e objetos com arte própria de teste | mapa 10354 (ou qualquer) desenhado com as células nos lugares certos |
 | C | Andar e trocar de mapa no cliente Rust | percorrer 6825 → 6824 → 6826 sem queda, como a sonda Python |
 | D | Figuras animadas | personagem andando nas 8 direções com folha de quadros |
@@ -27,37 +40,39 @@ mesmas sondas. Assim cada lado é provado contra o original e nunca os dois muda
 
 | # | Item | Critério de pronto | Estado |
 |---|---|---|---|
-| C1 | Enquadramento nos dois sentidos | pacote partido, UTF-8 partido, várias linhas por pacote, limite de tamanho | **feito** (`retro-protocolo::quadro`) |
+| C1 | Enquadramento nos dois sentidos | pacote partido, UTF-8 partido, várias linhas por pacote, limite de tamanho | **feito** (`retro-protocol::frame`) |
 | C2 | Cifra da senha | ida e volta; exemplo calculado à mão | **feito** |
 | C3 | Mensagens de entrada, lista, criação, escolha, mapa | ida e volta de cada uma; desconhecidas preservadas | **feito** |
 | C4 | Movimento (`GA001`, `GA..;1`, `GKK`, `GKE`, `GA;0`) | ida e volta; códigos de célula e direção | **feito** (só mensagens) |
 | C5 | Cliente sem tela (entrada até o mapa) | igual ao `provar_jogo.py`: 7 passos, código de saída | **feito** contra servidor falso; **falta rodar no Mac contra o the reference** |
-| C6 | Movimento no cliente sem tela (andar e trocar de mapa) | sonda Rust repete a `sonda_passo.py`: 6825 → 6824 sem queda | a fazer |
-| C7 | Mensagens de mapa: `GM` (atores), `GDF` (objetos), `GDO`, `As` (atributos), `Ow`, `SL`, `Im`, chat | ida e volta com amostras sintéticas; leitura de captura real sem erro | a fazer |
-| C8 | Leitor de SWF e do código dos arquivos de dados | os 532 arquivos de idioma e os 9.460 mapas abrem | **feito** (`retro-dados`) |
-| C9 | Idioma tipado: feitiços, itens, monstros, mapas, classes, diálogos (um tipo de cada vez) | cada tipo vira estrutura com campos nomeados; conta de entradas bate com o dossiê | parcial (valores genéricos; tipos a fazer) |
+| C6 | Movimento no cliente sem tela (andar e trocar de mapa) | sonda Rust repete a `sonda_passo.py`: 6825 → 6824 sem queda | **feito** contra servidor falso (`headless-client --walk`, teste `walk`: 1001 → 1002 → 1001 pela borda); falta rodar no Mac contra o the reference |
+| C7 | Mensagens de mapa: `GM` (atores), `GDF` (objetos), `GDO`, `As` (atributos), `Ow`, `SL`, `Im`, chat | ida e volta com amostras sintéticas; leitura de captura real sem erro | **feito** (`retro-protocol::map`, `tests/map.rs`; leitura tolerante: campo desconhecido fica guardado; captura real atrás de `DOFUS_RETRO_CAPTURA`, a rodar no Mac) |
+| C8 | Leitor de SWF e do código dos arquivos de dados | os 532 arquivos de idioma e os 9.460 mapas abrem | **feito** (`retro-data`) |
+| C9 | Idioma tipado: feitiços, itens, monstros, mapas, classes, diálogos (um tipo de cada vez) | cada tipo vira estrutura com campos nomeados; conta de entradas bate com o dossiê | **feito** para o que o porte usa: mapas/subáreas/áreas, áudio, classes, itens (mínimo), feitiços **com os seis níveis** (21 posições, efeitos), **monstros** (graus, raças, super-raças), **diálogos** (perguntas e respostas) e **não jogáveis** (ações), conferidos nos arquivos reais (`02` §5: 9.569 níveis, 1.553 monstros, 7.459/6.857 textos de diálogo, 1.191 NPCs). A posição 11 do nível de feitiço e os indicadores `d`/`k`/`s` dos monstros não foram decifrados. Os outros tipos (missões, ofícios, panóplias...) ficam genéricos até o porte precisar |
 | C10 | Mapa: decifração e células | 9.245 mapas reais decifram com a chave do servidor | **feito** |
-| C11 | Caminho (A* em grade losango, diagonais, células andáveis, altura) | mesmo caminho que o servidor aceita em 1.000 pares de células sorteados | a fazer |
-| C12 | Linha de visão e zonas de feitiço | igual ao servidor em casos sorteados | a fazer |
-| C13 | Desenho do mapa (fundo, chão, objetos, ordem de profundidade) | mapa de teste com arte própria; posições conferidas com o cliente original lado a lado | parcial (`grafico_de_mapa::pecas_do_mapa`: peças, posição, giro, escala, quadro fixo e ordem, com teste sintético; janela a fazer) |
-| C14 | Figuras animadas: formato de destino (folha + máscara + metadados) e leitor | leitor com teste sintético; conversor cobrindo todas as animações das 1.112 figuras | **feito** (`folha::FolhaDeQuadros`, `folha-2`; perfil `figuras` com todas as animações, âncora exata, eventos, encaixes) — falta rodar no Mac |
-| C15 | Figuras: desenhar (vetor → imagem) e pintar pelas casas de cor | personagem 80 desenhado e pintado igual ao original, a olho do autor | a fazer |
-| C16 | Montaria (camadas da frente e de trás), equipamentos encaixados | cavaleiro na montaria 7002 | parcial (dados: camadas e encaixes por quadro na folha; desenho a fazer) |
-| C17 | Interface: entrada, servidores, personagens, criação | entrar e criar pela janela | a fazer |
-| C18 | Interface de jogo: barra, chat, mapa do mundo, inventário, feitiços, atributos | cada tela com teste de interação | a fazer |
+| C11 | Caminho (A* em grade losango, diagonais, células andáveis, altura) | mesmo caminho que o servidor aceita em 1.000 pares de células sorteados | **feito** (`retro-game::pathfinding`; 2.480 caminhos da busca + 1.483 sorteados em 150 mapas reais, 0 diferenças contra o `the server`; `12`) |
+| C12 | Linha de visão e zonas de feitiço | igual ao servidor em casos sorteados | **feito** (`retro-game::sight`; 2.550 visões, 1.200 zonas, 2.550 distâncias, 0 diferenças) |
+| C13 | Desenho do mapa (fundo, chão, objetos, ordem de profundidade) | mapa de teste com arte própria; posições conferidas com o cliente original lado a lado | **feito aqui** com pacote sintético (`scene::for_map`, compositor, animados e início sorteado; testes `desenho`); **a conferir pelo autor** lado a lado |
+| C14 | Figuras animadas: formato de destino (folha + máscara + metadados) e leitor | leitor com teste sintético; conversor cobrindo todas as animações das 1.112 figuras | **feito** (`sheet::FrameSheet`, `folha-2`; perfil `figuras` com todas as animações, âncora exata, eventos, encaixes) — falta rodar no Mac |
+| C15 | Figuras: desenhar (vetor → imagem) e pintar pelas casas de cor | personagem 80 desenhado e pintado igual ao original, a olho do autor | parcial: desenho e pintura feitos (regra num lugar só, `PAINT_RULE`, a conferir); direção → animação a conferir (`SHEET_DIRECTION`); falta o olho do autor |
+| C16 | Montaria (camadas da frente e de trás), equipamentos encaixados | cavaleiro na montaria 7002 | parcial: trás/cavaleiro/frente e acessórios nos encaixes desenhados (sintético); eventos por quadro (som, fim, parar, remover) feitos; casa do acessório a conferir |
+| C17 | Interface: entrada, servidores, personagens, criação | entrar e criar pela janela | **feito sem janela** (teste `headless_window`: senha errada, servidor, criar, entrar, andar, trocar de mapa, chat); usa `leiaute-1` do pacote quando há; nomes dos moldes a conferir; **na tela: autor** |
+| C18 | Interface de jogo: barra, chat, mapa do mundo, inventário, feitiços, atributos | cada tela com teste de interação | parcial: chat, atributos (vida, PA/PM, kamas, carga), barra de feitiços e rótulo do mapa, mínimos; o resto a fazer |
 | C19 | Interface de luta: posicionamento, linha do tempo, PA/PM, alcance | luta completa pela janela | a fazer |
 | C20 | NPC, diálogo, missões, trocas, banco, ofícios | cada tela contra o servidor | a fazer |
-| C21 | Som: efeitos e músicas pelo índice do idioma `audio` | toca a música do mapa | parcial (extração, índice `sons-1`, `trilha_do_mapa` feitos; reprodução a fazer) |
-| C22 | Pacote de dados: conversores de todas as famílias de SWF | `retro-conversor indice` sem nenhuma entrada pendente | **feito** aqui (17 de 17 famílias com conversor, leitor e medição); falta rodar no Mac (`gerar_pacote_de_dados.sh`) |
+| C21 | Som: efeitos e músicas pelo índice do idioma `audio` | toca a música do mapa | **feito** (escolha em `retro-game::sound`, testada sem áudio; reprodução `rodio` atrás da feature `sound`); **ouvir: autor** |
+| C22 | Pacote de dados: conversores de todas as famílias de SWF | `retro-converter index` sem nenhuma entrada pendente | **feito** aqui (17 de 17 famílias com conversor, leitor e medição); falta rodar no Mac (`gerar_pacote_de_dados.sh`) |
+| C23 | Cena lógica separada da 2D | o núcleo monta uma cena sem pixels (mapa, célula, direção, animação por nome, tempo, cores, camadas); a tradução para peças 2D fica na casca | **feito** (`retro_game::logical`: cena sem pixels, lugar por célula e progresso, animação por nome e relógio; `render2d` traduz para peças 2D e dá a mesma cena de antes, conferido peça por peça em 7 instantes com montaria, acessórios, figura faltando e andar; testes `logical_scene`; `13` §6). Nada 3D feito |
+| C24 | Segunda casca em Bevy (decisão do autor: casca leve ou Bevy como padrão) | crate fora dos membros padrão; `cargo check` aqui e para `aarch64-apple-darwin`; desenha a mesma cena | a fazer: falta o crate (sprites com atlas por página, máscara de cor como material simples, mouse/teclado passados ao núcleo); o núcleo já não depende da casca |
 
 ## Destino de cada SWF
 
 Regra do autor: nenhum `.swf` pode ser necessário para rodar o jogo em Rust (ver `ESPECIFICACOES/04-destino-dos-swf.md`).
 Contagens reais da pasta do cliente 1.39.8 (19.513 `.swf`) e da pasta de idioma (532). Conversores: idioma, mapas e
-documentos no `retro-conversor` (este repositório, só código próprio); todo o resto em
+documentos no `retro-converter` (este repositório, só código próprio); todo o resto em
 `the data tools/ferramentas/conversao/` (motor genérico + um perfil por família; ver o README de lá). O
 destino é o pacote de dados (`ESPECIFICACOES/06-pacote-de-dados.md`), fora de qualquer repositório; no fim,
-`retro-conversor completude <pacote>` dá a tabela por família.
+`retro-converter completeness <pacote>` dá a tabela por família.
 
 Medição: 19/11/2026, nuvem (Linux, 2 núcleos, um processo), nos arquivos reais do cliente local; cada saída foi medida
 e apagada (nada convertido foi guardado nem olhado). "Âncora" = âncoras conferidas / animações. Tempo no Mac:
@@ -65,31 +80,31 @@ e apagada (nada convertido foi guardado nem olhado). "Âncora" = âncoras confer
 
 | # | Família | Arquivos | Formato (espec.) | Conversor | Leitor Rust (teste sintético) | Medição nos reais | Pronto |
 |---|---|---|---|---|---|---|---|
-| 1 | `data/maps` (mapas) | 9.460 | mapa claro (03) | `retro-conversor mapas` + `importar-mapas` | `MapaClaro` (sinteticos, destino) | 9.245 com a chave do servidor; os outros 215 pela ferramentas externas (9.460 de 9.460 em 20,9 s) | **sim** |
-| 2 | idioma (`lang/swf`) | 532 | `idioma-1` (02) | `retro-conversor idioma` | `idioma_de_json` | 266 vigentes em 2,5 s | **sim** |
-| 3 | `audio/musics.swf` | 1 (42 sons) | `sons-1` (07) | perfil `sons` | `som::IndiceDeSons`, `duracao_mp3`, `trilha_do_mapa` (formatos) | 42 de 42, 88,2 MB, 0,7 s | **sim** |
+| 1 | `data/maps` (mapas) | 9.460 | mapa claro (03) | `retro-converter maps` + `import-maps` | `PlainMap` (sinteticos, destino) | 9.245 com a chave do servidor; os outros 215 pela ferramentas externas (9.460 de 9.460 em 20,9 s) | **sim** |
+| 2 | idioma (`lang/swf`) | 532 | `idioma-1` (02) | `retro-converter lang` | `lang_from_json` | 266 vigentes em 2,5 s | **sim** |
+| 3 | `audio/musics.swf` | 1 (42 sons) | `sons-1` (07) | perfil `sons` | `sound::SoundIndex`, `mp3_duration`, `map_track` (formatos) | 42 de 42, 88,2 MB, 0,7 s | **sim** |
 | 4 | `audio/effects.swf` | 1 (905 sons) | `sons-1` (07) | perfil `sons` | idem | 905 de 905 (766 numerados + 139 só com nome), 10,8 MB, 0,1 s | **sim** |
-| 5 | `clips/sprites` (figuras, `accessories`, `chevauchor`) | 1.112 | `folha-2` com eventos, encaixes, camadas (05) | perfil `figuras` | `folha::FolhaDeQuadros` (formatos) | amostra de 27 (estratificada por número de quadros, inclui `accessories` e `chevauchor`; 62.718 quadros = 3 % do total de 2.055.180): 27 de 27; âncora 1.193/1.193; 994 eventos; 2.981 trilhas de encaixe; 48 % dos quadros eram repetidos e foram gravados uma vez; 1 figura com forma que derruba o JPEXS (8 de 16 animações com quadros faltando, marcados); 195 MB; 20 min. Estimativa para as 1.112: ~6,5 GB e ~11 h aqui (um processo) | **sim** (medição completa: no Mac) |
-| 6 | `clips/items` | 5.669 | `folha-2` (+ máscara nas 172 pintadas) (05) | perfil `itens` | `FolhaDeQuadros` | 5.663 de 5.669; 6 falhas (4 derrubam o JPEXS, 2 sem nada desenhável); 14.006 quadros = 14.006 do arquivo; âncora 6.422/6.442; 207 MB; ~9 min | **sim** |
-| 7 | `clips/spells` (274 animações + 541 ícones) | 815 | `folha-2` + `efeito-1` (09) | perfil `feiticos` | `FolhaDeQuadros`, `efeito::Efeito` | 815 de 815; 20.384 quadros = arquivo; âncora 1.075/1.075; 1.344 eventos; 68 MB; 4 min 19 s. Tipos: 541 ícones, 83 linha do tempo, 35 orientados, 156 partículas | **sim** (comportamento `orientado`/`particulas` é do motor) |
-| 8 | `clips/artworks/big` | 775 | `folha-2` zoom 1 (10) | perfil `ilustracoes` | `FolhaDeQuadros` | 1.156 de 1.160 (as duas linhas); 4 falhas: 3 travam o JPEXS (cortados pelo limite de tempo) e 1 sem nada desenhável; 1.627 quadros = arquivo; âncora 1.422/1.422; 104 com máscara; 44 MB; ~5 min de trabalho + ~8 min nas travas | **sim** |
-| 9 | `clips/artworks/` `mini`, `faces`, `servers`, `breeds`, `illu`, `symbols` | 385 | `folha-2` (zoom por subpasta) | perfil `ilustracoes` | `FolhaDeQuadros` | (somado na linha 8) | **sim** |
-| 10 | `clips/gfx` (chão e objetos) e `clips/maps` (fundos) | 15 + 5 | `folha-2` por arquivo, uma animação por número (08) | perfil `graficos` | `grafico_de_mapa` (`pecas_do_mapa`, `GraficosDeMapa`) | 20 de 20; 7.540 símbolos; 21.660 quadros = arquivo; âncora em todos; 228 MB; 8 min 20 s | **sim** |
-| 11 | `clips/` soltos (`ground`, `objects`, `cells`, `circle`, `flag`...) | 16 | `folha-2` (10) | perfil `interface` | `FolhaDeQuadros` | 16 de 16; 452 quadros = arquivo; âncora 104/104; 1,1 MB; 3 s | **sim** |
-| 12 | `clips/emblems` | 151 | `folha-2` | perfil `interface` | `FolhaDeQuadros` | 151 de 151; 151 quadros; âncora 151/151; 0,2 MB; 12 s | **sim** |
-| 13 | `clips/challenges`, `jobs`, `alignments`, `smileys`, `emotes`, `gifts`, `extra`, `auras` | 194 | `folha-2` (+ `efeito-1` nas auras) | perfil `interface` | `FolhaDeQuadros`, `Efeito` | 194 de 194; 380 quadros = arquivo; âncora 254/254; auras: 2 linha do tempo, 2 partículas; 2,1 MB; 27 s | **sim** |
-| 14 | `clips/cinematics` | 11 | `folha-2` + `fluxo.mp3` + `efeito-1` | perfil `interface` | `FolhaDeQuadros`, `Efeito` | 11 de 11; 8.309 quadros = arquivo; âncora 40/40; 4.289 quadros repetidos gravados uma vez; nenhum som em fluxo de verdade (16 cabeçalhos vazios: o som vem por eventos); 11 de 11 são `linha_do_tempo`; 1,33 GB; 48 min | **sim** |
-| 15 | `data/docs` (776 documentos + 32 imagens) | 808 | `documento-1` (10); imagens em `folha-2` | `retro-conversor documentos`; imagens no perfil `interface` | `documento_de_json` (conversor) | 776 de 776 em 0,2 s (com tutoriais); 32 imagens: 32 de 32, 58 quadros, 2 MB, 19 s | **sim** |
-| 16 | `data/tutorials` | 91 | `documento-1` (10) | `retro-conversor documentos` | `documento_de_json` | 91 de 91 | **sim** |
-| 17 | programa: `loader.swf`, `preloader.swf`, `modules/core.swf`, `modules/soma.swf` | 4 | arte em `folha-2` + `leiaute-1` por tela (10); o código vira o motor | perfil `interface` (arte e moldes); perfil `moldes` (só leiautes) | `leiaute::Leiaute` | 4 de 4; `loader`: 1.009 símbolos de arte, 3.214 quadros = arquivo, âncora 1.008/1.009, 4,3 MB, 295 moldes de tela (3.264 componentes), 20 s; os outros três quase só código | **sim** (conversão); o comportamento é o porte inteiro |
+| 5 | `clips/sprites` (figuras, `accessories`, `chevauchor`) | 1.112 | `folha-2` com eventos, encaixes, camadas (05) | perfil `figuras` | `sheet::FrameSheet` (formatos) | amostra de 27 (estratificada por número de quadros, inclui `accessories` e `chevauchor`; 62.718 quadros = 3 % do total de 2.055.180): 27 de 27; âncora 1.193/1.193; 994 eventos; 2.981 trilhas de encaixe; 48 % dos quadros eram repetidos e foram gravados uma vez; 1 figura com forma que derruba o JPEXS (8 de 16 animações com quadros faltando, marcados); 195 MB; 20 min. Estimativa para as 1.112: ~6,5 GB e ~11 h aqui (um processo) | **sim** (medição completa: no Mac) |
+| 6 | `clips/items` | 5.669 | `folha-2` (+ máscara nas 172 pintadas) (05) | perfil `itens` | `FrameSheet` | 5.663 de 5.669; 6 falhas (4 derrubam o JPEXS, 2 sem nada desenhável); 14.006 quadros = 14.006 do arquivo; âncora 6.422/6.442; 207 MB; ~9 min | **sim** |
+| 7 | `clips/spells` (274 animações + 541 ícones) | 815 | `folha-2` + `efeito-1` (09) | perfil `feiticos` | `FrameSheet`, `effect::Effect` | 815 de 815; 20.384 quadros = arquivo; âncora 1.075/1.075; 1.344 eventos; 68 MB; 4 min 19 s. Tipos: 541 ícones, 83 linha do tempo, 35 orientados, 156 partículas | **sim** (comportamento `orientado`/`particulas` é do motor) |
+| 8 | `clips/artworks/big` | 775 | `folha-2` zoom 1 (10) | perfil `ilustracoes` | `FrameSheet` | 1.156 de 1.160 (as duas linhas); 4 falhas: 3 travam o JPEXS (cortados pelo limite de tempo) e 1 sem nada desenhável; 1.627 quadros = arquivo; âncora 1.422/1.422; 104 com máscara; 44 MB; ~5 min de trabalho + ~8 min nas travas | **sim** |
+| 9 | `clips/artworks/` `mini`, `faces`, `servers`, `breeds`, `illu`, `symbols` | 385 | `folha-2` (zoom por subpasta) | perfil `ilustracoes` | `FrameSheet` | (somado na linha 8) | **sim** |
+| 10 | `clips/gfx` (chão e objetos) e `clips/maps` (fundos) | 15 + 5 | `folha-2` por arquivo, uma animação por número (08) | perfil `graficos` | `map_graphics` (`map_pieces`, `MapGraphics`) | 20 de 20; 7.540 símbolos; 21.660 quadros = arquivo; âncora em todos; 228 MB; 8 min 20 s | **sim** |
+| 11 | `clips/` soltos (`ground`, `objects`, `cells`, `circle`, `flag`...) | 16 | `folha-2` (10) | perfil `interface` | `FrameSheet` | 16 de 16; 452 quadros = arquivo; âncora 104/104; 1,1 MB; 3 s | **sim** |
+| 12 | `clips/emblems` | 151 | `folha-2` | perfil `interface` | `FrameSheet` | 151 de 151; 151 quadros; âncora 151/151; 0,2 MB; 12 s | **sim** |
+| 13 | `clips/challenges`, `jobs`, `alignments`, `smileys`, `emotes`, `gifts`, `extra`, `auras` | 194 | `folha-2` (+ `efeito-1` nas auras) | perfil `interface` | `FrameSheet`, `Effect` | 194 de 194; 380 quadros = arquivo; âncora 254/254; auras: 2 linha do tempo, 2 partículas; 2,1 MB; 27 s | **sim** |
+| 14 | `clips/cinematics` | 11 | `folha-2` + `fluxo.mp3` + `efeito-1` | perfil `interface` | `FrameSheet`, `Effect` | 11 de 11; 8.309 quadros = arquivo; âncora 40/40; 4.289 quadros repetidos gravados uma vez; nenhum som em fluxo de verdade (16 cabeçalhos vazios: o som vem por eventos); 11 de 11 são `linha_do_tempo`; 1,33 GB; 48 min | **sim** |
+| 15 | `data/docs` (776 documentos + 32 imagens) | 808 | `documento-1` (10); imagens em `folha-2` | `retro-converter docs`; imagens no perfil `interface` | `document_from_json` (conversor) | 776 de 776 em 0,2 s (com tutoriais); 32 imagens: 32 de 32, 58 quadros, 2 MB, 19 s | **sim** |
+| 16 | `data/tutorials` | 91 | `documento-1` (10) | `retro-converter docs` | `document_from_json` | 91 de 91 | **sim** |
+| 17 | programa: `loader.swf`, `preloader.swf`, `modules/core.swf`, `modules/soma.swf` | 4 | arte em `folha-2` + `leiaute-1` por tela (10); o código vira o motor | perfil `interface` (arte e moldes); perfil `moldes` (só leiautes) | `layout::Layout` | 4 de 4; `loader`: 1.009 símbolos de arte, 3.214 quadros = arquivo, âncora 1.008/1.009, 4,3 MB, 295 moldes de tela (3.264 componentes), 20 s; os outros três quase só código | **sim** (conversão); o comportamento é o porte inteiro |
 
 **Caminho completo: 17 de 17 famílias** (formato especificado, conversor que roda na família inteira e escreve no
 pacote com entrada no índice, leitor em Rust com teste sintético, medição nos arquivos reais). Só as figuras foram
 medidas por amostra (27 de 1.112; o resto leva ~11 h aqui); a conta completa sai no Mac, com a tabela de completude.
 
-Índice do pacote: `retro-conversor indice` lista cada `.swf` do cliente (com a família), cada idioma convertido e
+Índice do pacote: `retro-converter index` lista cada `.swf` do cliente (com a família), cada idioma convertido e
 cada som (pelo `sons/sons.json`, 947); marca `convertido`, `falhou` (com o motivo, do registro dos conversores) ou
-`pendente`. `retro-conversor completude` imprime a tabela por família.
+`pendente`. `retro-converter completeness` imprime a tabela por família.
 
 ### O que o motor precisa reimplementar (o que era código nos SWF)
 
@@ -103,8 +118,8 @@ Levantado nas conversões (ferramentas externas), para virar especificação e c
 | Acessórios encaixados | 265 figuras pedem acessório por casa e direção | encaixes por quadro (posição + matriz) | ligar item → símbolo do acessório (idioma `items` + servidor) e desenhar no encaixe |
 | Montaria | 86 cavaleiros + montarias com `_Front`/`_Back` | camada `frente`/`tras` | desenhar trás, cavaleiro, frente |
 | Objetos de mapa com início sorteado | gráficos de mapa (`aleatorio`) | marca `aleatorio` por número | sortear o quadro inicial |
-| Chão inclinado, giro e espelho de célula | todos os mapas | regras em `08`; `pecas_do_mapa` | desenhar com a transformação (C13) |
-| Música, ambiente, música de luta | mapas, idioma `audio`/`maps` | `trilha_do_mapa`, índice de sons e ambientes (`07`) | tocar; sortear esporádicos; escolha da música de luta (não achada) |
+| Chão inclinado, giro e espelho de célula | todos os mapas | regras em `08`; `map_pieces` | desenhar com a transformação (C13) |
+| Música, ambiente, música de luta | mapas, idioma `audio`/`maps` | `map_track`, índice de sons e ambientes (`07`) | tocar; sortear esporádicos; escolha da música de luta (não achada) |
 | Efeitos orientados (35) e de partículas (156 + 2 auras) | feitiços, auras | tipo, entradas, clipes criados (`09`) | executor de efeitos: posicionar por origem/destino, girar, criar e mover partículas |
 | Telas (295 moldes) | `loader.swf` | leiaute de cada tela (`10`) | comportamento de cada componente e tela (C17–C20) |
 | Documentos e tutoriais | 776 + 91 | campos em `documento-1` | tela de livro/carta (marcação simples) e executor de roteiro de tutorial |
@@ -117,7 +132,7 @@ O servidor em Rust só começa na fase H. Até lá o the reference é a referên
 
 | # | Sistema | Critério de pronto | Estado |
 |---|---|---|---|
-| S1 | Login (contas, chave, senha, fila, servidores, bilhete) | `cliente-sem-tela` e o cliente original entram nele | a fazer |
+| S1 | Login (contas, chave, senha, fila, servidores, bilhete) | `headless-client` e o cliente original entram nele | a fazer |
 | S2 | Rede do jogo e sessões (bilhete, lista, criação, escolha) | idem, até `ASK` | a fazer |
 | S3 | Mundo: carga dos mapas (Lua → formato próprio), células, saídas | 9.346 mapas, 23.629 saídas, nenhuma para mapa ausente | a fazer |
 | S4 | Movimento e caminho no servidor, troca de mapa, ações de célula | sonda de passo igual à do the reference | a fazer |
@@ -138,10 +153,41 @@ O servidor em Rust só começa na fase H. Até lá o the reference é a referên
 | S19 | Comandos de administrador e de jogador | comandos usados no canteiro | a fazer |
 | S20 | Gravação (substituir MyISAM sem transação) | queda no meio não deixa estado parcial | a fazer |
 
+## Primeira janela jogável (19/11/2026)
+
+O que existe: núcleo sem janela (`retro-game`: grade, caminho, visão, cena, compositor por software, animação com
+eventos, atores, som, interface mínima, pacote sintético) e a casca leve (`client`: winit + softbuffer, rodio).
+Provado aqui: tudo com pacote sintético e servidor falso (88 testes); compila para o Mac (job `mac-arm64` do CI).
+**Só o autor confere na tela**: arte real nos lugares, pintura, direções, som, e o fluxo contra o the reference.
+
+### O que falta nas 295 telas (por grupo, em ordem sugerida)
+
+| Ordem | Grupo | Exemplos | Depende de |
+|---|---|---|---|
+| 1 | Entrada de verdade | moldes reais das 4 telas, arte dos botões, fila de espera, apelido, exclusão de personagem | conferir nomes dos moldes |
+| 2 | Luta (C19) | posicionamento, pronto, linha do tempo, PA/PM, alcance e zona na grade, fim de luta | C11/C12 (feitos), feitiços tipados por nível |
+| 3 | Personagem | atributos completos, feitiços (subir nível), inventário e equipamento, montaria | itens tipados completos |
+| 4 | Mundo | mapa do mundo, mini mapa, emotes, menus de contexto de ator, grupo | idioma `maps` (feito) |
+| 5 | NPC e missões (C20) | diálogo, missões, documentos e tutoriais | idioma de diálogos, `documento-1` |
+| 6 | Economia | troca, banco, mercado, oficinas e ofícios | servidor |
+| 7 | Social | amigos, inimigos, guilda, alinhamento, conquista | servidor |
+| 8 | Resto | opções, atalhos, ajuda, cinemáticas, avisos | — |
+
+### Riscos
+
+- Regras marcadas **a conferir** (pintura, direção → animação, casa dos acessórios, nomes dos moldes, ligação
+  componente → papel por ordem): erradas até o autor olhar; cada uma fica num lugar só.
+- Compositor por software: 742 × 556 cabe folgado, mas mapas cheios com muitas figuras podem pesar no Mac antigo;
+  a saída é a casca em placa de vídeo (C24) sem mexer no núcleo.
+- Clippy da imagem do CI (1.85) é diferente do local: o CI é quem decide.
+- O rig Java de C11/C12 (`ferramentas/arnes-servidor` da ferramentas externas) ficou só na cópia local da ferramentas externas: o envio
+  para o repositório de lá não foi autorizado nesta sessão; enviar à mão.
+- Ações de fim de movimento, agressão de monstros e objetos interativos não estão no caminho do cliente (o servidor
+  corta o caminho; o cliente mostra o que o servidor manda).
+
 ## Próximos três itens
 
-1. **Pacote no Mac**: `PARALELO=5 bash ferramentas/gerar_pacote_de_dados.sh` no original (~1 h 30 min a 3 h);
-   conferir a tabela de completude e mandar os números para cá (substituem a amostra das figuras).
-2. **C13 com arte de verdade**: janela que desenha um mapa a partir de `pecas_do_mapa` + `GraficosDeMapa` (decodificar
-   as páginas com `png::ler`), conferida lado a lado com o cliente original.
-3. **C5/C6 no Mac**: `cliente-sem-tela` contra o the reference e movimento (6825 → 6824), base de C11 (caminho).
+1. **Autor no Mac**: rodar `client` com o pacote e o the reference; conferir pintura, direções, moldes e som; mandar o
+   que estiver errado (cada regra tem um lugar só).
+2. **C19 luta mínima**: posicionamento e turno com feitiço (mensagens já existem: `Gp`, `GR`, `Gt`, `GA300`).
+3. **C23/C24**: cena lógica e decisão casca leve × Bevy.
