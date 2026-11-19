@@ -1,0 +1,13 @@
+[package]
+name = "retro-dados"
+description = "Leitura dos arquivos de dados do cliente Dofus Retro 1.39.8: SWF, código AVM1 simples, idioma e mapas."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[lints]
+workspace = true

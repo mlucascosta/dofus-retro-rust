@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/retro-protocolo", "crates/retro-dados", "crates/cliente-sem-tela"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
