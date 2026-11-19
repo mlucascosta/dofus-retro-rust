@@ -153,7 +153,13 @@ pub fn cifrar(claro: &str, chave_hex: &str) -> Result<String, ErroDeDados> {
     let k = preparar_chave(chave_hex)?;
     let c = deslocamento(&k);
     let e = escapar(claro.as_bytes());
-    Ok(e.iter().enumerate().map(|(i, b)| format!("{:02x}", b ^ k[(i + c) % k.len()])).collect())
+    let mut out = String::with_capacity(e.len() * 2);
+    for (i, b) in e.iter().enumerate() {
+        let v = b ^ k[(i + c) % k.len()];
+        out.push(char::from(b"0123456789abcdef"[usize::from(v >> 4)]));
+        out.push(char::from(b"0123456789abcdef"[usize::from(v & 15)]));
+    }
+    Ok(out)
 }
 
 /// Uma célula: 10 símbolos do alfabeto, cada um com 6 bits.

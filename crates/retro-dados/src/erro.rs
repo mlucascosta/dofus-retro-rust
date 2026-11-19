@@ -25,6 +25,8 @@ pub enum ErroDeDados {
     },
     /// O texto das células não tem tamanho múltiplo de 10.
     TamanhoDeCelulas(usize),
+    /// Arquivo de formato de destino fora do esperado.
+    Formato(String),
 }
 
 impl fmt::Display for ErroDeDados {
