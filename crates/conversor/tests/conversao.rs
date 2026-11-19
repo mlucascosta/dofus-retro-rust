@@ -103,3 +103,71 @@ fn indice_cobre_todo_swf_e_todo_som() {
     assert_eq!(p.recurso("efeito_sonoro/7").unwrap().tipo, TipoDeRecurso::EfeitoSonoro);
     std::fs::remove_dir_all(raiz).unwrap();
 }
+
+#[test]
+fn destino_de_cada_familia() {
+    let casos = [
+        ("data/maps/5_0101X.swf", "mapa/5_0101", "mapas/5_0101.txt", "mapas"),
+        ("clips/sprites/chevauchor/10.swf", "figura/chevauchor/10", "figuras/chevauchor/10", "figuras"),
+        ("clips/items/16/300.swf", "item/16/300", "itens/16/300", "itens"),
+        ("clips/spells/icons/3.swf", "feitico/icons/3", "feiticos/icons/3", "feiticos"),
+        ("clips/artworks/big/7.swf", "ilustracao/big/7", "ilustracoes/big/7", "ilustracoes_big"),
+        ("clips/artworks/faces/7.swf", "ilustracao/faces/7", "ilustracoes/faces/7", "ilustracoes_outras"),
+        ("clips/gfx/g1.swf", "grafico_de_mapa/g1", "graficos-de-mapa/g1", "graficos_de_mapa"),
+        ("clips/maps/3.swf", "grafico_de_mapa/fundos/3", "graficos-de-mapa/fundos/3", "graficos_de_mapa"),
+        ("clips/ground.swf", "interface/clips/ground", "interface/clips/ground", "clips_soltos"),
+        ("clips/emblems/up/1.swf", "interface/clips/emblems/up/1", "interface/clips/emblems/up/1", "emblemas"),
+        ("clips/auras/1.swf", "interface/clips/auras/1", "interface/clips/auras/1", "icones"),
+        ("clips/cinematics/2.swf", "interface/clips/cinematics/2", "interface/clips/cinematics/2", "cinematicas"),
+        ("data/docs/de_1_2.swf", "documento/de_1_2", "documentos/de_1_2.json", "documentos"),
+        ("data/docs/swf/25.swf", "interface/data/docs/swf/25", "interface/data/docs/swf/25", "documentos"),
+        ("data/tutorials/1_7.swf", "tutorial/1_7", "tutoriais/1_7.json", "tutoriais"),
+        ("modules/core.swf", "programa/core", "interface/programa/core", "programa"),
+    ];
+    for (rel, id, caminho, familia) in casos {
+        let d = conversor::destino_do_swf(rel).unwrap();
+        assert_eq!((d.id.as_str(), d.caminho.as_str(), d.familia), (id, caminho, familia), "{rel}");
+        assert!(retro_dados::pacote::FAMILIAS.contains(&d.familia));
+    }
+    assert!(conversor::destino_do_swf("audio/musics.swf").is_none());
+    assert!(conversor::destino_do_swf("data/lang/x.swf").is_none());
+}
+
+#[test]
+fn documentos_viram_json_e_falhas_entram_no_indice() {
+    use retro_dados::swf::escrita::{montar_swf, Codigo};
+    use retro_dados::swf::BLOCO_CODIGO;
+    let raiz = pasta("documentos");
+    let cliente = raiz.join("cliente");
+    std::fs::create_dir_all(cliente.join("data/docs")).unwrap();
+    std::fs::create_dir_all(cliente.join("data/tutorials")).unwrap();
+    std::fs::create_dir_all(cliente.join("clips/items/1")).unwrap();
+    let mut c = Codigo::new();
+    c.texto("this").ler_variavel().texto("title").texto("Carta inventada").gravar_membro();
+    std::fs::write(cliente.join("data/docs/xx_1_0.swf"), montar_swf(6, false, &[(BLOCO_CODIGO, c.fim())])).unwrap();
+    let mut c = Codigo::new();
+    c.texto("this").ler_variavel().texto("mapID").inteiro(7).gravar_membro();
+    std::fs::write(cliente.join("data/tutorials/1_0.swf"), montar_swf(6, false, &[(BLOCO_CODIGO, c.fim())])).unwrap();
+    std::fs::write(cliente.join("clips/items/1/2.swf"), b"FWS").unwrap();
+    let pacote = raiz.join("pacote");
+    let r = conversor::converter_documentos(&cliente, &pacote).unwrap();
+    assert_eq!((r.convertidos, r.faltaram.len()), (2, 0));
+    let doc = std::fs::read_to_string(pacote.join("documentos/xx_1_0.json")).unwrap();
+    let doc = retro_dados::destino::documento_de_json(&doc).unwrap();
+    assert_eq!(doc.variaveis["title"].como_texto(), Some("Carta inventada"));
+    // o conversor da ferramentas externas registrou uma falha no item
+    std::fs::create_dir_all(pacote.join("_conversao")).unwrap();
+    std::fs::write(
+        pacote.join("_conversao/itens.jsonl"),
+        "{\"id\": \"item/1/2\", \"estado\": \"falhou\", \"motivo\": \"sem quadros\"}\n",
+    )
+    .unwrap();
+    conversor::gerar_indice(&cliente, &pacote, "xx").unwrap();
+    let p = retro_dados::pacote::Pacote::abrir(&pacote).unwrap();
+    assert_eq!(p.recurso("tutorial/1_0").unwrap().estado, retro_dados::pacote::Estado::Convertido);
+    assert_eq!(p.recurso("item/1/2").unwrap().estado, retro_dados::pacote::Estado::Falhou("sem quadros".into()));
+    let tabela = conversor::tabela_de_completude(&pacote).unwrap();
+    assert!(tabela.lines().any(|l| l.starts_with("documentos") && l.contains(" 1 ")), "{tabela}");
+    assert!(tabela.lines().any(|l| l.starts_with("itens") && l.contains(" 1 ")), "{tabela}");
+    std::fs::remove_dir_all(raiz).unwrap();
+}
