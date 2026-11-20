@@ -44,9 +44,22 @@ pub struct Piece {
 /// Key color of the UI art: the points the component style paints (pure magenta in the program art).
 pub const KEY_COLOR: [u8; 3] = [255, 0, 255];
 
-/// Whether an art point is (close to) the key color.
+/// Whether an art point is a shade of the key color: red and blue equal, green well below them (pure magenta, its
+/// lighter edge and its darker edge).
 pub fn is_key(c: [u8; 4]) -> bool {
-    c[0] >= 200 && c[1] <= 80 && c[2] >= 200
+    c[0].abs_diff(c[2]) <= 12 && c[0] >= 96 && u16::from(c[1]) + 40 <= u16::from(c[0])
+}
+
+/// The key-colored point painted with `color` (0xRRGGBB), keeping its shade: a darker key gives a darker color, a
+/// lighter key (green raised) goes towards white. The transparency stays.
+pub fn paint_key(c: [u8; 4], color: u32) -> [u8; 4] {
+    let dark = f32::from(c[0]) / 255.0;
+    let light = f32::from(c[1]) / 255.0;
+    let channel = |shift: u32| {
+        let base = ((color >> shift) & 0xFF) as f32 * dark;
+        (base + (255.0 - base) * light).round().clamp(0.0, 255.0) as u8
+    };
+    [channel(16), channel(8), channel(0), c[3]]
 }
 
 /// Scene item.

@@ -56,6 +56,14 @@ pub struct GameState {
     pub stats: Option<Stats>,
     pub spells: Vec<LearnedSpell>,
     pub pods: Option<(i64, i64)>,
+    /// What the character carries, by item number (`17-personagem.md`).
+    pub items: BTreeMap<u32, retro_protocol::inventory::CarriedItem>,
+    /// The dialog with an NPC that is open (`18-npc-e-dialogo.md`).
+    pub dialog: Option<crate::dialog::Dialog>,
+    /// Kind of each item model, from the items lang (filled on map load; tests set it): it says where an item is worn.
+    pub item_kinds: BTreeMap<u32, u32>,
+    /// Level of the selected character.
+    pub level: u32,
     pub shown_path: Vec<i32>,
     pub seed: u64,
     pub sound: SoundDirector,
@@ -82,6 +90,10 @@ impl GameState {
             stats: None,
             spells: Vec::new(),
             pods: None,
+            items: BTreeMap::new(),
+            dialog: None,
+            item_kinds: BTreeMap::new(),
+            level: 0,
             shown_path: Vec::new(),
             seed,
             sound: SoundDirector::new(seed),
@@ -130,7 +142,54 @@ impl GameState {
             }
         }
         match m {
-            S::SelectedCharacter(p) => self.me = Some(p.id.0),
+            S::SelectedCharacter(p) => {
+                self.me = Some(p.id.0);
+                self.level = p.level;
+                let list = retro_protocol::inventory::CarriedItem::read_list(&p.inventory).unwrap_or_default();
+                self.items = list.into_iter().map(|i| (i.id, i)).collect();
+            }
+            S::DialogStarted(npc) => self.dialog = Some(crate::dialog::Dialog { npc: *npc, question: None }),
+            S::DialogQuestion { question, params, answers } => {
+                let q = crate::dialog::Question { id: *question, params: params.clone(), answers: answers.clone() };
+                match &mut self.dialog {
+                    Some(d) => d.question = Some(q),
+                    None => self.dialog = Some(crate::dialog::Dialog { npc: 0, question: Some(q) }),
+                }
+            }
+            S::DialogEnded | S::DialogRefused => self.dialog = None,
+            S::ItemsAdded(v) | S::ItemsChanged(v) => {
+                for i in v {
+                    self.items.insert(i.id, i.clone());
+                }
+            }
+            S::ItemRemoved(id) => {
+                self.items.remove(id);
+            }
+            S::ItemQuantity { id, quantity } => {
+                if let Some(i) = self.items.get_mut(id) {
+                    i.quantity = *quantity;
+                }
+            }
+            S::ItemMoved { id, position } => {
+                if let Some(i) = self.items.get_mut(id) {
+                    i.position = *position;
+                }
+            }
+            S::SpellUpgraded { spell, level } => match self.spells.iter_mut().find(|s| s.id == *spell) {
+                Some(s) => s.level = *level,
+                None => self.spells.push(LearnedSpell { id: *spell, level: *level, position: String::new() }),
+            },
+            S::SpellMoved { spell, position } => {
+                // a place of the bar holds one spell: whoever was there leaves it
+                let place = u32::try_from(*position).ok().filter(|p| *p > 0).map(|p| format!("{p:x}"));
+                for s in &mut self.spells {
+                    if s.id == *spell {
+                        s.position = place.clone().unwrap_or_default();
+                    } else if place.as_ref().is_some_and(|p| *p == s.position) {
+                        s.position.clear();
+                    }
+                }
+            }
             S::MapData { map, data, key } => {
                 out.push(Output::LoadMap { map: *map, data: data.clone(), key: key.clone() })
             }
@@ -190,6 +249,7 @@ impl GameState {
         self.objects.clear();
         self.shown_path.clear();
         self.my_movement = None;
+        self.dialog = None;
         if self.fight.as_ref().is_some_and(|f| f.phase == FightPhase::Ended) {
             self.fight = None;
         }
@@ -197,6 +257,9 @@ impl GameState {
             if let Some(l) = rec.lang.spells.get(&s.id).and_then(|x| x.level(s.level)) {
                 self.spell_levels.insert(s.id, l.clone());
             }
+        }
+        if self.item_kinds.is_empty() {
+            self.item_kinds = rec.lang.items.items.iter().map(|(id, i)| (*id, i.kind)).collect();
         }
         let mut out = vec![Output::Send(C::RequestMapContent)];
         out.extend(self.sound.map_loaded(rec, track, self.now_ms).into_iter().map(Output::Sound));
@@ -252,6 +315,11 @@ impl GameState {
                     }
                 };
             }
+        }
+        // outside a fight, a click on the cell of an NPC talks to it
+        let npc = self.actors.values().find(|a| a.kind == Some(retro_protocol::map::ActorKind::Npc) && a.cell == cell);
+        if let Some(npc) = npc {
+            return vec![Output::Send(C::DialogStart(npc.id))];
         }
         let (Some(map), Some(me)) = (&self.map, self.own_actor()) else { return vec![] };
         if me.movement.is_some() || self.my_movement.is_some() {

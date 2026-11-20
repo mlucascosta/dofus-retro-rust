@@ -6,6 +6,7 @@
 use crate::error::ProtocolError;
 use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
 use crate::ids::*;
+use crate::inventory::CarriedItem;
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::path::MovePath;
 
@@ -165,6 +166,33 @@ pub enum ServerMessage {
     Pods { used: i64, max: i64 },
     /// `SL<id~level~position>;...`: spells the character knows.
     Spells(Vec<LearnedSpell>),
+    /// `DCK<actor>`: the dialog with this NPC started.
+    DialogStarted(i64),
+    /// `DCE`: the dialog did not start.
+    DialogRefused,
+    /// `DQ<question>[;<param>,...]|<answer>;...`: the NPC says the question (its text is in the dialog lang, the
+    /// params go into it) and offers these answers (none: the player can only leave).
+    DialogQuestion { question: u32, params: Vec<String>, answers: Vec<u32> },
+    /// `DV`: the dialog ended.
+    DialogEnded,
+    /// `SUK<spell>~<level>`: the spell went up to this level.
+    SpellUpgraded { spell: u32, level: u8 },
+    /// `SUE`: the spell did not go up (no points, or already at the top).
+    SpellUpgradeRefused,
+    /// `SM<spell>|<position>`: the spell is now on this place of the bar (-1: off it).
+    SpellMoved { spell: u32, position: i32 },
+    /// `OAKO<item>;...`: items the character received.
+    ItemsAdded(Vec<CarriedItem>),
+    /// `OCO<item>;...`: items whose effects changed.
+    ItemsChanged(Vec<CarriedItem>),
+    /// `OR<item>`: the item left the character.
+    ItemRemoved(u32),
+    /// `OQ<item>|<quantity>`: how many of the item are left.
+    ItemQuantity { id: u32, quantity: u32 },
+    /// `OM<item>|<position>`: the item is now worn at the position (empty: back in the bag).
+    ItemMoved { id: u32, position: Option<u8> },
+    /// `OdE`: the item was not destroyed.
+    ItemDestroyRefused,
     /// `cMK...`: chat message.
     Chat(ChatMessage),
     /// `BN`: nothing (empty acknowledgement).
@@ -188,6 +216,50 @@ fn hex_colors(text: &str, c: &[&str]) -> Result<[Color; 3], ProtocolError> {
 }
 
 impl ServerMessage {
+    /// The character messages (`17-personagem.md`); none when the line is not one of them or is malformed.
+    fn read_character(t: &str) -> Option<Self> {
+        use ServerMessage as M;
+        if let Some(r) = t.strip_prefix("DCK") {
+            Some(M::DialogStarted(r.parse().ok()?))
+        } else if t == "DCE" {
+            Some(M::DialogRefused)
+        } else if t == "DV" {
+            Some(M::DialogEnded)
+        } else if let Some(r) = t.strip_prefix("DQ") {
+            let (head, answers) = r.split_once('|').unwrap_or((r, ""));
+            let (question, params) = head.split_once(';').unwrap_or((head, ""));
+            let params = if params.is_empty() { Vec::new() } else { params.split(',').map(str::to_owned).collect() };
+            let answers: Option<Vec<u32>> =
+                answers.split(';').filter(|a| !a.is_empty()).map(|a| a.parse().ok()).collect();
+            Some(M::DialogQuestion { question: question.parse().ok()?, params, answers: answers? })
+        } else if let Some(r) = t.strip_prefix("SUK") {
+            let (spell, level) = r.split_once('~')?;
+            Some(M::SpellUpgraded { spell: spell.parse().ok()?, level: level.parse().ok()? })
+        } else if t == "SUE" {
+            Some(M::SpellUpgradeRefused)
+        } else if let Some(r) = t.strip_prefix("SM") {
+            let (spell, position) = r.split_once('|')?;
+            Some(M::SpellMoved { spell: spell.parse().ok()?, position: position.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OAKO") {
+            Some(M::ItemsAdded(CarriedItem::read_list(r)?))
+        } else if let Some(r) = t.strip_prefix("OCO") {
+            Some(M::ItemsChanged(CarriedItem::read_list(r)?))
+        } else if t == "OdE" {
+            Some(M::ItemDestroyRefused)
+        } else if let Some(r) = t.strip_prefix("OR") {
+            Some(M::ItemRemoved(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("OQ") {
+            let (id, quantity) = r.split_once('|')?;
+            Some(M::ItemQuantity { id: id.parse().ok()?, quantity: quantity.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OM") {
+            let (id, position) = r.split_once('|')?;
+            let position = if position.is_empty() { None } else { Some(position.parse().ok()?) };
+            Some(M::ItemMoved { id: id.parse().ok()?, position })
+        } else {
+            None
+        }
+    }
+
     pub fn read(t: &str) -> Result<Self, ProtocolError> {
         use ServerMessage as M;
         let m = if let Some(r) = t.strip_prefix("HC") {
@@ -334,6 +406,8 @@ impl ServerMessage {
         {
             let v: Option<Vec<LearnedSpell>> = r.split(';').filter(|i| !i.is_empty()).map(LearnedSpell::read).collect();
             M::Spells(v.ok_or_else(|| ProtocolError::malformed(t, "spell without id~level"))?)
+        } else if let Some(m) = Self::read_character(t) {
+            m
         } else if let Some(r) = t.strip_prefix("cMK") {
             M::Chat(ChatMessage::read(r).ok_or_else(|| ProtocolError::malformed(t, "chat without id, name or text"))?)
         } else if t == "BN" {
@@ -487,6 +561,32 @@ impl ServerMessage {
             }
             M::Chat(c) => c.write(),
             M::Nothing => "BN".to_owned(),
+            M::DialogStarted(id) => format!("DCK{id}"),
+            M::DialogRefused => "DCE".to_owned(),
+            M::DialogEnded => "DV".to_owned(),
+            M::DialogQuestion { question, params, answers } => {
+                let mut t = format!("DQ{question}");
+                if !params.is_empty() {
+                    t.push(';');
+                    t.push_str(&params.join(","));
+                }
+                if !answers.is_empty() {
+                    t.push('|');
+                    t.push_str(&answers.iter().map(u32::to_string).collect::<Vec<_>>().join(";"));
+                }
+                t
+            }
+            M::SpellUpgraded { spell, level } => format!("SUK{spell}~{level}"),
+            M::SpellUpgradeRefused => "SUE".to_owned(),
+            M::SpellMoved { spell, position } => format!("SM{spell}|{position}"),
+            M::ItemsAdded(v) => format!("OAKO{}", CarriedItem::write_list(v)),
+            M::ItemsChanged(v) => format!("OCO{}", CarriedItem::write_list(v)),
+            M::ItemRemoved(id) => format!("OR{id}"),
+            M::ItemQuantity { id, quantity } => format!("OQ{id}|{quantity}"),
+            M::ItemMoved { id, position } => {
+                format!("OM{id}|{}", position.map(|p| p.to_string()).unwrap_or_default())
+            }
+            M::ItemDestroyRefused => "OdE".to_owned(),
             M::Info { code, params } => match params {
                 Some(p) => format!("Im{code};{p}"),
                 None => format!("Im{code}"),

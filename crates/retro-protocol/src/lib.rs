@@ -14,6 +14,7 @@ pub mod error;
 pub mod fight;
 pub mod frame;
 pub mod ids;
+pub mod inventory;
 pub mod map;
 pub mod path;
 pub mod server;

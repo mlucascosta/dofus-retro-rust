@@ -15,6 +15,7 @@ pub mod actors;
 pub mod animation;
 pub mod character;
 pub mod compositor;
+pub mod dialog;
 pub mod effects;
 pub mod fight;
 pub mod font;

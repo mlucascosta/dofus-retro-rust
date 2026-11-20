@@ -121,6 +121,26 @@ pub enum Role {
     OpenQuests,
     OpenMap,
     OpenFriends,
+    // game windows drawn from the pack
+    /// The close button of a window.
+    CloseWindow,
+    /// The panel of a window: a click on it stays in the window.
+    WindowPanel,
+    /// The "+" of a base stat (its number, 10 to 15).
+    Raise(u8),
+    /// A value text of a window (the numbers are in [`crate::character::text`]).
+    Value(u8),
+    /// A gauge of a window (the numbers are in [`crate::character::gauge`]).
+    Gauge(u8),
+    /// The list or grid of a window that has one row per entry.
+    Rows,
+    /// Inside a row: a text (numbers in [`crate::ui_roles::row`]), the picture, and the "+".
+    RowText(u8),
+    RowPicture,
+    RowRaise,
+    /// The slot of a worn item (the position number), and the grid of the bag.
+    Worn(u8),
+    Bag,
 }
 
 /// Layout of a screen: box of each role.
@@ -135,6 +155,16 @@ pub struct ScreenLayout {
     /// Paths hidden when the screen opens, and fixed texts by path (from the role table).
     pub hidden: Vec<String>,
     pub labels: Vec<(String, String)>,
+    /// Rows of the list of a window: their height and the box and path of each role inside one row.
+    pub row: Option<RowLayout>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RowLayout {
+    pub height: f32,
+    /// Boxes relative to the top left of the row.
+    pub widgets: Vec<(Role, Widget)>,
+    pub paths: Vec<(Role, String)>,
 }
 
 impl ScreenLayout {
@@ -159,8 +189,17 @@ impl ScreenLayout {
     /// The layout of a screen drawn from a pack template: each role gets the box of its component; roles the template
     /// lacks (or whose component has no size) keep the reserve box.
     pub fn from_pack_template(rec: &mut Resources, t: &ScreenTemplate) -> Option<Self> {
+        Self::from_pack(rec, t, Some(own_layout(t.screen)))
+    }
+
+    /// The layout of a game window drawn from a pack template: only the boxes of its roles (no reserve boxes).
+    pub fn window_from_pack(rec: &mut Resources, t: &ScreenTemplate) -> Option<Self> {
+        Self::from_pack(rec, t, None)
+    }
+
+    fn from_pack(rec: &mut Resources, t: &ScreenTemplate, own: Option<ScreenLayout>) -> Option<Self> {
         let placed = template::measure(rec, t.template, t.origin, &Fills::default())?;
-        let own = own_layout(t.screen);
+        let own = own.unwrap_or_default();
         let mut widgets = Vec::new();
         let mut paths = Vec::new();
         for (role, sel) in t.roles {
@@ -192,7 +231,34 @@ impl ScreenLayout {
                 Some((template::resolve(rec, t.template, sel)?, text))
             })
             .collect();
-        Some(ScreenLayout { widgets, from_pack: true, template: Some((t.template, t.origin)), paths, hidden, labels })
+        // rows: the row height is a parameter of the list; the roles are measured in the row template
+        let row = t.rows.and_then(|r| {
+            let list = paths.iter().find(|(role, _)| *role == Role::Rows).map(|(_, p)| p.clone())?;
+            let layout = rec.template(t.template)?;
+            let c = layout.components.iter().find(|c| template::segment(c) == list)?;
+            let height = c.param("rowHeight").and_then(|p| p.number()).map_or(20.0, |n| n as f32);
+            let placed = template::measure(rec, r.template, (0.0, 0.0), &Fills::default())?;
+            let mut widgets = Vec::new();
+            let mut row_paths = Vec::new();
+            for (role, sel) in r.roles {
+                let Some(path) = template::resolve(rec, r.template, sel) else { continue };
+                if let Some(p) = placed.iter().find(|p| p.path == path) {
+                    let (x, y, w, h) = p.rect;
+                    widgets.push((*role, Widget { x, y, w, h }));
+                }
+                row_paths.push((*role, path));
+            }
+            Some(RowLayout { height, widgets, paths: row_paths })
+        });
+        Some(ScreenLayout {
+            widgets,
+            from_pack: true,
+            template: Some((t.template, t.origin)),
+            paths,
+            hidden,
+            labels,
+            row,
+        })
     }
 
     /// Binds the template components to the roles: by name when it matches the role (synthetic layouts), otherwise by
@@ -305,6 +371,10 @@ pub struct Ui {
     pub pending_delete: Option<CharacterId>,
     /// Open game window (C18), if any.
     pub window: Option<crate::windows::Window>,
+    /// Layout of each game window the pack has a template for.
+    pub window_layouts: Vec<(crate::windows::Kind, ScreenLayout)>,
+    /// Click boxes of the dialog bubble as it was last drawn (the player clicks what is on screen).
+    pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -337,7 +407,17 @@ impl Ui {
             });
             layouts.push((t, l));
         }
+        let mut window_layouts = Vec::new();
+        if let Some(r) = rec {
+            for (kind, t) in ui_roles::WINDOWS {
+                if let Some(l) = ScreenLayout::window_from_pack(r, t) {
+                    window_layouts.push((*kind, l));
+                }
+            }
+        }
         Ui {
+            dialog_boxes: Default::default(),
+            window_layouts,
             screen: Screen::Input,
             account: String::new(),
             password: String::new(),
@@ -388,9 +468,22 @@ impl Ui {
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {
+        if let (Screen::Game, Some(d), Event::Click { x, y }) = (self.screen, &game.dialog, &e) {
+            // an open dialog takes every click: an answer, the close mark, or nothing
+            let boxes = self.dialog_boxes.borrow().clone();
+            if boxes.close.is_some_and(|w| w.contains(*x, *y)) {
+                return vec![Request::Send(C::DialogEnd)];
+            }
+            let answer = boxes.answers.iter().find(|(_, w)| w.contains(*x, *y)).map(|(a, _)| *a);
+            return match (answer, &d.question) {
+                (Some(answer), Some(q)) => vec![Request::Send(C::DialogAnswer { question: q.id, answer })],
+                _ => vec![],
+            };
+        }
         if self.screen == Screen::Game {
             if let Some(w) = &mut self.window {
-                if let Some(out) = w.event(&e, game) {
+                let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
+                if let Some(out) = w.event(&e, game, layout) {
                     if out.close {
                         self.window = None;
                     }
@@ -459,6 +552,16 @@ impl Ui {
             None => None,
         };
         if let Some(slot) = slot {
+            // with a spell picked in the spells window, a click on a place of the bar puts the spell there
+            let picked = self
+                .window
+                .as_ref()
+                .filter(|w| w.kind == crate::windows::Kind::Spells)
+                .and_then(|w| w.selected)
+                .and_then(|row| game.spells.get(row));
+            if let (Some(sp), None) = (picked, &game.fight) {
+                return vec![Request::Send(C::MoveSpell { spell: sp.id, position: i32::from(slot) })];
+            }
             // spell bar: in a fight, picks the spell for the next cell click
             if let Some(f) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
                 game.select_spell(f.id);
@@ -724,8 +827,10 @@ impl Ui {
                     self.game_panel(&mut c, game, r);
                 }
                 if let Some(w) = &self.window {
-                    w.draw(&mut c, r, game);
+                    let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
+                    w.draw(&mut c, r, game, layout);
                 }
+                *self.dialog_boxes.borrow_mut() = crate::dialog::draw(&mut c, r, game);
                 c
             }
             _ => Scene::new(WIDTH, HEIGHT, [24, 28, 36, 255]),

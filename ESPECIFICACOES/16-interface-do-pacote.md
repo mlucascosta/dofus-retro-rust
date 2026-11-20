@@ -122,6 +122,13 @@ Achadas ao gravar os primeiros quadros com o pacote de dados real; cada uma tem 
   ampliada 1,8 vez; o "?" só aparece no lugar vazio; o destaque do pedestal marca o escolhido; o botão de reiniciar e o
   contador de mortes são de servidores especiais.
 
+- **Linhas de lista**: uma lista ou grade com desenhista de linha (`cellRenderer`) desenha, para cada entrada, o
+  molde da linha no seu lugar (altura `rowHeight`), recortado na caixa da lista; a lista é uma caixa esticada pela
+  colocação, as linhas mantêm o tamanho próprio. Os desenhistas citados nos parâmetros também são moldes do pacote.
+- **Cor-chave com luz e sombra**: os pontos mais claros e mais escuros que o magenta puro (bordas da pele) tomam a cor
+  do estilo clareada ou escurecida na mesma medida.
+- **Estilo pelo nome**: um estilo de rótulo que falta na tabela é lido do próprio nome (cor, alinhamento, tamanho,
+  negrito).
 - **Pele em três partes**: a pele desenhada em duas pontas e um meio, separados por colunas vazias na arte (botão
   comum, caixa de escolha, aba), mantém as pontas na proporção e estica só o meio; as outras esticam inteiras.
 - **Área de texto** (`TextArea`): quebra o texto em linhas que cabem na largura, a partir do topo, respeitando as

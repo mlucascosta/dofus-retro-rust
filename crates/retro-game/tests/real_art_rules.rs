@@ -5,7 +5,7 @@ use retro_data::font_atlas::FontAtlas;
 use retro_data::png::{self, Image};
 use retro_game::compositor::{CpuCompositor, Painter};
 use retro_game::resources::{Resources, PROGRAM_FOLDER};
-use retro_game::scene::{is_key, Scene};
+use retro_game::scene::{is_key, paint_key, Scene};
 use retro_game::synthetic;
 use retro_game::template::{self, Fills};
 use serde_json::json;
@@ -53,6 +53,12 @@ fn a_mask_clips_the_depths_it_covers_and_is_not_drawn() {
 fn the_key_color_is_pure_magenta_and_its_neighbours() {
     assert!(is_key([255, 0, 255, 255]));
     assert!(is_key([240, 20, 230, 128]));
+    // the lighter and the darker edge of a skin are shades of the key
+    assert!(is_key([255, 101, 255, 255]));
+    assert!(is_key([154, 0, 154, 255]));
+    assert_eq!(paint_key([255, 0, 255, 200], 0xFF_66_00), [255, 102, 0, 200]);
+    assert_eq!(paint_key([154, 0, 154, 255], 0xFF_66_00), [154, 62, 0, 255], "a darker key, a darker color");
+    assert_eq!(paint_key([255, 255, 255, 255], 0xFF_66_00), [255, 255, 255, 255], "towards white");
     assert!(!is_key([255, 255, 255, 255]));
     assert!(!is_key([255, 102, 0, 255]));
     assert!(!is_key([0, 0, 255, 255]));

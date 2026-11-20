@@ -32,6 +32,12 @@ pub enum Fill {
     Gauge(f32),
     /// Pieces drawn centered in the component box (icon in a slot, sprite in a viewer).
     Pieces(Vec<Piece>),
+    /// Cells of an item grid, in reading order: the pieces of each one (its icon), the text at its bottom right
+    /// (a quantity) and whether it is the picked one.
+    Cells(Vec<Cell>),
+    /// Rows of a list or grid drawn by its row template (`cellRenderer`): one set of fills per row, by the paths
+    /// inside the row template.
+    Rows(Vec<Fills>),
     /// Pieces drawn with their origin on the component origin (content of a loader: a sprite standing on it).
     PiecesAtOrigin(Vec<Piece>),
     /// Text field with the keyboard focus (draws a cursor).
@@ -40,8 +46,23 @@ pub enum Fill {
     Selected,
 }
 
+/// One cell of an item grid.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cell {
+    pub pieces: Vec<Piece>,
+    pub label: String,
+    pub selected: bool,
+}
+
+/// Columns of an item grid and colors of an item slot (frame, inside, picked frame). **To be checked** with the
+/// original: the slot is drawn by code there.
+pub const GRID_COLUMNS: u32 = 4;
+pub const SLOT_FRAME: [u8; 4] = [81, 74, 60, 255];
+pub const SLOT_INSIDE: [u8; 4] = [190, 184, 148, 255];
+pub const SLOT_PICKED: [u8; 4] = [255, 102, 0, 255];
+
 /// Fills by path.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Fills {
     map: HashMap<String, Vec<Fill>>,
 }
@@ -85,7 +106,8 @@ impl Placed {
 }
 
 /// Library components the engine draws itself (their art is a skin chosen by parameter, or nothing).
-pub const LIBRARY: [&str; 18] = [
+pub const LIBRARY: [&str; 19] = [
+    "ContainerGrid",
     "Button",
     "Label",
     "TextInput",
@@ -163,6 +185,56 @@ struct Pass<'a> {
     key: Option<u32>,
     /// Font and size of the next texts (from the component style); the default when none.
     face: Option<(String, u16)>,
+}
+
+/// What a label style name says (`BrownLeftMediumBoldLabel`): the style names of the program are regular, so a style
+/// missing from the table is read from its own name.
+struct NamedStyle {
+    color: u32,
+    align: &'static str,
+    size: u16,
+    face: &'static str,
+}
+
+fn named_style(name: &str) -> Option<NamedStyle> {
+    if !name.ends_with("Label") && !name.ends_with("TextArea") {
+        return None;
+    }
+    let color = [
+        ("DarkBrown", 0x3D_35_26),
+        ("LightBrown", 0xB4_A8_7D),
+        ("Brown", 0x51_4A_3C),
+        ("White", 0xFF_FF_FF),
+        ("Black", 0x00_00_00),
+        ("Red", 0xC1_00_00),
+        ("Orange", 0xFF_66_00),
+        ("Green", 0x00_99_00),
+        ("Blue", 0x00_66_FF),
+        ("Gray", 0x66_66_66),
+    ]
+    .iter()
+    .find(|(w, _)| name.starts_with(w))
+    .map(|(_, c)| *c)?;
+    let align = ["Left", "Right", "Center"].iter().find(|a| name.contains(*a)).map_or("left", |a| match *a {
+        "Right" => "right",
+        "Center" => "center",
+        _ => "left",
+    });
+    let size = [
+        ("ExtraHuge", 40),
+        ("Huge", 15),
+        ("Big", 13),
+        ("ExtraMedium", 12),
+        ("Medium", 11),
+        ("Normal", 12),
+        ("VerySmall", 9),
+        ("ExtraSmall", 9),
+        ("Small", 10),
+    ]
+    .iter()
+    .find(|(w, _)| name.contains(w))
+    .map_or(DEFAULT_FACE.1, |(_, s)| *s);
+    Some(NamedStyle { color, align, size, face: if name.contains("Bold") { BOLD_FACE } else { DEFAULT_FACE.0 } })
 }
 
 /// Font of a text whose style names none: the plain face of the program, at its most common size.
@@ -327,6 +399,12 @@ impl Pass<'_> {
         true
     }
 
+    /// An item slot: a frame one pixel wide and its inside.
+    fn slot(&mut self, (x, y, w, h): (f32, f32, f32, f32), picked: bool, tint: &ColorTransform) {
+        self.rect((x, y, w, h), if picked { SLOT_PICKED } else { SLOT_FRAME }, tint);
+        self.rect((x + 1.0, y + 1.0, w - 2.0, h - 2.0), SLOT_INSIDE, tint);
+    }
+
     fn pieces(&mut self, ps: &[Piece], (x, y, w, h): (f32, f32, f32, f32)) {
         for p in ps {
             let mut p = p.clone();
@@ -452,6 +530,13 @@ impl Pass<'_> {
         self.face = None;
         let Some(s) = style else { return (DEFAULT_TEXT, "left".into()) };
         let st = rec.styles();
+        if st.get(s).is_none() {
+            // a style the table lacks: its name says color, alignment, size and weight
+            if let Some(n) = named_style(s) {
+                self.face = Some((n.face.to_owned(), n.size));
+                return (rgba(n.color, 1.0), n.align.to_owned());
+            }
+        }
         if let Some(x) = st.get(s) {
             let face = x.get("labelfont").or_else(|| x.get("font")).and_then(|p| p.text());
             let size = x.get("labelsize").or_else(|| x.get("size")).and_then(|p| p.number());
@@ -564,8 +649,27 @@ impl Pass<'_> {
                 }
             }
             "List" | "DataGrid" | "ChatArea" => {
-                let row = c.param("rowHeight").and_then(|p| p.number()).map_or(20.0, |n| n as f32) * f.sy.abs();
+                // the list is a box stretched by its placement; its rows keep their own size
+                let row = c.param("rowHeight").and_then(|p| p.number()).map_or(20.0, |n| n as f32);
                 for x in fills.get(path) {
+                    if let (Fill::Rows(rows), Some(renderer)) = (x, c.text_param("cellRenderer")) {
+                        // each row is the row template drawn at its place, with its own fills, inside the list box
+                        if let Some(sub) = rec.template(renderer) {
+                            let (outer_fills, outer_clip) = (self.fills, self.clip);
+                            self.clip = Some(intersect((rect.0, rect.1, rect.0 + rect.2, rect.1 + rect.3), outer_clip));
+                            for (i, row_fills) in rows.iter().enumerate() {
+                                let y = rect.1 + i as f32 * row;
+                                if y >= rect.1 + rect.3 {
+                                    break;
+                                }
+                                self.fills = row_fills;
+                                let frame = Frame { x: rect.0, y, sx: 1.0, sy: 1.0, tint: f.tint };
+                                self.template(rec, &sub, frame, "");
+                            }
+                            self.fills = outer_fills;
+                            self.clip = outer_clip;
+                        }
+                    }
                     if let Fill::Lines { lines, selected } = x {
                         let sel = style.and_then(|s| rec.styles().color(s, "cellselectedcolor")).unwrap_or(0xE6_C8_8C);
                         for (i, l) in lines.iter().enumerate() {
@@ -577,6 +681,42 @@ impl Pass<'_> {
                                 self.rect((rect.0, y, rect.2, row), rgba(sel, 0.6), &f.tint);
                             }
                             self.text((rect.0, y, rect.2, row), l, DEFAULT_TEXT, "left");
+                        }
+                    }
+                }
+            }
+            "Container" if c.param("backgroundRenderer").is_some() => {
+                // an item slot whose background the original draws by code (its template is a handful of one-pixel
+                // parts): a frame and its inside. A background that is a drawn piece is left to its own art.
+                let by_code = c.text_param("backgroundRenderer").and_then(|n| rec.template(n)).is_some_and(|t| {
+                    !t.components.is_empty() && t.components.iter().all(|x| x.width <= 2.0 && x.height <= 2.0)
+                });
+                if by_code {
+                    self.slot(rect, false, &f.tint);
+                }
+            }
+            "ContainerGrid" => {
+                let side = rect.2 / GRID_COLUMNS as f32;
+                let visible = (rect.3 / side.max(1.0)).floor() as usize * GRID_COLUMNS as usize;
+                let none = Vec::new();
+                let cells = fills.get(path).iter().find_map(|x| if let Fill::Cells(v) = x { Some(v) } else { None });
+                let cells = cells.unwrap_or(&none);
+                for i in 0..visible {
+                    let cell = (
+                        rect.0 + (i as u32 % GRID_COLUMNS) as f32 * side,
+                        rect.1 + (i as u32 / GRID_COLUMNS) as f32 * side,
+                        side,
+                        side,
+                    );
+                    let inside = (cell.0 + 1.0, cell.1 + 1.0, side - 2.0, side - 2.0);
+                    let item = cells.get(i);
+                    self.slot(inside, item.is_some_and(|c| c.selected), &f.tint);
+                    if let Some(item) = item {
+                        self.pieces(&item.pieces, inside);
+                        if !item.label.is_empty() {
+                            self.face = Some((DEFAULT_FACE.0.to_owned(), 9));
+                            let line = (inside.0, inside.1 + inside.3 - 12.0, inside.2 - 1.0, 12.0);
+                            self.text(line, &item.label, DEFAULT_TEXT, "right");
                         }
                     }
                 }

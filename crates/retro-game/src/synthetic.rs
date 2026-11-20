@@ -659,6 +659,14 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
                      "Pa", [], [], 1, false, 1002]},
         "3": {"n": "Cubo Voador", "d": "Arremessa um cubo.", "b": 0, "c": 0, "o": 0, "t": 0}}}),
     )?;
+    lang(
+        &folder,
+        "dialog",
+        json!({"D": {
+        "q": {"1": "Olá, #1. Quer um bloco?", "2": "Tome o seu bloco.\nVolte quando quiser outro."},
+        "a": {"1": "Quero.", "2": "Não, obrigado."}}}),
+    )?;
+    lang(&folder, "npc", json!({"N": {"d": {"1": {"n": "Vendedor de Blocos", "a": [3]}}, "a": {"3": "Falar"}}}))?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
 
     // sounds

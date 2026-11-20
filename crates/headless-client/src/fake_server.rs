@@ -10,6 +10,7 @@ use retro_game::synthetic::{self, SyntheticMap};
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::*;
+use retro_protocol::inventory::CarriedItem;
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter, ServerStatus};
@@ -289,6 +290,117 @@ struct Session {
     rng: u64,
     last_stroll: Instant,
     fight: Option<FakeFight>,
+    sheet: Sheet,
+}
+
+/// The character sheet of the fake server (made-up rules: one capital point per stat point, as many spell points as
+/// the level the spell is at, six levels).
+struct Sheet {
+    capital: i64,
+    spell_points: i64,
+    /// Points put in strength, vitality, wisdom, chance, agility, intelligence (the order of their numbers).
+    traits: [i64; 6],
+    spells: Vec<LearnedSpell>,
+    items: Vec<CarriedItem>,
+}
+
+/// Item model of the fake bag that is not in the items lang (a thing to use).
+pub const FAKE_POTION_MODEL: u32 = 999;
+
+impl Sheet {
+    fn new() -> Self {
+        Sheet {
+            capital: 5,
+            spell_points: 3,
+            traits: [0; 6],
+            spells: vec![
+                LearnedSpell { id: 1, level: 1, position: "1".into() },
+                LearnedSpell { id: 2, level: 1, position: "2".into() },
+            ],
+            items: vec![
+                CarriedItem { id: 1, model: 100, quantity: 1, position: None, effects: String::new() },
+                CarriedItem { id: 2, model: FAKE_POTION_MODEL, quantity: 3, position: None, effects: String::new() },
+            ],
+        }
+    }
+
+    fn stats(&self) -> S {
+        let mut s = Stats::minimal((55, 55), 6, 3, 100);
+        s.groups[2] = self.capital.to_string();
+        s.groups[3] = self.spell_points.to_string();
+        for (i, t) in self.traits.iter().enumerate() {
+            s.groups[11 + i] = format!("{t},0,0,0");
+        }
+        S::Stats(s)
+    }
+
+    /// The character messages (`AB`, `SB`, `SM`, `OM`, `Od`, `OU`). False when the message is not one of them.
+    fn message(&mut self, p: &mut Peer, msg: &C) -> bool {
+        match msg {
+            C::BoostStat(b) => {
+                if self.capital > 0 {
+                    self.capital -= 1;
+                    self.traits[usize::from(b.number() - 10)] += 1;
+                }
+                p.sends(&self.stats());
+            }
+            C::BoostSpell(id) => {
+                let points = self.spell_points;
+                match self.spells.iter_mut().find(|s| s.id == *id) {
+                    Some(s) if s.level < 6 && points >= i64::from(s.level) => {
+                        self.spell_points -= i64::from(s.level);
+                        s.level += 1;
+                        let (spell, level) = (s.id, s.level);
+                        p.sends(&S::SpellUpgraded { spell, level });
+                        p.sends(&self.stats());
+                    }
+                    _ => p.sends(&S::SpellUpgradeRefused),
+                }
+            }
+            C::MoveSpell { spell, position } => {
+                if self.spells.iter().any(|s| s.id == *spell) {
+                    p.sends(&S::SpellMoved { spell: *spell, position: *position });
+                }
+            }
+            C::MoveItem { id, position, .. } => {
+                let target = u8::try_from(*position).ok();
+                if !self.items.iter().any(|i| i.id == *id) {
+                    return true;
+                }
+                // whatever was worn there goes back to the bag
+                for i in self.items.iter_mut().filter(|i| target.is_some() && i.position == target && i.id != *id) {
+                    i.position = None;
+                    p.sends(&S::ItemMoved { id: i.id, position: None });
+                }
+                if let Some(i) = self.items.iter_mut().find(|i| i.id == *id) {
+                    i.position = target;
+                    p.sends(&S::ItemMoved { id: *id, position: target });
+                }
+                p.sends(&self.stats());
+            }
+            C::DestroyItem { id, quantity } => self.take(p, *id, *quantity, true),
+            C::UseItem(id) => self.take(p, *id, 1, false),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Takes `quantity` of an item away (destroyed or used up). A worn item is not destroyed.
+    fn take(&mut self, p: &mut Peer, id: u32, quantity: u32, destroying: bool) {
+        let Some(k) = self.items.iter().position(|i| i.id == id) else { return };
+        if destroying && self.items[k].position.is_some() {
+            p.sends(&S::ItemDestroyRefused);
+            return;
+        }
+        if quantity >= self.items[k].quantity {
+            self.items.remove(k);
+            p.sends(&S::ItemRemoved(id));
+        } else {
+            self.items[k].quantity -= quantity;
+            p.sends(&S::ItemQuantity { id, quantity: self.items[k].quantity });
+        }
+        p.sends(&S::Pods { used: 10, max: 1000 });
+    }
 }
 
 fn list(m: &World) -> S {
@@ -306,6 +418,7 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
         rng: 7,
         last_stroll: Instant::now(),
         fight: None,
+        sheet: Sheet::new(),
     };
     loop {
         let l = match p.read(Duration::from_millis(200)) {
@@ -352,7 +465,7 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                         gender: x.gender.number(),
                         sprite: SpriteId(synthetic::AVATAR_SPRITE),
                         colors: x.colors,
-                        inventory: String::new(),
+                        inventory: CarriedItem::write_list(&s.sheet.items),
                     }))
                 }
                 None => p.sends(&S::SelectionRefused),
@@ -360,11 +473,8 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
             C::CreateGame(_) => {
                 let Some(x) = s.me.and_then(|e| m.characters.iter().find(|x| x.id == e)) else { continue };
                 p.sends(&S::GameCreated { state: 1, name: x.name.clone() });
-                p.sends(&S::Stats(Stats::minimal((55, 55), 6, 3, 100)));
-                p.sends(&S::Spells(vec![
-                    LearnedSpell { id: 1, level: 1, position: "1".into() },
-                    LearnedSpell { id: 2, level: 1, position: "2".into() },
-                ]));
+                p.sends(&s.sheet.stats());
+                p.sends(&S::Spells(s.sheet.spells.clone()));
                 p.sends(&S::Pods { used: 10, max: 1000 });
                 let map = x.map;
                 p.sends(&map_data(map));
@@ -464,8 +574,22 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                     extra: vec![],
                 }));
             }
+            // the fake NPC: question 1 with the name of the character and two answers; the first leads to question 2
+            // (no answers), the second one ends the dialog
+            C::DialogStart(id) if id == NPC_ID => {
+                let name = s.me.and_then(|e| m.characters.iter().find(|x| x.id == e)).map(|x| x.name.clone());
+                p.sends(&S::DialogStarted(id));
+                p.sends(&S::DialogQuestion { question: 1, params: name.into_iter().collect(), answers: vec![1, 2] });
+            }
+            C::DialogStart(_) => p.sends(&S::DialogRefused),
+            C::DialogAnswer { question: 1, answer: 1 } => {
+                p.sends(&S::DialogQuestion { question: 2, params: vec![], answers: vec![] });
+            }
+            C::DialogAnswer { .. } | C::DialogEnd => p.sends(&S::DialogEnded),
             C::Ping => p.sends_text("pong"),
-            _ => {}
+            other => {
+                s.sheet.message(&mut p, &other);
+            }
         }
     }
 }

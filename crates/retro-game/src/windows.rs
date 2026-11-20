@@ -65,11 +65,18 @@ pub struct Window {
     pub kind: Kind,
     /// Selected row (spell, item...).
     pub selected: Option<usize>,
+    /// Item whose destroy column was clicked once (the second click destroys it).
+    pub pending_destroy: Option<u32>,
+    /// Item picked in the bag grid (the next click on it wears or uses it).
+    pub picked_item: Option<u32>,
 }
+
+/// Width of each of the two action columns of the reserve panel, at its right edge.
+pub const ACTION_COLUMN: f32 = 80.0;
 
 impl Window {
     pub fn open(kind: Kind, _game: &mut GameState) -> (Window, Vec<Request>) {
-        (Window { kind, selected: None }, Vec::new())
+        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, Vec::new())
     }
 
     /// Rows shown by the reserve panel and clickable.
@@ -78,7 +85,46 @@ impl Window {
     }
 
     /// Handles an event; `None` when the event is not for the window (outside it).
-    pub fn event(&mut self, e: &Event, game: &mut GameState) -> Option<WindowOutput> {
+    pub fn event(
+        &mut self,
+        e: &Event,
+        game: &mut GameState,
+        layout: Option<&crate::ui::ScreenLayout>,
+    ) -> Option<WindowOutput> {
+        use crate::ui::Role;
+        // a window drawn from the pack: the click goes to the topmost role under it
+        if let (Some(l), Event::Click { x, y }) = (layout, e) {
+            // a click on the list: the row, and inside it the "+" or the row itself
+            let list = l.widgets.iter().find(|(r, _)| *r == Role::Rows).map(|(_, w)| *w);
+            if let (Some(g), Some(rows)) = (list.filter(|g| g.contains(*x, *y)), &l.row) {
+                let row = ((*y - g.y) / rows.height.max(1.0)).floor() as usize;
+                let (rx, ry) = (*x - g.x, *y - g.y - row as f32 * rows.height);
+                let raise = rows.widgets.iter().any(|(r, w)| *r == Role::RowRaise && w.contains(rx, ry));
+                return Some(crate::character::row_click(self, game, row, u8::from(raise)));
+            }
+            // the buttons come before the panel and the texts they sit on
+            let under = |pick: &dyn Fn(Role) -> bool| {
+                l.widgets.iter().rev().find(|(r, w)| pick(*r) && w.contains(*x, *y)).map(|(r, _)| *r)
+            };
+            let button = |r: Role| matches!(r, Role::CloseWindow | Role::Raise(_) | Role::Worn(_) | Role::Bag);
+            let role = under(&button).or_else(|| under(&|_| true))?;
+            if let Role::Bag = role {
+                let g = l.widget(Role::Bag)?;
+                let side = g.w / crate::template::GRID_COLUMNS as f32;
+                let cell = ((*y - g.y) / side).floor() as usize * crate::template::GRID_COLUMNS as usize
+                    + ((*x - g.x) / side).floor() as usize;
+                return Some(crate::character::bag_click(self, game, cell));
+            }
+            return Some(match role {
+                Role::CloseWindow => WindowOutput { close: true, requests: vec![] },
+                Role::Raise(n) => crate::character::raise_click(game, n),
+                Role::Worn(p) => crate::character::worn_click(self, game, p),
+                _ => WindowOutput::default(),
+            });
+        }
+        if layout.is_some() {
+            return None;
+        }
         let (x0, y0, w, h) = RESERVE_BOX;
         match e {
             Event::Click { x, y } if *x >= x0 && *y >= y0 && *x < x0 + w && *y < y0 + h => {
@@ -91,8 +137,14 @@ impl Window {
                     return Some(WindowOutput::default());
                 }
                 let row = row as usize;
-                let right = *x > x0 + w - 120.0;
-                Some(crate::character::row_click(self, game, row, right))
+                let column = if *x >= x0 + w - ACTION_COLUMN {
+                    2
+                } else if *x >= x0 + w - 2.0 * ACTION_COLUMN {
+                    1
+                } else {
+                    0
+                };
+                Some(crate::character::row_click(self, game, row, column))
             }
             _ => None,
         }
@@ -100,7 +152,16 @@ impl Window {
 
     pub fn message(&mut self, _m: &S, _game: &GameState) {}
 
-    pub fn draw(&self, c: &mut Scene, rec: &mut Resources, game: &GameState) {
+    pub fn draw(&self, c: &mut Scene, rec: &mut Resources, game: &GameState, layout: Option<&crate::ui::ScreenLayout>) {
+        // a window with its roles in the pack is drawn whole from its template
+        if let Some((l, (name, origin))) = layout.and_then(|l| Some((l, l.template?))) {
+            let mut fills = Fills::default();
+            l.fixed_fills(&mut fills);
+            crate::character::window_fills(self.kind, game, rec, l, &mut fills, self.picked_item);
+            if template::draw(c, rec, name, origin, &fills, 100).is_some() {
+                return;
+            }
+        }
         let order = DrawOrder { layer: layer::UI, depth: 100 };
         let (x0, y0, w, h) = RESERVE_BOX;
         // the window frame from the pack (its template, at its own place) when there is one; rows on top
@@ -126,6 +187,13 @@ impl Window {
                 );
             }
             text(c, x0 + 8.0, y, r.clone(), [235, 235, 220, 255]);
+            let actions = crate::character::row_actions(self.kind, game, i, self.pending_destroy);
+            for (k, a) in actions.iter().enumerate() {
+                if let Some(a) = a {
+                    let x = x0 + w - (2 - k) as f32 * ACTION_COLUMN + 4.0;
+                    text(c, x, y, (*a).to_owned(), [255, 200, 120, 255]);
+                }
+            }
         }
     }
 }
@@ -152,6 +220,21 @@ pub fn sprite_standing(rec: &mut Resources, sprite: u32, colors: &[Color; 3], sc
     let mut p = sprite_preview(rec, sprite, colors)?;
     p.y -= 20.0;
     p.scale = (scale, scale);
+    Some(p)
+}
+
+/// Icon of an item (`itens/<kind>/<gfx>`, by its model in the items lang), centered on (0, 0), fitted to `side`.
+pub fn item_icon(rec: &mut Resources, model: u32, side: f32) -> Option<Piece> {
+    let (kind, gfx) = rec.lang.items.items.get(&model).map(|i| (i.kind, i.gfx))?;
+    let sheet = rec.sheet_at(&format!("itens/{kind}/{gfx}"))?;
+    let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
+    let mut p = rec.piece(sheet, anim, 0)?;
+    let (w, h) = rec.art_size(sheet, anim)?;
+    let z = p.zoom.max(1.0);
+    let s = if w.max(h) > 0.0 { (side / w.max(h)).min(1.0) } else { 1.0 };
+    p.scale = (s, s);
+    p.x = -w * s / 2.0 + p.anchor.0 / z * s;
+    p.y = -h * s / 2.0 + p.anchor.1 / z * s;
     Some(p)
 }
 

@@ -477,3 +477,87 @@ pub const FRIENDS_TITLE: &str = "Amigos";
 pub fn spell_row(name: &str, level: impl std::fmt::Display) -> String {
     format!("{name} (nível {level})")
 }
+
+// ----- character windows (C18)
+pub const LIFE: &str = "Vida";
+pub const ENERGY: &str = "Energia";
+pub const EXPERIENCE: &str = "Experiência";
+pub const ACTION_POINTS: &str = "Pontos de ação";
+pub const MOVEMENT_POINTS: &str = "Pontos de movimento";
+pub const INITIATIVE: &str = "Iniciativa";
+pub const PROSPECTING: &str = "Prospecção";
+pub const KAMAS: &str = "Kamas";
+pub const CAPITAL: &str = "Pontos de capital";
+pub const RAISE: &str = "Subir";
+pub const WEAR: &str = "Equipar";
+pub const TAKE_OFF: &str = "Tirar";
+pub const USE: &str = "Usar";
+pub const DESTROY: &str = "Destruir";
+pub const CONFIRM_DESTROY: &str = "Confirma?";
+
+pub fn base_stat(b: retro_protocol::inventory::BaseStat) -> &'static str {
+    use retro_protocol::inventory::BaseStat as B;
+    match b {
+        B::Vitality => "Vitalidade",
+        B::Wisdom => "Sabedoria",
+        B::Strength => "Força",
+        B::Intelligence => "Inteligência",
+        B::Chance => "Sorte",
+        B::Agility => "Agilidade",
+    }
+}
+
+pub fn stat_pair(name: &str, (now, max): (i64, i64)) -> String {
+    format!("{name}: {now} / {max}")
+}
+
+pub fn stat_value(name: &str, value: i64) -> String {
+    format!("{name}: {value}")
+}
+
+/// A base stat: what the character put in it and what equipment and effects add.
+pub fn stat_parts(name: &str, base: i64, bonus: i64) -> String {
+    let label = if name.is_empty() { String::new() } else { format!("{name}: ") };
+    if bonus == 0 {
+        format!("{label}{base}")
+    } else {
+        format!("{label}{base} ({bonus:+})")
+    }
+}
+
+pub fn item_row(name: &str, quantity: u32, worn: bool) -> String {
+    let n = if quantity > 1 { format!(" x{quantity}") } else { String::new() };
+    let w = if worn { " [equipado]" } else { "" };
+    format!("{name}{n}{w}")
+}
+pub const MY_JOBS: &str = "Meus ofícios";
+pub const SPECIALIZATIONS: &str = "Especializações";
+pub const SPELL_POINTS: &str = "Pontos de feitiço";
+
+pub fn ap_cost(n: i64) -> String {
+    format!("{n} PA")
+}
+
+/// Range of a spell in cells ("1-6 AL", or "3 AL" when it has no minimum).
+pub fn spell_range(min: i64, max: i64) -> String {
+    if min == 0 || min == max {
+        format!("{max} AL")
+    } else {
+        format!("{min}-{max} AL")
+    }
+}
+
+pub fn points_to_raise(n: i64) -> String {
+    if n == 1 {
+        "1 ponto para subir".to_owned()
+    } else {
+        format!("{n} pontos para subir")
+    }
+}
+pub const LOAD: &str = "Peso";
+pub const PICK_AN_ITEM: &str = "Escolha um item";
+
+/// A dialog text the lang does not have: its number, so the dialog can still go on.
+pub fn unknown_text(id: u32) -> String {
+    format!("[texto {id}]")
+}

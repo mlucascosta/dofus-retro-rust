@@ -21,6 +21,15 @@ pub struct ScreenTemplate {
     pub hidden: &'static [&'static str],
     /// Fixed texts: selector, key in the loose texts of the pack lang, and our own text when the lang lacks the key.
     pub labels: &'static [(&'static str, &'static str, &'static str)],
+    /// When the template has a list with one row per entry: the row template and the roles inside it (the list
+    /// itself is the component with the role [`Role::Rows`]).
+    pub rows: Option<RowTemplate>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RowTemplate {
+    pub template: &'static str,
+    pub roles: &'static [(Role, &'static str)],
 }
 
 /// Number of server and character slots of the choice screens.
@@ -79,6 +88,7 @@ pub const LOGIN: ScreenTemplate = ScreenTemplate {
         ("Label#8", "LOGIN_SUBSCRIBE", crate::texts::SUBSCRIBE),
         ("_btnMembers", "LOGIN_MEMBERS", crate::texts::MEMBERS),
     ],
+    rows: None,
 };
 
 pub const SERVERS: ScreenTemplate = ScreenTemplate {
@@ -115,6 +125,7 @@ pub const SERVERS: ScreenTemplate = ScreenTemplate {
         ("_btnSelect", "SELECT", crate::texts::SELECT),
         ("_btnCreate", "CREATE_CHARACTER", crate::texts::CREATE_CHARACTER),
     ],
+    rows: None,
 };
 
 pub const CHARACTERS: ScreenTemplate = ScreenTemplate {
@@ -159,6 +170,7 @@ pub const CHARACTERS: ScreenTemplate = ScreenTemplate {
         ("_btnCreate", "CREATE_CHARACTER", crate::texts::CREATE_CHARACTER),
         ("_btnBack", "CHANGE_SERVER", crate::texts::CHANGE_SERVER),
     ],
+    rows: None,
 };
 
 pub const CREATION: ScreenTemplate = ScreenTemplate {
@@ -184,6 +196,7 @@ pub const CREATION: ScreenTemplate = ScreenTemplate {
         ("Label#6", "HISTORY_CLASS_WORD", crate::texts::CLASS_HISTORY),
         ("Label#8", "SPELLS_SHORTCUT", crate::texts::SPELLS),
     ],
+    rows: None,
 };
 
 pub const NICKNAME: ScreenTemplate = ScreenTemplate {
@@ -199,6 +212,7 @@ pub const NICKNAME: ScreenTemplate = ScreenTemplate {
         ("_btnOk", "OK", crate::texts::OK),
         ("_btnCancel", "CANCEL_SMALL", crate::texts::CANCEL),
     ],
+    rows: None,
 };
 
 pub const QUEUE: ScreenTemplate = ScreenTemplate {
@@ -216,6 +230,7 @@ pub const QUEUE: ScreenTemplate = ScreenTemplate {
     ],
     hidden: &["_btnSubscribe"],
     labels: &[("_btnLeaveQueue", "WAIT_QUEUE_LEAVE", crate::texts::LEAVE_QUEUE)],
+    rows: None,
 };
 
 pub const GAME: ScreenTemplate = ScreenTemplate {
@@ -255,6 +270,7 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
     // outside special servers and events; the PvP and mount buttons come with the character level (not done)
     hidden: &["_btnFights", "_btnTemporis", "_btnPvP", "_btnMount", "_cChat/_sSmileys", "_cChat/_btnHelpForPanel"],
     labels: &[],
+    rows: None,
 };
 
 /// Fight turn order, drawn over the map during a fight (its items are placed by the engine, see the spec).
@@ -268,3 +284,195 @@ pub const SCREENS: [ScreenTemplate; 7] = [LOGIN, SERVERS, CHARACTERS, CREATION, 
 pub fn for_screen(s: Screen) -> Option<&'static ScreenTemplate> {
     SCREENS.iter().find(|t| t.screen == s)
 }
+
+/// The stats window (`UI_StatsJob`): the right panel with the character sheet. The job panel on the left opens from
+/// the job slots (not done) and starts hidden.
+pub const STATS_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_StatsJob",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Raise(10), "_btn10"),
+        (Role::Raise(11), "_btn11"),
+        (Role::Raise(12), "_btn12"),
+        (Role::Raise(13), "_btn13"),
+        (Role::Raise(14), "_btn14"),
+        (Role::Raise(15), "_btn15"),
+        (Role::Value(text::NAME), "Label#16"),
+        (Role::Value(text::LEVEL), "Label#0"),
+        (Role::Value(text::LIFE), "Label#20"),
+        (Role::Value(text::LIFE_MAX), "Label#30"),
+        (Role::Value(text::AP), "Label#21"),
+        (Role::Value(text::MP), "Label#22"),
+        (Role::Value(text::INITIATIVE), "Label#31"),
+        (Role::Value(text::PROSPECTING), "Label#32"),
+        (Role::Value(text::CAPITAL), "Label#29"),
+        (Role::Value(10), "Label#23"),
+        (Role::Value(11), "Label#24"),
+        (Role::Value(12), "Label#25"),
+        (Role::Value(13), "Label#26"),
+        (Role::Value(14), "Label#27"),
+        (Role::Value(15), "Label#28"),
+        (Role::Gauge(gauge::EXPERIENCE), "_pbXP"),
+        (Role::Gauge(gauge::ENERGY), "ProgressBar#1"),
+    ],
+    hidden: &["Rectangle#11", "_btnClosePanel"],
+    labels: &[
+        ("Label#15", "ENERGY", crate::texts::ENERGY),
+        ("Label#1", "EXPERIMENT", crate::texts::EXPERIENCE),
+        ("Label#2", "LIFEPOINTS", crate::texts::LIFE),
+        ("Label#3", "ACTIONPOINTS", crate::texts::ACTION_POINTS),
+        ("Label#4", "MOVEPOINTS", crate::texts::MOVEMENT_POINTS),
+        ("Label#17", "INITIATIVE", crate::texts::INITIATIVE),
+        ("Label#18", "DISCERNMENT", crate::texts::PROSPECTING),
+        ("Label#12", "CHARACTERISTICS", crate::texts::STATS_TITLE),
+        ("Label#5", "FORCE", "Força"),
+        ("Label#6", "VITALITY", "Vitalidade"),
+        ("Label#7", "WISDOM", "Sabedoria"),
+        ("Label#8", "CHANCE", "Sorte"),
+        ("Label#9", "AGILITY", "Agilidade"),
+        ("Label#10", "INTELLIGENCE", "Inteligência"),
+        ("Label#11", "CHARACTERISTICS_POINTS", crate::texts::CAPITAL),
+        ("Label#13", "MY_JOBS", crate::texts::MY_JOBS),
+        ("Label#19", "SPECIALIZATIONS", crate::texts::SPECIALIZATIONS),
+    ],
+    rows: None,
+};
+
+/// The spells window (`UI_Spells`): the list of spells, one row each (`SpellsItem`), and the spell points left. The
+/// side viewers (spell details, raising in steps) and the type filter are not done and start hidden.
+pub const SPELLS_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Spells",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "_winBackground"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Rows, "DataGrid#0"),
+        (Role::Value(text::SPELL_POINTS), "Label#1"),
+        (Role::Value(text::TITLE), "_winBackground"),
+    ],
+    hidden: &[
+        "Rectangle#0",
+        "SpellBoostViewer#0",
+        "SpellInfosViewer#0",
+        "ComboBox#0",
+        "Label#2",
+        "_btnBoost",
+        "_cgGrid",
+    ],
+    labels: &[("Label#0", "SPELL_BOOST_POINT", crate::texts::SPELL_POINTS)],
+    rows: Some(RowTemplate {
+        template: "SpellsItem",
+        roles: &[
+            (Role::RowPicture, "_ldrIcon"),
+            (Role::RowText(row::NAME), "Label#0"),
+            (Role::RowText(row::LEVEL), "Label#1"),
+            (Role::RowText(row::COST), "Label#2"),
+            (Role::RowText(row::RANGE), "Label#3"),
+            (Role::RowText(row::TO_RAISE), "Label#4"),
+            (Role::RowRaise, "_btnBoost"),
+        ],
+    }),
+};
+
+/// The inventory window (`UI_Inventory`): the worn items in their slots, the bag in a grid, kamas and load. The
+/// character preview, the living-item panel, the item details and the mount slot start hidden; the type filters are
+/// drawn but do nothing yet (the grid shows the whole bag).
+pub const INVENTORY_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Inventory",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Worn(0), "_ctr0"),
+        (Role::Worn(1), "_ctr1"),
+        (Role::Worn(2), "_ctr2"),
+        (Role::Worn(3), "_ctr3"),
+        (Role::Worn(4), "_ctr4"),
+        (Role::Worn(5), "_ctr5"),
+        (Role::Worn(6), "_ctr6"),
+        (Role::Worn(7), "_ctr7"),
+        (Role::Worn(8), "_ctr8"),
+        (Role::Worn(9), "_ctr9"),
+        (Role::Worn(10), "_ctr10"),
+        (Role::Worn(11), "_ctr11"),
+        (Role::Worn(12), "_ctr12"),
+        (Role::Worn(13), "_ctr13"),
+        (Role::Worn(14), "_ctr14"),
+        (Role::Worn(15), "_ctr15"),
+        (Role::Bag, "_cgGrid"),
+        (Role::Value(text::KAMAS), "Label#1"),
+        (Role::Value(text::PICKED), "Label#0"),
+        (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
+    ],
+    hidden: &[
+        "Container#0",
+        "Window#1",
+        "SpriteViewer#0",
+        "_winLivingItems",
+        "LivingItemsViewer#0",
+        "ItemViewer#0",
+        "Rectangle#1",
+        "Rectangle#3",
+        "Rectangle#4",
+        "Rectangle#5",
+        "clipe#0",
+        "clipe#2",
+        "clipe#3",
+        "clipe#4",
+        "_ctr16",
+        "_cbTypes",
+    ],
+    labels: &[
+        ("Window#0", "INVENTORY", crate::texts::INVENTORY_TITLE),
+        ("Label#2", "WEIGHT", crate::texts::LOAD),
+        ("Label#3", "INVENTORY", crate::texts::INVENTORY_TITLE),
+    ],
+    rows: None,
+};
+
+/// Numbers of the texts of a row.
+pub mod row {
+    pub const NAME: u8 = 0;
+    pub const LEVEL: u8 = 1;
+    pub const COST: u8 = 2;
+    pub const RANGE: u8 = 3;
+    pub const TO_RAISE: u8 = 4;
+}
+
+/// Numbers of the value texts of the windows (the base stats use their own numbers, 10 to 15).
+pub mod text {
+    pub const NAME: u8 = 0;
+    pub const LEVEL: u8 = 1;
+    pub const LIFE: u8 = 2;
+    pub const LIFE_MAX: u8 = 3;
+    pub const AP: u8 = 4;
+    pub const MP: u8 = 5;
+    pub const INITIATIVE: u8 = 6;
+    pub const PROSPECTING: u8 = 7;
+    pub const CAPITAL: u8 = 8;
+    pub const SPELL_POINTS: u8 = 20;
+    pub const KAMAS: u8 = 22;
+    /// Name of the picked item (or the invitation to pick one).
+    pub const PICKED: u8 = 23;
+    /// The title of the window panel.
+    pub const TITLE: u8 = 21;
+}
+
+/// Numbers of the gauges of the windows.
+pub mod gauge {
+    pub const EXPERIENCE: u8 = 0;
+    pub const ENERGY: u8 = 1;
+    pub const LOAD: u8 = 2;
+}
+
+/// Game windows that have their roles in a pack template.
+pub const WINDOWS: &[(crate::windows::Kind, &ScreenTemplate)] = &[
+    (crate::windows::Kind::Stats, &STATS_WINDOW),
+    (crate::windows::Kind::Spells, &SPELLS_WINDOW),
+    (crate::windows::Kind::Inventory, &INVENTORY_WINDOW),
+];

@@ -120,6 +120,80 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         ui.screen = screen;
         others.push((file.to_owned(), draw(&ui, &game, rec)));
     }
+    // the stats window over the map, with a sheet that has points to spend
+    ui.screen = Screen::Game;
+    let mut sheet = retro_protocol::map::Stats::minimal((55, 55), 6, 3, 1200);
+    sheet.groups[0] = "350,110,650".into();
+    sheet.groups[2] = "5".into();
+    for (i, v) in ["12,3,0,0", "20,0,0,5", "0,0,0,0", "4,0,0,0", "8,2,0,0", "0,0,0,0"].iter().enumerate() {
+        sheet.groups[11 + i] = (*v).into();
+    }
+    game.stats = Some(sheet);
+    game.level = 3;
+    ui.toggle(crate::windows::Kind::Stats, &mut game);
+    others.push(("janela-atributos.png".to_owned(), draw(&ui, &game, rec)));
+    // the spells window: the first spells of the lang, one of them already raised
+    let known: Vec<u32> = rec.lang.spells.values().filter(|s| s.level(1).is_some()).map(|s| s.id).take(6).collect();
+    game.spells = known
+        .iter()
+        .enumerate()
+        .map(|(i, id)| LearnedSpell { id: *id, level: if i == 1 { 3 } else { 1 }, position: format!("{:x}", i + 1) })
+        .collect();
+    if let Some(s) = &mut game.stats {
+        s.groups[3] = "2".into();
+    }
+    ui.toggle(crate::windows::Kind::Spells, &mut game);
+    others.push(("janela-feiticos.png".to_owned(), draw(&ui, &game, rec)));
+    ui.window = None;
+    game.spells.clear();
+    // the inventory window: some items of the lang whose icon is in the pack, two of them worn
+    let models: Vec<(u32, u32)> = rec.lang.items.items.values().map(|i| (i.id, i.kind)).collect();
+    let with_icon: Vec<(u32, u32)> =
+        models.into_iter().filter(|(id, _)| crate::windows::item_icon(rec, *id, 30.0).is_some()).take(60).collect();
+    let mut taken = Vec::new();
+    let mut id = 0;
+    for (model, kind) in with_icon.iter().copied() {
+        let place = crate::character::slot_of_kind(kind, |p| !taken.contains(&p)).filter(|p| !taken.contains(p));
+        // one worn item per equipment kind (up to four); the rest goes to the bag
+        let position = place.filter(|_| taken.len() < 4);
+        if position.is_none() && id >= 14 {
+            continue;
+        }
+        taken.extend(position);
+        id += 1;
+        let quantity = if position.is_none() && id % 3 == 0 { 12 } else { 1 };
+        game.items.insert(
+            id,
+            retro_protocol::inventory::CarriedItem { id, model, quantity, position, effects: String::new() },
+        );
+    }
+    game.pods = Some((310, 1000));
+    ui.toggle(crate::windows::Kind::Inventory, &mut game);
+    others.push(("janela-inventario.png".to_owned(), draw(&ui, &game, rec)));
+    ui.window = None;
+    game.items.clear();
+    game.pods = None;
+    // a dialog: the first NPC of the lang two cells away, saying the first question that takes no params, with
+    // the first two answers of the lang
+    let npc_model = rec.lang.npcs.npcs.values().find(|n| !n.name.is_empty()).map_or(1, |n| n.id);
+    let plain = |min: usize| {
+        rec.lang.dialogs.questions.iter().find(|(_, t)| !t.contains('#') && t.len() > min).map(|(id, _)| *id)
+    };
+    let question = plain(60).or_else(|| plain(0));
+    let answers: Vec<u32> = rec.lang.dialogs.answers.keys().take(2).copied().collect();
+    let npc_cell = grid.neighbor(grid.neighbor(cell, 1, true), 1, true);
+    if let (Some(question), true) = (question, npc_cell >= 0) {
+        const NPC: i64 = -50;
+        let npc = Actor::npc(NPC, npc_model, CellId(npc_cell as u16), 3, SpriteId(sprite));
+        game.apply(&S::MapActors(vec![ActorChange::Enter(npc)]));
+        game.apply(&S::DialogStarted(NPC));
+        game.apply(&S::DialogQuestion { question, params: vec![], answers });
+        others.push(("dialogo.png".to_owned(), draw(&ui, &game, rec)));
+        game.apply(&S::DialogEnded);
+        game.apply(&S::MapActors(vec![ActorChange::Leave(NPC)]));
+    }
+    game.stats = None;
+    game.level = 0;
     ui.screen = Screen::Game;
     out.push((format!("mapa-{}.png", o.map), draw(&ui, &game, rec)));
     if !o.fight {

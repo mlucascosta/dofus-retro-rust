@@ -143,7 +143,7 @@ impl CpuCompositor {
                 }
                 if let Some(k) = p.key {
                     if crate::scene::is_key(color) {
-                        color = [(k >> 16) as u8, (k >> 8) as u8, k as u8, color[3]];
+                        color = crate::scene::paint_key(color, k);
                     }
                 }
                 if let Some(t) = &p.tint {

@@ -70,6 +70,24 @@ pub enum ClientMessage {
     PassTurn,
     /// `GA300<spell>;<cell>`: casts a spell on a cell.
     CastSpell { spell: u32, cell: CellId },
+    /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
+    DialogStart(i64),
+    /// `DR<question>|<answer>`: picks an answer of the question on screen.
+    DialogAnswer { question: u32, answer: u32 },
+    /// `DV`: leaves the dialog.
+    DialogEnd,
+    /// `AB<stat>`: spends capital on a base stat.
+    BoostStat(crate::inventory::BaseStat),
+    /// `SB<spell>`: spends spell points to raise a spell one level.
+    BoostSpell(u32),
+    /// `SM<spell>|<position>`: puts the spell on a place of the spell bar (-1 takes it off).
+    MoveSpell { spell: u32, position: i32 },
+    /// `OM<item>|<position>[|<quantity>]`: wears the item at the position, or takes it back to the bag (-1).
+    MoveItem { id: u32, position: i32, quantity: Option<u32> },
+    /// `Od<item>|<quantity>`: destroys that many of the item.
+    DestroyItem { id: u32, quantity: u32 },
+    /// `OU<item>`: uses the item on the character itself.
+    UseItem(u32),
     /// `ping`.
     Ping,
     /// Any other line, kept whole.
@@ -81,6 +99,43 @@ fn num<T: std::str::FromStr>(text: &str, field: &str, name: &str) -> Result<T, P
 }
 
 impl ClientMessage {
+    /// The character messages (`17-personagem.md`); none when the line is not one of them or is malformed.
+    fn read_character(t: &str) -> Option<Self> {
+        use ClientMessage as M;
+        let two = |r: &str| {
+            let (a, b) = r.split_once('|')?;
+            Some((a.parse().ok()?, b.to_owned()))
+        };
+        if let Some(r) = t.strip_prefix("DC") {
+            Some(M::DialogStart(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("DR") {
+            let (question, a) = two(r)?;
+            Some(M::DialogAnswer { question, answer: a.parse().ok()? })
+        } else if t == "DV" {
+            Some(M::DialogEnd)
+        } else if let Some(r) = t.strip_prefix("AB") {
+            Some(M::BoostStat(crate::inventory::BaseStat::from_number(r.parse().ok()?)?))
+        } else if let Some(r) = t.strip_prefix("SB") {
+            Some(M::BoostSpell(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("SM") {
+            let (spell, p) = two(r)?;
+            Some(M::MoveSpell { spell, position: p.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OM") {
+            let (id, rest) = two(r)?;
+            match rest.split_once('|') {
+                Some((p, q)) => Some(M::MoveItem { id, position: p.parse().ok()?, quantity: Some(q.parse().ok()?) }),
+                None => Some(M::MoveItem { id, position: rest.parse().ok()?, quantity: None }),
+            }
+        } else if let Some(r) = t.strip_prefix("Od") {
+            let (id, q) = two(r)?;
+            Some(M::DestroyItem { id, quantity: q.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OU") {
+            Some(M::UseItem(r.parse().ok()?))
+        } else {
+            None
+        }
+    }
+
     pub fn read(t: &str, phase: ClientPhase) -> Result<Self, ProtocolError> {
         use ClientMessage as M;
         match phase {
@@ -141,6 +196,8 @@ impl ClientMessage {
             M::Place(num(t, r, "cell")?)
         } else if t == "GR1" || t == "GR0" {
             M::Ready(t == "GR1")
+        } else if let Some(m) = Self::read_character(t) {
+            m
         } else if t == "Gt" {
             M::PassTurn
         } else if let Some(r) = t.strip_prefix("GA300") {
@@ -186,6 +243,16 @@ impl ClientMessage {
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),
+            M::DialogStart(id) => format!("DC{id}"),
+            M::DialogAnswer { question, answer } => format!("DR{question}|{answer}"),
+            M::DialogEnd => "DV".to_owned(),
+            M::BoostStat(s) => format!("AB{}", s.number()),
+            M::BoostSpell(s) => format!("SB{s}"),
+            M::MoveSpell { spell, position } => format!("SM{spell}|{position}"),
+            M::MoveItem { id, position, quantity: Some(q) } => format!("OM{id}|{position}|{q}"),
+            M::MoveItem { id, position, quantity: None } => format!("OM{id}|{position}"),
+            M::DestroyItem { id, quantity } => format!("Od{id}|{quantity}"),
+            M::UseItem(id) => format!("OU{id}"),
             M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
             M::Ping => "ping".to_owned(),
             M::Unknown(t) => t.clone(),

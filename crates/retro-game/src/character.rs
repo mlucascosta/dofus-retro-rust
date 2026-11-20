@@ -4,11 +4,100 @@
 use crate::resources::Resources;
 use crate::state::GameState;
 use crate::texts;
+use crate::ui::Request;
 use crate::windows::{Kind, Window, WindowOutput};
+use retro_protocol::inventory::{slot, BaseStat, CarriedItem};
+use retro_protocol::ClientMessage as C;
+
+/// Highest level of a spell.
+pub const MAX_SPELL_LEVEL: u8 = 6;
+/// Rows of the stats window before the six base stats (life, energy, experience, AP, MP, initiative, prospecting,
+/// kamas, capital).
+pub const STAT_ROWS_BEFORE: usize = 9;
+
+/// Spell points needed to raise a spell from `level` to the next one: as many as the level it is at.
+pub fn spell_cost(level: u8) -> i64 {
+    i64::from(level)
+}
+
+/// Where an item of this kind is worn (the kind number of the items lang); none for what is not equipment.
+/// `free` says whether a position is free now (rings and trophies take the first free place).
+pub fn slot_of_kind(kind: u32, free: impl Fn(u8) -> bool) -> Option<u8> {
+    match kind {
+        1 => Some(slot::AMULET),
+        2..=8 | 19..=22 => Some(slot::WEAPON),
+        9 => Some(if free(slot::RING_LEFT) || !free(slot::RING_RIGHT) { slot::RING_LEFT } else { slot::RING_RIGHT }),
+        10 => Some(slot::BELT),
+        11 => Some(slot::BOOTS),
+        16 => Some(slot::HAT),
+        17 | 81 => Some(slot::CAPE),
+        18 => Some(slot::PET),
+        23 => Some((slot::TROPHY_FIRST..=slot::TROPHY_LAST).find(|p| free(*p)).unwrap_or(slot::TROPHY_FIRST)),
+        82 => Some(slot::SHIELD),
+        _ => None,
+    }
+}
+
+/// The items in the order the window lists them: worn ones by position, then the bag by item number.
+pub fn listed_items(game: &GameState) -> Vec<&CarriedItem> {
+    let mut v: Vec<&CarriedItem> = game.items.values().collect();
+    v.sort_by_key(|i| (i.position.is_none(), i.position, i.id));
+    v
+}
+
+/// What the action column of an item does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemAction {
+    /// Wear it at this position.
+    Wear(u8),
+    /// Take it back to the bag.
+    TakeOff,
+    Use,
+}
+
+pub fn item_action(game: &GameState, item: &CarriedItem) -> ItemAction {
+    if item.position.is_some() {
+        return ItemAction::TakeOff;
+    }
+    let kind = game.item_kinds.get(&item.model).copied();
+    let free = |p: u8| !game.items.values().any(|i| i.position == Some(p));
+    match kind.and_then(|k| slot_of_kind(k, free)) {
+        Some(p) => ItemAction::Wear(p),
+        None => ItemAction::Use,
+    }
+}
+
+/// The base stat of row `row` of the stats window.
+pub fn stat_of_row(row: usize) -> Option<BaseStat> {
+    row.checked_sub(STAT_ROWS_BEFORE).and_then(|i| BaseStat::ALL.get(i).copied())
+}
 
 /// Rows of a window (reserve drawing and clicks).
 pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>) -> Vec<String> {
     match kind {
+        Kind::Stats => {
+            let Some(s) = &game.stats else { return Vec::new() };
+            let pair = |p: Option<(i64, i64)>| p.unwrap_or_default();
+            let (xp, _, next) = s.experience().unwrap_or_default();
+            let mut v = vec![
+                texts::stat_pair(texts::LIFE, pair(s.life())),
+                texts::stat_pair(texts::ENERGY, pair(s.energy())),
+                texts::stat_pair(texts::EXPERIENCE, (xp, next)),
+                texts::stat_value(texts::ACTION_POINTS, s.ap().map_or(0, |x| x.value())),
+                texts::stat_value(texts::MOVEMENT_POINTS, s.mp().map_or(0, |x| x.value())),
+                texts::stat_value(texts::INITIATIVE, s.initiative().unwrap_or_default()),
+                texts::stat_value(texts::PROSPECTING, s.prospecting().unwrap_or_default()),
+                texts::stat_value(texts::KAMAS, s.kamas().unwrap_or_default()),
+                texts::stat_value(texts::CAPITAL, s.capital().unwrap_or_default()),
+            ];
+            let traits = s.traits();
+            for b in BaseStat::ALL {
+                // the stats come in the order of their numbers (10 to 15)
+                let t = traits.get(usize::from(b.number() - 10)).copied().unwrap_or_default();
+                v.push(texts::stat_parts(texts::base_stat(b), t.base, t.value() - t.base));
+            }
+            v
+        }
         Kind::Spells => game
             .spells
             .iter()
@@ -18,12 +107,259 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>) -> Vec<String
                 texts::spell_row(&name, s.level)
             })
             .collect(),
+        Kind::Inventory => listed_items(game)
+            .into_iter()
+            .map(|i| {
+                let name = rec
+                    .and_then(|r| r.lang.items.items.get(&i.model))
+                    .map_or_else(|| i.model.to_string(), |x| x.name.clone());
+                texts::item_row(&name, i.quantity, i.worn())
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
 
-/// A click on row `row` (`right`: on the action column).
-pub fn row_click(w: &mut Window, _game: &mut GameState, row: usize, _right: bool) -> WindowOutput {
+/// Labels of the two action columns of row `row` (none: no action there).
+pub fn row_actions(
+    kind: Kind,
+    game: &GameState,
+    row: usize,
+    pending_destroy: Option<u32>,
+) -> [Option<&'static str>; 2] {
+    match kind {
+        Kind::Stats => {
+            let can = stat_of_row(row).is_some() && game.stats.as_ref().and_then(|s| s.capital()).unwrap_or(0) > 0;
+            [can.then_some(texts::RAISE), None]
+        }
+        Kind::Spells => {
+            let points = game.stats.as_ref().and_then(|s| s.spell_points()).unwrap_or(0);
+            let can = game.spells.get(row).is_some_and(|s| s.level < MAX_SPELL_LEVEL && points >= spell_cost(s.level));
+            [can.then_some(texts::RAISE), None]
+        }
+        Kind::Inventory => match listed_items(game).get(row) {
+            Some(i) => {
+                let action = match item_action(game, i) {
+                    ItemAction::Wear(_) => texts::WEAR,
+                    ItemAction::TakeOff => texts::TAKE_OFF,
+                    ItemAction::Use => texts::USE,
+                };
+                let destroy = if pending_destroy == Some(i.id) { texts::CONFIRM_DESTROY } else { texts::DESTROY };
+                // a worn item is taken off before it can be destroyed
+                [Some(action), i.position.is_none().then_some(destroy)]
+            }
+            None => [None, None],
+        },
+        _ => [None, None],
+    }
+}
+
+/// A click on row `row`; `column`: 0 the row itself, 1 and 2 the action columns.
+pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -> WindowOutput {
     w.selected = Some(row);
-    WindowOutput::default()
+    let pending = w.pending_destroy.take();
+    let labels = row_actions(w.kind, game, row, pending);
+    let Some(_) = column.checked_sub(1).and_then(|c| labels.get(usize::from(c)).copied().flatten()) else {
+        return WindowOutput::default();
+    };
+    let send = |m: C| WindowOutput { close: false, requests: vec![Request::Send(m)] };
+    match w.kind {
+        Kind::Stats => stat_of_row(row).map(|b| send(C::BoostStat(b))).unwrap_or_default(),
+        Kind::Spells => game.spells.get(row).map(|s| send(C::BoostSpell(s.id))).unwrap_or_default(),
+        Kind::Inventory => {
+            let Some(i) = listed_items(game).get(row).copied().cloned() else { return WindowOutput::default() };
+            if column == 2 {
+                // the first click arms the destruction, the second one on the same item does it
+                if pending == Some(i.id) {
+                    return send(C::DestroyItem { id: i.id, quantity: i.quantity });
+                }
+                w.pending_destroy = Some(i.id);
+                return WindowOutput::default();
+            }
+            match item_action(game, &i) {
+                ItemAction::Wear(p) => send(C::MoveItem { id: i.id, position: i32::from(p), quantity: None }),
+                ItemAction::TakeOff => send(C::MoveItem { id: i.id, position: -1, quantity: None }),
+                ItemAction::Use => send(C::UseItem(i.id)),
+            }
+        }
+        _ => WindowOutput::default(),
+    }
+}
+
+/// A click on the "+" of the base stat with this number, in the window drawn from the pack.
+pub fn raise_click(game: &GameState, number: u8) -> WindowOutput {
+    let capital = game.stats.as_ref().and_then(|s| s.capital()).unwrap_or(0);
+    match BaseStat::from_number(number) {
+        Some(b) if capital > 0 => WindowOutput { close: false, requests: vec![Request::Send(C::BoostStat(b))] },
+        _ => WindowOutput::default(),
+    }
+}
+
+/// What goes into the components of a window drawn from the pack.
+pub fn window_fills(
+    kind: Kind,
+    game: &GameState,
+    rec: &mut Resources,
+    l: &crate::ui::ScreenLayout,
+    f: &mut crate::template::Fills,
+    picked: Option<u32>,
+) {
+    use crate::template::Fill;
+    use crate::ui::Role;
+    use crate::ui_roles::{gauge, text};
+    let mut set = |r: Role, x: Fill| {
+        for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
+            f.set(p, x.clone());
+        }
+    };
+    let value = |n: i64| Fill::Text(n.to_string());
+    if kind == Kind::Spells {
+        use crate::template::Fills;
+        use crate::ui_roles::row;
+        let points = game.stats.as_ref().and_then(|s| s.spell_points()).unwrap_or(0);
+        set(Role::Value(text::SPELL_POINTS), value(points));
+        set(Role::Value(text::TITLE), Fill::Text(texts::SPELLS_TITLE.to_owned()));
+        let Some(rl) = &l.row else { return };
+        let rows: Vec<Fills> = game
+            .spells
+            .iter()
+            .map(|sp| {
+                let mut r = Fills::default();
+                let mut put = |role: Role, x: Fill| {
+                    for (_, p) in rl.paths.iter().filter(|(k, _)| *k == role) {
+                        r.set(p, x.clone());
+                    }
+                };
+                let name = rec.lang.spells.get(&sp.id).map_or_else(|| sp.id.to_string(), |x| x.name.clone());
+                put(Role::RowText(row::NAME), Fill::Text(name));
+                put(Role::RowText(row::LEVEL), Fill::Text(texts::level(sp.level)));
+                if let Some(lv) = rec.lang.spells.get(&sp.id).and_then(|x| x.level(sp.level)) {
+                    put(Role::RowText(row::COST), Fill::Text(texts::ap_cost(lv.ap_cost)));
+                    put(Role::RowText(row::RANGE), Fill::Text(texts::spell_range(lv.range_min, lv.range_max)));
+                }
+                if sp.level < MAX_SPELL_LEVEL {
+                    put(Role::RowText(row::TO_RAISE), Fill::Text(texts::points_to_raise(spell_cost(sp.level))));
+                }
+                if sp.level >= MAX_SPELL_LEVEL || points < spell_cost(sp.level) {
+                    put(Role::RowRaise, Fill::Hidden);
+                }
+                if let Some(p) = crate::windows::spell_icon(rec, sp.id) {
+                    put(Role::RowPicture, Fill::Pieces(vec![p]));
+                }
+                r
+            })
+            .collect();
+        set(Role::Rows, Fill::Rows(rows));
+        return;
+    }
+    if kind == Kind::Inventory {
+        use crate::template::Cell;
+        let slot_side = |r: Role| l.widget(r).map_or(30.0, |w| w.w.min(w.h) - 4.0);
+        for i in game.items.values().filter(|i| i.worn()) {
+            let Some(p) = i.position else { continue };
+            let side = slot_side(Role::Worn(p));
+            if let Some(piece) = crate::windows::item_icon(rec, i.model, side) {
+                set(Role::Worn(p), Fill::Pieces(vec![piece]));
+            }
+        }
+        let side = l.widget(Role::Bag).map_or(30.0, |w| w.w / crate::template::GRID_COLUMNS as f32 - 6.0);
+        let cells: Vec<Cell> = bag_items(game)
+            .into_iter()
+            .map(|i| Cell {
+                pieces: crate::windows::item_icon(rec, i.model, side).into_iter().collect(),
+                label: if i.quantity > 1 { i.quantity.to_string() } else { String::new() },
+                selected: picked == Some(i.id),
+            })
+            .collect();
+        set(Role::Bag, Fill::Cells(cells));
+        if let Some(s) = &game.stats {
+            set(Role::Value(text::KAMAS), value(s.kamas().unwrap_or_default()));
+        }
+        let name = picked.and_then(|id| game.items.get(&id)).map(|i| {
+            let n = rec.lang.items.items.get(&i.model).map_or_else(|| i.model.to_string(), |x| x.name.clone());
+            texts::item_row(&n, i.quantity, i.worn())
+        });
+        set(Role::Value(text::PICKED), Fill::Text(name.unwrap_or_else(|| texts::PICK_AN_ITEM.to_owned())));
+        if let Some((used, max)) = game.pods {
+            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        }
+        return;
+    }
+    if kind != Kind::Stats {
+        return;
+    }
+    if let Some(me) = game.own_actor() {
+        set(Role::Value(text::NAME), Fill::Text(me.name.clone()));
+    }
+    set(Role::Value(text::LEVEL), Fill::Text(texts::level(game.level)));
+    let Some(s) = &game.stats else { return };
+    let (life, life_max) = s.life().unwrap_or_default();
+    set(Role::Value(text::LIFE), value(life));
+    set(Role::Value(text::LIFE_MAX), value(life_max));
+    set(Role::Value(text::AP), value(s.ap().map_or(0, |x| x.value()).max(0)));
+    set(Role::Value(text::MP), value(s.mp().map_or(0, |x| x.value()).max(0)));
+    set(Role::Value(text::INITIATIVE), value(s.initiative().unwrap_or_default()));
+    set(Role::Value(text::PROSPECTING), value(s.prospecting().unwrap_or_default()));
+    let capital = s.capital().unwrap_or_default();
+    set(Role::Value(text::CAPITAL), value(capital));
+    let traits = s.traits();
+    for b in BaseStat::ALL {
+        let t = traits.get(usize::from(b.number() - 10)).copied().unwrap_or_default();
+        // the base, and what equipment and effects add in parentheses
+        set(Role::Value(b.number()), Fill::Text(texts::stat_parts("", t.base, t.value() - t.base)));
+        if capital <= 0 {
+            set(Role::Raise(b.number()), Fill::Hidden);
+        }
+    }
+    let ratio = |now: i64, low: i64, high: i64| {
+        if high > low {
+            ((now - low) as f32 / (high - low) as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    if let Some((xp, low, high)) = s.experience() {
+        set(Role::Gauge(gauge::EXPERIENCE), Fill::Gauge(ratio(xp, low, high)));
+    }
+    if let Some((now, max)) = s.energy() {
+        set(Role::Gauge(gauge::ENERGY), Fill::Gauge(ratio(now, 0, max)));
+    }
+}
+
+/// The items of the bag in the order of the grid cells (by item number).
+pub fn bag_items(game: &GameState) -> Vec<&CarriedItem> {
+    game.items.values().filter(|i| i.position.is_none()).collect()
+}
+
+/// A click on a slot of worn items, in the window drawn from the pack: the item there goes back to the bag.
+pub fn worn_click(w: &mut Window, game: &GameState, position: u8) -> WindowOutput {
+    w.picked_item = None;
+    match game.items.values().find(|i| i.position == Some(position)) {
+        Some(i) => WindowOutput {
+            close: false,
+            requests: vec![Request::Send(C::MoveItem { id: i.id, position: -1, quantity: None })],
+        },
+        None => WindowOutput::default(),
+    }
+}
+
+/// A click on cell `cell` of the bag grid: the first click picks the item, the second one on the same item wears it
+/// (or uses it, when it is not equipment).
+pub fn bag_click(w: &mut Window, game: &GameState, cell: usize) -> WindowOutput {
+    let Some(i) = bag_items(game).get(cell).copied() else {
+        w.picked_item = None;
+        return WindowOutput::default();
+    };
+    if w.picked_item != Some(i.id) {
+        w.picked_item = Some(i.id);
+        return WindowOutput::default();
+    }
+    w.picked_item = None;
+    let m = match item_action(game, i) {
+        ItemAction::Wear(p) => C::MoveItem { id: i.id, position: i32::from(p), quantity: None },
+        ItemAction::TakeOff => C::MoveItem { id: i.id, position: -1, quantity: None },
+        ItemAction::Use => C::UseItem(i.id),
+    };
+    WindowOutput { close: false, requests: vec![Request::Send(m)] }
 }
