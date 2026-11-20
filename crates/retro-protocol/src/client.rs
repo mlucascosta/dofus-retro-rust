@@ -43,11 +43,19 @@ pub enum ClientMessage {
     /// `AL`: requests the character list.
     RequestCharacters,
     /// `AA<name>|<breed>|<gender>|<color1>|<color2>|<color3>`: creates a character (colors in decimal, -1 = none).
-    CreateCharacter { name: String, breed: BreedId, gender: Gender, colors: [Color; 3] },
+    CreateCharacter {
+        name: String,
+        breed: BreedId,
+        gender: Gender,
+        colors: [Color; 3],
+    },
     /// `AS<id>`: selects the character.
     SelectCharacter(CharacterId),
     /// `AD<id>|<answer>`: deletes a character (the answer to the secret question, needed from level 20).
-    DeleteCharacter { id: CharacterId, answer: String },
+    DeleteCharacter {
+        id: CharacterId,
+        answer: String,
+    },
     /// The nickname the login asked for (`AlEr`), sent as the whole line. Read back as [`ClientMessage::Unknown`].
     ChooseNickname(String),
     /// `GC<kind>`: creates the game (1 = normal game).
@@ -59,9 +67,15 @@ pub enum ClientMessage {
     /// `GKK<action>`: the action finished on the client (end of the walk animation).
     ActionFinished(u32),
     /// `GKE<action>|<cell>`: the action was interrupted on the cell.
-    ActionInterrupted { action: u32, cell: CellId },
+    ActionInterrupted {
+        action: u32,
+        cell: CellId,
+    },
     /// `BM<channel>|<text>|`: speaks in the chat (`*` is the map channel).
-    Speak { channel: char, text: String },
+    Speak {
+        channel: char,
+        text: String,
+    },
     /// `Gp<cell>`: picks the starting cell in the fight placement phase.
     Place(CellId),
     /// `GR1` / `GR0`: ready (or not) to start the fight.
@@ -69,17 +83,52 @@ pub enum ClientMessage {
     /// `Gt`: passes the turn.
     PassTurn,
     /// `GA300<spell>;<cell>`: casts a spell on a cell.
-    CastSpell { spell: u32, cell: CellId },
+    CastSpell {
+        spell: u32,
+        cell: CellId,
+    },
     /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
     DialogStart(i64),
     /// `DR<question>|<answer>`: picks an answer of the question on screen.
-    DialogAnswer { question: u32, answer: u32 },
+    DialogAnswer {
+        question: u32,
+        answer: u32,
+    },
     /// `DV`: leaves the dialog.
     DialogEnd,
+    /// `eU<emote>`: does an emote (the same one again undoes a held pose).
+    UseEmote(u32),
+    /// `eD<direction>`: turns the character (0 to 7).
+    Turn(u8),
+    /// `PI<name>`: invites the player with this character name to the group.
+    PartyInvite(String),
+    /// `PA` / `PR`: accepts or refuses the invitation (the one who invited cancels with `PR` too).
+    PartyAccept,
+    PartyRefuse,
+    /// `PV` leaves the group; `PV<member>` takes a member out of it (only the leader).
+    PartyLeave(Option<i64>),
+    /// `FL` / `iL`: asks for the list of friends, or of enemies.
+    FriendList {
+        enemy: bool,
+    },
+    /// `FA%<name>` / `iA%<name>`: adds the player with this character name to the friends, or to the enemies.
+    FriendAdd {
+        enemy: bool,
+        name: String,
+    },
+    /// `FD*<nickname>` / `iD*<nickname>`: takes the account with this nickname off the list.
+    FriendRemove {
+        enemy: bool,
+        nickname: String,
+    },
     /// `EA`: accepts the exchange someone asked for.
     ExchangeAccept,
     /// `EMO+<item>|<quantity>` / `EMO-<item>|<quantity>`: puts that many of an item in the trade, or takes them out.
-    TradeItem { add: bool, item: u32, quantity: u32 },
+    TradeItem {
+        add: bool,
+        item: u32,
+        quantity: u32,
+    },
     /// `EMG<kamas>`: sets the kamas offered in the trade.
     TradeKamas(i64),
     /// `EK`: says the trade is fine as it is (or takes that back).
@@ -89,11 +138,20 @@ pub enum ClientMessage {
     /// `QS<quest>`: asks where the character is in a quest.
     QuestSteps(u32),
     /// `ER<kind>|<target>`: asks for an exchange (kind 0: the shop of the NPC with this actor number).
-    ExchangeRequest { kind: u8, target: i64 },
+    ExchangeRequest {
+        kind: u8,
+        target: i64,
+    },
     /// `EB<model>|<quantity>`: buys from the shop that is open.
-    ShopBuy { model: u32, quantity: u32 },
+    ShopBuy {
+        model: u32,
+        quantity: u32,
+    },
     /// `ES<item>|<quantity>`: sells an item of the bag to the shop that is open.
-    ShopSell { item: u32, quantity: u32 },
+    ShopSell {
+        item: u32,
+        quantity: u32,
+    },
     /// `EV`: leaves the exchange.
     ExchangeLeave,
     /// `AB<stat>`: spends capital on a base stat.
@@ -101,11 +159,21 @@ pub enum ClientMessage {
     /// `SB<spell>`: spends spell points to raise a spell one level.
     BoostSpell(u32),
     /// `SM<spell>|<position>`: puts the spell on a place of the spell bar (-1 takes it off).
-    MoveSpell { spell: u32, position: i32 },
+    MoveSpell {
+        spell: u32,
+        position: i32,
+    },
     /// `OM<item>|<position>[|<quantity>]`: wears the item at the position, or takes it back to the bag (-1).
-    MoveItem { id: u32, position: i32, quantity: Option<u32> },
+    MoveItem {
+        id: u32,
+        position: i32,
+        quantity: Option<u32>,
+    },
     /// `Od<item>|<quantity>`: destroys that many of the item.
-    DestroyItem { id: u32, quantity: u32 },
+    DestroyItem {
+        id: u32,
+        quantity: u32,
+    },
     /// `OU<item>`: uses the item on the character itself.
     UseItem(u32),
     /// `ping`.
@@ -126,7 +194,25 @@ impl ClientMessage {
             let (a, b) = r.split_once('|')?;
             Some((a.parse().ok()?, b.to_owned()))
         };
-        if t == "EA" {
+        if let Some(r) = t.strip_prefix("eU") {
+            Some(M::UseEmote(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("eD") {
+            Some(M::Turn(r.parse().ok().filter(|d| *d < 8)?))
+        } else if t == "PA" {
+            Some(M::PartyAccept)
+        } else if t == "PR" {
+            Some(M::PartyRefuse)
+        } else if let Some(r) = t.strip_prefix("PV") {
+            Some(M::PartyLeave(if r.is_empty() { None } else { Some(r.parse().ok()?) }))
+        } else if let Some(r) = t.strip_prefix("PI") {
+            Some(M::PartyInvite(r.to_owned()))
+        } else if t == "FL" || t == "iL" {
+            Some(M::FriendList { enemy: t == "iL" })
+        } else if let Some(r) = t.strip_prefix("FA%").or_else(|| t.strip_prefix("iA%")) {
+            Some(M::FriendAdd { enemy: t.starts_with('i'), name: r.to_owned() })
+        } else if let Some(r) = t.strip_prefix("FD*").or_else(|| t.strip_prefix("iD*")) {
+            Some(M::FriendRemove { enemy: t.starts_with('i'), nickname: r.to_owned() })
+        } else if t == "EA" {
             Some(M::ExchangeAccept)
         } else if t == "EK" {
             Some(M::TradeReady)
@@ -292,6 +378,16 @@ impl ClientMessage {
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),
+            M::UseEmote(e) => format!("eU{e}"),
+            M::Turn(d) => format!("eD{d}"),
+            M::PartyInvite(name) => format!("PI{name}"),
+            M::PartyAccept => "PA".to_owned(),
+            M::PartyRefuse => "PR".to_owned(),
+            M::PartyLeave(None) => "PV".to_owned(),
+            M::PartyLeave(Some(id)) => format!("PV{id}"),
+            M::FriendList { enemy } => (if *enemy { "iL" } else { "FL" }).to_owned(),
+            M::FriendAdd { enemy, name } => format!("{}A%{name}", if *enemy { 'i' } else { 'F' }),
+            M::FriendRemove { enemy, nickname } => format!("{}D*{nickname}", if *enemy { 'i' } else { 'F' }),
             M::ExchangeAccept => "EA".to_owned(),
             M::TradeReady => "EK".to_owned(),
             M::TradeKamas(k) => format!("EMG{k}"),

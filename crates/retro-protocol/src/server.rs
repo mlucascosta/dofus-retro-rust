@@ -6,7 +6,9 @@
 use crate::error::ProtocolError;
 use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
 use crate::ids::*;
-use crate::inventory::{CarriedItem, QuestEntry, QuestStatus, ShopOffer, TradeItem};
+use crate::inventory::{
+    CarriedItem, FriendEntry, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus, ShopOffer, TradeItem,
+};
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::path::MovePath;
 
@@ -232,6 +234,71 @@ pub enum ServerMessage {
         ready: bool,
         player: i64,
     },
+    /// `eUK<actor>|<emote>`: that actor does the emote (0: it stops the pose it was holding).
+    EmoteUsed {
+        actor: i64,
+        emote: u32,
+    },
+    /// `eD<actor>|<direction>`: that actor turned.
+    Turned {
+        actor: i64,
+        direction: u8,
+    },
+    /// `eL<mask>|<rest>`: the emotes the character knows; emote `n` is bit `n - 1` of the mask.
+    EmoteList {
+        mask: u64,
+        rest: String,
+    },
+    /// `PIK<who invited>|<who was invited>`: an invitation to a group is open (both players get it).
+    PartyInvited {
+        from: String,
+        to: String,
+    },
+    /// `PIE<reason>`: the invitation was not made (n: not found, a: already in a group, f: the group is full).
+    PartyInviteRefused(String),
+    /// `PR`: the invitation was refused or cancelled.
+    PartyInviteClosed,
+    /// `PCK<leader name>`: the character is in a group now.
+    PartyCreated(String),
+    /// `PL<member>`: who leads the group.
+    PartyLeader(i64),
+    /// `PM+<member>|...` (they joined) / `PM~<member>|...` (their numbers changed).
+    PartyMembers {
+        joined: bool,
+        members: Vec<PartyMember>,
+    },
+    /// `PM-<member>`: that member left the group.
+    PartyMemberLeft(i64),
+    /// `PV[<who>]`: the character is out of the group (with a number: taken out by that member).
+    PartyLeft(String),
+    /// `FL|<entry>|...` / `iL|<entry>|...`: the friends, or the enemies, of the account.
+    FriendList {
+        enemy: bool,
+        entries: Vec<FriendEntry>,
+    },
+    /// `FAK<entry>` / `iAK<entry>`: added to the list.
+    FriendAdded {
+        enemy: bool,
+        entry: FriendEntry,
+    },
+    /// `FAE<reason>` / `iAE<reason>`: not added (f: not found, a: already there, y: yourself).
+    FriendAddRefused {
+        enemy: bool,
+        reason: String,
+    },
+    /// `FDK` / `iDK`: taken off the list.
+    FriendRemoved {
+        enemy: bool,
+    },
+    /// `JS|<job>;<skill>~...,...|...`: the skills of the jobs the character has.
+    JobSkills(Vec<JobSkills>),
+    /// `JX|<job>;<level>;<floor>;<experience>;<ceiling>;|...`: level and experience of the jobs.
+    JobProgress(Vec<JobProgress>),
+    /// `JN<job>|<level>`: the job went up to this level.
+    JobLevelUp {
+        job: u32,
+        level: u32,
+    },
     /// `EL` while the bank is open: `O<item>;O<item>;...G<kamas>`, what the bank holds (items as in the inventory;
     /// the kamas part is left out when there are none).
     BankContents {
@@ -336,7 +403,55 @@ impl ServerMessage {
     /// The character messages (`17-personagem.md`); none when the line is not one of them or is malformed.
     fn read_character(t: &str) -> Option<Self> {
         use ServerMessage as M;
-        if let Some(r) = t.strip_prefix("ERK") {
+        if let Some(r) = t.strip_prefix("eUK") {
+            let (actor, emote) = r.split_once('|')?;
+            Some(M::EmoteUsed { actor: actor.parse().ok()?, emote: emote.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("eD") {
+            let (actor, direction) = r.split_once('|')?;
+            Some(M::Turned { actor: actor.parse().ok()?, direction: direction.parse().ok().filter(|d| *d < 8)? })
+        } else if let Some(r) = t.strip_prefix("eL") {
+            let (mask, rest) = r.split_once('|').unwrap_or((r, ""));
+            Some(M::EmoteList { mask: mask.parse().ok()?, rest: rest.to_owned() })
+        } else if let Some(r) = t.strip_prefix("PIK") {
+            let (from, to) = r.split_once('|')?;
+            Some(M::PartyInvited { from: from.to_owned(), to: to.to_owned() })
+        } else if let Some(r) = t.strip_prefix("PIE") {
+            Some(M::PartyInviteRefused(r.to_owned()))
+        } else if t == "PR" {
+            Some(M::PartyInviteClosed)
+        } else if let Some(r) = t.strip_prefix("PCK") {
+            Some(M::PartyCreated(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("PL") {
+            Some(M::PartyLeader(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("PM-") {
+            Some(M::PartyMemberLeft(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("PM+").or_else(|| t.strip_prefix("PM~")) {
+            let members: Option<Vec<PartyMember>> =
+                r.split('|').filter(|m| !m.is_empty()).map(PartyMember::read).collect();
+            Some(M::PartyMembers { joined: t.starts_with("PM+"), members: members? })
+        } else if let Some(r) = t.strip_prefix("PV") {
+            Some(M::PartyLeft(r.to_owned()))
+        } else if let Some(r) =
+            t.strip_prefix("FL").or_else(|| t.strip_prefix("iL")).filter(|r| r.is_empty() || r.starts_with('|'))
+        {
+            let entries = r.split('|').filter(|e| !e.is_empty()).map(FriendEntry::read).collect();
+            Some(M::FriendList { enemy: t.starts_with('i'), entries })
+        } else if let Some(r) = t.strip_prefix("FAK").or_else(|| t.strip_prefix("iAK")) {
+            Some(M::FriendAdded { enemy: t.starts_with('i'), entry: FriendEntry::read(r) })
+        } else if let Some(r) = t.strip_prefix("FAE").or_else(|| t.strip_prefix("iAE")) {
+            Some(M::FriendAddRefused { enemy: t.starts_with('i'), reason: r.to_owned() })
+        } else if t == "FDK" || t == "iDK" {
+            Some(M::FriendRemoved { enemy: t == "iDK" })
+        } else if let Some(r) = t.strip_prefix("JS|") {
+            let v: Option<Vec<JobSkills>> = r.split('|').filter(|j| !j.is_empty()).map(JobSkills::read).collect();
+            Some(M::JobSkills(v?))
+        } else if let Some(r) = t.strip_prefix("JX|") {
+            let v: Option<Vec<JobProgress>> = r.split('|').filter(|j| !j.is_empty()).map(JobProgress::read).collect();
+            Some(M::JobProgress(v?))
+        } else if let Some(r) = t.strip_prefix("JN") {
+            let (job, level) = r.split_once('|')?;
+            Some(M::JobLevelUp { job: job.parse().ok()?, level: level.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("ERK") {
             let mut c = r.split('|');
             let (from, to, kind) = (c.next()?.parse().ok()?, c.next()?.parse().ok()?, c.next()?.parse().ok()?);
             Some(M::ExchangeAsked { from, to, kind })
@@ -733,6 +848,30 @@ impl ServerMessage {
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
             M::TradeReady { ready, player } => format!("EK{}{player}", u8::from(*ready)),
+            M::EmoteUsed { actor, emote } => format!("eUK{actor}|{emote}"),
+            M::Turned { actor, direction } => format!("eD{actor}|{direction}"),
+            M::EmoteList { mask, rest } => format!("eL{mask}|{rest}"),
+            M::PartyInvited { from, to } => format!("PIK{from}|{to}"),
+            M::PartyInviteRefused(r) => format!("PIE{r}"),
+            M::PartyInviteClosed => "PR".to_owned(),
+            M::PartyCreated(leader) => format!("PCK{leader}"),
+            M::PartyLeader(id) => format!("PL{id}"),
+            M::PartyMemberLeft(id) => format!("PM-{id}"),
+            M::PartyMembers { joined, members } => {
+                let list: Vec<String> = members.iter().map(PartyMember::write).collect();
+                format!("PM{}{}", if *joined { '+' } else { '~' }, list.join("|"))
+            }
+            M::PartyLeft(who) => format!("PV{who}"),
+            M::FriendList { enemy, entries } => {
+                let list: String = entries.iter().map(|e| format!("|{}", e.write())).collect();
+                format!("{}L{list}", if *enemy { 'i' } else { 'F' })
+            }
+            M::FriendAdded { enemy, entry } => format!("{}AK{}", if *enemy { 'i' } else { 'F' }, entry.write()),
+            M::FriendAddRefused { enemy, reason } => format!("{}AE{reason}", if *enemy { 'i' } else { 'F' }),
+            M::FriendRemoved { enemy } => (if *enemy { "iDK" } else { "FDK" }).to_owned(),
+            M::JobSkills(v) => format!("JS|{}", v.iter().map(JobSkills::write).collect::<Vec<_>>().join("|")),
+            M::JobProgress(v) => format!("JX|{}", v.iter().map(JobProgress::write).collect::<Vec<_>>().join("|")),
+            M::JobLevelUp { job, level } => format!("JN{job}|{level}"),
             M::BankContents { items, kamas } => {
                 let list: String = items.iter().map(|i| format!("O{};", i.write())).collect();
                 if *kamas != 0 {

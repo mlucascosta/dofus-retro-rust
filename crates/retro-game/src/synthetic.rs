@@ -684,6 +684,13 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
         "o": {"1": {"t": 1, "p": [2]}, "2": {"t": 0, "p": ["Trazer três blocos"]}},
         "t": {"0": "#1", "1": "Falar com #1"}}}),
     )?;
+    lang(&folder, "emotes", json!({"EM": {"1": {"n": "Sentar", "s": "sit"}, "2": {"n": "Acenar", "s": "bye"}}}))?;
+    lang(&folder, "jobs", json!({"J": {"2": {"n": "Lenhador de Blocos", "g": 1, "s": 0}}}))?;
+    lang(
+        &folder,
+        "skills",
+        json!({"SK": {"6": {"d": "Cortar bloco", "j": 2, "io": 1}, "7": {"d": "Montar bloco", "j": 2, "io": 2}}}),
+    )?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
 
     // sounds

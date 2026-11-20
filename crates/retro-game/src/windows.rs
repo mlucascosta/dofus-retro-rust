@@ -27,6 +27,12 @@ pub enum Kind {
     Trade,
     /// The bank of the account (opens when the server starts the exchange).
     Bank,
+    /// The jobs of the character (opens from the stats window).
+    Jobs,
+    /// The group: the open invitation, or the members (opens with the invitation).
+    Party,
+    /// Emotes and turning (opens with a click on the own character).
+    Emotes,
 }
 
 impl Kind {
@@ -42,6 +48,9 @@ impl Kind {
             Kind::Shop => "UI_NpcShop",
             Kind::Trade => "UI_Exchange",
             Kind::Bank => "UI_Storage",
+            Kind::Jobs => "UI_StatsJob",
+            Kind::Party => "UI_Party",
+            Kind::Emotes => "UI_Emotes",
         }
     }
 
@@ -56,6 +65,9 @@ impl Kind {
             Kind::Shop => texts::SHOP_TITLE,
             Kind::Trade => texts::TRADE,
             Kind::Bank => texts::BANK_TITLE,
+            Kind::Jobs => texts::MY_JOBS,
+            Kind::Party => texts::PARTY_TITLE,
+            Kind::Emotes => texts::EMOTES_TITLE,
         }
     }
 }
@@ -63,6 +75,8 @@ impl Kind {
 /// What a window did with an event.
 #[derive(Debug, Default)]
 pub struct WindowOutput {
+    /// Another window to open in the place of this one.
+    pub open: Option<Kind>,
     pub close: bool,
     pub requests: Vec<Request>,
 }
@@ -89,8 +103,15 @@ pub const ACTION_COLUMN: f32 = 80.0;
 impl Window {
     pub fn open(kind: Kind, _game: &mut GameState) -> (Window, Vec<Request>) {
         // the quest window asks for the list every time it opens
-        let ask = (kind == Kind::Quests).then_some(Request::Send(retro_protocol::ClientMessage::QuestList));
-        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, ask.into_iter().collect())
+        use retro_protocol::ClientMessage as C;
+        let ask = match kind {
+            Kind::Quests => vec![C::QuestList],
+            // the friends window asks for both lists every time it opens
+            Kind::Friends => vec![C::FriendList { enemy: false }, C::FriendList { enemy: true }],
+            _ => vec![],
+        };
+        let ask = ask.into_iter().map(Request::Send).collect();
+        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, ask)
     }
 
     /// Rows shown by the reserve panel and clickable.
@@ -120,7 +141,8 @@ impl Window {
             let under = |pick: &dyn Fn(Role) -> bool| {
                 l.widgets.iter().rev().find(|(r, w)| pick(*r) && w.contains(*x, *y)).map(|(r, _)| *r)
             };
-            let button = |r: Role| matches!(r, Role::CloseWindow | Role::Raise(_) | Role::Worn(_) | Role::Bag);
+            let button =
+                |r: Role| matches!(r, Role::CloseWindow | Role::Raise(_) | Role::Worn(_) | Role::Bag | Role::OpenJobs);
             let role = under(&button).or_else(|| under(&|_| true))?;
             if let Role::Bag = role {
                 let g = l.widget(Role::Bag)?;
@@ -130,9 +152,10 @@ impl Window {
                 return Some(crate::character::bag_click(self, game, cell));
             }
             return Some(match role {
-                Role::CloseWindow => WindowOutput { close: true, requests: vec![] },
+                Role::CloseWindow => WindowOutput { open: None, close: true, requests: vec![] },
                 Role::Raise(n) => crate::character::raise_click(game, n),
                 Role::Worn(p) => crate::character::worn_click(self, game, p),
+                Role::OpenJobs => WindowOutput { open: Some(Kind::Jobs), ..Default::default() },
                 _ => WindowOutput::default(),
             });
         }
@@ -146,7 +169,7 @@ impl Window {
                 if *x > x0 + w - 20.0 && *y < y0 + 20.0 {
                     let leave = matches!(self.kind, Kind::Shop | Kind::Trade | Kind::Bank)
                         .then_some(Request::Send(retro_protocol::ClientMessage::ExchangeLeave));
-                    return Some(WindowOutput { close: true, requests: leave.into_iter().collect() });
+                    return Some(WindowOutput { open: None, close: true, requests: leave.into_iter().collect() });
                 }
                 let row = ((*y - y0 - 24.0) / ROW).floor();
                 if row < 0.0 {

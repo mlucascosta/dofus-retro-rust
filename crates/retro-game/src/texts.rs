@@ -629,3 +629,83 @@ pub const TAKE_OUT: &str = "Retirar";
 pub fn bank_kamas(k: i64) -> String {
     format!("Kamas no banco: {k}")
 }
+
+// ----- jobs
+pub const NO_JOBS: &str = "Nenhum ofício aprendido.";
+
+pub fn job_row(name: &str, level: u32, (floor, now, ceiling): (i64, i64, i64)) -> String {
+    format!("{name}: nível {level} (experiência {} de {})", now - floor, ceiling - floor)
+}
+
+/// A gathering skill: how much it gives and how long it takes.
+pub fn gather_skill(name: &str, least: i64, most: i64, time_ms: i64) -> String {
+    let seconds = time_ms as f32 / 1000.0;
+    format!("  {name}: {least} a {most}, {seconds:.1} s")
+}
+
+/// A crafting skill: how many ingredient slots it has and its chance of success.
+pub fn craft_skill(name: &str, slots: i64, chance: i64) -> String {
+    format!("  {name}: {slots} espaços, {chance}%")
+}
+
+// ----- friends and enemies
+pub const ENEMIES: &str = "Inimigos";
+pub const NOBODY: &str = "  (ninguém)";
+pub const REMOVE: &str = "Remover";
+pub const ADD_FRIEND: &str = "Adicionar aos amigos";
+pub const ADD_ENEMY: &str = "Adicionar aos inimigos";
+
+/// A friend or an enemy: the nickname of the account and, when connected, the character and its level.
+pub fn friend_row(nickname: &str, character: Option<&str>, level: Option<u32>) -> String {
+    match (character, level) {
+        (Some(c), Some(l)) => format!("  {nickname} ({c}, nível {l})"),
+        (Some(c), None) => format!("  {nickname} ({c})"),
+        (None, _) => format!("  {nickname} (desconectado)"),
+    }
+}
+
+pub fn friend_refused(reason: &str) -> String {
+    match reason.chars().next() {
+        Some('f') => "Esse jogador não foi encontrado.".to_owned(),
+        Some('a') => "Esse jogador já está na lista.".to_owned(),
+        Some('y') => "Você não pode adicionar a si mesmo.".to_owned(),
+        _ => "Não foi possível adicionar esse jogador.".to_owned(),
+    }
+}
+
+// ----- group
+pub const PARTY_TITLE: &str = "Grupo";
+pub const INVITE_TO_PARTY: &str = "Convidar para o grupo";
+pub const LEAVE_PARTY: &str = "Sair do grupo";
+pub const NO_PARTY: &str = "Você não está em um grupo.";
+pub const KICK: &str = "Expulsar";
+
+pub fn party_invited(from: &str) -> String {
+    format!("{from} convidou você para o grupo")
+}
+
+pub fn party_waiting(to: &str) -> String {
+    format!("Esperando a resposta de {to}")
+}
+
+pub fn party_member(name: &str, level: Option<u32>, life: Option<(i64, i64)>, leader: bool) -> String {
+    let level = level.map(|l| format!(", nível {l}")).unwrap_or_default();
+    let life = life.map(|(now, max)| format!(", vida {now}/{max}")).unwrap_or_default();
+    format!("{name}{level}{life}{}", if leader { " [líder]" } else { "" })
+}
+
+pub fn party_refused(reason: &str) -> String {
+    match reason.chars().next() {
+        Some('n') => "Esse jogador não foi encontrado.".to_owned(),
+        Some('a') => "Esse jogador já está em um grupo.".to_owned(),
+        Some('f') => "O grupo está cheio.".to_owned(),
+        _ => "Não foi possível convidar esse jogador.".to_owned(),
+    }
+}
+
+// ----- emotes
+pub const EMOTES_TITLE: &str = "Emotes";
+pub const TURN: &str = "Virar o personagem";
+pub const TURN_LEFT: &str = "Esquerda";
+pub const TURN_RIGHT: &str = "Direita";
+pub const DO_EMOTE: &str = "Fazer";

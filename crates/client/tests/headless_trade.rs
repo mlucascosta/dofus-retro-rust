@@ -66,9 +66,10 @@ fn ask_offer_take_back_confirm() {
     let cell = app.game.actors[&NEIGHBOR_ID].cell;
     let (x, y) = app.game.map.as_ref().unwrap().grid.center(cell);
     app.event(Event::Click { x, y: y + 2.0 });
-    assert_eq!(app.game.npc_menu.as_ref().map(|m| m.actions.clone()), Some(vec![action::PLAYER_TRADE]));
+    let actions = app.game.npc_menu.as_ref().map(|m| m.actions.clone()).unwrap();
+    assert_eq!(actions[0], action::PLAYER_TRADE);
     draw(&mut app);
-    let entry = app.ui.menu_boxes.borrow()[0].1;
+    let entry = app.ui.menu_boxes.borrow().iter().find(|(a, _)| *a == action::PLAYER_TRADE).unwrap().1;
     app.event(Event::Click { x: entry.x + 10.0, y: entry.y + 4.0 });
     until(&mut app, &mut t, "the trade open with the offer of the neighbor", |a| {
         a.game.trade.as_ref().is_some_and(|t| t.open && t.their_kamas == NEIGHBOR_KAMAS && t.theirs.len() == 1)

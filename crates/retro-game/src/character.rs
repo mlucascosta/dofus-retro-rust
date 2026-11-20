@@ -107,6 +107,64 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 texts::spell_row(&name, s.level)
             })
             .collect(),
+        Kind::Emotes => {
+            let mut v = vec![texts::TURN.to_owned()];
+            v.extend(
+                listed_emotes(game).into_iter().map(|e| {
+                    rec.and_then(|r| r.lang.emotes.get(&e)).cloned().unwrap_or_else(|| texts::unknown_text(e))
+                }),
+            );
+            v
+        }
+        Kind::Party => party_rows(game)
+            .into_iter()
+            .map(|r| match r {
+                PartyRow::Invited => {
+                    texts::party_invited(game.party_invite.as_ref().map_or("", |(from, _)| from.as_str()))
+                }
+                PartyRow::Waiting => texts::party_waiting(game.party_invite.as_ref().map_or("", |(_, to)| to.as_str())),
+                PartyRow::Member(id) => {
+                    let p = game.party.as_ref().expect("in a group");
+                    let m = &p.members[&id];
+                    texts::party_member(m.name(), m.level(), m.life(), p.leader == Some(id))
+                }
+                PartyRow::Leave => texts::LEAVE_PARTY.to_owned(),
+                PartyRow::Nothing => texts::NO_PARTY.to_owned(),
+            })
+            .collect(),
+        Kind::Friends => friend_rows(game)
+            .into_iter()
+            .map(|r| match r {
+                FriendRow::Heading(enemy) => (if enemy { texts::ENEMIES } else { texts::FRIENDS_TITLE }).to_owned(),
+                FriendRow::Entry { enemy, index } => {
+                    let e = &(if enemy { &game.enemies } else { &game.friends })[index];
+                    texts::friend_row(&e.nickname, e.character(), e.level())
+                }
+                FriendRow::Nobody => texts::NOBODY.to_owned(),
+            })
+            .collect(),
+        Kind::Jobs => {
+            // each job with its level and experience, then its skills
+            let mut v = Vec::new();
+            for (id, job) in &game.jobs {
+                let name = rec.and_then(|r| r.lang.jobs.get(id)).cloned().unwrap_or_else(|| texts::unknown_text(*id));
+                v.push(texts::job_row(&name, job.level, job.experience));
+                for s in &job.skills {
+                    let skill = rec
+                        .and_then(|r| r.lang.skills.get(&s.skill))
+                        .map_or_else(|| texts::unknown_text(s.skill), |x| x.name.clone());
+                    v.push(if s.crafts() {
+                        texts::craft_skill(&skill, s.params[0], s.params[3])
+                    } else {
+                        texts::gather_skill(&skill, s.params[0], s.params[1], s.params[3])
+                    });
+                }
+            }
+            if v.is_empty() {
+                v.push(texts::NO_JOBS.to_owned());
+            }
+            v
+        }
         Kind::Bank => {
             let name = |model: u32| {
                 rec.and_then(|r| r.lang.items.items.get(&model)).map_or_else(|| model.to_string(), |x| x.name.clone())
@@ -207,6 +265,25 @@ pub fn row_actions(
             let can = game.spells.get(row).is_some_and(|s| s.level < MAX_SPELL_LEVEL && points >= spell_cost(s.level));
             [can.then_some(texts::RAISE), None]
         }
+        Kind::Emotes => match row {
+            0 => [Some(texts::TURN_LEFT), Some(texts::TURN_RIGHT)],
+            n if n <= listed_emotes(game).len() => [Some(texts::DO_EMOTE), None],
+            _ => [None, None],
+        },
+        Kind::Party => match party_rows(game).get(row) {
+            Some(PartyRow::Invited) => [Some(texts::ACCEPT), Some(texts::REFUSE)],
+            Some(PartyRow::Waiting) => [None, Some(texts::CANCEL)],
+            Some(PartyRow::Member(id)) => {
+                let leading = game.party.as_ref().is_some_and(|p| p.leader == game.me);
+                [(leading && Some(*id) != game.me).then_some(texts::KICK), None]
+            }
+            Some(PartyRow::Leave) => [Some(texts::LEAVE), None],
+            _ => [None, None],
+        },
+        Kind::Friends => match friend_rows(game).get(row) {
+            Some(FriendRow::Entry { .. }) => [Some(texts::REMOVE), None],
+            _ => [None, None],
+        },
         Kind::Bank => match bank_rows(game).get(row) {
             Some(BankRow::Kamas(_)) => [Some(texts::DEPOSIT_KAMAS), Some(texts::WITHDRAW_KAMAS)],
             Some(BankRow::Mine(_)) => [Some(texts::STORE), None],
@@ -250,17 +327,44 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
     w.selected = Some(row);
     if let (Kind::Quests, Some(q)) = (w.kind, game.quests.get(row)) {
         // picking a quest asks where the character is in it
-        return WindowOutput { close: false, requests: vec![Request::Send(C::QuestSteps(q.id))] };
+        return WindowOutput { open: None, close: false, requests: vec![Request::Send(C::QuestSteps(q.id))] };
     }
     let pending = w.pending_destroy.take();
     let labels = row_actions(w.kind, game, row, pending);
     let Some(_) = column.checked_sub(1).and_then(|c| labels.get(usize::from(c)).copied().flatten()) else {
         return WindowOutput::default();
     };
-    let send = |m: C| WindowOutput { close: false, requests: vec![Request::Send(m)] };
+    let send = |m: C| WindowOutput { open: None, close: false, requests: vec![Request::Send(m)] };
     match w.kind {
         Kind::Stats => stat_of_row(row).map(|b| send(C::BoostStat(b))).unwrap_or_default(),
         Kind::Spells => game.spells.get(row).map(|s| send(C::BoostSpell(s.id))).unwrap_or_default(),
+        Kind::Emotes => {
+            let direction = game.own_actor().map_or(1, |a| a.direction);
+            match (row, column) {
+                (0, 1) => send(C::Turn((direction + 7) % 8)),
+                (0, 2) => send(C::Turn((direction + 1) % 8)),
+                (n, 1) => match listed_emotes(game).get(n - 1) {
+                    Some(e) => send(C::UseEmote(*e)),
+                    None => WindowOutput::default(),
+                },
+                _ => WindowOutput::default(),
+            }
+        }
+        Kind::Party => match (party_rows(game).get(row), column) {
+            (Some(PartyRow::Invited), 1) => send(C::PartyAccept),
+            (Some(PartyRow::Invited | PartyRow::Waiting), 2) => send(C::PartyRefuse),
+            (Some(PartyRow::Member(id)), 1) => send(C::PartyLeave(Some(*id))),
+            (Some(PartyRow::Leave), 1) => send(C::PartyLeave(None)),
+            _ => WindowOutput::default(),
+        },
+        Kind::Friends => match (friend_rows(game).get(row), column) {
+            (Some(FriendRow::Entry { enemy, index }), 1) => {
+                let nickname = (if *enemy { &game.enemies } else { &game.friends })[*index].nickname.clone();
+                game.removing_friend = Some((*enemy, nickname.clone()));
+                send(C::FriendRemove { enemy: *enemy, nickname })
+            }
+            _ => WindowOutput::default(),
+        },
         Kind::Bank => match (bank_rows(game).get(row), column) {
             (Some(BankRow::Kamas(_)), 1) => send(C::TradeKamas(TRADE_KAMAS_STEP)),
             (Some(BankRow::Kamas(_)), 2) => send(C::TradeKamas(-TRADE_KAMAS_STEP)),
@@ -308,7 +412,9 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
 pub fn raise_click(game: &GameState, number: u8) -> WindowOutput {
     let capital = game.stats.as_ref().and_then(|s| s.capital()).unwrap_or(0);
     match BaseStat::from_number(number) {
-        Some(b) if capital > 0 => WindowOutput { close: false, requests: vec![Request::Send(C::BoostStat(b))] },
+        Some(b) if capital > 0 => {
+            WindowOutput { open: None, close: false, requests: vec![Request::Send(C::BoostStat(b))] }
+        }
         _ => WindowOutput::default(),
     }
 }
@@ -455,6 +561,7 @@ pub fn worn_click(w: &mut Window, game: &GameState, position: u8) -> WindowOutpu
     w.picked_item = None;
     match game.items.values().find(|i| i.position == Some(position)) {
         Some(i) => WindowOutput {
+            open: None,
             close: false,
             requests: vec![Request::Send(C::MoveItem { id: i.id, position: -1, quantity: None })],
         },
@@ -479,7 +586,7 @@ pub fn bag_click(w: &mut Window, game: &GameState, cell: usize) -> WindowOutput 
         ItemAction::TakeOff => C::MoveItem { id: i.id, position: -1, quantity: None },
         ItemAction::Use => C::UseItem(i.id),
     };
-    WindowOutput { close: false, requests: vec![Request::Send(m)] }
+    WindowOutput { open: None, close: false, requests: vec![Request::Send(m)] }
 }
 
 /// A row of the shop panel: first what the NPC sells (by item model), then the bag (by item number).
@@ -594,4 +701,64 @@ pub fn bank_rows(game: &GameState) -> Vec<BankRow> {
     v.push(BankRow::Header);
     v.extend(b.items.keys().map(|id| BankRow::Stored(*id)));
     v
+}
+
+/// A row of the friends panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FriendRow {
+    /// "Friends" or "Enemies".
+    Heading(bool),
+    Entry {
+        enemy: bool,
+        index: usize,
+    },
+    /// The list above is empty.
+    Nobody,
+}
+
+/// The rows of the friends panel: the friends, then the enemies, each list under its heading.
+pub fn friend_rows(game: &GameState) -> Vec<FriendRow> {
+    let mut v = Vec::new();
+    for (enemy, list) in [(false, &game.friends), (true, &game.enemies)] {
+        v.push(FriendRow::Heading(enemy));
+        if list.is_empty() {
+            v.push(FriendRow::Nobody);
+        }
+        v.extend((0..list.len()).map(|index| FriendRow::Entry { enemy, index }));
+    }
+    v
+}
+
+/// A row of the group panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartyRow {
+    /// Someone invited me: accept or refuse.
+    Invited,
+    /// I invited someone: waiting (it can be cancelled).
+    Waiting,
+    Member(i64),
+    Leave,
+    /// Neither a group nor an invitation.
+    Nothing,
+}
+
+/// The rows of the group panel: the open invitation, or the members and the line to leave.
+pub fn party_rows(game: &GameState) -> Vec<PartyRow> {
+    if let Some((from, _)) = &game.party_invite {
+        let mine = game.own_actor().is_some_and(|a| a.name == *from);
+        return vec![if mine { PartyRow::Waiting } else { PartyRow::Invited }];
+    }
+    match &game.party {
+        Some(p) => p.members.keys().map(|id| PartyRow::Member(*id)).chain([PartyRow::Leave]).collect(),
+        None => vec![PartyRow::Nothing],
+    }
+}
+
+/// The emotes the panel lists: the ones the server said the character knows; before it says, every emote of the lang.
+pub fn listed_emotes(game: &GameState) -> Vec<u32> {
+    if game.emotes.is_empty() {
+        game.all_emotes.clone()
+    } else {
+        game.emotes.clone()
+    }
 }

@@ -315,6 +315,7 @@ pub const STATS_WINDOW: ScreenTemplate = ScreenTemplate {
         (Role::Value(13), "Label#26"),
         (Role::Value(14), "Label#27"),
         (Role::Value(15), "Label#28"),
+        (Role::OpenJobs, "Label#13"),
         (Role::Gauge(gauge::EXPERIENCE), "_pbXP"),
         (Role::Gauge(gauge::ENERGY), "ProgressBar#1"),
     ],

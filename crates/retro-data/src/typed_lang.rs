@@ -583,6 +583,26 @@ impl Npcs {
     }
 }
 
+// ---------------------------------------------------------------- jobs (J) and skills (SK)
+
+/// A skill of a job (or one anybody has): what it does, in words, and the job it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Skill {
+    pub name: String,
+    pub job: u32,
+}
+
+pub fn job_names(a: &LangFile) -> BTreeMap<u32, String> {
+    entries(a.get("J")).into_iter().map(|(id, v)| (id, text(v, "n"))).collect()
+}
+
+pub fn skills(a: &LangFile) -> BTreeMap<u32, Skill> {
+    entries(a.get("SK"))
+        .into_iter()
+        .map(|(id, v)| (id, Skill { name: text(v, "d"), job: int(v, "j").unwrap_or(0) as u32 }))
+        .collect()
+}
+
 // ---------------------------------------------------------------- quests (Q)
 
 /// A step of a quest: its name and what it asks for, in words.
@@ -653,6 +673,11 @@ pub struct GameLang {
     pub dialogs: Dialogs,
     pub npcs: Npcs,
     pub quests: Quests,
+    /// Emotes (`emotes` lang): the name of each one.
+    pub emotes: BTreeMap<u32, String>,
+    /// Job names (`jobs` lang) and skills (`skills` lang).
+    pub jobs: BTreeMap<u32, String>,
+    pub skills: BTreeMap<u32, Skill>,
     /// Loose texts (`lang` lang), when present.
     pub texts: BTreeMap<String, String>,
 }
@@ -687,6 +712,15 @@ impl GameLang {
         }
         if let Some(a) = read("dialog")? {
             r.dialogs = Dialogs::read(&a);
+        }
+        if let Some(a) = read("emotes")? {
+            r.emotes = entries(a.get("EM")).into_iter().map(|(id, v)| (id, text(v, "n"))).collect();
+        }
+        if let Some(a) = read("jobs")? {
+            r.jobs = job_names(&a);
+        }
+        if let Some(a) = read("skills")? {
+            r.skills = skills(&a);
         }
         if let Some(a) = read("quests")? {
             r.quests = Quests::read(&a);

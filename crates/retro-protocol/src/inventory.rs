@@ -98,6 +98,157 @@ impl ShopOffer {
     }
 }
 
+/// A member of the group (`id;name;sprite;color;color;color;items;life,max;level;initiative;prospecting;side`), kept
+/// as it came; the methods read what the panel shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyMember {
+    pub fields: Vec<String>,
+}
+
+impl PartyMember {
+    pub fn read(s: &str) -> Option<Self> {
+        let m = PartyMember { fields: s.split(';').map(str::to_owned).collect() };
+        m.id().map(|_| m)
+    }
+
+    pub fn write(&self) -> String {
+        self.fields.join(";")
+    }
+
+    pub fn id(&self) -> Option<i64> {
+        self.fields.first()?.parse().ok()
+    }
+
+    pub fn name(&self) -> &str {
+        self.fields.get(1).map_or("", String::as_str)
+    }
+
+    /// Life now and at most.
+    pub fn life(&self) -> Option<(i64, i64)> {
+        let (now, max) = self.fields.get(7)?.split_once(',')?;
+        Some((now.parse().ok()?, max.parse().ok()?))
+    }
+
+    pub fn level(&self) -> Option<u32> {
+        self.fields.get(8)?.parse().ok()
+    }
+}
+
+/// A friend or an enemy in a list: the nickname of the account and, when one of its characters is connected, what
+/// is known about it (`;?;<name>;<level>;<alignment>;<breed>;<gender>;<sprite>`, kept as it came).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FriendEntry {
+    pub nickname: String,
+    /// Everything after the nickname (empty when nobody of the account is connected).
+    pub details: String,
+}
+
+impl FriendEntry {
+    pub fn read(s: &str) -> Self {
+        let (nickname, details) = s.split_once(';').unwrap_or((s, ""));
+        FriendEntry { nickname: nickname.to_owned(), details: details.to_owned() }
+    }
+
+    pub fn write(&self) -> String {
+        if self.details.is_empty() {
+            self.nickname.clone()
+        } else {
+            format!("{};{}", self.nickname, self.details)
+        }
+    }
+
+    fn field(&self, n: usize) -> Option<&str> {
+        self.details.split(';').nth(n).filter(|x| !x.is_empty())
+    }
+
+    pub fn connected(&self) -> bool {
+        self.character().is_some()
+    }
+
+    /// Name of the connected character.
+    pub fn character(&self) -> Option<&str> {
+        self.field(1)
+    }
+
+    /// Its level (only friends on both sides see it; otherwise the server sends `?`).
+    pub fn level(&self) -> Option<u32> {
+        self.field(2)?.parse().ok()
+    }
+}
+
+/// A skill of a job as the server lists it (`skill~a~b~c~d`). Gathering: `a` and `b` are the least and the most it
+/// gives, `d` the time it takes in milliseconds. Crafting: `a` is how many ingredient slots it has, `b` is 0 and `d`
+/// the chance of success in percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobSkill {
+    pub skill: u32,
+    pub params: [i64; 4],
+}
+
+impl JobSkill {
+    pub fn read(s: &str) -> Option<Self> {
+        let mut c = s.split('~');
+        let skill = c.next()?.parse().ok()?;
+        let mut params = [0; 4];
+        for p in &mut params {
+            *p = c.next()?.parse().ok()?;
+        }
+        Some(JobSkill { skill, params })
+    }
+
+    pub fn write(&self) -> String {
+        let [a, b, c, d] = self.params;
+        format!("{}~{a}~{b}~{c}~{d}", self.skill)
+    }
+
+    /// A crafting skill has no "most it gives".
+    pub fn crafts(&self) -> bool {
+        self.params[1] == 0
+    }
+}
+
+/// The skills of one job (`job;skill,skill,...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobSkills {
+    pub job: u32,
+    pub skills: Vec<JobSkill>,
+}
+
+impl JobSkills {
+    pub fn read(s: &str) -> Option<Self> {
+        let (job, list) = s.split_once(';')?;
+        let skills: Option<Vec<JobSkill>> = list.split(',').filter(|x| !x.is_empty()).map(JobSkill::read).collect();
+        Some(JobSkills { job: job.parse().ok()?, skills: skills? })
+    }
+
+    pub fn write(&self) -> String {
+        format!("{};{}", self.job, self.skills.iter().map(JobSkill::write).collect::<Vec<_>>().join(","))
+    }
+}
+
+/// Level and experience of one job (`job;level;floor;experience;ceiling;`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobProgress {
+    pub job: u32,
+    pub level: u32,
+    /// Experience where the level starts, now, and where the next level starts.
+    pub experience: (i64, i64, i64),
+}
+
+impl JobProgress {
+    pub fn read(s: &str) -> Option<Self> {
+        let mut c = s.split(';');
+        let (job, level) = (c.next()?.parse().ok()?, c.next()?.parse().ok()?);
+        let experience = (c.next()?.parse().ok()?, c.next()?.parse().ok()?, c.next()?.parse().ok()?);
+        Some(JobProgress { job, level, experience })
+    }
+
+    pub fn write(&self) -> String {
+        let (a, b, c) = self.experience;
+        format!("{};{};{a};{b};{c};", self.job, self.level)
+    }
+}
+
 /// A quest of the character in the quest list (`id;finished;order;account;repeatable`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestEntry {

@@ -10,7 +10,10 @@ use retro_game::synthetic::{self, SyntheticMap};
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::*;
-use retro_protocol::inventory::{CarriedItem, QuestEntry, QuestStatus, ShopOffer, TradeItem};
+use retro_protocol::inventory::{
+    CarriedItem, FriendEntry, JobProgress, JobSkill, JobSkills, PartyMember, QuestEntry, QuestStatus, ShopOffer,
+    TradeItem,
+};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter, ServerStatus};
@@ -33,6 +36,8 @@ pub const NPC_ID: i64 = -1;
 pub const NEIGHBOR_ID: i64 = 900;
 pub const NEIGHBOR_NAME: &str = "Vizinho";
 pub const NEIGHBOR_KAMAS: i64 = 5;
+/// Nickname of the account of the neighbor.
+pub const NEIGHBOR_NICKNAME: &str = "vizinho-conta";
 /// The fake banker (NPC number 3): its only answer opens the bank, which starts with two swords and fifty kamas.
 pub const BANKER_ID: i64 = -3;
 pub const FAKE_BANK_KAMAS: i64 = 50;
@@ -314,6 +319,11 @@ struct Sheet {
     /// Whether the shop of the fake merchant is open.
     shopping: bool,
     me: i64,
+    name: String,
+    in_party: bool,
+    sitting: bool,
+    /// Friends of the account (one from the start, never connected).
+    friends: Vec<FriendEntry>,
     /// The bank of the account, and whether it is open.
     bank: Vec<CarriedItem>,
     bank_kamas: i64,
@@ -341,6 +351,10 @@ impl Sheet {
             kamas: 100,
             shopping: false,
             me: 0,
+            name: String::new(),
+            in_party: false,
+            sitting: false,
+            friends: vec![FriendEntry { nickname: "amigo-velho".into(), details: String::new() }],
             bank: vec![CarriedItem { id: 500, model: 101, quantity: 2, position: None, effects: String::new() }],
             bank_kamas: FAKE_BANK_KAMAS,
             banking: false,
@@ -468,6 +482,56 @@ impl Sheet {
                     t.2 = false;
                 }
                 p.sends(&S::TradeKamas { mine: true, kamas: k });
+            }
+            // emotes and turning: echoed to the map; sitting twice stands up
+            C::UseEmote(e) => {
+                self.sitting = *e == 1 && !self.sitting;
+                let emote = if *e == 1 && !self.sitting { 0 } else { *e };
+                p.sends(&S::EmoteUsed { actor: self.me, emote });
+            }
+            C::Turn(d) => p.sends(&S::Turned { actor: self.me, direction: *d }),
+            // the group: the neighbor accepts every invitation at once; the character leads
+            C::PartyInvite(name) if name == NEIGHBOR_NAME && !self.in_party => {
+                self.in_party = true;
+                p.sends(&S::PartyInvited { from: self.name.clone(), to: name.clone() });
+                p.sends(&S::PartyCreated(self.name.clone()));
+                p.sends(&S::PartyLeader(self.me));
+                let member = |id: i64, name: &str, life: i64, level: u32| {
+                    PartyMember::read(&format!("{id};{name};10;-1;-1;-1;,,,,;{life},55;{level};100;100;0")).unwrap()
+                };
+                let members = vec![member(self.me, &self.name, 55, 1), member(NEIGHBOR_ID, NEIGHBOR_NAME, 40, 5)];
+                p.sends(&S::PartyMembers { joined: true, members });
+            }
+            C::PartyInvite(name) if name == NEIGHBOR_NAME => p.sends(&S::PartyInviteRefused("a".into())),
+            C::PartyInvite(_) => p.sends(&S::PartyInviteRefused("n".into())),
+            C::PartyLeave(Some(id)) if self.in_party && *id == NEIGHBOR_ID => p.sends(&S::PartyMemberLeft(*id)),
+            C::PartyLeave(None) if self.in_party => {
+                self.in_party = false;
+                p.sends(&S::PartyLeft(String::new()));
+            }
+            // friends: only the neighbor can be added (it is connected); the enemy list is always empty
+            C::FriendList { enemy: false } => {
+                p.sends(&S::FriendList { enemy: false, entries: self.friends.clone() });
+            }
+            C::FriendList { enemy: true } => p.sends(&S::FriendList { enemy: true, entries: vec![] }),
+            C::FriendAdd { enemy: false, name } if name == NEIGHBOR_NAME => {
+                if self.friends.iter().any(|f| f.nickname == NEIGHBOR_NICKNAME) {
+                    p.sends(&S::FriendAddRefused { enemy: false, reason: "a".into() });
+                } else {
+                    let entry = FriendEntry {
+                        nickname: NEIGHBOR_NICKNAME.into(),
+                        details: format!("?;{NEIGHBOR_NAME};5;0;1;0;10"),
+                    };
+                    self.friends.push(entry.clone());
+                    p.sends(&S::FriendAdded { enemy: false, entry });
+                }
+            }
+            C::FriendAdd { enemy, .. } => p.sends(&S::FriendAddRefused { enemy: *enemy, reason: "f".into() }),
+            C::FriendRemove { enemy, nickname } => {
+                if !*enemy {
+                    self.friends.retain(|f| f.nickname != *nickname);
+                }
+                p.sends(&S::FriendRemoved { enemy: *enemy });
             }
             // the bank: things of the same model pile up on each side
             C::TradeItem { add: true, item, quantity } if self.banking => {
@@ -675,6 +739,7 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 Some(x) => {
                     s.me = Some(x.id);
                     s.sheet.me = x.id;
+                    s.sheet.name = x.name.clone();
                     p.sends(&S::SelectedCharacter(SelectedCharacter {
                         id,
                         name: x.name.clone(),
@@ -693,6 +758,15 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 p.sends(&S::GameCreated { state: 1, name: x.name.clone() });
                 p.sends(&s.sheet.stats());
                 p.sends(&S::Spells(s.sheet.spells.clone()));
+                // one job: a gathering skill (one to three blocks in four seconds) and a crafting one (two slots, 80%)
+                p.sends(&S::JobSkills(vec![JobSkills {
+                    job: 2,
+                    skills: vec![
+                        JobSkill { skill: 6, params: [1, 3, 0, 4000] },
+                        JobSkill { skill: 7, params: [2, 0, 0, 80] },
+                    ],
+                }]));
+                p.sends(&S::JobProgress(vec![JobProgress { job: 2, level: 3, experience: (100, 140, 200) }]));
                 p.sends(&S::Pods { used: 10, max: 1000 });
                 let map = x.map;
                 p.sends(&map_data(map));

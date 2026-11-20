@@ -58,6 +58,20 @@ pub struct GameState {
     pub pods: Option<(i64, i64)>,
     /// What the character carries, by item number (`17-personagem.md`).
     pub items: BTreeMap<u32, retro_protocol::inventory::CarriedItem>,
+    /// Emotes the character knows (`25-emotes.md`); empty until the server says.
+    pub emotes: Vec<u32>,
+    /// Every emote of the lang (filled on map load; tests set it).
+    pub all_emotes: Vec<u32>,
+    /// The group of the character and the invitation that is open: who invited, who was invited (`24-grupo.md`).
+    pub party: Option<crate::dialog::Party>,
+    pub party_invite: Option<(String, String)>,
+    /// Friends and enemies of the account (`23-amigos.md`), and the nickname being taken off a list (the answer of
+    /// the server does not say which one it was).
+    pub friends: Vec<retro_protocol::inventory::FriendEntry>,
+    pub enemies: Vec<retro_protocol::inventory::FriendEntry>,
+    pub removing_friend: Option<(bool, String)>,
+    /// The jobs of the character: level, experience and skills, by job number (`22-oficios.md`).
+    pub jobs: BTreeMap<u32, crate::dialog::Job>,
     /// The bank of the account, while it is open (`21-banco.md`).
     pub bank: Option<crate::dialog::Bank>,
     /// The trade with another player: asked for, or open (`20-trocas.md`).
@@ -104,6 +118,14 @@ impl GameState {
             spells: Vec::new(),
             pods: None,
             items: BTreeMap::new(),
+            emotes: Vec::new(),
+            all_emotes: Vec::new(),
+            party: None,
+            party_invite: None,
+            friends: Vec::new(),
+            enemies: Vec::new(),
+            removing_friend: None,
+            jobs: BTreeMap::new(),
             bank: None,
             trade: None,
             quests: Vec::new(),
@@ -168,6 +190,70 @@ impl GameState {
                 let list = retro_protocol::inventory::CarriedItem::read_list(&p.inventory).unwrap_or_default();
                 self.items = list.into_iter().map(|i| (i.id, i)).collect();
             }
+            S::EmoteList { mask, .. } => {
+                self.emotes = (1..=64u32).filter(|n| mask & (1 << (n - 1)) != 0).collect();
+            }
+            S::EmoteUsed { actor, emote } => {
+                let now = self.now_ms;
+                if let Some(a) = self.actors.get_mut(actor) {
+                    a.emote(*emote, now);
+                }
+            }
+            S::Turned { actor, direction } => {
+                if let Some(a) = self.actors.get_mut(actor) {
+                    a.direction = *direction;
+                }
+            }
+            S::PartyInvited { from, to } => self.party_invite = Some((from.clone(), to.clone())),
+            S::PartyInviteClosed => self.party_invite = None,
+            S::PartyInviteRefused(reason) => self.infos.push(crate::texts::party_refused(reason)),
+            S::PartyCreated(_) => {
+                self.party_invite = None;
+                self.party.get_or_insert_with(Default::default);
+            }
+            S::PartyLeader(id) => self.party.get_or_insert_with(Default::default).leader = Some(*id),
+            S::PartyMembers { members, .. } => {
+                let p = self.party.get_or_insert_with(Default::default);
+                for m in members {
+                    if let Some(id) = m.id() {
+                        p.members.insert(id, m.clone());
+                    }
+                }
+            }
+            S::PartyMemberLeft(id) => {
+                if let Some(p) = &mut self.party {
+                    p.members.remove(id);
+                }
+            }
+            S::PartyLeft(_) => self.party = None,
+            S::FriendList { enemy, entries } => {
+                *(if *enemy { &mut self.enemies } else { &mut self.friends }) = entries.clone();
+            }
+            S::FriendAdded { enemy, entry } => {
+                let list = if *enemy { &mut self.enemies } else { &mut self.friends };
+                list.retain(|e| e.nickname != entry.nickname);
+                list.push(entry.clone());
+            }
+            S::FriendAddRefused { reason, .. } => self.infos.push(crate::texts::friend_refused(reason)),
+            S::FriendRemoved { enemy } => {
+                if let Some((e, nickname)) = self.removing_friend.take().filter(|(e, _)| e == enemy) {
+                    let list = if e { &mut self.enemies } else { &mut self.friends };
+                    list.retain(|x| x.nickname != nickname);
+                }
+            }
+            S::JobSkills(v) => {
+                for j in v {
+                    self.jobs.entry(j.job).or_default().skills = j.skills.clone();
+                }
+            }
+            S::JobProgress(v) => {
+                for j in v {
+                    let job = self.jobs.entry(j.job).or_default();
+                    job.level = j.level;
+                    job.experience = j.experience;
+                }
+            }
+            S::JobLevelUp { job, level } => self.jobs.entry(*job).or_default().level = *level,
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
                 self.bank = Some(crate::dialog::Bank::default());
             }
@@ -347,6 +433,9 @@ impl GameState {
         self.shop = None;
         self.trade = None;
         self.bank = None;
+        if self.all_emotes.is_empty() {
+            self.all_emotes = rec.lang.emotes.keys().copied().collect();
+        }
         if self.npc_actions.is_empty() {
             self.npc_actions = rec.lang.npcs.npcs.iter().map(|(id, n)| (*id, n.actions.clone())).collect();
         }
@@ -436,7 +525,8 @@ impl GameState {
                 && Some(a.id) != self.me
         });
         if let Some(other) = other {
-            let actions = vec![crate::dialog::action::PLAYER_TRADE];
+            use crate::dialog::action;
+            let actions = vec![action::PLAYER_TRADE, action::PLAYER_PARTY, action::PLAYER_FRIEND, action::PLAYER_ENEMY];
             self.npc_menu = Some(crate::dialog::NpcMenu { npc: other.id, cell, actions });
             return vec![];
         }

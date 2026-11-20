@@ -126,6 +126,15 @@ impl MapActor {
         })
     }
 
+    /// Starts an emote (its animation plays once); 0 goes back to standing. Walking ends any emote.
+    pub fn emote(&mut self, emote: u32, now_ms: u64) {
+        if self.movement.is_some() {
+            return;
+        }
+        self.action = if emote == 0 { "static".into() } else { format!("emote{emote}") };
+        self.animator = Animator::new(now_ms, emote == 0);
+    }
+
     /// Starts walking along the cells (the first one is the start).
     pub fn walk(&mut self, grid: &Grid, cells: Vec<i32>, now_ms: u64, action: u32) {
         let m = ActiveMove::new(grid, cells, now_ms, action);
@@ -155,6 +164,16 @@ impl MapActor {
             if let Some((a, _)) = select(rec.sheet(f), &self.action, self.direction, "") {
                 let sheet = rec.sheet(f);
                 events = self.animator.advance(&sheet.animations[a], sheet.frames_per_second, now_ms);
+            }
+            // an emote that ended becomes its held pose when the sprite has one (sitting), or standing again
+            let emote = self.action.strip_prefix("emote").and_then(|n| n.parse::<u32>().ok());
+            let over =
+                events.contains(&Trigger::End) || select(rec.sheet(f), &self.action, self.direction, "").is_none();
+            if let (Some(n), true) = (emote, over) {
+                let held = format!("emoteStatic{n}");
+                let has_pose = select(rec.sheet(f), &held, self.direction, "").is_some();
+                self.action = if has_pose { held } else { "static".into() };
+                self.animator = Animator::new(now_ms, true);
             }
         }
         (events, finished)

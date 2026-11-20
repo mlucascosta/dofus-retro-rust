@@ -173,6 +173,88 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     ui.window = None;
     game.items.clear();
     game.pods = None;
+    // the character sitting (the held pose of the "sit" emote), turned to the other side, with the emotes panel closed
+    {
+        let before = game.actors.get(&ME).map(|a| (a.action.clone(), a.direction));
+        if let Some(a) = game.actors.get_mut(&ME) {
+            a.action = "emoteStatic1".into();
+            a.direction = 3;
+        }
+        others.push(("emote-sentado.png".to_owned(), draw(&ui, &game, rec)));
+        if let (Some(a), Some((action, direction))) = (game.actors.get_mut(&ME), before) {
+            a.action = action;
+            a.direction = direction;
+        }
+    }
+    // a group of three led by the character (made-up members: a group only exists on a server)
+    {
+        use retro_protocol::inventory::PartyMember;
+        let member = |id: i64, name: &str, life: i64, level: u32| {
+            PartyMember::read(&format!("{id};{name};{sprite};-1;-1;-1;,,,,;{life},120;{level};100;100;0"))
+        };
+        let members: Vec<PartyMember> =
+            [member(ME, texts::SHOT_CHARACTER, 55, 3), member(901, "Tainela", 120, 42), member(902, "Korflex", 18, 17)]
+                .into_iter()
+                .flatten()
+                .collect();
+        game.apply(&S::PartyCreated(texts::SHOT_CHARACTER.to_owned()));
+        game.apply(&S::PartyLeader(ME));
+        game.apply(&S::PartyMembers { joined: true, members });
+        ui.toggle(crate::windows::Kind::Party, &mut game);
+        others.push(("grupo.png".to_owned(), draw(&ui, &game, rec)));
+        ui.window = None;
+        game.party = None;
+    }
+    // friends and enemies (made-up names: the lists only exist on a server)
+    {
+        use retro_protocol::inventory::FriendEntry;
+        let entry = |n: &str, d: &str| FriendEntry { nickname: n.into(), details: d.into() };
+        game.apply(&S::FriendList {
+            enemy: false,
+            entries: vec![
+                entry("amiga-do-norte", "?;Tainela;42;0;8;1;81"),
+                entry("ferreiro-velho", ""),
+                entry("vizinho", "?;Provador;?;-1;8;0;80"),
+            ],
+        });
+        game.apply(&S::FriendList { enemy: true, entries: vec![entry("ladrao-de-blocos", "")] });
+        ui.toggle(crate::windows::Kind::Friends, &mut game);
+        others.push(("amigos.png".to_owned(), draw(&ui, &game, rec)));
+        ui.window = None;
+        game.friends.clear();
+        game.enemies.clear();
+    }
+    // the jobs: the first two jobs of the lang that have skills, with their first skills (made-up numbers)
+    let with_skills: Vec<(u32, Vec<u32>)> = rec
+        .lang
+        .jobs
+        .keys()
+        .map(|j| (*j, rec.lang.skills.iter().filter(|(_, s)| s.job == *j).map(|(id, _)| *id).take(4).collect()))
+        .filter(|(_, s): &(u32, Vec<u32>)| !s.is_empty())
+        .take(2)
+        .collect();
+    if !with_skills.is_empty() {
+        use retro_protocol::inventory::{JobProgress, JobSkill, JobSkills};
+        let skills = with_skills.iter().map(|(job, list)| JobSkills {
+            job: *job,
+            skills: list
+                .iter()
+                .enumerate()
+                .map(|(i, s)| JobSkill { skill: *s, params: if i % 2 == 0 { [1, 3, 0, 12000] } else { [2, 0, 0, 80] } })
+                .collect(),
+        });
+        game.apply(&S::JobSkills(skills.collect()));
+        let progress = with_skills.iter().enumerate().map(|(i, (job, _))| JobProgress {
+            job: *job,
+            level: 12 * (i as u32 + 1),
+            experience: (1000, 1400, 2000),
+        });
+        game.apply(&S::JobProgress(progress.collect()));
+        ui.toggle(crate::windows::Kind::Jobs, &mut game);
+        others.push(("oficios.png".to_owned(), draw(&ui, &game, rec)));
+        ui.window = None;
+        game.jobs.clear();
+    }
     // the quest book: the first quests of the lang, the first one picked at a step that has a description (the
     // objectives are left out: the lang does not say which ones belong to which step)
     let quest_ids: Vec<u32> = rec.lang.quests.names.keys().take(6).copied().collect();

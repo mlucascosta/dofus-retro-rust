@@ -167,6 +167,25 @@ pub mod action {
     pub const BUY: u32 = 6;
     /// Our own number for "trade", in the menu of another player (the lang numbers are for NPCs).
     pub const PLAYER_TRADE: u32 = 1000;
+    pub const PLAYER_FRIEND: u32 = 1001;
+    pub const PLAYER_ENEMY: u32 = 1002;
+    pub const PLAYER_PARTY: u32 = 1003;
+}
+
+/// The group of the character.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Party {
+    pub leader: Option<i64>,
+    pub members: std::collections::BTreeMap<i64, retro_protocol::inventory::PartyMember>,
+}
+
+/// A job of the character.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Job {
+    pub level: u32,
+    /// Experience where the level starts, now, and where the next level starts.
+    pub experience: (i64, i64, i64),
+    pub skills: Vec<retro_protocol::inventory::JobSkill>,
 }
 
 /// The bank of the account: what it holds.
@@ -198,6 +217,17 @@ pub struct NpcMenu {
 }
 
 /// What a click on an action of the menu asks the server (none: the action is not done yet).
+/// What a click on an action of the menu of a player asks, when the action needs the name of the player.
+pub fn named_action_request(name: &str, a: u32) -> Option<retro_protocol::ClientMessage> {
+    use retro_protocol::ClientMessage as C;
+    match a {
+        action::PLAYER_FRIEND => Some(C::FriendAdd { enemy: false, name: name.to_owned() }),
+        action::PLAYER_ENEMY => Some(C::FriendAdd { enemy: true, name: name.to_owned() }),
+        action::PLAYER_PARTY => Some(C::PartyInvite(name.to_owned())),
+        _ => None,
+    }
+}
+
 pub fn action_request(npc: i64, a: u32) -> Option<retro_protocol::ClientMessage> {
     use retro_protocol::inventory::EXCHANGE_NPC_SHOP;
     use retro_protocol::ClientMessage as C;
@@ -237,9 +267,13 @@ pub fn draw_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, 
         let w = Widget { x: x + 2.0, y: y + 3.0 + i as f32 * MENU_ROW, w: MENU_WIDTH - 4.0, h: MENU_ROW };
         let name = match *a {
             action::PLAYER_TRADE => texts::TRADE.to_owned(),
+            action::PLAYER_FRIEND => texts::ADD_FRIEND.to_owned(),
+            action::PLAYER_ENEMY => texts::ADD_ENEMY.to_owned(),
+            action::PLAYER_PARTY => texts::INVITE_TO_PARTY.to_owned(),
             a => rec.lang.npcs.actions.get(&a).cloned().unwrap_or_else(|| texts::unknown_text(a)),
         };
-        let color = if action_request(m.npc, *a).is_some() { INK } else { [130, 130, 110, 255] };
+        let done = action_request(m.npc, *a).is_some() || named_action_request("", *a).is_some();
+        let color = if done { INK } else { [130, 130, 110, 255] };
         c.push(
             order(191),
             Drawing::Label {

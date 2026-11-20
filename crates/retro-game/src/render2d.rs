@@ -146,7 +146,10 @@ pub fn draw_actor(
     }
 
     if let Some(f) = body {
-        if let Some((anim, flip)) = select(rec.sheet(f), &a.action, a.direction, "") {
+        // a sprite without the animation of the action (an emote it does not have) is drawn standing
+        let chosen = select(rec.sheet(f), &a.action, a.direction, "")
+            .or_else(|| select(rec.sheet(f), "static", a.direction, ""));
+        if let Some((anim, flip)) = chosen {
             let sheet = rec.sheet(f);
             let an = sheet.animations[anim].clone();
             let z = sheet.zoom.max(1) as f32;

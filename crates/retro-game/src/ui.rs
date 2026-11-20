@@ -141,6 +141,8 @@ pub enum Role {
     /// The slot of a worn item (the position number), and the grid of the bag.
     Worn(u8),
     Bag,
+    /// In the stats window: the heading of the jobs, which opens the jobs panel.
+    OpenJobs,
 }
 
 /// Layout of a screen: box of each role.
@@ -476,7 +478,10 @@ impl Ui {
             game.npc_menu = None;
             let boxes = self.menu_boxes.borrow().clone();
             let picked = boxes.iter().find(|(_, w)| w.contains(*x, *y)).map(|(a, _)| *a);
-            let request = picked.and_then(|a| crate::dialog::action_request(m.npc, a));
+            let name = game.actors.get(&m.npc).map(|a| a.name.clone()).unwrap_or_default();
+            let request = picked.and_then(|a| {
+                crate::dialog::action_request(m.npc, a).or_else(|| crate::dialog::named_action_request(&name, a))
+            });
             return request.map(Request::Send).into_iter().collect();
         }
         if let (Screen::Game, Some(d), Event::Click { x, y }) = (self.screen, &game.dialog, &e) {
@@ -497,6 +502,9 @@ impl Ui {
                 if let Some(out) = w.event(&e, game, layout) {
                     if out.close {
                         self.window = None;
+                    }
+                    if let Some(kind) = out.open {
+                        self.window = Some(crate::windows::Window::open(kind, game).0);
                     }
                     return out.requests;
                 }
@@ -597,6 +605,12 @@ impl Ui {
         }
         if y < MAP_HEIGHT {
             self.chat_focused = false;
+            // outside a fight, a click on the own character opens the emotes panel
+            let own_cell = game.own_actor().filter(|a| a.movement.is_none()).map(|a| a.cell);
+            let clicked = game.map.as_ref().and_then(|m| m.grid.cell_at_point(x, y));
+            if game.fight.is_none() && own_cell.is_some() && own_cell == clicked {
+                return self.toggle(crate::windows::Kind::Emotes, game);
+            }
             game.click(x, y).into_iter().map(Request::Game).collect()
         } else {
             self.chat_focused = true;
@@ -739,6 +753,15 @@ impl Ui {
             }
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
                 self.window = Some(crate::windows::Window::open(crate::windows::Kind::Bank, game).0);
+            }
+            // the group panel opens with an invitation and goes away when the invitation is refused or the group left
+            S::PartyInvited { .. } => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Party, game).0);
+            }
+            S::PartyInviteClosed | S::PartyLeft(_)
+                if self.window.as_ref().is_some_and(|w| w.kind == crate::windows::Kind::Party) =>
+            {
+                self.window = None;
             }
             S::ExchangeAsked { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_PLAYER => {
                 self.window = Some(crate::windows::Window::open(crate::windows::Kind::Trade, game).0);

@@ -65,6 +65,19 @@ fn stats_spells_and_items_through_the_windows() {
     assert_eq!(app.game.items.len(), 2, "the items came with the selected character");
     assert_eq!(app.game.item_kinds.get(&100), Some(&16), "the kind of the hat comes from the items lang");
 
+    // the jobs came with the sheet; their panel names the job and its skills from the lang
+    assert_eq!(app.game.jobs.get(&2).map(|j| (j.level, j.skills.len())), Some((3, 2)));
+    open(&mut app, Kind::Jobs);
+    let rows = app.ui.window.as_ref().unwrap().rows(&app.game, app.resources.as_ref());
+    assert_eq!(
+        rows,
+        [
+            "Lenhador de Blocos: nível 3 (experiência 40 de 100)",
+            "  Cortar bloco: 1 a 3, 4.0 s",
+            "  Montar bloco: 2 espaços, 80%"
+        ]
+    );
+
     // stats: one capital point into vitality
     open(&mut app, Kind::Stats);
     let capital = |a: &App| a.game.stats.as_ref().and_then(|s| s.capital()).unwrap();

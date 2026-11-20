@@ -165,3 +165,84 @@ fn bank_messages() {
     // the bank uses the trade messages of the client, with signed kamas
     assert_eq!(client_back("EMG-10"), C::TradeKamas(-10));
 }
+
+#[test]
+fn job_messages() {
+    use retro_protocol::inventory::{JobProgress, JobSkill};
+    let S::JobSkills(v) = server_back("JS|2;6~1~3~0~4000,7~2~0~0~80|11;20~3~0~0~50") else { panic!("JS") };
+    assert_eq!((v.len(), v[0].job, v[1].job), (2, 2, 11));
+    assert_eq!(v[0].skills[0], JobSkill { skill: 6, params: [1, 3, 0, 4000] });
+    assert!(!v[0].skills[0].crafts() && v[0].skills[1].crafts());
+    let S::JobProgress(p) = server_back("JX|2;3;100;140;200;|11;1;0;0;50;") else { panic!("JX") };
+    assert_eq!(p[0], JobProgress { job: 2, level: 3, experience: (100, 140, 200) });
+    assert_eq!(server_back("JN2|4"), S::JobLevelUp { job: 2, level: 4 });
+    assert_eq!(server_back("JS|x"), S::Unknown("JS|x".into()));
+}
+
+#[test]
+fn friend_messages() {
+    use retro_protocol::inventory::FriendEntry;
+    assert_eq!(client_back("FL"), C::FriendList { enemy: false });
+    assert_eq!(client_back("iL"), C::FriendList { enemy: true });
+    assert_eq!(client_back("FA%Vizinho"), C::FriendAdd { enemy: false, name: "Vizinho".into() });
+    assert_eq!(client_back("iA%Vizinho"), C::FriendAdd { enemy: true, name: "Vizinho".into() });
+    assert_eq!(client_back("FD*vizinho-conta"), C::FriendRemove { enemy: false, nickname: "vizinho-conta".into() });
+    let S::FriendList { enemy, entries } = server_back("FL|amigo-velho|vizinho-conta;?;Vizinho;5;0;1;0;10") else {
+        panic!("FL")
+    };
+    assert!(!enemy);
+    assert_eq!(entries[0], FriendEntry { nickname: "amigo-velho".into(), details: String::new() });
+    assert!(!entries[0].connected());
+    assert_eq!((entries[1].character(), entries[1].level()), (Some("Vizinho"), Some(5)));
+    // someone who is not a friend back: the level comes as `?`
+    assert_eq!(FriendEntry::read("x;?;Fulano;?;-1;1;0;10").level(), None);
+    assert_eq!(server_back("FL"), S::FriendList { enemy: false, entries: vec![] });
+    assert_eq!(server_back("iL"), S::FriendList { enemy: true, entries: vec![] });
+    assert!(matches!(server_back("FAKvizinho-conta;?;Vizinho;5;0;1;0;10"), S::FriendAdded { enemy: false, .. }));
+    assert_eq!(server_back("FAEf"), S::FriendAddRefused { enemy: false, reason: "f".into() });
+    assert_eq!(server_back("iAEA."), S::FriendAddRefused { enemy: true, reason: "A.".into() });
+    assert_eq!(server_back("FDK"), S::FriendRemoved { enemy: false });
+    assert_eq!(server_back("iDK"), S::FriendRemoved { enemy: true });
+}
+
+#[test]
+fn party_messages() {
+    assert_eq!(client_back("PIVizinho"), C::PartyInvite("Vizinho".into()));
+    assert_eq!(client_back("PA"), C::PartyAccept);
+    assert_eq!(client_back("PR"), C::PartyRefuse);
+    assert_eq!(client_back("PV"), C::PartyLeave(None));
+    assert_eq!(client_back("PV900"), C::PartyLeave(Some(900)));
+    assert_eq!(server_back("PIKQuadrado|Vizinho"), S::PartyInvited { from: "Quadrado".into(), to: "Vizinho".into() });
+    assert_eq!(server_back("PIEn"), S::PartyInviteRefused("n".into()));
+    assert_eq!(server_back("PR"), S::PartyInviteClosed);
+    assert_eq!(server_back("PCKQuadrado"), S::PartyCreated("Quadrado".into()));
+    assert_eq!(server_back("PL7"), S::PartyLeader(7));
+    let S::PartyMembers { joined, members } =
+        server_back("PM+7;Quadrado;10;-1;-1;-1;,,,,;55,55;1;100;100;0|900;Vizinho;10;-1;-1;-1;,,,,;40,55;5;100;100;0")
+    else {
+        panic!("PM")
+    };
+    assert!(joined);
+    assert_eq!(
+        (members[1].id(), members[1].name(), members[1].life(), members[1].level()),
+        (Some(900), "Vizinho", Some((40, 55)), Some(5))
+    );
+    assert!(matches!(
+        server_back("PM~900;Vizinho;10;-1;-1;-1;,,,,;12,55;5;100;100;0"),
+        S::PartyMembers { joined: false, .. }
+    ));
+    assert_eq!(server_back("PM-900"), S::PartyMemberLeft(900));
+    assert_eq!(server_back("PV"), S::PartyLeft(String::new()));
+    assert_eq!(server_back("PV7"), S::PartyLeft("7".into()));
+}
+
+#[test]
+fn emote_messages() {
+    assert_eq!(client_back("eU1"), C::UseEmote(1));
+    assert_eq!(client_back("eD7"), C::Turn(7));
+    assert!(matches!(C::read("eD8", ClientPhase::Normal).unwrap(), C::Unknown(_)), "directions go from 0 to 7");
+    assert_eq!(server_back("eUK7|1"), S::EmoteUsed { actor: 7, emote: 1 });
+    assert_eq!(server_back("eUK7|0"), S::EmoteUsed { actor: 7, emote: 0 });
+    assert_eq!(server_back("eD7|3"), S::Turned { actor: 7, direction: 3 });
+    assert_eq!(server_back("eL7|0"), S::EmoteList { mask: 7, rest: "0".into() });
+}
