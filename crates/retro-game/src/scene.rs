@@ -32,6 +32,21 @@ pub struct Piece {
     pub colors: Option<[Option<u32>; 5]>,
     /// Opacity from 0 to 1.
     pub alpha: f32,
+    /// Color transform (UI pieces: the template tints shapes this way), applied after the paint rule.
+    pub tint: Option<retro_data::layout::ColorTransform>,
+    /// Color (0xRRGGBB) that replaces the key color of the art ([`KEY_COLOR`]): UI skins are drawn in the key color
+    /// where the style of the component chooses the color.
+    pub key: Option<u32>,
+    /// Only the part inside this box (x0, y0, x1, y1, scene pixels) is drawn (template masks).
+    pub clip: Option<(f32, f32, f32, f32)>,
+}
+
+/// Key color of the UI art: the points the component style paints (pure magenta in the program art).
+pub const KEY_COLOR: [u8; 3] = [255, 0, 255];
+
+/// Whether an art point is (close to) the key color.
+pub fn is_key(c: [u8; 4]) -> bool {
+    c[0] >= 200 && c[1] <= 80 && c[2] >= 200
 }
 
 /// Scene item.
@@ -45,6 +60,16 @@ pub enum Drawing {
         width: f32,
         height: f32,
         color: [u8; 4],
+    },
+    /// Text in a font of the pack, aligned inside a box (x, y, width, height): `align` 0 = left, 1 = center,
+    /// 2 = right; vertically centered. Whoever draws falls back to the bitmap font when the pack lacks the font.
+    Label {
+        rect: (f32, f32, f32, f32),
+        text: String,
+        color: [u8; 4],
+        align: u8,
+        face: String,
+        size: u16,
     },
     /// Text in an 8 × 8 bitmap font (integer scale).
     Text {

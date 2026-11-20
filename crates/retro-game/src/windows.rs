@@ -1,0 +1,229 @@
+//! Game windows opened from the game bar (C18 and on): stats, spells, inventory, and the rest. Each window is drawn
+//! from its pack template when there is one (`UI_StatsJob`, `UI_Spells`, `UI_Inventory`...), with the reserve panel
+//! otherwise. Specification: `ESPECIFICACOES/16-interface-do-pacote.md` §4 and `17-personagem.md`.
+
+use crate::fight::FightState;
+use crate::resources::Resources;
+use crate::scene::{layer, DrawOrder, Drawing, Piece, Scene};
+use crate::state::GameState;
+use crate::template::{self, Fills};
+use crate::texts;
+use crate::ui::{Event, Request};
+use retro_protocol::ids::Color;
+use retro_protocol::ServerMessage as S;
+
+/// Which window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Stats,
+    Spells,
+    Inventory,
+    Quests,
+    WorldMap,
+    Friends,
+}
+
+impl Kind {
+    /// Template of the window in the pack.
+    pub fn template(self) -> &'static str {
+        match self {
+            Kind::Stats => "UI_StatsJob",
+            Kind::Spells => "UI_Spells",
+            Kind::Inventory => "UI_Inventory",
+            Kind::Quests => "UI_Quests",
+            Kind::WorldMap => "UI_MapExplorer",
+            Kind::Friends => "UI_Friends",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Stats => texts::STATS_TITLE,
+            Kind::Spells => texts::SPELLS_TITLE,
+            Kind::Inventory => texts::INVENTORY_TITLE,
+            Kind::Quests => texts::QUESTS_TITLE,
+            Kind::WorldMap => texts::WORLD_MAP_TITLE,
+            Kind::Friends => texts::FRIENDS_TITLE,
+        }
+    }
+}
+
+/// What a window did with an event.
+#[derive(Debug, Default)]
+pub struct WindowOutput {
+    pub close: bool,
+    pub requests: Vec<Request>,
+}
+
+/// Reserve window box (when the pack has no template).
+pub const RESERVE_BOX: (f32, f32, f32, f32) = (150.0, 40.0, 440.0, 380.0);
+/// Height of a reserve row.
+pub const ROW: f32 = 14.0;
+
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub kind: Kind,
+    /// Selected row (spell, item...).
+    pub selected: Option<usize>,
+}
+
+impl Window {
+    pub fn open(kind: Kind, _game: &mut GameState) -> (Window, Vec<Request>) {
+        (Window { kind, selected: None }, Vec::new())
+    }
+
+    /// Rows shown by the reserve panel and clickable.
+    pub fn rows(&self, game: &GameState, rec: Option<&Resources>) -> Vec<String> {
+        crate::character::rows(self.kind, game, rec)
+    }
+
+    /// Handles an event; `None` when the event is not for the window (outside it).
+    pub fn event(&mut self, e: &Event, game: &mut GameState) -> Option<WindowOutput> {
+        let (x0, y0, w, h) = RESERVE_BOX;
+        match e {
+            Event::Click { x, y } if *x >= x0 && *y >= y0 && *x < x0 + w && *y < y0 + h => {
+                // close box, top right
+                if *x > x0 + w - 20.0 && *y < y0 + 20.0 {
+                    return Some(WindowOutput { close: true, requests: vec![] });
+                }
+                let row = ((*y - y0 - 24.0) / ROW).floor();
+                if row < 0.0 {
+                    return Some(WindowOutput::default());
+                }
+                let row = row as usize;
+                let right = *x > x0 + w - 120.0;
+                Some(crate::character::row_click(self, game, row, right))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn message(&mut self, _m: &S, _game: &GameState) {}
+
+    pub fn draw(&self, c: &mut Scene, rec: &mut Resources, game: &GameState) {
+        let order = DrawOrder { layer: layer::UI, depth: 100 };
+        let (x0, y0, w, h) = RESERVE_BOX;
+        // the window frame from the pack (its template, at its own place) when there is one; rows on top
+        let from_pack = template::draw(c, rec, self.kind.template(), (0.0, 0.0), &Fills::default(), 100).is_some();
+        if !from_pack {
+            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: h, color: [40, 34, 28, 235] });
+            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: 20.0, color: [90, 70, 50, 255] });
+        }
+        let text = |c: &mut Scene, x: f32, y: f32, t: String, color: [u8; 4]| {
+            c.push(DrawOrder { layer: layer::UI, depth: 101 }, Drawing::Text { x, y, text: t, color, scale: 1 })
+        };
+        text(c, x0 + 6.0, y0 + 6.0, self.kind.title().to_owned(), [255, 240, 200, 255]);
+        text(c, x0 + w - 14.0, y0 + 6.0, "x".into(), [255, 255, 255, 255]);
+        for (i, r) in self.rows(game, Some(rec)).iter().enumerate() {
+            let y = y0 + 24.0 + i as f32 * ROW;
+            if y + ROW > y0 + h {
+                break;
+            }
+            if self.selected == Some(i) {
+                c.push(
+                    DrawOrder { layer: layer::UI, depth: 101 },
+                    Drawing::Rect { x: x0 + 2.0, y: y - 2.0, width: w - 4.0, height: ROW, color: [120, 90, 50, 255] },
+                );
+            }
+            text(c, x0 + 8.0, y, r.clone(), [235, 235, 220, 255]);
+        }
+    }
+}
+
+/// Static first frame of a sprite (facing the screen), with its colors, anchored at (0, 0) — for viewers and slots.
+pub fn sprite_preview(rec: &mut Resources, sprite: u32, colors: &[Color; 3]) -> Option<Piece> {
+    let sheet = rec.sprite(sprite)?;
+    let f = rec.sheet(sheet);
+    let anim = f
+        .animations
+        .iter()
+        .position(|a| a.action == "static" && a.direction == "S")
+        .or_else(|| f.animations.iter().position(|a| a.action == "static"))
+        .unwrap_or(0);
+    let mut p = rec.piece(sheet, anim, 0)?;
+    p.colors = crate::scene::slot_colors(colors);
+    // the piece is centered on its box by the template: put its feet a little below the center
+    p.y += 20.0;
+    Some(p)
+}
+
+/// The same first frame with the feet on (0, 0) and a scale — the content of a sprite loader of a screen.
+pub fn sprite_standing(rec: &mut Resources, sprite: u32, colors: &[Color; 3], scale: f32) -> Option<Piece> {
+    let mut p = sprite_preview(rec, sprite, colors)?;
+    p.y -= 20.0;
+    p.scale = (scale, scale);
+    Some(p)
+}
+
+/// Icon of a spell (`feiticos/icons/<id>`), centered on (0, 0), scaled to about 24 pixels.
+pub fn spell_icon(rec: &mut Resources, spell: u32) -> Option<Piece> {
+    let sheet = rec.sheet_at(&format!("feiticos/icons/{spell}"))?;
+    let mut p = rec.piece(sheet, 0, 0)?;
+    let (w, h) = rec.art_size(sheet, 0)?;
+    let z = p.zoom.max(1.0);
+    let s = if w.max(h) > 0.0 { 24.0 / w.max(h) } else { 1.0 };
+    p.scale = (s, s);
+    p.x = -w * s / 2.0 + p.anchor.0 / z * s;
+    p.y = -h * s / 2.0 + p.anchor.1 / z * s;
+    Some(p)
+}
+
+/// Fight turn order over the map, right side, under the timeline template: one entry per living fighter, the current
+/// one marked. Entry art `TimelineItem` from the pack, or a plain box. **Layout to be checked** (the original places
+/// its entries in code).
+pub fn timeline(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &FightState) {
+    let fills = Fills::default();
+    let _ = template::draw(c, rec, crate::ui_roles::TIMELINE, (0.0, 0.0), &fills, 2);
+    let order: Vec<i64> = if f.order.is_empty() { f.fighters.keys().copied().collect() } else { f.order.clone() };
+    let alive: Vec<i64> = order.into_iter().filter(|id| f.fighters.get(id).is_some_and(|x| !x.dead)).collect();
+    let o = DrawOrder { layer: layer::UI, depth: 3 };
+    for (i, id) in alive.iter().enumerate() {
+        let x = 742.0 - 32.0 * (alive.len() - i) as f32 - 18.0;
+        let y = 392.0;
+        let item = rec.ui_art(crate::ui_roles::TIMELINE_ITEM).and_then(|(s, a)| rec.piece(s, a, 0));
+        match item {
+            Some(mut p) => {
+                let z = p.zoom.max(1.0);
+                p.x = x + p.anchor.0 / z;
+                p.y = y + p.anchor.1 / z;
+                c.push(o, Drawing::Piece(p));
+            }
+            None => c.push(o, Drawing::Rect { x, y, width: 30.0, height: 36.0, color: [60, 50, 40, 230] }),
+        }
+        if let Some(a) = game.actors.get(id) {
+            if let Some(mut p) = sprite_preview(rec, a.sprite, &a.colors) {
+                p.scale = (p.scale.0 * 0.4, p.scale.1 * 0.4);
+                p.x += x + 15.0;
+                p.y = y + 30.0;
+                c.push(DrawOrder { layer: layer::UI, depth: 4 }, Drawing::Piece(p));
+            }
+        }
+        if let Some(fx) = f.fighters.get(id) {
+            let frac = if fx.max_life > 0 { fx.life as f32 / fx.max_life as f32 } else { 0.0 };
+            c.push(
+                DrawOrder { layer: layer::UI, depth: 4 },
+                Drawing::Rect {
+                    x,
+                    y: y + 37.0,
+                    width: 30.0 * frac.clamp(0.0, 1.0),
+                    height: 3.0,
+                    color: [200, 30, 30, 255],
+                },
+            );
+        }
+        if f.current == Some(*id) {
+            let pointer = rec.ui_art(crate::ui_roles::TIMELINE_POINTER).and_then(|(s, a)| rec.piece(s, a, 0));
+            match pointer {
+                Some(mut p) => {
+                    p.x = x + 15.0;
+                    p.y = y - 2.0;
+                    c.push(DrawOrder { layer: layer::UI, depth: 5 }, Drawing::Piece(p));
+                }
+                None => c.push(
+                    DrawOrder { layer: layer::UI, depth: 5 },
+                    Drawing::Rect { x, y: y - 4.0, width: 30.0, height: 3.0, color: [255, 220, 80, 255] },
+                ),
+            }
+        }
+    }
+}

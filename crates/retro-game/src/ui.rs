@@ -3,15 +3,19 @@
 //! it receives clicks, keys and server messages, and returns what the shell must do. Specification:
 //! `ESPECIFICACOES/14-interface-minima.md`.
 //!
-//! Where each thing goes comes from the screen layout in the pack (`leiaute-1`, `UI_<screen>.json`) when it exists;
-//! otherwise from our own layout. The screen names and the component → role binding are assumptions **to be checked**
-//! against the real layout (see the specification). Every text shown to the player comes from [`crate::texts`].
+//! With the data pack, each screen is **drawn from the pack**: its template (`leiaute-1`), the program art (skins,
+//! icons, static pieces) and the style table, through [`crate::template`]; which component plays each role is the data
+//! table [`crate::ui_roles`] (`ESPECIFICACOES/16-interface-do-pacote.md`). Without the pack (or without a template),
+//! the **reserve** draws plain panels with the embedded font — only for tests and for running without data. Every text
+//! shown to the player comes from [`crate::texts`].
 
 use crate::resources::Resources;
 use crate::scene::{layer, DrawOrder, Drawing, Scene};
 use crate::state::{GameState, Output};
+use crate::template::{self, Fill, Fills};
 use crate::texts;
-use retro_protocol::ids::{BreedId, Color, Gender, ServerId, Ticket};
+use crate::ui_roles::{self, ScreenTemplate};
+use retro_protocol::ids::{BreedId, CharacterId, Color, Gender, ServerId, Ticket};
 use retro_protocol::server::{CharacterSummary, ServerStatus};
 use retro_protocol::{cipher, ClientMessage as C, ServerMessage as S};
 
@@ -32,6 +36,10 @@ pub enum Screen {
     Servers,
     Characters,
     Creation,
+    /// The login asks for a nickname (first connection of the account).
+    Nickname,
+    /// Waiting in the login queue.
+    Queue,
     Game,
 }
 
@@ -46,6 +54,8 @@ pub enum Request {
         port: u16,
     },
     Send(C),
+    /// Close the connection (leaving the queue).
+    Disconnect,
     /// The rest (map, sound) comes from the game state.
     Game(Output),
 }
@@ -84,6 +94,33 @@ pub enum Role {
     Create,
     Name,
     Breeds,
+    Back,
+    /// Server or character slot (0 to 4) of the choice screens, and its parts.
+    Slot(u8),
+    SlotName(u8),
+    SlotInfo(u8),
+    SlotPicture(u8),
+    SlotDelete(u8),
+    SlotEmpty(u8),
+    /// Text of the queue screen.
+    Info,
+    // game bar
+    ChatInput,
+    ChatLog,
+    Life,
+    Ap,
+    Mp,
+    Chrono,
+    EndTurn,
+    GiveUp,
+    /// Spell bar slot (1 to 14).
+    Shortcut(u8),
+    OpenStats,
+    OpenSpells,
+    OpenInventory,
+    OpenQuests,
+    OpenMap,
+    OpenFriends,
 }
 
 /// Layout of a screen: box of each role.
@@ -92,11 +129,70 @@ pub struct ScreenLayout {
     pub widgets: Vec<(Role, Widget)>,
     /// Came from the pack (true) or is our own (false).
     pub from_pack: bool,
+    /// Template drawn from the pack, its origin and the path of each role in it.
+    pub template: Option<(&'static str, (f32, f32))>,
+    pub paths: Vec<(Role, String)>,
+    /// Paths hidden when the screen opens, and fixed texts by path (from the role table).
+    pub hidden: Vec<String>,
+    pub labels: Vec<(String, String)>,
 }
 
 impl ScreenLayout {
     pub fn widget(&self, p: Role) -> Option<Widget> {
         self.widgets.iter().find(|(x, _)| *x == p).map(|(_, c)| *c)
+    }
+
+    /// The fixed part of the screen: what it hides when it opens and its fixed texts.
+    pub fn fixed_fills(&self, f: &mut Fills) {
+        for h in &self.hidden {
+            f.set(h, Fill::Hidden);
+        }
+        for (p, t) in &self.labels {
+            f.set(p, Fill::Text(t.clone()));
+        }
+    }
+
+    pub fn path(&self, p: Role) -> Option<&str> {
+        self.paths.iter().find(|(x, _)| *x == p).map(|(_, c)| c.as_str())
+    }
+
+    /// The layout of a screen drawn from a pack template: each role gets the box of its component; roles the template
+    /// lacks (or whose component has no size) keep the reserve box.
+    pub fn from_pack_template(rec: &mut Resources, t: &ScreenTemplate) -> Option<Self> {
+        let placed = template::measure(rec, t.template, t.origin, &Fills::default())?;
+        let own = own_layout(t.screen);
+        let mut widgets = Vec::new();
+        let mut paths = Vec::new();
+        for (role, sel) in t.roles {
+            let Some(path) = template::resolve(rec, t.template, sel) else { continue };
+            if let Some(p) = placed.iter().find(|p| p.path == path) {
+                let (x, y, w, h) = p.rect;
+                if w > 0.5 && h > 0.5 {
+                    widgets.push((*role, Widget { x, y, w, h }));
+                }
+            }
+            paths.push((*role, path));
+        }
+        let has_slots = paths.iter().any(|(r, _)| matches!(r, Role::Slot(_)));
+        for (role, w) in own.widgets {
+            // the slots replace the reserve list
+            if role == Role::List && has_slots {
+                continue;
+            }
+            if !widgets.iter().any(|(r, _)| *r == role) {
+                widgets.push((role, w));
+            }
+        }
+        let hidden = t.hidden.iter().filter_map(|sel| template::resolve(rec, t.template, sel)).collect();
+        let labels = t
+            .labels
+            .iter()
+            .filter_map(|(sel, key, own)| {
+                let text = rec.lang.texts.get(*key).cloned().unwrap_or_else(|| (*own).to_owned());
+                Some((template::resolve(rec, t.template, sel)?, text))
+            })
+            .collect();
+        Some(ScreenLayout { widgets, from_pack: true, template: Some((t.template, t.origin)), paths, hidden, labels })
     }
 
     /// Binds the template components to the roles: by name when it matches the role (synthetic layouts), otherwise by
@@ -114,6 +210,7 @@ impl ScreenLayout {
             Role::Create => "criar",
             Role::Name => "nome",
             Role::Breeds => "classes",
+            _ => "",
         };
         let mut widgets = Vec::new();
         let (mut texts, mut buttons, mut lists) = (
@@ -127,12 +224,13 @@ impl ScreenLayout {
                 Role::Account | Role::Password | Role::Name => texts.next(),
                 Role::Enter | Role::Create => buttons.next(),
                 Role::List | Role::Breeds => lists.next(),
+                _ => None,
             });
             if let Some(c) = found {
                 widgets.push((p, widget(c)));
             }
         }
-        ScreenLayout { widgets, from_pack: true }
+        ScreenLayout { widgets, from_pack: true, template: None, paths: Vec::new(), ..Default::default() }
     }
 }
 
@@ -161,12 +259,29 @@ pub fn own_layout(t: Screen) -> ScreenLayout {
             (Role::Name, widget(271.0, 300.0, 200.0, 22.0)),
             (Role::Create, widget(321.0, 340.0, 100.0, 26.0)),
         ],
+        Screen::Nickname => {
+            vec![(Role::Name, widget(271.0, 250.0, 200.0, 22.0)), (Role::Enter, widget(321.0, 300.0, 100.0, 26.0))]
+        }
+        Screen::Queue => vec![(Role::Back, widget(321.0, 330.0, 100.0, 26.0))],
         Screen::Game => vec![],
     };
-    ScreenLayout { widgets, from_pack: false }
+    ScreenLayout { widgets, from_pack: false, template: None, paths: Vec::new(), ..Default::default() }
 }
 
 const LINE_HEIGHT: f32 = 18.0;
+
+/// Spell bar slot (1 to 10) under a screen point, if any (same boxes as the game panel draws).
+pub fn spell_slot_at(x: f32, y: f32) -> Option<u8> {
+    let y0 = MAP_HEIGHT + 84.0;
+    if !(y0..y0 + 30.0).contains(&y) || x < 400.0 {
+        return None;
+    }
+    let i = ((x - 400.0) / 33.0) as u8;
+    (i < 10 && (x - 400.0) - f32::from(i) * 33.0 < 30.0).then_some(i + 1)
+}
+
+/// Number of breeds offered on the creation screen.
+pub const BREEDS: u16 = 12;
 
 pub struct Ui {
     pub screen: Screen,
@@ -184,26 +299,42 @@ pub struct Ui {
     pub gender: Gender,
     pub version: String,
     pub preferred_server: Option<ServerId>,
+    /// Queue position and size, while waiting.
+    pub queue: Option<(u32, u32)>,
+    /// Character whose delete button was clicked once (the second click deletes).
+    pub pending_delete: Option<CharacterId>,
+    /// Open game window (C18), if any.
+    pub window: Option<crate::windows::Window>,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
 }
 
 impl Ui {
-    pub fn new(rec: Option<&Resources>) -> Self {
+    /// The UI; with the pack, every screen that has a template there is drawn from it.
+    pub fn new(mut rec: Option<&mut Resources>) -> Self {
         let mut layouts = Vec::new();
         for (t, template, roles) in [
             (Screen::Input, LOGIN_TEMPLATE, &[Role::Account, Role::Password, Role::Enter][..]),
             (Screen::Servers, SERVERS_TEMPLATE, &[Role::List, Role::Enter][..]),
             (Screen::Characters, CHARACTERS_TEMPLATE, &[Role::List, Role::Enter, Role::Create][..]),
             (Screen::Creation, CREATION_TEMPLATE, &[Role::Breeds, Role::Name, Role::Create][..]),
+            (Screen::Nickname, "", &[][..]),
+            (Screen::Queue, "", &[][..]),
+            (Screen::Game, "", &[][..]),
         ] {
-            let own = own_layout(t);
-            let l = rec
-                .and_then(|r| r.layout(template))
-                .map(|l| ScreenLayout::from_template(&l, roles))
-                .filter(|l| roles.iter().all(|p| l.widget(*p).is_some()))
-                .unwrap_or(own);
+            let from_pack = match (rec.as_deref_mut(), ui_roles::for_screen(t)) {
+                (Some(r), Some(st)) => ScreenLayout::from_pack_template(r, st),
+                _ => None,
+            };
+            let l = from_pack.unwrap_or_else(|| {
+                rec.as_deref()
+                    .filter(|_| !template.is_empty())
+                    .and_then(|r| r.layout(template))
+                    .map(|l| ScreenLayout::from_template(&l, roles))
+                    .filter(|l| roles.iter().all(|p| l.widget(*p).is_some()))
+                    .unwrap_or_else(|| own_layout(t))
+            });
             layouts.push((t, l));
         }
         Ui {
@@ -222,6 +353,9 @@ impl Ui {
             gender: Gender::Male,
             version: retro_protocol::CLIENT_VERSION.into(),
             preferred_server: None,
+            queue: None,
+            pending_delete: None,
+            window: None,
             layouts,
             key: None,
             ticket: None,
@@ -230,6 +364,10 @@ impl Ui {
 
     pub fn layout(&self, t: Screen) -> ScreenLayout {
         self.layouts.iter().find(|(x, _)| *x == t).map(|(_, l)| l.clone()).unwrap_or_else(|| own_layout(t))
+    }
+
+    fn layout_ref(&self, t: Screen) -> Option<&ScreenLayout> {
+        self.layouts.iter().find(|(x, _)| *x == t).map(|(_, l)| l)
     }
 
     fn field(&mut self, p: Role) -> Option<&mut String> {
@@ -241,19 +379,27 @@ impl Ui {
         }
     }
 
+    /// Role of the game bar under a point (template mode), if any.
+    fn game_role_at(&self, x: f32, y: f32) -> Option<Role> {
+        let l = self.layout_ref(Screen::Game)?;
+        l.widgets.iter().rev().find(|(_, w)| w.contains(x, y)).map(|(r, _)| *r)
+    }
+
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {
-        match (self.screen, e) {
-            (Screen::Game, Event::Click { x, y }) => {
-                if y < MAP_HEIGHT {
-                    self.chat_focused = false;
-                    game.click(x, y).into_iter().map(Request::Game).collect()
-                } else {
-                    self.chat_focused = true;
-                    vec![]
+        if self.screen == Screen::Game {
+            if let Some(w) = &mut self.window {
+                if let Some(out) = w.event(&e, game) {
+                    if out.close {
+                        self.window = None;
+                    }
+                    return out.requests;
                 }
             }
+        }
+        match (self.screen, e) {
+            (Screen::Game, Event::Click { x, y }) => self.game_click(x, y, game),
             (Screen::Game, Event::Text(c)) => {
                 self.chat_focused = true;
                 if self.chat.chars().count() < 200 {
@@ -265,10 +411,14 @@ impl Ui {
                 self.chat.pop();
                 vec![]
             }
+            (Screen::Game, Event::Confirm) if self.chat.trim().is_empty() && game.fight.is_some() => {
+                game.fight_confirm().into_iter().map(Request::Game).collect()
+            }
             (Screen::Game, Event::Confirm) => {
                 let t = std::mem::take(&mut self.chat);
                 game.speak(&t).into_iter().map(Request::Game).collect()
             }
+            (Screen::Game, Event::NextField) => vec![],
             (_, Event::Click { x, y }) => self.click(x, y),
             (_, Event::Text(c)) => {
                 if let Some(f) = self.focus.and_then(|p| self.field(p)) {
@@ -299,30 +449,103 @@ impl Ui {
         }
     }
 
+    fn game_click(&mut self, x: f32, y: f32, game: &mut GameState) -> Vec<Request> {
+        let templated = self.layout_ref(Screen::Game).is_some_and(|l| l.template.is_some());
+        let role = if templated { self.game_role_at(x, y) } else { None };
+        let slot = match role {
+            Some(Role::Shortcut(n)) => Some(n),
+            Some(_) => None,
+            None if !templated => spell_slot_at(x, y),
+            None => None,
+        };
+        if let Some(slot) = slot {
+            // spell bar: in a fight, picks the spell for the next cell click
+            if let Some(f) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
+                game.select_spell(f.id);
+            }
+            return vec![];
+        }
+        match role {
+            Some(Role::EndTurn) if game.fight.is_some() => {
+                return game.fight_confirm().into_iter().map(Request::Game).collect();
+            }
+            Some(Role::OpenStats) => return self.toggle(crate::windows::Kind::Stats, game),
+            Some(Role::OpenSpells) => return self.toggle(crate::windows::Kind::Spells, game),
+            Some(Role::OpenInventory) => return self.toggle(crate::windows::Kind::Inventory, game),
+            Some(Role::OpenQuests) => return self.toggle(crate::windows::Kind::Quests, game),
+            Some(Role::OpenMap) => return self.toggle(crate::windows::Kind::WorldMap, game),
+            Some(Role::OpenFriends) => return self.toggle(crate::windows::Kind::Friends, game),
+            Some(Role::ChatInput) | Some(Role::ChatLog) => {
+                self.chat_focused = true;
+                return vec![];
+            }
+            _ => {}
+        }
+        if y < MAP_HEIGHT {
+            self.chat_focused = false;
+            game.click(x, y).into_iter().map(Request::Game).collect()
+        } else {
+            self.chat_focused = true;
+            vec![]
+        }
+    }
+
+    /// Opens a game window, or closes it when it is the open one.
+    pub fn toggle(&mut self, k: crate::windows::Kind, game: &mut GameState) -> Vec<Request> {
+        if self.window.as_ref().is_some_and(|w| w.kind == k) {
+            self.window = None;
+            return vec![];
+        }
+        let (w, out) = crate::windows::Window::open(k, game);
+        self.window = Some(w);
+        out
+    }
+
     fn click(&mut self, x: f32, y: f32) -> Vec<Request> {
         let l = self.layout(self.screen);
-        for (p, c) in &l.widgets {
+        // the topmost widget under the point (template widgets come in depth order)
+        for (p, c) in l.widgets.iter().rev() {
             if !c.contains(x, y) {
                 continue;
             }
             match p {
-                Role::Account | Role::Password | Role::Name => self.focus = Some(*p),
+                Role::Account | Role::Password | Role::Name => {
+                    self.focus = Some(*p);
+                    return vec![];
+                }
                 Role::List | Role::Breeds => {
                     let i = ((y - c.y) / LINE_HEIGHT) as usize;
                     if *p == Role::Breeds {
-                        self.breed = (i as u16 + 1).min(self.available_breeds().max(1));
+                        self.breed = (i as u16 + 1).min(BREEDS);
                     } else {
                         self.selected = i;
                     }
+                    return vec![];
                 }
-                Role::Enter | Role::Create => return self.press(*p),
+                Role::SlotDelete(i) => return self.delete_click(usize::from(*i)),
+                Role::Slot(i) | Role::SlotName(i) | Role::SlotInfo(i) | Role::SlotPicture(i) => {
+                    self.selected = usize::from(*i);
+                    self.pending_delete = None;
+                    return vec![];
+                }
+                Role::Enter | Role::Create | Role::Back => return self.press(*p),
+                _ => {}
             }
         }
         vec![]
     }
 
-    fn available_breeds(&self) -> u16 {
-        12
+    fn delete_click(&mut self, i: usize) -> Vec<Request> {
+        let Some(c) = self.characters.get(i) else { return vec![] };
+        if self.pending_delete == Some(c.id) {
+            self.pending_delete = None;
+            self.notice = None;
+            return vec![Request::Send(C::DeleteCharacter { id: c.id, answer: String::new() })];
+        }
+        self.pending_delete = Some(c.id);
+        self.selected = i;
+        self.notice = Some(texts::confirm_delete(&c.name));
+        vec![]
     }
 
     fn press(&mut self, p: Role) -> Vec<Request> {
@@ -352,6 +575,16 @@ impl Ui {
                 self.focus = Some(Role::Name);
                 vec![]
             }
+            (Screen::Characters, Role::Back) | (Screen::Queue, Role::Back) => {
+                self.screen = Screen::Input;
+                self.focus = Some(Role::Password);
+                self.queue = None;
+                vec![Request::Disconnect]
+            }
+            (Screen::Creation, Role::Back) => {
+                self.screen = Screen::Characters;
+                vec![]
+            }
             (Screen::Creation, Role::Create) => {
                 if self.new_name.trim().len() < 2 {
                     self.notice = Some(texts::TYPE_A_NAME.into());
@@ -363,6 +596,18 @@ impl Ui {
                     gender: self.gender,
                     colors: [Color::NONE; 3],
                 })]
+            }
+            (Screen::Nickname, Role::Enter) => {
+                let n = self.new_name.trim().to_owned();
+                if n.len() < 2 {
+                    self.notice = Some(texts::TYPE_A_NICKNAME.into());
+                    return vec![];
+                }
+                vec![Request::Send(C::ChooseNickname(n))]
+            }
+            (Screen::Nickname, Role::Back) => {
+                self.screen = Screen::Input;
+                vec![Request::Disconnect]
             }
             _ => vec![],
         }
@@ -386,20 +631,38 @@ impl Ui {
                     Err(e) => self.notice = Some(texts::password_error(&e)),
                 }
             }
-            S::AccountRefused { reason, .. } => {
+            S::AccountRefused { reason: 'r', .. } => {
+                // the account has no nickname yet (or the one sent is the account name)
+                if self.screen == Screen::Nickname {
+                    self.notice = Some(texts::NICKNAME_EQUALS_ACCOUNT.into());
+                } else {
+                    self.screen = Screen::Nickname;
+                    self.new_name.clear();
+                    self.focus = Some(Role::Name);
+                    self.notice = Some(texts::CHOOSE_A_NICKNAME.into());
+                }
+            }
+            S::AccountRefused { reason: 's', .. } if self.screen == Screen::Nickname => {
+                self.notice = Some(texts::NICKNAME_REFUSED.into());
+            }
+            S::AccountRefused { reason, detail } => {
                 self.screen = Screen::Input;
-                self.notice = Some(match reason {
-                    'f' => texts::WRONG_CREDENTIALS.into(),
-                    'v' => texts::VERSION_REFUSED.into(),
-                    'b' => texts::ACCOUNT_BANNED.into(),
-                    'd' => texts::ACCOUNT_ALREADY_CONNECTED.into(),
-                    o => texts::login_refused(*o),
-                });
+                self.queue = None;
+                self.notice = Some(texts::login_refusal(*reason, detail));
+            }
+            S::Queue(v) => {
+                let n = |i: usize| v.get(i).and_then(|x| x.parse::<u32>().ok()).unwrap_or(0);
+                let (pos, total) = (n(0), n(1));
+                if pos > 0 {
+                    self.queue = Some((pos, total));
+                    self.screen = Screen::Queue;
+                }
             }
             S::ServerStatuses(v) => self.servers = v.clone(),
             S::AccountAccepted { .. } => out.push(Request::Send(C::RequestServers)),
             S::AccountServers { .. } => {
                 self.screen = Screen::Servers;
+                self.queue = None;
                 self.notice = None;
                 self.selected =
                     self.preferred_server.and_then(|p| self.servers.iter().position(|s| s.id == p)).unwrap_or(0);
@@ -431,13 +694,19 @@ impl Ui {
                 self.selected = self.characters.iter().position(|p| p.name == self.new_name).unwrap_or(0);
             }
             S::CreationRefused(r) => self.notice = Some(texts::creation_refused(r)),
+            S::DeletionRefused => self.notice = Some(texts::DELETION_REFUSED.into()),
             S::SelectedCharacter(_) => {
                 self.screen = Screen::Game;
                 out.extend(game.apply(m).into_iter().map(Request::Game));
                 out.push(Request::Send(C::CreateGame(1)));
             }
             S::SelectionRefused => self.notice = Some(texts::SELECTION_REFUSED.into()),
-            _ => out.extend(game.apply(m).into_iter().map(Request::Game)),
+            _ => {
+                out.extend(game.apply(m).into_iter().map(Request::Game));
+                if let Some(w) = &mut self.window {
+                    w.message(m, game);
+                }
+            }
         }
         out
     }
@@ -446,14 +715,171 @@ impl Ui {
 
     /// The whole scene: the current screen (with the map, in game).
     pub fn scene(&self, game: &GameState, rec: Option<&mut Resources>) -> Scene {
-        let mut c = match (self.screen, rec) {
+        let mut rec = rec;
+        let mut c = match (self.screen, rec.as_deref_mut()) {
             (Screen::Game, Some(r)) => {
                 let mut c = game.scene(r, WIDTH, HEIGHT, (0.0, 0.0));
-                self.game_panel(&mut c, game, r);
+                crate::effects::draw(&mut c, r, game);
+                if !self.game_bar_from_pack(&mut c, game, r) {
+                    self.game_panel(&mut c, game, r);
+                }
+                if let Some(w) = &self.window {
+                    w.draw(&mut c, r, game);
+                }
                 c
             }
             _ => Scene::new(WIDTH, HEIGHT, [24, 28, 36, 255]),
         };
+        let ui = |depth| DrawOrder { layer: layer::UI, depth };
+        let text = |c: &mut Scene, x: f32, y: f32, t: &str, color: [u8; 4], p: i64| {
+            c.push(ui(p), Drawing::Text { x, y, text: t.to_owned(), color, scale: 1 })
+        };
+        if self.screen != Screen::Game {
+            let l = self.layout(self.screen);
+            let drawn = match (l.template, rec) {
+                (Some((name, origin)), Some(r)) => {
+                    let fills = self.login_fills(&l, r);
+                    template::draw(&mut c, r, name, origin, &fills, 0).is_some()
+                }
+                _ => false,
+            };
+            self.reserve_screen(&mut c, &l, drawn);
+        }
+        if let Some(a) = &self.notice {
+            text(&mut c, 20.0, HEIGHT as f32 - 20.0, a, [255, 200, 120, 255], 20);
+        }
+        c
+    }
+
+    /// What goes into the components of the login screens drawn from the pack.
+    fn login_fills(&self, l: &ScreenLayout, rec: &mut Resources) -> Fills {
+        let mut f = Fills::default();
+        l.fixed_fills(&mut f);
+        let mut also_hidden: Vec<String> = Vec::new();
+        let mut set = |r: Role, x: Fill| {
+            for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
+                f.set(p, x.clone());
+            }
+        };
+        let focused = |r: Role| self.focus == Some(r);
+        match self.screen {
+            Screen::Input => {
+                set(Role::Account, Fill::Text(self.account.clone()));
+                set(Role::Password, Fill::Text("*".repeat(self.password.chars().count())));
+                for r in [Role::Account, Role::Password] {
+                    if focused(r) {
+                        set(r, Fill::Focused);
+                    }
+                }
+            }
+            Screen::Servers => {
+                let parts: Vec<String> = ui_roles::SERVER_SLOT_HIDDEN
+                    .iter()
+                    .filter_map(|s| template::resolve(rec, ui_roles::SERVER_SLOT, s))
+                    .collect();
+                for i in 0..ui_roles::SLOTS {
+                    match self.servers.get(usize::from(i)) {
+                        Some(s) => {
+                            if let Some(slot) = l.path(Role::Slot(i)) {
+                                also_hidden.extend(parts.iter().map(|p| format!("{slot}/{p}")));
+                            }
+                            set(Role::SlotEmpty(i), Fill::Hidden);
+                            set(Role::SlotName(i), Fill::Text(texts::server_name(s.id)));
+                            set(Role::SlotInfo(i), Fill::Text(texts::server_state(s.state == 1)));
+                            if usize::from(i) == self.selected {
+                                set(Role::Slot(i), Fill::Selected);
+                            }
+                        }
+                        None => {
+                            set(Role::Slot(i), Fill::Hidden);
+                        }
+                    }
+                }
+            }
+            Screen::Characters => {
+                // parts of a slot, by their path inside the slot template
+                let part = |rec: &mut Resources, sel: &str| template::resolve(rec, ui_roles::CHARACTER_SLOT, sel);
+                let unknown = part(rec, ui_roles::SLOT_UNKNOWN);
+                let highlight = part(rec, ui_roles::SLOT_HIGHLIGHT);
+                let special: Vec<String> = ui_roles::SLOT_SPECIAL.iter().filter_map(|s| part(rec, s)).collect();
+                for i in 0..ui_roles::SLOTS {
+                    let slot = l.path(Role::Slot(i)).map(str::to_owned);
+                    let mut hide = |part: &Option<String>| {
+                        if let (Some(s), Some(p)) = (&slot, part) {
+                            f.set(&format!("{s}/{p}"), Fill::Hidden);
+                        }
+                    };
+                    for s in &special {
+                        hide(&Some(s.clone()));
+                    }
+                    let ch = self.characters.get(usize::from(i));
+                    if ch.is_some() {
+                        hide(&unknown);
+                    }
+                    if ch.is_none() || usize::from(i) != self.selected {
+                        hide(&highlight);
+                    }
+                    let mut set = |r: Role, x: Fill| {
+                        if let Some(p) = l.path(r) {
+                            f.set(p, x);
+                        }
+                    };
+                    match ch {
+                        Some(ch) => {
+                            set(Role::SlotName(i), Fill::Text(ch.name.clone()));
+                            set(Role::SlotInfo(i), Fill::Text(texts::level(ch.level)));
+                            let scale = ui_roles::PEDESTAL_SCALE;
+                            if let Some(p) = crate::windows::sprite_standing(rec, ch.sprite.0, &ch.colors, scale) {
+                                set(Role::SlotPicture(i), Fill::PiecesAtOrigin(vec![p]));
+                            }
+                            // the slot's own highlight shows the selection; without one in the template, a frame
+                            if usize::from(i) == self.selected && highlight.is_none() {
+                                set(Role::Slot(i), Fill::Selected);
+                            }
+                            if self.pending_delete == Some(ch.id) {
+                                set(Role::SlotDelete(i), Fill::Pressed);
+                            }
+                        }
+                        None => {
+                            set(Role::SlotDelete(i), Fill::Hidden);
+                        }
+                    }
+                }
+            }
+            Screen::Creation | Screen::Nickname => {
+                if self.screen == Screen::Creation {
+                    if let Some(b) = rec.lang.breeds.get(&u32::from(self.breed)) {
+                        set(Role::SlotName(0), Fill::Text(b.long_name.clone()));
+                    }
+                    // the figure of a breed: ten times its number, plus one for the female one
+                    let sprite = u32::from(self.breed) * 10 + u32::from(self.gender == Gender::Female);
+                    let none = [retro_protocol::ids::Color::NONE; 3];
+                    if let Some(mut p) = crate::windows::sprite_standing(rec, sprite, &none, ui_roles::PEDESTAL_SCALE) {
+                        // the viewer centers its content: the feet go a little below the center of the box
+                        p.y += 32.0;
+                        set(Role::SlotPicture(0), Fill::Pieces(vec![p]));
+                    }
+                }
+                set(Role::Name, Fill::Text(self.new_name.clone()));
+                if focused(Role::Name) {
+                    set(Role::Name, Fill::Focused);
+                }
+            }
+            Screen::Queue => {
+                if let Some((p, t)) = self.queue {
+                    set(Role::Info, Fill::Text(texts::queue_position(p, t)));
+                }
+            }
+            Screen::Game => {}
+        }
+        for p in &also_hidden {
+            f.set(p, Fill::Hidden);
+        }
+        f
+    }
+
+    /// The reserve: plain panels (all of them without a template; only what the template lacks with one).
+    fn reserve_screen(&self, c: &mut Scene, l: &ScreenLayout, template_drawn: bool) {
         let ui = |depth| DrawOrder { layer: layer::UI, depth };
         let text = |c: &mut Scene, x: f32, y: f32, t: &str, color: [u8; 4], p: i64| {
             c.push(ui(p), Drawing::Text { x, y, text: t.to_owned(), color, scale: 1 })
@@ -463,74 +889,169 @@ impl Ui {
             Screen::Servers => texts::SERVERS_TITLE,
             Screen::Characters => texts::CHARACTERS_TITLE,
             Screen::Creation => texts::CREATION_TITLE,
+            Screen::Nickname => texts::NICKNAME_TITLE,
+            Screen::Queue => texts::QUEUE_TITLE,
             Screen::Game => "",
         };
-        if self.screen != Screen::Game {
-            text(&mut c, 271.0, 80.0, title, [240, 220, 160, 255], 3);
-            let l = self.layout(self.screen);
-            for (p, k) in &l.widgets {
-                let focus = self.focus == Some(*p);
-                let background = match p {
-                    Role::Enter | Role::Create => [90, 110, 60, 255],
-                    _ if focus => [70, 70, 90, 255],
-                    _ => [48, 50, 62, 255],
-                };
-                c.push(ui(1), Drawing::Rect { x: k.x, y: k.y, width: k.w, height: k.h, color: background });
-                let (label, value) = match p {
-                    Role::Account => (texts::ACCOUNT_LABEL, self.account.clone()),
-                    Role::Password => (texts::PASSWORD_LABEL, "*".repeat(self.password.chars().count())),
-                    Role::Name => (texts::NAME_LABEL, self.new_name.clone()),
-                    Role::Enter => (
-                        "",
-                        if self.screen == Screen::Characters {
-                            texts::PLAY_BUTTON.into()
-                        } else {
-                            texts::ENTER_BUTTON.into()
-                        },
-                    ),
-                    Role::Create => ("", texts::CREATE_BUTTON.into()),
-                    Role::List | Role::Breeds => ("", String::new()),
-                };
-                if !label.is_empty() {
-                    text(&mut c, k.x - 60.0, k.y + 7.0, label, [200, 200, 210, 255], 2);
-                }
-                let cursor = if focus { "_" } else { "" };
-                text(&mut c, k.x + 6.0, k.y + (k.h - 8.0) / 2.0, &format!("{value}{cursor}"), [255, 255, 255, 255], 2);
-                if matches!(p, Role::List | Role::Breeds) {
-                    let lines: Vec<String> = match (self.screen, p) {
-                        (Screen::Servers, _) => {
-                            self.servers.iter().map(|s| texts::server_row(s.id, s.state == 1)).collect()
-                        }
-                        (Screen::Characters, _) => {
-                            self.characters.iter().map(|p| texts::character_row(&p.name, p.level)).collect()
-                        }
-                        _ => (1..=self.available_breeds()).map(texts::breed_by_number).collect(),
-                    };
-                    let sel =
-                        if *p == Role::Breeds { usize::from(self.breed.saturating_sub(1)) } else { self.selected };
-                    for (i, t) in lines.iter().enumerate() {
-                        let y = k.y + i as f32 * LINE_HEIGHT;
-                        if y + LINE_HEIGHT > k.y + k.h {
-                            break;
-                        }
-                        if i == sel {
-                            c.push(
-                                ui(2),
-                                Drawing::Rect { x: k.x, y, width: k.w, height: LINE_HEIGHT, color: [90, 90, 130, 255] },
-                            );
-                        }
-                        text(&mut c, k.x + 6.0, y + 5.0, t, [235, 235, 235, 255], 3);
+        if !template_drawn {
+            text(c, 271.0, 80.0, title, [240, 220, 160, 255], 3);
+            if let (Screen::Queue, Some((p, t))) = (self.screen, self.queue) {
+                text(c, 271.0, 250.0, &texts::queue_position(p, t), [255, 255, 255, 255], 3);
+            }
+        }
+        for (p, k) in &l.widgets {
+            // with a template, the reserve only draws the roles the template does not have
+            if template_drawn && l.path(*p).is_some() {
+                continue;
+            }
+            if !matches!(p, Role::Account | Role::Password | Role::Name | Role::Enter | Role::Create | Role::Back)
+                && !matches!(p, Role::List | Role::Breeds)
+            {
+                continue;
+            }
+            let focus = self.focus == Some(*p);
+            let background = match p {
+                Role::Enter | Role::Create | Role::Back => [90, 110, 60, 255],
+                _ if focus => [70, 70, 90, 255],
+                _ => [48, 50, 62, 255],
+            };
+            c.push(ui(1), Drawing::Rect { x: k.x, y: k.y, width: k.w, height: k.h, color: background });
+            let (label, value) = match p {
+                Role::Account => (texts::ACCOUNT_LABEL, self.account.clone()),
+                Role::Password => (texts::PASSWORD_LABEL, "*".repeat(self.password.chars().count())),
+                Role::Name => (texts::NAME_LABEL, self.new_name.clone()),
+                Role::Enter => (
+                    "",
+                    if self.screen == Screen::Characters {
+                        texts::PLAY_BUTTON.into()
+                    } else {
+                        texts::ENTER_BUTTON.into()
+                    },
+                ),
+                Role::Create => ("", texts::CREATE_BUTTON.into()),
+                Role::Back => ("", texts::BACK_BUTTON.into()),
+                _ => ("", String::new()),
+            };
+            if !label.is_empty() {
+                text(c, k.x - 60.0, k.y + 7.0, label, [200, 200, 210, 255], 2);
+            }
+            let cursor = if focus { "_" } else { "" };
+            text(c, k.x + 6.0, k.y + (k.h - 8.0) / 2.0, &format!("{value}{cursor}"), [255, 255, 255, 255], 2);
+            if matches!(p, Role::List | Role::Breeds) {
+                let lines: Vec<String> = match (self.screen, p) {
+                    (Screen::Servers, _) => {
+                        self.servers.iter().map(|s| texts::server_row(s.id, s.state == 1)).collect()
                     }
+                    (Screen::Characters, _) => {
+                        self.characters.iter().map(|p| texts::character_row(&p.name, p.level)).collect()
+                    }
+                    _ => (1..=BREEDS).map(texts::breed_by_number).collect(),
+                };
+                let sel = if *p == Role::Breeds { usize::from(self.breed.saturating_sub(1)) } else { self.selected };
+                for (i, t) in lines.iter().enumerate() {
+                    let y = k.y + i as f32 * LINE_HEIGHT;
+                    if y + LINE_HEIGHT > k.y + k.h {
+                        break;
+                    }
+                    if i == sel {
+                        c.push(
+                            ui(2),
+                            Drawing::Rect { x: k.x, y, width: k.w, height: LINE_HEIGHT, color: [90, 90, 130, 255] },
+                        );
+                    }
+                    text(c, k.x + 6.0, y + 5.0, t, [235, 235, 235, 255], 3);
                 }
             }
         }
-        if let Some(a) = &self.notice {
-            text(&mut c, 20.0, HEIGHT as f32 - 20.0, a, [255, 200, 120, 255], 20);
-        }
-        c
     }
 
-    /// Bottom panel in game: chat, speech field, stats and spell bar.
+    /// Game bar drawn from the pack (`UI_Banner`, and `UI_Timeline` in a fight). False when the pack lacks it.
+    fn game_bar_from_pack(&self, c: &mut Scene, game: &GameState, rec: &mut Resources) -> bool {
+        let Some(l) = self.layout_ref(Screen::Game) else { return false };
+        let Some((name, origin)) = l.template else { return false };
+        let mut f = Fills::default();
+        l.fixed_fills(&mut f);
+        let mut set = |r: Role, x: Fill| {
+            for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
+                f.set(p, x.clone());
+            }
+        };
+        // chat: last lines, and the speech field
+        let lines: Vec<String> =
+            game.chat.iter().rev().take(5).rev().map(|l| format!("{}: {}", l.name, l.text)).collect();
+        set(Role::ChatLog, Fill::Lines { lines, selected: None });
+        set(Role::ChatInput, Fill::Text(self.chat.clone()));
+        if self.chat_focused {
+            set(Role::ChatInput, Fill::Focused);
+        }
+        // life, AP, MP (in a fight, the fighter's)
+        let me = game.fight.as_ref().and_then(|f| f.my_fighter());
+        if let Some(m) = me {
+            set(Role::Life, Fill::Text(m.life.to_string()));
+            set(Role::Ap, Fill::Text(m.ap.to_string()));
+            set(Role::Mp, Fill::Text(m.mp.to_string()));
+        } else if let Some(a) = &game.stats {
+            if let Some((v, _)) = a.life() {
+                set(Role::Life, Fill::Text(v.to_string()));
+            }
+            if let (Some(pa), Some(pm)) = (a.ap(), a.mp()) {
+                set(Role::Ap, Fill::Text(pa.value().to_string()));
+                set(Role::Mp, Fill::Text(pm.value().to_string()));
+            }
+        }
+        // fight buttons only in a fight
+        match &game.fight {
+            Some(fs) => {
+                // the skins of these two buttons carry their own drawing (arrows, flag): no text over them
+                if let (Some(end), true) = (fs.turn_ends_ms, fs.my_turn()) {
+                    let left = end.saturating_sub(game.now_ms) as f32;
+                    set(Role::Chrono, Fill::Gauge(left / 30_000.0));
+                }
+            }
+            None => {
+                set(Role::EndTurn, Fill::Hidden);
+                set(Role::GiveUp, Fill::Hidden);
+            }
+        }
+        // spell bar: the spell icon (or the first letters of its name) in each slot
+        let selected = game.fight.as_ref().and_then(|f| f.selected_spell);
+        for slot in 1..=ui_roles::SHORTCUTS {
+            if let Some(sp) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
+                match crate::windows::spell_icon(rec, sp.id) {
+                    Some(p) => set(Role::Shortcut(slot), Fill::Pieces(vec![p])),
+                    None => {
+                        let name = rec.lang.spells.get(&sp.id).map_or_else(|| sp.id.to_string(), |x| x.name.clone());
+                        set(Role::Shortcut(slot), Fill::Text(name.chars().take(3).collect()));
+                    }
+                }
+                if Some(sp.id) == selected {
+                    set(Role::Shortcut(slot), Fill::Selected);
+                }
+            }
+        }
+        if template::draw(c, rec, name, origin, &f, 0).is_none() {
+            return false;
+        }
+        if let Some(fs) = &game.fight {
+            crate::windows::timeline(c, rec, game, fs);
+        }
+        // map name over the map, top left
+        if let Some(m) = &game.map {
+            let place = rec
+                .lang
+                .maps
+                .describe(m.id)
+                .map(|(n, x, y)| format!("{n} [{x},{y}]"))
+                .unwrap_or_else(|| texts::map_by_number(m.id));
+            c.push(
+                DrawOrder { layer: layer::UI, depth: 1 },
+                Drawing::Text { x: 6.0, y: 6.0, text: place, color: [255, 255, 255, 255], scale: 1 },
+            );
+        }
+        true
+    }
+
+    /// Reserve bottom panel in game (no pack template): chat, speech field, stats and spell bar.
     fn game_panel(&self, c: &mut Scene, game: &GameState, rec: &Resources) {
         let ui = |depth| DrawOrder { layer: layer::UI, depth };
         let y0 = MAP_HEIGHT;
@@ -538,7 +1059,6 @@ impl Ui {
             ui(0),
             Drawing::Rect { x: 0.0, y: y0, width: WIDTH as f32, height: HEIGHT as f32 - y0, color: [30, 30, 38, 255] },
         );
-        // chat: last lines
         for (i, l) in game.chat.iter().rev().take(6).enumerate() {
             c.push(
                 ui(1),
@@ -563,7 +1083,6 @@ impl Ui {
                 scale: 1,
             },
         );
-        // stats (minimal C18)
         let mut lines = Vec::new();
         if let Some(a) = &game.stats {
             if let Some((v, m)) = a.life() {
@@ -588,6 +1107,30 @@ impl Ui {
                 .unwrap_or_else(|| texts::map_by_number(m.id));
             lines.insert(0, place);
         }
+        // fight: phase or turn, time left, my AP/MP and the fighters with their life replace the stat lines (C19)
+        if let Some(f) = &game.fight {
+            let name = |id: i64| game.actors.get(&id).map_or_else(|| id.to_string(), |a| a.name.clone());
+            let head = match f.phase {
+                crate::fight::FightPhase::Placement => texts::FIGHT_PLACEMENT.to_owned(),
+                crate::fight::FightPhase::Ended => texts::FIGHT_ENDED.to_owned(),
+                _ if f.my_turn() => texts::FIGHT_MY_TURN.to_owned(),
+                _ => f.current.map(|c| texts::fight_turn_of(&name(c))).unwrap_or_default(),
+            };
+            let left = f.turn_ends_ms.map(|e| texts::fight_seconds_left(e.saturating_sub(game.now_ms) / 1000));
+            let mut rows = vec![head];
+            rows.extend(left);
+            if let Some(me) = f.my_fighter() {
+                rows.push(texts::ap_mp(me.ap, me.mp));
+            }
+            let order: Vec<i64> =
+                if f.order.is_empty() { f.fighters.keys().copied().collect() } else { f.order.clone() };
+            for id in order {
+                if let Some(x) = f.fighters.get(&id).filter(|x| !x.dead) {
+                    rows.push(texts::fighter_row(&name(id), x.life, x.max_life, f.current == Some(id)));
+                }
+            }
+            lines = rows;
+        }
         for (i, l) in lines.iter().enumerate() {
             c.push(
                 ui(1),
@@ -600,10 +1143,16 @@ impl Ui {
                 },
             );
         }
-        // spell bar: positions 1 to 10
+        let selected = game.fight.as_ref().and_then(|f| f.selected_spell);
         for slot in 1..=10u8 {
             let x = 400.0 + f32::from(slot - 1) * 33.0;
             let y = y0 + 84.0;
+            if game.spells.iter().any(|f| f.in_bar() == Some(slot) && Some(f.id) == selected) {
+                c.push(
+                    ui(1),
+                    Drawing::Rect { x: x - 2.0, y: y - 2.0, width: 34.0, height: 34.0, color: [240, 200, 80, 255] },
+                );
+            }
             c.push(ui(1), Drawing::Rect { x, y, width: 30.0, height: 30.0, color: [56, 56, 70, 255] });
             if let Some(f) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
                 let name = rec.lang.spells.get(&f.id).map_or_else(|| f.id.to_string(), |x| x.name.clone());

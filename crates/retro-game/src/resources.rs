@@ -23,6 +23,10 @@ pub type Pages = (Image, Option<Image>);
 pub trait PageSource {
     fn page(&mut self, sheet: SheetId, page: usize) -> Option<&Pages>;
     fn keys(&self, sheet: SheetId) -> Vec<(u8, [u8; 3])>;
+    /// Glyph atlas of a pack font at a size (none in sources without fonts).
+    fn font(&mut self, _face: &str, _size: u16) -> Option<&retro_data::font_atlas::FontAtlas> {
+        None
+    }
 }
 
 pub struct Resources {
@@ -33,7 +37,14 @@ pub struct Resources {
     gfx: Option<(MapGraphics, u32)>,
     pub lang: GameLang,
     pub sounds: SoundIndex,
+    templates: HashMap<String, Option<std::rc::Rc<retro_data::layout::Layout>>>,
+    styles: Option<retro_data::layout::Styles>,
+    ui_art: Option<(SheetId, HashMap<String, usize>)>,
+    fonts: HashMap<(String, u16), Option<retro_data::font_atlas::FontAtlas>>,
 }
+
+/// Folder of the program art and templates in the pack.
+pub const PROGRAM_FOLDER: &str = "interface/programa/loader";
 
 impl Resources {
     /// Opens the pack at `root` (lang and sounds now; sheets and maps when requested).
@@ -51,6 +62,10 @@ impl Resources {
             gfx: None,
             lang,
             sounds,
+            templates: HashMap::new(),
+            styles: None,
+            ui_art: None,
+            fonts: HashMap::new(),
         })
     }
 
@@ -115,6 +130,9 @@ impl Resources {
             rotation: 0,
             colors: None,
             alpha: 1.0,
+            tint: None,
+            key: None,
+            clip: None,
         })
     }
 
@@ -147,12 +165,63 @@ impl Resources {
 
     /// Layout of a screen (`interface/programa/loader/moldes/UI_<screen>.json`).
     pub fn layout(&self, screen: &str) -> Option<retro_data::layout::Layout> {
-        let p = self.root.join(format!("interface/programa/loader/moldes/UI_{screen}.json"));
+        let p = self.root.join(format!("{PROGRAM_FOLDER}/moldes/UI_{screen}.json"));
         retro_data::layout::Layout::read(&std::fs::read_to_string(p).ok()?).ok()
+    }
+
+    /// Template by file name (`UI_<screen>` for screens, the exported name for composite components), opened once.
+    pub fn template(&mut self, name: &str) -> Option<std::rc::Rc<retro_data::layout::Layout>> {
+        if let Some(t) = self.templates.get(name) {
+            return t.clone();
+        }
+        let p = self.root.join(format!("{PROGRAM_FOLDER}/moldes/{name}.json"));
+        let t = std::fs::read_to_string(p)
+            .ok()
+            .and_then(|x| retro_data::layout::Layout::read(&x).ok())
+            .map(std::rc::Rc::new);
+        self.templates.insert(name.to_owned(), t.clone());
+        t
+    }
+
+    /// Style table of the program (`estilos.json`); empty when the pack has none.
+    pub fn styles(&mut self) -> &retro_data::layout::Styles {
+        if self.styles.is_none() {
+            let p = self.root.join(format!("{PROGRAM_FOLDER}/estilos.json"));
+            let s = std::fs::read_to_string(p).ok().and_then(|t| retro_data::layout::Styles::read(&t).ok());
+            self.styles = Some(s.unwrap_or_default());
+        }
+        self.styles.get_or_insert_with(Default::default)
+    }
+
+    /// Animation of the program art sheet with this name (skins, icons, static template pieces).
+    pub fn ui_art(&mut self, name: &str) -> Option<(SheetId, usize)> {
+        if self.ui_art.is_none() {
+            let id = self.sheet_at(PROGRAM_FOLDER)?;
+            let names = self.sheet(id).animations.iter().enumerate().map(|(i, a)| (a.name.clone(), i)).collect();
+            self.ui_art = Some((id, names));
+        }
+        let (id, names) = self.ui_art.as_ref()?;
+        names.get(name).map(|i| (*id, *i))
+    }
+
+    /// Size (width, height) in scene pixels and anchor of an animation's frames.
+    pub fn art_size(&self, sheet: SheetId, animation: usize) -> Option<(f32, f32)> {
+        let f = self.sheets.get(sheet.0 as usize)?;
+        let a = f.animations.get(animation)?;
+        let z = f.zoom.max(1) as f32;
+        Some((a.width as f32 / z, a.height as f32 / z))
     }
 }
 
 impl PageSource for Resources {
+    fn font(&mut self, face: &str, size: u16) -> Option<&retro_data::font_atlas::FontAtlas> {
+        let folder = self.root.join(PROGRAM_FOLDER).join("fontes");
+        self.fonts
+            .entry((face.to_owned(), size))
+            .or_insert_with(|| retro_data::font_atlas::FontAtlas::open(&folder, face, size).ok())
+            .as_ref()
+    }
+
     fn page(&mut self, sheet: SheetId, page: usize) -> Option<&Pages> {
         let key = (sheet, page);
         let sheets = &self.sheets;

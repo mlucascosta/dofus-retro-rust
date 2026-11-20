@@ -46,6 +46,10 @@ pub enum ClientMessage {
     CreateCharacter { name: String, breed: BreedId, gender: Gender, colors: [Color; 3] },
     /// `AS<id>`: selects the character.
     SelectCharacter(CharacterId),
+    /// `AD<id>|<answer>`: deletes a character (the answer to the secret question, needed from level 20).
+    DeleteCharacter { id: CharacterId, answer: String },
+    /// The nickname the login asked for (`AlEr`), sent as the whole line. Read back as [`ClientMessage::Unknown`].
+    ChooseNickname(String),
     /// `GC<kind>`: creates the game (1 = normal game).
     CreateGame(u8),
     /// `GI`: requests the map content (who is there, objects...).
@@ -112,6 +116,9 @@ impl ClientMessage {
                     .ok_or_else(|| ProtocolError::malformed(t, "gender outside 0 and 1"))?,
                 colors: [color(c[3])?, color(c[4])?, color(c[5])?],
             }
+        } else if let Some(r) = t.strip_prefix("AD") {
+            let (id, answer) = r.split_once('|').unwrap_or((r, ""));
+            M::DeleteCharacter { id: CharacterId(num(t, id, "character")?), answer: answer.to_owned() }
         } else if let Some(r) = t.strip_prefix("AS") {
             M::SelectCharacter(num(t, r, "character")?)
         } else if let Some(r) = t.strip_prefix("GC") {
@@ -168,6 +175,8 @@ impl ClientMessage {
                 colors[2].decimal()
             ),
             M::SelectCharacter(id) => format!("AS{id}"),
+            M::DeleteCharacter { id, answer } => format!("AD{id}|{answer}"),
+            M::ChooseNickname(n) => n.clone(),
             M::CreateGame(t) => format!("GC{t}"),
             M::RequestMapContent => "GI".to_owned(),
             M::RequestMove(c) => format!("GA001{c}"),

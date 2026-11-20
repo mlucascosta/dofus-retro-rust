@@ -13,8 +13,28 @@ pub const LOGIN_TITLE: &str = "Entrar";
 pub const ENTER_BUTTON: &str = "Entrar";
 pub const PLAY_BUTTON: &str = "Jogar";
 pub const CREATE_BUTTON: &str = "Criar";
+pub const CHOOSE_CHARACTER: &str = "Escolha seu personagem";
+pub const PLAY: &str = "Jogar";
+pub const CREATE_CHARACTER: &str = "Criar um personagem";
+pub const CHANGE_SERVER: &str = "Mudar de servidor";
+pub const CHOOSE_SERVER: &str = "Escolha um servidor";
+pub const SELECT: &str = "Selecionar";
+pub const SPRITE_COLORS: &str = "Cores do personagem";
+pub const CHARACTER_NAME: &str = "Nome do personagem";
+pub const BACK: &str = "Voltar";
+pub const VALIDATE: &str = "Validar";
+pub const CLASS_HISTORY: &str = "História";
+pub const SPELLS: &str = "Feitiços";
+pub const CHOOSE_NICKNAME: &str = "Escolha um apelido";
+pub const OK: &str = "OK";
+pub const CANCEL: &str = "Cancelar";
+pub const LEAVE_QUEUE: &str = "Sair da fila";
 pub const ACCOUNT_LABEL: &str = "Conta";
 pub const PASSWORD_LABEL: &str = "Senha";
+pub const FORGOT_PASSWORD: &str = "Esqueceu a senha?";
+pub const ADVANCED_OPTIONS: &str = "Opções avançadas";
+pub const SUBSCRIBE: &str = "Registrar";
+pub const MEMBERS: &str = "Vantagens da assinatura";
 pub const NAME_LABEL: &str = "Nome";
 
 pub const SERVERS_TITLE: &str = "Escolha o servidor";
@@ -126,7 +146,13 @@ pub const CLIENT_HELP: &str = "Uso: client [opções]
   --client-dir PASTA    pasta do cliente original (mapas que o pacote não tenha)
   --synthetic           mundo sintético: pacote inventado e servidor falso dentro do programa
   --headless SEG        roda sem janela por SEG segundos (prova de fumaça)
-  --capture ARQ.png     com --headless, grava o último quadro";
+  --capture ARQ.png     com --headless, grava o último quadro
+  --shot PASTA          sem servidor e sem janela: grava em PASTA o quadro de um mapa do pacote
+    --map N             mapa (obrigatório com --shot)
+    --cell N            célula do personagem (padrão: a andável mais perto do meio)
+    --sprite N          figura do personagem (padrão: 80, se o pacote tiver)
+    --fight             grava também dois quadros de luta: posicionamento e um turno com o alcance
+    --time MS           instante do relógio do quadro (animados andam com ele; padrão 0)";
 
 pub fn option_needs_value(option: &str) -> String {
     format!("{option} precisa de valor")
@@ -138,6 +164,7 @@ pub fn unknown_option(option: &str) -> String {
 
 pub const INVALID_SERVER: &str = "servidor inválido";
 pub const INVALID_SECONDS: &str = "segundos inválidos";
+pub const INVALID_NUMBER: &str = "número inválido";
 pub const INVALID_BREED: &str = "classe inválida";
 pub const INVALID_GENDER: &str = "sexo inválido";
 pub const GENDER_RANGE: &str = "sexo é 0 ou 1";
@@ -323,4 +350,130 @@ pub fn probe_walked(from: i32, to: i32, path: &str, action: u32) -> String {
 
 pub fn probe_changed_map(from: impl std::fmt::Display, to: impl std::fmt::Display, cell: &str) -> String {
     format!("trocou do mapa {from} para o mapa {to} na célula {cell}")
+}
+
+// ---------------------------------------------------------------- fight (C19)
+
+pub const FIGHT_PLACEMENT: &str = "Posicionamento: clique numa c\u{e9}lula destacada; Enter = pronto.";
+pub const FIGHT_MY_TURN: &str = "Seu turno. Enter passa o turno.";
+pub const FIGHT_ENDED: &str = "Fim da luta.";
+
+pub fn fight_turn_of(name: &str) -> String {
+    format!("Turno de {name}")
+}
+
+pub fn fighter_row(name: &str, life: i64, max_life: i64, current: bool) -> String {
+    format!("{}{name} {life}/{max_life}", if current { "> " } else { "  " })
+}
+
+pub fn fight_seconds_left(s: u64) -> String {
+    format!("{s} s")
+}
+
+/// Why a fight request was not sent.
+pub fn fight_refusal(e: crate::fight::FightRefusal) -> &'static str {
+    use crate::fight::FightRefusal as R;
+    match e {
+        R::NotPlacement => "N\u{e3}o \u{e9} hora de posicionar.",
+        R::NotAPlacementCell => "Essa c\u{e9}lula n\u{e3}o \u{e9} de posicionamento do seu time.",
+        R::CellTaken => "C\u{e9}lula ocupada.",
+        R::NotMyTurn => "N\u{e3}o \u{e9} o seu turno.",
+        R::NoPath => "Sem caminho com os PM que restam.",
+        R::NotEnoughAp => "PA insuficientes.",
+        R::OutOfRange => "Fora do alcance.",
+        R::NotInLine => "Esse feiti\u{e7}o s\u{f3} vai em linha reta.",
+        R::NoLineOfSight => "Sem linha de vis\u{e3}o.",
+        R::CellNotFree => "A c\u{e9}lula precisa estar livre.",
+        R::UnknownSpell => "Feiti\u{e7}o sem dados no idioma.",
+    }
+}
+
+// ---------------------------------------------------------------- frames without server (`client --shot`)
+
+/// Name over the character in the frames.
+pub const SHOT_CHARACTER: &str = "Provador";
+
+pub fn shot_written(file: &str) -> String {
+    format!("quadro gravado: {file}")
+}
+
+pub fn shot_error(e: &dyn std::fmt::Display) -> String {
+    format!("n\u{e3}o deu para gravar o quadro: {e}")
+}
+
+pub const SHOT_NEEDS_PACK: &str = "--shot precisa do pacote de dados (DOFUS_RETRO_DADOS ou --pack).";
+pub const SHOT_NEEDS_MAP: &str = "--shot precisa de --map <n\u{fa}mero>.";
+
+// ---------------------------------------------------------------- screens drawn from the pack, login (C17, step 3)
+
+pub const BACK_BUTTON: &str = "Voltar";
+/// Account typed in the login frame of `--shot`.
+pub const SHOT_ACCOUNT: &str = "conta";
+pub const NICKNAME_TITLE: &str = "Escolha seu apelido";
+pub const QUEUE_TITLE: &str = "Fila de espera";
+pub const TYPE_A_NICKNAME: &str = "Escreva um apelido.";
+pub const CHOOSE_A_NICKNAME: &str = "Esta conta ainda não tem apelido: escolha um (é o nome que os outros veem).";
+pub const NICKNAME_EQUALS_ACCOUNT: &str = "O apelido não pode ser igual ao nome da conta.";
+pub const NICKNAME_REFUSED: &str = "Apelido inválido ou já usado (use letras, números, ponto, @ ou hífen).";
+pub const DELETION_REFUSED: &str = "O personagem não foi apagado (resposta secreta errada ou personagem conectado).";
+pub const READY_BUTTON: &str = "Pronto";
+pub const END_TURN_BUTTON: &str = "Passar";
+pub const GIVE_UP_BUTTON: &str = "Desistir";
+
+pub fn confirm_delete(name: &str) -> String {
+    format!("Clique de novo no X para apagar {name}.")
+}
+
+pub fn queue_position(position: u32, total: u32) -> String {
+    if total > 0 {
+        format!("Posição na fila: {position} de {total}")
+    } else {
+        format!("Posição na fila: {position}")
+    }
+}
+
+pub fn server_name(id: impl std::fmt::Display) -> String {
+    format!("Servidor {id}")
+}
+
+pub fn server_state(online: bool) -> String {
+    (if online { "Disponível" } else { "Fechado" }).to_owned()
+}
+
+pub fn level(n: impl std::fmt::Display) -> String {
+    format!("Nível {n}")
+}
+
+/// Every login refusal (`AlE<reason><detail>`), in Portuguese.
+pub fn login_refusal(reason: char, detail: &str) -> String {
+    match reason {
+        'f' => WRONG_CREDENTIALS.into(),
+        'v' => VERSION_REFUSED.into(),
+        'b' => ACCOUNT_BANNED.into(),
+        'd' => ACCOUNT_ALREADY_CONNECTED.into(),
+        'k' => {
+            let p: Vec<&str> = detail.split('|').collect();
+            let n = |i: usize| p.get(i).copied().unwrap_or("0");
+            format!("Conta banida por {} dia(s), {} hora(s) e {} minuto(s).", n(0), n(1), n(2))
+        }
+        'm' => "Servidor em manutenção; tente mais tarde.".into(),
+        'w' => "Servidor cheio; tente mais tarde.".into(),
+        'p' => "Esta conta não tem acesso a este servidor.".into(),
+        'r' => NICKNAME_EQUALS_ACCOUNT.into(),
+        's' => NICKNAME_REFUSED.into(),
+        o => login_refused(o),
+    }
+}
+
+// ---------------------------------------------------------------- character windows (C18)
+
+pub const STATS_TITLE: &str = "Características";
+pub const SPELLS_TITLE: &str = "Feitiços";
+pub const INVENTORY_TITLE: &str = "Inventário";
+pub const QUESTS_TITLE: &str = "Missões";
+pub const WORLD_MAP_TITLE: &str = "Mapa do mundo";
+pub const FRIENDS_TITLE: &str = "Amigos";
+
+pub fn spell_row(name: &str, level: impl std::fmt::Display) -> String {
+    format!("{name} (nível {level})")
 }

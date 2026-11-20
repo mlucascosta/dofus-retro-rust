@@ -1,0 +1,228 @@
+//! Frames without server and without window, to check the drawing with the real data pack (C13, C15, C16, C19): the
+//! map with a character standing on a cell, and, on request, two fight frames (placement, and a turn with the range of
+//! a spell shown). Used by `client --shot`. With the synthetic pack it is what the tests run.
+
+use crate::compositor::{CpuCompositor, Painter};
+use crate::grid::Grid;
+use crate::resources::Resources;
+use crate::state::{CurrentMap, GameState};
+use crate::ui::{Screen, Ui};
+use crate::{synthetic, texts};
+use retro_data::png::Image;
+use retro_data::typed_lang::SpellLevel;
+use retro_protocol::fight::{FightJoin, FightPlaces, FighterTurnState};
+use retro_protocol::ids::{CellId, Color, SpriteId};
+use retro_protocol::map::{Actor, ActorChange, LearnedSpell};
+use retro_protocol::ServerMessage as S;
+
+/// Character sprite tried first (breed 8, male: `80`), then the synthetic avatar.
+pub const DEFAULT_SPRITES: [u32; 2] = [80, synthetic::AVATAR_SPRITE];
+/// Character id in the frames.
+pub const ME: i64 = 1;
+/// Monster id in the fight frames.
+pub const MONSTER: i64 = -1;
+/// Frames of the login screens drawn from the pack.
+pub const SCREEN_LOGIN: &str = "tela-entrada.png";
+pub const SCREEN_CHARACTERS: &str = "tela-personagens.png";
+
+#[derive(Debug, Clone)]
+pub struct ShotOptions {
+    pub map: u32,
+    pub cell: Option<i32>,
+    pub sprite: Option<u32>,
+    pub fight: bool,
+    /// Game clock of the frame (animated graphics move with it).
+    pub now_ms: u64,
+}
+
+/// Walkable, non-edge cell nearest to the middle of the map (by cell number).
+fn middle_cell(g: &Grid) -> Option<i32> {
+    let mid = g.count() as i32 / 2;
+    (0..g.count() as i32).filter(|&c| g.walkable(c, false) && !g.on_edge(c)).min_by_key(|&c| (c - mid).abs())
+}
+
+fn near(g: &Grid, c: i32, n: usize, skip: &[i32]) -> Vec<i32> {
+    let mut v: Vec<i32> =
+        (0..g.count() as i32).filter(|&x| g.walkable(x, true) && !g.on_edge(x) && !skip.contains(&x)).collect();
+    v.sort_by_key(|&x| (g.distance(c, x), x));
+    v.truncate(n);
+    v
+}
+
+fn draw(ui: &Ui, game: &GameState, rec: &mut Resources) -> Image {
+    let scene = ui.scene(game, Some(&mut *rec));
+    CpuCompositor::default().draw(&scene, rec).clone()
+}
+
+/// The frames, named: `tela-entrada.png` and `tela-personagens.png` (login screens from the pack), `mapa-<id>.png` (map
+/// with the game bar), and with `fight`: `luta-<id>-posicionamento.png`, `luta-<id>-turno.png` (the turn one with a spell
+/// effect playing on the target).
+pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image)>, String> {
+    let plain = rec.map(o.map, None).ok_or_else(|| texts::map_not_in_pack(i64::from(o.map)))?;
+    let grid = Grid::from_cells(plain.width, plain.height, &plain.cells);
+    let cell = match o.cell {
+        Some(c) => c,
+        None => middle_cell(&grid).ok_or_else(|| texts::map_not_in_pack(i64::from(o.map)))?,
+    };
+    let sprite = o
+        .sprite
+        .or_else(|| DEFAULT_SPRITES.iter().copied().find(|s| rec.sprite(*s).is_some()))
+        .unwrap_or(synthetic::AVATAR_SPRITE);
+    let mut game = GameState::new(7);
+    game.now_ms = o.now_ms;
+    game.me = Some(ME);
+    game.map = Some(CurrentMap { id: plain.id, plain, grid: grid.clone() });
+    let me = Actor::character(
+        ME,
+        texts::SHOT_CHARACTER,
+        8,
+        0,
+        CellId(cell as u16),
+        1,
+        SpriteId(sprite),
+        [Color::NONE; 3],
+        &[],
+    );
+    game.apply(&S::MapActors(vec![ActorChange::Enter(me)]));
+    let mut ui = Ui::new(Some(&mut *rec));
+    // the login screens drawn from the pack (templates, program art and styles)
+    ui.account = texts::SHOT_ACCOUNT.into();
+    ui.password = texts::SHOT_ACCOUNT.into();
+    let mut out = vec![(SCREEN_LOGIN.to_owned(), draw(&ui, &game, rec))];
+    ui.screen = Screen::Characters;
+    ui.characters = vec![retro_protocol::server::CharacterSummary {
+        id: retro_protocol::ids::CharacterId(ME),
+        name: texts::SHOT_CHARACTER.into(),
+        level: 1,
+        sprite: SpriteId(sprite),
+        colors: [Color::NONE; 3],
+        equipment: String::new(),
+        merchant: false,
+        server: retro_protocol::ids::ServerId(1),
+        rest: Vec::new(),
+    }];
+    out.push((SCREEN_CHARACTERS.to_owned(), draw(&ui, &game, rec)));
+    // the other login screens, as they open (one server on, a place in the queue); they go last in the list
+    let mut others = Vec::new();
+    ui.servers = vec![retro_protocol::server::ServerStatus {
+        id: retro_protocol::ids::ServerId(1),
+        state: 1,
+        completeness: 0,
+        can_enter: true,
+    }];
+    ui.queue = Some((3, 12));
+    for (screen, file) in [
+        (Screen::Servers, "tela-servidores.png"),
+        (Screen::Creation, "tela-criacao.png"),
+        (Screen::Nickname, "tela-apelido.png"),
+        (Screen::Queue, "tela-fila.png"),
+    ] {
+        ui.screen = screen;
+        others.push((file.to_owned(), draw(&ui, &game, rec)));
+    }
+    ui.screen = Screen::Game;
+    out.push((format!("mapa-{}.png", o.map), draw(&ui, &game, rec)));
+    if !o.fight {
+        out.extend(others);
+        return Ok(out);
+    }
+
+    // fight: a monster from the lang whose sprite is in the pack (the synthetic one otherwise) a few cells away
+    // (one that can stand still: some low sprite numbers are single-drawing helpers, not actors)
+    let candidates: Vec<u32> = rec.lang.monsters.monsters.values().map(|m| m.sprite).collect();
+    let stands = |rec: &mut Resources, s: u32| {
+        rec.sprite(s).is_some_and(|f| crate::animation::select(rec.sheet(f), "static", 1, "").is_some())
+    };
+    let monster_sprite = candidates.into_iter().find(|s| stands(rec, *s)).unwrap_or(synthetic::MONSTER_SPRITE);
+    let mine = near(&grid, cell, 3, &[]);
+    let far = grid.neighbor(grid.neighbor(grid.neighbor(cell, 1, true), 1, true), 1, true);
+    let theirs = near(&grid, if far >= 0 { far } else { cell }, 3, &mine);
+    let (Some(&a), Some(&b)) = (mine.first(), theirs.first()) else {
+        out.extend(others);
+        return Ok(out);
+    };
+    let join = FightJoin { state: 2, cancel_button: true, duel: false, spectator: false, time_ms: 0, kind: 4 };
+    game.apply(&S::FightJoined(join));
+    let ids = |v: &Vec<i32>| v.iter().map(|c| CellId(*c as u16)).collect::<Vec<_>>();
+    game.apply(&S::FightPlaces(FightPlaces { teams: [ids(&mine), ids(&theirs)], my_team: 0 }));
+    let monster = Actor::read(&format!("{b};5;0;{MONSTER};1;-2;{monster_sprite}^100;1;-1;-1;-1;0,0,0,0;30;4;2;1"));
+    game.apply(&S::MapActors(vec![ActorChange::Enter(monster)]));
+    game.apply(&S::FightCells(vec![(ME, CellId(a as u16)), (MONSTER, CellId(b as u16))]));
+    if let Some(x) = game.actors.get_mut(&ME) {
+        x.cell = a;
+    }
+    out.push((format!("luta-{}-posicionamento.png", o.map), draw(&ui, &game, rec)));
+
+    // a turn: my spell 1 selected, its range shown
+    let (spell, level) =
+        rec.lang.spells.values().find_map(|s| Some((s.id, s.level(1)?.clone()))).unwrap_or((0, fallback_level()));
+    game.spells = vec![LearnedSpell { id: spell, level: 1, position: "1".into() }];
+    game.spell_levels.insert(spell, level);
+    for m in [
+        S::FightStarted,
+        S::TurnOrder(vec![ME, MONSTER]),
+        S::FighterStates(vec![
+            FighterTurnState::Alive { id: ME, life: 55, ap: 6, mp: 3, cell: Some(CellId(a as u16)), max_life: 55 },
+            FighterTurnState::Alive { id: MONSTER, life: 30, ap: 4, mp: 2, cell: Some(CellId(b as u16)), max_life: 30 },
+        ]),
+        S::TurnStarted { id: ME, time_ms: 30000 },
+    ] {
+        game.apply(&m);
+    }
+    game.select_spell(spell);
+    // a spell effect playing on the monster: the first spell animation of the pack (the synthetic one otherwise)
+    let mut numbers: Vec<u32> = std::fs::read_dir(rec.root.join("feiticos"))
+        .map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect())
+        .unwrap_or_default();
+    numbers.sort_unstable();
+    // prefer one whose root animation moves (a single-frame root only carries nested parts, not drawn yet)
+    let frames = |rec: &mut Resources, n: u32| {
+        rec.sheet_at(&format!("feiticos/{n}")).map(|f| {
+            let sheet = rec.sheet(f);
+            sheet
+                .animations
+                .iter()
+                .find(|a| a.name == "raiz")
+                .or(sheet.animations.first())
+                .map_or(0, |a| a.frames.len())
+        })
+    };
+    let anim = numbers
+        .iter()
+        .copied()
+        .find(|n| frames(rec, *n).is_some_and(|q| q > 8))
+        .or_else(|| numbers.iter().copied().find(|n| frames(rec, *n).is_some()))
+        .unwrap_or(0);
+    game.effects.push(crate::effects::ActiveEffect::new(spell, anim, a, b, o.now_ms.saturating_sub(400)));
+    out.push((format!("luta-{}-turno.png", o.map), draw(&ui, &game, rec)));
+    out.extend(others);
+    Ok(out)
+}
+
+/// Level used when the pack lang has no spell levels: 3 AP, range 1 to 6, needs line of sight.
+fn fallback_level() -> SpellLevel {
+    SpellLevel {
+        level: 1,
+        effects: vec![],
+        critical_effects: vec![],
+        ap_cost: 3,
+        range_min: 1,
+        range_max: 6,
+        critical_hit: 0,
+        critical_failure: 0,
+        line_only: false,
+        line_of_sight: true,
+        free_cell: false,
+        boostable_range: false,
+        undeciphered_11: 0,
+        casts_per_turn: 0,
+        casts_per_target: 0,
+        cooldown: 0,
+        zones: "Pa".into(),
+        required_states: vec![],
+        forbidden_states: vec![],
+        required_level: 1,
+        failure_ends_turn: false,
+        id: 0,
+    }
+}

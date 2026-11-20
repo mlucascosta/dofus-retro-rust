@@ -4,6 +4,7 @@
 //! What is unknown becomes [`ServerMessage::Unknown`], with the whole text.
 
 use crate::error::ProtocolError;
+use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
 use crate::ids::*;
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::path::MovePath;
@@ -106,6 +107,8 @@ pub enum ServerMessage {
     SelectedCharacter(SelectedCharacter),
     /// `ASE`: selection refused.
     SelectionRefused,
+    /// `ADE`: the character was not deleted (wrong answer, or connected).
+    DeletionRefused,
 
     // ----- game: map and movement -----
     /// `GCK|<state>|<name>`: the game was created for the character.
@@ -128,6 +131,34 @@ pub enum ServerMessage {
     GroundObject(GroundObject),
     /// `fC<n>`: how many fights there are on the map.
     FightsOnMap(u32),
+
+    // ----- fight (C19, `15-luta.md`) -----
+    /// `GJK...`: the character joined a fight (placement phase).
+    FightJoined(FightJoin),
+    /// `GP...`: placement cells of the two teams and my team.
+    FightPlaces(FightPlaces),
+    /// `GIC|<id>;<cell>;1|...`: fighters moved in placement.
+    FightCells(Vec<(i64, CellId)>),
+    /// `GR<0|1><id>`: a fighter is (not) ready.
+    FighterReady { ready: bool, id: i64 },
+    /// `GS`: the fight starts.
+    FightStarted,
+    /// `GTL|<id>|...`: turn order.
+    TurnOrder(Vec<i64>),
+    /// `GTS<id>|<time>[|<turns>]`: the fighter's turn starts (time in ms).
+    TurnStarted { id: i64, time_ms: i64 },
+    /// `GTF<id>`: the fighter's turn finished.
+    TurnFinished(i64),
+    /// `GTR<id>`: the fighter is ready for the next turn.
+    TurnReady(i64),
+    /// `GTM|...`: life, AP, MP and cell of every fighter.
+    FighterStates(Vec<FighterTurnState>),
+    /// `GAS<id>`: the fighter's action sequence starts.
+    ActionStarted(i64),
+    /// `GAF<n>|<id>`: the fighter's action sequence finished.
+    ActionFinishedBy { n: i64, id: i64 },
+    /// `GE...`: the fight ended (the result list stays as text; `duration_ms` is the first field).
+    FightEnded { duration_ms: Option<i64>, raw: String },
     /// `As...`: character stats.
     Stats(Stats),
     /// `Ow<used>|<max>`: pods.
@@ -229,6 +260,8 @@ impl ServerMessage {
             read_selected(t, r)?
         } else if t == "ASE" {
             M::SelectionRefused
+        } else if t == "ADE" {
+            M::DeletionRefused
         } else if let Some(r) = t.strip_prefix("GCK|") {
             let (e, name) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "no name"))?;
             M::GameCreated { state: num(t, e, "state")?, name: name.to_owned() }
@@ -240,8 +273,36 @@ impl ServerMessage {
             M::MapData { map: num(t, c[0], "map")?, data: MapDate(c[1].to_owned()), key: MapKey(c[2].to_owned()) }
         } else if t == "GDK" {
             M::MapComplete
+        } else if let Some(r) = t.strip_prefix("GAS") {
+            M::ActionStarted(num(t, r, "fighter")?)
+        } else if let Some(r) = t.strip_prefix("GAF") {
+            let (n, id) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "GAF without fighter"))?;
+            M::ActionFinishedBy { n: num(t, n, "number")?, id: num(t, id, "fighter")? }
         } else if let Some(r) = t.strip_prefix("GA") {
             read_action(t, r)?
+        } else if let Some(r) = t.strip_prefix("GJK") {
+            M::FightJoined(fight::read_join(t, r)?)
+        } else if let Some(r) = t.strip_prefix("GP") {
+            M::FightPlaces(fight::read_places(t, r)?)
+        } else if let Some(r) = t.strip_prefix("GIC") {
+            M::FightCells(fight::read_cell_changes(t, r)?)
+        } else if let Some(r) = t.strip_prefix("GR").filter(|r| r.starts_with(['0', '1'])) {
+            M::FighterReady { ready: r.starts_with('1'), id: num(t, &r[1..], "fighter")? }
+        } else if t == "GS" {
+            M::FightStarted
+        } else if let Some(r) = t.strip_prefix("GTL") {
+            M::TurnOrder(fight::read_ids(t, r)?)
+        } else if let Some(r) = t.strip_prefix("GTS") {
+            let c: Vec<&str> = r.split('|').collect();
+            M::TurnStarted { id: num(t, c[0], "fighter")?, time_ms: num(t, c.get(1).unwrap_or(&"0"), "time")? }
+        } else if let Some(r) = t.strip_prefix("GTF") {
+            M::TurnFinished(num(t, r, "fighter")?)
+        } else if let Some(r) = t.strip_prefix("GTR") {
+            M::TurnReady(num(t, r, "fighter")?)
+        } else if let Some(r) = t.strip_prefix("GTM") {
+            M::FighterStates(fight::read_turn_states(t, r)?)
+        } else if let Some(r) = t.strip_prefix("GE") {
+            M::FightEnded { duration_ms: r.split('|').next().and_then(|x| x.parse().ok()), raw: r.to_owned() }
         } else if let Some(r) = t.strip_prefix("GM|") {
             M::MapActors(r.split('|').map(ActorChange::read).collect())
         } else if let Some(r) = t.strip_prefix("GDF") {
@@ -370,6 +431,7 @@ impl ServerMessage {
                 p.inventory
             ),
             M::SelectionRefused => "ASE".to_owned(),
+            M::DeletionRefused => "ADE".to_owned(),
             M::GameCreated { state, name } => format!("GCK|{state}|{name}"),
             M::MapData { map, data, key } => format!("GDM|{map}|{}|{}", data.0, key.0),
             M::MapComplete => "GDK".to_owned(),
@@ -404,6 +466,19 @@ impl ServerMessage {
                 s
             }
             M::FightsOnMap(n) => format!("fC{n}"),
+            M::FightJoined(j) => fight::write_join(j),
+            M::FightPlaces(p) => fight::write_places(p),
+            M::FightCells(v) => fight::write_cell_changes(v),
+            M::FighterReady { ready, id } => format!("GR{}{id}", u8::from(*ready)),
+            M::FightStarted => "GS".into(),
+            M::TurnOrder(v) => v.iter().fold(String::from("GTL"), |s, i| s + "|" + &i.to_string()),
+            M::TurnStarted { id, time_ms } => format!("GTS{id}|{time_ms}"),
+            M::TurnFinished(id) => format!("GTF{id}"),
+            M::TurnReady(id) => format!("GTR{id}"),
+            M::FighterStates(v) => fight::write_turn_states(v),
+            M::ActionStarted(id) => format!("GAS{id}"),
+            M::ActionFinishedBy { n, id } => format!("GAF{n}|{id}"),
+            M::FightEnded { raw, .. } => format!("GE{raw}"),
             M::Stats(a) => format!("As{}", a.write()),
             M::Pods { used, max } => format!("Ow{used}|{max}"),
             M::Spells(v) => {

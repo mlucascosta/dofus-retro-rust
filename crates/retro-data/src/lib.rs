@@ -23,6 +23,7 @@ pub mod avm1;
 pub mod destination;
 pub mod effect;
 pub mod error;
+pub mod font_atlas;
 pub mod lang;
 pub mod layout;
 pub mod map;

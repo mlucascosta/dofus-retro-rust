@@ -5,8 +5,9 @@
 //! Used by the integration tests (the real server does not run here) and by the window demo without a server.
 
 use retro_game::grid::Grid;
-use retro_game::pathfinding::{check, compress, find_path, PathCheck, PathOptions};
+use retro_game::pathfinding::{check, compress, expand, find_path, PathCheck, PathOptions};
 use retro_game::synthetic::{self, SyntheticMap};
+use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::*;
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
@@ -258,6 +259,27 @@ fn actor_from(x: &Character) -> Actor {
     )
 }
 
+/// A fake fight against the strolling group (one monster), with made-up rules: every spell costs 3 AP, reaches 1 to 6
+/// cells and takes 10 life from the fighter on the target cell. The monster passes its turns.
+struct FakeFight {
+    places: [Vec<i32>; 2],
+    me_cell: i32,
+    me_ap: i64,
+    me_mp: i64,
+    me_life: i64,
+    monster_cell: i32,
+    monster_life: i64,
+    started: bool,
+    pending_move: Option<(u32, i32, i64)>,
+}
+
+pub const MONSTER_FIGHTER: i64 = -100;
+pub const FIGHT_AP: i64 = 6;
+pub const FIGHT_MP: i64 = 3;
+pub const MONSTER_LIFE: i64 = 20;
+/// Animation number the fake server sends with every spell cast (the synthetic pack has `feiticos/900`).
+pub const SPELL_ANIMATION: u32 = 900;
+
 /// State of the game connection.
 struct Session {
     me: Option<i64>,
@@ -266,6 +288,7 @@ struct Session {
     group: (u32, i32),
     rng: u64,
     last_stroll: Instant,
+    fight: Option<FakeFight>,
 }
 
 fn list(m: &World) -> S {
@@ -282,6 +305,7 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
         group: (map2, synthetic::maps()[1].input + 2),
         rng: 7,
         last_stroll: Instant::now(),
+        fight: None,
     };
     loop {
         let l = match p.read(Duration::from_millis(200)) {
@@ -294,6 +318,13 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
         };
         let Ok(mut m) = world.lock() else { return };
         let Ok(msg) = C::read(&l, ClientPhase::Normal) else { continue };
+        if s.fight.is_some() {
+            let me = s.me.unwrap_or_default();
+            let map = s.group.0;
+            if fight_message(&mut p, &mut s, &m, me, map, &msg) {
+                continue;
+            }
+        }
         match msg {
             C::SendTicket(b) if b.0 == TICKET => p.sends(&S::TicketAccepted("0".into())),
             C::SendTicket(_) => p.sends(&S::TicketRefused),
@@ -402,6 +433,12 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 x.direction = dir;
                 let current_map = x.map;
                 let out = m.maps.get(&current_map).and_then(|(ms, _)| ms.exits.get(&end).copied());
+                let near_group = current_map == s.group.0
+                    && m.maps.get(&current_map).is_some_and(|(_, g)| g.distance(end, s.group.1) <= 1);
+                if near_group && out.is_none() {
+                    start_fight(&mut p, &mut s, &m, me, end);
+                    continue;
+                }
                 if let Some((new_map, arrival)) = out {
                     if let Some(x) = m.characters.iter_mut().find(|x| x.id == me) {
                         x.map = new_map;
@@ -431,6 +468,170 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
             _ => {}
         }
     }
+}
+
+fn turn_states(f: &FakeFight, me: i64) -> S {
+    let alive = |id, life, ap, mp, cell: i32, max| FighterTurnState::Alive {
+        id,
+        life,
+        ap,
+        mp,
+        cell: Some(CellId(cell as u16)),
+        max_life: max,
+    };
+    let monster = if f.monster_life > 0 {
+        alive(MONSTER_FIGHTER, f.monster_life, 4, 2, f.monster_cell, MONSTER_LIFE)
+    } else {
+        FighterTurnState::Dead(MONSTER_FIGHTER)
+    };
+    S::FighterStates(vec![alive(me, f.me_life, f.me_ap, f.me_mp, f.me_cell, 55), monster])
+}
+
+/// Walkable cells around `c`, nearest first (placement cells).
+fn places_near(g: &Grid, c: i32, n: usize, taken: &[i32]) -> Vec<i32> {
+    let mut v: Vec<i32> =
+        (0..g.count() as i32).filter(|&x| g.walkable(x, true) && !g.on_edge(x) && !taken.contains(&x)).collect();
+    v.sort_by_key(|&x| (g.distance(c, x), x));
+    v.truncate(n);
+    v
+}
+
+fn start_fight(p: &mut Peer, s: &mut Session, w: &World, me: i64, my_cell: i32) {
+    let Some((_, g)) = w.maps.get(&s.group.0) else { return };
+    let team0 = places_near(g, my_cell, 3, &[]);
+    let team1 = places_near(g, s.group.1, 3, &team0);
+    let (Some(&a), Some(&b)) = (team0.first(), team1.first()) else { return };
+    let Some(x) = w.characters.iter().find(|x| x.id == me) else { return };
+    p.sends(&S::FightJoined(FightJoin {
+        state: 2,
+        cancel_button: true,
+        duel: false,
+        spectator: false,
+        time_ms: 0,
+        kind: 4,
+    }));
+    let code = |v: &Vec<i32>| v.iter().map(|c| CellId(*c as u16)).collect::<Vec<_>>();
+    p.sends(&S::FightPlaces(FightPlaces { teams: [code(&team0), code(&team1)], my_team: 0 }));
+    let mut fighter = actor_from(x);
+    fighter = Actor::read(&fighter.write().replacen(&format!("{};", x.cell), &format!("{a};"), 1));
+    let monster = Actor::read(&format!(
+        "{b};1;0;{MONSTER_FIGHTER};1;-2;{}^100;1;-1;-1;-1;0,0,0,0;{MONSTER_LIFE};4;2;0;0;0;0;0;0;0;1",
+        synthetic::MONSTER_SPRITE
+    ));
+    p.sends(&S::MapActors(vec![
+        ActorChange::Leave(GROUP_ID),
+        ActorChange::Enter(fighter),
+        ActorChange::Enter(monster),
+    ]));
+    p.sends(&S::FightCells(vec![(me, CellId(a as u16)), (MONSTER_FIGHTER, CellId(b as u16))]));
+    s.fight = Some(FakeFight {
+        places: [team0, team1],
+        me_cell: a,
+        me_ap: FIGHT_AP,
+        me_mp: FIGHT_MP,
+        me_life: 55,
+        monster_cell: b,
+        monster_life: MONSTER_LIFE,
+        started: false,
+        pending_move: None,
+    });
+}
+
+fn start_my_turn(p: &mut Peer, f: &mut FakeFight, me: i64) {
+    f.me_ap = FIGHT_AP;
+    f.me_mp = FIGHT_MP;
+    p.sends(&turn_states(f, me));
+    p.sends(&S::TurnStarted { id: me, time_ms: 30000 });
+}
+
+/// Fight messages from the client; returns whether the message was handled.
+fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, msg: &C) -> bool {
+    let Some(f) = s.fight.as_mut() else { return false };
+    let Some((_, g)) = w.maps.get(&map) else { return false };
+    match msg {
+        C::Place(c) if !f.started => {
+            let c = i32::from(c.0);
+            if f.places[0].contains(&c) && c != f.monster_cell {
+                f.me_cell = c;
+                p.sends(&S::FightCells(vec![(me, CellId(c as u16))]));
+            }
+        }
+        C::Ready(true) if !f.started => {
+            f.started = true;
+            p.sends(&S::FighterReady { ready: true, id: me });
+            p.sends(&S::FighterReady { ready: true, id: MONSTER_FIGHTER });
+            p.sends(&S::FightStarted);
+            p.sends(&S::TurnOrder(vec![me, MONSTER_FIGHTER]));
+            start_my_turn(p, f, me);
+        }
+        C::RequestMove(path) if f.started => {
+            let cells = expand(g, f.me_cell, path, true).unwrap_or_default();
+            let ok = !cells.is_empty()
+                && cells.len() as i64 <= f.me_mp
+                && cells.iter().all(|c| g.walkable(*c, true) && *c != f.monster_cell);
+            if !ok {
+                p.sends(&S::ActionRefused);
+                return true;
+            }
+            let end = *cells.last().unwrap_or(&f.me_cell);
+            let id = s.next_action;
+            s.next_action += 1;
+            let text = format!("a{}{}", encode_cell(CellId(f.me_cell as u16)), path);
+            p.sends(&S::Movement { action: id, actor: me, path: MovePath::read(&text).unwrap_or_default() });
+            let (kind, fields) = FightAction::Mp { target: me, delta: -(cells.len() as i64) }.write();
+            p.sends(&S::GameAction { action: None, kind, fields });
+            f.pending_move = Some((id, end, cells.len() as i64));
+        }
+        C::ActionFinished(id) if f.started => {
+            if let Some((pid, end, n)) = f.pending_move.take() {
+                if pid == *id {
+                    f.me_cell = end;
+                    f.me_mp -= n;
+                }
+            }
+        }
+        C::CastSpell { spell, cell } if f.started => {
+            let c = i32::from(cell.0);
+            let d = g.distance(f.me_cell, c);
+            if f.me_ap < 3 || !(1..=6).contains(&d) {
+                p.sends(&S::ActionRefused);
+                return true;
+            }
+            f.me_ap -= 3;
+            let cast = FightAction::SpellCast {
+                caster: me,
+                spell: *spell,
+                cell: *cell,
+                animation: SPELL_ANIMATION,
+                level: 1,
+                critical: false,
+            };
+            for a in [cast, FightAction::Ap { target: me, delta: -3 }] {
+                let (kind, fields) = a.write();
+                p.sends(&S::GameAction { action: None, kind, fields });
+            }
+            if c == f.monster_cell && f.monster_life > 0 {
+                f.monster_life = (f.monster_life - 10).max(0);
+                let (kind, fields) = FightAction::Life { source: me, target: MONSTER_FIGHTER, delta: -10 }.write();
+                p.sends(&S::GameAction { action: None, kind, fields });
+                if f.monster_life == 0 {
+                    p.sends(&turn_states(f, me));
+                    p.sends(&S::FightEnded { duration_ms: Some(1000), raw: format!("1000|{me}|0|2;{me};1;0") });
+                    // after the fight the character goes back to its map cell (the map is sent again)
+                    s.fight = None;
+                    p.sends(&map_data(map));
+                }
+            }
+        }
+        C::PassTurn if f.started => {
+            p.sends(&S::TurnFinished(me));
+            p.sends(&S::TurnStarted { id: MONSTER_FIGHTER, time_ms: 30000 });
+            p.sends(&S::TurnFinished(MONSTER_FIGHTER));
+            start_my_turn(p, f, me);
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn map_data(id: u32) -> S {

@@ -40,3 +40,8 @@ reimplementado no motor a partir da leitura do código na ferramentas externas, 
 
 Entradas usadas pelos 274 arquivos de animação: destino 55, origem 32, ângulo 27, nível 23, giro 14, ângulo
 calculado 11. Auras: 2 `linha_do_tempo`, 2 `particulas` (temporizador e sorteio). Cinemáticas: 11 `linha_do_tempo`.
+
+## Executor na cena (19/11/2026)
+
+O efeito de um feitiço lançado na luta toca na cena pelo número de animação que o servidor manda (`GA;300`): ver
+`16-interface-do-pacote.md` §4 (lugar por tipo, eventos, fim). Partículas: só a animação raiz, sem executor.

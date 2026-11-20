@@ -1,0 +1,322 @@
+//! Fight on the client (C19): what the server says about the fight (placement, turns, fighters' life, AP, MP and cells)
+//! and what the player may ask (pick a starting cell, be ready, walk with the MP, cast a spell, pass the turn). The
+//! client checks a request before sending it, the server decides. Specification: `ESPECIFICACOES/15-luta.md`.
+
+use crate::grid::Grid;
+use crate::pathfinding::{compress, find_path, PathOptions};
+use crate::sight::{line_of_sight, middle_cells};
+use retro_data::typed_lang::SpellLevel;
+use retro_protocol::fight::{FightAction, FightJoin, FighterTurnState};
+use retro_protocol::ids::CellId;
+use retro_protocol::{ClientMessage as C, ServerMessage as S};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FightPhase {
+    /// Picking starting cells; the fight starts when everybody is ready (or the time runs out).
+    Placement,
+    /// Turns.
+    Running,
+    /// The server sent the end (`GE`).
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fighter {
+    pub id: i64,
+    /// 0 or 1, from the placement cell the fighter first stood on; `None` while unknown.
+    pub team: Option<u8>,
+    pub cell: i32,
+    pub life: i64,
+    pub max_life: i64,
+    pub ap: i64,
+    pub mp: i64,
+    pub dead: bool,
+    pub ready: bool,
+}
+
+/// Why the client does not send a request (the texts for the player are in [`crate::texts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FightRefusal {
+    NotPlacement,
+    NotAPlacementCell,
+    CellTaken,
+    NotMyTurn,
+    NoPath,
+    NotEnoughAp,
+    OutOfRange,
+    NotInLine,
+    NoLineOfSight,
+    CellNotFree,
+    UnknownSpell,
+}
+
+#[derive(Debug, Clone)]
+pub struct FightState {
+    pub phase: FightPhase,
+    pub join: FightJoin,
+    /// Placement cells of each team.
+    pub places: [Vec<i32>; 2],
+    pub my_team: u8,
+    /// My fighter (the character id).
+    pub me: i64,
+    pub fighters: BTreeMap<i64, Fighter>,
+    pub order: Vec<i64>,
+    pub current: Option<i64>,
+    /// Instant (ms of the game clock) at which the current turn ends.
+    pub turn_ends_ms: Option<u64>,
+    /// Spell chosen in the bar, waiting for a target cell.
+    pub selected_spell: Option<u32>,
+    /// Spells cast, as the server announced them (caster, spell, cell), last ones at the end.
+    pub casts: Vec<(i64, u32, i32)>,
+    pub duration_ms: Option<i64>,
+}
+
+impl FightState {
+    pub fn new(join: FightJoin, me: i64) -> Self {
+        FightState {
+            phase: FightPhase::Placement,
+            join,
+            places: [Vec::new(), Vec::new()],
+            my_team: 0,
+            me,
+            fighters: BTreeMap::new(),
+            order: Vec::new(),
+            current: None,
+            turn_ends_ms: None,
+            selected_spell: None,
+            casts: Vec::new(),
+            duration_ms: None,
+        }
+    }
+
+    pub fn my_fighter(&self) -> Option<&Fighter> {
+        self.fighters.get(&self.me)
+    }
+
+    pub fn my_turn(&self) -> bool {
+        self.phase == FightPhase::Running && self.current == Some(self.me)
+    }
+
+    fn team_of_cell(&self, c: i32) -> Option<u8> {
+        (0..2u8).find(|t| self.places[usize::from(*t)].contains(&c))
+    }
+
+    /// A fighter appears (from `GM` while in the fight) or moves.
+    pub fn put(&mut self, id: i64, cell: i32) {
+        let team = self.team_of_cell(cell);
+        let f = self.fighters.entry(id).or_insert(Fighter {
+            id,
+            team,
+            cell,
+            life: 0,
+            max_life: 0,
+            ap: 0,
+            mp: 0,
+            dead: false,
+            ready: false,
+        });
+        f.cell = cell;
+        if f.team.is_none() {
+            f.team = team;
+        }
+    }
+
+    /// Cells taken by living fighters, except `except`.
+    pub fn occupied(&self, except: i64) -> HashSet<i32> {
+        self.fighters.values().filter(|f| !f.dead && f.id != except).map(|f| f.cell).collect()
+    }
+
+    /// One server message; returns whether it was a fight message.
+    pub fn apply(&mut self, m: &S, now_ms: u64) -> bool {
+        match m {
+            S::FightPlaces(p) => {
+                self.places = [
+                    p.teams[0].iter().map(|c| i32::from(c.0)).collect(),
+                    p.teams[1].iter().map(|c| i32::from(c.0)).collect(),
+                ];
+                self.my_team = p.my_team;
+                let cells: Vec<(i64, i32)> = self.fighters.values().map(|f| (f.id, f.cell)).collect();
+                for (id, c) in cells {
+                    self.put(id, c);
+                }
+            }
+            S::FightCells(v) => {
+                for (id, c) in v {
+                    self.put(*id, i32::from(c.0));
+                }
+            }
+            S::FighterReady { ready, id } => {
+                if let Some(f) = self.fighters.get_mut(id) {
+                    f.ready = *ready;
+                }
+            }
+            S::FightStarted => self.phase = FightPhase::Running,
+            S::TurnOrder(v) => self.order = v.clone(),
+            S::TurnStarted { id, time_ms } => {
+                self.current = Some(*id);
+                self.turn_ends_ms = Some(now_ms + (*time_ms).max(0) as u64);
+                self.phase = FightPhase::Running;
+            }
+            S::TurnFinished(id) => {
+                if self.current == Some(*id) {
+                    self.current = None;
+                    self.turn_ends_ms = None;
+                }
+                if *id == self.me {
+                    self.selected_spell = None;
+                }
+            }
+            S::FighterStates(v) => {
+                for s in v {
+                    match s {
+                        FighterTurnState::Dead(id) => {
+                            if let Some(f) = self.fighters.get_mut(id) {
+                                f.dead = true;
+                            }
+                        }
+                        FighterTurnState::Alive { id, life, ap, mp, cell, max_life } => {
+                            if let Some(c) = cell {
+                                self.put(*id, i32::from(c.0));
+                            }
+                            if let Some(f) = self.fighters.get_mut(id) {
+                                (f.life, f.ap, f.mp, f.max_life, f.dead) = (*life, *ap, *mp, *max_life, false);
+                            }
+                        }
+                    }
+                }
+            }
+            S::Movement { actor, path, .. } if self.phase != FightPhase::Ended => {
+                if let Some(c) = path.destination() {
+                    self.put(*actor, i32::from(c.0));
+                }
+            }
+            S::GameAction { kind, fields, .. } => match FightAction::read(*kind, fields) {
+                Some(FightAction::SpellCast { caster, spell, cell, .. }) => {
+                    self.casts.push((caster, spell, i32::from(cell.0)));
+                }
+                Some(FightAction::Life { target, delta, .. }) => {
+                    if let Some(f) = self.fighters.get_mut(&target) {
+                        f.life = (f.life + delta).max(0);
+                        if f.life == 0 && f.max_life > 0 {
+                            f.dead = true;
+                        }
+                    }
+                }
+                Some(FightAction::Ap { target, delta }) => {
+                    if let Some(f) = self.fighters.get_mut(&target) {
+                        f.ap = (f.ap + delta).max(0);
+                    }
+                }
+                Some(FightAction::Mp { target, delta }) => {
+                    if let Some(f) = self.fighters.get_mut(&target) {
+                        f.mp = (f.mp + delta).max(0);
+                    }
+                }
+                None => return false,
+            },
+            S::FightEnded { duration_ms, .. } => {
+                self.phase = FightPhase::Ended;
+                self.duration_ms = *duration_ms;
+                self.current = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Placement: asks to stand on one of my team's cells.
+    pub fn place(&self, cell: i32) -> Result<C, FightRefusal> {
+        if self.phase != FightPhase::Placement {
+            return Err(FightRefusal::NotPlacement);
+        }
+        if !self.places[usize::from(self.my_team.min(1))].contains(&cell) {
+            return Err(FightRefusal::NotAPlacementCell);
+        }
+        if self.occupied(self.me).contains(&cell) {
+            return Err(FightRefusal::CellTaken);
+        }
+        Ok(C::Place(CellId(u16::try_from(cell).map_err(|_| FightRefusal::NotAPlacementCell)?)))
+    }
+
+    pub fn ready(&self, ready: bool) -> Result<C, FightRefusal> {
+        if self.phase != FightPhase::Placement {
+            return Err(FightRefusal::NotPlacement);
+        }
+        Ok(C::Ready(ready))
+    }
+
+    /// Cells I can walk to now: path in the four fight directions, around the other fighters, up to my MP.
+    pub fn reachable(&self, grid: &Grid) -> Vec<i32> {
+        let Some(me) = self.my_fighter().filter(|_| self.my_turn()) else { return Vec::new() };
+        let options = PathOptions { in_fight: true, occupied: self.occupied(self.me), max_steps: Some(me.mp as usize) };
+        (0..grid.count() as i32)
+            .filter(|&c| c != me.cell && grid.walkable(c, true))
+            .filter(|&c| find_path(grid, me.cell, c, &options).is_some_and(|p| p.len() as i64 <= me.mp))
+            .collect()
+    }
+
+    /// Asks to walk to the cell in my turn.
+    pub fn move_to(&self, grid: &Grid, cell: i32) -> Result<C, FightRefusal> {
+        if !self.my_turn() {
+            return Err(FightRefusal::NotMyTurn);
+        }
+        let me = self.my_fighter().ok_or(FightRefusal::NotMyTurn)?;
+        let options = PathOptions { in_fight: true, occupied: self.occupied(self.me), max_steps: Some(me.mp as usize) };
+        let cells = find_path(grid, me.cell, cell, &options).filter(|p| !p.is_empty()).ok_or(FightRefusal::NoPath)?;
+        if cells.len() as i64 > me.mp {
+            return Err(FightRefusal::NoPath);
+        }
+        compress(grid, me.cell, &cells, true).map(C::RequestMove).ok_or(FightRefusal::NoPath)
+    }
+
+    /// Whether the spell level can be cast from my cell on `cell`: AP, range, line, line of sight (the map and the
+    /// other fighters in between block it) and free cell. Range boosts are not counted (see the specification).
+    pub fn check_cast(&self, grid: &Grid, level: &SpellLevel, cell: i32) -> Result<(), FightRefusal> {
+        if !self.my_turn() {
+            return Err(FightRefusal::NotMyTurn);
+        }
+        let me = self.my_fighter().ok_or(FightRefusal::NotMyTurn)?;
+        if me.ap < level.ap_cost {
+            return Err(FightRefusal::NotEnoughAp);
+        }
+        let d = i64::from(grid.distance(me.cell, cell));
+        if d < level.range_min || d > level.range_max {
+            return Err(FightRefusal::OutOfRange);
+        }
+        if level.line_only && grid.x(me.cell) != grid.x(cell) && grid.y(me.cell) != grid.y(cell) {
+            return Err(FightRefusal::NotInLine);
+        }
+        let others = self.occupied(self.me);
+        if level.free_cell && others.contains(&cell) {
+            return Err(FightRefusal::CellNotFree);
+        }
+        if level.line_of_sight
+            && cell != me.cell
+            && (!line_of_sight(grid, me.cell, cell)
+                || middle_cells(grid, me.cell, cell).iter().any(|c| others.contains(c)))
+        {
+            return Err(FightRefusal::NoLineOfSight);
+        }
+        Ok(())
+    }
+
+    /// Asks to cast the spell (with its current level) on the cell.
+    pub fn cast(&self, grid: &Grid, spell: u32, level: &SpellLevel, cell: i32) -> Result<C, FightRefusal> {
+        self.check_cast(grid, level, cell)?;
+        Ok(C::CastSpell { spell, cell: CellId(u16::try_from(cell).map_err(|_| FightRefusal::OutOfRange)?) })
+    }
+
+    /// Cells where the level can be cast now (to show the range).
+    pub fn castable(&self, grid: &Grid, level: &SpellLevel) -> Vec<i32> {
+        (0..grid.count() as i32).filter(|&c| self.check_cast(grid, level, c).is_ok()).collect()
+    }
+
+    pub fn pass(&self) -> Result<C, FightRefusal> {
+        if self.my_turn() {
+            Ok(C::PassTurn)
+        } else {
+            Err(FightRefusal::NotMyTurn)
+        }
+    }
+}

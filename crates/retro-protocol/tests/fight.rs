@@ -1,0 +1,89 @@
+//! Fight messages (C19): parsing and writing with synthetic samples in the reference server format.
+
+use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
+use retro_protocol::ids::CellId;
+use retro_protocol::path::encode_cell;
+use retro_protocol::ServerMessage as S;
+
+fn round_trip(t: &str) -> S {
+    let m = S::read(t).unwrap_or_else(|e| panic!("{t}: {e}"));
+    assert!(!matches!(m, S::Unknown(_)), "{t} stayed unknown");
+    assert_eq!(m.write(), t, "write of {m:?}");
+    m
+}
+
+#[test]
+fn placement_messages() {
+    let m = round_trip("GJK2|1|0|0|45000|4");
+    assert_eq!(
+        m,
+        S::FightJoined(FightJoin {
+            state: 2,
+            cancel_button: true,
+            duel: false,
+            spectator: false,
+            time_ms: 45000,
+            kind: 4
+        })
+    );
+    let places = format!("GP{}{}|{}|1", encode_cell(CellId(200)), encode_cell(CellId(229)), encode_cell(CellId(300)));
+    let S::FightPlaces(FightPlaces { teams, my_team }) = round_trip(&places) else { panic!() };
+    assert_eq!((teams[0].clone(), teams[1].clone(), my_team), (vec![CellId(200), CellId(229)], vec![CellId(300)], 1));
+    assert_eq!(round_trip("GIC|5;214;1|-2;300;1"), S::FightCells(vec![(5, CellId(214)), (-2, CellId(300))]));
+    assert_eq!(round_trip("GR15"), S::FighterReady { ready: true, id: 5 });
+    assert_eq!(round_trip("GR0-2"), S::FighterReady { ready: false, id: -2 });
+    assert_eq!(round_trip("GS"), S::FightStarted);
+}
+
+#[test]
+fn turn_messages() {
+    assert_eq!(round_trip("GTL|5|-2"), S::TurnOrder(vec![5, -2]));
+    assert_eq!(round_trip("GTS5|29000"), S::TurnStarted { id: 5, time_ms: 29000 });
+    // the server may add the turn number after the time
+    assert_eq!(S::read("GTS5|29000|3").unwrap(), S::TurnStarted { id: 5, time_ms: 29000 });
+    assert_eq!(round_trip("GTF5"), S::TurnFinished(5));
+    assert_eq!(round_trip("GTR-2"), S::TurnReady(-2));
+    let S::FighterStates(v) = round_trip("GTM|5;0;55;6;3;214;;55|-2;1|-3;0;10;4;2;-1;;12") else { panic!() };
+    assert_eq!(v[0], FighterTurnState::Alive { id: 5, life: 55, ap: 6, mp: 3, cell: Some(CellId(214)), max_life: 55 });
+    assert_eq!(v[1], FighterTurnState::Dead(-2));
+    assert!(matches!(v[2], FighterTurnState::Alive { cell: None, .. }), "hidden fighter");
+    assert_eq!(round_trip("GAS5"), S::ActionStarted(5));
+    assert_eq!(round_trip("GAF2|5"), S::ActionFinishedBy { n: 2, id: 5 });
+    let S::FightEnded { duration_ms, .. } = round_trip("GE12345|5|0|2;5;Eu;1;0") else { panic!() };
+    assert_eq!(duration_ms, Some(12345));
+}
+
+#[test]
+fn fight_actions() {
+    let read = |t: &str| {
+        let S::GameAction { kind, fields, .. } = S::read(t).unwrap() else { panic!("{t}") };
+        FightAction::read(kind, &fields)
+    };
+    assert_eq!(
+        read("GA;300;5;3,229,0,2,"),
+        Some(FightAction::SpellCast {
+            caster: 5,
+            spell: 3,
+            cell: CellId(229),
+            animation: 0,
+            level: 2,
+            critical: false
+        })
+    );
+    assert!(matches!(read("GA;301;5;3,229,0,2,"), Some(FightAction::SpellCast { critical: true, .. })));
+    assert!(matches!(read("GA;300;5;3,229,1104,2,"), Some(FightAction::SpellCast { animation: 1104, .. })));
+    assert_eq!(read("GA;100;5;-2,-17"), Some(FightAction::Life { source: 5, target: -2, delta: -17 }));
+    assert_eq!(read("GA;100;5;5,+8"), Some(FightAction::Life { source: 5, target: 5, delta: 8 }));
+    assert_eq!(read("GA;102;5;5,-3"), Some(FightAction::Ap { target: 5, delta: -3 }));
+    assert_eq!(read("GA;129;5;5,-2"), Some(FightAction::Mp { target: 5, delta: -2 }));
+    assert_eq!(read("GA;950;5;5,8,0"), None, "other actions stay generic");
+    for a in [
+        FightAction::SpellCast { caster: 5, spell: 3, cell: CellId(229), animation: 7, level: 2, critical: false },
+        FightAction::Life { source: 5, target: -2, delta: -17 },
+        FightAction::Ap { target: 5, delta: -3 },
+        FightAction::Mp { target: 5, delta: -2 },
+    ] {
+        let (kind, fields) = a.write();
+        assert_eq!(FightAction::read(kind, &fields), Some(a));
+    }
+}

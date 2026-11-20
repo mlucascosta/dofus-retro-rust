@@ -104,10 +104,11 @@ impl CpuCompositor {
         let inv = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
         let (x0, y0, x1, y1) = piece_box(p);
         let (lw, lh) = (self.image.width as i64, self.image.height as i64);
-        let xi0 = (x0.floor() as i64).max(0);
-        let yi0 = (y0.floor() as i64).max(0);
-        let xi1 = (x1.ceil() as i64).min(lw);
-        let yi1 = (y1.ceil() as i64).min(lh);
+        let (cx0, cy0, cx1, cy1) = p.clip.unwrap_or((0.0, 0.0, lw as f32, lh as f32));
+        let xi0 = (x0.floor() as i64).max(0).max(cx0.round() as i64);
+        let yi0 = (y0.floor() as i64).max(0).max(cy0.round() as i64);
+        let xi1 = (x1.ceil() as i64).min(lw).min(cx1.round() as i64);
+        let yi1 = (y1.ceil() as i64).min(lh).min(cy1.round() as i64);
         let (rx, ry, rl, ra) = p.crop;
         for py in yi0..yi1 {
             for px in xi0..xi1 {
@@ -140,6 +141,14 @@ impl CpuCompositor {
                         }
                     }
                 }
+                if let Some(k) = p.key {
+                    if crate::scene::is_key(color) {
+                        color = [(k >> 16) as u8, (k >> 8) as u8, k as u8, color[3]];
+                    }
+                }
+                if let Some(t) = &p.tint {
+                    color = t.apply(color);
+                }
                 let i = ((py * lw + px) * 4) as usize;
                 let low = [self.image.rgba[i], self.image.rgba[i + 1], self.image.rgba[i + 2], self.image.rgba[i + 3]];
                 self.image.rgba[i..i + 4].copy_from_slice(&blend(low, color, p.alpha));
@@ -155,6 +164,54 @@ impl CpuCompositor {
                 let low = [self.image.rgba[i], self.image.rgba[i + 1], self.image.rgba[i + 2], self.image.rgba[i + 3]];
                 self.image.rgba[i..i + 4].copy_from_slice(&blend(low, color, 1.0));
             }
+        }
+    }
+
+    /// Text of a pack font inside a box; the bitmap font when the source has no such font.
+    #[allow(clippy::too_many_arguments)]
+    fn label(
+        &mut self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        t: &str,
+        color: [u8; 4],
+        align: u8,
+        face: &str,
+        size: u16,
+        pages: &mut dyn PageSource,
+    ) {
+        let start = |tw: f32| match align {
+            1 => x + (w - tw) / 2.0,
+            2 => x + w - tw - 2.0,
+            _ => x + 2.0,
+        };
+        let Some(atlas) = pages.font(face, size) else {
+            let tw = crate::font::width(t);
+            self.text(start(tw), y + ((h - 8.0) / 2.0).max(0.0), t, color, 1);
+            return;
+        };
+        let mut pen = start(atlas.width(t)).round();
+        let top = (y + ((h - atlas.line) / 2.0).max(0.0)).round();
+        let (lw, lh) = (self.image.width as i64, self.image.height as i64);
+        for c in t.chars() {
+            let Some(g) = atlas.glyph(c) else { continue };
+            for v in 0..g.height {
+                for u in 0..g.width {
+                    let Some(k) = atlas.page.point(g.x + u, g.y + v) else { continue };
+                    if k[3] == 0 {
+                        continue;
+                    }
+                    let (px, py) = ((pen + g.dx) as i64 + i64::from(u), (top + g.dy) as i64 + i64::from(v));
+                    if px < 0 || py < 0 || px >= lw || py >= lh {
+                        continue;
+                    }
+                    let i = ((py * lw + px) * 4) as usize;
+                    let low =
+                        [self.image.rgba[i], self.image.rgba[i + 1], self.image.rgba[i + 2], self.image.rgba[i + 3]];
+                    let up = [color[0], color[1], color[2], (u16::from(color[3]) * u16::from(k[3]) / 255) as u8];
+                    self.image.rgba[i..i + 4].copy_from_slice(&blend(low, up, 1.0));
+                }
+            }
+            pen += g.advance;
         }
     }
 
@@ -196,6 +253,9 @@ impl Painter for CpuCompositor {
                 Drawing::Piece(p) => self.piece(p, pages, rule),
                 Drawing::Rect { x, y, width, height, color } => self.rect(*x, *y, *width, *height, *color),
                 Drawing::Text { x, y, text, color, scale } => self.text(*x, *y, text, *color, *scale),
+                Drawing::Label { rect, text, color, align, face, size } => {
+                    self.label(*rect, text, *color, *align, face, *size, pages);
+                }
             }
         }
         &self.image

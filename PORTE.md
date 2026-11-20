@@ -19,6 +19,37 @@ lugar só (`retro_game::texts`; o conversor tem `converter::texts`); documentos 
 | M2 | Chaves do pacote de dados em inglês (mudar junto com os conversores) | formatos `folha-2`, `sons-1`, `efeito-1`, `leiaute-1`, `documento-1`, `pacote-1` e as chaves dos arquivos com nomes em inglês, conversores Python da ferramentas externas e leitores Rust mudados no mesmo dia, pacote regenerado no Mac | a fazer (hoje os tipos Rust estão em inglês e leem as chaves em português) |
 | M3 | Roteiro `gerar_pacote_de_dados.sh` (ferramentas externas) com os nomes novos | chama `target/release/retro-converter` e `cargo build --release -p converter` | a fazer pelo autor (o conversor ainda aceita os subcomandos antigos; o caminho do binário mudou) |
 
+## Interface pelo pacote (19/11/2026, tarde)
+
+Critério do autor: com o pacote real a tela sai igual à do original; a reserva própria só serve para testes sem pacote.
+
+| O que | Funciona (testado aqui, pacote sintético) | Igual ao original (a conferir pelo autor com o pacote real) |
+|---|---|---|
+| Desenho de molde (peças paradas, compostos, componentes da biblioteca, cor, escala, peles, ícones, estilos) | sim (`template`, testes `pack_ui`) | a conferir; diferenças conhecidas: fonte embutida, sem cantos arredondados/degradês, sem giro/inclinação |
+| Telas de entrada (6 moldes) | sim | a conferir (`tela-entrada.png`, `tela-personagens.png`) |
+| Barra de jogo (`UI_Banner`) e linha do tempo | sim | a conferir (`mapa-<n>.png`, `luta-<n>-*.png`); entradas da linha do tempo em posição inventada |
+| Efeitos de feitiço na cena | sim (orientado e linha do tempo) | a conferir; partículas sem executor |
+| Papéis → componentes (tabela `ui_roles`) | resolvem nos 341 moldes reais (estrutura) | a conferir se cada papel é o componente certo |
+| Moldes completos e estilos no pacote | ferramentas novas na ferramentas externas, rodadas aqui só na estrutura (341 moldes, 234 estilos) | o autor roda `interface_completa.py` e `estilos.py` no Mac (README) |
+
+**Parada a pedido do autor (19/11, 16h27)** — onde retomar: passo 1 fechado (acima); passo 3 (entrada completa: fila,
+apelido, apagar, erros) feito junto; **em andamento** o passo 2 (C18): `retro_game::windows` e `character` têm só o
+esqueleto (janela abre/fecha pelo botão da barra, lista de feitiços na reserva) — falta ler e gastar pontos (`AB`),
+subir feitiço (`SB`), itens (`OAKO`, `OM`, `Od`, `OU`) e as telas pelos moldes `UI_StatsJob`/`UI_Spells`/`UI_Inventory`,
+e a especificação `17-personagem.md` (citada no código, ainda não escrita). Passos 4 a 7 (C20, mundo e social, casca
+Bevy, teste de luta contra o the reference) não começados.
+
+**Primeiros quadros com a arte real (20/11/2026, Mac do autor)** — pacote gerado pelo caminho curto e `--shot` rodado;
+corrigido o que os quadros mostraram: máscaras dos moldes, cor-chave das peles, estado inicial e textos da entrada, dos
+personagens e da barra, fontes do programa em atlas, formato dos campos de texto, pedestal, escolha do monstro e do
+efeito no quadro de luta (`ESPECIFICACOES/16`, §6). Depois, as telas de servidores, criação, apelido e fila (estado
+inicial, textos, peles em três partes, áreas de texto com quebra de linha). Falta para "mesmo visual": seletor de
+classes e de cores da criação, ilustração dos servidores, linha do tempo da luta, borda e realce das peles, botões por nível, executor das
+partes internas dos efeitos, nomes e título do mapa com as fontes do jogo.
+
+Negado nesta sessão: mudar `conversao/perfis.py` da ferramentas externas para usar os moldes completos; por isso os perfis novos
+ficam em `the data tools/ferramentas/interface_completa.py`, que roda o motor sem mexer nos perfis antigos.
+
 ## Ordem proposta
 
 Primeiro um cliente em Rust que fala com o servidor the reference de verdade (o servidor Java continua sendo a referência
@@ -52,13 +83,16 @@ mesmas sondas. Assim cada lado é provado contra o original e nunca os dois muda
 | C10 | Mapa: decifração e células | 9.245 mapas reais decifram com a chave do servidor | **feito** |
 | C11 | Caminho (A* em grade losango, diagonais, células andáveis, altura) | mesmo caminho que o servidor aceita em 1.000 pares de células sorteados | **feito** (`retro-game::pathfinding`; 2.480 caminhos da busca + 1.483 sorteados em 150 mapas reais, 0 diferenças contra o `the server`; `12`) |
 | C12 | Linha de visão e zonas de feitiço | igual ao servidor em casos sorteados | **feito** (`retro-game::sight`; 2.550 visões, 1.200 zonas, 2.550 distâncias, 0 diferenças) |
-| C13 | Desenho do mapa (fundo, chão, objetos, ordem de profundidade) | mapa de teste com arte própria; posições conferidas com o cliente original lado a lado | **feito aqui** com pacote sintético (`scene::for_map`, compositor, animados e início sorteado; testes `desenho`); **a conferir pelo autor** lado a lado |
+| C13 | Desenho do mapa (fundo, chão, objetos, ordem de profundidade) | mapa de teste com arte própria; posições conferidas com o cliente original lado a lado | **feito aqui** com pacote sintético (`scene::for_map`, compositor, animados e início sorteado; testes `desenho`); **a conferir pelo autor** lado a lado: `client --shot <pasta> --map <n> [--fight]` grava o quadro com o pacote real, sem servidor (README, "Ver com a arte do jogo") |
 | C14 | Figuras animadas: formato de destino (folha + máscara + metadados) e leitor | leitor com teste sintético; conversor cobrindo todas as animações das 1.112 figuras | **feito** (`sheet::FrameSheet`, `folha-2`; perfil `figuras` com todas as animações, âncora exata, eventos, encaixes) — falta rodar no Mac |
 | C15 | Figuras: desenhar (vetor → imagem) e pintar pelas casas de cor | personagem 80 desenhado e pintado igual ao original, a olho do autor | parcial: desenho e pintura feitos (regra num lugar só, `PAINT_RULE`, a conferir); direção → animação a conferir (`SHEET_DIRECTION`); falta o olho do autor |
 | C16 | Montaria (camadas da frente e de trás), equipamentos encaixados | cavaleiro na montaria 7002 | parcial: trás/cavaleiro/frente e acessórios nos encaixes desenhados (sintético); eventos por quadro (som, fim, parar, remover) feitos; casa do acessório a conferir |
-| C17 | Interface: entrada, servidores, personagens, criação | entrar e criar pela janela | **feito sem janela** (teste `headless_window`: senha errada, servidor, criar, entrar, andar, trocar de mapa, chat); usa `leiaute-1` do pacote quando há; nomes dos moldes a conferir; **na tela: autor** |
-| C18 | Interface de jogo: barra, chat, mapa do mundo, inventário, feitiços, atributos | cada tela com teste de interação | parcial: chat, atributos (vida, PA/PM, kamas, carga), barra de feitiços e rótulo do mapa, mínimos; o resto a fazer |
-| C19 | Interface de luta: posicionamento, linha do tempo, PA/PM, alcance | luta completa pela janela | a fazer |
+| C17 | Interface: entrada, servidores, personagens, criação | entrar e criar pela janela | **funciona** sem janela (teste `headless_window` e `pack_ui`): entrada, servidores, personagens (escolher, apagar com confirmação), criação, **apelido** (`AlEr`/`AlEs`), **fila** (`Af`), erros de entrada em PT-BR (`f`, `v`, `b`, `d`, `k` com tempo, `m`, `w`, `p`, `r`, `s`). **Pelo pacote** (19/11): `UI_Login`, `UI_ChooseServer`, `UI_ChooseCharacter`, `UI_CreateCharacter`, `UI_ChooseNickName`, `UI_WaitingQueue` desenhados pelo molde, arte do programa e estilos (`16`); papéis resolvidos nos 341 moldes reais (estrutura). Reserva: só a lista de classes da criação (o seletor original é código). **Igual ao original: a conferir pelo autor** (`client --shot`, `tela-entrada.png`, `tela-personagens.png`); diferenças conhecidas em `16` §1 (fonte embutida, sem cantos arredondados, sem giro) |
+| C18 | Interface de jogo: barra, chat, mapa do mundo, inventário, feitiços, atributos | cada tela com teste de interação | parcial. **Barra de jogo pelo pacote** (`UI_Banner`: chat, fala, vida, PA/PM, relógio, botões de janela, barra de feitiços com ícones `feiticos/icons/<n>`), teste `pack_ui`; reserva sem pacote. Janelas: ver as linhas C18a–C18c. **Igual ao original: a conferir** (`mapa-<n>.png` do `--shot`) |
+| C18a | Atributos: ler e gastar pontos | `AB` aceito pelo servidor falso; tela pelo molde `UI_StatsJob` | a fazer |
+| C18b | Feitiços: lista, subir nível, barra | `SB`, posição na barra | a fazer |
+| C18c | Inventário e equipamento: itens e efeitos, equipar, desequipar, mover, apagar, usar, carga e kamas | `OAKO`, `OM`, `Od`, `OU` | a fazer |
+| C19 | Interface de luta: posicionamento, linha do tempo, PA/PM, alcance | luta completa pela janela | parcial. **Funciona** contra o servidor falso, sem janela (`headless_fight`: posicionar, pronto **pelo botão da barra do pacote**, alcançáveis, andar, escolher feitiço **no espaço da barra do pacote**, alcance, lançar até vencer, **efeito do feitiço desenhado**, voltar ao mapa); mensagens tipadas, estado e conferências no núcleo; `15-luta.md`. **Pelo pacote**: botões passar/pronto e desistir, PA/PM e vida do lutador, relógio do turno (`UI_Banner`), linha do tempo (`UI_Timeline` + `TimelineItem`, posição das entradas inventada). **Efeitos** (`efeito-1`): executor na cena (`16` §4), partículas não. **Igual ao original: a conferir** (`luta-<n>-*.png`). **Contra o the reference: não rodado.** A linha de visão bloqueada por lutadores está a conferir |
 | C20 | NPC, diálogo, missões, trocas, banco, ofícios | cada tela contra o servidor | a fazer |
 | C21 | Som: efeitos e músicas pelo índice do idioma `audio` | toca a música do mapa | **feito** (escolha em `retro-game::sound`, testada sem áudio; reprodução `rodio` atrás da feature `sound`); **ouvir: autor** |
 | C22 | Pacote de dados: conversores de todas as famílias de SWF | `retro-converter index` sem nenhuma entrada pendente | **feito** aqui (17 de 17 famílias com conversor, leitor e medição); falta rodar no Mac (`gerar_pacote_de_dados.sh`) |

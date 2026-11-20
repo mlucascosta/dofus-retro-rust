@@ -60,6 +60,8 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | espelho, espelhado | flip, flipped |
 | estado do jogo | game state (`GameState`) |
 | feitiço | spell (`Spell`) |
+| luta, lutador, posicionamento, turno | fight (`FightState`), fighter (`Fighter`), placement (`FightPhase::Placement`), turn |
+| alcance, alcançáveis | range (`castable`), reachable cells (`reachable`) |
 | figura | sprite (`Sprite`, `SpriteId`) |
 | fila (de entrada) | queue |
 | folha (de quadros) | sheet (`FrameSheet`, módulo `sheet`) |
@@ -102,6 +104,18 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | tipo de ator | actor kind (`ActorKind`) |
 | vendedor | merchant |
 | zona (de feitiço) | zone (`Zone`, `ZoneShape`) |
+| molde (de tela), componente composto | template (`Layout`, módulo `template`), composite |
+| caminho (de componente no molde) | path (`Placed::path`) |
+| preenchimento (o que o jogo põe no componente) | fill (`Fill`, `Fills`) |
+| tabela de papéis | role table (módulo `ui_roles`, `ScreenTemplate`) |
+| peça parada (do molde) | static piece (`arte`) |
+| pele (de botão) | skin (`backgroundUp`) |
+| estilo | style (`Styles`, `estilos-1`) |
+| transformação de cor | color transform (`ColorTransform`, `Piece::tint`) |
+| efeito tocando (na cena) | active effect (`ActiveEffect`, módulo `effects`) |
+| janela (do jogo) | window (módulo `windows`, `Window`, `Kind`) |
+| apelido | nickname (`Screen::Nickname`, `ChooseNickname`) |
+| reserva (interface própria) | reserve |
 
 ## Opções de linha de comando
 
@@ -113,6 +127,7 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | `--pacote` | `--pack` |
 | `--sintetico` | `--synthetic` |
 | `--sem-janela`, `--captura` | `--headless`, `--capture` |
+| (novo) | `--shot`, `--map`, `--cell`, `--sprite`, `--fight`, `--time` (quadros sem servidor; desde 19/11 também `tela-entrada.png` e `tela-personagens.png` pela interface do pacote) |
 | `--andar`, `--tempo-por-celula` | `--walk`, `--time-per-cell` |
 | `--tempo`, `--espera`, `--host-do-login` | `--timeout`, `--wait`, `--use-login-host` |
 | `retro-conversor idioma, mapas, importar-mapas, documentos, indice, completude` | `retro-converter lang, maps, import-maps, docs, index, completeness` (os nomes antigos ainda funcionam) |

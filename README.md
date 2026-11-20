@@ -34,10 +34,10 @@
 | `crates/retro-protocol` | quadros nos dois sentidos, cifra da senha, ids tipados, mensagens de entrada/personagem/mapa/movimento | feito, testado |
 | `crates/retro-data` | leitor de SWF, executor do código dos arquivos de dados, idioma, mapa (decifração e células) e os leitores de todos os formatos de destino: PNG, folha de quadros (`folha-2`), sons, gráficos de mapa (peças de cada célula), efeitos, leiautes de tela, documentos, índice do pacote | feito, testado |
 | `crates/converter` | `retro-converter`: idioma → JSON, mapas → texto claro, documentos e tutoriais → JSON, índice do pacote de dados (`pacote.json`, com família e falhas) e tabela de completude | pronto; a arte e o som são convertidos pelos conversores da ferramentas externas |
-| `crates/retro-game` | núcleo sem janela: grade, caminho e visão (iguais ao servidor), cena (contrato de desenho), compositor por software, animação com eventos, atores, som (escolha), interface mínima, textos de jogador (`texts`), pacote sintético para testes | feito, testado com pacote sintético |
+| `crates/retro-game` | núcleo sem janela: grade, caminho e visão (iguais ao servidor), cena (contrato de desenho), compositor por software, animação com eventos, atores, som (escolha), luta, **interface desenhada pelo pacote** (moldes, arte do programa, estilos; tabela de papéis), efeitos de feitiço, janelas do jogo, reserva própria, textos de jogador (`texts`), pacote sintético para testes | feito, testado com pacote sintético |
 | `crates/headless-client` | binário que entra, lista, cria, escolhe, entra no mapa e anda (`--walk`); servidor falso para testes | feito; testado contra servidor falso |
 | `crates/client` | o jogo com janela: casca leve (winit + softbuffer) atrás da feature `window`, som (rodio) atrás de `sound` | compila aqui e para o Mac; na tela, só o autor |
-| `ESPECIFICACOES/` | glossário, protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes, mensagens de mapa, caminho e visão, cena e desenho, interface mínima | |
+| `ESPECIFICACOES/` | glossário, protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes, mensagens de mapa, caminho e visão, cena e desenho, interface mínima, luta, interface do pacote | |
 | `PORTE.md` | tudo o que falta, em ordem, com critério de pronto | |
 
 ## Como rodar
@@ -78,6 +78,59 @@ invariantes, escolha de sons; compilação para `aarch64-apple-darwin` (job `mac
 **Só o autor confere na tela**: arte real (posições, pintura das cores, direções das animações), moldes reais das
 telas, som de verdade, e o jogo contra o the reference. As regras ainda não conferidas estão marcadas "a conferir" no
 código e em `PORTE.md`.
+
+## Ver com a arte do jogo (sem servidor)
+
+O cliente grava quadros em PNG com o pacote de dados real, sem servidor e sem janela: um mapa com um personagem parado
+e, com `--fight`, dois quadros de luta (posicionamento, e um turno com o alcance de um feitiço mostrado).
+
+```sh
+export DOFUS_RETRO_DADOS=~/DofusDados
+cargo run --release -p client -- --shot ~/quadros --map 6825 --fight   # 6825: o mapa de entrada usado na prova C6
+# opcionais: --cell <célula do personagem> --sprite <figura, padrão 80> --time <ms do relógio>
+```
+
+Grava `tela-entrada.png` e `tela-personagens.png` (telas de entrada **pela interface do pacote**: moldes, arte do
+programa e estilos), `mapa-<n>.png` (mapa com a barra de jogo do pacote), `luta-<n>-posicionamento.png` e
+`luta-<n>-turno.png` (alcance de um feitiço e um efeito de feitiço tocando no monstro). Sem os moldes no pacote, cada tela
+cai na reserva própria (painéis lisos, fonte embutida). O que conferir e as diferenças já conhecidas:
+`ESPECIFICACOES/16-interface-do-pacote.md`.
+
+Para a interface do pacote, o pacote precisa da arte do programa com as peças dos moldes, dos moldes completos e dos
+estilos — ferramentas novas da ferramentas externas (19/11/2026), em `the data tools/ferramentas/`:
+
+```sh
+cd ~/the data tools/ferramentas
+python3 -I interface_completa.py interface_completa --cliente "<retroclient>" --pacote ~/DofusDados --ffdec <ffdec-cli.jar>
+java -Djava.awt.headless=true -Dapple.awt.UIElement=true -jar <ffdec.jar> -export script /tmp/scripts-loader "<retroclient>/loader.swf"
+python3 -I estilos.py /tmp/scripts-loader ~/DofusDados/interface/programa/loader/estilos.json
+# fontes do programa em atlas de glifos (texto com as fontes do jogo):
+java -Djava.awt.headless=true -Dapple.awt.UIElement=true -jar <ffdec.jar> -export font /tmp/fontes-loader "<retroclient>/loader.swf"
+python3 -I fontes.py /tmp/fontes-loader ~/DofusDados/interface/programa/loader/estilos.json ~/DofusDados/interface/programa/loader/fontes
+# conferir que os papéis acham componente nos moldes reais (só estrutura):
+cd ~/dofus-retro-rust && DOFUS_RETRO_DADOS=~/DofusDados cargo test -p retro-game --test real_templates -- --nocapture
+```
+
+`interface_completa.py` precisa de `moldes_completos.py` (mesma pasta) e do motor de conversão (`conversao/`, ao lado ou
+em `the data tools/ferramentas/conversao`). Os ícones de feitiço vêm do perfil `feiticos`
+(`feiticos/icons/<n>`).
+
+O que o pacote precisa ter para um mapa e uma figura: o mapa claro (`mapas/<n>_<data>.txt`), as folhas de gráficos de
+mapa (`graficos-de-mapa/`), a folha da figura (`figuras/80`) e, para o rótulo e os feitiços, o idioma (`idioma/`). Com
+o conversor deste repositório saem o idioma, os mapas e o índice:
+
+```sh
+cargo build --release -p converter
+./target/release/retro-converter lang "<cliente>/data/lang" ~/DofusDados
+./target/release/retro-converter maps "<cliente>/data/maps" "<servidor>/scripts/data" ~/DofusDados
+./target/release/retro-converter index "<cliente>" ~/DofusDados pt
+```
+
+As folhas (gráficos de mapa e figuras) saem dos conversores por perfil da ferramentas externas (perfis `graficos` e `figuras`,
+`ESPECIFICACOES/04` e `PORTE.md`). **Na cópia da ferramentas externas que esta máquina vê, `gerar_pacote_de_dados.sh` não aceita
+subconjunto** (roda todas as etapas, cada uma pulando o que já existe), ainda chama `retro-conversor`/`-p conversor`
+(nomes antigos) e não tem as etapas por perfil; a pasta `ferramentas/conversao/` citada no `PORTE.md` não está nesta
+cópia. O comando exato de cada perfil está no README de lá; não foi conferido aqui.
 
 ## Conversor (pacote de dados)
 

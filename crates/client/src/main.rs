@@ -22,6 +22,8 @@ struct Options {
     synthetic: bool,
     headless: Option<f64>,
     capture: Option<PathBuf>,
+    shot: Option<PathBuf>,
+    shot_options: retro_game::shot::ShotOptions,
 }
 
 fn read_options() -> Result<Options, String> {
@@ -35,6 +37,8 @@ fn read_options() -> Result<Options, String> {
         synthetic: false,
         headless: None,
         capture: None,
+        shot: None,
+        shot_options: retro_game::shot::ShotOptions { map: 0, cell: None, sprite: None, fight: false, now_ms: 0 },
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -49,6 +53,12 @@ fn read_options() -> Result<Options, String> {
             "--synthetic" => o.synthetic = true,
             "--headless" => o.headless = Some(value()?.parse().map_err(|_| texts::INVALID_SECONDS)?),
             "--capture" => o.capture = Some(value()?.into()),
+            "--shot" => o.shot = Some(value()?.into()),
+            "--map" => o.shot_options.map = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
+            "--cell" => o.shot_options.cell = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
+            "--sprite" => o.shot_options.sprite = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
+            "--time" => o.shot_options.now_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
+            "--fight" => o.shot_options.fight = true,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(texts::unknown_option(other)),
         }
@@ -65,6 +75,45 @@ fn player() -> Box<dyn SoundPlayer> {
         }
     }
     Box::new(SilentPlayer::default())
+}
+
+/// `--shot`: frames of a pack map (and fight) without server or window.
+fn shot(o: &Options, folder: &std::path::Path) -> ExitCode {
+    let Some(pack) = &o.pack else {
+        eprintln!("{}", texts::SHOT_NEEDS_PACK);
+        return ExitCode::from(2);
+    };
+    if o.shot_options.map == 0 {
+        eprintln!("{}", texts::SHOT_NEEDS_MAP);
+        return ExitCode::from(2);
+    }
+    let mut rec = match Resources::open(pack, "pt") {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{}", texts::data_pack_error(&pack.display().to_string(), &e));
+            return ExitCode::from(1);
+        }
+    };
+    let frames = match retro_game::shot::frames(&mut rec, &o.shot_options) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{}", texts::shot_error(&e));
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(folder) {
+        eprintln!("{}", texts::shot_error(&e));
+        return ExitCode::from(1);
+    }
+    for (name, img) in frames {
+        let file = folder.join(name);
+        if let Err(e) = std::fs::write(&file, retro_data::png::write(&img)) {
+            eprintln!("{}", texts::shot_error(&e));
+            return ExitCode::from(1);
+        }
+        println!("{}", texts::shot_written(&file.display().to_string()));
+    }
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
@@ -98,6 +147,9 @@ fn main() -> ExitCode {
         o.password = password;
         let pack = o.pack.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         println!("{}", texts::synthetic_world(&pack, &o.login));
+    }
+    if let Some(folder) = &o.shot {
+        return shot(&o, folder);
     }
     let resources = match &o.pack {
         Some(p) => match Resources::open(p, "pt") {

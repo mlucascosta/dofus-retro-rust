@@ -5,13 +5,18 @@
 //! - [`scene`]: the 2D drawing contract (ordered list of pieces); [`compositor`]: the scene in pixels, in software.
 //! - [`resources`]: the data pack opened on demand; [`animation`]: frames, events and directions.
 //! - [`actors`], [`state`]: actors on the map (sprites, mount, accessories, movement) and the game state.
+//! - [`fight`]: the fight on the client (C19): placement, turns, walking and casting checked before sending.
 //! - [`ui`]: login, servers, characters, creation and the game panel (C17, minimal C18).
 //! - [`texts`]: every player-facing text, in Brazilian Portuguese.
 //! - [`sound`]: choice of music, ambience and effects (C21), without playing.
+//! - [`shot`]: frames without server or window (map, fight), to check the drawing with the real pack.
 //! - [`synthetic`]: made-up data pack for tests and demos.
 pub mod actors;
 pub mod animation;
+pub mod character;
 pub mod compositor;
+pub mod effects;
+pub mod fight;
 pub mod font;
 pub mod grid;
 pub mod logical;
@@ -19,9 +24,14 @@ pub mod pathfinding;
 pub mod render2d;
 pub mod resources;
 pub mod scene;
+pub mod shot;
 pub mod sight;
 pub mod sound;
 pub mod state;
 pub mod synthetic;
+pub mod synthetic_ui;
+pub mod template;
 pub mod texts;
 pub mod ui;
+pub mod ui_roles;
+pub mod windows;

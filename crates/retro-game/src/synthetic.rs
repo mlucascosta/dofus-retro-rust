@@ -513,16 +513,6 @@ fn lang(folder: &Path, name: &str, variables: Value) -> std::io::Result<()> {
     std::fs::write(folder.join(format!("{name}_pt.json")), v.to_string())
 }
 
-fn layout(folder: &Path, screen: &str, components: Value) -> std::io::Result<()> {
-    let v = json!({"formato": "leiaute-1", "tela": screen, "quadros": 1, "componentes": components});
-    std::fs::write(folder.join(format!("UI_{screen}.json")), v.to_string())
-}
-
-fn component(name: &str, kind: &str, x: f64, y: f64, l: f64, a: f64) -> Value {
-    json!({"nome": name, "profundidade": 1, "tipo": kind, "simbolo": 0, "x": x, "y": y, "escala": [1, 1],
-           "caixa": [x, y, x + l, y + a], "largura": l, "altura": a})
-}
-
 /// Writes the whole synthetic pack into `root`.
 pub fn write_pack(root: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(root)?;
@@ -661,8 +651,12 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
         &folder,
         "spells",
         json!({"S": {
-        "1": {"n": "Golpe de Bloco", "d": "Bate com um bloco.", "b": 0, "c": 0, "o": 0, "t": 0},
-        "2": {"n": "Muro de Blocos", "d": "Ergue blocos.", "b": 0, "c": 0, "o": 0, "t": 0},
+        "1": {"n": "Golpe de Bloco", "d": "Bate com um bloco.", "b": 0, "c": 0, "o": 0, "t": 0,
+              "l1": [[[100, 5, 10, null, 0, 0, "", "1d6+4"]], null, 3, 1, 6, 0, 0, false, true, false, true, 0, 0, 0, 0,
+                     "Pa", [], [], 1, false, 1001]},
+        "2": {"n": "Muro de Blocos", "d": "Ergue blocos.", "b": 0, "c": 0, "o": 0, "t": 0,
+              "l1": [[[100, 1, 3, null, 0, 0, "", "1d3+0"]], null, 3, 1, 1, 0, 0, true, true, true, false, 0, 0, 0, 0,
+                     "Pa", [], [], 1, false, 1002]},
         "3": {"n": "Cubo Voador", "d": "Arremessa um cubo.", "b": 0, "c": 0, "o": 0, "t": 0}}}),
     )?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
@@ -692,44 +686,8 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
     std::fs::write(sounds.join("sons.json"), sounds_json.to_string())?;
     resource("musica/1", "musica", "sons/musicas/musica1.wav");
 
-    // synthetic layouts of the login screens
-    let templates = root.join("interface/programa/loader/moldes");
-    std::fs::create_dir_all(&templates)?;
-    layout(
-        &templates,
-        "Login",
-        json!([
-            component("conta", "texto_editavel", 271.0, 230.0, 200.0, 22.0),
-            component("senha", "texto_editavel", 271.0, 270.0, 200.0, 22.0),
-            component("entrar", "Button", 321.0, 310.0, 100.0, 26.0)
-        ]),
-    )?;
-    layout(
-        &templates,
-        "ServerList",
-        json!([
-            component("lista", "List", 221.0, 150.0, 300.0, 200.0),
-            component("entrar", "Button", 321.0, 370.0, 100.0, 26.0)
-        ]),
-    )?;
-    layout(
-        &templates,
-        "ChooseCharacter",
-        json!([
-            component("lista", "List", 221.0, 150.0, 300.0, 200.0),
-            component("entrar", "Button", 251.0, 370.0, 100.0, 26.0),
-            component("criar", "Button", 391.0, 370.0, 100.0, 26.0)
-        ]),
-    )?;
-    layout(
-        &templates,
-        "CreateCharacter",
-        json!([
-            component("nome", "texto_editavel", 271.0, 300.0, 200.0, 22.0),
-            component("classes", "List", 221.0, 120.0, 300.0, 160.0),
-            component("criar", "Button", 321.0, 340.0, 100.0, 26.0)
-        ]),
-    )?;
+    // UI: program art, screen templates, styles, spell icons and effects
+    crate::synthetic_ui::write(root)?;
 
     let index = json!({"formato": "pacote-1", "versao_do_jogo": "sintetico", "gerado_em": "", "recursos": resources});
     std::fs::write(root.join("pacote.json"), serde_json::to_string_pretty(&index).unwrap_or_default())

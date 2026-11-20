@@ -117,7 +117,7 @@ fn server_map_and_movement() {
 
 #[test]
 fn unknown_stay_raw() {
-    for t in ["XYZ", "GAS7", "cC+*#$p%i:?!", "SLo+", "GDX1"] {
+    for t in ["XYZ", "GAx7", "cC+*#$p%i:?!", "SLo+", "GDX1"] {
         assert_eq!(server_back(t), S::Unknown(t.into()));
     }
 }

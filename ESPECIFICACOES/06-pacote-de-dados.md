@@ -21,7 +21,8 @@ variável de ambiente `DOFUS_RETRO_DADOS`.
   graficos-de-mapa/fundos/<nome>/     folha-2                        (08)  clips/maps
   interface/clips/<...>/              folha-2 (+ efeito.json, fluxo.mp3) (10)
   interface/data/docs/swf/<n>/        folha-2 (imagens dos documentos)
-  interface/programa/<nome>/          folha-2 da arte do programa + moldes/UI_<tela>.json (10)
+  interface/programa/<nome>/          folha-2 da arte do programa + moldes/UI_<tela>.json e moldes/<composto>.json
+                                      + estilos.json (estilos-1) no loader (10, 16)
   documentos/<nome>.json, tutoriais/<nome>.json   documento-1      (10)
   sons/musicas/*.mp3, sons/efeitos/*.mp3, sons/sons.json          (07)
   _conversao/<perfil>.jsonl, <perfil>.log   registro dos conversores (retomada, falhas, medidas)

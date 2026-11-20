@@ -23,8 +23,40 @@ Destino: `interface/programa/loader/moldes/UI_<tela>.json`. Leitor: `retro_data:
 | `quadros` | quadros do molde (quase sempre 1) |
 | `componentes` | lista: `nome` (nome da instância, como o programa a chama; nulo se não tem), `profundidade`, `tipo` (nome exportado do símbolo — por exemplo o componente de botão, de lista, de janela — ou `clipe`, `forma`, `texto`, `texto_editavel`), `simbolo`, `x`, `y` (origem, em pixels), `escala` `[x, y]`, `caixa` `[x0, y0, x1, y1]` (área ocupada) ou nulo, `largura`, `altura` |
 
+Campos acrescentados em 19/11/2026 (moldes completos; leitores antigos os ignoram):
+
+| Campo | Conteúdo |
+|---|---|
+| `parametros` | valores que o código de criação do componente grava nele (lidos da estrutura do arquivo por um emulador mínimo do código de inicialização): nomes de pele (`backgroundUp`, `backgroundDown`, `background`), ícone (`icon`), estilo (`styleName`), rótulo (`label`, `text`), altura de linha (`rowHeight`), desenhista de célula (`cellRenderer`)... |
+| `tamanho` | `[largura, altura]` de um componente da biblioteca de interface: a caixa base do componente (o quadro de medida do seu primeiro quadro: 100 × 18 o botão, 100 × 20 o rótulo, 100 × 25 o campo de texto...) vezes a escala; nulo nos outros |
+| `escala`, `giro` | termos da matriz da colocação (`a`, `d` e `b`, `c`) |
+| `cor` | transformação de cor da colocação: `[mult r, g, b, a, soma r, g, b, a]` (mult 1 e soma 0 = igual; muitos retângulos de fundo são uma forma branca com mult 0 e a cor na soma) |
+| `arte` | nome da animação da folha do programa que desenha a peça (`simbolo-<n>`), nas peças paradas (formas, clipes sem nome exportado, textos fixos); nulo nos componentes |
+| `mascara_ate` | quando a peça é máscara: a última profundidade que ela recorta; nulo nas outras |
+
+Além dos `UI_*`, a pasta `moldes/` passa a ter o molde de cada **componente composto** (clipe exportado usado como
+componente, sem caixa de medida: `Rectangle`, `Heart`, `Chat`, `MouseShortcuts`, `ChooseCharacterSprite`...),
+recursivamente: 341 moldes, 3.619 componentes, 2.007 com parâmetros, 956 com transformação de cor (medido no
+`loader.swf` 1.39.8, 0,8 s). A folha do programa (`interface/programa/loader`) passa a ter também as peças paradas
+(`simbolo-<n>`) e as peles e ícones citados nos parâmetros, inclusive os `UI_*Icon` (509 alvos a mais).
+
+Ferramentas (ferramentas externas, novas em 19/11/2026, em `the data tools/ferramentas/`): `moldes_completos.py` (os
+moldes e a lista de arte), `interface_completa.py` (perfis `interface_completa` e `moldes_completos` por cima do motor
+de conversão, sem mudar os perfis existentes) e `estilos.py` (a tabela de estilos).
+
+## Estilos (`estilos-1`)
+
+`interface/programa/loader/estilos.json`: `{formato: "estilos-1", estilos: {<nome>: {<campo>: valor}}}`. A tabela de
+estilos é dado dentro do código do programa (objetos com nomes legíveis): fonte (`labelfont`), tamanho (`labelsize`),
+cor (`labelcolor`, `color`), alinhamento (`labelalign`, `align`), fundo (`bgcolor`, `backgroundcolor`,
+`backgroundalpha`), borda (`bordercolor`, `borderwidth`), título (`titlecolor`, `titleheight`, `titlestyle`), estilos
+de rótulo dos botões (`labelupstyle`, `labeldownstyle`), cores de lista (`cellselectedcolor`...). Cores em número RGB;
+−1 = nenhuma. Medido: 234 estilos com nome legível (dos 187 nomes citados nos moldes, `default`, `none` e alguns outros
+não estão na tabela: o motor usa o padrão). Leitor: `retro_data::layout::Styles`.
+
 O comportamento de cada tela (o que cada botão faz, como as listas se enchem) é código do programa e vira código do
-motor (`PORTE.md`, C17 a C20); o leiaute dá onde cada coisa fica e de que tipo é.
+motor (`PORTE.md`, C17 a C20); o leiaute dá onde cada coisa fica, de que tipo é e com que pele e estilo. Como o motor
+desenha uma tela a partir disso: `16-interface-do-pacote.md`.
 
 Medido no `loader.swf` do 1.39.8: 295 moldes, 3.264 componentes (2.067 com nome; 2.247 com tipo dado por nome
 exportado, 449 clipes, 550 formas, 18 textos), em 0,3 s.

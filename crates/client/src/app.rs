@@ -44,8 +44,9 @@ pub struct App {
 
 impl App {
     pub fn new(resources: Option<Resources>, login: String, player: Box<dyn SoundPlayer>) -> Self {
+        let mut resources = resources;
         App {
-            ui: Ui::new(resources.as_ref()),
+            ui: Ui::new(resources.as_mut()),
             game: GameState::new(0x5eed),
             resources,
             login,
@@ -79,6 +80,11 @@ impl App {
                         if let Err(e) = c.send(&m) {
                             self.notify(texts::network_error(&e));
                         }
+                    }
+                }
+                Request::Disconnect => {
+                    if let Some(c) = self.connection.take() {
+                        c.close();
                     }
                 }
                 Request::Game(Output::Send(m)) => queue.push_back(Request::Send(m)),

@@ -51,6 +51,7 @@ fn log_in_create_play_walk_change_map_and_talk() {
     let rec = Resources::open(&pack, "pt").unwrap();
     let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(Heard(sounds.clone())));
     assert!(app.ui.layout(Screen::Input).from_pack, "the synthetic pack layout was used");
+    assert_eq!(app.ui.layout(Screen::Input).template.map(|t| t.0), Some("UI_Login"), "drawn from the pack template");
     let mut t = 0u64;
 
     // login: wrong password first
@@ -81,7 +82,12 @@ fn log_in_create_play_walk_change_map_and_talk() {
     click_role(&mut app, Role::Create, 0);
     until(&mut app, &mut t, "character created", |a| a.ui.characters.iter().any(|p| p.name == "Quadrado"));
     let frame = app.frame().clone();
-    assert!(frame.rgba.chunks(4).any(|p| p == [90, 90, 130, 255]), "the selected row is highlighted");
+    let slot = app.ui.layout(Screen::Characters).widget(Role::Slot(0)).expect("character slot from the pack");
+    assert_eq!(
+        frame.point(slot.x as u32, (slot.y + slot.h / 2.0) as u32),
+        Some([255, 230, 140, 255]),
+        "the selected slot is framed"
+    );
 
     // play
     click_role(&mut app, Role::Enter, 0);
@@ -137,4 +143,33 @@ fn log_in_create_play_walk_change_map_and_talk() {
     until(&mut app, &mut t, "chat", |a| a.game.chat.iter().any(|l| l.text == "olá, blocos" && l.name == "Quadrado"));
     let _ = app.frame();
     let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn shot_writes_frames_without_server() {
+    let exe = env!("CARGO_BIN_EXE_client");
+    let pack = std::env::temp_dir().join(format!("cliente-quadros-pacote-{}", std::process::id()));
+    let out = std::env::temp_dir().join(format!("cliente-quadros-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let pack_arg = pack.display().to_string();
+    let out_arg = out.display().to_string();
+    let r = std::process::Command::new(exe)
+        .args(["--pack", &pack_arg, "--shot", &out_arg, "--map", "1001", "--fight"])
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(0), "{}", String::from_utf8_lossy(&r.stderr));
+    for name in [
+        "tela-entrada.png",
+        "tela-personagens.png",
+        "mapa-1001.png",
+        "luta-1001-posicionamento.png",
+        "luta-1001-turno.png",
+    ] {
+        let img = retro_data::png::read(&std::fs::read(out.join(name)).unwrap()).unwrap();
+        assert_eq!((img.width, img.height), (742, 556), "{name}");
+    }
+    let bad = std::process::Command::new(exe).args(["--pack", &pack_arg, "--shot", &out_arg]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(2), "--shot without --map");
+    let _ = std::fs::remove_dir_all(&pack);
+    let _ = std::fs::remove_dir_all(&out);
 }
