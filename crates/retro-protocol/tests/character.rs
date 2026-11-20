@@ -246,3 +246,70 @@ fn emote_messages() {
     assert_eq!(server_back("eD7|3"), S::Turned { actor: 7, direction: 3 });
     assert_eq!(server_back("eL7|0"), S::EmoteList { mask: 7, rest: "0".into() });
 }
+
+#[test]
+fn guild_messages() {
+    assert_eq!(client_back("gIG"), C::GuildInfo('G'));
+    assert_eq!(client_back("gIM"), C::GuildInfo('M'));
+    assert_eq!(client_back("gJRVizinho"), C::GuildInvite("Vizinho".into()));
+    assert_eq!(client_back("gJK7"), C::GuildAnswer { accept: true, inviter: 7 });
+    assert_eq!(client_back("gJE7"), C::GuildAnswer { accept: false, inviter: 7 });
+    assert_eq!(client_back("gKBloco Velho"), C::GuildKick("Bloco Velho".into()));
+    assert_eq!(
+        server_back("gSGuilda dos Blocos|1|0|1|16777215|1"),
+        S::GuildJoined { name: "Guilda dos Blocos".into(), rest: "1|0|1|16777215|1".into() }
+    );
+    assert_eq!(
+        server_back("gIG0|2|1000|1300|2000"),
+        S::GuildGeneral { valid: false, level: 2, experience: (1000, 1300, 2000) }
+    );
+    let S::GuildMembers(v) = server_back("gIM+7;Quadrado;1;10;1;0;0;1;1;0;0|801;Bloco Velho;30;10;2;0;0;1;0;0;72")
+    else {
+        panic!("gIM")
+    };
+    assert_eq!((v[0].id(), v[0].name(), v[0].rank(), v[0].connected()), (Some(7), "Quadrado", Some(1), true));
+    assert_eq!((v[1].level(), v[1].connected()), (Some(30), false));
+    assert_eq!(server_back("gJRVizinho"), S::GuildInviteSent("Vizinho".into()));
+    assert_eq!(
+        server_back("gJr7|Quadrado|Guilda dos Blocos"),
+        S::GuildInvited { inviter: 7, name: "Quadrado".into(), guild: "Guilda dos Blocos".into() }
+    );
+    assert_eq!(server_back("gJKaVizinho"), S::GuildInviteAccepted("aVizinho".into()));
+    assert_eq!(server_back("gJEu"), S::GuildInviteRefused("u".into()));
+    assert_eq!(
+        server_back("gKKQuadrado|Bloco Velho"),
+        S::GuildKicked { by: "Quadrado".into(), who: "Bloco Velho".into() }
+    );
+    assert_eq!(server_back("gKEa"), S::GuildKickRefused("a".into()));
+}
+
+#[test]
+fn skill_on_an_object() {
+    use retro_protocol::ids::CellId;
+    use retro_protocol::map::{SkillUse, ACTION_SKILL_USE};
+    let ask = C::UseSkill { cell: CellId(212), skill: 6 };
+    assert_eq!(ask.write(), "GA500212;6");
+    assert_eq!(client_back("GA500212;6"), ask);
+    assert_eq!(server_back("IQ7|2"), S::QuantityGained { actor: 7, quantity: 2 });
+    // the start of the use is a game action of its own kind: actor, then cell, time and maybe an animation
+    let S::GameAction { action, kind, fields } = server_back("GA0;501;7;212,4000") else { panic!("GA 501") };
+    assert_eq!((action, kind), (Some(0), ACTION_SKILL_USE));
+    let u = SkillUse::read(kind, &fields).unwrap();
+    assert_eq!(u, SkillUse { actor: 7, cell: CellId(212), duration_ms: 4000, animation: None });
+    assert_eq!(u.fields(), fields);
+    let with = SkillUse::read(501, &["7".into(), "212,11800,3".into()]).unwrap();
+    assert_eq!((with.duration_ms, with.animation), (11800, Some(3)));
+    assert_eq!(SkillUse::read(300, &fields), None);
+    assert_eq!(SkillUse::read(501, &["7".into(), "212".into()]), None);
+}
+
+#[test]
+fn workbench_messages() {
+    use retro_protocol::inventory::CraftResult;
+    assert_eq!(server_back("ECK3|2;7"), S::CraftStarted { kind: 3, slots: 2, skill: 7 });
+    assert_eq!(server_back("EcK;101"), S::CraftResult(CraftResult::Made(101)));
+    assert_eq!(server_back("EcEF"), S::CraftResult(CraftResult::Failed));
+    assert_eq!(server_back("EcEI"), S::CraftResult(CraftResult::Impossible));
+    // an exchange with a plain target is still an exchange
+    assert_eq!(server_back("ECK0|-2"), S::ExchangeStarted { kind: 0, target: Some(-2) });
+}

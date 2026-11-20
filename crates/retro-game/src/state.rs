@@ -12,7 +12,7 @@ use crate::sound::{SoundCommand, SoundDirector};
 use retro_data::destination::PlainMap;
 use retro_data::sound::map_track;
 use retro_data::typed_lang::SpellLevel;
-use retro_protocol::ids::{MapDate, MapId, MapKey};
+use retro_protocol::ids::{CellId, MapDate, MapId, MapKey};
 use retro_protocol::map::{ActorChange, InteractiveState, LearnedSpell, Stats};
 use retro_protocol::path::MovePath;
 use retro_protocol::{ClientMessage as C, ServerMessage as S};
@@ -45,6 +45,17 @@ pub struct ChatLine {
     pub text: String,
 }
 
+impl ChatLine {
+    /// The line as the chat box shows it; a notice of the game has no speaker.
+    pub fn shown(&self) -> String {
+        if self.name.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{}: {}", self.name, self.text)
+        }
+    }
+}
+
 pub struct GameState {
     pub now_ms: u64,
     pub me: Option<i64>,
@@ -53,11 +64,16 @@ pub struct GameState {
     pub objects: BTreeMap<u16, InteractiveState>,
     pub chat: Vec<ChatLine>,
     pub infos: Vec<String>,
+    /// How many of the notices already went to the chat box.
+    pub infos_shown: usize,
     pub stats: Option<Stats>,
     pub spells: Vec<LearnedSpell>,
     pub pods: Option<(i64, i64)>,
     /// What the character carries, by item number (`17-personagem.md`).
     pub items: BTreeMap<u32, retro_protocol::inventory::CarriedItem>,
+    /// The guild of the character, and the invitation to one that is open (`27-guilda.md`).
+    pub guild: Option<crate::dialog::Guild>,
+    pub guild_invite: Option<crate::dialog::GuildInvite>,
     /// Emotes the character knows (`25-emotes.md`); empty until the server says.
     pub emotes: Vec<u32>,
     /// Every emote of the lang (filled on map load; tests set it).
@@ -72,6 +88,14 @@ pub struct GameState {
     pub removing_friend: Option<(bool, String)>,
     /// The jobs of the character: level, experience and skills, by job number (`22-oficios.md`).
     pub jobs: BTreeMap<u32, crate::dialog::Job>,
+    /// What each interactive map graphic is: the name of the object and the skills it takes (`28-colheita.md`).
+    pub object_skills: BTreeMap<u32, (String, Vec<u32>)>,
+    /// Skill to ask for when the walk to the object ends: cell of the object and skill.
+    pub pending_skill: Option<(u16, u32)>,
+    /// The skill the character is using on an object now.
+    pub gathering: Option<crate::dialog::Gathering>,
+    /// The workbench that is open (`29-criacao.md`).
+    pub craft: Option<crate::dialog::Craft>,
     /// The bank of the account, while it is open (`21-banco.md`).
     pub bank: Option<crate::dialog::Bank>,
     /// The trade with another player: asked for, or open (`20-trocas.md`).
@@ -114,10 +138,13 @@ impl GameState {
             objects: BTreeMap::new(),
             chat: Vec::new(),
             infos: Vec::new(),
+            infos_shown: 0,
             stats: None,
             spells: Vec::new(),
             pods: None,
             items: BTreeMap::new(),
+            guild: None,
+            guild_invite: None,
             emotes: Vec::new(),
             all_emotes: Vec::new(),
             party: None,
@@ -130,6 +157,10 @@ impl GameState {
             trade: None,
             quests: Vec::new(),
             quest_status: BTreeMap::new(),
+            object_skills: BTreeMap::new(),
+            pending_skill: None,
+            gathering: None,
+            craft: None,
             npc_menu: None,
             shop: None,
             npc_actions: BTreeMap::new(),
@@ -153,6 +184,7 @@ impl GameState {
     /// One server message.
     pub fn apply(&mut self, m: &S) -> Vec<Output> {
         let mut out = Vec::new();
+        self.show_notices();
         if let S::FightJoined(j) = m {
             self.fight = Some(FightState::new(j.clone(), self.me.unwrap_or_default()));
             self.shown_path.clear();
@@ -183,13 +215,58 @@ impl GameState {
                 ));
             }
         }
+        if let S::GameAction { action, kind, fields } = m {
+            if let Some(u) = retro_protocol::map::SkillUse::read(*kind, fields).filter(|u| Some(u.actor) == self.me) {
+                self.gathering = Some(crate::dialog::Gathering {
+                    cell: u.cell.0,
+                    action: action.unwrap_or(0),
+                    until_ms: self.now_ms + u.duration_ms,
+                });
+                let name = self.object_at(i32::from(u.cell.0)).map(|(n, _)| n.clone()).unwrap_or_default();
+                self.infos.push(crate::texts::skill_started(&name, u.duration_ms));
+            }
+        }
         match m {
+            S::QuantityGained { actor, quantity } if Some(*actor) == self.me => {
+                self.infos.push(crate::texts::quantity_gained(*quantity));
+            }
             S::SelectedCharacter(p) => {
                 self.me = Some(p.id.0);
                 self.level = p.level;
                 let list = retro_protocol::inventory::CarriedItem::read_list(&p.inventory).unwrap_or_default();
                 self.items = list.into_iter().map(|i| (i.id, i)).collect();
             }
+            S::GuildJoined { name, .. } => {
+                self.guild_invite = None;
+                self.guild.get_or_insert_with(Default::default).name = name.clone();
+            }
+            S::GuildGeneral { level, experience, .. } => {
+                if let Some(g) = &mut self.guild {
+                    g.level = *level;
+                    g.experience = *experience;
+                }
+            }
+            S::GuildMembers(v) => {
+                if let Some(g) = &mut self.guild {
+                    g.members = v.clone();
+                }
+            }
+            S::GuildInvited { inviter, name, guild } => {
+                self.guild_invite =
+                    Some(crate::dialog::GuildInvite { inviter: *inviter, name: name.clone(), guild: guild.clone() });
+            }
+            S::GuildInviteRefused(reason) => {
+                self.guild_invite = None;
+                self.infos.push(crate::texts::guild_refused(reason));
+            }
+            S::GuildKicked { who, .. } => {
+                if self.own_actor().is_some_and(|a| a.name == *who) {
+                    self.guild = None;
+                } else if let Some(g) = &mut self.guild {
+                    g.members.retain(|m| m.name() != who);
+                }
+            }
+            S::GuildKickRefused(reason) => self.infos.push(crate::texts::guild_refused(reason)),
             S::EmoteList { mask, .. } => {
                 self.emotes = (1..=64u32).filter(|n| mask & (1 << (n - 1)) != 0).collect();
             }
@@ -285,6 +362,38 @@ impl GameState {
                 }
             }
             S::ExchangeEnded(_) if self.bank.is_some() => self.bank = None,
+            S::CraftStarted { slots, skill, .. } => {
+                self.craft = Some(crate::dialog::Craft {
+                    skill: *skill,
+                    slots: *slots,
+                    ingredients: Vec::new(),
+                    made: None,
+                    last: None,
+                });
+            }
+            S::TradeItem { mine, item } if self.craft.is_some() && self.trade.is_none() => {
+                if let Some(c) = &mut self.craft {
+                    if *mine {
+                        c.ingredients.retain(|x| x.item != item.item);
+                        if item.add {
+                            c.ingredients.push(item.clone());
+                        }
+                    } else if item.add {
+                        c.made = Some(item.clone());
+                    }
+                }
+            }
+            S::CraftResult(r) => {
+                if let Some(c) = &mut self.craft {
+                    c.last = Some(*r);
+                    // an attempt that ran uses the ingredients up, made or not
+                    if *r != retro_protocol::inventory::CraftResult::Impossible {
+                        c.ingredients.clear();
+                    }
+                }
+                self.infos.push(crate::texts::craft_notice(*r).to_owned());
+            }
+            S::ExchangeEnded(_) if self.craft.is_some() => self.craft = None,
             S::ExchangeAsked { from, to, kind } if *kind == retro_protocol::inventory::EXCHANGE_PLAYER => {
                 let me = self.me.unwrap_or_default();
                 let partner = if *from == me { *to } else { *from };
@@ -433,6 +542,17 @@ impl GameState {
         self.shop = None;
         self.trade = None;
         self.bank = None;
+        self.pending_skill = None;
+        self.gathering = None;
+        self.craft = None;
+        if self.object_skills.is_empty() {
+            let o = &rec.lang.objects;
+            self.object_skills = o
+                .by_graphic
+                .iter()
+                .filter_map(|(g, id)| o.objects.get(id).map(|x| (*g, (x.name.clone(), x.skills.clone()))))
+                .collect();
+        }
         if self.all_emotes.is_empty() {
             self.all_emotes = rec.lang.emotes.keys().copied().collect();
         }
@@ -458,6 +578,7 @@ impl GameState {
     /// Advances the clock to `now_ms`: movements, animations, sound events and the end notice of my movement.
     pub fn advance(&mut self, rec: &mut Resources, now_ms: u64) -> Vec<Output> {
         self.now_ms = now_ms.max(self.now_ms);
+        self.show_notices();
         let mut out = crate::effects::advance(&mut self.effects, rec, &mut self.sound, self.now_ms);
         let Some(map) = &self.map else { return out };
         for a in self.actors.values_mut() {
@@ -474,8 +595,17 @@ impl GameState {
                     self.my_movement = None;
                     self.shown_path.clear();
                     out.push(Output::Send(C::ActionFinished(action)));
+                    // the walk was towards an object: now the skill is asked for
+                    if let Some((cell, skill)) = self.pending_skill.take() {
+                        out.push(Output::Send(C::UseSkill { cell: CellId(cell), skill }));
+                    }
                 }
             }
+        }
+        // the time of the skill in use is over: the server is told, and answers with what came of it
+        if let Some(g) = self.gathering.as_ref().filter(|g| g.until_ms <= self.now_ms) {
+            out.push(Output::Send(C::ActionFinished(g.action)));
+            self.gathering = None;
         }
         out.extend(self.sound.advance(rec, self.now_ms).into_iter().map(Output::Sound));
         out
@@ -526,15 +656,38 @@ impl GameState {
         });
         if let Some(other) = other {
             use crate::dialog::action;
-            let actions = vec![action::PLAYER_TRADE, action::PLAYER_PARTY, action::PLAYER_FRIEND, action::PLAYER_ENEMY];
+            let mut actions =
+                vec![action::PLAYER_TRADE, action::PLAYER_PARTY, action::PLAYER_FRIEND, action::PLAYER_ENEMY];
+            // someone in a guild can invite to it
+            if self.guild.is_some() {
+                actions.push(action::PLAYER_GUILD);
+            }
             self.npc_menu = Some(crate::dialog::NpcMenu { npc: other.id, cell, actions });
             return vec![];
         }
         let (Some(map), Some(me)) = (&self.map, self.own_actor()) else { return vec![] };
-        if me.movement.is_some() || self.my_movement.is_some() {
+        if me.movement.is_some() || self.my_movement.is_some() || self.gathering.is_some() {
             return vec![];
         }
         let from = me.cell;
+        self.pending_skill = None;
+        // a click on an object the character has a skill for: goes next to it and uses the skill
+        if let Some(skill) = self.usable_skill(cell) {
+            let target = CellId(cell as u16);
+            if map.grid.distance(from, cell) <= 1 {
+                return vec![Output::Send(C::UseSkill { cell: target, skill })];
+            }
+            let best = (0..map.grid.cells.len() as i32)
+                .filter(|c| map.grid.distance(*c, cell) == 1 && map.grid.walkable(*c, false))
+                .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
+                .filter(|p| !p.is_empty())
+                .min_by_key(Vec::len);
+            let Some(steps) = best else { return vec![] };
+            let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
+            self.shown_path = steps;
+            self.pending_skill = Some((target.0, skill));
+            return vec![Output::Send(C::RequestMove(path))];
+        }
         let Some(cell) = find_path(&map.grid, from, cell, &PathOptions::default()) else { return vec![] };
         if cell.is_empty() {
             return vec![];
@@ -542,6 +695,33 @@ impl GameState {
         let Some(path) = compress(&map.grid, from, &cell, false) else { return vec![] };
         self.shown_path = cell;
         vec![Output::Send(C::RequestMove(path))]
+    }
+
+    /// Puts the notices of the game that are not there yet in the chat box, as lines nobody said.
+    pub fn show_notices(&mut self) {
+        let from = self.infos_shown.min(self.infos.len());
+        self.chat.extend(self.infos[from..].iter().map(|t| ChatLine { name: String::new(), text: t.clone() }));
+        self.infos_shown = self.infos.len();
+    }
+
+    /// The interactive object of a cell: its name and the skills it takes.
+    pub fn object_at(&self, cell: i32) -> Option<&(String, Vec<u32>)> {
+        let c = self.map.as_ref()?.plain.cells.get(usize::try_from(cell).ok()?)?;
+        self.object_skills.get(&u32::from(c.fields().object2))
+    }
+
+    /// The skill the character can use on the object of the cell now: the object is ready and one of the skills it
+    /// takes is among the ones of the jobs of the character.
+    pub fn usable_skill(&self, cell: i32) -> Option<u32> {
+        let (_, skills) = self.object_at(cell)?;
+        let ready = u16::try_from(cell)
+            .ok()
+            .and_then(|c| self.objects.get(&c))
+            .is_none_or(|o| o.state == retro_protocol::map::object_state::READY && o.interactive != Some(false));
+        if !ready {
+            return None;
+        }
+        skills.iter().copied().find(|s| self.jobs.values().any(|j| j.skills.iter().any(|k| k.skill == *s)))
     }
 
     /// The player clicked a map point (original client pixels, map origin at 0, 0).

@@ -7,7 +7,8 @@ use crate::error::ProtocolError;
 use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
 use crate::ids::*;
 use crate::inventory::{
-    CarriedItem, FriendEntry, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus, ShopOffer, TradeItem,
+    CarriedItem, CraftResult, FriendEntry, GuildMember, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus,
+    ShopOffer, TradeItem,
 };
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::path::MovePath;
@@ -234,6 +235,38 @@ pub enum ServerMessage {
         ready: bool,
         player: i64,
     },
+    /// `gS<name>|<emblem>|<rights>`: the character is in this guild (the emblem is four fields, the rights one).
+    GuildJoined {
+        name: String,
+        rest: String,
+    },
+    /// `gIG<enough members>|<level>|<floor>|<experience>|<ceiling>`: the guild in general.
+    GuildGeneral {
+        valid: bool,
+        level: u32,
+        experience: (i64, i64, i64),
+    },
+    /// `gIM+<member>|...`: the members.
+    GuildMembers(Vec<GuildMember>),
+    /// `gJR<name>`: the invitation was sent to that player.
+    GuildInviteSent(String),
+    /// `gJr<who invited>|<their name>|<guild>`: someone invites the character to a guild.
+    GuildInvited {
+        inviter: i64,
+        name: String,
+        guild: String,
+    },
+    /// `gJK<detail>`: the invitation was accepted (`a<name>`: that player joined; `j`: the character joined).
+    GuildInviteAccepted(String),
+    /// `gJE<reason>`: the invitation failed or was refused.
+    GuildInviteRefused(String),
+    /// `gKK<who did it>|<who left>`: a member is out of the guild.
+    GuildKicked {
+        by: String,
+        who: String,
+    },
+    /// `gKE<reason>`: nobody left.
+    GuildKickRefused(String),
     /// `eUK<actor>|<emote>`: that actor does the emote (0: it stops the pose it was holding).
     EmoteUsed {
         actor: i64,
@@ -318,6 +351,14 @@ pub enum ServerMessage {
         kind: u8,
         target: Option<i64>,
     },
+    /// `ECK<kind>|<slots>;<skill>`: a workbench opened (kind 3): how many ingredients fit and the skill in use.
+    CraftStarted {
+        kind: u8,
+        slots: u32,
+        skill: u32,
+    },
+    /// `Ec<result>`: what came of a crafting attempt.
+    CraftResult(CraftResult),
     /// `ERE<reason>`: the exchange did not start.
     ExchangeRefused(String),
     /// `EL<offer>|...` while a shop is open: what the NPC sells. (Other exchanges use `EL` for their own lists; a
@@ -362,6 +403,11 @@ pub enum ServerMessage {
     ItemsChanged(Vec<CarriedItem>),
     /// `OR<item>`: the item left the character.
     ItemRemoved(u32),
+    /// `IQ<actor>|<quantity>`: the actor just got this many of something (shown over its head).
+    QuantityGained {
+        actor: i64,
+        quantity: u32,
+    },
     /// `OQ<item>|<quantity>`: how many of the item are left.
     ItemQuantity {
         id: u32,
@@ -403,7 +449,33 @@ impl ServerMessage {
     /// The character messages (`17-personagem.md`); none when the line is not one of them or is malformed.
     fn read_character(t: &str) -> Option<Self> {
         use ServerMessage as M;
-        if let Some(r) = t.strip_prefix("eUK") {
+        if let Some(r) = t.strip_prefix("gS") {
+            let (name, rest) = r.split_once('|')?;
+            Some(M::GuildJoined { name: name.to_owned(), rest: rest.to_owned() })
+        } else if let Some(r) = t.strip_prefix("gIG") {
+            let n: Vec<&str> = r.split('|').collect();
+            let [valid, level, floor, xp, ceiling] = n[..] else { return None };
+            let experience = (floor.parse().ok()?, xp.parse().ok()?, ceiling.parse().ok()?);
+            Some(M::GuildGeneral { valid: valid == "1", level: level.parse().ok()?, experience })
+        } else if let Some(r) = t.strip_prefix("gIM+") {
+            let v: Option<Vec<GuildMember>> = r.split('|').filter(|m| !m.is_empty()).map(GuildMember::read).collect();
+            Some(M::GuildMembers(v?))
+        } else if let Some(r) = t.strip_prefix("gJR") {
+            Some(M::GuildInviteSent(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gJr") {
+            let mut c = r.splitn(3, '|');
+            let (inviter, name, guild) = (c.next()?.parse().ok()?, c.next()?.to_owned(), c.next()?.to_owned());
+            Some(M::GuildInvited { inviter, name, guild })
+        } else if let Some(r) = t.strip_prefix("gJK") {
+            Some(M::GuildInviteAccepted(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gJE") {
+            Some(M::GuildInviteRefused(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gKK") {
+            let (by, who) = r.split_once('|')?;
+            Some(M::GuildKicked { by: by.to_owned(), who: who.to_owned() })
+        } else if let Some(r) = t.strip_prefix("gKE") {
+            Some(M::GuildKickRefused(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("eUK") {
             let (actor, emote) = r.split_once('|')?;
             Some(M::EmoteUsed { actor: actor.parse().ok()?, emote: emote.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("eD") {
@@ -468,11 +540,20 @@ impl ServerMessage {
             Some(M::QuestStatus(QuestStatus::read(r)?))
         } else if let Some(r) = t.strip_prefix("ECK") {
             let (kind, target) = r.split_once('|').map_or((r, None), |(k, x)| (k, Some(x)));
+            if let Some((slots, skill)) = target.and_then(|x| x.split_once(';')) {
+                return Some(M::CraftStarted {
+                    kind: kind.parse().ok()?,
+                    slots: slots.parse().ok()?,
+                    skill: skill.parse().ok()?,
+                });
+            }
             let target = match target {
                 Some(x) => Some(x.parse().ok()?),
                 None => None,
             };
             Some(M::ExchangeStarted { kind: kind.parse().ok()?, target })
+        } else if let Some(r) = t.strip_prefix("Ec") {
+            Some(M::CraftResult(CraftResult::read(r)?))
         } else if let Some(r) = t.strip_prefix("ERE") {
             Some(M::ExchangeRefused(r.to_owned()))
         } else if t == "EBK" {
@@ -531,6 +612,9 @@ impl ServerMessage {
             Some(M::ItemDestroyRefused)
         } else if let Some(r) = t.strip_prefix("OR") {
             Some(M::ItemRemoved(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("IQ") {
+            let (actor, quantity) = r.split_once('|')?;
+            Some(M::QuantityGained { actor: actor.parse().ok()?, quantity: quantity.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("OQ") {
             let (id, quantity) = r.split_once('|')?;
             Some(M::ItemQuantity { id: id.parse().ok()?, quantity: quantity.parse().ok()? })
@@ -848,6 +932,17 @@ impl ServerMessage {
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
             M::TradeReady { ready, player } => format!("EK{}{player}", u8::from(*ready)),
+            M::GuildJoined { name, rest } => format!("gS{name}|{rest}"),
+            M::GuildGeneral { valid, level, experience: (a, b, c) } => {
+                format!("gIG{}|{level}|{a}|{b}|{c}", u8::from(*valid))
+            }
+            M::GuildMembers(v) => format!("gIM+{}", v.iter().map(GuildMember::write).collect::<Vec<_>>().join("|")),
+            M::GuildInviteSent(name) => format!("gJR{name}"),
+            M::GuildInvited { inviter, name, guild } => format!("gJr{inviter}|{name}|{guild}"),
+            M::GuildInviteAccepted(d) => format!("gJK{d}"),
+            M::GuildInviteRefused(r) => format!("gJE{r}"),
+            M::GuildKicked { by, who } => format!("gKK{by}|{who}"),
+            M::GuildKickRefused(r) => format!("gKE{r}"),
             M::EmoteUsed { actor, emote } => format!("eUK{actor}|{emote}"),
             M::Turned { actor, direction } => format!("eD{actor}|{direction}"),
             M::EmoteList { mask, rest } => format!("eL{mask}|{rest}"),
@@ -886,6 +981,8 @@ impl ServerMessage {
             M::QuestStatus(q) => format!("QS{}", q.write()),
             M::ExchangeStarted { kind, target: Some(x) } => format!("ECK{kind}|{x}"),
             M::ExchangeStarted { kind, target: None } => format!("ECK{kind}"),
+            M::CraftStarted { kind, slots, skill } => format!("ECK{kind}|{slots};{skill}"),
+            M::CraftResult(r) => format!("Ec{}", r.write()),
             M::ExchangeRefused(r) => format!("ERE{r}"),
             M::ShopOffers(v) => format!("EL{}", v.iter().map(ShopOffer::write).collect::<Vec<_>>().join("|")),
             M::BuyAccepted => "EBK".to_owned(),
@@ -914,6 +1011,7 @@ impl ServerMessage {
             M::ItemsAdded(v) => format!("OAKO{}", CarriedItem::write_list(v)),
             M::ItemsChanged(v) => format!("OCO{}", CarriedItem::write_list(v)),
             M::ItemRemoved(id) => format!("OR{id}"),
+            M::QuantityGained { actor, quantity } => format!("IQ{actor}|{quantity}"),
             M::ItemQuantity { id, quantity } => format!("OQ{id}|{quantity}"),
             M::ItemMoved { id, position } => {
                 format!("OM{id}|{}", position.map(|p| p.to_string()).unwrap_or_default())

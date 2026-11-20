@@ -38,6 +38,8 @@ fn map_and_fight_frames() {
             "janela-atributos.png",
             "janela-feiticos.png",
             "janela-inventario.png",
+            "guilda.png",
+            "mapa-do-mundo.png",
             "emote-sentado.png",
             "grupo.png",
             "amigos.png",
@@ -46,7 +48,9 @@ fn map_and_fight_frames() {
             "dialogo.png",
             "loja.png",
             "troca.png",
-            "banco.png"
+            "banco.png",
+            "colheita.png",
+            "bancada.png"
         ]
     );
     assert!(f.iter().all(|(_, i)| (i.width, i.height) == (742, 556)));

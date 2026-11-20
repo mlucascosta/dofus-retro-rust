@@ -391,6 +391,7 @@ pub fn maps() -> Vec<SyntheticMap> {
     let mut out = Vec::new();
     for (k, &id) in MAPS.iter().enumerate() {
         let mut cells = Vec::with_capacity(n);
+        let mut bench = false;
         for i in 0..n {
             let (line, column) = row_and_column(i, w);
             let edge = line == 0 || line == 2 * h - 2 || (line % 2 == 0 && (column == 0 || column == w - 1));
@@ -409,7 +410,13 @@ pub fn maps() -> Vec<SyntheticMap> {
                 c.movement = 0;
                 c.line_of_sight = false;
             } else if !edge && seed == 11 {
-                c.object1 = 11; // stone
+                // the first stone of the upper half is a workbench: same look, on the interactive layer
+                if !bench && line > 4 && line < 14 && column > 1 && column < w - 2 {
+                    c.object2 = 13;
+                    bench = true;
+                } else {
+                    c.object1 = 11; // stone
+                }
                 c.movement = 0;
             } else if !edge && seed == 17 {
                 c.object1 = 12; // flower
@@ -590,6 +597,7 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
         &[
             AnimationBuilder::new("10", (22.0, 64.0), vec![tree()]).with("numero", number(10)),
             AnimationBuilder::new("11", (15.0, 16.0), vec![stone()]).with("numero", number(11)),
+            AnimationBuilder::new("13", (15.0, 16.0), vec![stone()]).with("numero", number(13)),
             AnimationBuilder::new("12", (8.0, 18.0), (0..4).map(flower).collect())
                 .with("numero", number(12))
                 .with("aleatorio", json!(true)),
@@ -689,8 +697,16 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
     lang(
         &folder,
         "skills",
-        json!({"SK": {"6": {"d": "Cortar bloco", "j": 2, "io": 1}, "7": {"d": "Montar bloco", "j": 2, "io": 2}}}),
+        json!({"SK": {"6": {"d": "Cortar bloco", "j": 2, "io": 1},
+            "7": {"d": "Montar bloco", "j": 2, "io": 2, "cl": [101]}}}),
     )?;
+    lang(
+        &folder,
+        "interactiveobjects",
+        json!({"IO": {"d": {"1": {"n": "Árvore de Blocos", "sk": [6], "t": 1},
+            "2": {"n": "Bancada de Blocos", "sk": [7], "t": 2}}, "g": {"10": 1, "13": 2}}}),
+    )?;
+    lang(&folder, "crafts", json!({"CR": {"101": [[100, 2]]}}))?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
 
     // sounds

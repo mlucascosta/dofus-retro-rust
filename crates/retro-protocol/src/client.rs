@@ -66,6 +66,11 @@ pub enum ClientMessage {
     RequestMove(MovePath),
     /// `GKK<action>`: the action finished on the client (end of the walk animation).
     ActionFinished(u32),
+    /// `GA500<cell>;<skill>`: asks to use a skill on the interactive object of the cell.
+    UseSkill {
+        cell: CellId,
+        skill: u32,
+    },
     /// `GKE<action>|<cell>`: the action was interrupted on the cell.
     ActionInterrupted {
         action: u32,
@@ -96,6 +101,17 @@ pub enum ClientMessage {
     },
     /// `DV`: leaves the dialog.
     DialogEnd,
+    /// `gI<what>`: asks for a part of the guild (`G` general, `M` members).
+    GuildInfo(char),
+    /// `gJR<name>`: invites the player with this character name to the guild.
+    GuildInvite(String),
+    /// `gJK<who invited>` / `gJE<who invited>`: accepts or refuses the invitation of that player.
+    GuildAnswer {
+        accept: bool,
+        inviter: i64,
+    },
+    /// `gK<name>`: takes that member out of the guild; with the own name, leaves it.
+    GuildKick(String),
     /// `eU<emote>`: does an emote (the same one again undoes a held pose).
     UseEmote(u32),
     /// `eD<direction>`: turns the character (0 to 7).
@@ -194,7 +210,19 @@ impl ClientMessage {
             let (a, b) = r.split_once('|')?;
             Some((a.parse().ok()?, b.to_owned()))
         };
-        if let Some(r) = t.strip_prefix("eU") {
+        if let Some(r) = t.strip_prefix("gI") {
+            let mut c = r.chars();
+            match (c.next(), c.next()) {
+                (Some(what), None) => Some(M::GuildInfo(what)),
+                _ => None,
+            }
+        } else if let Some(r) = t.strip_prefix("gJR") {
+            Some(M::GuildInvite(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gJK").or_else(|| t.strip_prefix("gJE")) {
+            Some(M::GuildAnswer { accept: t.starts_with("gJK"), inviter: r.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("gK") {
+            Some(M::GuildKick(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("eU") {
             Some(M::UseEmote(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("eD") {
             Some(M::Turn(r.parse().ok().filter(|d| *d < 8)?))
@@ -335,6 +363,9 @@ impl ClientMessage {
             m
         } else if t == "Gt" {
             M::PassTurn
+        } else if let Some(r) = t.strip_prefix("GA500") {
+            let (c, k) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA500 without skill"))?;
+            M::UseSkill { cell: num(t, c, "cell")?, skill: num(t, k, "skill")? }
         } else if let Some(r) = t.strip_prefix("GA300") {
             let (f, c) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA300 without cell"))?;
             M::CastSpell { spell: num(t, f, "spell")?, cell: num(t, c, "cell")? }
@@ -373,11 +404,16 @@ impl ClientMessage {
             M::RequestMapContent => "GI".to_owned(),
             M::RequestMove(c) => format!("GA001{c}"),
             M::ActionFinished(a) => format!("GKK{a}"),
+            M::UseSkill { cell, skill } => format!("GA500{cell};{skill}"),
             M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
             M::Speak { channel, text } => format!("BM{channel}|{text}|"),
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),
+            M::GuildInfo(what) => format!("gI{what}"),
+            M::GuildInvite(name) => format!("gJR{name}"),
+            M::GuildAnswer { accept, inviter } => format!("gJ{}{inviter}", if *accept { 'K' } else { 'E' }),
+            M::GuildKick(name) => format!("gK{name}"),
             M::UseEmote(e) => format!("eU{e}"),
             M::Turn(d) => format!("eD{d}"),
             M::PartyInvite(name) => format!("PI{name}"),

@@ -27,12 +27,16 @@ pub enum Kind {
     Trade,
     /// The bank of the account (opens when the server starts the exchange).
     Bank,
+    /// A workbench (opens when the server answers a crafting skill).
+    Craft,
     /// The jobs of the character (opens from the stats window).
     Jobs,
     /// The group: the open invitation, or the members (opens with the invitation).
     Party,
     /// Emotes and turning (opens with a click on the own character).
     Emotes,
+    /// The guild: the invitation, or the guild and its members.
+    Guild,
 }
 
 impl Kind {
@@ -48,9 +52,11 @@ impl Kind {
             Kind::Shop => "UI_NpcShop",
             Kind::Trade => "UI_Exchange",
             Kind::Bank => "UI_Storage",
+            Kind::Craft => "UI_Craft",
             Kind::Jobs => "UI_StatsJob",
             Kind::Party => "UI_Party",
             Kind::Emotes => "UI_Emotes",
+            Kind::Guild => "UI_Guild",
         }
     }
 
@@ -65,9 +71,11 @@ impl Kind {
             Kind::Shop => texts::SHOP_TITLE,
             Kind::Trade => texts::TRADE,
             Kind::Bank => texts::BANK_TITLE,
+            Kind::Craft => texts::CRAFT_TITLE,
             Kind::Jobs => texts::MY_JOBS,
             Kind::Party => texts::PARTY_TITLE,
             Kind::Emotes => texts::EMOTES_TITLE,
+            Kind::Guild => texts::GUILD_TITLE,
         }
     }
 }
@@ -101,12 +109,14 @@ pub struct Window {
 pub const ACTION_COLUMN: f32 = 80.0;
 
 impl Window {
-    pub fn open(kind: Kind, _game: &mut GameState) -> (Window, Vec<Request>) {
+    pub fn open(kind: Kind, game: &mut GameState) -> (Window, Vec<Request>) {
         // the quest window asks for the list every time it opens
         use retro_protocol::ClientMessage as C;
         let ask = match kind {
             Kind::Quests => vec![C::QuestList],
             // the friends window asks for both lists every time it opens
+            // the guild window asks for the guild in general and its members
+            Kind::Guild if game.guild.is_some() => vec![C::GuildInfo('G'), C::GuildInfo('M')],
             Kind::Friends => vec![C::FriendList { enemy: false }, C::FriendList { enemy: true }],
             _ => vec![],
         };
@@ -167,7 +177,7 @@ impl Window {
             Event::Click { x, y } if *x >= x0 && *y >= y0 && *x < x0 + w && *y < y0 + h => {
                 // close box, top right (leaving a shop tells the server)
                 if *x > x0 + w - 20.0 && *y < y0 + 20.0 {
-                    let leave = matches!(self.kind, Kind::Shop | Kind::Trade | Kind::Bank)
+                    let leave = matches!(self.kind, Kind::Shop | Kind::Trade | Kind::Bank | Kind::Craft)
                         .then_some(Request::Send(retro_protocol::ClientMessage::ExchangeLeave));
                     return Some(WindowOutput { open: None, close: true, requests: leave.into_iter().collect() });
                 }

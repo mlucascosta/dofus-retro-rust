@@ -36,7 +36,7 @@ fn synthetic_pack_opens_with_real_readers() {
     let mount = FrameSheet::open(&root.join("figuras/20")).unwrap();
     assert!(mount.animation("walkS_Front").is_some() && mount.animation("walkS_Back").is_some());
     let g = MapGraphics::open(&root).unwrap();
-    assert_eq!(g.count(), 7);
+    assert_eq!(g.count(), 8);
     let sounds = SoundIndex::read(&std::fs::read_to_string(root.join("sons/sons.json")).unwrap()).unwrap();
     assert_eq!(sounds.music(1).unwrap().file.as_deref(), Some("sons/musicas/musica1.wav"));
     for m in synthetic::maps() {

@@ -11,8 +11,8 @@ use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnStat
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::*;
 use retro_protocol::inventory::{
-    CarriedItem, FriendEntry, JobProgress, JobSkill, JobSkills, PartyMember, QuestEntry, QuestStatus, ShopOffer,
-    TradeItem,
+    CarriedItem, FriendEntry, GuildMember, JobProgress, JobSkill, JobSkills, PartyMember, QuestEntry, QuestStatus,
+    ShopOffer, TradeItem,
 };
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
@@ -38,6 +38,9 @@ pub const NEIGHBOR_NAME: &str = "Vizinho";
 pub const NEIGHBOR_KAMAS: i64 = 5;
 /// Nickname of the account of the neighbor.
 pub const NEIGHBOR_NICKNAME: &str = "vizinho-conta";
+/// The guild the character starts in, and its old member.
+pub const FAKE_GUILD: &str = "Guilda dos Blocos";
+pub const FAKE_GUILD_MEMBER: &str = "Bloco Velho";
 /// The fake banker (NPC number 3): its only answer opens the bank, which starts with two swords and fifty kamas.
 pub const BANKER_ID: i64 = -3;
 pub const FAKE_BANK_KAMAS: i64 = 50;
@@ -46,6 +49,20 @@ pub const MERCHANT_ID: i64 = -2;
 /// What the fake merchant sells: item model and price in kamas. It buys anything back for one kama each.
 pub const FAKE_SHOP: [(u32, i64); 2] = [(100, 10), (101, 250)];
 pub const GROUP_ID: i64 = -2;
+/// The gathering of the fake server: the skill, the map graphic it works on, how long it takes, what it gives (model
+/// and quantity) and the job experience of each use.
+pub const GATHER_SKILL: u32 = 6;
+pub const GATHER_GRAPHIC: u16 = 10;
+pub const GATHER_MS: u64 = 4000;
+pub const GATHER_REWARD: (u32, u32) = (100, 2);
+pub const GATHER_XP: i64 = 10;
+/// The crafting of the fake server: the skill, the map graphic of the workbench, how many ingredients fit, the one
+/// recipe it knows (ingredient model and quantity, item model made) and the job experience of each item made.
+pub const CRAFT_SKILL: u32 = 7;
+pub const CRAFT_GRAPHIC: u16 = 13;
+pub const CRAFT_SLOTS: u32 = 2;
+pub const CRAFT_RECIPE: ((u32, u32), u32) = ((100, 2), 101);
+pub const CRAFT_XP: i64 = 5;
 
 #[derive(Debug, Clone)]
 pub struct WorldConfig {
@@ -308,6 +325,9 @@ struct Session {
     last_stroll: Instant,
     fight: Option<FakeFight>,
     sheet: Sheet,
+    /// The object being gathered (cell) and the ones already spent, by map and cell.
+    gathering: Option<u16>,
+    spent: HashSet<(u32, u16)>,
 }
 
 /// The character sheet of the fake server (made-up rules: one capital point per stat point, as many spell points as
@@ -320,6 +340,10 @@ struct Sheet {
     shopping: bool,
     me: i64,
     name: String,
+    /// The character starts in a guild with one old member, never connected.
+    in_guild: bool,
+    guild_old_member: bool,
+    guild_neighbor: bool,
     in_party: bool,
     sitting: bool,
     /// Friends of the account (one from the start, never connected).
@@ -331,6 +355,9 @@ struct Sheet {
     /// The trade with the fake neighbor: what the character put in it (item, quantity), its kamas, and whether it
     /// confirmed.
     trade: Option<FakeTrade>,
+    /// The open workbench: what was put on it (item, quantity).
+    crafting: Option<Vec<(u32, u32)>>,
+    job_xp: i64,
     /// Points put in strength, vitality, wisdom, chance, agility, intelligence (the order of their numbers).
     traits: [i64; 6],
     spells: Vec<LearnedSpell>,
@@ -352,6 +379,9 @@ impl Sheet {
             shopping: false,
             me: 0,
             name: String::new(),
+            in_guild: true,
+            guild_old_member: true,
+            guild_neighbor: false,
             in_party: false,
             sitting: false,
             friends: vec![FriendEntry { nickname: "amigo-velho".into(), details: String::new() }],
@@ -359,6 +389,8 @@ impl Sheet {
             bank_kamas: FAKE_BANK_KAMAS,
             banking: false,
             trade: None,
+            crafting: None,
+            job_xp: 140,
             traits: [0; 6],
             spells: vec![
                 LearnedSpell { id: 1, level: 1, position: "1".into() },
@@ -369,6 +401,20 @@ impl Sheet {
                 CarriedItem { id: 2, model: FAKE_POTION_MODEL, quantity: 3, position: None, effects: String::new() },
             ],
         }
+    }
+
+    fn guild_members(&self) -> Vec<GuildMember> {
+        let member = |id: i64, name: &str, level: u32, rank: u32, on: u8| {
+            GuildMember::read(&format!("{id};{name};{level};10;{rank};0;0;1;{on};0;0"))
+        };
+        let mut v = vec![member(self.me, &self.name, 1, 1, 1)];
+        if self.guild_old_member {
+            v.push(member(801, FAKE_GUILD_MEMBER, 30, 2, 0));
+        }
+        if self.guild_neighbor {
+            v.push(member(NEIGHBOR_ID, NEIGHBOR_NAME, 5, 0, 1));
+        }
+        v.into_iter().flatten().collect()
     }
 
     fn stats(&self) -> S {
@@ -458,6 +504,45 @@ impl Sheet {
                 p.sends(&S::TradeItem { mine: false, item: sword });
             }
             C::ExchangeRequest { .. } => p.sends(&S::ExchangeRefused("E".into())),
+            C::TradeItem { add, item, quantity } if self.crafting.is_some() => {
+                let have = self.items.iter().find(|i| i.id == *item && i.position.is_none()).map_or(0, |i| i.quantity);
+                let put = self.crafting.as_mut().unwrap();
+                let now = put.iter().find(|(i, _)| i == item).map_or(0, |(_, q)| *q);
+                let total = if *add { (now + quantity).min(have) } else { now.saturating_sub(*quantity) };
+                // a new ingredient needs a free slot
+                if now == 0 && (total == 0 || put.len() >= CRAFT_SLOTS as usize) {
+                    return true;
+                }
+                put.retain(|(i, _)| i != item);
+                if total > 0 {
+                    put.push((*item, total));
+                }
+                let item =
+                    TradeItem { add: total > 0, item: *item, quantity: total, model: None, effects: String::new() };
+                p.sends(&S::TradeItem { mine: true, item });
+            }
+            C::TradeReady if self.crafting.is_some() => {
+                use retro_protocol::inventory::CraftResult;
+                let put = self.crafting.replace(Vec::new()).unwrap_or_default();
+                let ((model, quantity), made) = CRAFT_RECIPE;
+                let fits = match put.as_slice() {
+                    [(item, q)] => *q == quantity && self.items.iter().any(|i| i.id == *item && i.model == model),
+                    _ => false,
+                };
+                if !fits {
+                    self.crafting = Some(put);
+                    p.sends(&S::CraftResult(CraftResult::Impossible));
+                    return true;
+                }
+                self.take(p, put[0].0, quantity, false);
+                self.gain(p, made, 1);
+                let id = self.items.iter().find(|i| i.model == made && i.position.is_none()).map_or(0, |i| i.id);
+                let shown = TradeItem { add: true, item: id, quantity: 1, model: Some(made), effects: String::new() };
+                p.sends(&S::TradeItem { mine: false, item: shown });
+                p.sends(&S::CraftResult(CraftResult::Made(made)));
+                self.job_xp += CRAFT_XP;
+                p.sends(&self.job_progress());
+            }
             C::TradeItem { add, item, quantity } if self.trade.is_some() => {
                 let have = self.items.iter().find(|i| i.id == *item && i.position.is_none()).map_or(0, |i| i.quantity);
                 let (offered, _, ready) = self.trade.as_mut().unwrap();
@@ -483,6 +568,27 @@ impl Sheet {
                 }
                 p.sends(&S::TradeKamas { mine: true, kamas: k });
             }
+            // the guild: general numbers, members, taking the old member out, leaving, and inviting the neighbor (who
+            // accepts at once)
+            C::GuildInfo('G') if self.in_guild => {
+                p.sends(&S::GuildGeneral { valid: false, level: 2, experience: (1000, 1300, 2000) });
+            }
+            C::GuildInfo('M') if self.in_guild => p.sends(&S::GuildMembers(self.guild_members())),
+            C::GuildKick(name) if self.in_guild && (*name == self.name || *name == FAKE_GUILD_MEMBER) => {
+                if *name == self.name {
+                    self.in_guild = false;
+                } else {
+                    self.guild_old_member = false;
+                }
+                p.sends(&S::GuildKicked { by: self.name.clone(), who: name.clone() });
+            }
+            C::GuildKick(_) => p.sends(&S::GuildKickRefused("a".into())),
+            C::GuildInvite(name) if self.in_guild && name == NEIGHBOR_NAME && !self.guild_neighbor => {
+                self.guild_neighbor = true;
+                p.sends(&S::GuildInviteSent(name.clone()));
+                p.sends(&S::GuildInviteAccepted(format!("a{name}")));
+            }
+            C::GuildInvite(_) => p.sends(&S::GuildInviteRefused("u".into())),
             // emotes and turning: echoed to the map; sitting twice stands up
             C::UseEmote(e) => {
                 self.sitting = *e == 1 && !self.sitting;
@@ -656,6 +762,7 @@ impl Sheet {
             C::ExchangeLeave => {
                 self.shopping = false;
                 self.banking = false;
+                self.crafting = None;
                 self.trade = None;
                 p.sends(&S::ExchangeEnded(String::new()));
             }
@@ -664,6 +771,24 @@ impl Sheet {
             _ => return false,
         }
         true
+    }
+
+    fn job_progress(&self) -> S {
+        S::JobProgress(vec![JobProgress { job: 2, level: 3, experience: (100, self.job_xp, 200) }])
+    }
+
+    /// Gives `quantity` of an item model: more of the pile in the bag, or a new pile.
+    fn gain(&mut self, p: &mut Peer, model: u32, quantity: u32) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.model == model && i.position.is_none()) {
+            i.quantity += quantity;
+            p.sends(&S::ItemQuantity { id: i.id, quantity: i.quantity });
+        } else {
+            let id = self.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+            let item = CarriedItem { id, model, quantity, position: None, effects: String::new() };
+            self.items.push(item.clone());
+            p.sends(&S::ItemsAdded(vec![item]));
+        }
+        p.sends(&S::Pods { used: 10, max: 1000 });
     }
 
     /// Takes `quantity` of an item away (destroyed or used up). A worn item is not destroyed.
@@ -700,6 +825,8 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
         last_stroll: Instant::now(),
         fight: None,
         sheet: Sheet::new(),
+        gathering: None,
+        spent: HashSet::new(),
     };
     loop {
         let l = match p.read(Duration::from_millis(200)) {
@@ -758,6 +885,9 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 p.sends(&S::GameCreated { state: 1, name: x.name.clone() });
                 p.sends(&s.sheet.stats());
                 p.sends(&S::Spells(s.sheet.spells.clone()));
+                if s.sheet.in_guild {
+                    p.sends(&S::GuildJoined { name: FAKE_GUILD.into(), rest: "1|0|1|16777215|1".into() });
+                }
                 // one job: a gathering skill (one to three blocks in four seconds) and a crafting one (two slots, 80%)
                 p.sends(&S::JobSkills(vec![JobSkills {
                     job: 2,
@@ -848,6 +978,62 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 s.pending = Some((id, end, direction));
                 let text = format!("a{}{}", encode_cell(CellId(x.cell as u16)), path);
                 p.sends(&S::Movement { action: id, actor: me, path: MovePath::read(&text).unwrap_or_default() });
+            }
+            C::UseSkill { cell, skill } => {
+                use retro_protocol::map::{object_state, InteractiveState, SkillUse, ACTION_SKILL_USE};
+                let Some(me) = s.me else { continue };
+                let Some(x) = m.characters.iter().find(|x| x.id == me) else { continue };
+                let Some((map, grid)) = m.maps.get(&x.map) else { continue };
+                let tree =
+                    map.plain.cells.get(usize::from(cell.0)).is_some_and(|c| c.fields().object2 == GATHER_GRAPHIC);
+                let near = grid.distance(x.cell, i32::from(cell.0)) <= 1;
+                let bench =
+                    map.plain.cells.get(usize::from(cell.0)).is_some_and(|c| c.fields().object2 == CRAFT_GRAPHIC);
+                if skill == CRAFT_SKILL && bench && near && s.gathering.is_none() {
+                    s.sheet.crafting = Some(Vec::new());
+                    p.sends(&S::CraftStarted {
+                        kind: retro_protocol::inventory::EXCHANGE_CRAFT,
+                        slots: CRAFT_SLOTS,
+                        skill,
+                    });
+                    continue;
+                }
+                // like the real server, a request that cannot be served gets no answer
+                if skill != GATHER_SKILL
+                    || !tree
+                    || !near
+                    || s.gathering.is_some()
+                    || s.spent.contains(&(x.map, cell.0))
+                {
+                    continue;
+                }
+                s.gathering = Some(cell.0);
+                p.sends(&S::MapObjects(vec![InteractiveState {
+                    cell,
+                    state: object_state::LOCKED,
+                    interactive: Some(false),
+                }]));
+                let u = SkillUse { actor: me, cell, duration_ms: GATHER_MS, animation: None };
+                p.sends(&S::GameAction { action: Some(0), kind: ACTION_SKILL_USE, fields: u.fields() });
+            }
+            C::ActionFinished(_) if s.pending.is_none() && s.gathering.is_some() => {
+                use retro_protocol::map::{object_state, InteractiveState};
+                let Some(me) = s.me else { continue };
+                let Some(x) = m.characters.iter().find(|x| x.id == me) else { continue };
+                let Some(cell) = s.gathering.take() else { continue };
+                s.spent.insert((x.map, cell));
+                let (model, quantity) = GATHER_REWARD;
+                s.sheet.gain(&mut p, model, quantity);
+                p.sends(&S::QuantityGained { actor: me, quantity });
+                s.sheet.job_xp += GATHER_XP;
+                p.sends(&s.sheet.job_progress());
+                for state in [object_state::IN_USE, object_state::NOT_READY] {
+                    p.sends(&S::MapObjects(vec![InteractiveState {
+                        cell: CellId(cell),
+                        state,
+                        interactive: Some(false),
+                    }]));
+                }
             }
             C::ActionFinished(id) => {
                 let Some((pid, end, dir)) = s.pending.take() else { continue };

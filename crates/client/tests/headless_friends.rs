@@ -150,3 +150,88 @@ fn invite_to_a_group_kick_and_leave() {
     assert_eq!(sent(&srv, "PV"), [format!("jogo:PV{NEIGHBOR_ID}"), "jogo:PV".to_owned()]);
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn the_guild_lists_invites_kicks_and_is_left() {
+    use headless_client::fake_server::{FAKE_GUILD, FAKE_GUILD_MEMBER};
+    use retro_game::character::GuildRow;
+    let pack = std::env::temp_dir().join(format!("cliente-guilda-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let mut t = 0u64;
+    app.event(Event::Confirm);
+    until(&mut app, &mut t, "servers", |a| a.ui.screen == Screen::Servers);
+    app.event(Event::Confirm);
+    until(&mut app, &mut t, "characters", |a| a.ui.screen == Screen::Characters);
+    app.event(Event::Confirm);
+    until(&mut app, &mut t, "the neighbor on the map", |a| a.game.actors.contains_key(&NEIGHBOR_ID));
+    until(&mut app, &mut t, "the guild of the character", |a| {
+        a.game.guild.as_ref().is_some_and(|g| g.name == FAKE_GUILD)
+    });
+
+    // the guild button of the bar opens the panel, which asks for the guild in general and its members
+    let button = app.ui.layout(Screen::Game).widget(Role::OpenGuild).expect("the guild button of the bar");
+    app.event(Event::Click { x: button.x + button.w / 2.0, y: button.y + button.h / 2.0 });
+    assert_eq!(app.ui.window.as_ref().map(|w| w.kind), Some(Kind::Guild));
+    until(&mut app, &mut t, "the guild numbers and members", |a| {
+        a.game.guild.as_ref().is_some_and(|g| g.level == 2 && g.members.len() == 2)
+    });
+    assert_eq!(sent(&srv, "gI"), ["jogo:gIG", "jogo:gIM"]);
+    assert_eq!(
+        rows(&app),
+        [
+            "Guilda dos Blocos: nível 2 (experiência 300 de 1000)",
+            "  Quadrado, nível 1, líder",
+            "  Bloco Velho, nível 30, cargo 2 (desconectado)"
+        ]
+    );
+
+    let click = |app: &mut App, pick: GuildRow| {
+        let row = character::guild_rows(&app.game).iter().position(|r| *r == pick).expect("the row");
+        let (x0, y0, w, _) = RESERVE_BOX;
+        app.event(Event::Click { x: x0 + w - 2.0 * ACTION_COLUMN + 10.0, y: y0 + 24.0 + row as f32 * ROW + 3.0 });
+    };
+    // the old member is taken out
+    click(&mut app, GuildRow::Member(1));
+    until(&mut app, &mut t, "the old member out", |a| a.game.guild.as_ref().unwrap().members.len() == 1);
+    assert_eq!(sent(&srv, "gK"), [format!("jogo:gK{FAKE_GUILD_MEMBER}")]);
+
+    // in a guild, the menu of another player offers the invitation
+    app.ui.window = None;
+    menu(&mut app, action::PLAYER_GUILD);
+    until(&mut app, &mut t, "the invitation sent", |_| !sent(&srv, "gJR").is_empty());
+    assert_eq!(sent(&srv, "gJR"), ["jogo:gJRVizinho"]);
+
+    // leaving: the own row of the panel
+    app.event(Event::Click { x: button.x + button.w / 2.0, y: button.y + button.h / 2.0 });
+    click(&mut app, GuildRow::Member(0));
+    until(&mut app, &mut t, "out of the guild", |a| a.game.guild.is_none());
+    assert_eq!(rows(&app), ["Você não está em uma guilda."]);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn an_invitation_to_a_guild_is_answered() {
+    use retro_game::state::GameState;
+    use retro_game::ui::Ui;
+    use retro_protocol::{ClientMessage as C, ServerMessage as S};
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(None);
+    ui.screen = Screen::Game;
+    let invite = S::GuildInvited { inviter: 7, name: "Tainela".into(), guild: "Os Blocos".into() };
+    ui.message(&invite, &mut game);
+    game.apply(&invite);
+    assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Guild));
+    assert_eq!(ui.window.as_ref().unwrap().rows(&game, None), ["Tainela convidou você para a guilda Os Blocos"]);
+    let (x0, y0, w, _) = RESERVE_BOX;
+    let out = ui.event(Event::Click { x: x0 + w - ACTION_COLUMN + 10.0, y: y0 + 24.0 + 3.0 }, &mut game);
+    assert!(matches!(&out[..], [retro_game::ui::Request::Send(C::GuildAnswer { accept: false, inviter: 7 })]));
+    // joining a guild closes the invitation
+    game.apply(&S::GuildJoined { name: "Os Blocos".into(), rest: String::new() });
+    assert!(game.guild_invite.is_none() && game.guild.is_some());
+}

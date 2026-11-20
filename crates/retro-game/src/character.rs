@@ -107,6 +107,64 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 texts::spell_row(&name, s.level)
             })
             .collect(),
+        Kind::Guild => guild_rows(game)
+            .into_iter()
+            .map(|r| match r {
+                GuildRow::Invited => {
+                    let i = game.guild_invite.as_ref().expect("an invitation");
+                    texts::guild_invited(&i.name, &i.guild)
+                }
+                GuildRow::Heading => {
+                    let g = game.guild.as_ref().expect("in a guild");
+                    texts::guild_heading(&g.name, g.level, g.experience)
+                }
+                GuildRow::Member(index) => {
+                    let m = &game.guild.as_ref().expect("in a guild").members[index];
+                    texts::guild_member(m.name(), m.level(), m.rank(), m.connected())
+                }
+                GuildRow::Nothing => texts::NO_GUILD.to_owned(),
+            })
+            .collect(),
+        Kind::WorldMap => {
+            let (Some(map), Some(r)) = (&game.map, rec) else { return Vec::new() };
+            let maps = &r.lang.maps;
+            let Some(here) = maps.maps.get(&map.id) else { return vec![texts::UNKNOWN_PLACE.to_owned()] };
+            let subarea = maps.subareas.get(&here.subarea);
+            let area = subarea.and_then(|s| maps.areas.get(&s.area));
+            let world = area.and_then(|a| maps.superareas.get(&a.superarea));
+            let mut v = vec![
+                texts::map_position(here.x, here.y),
+                texts::map_place(texts::SUBAREA, subarea.map_or("", |s| s.name.as_str())),
+                texts::map_place(texts::AREA, area.map_or("", |a| a.name.as_str())),
+                texts::map_place(texts::WORLD, world.map_or("", String::as_str)),
+                String::new(),
+            ];
+            // what lies one position away, by name when it is another sub-area
+            let around = maps.around(map.id, WORLD_MAP_RADIUS);
+            let at = |dx: i32, dy: i32| around.iter().find(|(x, y, _)| (*x, *y) == (dx, dy)).map(|(_, _, id)| *id);
+            for (name, dx, dy) in
+                [(texts::NORTH, 0, -1), (texts::SOUTH, 0, 1), (texts::WEST, -1, 0), (texts::EAST, 1, 0)]
+            {
+                let place = at(dx, dy)
+                    .and_then(|id| maps.maps.get(&id))
+                    .and_then(|m| maps.subareas.get(&m.subarea))
+                    .map_or(texts::NO_MAP, |s| s.name.as_str());
+                v.push(texts::map_place(name, place));
+            }
+            v.push(String::new());
+            // the surroundings drawn with letters: one row per latitude, the character in the middle
+            for dy in -WORLD_MAP_RADIUS..=WORLD_MAP_RADIUS {
+                let line: String = (-WORLD_MAP_RADIUS..=WORLD_MAP_RADIUS)
+                    .map(|dx| match (dx, dy, at(dx, dy)) {
+                        (0, 0, _) => texts::MAP_HERE,
+                        (_, _, Some(_)) => texts::MAP_THERE,
+                        _ => texts::MAP_NOTHING,
+                    })
+                    .collect();
+                v.push(line);
+            }
+            v
+        }
         Kind::Emotes => {
             let mut v = vec![texts::TURN.to_owned()];
             v.extend(
@@ -164,6 +222,40 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 v.push(texts::NO_JOBS.to_owned());
             }
             v
+        }
+        Kind::Craft => {
+            let name = |model: u32| {
+                rec.and_then(|r| r.lang.items.items.get(&model)).map_or_else(|| model.to_string(), |x| x.name.clone())
+            };
+            let Some(c) = &game.craft else { return Vec::new() };
+            craft_rows(game)
+                .into_iter()
+                .map(|r| match r {
+                    CraftRow::Heading => {
+                        let skill = rec.and_then(|r| r.lang.skills.get(&c.skill)).map(|s| s.name.clone());
+                        texts::craft_heading(&skill.unwrap_or_default(), c.ingredients.len(), c.slots)
+                    }
+                    CraftRow::Ingredient(id) => {
+                        let put = c.ingredients.iter().find(|i| i.item == id).map_or(0, |i| i.quantity);
+                        let item = game.items.get(&id).map_or_else(|| id.to_string(), |i| name(i.model));
+                        texts::item_row(&item, put, false)
+                    }
+                    CraftRow::Recipe => texts::craft_recipe(rec.and_then(|r| recipe_for(r, game)).map(name).as_deref()),
+                    CraftRow::Make => texts::CRAFT_MAKE_ROW.to_owned(),
+                    CraftRow::Result(r) => {
+                        let made = match r {
+                            retro_protocol::inventory::CraftResult::Made(m) => Some(name(m)),
+                            _ => None,
+                        };
+                        texts::craft_result(r, made.as_deref())
+                    }
+                    CraftRow::Header => texts::IN_THE_BAG.to_owned(),
+                    CraftRow::Mine(id) => {
+                        let i = &game.items[&id];
+                        texts::item_row(&name(i.model), i.quantity, false)
+                    }
+                })
+                .collect()
         }
         Kind::Bank => {
             let name = |model: u32| {
@@ -244,7 +336,6 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 texts::item_row(&name, i.quantity, i.worn())
             })
             .collect(),
-        _ => Vec::new(),
     }
 }
 
@@ -265,6 +356,14 @@ pub fn row_actions(
             let can = game.spells.get(row).is_some_and(|s| s.level < MAX_SPELL_LEVEL && points >= spell_cost(s.level));
             [can.then_some(texts::RAISE), None]
         }
+        Kind::Guild => match guild_rows(game).get(row) {
+            Some(GuildRow::Invited) => [Some(texts::ACCEPT), Some(texts::REFUSE)],
+            Some(GuildRow::Member(index)) => {
+                let mine = game.guild.as_ref().and_then(|g| g.members.get(*index)).map(|m| m.id()) == Some(game.me);
+                [Some(if mine { texts::LEAVE } else { texts::KICK }), None]
+            }
+            _ => [None, None],
+        },
         Kind::Emotes => match row {
             0 => [Some(texts::TURN_LEFT), Some(texts::TURN_RIGHT)],
             n if n <= listed_emotes(game).len() => [Some(texts::DO_EMOTE), None],
@@ -282,6 +381,12 @@ pub fn row_actions(
         },
         Kind::Friends => match friend_rows(game).get(row) {
             Some(FriendRow::Entry { .. }) => [Some(texts::REMOVE), None],
+            _ => [None, None],
+        },
+        Kind::Craft => match craft_rows(game).get(row) {
+            Some(CraftRow::Ingredient(_)) => [Some(texts::TAKE_BACK), None],
+            Some(CraftRow::Make) => [Some(texts::CRAFT_MAKE), None],
+            Some(CraftRow::Mine(_)) => [Some(texts::PUT), None],
             _ => [None, None],
         },
         Kind::Bank => match bank_rows(game).get(row) {
@@ -338,6 +443,17 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
     match w.kind {
         Kind::Stats => stat_of_row(row).map(|b| send(C::BoostStat(b))).unwrap_or_default(),
         Kind::Spells => game.spells.get(row).map(|s| send(C::BoostSpell(s.id))).unwrap_or_default(),
+        Kind::Guild => match (guild_rows(game).get(row), column) {
+            (Some(GuildRow::Invited), 1 | 2) => {
+                let inviter = game.guild_invite.as_ref().map_or(0, |i| i.inviter);
+                send(C::GuildAnswer { accept: column == 1, inviter })
+            }
+            (Some(GuildRow::Member(index)), 1) => {
+                let name = game.guild.as_ref().and_then(|g| g.members.get(*index)).map(|m| m.name().to_owned());
+                name.map(|n| send(C::GuildKick(n))).unwrap_or_default()
+            }
+            _ => WindowOutput::default(),
+        },
         Kind::Emotes => {
             let direction = game.own_actor().map_or(1, |a| a.direction);
             match (row, column) {
@@ -363,6 +479,12 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
                 game.removing_friend = Some((*enemy, nickname.clone()));
                 send(C::FriendRemove { enemy: *enemy, nickname })
             }
+            _ => WindowOutput::default(),
+        },
+        Kind::Craft => match (craft_rows(game).get(row), column) {
+            (Some(CraftRow::Ingredient(item)), 1) => send(C::TradeItem { add: false, item: *item, quantity: 1 }),
+            (Some(CraftRow::Make), 1) => send(C::TradeReady),
+            (Some(CraftRow::Mine(item)), 1) => send(C::TradeItem { add: true, item: *item, quantity: 1 }),
             _ => WindowOutput::default(),
         },
         Kind::Bank => match (bank_rows(game).get(row), column) {
@@ -680,6 +802,61 @@ pub fn trade_rows(game: &GameState) -> Vec<TradeRow> {
     v
 }
 
+/// A row of the workbench panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftRow {
+    /// The skill in use and how many ingredients are in.
+    Heading,
+    /// An item put as an ingredient (it can be taken back).
+    Ingredient(u32),
+    /// What the ingredients make, as far as the lang knows.
+    Recipe,
+    /// The row that asks the server to make it.
+    Make,
+    /// How the last attempt went.
+    Result(retro_protocol::inventory::CraftResult),
+    /// The line that separates the workbench from the bag.
+    Header,
+    /// An item of my bag (it can be put).
+    Mine(u32),
+}
+
+/// The rows of the workbench panel: the skill, what was put, the recipe, the button, the last result, then the bag.
+pub fn craft_rows(game: &GameState) -> Vec<CraftRow> {
+    let Some(c) = &game.craft else { return Vec::new() };
+    let mut v = vec![CraftRow::Heading];
+    v.extend(c.ingredients.iter().map(|i| CraftRow::Ingredient(i.item)));
+    v.push(CraftRow::Recipe);
+    if !c.ingredients.is_empty() {
+        v.push(CraftRow::Make);
+    }
+    if let Some(r) = c.last {
+        v.push(CraftRow::Result(r));
+    }
+    v.push(CraftRow::Header);
+    v.extend(bag_items(game).into_iter().map(|i| CraftRow::Mine(i.id)));
+    v
+}
+
+/// The item model the ingredients on the workbench make: a recipe of the skill in use with exactly these models and
+/// quantities.
+pub fn recipe_for(rec: &Resources, game: &GameState) -> Option<u32> {
+    let c = game.craft.as_ref()?;
+    let mut put: Vec<(u32, u32)> =
+        c.ingredients.iter().filter_map(|i| Some((game.items.get(&i.item)?.model, i.quantity))).collect();
+    put.sort_unstable();
+    if put.is_empty() || put.len() != c.ingredients.len() {
+        return None;
+    }
+    rec.lang.skills.get(&c.skill)?.craftable.iter().copied().find(|m| {
+        rec.lang.recipes.get(m).is_some_and(|r| {
+            let mut r = r.clone();
+            r.sort_unstable();
+            r == put
+        })
+    })
+}
+
 /// A row of the bank panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BankRow {
@@ -760,5 +937,31 @@ pub fn listed_emotes(game: &GameState) -> Vec<u32> {
         game.all_emotes.clone()
     } else {
         game.emotes.clone()
+    }
+}
+
+/// How many positions around the current map the world-map panel draws, each way.
+pub const WORLD_MAP_RADIUS: i32 = 4;
+
+/// A row of the guild panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildRow {
+    /// Someone invites me to a guild: accept or refuse.
+    Invited,
+    /// The guild: name, level, experience.
+    Heading,
+    Member(usize),
+    /// Neither a guild nor an invitation.
+    Nothing,
+}
+
+/// The rows of the guild panel: the open invitation, or the guild and its members.
+pub fn guild_rows(game: &GameState) -> Vec<GuildRow> {
+    if game.guild_invite.is_some() {
+        return vec![GuildRow::Invited];
+    }
+    match &game.guild {
+        Some(g) => [GuildRow::Heading].into_iter().chain((0..g.members.len()).map(GuildRow::Member)).collect(),
+        None => vec![GuildRow::Nothing],
     }
 }

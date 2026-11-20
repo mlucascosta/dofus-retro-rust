@@ -121,6 +121,7 @@ pub enum Role {
     OpenQuests,
     OpenMap,
     OpenFriends,
+    OpenGuild,
     // game windows drawn from the pack
     /// The close button of a window.
     CloseWindow,
@@ -597,6 +598,7 @@ impl Ui {
             Some(Role::OpenQuests) => return self.toggle(crate::windows::Kind::Quests, game),
             Some(Role::OpenMap) => return self.toggle(crate::windows::Kind::WorldMap, game),
             Some(Role::OpenFriends) => return self.toggle(crate::windows::Kind::Friends, game),
+            Some(Role::OpenGuild) => return self.toggle(crate::windows::Kind::Guild, game),
             Some(Role::ChatInput) | Some(Role::ChatLog) => {
                 self.chat_focused = true;
                 return vec![];
@@ -754,7 +756,14 @@ impl Ui {
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
                 self.window = Some(crate::windows::Window::open(crate::windows::Kind::Bank, game).0);
             }
+            S::CraftStarted { .. } => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Craft, game).0);
+            }
             // the group panel opens with an invitation and goes away when the invitation is refused or the group left
+            // the guild panel opens with an invitation to a guild
+            S::GuildInvited { .. } => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Guild, game).0);
+            }
             S::PartyInvited { .. } => {
                 self.window = Some(crate::windows::Window::open(crate::windows::Kind::Party, game).0);
             }
@@ -769,7 +778,7 @@ impl Ui {
             S::ExchangeEnded(_) | S::ExchangeRefused(_)
                 if self.window.as_ref().is_some_and(|w| {
                     use crate::windows::Kind;
-                    matches!(w.kind, Kind::Shop | Kind::Trade | Kind::Bank)
+                    matches!(w.kind, Kind::Shop | Kind::Trade | Kind::Bank | Kind::Craft)
                 }) =>
             {
                 self.window = None;
@@ -1138,8 +1147,7 @@ impl Ui {
             }
         };
         // chat: last lines, and the speech field
-        let lines: Vec<String> =
-            game.chat.iter().rev().take(5).rev().map(|l| format!("{}: {}", l.name, l.text)).collect();
+        let lines: Vec<String> = game.chat.iter().rev().take(5).rev().map(crate::state::ChatLine::shown).collect();
         set(Role::ChatLog, Fill::Lines { lines, selected: None });
         set(Role::ChatInput, Fill::Text(self.chat.clone()));
         if self.chat_focused {
@@ -1226,7 +1234,7 @@ impl Ui {
                 Drawing::Text {
                     x: 8.0,
                     y: y0 + 88.0 - i as f32 * 12.0,
-                    text: format!("{}: {}", l.name, l.text),
+                    text: l.shown(),
                     color: [220, 220, 220, 255],
                     scale: 1,
                 },

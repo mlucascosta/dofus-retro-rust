@@ -85,3 +85,32 @@ fn the_emote_list_is_a_mask_and_a_walk_ends_an_emote() {
     game.all_emotes = vec![1, 2, 3, 4];
     assert_eq!(retro_game::character::listed_emotes(&game), [1, 3, 12], "what the server said wins over the lang");
 }
+
+#[test]
+fn the_world_map_panel_places_the_map() {
+    use retro_game::state::CurrentMap;
+    let pack = std::env::temp_dir().join(format!("cliente-mapa-do-mundo-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    // the synthetic world: 1001 at [0, 0], 1002 at [1, 0], 1003 at [2, 0] (another sub-area)
+    assert_eq!(rec.lang.maps.around(1002, 1), [(-1, 0, 1001), (0, 0, 1002), (1, 0, 1003)]);
+    assert_eq!(rec.lang.maps.around(1001, 1), [(0, 0, 1001), (1, 0, 1002)]);
+    assert!(rec.lang.maps.around(4242, 3).is_empty());
+
+    let mut game = GameState::new(1);
+    let m = &synthetic::maps()[1];
+    let grid = retro_game::grid::Grid::from_cells(m.plain.width, m.plain.height, &m.plain.cells);
+    game.map = Some(CurrentMap { id: m.plain.id, plain: m.plain.clone(), grid });
+    let rows = retro_game::character::rows(Kind::WorldMap, &game, Some(&rec), None);
+    assert_eq!(
+        &rows[..4],
+        ["Posição: [1, 0]", "Subárea: Campo de Blocos", "Área: Terra Sintética", "Região: Mundo de Teste"]
+    );
+    assert_eq!(&rows[5..9], ["Norte: (nada)", "Sul: (nada)", "Oeste: Campo de Blocos", "Leste: Bosque de Blocos"]);
+    // the drawn surroundings: nine rows of nine marks, the character in the middle, a map on each side
+    let drawn = &rows[10..];
+    assert_eq!(drawn.len(), 9);
+    assert_eq!(drawn[4], " .  .  . [ ][@][ ] .  .  . ");
+    assert!(drawn.iter().enumerate().all(|(i, l)| i == 4 || !l.contains('[')));
+    let _ = std::fs::remove_dir_all(&pack);
+}

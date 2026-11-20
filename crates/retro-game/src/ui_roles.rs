@@ -252,6 +252,7 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
         (Role::OpenQuests, "_btnQuests"),
         (Role::OpenMap, "_btnMap"),
         (Role::OpenFriends, "_btnFriends"),
+        (Role::OpenGuild, "_btnGuild"),
         (Role::Shortcut(1), "_msShortcuts/_ctr1"),
         (Role::Shortcut(2), "_msShortcuts/_ctr2"),
         (Role::Shortcut(3), "_msShortcuts/_ctr3"),

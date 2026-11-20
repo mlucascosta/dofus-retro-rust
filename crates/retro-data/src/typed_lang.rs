@@ -96,6 +96,28 @@ impl Maps {
         r
     }
 
+    /// Super-area of a map (through its sub-area and area).
+    pub fn superarea_of(&self, map: u32) -> Option<u32> {
+        let m = self.maps.get(&map)?;
+        let sa = self.subareas.get(&m.subarea)?;
+        Some(self.areas.get(&sa.area)?.superarea)
+    }
+
+    /// The maps of the same super-area around a map, up to `radius` positions away: (dx, dy, map), the map itself
+    /// included. Several maps may share a position (indoors, floors): the one with the lowest number is given.
+    pub fn around(&self, map: u32, radius: i32) -> Vec<(i32, i32, u32)> {
+        let (Some(center), Some(world)) = (self.maps.get(&map), self.superarea_of(map)) else { return Vec::new() };
+        let mut found: BTreeMap<(i32, i32), u32> = BTreeMap::new();
+        found.insert((0, 0), map);
+        for m in self.maps.values() {
+            let (dx, dy) = (m.x - center.x, m.y - center.y);
+            if dx.abs() <= radius && dy.abs() <= radius && self.superarea_of(m.id) == Some(world) {
+                found.entry((dx, dy)).or_insert(m.id);
+            }
+        }
+        found.into_iter().map(|((dx, dy), id)| (dx, dy, id)).collect()
+    }
+
     /// "Area (Subarea)" of a map, and the coordinates, for the UI.
     pub fn describe(&self, map: u32) -> Option<(String, i32, i32)> {
         let m = self.maps.get(&map)?;
@@ -590,6 +612,8 @@ impl Npcs {
 pub struct Skill {
     pub name: String,
     pub job: u32,
+    /// Item models the skill can make at a workbench (empty for a gathering skill).
+    pub craftable: Vec<u32>,
 }
 
 pub fn job_names(a: &LangFile) -> BTreeMap<u32, String> {
@@ -599,8 +623,68 @@ pub fn job_names(a: &LangFile) -> BTreeMap<u32, String> {
 pub fn skills(a: &LangFile) -> BTreeMap<u32, Skill> {
     entries(a.get("SK"))
         .into_iter()
-        .map(|(id, v)| (id, Skill { name: text(v, "d"), job: int(v, "j").unwrap_or(0) as u32 }))
+        .map(|(id, v)| {
+            let craftable = int_list(v.field("cl")).into_iter().map(|x| x as u32).collect();
+            (id, Skill { name: text(v, "d"), job: int(v, "j").unwrap_or(0) as u32, craftable })
+        })
         .collect()
+}
+
+/// The recipes (`crafts` lang): for each item model, the ingredients (model and quantity).
+pub fn recipes(a: &LangFile) -> BTreeMap<u32, Vec<(u32, u32)>> {
+    entries(a.get("CR"))
+        .into_iter()
+        .map(|(id, v)| {
+            let list = v.as_list().unwrap_or_default();
+            let parts = list.iter().filter_map(|p| {
+                let p = p.as_list()?;
+                Some((p.first()?.as_int()? as u32, p.get(1)?.as_int()? as u32))
+            });
+            (id, parts.collect())
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- interactive objects (IO)
+
+/// A kind of interactive object of the maps: its name and the skills that can be used on it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InteractiveObject {
+    pub name: String,
+    pub skills: Vec<u32>,
+    pub kind: u32,
+}
+
+/// The interactive objects (`interactiveobjects` lang): the kinds and which map graphic is which kind.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InteractiveObjects {
+    pub objects: BTreeMap<u32, InteractiveObject>,
+    pub by_graphic: BTreeMap<u32, u32>,
+}
+
+impl InteractiveObjects {
+    pub fn read(a: &LangFile) -> Self {
+        let Some(io) = a.get("IO") else { return Self::default() };
+        let objects = entries(io.field("d"))
+            .into_iter()
+            .map(|(id, v)| {
+                let skills = v
+                    .field("sk")
+                    .and_then(|s| s.as_list())
+                    .map(|l| l.iter().filter_map(|x| x.as_int()).map(|x| x as u32).collect())
+                    .unwrap_or_default();
+                (id, InteractiveObject { name: text(v, "n"), skills, kind: int(v, "t").unwrap_or(0) as u32 })
+            })
+            .collect();
+        let by_graphic =
+            entries(io.field("g")).into_iter().filter_map(|(g, v)| Some((g, v.as_int()? as u32))).collect();
+        InteractiveObjects { objects, by_graphic }
+    }
+
+    /// The kind of object a map graphic of the second object layer is, if it is interactive.
+    pub fn of_graphic(&self, graphic: u32) -> Option<&InteractiveObject> {
+        self.objects.get(self.by_graphic.get(&graphic)?)
+    }
 }
 
 // ---------------------------------------------------------------- quests (Q)
@@ -678,6 +762,10 @@ pub struct GameLang {
     /// Job names (`jobs` lang) and skills (`skills` lang).
     pub jobs: BTreeMap<u32, String>,
     pub skills: BTreeMap<u32, Skill>,
+    /// Recipes of the jobs (`crafts` lang): item model made, ingredients.
+    pub recipes: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// Interactive objects of the maps (`interactiveobjects` lang).
+    pub objects: InteractiveObjects,
     /// Loose texts (`lang` lang), when present.
     pub texts: BTreeMap<String, String>,
 }
@@ -721,6 +809,12 @@ impl GameLang {
         }
         if let Some(a) = read("skills")? {
             r.skills = skills(&a);
+        }
+        if let Some(a) = read("crafts")? {
+            r.recipes = recipes(&a);
+        }
+        if let Some(a) = read("interactiveobjects")? {
+            r.objects = InteractiveObjects::read(&a);
         }
         if let Some(a) = read("quests")? {
             r.quests = Quests::read(&a);

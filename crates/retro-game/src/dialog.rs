@@ -170,6 +170,25 @@ pub mod action {
     pub const PLAYER_FRIEND: u32 = 1001;
     pub const PLAYER_ENEMY: u32 = 1002;
     pub const PLAYER_PARTY: u32 = 1003;
+    pub const PLAYER_GUILD: u32 = 1004;
+}
+
+/// The guild of the character.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Guild {
+    pub name: String,
+    pub level: u32,
+    /// Experience where the level starts, now, and where the next level starts.
+    pub experience: (i64, i64, i64),
+    pub members: Vec<retro_protocol::inventory::GuildMember>,
+}
+
+/// An invitation to a guild: who invites (number and name) and to which guild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildInvite {
+    pub inviter: i64,
+    pub name: String,
+    pub guild: String,
 }
 
 /// The group of the character.
@@ -186,6 +205,25 @@ pub struct Job {
     /// Experience where the level starts, now, and where the next level starts.
     pub experience: (i64, i64, i64),
     pub skills: Vec<retro_protocol::inventory::JobSkill>,
+}
+
+/// A skill in use on an object: where, the action the server numbered it with and when its time is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gathering {
+    pub cell: u16,
+    pub action: u32,
+    pub until_ms: u64,
+}
+
+/// An open workbench: the skill in use, how many ingredients fit, what was put, the last item made and the result
+/// of the last attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Craft {
+    pub skill: u32,
+    pub slots: u32,
+    pub ingredients: Vec<retro_protocol::inventory::TradeItem>,
+    pub made: Option<retro_protocol::inventory::TradeItem>,
+    pub last: Option<retro_protocol::inventory::CraftResult>,
 }
 
 /// The bank of the account: what it holds.
@@ -224,6 +262,7 @@ pub fn named_action_request(name: &str, a: u32) -> Option<retro_protocol::Client
         action::PLAYER_FRIEND => Some(C::FriendAdd { enemy: false, name: name.to_owned() }),
         action::PLAYER_ENEMY => Some(C::FriendAdd { enemy: true, name: name.to_owned() }),
         action::PLAYER_PARTY => Some(C::PartyInvite(name.to_owned())),
+        action::PLAYER_GUILD => Some(C::GuildInvite(name.to_owned())),
         _ => None,
     }
 }
@@ -270,6 +309,7 @@ pub fn draw_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, 
             action::PLAYER_FRIEND => texts::ADD_FRIEND.to_owned(),
             action::PLAYER_ENEMY => texts::ADD_ENEMY.to_owned(),
             action::PLAYER_PARTY => texts::INVITE_TO_PARTY.to_owned(),
+            action::PLAYER_GUILD => texts::INVITE_TO_GUILD.to_owned(),
             a => rec.lang.npcs.actions.get(&a).cloned().unwrap_or_else(|| texts::unknown_text(a)),
         };
         let done = action_request(m.npc, *a).is_some() || named_action_request("", *a).is_some();

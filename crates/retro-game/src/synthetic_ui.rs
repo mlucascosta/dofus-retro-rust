@@ -325,6 +325,7 @@ pub fn write(root: &Path) -> std::io::Result<()> {
         ("_btnQuests", "Book"),
         ("_btnMap", "Map"),
         ("_btnFriends", "Friends"),
+        ("_btnGuild", "Guild"),
     ]
     .iter()
     .enumerate()

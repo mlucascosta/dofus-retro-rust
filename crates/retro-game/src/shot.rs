@@ -173,6 +173,32 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     ui.window = None;
     game.items.clear();
     game.pods = None;
+    // a guild (made-up name and members: a guild only exists on a server)
+    {
+        use retro_protocol::inventory::GuildMember;
+        let member = |id: i64, name: &str, level: u32, rank: u32, on: u8| {
+            GuildMember::read(&format!("{id};{name};{level};{sprite};{rank};0;0;1;{on};0;0"))
+        };
+        let members: Vec<GuildMember> = [
+            member(ME, texts::SHOT_CHARACTER, 3, 3, 1),
+            member(901, "Tainela", 42, 1, 1),
+            member(902, "Korflex", 17, 2, 0),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        game.apply(&S::GuildJoined { name: "Guardiões do Canteiro".into(), rest: "1|0|1|16777215|1".into() });
+        game.apply(&S::GuildGeneral { valid: false, level: 4, experience: (5000, 6200, 9000) });
+        game.apply(&S::GuildMembers(members));
+        ui.toggle(crate::windows::Kind::Guild, &mut game);
+        others.push(("guilda.png".to_owned(), draw(&ui, &game, rec)));
+        ui.window = None;
+        game.guild = None;
+    }
+    // the world-map panel of the map of the frame
+    ui.toggle(crate::windows::Kind::WorldMap, &mut game);
+    others.push(("mapa-do-mundo.png".to_owned(), draw(&ui, &game, rec)));
+    ui.window = None;
     // the character sitting (the held pose of the "sit" emote), turned to the other side, with the emotes panel closed
     {
         let before = game.actors.get(&ME).map(|a| (a.action.clone(), a.direction));
@@ -380,6 +406,57 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::ExchangeEnded(String::new()));
         game.items.clear();
         game.apply(&S::MapActors(vec![ActorChange::Leave(NPC)]));
+    }
+    // gathering: the first interactive object of the map in use, its notices in the chat box (a made-up job with
+    // every skill of the object; on a map without objects the frame is the plain map)
+    {
+        use retro_protocol::map::{object_state, InteractiveState, SkillUse, ACTION_SKILL_USE};
+        let cells = game.map.as_ref().map_or(0, |m| m.plain.cells.len() as i32);
+        if let Some(cell) = (0..cells).find(|c| game.object_at(*c).is_some()) {
+            let skills = game.object_at(cell).map(|o| o.1.clone()).unwrap_or_default();
+            game.jobs.entry(1).or_default().skills = skills
+                .iter()
+                .map(|s| retro_protocol::inventory::JobSkill { skill: *s, params: [1, 3, 0, 12000] })
+                .collect();
+            let cell = retro_protocol::ids::CellId(cell as u16);
+            let locked = InteractiveState { cell, state: object_state::LOCKED, interactive: Some(false) };
+            game.apply(&S::MapObjects(vec![locked]));
+            let u = SkillUse { actor: ME, cell, duration_ms: 12000, animation: None };
+            game.apply(&S::GameAction { action: Some(0), kind: ACTION_SKILL_USE, fields: u.fields() });
+            game.apply(&S::QuantityGained { actor: ME, quantity: 3 });
+            game.show_notices();
+        }
+        others.push(("colheita.png".to_owned(), draw(&ui, &game, rec)));
+        game.gathering = None;
+        game.jobs.clear();
+        game.objects.clear();
+        game.chat.clear();
+    }
+    // a workbench: the first crafting skill of the lang with a recipe, its ingredients put (made-up items in the bag)
+    {
+        use retro_protocol::inventory::{CarriedItem, TradeItem, EXCHANGE_CRAFT};
+        let recipe = rec.lang.skills.iter().find_map(|(id, s)| {
+            let made = s.craftable.iter().find(|m| rec.lang.recipes.get(m).is_some_and(|r| r.len() >= 2))?;
+            Some((*id, rec.lang.recipes[made].clone()))
+        });
+        if let Some((skill, parts)) = recipe {
+            let opened = S::CraftStarted { kind: EXCHANGE_CRAFT, slots: parts.len() as u32 + 1, skill };
+            ui.message(&opened, &mut game);
+            game.apply(&opened);
+            for (i, (model, quantity)) in parts.iter().enumerate() {
+                let id = 700 + i as u32;
+                let item =
+                    CarriedItem { id, model: *model, quantity: quantity + 3, position: None, effects: String::new() };
+                game.items.insert(id, item);
+                let put = TradeItem { add: true, item: id, quantity: *quantity, model: None, effects: String::new() };
+                game.apply(&S::TradeItem { mine: true, item: put });
+            }
+        }
+        others.push(("bancada.png".to_owned(), draw(&ui, &game, rec)));
+        ui.message(&S::ExchangeEnded(String::new()), &mut game);
+        game.apply(&S::ExchangeEnded(String::new()));
+        game.items.clear();
+        game.chat.clear();
     }
     game.stats = None;
     game.level = 0;

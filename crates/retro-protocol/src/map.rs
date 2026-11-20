@@ -325,6 +325,57 @@ impl InteractiveState {
     }
 }
 
+/// States an interactive object goes through, as the frame number of `GDF`.
+pub mod object_state {
+    pub const READY: u32 = 1;
+    pub const LOCKED: u32 = 2;
+    pub const IN_USE: u32 = 3;
+    pub const NOT_READY: u32 = 4;
+    pub const READYING: u32 = 5;
+}
+
+/// Game action kind of a skill being used on an object.
+pub const ACTION_SKILL_USE: i32 = 501;
+
+/// An actor started to use a skill on the object of a cell (`GA<action>;501;<actor>;<cell>,<time>[,<animation>]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillUse {
+    pub actor: i64,
+    pub cell: CellId,
+    /// How long it takes, in milliseconds.
+    pub duration_ms: u64,
+    /// Animation the actor plays meanwhile, when the server names one.
+    pub animation: Option<u32>,
+}
+
+impl SkillUse {
+    /// Reads the fields of a game action of kind [`ACTION_SKILL_USE`]; none for any other kind or a broken one.
+    pub fn read(kind: i32, fields: &[String]) -> Option<Self> {
+        if kind != ACTION_SKILL_USE {
+            return None;
+        }
+        let [actor, rest] = fields else { return None };
+        let mut c = rest.split(',');
+        Some(SkillUse {
+            actor: actor.parse().ok()?,
+            cell: c.next()?.parse().ok()?,
+            duration_ms: c.next()?.parse().ok()?,
+            animation: match c.next() {
+                Some(a) => Some(a.parse().ok()?),
+                None => None,
+            },
+        })
+    }
+
+    pub fn fields(&self) -> Vec<String> {
+        let mut rest = format!("{},{}", self.cell, self.duration_ms);
+        if let Some(a) = self.animation {
+            rest.push_str(&format!(",{a}"));
+        }
+        vec![self.actor.to_string(), rest]
+    }
+}
+
 /// Object placed on the ground or removed (`GDO+cell;item;extra` or `GDO-cell`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundObject {

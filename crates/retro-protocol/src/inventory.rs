@@ -98,6 +98,49 @@ impl ShopOffer {
     }
 }
 
+/// A member of the guild (`id;name;level;sprite;rank;experience given;share given;rights;connected;alignment;hours
+/// since the last connection`), kept as it came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildMember {
+    pub fields: Vec<String>,
+}
+
+impl GuildMember {
+    pub fn read(s: &str) -> Option<Self> {
+        let m = GuildMember { fields: s.split(';').map(str::to_owned).collect() };
+        m.id().map(|_| m)
+    }
+
+    pub fn write(&self) -> String {
+        self.fields.join(";")
+    }
+
+    fn number<T: std::str::FromStr>(&self, n: usize) -> Option<T> {
+        self.fields.get(n)?.parse().ok()
+    }
+
+    pub fn id(&self) -> Option<i64> {
+        self.number(0)
+    }
+
+    pub fn name(&self) -> &str {
+        self.fields.get(1).map_or("", String::as_str)
+    }
+
+    pub fn level(&self) -> Option<u32> {
+        self.number(2)
+    }
+
+    /// Rank in the guild (1 is the leader).
+    pub fn rank(&self) -> Option<u32> {
+        self.number(4)
+    }
+
+    pub fn connected(&self) -> bool {
+        self.fields.get(8).is_some_and(|x| x == "1")
+    }
+}
+
 /// A member of the group (`id;name;sprite;color;color;color;items;life,max;level;initiative;prospecting;side`), kept
 /// as it came; the methods read what the panel shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +365,35 @@ impl QuestStatus {
 pub const EXCHANGE_NPC_SHOP: u8 = 0;
 /// Kind 5: the bank of the account.
 pub const EXCHANGE_BANK: u8 = 5;
+/// Exchange kind of a workbench (crafting with a job skill).
+pub const EXCHANGE_CRAFT: u8 = 3;
+
+/// What came of a crafting attempt (`Ec`): the item model made (`K;<model>`), a failure that used the ingredients up
+/// (`EF`), or ingredients nothing can be made of (`EI`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftResult {
+    Made(u32),
+    Failed,
+    Impossible,
+}
+
+impl CraftResult {
+    pub fn read(s: &str) -> Option<Self> {
+        match s {
+            "EF" => Some(CraftResult::Failed),
+            "EI" => Some(CraftResult::Impossible),
+            _ => Some(CraftResult::Made(s.strip_prefix("K;")?.parse().ok()?)),
+        }
+    }
+
+    pub fn write(&self) -> String {
+        match self {
+            CraftResult::Made(m) => format!("K;{m}"),
+            CraftResult::Failed => "EF".to_owned(),
+            CraftResult::Impossible => "EI".to_owned(),
+        }
+    }
+}
 /// Kind 1: a trade between two players.
 pub const EXCHANGE_PLAYER: u8 = 1;
 

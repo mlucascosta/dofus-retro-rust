@@ -709,3 +709,113 @@ pub const TURN: &str = "Virar o personagem";
 pub const TURN_LEFT: &str = "Esquerda";
 pub const TURN_RIGHT: &str = "Direita";
 pub const DO_EMOTE: &str = "Fazer";
+
+// ----- world map
+pub const UNKNOWN_PLACE: &str = "Este mapa não está no mapa do mundo.";
+pub const SUBAREA: &str = "Subárea";
+pub const AREA: &str = "Área";
+pub const WORLD: &str = "Região";
+pub const NORTH: &str = "Norte";
+pub const SOUTH: &str = "Sul";
+pub const WEST: &str = "Oeste";
+pub const EAST: &str = "Leste";
+pub const NO_MAP: &str = "(nada)";
+/// The three marks of the drawn surroundings: where the character is, a map, no map.
+pub const MAP_HERE: &str = "[@]";
+pub const MAP_THERE: &str = "[ ]";
+pub const MAP_NOTHING: &str = " . ";
+
+pub fn map_position(x: i32, y: i32) -> String {
+    format!("Posição: [{x}, {y}]")
+}
+
+pub fn map_place(label: &str, name: &str) -> String {
+    format!("{label}: {name}")
+}
+
+// ----- guild
+pub const GUILD_TITLE: &str = "Guilda";
+pub const INVITE_TO_GUILD: &str = "Convidar para a guilda";
+pub const NO_GUILD: &str = "Você não está em uma guilda.";
+
+pub fn guild_invited(from: &str, guild: &str) -> String {
+    format!("{from} convidou você para a guilda {guild}")
+}
+
+pub fn guild_heading(name: &str, level: u32, (floor, now, ceiling): (i64, i64, i64)) -> String {
+    format!("{name}: nível {level} (experiência {} de {})", now - floor, ceiling - floor)
+}
+
+/// A member: level, rank (1 is the leader) and whether connected.
+pub fn guild_member(name: &str, level: Option<u32>, rank: Option<u32>, connected: bool) -> String {
+    let level = level.map(|l| format!(", nível {l}")).unwrap_or_default();
+    let rank = match rank {
+        Some(1) => ", líder".to_owned(),
+        Some(r) if r > 1 => format!(", cargo {r}"),
+        _ => String::new(),
+    };
+    format!("  {name}{level}{rank}{}", if connected { "" } else { " (desconectado)" })
+}
+
+pub fn guild_refused(reason: &str) -> String {
+    match reason.chars().next() {
+        Some('u') => "Esse jogador não foi encontrado.".to_owned(),
+        Some('a') => "Esse jogador já está em uma guilda.".to_owned(),
+        Some('o') => "Esse jogador está ocupado.".to_owned(),
+        Some('d') => "Você não tem esse direito na guilda.".to_owned(),
+        Some('c') => "O convite foi recusado.".to_owned(),
+        _ => "Não foi possível fazer isso na guilda.".to_owned(),
+    }
+}
+
+/// A skill started on an object: the name of the object and how long it takes.
+pub fn skill_started(object: &str, duration_ms: u64) -> String {
+    let seconds = duration_ms.div_ceil(1000);
+    if object.is_empty() {
+        format!("Usando a habilidade ({seconds} s)...")
+    } else {
+        format!("{object}: usando a habilidade ({seconds} s)...")
+    }
+}
+
+/// What a skill gave when it ended.
+pub fn quantity_gained(quantity: u32) -> String {
+    format!("Você obteve +{quantity}.")
+}
+
+pub const CRAFT_TITLE: &str = "Bancada";
+pub const CRAFT_MAKE_ROW: &str = "Criar com estes ingredientes";
+pub const CRAFT_MAKE: &str = "Criar";
+pub const IN_THE_BAG: &str = "--- Na bolsa ---";
+
+/// The heading of the workbench: the skill and how many ingredients are in.
+pub fn craft_heading(skill: &str, used: usize, slots: u32) -> String {
+    format!("{skill}: {used} de {slots} ingredientes")
+}
+
+/// What the ingredients on the workbench make, by the recipes of the lang.
+pub fn craft_recipe(item: Option<&str>) -> String {
+    match item {
+        Some(i) => format!("Receita: {i}"),
+        None => "Receita: nenhuma conhecida com estes ingredientes".to_owned(),
+    }
+}
+
+/// How the last crafting attempt went, with the name of what was made.
+pub fn craft_result(r: retro_protocol::inventory::CraftResult, made: Option<&str>) -> String {
+    use retro_protocol::inventory::CraftResult as R;
+    match (r, made) {
+        (R::Made(_), Some(i)) => format!("Criado: {i}"),
+        _ => craft_notice(r).to_owned(),
+    }
+}
+
+/// The notice of a crafting attempt.
+pub fn craft_notice(r: retro_protocol::inventory::CraftResult) -> &'static str {
+    use retro_protocol::inventory::CraftResult as R;
+    match r {
+        R::Made(_) => "Criação concluída.",
+        R::Failed => "A criação falhou; os ingredientes se perderam.",
+        R::Impossible => "Não é possível criar nada com estes ingredientes.",
+    }
+}
