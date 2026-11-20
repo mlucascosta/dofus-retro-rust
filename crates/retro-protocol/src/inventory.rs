@@ -66,6 +66,155 @@ impl CarriedItem {
     }
 }
 
+/// One thing an NPC sells (`model;effects;currency;price;;`): the item model, the effects it comes with, the item
+/// that pays for it when it is not kamas, and the price of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopOffer {
+    pub model: u32,
+    pub effects: String,
+    /// Item model that is the currency; none = kamas.
+    pub currency: Option<u32>,
+    pub price: i64,
+    /// Fields after the price, as they came.
+    pub rest: String,
+}
+
+impl ShopOffer {
+    pub fn read(s: &str) -> Option<Self> {
+        let mut c = s.splitn(5, ';');
+        let model = c.next()?.parse().ok()?;
+        let effects = c.next()?.to_owned();
+        let currency = match c.next()? {
+            "" => None,
+            n => Some(n.parse().ok()?),
+        };
+        let price = c.next()?.parse().ok()?;
+        Some(ShopOffer { model, effects, currency, price, rest: c.next().unwrap_or("").to_owned() })
+    }
+
+    pub fn write(&self) -> String {
+        let currency = self.currency.map(|c| c.to_string()).unwrap_or_default();
+        format!("{};{};{};{};{}", self.model, self.effects, currency, self.price, self.rest)
+    }
+}
+
+/// A quest of the character in the quest list (`id;finished;order;account;repeatable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestEntry {
+    pub id: u32,
+    pub finished: bool,
+    /// Fields after `finished`, as they came (sort order, bound to the account, repeatable).
+    pub rest: String,
+}
+
+impl QuestEntry {
+    pub fn read(s: &str) -> Option<Self> {
+        let mut c = s.splitn(3, ';');
+        let id = c.next()?.parse().ok()?;
+        let finished = match c.next()? {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        };
+        Some(QuestEntry { id, finished, rest: c.next().unwrap_or("").to_owned() })
+    }
+
+    pub fn write(&self) -> String {
+        format!("{};{};{}", self.id, u8::from(self.finished), self.rest)
+    }
+}
+
+/// Where the character is in a quest (`QS`): the step, its objectives and whether each one is done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestStatus {
+    pub quest: u32,
+    /// Fields after the quest number in the first group (bound to the account, repeatable), as they came.
+    pub flags: String,
+    pub step: u32,
+    pub objectives: Vec<(u32, bool)>,
+    /// Groups after the objectives (previous step, next step, dialog question), as they came.
+    pub rest: Vec<String>,
+}
+
+impl QuestStatus {
+    pub fn read(s: &str) -> Option<Self> {
+        let mut g = s.split('|');
+        let (quest, flags) = {
+            let head = g.next()?;
+            let (q, f) = head.split_once(';').unwrap_or((head, ""));
+            (q.parse().ok()?, f.to_owned())
+        };
+        let step = g.next()?.parse().ok()?;
+        let objectives: Option<Vec<(u32, bool)>> = g
+            .next()?
+            .split(';')
+            .filter(|o| !o.is_empty())
+            .map(|o| {
+                let (id, done) = o.split_once(',')?;
+                Some((id.parse().ok()?, done == "1"))
+            })
+            .collect();
+        Some(QuestStatus { quest, flags, step, objectives: objectives?, rest: g.map(str::to_owned).collect() })
+    }
+
+    pub fn write(&self) -> String {
+        let head =
+            if self.flags.is_empty() { self.quest.to_string() } else { format!("{};{}", self.quest, self.flags) };
+        let objectives: Vec<String> = self.objectives.iter().map(|(id, d)| format!("{id},{}", u8::from(*d))).collect();
+        let mut groups = vec![head, self.step.to_string(), objectives.join(";")];
+        groups.extend(self.rest.iter().cloned());
+        groups.join("|")
+    }
+}
+
+/// Kind of exchange of `ER`/`ECK`: 0 is the shop of an NPC (the other kinds come with their own parts of the port).
+pub const EXCHANGE_NPC_SHOP: u8 = 0;
+/// Kind 5: the bank of the account.
+pub const EXCHANGE_BANK: u8 = 5;
+/// Kind 1: a trade between two players.
+pub const EXCHANGE_PLAYER: u8 = 1;
+
+/// An item put in or taken out of a trade (`EMKO`/`EmKO`): `+<item>|<quantity>[|<model>|<effects>]` or `-<item>`.
+/// The quantity is the total of that item now in the trade; the model and effects only come for the other side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeItem {
+    pub add: bool,
+    pub item: u32,
+    pub quantity: u32,
+    pub model: Option<u32>,
+    pub effects: String,
+}
+
+impl TradeItem {
+    pub fn read(s: &str) -> Option<Self> {
+        let add = match s.chars().next()? {
+            '+' => true,
+            '-' => false,
+            _ => return None,
+        };
+        let mut c = s[1..].splitn(4, '|');
+        let item = c.next()?.parse().ok()?;
+        let quantity = match c.next() {
+            Some(q) => q.parse().ok()?,
+            None => 0,
+        };
+        let model = match c.next() {
+            Some(m) => Some(m.parse().ok()?),
+            None => None,
+        };
+        Some(TradeItem { add, item, quantity, model, effects: c.next().unwrap_or("").to_owned() })
+    }
+
+    pub fn write(&self) -> String {
+        let sign = if self.add { '+' } else { '-' };
+        match (self.add, self.model) {
+            (false, _) => format!("{sign}{}", self.item),
+            (true, Some(m)) => format!("{sign}{}|{}|{m}|{}", self.item, self.quantity, self.effects),
+            (true, None) => format!("{sign}{}|{}", self.item, self.quantity),
+        }
+    }
+}
+
 /// Base stats the player raises with capital points (the number of `AB`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BaseStat {

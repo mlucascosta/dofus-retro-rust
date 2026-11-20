@@ -37,7 +37,7 @@
 | `crates/retro-game` | núcleo sem janela: grade, caminho e visão (iguais ao servidor), cena (contrato de desenho), compositor por software, animação com eventos, atores, som (escolha), luta, **interface desenhada pelo pacote** (moldes, arte do programa, estilos; tabela de papéis), efeitos de feitiço, janelas do jogo, reserva própria, textos de jogador (`texts`), pacote sintético para testes | feito, testado com pacote sintético |
 | `crates/headless-client` | binário que entra, lista, cria, escolhe, entra no mapa e anda (`--walk`); servidor falso para testes | feito; testado contra servidor falso |
 | `crates/client` | o jogo com janela: casca leve (winit + softbuffer) atrás da feature `window`, som (rodio) atrás de `sound` | compila aqui e para o Mac; na tela, só o autor |
-| `ESPECIFICACOES/` | glossário, protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes, mensagens de mapa, caminho e visão, cena e desenho, interface mínima, luta, interface do pacote, personagem, NPC e diálogo | |
+| `ESPECIFICACOES/` | glossário, protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes, mensagens de mapa, caminho e visão, cena e desenho, interface mínima, luta, interface do pacote, personagem, NPC, diálogo e loja, missões, trocas, banco | |
 | `PORTE.md` | tudo o que falta, em ordem, com critério de pronto | |
 
 ## Como rodar

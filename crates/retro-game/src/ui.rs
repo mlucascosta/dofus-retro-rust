@@ -375,6 +375,8 @@ pub struct Ui {
     pub window_layouts: Vec<(crate::windows::Kind, ScreenLayout)>,
     /// Click boxes of the dialog bubble as it was last drawn (the player clicks what is on screen).
     pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
+    /// Click boxes of the NPC action menu as it was last drawn.
+    pub menu_boxes: std::cell::RefCell<Vec<(u32, Widget)>>,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -417,6 +419,7 @@ impl Ui {
         }
         Ui {
             dialog_boxes: Default::default(),
+            menu_boxes: Default::default(),
             window_layouts,
             screen: Screen::Input,
             account: String::new(),
@@ -468,6 +471,14 @@ impl Ui {
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {
+        if let (Screen::Game, Some(m), Event::Click { x, y }) = (self.screen, game.npc_menu.clone(), &e) {
+            // an open action menu takes the click: an action that is done asks the server, anything else closes it
+            game.npc_menu = None;
+            let boxes = self.menu_boxes.borrow().clone();
+            let picked = boxes.iter().find(|(_, w)| w.contains(*x, *y)).map(|(a, _)| *a);
+            let request = picked.and_then(|a| crate::dialog::action_request(m.npc, a));
+            return request.map(Request::Send).into_iter().collect();
+        }
         if let (Screen::Game, Some(d), Event::Click { x, y }) = (self.screen, &game.dialog, &e) {
             // an open dialog takes every click: an answer, the close mark, or nothing
             let boxes = self.dialog_boxes.borrow().clone();
@@ -721,6 +732,27 @@ impl Ui {
     /// One server message (login or game).
     pub fn message(&mut self, m: &S, game: &mut GameState) -> Vec<Request> {
         let mut out = Vec::new();
+        // the shop window follows the exchange: the server opens and closes it
+        match m {
+            S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_NPC_SHOP => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Shop, game).0);
+            }
+            S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Bank, game).0);
+            }
+            S::ExchangeAsked { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_PLAYER => {
+                self.window = Some(crate::windows::Window::open(crate::windows::Kind::Trade, game).0);
+            }
+            S::ExchangeEnded(_) | S::ExchangeRefused(_)
+                if self.window.as_ref().is_some_and(|w| {
+                    use crate::windows::Kind;
+                    matches!(w.kind, Kind::Shop | Kind::Trade | Kind::Bank)
+                }) =>
+            {
+                self.window = None;
+            }
+            _ => {}
+        }
         match m {
             S::LoginKey(k) => {
                 self.key = Some(k.clone());
@@ -831,6 +863,7 @@ impl Ui {
                     w.draw(&mut c, r, game, layout);
                 }
                 *self.dialog_boxes.borrow_mut() = crate::dialog::draw(&mut c, r, game);
+                *self.menu_boxes.borrow_mut() = crate::dialog::draw_menu(&mut c, r, game);
                 c
             }
             _ => Scene::new(WIDTH, HEIGHT, [24, 28, 36, 255]),

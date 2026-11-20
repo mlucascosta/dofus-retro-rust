@@ -6,7 +6,7 @@
 use crate::error::ProtocolError;
 use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
 use crate::ids::*;
-use crate::inventory::CarriedItem;
+use crate::inventory::{CarriedItem, QuestEntry, QuestStatus, ShopOffer, TradeItem};
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::path::MovePath;
 
@@ -69,9 +69,14 @@ pub enum ServerMessage {
     /// `HC<key>`: the login gives the password cipher key.
     LoginKey(String),
     /// `AlK<0|1>`: account accepted (1 = moderator).
-    AccountAccepted { moderator: bool },
+    AccountAccepted {
+        moderator: bool,
+    },
     /// `AlE<reason><detail>`: account refused (f wrong credentials, v version, b banned, d already connected...).
-    AccountRefused { reason: char, detail: String },
+    AccountRefused {
+        reason: char,
+        detail: String,
+    },
     /// `Ad<nickname>`.
     Nickname(String),
     /// `Ac<number>`: community.
@@ -83,9 +88,16 @@ pub enum ServerMessage {
     /// `Af<fields|...>`: position in the login queue, as it came.
     Queue(Vec<String>),
     /// `AxK<subscription>|<server,characters>|...`: servers where the account has characters.
-    AccountServers { subscription_ms: i64, servers: Vec<(ServerId, u32)> },
+    AccountServers {
+        subscription_ms: i64,
+        servers: Vec<(ServerId, u32)>,
+    },
     /// `AYK<host>:<port>;<ticket>`: where the game is and the ticket to enter.
-    GameAddress { host: String, port: u16, ticket: Ticket },
+    GameAddress {
+        host: String,
+        port: u16,
+        ticket: Ticket,
+    },
     /// `AXE<reason>`: server refused (d unavailable, f full, r no permission...).
     ServerRefused(String),
 
@@ -99,7 +111,10 @@ pub enum ServerMessage {
     /// `AV<number>`: regional version.
     RegionalVersion(String),
     /// `ALK<subscription>|<count>|<character>|...`.
-    CharacterList { subscription_ms: i64, characters: Vec<CharacterSummary> },
+    CharacterList {
+        subscription_ms: i64,
+        characters: Vec<CharacterSummary>,
+    },
     /// `AAK`: character created.
     CreationAccepted,
     /// `AAE<reason>`.
@@ -113,17 +128,32 @@ pub enum ServerMessage {
 
     // ----- game: map and movement -----
     /// `GCK|<state>|<name>`: the game was created for the character.
-    GameCreated { state: i32, name: String },
+    GameCreated {
+        state: i32,
+        name: String,
+    },
     /// `GDM|<map>|<date>|<key>`: enter this map (open the `<map>_<date>` file and decrypt it with the key).
-    MapData { map: MapId, data: MapDate, key: MapKey },
+    MapData {
+        map: MapId,
+        data: MapDate,
+        key: MapKey,
+    },
     /// `GDK`: finished sending the map content.
     MapComplete,
     /// `GA<action>;1;<actor>;<path>`: someone walks.
-    Movement { action: u32, actor: i64, path: MovePath },
+    Movement {
+        action: u32,
+        actor: i64,
+        path: MovePath,
+    },
     /// `GA;0`: the action request was refused.
     ActionRefused,
     /// Other game actions (`GA<action>;<kind>;<fields...>`), as they came.
-    GameAction { action: Option<u32>, kind: i32, fields: Vec<String> },
+    GameAction {
+        action: Option<u32>,
+        kind: i32,
+        fields: Vec<String>,
+    },
     /// `GM|...`: actors enter, change or leave the map.
     MapActors(Vec<ActorChange>),
     /// `GDF|<cell;state;interactive>|...`: state of the interactive objects.
@@ -141,13 +171,19 @@ pub enum ServerMessage {
     /// `GIC|<id>;<cell>;1|...`: fighters moved in placement.
     FightCells(Vec<(i64, CellId)>),
     /// `GR<0|1><id>`: a fighter is (not) ready.
-    FighterReady { ready: bool, id: i64 },
+    FighterReady {
+        ready: bool,
+        id: i64,
+    },
     /// `GS`: the fight starts.
     FightStarted,
     /// `GTL|<id>|...`: turn order.
     TurnOrder(Vec<i64>),
     /// `GTS<id>|<time>[|<turns>]`: the fighter's turn starts (time in ms).
-    TurnStarted { id: i64, time_ms: i64 },
+    TurnStarted {
+        id: i64,
+        time_ms: i64,
+    },
     /// `GTF<id>`: the fighter's turn finished.
     TurnFinished(i64),
     /// `GTR<id>`: the fighter is ready for the next turn.
@@ -157,30 +193,102 @@ pub enum ServerMessage {
     /// `GAS<id>`: the fighter's action sequence starts.
     ActionStarted(i64),
     /// `GAF<n>|<id>`: the fighter's action sequence finished.
-    ActionFinishedBy { n: i64, id: i64 },
+    ActionFinishedBy {
+        n: i64,
+        id: i64,
+    },
     /// `GE...`: the fight ended (the result list stays as text; `duration_ms` is the first field).
-    FightEnded { duration_ms: Option<i64>, raw: String },
+    FightEnded {
+        duration_ms: Option<i64>,
+        raw: String,
+    },
     /// `As...`: character stats.
     Stats(Stats),
     /// `Ow<used>|<max>`: pods.
-    Pods { used: i64, max: i64 },
+    Pods {
+        used: i64,
+        max: i64,
+    },
     /// `SL<id~level~position>;...`: spells the character knows.
     Spells(Vec<LearnedSpell>),
+    /// `ERK<asker>|<asked>|<kind>`: an exchange was asked for (both players get it).
+    ExchangeAsked {
+        from: i64,
+        to: i64,
+        kind: u8,
+    },
+    /// `EMKO...` (my side) / `EmKO...` (the other side): an item entered or left the trade.
+    TradeItem {
+        mine: bool,
+        item: TradeItem,
+    },
+    /// `EMKG<kamas>` / `EmKG<kamas>`: the kamas one side offers.
+    TradeKamas {
+        mine: bool,
+        kamas: i64,
+    },
+    /// `EK<0|1><player>`: that player finds the trade fine (or not any more).
+    TradeReady {
+        ready: bool,
+        player: i64,
+    },
+    /// `EL` while the bank is open: `O<item>;O<item>;...G<kamas>`, what the bank holds (items as in the inventory;
+    /// the kamas part is left out when there are none).
+    BankContents {
+        items: Vec<CarriedItem>,
+        kamas: i64,
+    },
+    /// `EsKO+<item>|<quantity>|<model>|<effects>` / `EsKO-<item>`: an item of the bank changed or left it.
+    BankItem(TradeItem),
+    /// `EsKG<kamas>`: the kamas the bank holds now.
+    BankKamas(i64),
+    /// `QL+<quest>|...`: the quests of the character.
+    QuestList(Vec<QuestEntry>),
+    /// `QS<quest>;...|<step>|<objective>,<done>;...|...`: where the character is in a quest.
+    QuestStatus(QuestStatus),
+    /// `ECK<kind>[|<target>]`: the exchange started (kind 0: the shop of the NPC with this actor number).
+    ExchangeStarted {
+        kind: u8,
+        target: Option<i64>,
+    },
+    /// `ERE<reason>`: the exchange did not start.
+    ExchangeRefused(String),
+    /// `EL<offer>|...` while a shop is open: what the NPC sells. (Other exchanges use `EL` for their own lists; a
+    /// list that is not made of offers stays unknown.)
+    ShopOffers(Vec<ShopOffer>),
+    /// `EBK` / `EBE`: bought, or not.
+    BuyAccepted,
+    BuyRefused,
+    /// `ESK` / `ESE`: sold, or not.
+    SellAccepted,
+    SellRefused,
+    /// `EV[<detail>]`: the exchange ended.
+    ExchangeEnded(String),
     /// `DCK<actor>`: the dialog with this NPC started.
     DialogStarted(i64),
     /// `DCE`: the dialog did not start.
     DialogRefused,
     /// `DQ<question>[;<param>,...]|<answer>;...`: the NPC says the question (its text is in the dialog lang, the
     /// params go into it) and offers these answers (none: the player can only leave).
-    DialogQuestion { question: u32, params: Vec<String>, answers: Vec<u32> },
+    DialogQuestion {
+        question: u32,
+        params: Vec<String>,
+        answers: Vec<u32>,
+    },
     /// `DV`: the dialog ended.
     DialogEnded,
     /// `SUK<spell>~<level>`: the spell went up to this level.
-    SpellUpgraded { spell: u32, level: u8 },
+    SpellUpgraded {
+        spell: u32,
+        level: u8,
+    },
     /// `SUE`: the spell did not go up (no points, or already at the top).
     SpellUpgradeRefused,
     /// `SM<spell>|<position>`: the spell is now on this place of the bar (-1: off it).
-    SpellMoved { spell: u32, position: i32 },
+    SpellMoved {
+        spell: u32,
+        position: i32,
+    },
     /// `OAKO<item>;...`: items the character received.
     ItemsAdded(Vec<CarriedItem>),
     /// `OCO<item>;...`: items whose effects changed.
@@ -188,9 +296,15 @@ pub enum ServerMessage {
     /// `OR<item>`: the item left the character.
     ItemRemoved(u32),
     /// `OQ<item>|<quantity>`: how many of the item are left.
-    ItemQuantity { id: u32, quantity: u32 },
+    ItemQuantity {
+        id: u32,
+        quantity: u32,
+    },
     /// `OM<item>|<position>`: the item is now worn at the position (empty: back in the bag).
-    ItemMoved { id: u32, position: Option<u8> },
+    ItemMoved {
+        id: u32,
+        position: Option<u8>,
+    },
     /// `OdE`: the item was not destroyed.
     ItemDestroyRefused,
     /// `cMK...`: chat message.
@@ -199,7 +313,10 @@ pub enum ServerMessage {
     Nothing,
     /// `Im<code>[;params]`: info message by the text number in the lang (the first digit of the code is the kind; the
     /// params, separated by `~`, go into the text).
-    Info { code: String, params: Option<String> },
+    Info {
+        code: String,
+        params: Option<String>,
+    },
 
     /// Anything else, kept whole.
     Unknown(String),
@@ -219,7 +336,58 @@ impl ServerMessage {
     /// The character messages (`17-personagem.md`); none when the line is not one of them or is malformed.
     fn read_character(t: &str) -> Option<Self> {
         use ServerMessage as M;
-        if let Some(r) = t.strip_prefix("DCK") {
+        if let Some(r) = t.strip_prefix("ERK") {
+            let mut c = r.split('|');
+            let (from, to, kind) = (c.next()?.parse().ok()?, c.next()?.parse().ok()?, c.next()?.parse().ok()?);
+            Some(M::ExchangeAsked { from, to, kind })
+        } else if let Some(r) = t.strip_prefix("EMKO").or_else(|| t.strip_prefix("EmKO")) {
+            Some(M::TradeItem { mine: t.starts_with("EMK"), item: TradeItem::read(r)? })
+        } else if let Some(r) = t.strip_prefix("EMKG").or_else(|| t.strip_prefix("EmKG")) {
+            Some(M::TradeKamas { mine: t.starts_with("EMK"), kamas: r.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("EK").filter(|r| r.starts_with(['0', '1'])) {
+            Some(M::TradeReady { ready: r.starts_with('1'), player: r[1..].parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("QL+") {
+            let v: Option<Vec<QuestEntry>> = r.split('|').filter(|q| !q.is_empty()).map(QuestEntry::read).collect();
+            Some(M::QuestList(v?))
+        } else if let Some(r) = t.strip_prefix("QS") {
+            Some(M::QuestStatus(QuestStatus::read(r)?))
+        } else if let Some(r) = t.strip_prefix("ECK") {
+            let (kind, target) = r.split_once('|').map_or((r, None), |(k, x)| (k, Some(x)));
+            let target = match target {
+                Some(x) => Some(x.parse().ok()?),
+                None => None,
+            };
+            Some(M::ExchangeStarted { kind: kind.parse().ok()?, target })
+        } else if let Some(r) = t.strip_prefix("ERE") {
+            Some(M::ExchangeRefused(r.to_owned()))
+        } else if t == "EBK" {
+            Some(M::BuyAccepted)
+        } else if t == "EBE" {
+            Some(M::BuyRefused)
+        } else if t == "ESK" {
+            Some(M::SellAccepted)
+        } else if t == "ESE" {
+            Some(M::SellRefused)
+        } else if let Some(r) = t.strip_prefix("EV") {
+            Some(M::ExchangeEnded(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("EsKO") {
+            Some(M::BankItem(TradeItem::read(r)?))
+        } else if let Some(r) = t.strip_prefix("EsKG") {
+            Some(M::BankKamas(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EL") {
+            let offers: Option<Vec<ShopOffer>> = r.split('|').filter(|o| !o.is_empty()).map(ShopOffer::read).collect();
+            if let Some(v) = offers.filter(|v| !v.is_empty()) {
+                return Some(M::ShopOffers(v));
+            }
+            // the bank: items marked `O`, then the kamas marked `G`
+            let (list, kamas) = match r.rsplit_once('G') {
+                Some((l, k)) if k.chars().all(|c| c.is_ascii_digit()) && !k.is_empty() => (l, k.parse().ok()?),
+                _ => (r, 0),
+            };
+            let items: Option<Vec<CarriedItem>> =
+                list.split(';').filter(|i| !i.is_empty()).map(|i| CarriedItem::read(i.strip_prefix('O')?)).collect();
+            Some(M::BankContents { items: items?, kamas })
+        } else if let Some(r) = t.strip_prefix("DCK") {
             Some(M::DialogStarted(r.parse().ok()?))
         } else if t == "DCE" {
             Some(M::DialogRefused)
@@ -561,6 +729,31 @@ impl ServerMessage {
             }
             M::Chat(c) => c.write(),
             M::Nothing => "BN".to_owned(),
+            M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
+            M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
+            M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
+            M::TradeReady { ready, player } => format!("EK{}{player}", u8::from(*ready)),
+            M::BankContents { items, kamas } => {
+                let list: String = items.iter().map(|i| format!("O{};", i.write())).collect();
+                if *kamas != 0 {
+                    format!("EL{list}G{kamas}")
+                } else {
+                    format!("EL{list}")
+                }
+            }
+            M::BankItem(i) => format!("EsKO{}", i.write()),
+            M::BankKamas(k) => format!("EsKG{k}"),
+            M::QuestList(v) => format!("QL+{}", v.iter().map(QuestEntry::write).collect::<Vec<_>>().join("|")),
+            M::QuestStatus(q) => format!("QS{}", q.write()),
+            M::ExchangeStarted { kind, target: Some(x) } => format!("ECK{kind}|{x}"),
+            M::ExchangeStarted { kind, target: None } => format!("ECK{kind}"),
+            M::ExchangeRefused(r) => format!("ERE{r}"),
+            M::ShopOffers(v) => format!("EL{}", v.iter().map(ShopOffer::write).collect::<Vec<_>>().join("|")),
+            M::BuyAccepted => "EBK".to_owned(),
+            M::BuyRefused => "EBE".to_owned(),
+            M::SellAccepted => "ESK".to_owned(),
+            M::SellRefused => "ESE".to_owned(),
+            M::ExchangeEnded(d) => format!("EV{d}"),
             M::DialogStarted(id) => format!("DCK{id}"),
             M::DialogRefused => "DCE".to_owned(),
             M::DialogEnded => "DV".to_owned(),

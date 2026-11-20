@@ -1,4 +1,4 @@
-# 18 — NPC e diálogo (C20, primeira parte)
+# 18 — NPC, diálogo e loja (C20, primeiras partes)
 
 Como o jogador conversa com um NPC. Escrito a partir do comportamento do servidor de referência e da tela do programa
 original. Mensagens em `retro-protocol` (`client`, `server`), estado em `retro_game::state` (`dialog`), balão e textos
@@ -31,17 +31,45 @@ as ações que ele oferece (`N.d.<número>.a`, nomes em `N.a`).
 
 ## 3. Na tela
 
-- Fora de luta, clicar na célula de um NPC pede a conversa (o personagem não anda). O programa original abre antes um
-  menu com as ações do NPC (falar, comprar, vender); aqui o clique fala direto. **A fazer**: o menu de ações.
+- Fora de luta, clicar na célula de um NPC que só fala pede a conversa (o personagem não anda). Se o NPC oferece mais
+  ações (idioma `npc`: 1 comprar/vender, 2 trocar, 3 falar, 5 vender, 6 comprar...), abre um menu ao lado dele com uma
+  linha por ação; clicar numa ação feita pede ao servidor, clicar em qualquer outro lugar fecha o menu.
 - O balão fica à esquerda, no lugar do molde de diálogo do programa (`UI_NpcDialog`), e cresce para baixo com o
   texto: nome do NPC, a fala, e uma linha por resposta. Clicar numa resposta manda `DR`; o "x" manda `DV`. Com o balão
   aberto, nenhum clique vai para o mapa nem para a barra.
 - As caixas de clique são as do último quadro desenhado: o jogador clica no que vê.
 
-## 4. A conferir e a fazer
+## 4. Loja de NPC
+
+| Mensagem | Sentido | O que diz |
+|---|---|---|
+| `ER0\|<ator>` | cliente | abrir a loja do NPC desse número de ator (tipo de troca 0) |
+| `ECK0\|<ator>` | servidor | a loja abriu |
+| `ERE<motivo>` | servidor | não abriu |
+| `EL<oferta>\|...` | servidor | o que o NPC vende |
+| `EB<modelo>\|<quantidade>` | cliente | comprar |
+| `EBK` / `EBE` | servidor | comprou / não comprou |
+| `ES<item>\|<quantidade>` | cliente | vender um item da bolsa |
+| `ESK` / `ESE` | servidor | vendeu / não vendeu |
+| `EV` | cliente e servidor | sair da loja / a loja fechou |
+
+- Uma oferta é `modelo;efeitos;moeda;preço;;`: o modelo do item, os efeitos com que ele vem, o item que serve de moeda
+  (vazio = kamas) e o preço de um.
+- Comprar: o servidor confere o dinheiro e a carga; aceito, manda o item (`OAKO` ou `OQ`), a ficha nova (`As`) e `EBK`.
+- Vender: o servidor paga uma fração do preço do modelo (um décimo no servidor de referência), manda `OR` ou `OQ`,
+  `As`, `Ow` e `ESK`. O preço de venda não vem na mensagem.
+- `EL` também é usada por outras trocas (banco, baú, montaria) com listas de outro formato; só uma lista feita de
+  ofertas é lida como loja.
+- Na tela: a loja abre quando o servidor manda `ECK0` e fecha no `EV`. Por enquanto é o painel de reserva: primeiro as
+  ofertas ("nome: preço", coluna "Comprar"), depois a bolsa (coluna "Vender"), uma unidade por clique; o "x" manda `EV`.
+
+## 5. A conferir e a fazer
 
 - O balão é desenhado por código próprio com as cores do estilo do molde; o original monta a fala e as respostas num
   componente à parte e redimensiona a janela. A quebra de linha aqui é por número de caracteres, lá por largura.
 - A ilustração grande do NPC ao lado do balão (das ilustrações, ainda não convertidas).
-- Menu de ações do NPC, loja (comprar e vender), missões, trocas, banco e ofícios: próximas partes do C20.
-- Provado contra o servidor falso (uma pergunta com duas respostas, uma fala final); contra o the reference, não.
+- A loja pelo molde `UI_NpcShop` (duas grades de itens, detalhes do item, quantidade a comprar ou vender).
+- Ações do menu ainda não feitas (trocar, mascotes, montaria) aparecem apagadas.
+- Missões, trocas entre jogadores, banco e ofícios: próximas partes do C20.
+- Provado contra o servidor falso (diálogo de duas falas; loja com duas ofertas, compra, recusa, venda); contra o
+  the reference, não.

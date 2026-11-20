@@ -663,10 +663,27 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
         &folder,
         "dialog",
         json!({"D": {
-        "q": {"1": "Olá, #1. Quer um bloco?", "2": "Tome o seu bloco.\nVolte quando quiser outro."},
-        "a": {"1": "Quero.", "2": "Não, obrigado."}}}),
+        "q": {"1": "Olá, #1. Quer um bloco?", "2": "Tome o seu bloco.\nVolte quando quiser outro.",
+              "3": "Quer abrir o seu cofre?"},
+        "a": {"1": "Quero.", "2": "Não, obrigado.", "3": "Abrir o cofre."}}}),
     )?;
-    lang(&folder, "npc", json!({"N": {"d": {"1": {"n": "Vendedor de Blocos", "a": [3]}}, "a": {"3": "Falar"}}}))?;
+    lang(
+        &folder,
+        "npc",
+        json!({"N": {
+        "d": {"1": {"n": "Vendedor de Blocos", "a": [3]}, "2": {"n": "Mercador de Blocos", "a": [1, 3]},
+              "3": {"n": "Banqueiro de Blocos", "a": [3]}},
+        "a": {"1": "Comprar/Vender", "3": "Falar"}}}),
+    )?;
+    lang(
+        &folder,
+        "quests",
+        json!({"Q": {
+        "q": {"1": "Blocos perdidos", "2": "Primeiro bloco"},
+        "s": {"1": {"n": "Encontre os blocos", "d": "O mercador perdeu três blocos pelo mapa. Fale com ele e traga os blocos de volta.", "r": [10, null, null, null, null, null]}},
+        "o": {"1": {"t": 1, "p": [2]}, "2": {"t": 0, "p": ["Trazer três blocos"]}},
+        "t": {"0": "#1", "1": "Falar com #1"}}}),
+    )?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
 
     // sounds

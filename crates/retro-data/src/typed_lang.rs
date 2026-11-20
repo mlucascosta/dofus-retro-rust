@@ -583,6 +583,62 @@ impl Npcs {
     }
 }
 
+// ---------------------------------------------------------------- quests (Q)
+
+/// A step of a quest: its name and what it asks for, in words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QuestStep {
+    pub name: String,
+    pub description: String,
+}
+
+/// An objective of a step: its kind (key of [`Quests::objective_texts`]) and the values that go into its text, as
+/// they came (numbers of NPCs, items, monsters, or loose words).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QuestObjective {
+    pub kind: u32,
+    pub params: Vec<String>,
+}
+
+/// Quests (`Q`): names (`q`), steps (`s`), objectives (`o`) and the text of each kind of objective (`t`, with `#1`,
+/// `#2`... for the values).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Quests {
+    pub names: BTreeMap<u32, String>,
+    pub steps: BTreeMap<u32, QuestStep>,
+    pub objectives: BTreeMap<u32, QuestObjective>,
+    pub objective_texts: BTreeMap<u32, String>,
+}
+
+impl Quests {
+    pub fn read(a: &LangFile) -> Self {
+        let Some(q) = a.get("Q") else { return Quests::default() };
+        let texts = |c: &str| {
+            entries(q.field(c)).into_iter().filter_map(|(id, v)| Some((id, v.as_text()?.to_owned()))).collect()
+        };
+        let steps = entries(q.field("s"))
+            .into_iter()
+            .map(|(id, v)| (id, QuestStep { name: text(v, "n"), description: text(v, "d") }))
+            .collect();
+        let objectives = entries(q.field("o"))
+            .into_iter()
+            .map(|(id, v)| {
+                let params = v.field("p").and_then(AvmValue::as_list).unwrap_or(&[]);
+                let params = params
+                    .iter()
+                    .map(|p| match (p.as_int(), p.as_text()) {
+                        (Some(n), _) => n.to_string(),
+                        (_, Some(t)) => t.to_owned(),
+                        _ => String::new(),
+                    })
+                    .collect();
+                (id, QuestObjective { kind: int(v, "t").unwrap_or(0) as u32, params })
+            })
+            .collect();
+        Quests { names: texts("q"), steps, objectives, objective_texts: texts("t") }
+    }
+}
+
 // ---------------------------------------------------------------- everything together
 
 /// The lang the window uses, read from the pack (`idioma/<kind>_<language>.json`). A missing kind stays empty.
@@ -596,6 +652,7 @@ pub struct GameLang {
     pub monsters: Monsters,
     pub dialogs: Dialogs,
     pub npcs: Npcs,
+    pub quests: Quests,
     /// Loose texts (`lang` lang), when present.
     pub texts: BTreeMap<String, String>,
 }
@@ -630,6 +687,9 @@ impl GameLang {
         }
         if let Some(a) = read("dialog")? {
             r.dialogs = Dialogs::read(&a);
+        }
+        if let Some(a) = read("quests")? {
+            r.quests = Quests::read(&a);
         }
         if let Some(a) = read("npc")? {
             r.npcs = Npcs::read(&a);

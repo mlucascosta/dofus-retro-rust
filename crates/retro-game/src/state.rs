@@ -58,6 +58,19 @@ pub struct GameState {
     pub pods: Option<(i64, i64)>,
     /// What the character carries, by item number (`17-personagem.md`).
     pub items: BTreeMap<u32, retro_protocol::inventory::CarriedItem>,
+    /// The bank of the account, while it is open (`21-banco.md`).
+    pub bank: Option<crate::dialog::Bank>,
+    /// The trade with another player: asked for, or open (`20-trocas.md`).
+    pub trade: Option<crate::dialog::Trade>,
+    /// The quests of the character and, for the ones asked, where it is in them (`19-missoes.md`).
+    pub quests: Vec<retro_protocol::inventory::QuestEntry>,
+    pub quest_status: BTreeMap<u32, retro_protocol::inventory::QuestStatus>,
+    /// The NPC whose action menu is open (its actor number and the actions it offers).
+    pub npc_menu: Option<crate::dialog::NpcMenu>,
+    /// The NPC shop that is open (`18-npc-e-dialogo.md` §5).
+    pub shop: Option<crate::dialog::Shop>,
+    /// Actions each NPC offers, by NPC number, from the NPC lang (filled on map load; tests set it).
+    pub npc_actions: BTreeMap<u32, Vec<u32>>,
     /// The dialog with an NPC that is open (`18-npc-e-dialogo.md`).
     pub dialog: Option<crate::dialog::Dialog>,
     /// Kind of each item model, from the items lang (filled on map load; tests set it): it says where an item is worn.
@@ -91,6 +104,13 @@ impl GameState {
             spells: Vec::new(),
             pods: None,
             items: BTreeMap::new(),
+            bank: None,
+            trade: None,
+            quests: Vec::new(),
+            quest_status: BTreeMap::new(),
+            npc_menu: None,
+            shop: None,
+            npc_actions: BTreeMap::new(),
             dialog: None,
             item_kinds: BTreeMap::new(),
             level: 0,
@@ -148,6 +168,79 @@ impl GameState {
                 let list = retro_protocol::inventory::CarriedItem::read_list(&p.inventory).unwrap_or_default();
                 self.items = list.into_iter().map(|i| (i.id, i)).collect();
             }
+            S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
+                self.bank = Some(crate::dialog::Bank::default());
+            }
+            S::BankContents { items, kamas } => {
+                if let Some(b) = &mut self.bank {
+                    b.items = items.iter().map(|i| (i.id, i.clone())).collect();
+                    b.kamas = *kamas;
+                }
+            }
+            S::BankItem(i) => {
+                if let Some(b) = &mut self.bank {
+                    if i.add {
+                        let item = retro_protocol::inventory::CarriedItem {
+                            id: i.item,
+                            model: i.model.unwrap_or_default(),
+                            quantity: i.quantity,
+                            position: None,
+                            effects: i.effects.clone(),
+                        };
+                        b.items.insert(i.item, item);
+                    } else {
+                        b.items.remove(&i.item);
+                    }
+                }
+            }
+            S::BankKamas(k) => {
+                if let Some(b) = &mut self.bank {
+                    b.kamas = *k;
+                }
+            }
+            S::ExchangeEnded(_) if self.bank.is_some() => self.bank = None,
+            S::ExchangeAsked { from, to, kind } if *kind == retro_protocol::inventory::EXCHANGE_PLAYER => {
+                let me = self.me.unwrap_or_default();
+                let partner = if *from == me { *to } else { *from };
+                self.trade = Some(crate::dialog::Trade { partner, asked_by_me: *from == me, ..Default::default() });
+            }
+            S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_PLAYER => {
+                self.trade.get_or_insert_with(Default::default).open = true;
+            }
+            S::TradeItem { mine, item } => {
+                if let Some(t) = &mut self.trade {
+                    let side = if *mine { &mut t.mine } else { &mut t.theirs };
+                    side.retain(|x| x.item != item.item);
+                    if item.add {
+                        side.push(item.clone());
+                    }
+                }
+            }
+            S::TradeKamas { mine, kamas } => {
+                if let Some(t) = &mut self.trade {
+                    *(if *mine { &mut t.my_kamas } else { &mut t.their_kamas }) = *kamas;
+                }
+            }
+            S::TradeReady { ready, player } => {
+                let me = self.me.unwrap_or_default();
+                if let Some(t) = &mut self.trade {
+                    *(if *player == me { &mut t.ready_mine } else { &mut t.ready_theirs }) = *ready;
+                }
+            }
+            S::ExchangeEnded(_) | S::ExchangeRefused(_) if self.trade.is_some() => self.trade = None,
+            S::QuestList(v) => self.quests = v.clone(),
+            S::QuestStatus(q) => {
+                self.quest_status.insert(q.quest, q.clone());
+            }
+            S::ExchangeStarted { kind, target } if *kind == retro_protocol::inventory::EXCHANGE_NPC_SHOP => {
+                self.shop = Some(crate::dialog::Shop { npc: target.unwrap_or_default(), offers: Vec::new() });
+            }
+            S::ShopOffers(v) => {
+                if let Some(s) = &mut self.shop {
+                    s.offers = v.clone();
+                }
+            }
+            S::ExchangeEnded(_) => self.shop = None,
             S::DialogStarted(npc) => self.dialog = Some(crate::dialog::Dialog { npc: *npc, question: None }),
             S::DialogQuestion { question, params, answers } => {
                 let q = crate::dialog::Question { id: *question, params: params.clone(), answers: answers.clone() };
@@ -250,6 +343,13 @@ impl GameState {
         self.shown_path.clear();
         self.my_movement = None;
         self.dialog = None;
+        self.npc_menu = None;
+        self.shop = None;
+        self.trade = None;
+        self.bank = None;
+        if self.npc_actions.is_empty() {
+            self.npc_actions = rec.lang.npcs.npcs.iter().map(|(id, n)| (*id, n.actions.clone())).collect();
+        }
         if self.fight.as_ref().is_some_and(|f| f.phase == FightPhase::Ended) {
             self.fight = None;
         }
@@ -319,7 +419,26 @@ impl GameState {
         // outside a fight, a click on the cell of an NPC talks to it
         let npc = self.actors.values().find(|a| a.kind == Some(retro_protocol::map::ActorKind::Npc) && a.cell == cell);
         if let Some(npc) = npc {
-            return vec![Output::Send(C::DialogStart(npc.id))];
+            // an NPC that only talks is talked to at once; one that offers more opens its action menu
+            let actions = npc.name.parse::<u32>().ok().and_then(|n| self.npc_actions.get(&n)).cloned();
+            return match actions {
+                Some(a) if a.iter().any(|x| *x != crate::dialog::action::TALK) => {
+                    self.npc_menu = Some(crate::dialog::NpcMenu { npc: npc.id, cell, actions: a });
+                    vec![]
+                }
+                _ => vec![Output::Send(C::DialogStart(npc.id))],
+            };
+        }
+        // a click on another player opens the menu of what can be done with them
+        let other = self.actors.values().find(|a| {
+            matches!(a.kind, Some(retro_protocol::map::ActorKind::Character { .. }))
+                && a.cell == cell
+                && Some(a.id) != self.me
+        });
+        if let Some(other) = other {
+            let actions = vec![crate::dialog::action::PLAYER_TRADE];
+            self.npc_menu = Some(crate::dialog::NpcMenu { npc: other.id, cell, actions });
+            return vec![];
         }
         let (Some(map), Some(me)) = (&self.map, self.own_actor()) else { return vec![] };
         if me.movement.is_some() || self.my_movement.is_some() {

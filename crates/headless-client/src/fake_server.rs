@@ -10,7 +10,7 @@ use retro_game::synthetic::{self, SyntheticMap};
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::*;
-use retro_protocol::inventory::CarriedItem;
+use retro_protocol::inventory::{CarriedItem, QuestEntry, QuestStatus, ShopOffer, TradeItem};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter, ServerStatus};
@@ -28,6 +28,18 @@ pub const SERVER: ServerId = ServerId(601);
 /// protocol).
 pub const MAP_KEY: &str = "73696e746574696361";
 pub const NPC_ID: i64 = -1;
+/// The fake neighbor: another player standing on the first map, who accepts every trade, offers five kamas and one
+/// sword, and confirms as soon as the character does.
+pub const NEIGHBOR_ID: i64 = 900;
+pub const NEIGHBOR_NAME: &str = "Vizinho";
+pub const NEIGHBOR_KAMAS: i64 = 5;
+/// The fake banker (NPC number 3): its only answer opens the bank, which starts with two swords and fifty kamas.
+pub const BANKER_ID: i64 = -3;
+pub const FAKE_BANK_KAMAS: i64 = 50;
+/// The fake merchant (NPC number 2 of the synthetic lang: it talks and has a shop).
+pub const MERCHANT_ID: i64 = -2;
+/// What the fake merchant sells: item model and price in kamas. It buys anything back for one kama each.
+pub const FAKE_SHOP: [(u32, i64); 2] = [(100, 10), (101, 250)];
 pub const GROUP_ID: i64 = -2;
 
 #[derive(Debug, Clone)]
@@ -298,11 +310,25 @@ struct Session {
 struct Sheet {
     capital: i64,
     spell_points: i64,
+    kamas: i64,
+    /// Whether the shop of the fake merchant is open.
+    shopping: bool,
+    me: i64,
+    /// The bank of the account, and whether it is open.
+    bank: Vec<CarriedItem>,
+    bank_kamas: i64,
+    banking: bool,
+    /// The trade with the fake neighbor: what the character put in it (item, quantity), its kamas, and whether it
+    /// confirmed.
+    trade: Option<FakeTrade>,
     /// Points put in strength, vitality, wisdom, chance, agility, intelligence (the order of their numbers).
     traits: [i64; 6],
     spells: Vec<LearnedSpell>,
     items: Vec<CarriedItem>,
 }
+
+/// What the character put in the trade (item, quantity), its kamas, and whether it confirmed.
+type FakeTrade = (Vec<(u32, u32)>, i64, bool);
 
 /// Item model of the fake bag that is not in the items lang (a thing to use).
 pub const FAKE_POTION_MODEL: u32 = 999;
@@ -312,6 +338,13 @@ impl Sheet {
         Sheet {
             capital: 5,
             spell_points: 3,
+            kamas: 100,
+            shopping: false,
+            me: 0,
+            bank: vec![CarriedItem { id: 500, model: 101, quantity: 2, position: None, effects: String::new() }],
+            bank_kamas: FAKE_BANK_KAMAS,
+            banking: false,
+            trade: None,
             traits: [0; 6],
             spells: vec![
                 LearnedSpell { id: 1, level: 1, position: "1".into() },
@@ -325,7 +358,7 @@ impl Sheet {
     }
 
     fn stats(&self) -> S {
-        let mut s = Stats::minimal((55, 55), 6, 3, 100);
+        let mut s = Stats::minimal((55, 55), 6, 3, self.kamas);
         s.groups[2] = self.capital.to_string();
         s.groups[3] = self.spell_points.to_string();
         for (i, t) in self.traits.iter().enumerate() {
@@ -377,6 +410,190 @@ impl Sheet {
                     p.sends(&S::ItemMoved { id: *id, position: target });
                 }
                 p.sends(&self.stats());
+            }
+            // the fake quest book: quest 1 at its first step (one objective done, one to do), quest 2 finished
+            C::QuestList => p.sends(&S::QuestList(vec![
+                QuestEntry { id: 1, finished: false, rest: ";0;0".into() },
+                QuestEntry { id: 2, finished: true, rest: ";0;0".into() },
+            ])),
+            C::QuestSteps(1) => p.sends(&S::QuestStatus(QuestStatus {
+                quest: 1,
+                flags: "0;0".into(),
+                step: 1,
+                objectives: vec![(1, true), (2, false)],
+                rest: vec![String::new(), String::new()],
+            })),
+            C::ExchangeRequest { kind: 0, target } if *target == MERCHANT_ID => {
+                self.shopping = true;
+                p.sends(&S::ExchangeStarted { kind: 0, target: Some(*target) });
+                let offers = FAKE_SHOP.iter().map(|(model, price)| ShopOffer {
+                    model: *model,
+                    effects: String::new(),
+                    currency: None,
+                    price: *price,
+                    rest: ";".into(),
+                });
+                p.sends(&S::ShopOffers(offers.collect()));
+            }
+            C::ExchangeRequest { kind: 1, target } if *target == NEIGHBOR_ID => {
+                self.trade = Some((Vec::new(), 0, false));
+                p.sends(&S::ExchangeAsked { from: self.me, to: NEIGHBOR_ID, kind: 1 });
+                p.sends(&S::ExchangeStarted { kind: 1, target: None });
+                p.sends(&S::TradeKamas { mine: false, kamas: NEIGHBOR_KAMAS });
+                let sword = TradeItem { add: true, item: 9001, quantity: 1, model: Some(101), effects: String::new() };
+                p.sends(&S::TradeItem { mine: false, item: sword });
+            }
+            C::ExchangeRequest { .. } => p.sends(&S::ExchangeRefused("E".into())),
+            C::TradeItem { add, item, quantity } if self.trade.is_some() => {
+                let have = self.items.iter().find(|i| i.id == *item && i.position.is_none()).map_or(0, |i| i.quantity);
+                let (offered, _, ready) = self.trade.as_mut().unwrap();
+                let now = offered.iter().find(|(i, _)| i == item).map_or(0, |(_, q)| *q);
+                let total = if *add { (now + quantity).min(have) } else { now.saturating_sub(*quantity) };
+                offered.retain(|(i, _)| i != item);
+                if total > 0 {
+                    offered.push((*item, total));
+                }
+                *ready = false;
+                // any change takes back both confirmations
+                p.sends(&S::TradeReady { ready: false, player: self.me });
+                p.sends(&S::TradeReady { ready: false, player: NEIGHBOR_ID });
+                let moved =
+                    TradeItem { add: total > 0, item: *item, quantity: total, model: None, effects: String::new() };
+                p.sends(&S::TradeItem { mine: true, item: moved });
+            }
+            C::TradeKamas(k) if self.trade.is_some() => {
+                let k = (*k).clamp(0, self.kamas);
+                if let Some(t) = &mut self.trade {
+                    t.1 = k;
+                    t.2 = false;
+                }
+                p.sends(&S::TradeKamas { mine: true, kamas: k });
+            }
+            // the bank: things of the same model pile up on each side
+            C::TradeItem { add: true, item, quantity } if self.banking => {
+                let Some(mine) = self.items.iter().find(|i| i.id == *item && i.position.is_none()).cloned() else {
+                    return true;
+                };
+                let moved = (*quantity).min(mine.quantity);
+                self.take(p, *item, moved, false);
+                let next = self.bank.iter().map(|i| i.id).max().unwrap_or(500) + 1;
+                let stored = match self.bank.iter_mut().find(|i| i.model == mine.model) {
+                    Some(b) => {
+                        b.quantity += moved;
+                        b.clone()
+                    }
+                    None => {
+                        let b = CarriedItem { id: next, quantity: moved, ..mine };
+                        self.bank.push(b.clone());
+                        b
+                    }
+                };
+                p.sends(&S::BankItem(TradeItem {
+                    add: true,
+                    item: stored.id,
+                    quantity: stored.quantity,
+                    model: Some(stored.model),
+                    effects: String::new(),
+                }));
+            }
+            C::TradeItem { add: false, item, quantity } if self.banking => {
+                let Some(k) = self.bank.iter().position(|i| i.id == *item) else { return true };
+                let moved = (*quantity).min(self.bank[k].quantity);
+                let model = self.bank[k].model;
+                self.bank[k].quantity -= moved;
+                let left = self.bank[k].quantity;
+                if left == 0 {
+                    self.bank.remove(k);
+                }
+                let change = TradeItem {
+                    add: left > 0,
+                    item: *item,
+                    quantity: left,
+                    model: Some(model),
+                    effects: String::new(),
+                };
+                p.sends(&S::BankItem(change));
+                match self.items.iter_mut().find(|i| i.model == model && i.position.is_none()) {
+                    Some(i) => {
+                        i.quantity += moved;
+                        p.sends(&S::ItemQuantity { id: i.id, quantity: i.quantity });
+                    }
+                    None => {
+                        let id = self.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                        let i = CarriedItem { id, model, quantity: moved, position: None, effects: String::new() };
+                        self.items.push(i.clone());
+                        p.sends(&S::ItemsAdded(vec![i]));
+                    }
+                }
+            }
+            C::TradeKamas(k) if self.banking => {
+                // positive puts kamas in the bank, negative takes them out; never more than there is
+                let moved = if *k >= 0 { (*k).min(self.kamas) } else { -((-*k).min(self.bank_kamas)) };
+                self.kamas -= moved;
+                self.bank_kamas += moved;
+                p.sends(&self.stats());
+                p.sends(&S::BankKamas(self.bank_kamas));
+            }
+            C::TradeReady if self.trade.is_some() => {
+                let (offered, kamas, ready) = self.trade.clone().unwrap();
+                if ready {
+                    self.trade = Some((offered, kamas, false));
+                    p.sends(&S::TradeReady { ready: false, player: self.me });
+                    return true;
+                }
+                // the neighbor confirms too and the trade happens
+                p.sends(&S::TradeReady { ready: true, player: self.me });
+                p.sends(&S::TradeReady { ready: true, player: NEIGHBOR_ID });
+                for (item, quantity) in offered {
+                    self.take(p, item, quantity, false);
+                }
+                let id = self.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                let sword = CarriedItem { id, model: 101, quantity: 1, position: None, effects: String::new() };
+                self.items.push(sword.clone());
+                p.sends(&S::ItemsAdded(vec![sword]));
+                self.kamas += NEIGHBOR_KAMAS - kamas;
+                p.sends(&self.stats());
+                self.trade = None;
+                p.sends(&S::ExchangeEnded("a".into()));
+            }
+            C::ShopBuy { model, quantity } if self.shopping => {
+                let price = FAKE_SHOP.iter().find(|(m, _)| m == model).map(|(_, p)| *p * i64::from(*quantity));
+                match price {
+                    Some(total) if total <= self.kamas && *quantity > 0 => {
+                        self.kamas -= total;
+                        let id = self.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                        let item = CarriedItem {
+                            id,
+                            model: *model,
+                            quantity: *quantity,
+                            position: None,
+                            effects: String::new(),
+                        };
+                        self.items.push(item.clone());
+                        p.sends(&S::ItemsAdded(vec![item]));
+                        p.sends(&self.stats());
+                        p.sends(&S::BuyAccepted);
+                    }
+                    _ => p.sends(&S::BuyRefused),
+                }
+            }
+            C::ShopSell { item, quantity } if self.shopping => {
+                match self.items.iter().find(|i| i.id == *item && i.position.is_none()).map(|i| i.quantity) {
+                    Some(have) if *quantity > 0 => {
+                        let sold = (*quantity).min(have);
+                        self.kamas += i64::from(sold);
+                        self.take(p, *item, sold, false);
+                        p.sends(&self.stats());
+                        p.sends(&S::SellAccepted);
+                    }
+                    _ => p.sends(&S::SellRefused),
+                }
+            }
+            C::ExchangeLeave => {
+                self.shopping = false;
+                self.banking = false;
+                self.trade = None;
+                p.sends(&S::ExchangeEnded(String::new()));
             }
             C::DestroyItem { id, quantity } => self.take(p, *id, *quantity, true),
             C::UseItem(id) => self.take(p, *id, 1, false),
@@ -457,6 +674,7 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
             C::SelectCharacter(id) => match m.characters.iter().find(|x| x.id == id.0) {
                 Some(x) => {
                     s.me = Some(x.id);
+                    s.sheet.me = x.id;
                     p.sends(&S::SelectedCharacter(SelectedCharacter {
                         id,
                         name: x.name.clone(),
@@ -490,6 +708,31 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                         CellId(c as u16),
                         1,
                         SpriteId(synthetic::NPC_SPRITE),
+                    )));
+                    actors.push(ActorChange::Enter(Actor::npc(
+                        MERCHANT_ID,
+                        2,
+                        CellId((c - 2) as u16),
+                        1,
+                        SpriteId(synthetic::NPC_SPRITE),
+                    )));
+                    actors.push(ActorChange::Enter(Actor::npc(
+                        BANKER_ID,
+                        3,
+                        CellId((c - 6) as u16),
+                        1,
+                        SpriteId(synthetic::NPC_SPRITE),
+                    )));
+                    actors.push(ActorChange::Enter(Actor::character(
+                        NEIGHBOR_ID,
+                        NEIGHBOR_NAME,
+                        1,
+                        0,
+                        CellId((c - 4) as u16),
+                        1,
+                        SpriteId(synthetic::AVATAR_SPRITE),
+                        [Color::NONE; 3],
+                        &[],
                     )));
                 }
                 if x.map == s.group.0 {
@@ -581,7 +824,18 @@ fn game_side(mut p: Peer, cfg: &WorldConfig, world: &Arc<Mutex<World>>) {
                 p.sends(&S::DialogStarted(id));
                 p.sends(&S::DialogQuestion { question: 1, params: name.into_iter().collect(), answers: vec![1, 2] });
             }
+            C::DialogStart(id) if id == BANKER_ID => {
+                p.sends(&S::DialogStarted(id));
+                p.sends(&S::DialogQuestion { question: 3, params: vec![], answers: vec![3] });
+            }
             C::DialogStart(_) => p.sends(&S::DialogRefused),
+            C::DialogAnswer { question: 3, answer: 3 } => {
+                // the dialog closes and the bank opens
+                p.sends(&S::DialogEnded);
+                s.sheet.banking = true;
+                p.sends(&S::ExchangeStarted { kind: 5, target: None });
+                p.sends(&S::BankContents { items: s.sheet.bank.clone(), kamas: s.sheet.bank_kamas });
+            }
             C::DialogAnswer { question: 1, answer: 1 } => {
                 p.sends(&S::DialogQuestion { question: 2, params: vec![], answers: vec![] });
             }

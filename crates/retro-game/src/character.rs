@@ -73,7 +73,7 @@ pub fn stat_of_row(row: usize) -> Option<BaseStat> {
 }
 
 /// Rows of a window (reserve drawing and clicks).
-pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>) -> Vec<String> {
+pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Option<usize>) -> Vec<String> {
     match kind {
         Kind::Stats => {
             let Some(s) = &game.stats else { return Vec::new() };
@@ -107,6 +107,76 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>) -> Vec<String
                 texts::spell_row(&name, s.level)
             })
             .collect(),
+        Kind::Bank => {
+            let name = |model: u32| {
+                rec.and_then(|r| r.lang.items.items.get(&model)).map_or_else(|| model.to_string(), |x| x.name.clone())
+            };
+            bank_rows(game)
+                .into_iter()
+                .map(|r| match r {
+                    BankRow::Kamas(k) => texts::bank_kamas(k),
+                    BankRow::Mine(id) => {
+                        let i = &game.items[&id];
+                        texts::item_row(&name(i.model), i.quantity, false)
+                    }
+                    BankRow::Header => texts::IN_THE_BANK.to_owned(),
+                    BankRow::Stored(id) => {
+                        let i = &game.bank.as_ref().expect("the bank is open").items[&id];
+                        texts::item_row(&name(i.model), i.quantity, false)
+                    }
+                })
+                .collect()
+        }
+        Kind::Trade => {
+            let item_name = |model: u32| {
+                rec.and_then(|r| r.lang.items.items.get(&model)).map_or_else(|| model.to_string(), |x| x.name.clone())
+            };
+            let partner = game.trade.as_ref().and_then(|t| game.actors.get(&t.partner)).map(|a| a.name.clone());
+            let partner = partner.unwrap_or_default();
+            trade_rows(game)
+                .into_iter()
+                .map(|r| match r {
+                    TradeRow::Asked => texts::trade_asked(&partner),
+                    TradeRow::Waiting => texts::trade_waiting(&partner),
+                    TradeRow::MyKamas(k) => texts::trade_my_kamas(k),
+                    TradeRow::Mine { item, offered } => {
+                        let i = &game.items[&item];
+                        texts::trade_mine(&item_name(i.model), i.quantity, offered)
+                    }
+                    TradeRow::TheirKamas(k) => texts::trade_their_kamas(&partner, k),
+                    TradeRow::Theirs { model, quantity } => texts::item_row(&item_name(model), quantity, false),
+                    TradeRow::Ready { mine, theirs } => texts::trade_ready(mine, theirs),
+                })
+                .collect()
+        }
+        Kind::Quests => {
+            // the quests, then the step, its description and its objectives of the picked one
+            let name = |id: u32| {
+                rec.and_then(|r| r.lang.quests.names.get(&id)).cloned().unwrap_or_else(|| texts::unknown_text(id))
+            };
+            let mut v: Vec<String> = game.quests.iter().map(|q| texts::quest_row(&name(q.id), q.finished)).collect();
+            let picked = picked_quest(game, selected).and_then(|id| game.quest_status.get(&id));
+            if let (Some(st), Some(r)) = (picked, rec) {
+                v.push(String::new());
+                if let Some(step) = r.lang.quests.steps.get(&st.step) {
+                    v.push(step.name.clone());
+                    v.extend(crate::dialog::wrap(&step.description, QUEST_CHARS));
+                }
+                for (id, done) in &st.objectives {
+                    v.push(texts::quest_objective(&objective_text(r, *id), *done));
+                }
+            }
+            v
+        }
+        Kind::Shop => {
+            let name = |model: u32| {
+                rec.and_then(|r| r.lang.items.items.get(&model)).map_or_else(|| model.to_string(), |x| x.name.clone())
+            };
+            let offers = game.shop.iter().flat_map(|s| s.offers.iter());
+            let mut v: Vec<String> = offers.map(|o| texts::shop_offer(&name(o.model), o.price)).collect();
+            v.extend(bag_items(game).into_iter().map(|i| texts::item_row(&name(i.model), i.quantity, false)));
+            v
+        }
         Kind::Inventory => listed_items(game)
             .into_iter()
             .map(|i| {
@@ -137,6 +207,27 @@ pub fn row_actions(
             let can = game.spells.get(row).is_some_and(|s| s.level < MAX_SPELL_LEVEL && points >= spell_cost(s.level));
             [can.then_some(texts::RAISE), None]
         }
+        Kind::Bank => match bank_rows(game).get(row) {
+            Some(BankRow::Kamas(_)) => [Some(texts::DEPOSIT_KAMAS), Some(texts::WITHDRAW_KAMAS)],
+            Some(BankRow::Mine(_)) => [Some(texts::STORE), None],
+            Some(BankRow::Stored(_)) => [Some(texts::TAKE_OUT), None],
+            _ => [None, None],
+        },
+        Kind::Trade => match trade_rows(game).get(row) {
+            Some(TradeRow::Asked) => [Some(texts::ACCEPT), Some(texts::REFUSE)],
+            Some(TradeRow::Waiting) => [None, Some(texts::CANCEL)],
+            Some(TradeRow::MyKamas(_)) => [Some(texts::MORE_KAMAS), Some(texts::NO_KAMAS)],
+            Some(TradeRow::Mine { offered, .. }) => [Some(texts::PUT), (*offered > 0).then_some(texts::TAKE_BACK)],
+            Some(TradeRow::Ready { mine, .. }) => {
+                [Some(if *mine { texts::NOT_READY } else { texts::CONFIRM_TRADE }), Some(texts::LEAVE)]
+            }
+            _ => [None, None],
+        },
+        Kind::Shop => match shop_row(game, row) {
+            Some(ShopRow::Offer(_)) => [Some(texts::BUY), None],
+            Some(ShopRow::Mine(_)) => [Some(texts::SELL), None],
+            None => [None, None],
+        },
         Kind::Inventory => match listed_items(game).get(row) {
             Some(i) => {
                 let action = match item_action(game, i) {
@@ -157,6 +248,10 @@ pub fn row_actions(
 /// A click on row `row`; `column`: 0 the row itself, 1 and 2 the action columns.
 pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -> WindowOutput {
     w.selected = Some(row);
+    if let (Kind::Quests, Some(q)) = (w.kind, game.quests.get(row)) {
+        // picking a quest asks where the character is in it
+        return WindowOutput { close: false, requests: vec![Request::Send(C::QuestSteps(q.id))] };
+    }
     let pending = w.pending_destroy.take();
     let labels = row_actions(w.kind, game, row, pending);
     let Some(_) = column.checked_sub(1).and_then(|c| labels.get(usize::from(c)).copied().flatten()) else {
@@ -166,6 +261,29 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
     match w.kind {
         Kind::Stats => stat_of_row(row).map(|b| send(C::BoostStat(b))).unwrap_or_default(),
         Kind::Spells => game.spells.get(row).map(|s| send(C::BoostSpell(s.id))).unwrap_or_default(),
+        Kind::Bank => match (bank_rows(game).get(row), column) {
+            (Some(BankRow::Kamas(_)), 1) => send(C::TradeKamas(TRADE_KAMAS_STEP)),
+            (Some(BankRow::Kamas(_)), 2) => send(C::TradeKamas(-TRADE_KAMAS_STEP)),
+            (Some(BankRow::Mine(item)), 1) => send(C::TradeItem { add: true, item: *item, quantity: 1 }),
+            (Some(BankRow::Stored(item)), 1) => send(C::TradeItem { add: false, item: *item, quantity: 1 }),
+            _ => WindowOutput::default(),
+        },
+        Kind::Trade => match (trade_rows(game).get(row), column) {
+            (Some(TradeRow::Asked), 1) => send(C::ExchangeAccept),
+            (Some(TradeRow::Asked | TradeRow::Waiting | TradeRow::Ready { .. }), 2) => send(C::ExchangeLeave),
+            (Some(TradeRow::MyKamas(k)), 1) => send(C::TradeKamas(k + TRADE_KAMAS_STEP)),
+            (Some(TradeRow::MyKamas(_)), 2) => send(C::TradeKamas(0)),
+            (Some(TradeRow::Mine { item, .. }), 1) => send(C::TradeItem { add: true, item: *item, quantity: 1 }),
+            (Some(TradeRow::Mine { item, .. }), 2) => send(C::TradeItem { add: false, item: *item, quantity: 1 }),
+            (Some(TradeRow::Ready { .. }), 1) => send(C::TradeReady),
+            _ => WindowOutput::default(),
+        },
+        // (never reached: quest rows have no action column; a click on the row itself asks for the quest below)
+        Kind::Shop => match shop_row(game, row) {
+            Some(ShopRow::Offer(model)) => send(C::ShopBuy { model, quantity: 1 }),
+            Some(ShopRow::Mine(item)) => send(C::ShopSell { item, quantity: 1 }),
+            None => WindowOutput::default(),
+        },
         Kind::Inventory => {
             let Some(i) = listed_items(game).get(row).copied().cloned() else { return WindowOutput::default() };
             if column == 2 {
@@ -362,4 +480,118 @@ pub fn bag_click(w: &mut Window, game: &GameState, cell: usize) -> WindowOutput 
         ItemAction::Use => C::UseItem(i.id),
     };
     WindowOutput { close: false, requests: vec![Request::Send(m)] }
+}
+
+/// A row of the shop panel: first what the NPC sells (by item model), then the bag (by item number).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShopRow {
+    Offer(u32),
+    Mine(u32),
+}
+
+pub fn shop_row(game: &GameState, row: usize) -> Option<ShopRow> {
+    let offers = game.shop.as_ref().map_or(&[][..], |s| &s.offers[..]);
+    match offers.get(row) {
+        Some(o) => Some(ShopRow::Offer(o.model)),
+        None => bag_items(game).get(row - offers.len()).map(|i| ShopRow::Mine(i.id)),
+    }
+}
+
+/// Characters per line of a quest description in the reserve panel.
+pub const QUEST_CHARS: usize = 50;
+
+/// The quest of the picked row (the quests come first in the panel).
+pub fn picked_quest(game: &GameState, selected: Option<usize>) -> Option<u32> {
+    selected.and_then(|row| game.quests.get(row)).map(|q| q.id)
+}
+
+/// Text of an objective: the text of its kind with its values in it. An objective of the "talk to" kind names the
+/// NPC; the other values stay as they came (numbers of items and monsters: **to be done**, each kind has its own).
+pub fn objective_text(rec: &Resources, id: u32) -> String {
+    let Some(o) = rec.lang.quests.objectives.get(&id) else { return texts::unknown_text(id) };
+    let Some(template) = rec.lang.quests.objective_texts.get(&o.kind) else { return texts::unknown_text(id) };
+    let params: Vec<String> = o
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let npc = p.parse::<u32>().ok().and_then(|n| rec.lang.npcs.npcs.get(&n)).map(|n| n.name.clone());
+            match (o.kind, i, npc) {
+                (OBJECTIVE_TALK, 0, Some(name)) if !name.is_empty() => name,
+                _ => p.clone(),
+            }
+        })
+        .collect();
+    crate::dialog::fill(template, &params)
+}
+
+/// Kind of objective whose first value is an NPC number ("talk to").
+pub const OBJECTIVE_TALK: u32 = 1;
+
+/// Kamas each click on "more kamas" adds to the offer (the reserve panel has no number field).
+pub const TRADE_KAMAS_STEP: i64 = 10;
+
+/// A row of the trade panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeRow {
+    /// The other player asked: accept or refuse.
+    Asked,
+    /// I asked: waiting for the answer.
+    Waiting,
+    MyKamas(i64),
+    /// An item of my bag and how many of it are in the trade.
+    Mine {
+        item: u32,
+        offered: u32,
+    },
+    TheirKamas(i64),
+    Theirs {
+        model: u32,
+        quantity: u32,
+    },
+    Ready {
+        mine: bool,
+        theirs: bool,
+    },
+}
+
+/// The rows of the trade panel: the request, or my offer (kamas, then every item of the bag), their offer, and the
+/// line of who is ready.
+pub fn trade_rows(game: &GameState) -> Vec<TradeRow> {
+    let Some(t) = &game.trade else { return Vec::new() };
+    if !t.open {
+        return vec![if t.asked_by_me { TradeRow::Waiting } else { TradeRow::Asked }];
+    }
+    let mut v = vec![TradeRow::MyKamas(t.my_kamas)];
+    v.extend(bag_items(game).into_iter().map(|i| TradeRow::Mine {
+        item: i.id,
+        offered: t.mine.iter().find(|x| x.item == i.id).map_or(0, |x| x.quantity),
+    }));
+    v.push(TradeRow::TheirKamas(t.their_kamas));
+    v.extend(t.theirs.iter().map(|x| TradeRow::Theirs { model: x.model.unwrap_or_default(), quantity: x.quantity }));
+    v.push(TradeRow::Ready { mine: t.ready_mine, theirs: t.ready_theirs });
+    v
+}
+
+/// A row of the bank panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BankRow {
+    /// The kamas the bank holds.
+    Kamas(i64),
+    /// An item of my bag (it can be stored).
+    Mine(u32),
+    /// The line that separates the bag from the bank.
+    Header,
+    /// An item the bank holds (it can be taken out).
+    Stored(u32),
+}
+
+/// The rows of the bank panel: the kamas of the bank, the bag, then what the bank holds.
+pub fn bank_rows(game: &GameState) -> Vec<BankRow> {
+    let Some(b) = &game.bank else { return Vec::new() };
+    let mut v = vec![BankRow::Kamas(b.kamas)];
+    v.extend(bag_items(game).into_iter().map(|i| BankRow::Mine(i.id)));
+    v.push(BankRow::Header);
+    v.extend(b.items.keys().map(|id| BankRow::Stored(*id)));
+    v
 }

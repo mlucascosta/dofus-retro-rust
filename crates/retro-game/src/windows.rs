@@ -21,6 +21,12 @@ pub enum Kind {
     Quests,
     WorldMap,
     Friends,
+    /// The shop of an NPC (opens when the server starts the exchange).
+    Shop,
+    /// A trade with another player (opens with the request).
+    Trade,
+    /// The bank of the account (opens when the server starts the exchange).
+    Bank,
 }
 
 impl Kind {
@@ -33,6 +39,9 @@ impl Kind {
             Kind::Quests => "UI_Quests",
             Kind::WorldMap => "UI_MapExplorer",
             Kind::Friends => "UI_Friends",
+            Kind::Shop => "UI_NpcShop",
+            Kind::Trade => "UI_Exchange",
+            Kind::Bank => "UI_Storage",
         }
     }
 
@@ -44,6 +53,9 @@ impl Kind {
             Kind::Quests => texts::QUESTS_TITLE,
             Kind::WorldMap => texts::WORLD_MAP_TITLE,
             Kind::Friends => texts::FRIENDS_TITLE,
+            Kind::Shop => texts::SHOP_TITLE,
+            Kind::Trade => texts::TRADE,
+            Kind::Bank => texts::BANK_TITLE,
         }
     }
 }
@@ -76,12 +88,14 @@ pub const ACTION_COLUMN: f32 = 80.0;
 
 impl Window {
     pub fn open(kind: Kind, _game: &mut GameState) -> (Window, Vec<Request>) {
-        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, Vec::new())
+        // the quest window asks for the list every time it opens
+        let ask = (kind == Kind::Quests).then_some(Request::Send(retro_protocol::ClientMessage::QuestList));
+        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, ask.into_iter().collect())
     }
 
     /// Rows shown by the reserve panel and clickable.
     pub fn rows(&self, game: &GameState, rec: Option<&Resources>) -> Vec<String> {
-        crate::character::rows(self.kind, game, rec)
+        crate::character::rows(self.kind, game, rec, self.selected)
     }
 
     /// Handles an event; `None` when the event is not for the window (outside it).
@@ -128,9 +142,11 @@ impl Window {
         let (x0, y0, w, h) = RESERVE_BOX;
         match e {
             Event::Click { x, y } if *x >= x0 && *y >= y0 && *x < x0 + w && *y < y0 + h => {
-                // close box, top right
+                // close box, top right (leaving a shop tells the server)
                 if *x > x0 + w - 20.0 && *y < y0 + 20.0 {
-                    return Some(WindowOutput { close: true, requests: vec![] });
+                    let leave = matches!(self.kind, Kind::Shop | Kind::Trade | Kind::Bank)
+                        .then_some(Request::Send(retro_protocol::ClientMessage::ExchangeLeave));
+                    return Some(WindowOutput { close: true, requests: leave.into_iter().collect() });
                 }
                 let row = ((*y - y0 - 24.0) / ROW).floor();
                 if row < 0.0 {
@@ -164,8 +180,9 @@ impl Window {
         }
         let order = DrawOrder { layer: layer::UI, depth: 100 };
         let (x0, y0, w, h) = RESERVE_BOX;
-        // the window frame from the pack (its template, at its own place) when there is one; rows on top
-        let from_pack = template::draw(c, rec, self.kind.template(), (0.0, 0.0), &Fills::default(), 100).is_some();
+        // a window without its roles in the pack is the reserve panel alone: its raw template, with nothing hidden or
+        // filled, would only get in the way of the rows
+        let from_pack = false;
         if !from_pack {
             c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: h, color: [40, 34, 28, 235] });
             c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: 20.0, color: [90, 70, 50, 255] });

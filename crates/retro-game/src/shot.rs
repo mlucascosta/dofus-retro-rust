@@ -173,6 +173,31 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     ui.window = None;
     game.items.clear();
     game.pods = None;
+    // the quest book: the first quests of the lang, the first one picked at a step that has a description (the
+    // objectives are left out: the lang does not say which ones belong to which step)
+    let quest_ids: Vec<u32> = rec.lang.quests.names.keys().take(6).copied().collect();
+    let step = rec.lang.quests.steps.iter().find(|(_, s)| s.description.len() > 40).map(|(id, _)| *id);
+    if let (Some(first), Some(step)) = (quest_ids.first().copied(), step) {
+        use retro_protocol::inventory::{QuestEntry, QuestStatus};
+        let list =
+            quest_ids.iter().enumerate().map(|(i, id)| QuestEntry { id: *id, finished: i == 3, rest: ";0;0".into() });
+        game.apply(&S::QuestList(list.collect()));
+        game.apply(&S::QuestStatus(QuestStatus {
+            quest: first,
+            flags: "0;0".into(),
+            step,
+            objectives: vec![],
+            rest: vec![],
+        }));
+        ui.toggle(crate::windows::Kind::Quests, &mut game);
+        if let Some(w) = &mut ui.window {
+            w.selected = Some(0);
+        }
+        others.push(("missoes.png".to_owned(), draw(&ui, &game, rec)));
+        ui.window = None;
+        game.quests.clear();
+        game.quest_status.clear();
+    }
     // a dialog: the first NPC of the lang two cells away, saying the first question that takes no params, with
     // the first two answers of the lang
     let npc_model = rec.lang.npcs.npcs.values().find(|n| !n.name.is_empty()).map_or(1, |n| n.id);
@@ -190,6 +215,88 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::DialogQuestion { question, params: vec![], answers });
         others.push(("dialogo.png".to_owned(), draw(&ui, &game, rec)));
         game.apply(&S::DialogEnded);
+        // the shop of the same NPC: the first items of the lang as offers, two things in the bag
+        let offers: Vec<retro_protocol::inventory::ShopOffer> = rec
+            .lang
+            .items
+            .items
+            .values()
+            .filter(|i| !i.name.is_empty())
+            .take(8)
+            .enumerate()
+            .map(|(i, item)| retro_protocol::inventory::ShopOffer {
+                model: item.id,
+                effects: String::new(),
+                currency: None,
+                price: 10 * (i as i64 + 1) * (i as i64 + 1),
+                rest: ";".into(),
+            })
+            .collect();
+        let bag: Vec<retro_protocol::inventory::CarriedItem> = offers
+            .iter()
+            .take(2)
+            .enumerate()
+            .map(|(i, o)| retro_protocol::inventory::CarriedItem {
+                id: i as u32 + 1,
+                model: o.model,
+                quantity: 3 * (i as u32 + 1),
+                position: None,
+                effects: String::new(),
+            })
+            .collect();
+        game.apply(&S::ItemsAdded(bag));
+        ui.message(&S::ExchangeStarted { kind: 0, target: Some(NPC) }, &mut game);
+        game.apply(&S::ExchangeStarted { kind: 0, target: Some(NPC) });
+        game.apply(&S::ShopOffers(offers));
+        others.push(("loja.png".to_owned(), draw(&ui, &game, rec)));
+        ui.message(&S::ExchangeEnded(String::new()), &mut game);
+        game.apply(&S::ExchangeEnded(String::new()));
+        // a trade with the same stand-in as the other player: kamas and one thing from each side, both still to confirm
+        let models: Vec<u32> = game.items.values().map(|i| i.model).collect();
+        let asked = S::ExchangeAsked { from: NPC, to: ME, kind: 1 };
+        ui.message(&asked, &mut game);
+        game.apply(&asked);
+        game.apply(&S::ExchangeStarted { kind: 1, target: None });
+        game.apply(&S::TradeKamas { mine: true, kamas: 150 });
+        game.apply(&S::TradeKamas { mine: false, kamas: 40 });
+        let item = |item: u32, quantity: u32, model: Option<u32>| retro_protocol::inventory::TradeItem {
+            add: true,
+            item,
+            quantity,
+            model,
+            effects: String::new(),
+        };
+        game.apply(&S::TradeItem { mine: true, item: item(1, 2, None) });
+        if let Some(m) = models.last() {
+            game.apply(&S::TradeItem { mine: false, item: item(9001, 1, Some(*m)) });
+        }
+        game.apply(&S::TradeReady { ready: true, player: NPC });
+        others.push(("troca.png".to_owned(), draw(&ui, &game, rec)));
+        ui.message(&S::ExchangeEnded(String::new()), &mut game);
+        game.apply(&S::ExchangeEnded(String::new()));
+        // the bank: the same bag, and three things and some kamas kept
+        let kept: Vec<retro_protocol::inventory::CarriedItem> = models
+            .iter()
+            .rev()
+            .chain(models.iter())
+            .take(3)
+            .enumerate()
+            .map(|(i, m)| retro_protocol::inventory::CarriedItem {
+                id: 500 + i as u32,
+                model: *m,
+                quantity: 5 * (i as u32 + 1),
+                position: None,
+                effects: String::new(),
+            })
+            .collect();
+        let opened = S::ExchangeStarted { kind: 5, target: None };
+        ui.message(&opened, &mut game);
+        game.apply(&opened);
+        game.apply(&S::BankContents { items: kept, kamas: 12_500 });
+        others.push(("banco.png".to_owned(), draw(&ui, &game, rec)));
+        ui.message(&S::ExchangeEnded(String::new()), &mut game);
+        game.apply(&S::ExchangeEnded(String::new()));
+        game.items.clear();
         game.apply(&S::MapActors(vec![ActorChange::Leave(NPC)]));
     }
     game.stats = None;

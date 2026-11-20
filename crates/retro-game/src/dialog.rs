@@ -155,3 +155,103 @@ pub fn draw(c: &mut Scene, rec: &mut Resources, game: &GameState) -> Boxes {
     }
     Boxes { answers: boxes, close: Some(close), bubble: Some(Widget { x: LEFT, y: TOP, w: WIDTH, h: height }) }
 }
+
+// ---------------------------------------------------------------- action menu and shop
+
+/// Actions an NPC offers (numbers of the NPC lang).
+pub mod action {
+    pub const BUY_SELL: u32 = 1;
+    pub const EXCHANGE: u32 = 2;
+    pub const TALK: u32 = 3;
+    pub const SELL: u32 = 5;
+    pub const BUY: u32 = 6;
+    /// Our own number for "trade", in the menu of another player (the lang numbers are for NPCs).
+    pub const PLAYER_TRADE: u32 = 1000;
+}
+
+/// The bank of the account: what it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Bank {
+    pub items: std::collections::BTreeMap<u32, retro_protocol::inventory::CarriedItem>,
+    pub kamas: i64,
+}
+
+/// A trade with another player. Before `open` it is only the request, waiting for the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Trade {
+    pub partner: i64,
+    pub asked_by_me: bool,
+    pub open: bool,
+    pub mine: Vec<retro_protocol::inventory::TradeItem>,
+    pub theirs: Vec<retro_protocol::inventory::TradeItem>,
+    pub my_kamas: i64,
+    pub their_kamas: i64,
+    pub ready_mine: bool,
+    pub ready_theirs: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcMenu {
+    pub npc: i64,
+    pub cell: i32,
+    pub actions: Vec<u32>,
+}
+
+/// What a click on an action of the menu asks the server (none: the action is not done yet).
+pub fn action_request(npc: i64, a: u32) -> Option<retro_protocol::ClientMessage> {
+    use retro_protocol::inventory::EXCHANGE_NPC_SHOP;
+    use retro_protocol::ClientMessage as C;
+    match a {
+        action::TALK => Some(C::DialogStart(npc)),
+        action::BUY_SELL | action::SELL | action::BUY => {
+            Some(C::ExchangeRequest { kind: EXCHANGE_NPC_SHOP, target: npc })
+        }
+        action::PLAYER_TRADE => {
+            Some(C::ExchangeRequest { kind: retro_protocol::inventory::EXCHANGE_PLAYER, target: npc })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shop {
+    pub npc: i64,
+    pub offers: Vec<retro_protocol::inventory::ShopOffer>,
+}
+
+pub const MENU_WIDTH: f32 = 150.0;
+pub const MENU_ROW: f32 = 16.0;
+
+/// Draws the action menu next to the NPC and returns the click box of each action.
+pub fn draw_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, Widget)> {
+    let (Some(m), Some(map)) = (&game.npc_menu, &game.map) else { return Vec::new() };
+    let order = |depth| DrawOrder { layer: layer::UI, depth };
+    let (cx, cy) = map.grid.center(m.cell);
+    let height = m.actions.len() as f32 * MENU_ROW + 6.0;
+    let (x, y) = (cx + 12.0, (cy - 40.0).max(4.0));
+    let rect = |x: f32, y: f32, w: f32, h: f32, color| Drawing::Rect { x, y, width: w, height: h, color };
+    c.push(order(190), rect(x, y, MENU_WIDTH, height, FRAME));
+    c.push(order(190), rect(x + 1.0, y + 1.0, MENU_WIDTH - 2.0, height - 2.0, PAPER));
+    let mut boxes = Vec::new();
+    for (i, a) in m.actions.iter().enumerate() {
+        let w = Widget { x: x + 2.0, y: y + 3.0 + i as f32 * MENU_ROW, w: MENU_WIDTH - 4.0, h: MENU_ROW };
+        let name = match *a {
+            action::PLAYER_TRADE => texts::TRADE.to_owned(),
+            a => rec.lang.npcs.actions.get(&a).cloned().unwrap_or_else(|| texts::unknown_text(a)),
+        };
+        let color = if action_request(m.npc, *a).is_some() { INK } else { [130, 130, 110, 255] };
+        c.push(
+            order(191),
+            Drawing::Label {
+                rect: (w.x + 4.0, w.y, w.w, w.h),
+                text: name,
+                color,
+                align: 0,
+                face: "Font1".into(),
+                size: 10,
+            },
+        );
+        boxes.push((*a, w));
+    }
+    boxes
+}

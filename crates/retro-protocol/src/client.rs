@@ -76,6 +76,26 @@ pub enum ClientMessage {
     DialogAnswer { question: u32, answer: u32 },
     /// `DV`: leaves the dialog.
     DialogEnd,
+    /// `EA`: accepts the exchange someone asked for.
+    ExchangeAccept,
+    /// `EMO+<item>|<quantity>` / `EMO-<item>|<quantity>`: puts that many of an item in the trade, or takes them out.
+    TradeItem { add: bool, item: u32, quantity: u32 },
+    /// `EMG<kamas>`: sets the kamas offered in the trade.
+    TradeKamas(i64),
+    /// `EK`: says the trade is fine as it is (or takes that back).
+    TradeReady,
+    /// `QL`: asks for the quest list.
+    QuestList,
+    /// `QS<quest>`: asks where the character is in a quest.
+    QuestSteps(u32),
+    /// `ER<kind>|<target>`: asks for an exchange (kind 0: the shop of the NPC with this actor number).
+    ExchangeRequest { kind: u8, target: i64 },
+    /// `EB<model>|<quantity>`: buys from the shop that is open.
+    ShopBuy { model: u32, quantity: u32 },
+    /// `ES<item>|<quantity>`: sells an item of the bag to the shop that is open.
+    ShopSell { item: u32, quantity: u32 },
+    /// `EV`: leaves the exchange.
+    ExchangeLeave,
     /// `AB<stat>`: spends capital on a base stat.
     BoostStat(crate::inventory::BaseStat),
     /// `SB<spell>`: spends spell points to raise a spell one level.
@@ -106,7 +126,36 @@ impl ClientMessage {
             let (a, b) = r.split_once('|')?;
             Some((a.parse().ok()?, b.to_owned()))
         };
-        if let Some(r) = t.strip_prefix("DC") {
+        if t == "EA" {
+            Some(M::ExchangeAccept)
+        } else if t == "EK" {
+            Some(M::TradeReady)
+        } else if let Some(r) = t.strip_prefix("EMG") {
+            Some(M::TradeKamas(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EMO") {
+            let add = match r.chars().next()? {
+                '+' => true,
+                '-' => false,
+                _ => return None,
+            };
+            let (item, q) = two(&r[1..])?;
+            Some(M::TradeItem { add, item, quantity: q.parse().ok()? })
+        } else if t == "QL" {
+            Some(M::QuestList)
+        } else if let Some(r) = t.strip_prefix("QS") {
+            Some(M::QuestSteps(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("ER") {
+            let (kind, target) = r.split_once('|')?;
+            Some(M::ExchangeRequest { kind: kind.parse().ok()?, target: target.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("EB") {
+            let (model, q) = two(r)?;
+            Some(M::ShopBuy { model, quantity: q.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("ES") {
+            let (item, q) = two(r)?;
+            Some(M::ShopSell { item, quantity: q.parse().ok()? })
+        } else if t == "EV" {
+            Some(M::ExchangeLeave)
+        } else if let Some(r) = t.strip_prefix("DC") {
             Some(M::DialogStart(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("DR") {
             let (question, a) = two(r)?;
@@ -243,6 +292,16 @@ impl ClientMessage {
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),
+            M::ExchangeAccept => "EA".to_owned(),
+            M::TradeReady => "EK".to_owned(),
+            M::TradeKamas(k) => format!("EMG{k}"),
+            M::TradeItem { add, item, quantity } => format!("EMO{}{item}|{quantity}", if *add { '+' } else { '-' }),
+            M::QuestList => "QL".to_owned(),
+            M::QuestSteps(q) => format!("QS{q}"),
+            M::ExchangeRequest { kind, target } => format!("ER{kind}|{target}"),
+            M::ShopBuy { model, quantity } => format!("EB{model}|{quantity}"),
+            M::ShopSell { item, quantity } => format!("ES{item}|{quantity}"),
+            M::ExchangeLeave => "EV".to_owned(),
             M::DialogStart(id) => format!("DC{id}"),
             M::DialogAnswer { question, answer } => format!("DR{question}|{answer}"),
             M::DialogEnd => "DV".to_owned(),

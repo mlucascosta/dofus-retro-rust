@@ -561,3 +561,71 @@ pub const PICK_AN_ITEM: &str = "Escolha um item";
 pub fn unknown_text(id: u32) -> String {
     format!("[texto {id}]")
 }
+pub const SHOP_TITLE: &str = "Loja";
+pub const BUY: &str = "Comprar";
+pub const SELL: &str = "Vender";
+
+pub fn shop_offer(name: &str, price: i64) -> String {
+    format!("{name}: {price} kamas")
+}
+
+pub fn quest_row(name: &str, finished: bool) -> String {
+    if finished {
+        format!("{name} (concluída)")
+    } else {
+        name.to_owned()
+    }
+}
+
+pub fn quest_objective(text: &str, done: bool) -> String {
+    format!("{} {text}", if done { "[x]" } else { "[ ]" })
+}
+
+// ----- trade between players
+pub const TRADE: &str = "Trocar";
+pub const ACCEPT: &str = "Aceitar";
+pub const REFUSE: &str = "Recusar";
+pub const MORE_KAMAS: &str = "+10 kamas";
+pub const NO_KAMAS: &str = "Zerar";
+pub const PUT: &str = "Pôr";
+pub const TAKE_BACK: &str = "Tirar";
+pub const CONFIRM_TRADE: &str = "Confirmar";
+pub const NOT_READY: &str = "Desfazer";
+pub const LEAVE: &str = "Sair";
+
+pub fn trade_asked(name: &str) -> String {
+    format!("{name} quer trocar com você")
+}
+
+pub fn trade_waiting(name: &str) -> String {
+    format!("Esperando a resposta de {name}")
+}
+
+pub fn trade_my_kamas(k: i64) -> String {
+    format!("Meus kamas na troca: {k}")
+}
+
+pub fn trade_their_kamas(name: &str, k: i64) -> String {
+    format!("Oferta de {name}: {k} kamas")
+}
+
+pub fn trade_mine(name: &str, have: u32, offered: u32) -> String {
+    format!("{name} x{have} (na troca: {offered})")
+}
+
+pub fn trade_ready(mine: bool, theirs: bool) -> String {
+    let mark = |b: bool| if b { "[x]" } else { "[ ]" };
+    format!("Pronto: eu {} / o outro {}", mark(mine), mark(theirs))
+}
+
+// ----- bank
+pub const BANK_TITLE: &str = "Banco";
+pub const IN_THE_BANK: &str = "--- No banco ---";
+pub const DEPOSIT_KAMAS: &str = "+10 kamas";
+pub const WITHDRAW_KAMAS: &str = "-10 kamas";
+pub const STORE: &str = "Guardar";
+pub const TAKE_OUT: &str = "Retirar";
+
+pub fn bank_kamas(k: i64) -> String {
+    format!("Kamas no banco: {k}")
+}
