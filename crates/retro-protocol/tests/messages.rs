@@ -213,4 +213,5 @@ fn more_messages_seen_on_the_reference_server() {
     );
     assert_eq!(server_back("GdOK47"), S::ChallengeResult { challenge: 47, met: true });
     assert_eq!(server_back("GdKO47"), S::ChallengeResult { challenge: 47, met: false });
+    assert_eq!(server_back("Gf-2|432"), S::FighterPointed { fighter: -2, cell: 432 });
 }

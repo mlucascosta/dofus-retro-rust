@@ -97,7 +97,12 @@ impl ApplicationHandler for Shell {
                     el.exit();
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => self.mouse = position,
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = position;
+                if let Some((x, y)) = self.frame_point() {
+                    self.app.event(Event::Pointer { x, y });
+                }
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 if let Some((x, y)) = self.frame_point() {
                     self.app.event(Event::Click { x, y });

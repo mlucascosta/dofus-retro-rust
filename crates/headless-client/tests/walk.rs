@@ -87,9 +87,14 @@ fn walks_to_the_monster_group_and_fights() {
     assert!(text.contains("entrou na luta contra o grupo"), "{text}");
     assert!(text.contains("a luta começou"), "{text}");
     assert!(fight.my_turns >= 1, "{text}");
+    // it fights: casts on the monster (the fake one dies after two casts of 10) and wins
+    assert!(fight.casts >= 2, "{text}");
+    assert!(fight.ended && fight.won, "{text}");
+    assert_eq!(fight.enemy_damage, headless_client::fake_server::MONSTER_LIFE, "{text}");
+    assert!(text.contains("tirou 20 de vida dos inimigos"), "{text}");
     let received = srv.received();
     assert!(received.iter().any(|l| l == "jogo:GR1"), "ready");
-    assert!(received.iter().any(|l| l == "jogo:Gt"), "passed a turn");
+    assert!(received.iter().any(|l| l.starts_with("jogo:GA300")), "cast a spell");
     // the fake server speaks only what the client knows
     assert!(r.unknown.is_empty(), "{:?}", r.unknown);
     let _ = std::fs::remove_dir_all(&pack);

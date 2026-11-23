@@ -490,11 +490,12 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
 
     // fight: a monster from the lang whose sprite is in the pack (the synthetic one otherwise) a few cells away
     // (one that can stand still: some low sprite numbers are single-drawing helpers, not actors)
-    let candidates: Vec<u32> = rec.lang.monsters.monsters.values().map(|m| m.sprite).collect();
+    let candidates: Vec<(u32, u32)> = rec.lang.monsters.monsters.values().map(|m| (m.id, m.sprite)).collect();
     let stands = |rec: &mut Resources, s: u32| {
         rec.sprite(s).is_some_and(|f| crate::animation::select(rec.sheet(f), "static", 1, "").is_some())
     };
-    let monster_sprite = candidates.into_iter().find(|s| stands(rec, *s)).unwrap_or(synthetic::MONSTER_SPRITE);
+    let (monster_kind, monster_sprite) =
+        candidates.into_iter().find(|(_, s)| stands(rec, *s)).unwrap_or((1, synthetic::MONSTER_SPRITE));
     let mine = near(&grid, cell, 3, &[]);
     let far = grid.neighbor(grid.neighbor(grid.neighbor(cell, 1, true), 1, true), 1, true);
     let theirs = near(&grid, if far >= 0 { far } else { cell }, 3, &mine);
@@ -506,7 +507,8 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     game.apply(&S::FightJoined(join));
     let ids = |v: &Vec<i32>| v.iter().map(|c| CellId(*c as u16)).collect::<Vec<_>>();
     game.apply(&S::FightPlaces(FightPlaces { teams: [ids(&mine), ids(&theirs)], my_team: 0 }));
-    let monster = Actor::read(&format!("{b};5;0;{MONSTER};1;-2;{monster_sprite}^100;1;-1;-1;-1;0,0,0,0;30;4;2;1"));
+    let monster =
+        Actor::read(&format!("{b};5;0;{MONSTER};{monster_kind};-2;{monster_sprite}^100;1;-1;-1;-1;0,0,0,0;30;4;2;1"));
     game.apply(&S::MapActors(vec![ActorChange::Enter(monster)]));
     game.apply(&S::FightCells(vec![(ME, CellId(a as u16)), (MONSTER, CellId(b as u16))]));
     if let Some(x) = game.actors.get_mut(&ME) {
@@ -555,6 +557,14 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         .or_else(|| numbers.iter().copied().find(|n| frames(rec, *n).is_some()))
         .unwrap_or(0);
     game.effects.push(crate::effects::ActiveEffect::new(spell, anim, a, b, o.now_ms.saturating_sub(400)));
+    // two challenges: the first one met, the second still running
+    let firsts: Vec<u32> = rec.lang.challenges.keys().take(2).copied().collect();
+    for id in &firsts {
+        game.apply(&S::ChallengeShown { challenge: *id, rest: String::new() });
+    }
+    if let Some(id) = firsts.first() {
+        game.apply(&S::ChallengeResult { challenge: *id, met: true });
+    }
     out.push((format!("luta-{}-turno.png", o.map), draw(&ui, &game, rec)));
     // an effect whose drawing lives in nested clips (the first one of the pack with a single-frame root before the
     // conversion drew them over time), halfway through
@@ -568,6 +578,19 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     game.effects.clear();
     game.effects.push(crate::effects::ActiveEffect::new(spell, nested, a, b, o.now_ms.saturating_sub(half_ms)));
     out.push((format!("luta-{}-feitico.png", o.map), draw(&ui, &game, rec)));
+    // the card of the monster, the pointer on its portrait in the timeline, with two effects on it (AP lost for one
+    // turn, and life restored for two)
+    game.effects.clear();
+    for m in ["GIE101;-1;1;;;;1;249", "GIE108;-1;5;;;;2;0"] {
+        if let Ok(m) = S::read(m) {
+            game.apply(&m);
+        }
+    }
+    let n = game.fight.as_ref().map_or(0, |f| f.fighters.values().filter(|x| !x.dead).count());
+    let (px, py) = crate::windows::timeline_place(1, n.max(2));
+    ui.pointer = Some((px + 10.0, py + 10.0));
+    out.push((format!("luta-{}-ficha.png", o.map), draw(&ui, &game, rec)));
+    ui.pointer = None;
     out.extend(others);
     Ok(out)
 }

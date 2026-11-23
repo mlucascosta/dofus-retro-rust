@@ -467,6 +467,11 @@ pub enum ServerMessage {
         challenge: u32,
         rest: String,
     },
+    /// `Gf<fighter>|<cell>`: the cell of a fighter is pointed out (the target of a challenge, a fighter clicked).
+    FighterPointed {
+        fighter: i64,
+        cell: u16,
+    },
     /// `GdOK<challenge>` / `GdKO<challenge>`: the challenge was met or lost.
     ChallengeResult {
         challenge: u32,
@@ -867,6 +872,9 @@ impl ServerMessage {
             let effect = num(t, c.next().unwrap_or(""), "effect")?;
             let fighter = num(t, c.next().unwrap_or(""), "fighter")?;
             M::FighterEffect { effect, fighter, fields: c.map(str::to_owned).collect() }
+        } else if let Some(r) = t.strip_prefix("Gf") {
+            let (f, c) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "Gf without cell"))?;
+            M::FighterPointed { fighter: num(t, f, "fighter")?, cell: num(t, c, "cell")? }
         } else if let Some(r) = t.strip_prefix("GdOK") {
             M::ChallengeResult { challenge: num(t, r, "challenge")?, met: true }
         } else if let Some(r) = t.strip_prefix("GdKO") {
@@ -1057,6 +1065,7 @@ impl ServerMessage {
             }
             M::ChallengeShown { challenge, rest } if rest.is_empty() => format!("Gd{challenge}"),
             M::ChallengeShown { challenge, rest } => format!("Gd{challenge};{rest}"),
+            M::FighterPointed { fighter, cell } => format!("Gf{fighter}|{cell}"),
             M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),

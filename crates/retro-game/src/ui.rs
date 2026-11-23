@@ -63,7 +63,15 @@ pub enum Request {
 /// Player input event, in pixels of the 742 × 556 screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Click { x: f32, y: f32 },
+    Click {
+        x: f32,
+        y: f32,
+    },
+    /// The pointer moved to this point of the screen (nothing pressed).
+    Pointer {
+        x: f32,
+        y: f32,
+    },
     Text(char),
     Backspace,
     Confirm,
@@ -398,6 +406,8 @@ pub struct Ui {
     pub window: Option<crate::windows::Window>,
     /// Layout of each game window the pack has a template for.
     pub window_layouts: Vec<(crate::windows::Kind, ScreenLayout)>,
+    /// Where the pointer is (it opens the card of the fighter under it).
+    pub pointer: Option<(f32, f32)>,
     /// Click boxes of the dialog bubble as it was last drawn (the player clicks what is on screen).
     pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
     /// Click boxes of the NPC action menu as it was last drawn.
@@ -443,6 +453,7 @@ impl Ui {
             }
         }
         Ui {
+            pointer: None,
             dialog_boxes: Default::default(),
             menu_boxes: Default::default(),
             window_layouts,
@@ -496,6 +507,10 @@ impl Ui {
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {
+        if let Event::Pointer { x, y } = e {
+            self.pointer = Some((x, y));
+            return Vec::new();
+        }
         if let (Screen::Game, Some(m), Event::Click { x, y }) = (self.screen, game.npc_menu.clone(), &e) {
             // an open action menu takes the click: an action that is done asks the server, anything else closes it
             game.npc_menu = None;
@@ -582,6 +597,8 @@ impl Ui {
                 Screen::Creation => Role::Create,
                 _ => Role::Enter,
             }),
+            // (taken at the top)
+            (_, Event::Pointer { .. }) => vec![],
         }
     }
 
@@ -1227,6 +1244,10 @@ impl Ui {
         }
         if let Some(fs) = &game.fight {
             crate::windows::timeline(c, rec, game, fs);
+            crate::windows::challenges(c, rec, fs);
+            if let Some(p) = self.pointer {
+                crate::windows::fighter_card(c, rec, game, fs, p);
+            }
         }
         // map name over the map, top left
         if let Some(m) = &game.map {

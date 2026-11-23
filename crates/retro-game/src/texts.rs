@@ -230,7 +230,8 @@ pub const HEADLESS_HELP: &str = "Uso: headless-client [opções]
   --pack PASTA            pacote de dados (mapas em claro) para buscar caminho; padrão: DOFUS_RETRO_DADOS
   --walk ALVO             depois de entrar, anda (pode repetir): CÉLULA (busca o caminho) ou
                           DIREÇÃO+CÉLULA como a sonda (ex.: b300); acompanha a troca de mapa
-  --fight                 depois de andar, entra numa luta contra um grupo de monstros do mapa e passa os turnos
+  --fight                 depois de andar, entra numa luta contra um grupo de monstros do mapa e luta
+  --fight-time SEGUNDOS   tempo máximo da luta (padrão 240)
   --time-per-cell MS      espera por célula antes de avisar o fim da ação (padrão 300)";
 
 pub fn probe_ok(step: &str) -> String {
@@ -358,6 +359,17 @@ pub fn probe_fight_over(my_turns: u32, ended: bool) -> String {
         format!("a luta acabou depois de {my_turns} turno(s) meu(s)")
     } else {
         format!("a luta não acabou no tempo; {my_turns} turno(s) meu(s)")
+    }
+}
+
+pub fn probe_fight_play(casts: u32, moves: u32, won: bool) -> String {
+    format!("lançou {casts} feitiço(s) e andou {moves} vez(es); {}", if won { "ganhou" } else { "não ganhou" })
+}
+
+pub fn probe_fight_damage(enemy_damage: i64, my_life: Option<(i64, i64)>) -> String {
+    match my_life {
+        Some((now, max)) => format!("tirou {enemy_damage} de vida dos inimigos; ficou com {now} de {max}"),
+        None => format!("tirou {enemy_damage} de vida dos inimigos"),
     }
 }
 
@@ -947,4 +959,54 @@ pub fn without_tags(t: &str) -> String {
         }
     }
     out
+}
+
+/// Life of a fighter on its card.
+pub fn fighter_life(life: i64, max: i64) -> String {
+    format!("Vida {life} / {max}")
+}
+
+/// A lasting effect on a fighter, with the turns left when it has them.
+pub fn fighter_effect(text: &str, turns: Option<i64>) -> String {
+    match turns {
+        Some(1) => format!("{text} (1 turno)"),
+        Some(n) if n > 1 => format!("{text} ({n} turnos)"),
+        _ => text.to_owned(),
+    }
+}
+
+/// The text of an effect of the effects lang with its values: `#1`, `#2`, `#3` take the first three values; a part
+/// `{~1~2 x}` (shown only when the second value is there) keeps `x` only then; an effect without text in the lang
+/// names its number.
+pub fn effect_text(template: &str, effect: u32, values: &[String]) -> String {
+    if template.is_empty() {
+        return format!("Efeito {effect}");
+    }
+    let value = |i: usize| values.get(i).map(String::as_str).unwrap_or("");
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(i) = rest.find("{~") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        // `{~1~2 x}`: x only when the second value is there
+        let mark = &after[..end];
+        let shown = mark.split_once(' ').map_or("", |(_, x)| x);
+        if !value(1).is_empty() {
+            out.push(' ');
+            out.push_str(shown);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out.replace("#1", value(0))
+        .replace("#2", value(1))
+        .replace("#3", value(2))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }

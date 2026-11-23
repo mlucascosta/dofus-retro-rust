@@ -276,6 +276,10 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
 
 /// Fight turn order, drawn over the map during a fight (its items are placed by the engine, see the spec).
 pub const TIMELINE: &str = "UI_Timeline";
+/// The challenges of a fight: the template (its open and close button) and the marks of a challenge met or lost.
+pub const FIGHT_CHALLENGE: &str = "UI_FightChallenge";
+pub const CHALLENGE_MET: &str = "ChallengeOK";
+pub const CHALLENGE_LOST: &str = "ChallengeKO";
 /// Art of one entry of the turn order and of the arrow on the current fighter.
 pub const TIMELINE_ITEM: &str = "TimelineItem";
 pub const TIMELINE_POINTER: &str = "TimelinePointer";

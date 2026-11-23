@@ -474,6 +474,98 @@ pub fn timeline(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &FightS
     }
 }
 
+/// The challenges of the fight, top left: the template with its open and close button, and under it one icon per
+/// challenge in a column, with the mark of met or lost over it once decided. Nothing when the fight has none.
+pub fn challenges(c: &mut Scene, rec: &mut Resources, f: &FightState) {
+    if f.challenges.is_empty() {
+        return;
+    }
+    let fills = Fills::default();
+    let _ = template::draw(c, rec, crate::ui_roles::FIGHT_CHALLENGE, (0.0, 0.0), &fills, 2);
+    for (i, (id, state)) in f.challenges.iter().enumerate() {
+        let (x, y) = challenge_place(i);
+        let at = |depth: i64| DrawOrder { layer: layer::UI, depth };
+        let icon = rec.lang.challenges.get(id).map_or(*id, |ch| ch.icon);
+        match rec.sheet_at(&format!("interface/clips/challenges/{icon}")).and_then(|s| rec.piece(s, 0, 0)) {
+            Some(mut p) => {
+                (p.x, p.y) = (x, y);
+                c.push(at(3), Drawing::Piece(p));
+            }
+            None => c.push(
+                at(3),
+                Drawing::Rect { x, y, width: CHALLENGE_SIDE, height: CHALLENGE_SIDE, color: [60, 50, 40, 230] },
+            ),
+        }
+        let mark = match state {
+            Some(true) => Some(crate::ui_roles::CHALLENGE_MET),
+            Some(false) => Some(crate::ui_roles::CHALLENGE_LOST),
+            None => None,
+        };
+        if let Some(mut p) = mark.and_then(|m| rec.ui_art(m)).and_then(|(s, a)| rec.piece(s, a, 0)) {
+            (p.x, p.y) = (x, y);
+            c.push(at(4), Drawing::Piece(p));
+        }
+    }
+}
+
+/// The card of the fighter under the pointer (on its cell of the map, or on its portrait in the timeline): its name,
+/// life, AP and MP, and the lasting effects on it, each with the text of the effects lang and the turns left. Drawn by
+/// code next to the pointer, like the original does.
+pub fn fighter_card(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &FightState, (px, py): (f32, f32)) {
+    let order: Vec<i64> = if f.order.is_empty() { f.fighters.keys().copied().collect() } else { f.order.clone() };
+    let alive: Vec<i64> = order.into_iter().filter(|id| f.fighters.get(id).is_some_and(|x| !x.dead)).collect();
+    let on_portrait = alive.iter().enumerate().find_map(|(i, id)| {
+        let (x, y) = timeline_place(i, alive.len());
+        (px >= x && px < x + TIMELINE_STEP && py >= y && py < y + 35.0).then_some(*id)
+    });
+    let on_cell = || {
+        let cell = game.map.as_ref()?.grid.cell_at_point(px, py)?;
+        f.fighters.values().find(|x| !x.dead && x.cell == cell).map(|x| x.id)
+    };
+    let Some(id) = on_portrait.or_else(on_cell) else { return };
+    let Some(x) = f.fighters.get(&id) else { return };
+    // a monster carries the number of its kind in the name field: its name comes from the monsters lang
+    let name = game.actors.get(&id).map_or_else(
+        || id.to_string(),
+        |a| match a.kind {
+            Some(retro_protocol::map::ActorKind::Fighter(_)) => a
+                .name
+                .parse::<u32>()
+                .ok()
+                .and_then(|n| rec.lang.monsters.monsters.get(&n))
+                .map_or_else(|| a.name.clone(), |m| m.name.clone()),
+            _ => a.name.clone(),
+        },
+    );
+    let mut lines = vec![name, texts::fighter_life(x.life, x.max_life), texts::ap_mp(x.ap, x.mp)];
+    for (_, effect, fields) in f.effects_on.iter().filter(|(who, ..)| *who == id) {
+        let template = rec.lang.effect_texts.get(effect).cloned().unwrap_or_default();
+        let turns = fields.get(4).and_then(|t| t.parse::<i64>().ok());
+        lines.push(texts::fighter_effect(&texts::effect_text(&template, *effect, fields), turns));
+    }
+    let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * 8.0 + 12.0;
+    let height = lines.len() as f32 * 12.0 + 8.0;
+    // next to the pointer, kept on the screen
+    let x0 = (px + 14.0).min(742.0 - width - 2.0).max(2.0);
+    let y0 = (py + 14.0).min(432.0 - height - 2.0).max(2.0);
+    let at = |depth: i64| DrawOrder { layer: layer::UI, depth };
+    c.push(at(20), Drawing::Rect { x: x0, y: y0, width, height, color: [30, 26, 20, 225] });
+    for (i, l) in lines.into_iter().enumerate() {
+        let color = if i == 0 { [255, 220, 140, 255] } else { [235, 235, 225, 255] };
+        c.push(at(21), Drawing::Text { x: x0 + 6.0, y: y0 + 5.0 + i as f32 * 12.0, text: l, color, scale: 1 });
+    }
+}
+
+/// Side of a challenge icon, and where the column starts (under the open and close button) and its gap.
+pub const CHALLENGE_SIDE: f32 = 40.0;
+pub const CHALLENGE_TOP: (f32, f32) = (9.5, 49.0 + 15.0);
+pub const CHALLENGE_GAP: f32 = 6.0;
+
+/// Top left corner of the challenge icon `i`.
+pub fn challenge_place(i: usize) -> (f32, f32) {
+    (CHALLENGE_TOP.0, CHALLENGE_TOP.1 + (CHALLENGE_GAP + CHALLENGE_SIDE) * i as f32)
+}
+
 /// Width of a portrait of the timeline (the next one starts there) and the point where the row ends.
 pub const TIMELINE_STEP: f32 = 34.0;
 pub const TIMELINE_END: (f32, f32) = (727.0, 390.0);

@@ -109,6 +109,29 @@ A fila de turnos no canto de baixo à direita, sobre o mapa. O molde `UI_Timelin
   próprio); o ponteiro deslizando de um retrato a outro; clique num retrato abrindo a ficha do lutador; passar o mouse
   destacando o lutador no mapa; rolagem quando a fila não cabe.
 
+## 4c. Desafios da luta
+
+Os desafios (`Gd<desafio>;…`, e `GdOK`/`GdKO` quando se decidem) aparecem no alto à esquerda: o molde
+`UI_FightChallenge` traz só o botão de abrir e fechar (em 9,5, 49); embaixo dele, uma coluna com um ícone por desafio,
+o primeiro 15 pontos abaixo do botão e os seguintes a cada altura de ícone mais 6. O ícone sai do idioma de desafios
+(`fightChallenge`: nome, o que pede e o número do ícone) e da arte `clips/challenges/<número>` (40 × 41), convertida
+nesta volta; sobre ele, quando o desafio se decide, a marca `ChallengeOK` (cumprido) ou `ChallengeKO` (perdido). Sem
+desafio, nada aparece.
+
+A conferir e a fazer: o botão fechando e abrindo a coluna, a ficha do desafio ao clicar (`FightChallengeViewer`, com
+nome e descrição), o brilho do desafio recém-decidido.
+
+## 4d. Ficha do lutador
+
+Com o ponteiro sobre um lutador, na casa dele no mapa ou no retrato da linha do tempo, abre ao lado do ponteiro uma
+ficha desenhada por código (o original também a desenha por código, fora dos moldes): o nome (de um monstro, pelo
+idioma de monstros a partir do número do modelo), a vida, os PA e os PM, e um efeito duradouro por linha (`GIE`), com
+o texto do idioma de efeitos (`#1`, `#2`, `#3` trocados pelos valores; a parte `{~1~2 x}` só quando há o segundo
+valor) e os turnos que faltam. A ficha fica dentro da tela. O ponteiro chega como evento próprio da janela (mover o
+mouse sem apertar).
+
+A conferir e a fazer: o desenho exato da ficha do original (cores, fonte, posição), os ícones de estado.
+
 ## 5. Quadros para o autor (`client --shot`)
 
 `tela-entrada.png` (entrada pelo pacote, conta digitada), `tela-personagens.png` (um personagem com a figura do

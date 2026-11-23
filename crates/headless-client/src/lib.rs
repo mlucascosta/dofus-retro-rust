@@ -260,6 +260,14 @@ pub struct FightReport {
     pub group: i64,
     pub my_turns: u32,
     pub ended: bool,
+    /// Spells cast and steps asked in my turns.
+    pub casts: u32,
+    pub moves: u32,
+    /// Whether every fighter of the other team was dead at the end.
+    pub won: bool,
+    /// Life the other team lost (their maximum life less what was left), and my life at the end.
+    pub enemy_damage: i64,
+    pub my_life: Option<(i64, i64)>,
 }
 
 /// Runs the whole probe, writing each step to `out`.
@@ -368,6 +376,13 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
     };
     ok(&mut r, texts::probe_entered_map(&p.name, &map));
     r.map = Some(map.0);
+    // the spells of the character came with the selection
+    let spells: Vec<retro_protocol::map::LearnedSpell> = game
+        .seen
+        .iter()
+        .rev()
+        .find_map(|m| if let S::Spells(v) = m { Some(v.clone()) } else { None })
+        .unwrap_or_default();
     game.send(&[C::RequestMapContent])?;
     game.seen.clear();
     game.wait_for("GDK", long, |m| matches!(m, S::MapComplete))?;
@@ -480,7 +495,9 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
     if o.fight {
         // a fight may already have started on the way (an aggressive group, a scripted cell)
         let mut group = 0;
-        if !game.seen.iter().any(|m| matches!(m, S::FightJoined(_))) {
+        let mut joined: Option<retro_protocol::fight::FightJoin> =
+            game.seen.iter().find_map(|m| if let S::FightJoined(j) = m { Some(j.clone()) } else { None });
+        if joined.is_none() {
             let groups = monster_groups(&game.seen);
             let from = my_cell.ok_or_else(|| ClientError::Refused(texts::PROBE_UNKNOWN_CELL.into()))?;
             let g = grid.as_ref().ok_or_else(|| ClientError::Map(texts::PROBE_NEEDS_CELLS.into()))?;
@@ -501,29 +518,65 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
                 std::thread::sleep(o.time_per_cell * g.distance(from, cell).max(1) as u32);
                 game.send(&[C::ActionFinished(action)])?;
             }
-            game.wait_for("GJK", long, |m| matches!(m, S::FightJoined(_)))?;
+            if let S::FightJoined(j) = game.wait_for("GJK", long, |m| matches!(m, S::FightJoined(_)))? {
+                joined = Some(j);
+            }
             ok(&mut r, texts::probe_fight_joined(group, cell));
         } else {
             ok(&mut r, texts::PROBE_FIGHT_ON_THE_WAY.into());
         }
+        // the fight as the game keeps it: started from the join, then every message of the fight
+        let join = joined.clone().unwrap_or(retro_protocol::fight::FightJoin {
+            state: 2,
+            cancel_button: false,
+            duel: false,
+            spectator: false,
+            time_ms: 0,
+            kind: 4,
+        });
+        let mut fs = retro_game::fight::FightState::new(join, p.id.0);
+        let after_join = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
+        for m in &game.seen[after_join..] {
+            fs.apply(m, 0);
+        }
         if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
-            game.wait_for("GP", time, |m| matches!(m, S::FightPlaces(_)))?;
+            let places = game.wait_for("GP", time, |m| matches!(m, S::FightPlaces(_)))?;
+            fs.apply(&places, 0);
         }
         game.send(&[C::Ready(true)])?;
         game.wait_for("GS", long, |m| matches!(m, S::FightStarted))?;
         ok(&mut r, texts::PROBE_FIGHT_STARTED.into());
+        let levels: Vec<(u32, retro_data::typed_lang::SpellLevel)> = match &o.pack {
+            Some(pack) => {
+                let lang = retro_data::typed_lang::GameLang::open(pack, "pt").unwrap_or_default();
+                spells.iter().filter_map(|s| Some((s.id, lang.spells.get(&s.id)?.level(s.level)?.clone()))).collect()
+            }
+            None => Vec::new(),
+        };
         let mut report = FightReport { group, ..Default::default() };
         let end = Instant::now() + o.fight_time;
+        let mut clock = 0u64;
         while Instant::now() < end {
             let m = match game.wait_for("GE", end.saturating_duration_since(Instant::now()), |_| true) {
                 Ok(m) => m,
                 Err(ClientError::TimedOut { .. }) => break,
                 Err(e) => return Err(e),
             };
+            clock += 1;
+            fs.apply(&m, clock);
             match m {
                 S::TurnStarted { id, .. } if id == p.id.0 => {
                     report.my_turns += 1;
-                    std::thread::sleep(Duration::from_millis(300));
+                    if let Some(g) = &grid {
+                        let (casts, moves, over) =
+                            play_turn(&mut game, &mut fs, g, &levels, o.time_per_cell, &mut clock)?;
+                        report.casts += casts;
+                        report.moves += moves;
+                        if over {
+                            report.ended = true;
+                            break;
+                        }
+                    }
                     game.send(&[C::PassTurn])?;
                 }
                 // the moves and actions of the fight are acknowledged once seen, like the client does after the
@@ -537,7 +590,15 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
                 _ => {}
             }
         }
+        let my_team = fs.fighters.get(&p.id.0).and_then(|f| f.team);
+        let enemies = fs.fighters.values().filter(|f| f.team.is_some() && f.team != my_team);
+        report.enemy_damage = enemies.map(|f| f.max_life - if f.dead { 0 } else { f.life.max(0) }).sum();
+        report.my_life = fs.fighters.get(&p.id.0).map(|f| (f.life, f.max_life));
+        report.won = report.ended
+            && fs.fighters.values().filter(|f| f.team.is_some() && f.team != my_team).all(|f| f.dead || f.life <= 0);
         ok(&mut r, texts::probe_fight_over(report.my_turns, report.ended));
+        ok(&mut r, texts::probe_fight_play(report.casts, report.moves, report.won));
+        ok(&mut r, texts::probe_fight_damage(report.enemy_damage, report.my_life));
         r.fight = Some(report);
     }
     r.final_cell = my_cell;
@@ -550,6 +611,92 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
     }
     r.unknown = unknown;
     Ok(r)
+}
+
+/// My turn in a fight: while there are AP, cast the first spell that reaches the nearest living enemy; when none
+/// reaches, walk towards it with the MP left; stops when nothing more can be done. Returns the casts and moves asked.
+fn play_turn(
+    game: &mut Connection,
+    fs: &mut retro_game::fight::FightState,
+    grid: &Grid,
+    levels: &[(u32, retro_data::typed_lang::SpellLevel)],
+    time_per_cell: Duration,
+    clock: &mut u64,
+) -> Result<(u32, u32, bool), ClientError> {
+    let (mut casts, mut moves) = (0, 0);
+    for _ in 0..8 {
+        let Some(me) = fs.my_fighter().cloned() else { break };
+        let my_team = me.team;
+        let target = fs
+            .fighters
+            .values()
+            .filter(|f| !f.dead && f.life > 0 && f.team.is_some() && f.team != my_team)
+            .min_by_key(|f| grid.distance(me.cell, f.cell))
+            .map(|f| f.cell);
+        let Some(target) = target else { break };
+        let cast = levels.iter().find_map(|(id, l)| fs.cast(grid, *id, l, target).ok());
+        let asked = match cast {
+            Some(c) => {
+                casts += 1;
+                c
+            }
+            None if me.mp > 0 => {
+                // the reachable cell nearest to the enemy, if it is nearer than where I stand
+                let best = fs
+                    .reachable(grid)
+                    .into_iter()
+                    .filter(|c| grid.distance(*c, target) >= 1)
+                    .min_by_key(|c| grid.distance(*c, target));
+                match best.filter(|c| grid.distance(*c, target) < grid.distance(me.cell, target)) {
+                    Some(cell) => match fs.move_to(grid, cell) {
+                        Ok(m) => {
+                            moves += 1;
+                            m
+                        }
+                        Err(_) => break,
+                    },
+                    None => break,
+                }
+            }
+            None => break,
+        };
+        game.send(&[asked])?;
+        if settle(game, fs, time_per_cell, clock)? {
+            return Ok((casts, moves, true));
+        }
+    }
+    Ok((casts, moves, false))
+}
+
+/// Reads the answers to an action of mine for a short while: applies them to the fight and acknowledges the moves
+/// and actions (after the walk takes its time). True when the fight ended meanwhile.
+fn settle(
+    game: &mut Connection,
+    fs: &mut retro_game::fight::FightState,
+    time_per_cell: Duration,
+    clock: &mut u64,
+) -> Result<bool, ClientError> {
+    let end = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < end {
+        let m = match game.wait_for("GAF", end.saturating_duration_since(Instant::now()), |_| true) {
+            Ok(m) => m,
+            Err(ClientError::TimedOut { .. }) => break,
+            Err(e) => return Err(e),
+        };
+        *clock += 1;
+        fs.apply(&m, *clock);
+        match m {
+            S::Movement { action, path, .. } => {
+                std::thread::sleep(time_per_cell * path.0.len().max(1) as u32);
+                game.send(&[C::ActionFinished(action)])?;
+            }
+            S::GameAction { action: Some(a), .. } if a > 0 => game.send(&[C::ActionFinished(a)])?,
+            S::FightEnded { .. } => return Ok(true),
+            S::ActionFinishedBy { .. } | S::ActionRefused => break,
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// Monster groups standing on the map, by the actor messages seen (the last word of each actor wins).

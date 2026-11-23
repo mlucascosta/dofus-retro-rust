@@ -209,3 +209,82 @@ fn the_fight_keeps_effects_on_fighters_and_challenges() {
     f.apply(&S::read("GdKO3").unwrap(), 0);
     assert_eq!(f.challenges, [(47, Some(true)), (3, Some(false))]);
 }
+
+#[test]
+fn the_challenges_stand_in_a_column_with_their_mark() {
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::windows::{challenge_place, challenges, CHALLENGE_GAP, CHALLENGE_SIDE};
+    let pack = std::env::temp_dir().join(format!("retro-challenges-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let (mut f, ..) = fight(3);
+    // no challenge: nothing drawn
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    challenges(&mut c, &mut rec, &f);
+    assert!(c.items().is_empty());
+    // two challenges, the column grows down by the icon and the gap; the synthetic pack has no icon art, so each one is
+    // a box at its place
+    f.apply(&S::read("Gd1").unwrap(), 0);
+    f.apply(&S::read("Gd2").unwrap(), 0);
+    assert_eq!(challenge_place(1).1 - challenge_place(0).1, CHALLENGE_SIDE + CHALLENGE_GAP);
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    challenges(&mut c, &mut rec, &f);
+    let boxes: Vec<(f32, f32)> = c
+        .items()
+        .iter()
+        .filter_map(|(_, d)| match d {
+            Drawing::Rect { x, y, width, .. } if *width == CHALLENGE_SIDE => Some((*x, *y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boxes, [challenge_place(0), challenge_place(1)]);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn effect_texts_take_their_values() {
+    use retro_game::texts::{effect_text, fighter_effect};
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        effect_text("PA perdidos para o alvo: #1{~1~2 a }#2", 101, &v(&["1", ""])),
+        "PA perdidos para o alvo: 1"
+    );
+    assert_eq!(effect_text("+#1{~1~2 a }#2 PA", 111, &v(&["1", "3"])), "+1 a 3 PA");
+    assert_eq!(effect_text("Estado #3", 950, &v(&["8", "", "8"])), "Estado 8");
+    assert_eq!(effect_text("", 999, &v(&[])), "Efeito 999");
+    assert_eq!(fighter_effect("PV restaurados 5", Some(2)), "PV restaurados 5 (2 turnos)");
+    assert_eq!(fighter_effect("x", Some(1)), "x (1 turno)");
+    assert_eq!(fighter_effect("x", None), "x");
+}
+
+#[test]
+fn the_card_of_the_fighter_under_the_pointer() {
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::state::GameState;
+    use retro_game::windows::{fighter_card, timeline_place};
+    let pack = std::env::temp_dir().join(format!("retro-card-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let (mut f, ..) = fight(3);
+    f.apply(&S::TurnOrder(vec![5, -9]), 0);
+    f.apply(&S::FighterStates(vec![alive(5, 0, 6, 3), alive(-9, 0, 4, 2)]), 0);
+    f.apply(&S::read("GIE108;-9;5;;;;2;0").unwrap(), 0);
+    let game = GameState::new(1);
+    let texts_at = |p: (f32, f32), rec: &mut retro_game::resources::Resources| {
+        let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+        fighter_card(&mut c, rec, &game, &f, p);
+        c.items()
+            .iter()
+            .filter_map(|(_, d)| if let Drawing::Text { text, .. } = d { Some(text.clone()) } else { None })
+            .collect::<Vec<_>>()
+    };
+    // over the portrait of the monster (second in the order): its card, with its effect
+    let (x, y) = timeline_place(1, 2);
+    let lines = texts_at((x + 10.0, y + 10.0), &mut rec);
+    assert_eq!(lines[0], "-9");
+    assert_eq!(lines[1], "Vida 50 / 50");
+    assert!(lines.iter().any(|l| l.ends_with("(2 turnos)")), "{lines:?}");
+    // over nothing: no card
+    assert!(texts_at((300.0, 5.0), &mut rec).is_empty());
+    let _ = std::fs::remove_dir_all(&pack);
+}

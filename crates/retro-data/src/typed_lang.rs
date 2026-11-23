@@ -633,6 +633,23 @@ pub fn skills(a: &LangFile) -> BTreeMap<u32, Skill> {
         .collect()
 }
 
+/// A challenge of the fights (`fightChallenge` lang): name, what it asks, and its icon number.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Challenge {
+    pub name: String,
+    pub description: String,
+    pub icon: u32,
+}
+
+pub fn challenges(a: &LangFile) -> BTreeMap<u32, Challenge> {
+    entries(a.get("FC"))
+        .into_iter()
+        .map(|(id, v)| {
+            (id, Challenge { name: text(v, "n"), description: text(v, "d"), icon: int(v, "g").unwrap_or(0) as u32 })
+        })
+        .collect()
+}
+
 /// The recipes (`crafts` lang): for each item model, the ingredients (model and quantity).
 pub fn recipes(a: &LangFile) -> BTreeMap<u32, Vec<(u32, u32)>> {
     entries(a.get("CR"))
@@ -765,6 +782,10 @@ pub struct GameLang {
     /// Job names (`jobs` lang) and skills (`skills` lang).
     pub jobs: BTreeMap<u32, String>,
     pub skills: BTreeMap<u32, Skill>,
+    /// Texts of the item and spell effects (`effects` lang, `E`): the description with `#1`, `#2`, `#3` for the values.
+    pub effect_texts: BTreeMap<u32, String>,
+    /// Challenges of the fights (`fightChallenge` lang).
+    pub challenges: BTreeMap<u32, Challenge>,
     /// Recipes of the jobs (`crafts` lang): item model made, ingredients.
     pub recipes: BTreeMap<u32, Vec<(u32, u32)>>,
     /// Interactive objects of the maps (`interactiveobjects` lang).
@@ -812,6 +833,12 @@ impl GameLang {
         }
         if let Some(a) = read("skills")? {
             r.skills = skills(&a);
+        }
+        if let Some(a) = read("effects")? {
+            r.effect_texts = entries(a.get("E")).into_iter().map(|(id, v)| (id, text(v, "d"))).collect();
+        }
+        if let Some(a) = read("fightChallenge")? {
+            r.challenges = challenges(&a);
         }
         if let Some(a) = read("crafts")? {
             r.recipes = recipes(&a);

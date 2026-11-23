@@ -12,8 +12,12 @@ servidor falso ele roda nos testes; contra o servidor de referência, só no can
 3. Caminhada (`--walk`): pede o caminho, espera o aviso, avisa o fim da ação (`GKK`) e acompanha a troca de mapa. Um
    passo cujo destino é a própria célula é pulado: o servidor de referência derruba a conexão com caminho vazio.
 4. Luta (`--fight`): anda até um grupo de monstros do mapa, ou segue a luta que começou no caminho (uma célula com
-   roteiro, um grupo agressivo); fica pronto (`GR1`), passa os turnos (`Gt`) e confirma os movimentos e as ações dos
-   outros lutadores (`GKK`) até o fim (`GE`) ou o tempo máximo.
+   roteiro, um grupo agressivo); fica pronto (`GR1`) e, em cada turno seu, luta: enquanto tiver PA, lança o primeiro
+   feitiço do personagem que alcança o inimigo vivo mais perto (alcance, linha e visão pelas regras do estado da luta
+   do jogo, com os níveis do idioma do pacote); quando nenhum alcança, anda com os PM para a casa alcançável mais
+   perto dele; quando não há mais o que fazer, passa a vez (`Gt`). Confirma os movimentos e as ações (`GKK`) até o fim
+   (`GE`) ou o tempo máximo (`--fight-time`, padrão 240 s), e diz quantos feitiços lançou, quantas vezes andou, se
+   ganhou (todos os inimigos mortos), quanta vida os inimigos perderam e com quanta ficou.
 5. No fim, as mensagens que o cliente não entendeu: as primeiras letras, quantas vieram e a primeira delas como veio.
 
 ## 2. O que já passou contra o servidor de referência (23/11/2026)
@@ -39,11 +43,15 @@ Depois, as que faltavam (todas conferidas numa luta inteira, sem nenhuma mensage
 | `GIE<efeito>;<lutador>;…` | efeito que dura sobre um lutador (valores, texto, turnos restantes, feitiço) | estado da luta |
 | `Gd<desafio>;…` | desafio da luta mostrado | estado da luta |
 | `GdOK<desafio>` / `GdKO<desafio>` | desafio cumprido ou perdido | estado da luta |
+| `Gf<lutador>|<casa>` | aponta a casa de um lutador (alvo de desafio, lutador clicado) | só lida |
 
 ## 3. A conferir e a fazer
 
 - Mostrar na tela os efeitos sobre os lutadores e os desafios (hoje só guardados), e usar o lado das subáreas no mapa
   do mundo.
+- Contra o servidor de referência (23/11), com `--fight-time 900`: a luta acabou no 6º turno; o personagem de nível 1
+  lançou 5 feitiços, andou 2 vezes e tirou 30 de vida dos inimigos, mas morreu (0 de 48). Os feitiços acertam. Falta
+  um personagem que ganhe (mais nível, ou escolher o alvo mais fraco).
 - Lutar de verdade (lançar feitiço, andar) em vez de só passar a vez.
 - No canteiro: os grupos de monstros não aparecem nos mapas (a criação deles na partida está desligada no servidor),
   e o login e o jogo escutam em todas as interfaces, não só em 127.0.0.1.
