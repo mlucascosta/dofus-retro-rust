@@ -543,9 +543,36 @@ pub fn fighter_card(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &Fi
         let turns = fields.get(4).and_then(|t| t.parse::<i64>().ok());
         lines.push(texts::fighter_effect(&texts::effect_text(&template, *effect, fields), turns));
     }
+    draw_card(c, lines, (px, py));
+}
+
+/// The card of the challenge under the pointer (on its icon of the column, top left): its name, what it asks (in
+/// lines of the card) and the state once decided. False, and nothing drawn, when the pointer is over no icon.
+pub fn challenge_card(c: &mut Scene, rec: &Resources, f: &FightState, (px, py): (f32, f32)) -> bool {
+    let under = f.challenges.iter().enumerate().find_map(|(i, (id, state))| {
+        let (x, y) = challenge_place(i);
+        (px >= x && px < x + CHALLENGE_SIDE && py >= y && py < y + CHALLENGE_SIDE).then_some((*id, *state))
+    });
+    let Some((id, state)) = under else { return false };
+    let (name, description) = match rec.lang.challenges.get(&id) {
+        Some(ch) => (texts::without_tags(&ch.name), texts::without_tags(&ch.description)),
+        None => (id.to_string(), String::new()),
+    };
+    let mut lines = vec![name];
+    lines.extend(crate::dialog::wrap(&description, 36).into_iter().filter(|l| !l.is_empty()));
+    match state {
+        Some(true) => lines.push(texts::CHALLENGE_MET.to_owned()),
+        Some(false) => lines.push(texts::CHALLENGE_LOST.to_owned()),
+        None => {}
+    }
+    draw_card(c, lines, (px, py));
+    true
+}
+
+/// A card next to the pointer, kept on the screen: its lines, the first one in gold.
+fn draw_card(c: &mut Scene, lines: Vec<String>, (px, py): (f32, f32)) {
     let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * 8.0 + 12.0;
     let height = lines.len() as f32 * 12.0 + 8.0;
-    // next to the pointer, kept on the screen
     let x0 = (px + 14.0).min(742.0 - width - 2.0).max(2.0);
     let y0 = (py + 14.0).min(432.0 - height - 2.0).max(2.0);
     let at = |depth: i64| DrawOrder { layer: layer::UI, depth };

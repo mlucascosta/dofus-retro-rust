@@ -279,3 +279,58 @@ fn the_compass_points_to_a_map_and_goes_away() {
     g.apply(&S::read("IC|").unwrap());
     assert_eq!(g.compass, None);
 }
+
+#[test]
+fn the_public_craftsman_mode_and_job_options_are_read_and_written_back() {
+    for (text, on, job, rest) in [("EW+2|", true, 2, ""), ("EW-2|", false, 2, ""), ("EW+7|a|b", true, 7, "a|b")] {
+        let m = S::read(text).unwrap();
+        assert_eq!(m, S::PublicCraftsman { on, job, rest: rest.to_owned() });
+        assert_eq!(m.write(), text);
+    }
+    for (text, position, options, slots) in [("JO0|0|0", 0, 0, 0), ("JO3|12|2", 3, 12, 2)] {
+        let m = S::read(text).unwrap();
+        assert_eq!(m, S::JobOptions { position, options, slots });
+        assert_eq!(m.write(), text);
+    }
+    let mut g = GameState::new(1);
+    g.apply(&S::read("EW+2|").unwrap());
+    assert_eq!(g.public_craftsman.get(&2), Some(&true));
+    g.apply(&S::read("EW-2|").unwrap());
+    assert_eq!(g.public_craftsman.get(&2), Some(&false));
+    g.apply(&S::read("JO3|12|2").unwrap());
+    assert_eq!(g.job_options.get(&3), Some(&(12, 2)));
+}
+
+#[test]
+fn the_job_tool_in_hand_is_read_and_written_back() {
+    for (text, tool) in [("OT", None), ("OT12", Some(12))] {
+        let m = S::read(text).unwrap();
+        assert_eq!(m, S::JobTool(tool));
+        assert_eq!(m.write(), text);
+    }
+    let mut g = GameState::new(1);
+    g.apply(&S::read("OT12").unwrap());
+    assert_eq!(g.job_tool, Some(12));
+    g.apply(&S::read("OT").unwrap());
+    assert_eq!(g.job_tool, None);
+}
+
+#[test]
+fn the_accessories_of_an_actor_change_as_a_map_change_gives_them() {
+    let text = "Oa2|,24f5,22ac,,";
+    let m = S::read(text).unwrap();
+    assert_eq!(m, S::ActorAccessories { actor: 2, accessories: ",24f5,22ac,,".to_owned() });
+    assert_eq!(m.write(), text);
+
+    // the same actor, once by a map change with these accessories and once by `Oa`
+    let npc = |accessories: &str| {
+        S::read(&format!("GM|+214;1;0;-1;7;-4;30^100;0;ff0000;2d0000;130000;{accessories};4;0")).unwrap()
+    };
+    let mut by_map = GameState::new(1);
+    by_map.apply(&npc(",24f5,22ac,,"));
+    let mut by_change = GameState::new(1);
+    by_change.apply(&npc("0,0,0,0,0"));
+    by_change.apply(&S::read("Oa-1|,24f5,22ac,,").unwrap());
+    assert_eq!(by_change.actors[&-1].accessories, by_map.actors[&-1].accessories);
+    assert_eq!(by_change.actors[&-1].accessories, [None, Some(0x24f5), Some(0x22ac), None, None]);
+}

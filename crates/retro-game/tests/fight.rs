@@ -289,6 +289,42 @@ fn the_card_of_the_fighter_under_the_pointer() {
     let _ = std::fs::remove_dir_all(&pack);
 }
 
+#[test]
+fn the_card_of_the_challenge_under_the_pointer() {
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::windows::{challenge_card, challenge_place};
+    let pack = std::env::temp_dir().join(format!("retro-challenge-card-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let (mut f, ..) = fight(3);
+    f.apply(&S::read("Gd1").unwrap(), 0);
+    let card_at = |p: (f32, f32), f: &retro_game::fight::FightState, rec: &retro_game::resources::Resources| {
+        let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+        let drawn = challenge_card(&mut c, rec, f, p);
+        let lines: Vec<String> = c
+            .items()
+            .iter()
+            .filter_map(|(_, d)| if let Drawing::Text { text, .. } = d { Some(text.clone()) } else { None })
+            .collect();
+        (drawn, lines)
+    };
+    // over the icon of the challenge: its name, the start of what it asks, and no state while undecided
+    let (x, y) = challenge_place(0);
+    let (drawn, lines) = card_at((x + 5.0, y + 5.0), &f, &rec);
+    assert!(drawn);
+    assert_eq!(lines[0], "Sem fugir");
+    assert!(lines[1].starts_with("Vença"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.starts_with("Desafio")), "{lines:?}");
+    // decided: the state line at the end
+    f.apply(&S::read("GdOK1").unwrap(), 0);
+    let (_, lines) = card_at((x + 5.0, y + 5.0), &f, &rec);
+    assert_eq!(lines.last().map(String::as_str), Some("Desafio cumprido"));
+    // away from the icons: no card
+    let (drawn, lines) = card_at((300.0, 300.0), &f, &rec);
+    assert!(!drawn && lines.is_empty());
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
 /// The limits of a spell, as the original client greys it out: casts per turn, casts on one target in the turn,
 /// and turns to wait. A level-200 fighter cast a spell over and over that the server kept refusing.
 #[test]

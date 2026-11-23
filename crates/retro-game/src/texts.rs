@@ -417,6 +417,8 @@ pub fn probe_changed_map(from: impl std::fmt::Display, to: impl std::fmt::Displa
 pub const FIGHT_PLACEMENT: &str = "Posicionamento: clique numa c\u{e9}lula destacada; Enter = pronto.";
 pub const FIGHT_MY_TURN: &str = "Seu turno. Enter passa o turno.";
 pub const FIGHT_ENDED: &str = "Fim da luta.";
+pub const CHALLENGE_MET: &str = "Desafio cumprido";
+pub const CHALLENGE_LOST: &str = "Desafio perdido";
 
 pub fn fight_turn_of(name: &str) -> String {
     format!("Turno de {name}")

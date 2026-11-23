@@ -1252,7 +1252,10 @@ impl Ui {
             crate::windows::timeline(c, rec, game, fs);
             crate::windows::challenges(c, rec, fs);
             if let Some(p) = self.pointer {
-                crate::windows::fighter_card(c, rec, game, fs, p);
+                // the card of a challenge under the pointer comes first; a fighter card otherwise
+                if !crate::windows::challenge_card(c, rec, fs, p) {
+                    crate::windows::fighter_card(c, rec, game, fs, p);
+                }
             }
         }
         // map name over the map, top left

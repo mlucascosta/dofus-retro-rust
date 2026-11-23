@@ -418,6 +418,25 @@ pub enum ServerMessage {
         id: u32,
         position: Option<u8>,
     },
+    /// `EW+<job>|<rest>` / `EW-<job>|<rest>`: the public craftsman mode of the job is on or off.
+    PublicCraftsman {
+        on: bool,
+        job: u32,
+        rest: String,
+    },
+    /// `JO<position>|<options>|<slots>`: the options of a job of the character (bits) and its public places.
+    JobOptions {
+        position: u32,
+        options: u32,
+        slots: u32,
+    },
+    /// `OT` / `OT<job>`: the job tool in hand changed (`None`: no job tool in hand).
+    JobTool(Option<u32>),
+    /// `Oa<actor>|<accessories>`: what the actor wears changed (the accessories as in `GM`, as they came).
+    ActorAccessories {
+        actor: i64,
+        accessories: String,
+    },
     /// `OdE`: the item was not destroyed.
     ItemDestroyRefused,
     /// `cMK...`: chat message.
@@ -701,6 +720,24 @@ impl ServerMessage {
             let (id, position) = r.split_once('|')?;
             let position = if position.is_empty() { None } else { Some(position.parse().ok()?) };
             Some(M::ItemMoved { id: id.parse().ok()?, position })
+        } else if let Some(r) = t.strip_prefix("EW").filter(|r| r.starts_with(['+', '-'])) {
+            let (job, rest) = r[1..].split_once('|')?;
+            Some(M::PublicCraftsman { on: r.starts_with('+'), job: job.parse().ok()?, rest: rest.to_owned() })
+        } else if let Some(r) = t.strip_prefix("JO") {
+            let parts: Vec<&str> = r.split('|').collect();
+            let [position, options, slots] = parts[..] else { return None };
+            Some(M::JobOptions {
+                position: position.parse().ok()?,
+                options: options.parse().ok()?,
+                slots: slots.parse().ok()?,
+            })
+        } else if t == "OT" {
+            Some(M::JobTool(None))
+        } else if let Some(r) = t.strip_prefix("OT") {
+            Some(M::JobTool(Some(r.parse().ok()?)))
+        } else if let Some(r) = t.strip_prefix("Oa") {
+            let (actor, accessories) = r.split_once('|')?;
+            Some(M::ActorAccessories { actor: actor.parse().ok()?, accessories: accessories.to_owned() })
         } else {
             None
         }
@@ -1220,6 +1257,11 @@ impl ServerMessage {
             M::ItemMoved { id, position } => {
                 format!("OM{id}|{}", position.map(|p| p.to_string()).unwrap_or_default())
             }
+            M::PublicCraftsman { on, job, rest } => format!("EW{}{job}|{rest}", if *on { '+' } else { '-' }),
+            M::JobOptions { position, options, slots } => format!("JO{position}|{options}|{slots}"),
+            M::JobTool(None) => "OT".to_owned(),
+            M::JobTool(Some(job)) => format!("OT{job}"),
+            M::ActorAccessories { actor, accessories } => format!("Oa{actor}|{accessories}"),
             M::ItemDestroyRefused => "OdE".to_owned(),
             M::Info { code, params } => match params {
                 Some(p) => format!("Im{code};{p}"),

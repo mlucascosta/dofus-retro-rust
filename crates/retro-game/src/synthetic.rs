@@ -707,6 +707,11 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
             "2": {"n": "Bancada de Blocos", "sk": [7], "t": 2}}, "g": {"10": 1, "13": 2}}}),
     )?;
     lang(&folder, "crafts", json!({"CR": {"101": [[100, 2]]}}))?;
+    lang(
+        &folder,
+        "fightChallenge",
+        json!({"FC": {"1": {"n": "Sem fugir", "d": "Vença sem ser alcançado por nenhum inimigo.", "g": 1}}}),
+    )?;
     lang(&folder, "lang", json!({"SERVER_NAME": "Servidor Sintético"}))?;
 
     // sounds

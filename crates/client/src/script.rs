@@ -124,6 +124,11 @@ pub enum Goal {
     /// Fights only groups with this monster, walking the `roam` exits when there is none here; done once such a
     /// fight is won (a quest that asks to beat the monster).
     Hunt { monster: u32, roam: Vec<(u32, i32, u32)> },
+    /// Gathers on the map until the bag holds `count` of the item model: clicks the nearest object the character
+    /// can use now (a try every 2 s; a gathering in progress is waited out).
+    Harvest { item: u32, count: u32 },
+    /// Wears the bag item of this model at the position (a try every 2 s); done when the server moves it there.
+    Equip { model: u32, position: u8 },
     /// Asks once to add this character as a friend.
     Friend(String),
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
@@ -459,6 +464,17 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Answer { question: 3852, answer: 3393 },
         Goal::Answer { question: 3853, answer: 3394 },
         Goal::DialogClosed,
+        // the farming profession: the NPC of the map 10302 teaches it in three answers, then three wheat are gathered
+        // on the map 10312 (next to it) with the skill of the profession
+        Goal::Console("TP 10302 18".into()),
+        Goal::Talk { npc: 849 },
+        Goal::Answer { question: 3596, answer: 3182 },
+        Goal::Answer { question: 3597, answer: 3185 },
+        Goal::Answer { question: 3599, answer: 3190 },
+        Goal::Leave,
+        Goal::Console("TP 10312 77".into()),
+        Goal::Equip { model: 8540, position: 1 },
+        Goal::Harvest { item: 289, count: 3 },
     ]
 }
 
@@ -520,6 +536,10 @@ impl Script {
             // done once sent (judged in `tick`)
             Goal::Console(_) | Goal::Friend(_) => true,
             Goal::Collect { item, count, .. } => app.game.fight.is_none() && carried(app, *item) >= *count,
+            Goal::Harvest { item, count } => carried(app, *item) >= *count,
+            Goal::Equip { model, position } => {
+                app.game.items.values().any(|i| i.model == *model && i.position == Some(*position))
+            }
         }
     }
 
@@ -605,6 +625,25 @@ impl Script {
                 }
                 app.admin(line);
                 Some(format!("console: {line}"))
+            }
+            Goal::Harvest { .. } => {
+                if app.game.gathering.is_some() || !idle {
+                    return None;
+                }
+                let me = app.game.own_actor().map(|a| a.cell);
+                let cell = {
+                    let grid = &app.game.map.as_ref()?.grid;
+                    (0..grid.cells.len() as i32)
+                        .filter(|c| Some(*c) != me && app.game.usable_skill(*c).is_some())
+                        .min_by_key(|c| me.map_or(0, |m| grid.distance(*c, m)))?
+                };
+                Self::click_cell(app, cell);
+                Some(format!("colhe na casa {cell}"))
+            }
+            Goal::Equip { model, position } => {
+                let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
+                app.move_item(id, *position);
+                Some(format!("veste o item {id} na posição {position}"))
             }
             Goal::Leave => {
                 app.game.dialog.as_ref()?;
@@ -874,7 +913,7 @@ impl Script {
         }
         let limit = match goal {
             Goal::Fight { .. } => self.step_limit_ms * 20,
-            Goal::Collect { .. } | Goal::Hunt { .. } => self.step_limit_ms * 80,
+            Goal::Collect { .. } | Goal::Hunt { .. } | Goal::Harvest { .. } => self.step_limit_ms * 80,
             _ => self.step_limit_ms,
         };
         if now_ms >= started + limit {

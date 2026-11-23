@@ -177,3 +177,33 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 - Marca de missão sobre o NPC (clipe extra) não é desenhada.
 - Subida de nível sem o quadro próprio (só a linha no chat).
+
+## 22. Colheita contra o servidor real (volta 56)
+
+- Números usados: NPC 849 no mapa 10302 (casa 293); perguntas e respostas 3596→3182, 3597→3185, 3599→3190; console
+  `TP 10302 18` para chegar ao NPC; mapa com trigo 10312 (trigo nas casas 65, 78 a 81, 94, 110, 123, 136 a 139, 153,
+  168, 182, 196), `TP 10312 77` (casa andável ao lado do trigo); habilidade 45 (ofício 28); item do trigo 289.
+- Passos novos no roteiro: `Console`, `Talk`, três `Answer`, `Leave`, `Console`, `Harvest { item: 289, count: 3 }`.
+  O `Harvest` clica na casa de objeto mais perto que o personagem sabe usar agora e espera a bolsa ter a quantidade.
+- Resultado contra o the reference:
+  - Ofício aprendido: "Você aprendeu a profissão: 28." e "Você recebeu 1 'Gadanha de Fazendeiro Aprendiz'" (quadro
+    `~/quadros/volta56/0012-game-mapa10312.png`).
+  - O `TP` funcionou nos dois mapas. O `JS` do servidor traz o ofício 28 com a habilidade 45.
+  - A caminhada até a casa do trigo foi aceita (`GA0`), mas o pedido `GA500 78;45` não teve resposta de colheita: o
+    servidor não mandou o `GA` de tipo 501 (começo do uso), só um `BN`, e nenhum trigo entrou na bolsa.
+  - Hipótese mais provável: o servidor exige a ferramenta (a gadanha) equipada, e o cliente ainda não sabe equipar
+    item (não há mensagem de mover item para a fenda de arma). Não foi provada: não há como ver a regra do servidor.
+- Volta 57: passo `Goal::Equip { model: 8540, position: 1 }` (gadanha na posição da arma) provado contra o the reference:
+  o cliente pede `OM70|1`, o servidor confirma com `OM70|1` e devolve a espada para a bolsa (`OM23|`). Passo feito em
+  42 ms. Teste no servidor falso (`equip_wears_the_bag_item_at_the_position`) passa.
+- Colheita ainda não provada na volta 57: o `TP 10312 77` não rodou porque o mapa 10312 não carrega do pacote de
+  dados (`mapas/10312_*.txt` não lê o `mapData`, e o mesmo vale para os outros mapas testados). Sem mapa, o `Console`
+  não sai e o `Harvest` não começa. Próximo passo: refazer o pacote de dados com os mapas decifrados e repetir o
+  `Harvest` a partir do passo 258 (TP) do roteiro.
+- Na colheita, o servidor mandou quatro mensagens que o cliente não entendia: `EW` (artesão público de uma profissão
+  ligado ou desligado), `JO` (opções e lugares públicos de uma profissão), `OT` (ferramenta de profissão na mão) e `Oa`
+  (o que um ator veste).
+- As quatro agora são lidas e escritas de volta, e o estado guarda cada uma (`public_craftsman`, `job_options`,
+  `job_tool` e os acessórios do ator).
+- O `Oa` troca os acessórios do ator do mesmo jeito que o `GM` os lê; a tela ainda não mostra nada disso.
+- Testes novos em `crates/retro-game/tests/real_server_differences.rs`.

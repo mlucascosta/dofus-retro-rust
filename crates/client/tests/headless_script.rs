@@ -3,8 +3,8 @@
 //! says why.
 
 use client::app::{App, SilentPlayer};
-use client::script::{Goal, Outcome, Script};
-use headless_client::fake_server::{FakeServer, WorldConfig, FIGHT_LOOT};
+use client::script::{carried, Goal, Outcome, Script};
+use headless_client::fake_server::{FakeServer, WorldConfig, FIGHT_LOOT, GATHER_REWARD};
 use retro_game::resources::Resources;
 use retro_game::synthetic;
 use retro_game::ui::{Event, Screen};
@@ -409,4 +409,79 @@ fn a_walk_stops_short_of_crossing_another_exit() {
     assert!(!to_stop.contains(&middle), "the way to the stop is clear: {to_stop:?}");
     let around = find_path(&grid, from, to, &PathOptions { occupied: exits, ..PathOptions::default() }).unwrap();
     assert!(around.contains(&stop), "the stop is on the clear path");
+}
+
+#[test]
+fn harvest_gathers_until_the_bag_holds_the_count() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-colheita-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let mut script = Script::new(vec![Goal::Harvest { item: GATHER_REWARD.0, count: GATHER_REWARD.1 }]);
+    script.step_limit_ms = 3000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert!(carried(&app, GATHER_REWARD.0) >= GATHER_REWARD.1);
+    assert_eq!(sent(&srv, "GA500").len(), 1, "one gathering was enough");
+    let log = script.log.join("\n");
+    assert!(log.contains("colhe na casa"), "{log}");
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn equip_wears_the_bag_item_at_the_position() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-equipar-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    // the fake bag holds one item of model 100 (id 1), not worn
+    let mut script = Script::new(vec![Goal::Equip { model: 100, position: 1 }]);
+    script.step_limit_ms = 3000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert!(app.game.items.values().any(|i| i.model == 100 && i.position == Some(1)));
+    assert_eq!(sent(&srv, "OM1|1").len(), 1, "one move was enough");
+    let _ = std::fs::remove_dir_all(&pack);
 }

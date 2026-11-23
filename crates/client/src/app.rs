@@ -178,6 +178,15 @@ impl App {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::FriendAdd { enemy: false, name: name.to_owned() })]);
     }
 
+    /// Moves an item of the bag to a position (wears it there, as the inventory window does).
+    pub fn move_item(&mut self, id: u32, position: u8) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::MoveItem {
+            id,
+            position: i32::from(position),
+            quantity: None,
+        })]);
+    }
+
     /// Sends a line to the administrator console (only a character the server allows gets an answer).
     pub fn admin(&mut self, line: &str) {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);

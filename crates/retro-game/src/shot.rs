@@ -56,7 +56,7 @@ fn draw(ui: &Ui, game: &GameState, rec: &mut Resources) -> Image {
 
 /// The frames, named: `tela-entrada.png` and `tela-personagens.png` (login screens from the pack), `mapa-<id>.png` (map
 /// with the game bar), and with `fight`: `luta-<id>-posicionamento.png`, `luta-<id>-turno.png` (the turn one with a spell
-/// effect playing on the target).
+/// effect playing on the target), `luta-<id>-ficha.png` and, with challenges, `luta-<id>-desafio.png`.
 pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image)>, String> {
     let plain = rec.map(o.map, None).ok_or_else(|| texts::map_not_in_pack(i64::from(o.map)))?;
     let grid = Grid::from_cells(plain.width, plain.height, &plain.cells);
@@ -590,6 +590,12 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     let (px, py) = crate::windows::timeline_place(1, n.max(2));
     ui.pointer = Some((px + 10.0, py + 10.0));
     out.push((format!("luta-{}-ficha.png", o.map), draw(&ui, &game, rec)));
+    // the card of the first challenge of the fight, the pointer on its icon (only when the fight has challenges)
+    if game.fight.as_ref().is_some_and(|f| !f.challenges.is_empty()) {
+        let (x, y) = crate::windows::challenge_place(0);
+        ui.pointer = Some((x + 5.0, y + 5.0));
+        out.push((format!("luta-{}-desafio.png", o.map), draw(&ui, &game, rec)));
+    }
     ui.pointer = None;
     out.extend(others);
     Ok(out)

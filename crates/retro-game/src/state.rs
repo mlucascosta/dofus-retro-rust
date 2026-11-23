@@ -88,6 +88,12 @@ pub struct GameState {
     pub removing_friend: Option<(bool, String)>,
     /// The jobs of the character: level, experience and skills, by job number (`22-oficios.md`).
     pub jobs: BTreeMap<u32, crate::dialog::Job>,
+    /// Public craftsman mode of each job (`EW`): on or off.
+    pub public_craftsman: BTreeMap<u32, bool>,
+    /// Options (bits) and public places of each job of the character, by position (`JO`).
+    pub job_options: BTreeMap<u32, (u32, u32)>,
+    /// The job tool in hand (`OT`), if any.
+    pub job_tool: Option<u32>,
     /// What each interactive map graphic is: the name of the object and the skills it takes (`28-colheita.md`).
     pub object_skills: BTreeMap<u32, (String, Vec<u32>)>,
     /// Skill to ask for when the walk to the object ends: cell of the object and skill.
@@ -165,6 +171,9 @@ impl GameState {
             enemies: Vec::new(),
             removing_friend: None,
             jobs: BTreeMap::new(),
+            public_craftsman: BTreeMap::new(),
+            job_options: BTreeMap::new(),
+            job_tool: None,
             bank: None,
             trade: None,
             quests: Vec::new(),
@@ -353,6 +362,18 @@ impl GameState {
                 }
             }
             S::JobLevelUp { job, level } => self.jobs.entry(*job).or_default().level = *level,
+            S::PublicCraftsman { on, job, .. } => {
+                self.public_craftsman.insert(*job, *on);
+            }
+            S::JobOptions { position, options, slots } => {
+                self.job_options.insert(*position, (*options, *slots));
+            }
+            S::JobTool(tool) => self.job_tool = *tool,
+            S::ActorAccessories { actor, accessories } => {
+                if let Some(a) = self.actors.get_mut(actor) {
+                    a.accessories = retro_protocol::map::read_accessories(accessories);
+                }
+            }
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_BANK => {
                 self.bank = Some(crate::dialog::Bank::default());
             }

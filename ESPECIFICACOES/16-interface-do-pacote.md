@@ -118,8 +118,12 @@ o primeiro 15 pontos abaixo do botão e os seguintes a cada altura de ícone mai
 nesta volta; sobre ele, quando o desafio se decide, a marca `ChallengeOK` (cumprido) ou `ChallengeKO` (perdido). Sem
 desafio, nada aparece.
 
-A conferir e a fazer: o botão fechando e abrindo a coluna, a ficha do desafio ao clicar (`FightChallengeViewer`, com
-nome e descrição), o brilho do desafio recém-decidido.
+A ficha do desafio: com o ponteiro sobre um ícone da coluna, abre ao lado dele uma ficha desenhada por código, com o
+nome do desafio (do idioma), o que ele pede (quebrado em linhas curtas) e, já decidido, a linha "Desafio cumprido" ou
+"Desafio perdido". Ela tem preferência sobre a ficha do lutador e usa o mesmo desenho dela (`windows::draw_card`).
+
+A conferir e a fazer: o botão fechando e abrindo a coluna, a ficha do desafio ao clicar (`FightChallengeViewer`; hoje
+a ficha abre ao passar o ponteiro), o brilho do desafio recém-decidido.
 
 ## 4d. Ficha do lutador
 

@@ -33,6 +33,7 @@ fn map_and_fight_frames() {
             "luta-1001-turno.png",
             "luta-1001-feitico.png",
             "luta-1001-ficha.png",
+            "luta-1001-desafio.png",
             "tela-servidores.png",
             "tela-criacao.png",
             "tela-apelido.png",
