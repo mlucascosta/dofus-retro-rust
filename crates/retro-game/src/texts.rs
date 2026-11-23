@@ -50,6 +50,8 @@ pub const ACCOUNT_BANNED: &str = "Conta banida.";
 pub const ACCOUNT_ALREADY_CONNECTED: &str = "Conta já conectada.";
 pub const SERVER_STARTING: &str = "Servidor ainda iniciando; tente de novo.";
 pub const TICKET_REFUSED: &str = "O jogo recusou o bilhete.";
+pub const SUBSCRIBE: &str = "Registrar";
+pub const SERVER_CLOSED: &str = "Este servidor está fechado.";
 pub const SELECTION_REFUSED: &str = "O jogo não deixou escolher o personagem.";
 pub const SERVER_CLOSED_CONNECTION: &str = "O servidor fechou a conexão.";
 

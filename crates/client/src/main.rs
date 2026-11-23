@@ -29,6 +29,8 @@ struct Options {
     from: usize,
     every_ms: u64,
     shot: Option<PathBuf>,
+    /// `--only NAME[,NAME]`: with `--shot`, writes only the frames whose file name has one of these words.
+    only: Vec<String>,
     shot_options: retro_game::shot::ShotOptions,
 }
 
@@ -50,6 +52,7 @@ fn read_options() -> Result<Options, String> {
         from: 1,
         every_ms: 1000,
         shot: None,
+        only: Vec::new(),
         shot_options: retro_game::shot::ShotOptions { map: 0, cell: None, sprite: None, fight: false, now_ms: 0 },
     };
     let mut args = std::env::args().skip(1);
@@ -72,6 +75,7 @@ fn read_options() -> Result<Options, String> {
             "--record" => o.record = Some(value()?.into()),
             "--every" => o.every_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--shot" => o.shot = Some(value()?.into()),
+            "--only" => o.only = value()?.split(',').map(str::to_owned).filter(|w| !w.is_empty()).collect(),
             "--map" => o.shot_options.map = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--cell" => o.shot_options.cell = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
             "--sprite" => o.shot_options.sprite = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
@@ -123,7 +127,9 @@ fn shot(o: &Options, folder: &std::path::Path) -> ExitCode {
         eprintln!("{}", texts::shot_error(&e));
         return ExitCode::from(1);
     }
-    for (name, img) in frames {
+    for (name, img) in
+        frames.into_iter().filter(|(name, _)| o.only.is_empty() || o.only.iter().any(|w| name.contains(w.as_str())))
+    {
         let file = folder.join(name);
         if let Err(e) = std::fs::write(&file, retro_data::png::write(&img)) {
             eprintln!("{}", texts::shot_error(&e));

@@ -30,6 +30,11 @@ pub const SERVERS_TEMPLATE: &str = "ServerList";
 pub const CHARACTERS_TEMPLATE: &str = "ChooseCharacter";
 pub const CREATION_TEMPLATE: &str = "CreateCharacter";
 
+/// State of a server that is up (the protocol's `state` value).
+const ONLINE: u8 = 1;
+/// Two clicks on the same server card this close (in milliseconds) are a double click.
+pub const DOUBLE_CLICK_MS: u64 = 400;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Input,
@@ -100,6 +105,8 @@ pub enum Role {
     Enter,
     List,
     Create,
+    /// The "Registrar" band of the login (the account creation offer of the site).
+    Register,
     Name,
     Breeds,
     Back,
@@ -402,6 +409,13 @@ pub struct Ui {
     pub queue: Option<(u32, u32)>,
     /// Character whose delete button was clicked once (the second click deletes).
     pub pending_delete: Option<CharacterId>,
+    /// The "Registrar" band was clicked (no site in the offline game: the intention is kept for a later decision).
+    pub register_requested: bool,
+    /// "Criar um personagem" was pressed on the server list: the creation screen opens when the list arrives.
+    pub create_after_select: bool,
+    /// Last click on a server card: its index and the time in milliseconds (a second one soon after enters).
+    last_server_click: Option<(usize, u64)>,
+    started: std::time::Instant,
     /// Open game window (C18), if any.
     pub window: Option<crate::windows::Window>,
     /// Layout of each game window the pack has a template for.
@@ -427,7 +441,7 @@ impl Ui {
         let mut layouts = Vec::new();
         for (t, template, roles) in [
             (Screen::Input, LOGIN_TEMPLATE, &[Role::Account, Role::Password, Role::Enter][..]),
-            (Screen::Servers, SERVERS_TEMPLATE, &[Role::List, Role::Enter][..]),
+            (Screen::Servers, SERVERS_TEMPLATE, &[Role::List, Role::Enter, Role::Create][..]),
             (Screen::Characters, CHARACTERS_TEMPLATE, &[Role::List, Role::Enter, Role::Create][..]),
             (Screen::Creation, CREATION_TEMPLATE, &[Role::Breeds, Role::Name, Role::Create][..]),
             (Screen::Nickname, "", &[][..]),
@@ -480,6 +494,10 @@ impl Ui {
             preferred_server: None,
             queue: None,
             pending_delete: None,
+            register_requested: false,
+            create_after_select: false,
+            last_server_click: None,
+            started: std::time::Instant::now(),
             window: None,
             layouts,
             key: None,
@@ -513,6 +531,12 @@ impl Ui {
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {
+        let at_ms = self.started.elapsed().as_millis() as u64;
+        self.event_at(e, game, at_ms)
+    }
+
+    /// An event at a time in milliseconds (the clock of the double click; `event` uses the real one).
+    pub fn event_at(&mut self, e: Event, game: &mut GameState, at_ms: u64) -> Vec<Request> {
         if let Event::Pointer { x, y } = e {
             self.pointer = Some((x, y));
             return Vec::new();
@@ -576,7 +600,7 @@ impl Ui {
                 game.speak(&t).into_iter().map(Request::Game).collect()
             }
             (Screen::Game, Event::NextField) => vec![],
-            (_, Event::Click { x, y }) => self.click(x, y),
+            (_, Event::Click { x, y }) => self.click_timed(x, y, at_ms),
             (_, Event::Text(c)) => {
                 if let Some(f) = self.focus.and_then(|p| self.field(p)) {
                     if f.chars().count() < 40 && !c.is_control() {
@@ -686,7 +710,7 @@ impl Ui {
         out
     }
 
-    fn click(&mut self, x: f32, y: f32) -> Vec<Request> {
+    fn click_timed(&mut self, x: f32, y: f32, at_ms: u64) -> Vec<Request> {
         let l = self.layout(self.screen);
         // the topmost widget under the point (template widgets come in depth order)
         for (p, c) in l.widgets.iter().rev() {
@@ -709,19 +733,42 @@ impl Ui {
                 }
                 Role::SlotDelete(i) => return self.delete_click(usize::from(*i)),
                 Role::Slot(i) | Role::SlotName(i) | Role::SlotInfo(i) | Role::SlotPicture(i) => {
-                    // an empty server card has no server to choose: the click keeps the current choice
-                    if self.screen == Screen::Servers && usize::from(*i) >= self.servers.len() {
-                        return vec![];
+                    if self.screen == Screen::Servers {
+                        return self.server_click(usize::from(*i), at_ms);
                     }
                     self.selected = usize::from(*i);
                     self.pending_delete = None;
                     return vec![];
                 }
-                Role::Enter | Role::Create | Role::Back => return self.press(*p),
+                Role::Enter | Role::Create | Role::Back | Role::Register => return self.press(*p),
                 _ => {}
             }
         }
         vec![]
+    }
+
+    /// A click on a server card: a closed server or an empty card is not chosen (the choice stays); a click on an
+    /// open one marks it, and a second one on the same card within `DOUBLE_CLICK_MS` enters it, as "Selecionar" does.
+    fn server_click(&mut self, i: usize, at_ms: u64) -> Vec<Request> {
+        let Some(s) = self.servers.get(i) else { return vec![] };
+        if s.state != ONLINE {
+            self.last_server_click = None;
+            return vec![];
+        }
+        let double =
+            matches!(self.last_server_click, Some((j, t)) if j == i && at_ms.saturating_sub(t) <= DOUBLE_CLICK_MS);
+        self.last_server_click = Some((i, at_ms));
+        self.selected = i;
+        if double {
+            self.last_server_click = None;
+            return self.press(Role::Enter);
+        }
+        vec![]
+    }
+
+    /// The first server that is up (the list is sorted so that they come first), or the first card.
+    fn first_online(&self) -> usize {
+        self.servers.iter().position(|s| s.state == ONLINE).unwrap_or(0)
     }
 
     fn delete_click(&mut self, i: usize) -> Vec<Request> {
@@ -737,6 +784,18 @@ impl Ui {
         vec![]
     }
 
+    /// Asks the server for the marked card, if it is up (a closed one is not asked for).
+    fn select_server(&mut self) -> Vec<Request> {
+        match self.servers.get(self.selected) {
+            Some(s) if s.state == ONLINE => vec![Request::Send(C::SelectServer(s.id))],
+            Some(_) => {
+                self.notice = Some(texts::SERVER_CLOSED.into());
+                vec![]
+            }
+            None => vec![],
+        }
+    }
+
     fn press(&mut self, p: Role) -> Vec<Request> {
         self.notice = None;
         match (self.screen, p) {
@@ -748,10 +807,19 @@ impl Ui {
                 self.notice = Some(texts::CONNECTING.into());
                 vec![Request::ConnectLogin]
             }
-            (Screen::Servers, Role::Enter) => match self.servers.get(self.selected) {
-                Some(s) => vec![Request::Send(C::SelectServer(s.id))],
-                None => vec![],
-            },
+            (Screen::Input, Role::Register) => {
+                self.register_requested = true;
+                vec![]
+            }
+            (Screen::Servers, Role::Enter) => {
+                self.create_after_select = false;
+                self.select_server()
+            }
+            (Screen::Servers, Role::Create) => {
+                // only an open server is asked for, and then the creation screen opens when the list arrives
+                self.create_after_select = self.servers.get(self.selected).is_some_and(|s| s.state == ONLINE);
+                self.select_server()
+            }
             (Screen::Characters, Role::Enter) => match self.characters.get(self.selected) {
                 Some(p) => vec![Request::Send(C::SelectCharacter(p.id))],
                 None => {
@@ -895,8 +963,11 @@ impl Ui {
                 self.screen = Screen::Servers;
                 self.queue = None;
                 self.notice = None;
-                self.selected =
-                    self.preferred_server.and_then(|p| self.servers.iter().position(|s| s.id == p)).unwrap_or(0);
+                // the saved server if it is up, else the first one that is up
+                self.selected = self
+                    .preferred_server
+                    .and_then(|p| self.servers.iter().position(|s| s.id == p && s.state == ONLINE))
+                    .unwrap_or_else(|| self.first_online());
                 if let (Some(_), 1) = (self.preferred_server, self.servers.len()) {
                     out.extend(self.press(Role::Enter));
                 }
@@ -915,14 +986,20 @@ impl Ui {
             }
             S::TicketAccepted(_) => out.push(Request::Send(C::RequestRegionalVersion)),
             S::TicketRefused => {
+                self.create_after_select = false;
                 self.screen = Screen::Input;
                 self.notice = Some(texts::TICKET_REFUSED.into());
             }
             S::RegionalVersion(_) => out.push(Request::Send(C::RequestCharacters)),
             S::CharacterList { characters, .. } => {
                 self.characters = characters.clone();
-                self.screen = Screen::Characters;
                 self.selected = self.characters.iter().position(|p| p.name == self.new_name).unwrap_or(0);
+                if std::mem::take(&mut self.create_after_select) {
+                    self.screen = Screen::Creation;
+                    self.focus = Some(Role::Name);
+                } else {
+                    self.screen = Screen::Characters;
+                }
             }
             S::CreationRefused(r) => self.notice = Some(texts::creation_refused(r)),
             S::DeletionRefused => self.notice = Some(texts::DELETION_REFUSED.into()),
@@ -1001,6 +1078,7 @@ impl Ui {
             Screen::Input => {
                 set(Role::Account, Fill::Text(self.account.clone()));
                 set(Role::Password, Fill::Text("*".repeat(self.password.chars().count())));
+                set(Role::Register, Fill::Shift(ui_roles::REGISTER_BAND_SHIFT.0, ui_roles::REGISTER_BAND_SHIFT.1));
                 for r in [Role::Account, Role::Password] {
                     if focused(r) {
                         set(r, Fill::Focused);
@@ -1008,21 +1086,22 @@ impl Ui {
                 }
             }
             Screen::Servers => {
-                let parts: Vec<String> = ui_roles::SERVER_SLOT_HIDDEN
-                    .iter()
-                    .filter_map(|s| template::resolve(rec, ui_roles::SERVER_SLOT, s))
-                    .collect();
                 for i in 0..ui_roles::SLOTS {
                     match self.servers.get(usize::from(i)) {
                         Some(s) => {
                             if let Some(slot) = l.path(Role::Slot(i)) {
-                                also_hidden.extend(parts.iter().map(|p| format!("{slot}/{p}")));
+                                // the highlight (`clipe#1`) shows on the chosen card only
+                                for part in ui_roles::server_card_hides(usize::from(i) == self.selected) {
+                                    if let Some(p) = template::resolve(rec, ui_roles::SERVER_SLOT, part) {
+                                        also_hidden.push(format!("{slot}/{p}"));
+                                    }
+                                }
                             }
                             set(Role::SlotEmpty(i), Fill::Hidden);
                             set(Role::SlotName(i), Fill::Text(texts::server_name(s.id)));
                             set(Role::SlotInfo(i), Fill::Text(texts::server_state(s.state == 1)));
-                            if usize::from(i) == self.selected {
-                                set(Role::Slot(i), Fill::Selected);
+                            if let Some(art) = crate::windows::server_art(rec, s.id.0) {
+                                set(Role::SlotPicture(i), Fill::PiecesAtOrigin(vec![art]));
                             }
                         }
                         None => {

@@ -178,6 +178,16 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 - Tela de entrada e escolha de servidor (volta 67, sem servidor ligado): o botão "Registrar" saía desalinhado do botão OK. A faixa laranja (`_mcSubscribe`) é um quadro só, sem outro quadro em que pousar, e o molde não confere a âncora dela (`ancora_conferida` falso): desenhada, a faixa fica 46 pixels à esquerda do rótulo. Como "Registrar" é a oferta de cadastro do site, e o jogo offline não tem para onde mandar o jogador, a faixa e o rótulo ficam escondidos (`UI_Login` em `retro-game/src/ui_roles.rs`; o texto saiu de `texts.rs`). Teste `login_hides_the_registrar_offer` em `retro-game/tests/pack_ui.rs`. Na escolha de servidor, clicar num cartão vazio (sem servidor) tirava a marcação do servidor escolhido, e "Selecionar" não fazia nada: agora o clique no cartão vazio não muda a escolha (`click` em `retro-game/src/ui.rs`). Teste `servers_are_chosen_by_the_card_box` no mesmo arquivo. Não feito: duplo clique para entrar (o núcleo entra só com "Selecionar"); o botão "Criar um personagem" aparece na tela de servidor mas não tem papel nela.
 
+## 21a-2. Entrada, servidores e criação (volta 68)
+
+- **Registrar.** A oferta volta a aparecer na tela de entrada: é o botão de criar conta, e o autor quer que exista. A faixa `_mcSubscribe` (um quadro só, folha `simbolo-798`, âncora não conferida) saía 46 px à esquerda do rótulo, porque o pacote desenha a peça deslocada pela âncora. O deslocamento medido é `REGISTER_BAND_SHIFT` em `retro-game/src/ui_roles.rs`, aplicado por `Fill::Shift` em `retro-game/src/template.rs`: a faixa fica centrada sob o rótulo e o texto aparece em cima dela (quadro `tela-entrada.png`). O clique no botão só guarda a intenção (`register_requested`). **Pendente, decisão do autor:** criar conta no jogo offline (não há site).
+- **Vantagens da Assinatura** continua na tela de entrada, como pediu o autor.
+- **Marca de servidor.** A marca vai ao primeiro servidor disponível (estado 1), na ordem que o servidor manda, e não ao primeiro da lista; o servidor salvo só vale se estiver disponível (`first_online` e `AccountServers` em `retro-game/src/ui.rs`). Clicar num cartão fechado não muda a marca, e "Selecionar" num fechado não pede entrada (`server_click`, `select_server`).
+- **Duplo clique.** Dois cliques no mesmo cartão disponível em até 400 ms entram, como "Selecionar" (`DOUBLE_CLICK_MS` e `event_at`; a casca usa `event`, com o relógio real).
+- **Criar um personagem.** Com um servidor disponível marcado, o botão escolhe esse servidor e, quando a lista de personagens chega, abre a criação (`create_after_select`, em `CharacterList`). Num servidor fechado não pede nada.
+- **Ilustração dos cartões.** O pacote de interface em `~/DofusDados` não traz as artes dos servidores: não há pasta de artes de servidores, e `interface/clips` tem só `challenges`. Por isso os cartões saem sem figura. Não feito: extrair essas artes do cliente original e conferir o id de cada uma.
+- Testes em `retro-game/tests/pack_ui.rs`: `login_keeps_the_registrar_band_under_its_label`, `registrar_click_keeps_the_intention`, `the_server_list_opens_on_the_first_one_up`, `a_closed_server_card_cannot_be_chosen`, `a_double_click_on_a_server_enters_it_in_time_only`, `create_character_opens_the_creation_after_the_chosen_server`, `create_character_on_a_closed_server_asks_for_nothing`. `servers_are_chosen_by_the_card_box` foi ajustado ao cartão fechado que não recebe a marca.
+
 ## 21. Diferenças anotadas, ainda abertas
 
 - Marca de missão sobre o NPC (clipe extra) não é desenhada.
@@ -212,3 +222,11 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
   `job_tool` e os acessórios do ator).
 - O `Oa` troca os acessórios do ator do mesmo jeito que o `GM` os lê; a tela ainda não mostra nada disso.
 - Testes novos em `crates/retro-game/tests/real_server_differences.rs`.
+
+## 21b. Ilustração dos servidores (23/11)
+
+- O perfil `ilustracoes` gerou `ilustracoes/<sub>/<n>/` no pacote; os servidores estão em `ilustracoes/servers/<id>`.
+- Cada cartão da tela de servidores desenha a ilustração do seu servidor na caixa `GAPILoader` (`_css<i>/GAPILoader#0`, em `ui_roles.rs`), por `windows::server_art` (frame 0 da animação `raiz`, origem no canto da caixa, sem centralizar nem escalar).
+- Quadro com o pacote real: 601, 612, 613 e 614 com arte; 616 sem arte e sem figura.
+- `client --shot ... --only servidores` grava só os quadros cujo nome contém a palavra (o quadro ainda é calculado por inteiro).
+- Destaque do cartão escolhido: o `clipe#1` do molde `ChooseServerSprite` (`ui_roles::SERVER_SLOT_HIGHLIGHT`) aparece só no cartão escolhido; os outros o escondem (`ui_roles::server_card_hides`, com teste). A moldura fina amarela antiga saiu. Quadro com o pacote real: o 601 escolhido mostra a borda verde do molde, os demais não.

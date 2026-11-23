@@ -22,6 +22,8 @@ use std::collections::HashMap;
 pub enum Fill {
     /// Not drawn (and not clickable).
     Hidden,
+    /// The component is moved by this offset (in scene pixels) from where the template puts it.
+    Shift(f32, f32),
     /// Text of a label, text field or button (replaces the template text).
     Text(String),
     /// Width in pixels of a label: a box wider than this is narrowed around its centre, so its text fits it (the
@@ -534,7 +536,13 @@ impl Pass<'_> {
     }
 
     fn component(&mut self, rec: &mut Resources, c: &LayoutComponent, parent: Frame, path: &str) {
-        let f = parent.child(c);
+        let mut f = parent.child(c);
+        if let Some((dx, dy)) =
+            self.fills.get(path).iter().find_map(|x| if let Fill::Shift(dx, dy) = x { Some((*dx, *dy)) } else { None })
+        {
+            f.x += dx;
+            f.y += dy;
+        }
         let (sw, sh) = match c.size {
             Some([w, h]) => ((w as f32) * parent.sx.abs(), (h as f32) * parent.sy.abs()),
             None => ((c.width as f32) * parent.sx.abs(), (c.height as f32) * parent.sy.abs()),

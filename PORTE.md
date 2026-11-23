@@ -44,7 +44,7 @@ corrigido o que os quadros mostraram: máscaras dos moldes, cor-chave das peles,
 personagens e da barra, fontes do programa em atlas, formato dos campos de texto, pedestal, escolha do monstro e do
 efeito no quadro de luta (`ESPECIFICACOES/16`, §6). Depois, as telas de servidores, criação, apelido e fila (estado
 inicial, textos, peles em três partes, áreas de texto com quebra de linha). Falta para "mesmo visual": seletor de
-classes e de cores da criação, ilustração dos servidores, linha do tempo da luta, borda e realce das peles, botões por nível, executor das
+classes e de cores da criação, linha do tempo da luta, borda e realce das peles, botões por nível, executor das
 partes internas dos efeitos, nomes e título do mapa com as fontes do jogo.
 
 Negado nesta sessão: mudar `conversao/perfis.py` da ferramentas externas para usar os moldes completos; por isso os perfis novos
@@ -131,7 +131,7 @@ e apagada (nada convertido foi guardado nem olhado). "Âncora" = âncoras confer
 | 6 | `clips/items` | 5.669 | `folha-2` (+ máscara nas 172 pintadas) (05) | perfil `itens` | `FrameSheet` | 5.663 de 5.669; 6 falhas (4 derrubam o JPEXS, 2 sem nada desenhável); 14.006 quadros = 14.006 do arquivo; âncora 6.422/6.442; 207 MB; ~9 min | **sim** |
 | 7 | `clips/spells` (274 animações + 541 ícones) | 815 | `folha-2` + `efeito-1` (09) | perfil `feiticos` | `FrameSheet`, `effect::Effect` | 815 de 815; 20.384 quadros = arquivo; âncora 1.075/1.075; 1.344 eventos; 68 MB; 4 min 19 s. Tipos: 541 ícones, 83 linha do tempo, 35 orientados, 156 partículas | **sim** (comportamento `orientado`/`particulas` é do motor) |
 | 8 | `clips/artworks/big` | 775 | `folha-2` zoom 1 (10) | perfil `ilustracoes` | `FrameSheet` | 1.156 de 1.160 (as duas linhas); 4 falhas: 3 travam o JPEXS (cortados pelo limite de tempo) e 1 sem nada desenhável; 1.627 quadros = arquivo; âncora 1.422/1.422; 104 com máscara; 44 MB; ~5 min de trabalho + ~8 min nas travas | **sim** |
-| 9 | `clips/artworks/` `mini`, `faces`, `servers`, `breeds`, `illu`, `symbols` | 385 | `folha-2` (zoom por subpasta) | perfil `ilustracoes` | `FrameSheet` | (somado na linha 8) | **sim** |
+| 9 | `clips/artworks/` `mini`, `faces`, `servers`, `breeds`, `illu`, `symbols` | 385 | `folha-2` (zoom por subpasta) | perfil `ilustracoes` | `FrameSheet` | (somado na linha 8); convertido em 23/11 para `ilustracoes/<sub>/<n>/` no pacote: `servers` 99 de 99 (3,9 MB, ~12 s), `mini` 76, `faces` 74, `breeds` 14, `illu` 45, `symbols` 12; no total do perfil 1.161 de 1.165 (4 sem nada desenhável) em 48 MB. Os cartões da tela de servidores desenham a ilustração (`ilustracoes/servers/<id>`, na caixa `GAPILoader` do cartão); servidor sem arte fica sem figura | **sim** |
 | 10 | `clips/gfx` (chão e objetos) e `clips/maps` (fundos) | 15 + 5 | `folha-2` por arquivo, uma animação por número (08) | perfil `graficos` | `map_graphics` (`map_pieces`, `MapGraphics`) | 20 de 20; 7.540 símbolos; 21.660 quadros = arquivo; âncora em todos; 228 MB; 8 min 20 s | **sim** |
 | 11 | `clips/` soltos (`ground`, `objects`, `cells`, `circle`, `flag`...) | 16 | `folha-2` (10) | perfil `interface` | `FrameSheet` | 16 de 16; 452 quadros = arquivo; âncora 104/104; 1,1 MB; 3 s | **sim** |
 | 12 | `clips/emblems` | 151 | `folha-2` | perfil `interface` | `FrameSheet` | 151 de 151; 151 quadros; âncora 151/151; 0,2 MB; 12 s | **sim** |

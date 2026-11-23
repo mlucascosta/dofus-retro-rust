@@ -33,6 +33,17 @@ fn block(w: u32, h: u32, color: [u8; 4]) -> Screen {
     s
 }
 
+/// A frame `thick` pixels wide around a `w` by `h` box, the inside left clear.
+fn outline(w: u32, h: u32, thick: u32, color: [u8; 4]) -> Screen {
+    let (wi, hi, ti) = (w as i32, h as i32, thick as i32);
+    let mut s = Screen::new(w, h);
+    s.rect(0, 0, wi, ti, color, None);
+    s.rect(0, hi - ti, wi, ti, color, None);
+    s.rect(0, 0, ti, hi, color, None);
+    s.rect(wi - ti, 0, ti, hi, color, None);
+    s
+}
+
 fn bordered(w: u32, h: u32, color: [u8; 4], edge: [u8; 4]) -> Screen {
     let mut s = Screen::new(w, h);
     s.rect(0, 0, w as i32, h as i32, edge, None);
@@ -61,6 +72,13 @@ fn piece(depth: u32, art: &str, x: f64, y: f64, scale: (f64, f64), color: Option
     json!({"nome": null, "profundidade": depth, "tipo": "forma", "simbolo": 0, "x": x, "y": y,
            "escala": [scale.0, scale.1], "giro": [0, 0], "caixa": null, "largura": 0, "altura": 0, "tamanho": null,
            "parametros": {}, "cor": color.map(|c| json!(c)), "arte": art})
+}
+
+/// A static clip (kind `clipe`, as the pack's clips are) drawn with art `art` at (x, y), tinted with `color`.
+fn clip(depth: u32, art: &str, x: f64, y: f64, color: Option<[f64; 8]>) -> Value {
+    let mut v = piece(depth, art, x, y, (1.0, 1.0), color);
+    v["tipo"] = json!("clipe");
+    v
 }
 
 /// A composite component (its kind has its own template).
@@ -132,6 +150,8 @@ pub fn write(root: &Path) -> std::io::Result<()> {
         art("simbolo-4", (0.0, 0.0), block(110, 200, [50, 50, 60, 255])),
         art("simbolo-5", (0.0, 0.0), block(25, 25, CONTAINER)),
         art("simbolo-6", (12.0, 12.0), round(24, [200, 30, 30, 255])),
+        // the selection highlight of a server card: a white frame 4 px thick, tinted green where the card shows it
+        art("simbolo-7", (0.0, 0.0), outline(120, 151, 4, [255, 255, 255, 255])),
         art("TimelineItem", (0.0, 0.0), bordered(30, 36, TIMELINE_ITEM, [60, 20, 20, 255])),
         art("TimelinePointer", (4.0, 8.0), block(8, 8, [255, 220, 0, 255])),
     ];
@@ -148,9 +168,12 @@ pub fn write(root: &Path) -> std::io::Result<()> {
         &t,
         "ChooseServerSprite",
         vec![
-            piece(1, "simbolo-3", 0.0, 0.0, (1.0, 1.0), None),
+            clip(1, "simbolo-3", 0.0, 0.0, None),
             label(None, 8, 4.0, 143.0, 104.0, 16.0, "WhiteCenterSmallBoldLabel"),
-            label(Some("_lblState"), 10, 17.0, 187.0, 90.0, 12.0, "WhiteRightVerySmallLabel"),
+            comp(None, 5, "GAPILoader", 0.0, 0.0, Some((112.0, 143.0)), json!({})),
+            // `clipe#1`: the highlight, a green border around the card; only the chosen card shows it
+            clip(3, "simbolo-7", -4.0, -4.0, paint([0, 200, 0])),
+            label(None, 10, 17.0, 187.0, 90.0, 12.0, "WhiteRightVerySmallLabel"),
         ],
     )?;
     template(
@@ -241,7 +264,7 @@ pub fn write(root: &Path) -> std::io::Result<()> {
         text_input(None, 5, 108.0, 243.0, 160.0, 25.0),
         button("_btnOK", 6, 136.0, 298.0, 60.0, 30.0, "ButtonLoginUp", "ButtonLoginDown", ""),
         // the "Registrar" band and its label, which the login screen hides
-        comp(Some("_mcSubscribe"), 7, "forma", 191.85, 295.0, None, json!({})),
+        comp(Some("_mcSubscribe"), 7, "forma", 191.85, 295.0, Some((110.0, 43.0)), json!({})),
         label(Some("Label#8"), 30, 205.0, 304.0, 90.0, 20.0, "WhiteCenterMediumBoldLabel"),
     ]);
     template(&t, "UI_Login", login)?;
@@ -255,6 +278,7 @@ pub fn write(root: &Path) -> std::io::Result<()> {
             "tamanho": null, "parametros": {}, "cor": null, "arte": "simbolo-4"}),
         );
     }
+    servers.push(button("_btnCreate", 41, 260.0, 425.0, 120.0, 24.0, "ButtonNormalUp", "ButtonNormalDown", ""));
     servers.push(button("_btnSelect", 40, 428.0, 425.0, 120.0, 24.0, "ButtonNormalUp", "ButtonNormalDown", ""));
     template(&t, "UI_ChooseServer", servers)?;
     let mut chars = vec![composite(None, 1, "Rectangle", 0.0, 0.0, (7.42, 5.56), paint([50, 40, 30]))];

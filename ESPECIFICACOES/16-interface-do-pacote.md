@@ -187,7 +187,7 @@ Achadas ao gravar os primeiros quadros com o pacote de dados real; cada uma tem 
 - **Um papel, vários componentes**: o mesmo papel pode apontar para mais de um componente e todos recebem o mesmo
   conteúdo (a fila repete o texto em quatro cópias escuras ao redor da clara: é o contorno).
 - **Cartão de servidor**: o destaque do escolhido é uma caixa colorida que só aparece como borda em volta da
-  ilustração do servidor; sem a ilustração no pacote, o destaque fica escondido e o escolhido ganha uma moldura. A marca
+  ilustração do servidor (`ilustracoes/servers/<id>`); o destaque segue escondido e o escolhido ganha uma moldura. Servidor sem ilustração no pacote fica sem figura no cartão. A marca
   de população e o seu texto começam escondidos.
 - **Criação**: o nome longo da classe e a figura dela (dez vezes o número da classe, mais um para a feminina) no
   visor; as partes do passivo de evento ficam escondidas.
@@ -197,7 +197,7 @@ barra de jogo. `client --shot` grava também `tela-servidores.png`, `tela-criaca
 `tela-fila.png`.
 
 A conferir: o seletor de classes da criação (carrossel com as ilustrações) e o seletor de cores ainda não são do
-pacote, vale a lista de reserva; a ilustração de cada servidor não está no pacote; os botões de PvP e de montaria da barra aparecem por nível do personagem (hoje ficam escondidos); a faixa
+pacote, vale a lista de reserva; a ilustração dos servidores está no pacote desde 23/11 (601, 612, 613 e 614; o 616 não tem arte no cliente); os botões de PvP e de montaria da barra aparecem por nível do personagem (hoje ficam escondidos); a faixa
 dos ovos da entrada depende das notícias; o efeito de feitiço cuja animação-raiz tem um quadro só precisa do executor
 das partes internas (não feito).
 

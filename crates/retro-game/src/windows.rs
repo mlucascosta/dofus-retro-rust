@@ -391,6 +391,15 @@ pub fn sprite_standing(rec: &mut Resources, sprite: u32, colors: &[Color; 3], sc
     Some(p)
 }
 
+/// Illustration of a server card (`ilustracoes/servers/<id>`: frame 0 of its `raiz` animation), with its origin on the
+/// origin of the card's loader, without centering or scaling, as the original loader draws it. None when the pack has
+/// no illustration for the server (the card then shows no picture).
+pub fn server_art(rec: &mut Resources, server: u16) -> Option<Piece> {
+    let sheet = rec.sheet_at(&format!("ilustracoes/servers/{server}"))?;
+    let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
+    rec.piece(sheet, anim, 0)
+}
+
 /// Icon of an item (`itens/<kind>/<gfx>`, by its model in the items lang), centered on (0, 0), fitted to `side`.
 pub fn item_icon(rec: &mut Resources, model: u32, side: f32) -> Option<Piece> {
     let (kind, gfx) = rec.lang.items.items.get(&model).map(|i| (i.kind, i.gfx))?;

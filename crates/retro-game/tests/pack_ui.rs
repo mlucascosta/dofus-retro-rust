@@ -130,11 +130,12 @@ fn servers_characters_and_deleting() {
     assert_eq!(ui.screen, Screen::Servers);
     let img = frame(&ui, &game, &mut rec);
     let s0 = ui.layout(Screen::Servers).widget(Role::Slot(0)).unwrap();
-    assert_eq!(at(&img, s0.x + 2.0, s0.y + 10.0), synthetic_ui::SLOT_BACK, "server 1 shows its card");
+    // the chosen card has its highlight border in the first 4 px; the card itself starts after it
+    assert_eq!(at(&img, s0.x + 6.0, s0.y + 10.0), synthetic_ui::SLOT_BACK, "server 1 shows its card");
     let s1 = ui.layout(Screen::Servers).widget(Role::Slot(1));
     // slot 2 has no server: its card is hidden and the "empty" clip shows
     if let Some(s1) = s1 {
-        assert_eq!(at(&img, s1.x + 2.0, s1.y + 10.0), [50, 50, 60, 255]);
+        assert_eq!(at(&img, s1.x + 6.0, s1.y + 10.0), [50, 50, 60, 255]);
     }
     let sel = ui.layout(Screen::Servers).widget(Role::Enter).unwrap();
     let r = ui.event(Event::Click { x: sel.x + 1.0, y: sel.y + 1.0 }, &mut game);
@@ -252,22 +253,143 @@ fn spell_effect_plays_and_ends() {
 }
 
 #[test]
-fn login_hides_the_registrar_offer() {
+fn login_keeps_the_registrar_band_under_its_label() {
     let (p, mut rec) = pack("registrar");
     // the label is the ninth of the template's labels: the path of "Label#8" is whatever the pack names it
     let label = template::resolve(&mut rec, "UI_Login", "Label#8").unwrap();
     let ui = Ui::new(Some(&mut rec));
     let l = ui.layout(Screen::Input);
-    // the band and its label are the website's sign-up offer: hidden, and their text is not drawn
-    assert!(l.hidden.iter().any(|h| h == "_mcSubscribe"));
-    assert!(l.hidden.contains(&label));
-    assert!(!l.labels.iter().any(|(_, t)| t == "Registrar"));
+    // the band and its label are the site's account creation offer: shown, and the label is drawn
+    assert!(!l.hidden.iter().any(|h| h == "_mcSubscribe"));
+    assert!(!l.hidden.contains(&label));
+    assert!(l.labels.iter().any(|(_, t)| t == "Registrar"));
+    assert_eq!(l.path(Role::Register), Some("_mcSubscribe"));
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn registrar_click_keeps_the_intention() {
+    let (p, mut rec) = pack("registrar-click");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    let band = ui.layout(Screen::Input).widget(Role::Register).unwrap();
+    let r = ui.event(Event::Click { x: band.x + band.w / 2.0, y: band.y + band.h / 2.0 }, &mut game);
+    // there is no site offline yet: the click only records the intention
+    assert!(ui.register_requested);
+    assert!(r.is_empty());
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// The list of the real login (601 up; 612, 613, 614 and 616 down), in the order the server sends it, on the
+/// server screen.
+fn open_server_list(ui: &mut Ui, game: &mut GameState) {
+    let st = |id: u16, state: u8| ServerStatus { id: ServerId(id), state, completeness: 0, can_enter: state == 1 };
+    let statuses = vec![st(601, 1), st(612, 0), st(613, 0), st(614, 0), st(616, 0)];
+    ui.message(&S::ServerStatuses(statuses), game);
+    ui.message(&S::AccountServers { subscription_ms: 0, servers: vec![(ServerId(601), 1)] }, game);
+    assert_eq!(ui.screen, Screen::Servers);
+}
+
+#[test]
+fn server_card_draws_its_illustration_from_the_pack() {
+    let (p, mut rec) = pack("server-art");
+    // an illustration for server 601 only: the card of 601 shows it, the card of 612 (no art) shows no picture
+    let mut art = synthetic::Screen::new(20, 20);
+    art.rect(0, 0, 20, 20, [200, 30, 220, 255], None);
+    let animations = [synthetic::AnimationBuilder::new("raiz", (0.0, 0.0), vec![art])];
+    synthetic::write_sheet(&p.join("ilustracoes/servers/601"), "sintetico/servidor", 12.0, false, &animations).unwrap();
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    open_server_list(&mut ui, &mut game);
+    let img = frame(&ui, &game, &mut rec);
+    let l = ui.layout(Screen::Servers);
+    let with_art = l.widget(Role::SlotPicture(0)).unwrap();
+    assert_eq!(at(&img, with_art.x + 5.0, with_art.y + 5.0), [200, 30, 220, 255], "601 draws its illustration");
+    let without = l.widget(Role::SlotPicture(1)).unwrap();
+    assert_ne!(at(&img, without.x + 5.0, without.y + 5.0), [200, 30, 220, 255], "612 has no illustration");
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn the_server_list_opens_on_the_first_one_up() {
+    let (p, mut rec) = pack("servers-first-online");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    // a saved choice that is closed is not kept: the first server up is the one marked
+    ui.preferred_server = Some(ServerId(612));
+    open_server_list(&mut ui, &mut game);
+    assert_eq!(ui.servers[ui.selected].id, ServerId(601));
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn a_closed_server_card_cannot_be_chosen() {
+    let (p, mut rec) = pack("servers-closed-card");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    open_server_list(&mut ui, &mut game);
+    let c1 = ui.layout(Screen::Servers).widget(Role::Slot(1)).unwrap();
+    ui.event(Event::Click { x: c1.x + c1.w / 2.0, y: c1.y + c1.h / 2.0 }, &mut game);
+    assert_eq!(ui.selected, 0, "the click on a closed card does not mark it");
+    // and "Selecionar" asks for the one that is marked, the open one
+    let sel = ui.layout(Screen::Servers).widget(Role::Enter).unwrap();
+    let r = ui.event(Event::Click { x: sel.x + sel.w / 2.0, y: sel.y + sel.h / 2.0 }, &mut game);
+    assert_eq!(r, vec![Request::Send(C::SelectServer(ServerId(601)))]);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn a_double_click_on_a_server_enters_it_in_time_only() {
+    let (p, mut rec) = pack("servers-double");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    open_server_list(&mut ui, &mut game);
+    let c0 = ui.layout(Screen::Servers).widget(Role::Slot(0)).unwrap();
+    let click = Event::Click { x: c0.x + c0.w / 2.0, y: c0.y + c0.h / 2.0 };
+    // two clicks 300 ms apart enter the server
+    assert!(ui.event_at(click.clone(), &mut game, 1000).is_empty());
+    assert_eq!(ui.event_at(click.clone(), &mut game, 1300), vec![Request::Send(C::SelectServer(ServerId(601)))]);
+    // a second click 500 ms after the first one only marks it again
+    let mut ui = Ui::new(None);
+    open_server_list(&mut ui, &mut game);
+    assert!(ui.event_at(click.clone(), &mut game, 0).is_empty());
+    assert!(ui.event_at(click, &mut game, 500).is_empty());
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn create_character_opens_the_creation_after_the_chosen_server() {
+    let (p, mut rec) = pack("servers-create");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    open_server_list(&mut ui, &mut game);
+    let b = ui.layout(Screen::Servers).widget(Role::Create).unwrap();
+    let r = ui.event(Event::Click { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 }, &mut game);
+    assert_eq!(r, vec![Request::Send(C::SelectServer(ServerId(601)))]);
+    // the server answers with the character list: the creation screen opens, not the list
+    ui.message(&S::CharacterList { subscription_ms: 0, characters: vec![] }, &mut game);
+    assert_eq!(ui.screen, Screen::Creation);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn create_character_on_a_closed_server_asks_for_nothing() {
+    let (p, mut rec) = pack("servers-create-closed");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    open_server_list(&mut ui, &mut game);
+    ui.selected = 1;
+    let b = ui.layout(Screen::Servers).widget(Role::Create).unwrap();
+    let r = ui.event(Event::Click { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 }, &mut game);
+    assert!(r.is_empty());
+    assert!(!ui.create_after_select);
     let _ = std::fs::remove_dir_all(&p);
 }
 
 #[test]
 fn servers_are_chosen_by_the_card_box() {
-    const MARK: [u8; 4] = [255, 230, 140, 255];
+    // the highlight (`clipe#1`) of the synthetic card: a green border, 4 px around the illustration
+    const MARK: [u8; 4] = [0, 200, 0, 255];
     let (p, mut rec) = pack("servers-click");
     let mut game = GameState::new(1);
     let mut ui = Ui::new(Some(&mut rec));
@@ -285,15 +407,15 @@ fn servers_are_chosen_by_the_card_box() {
     let card = |ui: &Ui, r: Role| ui.layout(Screen::Servers).widget(r).unwrap();
     let c0 = card(&ui, Role::Slot(0));
     let img = frame(&ui, &game, &mut rec);
-    assert_eq!(at(&img, c0.x, c0.y + c0.h / 2.0), MARK, "marked on open");
+    assert_eq!(at(&img, c0.x + 1.0, c0.y + c0.h / 2.0), MARK, "marked on open");
 
-    // the middle of the box of the second card (closed, so not enterable) selects it and moves the mark
+    // the middle of the box of the second card (closed, so not enterable) does not take the mark
     let c1 = card(&ui, Role::Slot(1));
     ui.event(Event::Click { x: c1.x + c1.w / 2.0, y: c1.y + c1.h / 2.0 }, &mut game);
-    assert_eq!(ui.selected, 1);
+    assert_eq!(ui.selected, 0);
     let img = frame(&ui, &game, &mut rec);
-    assert_eq!(at(&img, c1.x, c1.y + c1.h / 2.0), MARK, "the mark follows the click");
-    assert_ne!(at(&img, c0.x, c0.y + c0.h / 2.0), MARK, "the first card is no longer marked");
+    assert_eq!(at(&img, c0.x + 1.0, c0.y + c0.h / 2.0), MARK, "the mark stays on the server that is up");
+    assert_ne!(at(&img, c1.x + 1.0, c1.y + c1.h / 2.0), MARK, "a closed card is not marked");
 
     // the name line of the first card selects it too
     let name0 = card(&ui, Role::SlotName(0));

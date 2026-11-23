@@ -104,12 +104,16 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     out.push((SCREEN_CHARACTERS.to_owned(), draw(&ui, &game, rec)));
     // the other login screens, as they open (one server on, a place in the queue); they go last in the list
     let mut others = Vec::new();
-    ui.servers = vec![retro_protocol::server::ServerStatus {
-        id: retro_protocol::ids::ServerId(1),
-        state: 1,
-        completeness: 0,
-        can_enter: true,
-    }];
+    // the real list of the login: 601 is up, the others are closed (the mark goes on 601)
+    ui.servers = [(601, 1), (612, 0), (613, 0), (614, 0), (616, 0)]
+        .into_iter()
+        .map(|(id, state)| retro_protocol::server::ServerStatus {
+            id: retro_protocol::ids::ServerId(id),
+            state,
+            completeness: 0,
+            can_enter: state == 1,
+        })
+        .collect();
     ui.queue = Some((3, 12));
     for (screen, file) in [
         (Screen::Servers, "tela-servidores.png"),

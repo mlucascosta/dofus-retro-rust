@@ -42,11 +42,40 @@ pub const PEDESTAL_SCALE: f32 = 1.8;
 pub const SLOT_UNKNOWN: &str = "_mcUnknown";
 pub const SLOT_HIGHLIGHT: &str = "clipe#1";
 pub const SLOT_SPECIAL: [&str; 2] = ["_btnReset", "DeathCounter#0"];
-/// Template of one server card and the parts it hides as it opens: the population mark and its text, and the
-/// selection highlight — a colored box that only shows as a border around the server illustration, which the pack
-/// does not have yet (the selected card gets a frame instead).
+/// Offset of the "Registrar" band: its anchor (52.5, 11) scaled by 0.8074 is not verified, so the band is drawn with its
+/// origin at its top left (191.85, 295) instead of 42.39 px left and 8.89 px up of that; this centres it on its label.
+pub const REGISTER_BAND_SHIFT: (f32, f32) = (42.39, 8.89);
+/// Template of one server card. Its parts: the population mark and its text (always hidden), and the selection
+/// highlight `clipe#1`, a colored box around the server illustration that only the chosen card shows, as the original
+/// screen does. The illustration comes from the pack (`ilustracoes/servers/<id>`, in the card's loader).
 pub const SERVER_SLOT: &str = "ChooseServerSprite";
-pub const SERVER_SLOT_HIDDEN: [&str; 3] = ["Bonhomme#0", "Label#2", "clipe#1"];
+pub const SERVER_SLOT_HIDDEN: [&str; 2] = ["Bonhomme#0", "Label#2"];
+pub const SERVER_SLOT_HIGHLIGHT: &str = "clipe#1";
+
+/// Parts of a server card that stay hidden: the population mark and its text, and the highlight unless the card is the
+/// chosen one.
+pub fn server_card_hides(chosen: bool) -> Vec<&'static str> {
+    let mut hides = SERVER_SLOT_HIDDEN.to_vec();
+    if !chosen {
+        hides.push(SERVER_SLOT_HIGHLIGHT);
+    }
+    hides
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chosen_server_card_shows_the_highlight_and_the_others_hide_it() {
+        assert!(!server_card_hides(true).contains(&SERVER_SLOT_HIGHLIGHT));
+        assert!(server_card_hides(false).contains(&SERVER_SLOT_HIGHLIGHT));
+        // the population parts stay hidden on every card
+        for chosen in [true, false] {
+            assert!(SERVER_SLOT_HIDDEN.iter().all(|p| server_card_hides(chosen).contains(p)));
+        }
+    }
+}
 /// Template of one character slot.
 pub const CHARACTER_SLOT: &str = "ChooseCharacterSprite";
 
@@ -54,14 +83,17 @@ pub const LOGIN: ScreenTemplate = ScreenTemplate {
     screen: Screen::Input,
     template: "UI_Login",
     origin: (0.0, 0.0),
-    roles: &[(Role::Account, "TextInput#0"), (Role::Password, "TextInput#1"), (Role::Enter, "_btnOK")],
+    roles: &[
+        (Role::Account, "TextInput#0"),
+        (Role::Password, "TextInput#1"),
+        (Role::Enter, "_btnOK"),
+        (Role::Register, "_mcSubscribe"),
+    ],
     // plain login: no automatic connection, no test server, no alert, advanced options closed, news list showing.
-    // "Registrar" (the orange band `_mcSubscribe` and its label) is the website's sign-up offer: the offline game has
-    // no site to send the player to. The band is one still frame (no other frame to rest on) and its anchor is not
-    // verified by the pack (`ancora_conferida` false): drawn, the label sits right of the band, so both stay hidden.
+    // "Registrar" (the orange band `_mcSubscribe` and its label) stays: the account creation button of the site. The
+    // band's anchor is not verified by the pack (`ancora_conferida` false); the offset that centres it on its label is
+    // `REGISTER_BAND_SHIFT` (the shot shows it), and the click on the band keeps the intention (no site offline yet).
     hidden: &[
-        "_mcSubscribe",
-        "Label#8",
         "_mcGoToStatus",
         "Label#12",
         "_mcMask",
@@ -90,6 +122,7 @@ pub const LOGIN: ScreenTemplate = ScreenTemplate {
         ("Label#2", "LOGIN_PASSWORD", crate::texts::PASSWORD_LABEL),
         ("Label#7", "LOGIN_FORGET", crate::texts::FORGOT_PASSWORD),
         ("Label#3", "ADVANCED_LOGIN", crate::texts::ADVANCED_OPTIONS),
+        ("Label#8", "LOGIN_SUBSCRIBE", crate::texts::SUBSCRIBE),
         ("_btnMembers", "LOGIN_MEMBERS", crate::texts::MEMBERS),
     ],
     rows: None,
@@ -120,7 +153,13 @@ pub const SERVERS: ScreenTemplate = ScreenTemplate {
         (Role::SlotEmpty(2), "_mcServerEmpty2"),
         (Role::SlotEmpty(3), "_mcServerEmpty3"),
         (Role::SlotEmpty(4), "_mcServerEmpty4"),
+        (Role::SlotPicture(0), "_css0/GAPILoader#0"),
+        (Role::SlotPicture(1), "_css1/GAPILoader#0"),
+        (Role::SlotPicture(2), "_css2/GAPILoader#0"),
+        (Role::SlotPicture(3), "_css3/GAPILoader#0"),
+        (Role::SlotPicture(4), "_css4/GAPILoader#0"),
         (Role::Enter, "_btnSelect"),
+        (Role::Create, "_btnCreate"),
     ],
     // manual choice, no subscription offer, no page arrows (up to five servers)
     hidden: &["_btnSubscribe", "clipe#5", "clipe#6", "TextArea#0", "_btnAutomaticSelection"],

@@ -24,18 +24,36 @@ macro_rules! number {
     };
 }
 
-number!(/// Character number.
-    CharacterId, i64);
-number!(/// Map number.
-    MapId, u32);
-number!(/// Index of a cell inside the map (0 to 4095 fits in two symbols).
-    CellId, u16);
-number!(/// Game server number, as the login lists it.
-    ServerId, u16);
-number!(/// Character breed (1 to 12 in Dofus; the author's sandbox uses up to 20).
-    BreedId, u16);
-number!(/// Sprite (look) number of a character.
-    SpriteId, u32);
+number!(
+    /// Character number.
+    CharacterId,
+    i64
+);
+number!(
+    /// Map number.
+    MapId,
+    u32
+);
+number!(
+    /// Index of a cell inside the map (0 to 4095 fits in two symbols).
+    CellId,
+    u16
+);
+number!(
+    /// Game server number, as the login lists it.
+    ServerId,
+    u16
+);
+number!(
+    /// Character breed (1 to 12 in Dofus; a private server may send higher numbers).
+    BreedId,
+    u16
+);
+number!(
+    /// Sprite (look) number of a character.
+    SpriteId,
+    u32
+);
 
 /// Character gender; 0 or 1 in the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
