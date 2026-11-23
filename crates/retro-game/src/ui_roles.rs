@@ -241,6 +241,7 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
         (Role::ChatInput, "_txtConsole"),
         (Role::ChatLog, "_cChat/ChatArea#0"),
         (Role::Life, "_hHeart/texto_editavel#0"),
+        (Role::Gauge(gauge::LIFE), "_hHeart/@5"),
         (Role::Ap, "_pvAP/texto_editavel#0"),
         (Role::Mp, "_pvMP/texto_editavel#0"),
         (Role::Chrono, "CircleChrono#0"),
@@ -278,6 +279,8 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
 pub const TIMELINE: &str = "UI_Timeline";
 /// The challenges of a fight: the template (its open and close button) and the marks of a challenge met or lost.
 pub const FIGHT_CHALLENGE: &str = "UI_FightChallenge";
+/// The open and close button of that template (its only component), which shows or hides the column.
+pub const CHALLENGE_BUTTON: &str = "_btnOpenClose";
 pub const CHALLENGE_MET: &str = "ChallengeOK";
 pub const CHALLENGE_LOST: &str = "ChallengeKO";
 /// Art of one entry of the turn order and of the arrow on the current fighter.
@@ -802,6 +805,8 @@ pub mod gauge {
     pub const EXPERIENCE: u8 = 0;
     pub const ENERGY: u8 = 1;
     pub const LOAD: u8 = 2;
+    /// The red fill of the heart of the game bar: its height is the share of life left.
+    pub const LIFE: u8 = 3;
 }
 
 /// Game windows that have their roles in a pack template.

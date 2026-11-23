@@ -134,6 +134,7 @@ impl Resources {
             key: None,
             tone: None,
             clip: None,
+            shape: None,
         })
     }
 

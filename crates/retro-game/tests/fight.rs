@@ -220,7 +220,7 @@ fn the_challenges_stand_in_a_column_with_their_mark() {
     let (mut f, ..) = fight(3);
     // no challenge: nothing drawn
     let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
-    challenges(&mut c, &mut rec, &f);
+    challenges(&mut c, &mut rec, &f, true);
     assert!(c.items().is_empty());
     // two challenges, the column grows down by the icon and the gap; the synthetic pack has no icon art, so each one is
     // a box at its place
@@ -228,7 +228,7 @@ fn the_challenges_stand_in_a_column_with_their_mark() {
     f.apply(&S::read("Gd2").unwrap(), 0);
     assert_eq!(challenge_place(1).1 - challenge_place(0).1, CHALLENGE_SIDE + CHALLENGE_GAP);
     let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
-    challenges(&mut c, &mut rec, &f);
+    challenges(&mut c, &mut rec, &f, true);
     let boxes: Vec<(f32, f32)> = c
         .items()
         .iter()
@@ -238,6 +238,48 @@ fn the_challenges_stand_in_a_column_with_their_mark() {
         })
         .collect();
     assert_eq!(boxes, [challenge_place(0), challenge_place(1)]);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn the_challenge_column_opens_and_closes_on_its_button() {
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::state::GameState;
+    use retro_game::ui::{Event, Screen, Ui};
+    use retro_game::windows::{challenges, CHALLENGE_SIDE};
+    let pack = std::env::temp_dir().join(format!("retro-challenge-column-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let (mut f, ..) = fight(3);
+    f.apply(&S::read("Gd1").unwrap(), 0);
+    let icons = |c: &Scene| {
+        c.items().iter().filter(|(_, d)| matches!(d, Drawing::Rect { width, .. } if *width == CHALLENGE_SIDE)).count()
+    };
+    // closed: no icon is drawn; open: one icon (the first challenge, undecided)
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    challenges(&mut c, &mut rec, &f, false);
+    assert_eq!(icons(&c), 0);
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    challenges(&mut c, &mut rec, &f, true);
+    assert_eq!(icons(&c), 1);
+
+    // the synthetic pack has no template, so the box of the button is set by hand on the ui
+    // the button of the ui flips the column: a click on it closes, a click again opens, a click off it does nothing
+    let button = (9.5, 49.0, 40.0, 40.0);
+    let mut ui = Ui::new(None);
+    ui.screen = Screen::Game;
+    *ui.challenge_button.borrow_mut() = Some(button);
+    let mut game = GameState::new(1);
+    game.fight = Some(f.clone());
+    let on_button = (button.0 + 5.0, button.1 + 5.0);
+    ui.event(Event::Click { x: on_button.0, y: on_button.1 }, &mut game);
+    assert!(ui.challenges_closed);
+    ui.event(Event::Click { x: 300.0, y: 300.0 }, &mut game);
+    assert!(ui.challenges_closed);
+    ui.event(Event::Click { x: on_button.0, y: on_button.1 }, &mut game);
+    assert!(!ui.challenges_closed);
+
+    // (the card of a challenge under the pointer is left out while closed: that is in ui.rs, checked by the shot)
     let _ = std::fs::remove_dir_all(&pack);
 }
 

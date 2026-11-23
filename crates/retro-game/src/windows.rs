@@ -474,14 +474,22 @@ pub fn timeline(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &FightS
     }
 }
 
-/// The challenges of the fight, top left: the template with its open and close button, and under it one icon per
-/// challenge in a column, with the mark of met or lost over it once decided. Nothing when the fight has none.
-pub fn challenges(c: &mut Scene, rec: &mut Resources, f: &FightState) {
+/// The challenges of the fight, top left: the template with its open and close button, and, when `open`, under it one
+/// icon per challenge in a column, with the mark of met or lost over it once decided. Nothing when the fight has none.
+/// Returns the box of the button (x, y, width, height), for its clicks.
+pub fn challenges(c: &mut Scene, rec: &mut Resources, f: &FightState, open: bool) -> Option<(f32, f32, f32, f32)> {
     if f.challenges.is_empty() {
-        return;
+        return None;
     }
     let fills = Fills::default();
-    let _ = template::draw(c, rec, crate::ui_roles::FIGHT_CHALLENGE, (0.0, 0.0), &fills, 2);
+    let button = template::draw(c, rec, crate::ui_roles::FIGHT_CHALLENGE, (0.0, 0.0), &fills, 2)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|p| p.path.rsplit('/').next() == Some(crate::ui_roles::CHALLENGE_BUTTON))
+        .map(|p| p.rect);
+    if !open {
+        return button;
+    }
     for (i, (id, state)) in f.challenges.iter().enumerate() {
         let (x, y) = challenge_place(i);
         let at = |depth: i64| DrawOrder { layer: layer::UI, depth };
@@ -506,6 +514,7 @@ pub fn challenges(c: &mut Scene, rec: &mut Resources, f: &FightState) {
             c.push(at(4), Drawing::Piece(p));
         }
     }
+    button
 }
 
 /// The card of the fighter under the pointer (on its cell of the map, or on its portrait in the timeline): its name,

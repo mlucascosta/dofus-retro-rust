@@ -266,6 +266,73 @@ fn a_label_too_wide_for_its_box_takes_a_smaller_size() {
     assert_eq!(fit_size(10, 30.0, |_| None), 10);
 }
 
+/// The life number of the heart: its box (60.8 px) is wider than the heart art (43.6 px), so a four-digit life spilled
+/// over the heart. Narrowed to the art, the same number takes a smaller size that fits it.
+#[test]
+fn the_life_number_is_kept_within_the_heart_art() {
+    use retro_game::compositor::fit_size;
+    use retro_game::template::narrow;
+    // a digit about 0.7 times the size as wide: "3311" is 2.8 × size pixels
+    let width = |s: u16| Some(2.8 * f32::from(s));
+    let heart_box = (386.6, 430.0, 60.8, 26.5);
+    assert_eq!(fit_size(18, heart_box.2, width), 18, "50.4 px fit the wide box: the size stays");
+    let art = narrow(heart_box, 43.6);
+    assert!((art.2 - 43.6).abs() < 1e-4, "the box takes the width of the art");
+    assert!((art.0 + art.2 / 2.0 - (heart_box.0 + heart_box.2 / 2.0)).abs() < 1e-4, "and stays centred on the heart");
+    assert_eq!(fit_size(18, art.2, width), 15, "42 px fit the art: the number shrinks to 15");
+    // a width not smaller than the box leaves it as it is
+    assert_eq!(narrow(heart_box, 80.0), heart_box);
+    assert_eq!(narrow(heart_box, 0.0), heart_box);
+}
+
+/// The heart's fill: its art starts at the base (origin) and goes up 36 px (negative scale). A life share takes the far
+/// edge down to the base; the base does not move, nothing shows at 0 and the whole art shows at 100.
+#[test]
+fn the_heart_fill_grows_from_its_base() {
+    use retro_game::resources::SheetId;
+    use retro_game::scene::Piece;
+    use retro_game::template::gauge_piece;
+    const BASE: f32 = 465.1554;
+    // the art is 100 sheet rows tall and drawn at -0.36: 36 px on screen
+    const SHEET_ROWS: f32 = 100.0;
+    const H: f32 = 36.0108;
+    // the vertical span of the piece on screen (anchored at its origin, the base)
+    let span = |p: &Piece| {
+        let (a, b) = (p.y, p.y + p.scale.1 * SHEET_ROWS);
+        (a.min(b), a.max(b))
+    };
+    let fill = |g: f32| {
+        let mut p = Piece {
+            sheet: SheetId(0),
+            page: 0,
+            crop: (0, 0, 40, 100),
+            anchor: (0.0, 0.0),
+            zoom: 1.0,
+            x: 397.0,
+            y: BASE,
+            scale: (1.0, -0.36010802),
+            rotation: 0,
+            colors: None,
+            alpha: 1.0,
+            tint: None,
+            key: None,
+            tone: None,
+            clip: None,
+            shape: None,
+        };
+        gauge_piece(&mut p, BASE, g);
+        p
+    };
+    let (top, bottom) = span(&fill(1.0));
+    assert!((bottom - BASE).abs() < 1e-3 && (bottom - top - H).abs() < 1e-2, "100%: the whole art, from the base");
+    let half = fill(0.5);
+    let (top, bottom) = span(&half);
+    assert!((bottom - BASE).abs() < 1e-3, "50%: the base stays where it was");
+    assert!((bottom - top - H / 2.0).abs() < 1e-2, "50%: half the height");
+    assert!((top - (BASE - H / 2.0)).abs() < 1e-2, "50%: the top comes down");
+    assert_eq!(fill(0.0).scale.1, 0.0, "0%: nothing is drawn");
+}
+
 #[test]
 fn the_compass_points_to_a_map_and_goes_away() {
     for (text, c) in [("IC1|3", Some((1, 3))), ("IC-4|12", Some((-4, 12))), ("IC|", None)] {

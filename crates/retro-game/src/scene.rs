@@ -42,6 +42,8 @@ pub struct Piece {
     pub tone: Option<(u32, u32)>,
     /// Only the part inside this box (x0, y0, x1, y1, scene pixels) is drawn (template masks).
     pub clip: Option<(f32, f32, f32, f32)>,
+    /// Silhouette of a template mask of art: the piece shows only where this art is opaque (its own place and scale).
+    pub shape: Option<Box<Piece>>,
 }
 
 /// Key color of the UI art: the points the component style paints (pure magenta in the program art).

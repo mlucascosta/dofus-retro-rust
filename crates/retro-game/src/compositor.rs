@@ -92,16 +92,50 @@ pub fn piece_box(p: &Piece) -> (f32, f32, f32, f32) {
     c
 }
 
+/// Inverse of the piece matrix (scene offset → sheet offset), none when the piece is flat (drawn as nothing).
+fn inverse(p: &Piece) -> Option<[f32; 4]> {
+    let m = matrix(p);
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    Some([m[3] / det, -m[1] / det, -m[2] / det, m[0] / det])
+}
+
+/// The sheet point under scene pixel (px, py) of a piece, none outside its crop.
+fn sheet_point(p: &Piece, inv: &[f32; 4], px: i64, py: i64) -> Option<(u32, u32)> {
+    let (rx, ry, rl, ra) = p.crop;
+    // scene point center → sheet point
+    let (dx, dy) = (px as f32 + 0.5 - p.x, py as f32 + 0.5 - p.y);
+    let u = inv[0] * dx + inv[1] * dy + p.anchor.0;
+    let v = inv[2] * dx + inv[3] * dy + p.anchor.1;
+    if u < 0.0 || v < 0.0 || u >= rl as f32 || v >= ra as f32 {
+        return None;
+    }
+    Some((rx + u as u32, ry + v as u32))
+}
+
+/// Opacity (0 to 255) of a silhouette at each scene pixel of the box (x0, y0, x1, y1), row by row.
+fn silhouette(s: &Piece, font: &mut dyn PageSource, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> Vec<u8> {
+    let w = (x1 - x0).max(0);
+    let mut out = vec![0; (w * (y1 - y0).max(0)) as usize];
+    let (Some(inv), Some((base, _))) = (inverse(s), font.page(s.sheet, s.page)) else { return out };
+    for py in y0..y1 {
+        for px in x0..x1 {
+            if let Some((sx, sy)) = sheet_point(s, &inv, px, py) {
+                if let Some(c) = base.point(sx, sy) {
+                    out[((py - y0) * w + (px - x0)) as usize] = c[3];
+                }
+            }
+        }
+    }
+    out
+}
+
 impl CpuCompositor {
     fn piece(&mut self, p: &Piece, font: &mut dyn PageSource, rule: PaintRule) {
         let keys = font.keys(p.sheet);
-        let Some((base, mask)) = font.page(p.sheet, p.page) else { return };
-        let m = matrix(p);
-        let det = m[0] * m[3] - m[1] * m[2];
-        if det.abs() < 1e-9 {
-            return;
-        }
-        let inv = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
+        let Some(inv) = inverse(p) else { return };
         let (x0, y0, x1, y1) = piece_box(p);
         let (lw, lh) = (self.image.width as i64, self.image.height as i64);
         let (cx0, cy0, cx1, cy1) = p.clip.unwrap_or((0.0, 0.0, lw as f32, lh as f32));
@@ -109,20 +143,23 @@ impl CpuCompositor {
         let yi0 = (y0.floor() as i64).max(0).max(cy0.round() as i64);
         let xi1 = (x1.ceil() as i64).min(lw).min(cx1.round() as i64);
         let yi1 = (y1.ceil() as i64).min(lh).min(cy1.round() as i64);
-        let (rx, ry, rl, ra) = p.crop;
+        // a masked piece shows only where its silhouette art is opaque
+        let shape = p.shape.as_deref().map(|s| silhouette(s, font, (xi0, yi0, xi1, yi1)));
+        let w = (xi1 - xi0).max(0);
+        let Some((base, mask)) = font.page(p.sheet, p.page) else { return };
         for py in yi0..yi1 {
             for px in xi0..xi1 {
-                // scene point center → sheet point
-                let (dx, dy) = (px as f32 + 0.5 - p.x, py as f32 + 0.5 - p.y);
-                let u = inv[0] * dx + inv[1] * dy + p.anchor.0;
-                let v = inv[2] * dx + inv[3] * dy + p.anchor.1;
-                if u < 0.0 || v < 0.0 || u >= rl as f32 || v >= ra as f32 {
-                    continue;
-                }
-                let (sx, sy) = (rx + u as u32, ry + v as u32);
+                let Some((sx, sy)) = sheet_point(p, &inv, px, py) else { continue };
                 let Some(mut color) = base.point(sx, sy) else { continue };
                 if color[3] == 0 {
                     continue;
+                }
+                if let Some(s) = &shape {
+                    let a = s[((py - yi0) * w + (px - xi0)) as usize];
+                    if a == 0 {
+                        continue;
+                    }
+                    color[3] = (u32::from(color[3]) * u32::from(a) / 255) as u8;
                 }
                 if let (Some(colors), Some(mask)) = (&p.colors, mask) {
                     if let Some(k) = mask.point(sx, sy) {
@@ -279,5 +316,79 @@ pub fn fit_size(size: u16, width: f32, text_width: impl FnMut(u16) -> Option<f32
             (floor..size).rev().find(|s| fits(text_width(*s))).unwrap_or(size)
         }
         _ => size,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{Pages, SheetId};
+
+    /// A sheet of one page, given to the compositor as it is.
+    struct OnePage(Pages);
+
+    impl PageSource for OnePage {
+        fn page(&mut self, _: SheetId, _: usize) -> Option<&Pages> {
+            Some(&self.0)
+        }
+        fn keys(&self, _: SheetId) -> Vec<(u8, [u8; 3])> {
+            Vec::new()
+        }
+    }
+
+    /// A piece of the page at `crop`, placed over the origin of the scene.
+    fn sprite(crop: (u32, u32, u32, u32)) -> Piece {
+        Piece {
+            sheet: SheetId(0),
+            page: 0,
+            crop,
+            anchor: (0.0, 0.0),
+            zoom: 1.0,
+            x: 0.0,
+            y: 0.0,
+            scale: (1.0, 1.0),
+            rotation: 0,
+            colors: None,
+            alpha: 1.0,
+            tint: None,
+            key: None,
+            tone: None,
+            clip: None,
+            shape: None,
+        }
+    }
+
+    #[test]
+    fn a_silhouette_hides_the_piece_where_its_art_is_transparent() {
+        // a 4 × 2 page: a red fill on the left, a silhouette on the right with its bottom-left point transparent
+        let mut rgba = vec![0u8; 4 * 2 * 4];
+        for y in 0..2usize {
+            for x in 0..4usize {
+                let c = match (x, y) {
+                    (0..=1, _) => [255, 0, 0, 255],
+                    (2, 1) => [0, 0, 0, 0],
+                    _ => [0, 0, 0, 255],
+                };
+                rgba[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].copy_from_slice(&c);
+            }
+        }
+        let page = Image { width: 4, height: 2, rgba };
+        let at = |c: &CpuCompositor, x: usize, y: usize| c.image.rgba[(y * 2 + x) * 4..(y * 2 + x) * 4 + 4].to_vec();
+
+        let mut masked = sprite((0, 0, 2, 2));
+        masked.shape = Some(Box::new(sprite((2, 0, 2, 2))));
+        let mut font = OnePage((page.clone(), None));
+        let mut c = CpuCompositor { image: Image { width: 2, height: 2, rgba: vec![0; 16] }, rule: PAINT_RULE };
+        c.piece(&masked, &mut font, PAINT_RULE);
+        assert_eq!(at(&c, 0, 0), vec![255, 0, 0, 255]);
+        assert_eq!(at(&c, 1, 0), vec![255, 0, 0, 255]);
+        assert_eq!(at(&c, 1, 1), vec![255, 0, 0, 255]);
+        assert_eq!(at(&c, 0, 1)[3], 0, "the transparent point of the silhouette shows nothing");
+
+        // the same piece without the silhouette fills its whole box
+        let mut font = OnePage((page, None));
+        let mut c = CpuCompositor { image: Image { width: 2, height: 2, rgba: vec![0; 16] }, rule: PAINT_RULE };
+        c.piece(&sprite((0, 0, 2, 2)), &mut font, PAINT_RULE);
+        assert_eq!(at(&c, 0, 1), vec![255, 0, 0, 255]);
     }
 }

@@ -24,6 +24,9 @@ pub enum Fill {
     Hidden,
     /// Text of a label, text field or button (replaces the template text).
     Text(String),
+    /// Width in pixels of a label: a box wider than this is narrowed around its centre, so its text fits it (the
+    /// life number in the heart, whose box is wider than the heart art).
+    Width(f32),
     /// Rows of a list; the selected one is highlighted.
     Lines { lines: Vec<String>, selected: Option<usize> },
     /// Button drawn pressed (down skin).
@@ -122,6 +125,10 @@ impl Fills {
         self.get(path).iter().find_map(|f| if let Fill::Text(t) = f { Some(t.as_str()) } else { None })
     }
 
+    fn width(&self, path: &str) -> Option<f32> {
+        self.get(path).iter().find_map(|f| if let Fill::Width(w) = f { Some(*w) } else { None })
+    }
+
     fn has(&self, path: &str, f: &Fill) -> bool {
         self.get(path).iter().any(|x| x == f)
     }
@@ -218,12 +225,23 @@ struct Pass<'a> {
     level: usize,
     /// Box of the masks in force (x0, y0, x1, y1): nothing is drawn outside it.
     clip: Option<(f32, f32, f32, f32)>,
+    /// Silhouette of the mask in force (its art): the pieces under it show only where that art is opaque.
+    shape: Option<Piece>,
     /// Color the next art takes in its key-colored points (a skin painted by the component style).
     key: Option<u32>,
     /// Colors (background, border) the next art takes in its drawn background and border (a tab skin).
     tone: Option<(u32, u32)>,
     /// Font and size of the next texts (from the component style); the default when none.
     face: Option<(String, u16)>,
+    /// Gauge in force for the art of a composite (base y, share from 0 to 1): its pieces grow from the base.
+    gauge: Option<(f32, f32)>,
+}
+
+/// Scales a piece about `base` (the y of the edge the fill grows from) by the share `g` of a gauge: the origin moves
+/// toward the base and the piece shrinks toward it, so the base stays where it is and the far edge comes down to it.
+pub fn gauge_piece(p: &mut crate::scene::Piece, base: f32, g: f32) {
+    p.y = base + g * (p.y - base);
+    p.scale.1 *= g;
 }
 
 /// What a label style name says (`BrownLeftMediumBoldLabel`): the style names of the program are regular, so a style
@@ -292,6 +310,9 @@ impl Pass<'_> {
             (d, None) => d,
             (Drawing::Piece(mut p), Some(c)) => {
                 p.clip = Some(intersect(c, p.clip));
+                if p.shape.is_none() {
+                    p.shape = self.shape.clone().map(Box::new);
+                }
                 Drawing::Piece(p)
             }
             (Drawing::Rect { x, y, width, height, color }, Some(c)) => {
@@ -338,6 +359,33 @@ impl Pass<'_> {
         self.push(Drawing::Label { rect, text: t.to_owned(), color, align, face, size });
     }
 
+    /// The piece of art animation `name`, frame 0, with its origin at `at`, scaled so its box is `size` (when given).
+    /// None when the pack has no such art.
+    fn art_piece(
+        rec: &mut Resources,
+        name: &str,
+        at: (f32, f32),
+        scale: (f32, f32),
+        size: Option<(f32, f32)>,
+    ) -> Option<Piece> {
+        let (sheet, anim) = rec.ui_art(name)?;
+        let mut p = rec.piece(sheet, anim, 0)?;
+        let (w, h) = rec.art_size(sheet, anim).unwrap_or((1.0, 1.0));
+        p.x = at.0;
+        p.y = at.1;
+        p.scale = match size {
+            Some((sw, sh)) if w > 0.0 && h > 0.0 => (sw / w, sh / h),
+            _ => scale,
+        };
+        // the anchor is the symbol origin; a stretched skin keeps its box starting at the origin
+        if size.is_some() {
+            let z = p.zoom.max(1.0);
+            p.x += p.anchor.0 / z * p.scale.0;
+            p.y += p.anchor.1 / z * p.scale.1;
+        }
+        Some(p)
+    }
+
     /// Art animation `name`, frame 0, with its origin at `(x, y)`, scaled so its box is `size` (when given).
     fn art(
         &mut self,
@@ -348,23 +396,12 @@ impl Pass<'_> {
         size: Option<(f32, f32)>,
         tint: &ColorTransform,
     ) -> bool {
-        let Some((sheet, anim)) = rec.ui_art(name) else { return false };
-        let Some(mut p) = rec.piece(sheet, anim, 0) else { return false };
-        let (w, h) = rec.art_size(sheet, anim).unwrap_or((1.0, 1.0));
-        p.x = at.0;
-        p.y = at.1;
-        p.scale = match size {
-            Some((sw, sh)) if w > 0.0 && h > 0.0 => (sw / w, sh / h),
-            _ => scale,
-        };
+        let Some(mut p) = Self::art_piece(rec, name, at, scale, size) else { return false };
+        if let Some((base, g)) = self.gauge {
+            gauge_piece(&mut p, base, g);
+        }
         if p.scale.0 == 0.0 || p.scale.1 == 0.0 {
             return true;
-        }
-        // the anchor is the symbol origin; a stretched skin keeps its box starting at the origin
-        if size.is_some() {
-            let z = p.zoom.max(1.0);
-            p.x += p.anchor.0 / z * p.scale.0;
-            p.y += p.anchor.1 / z * p.scale.1;
         }
         if *tint != ColorTransform::IDENTITY {
             p.tint = Some(*tint);
@@ -464,18 +501,23 @@ impl Pass<'_> {
         let mut comps: Vec<&LayoutComponent> = t.components.iter().collect();
         comps.sort_by_key(|c| c.depth);
         // a mask clips the components above it up to its last depth, and is not drawn itself
-        let outer = self.clip;
+        let (outer, outer_shape) = (self.clip, self.shape.clone());
         let mut mask_end: Option<u32> = None;
         for c in comps {
             if mask_end.is_some_and(|end| c.depth > end) {
                 mask_end = None;
                 self.clip = outer;
+                self.shape = outer_shape.clone();
             }
             if let Some(until) = c.mask_until {
                 if let Some([x0, y0, x1, y1]) = c.bounds {
                     let (a, b) = (frame.point(x0, y0), frame.point(x1, y1));
                     let rect = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
                     self.clip = Some(intersect(rect, outer));
+                    // a mask of art also clips to the shape of that art (a heart, not its box)
+                    let f = frame.child(c);
+                    self.shape =
+                        c.art.as_deref().and_then(|art| Self::art_piece(rec, art, (f.x, f.y), (f.sx, f.sy), None));
                     mask_end = Some(until);
                 }
                 continue;
@@ -487,6 +529,7 @@ impl Pass<'_> {
             self.component(rec, c, frame, &p);
         }
         self.clip = outer;
+        self.shape = outer_shape;
         self.level -= 1;
     }
 
@@ -526,7 +569,15 @@ impl Pass<'_> {
             if let Some(bg) = c.text_param("background") {
                 self.art(rec, bg, (f.x, f.y), (f.sx, f.sy), None, &f.tint);
             }
+            // a composite whose own path is filled with a gauge (the heart's fill) grows its art from the base of its box:
+            // the edge its art starts from (the bottom when the scale is negative, the top otherwise)
+            let outer = self.gauge;
+            if let Some(g) = fills.get(path).iter().find_map(|x| if let Fill::Gauge(g) = x { Some(*g) } else { None }) {
+                let base = if f.sy >= 0.0 { rect.1 } else { rect.1 + rect.3 };
+                self.gauge = Some((base, g.clamp(0.0, 1.0)));
+            }
             self.template(rec, &sub, f, path);
+            self.gauge = outer;
             // a composite takes the box of its parts
             let mut u: Option<(f32, f32, f32, f32)> = None;
             for p in &self.placed[first..] {
@@ -547,7 +598,10 @@ impl Pass<'_> {
                 self.text(rect, t, DEFAULT_TEXT, "center");
             }
         } else {
-            self.art(rec, &c.kind, (f.x, f.y), (f.sx, f.sy), None, &f.tint);
+            // a bar drawn from its art grows with the gauge the game sets on it, from its origin (the bottom)
+            let gauge = fills.get(path).iter().find_map(|x| if let Fill::Gauge(g) = x { Some(*g) } else { None });
+            let sy = gauge.map_or(f.sy, |g| f.sy * g.clamp(0.0, 1.0) as f32);
+            self.art(rec, &c.kind, (f.x, f.y), (f.sx, sy), None, &f.tint);
         }
         for x in fills.get(path) {
             match x {
@@ -675,6 +729,8 @@ impl Pass<'_> {
                 }
             }
             "Label" | "TextInput" | "TextArea" | "texto_editavel" => {
+                // a width the game sets narrows the box around its centre (see `Fill::Width`)
+                let rect = fills.width(path).map_or(rect, |w| narrow(rect, w));
                 let (mut color, mut align) = self.style_text(rec, style);
                 if style.is_none_or(|s| rec.styles().get(s).is_none()) {
                     // no style: a typing field is dark on its light box; a text field of the template carries its own
@@ -918,9 +974,11 @@ pub fn draw(
         placed: Vec::new(),
         level: 0,
         clip: None,
+        shape: None,
         key: None,
         tone: None,
         face: None,
+        gauge: None,
     };
     let frame = Frame { x: origin.0, y: origin.1, sx: 1.0, sy: 1.0, tint: ColorTransform::IDENTITY };
     pass.template(rec, &t, frame, "");
@@ -937,9 +995,11 @@ pub fn measure(rec: &mut Resources, name: &str, origin: (f32, f32), fills: &Fill
         placed: Vec::new(),
         level: 0,
         clip: None,
+        shape: None,
         key: None,
         tone: None,
         face: None,
+        gauge: None,
     };
     let frame = Frame { x: origin.0, y: origin.1, sx: 1.0, sy: 1.0, tint: ColorTransform::IDENTITY };
     pass.template(rec, &t, frame, "");
@@ -968,6 +1028,25 @@ pub fn resolve(rec: &mut Resources, template: &str, selector: &str) -> Option<St
         }
     }
     Some(out.join("/"))
+}
+
+/// The box `rect` narrowed to `width` around its centre (kept as it is when `width` is not smaller than its width).
+pub fn narrow(rect: (f32, f32, f32, f32), width: f32) -> (f32, f32, f32, f32) {
+    if width > 0.0 && width < rect.2 {
+        (rect.0 + (rect.2 - width) / 2.0, rect.1, width, rect.3)
+    } else {
+        rect
+    }
+}
+
+/// Width of the widest art (`clipe`) of a pack template: the room its figure gives to a number drawn on it.
+pub fn art_width(rec: &mut Resources, template: &str) -> Option<f32> {
+    let t = rec.template(template)?;
+    t.components
+        .iter()
+        .filter(|c| c.kind == "clipe")
+        .filter_map(|c| c.bounds.map(|b| (b[2] - b[0]) as f32))
+        .reduce(f32::max)
 }
 
 /// The topmost placed component under the point whose path is one of `paths` (or starts with it + `/`).

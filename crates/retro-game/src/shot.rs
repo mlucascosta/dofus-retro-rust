@@ -482,7 +482,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     game.stats = None;
     game.level = 0;
     ui.screen = Screen::Game;
+    // the map frame shows a four-digit life in the game bar (the heart counter), the case that overflowed the heart
+    game.stats = Some(retro_protocol::map::Stats::minimal((3311, 3311), 6, 3, 1200));
     out.push((format!("mapa-{}.png", o.map), draw(&ui, &game, rec)));
+    game.stats = None;
     if !o.fight {
         out.extend(others);
         return Ok(out);
@@ -525,7 +528,8 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         S::FightStarted,
         S::TurnOrder(vec![ME, MONSTER]),
         S::FighterStates(vec![
-            FighterTurnState::Alive { id: ME, life: 55, ap: 6, mp: 3, cell: Some(CellId(a as u16)), max_life: 55 },
+            // a part life: the heart fills from its base with 1200 of 3311 (the map frame keeps its full life)
+            FighterTurnState::Alive { id: ME, life: 1200, ap: 6, mp: 3, cell: Some(CellId(a as u16)), max_life: 3311 },
             FighterTurnState::Alive { id: MONSTER, life: 30, ap: 4, mp: 2, cell: Some(CellId(b as u16)), max_life: 30 },
         ]),
         S::TurnStarted { id: ME, time_ms: 30000 },
@@ -595,6 +599,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         let (x, y) = crate::windows::challenge_place(0);
         ui.pointer = Some((x + 5.0, y + 5.0));
         out.push((format!("luta-{}-desafio.png", o.map), draw(&ui, &game, rec)));
+        // the column closed: only the button shows, and no card over the icon where it was
+        ui.challenges_closed = true;
+        out.push((format!("luta-{}-desafios-fechados.png", o.map), draw(&ui, &game, rec)));
+        ui.challenges_closed = false;
     }
     ui.pointer = None;
     out.extend(others);

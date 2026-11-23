@@ -412,6 +412,10 @@ pub struct Ui {
     pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
     /// Click boxes of the NPC action menu as it was last drawn.
     pub menu_boxes: std::cell::RefCell<Vec<(u32, Widget)>>,
+    /// The column of the challenges of a fight is closed (only its button shows).
+    pub challenges_closed: bool,
+    /// Box of the challenges button as it was last drawn, in the fight.
+    pub challenge_button: std::cell::RefCell<Option<(f32, f32, f32, f32)>>,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -456,6 +460,8 @@ impl Ui {
             pointer: None,
             dialog_boxes: Default::default(),
             menu_boxes: Default::default(),
+            challenges_closed: false,
+            challenge_button: Default::default(),
             window_layouts,
             screen: Screen::Input,
             account: String::new(),
@@ -603,6 +609,15 @@ impl Ui {
     }
 
     fn game_click(&mut self, x: f32, y: f32, game: &mut GameState) -> Vec<Request> {
+        // the open and close button of the challenges, top left, in a fight: it flips the column
+        let on_button = self
+            .challenge_button
+            .borrow()
+            .is_some_and(|(bx, by, bw, bh)| x >= bx && y >= by && x < bx + bw && y < by + bh);
+        if game.fight.is_some() && on_button {
+            self.challenges_closed = !self.challenges_closed;
+            return vec![];
+        }
         let templated = self.layout_ref(Screen::Game).is_some_and(|l| l.template.is_some());
         let role = if templated { self.game_role_at(x, y) } else { None };
         let slot = match role {
@@ -1202,6 +1217,16 @@ impl Ui {
         }
         // life, AP, MP (in a fight, the fighter's)
         let me = game.fight.as_ref().and_then(|f| f.my_fighter());
+        // the life number sits in the heart, whose text box is wider than the heart art: a four-digit life would spill
+        // over the heart, so the number takes the width of the art and shrinks to fit it
+        if let Some(w) = crate::template::art_width(rec, "Heart") {
+            set(Role::Life, Fill::Width(w));
+        }
+        // the heart fills from its bottom with the share of life left (in a fight, the fighter's; out of it, the stats')
+        let life = me.map(|m| (m.life, m.max_life)).or_else(|| game.stats.as_ref().and_then(|a| a.life()));
+        if let Some((now, max)) = life.filter(|(_, max)| *max > 0) {
+            set(Role::Gauge(crate::ui_roles::gauge::LIFE), Fill::Gauge(now as f32 / max as f32));
+        }
         if let Some(m) = me {
             set(Role::Life, Fill::Text(m.life.to_string()));
             set(Role::Ap, Fill::Text(m.ap.to_string()));
@@ -1250,10 +1275,11 @@ impl Ui {
         }
         if let Some(fs) = &game.fight {
             crate::windows::timeline(c, rec, game, fs);
-            crate::windows::challenges(c, rec, fs);
+            *self.challenge_button.borrow_mut() = crate::windows::challenges(c, rec, fs, !self.challenges_closed);
             if let Some(p) = self.pointer {
-                // the card of a challenge under the pointer comes first; a fighter card otherwise
-                if !crate::windows::challenge_card(c, rec, fs, p) {
+                // the card of a challenge under the pointer comes first (none while the column is closed); a fighter
+                // card otherwise
+                if self.challenges_closed || !crate::windows::challenge_card(c, rec, fs, p) {
                     crate::windows::fighter_card(c, rec, game, fs, p);
                 }
             }

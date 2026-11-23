@@ -122,8 +122,9 @@ A ficha do desafio: com o ponteiro sobre um ícone da coluna, abre ao lado dele 
 nome do desafio (do idioma), o que ele pede (quebrado em linhas curtas) e, já decidido, a linha "Desafio cumprido" ou
 "Desafio perdido". Ela tem preferência sobre a ficha do lutador e usa o mesmo desenho dela (`windows::draw_card`).
 
-A conferir e a fazer: o botão fechando e abrindo a coluna, a ficha do desafio ao clicar (`FightChallengeViewer`; hoje
-a ficha abre ao passar o ponteiro), o brilho do desafio recém-decidido.
+O botão do molde alterna a coluna: clicar nele fecha ou abre (estado `challenges_closed` na tela); fechada, só o botão
+fica, sem ícones nem ficha, e clicar de novo abre. Falta: a ficha do desafio ao clicar (`FightChallengeViewer`; hoje a
+ficha abre ao passar o ponteiro) e o brilho do desafio recém-decidido.
 
 ## 4d. Ficha do lutador
 
