@@ -37,9 +37,25 @@ A janela de missões abre pelo botão da barra e pede a lista a cada abertura. P
 linha por missão (as concluídas marcadas); clicar numa missão pede a situação dela e, quando chega, aparecem embaixo
 da lista o nome da etapa, a descrição quebrada em linhas e os objetivos, cada um marcado como feito ou por fazer.
 
+
+## Livro de missões pelo molde do pacote
+
+Com o pacote real o livro é desenhado pelo molde `UI_Quests` (o painel de reserva fica para pacote sem o molde):
+
+- À direita, a lista das missões, uma linha cada pelo molde de linha `UI_QuestsQuestItem`: a marca de "em andamento"
+  ou o visto de "concluída", e o nome. Embaixo, quantas missões há ("6 missões").
+- Um clique numa linha escolhe a missão (a linha ganha moldura) e pede ao servidor onde o personagem está nela
+  (`QS<missão>`).
+- À esquerda, quando há missão escolhida e o servidor já respondeu: o nome dela no título, a etapa, a descrição e os
+  objetivos, com "[x]" nos cumpridos. Sem missão escolhida o painel da esquerda não aparece.
+- Os textos fixos do pacote trazem marcas do idioma (`{~ps}` para plural, `{~fa}` para feminino, `{~1...}` que
+  dependem de um número). Nos rótulos fixos elas são resolvidas para uma coisa só (singular, masculino) e a primeira
+  letra vai em maiúscula: "missão{~ps}" vira "Missão".
+- Há missão com nome vazio no próprio idioma (a 6); a linha sai sem nome, como no dado.
+
 ## 4. A conferir e a fazer
 
-- A janela pelo molde `UI_Quests` (lista de missões, lista de etapas, objetivos, recompensas, botão de localizar).
+- (feito) A janela pelo molde `UI_Quests` (lista de missões, lista de etapas, objetivos, recompensas, botão de localizar).
 - Recompensas da etapa e nomes de itens, monstros e mapas nos objetivos.
 - Avisos de missão nova, etapa concluída e missão concluída (mensagens de informação `Im`).
 - Provado contra o servidor falso (duas missões, uma etapa com dois objetivos); contra o the reference, não.

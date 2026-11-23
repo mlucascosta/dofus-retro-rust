@@ -245,6 +245,9 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         });
         game.apply(&S::FriendList { enemy: true, entries: vec![entry("ladrao-de-blocos", "")] });
         ui.toggle(crate::windows::Kind::Friends, &mut game);
+        if let Some(w) = &mut ui.window {
+            w.input = "vizinho-novo".into();
+        }
         others.push(("amigos.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;
         game.friends.clear();
@@ -298,6 +301,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
             rest: vec![],
         }));
         ui.toggle(crate::windows::Kind::Quests, &mut game);
+        // (the first quest is picked below, as before)
         if let Some(w) = &mut ui.window {
             w.selected = Some(0);
         }
@@ -383,6 +387,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
             game.apply(&S::TradeItem { mine: false, item: item(9001, 1, Some(*m)) });
         }
         game.apply(&S::TradeReady { ready: true, player: NPC });
+        // what the other side offers is picked: the viewer shows it
+        if let Some(w) = &mut ui.window {
+            w.picked_item = Some(9001);
+        }
         others.push(("troca.png".to_owned(), draw(&ui, &game, rec)));
         ui.message(&S::ExchangeEnded(String::new()), &mut game);
         game.apply(&S::ExchangeEnded(String::new()));

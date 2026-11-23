@@ -150,6 +150,18 @@ pub enum Role {
     /// An item grid of a window with two sides (0: the other side, 1: the bag) and the kamas of each side.
     ItemGrid(u8),
     KamasOf(u8),
+    /// The button that confirms (or takes back the confirmation of) a trade.
+    Ready,
+    /// The mark drawn over an empty slot (hidden when the slot has something).
+    EmptyMark,
+    /// Inside a row: a mark (numbers in [`crate::ui_roles::mark`]).
+    RowMark(u8),
+    /// A box of text lines filled by code (the step of a quest).
+    Details,
+    /// A tab of a window (its number), a text field to type a name, and the button that adds it.
+    Tab(u8),
+    NameInput,
+    Add,
     Picture,
     Viewer,
     Buy,
@@ -240,7 +252,7 @@ impl ScreenLayout {
             .labels
             .iter()
             .filter_map(|(sel, key, own)| {
-                let text = rec.lang.texts.get(*key).cloned().unwrap_or_else(|| (*own).to_owned());
+                let text = rec.lang.texts.get(*key).map_or_else(|| (*own).to_owned(), |t| crate::texts::fixed_label(t));
                 Some((template::resolve(rec, t.template, sel)?, text))
             })
             .collect();
@@ -510,6 +522,7 @@ impl Ui {
         if self.screen == Screen::Game {
             if let Some(w) = &mut self.window {
                 let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
+                let layout = layout.filter(|_| crate::windows::from_pack_now(w.kind, game));
                 if let Some(out) = w.event(&e, game, layout) {
                     if out.close {
                         self.window = None;
@@ -902,6 +915,7 @@ impl Ui {
                 }
                 if let Some(w) = &self.window {
                     let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
+                    let layout = layout.filter(|_| crate::windows::from_pack_now(w.kind, game));
                     w.draw(&mut c, r, game, layout);
                 }
                 *self.dialog_boxes.borrow_mut() = crate::dialog::draw(&mut c, r, game);

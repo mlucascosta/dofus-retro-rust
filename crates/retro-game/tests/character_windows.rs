@@ -358,3 +358,403 @@ fn the_bank_window_picks_moves_and_shows_kamas() {
     assert!(ui.window.is_none());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_trade_window_offers_takes_back_and_confirms() {
+    use retro_game::template::SLOT_PICKED;
+    use retro_protocol::inventory::{CarriedItem, TradeItem};
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("trade");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let exchange = json!({"formato": "leiaute-1", "tela": "Exchange", "quadros": 1, "componentes": [
+        component("_winExchange", "Window", 1, [16.0, 61.0, 714.0, 330.0], json!({})),
+        component("_cgDistant", "ContainerGrid", 2, [39.0, 297.0, 280.0, 76.0], json!({})),
+        component("_cgLocal", "ContainerGrid", 3, [431.0, 297.0, 280.0, 76.0], json!({})),
+        component("_cgGrid", "ContainerGrid", 4, [417.0, 135.0, 300.0, 96.0], json!({})),
+        component("_lblLocalKamas", "Label", 5, [449.0, 279.0, 124.0, 16.0], json!({})),
+        component("_lblDistantKamas", "Label", 6, [191.0, 279.0, 113.0, 16.0], json!({})),
+        component("_lblKamas", "Label", 7, [617.0, 117.0, 80.0, 16.0], json!({})),
+        component("_btnValidate", "Button", 8, [610.0, 389.0, 120.0, 20.0], json!({})),
+        component("_btnClose", "Button", 9, [707.0, 69.0, 12.0, 12.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Exchange.json"), exchange.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winExchange"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::ItemGrid(0), "_cgDistant"),
+            (Role::ItemGrid(1), "_cgGrid"),
+            (Role::ItemGrid(2), "_cgLocal"),
+            (Role::KamasOf(0), "_lblDistantKamas"),
+            (Role::KamasOf(1), "_lblKamas"),
+            (Role::KamasOf(2), "_lblLocalKamas"),
+            (Role::Ready, "_btnValidate"),
+        ],
+        hidden: &[],
+        labels: &[],
+        ..retro_game::ui_roles::TRADE_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Trade);
+    ui.window_layouts.push((Kind::Trade, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    game.me = Some(1);
+    let item = |id, model, quantity| CarriedItem { id, model, quantity, position: None, effects: String::new() };
+    game.apply(&S::ItemsAdded(vec![item(7, 100, 3), item(8, 101, 1)]));
+    let click = |ui: &mut Ui, game: &mut GameState, x: f32, y: f32| sent(&ui.event(Event::Click { x, y }, game));
+    let (bag, mine, theirs) = (
+        layout.widget(Role::ItemGrid(1)).unwrap(),
+        layout.widget(Role::ItemGrid(2)).unwrap(),
+        layout.widget(Role::ItemGrid(0)).unwrap(),
+    );
+    let at = |g: &retro_game::ui::Widget, i: f32| (g.x + g.w / 4.0 * (i + 0.5), g.y + g.w / 8.0);
+
+    // while it is being asked the window is not the template: the reserve panel asks
+    let asked = S::ExchangeAsked { from: 900, to: 1, kind: 1 };
+    ui.message(&asked, &mut game);
+    game.apply(&asked);
+    assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Trade));
+    let (x, y) = at(&bag, 0.0);
+    assert_eq!(click(&mut ui, &mut game, x, y), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, None, "no template: the bag grid is not there");
+    game.apply(&S::ExchangeStarted { kind: 1, target: None });
+
+    // open: an item of the bag is picked, then one of it goes into my offer
+    assert_eq!(click(&mut ui, &mut game, x, y), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, Some(7));
+    assert_eq!(click(&mut ui, &mut game, x, y), [C::TradeItem { add: true, item: 7, quantity: 1 }]);
+    let one = TradeItem { add: true, item: 7, quantity: 1, model: None, effects: String::new() };
+    game.apply(&S::TradeItem { mine: true, item: one });
+    assert_eq!(retro_game::character::grid_items(&game, Kind::Trade, 2), [(7, 100, 1)]);
+    assert_eq!(retro_game::character::grid_items(&game, Kind::Trade, 1), [(7, 100, 2), (8, 101, 1)]);
+
+    // in my offer: the same item, picked there first (a pick in the bag does not count), then taken back
+    let (mx, my) = at(&mine, 0.0);
+    assert_eq!(click(&mut ui, &mut game, mx, my), []);
+    assert_eq!(click(&mut ui, &mut game, mx, my), [C::TradeItem { add: false, item: 7, quantity: 1 }]);
+
+    // what the other side offers can be picked and seen, not moved
+    let sword = TradeItem { add: true, item: 9001, quantity: 1, model: Some(101), effects: String::new() };
+    game.apply(&S::TradeItem { mine: false, item: sword });
+    let (tx, ty) = at(&theirs, 0.0);
+    assert_eq!(click(&mut ui, &mut game, tx, ty), []);
+    assert_eq!(click(&mut ui, &mut game, tx, ty), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, Some(9001));
+    let img = frame(&ui, &game, &mut rec);
+    assert_eq!(img.point((theirs.x + 1.0) as u32, (theirs.y + 1.0) as u32).unwrap(), SLOT_PICKED);
+
+    // kamas: my kamas put ten more into the offer, the kamas of my offer take it all back
+    game.apply(&S::TradeKamas { mine: true, kamas: 20 });
+    let (k1, k2) = (layout.widget(Role::KamasOf(1)).unwrap(), layout.widget(Role::KamasOf(2)).unwrap());
+    assert_eq!(click(&mut ui, &mut game, k1.x + 5.0, k1.y + 5.0), [C::TradeKamas(30)]);
+    assert_eq!(click(&mut ui, &mut game, k2.x + 5.0, k2.y + 5.0), [C::TradeKamas(0)]);
+
+    // the button confirms; closing leaves the trade
+    let ready = layout.widget(Role::Ready).unwrap();
+    assert_eq!(click(&mut ui, &mut game, ready.x + 5.0, ready.y + 5.0), [C::TradeReady]);
+    let close = layout.widget(Role::CloseWindow).unwrap();
+    assert_eq!(click(&mut ui, &mut game, close.x + 3.0, close.y + 3.0), [C::ExchangeLeave]);
+    assert!(ui.window.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_workbench_window_puts_takes_back_and_crafts() {
+    use retro_game::template::{grid_columns, SLOT_PICKED};
+    use retro_protocol::inventory::{CarriedItem, CraftResult, TradeItem};
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("craft");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let craft = json!({"formato": "leiaute-1", "tela": "Craft", "quadros": 1, "componentes": [
+        component("_winCraft", "Window", 1, [16.0, 49.0, 711.0, 340.0], json!({})),
+        component("_cgResult", "ContainerGrid", 2, [138.0, 338.0, 38.0, 38.0], json!({})),
+        component("_cgLocal", "ContainerGrid", 3, [263.0, 338.0, 456.0, 38.0], json!({})),
+        component("_cgGrid", "ContainerGrid", 4, [417.0, 192.0, 300.0, 96.0], json!({})),
+        component("_lblTitle", "Label", 5, [417.0, 59.0, 300.0, 20.0], json!({})),
+        component("_lblResult", "Label", 6, [28.0, 348.0, 110.0, 20.0], json!({})),
+        component("_btnValidate", "Button", 7, [625.0, 389.0, 102.0, 20.0], json!({})),
+        component("_btnClose", "Button", 8, [707.0, 124.0, 12.0, 12.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Craft.json"), craft.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    use retro_game::ui_roles::text;
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winCraft"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::ItemGrid(0), "_cgResult"),
+            (Role::ItemGrid(1), "_cgGrid"),
+            (Role::ItemGrid(2), "_cgLocal"),
+            (Role::Value(text::TITLE), "_lblTitle"),
+            (Role::Value(text::RESULT), "_lblResult"),
+            (Role::Ready, "_btnValidate"),
+        ],
+        hidden: &[],
+        labels: &[],
+        ..retro_game::ui_roles::CRAFT_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Craft);
+    ui.window_layouts.push((Kind::Craft, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    game.apply(&S::ItemsAdded(vec![CarriedItem {
+        id: 7,
+        model: 100,
+        quantity: 3,
+        position: None,
+        effects: String::new(),
+    }]));
+    let opened = S::CraftStarted { kind: 3, slots: 2, skill: 7 };
+    ui.message(&opened, &mut game);
+    game.apply(&opened);
+    assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Craft));
+
+    // the long low grid is one row of square cells, the result slot is one cell
+    let (bag, put, result) = (
+        layout.widget(Role::ItemGrid(1)).unwrap(),
+        layout.widget(Role::ItemGrid(2)).unwrap(),
+        layout.widget(Role::ItemGrid(0)).unwrap(),
+    );
+    assert_eq!((grid_columns(put.w, put.h), grid_columns(result.w, result.h), grid_columns(bag.w, bag.h)), (12, 1, 4));
+    let click = |ui: &mut Ui, game: &mut GameState, x: f32, y: f32| sent(&ui.event(Event::Click { x, y }, game));
+    let (bx, by) = (bag.x + bag.w / 8.0, bag.y + bag.w / 8.0);
+    let (px, py) = (put.x + put.h / 2.0, put.y + put.h / 2.0);
+
+    // no ingredient: no button
+    let ready = layout.widget(Role::Ready).unwrap();
+    assert_eq!(click(&mut ui, &mut game, ready.x + 5.0, ready.y + 5.0), []);
+
+    // from the bag: picked, then one put on the workbench
+    assert_eq!(click(&mut ui, &mut game, bx, by), []);
+    assert_eq!(frame(&ui, &game, &mut rec).point((bag.x + 1.0) as u32, (bag.y + 1.0) as u32).unwrap(), SLOT_PICKED);
+    assert_eq!(click(&mut ui, &mut game, bx, by), [C::TradeItem { add: true, item: 7, quantity: 1 }]);
+    let in_ = |q| TradeItem { add: true, item: 7, quantity: q, model: None, effects: String::new() };
+    game.apply(&S::TradeItem { mine: true, item: in_(1) });
+    assert_eq!(retro_game::character::grid_items(&game, Kind::Craft, 1), [(7, 100, 2)]);
+    assert_eq!(retro_game::character::grid_items(&game, Kind::Craft, 2), [(7, 100, 1)]);
+
+    // on the workbench: picked, then one taken back
+    assert_eq!(click(&mut ui, &mut game, px, py), []);
+    assert_eq!(click(&mut ui, &mut game, px, py), [C::TradeItem { add: false, item: 7, quantity: 1 }]);
+
+    // two in: the button asks to craft; made, the result slot holds the new item and can be looked at
+    game.apply(&S::TradeItem { mine: true, item: in_(2) });
+    assert_eq!(click(&mut ui, &mut game, ready.x + 5.0, ready.y + 5.0), [C::TradeReady]);
+    let made = TradeItem { add: true, item: 8, quantity: 1, model: Some(101), effects: String::new() };
+    game.apply(&S::TradeItem { mine: false, item: made });
+    game.apply(&S::CraftResult(CraftResult::Made(101)));
+    assert_eq!(retro_game::character::grid_items(&game, Kind::Craft, 0), [(8, 101, 1)]);
+    assert!(retro_game::character::grid_items(&game, Kind::Craft, 2).is_empty());
+    assert_eq!(click(&mut ui, &mut game, result.x + 10.0, result.y + 10.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, Some(8));
+
+    // closing leaves the workbench
+    let close = layout.widget(Role::CloseWindow).unwrap();
+    assert_eq!(click(&mut ui, &mut game, close.x + 3.0, close.y + 3.0), [C::ExchangeLeave]);
+    assert!(ui.window.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_quest_book_lists_marks_and_shows_the_picked_step() {
+    use retro_protocol::inventory::{QuestEntry, QuestStatus};
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("quests");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let book = json!({"formato": "leiaute-1", "tela": "Quests", "quadros": 1, "componentes": [
+        component("_winQuests", "Window", 1, [405.0, 57.0, 326.0, 385.0], json!({})),
+        component("_winStep", "Window", 2, [30.0, 57.0, 327.0, 385.0], json!({})),
+        component("_dgQuests", "DataGrid", 3, [408.0, 81.0, 320.0, 300.0],
+            json!({"cellRenderer": "UI_QuestsQuestItem", "rowHeight": 20})),
+        component("_lblCount", "Label", 4, [498.0, 407.0, 220.0, 20.0], json!({})),
+        component("_rectStep", "Rectangle", 5, [33.0, 120.0, 320.0, 312.0], json!({})),
+        component("_btnClose", "Button", 6, [711.0, 65.0, 12.0, 12.0], json!({})),
+    ]});
+    let item = json!({"formato": "leiaute-1", "tela": "QuestsQuestItem", "quadros": 1, "componentes": [
+        component("_mcCurrent", "clipe", 1, [8.0, 6.0, 15.0, 9.0], json!({})),
+        component("_mcDone", "clipe", 2, [10.0, 5.0, 9.0, 9.0], json!({})),
+        component("_lblName", "Label", 3, [40.0, 0.0, 260.0, 20.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Quests.json"), book.to_string()).unwrap();
+    std::fs::write(folder.join("UI_QuestsQuestItem.json"), item.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    use retro_game::ui_roles::{mark, row, text, RowTemplate};
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winQuests"),
+            (Role::WindowPanel, "_winStep"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::Rows, "_dgQuests"),
+            (Role::Value(text::COUNT), "_lblCount"),
+            (Role::Viewer, "_winStep"),
+            (Role::Viewer, "_rectStep"),
+            (Role::Value(text::TITLE), "_winStep"),
+            (Role::Details, "_rectStep"),
+        ],
+        hidden: &[],
+        labels: &[],
+        rows: Some(RowTemplate {
+            template: "UI_QuestsQuestItem",
+            roles: &[
+                (Role::RowText(row::NAME), "_lblName"),
+                (Role::RowMark(mark::CURRENT), "_mcCurrent"),
+                (Role::RowMark(mark::FINISHED), "_mcDone"),
+            ],
+        }),
+        ..retro_game::ui_roles::QUESTS_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Quests);
+    ui.window_layouts.push((Kind::Quests, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    let opened = ui.toggle(Kind::Quests, &mut game);
+    assert_eq!(sent(&opened), [C::QuestList]);
+    let quests = vec![
+        QuestEntry { id: 1, finished: false, rest: ";0;0".into() },
+        QuestEntry { id: 2, finished: true, rest: ";0;0".into() },
+    ];
+    game.apply(&S::QuestList(quests));
+
+    // what goes in: one row per quest, the right mark on each, the count; nothing picked hides the step panel
+    let fills = |ui: &Ui, game: &GameState, rec: &mut Resources| {
+        let mut f = retro_game::template::Fills::default();
+        let w = ui.window.as_ref().unwrap();
+        retro_game::character::window_fills(Kind::Quests, game, rec, &layout, &mut f, None, w.selected, Some(w));
+        f
+    };
+    use retro_game::template::Fill;
+    let f = fills(&ui, &game, &mut rec);
+    let list = layout.path(Role::Rows).unwrap().to_owned();
+    let Some(Fill::Rows(rows)) = f.get(&list).first() else { panic!("rows") };
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].get("_mcDone").contains(&Fill::Hidden) && !rows[0].get("_mcCurrent").contains(&Fill::Hidden));
+    assert!(rows[1].get("_mcCurrent").contains(&Fill::Hidden) && !rows[1].get("_mcDone").contains(&Fill::Hidden));
+    assert_eq!(f.get(layout.path(Role::Value(text::COUNT)).unwrap()), [Fill::Text("2 missões".into())]);
+    assert!(f.get(layout.path(Role::Details).unwrap()).contains(&Fill::Hidden));
+
+    // a click on the second row picks it and asks where the character is in it
+    let g = layout.widget(Role::Rows).unwrap();
+    let out = ui.event(Event::Click { x: g.x + 60.0, y: g.y + 20.0 + 5.0 }, &mut game);
+    assert_eq!(sent(&out), [C::QuestSteps(2)]);
+    let step = rec.lang.quests.steps.keys().next().copied().unwrap_or(1);
+    game.apply(&S::QuestStatus(QuestStatus {
+        quest: 2,
+        flags: "0;0".into(),
+        step,
+        objectives: vec![(1, true)],
+        rest: vec![],
+    }));
+    let f = fills(&ui, &game, &mut rec);
+    assert!(rows_selected(&f, &list, 1));
+    let Some(Fill::Lines { lines, .. }) = f.get(layout.path(Role::Details).unwrap()).first() else { panic!("details") };
+    assert!(lines.iter().any(|l| l.starts_with("[x] ")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn rows_selected(f: &retro_game::template::Fills, list: &str, i: usize) -> bool {
+    use retro_game::template::Fill;
+    match f.get(list).first() {
+        Some(Fill::Rows(rows)) => rows[i].get("_lblName").contains(&Fill::Selected),
+        _ => false,
+    }
+}
+
+#[test]
+fn the_friends_window_switches_tabs_adds_by_name_and_removes() {
+    use retro_protocol::inventory::FriendEntry;
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("friends");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let friends = json!({"formato": "leiaute-1", "tela": "Friends", "quadros": 1, "componentes": [
+        component("_winFriends", "Window", 1, [213.0, 37.0, 517.0, 400.0], json!({})),
+        component("_btnTabFriends", "Button", 2, [221.0, 104.0, 100.0, 20.0], json!({})),
+        component("_btnTabEnemies", "Button", 3, [321.0, 104.0, 100.0, 20.0], json!({})),
+        component("_tiName", "TextInput", 4, [427.0, 74.0, 125.0, 20.0], json!({})),
+        component("_btnAdd", "Button", 5, [567.0, 75.0, 80.0, 18.0], json!({})),
+        component("_dgFriends", "DataGrid", 6, [221.0, 163.0, 345.0, 240.0],
+            json!({"cellRenderer": "UI_FriendsConnectedItem", "rowHeight": 20})),
+        component("_btnClose", "Button", 7, [710.0, 45.0, 12.0, 12.0], json!({})),
+    ]});
+    let item = json!({"formato": "leiaute-1", "tela": "FriendsConnectedItem", "quadros": 1, "componentes": [
+        component("_btnRemove", "Button", 1, [4.0, 4.0, 12.0, 12.0], json!({})),
+        component("_lblName", "Label", 2, [36.0, 0.0, 181.0, 16.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Friends.json"), friends.to_string()).unwrap();
+    std::fs::write(folder.join("UI_FriendsConnectedItem.json"), item.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    use retro_game::ui_roles::{row, RowTemplate};
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winFriends"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::Tab(0), "_btnTabFriends"),
+            (Role::Tab(1), "_btnTabEnemies"),
+            (Role::NameInput, "_tiName"),
+            (Role::Add, "_btnAdd"),
+            (Role::Rows, "_dgFriends"),
+        ],
+        hidden: &[],
+        labels: &[],
+        rows: Some(RowTemplate {
+            template: "UI_FriendsConnectedItem",
+            roles: &[(Role::RowRaise, "_btnRemove"), (Role::RowText(row::NAME), "_lblName")],
+        }),
+        ..retro_game::ui_roles::FRIENDS_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Friends);
+    ui.window_layouts.push((Kind::Friends, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    let entry = |n: &str, d: &str| FriendEntry { nickname: n.into(), details: d.into() };
+    game.apply(&S::FriendList {
+        enemy: false,
+        entries: vec![entry("amiga", "?;Tainela;42;0;8;1;81"), entry("velho", "")],
+    });
+    game.apply(&S::FriendList { enemy: true, entries: vec![entry("ladrao", "")] });
+    ui.toggle(Kind::Friends, &mut game);
+    let click = |ui: &mut Ui, game: &mut GameState, w: retro_game::ui::Widget, dx: f32, dy: f32| {
+        sent(&ui.event(Event::Click { x: w.x + dx, y: w.y + dy }, game))
+    };
+    let list = layout.widget(Role::Rows).unwrap();
+
+    // the second friend: a click on the row picks it, a click on its remove button asks to remove it
+    assert_eq!(click(&mut ui, &mut game, list, 60.0, 25.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().selected, Some(1));
+    let remove = C::FriendRemove { enemy: false, nickname: "velho".into() };
+    assert_eq!(click(&mut ui, &mut game, list, 8.0, 28.0), [remove]);
+
+    // the enemies tab: its list, its remove
+    let tab = layout.widget(Role::Tab(1)).unwrap();
+    assert_eq!(click(&mut ui, &mut game, tab, 5.0, 5.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().tab, 1);
+    let remove = C::FriendRemove { enemy: true, nickname: "ladrao".into() };
+    assert_eq!(click(&mut ui, &mut game, list, 8.0, 8.0), [remove]);
+    assert_eq!(click(&mut ui, &mut game, list, 8.0, 28.0), [], "no second enemy");
+
+    // the field takes the keyboard after a click; Enter (or the button) adds the name to the list of the tab
+    let field = layout.widget(Role::NameInput).unwrap();
+    assert_eq!(click(&mut ui, &mut game, field, 5.0, 5.0), []);
+    for c in "rival".chars() {
+        assert!(sent(&ui.event(Event::Text(c), &mut game)).is_empty());
+    }
+    assert!(ui.chat.is_empty(), "the typing went to the field, not the chat");
+    let add = C::FriendAdd { enemy: true, name: "rival".into() };
+    assert_eq!(sent(&ui.event(Event::Confirm, &mut game)), [add]);
+    assert_eq!(click(&mut ui, &mut game, tab, -95.0, 5.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().tab, 0);
+    assert_eq!(click(&mut ui, &mut game, field, 5.0, 5.0), []);
+    ui.event(Event::Text('x'), &mut game);
+    let button = layout.widget(Role::Add).unwrap();
+    assert_eq!(click(&mut ui, &mut game, button, 5.0, 5.0), [C::FriendAdd { enemy: false, name: "x".into() }]);
+    assert_eq!(click(&mut ui, &mut game, button, 5.0, 5.0), [], "nothing typed, nothing added");
+    let _ = std::fs::remove_dir_all(root);
+}

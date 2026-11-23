@@ -35,8 +35,31 @@ Uma entrada é o apelido da conta e, quando um personagem dela está conectado,
 - Adicionar: pelo menu de outro jogador no mapa ("adicionar aos amigos", "adicionar aos inimigos"). Uma recusa vira
   aviso na tela.
 
+
+## Amigos pelo molde do pacote
+
+Com o pacote real a lista é desenhada pelo molde `UI_Friends` (o painel de reserva fica para pacote sem o molde):
+
+- Duas abas, "Amigos" e "Inimigos"; a aba mostrada sai apertada, com o rótulo no estilo de apertada. A faixa escura
+  diz qual lista é ("Sua lista de amigos"), e o idioma dá os textos de adicionar e de lista vazia.
+- O campo do alto recebe o teclado depois de um clique nele (o que se digita não vai para o chat); Enter ou o botão
+  "Adicionar" manda `FA%<nome>` (aba de amigos) ou `iA%<nome>` (aba de inimigos) e limpa o campo. Campo vazio não
+  manda nada.
+- A lista, uma linha por pessoa pelo molde `UI_FriendsConnectedItem`: o botão de tirar, o apelido (com o personagem,
+  quando conectado) e o nível. Clique na linha escolhe; clique no botão da linha manda `FD*` ou `iD*` com o apelido.
+- Acima da lista, quantos estão conectados.
+
+Regra geral de botões que saiu daqui: o "selecionado" que vem no molde só vale quando o código não diz o contrário
+(um botão de aba que não está mostrada sai solto), e o rótulo de um botão apertado usa o estilo de apertado do estilo
+do botão.
+
 ## 3. A conferir e a fazer
 
-- Adicionar digitando o nome (o painel de reserva não tem campo de texto) e a janela pelo molde `UI_Friends`.
+- No molde: a lista dos desconectados à direita (hoje todos vão na mesma lista), a aba dos ignorados, a caixa de aviso
+  quando um amigo se conecta, o painel de juntar-se a um amigo, os ícones de classe e de alinhamento da linha.
+- A arte das abas (`ButtonTabUp`/`ButtonTabDown`) não tem a cor-chave magenta: o original pinta uma peça interna com a
+  cor do estilo, que se perdeu ao achatar a arte; a aba solta sai laranja em vez de clara. Vale para as abas de todas
+  as janelas.
+- Adicionar digitando o nome no painel de reserva (lá não há campo de texto; no molde há).
 - Aviso de amigo que conecta, cônjuge (`FS`), mensagem privada a partir da lista.
 - Provado contra o servidor falso; contra o the reference, não.

@@ -39,9 +39,24 @@ painel em `retro_game::character` (`trade_rows`).
   está pronto ("confirmar" ou "desfazer", e "sair").
 - O painel fecha quando o servidor encerra a troca, feita ou não.
 
+## 2b. A troca pelo molde do pacote
+
+Com o pacote real, a troca já aberta (`ECK1`) é desenhada pelo molde `UI_Exchange`; enquanto ela é só pedida, o
+painel de reserva mostra a pergunta (o original usa uma caixa própria):
+
+- No alto à esquerda, o visor do item escolhido. Embaixo dele, a oferta do outro lado, numa grade, com os kamas dele;
+  quando ele confirma, a grade dele ganha uma moldura.
+- No alto à direita, a minha bolsa (o que ainda não foi oferecido) e os meus kamas menos os oferecidos. Embaixo, a
+  minha oferta, numa grade, com os kamas oferecidos.
+- O primeiro clique numa casa escolhe o item. O segundo clique, na bolsa, põe uma unidade na oferta (`EMO+`); na minha
+  oferta, tira uma (`EMO-`). A oferta do outro lado só se olha.
+- Clique nos meus kamas põe mais 10 na oferta (`EMK` com o total); clique nos kamas oferecidos tira tudo (`EMK0`).
+- O botão "Confirmar" manda `EK`; depois de confirmar, ele mostra "Desfazer". Fechar sai da troca (`EV`).
+
 ## 3. A conferir e a fazer
 
-- A janela pelo molde `UI_Exchange` (duas grades, campo de kamas, botão de validar com a espera do original).
+- No molde: a espera do original antes de poder confirmar, o quadro que pisca, o botão de conversa privada, os
+  filtros por tipo, quantas colunas têm as grades de troca (hoje quatro, como as outras grades).
 - Quantidade livre (hoje é uma unidade por clique e kamas de 10 em 10).
 - Outras ações do menu de jogador (grupo, amigo, desafio, mensagem privada).
 - Provado contra o servidor falso (um vizinho que aceita, oferece e confirma); contra o the reference com dois clientes, não.

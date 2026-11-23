@@ -84,3 +84,14 @@ fn a_font_atlas_gives_glyphs_and_widths() {
     assert!(FontAtlas::open(&folder, "Font9", 11).is_err(), "another size is another atlas");
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn lang_marks_in_fixed_labels() {
+    use retro_game::texts::fixed_label;
+    assert_eq!(fixed_label("missão{~ps}"), "Missão");
+    assert_eq!(fixed_label("está morto{~fa}!"), "Está morto!");
+    assert_eq!(fixed_label("Vila{~ps} e dia{~ss}"), "Vila e dias");
+    assert_eq!(fixed_label("#1{~1d }#2{~2h }"), "#1d #2h ");
+    assert_eq!(fixed_label("aberto {~p"), "Aberto {~p");
+    assert_eq!(fixed_label(""), "");
+}

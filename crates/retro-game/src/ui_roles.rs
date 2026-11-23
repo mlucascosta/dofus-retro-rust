@@ -527,6 +527,202 @@ pub const BANK_WINDOW: ScreenTemplate = ScreenTemplate {
     rows: None,
 };
 
+/// A trade with another player (`UI_Exchange`), once it is open: the picked item in the viewer on the top left, the
+/// other side's offer under it with their kamas, my bag on the top right with what is left of my kamas, my offer under
+/// it with the kamas I put, and the button that confirms. The private chat button, the blinking frame and the type
+/// filters are not done.
+pub const TRADE_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Exchange",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::WindowPanel, "Window#1"),
+        (Role::WindowPanel, "Window#2"),
+        (Role::WindowPanel, "Window#3"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::ItemGrid(0), "ContainerGrid#0"),
+        (Role::ItemGrid(2), "_cgLocal"),
+        (Role::ItemGrid(1), "_cgGrid"),
+        (Role::KamasOf(2), "Label#0"),
+        (Role::KamasOf(0), "Label#1"),
+        (Role::KamasOf(1), "Label#2"),
+        (Role::Ready, "_btnValidate"),
+        (Role::Viewer, "ItemViewer#0"),
+        (Role::Picture, "ItemViewer#0/_ldrIcon"),
+        (Role::Value(text::NAME), "ItemViewer#0/Label#1"),
+        (Role::Value(text::LEVEL), "ItemViewer#0/Label#2"),
+        (Role::Value(text::KIND), "ItemViewer#0/Label#0"),
+        (Role::Value(text::DESCRIPTION), "ItemViewer#0/TextArea#1"),
+        (Role::Value(text::PRICE), "ItemViewer#0/_txtPriceLabel"),
+        (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
+    ],
+    hidden: &[
+        "_btnPrivateChat",
+        "_mcBlink",
+        "_mcBlink_TripleFramerate",
+        "_cbTypes",
+        "ItemViewer#0/KamaSymbol#0",
+        "ItemViewer#0/_ldrMoneyIcon",
+        "ItemViewer#0/_btnTabEffects",
+        "ItemViewer#0/_btnTabCharacteristics",
+        "ItemViewer#0/_btnTabConditions",
+        "ItemViewer#0/_pbEthereal",
+        "ItemViewer#0/_ldrTwoHanded",
+        "ItemViewer#0/_btnAction",
+        "ItemViewer#0/List#0",
+    ],
+    labels: &[],
+    rows: None,
+};
+
+/// A workbench (`UI_Craft`): the skill on the top right, the bag under it, the item viewer on the left, the
+/// ingredients in the long one-row grid at the bottom, and the slot of what they make at the bottom left with how the
+/// last attempt went. The recipe book (the big panel that covers the left), the repeat buttons and the type filters
+/// are not done.
+pub const CRAFT_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Craft",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::WindowPanel, "Window#1"),
+        (Role::WindowPanel, "Window#2"),
+        (Role::WindowPanel, "Window#3"),
+        (Role::WindowPanel, "Window#4"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::ItemGrid(0), "ContainerGrid#0"),
+        (Role::ItemGrid(2), "_cgLocal"),
+        (Role::ItemGrid(1), "_cgGrid"),
+        (Role::Value(text::RESULT), "Label#0"),
+        (Role::Value(text::TITLE), "Label#1"),
+        (Role::KamasOf(1), "Label#2"),
+        (Role::Ready, "_btnValidate"),
+        (Role::EmptyMark, "_mcFiligrane"),
+        (Role::Viewer, "ItemViewer#0"),
+        (Role::Picture, "ItemViewer#0/_ldrIcon"),
+        (Role::Value(text::NAME), "ItemViewer#0/Label#1"),
+        (Role::Value(text::LEVEL), "ItemViewer#0/Label#2"),
+        (Role::Value(text::KIND), "ItemViewer#0/Label#0"),
+        (Role::Value(text::DESCRIPTION), "ItemViewer#0/TextArea#1"),
+        (Role::Value(text::PRICE), "ItemViewer#0/_txtPriceLabel"),
+        (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
+    ],
+    hidden: &[
+        "Window#5",
+        "Rectangle#0",
+        "Button#1",
+        "Button#2",
+        "Button#3",
+        "Button#11",
+        "Button#12",
+        "_cbTypes",
+        "ItemViewer#0/KamaSymbol#0",
+        "ItemViewer#0/_ldrMoneyIcon",
+        "ItemViewer#0/_btnTabEffects",
+        "ItemViewer#0/_btnTabCharacteristics",
+        "ItemViewer#0/_btnTabConditions",
+        "ItemViewer#0/_pbEthereal",
+        "ItemViewer#0/_ldrTwoHanded",
+        "ItemViewer#0/_btnAction",
+        "ItemViewer#0/List#0",
+    ],
+    labels: &[],
+    rows: None,
+};
+
+/// The quest book (`UI_Quests`): the quests on the right, one row each (`UI_QuestsQuestItem`: a mark and the name),
+/// how many there are under them, and on the left the picked quest: its name in the title, its step, the description
+/// and the objectives. The tabs of the step panel, its close button and the "show finished" check are not done.
+pub const QUESTS_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Quests",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::WindowPanel, "Window#1"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Rows, "_dgQuests"),
+        (Role::Value(text::COUNT), "Label#0"),
+        (Role::Viewer, "Window#1"),
+        (Role::Viewer, "Rectangle#1"),
+        (Role::Value(text::TITLE), "Window#1"),
+        (Role::Details, "Rectangle#1"),
+    ],
+    hidden: &["_btnTabCurrent", "_btnTabAll", "_btnCloseStep", "_btnFinished", "Label#1"],
+    labels: &[("Window#0", "QUESTS", crate::texts::QUESTS_TITLE)],
+    rows: Some(RowTemplate {
+        template: "UI_QuestsQuestItem",
+        roles: &[
+            (Role::RowText(row::NAME), "Label#0"),
+            (Role::RowMark(mark::CURRENT), "_mcCurrent"),
+            (Role::RowMark(mark::FINISHED), "clipe#5"),
+            (Role::RowMark(mark::OTHER), "_mcCurrentRepeatableAccount"),
+            (Role::RowMark(mark::OTHER), "_mcCurrentAccount"),
+            (Role::RowMark(mark::OTHER), "_mcCurrentRepeatable"),
+        ],
+    }),
+};
+
+/// Friends and enemies (`UI_Friends`): two tabs, the field to add a name with its button, the line that says which
+/// list it is, and the list, one row each (`UI_FriendsConnectedItem`: the remove button, the name and the level). The
+/// list of the disconnected ones on the right, the ignored tab, the warning check and the join panel are not done;
+/// everybody goes in the one list, the connected ones with their character and level.
+pub const FRIENDS_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Friends",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Tab(0), "_btnTabFriends"),
+        (Role::Tab(1), "_btnTabEnemies"),
+        (Role::NameInput, "TextInput#0"),
+        (Role::Add, "_btnAdd"),
+        (Role::Value(text::NAME), "Label#2"),
+        (Role::Value(text::TITLE), "Label#5"),
+        (Role::Value(text::COUNT), "Label#0"),
+        (Role::Value(text::DESCRIPTION), "Label#4"),
+        (Role::Rows, "DataGrid#0"),
+    ],
+    hidden: &[
+        "_btnTabIgnore",
+        "DataGrid#1",
+        "Rectangle#3",
+        "Rectangle#5",
+        "Rectangle#7",
+        "Label#1",
+        "Label#6",
+        "Button#2",
+        "Label#3",
+    ],
+    labels: &[
+        ("Window#0", "FRIENDS", crate::texts::FRIENDS_TITLE),
+        ("_btnTabFriends", "FRIENDS", crate::texts::FRIENDS_TITLE),
+        ("_btnTabEnemies", "ENEMIES", crate::texts::ENEMIES),
+        ("_btnAdd", "ADD", crate::texts::ADD),
+    ],
+    rows: Some(RowTemplate {
+        template: "UI_FriendsConnectedItem",
+        roles: &[
+            (Role::RowRaise, "_btnRemove"),
+            (Role::RowText(row::NAME), "Label#0"),
+            (Role::RowText(row::LEVEL), "Label#1"),
+            (Role::RowMark(mark::OTHER), "GAPILoader#0"),
+            (Role::RowMark(mark::OTHER), "GAPILoader#1"),
+            (Role::RowMark(mark::OTHER), "pic_IN_MULTI#0"),
+        ],
+    }),
+};
+
+/// Numbers of the marks of a row.
+pub mod mark {
+    /// A quest in progress, a finished one, and the kinds not done yet (repeatable, of the account).
+    pub const CURRENT: u8 = 0;
+    pub const FINISHED: u8 = 1;
+    pub const OTHER: u8 = 2;
+}
+
 /// Numbers of the texts of a row.
 pub mod row {
     pub const NAME: u8 = 0;
@@ -555,6 +751,10 @@ pub mod text {
     pub const KIND: u8 = 24;
     pub const DESCRIPTION: u8 = 25;
     pub const PRICE: u8 = 26;
+    /// How the last attempt at a workbench went.
+    pub const RESULT: u8 = 27;
+    /// How many entries a list has.
+    pub const COUNT: u8 = 28;
     /// The title of the window panel.
     pub const TITLE: u8 = 21;
 }
@@ -573,4 +773,8 @@ pub const WINDOWS: &[(crate::windows::Kind, &ScreenTemplate)] = &[
     (crate::windows::Kind::Inventory, &INVENTORY_WINDOW),
     (crate::windows::Kind::Shop, &SHOP_WINDOW),
     (crate::windows::Kind::Bank, &BANK_WINDOW),
+    (crate::windows::Kind::Trade, &TRADE_WINDOW),
+    (crate::windows::Kind::Craft, &CRAFT_WINDOW),
+    (crate::windows::Kind::Quests, &QUESTS_WINDOW),
+    (crate::windows::Kind::Friends, &FRIENDS_WINDOW),
 ];

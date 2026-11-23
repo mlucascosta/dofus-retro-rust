@@ -824,3 +824,66 @@ pub fn craft_notice(r: retro_protocol::inventory::CraftResult) -> &'static str {
 pub fn shop_price(price: i64) -> String {
     format!("{price} kamas")
 }
+
+/// The last attempt at a workbench, in a word or two (under the slot of what is made).
+pub fn craft_short(r: retro_protocol::inventory::CraftResult) -> &'static str {
+    use retro_protocol::inventory::CraftResult as R;
+    match r {
+        R::Made(_) => "Criado",
+        R::Failed => "Falhou",
+        R::Impossible => "Nada a criar",
+    }
+}
+
+/// How many quests the book has.
+pub fn quests_count(n: usize) -> String {
+    match n {
+        0 => "Nenhuma missão".to_owned(),
+        1 => "1 missão".to_owned(),
+        _ => format!("{n} missões"),
+    }
+}
+
+/// A text of the pack lang as a fixed label: the marks of the lang resolved for one thing (plural `{~p...}` and
+/// feminine `{~f...}` parts dropped, singular and masculine kept, the ones that depend on a number kept), and the first
+/// letter in capital.
+pub fn fixed_label(t: &str) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find("{~") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        let mark = &after[..end];
+        let mut c = mark.chars();
+        if let Some(kind) = c.next() {
+            if !matches!(kind, 'p' | 'f') {
+                out.push_str(c.as_str());
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    let mut c = out.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => out,
+    }
+}
+
+pub const ADD: &str = "Adicionar";
+pub const ADD_A_FRIEND: &str = "Adicionar um amigo";
+pub const ADD_AN_ENEMY: &str = "Adicionar um inimigo";
+
+/// How many of the list are connected now.
+pub fn friends_count(connected: usize) -> String {
+    match connected {
+        0 => "Ninguém conectado".to_owned(),
+        1 => "1 conectado".to_owned(),
+        _ => format!("{connected} conectados"),
+    }
+}

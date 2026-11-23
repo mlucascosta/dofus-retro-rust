@@ -577,6 +577,7 @@ pub fn window_fills(
     f: &mut crate::template::Fills,
     picked: Option<u32>,
     selected: Option<usize>,
+    window: Option<&Window>,
 ) {
     use crate::template::Fill;
     use crate::ui::Role;
@@ -679,23 +680,12 @@ pub fn window_fills(
         return;
     }
     if kind == Kind::Bank {
-        use crate::template::Cell;
         let Some(bank) = &game.bank else { return };
         let side = l.widget(Role::ItemGrid(1)).map_or(30.0, |w| w.w / crate::template::GRID_COLUMNS as f32 - 6.0);
-        let mut cells = |items: Vec<&CarriedItem>| -> Vec<Cell> {
-            items
-                .into_iter()
-                .map(|i| Cell {
-                    pieces: crate::windows::item_icon(rec, i.model, side).into_iter().collect(),
-                    label: if i.quantity > 1 { i.quantity.to_string() } else { String::new() },
-                    selected: picked == Some(i.id),
-                })
-                .collect()
-        };
-        let stored = cells(bank.items.values().collect());
-        let mine = cells(bag_items(game));
-        set(Role::ItemGrid(0), Fill::Cells(stored));
-        set(Role::ItemGrid(1), Fill::Cells(mine));
+        for which in [0, 1] {
+            let cells = grid_cells(rec, game, kind, which, side, picked);
+            set(Role::ItemGrid(which), Fill::Cells(cells));
+        }
         set(Role::KamasOf(0), value(bank.kamas));
         if let Some(s) = &game.stats {
             set(Role::KamasOf(1), value(s.kamas().unwrap_or_default()));
@@ -705,6 +695,187 @@ pub fn window_fills(
             set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
         }
         let model = picked.and_then(|id| game.items.get(&id).or_else(|| bank.items.get(&id))).map(|i| i.model);
+        viewer_fills(rec, &mut set, model.map(|m| (m, String::new())));
+        return;
+    }
+    if kind == Kind::Friends {
+        use crate::template::Fills;
+        use crate::ui_roles::{mark, row};
+        let Some(w) = window else { return };
+        let enemy = w.tab == 1;
+        let list = if enemy { &game.enemies } else { &game.friends };
+        let lang = |key: &str, own: &str| rec.lang.texts.get(key).cloned().unwrap_or_else(|| own.to_owned());
+        let (add, info, empty) = if enemy {
+            (
+                lang("ADD_AN_ENEMY", texts::ADD_AN_ENEMY),
+                lang("FRIENDS_INFO_ENEMIES", texts::ENEMIES),
+                lang("EMPTY_ENEMY_LIST", texts::NOBODY),
+            )
+        } else {
+            (
+                lang("ADD_A_FRIEND", texts::ADD_A_FRIEND),
+                lang("FRIENDS_INFO_FRIENDS", texts::FRIENDS_TITLE),
+                lang("EMPTY_FRIEND_LIST", texts::NOBODY),
+            )
+        };
+        set(Role::Value(text::NAME), Fill::Text(add));
+        set(Role::Value(text::TITLE), Fill::Text(info));
+        set(Role::Value(text::COUNT), Fill::Text(texts::friends_count(list.iter().filter(|e| e.connected()).count())));
+        set(Role::Value(text::DESCRIPTION), Fill::Text(if list.is_empty() { empty } else { String::new() }));
+        set(Role::Tab(w.tab), Fill::Pressed);
+        set(Role::Tab(1 - w.tab.min(1)), Fill::Released);
+        set(Role::NameInput, Fill::Text(w.input.clone()));
+        if w.input_focus {
+            set(Role::NameInput, Fill::Focused);
+        }
+        let Some(rl) = &l.row else { return };
+        let rows: Vec<Fills> = list
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = Fills::default();
+                let mut put = |role: Role, x: Fill| {
+                    for (_, p) in rl.paths.iter().filter(|(k, _)| *k == role) {
+                        r.set(p, x.clone());
+                    }
+                };
+                let name = match e.character() {
+                    Some(c) => format!("{} ({c})", e.nickname),
+                    None => e.nickname.clone(),
+                };
+                put(Role::RowText(row::NAME), Fill::Text(name));
+                put(Role::RowText(row::LEVEL), Fill::Text(e.level().map(|n| n.to_string()).unwrap_or_default()));
+                if selected == Some(i) {
+                    put(Role::RowText(row::NAME), Fill::Selected);
+                }
+                put(Role::RowMark(mark::OTHER), Fill::Hidden);
+                r
+            })
+            .collect();
+        set(Role::Rows, Fill::Rows(rows));
+        return;
+    }
+    if kind == Kind::Quests {
+        use crate::template::Fills;
+        use crate::ui_roles::{mark, row};
+        let Some(rl) = &l.row else { return };
+        let rows: Vec<Fills> = game
+            .quests
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let mut r = Fills::default();
+                let mut put = |role: Role, x: Fill| {
+                    for (_, p) in rl.paths.iter().filter(|(k, _)| *k == role) {
+                        r.set(p, x.clone());
+                    }
+                };
+                let name = rec.lang.quests.names.get(&q.id).cloned().unwrap_or_else(|| texts::unknown_text(q.id));
+                put(Role::RowText(row::NAME), Fill::Text(name));
+                if selected == Some(i) {
+                    put(Role::RowText(row::NAME), Fill::Selected);
+                }
+                put(Role::RowMark(if q.finished { mark::CURRENT } else { mark::FINISHED }), Fill::Hidden);
+                put(Role::RowMark(mark::OTHER), Fill::Hidden);
+                r
+            })
+            .collect();
+        set(Role::Rows, Fill::Rows(rows));
+        set(Role::Value(text::COUNT), Fill::Text(texts::quests_count(game.quests.len())));
+        // the picked quest on the left: its name, the step, the description and the objectives
+        let picked = picked_quest(game, selected);
+        let Some((id, st)) = picked.and_then(|id| Some((id, game.quest_status.get(&id)?))) else {
+            set(Role::Viewer, Fill::Hidden);
+            return;
+        };
+        let name = rec.lang.quests.names.get(&id).cloned().unwrap_or_else(|| texts::unknown_text(id));
+        set(Role::Value(text::TITLE), Fill::Text(name));
+        let mut lines = Vec::new();
+        if let Some(step) = rec.lang.quests.steps.get(&st.step) {
+            lines.push(step.name.clone());
+            lines.extend(crate::dialog::wrap(&step.description, QUEST_CHARS));
+            lines.push(String::new());
+        }
+        for (o, done) in &st.objectives {
+            lines.extend(crate::dialog::wrap(&texts::quest_objective(&objective_text(rec, *o), *done), QUEST_CHARS));
+        }
+        set(Role::Details, Fill::Lines { lines, selected: None });
+        return;
+    }
+    if kind == Kind::Craft {
+        let Some(c) = game.craft.clone() else { return };
+        let icon = |w: Option<crate::ui::Widget>| {
+            w.map_or(30.0, |w| w.w / crate::template::grid_columns(w.w, w.h) as f32 - 6.0)
+        };
+        for which in [1, 2] {
+            let cells = grid_cells(rec, game, kind, which, icon(l.widget(Role::ItemGrid(which))), picked);
+            set(Role::ItemGrid(which), Fill::Cells(cells));
+        }
+        // the result slot: what the ingredients make (by the lang), or what was just made
+        let side = icon(l.widget(Role::ItemGrid(0)));
+        let preview = if c.ingredients.is_empty() { None } else { recipe_for(rec, game) };
+        let shown = preview.or_else(|| c.made.as_ref().and_then(|m| m.model));
+        let result: Vec<crate::template::Cell> = shown
+            .map(|m| crate::template::Cell {
+                pieces: crate::windows::item_icon(rec, m, side).into_iter().collect(),
+                label: String::new(),
+                selected: false,
+            })
+            .into_iter()
+            .collect();
+        if !result.is_empty() {
+            set(Role::EmptyMark, Fill::Hidden);
+        }
+        set(Role::ItemGrid(0), Fill::Cells(result));
+        let skill = rec.lang.skills.get(&c.skill).map(|s| s.name.clone()).unwrap_or_default();
+        set(Role::Value(text::TITLE), Fill::Text(texts::craft_heading(&skill, c.ingredients.len(), c.slots)));
+        let status = match c.last {
+            Some(r) => texts::craft_short(r),
+            None => texts::CRAFT_TITLE,
+        };
+        set(Role::Value(text::RESULT), Fill::Text(status.to_owned()));
+        if let Some(s) = &game.stats {
+            set(Role::KamasOf(1), value(s.kamas().unwrap_or_default()));
+        }
+        if let Some((used, max)) = game.pods {
+            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        }
+        if c.ingredients.is_empty() {
+            set(Role::Ready, Fill::Hidden);
+        } else {
+            set(Role::Ready, Fill::Text(texts::CRAFT_MAKE.to_owned()));
+        }
+        let model = picked.and_then(|id| {
+            game.items.get(&id).map(|i| i.model).or_else(|| c.made.as_ref().filter(|m| m.item == id)?.model)
+        });
+        viewer_fills(rec, &mut set, model.map(|m| (m, String::new())));
+        return;
+    }
+    if kind == Kind::Trade {
+        let Some(t) = &game.trade else { return };
+        let side = l.widget(Role::ItemGrid(1)).map_or(30.0, |w| w.w / crate::template::GRID_COLUMNS as f32 - 6.0);
+        for which in [0, 1, 2] {
+            let cells = grid_cells(rec, game, kind, which, side, picked);
+            set(Role::ItemGrid(which), Fill::Cells(cells));
+        }
+        set(Role::KamasOf(0), value(t.their_kamas));
+        set(Role::KamasOf(2), value(t.my_kamas));
+        if let Some(s) = &game.stats {
+            set(Role::KamasOf(1), value(s.kamas().unwrap_or_default() - t.my_kamas));
+        }
+        if let Some((used, max)) = game.pods {
+            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        }
+        // the other side's offer is framed when they confirmed it
+        if t.ready_theirs {
+            set(Role::ItemGrid(0), Fill::Selected);
+        }
+        set(Role::Ready, Fill::Text(if t.ready_mine { texts::NOT_READY } else { texts::CONFIRM_TRADE }.to_owned()));
+        let model = picked.and_then(|id| {
+            game.items.get(&id).map(|i| i.model).or_else(|| t.theirs.iter().find(|x| x.item == id)?.model)
+        });
         viewer_fills(rec, &mut set, model.map(|m| (m, String::new())));
         return;
     }
@@ -836,6 +1007,23 @@ pub fn shop_row(game: &GameState, row: usize) -> Option<ShopRow> {
     }
 }
 
+/// A click on a row of the friends list drawn from the pack: picks the entry, or, on its remove button, asks to take
+/// it off the list of the tab shown.
+pub fn friend_list_click(w: &mut Window, game: &mut GameState, row: usize, remove: bool) -> WindowOutput {
+    let enemy = w.tab == 1;
+    let Some(e) = (if enemy { &game.enemies } else { &game.friends }).get(row) else {
+        w.selected = None;
+        return WindowOutput::default();
+    };
+    w.selected = Some(row);
+    if !remove {
+        return WindowOutput::default();
+    }
+    let nickname = e.nickname.clone();
+    game.removing_friend = Some((enemy, nickname.clone()));
+    WindowOutput { requests: vec![Request::Send(C::FriendRemove { enemy, nickname })], ..Default::default() }
+}
+
 /// A click on a row of an item list of the shop drawn from the pack: picks what the NPC sells (side 0) or an item of
 /// the bag (side 1); a click below the last row picks nothing.
 pub fn item_list_click(w: &mut Window, game: &GameState, side: u8, row: usize) -> WindowOutput {
@@ -845,30 +1033,107 @@ pub fn item_list_click(w: &mut Window, game: &GameState, side: u8, row: usize) -
     WindowOutput::default()
 }
 
-/// A click on a cell of an item grid of the bank drawn from the pack (side 0: the bank, side 1: the bag): the first
-/// click picks the item, the next one on it moves one of it to the other side.
+/// The items of a grid of a window with sides, in the order they are drawn: (item number, model, quantity shown).
+/// Bank: 0 what the bank holds, 1 the bag. Trade: 0 the other side's offer, 1 what is left in my bag, 2 my offer.
+pub fn grid_items(game: &GameState, kind: Kind, side: u8) -> Vec<(u32, u32, u32)> {
+    match (kind, side) {
+        (Kind::Bank, 0) => {
+            game.bank.iter().flat_map(|b| b.items.values()).map(|i| (i.id, i.model, i.quantity)).collect()
+        }
+        (Kind::Bank, 1) => bag_items(game).into_iter().map(|i| (i.id, i.model, i.quantity)).collect(),
+        (Kind::Trade, 0) => {
+            game.trade.iter().flat_map(|t| &t.theirs).map(|x| (x.item, x.model.unwrap_or(0), x.quantity)).collect()
+        }
+        (Kind::Trade, 1) => {
+            let offered =
+                |id: u32| game.trade.iter().flat_map(|t| &t.mine).find(|x| x.item == id).map_or(0, |x| x.quantity);
+            bag_items(game)
+                .into_iter()
+                .map(|i| (i.id, i.model, i.quantity.saturating_sub(offered(i.id))))
+                .filter(|(_, _, q)| *q > 0)
+                .collect()
+        }
+        (Kind::Trade, 2) => game
+            .trade
+            .iter()
+            .flat_map(|t| &t.mine)
+            .filter_map(|x| Some((x.item, game.items.get(&x.item)?.model, x.quantity)))
+            .collect(),
+        (Kind::Craft, 0) => {
+            game.craft.iter().filter_map(|c| c.made.as_ref()).map(|m| (m.item, m.model.unwrap_or(0), 1)).collect()
+        }
+        (Kind::Craft, 1) => {
+            let put = |id: u32| {
+                game.craft.iter().flat_map(|c| &c.ingredients).find(|x| x.item == id).map_or(0, |x| x.quantity)
+            };
+            bag_items(game)
+                .into_iter()
+                .map(|i| (i.id, i.model, i.quantity.saturating_sub(put(i.id))))
+                .filter(|(_, _, q)| *q > 0)
+                .collect()
+        }
+        (Kind::Craft, 2) => game
+            .craft
+            .iter()
+            .flat_map(|c| &c.ingredients)
+            .filter_map(|x| Some((x.item, game.items.get(&x.item)?.model, x.quantity)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn grid_cells(
+    rec: &mut Resources,
+    game: &GameState,
+    kind: Kind,
+    side: u8,
+    icon: f32,
+    picked: Option<u32>,
+) -> Vec<crate::template::Cell> {
+    grid_items(game, kind, side)
+        .into_iter()
+        .map(|(id, model, quantity)| crate::template::Cell {
+            pieces: crate::windows::item_icon(rec, model, icon).into_iter().collect(),
+            label: if quantity > 1 { quantity.to_string() } else { String::new() },
+            selected: picked == Some(id),
+        })
+        .collect()
+}
+
+/// A click on a cell of an item grid of a window with sides drawn from the pack: the first click picks the item, the
+/// next one on it moves one of it (bank: to the other side; trade: from the bag into my offer, or back). The other
+/// side's offer can only be looked at.
 pub fn item_grid_click(w: &mut Window, game: &GameState, side: u8, cell: usize) -> WindowOutput {
-    let id = if side == 0 {
-        game.bank.as_ref().and_then(|b| b.items.keys().nth(cell).copied())
-    } else {
-        bag_items(game).get(cell).map(|i| i.id)
-    };
-    let Some(id) = id else {
+    let Some((id, _, _)) = grid_items(game, w.kind, side).get(cell).copied() else {
         w.picked_item = None;
         return WindowOutput::default();
     };
-    if w.picked_item == Some(id) {
-        let m = C::TradeItem { add: side == 1, item: id, quantity: 1 };
+    let add = match (w.kind, side) {
+        (Kind::Bank, 1) | (Kind::Trade, 1) | (Kind::Craft, 1) => Some(true),
+        (Kind::Bank, 0) | (Kind::Trade, 2) | (Kind::Craft, 2) => Some(false),
+        _ => None,
+    };
+    let again = w.picked_item == Some(id) && w.picked_side == Some(side);
+    if let (true, Some(add)) = (again, add) {
+        let m = C::TradeItem { add, item: id, quantity: 1 };
         return WindowOutput { requests: vec![Request::Send(m)], ..Default::default() };
     }
     w.picked_item = Some(id);
+    w.picked_side = Some(side);
     WindowOutput::default()
 }
 
-/// A click on the kamas of a side of the bank drawn from the pack: the bag's deposits a step, the bank's withdraws it.
-pub fn kamas_click(side: u8) -> WindowOutput {
-    let step = if side == 1 { TRADE_KAMAS_STEP } else { -TRADE_KAMAS_STEP };
-    WindowOutput { requests: vec![Request::Send(C::TradeKamas(step))], ..Default::default() }
+/// A click on the kamas of a side. Bank: the bag's deposit a step, the bank's withdraw it. Trade: my kamas put a step
+/// more into the offer, the kamas of my offer take it all back.
+pub fn kamas_click(game: &GameState, kind: Kind, side: u8) -> WindowOutput {
+    let m = match (kind, side) {
+        (Kind::Bank, 1) => C::TradeKamas(TRADE_KAMAS_STEP),
+        (Kind::Bank, 0) => C::TradeKamas(-TRADE_KAMAS_STEP),
+        (Kind::Trade, 1) => C::TradeKamas(game.trade.as_ref().map_or(0, |t| t.my_kamas) + TRADE_KAMAS_STEP),
+        (Kind::Trade, 2) => C::TradeKamas(0),
+        _ => return WindowOutput::default(),
+    };
+    WindowOutput { requests: vec![Request::Send(m)], ..Default::default() }
 }
 
 /// The buy or sell button of the shop drawn from the pack: one of the picked item.

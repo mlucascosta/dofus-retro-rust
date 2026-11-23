@@ -49,7 +49,26 @@ do comportamento do servidor de referência e dos dados do idioma. Mensagens em 
 - Servidor falso: a bancada do mapa sintético (gráfico 13) aceita a habilidade 7, tem 2 espaços e conhece uma
   receita (2 do item 100 fazem 1 do item 101, 5 de experiência); nunca falha.
 
+## 5b. A bancada pelo molde do pacote
+
+Com o pacote real a bancada é desenhada pelo molde `UI_Craft` (o painel de reserva fica para pacote sem o molde):
+
+- No alto à direita, a faixa escura com a habilidade e quantos ingredientes estão postos; embaixo dela, a bolsa (só o
+  que ainda não foi posto) com os kamas. À esquerda, o visor do item escolhido.
+- Embaixo, a grade comprida dos ingredientes: uma fileira de casas quadradas, tantas quantas cabem (doze no molde).
+- No canto de baixo à esquerda, a casa do resultado: com ingredientes postos, o item que a receita do idioma
+  reconhece; sem ingredientes, o último item feito. A marca d'água da casa some quando ela tem item. Ao lado, uma
+  palavra sobre a última tentativa ("Criado", "Falhou", "Nada a criar").
+- Primeiro clique escolhe o item, o segundo no mesmo item e na mesma grade põe uma unidade (da bolsa) ou tira uma
+  (da bancada). Uma escolha feita numa grade não vale na outra.
+- "Criar" só aparece, e só responde, com ingrediente posto; manda `EK`. Fechar sai da bancada (`EV`).
+
+Regra geral das grades de itens que saiu daqui: uma grade tem quatro colunas, a não ser que seja baixa demais para
+quatro casas ou estreita demais (menos de 30 pontos por casa); aí as casas são quadradas, da altura da grade.
+
 ## 6. A conferir e a fazer
+
+- No molde: livro de receitas (o painel grande da esquerda, escondido), botões de repetir, filtros por tipo.
 
 - Janela pelo molde do pacote (`UI_Craft`): grade de ingredientes, grade da bolsa, item feito com ícone.
 - Lista das receitas da habilidade para escolher (o original tem o livro de receitas do ofício).

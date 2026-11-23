@@ -103,6 +103,19 @@ pub struct Window {
     pub pending_destroy: Option<u32>,
     /// Item picked in the bag grid (the next click on it wears or uses it).
     pub picked_item: Option<u32>,
+    /// In a window with sides, the grid the item was picked in (the same item can be on two sides).
+    pub picked_side: Option<u8>,
+    /// The tab shown, in a window with tabs (friends: 0 the friends, 1 the enemies).
+    pub tab: u8,
+    /// The text field of a window drawn from the pack, and whether it has the keyboard.
+    pub input: String,
+    pub input_focus: bool,
+}
+
+/// Whether a window with a pack template is drawn from it now. A trade is only from the pack once it is open: while
+/// it is being asked, the reserve panel shows the question (the original shows a small box of its own).
+pub fn from_pack_now(kind: Kind, game: &GameState) -> bool {
+    kind != Kind::Trade || game.trade.as_ref().is_some_and(|t| t.open)
 }
 
 /// Width of each of the two action columns of the reserve panel, at its right edge.
@@ -121,7 +134,17 @@ impl Window {
             _ => vec![],
         };
         let ask = ask.into_iter().map(Request::Send).collect();
-        (Window { kind, selected: None, pending_destroy: None, picked_item: None }, ask)
+        let w = Window {
+            kind,
+            selected: None,
+            pending_destroy: None,
+            picked_item: None,
+            picked_side: None,
+            tab: 0,
+            input: String::new(),
+            input_focus: false,
+        };
+        (w, ask)
     }
 
     /// Rows shown by the reserve panel and clickable.
@@ -145,6 +168,9 @@ impl Window {
                 let row = ((*y - g.y) / rows.height.max(1.0)).floor() as usize;
                 let (rx, ry) = (*x - g.x, *y - g.y - row as f32 * rows.height);
                 let raise = rows.widgets.iter().any(|(r, w)| *r == Role::RowRaise && w.contains(rx, ry));
+                if self.kind == Kind::Friends {
+                    return Some(crate::character::friend_list_click(self, game, row, raise));
+                }
                 return Some(crate::character::row_click(self, game, row, u8::from(raise)));
             }
             // the buttons come before the panel and the texts they sit on
@@ -162,6 +188,10 @@ impl Window {
                         | Role::ItemList(_)
                         | Role::ItemGrid(_)
                         | Role::KamasOf(_)
+                        | Role::Ready
+                        | Role::Tab(_)
+                        | Role::NameInput
+                        | Role::Add
                         | Role::Buy
                         | Role::Sell
                 )
@@ -169,20 +199,16 @@ impl Window {
             let role = under(&button).or_else(|| under(&|_| true))?;
             if let Role::Bag = role {
                 let g = l.widget(Role::Bag)?;
-                let side = g.w / crate::template::GRID_COLUMNS as f32;
-                let cell = ((*y - g.y) / side).floor() as usize * crate::template::GRID_COLUMNS as usize
-                    + ((*x - g.x) / side).floor() as usize;
+                let cell = crate::template::grid_cell(g.w, g.h, *x - g.x, *y - g.y);
                 return Some(crate::character::bag_click(self, game, cell));
             }
             if let Role::ItemGrid(which) = role {
                 let g = l.widget(role)?;
-                let side = g.w / crate::template::GRID_COLUMNS as f32;
-                let cell = ((*y - g.y) / side).floor() as usize * crate::template::GRID_COLUMNS as usize
-                    + ((*x - g.x) / side).floor() as usize;
+                let cell = crate::template::grid_cell(g.w, g.h, *x - g.x, *y - g.y);
                 return Some(crate::character::item_grid_click(self, game, which, cell));
             }
             if let Role::KamasOf(which) = role {
-                return Some(crate::character::kamas_click(which));
+                return Some(crate::character::kamas_click(game, self.kind, which));
             }
             if let Role::ItemList(side) = role {
                 let g = l.widgets.iter().find(|(r, w)| *r == role && w.contains(*x, *y)).map(|(_, w)| *w)?;
@@ -196,12 +222,48 @@ impl Window {
                         .then_some(Request::Send(retro_protocol::ClientMessage::ExchangeLeave));
                     WindowOutput { open: None, close: true, requests: leave.into_iter().collect() }
                 }
+                // a workbench without ingredients has no button (it is hidden, and does nothing)
+                Role::Ready
+                    if self.kind == Kind::Craft && game.craft.as_ref().is_none_or(|c| c.ingredients.is_empty()) =>
+                {
+                    WindowOutput::default()
+                }
+                Role::Ready => WindowOutput {
+                    requests: vec![Request::Send(retro_protocol::ClientMessage::TradeReady)],
+                    ..Default::default()
+                },
+                Role::Tab(t) => {
+                    self.tab = t;
+                    self.selected = None;
+                    WindowOutput::default()
+                }
+                Role::NameInput => {
+                    self.input_focus = true;
+                    WindowOutput::default()
+                }
+                Role::Add => self.add_from_input(game),
                 Role::Buy | Role::Sell => crate::character::shop_button(self, game, role == Role::Buy),
                 Role::Raise(n) => crate::character::raise_click(game, n),
                 Role::Worn(p) => crate::character::worn_click(self, game, p),
                 Role::OpenJobs => WindowOutput { open: Some(Kind::Jobs), ..Default::default() },
                 _ => WindowOutput::default(),
             });
+        }
+        // the text field of a window drawn from the pack takes the keyboard while it has the focus
+        if layout.is_some() && self.input_focus {
+            match e {
+                Event::Text(c) if self.input.chars().count() < 40 => {
+                    self.input.push(*c);
+                    return Some(WindowOutput::default());
+                }
+                Event::Text(_) => return Some(WindowOutput::default()),
+                Event::Backspace => {
+                    self.input.pop();
+                    return Some(WindowOutput::default());
+                }
+                Event::Confirm => return Some(self.add_from_input(game)),
+                _ => {}
+            }
         }
         if layout.is_some() {
             return None;
@@ -235,12 +297,33 @@ impl Window {
 
     pub fn message(&mut self, _m: &S, _game: &GameState) {}
 
+    /// The "add" of a window with a text field: the friends window adds the typed name to the list of its tab.
+    fn add_from_input(&mut self, _game: &GameState) -> WindowOutput {
+        let name = self.input.trim().to_owned();
+        if self.kind != Kind::Friends || name.is_empty() {
+            return WindowOutput::default();
+        }
+        self.input.clear();
+        self.input_focus = false;
+        let m = retro_protocol::ClientMessage::FriendAdd { enemy: self.tab == 1, name };
+        WindowOutput { requests: vec![Request::Send(m)], ..Default::default() }
+    }
+
     pub fn draw(&self, c: &mut Scene, rec: &mut Resources, game: &GameState, layout: Option<&crate::ui::ScreenLayout>) {
         // a window with its roles in the pack is drawn whole from its template
         if let Some((l, (name, origin))) = layout.and_then(|l| Some((l, l.template?))) {
             let mut fills = Fills::default();
             l.fixed_fills(&mut fills);
-            crate::character::window_fills(self.kind, game, rec, l, &mut fills, self.picked_item, self.selected);
+            crate::character::window_fills(
+                self.kind,
+                game,
+                rec,
+                l,
+                &mut fills,
+                self.picked_item,
+                self.selected,
+                Some(self),
+            );
             if template::draw(c, rec, name, origin, &fills, 100).is_some() {
                 return;
             }

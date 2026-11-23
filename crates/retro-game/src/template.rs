@@ -28,6 +28,8 @@ pub enum Fill {
     Lines { lines: Vec<String>, selected: Option<usize> },
     /// Button drawn pressed (down skin).
     Pressed,
+    /// Button drawn released even when the template marks it selected (the tabs that are not shown).
+    Released,
     /// Fraction from 0 to 1 (progress bar, clock).
     Gauge(f32),
     /// Pieces drawn centered in the component box (icon in a slot, sprite in a viewer).
@@ -58,6 +60,9 @@ pub struct ItemRow {
     pub selected: bool,
 }
 
+/// Height of a line of text drawn in a box that is not a list.
+pub const TEXT_LINE: f32 = 15.0;
+
 /// Height of a row of an item list.
 pub const ITEM_ROW: f32 = 20.0;
 
@@ -72,6 +77,23 @@ pub struct Cell {
 /// Columns of an item grid and colors of an item slot (frame, inside, picked frame). **To be checked** with the
 /// original: the slot is drawn by code there.
 pub const GRID_COLUMNS: u32 = 4;
+
+/// Columns of an item grid of this size: four, or as many square cells as fit in a row when the grid is lower than
+/// those four cells (the one-row grids of the workbench) or too narrow for four (a single slot).
+pub fn grid_columns(width: f32, height: f32) -> u32 {
+    if height > 0.0 && (height < width / GRID_COLUMNS as f32 || width / (GRID_COLUMNS as f32) < 30.0) {
+        (width / height).round().max(1.0) as u32
+    } else {
+        GRID_COLUMNS
+    }
+}
+
+/// The cell of an item grid under a point inside it.
+pub fn grid_cell(width: f32, height: f32, x: f32, y: f32) -> usize {
+    let columns = grid_columns(width, height);
+    let side = width / columns as f32;
+    (y / side).floor() as usize * columns as usize + (x / side).floor() as usize
+}
 pub const SLOT_FRAME: [u8; 4] = [81, 74, 60, 255];
 pub const SLOT_INSIDE: [u8; 4] = [190, 184, 148, 255];
 pub const SLOT_PICKED: [u8; 4] = [255, 102, 0, 255];
@@ -527,6 +549,17 @@ impl Pass<'_> {
             match x {
                 Fill::Pieces(ps) => self.pieces(ps, rect),
                 Fill::PiecesAtOrigin(ps) => self.pieces(ps, (f.x, f.y, 0.0, 0.0)),
+                // text lines in a box that is not a list (the original fills it at run time)
+                Fill::Lines { lines, .. } if !matches!(c.kind.as_str(), "List" | "DataGrid" | "ChatArea") => {
+                    self.face = Some((DEFAULT_FACE.0.to_owned(), 10));
+                    for (i, t) in lines.iter().enumerate() {
+                        let y = rect.1 + 4.0 + i as f32 * TEXT_LINE;
+                        if y + TEXT_LINE > rect.1 + rect.3 + 0.5 {
+                            break;
+                        }
+                        self.text((rect.0 + 6.0, y, rect.2 - 12.0, TEXT_LINE), t, [60, 48, 30, 255], "left");
+                    }
+                }
                 Fill::ItemRows(rows) => {
                     let id = ColorTransform::IDENTITY;
                     for (i, r) in rows.iter().enumerate() {
@@ -594,7 +627,8 @@ impl Pass<'_> {
         match c.kind.as_str() {
             "Button" => {
                 let pressed = fills.has(path, &Fill::Pressed)
-                    || c.param("selected") == Some(&retro_data::layout::Param::Flag(true));
+                    || (c.param("selected") == Some(&retro_data::layout::Param::Flag(true))
+                        && !fills.has(path, &Fill::Released));
                 let (up, down) = (
                     c.text_param("backgroundUp").unwrap_or(DEFAULT_BUTTON_SKIN.0),
                     c.text_param("backgroundDown").unwrap_or(DEFAULT_BUTTON_SKIN.1),
@@ -613,8 +647,11 @@ impl Pass<'_> {
                     let center = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
                     self.art_centered(rec, icon, center, &f.tint);
                 }
+                // the label style of the state the button is in
+                let state = if pressed { "labeldownstyle" } else { "labelupstyle" };
                 let ls = style.and_then(|s| {
-                    rec.styles().get(s).and_then(|x| x.get("labelupstyle")).and_then(|p| p.text()).map(str::to_owned)
+                    let x = rec.styles().get(s)?.clone();
+                    x.get(state).or_else(|| x.get("labelupstyle")).and_then(|p| p.text()).map(str::to_owned)
                 });
                 // the template label is the library default; it only shows on a button whose style has a label style
                 let default = if ls.is_some() { c.text_param("label").map(str::to_owned) } else { None };
@@ -730,15 +767,18 @@ impl Pass<'_> {
                 }
             }
             "ContainerGrid" => {
-                let side = rect.2 / GRID_COLUMNS as f32;
-                let visible = (rect.3 / side.max(1.0)).floor() as usize * GRID_COLUMNS as usize;
+                let columns = grid_columns(rect.2, rect.3);
+                let side = rect.2 / columns as f32;
+                // a grid a hair lower than its cells still has that row
+                let rows = (rect.3 / side.max(1.0)).round().max(1.0) as usize;
+                let visible = rows * columns as usize;
                 let none = Vec::new();
                 let cells = fills.get(path).iter().find_map(|x| if let Fill::Cells(v) = x { Some(v) } else { None });
                 let cells = cells.unwrap_or(&none);
                 for i in 0..visible {
                     let cell = (
-                        rect.0 + (i as u32 % GRID_COLUMNS) as f32 * side,
-                        rect.1 + (i as u32 / GRID_COLUMNS) as f32 * side,
+                        rect.0 + (i as u32 % columns) as f32 * side,
+                        rect.1 + (i as u32 / columns) as f32 * side,
                         side,
                         side,
                     );
