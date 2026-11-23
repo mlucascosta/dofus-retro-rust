@@ -37,9 +37,25 @@ Um membro é `id;nome;nível;figura;cargo;experiência dada;parte dada;direitos;
 - Quem está numa guilda tem "convidar para a guilda" no menu de outro jogador.
 - Um convite recebido abre o painel com "aceitar" e "recusar".
 
+## 2b. A guilda pelo molde do pacote
+
+Com o pacote real, quem está numa guilda vê o livro dela pelo molde `UI_Guild`; o convite continua no painel de
+reserva (o original usa uma caixa própria).
+
+- No alto, o nome da guilda, o nível e a barra de experiência (da experiência do nível até a do próximo).
+- As abas Membros, Personalização, Coletores, Padoque e Casas, com os nomes do idioma; só a de membros mostra algo.
+- Os membros na caixa do conteúdo, um por linha: o nome e, à direita, nível, "líder" e "desconectado" quando for o
+  caso. A caixa de cima, em cor-chave que o original pinta por código, fica escondida; a de baixo, na mesma posição,
+  recebe as linhas.
+- Clique numa linha escolhe o membro; a ponta direita da linha escolhida vira "Expulsar" (ou "Sair", na minha
+  linha), e um clique nela manda `gK<nome>`. Embaixo, quantos membros há e quantos estão conectados.
+
 ## 3. A conferir e a fazer
+
+- No molde: brasão, ficha do membro com cargos e direitos (o original abre `UI_GuildMemberInfos` ao clicar no membro;
+  aqui a ação fica na ponta da linha), abas de personalização, coletores, padoques e casas.
 
 - Criar guilda (com o brasão), mudar cargo, direitos e parte da experiência de um membro, os nomes dos cargos.
 - Brasão desenhado, coletores, cercados e casas da guilda, conversa da guilda.
-- A janela pelo molde `UI_Guild`.
+- (feito, só a aba de membros) A janela pelo molde `UI_Guild`.
 - Provado contra o servidor falso (uma guilda de dois, um vizinho que aceita na hora); contra o the reference, não.

@@ -115,7 +115,12 @@ pub struct Window {
 /// Whether a window with a pack template is drawn from it now. A trade is only from the pack once it is open: while
 /// it is being asked, the reserve panel shows the question (the original shows a small box of its own).
 pub fn from_pack_now(kind: Kind, game: &GameState) -> bool {
-    kind != Kind::Trade || game.trade.as_ref().is_some_and(|t| t.open)
+    match kind {
+        Kind::Trade => game.trade.as_ref().is_some_and(|t| t.open),
+        // an invitation to a guild is asked in the reserve panel; the book of the guild is for who is in one
+        Kind::Guild => game.guild.is_some() && game.guild_invite.is_none(),
+        _ => true,
+    }
 }
 
 /// Width of each of the two action columns of the reserve panel, at its right edge.
@@ -213,6 +218,11 @@ impl Window {
             if let Role::ItemList(side) = role {
                 let g = l.widgets.iter().find(|(r, w)| *r == role && w.contains(*x, *y)).map(|(_, w)| *w)?;
                 let row = ((*y - g.y) / crate::template::ITEM_ROW).floor() as usize;
+                if self.kind == Kind::Guild {
+                    // the right end of the picked row is its action
+                    let action = *x > g.x + g.w * 0.75;
+                    return Some(crate::character::guild_member_click(self, game, row, action));
+                }
                 return Some(crate::character::item_list_click(self, game, side, row));
             }
             return Some(match role {
@@ -314,16 +324,7 @@ impl Window {
         if let Some((l, (name, origin))) = layout.and_then(|l| Some((l, l.template?))) {
             let mut fills = Fills::default();
             l.fixed_fills(&mut fills);
-            crate::character::window_fills(
-                self.kind,
-                game,
-                rec,
-                l,
-                &mut fills,
-                self.picked_item,
-                self.selected,
-                Some(self),
-            );
+            crate::character::window_fills(self.kind, game, rec, l, &mut fills, Some(self));
             if template::draw(c, rec, name, origin, &fills, 100).is_some() {
                 return;
             }
@@ -418,62 +419,83 @@ pub fn spell_icon(rec: &mut Resources, spell: u32) -> Option<Piece> {
     Some(p)
 }
 
-/// Fight turn order over the map, right side, under the timeline template: one entry per living fighter, the current
-/// one marked. Entry art `TimelineItem` from the pack, or a plain box. **Layout to be checked** (the original places
-/// its entries in code).
+/// Fight turn order (`17-personagem.md`, `ESPECIFICACOES/16` timeline section): one portrait per living fighter, in turn
+/// order, side by side, the last one ending at the timeline component; the current one framed by the pointer. Each
+/// portrait: the entry art, the fighter seen from the side and mirrored at 80%, cut to the portrait, and its life as a
+/// vertical bar in the team color on the right strip.
 pub fn timeline(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &FightState) {
     let fills = Fills::default();
     let _ = template::draw(c, rec, crate::ui_roles::TIMELINE, (0.0, 0.0), &fills, 2);
     let order: Vec<i64> = if f.order.is_empty() { f.fighters.keys().copied().collect() } else { f.order.clone() };
     let alive: Vec<i64> = order.into_iter().filter(|id| f.fighters.get(id).is_some_and(|x| !x.dead)).collect();
-    let o = DrawOrder { layer: layer::UI, depth: 3 };
+    let n = alive.len();
     for (i, id) in alive.iter().enumerate() {
-        let x = 742.0 - 32.0 * (alive.len() - i) as f32 - 18.0;
-        let y = 392.0;
-        let item = rec.ui_art(crate::ui_roles::TIMELINE_ITEM).and_then(|(s, a)| rec.piece(s, a, 0));
-        match item {
-            Some(mut p) => {
-                let z = p.zoom.max(1.0);
-                p.x = x + p.anchor.0 / z;
-                p.y = y + p.anchor.1 / z;
-                c.push(o, Drawing::Piece(p));
+        let (x, y) = timeline_place(i, n);
+        let at = |depth: i64| DrawOrder { layer: layer::UI, depth };
+        if f.current == Some(*id) {
+            if let Some(mut p) = rec.ui_art(crate::ui_roles::TIMELINE_POINTER).and_then(|(s, a)| rec.piece(s, a, 0)) {
+                (p.x, p.y) = (x, y);
+                c.push(at(3), Drawing::Piece(p));
             }
-            None => c.push(o, Drawing::Rect { x, y, width: 30.0, height: 36.0, color: [60, 50, 40, 230] }),
+        }
+        match rec.ui_art(crate::ui_roles::TIMELINE_ITEM).and_then(|(s, a)| rec.piece(s, a, 0)) {
+            Some(mut p) => {
+                (p.x, p.y) = (x, y);
+                c.push(at(4), Drawing::Piece(p));
+            }
+            None => c.push(at(4), Drawing::Rect { x, y, width: 30.0, height: 35.0, color: [60, 50, 40, 230] }),
         }
         if let Some(a) = game.actors.get(id) {
-            if let Some(mut p) = sprite_preview(rec, a.sprite, &a.colors) {
-                p.scale = (p.scale.0 * 0.4, p.scale.1 * 0.4);
-                p.x += x + 15.0;
-                p.y = y + 30.0;
-                c.push(DrawOrder { layer: layer::UI, depth: 4 }, Drawing::Piece(p));
+            if let Some(mut p) = sprite_side(rec, a.sprite, &a.colors) {
+                p.scale = (-TIMELINE_SPRITE_SCALE, TIMELINE_SPRITE_SCALE);
+                (p.x, p.y) = (x + 15.0, y + 32.0);
+                let (px, py, pw, ph) = TIMELINE_PORTRAIT;
+                p.clip = Some((x + px, y + py, x + px + pw, y + py + ph));
+                c.push(at(5), Drawing::Piece(p));
             }
         }
         if let Some(fx) = f.fighters.get(id) {
-            let frac = if fx.max_life > 0 { fx.life as f32 / fx.max_life as f32 } else { 0.0 };
+            let frac = if fx.max_life > 0 { (fx.life as f32 / fx.max_life as f32).clamp(0.0, 1.0) } else { 0.0 };
+            let (bx, by, bw, bh) = TIMELINE_LIFE;
+            c.push(at(5), Drawing::Rect { x: x + bx, y: y + by, width: bw, height: bh, color: [60, 44, 28, 255] });
+            let team = fx.team.unwrap_or(0).min(1) as usize;
+            let filled = (bh * frac).round();
             c.push(
-                DrawOrder { layer: layer::UI, depth: 4 },
+                at(6),
                 Drawing::Rect {
-                    x,
-                    y: y + 37.0,
-                    width: 30.0 * frac.clamp(0.0, 1.0),
-                    height: 3.0,
-                    color: [200, 30, 30, 255],
+                    x: x + bx,
+                    y: y + by + bh - filled,
+                    width: bw,
+                    height: filled,
+                    color: TEAM_COLORS[team],
                 },
             );
         }
-        if f.current == Some(*id) {
-            let pointer = rec.ui_art(crate::ui_roles::TIMELINE_POINTER).and_then(|(s, a)| rec.piece(s, a, 0));
-            match pointer {
-                Some(mut p) => {
-                    p.x = x + 15.0;
-                    p.y = y - 2.0;
-                    c.push(DrawOrder { layer: layer::UI, depth: 5 }, Drawing::Piece(p));
-                }
-                None => c.push(
-                    DrawOrder { layer: layer::UI, depth: 5 },
-                    Drawing::Rect { x, y: y - 4.0, width: 30.0, height: 3.0, color: [255, 220, 80, 255] },
-                ),
-            }
-        }
     }
+}
+
+/// Width of a portrait of the timeline (the next one starts there) and the point where the row ends.
+pub const TIMELINE_STEP: f32 = 34.0;
+pub const TIMELINE_END: (f32, f32) = (727.0, 390.0);
+/// Scale of the fighter in its portrait; box of the portrait and of the life strip, inside the entry art.
+pub const TIMELINE_SPRITE_SCALE: f32 = 0.8;
+pub const TIMELINE_PORTRAIT: (f32, f32, f32, f32) = (2.0, 2.0, 22.0, 31.0);
+pub const TIMELINE_LIFE: (f32, f32, f32, f32) = (24.0, 2.0, 4.0, 31.0);
+/// Colors of the two teams (life bars).
+pub const TEAM_COLORS: [[u8; 4]; 2] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+
+/// Top left corner of the portrait `i` of `n` in the timeline.
+pub fn timeline_place(i: usize, n: usize) -> (f32, f32) {
+    (TIMELINE_END.0 - TIMELINE_STEP * (n - i) as f32, TIMELINE_END.1)
+}
+
+/// The fighter seen from the side (the static animation facing right), feet on (0, 0).
+fn sprite_side(rec: &mut Resources, sprite: u32, colors: &[Color; 3]) -> Option<Piece> {
+    let sheet = rec.sprite(sprite)?;
+    let f = rec.sheet(sheet);
+    let anim = f.animations.iter().position(|a| a.action == "static" && a.direction == "R");
+    let Some(anim) = anim else { return sprite_standing(rec, sprite, colors, 1.0) };
+    let mut p = rec.piece(sheet, anim, 0)?;
+    p.colors = crate::scene::slot_colors(colors);
+    Some(p)
 }

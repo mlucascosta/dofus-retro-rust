@@ -626,7 +626,7 @@ fn the_quest_book_lists_marks_and_shows_the_picked_step() {
     let fills = |ui: &Ui, game: &GameState, rec: &mut Resources| {
         let mut f = retro_game::template::Fills::default();
         let w = ui.window.as_ref().unwrap();
-        retro_game::character::window_fills(Kind::Quests, game, rec, &layout, &mut f, None, w.selected, Some(w));
+        retro_game::character::window_fills(Kind::Quests, game, rec, &layout, &mut f, Some(w));
         f
     };
     use retro_game::template::Fill;
@@ -756,5 +756,96 @@ fn the_friends_window_switches_tabs_adds_by_name_and_removes() {
     let button = layout.widget(Role::Add).unwrap();
     assert_eq!(click(&mut ui, &mut game, button, 5.0, 5.0), [C::FriendAdd { enemy: false, name: "x".into() }]);
     assert_eq!(click(&mut ui, &mut game, button, 5.0, 5.0), [], "nothing typed, nothing added");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_guild_window_lists_members_kicks_and_leaves() {
+    use retro_game::template::{Fill, ITEM_ROW};
+    use retro_protocol::inventory::GuildMember;
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("guild");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let guild = json!({"formato": "leiaute-1", "tela": "Guild", "quadros": 1, "componentes": [
+        component("_winGuild", "Window", 1, [183.0, 47.0, 550.0, 410.0], json!({})),
+        component("_lblName", "Label", 2, [195.0, 84.0, 250.0, 16.0], json!({})),
+        component("_btnTabMembers", "Button", 3, [195.0, 139.0, 100.0, 20.0], json!({})),
+        component("_btnTabBoosts", "Button", 4, [295.0, 139.0, 120.0, 20.0], json!({})),
+        component("_rectContent", "Rectangle", 5, [195.0, 159.0, 530.0, 260.0], json!({})),
+        component("_btnClose", "Button", 6, [713.0, 55.0, 12.0, 12.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Guild.json"), guild.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    use retro_game::ui_roles::text;
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winGuild"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::Value(text::NAME), "_lblName"),
+            (Role::Tab(0), "_btnTabMembers"),
+            (Role::Tab(1), "_btnTabBoosts"),
+            (Role::ItemList(0), "_rectContent"),
+        ],
+        hidden: &[],
+        labels: &[],
+        ..retro_game::ui_roles::GUILD_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Guild);
+    ui.window_layouts.push((Kind::Guild, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    game.me = Some(7);
+    game.apply(&S::GuildJoined { name: "Guilda dos Blocos".into(), rest: "1|0|1|16777215|1".into() });
+    let members: Vec<GuildMember> = ["7;Quadrado;3;10;1;0;0;1;1;0;0", "801;Bloco Velho;30;10;2;0;0;1;0;0;72"]
+        .iter()
+        .filter_map(|m| GuildMember::read(m))
+        .collect();
+    game.apply(&S::GuildMembers(members));
+    ui.toggle(Kind::Guild, &mut game);
+    let list = layout.widget(Role::ItemList(0)).unwrap();
+    let click = |ui: &mut Ui, game: &mut GameState, x: f32, row: f32| {
+        sent(&ui.event(Event::Click { x, y: list.y + ITEM_ROW * row + ITEM_ROW / 2.0 }, game))
+    };
+    let (left, right) = (list.x + 30.0, list.x + list.w - 10.0);
+
+    // the name of the guild and one row per member
+    let fills = |ui: &Ui, game: &GameState, rec: &mut Resources| {
+        let mut f = retro_game::template::Fills::default();
+        let w = ui.window.as_ref().unwrap();
+        retro_game::character::window_fills(Kind::Guild, game, rec, &layout, &mut f, Some(w));
+        f
+    };
+    let f = fills(&ui, &game, &mut rec);
+    assert_eq!(f.get(layout.path(Role::Value(text::NAME)).unwrap()), [Fill::Text("Guilda dos Blocos".into())]);
+    let Some(Fill::ItemRows(rows)) = f.get(layout.path(Role::ItemList(0)).unwrap()).first() else { panic!("rows") };
+    assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Quadrado", "Bloco Velho"]);
+    assert_eq!(rows[1].right, "nível 30, desconectado");
+
+    // the right end of a row does nothing until the row is picked; then it kicks the member
+    assert_eq!(click(&mut ui, &mut game, right, 1.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().selected, Some(1));
+    assert_eq!(click(&mut ui, &mut game, left, 1.0), []);
+    assert_eq!(click(&mut ui, &mut game, right, 1.0), [C::GuildKick("Bloco Velho".into())]);
+
+    // my own row offers to leave, which is kicking myself
+    assert_eq!(click(&mut ui, &mut game, left, 0.0), []);
+    let f = fills(&ui, &game, &mut rec);
+    let Some(Fill::ItemRows(rows)) = f.get(layout.path(Role::ItemList(0)).unwrap()).first() else { panic!("rows") };
+    assert_eq!(rows[0].right, "Sair");
+    assert_eq!(click(&mut ui, &mut game, right, 0.0), [C::GuildKick("Quadrado".into())]);
+
+    // another tab: no member list, no kicking
+    let tab = layout.widget(Role::Tab(1)).unwrap();
+    assert_eq!(sent(&ui.event(Event::Click { x: tab.x + 5.0, y: tab.y + 5.0 }, &mut game)), []);
+    assert_eq!(click(&mut ui, &mut game, right, 0.0), []);
+    let f = fills(&ui, &game, &mut rec);
+    assert!(f.get(layout.path(Role::ItemList(0)).unwrap()).is_empty());
+
+    // an invitation is asked in the reserve panel, not in the template
+    assert!(retro_game::windows::from_pack_now(Kind::Guild, &game));
+    game.apply(&S::GuildInvited { inviter: 9, name: "Outro".into(), guild: "Outra".into() });
+    assert!(!retro_game::windows::from_pack_now(Kind::Guild, &game));
     let _ = std::fs::remove_dir_all(root);
 }

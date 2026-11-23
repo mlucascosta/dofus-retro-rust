@@ -887,3 +887,24 @@ pub fn friends_count(connected: usize) -> String {
         _ => format!("{connected} conectados"),
     }
 }
+
+/// Level, rank and connection of a guild member, at the right end of the row.
+pub fn guild_member_state(level: Option<u32>, rank: Option<u32>, connected: bool) -> String {
+    let mut v = Vec::new();
+    if let Some(l) = level {
+        v.push(format!("nível {l}"));
+    }
+    if rank == Some(1) {
+        v.push("líder".to_owned());
+    }
+    if !connected {
+        v.push("desconectado".to_owned());
+    }
+    v.join(", ")
+}
+
+/// How many members the guild has and how many are connected.
+pub fn guild_count(members: usize, connected: usize) -> String {
+    let m = if members == 1 { "1 membro".to_owned() } else { format!("{members} membros") };
+    format!("{m}, {connected} conectado{}", if connected == 1 { "" } else { "s" })
+}

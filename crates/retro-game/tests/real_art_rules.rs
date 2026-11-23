@@ -95,3 +95,19 @@ fn lang_marks_in_fixed_labels() {
     assert_eq!(fixed_label("aberto {~p"), "Aberto {~p");
     assert_eq!(fixed_label(""), "");
 }
+
+#[test]
+fn tab_skins_take_the_style_colors_in_their_drawn_parts() {
+    use retro_game::scene::paint_tone;
+    let colors = (0xBE_B9_98, 0xDA_D8_B8);
+    // the full background hue takes the background color; a darker point of the gradient stays darker
+    assert_eq!(paint_tone([0x99, 0x33, 0x00, 255], colors), [0xBE, 0xB9, 0x98, 255]);
+    let dark = paint_tone([0x7B, 0x29, 0x00, 255], colors);
+    assert!(dark[0] < 0xBE && dark[1] < 0xB9 && dark[3] == 255);
+    // the border gray takes the border color, keeping the transparency
+    assert_eq!(paint_tone([0xCC, 0xCC, 0xCC, 128], colors), [0xDA, 0xD8, 0xB8, 128]);
+    // anything else stays: the red edge of the skin, the key color, white
+    for c in [[0x99, 0x00, 0x00, 255], [255, 0, 255, 255], [255, 255, 255, 255]] {
+        assert_eq!(paint_tone(c, colors), c);
+    }
+}

@@ -146,6 +146,9 @@ impl CpuCompositor {
                         color = crate::scene::paint_key(color, k);
                     }
                 }
+                if let Some(t) = p.tone {
+                    color = crate::scene::paint_tone(color, t);
+                }
                 if let Some(t) = &p.tint {
                     color = t.apply(color);
                 }

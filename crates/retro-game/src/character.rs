@@ -575,10 +575,10 @@ pub fn window_fills(
     rec: &mut Resources,
     l: &crate::ui::ScreenLayout,
     f: &mut crate::template::Fills,
-    picked: Option<u32>,
-    selected: Option<usize>,
     window: Option<&Window>,
 ) {
+    let picked = window.and_then(|w| w.picked_item);
+    let selected = window.and_then(|w| w.selected);
     use crate::template::Fill;
     use crate::ui::Role;
     use crate::ui_roles::{gauge, text};
@@ -696,6 +696,40 @@ pub fn window_fills(
         }
         let model = picked.and_then(|id| game.items.get(&id).or_else(|| bank.items.get(&id))).map(|i| i.model);
         viewer_fills(rec, &mut set, model.map(|m| (m, String::new())));
+        return;
+    }
+    if kind == Kind::Guild {
+        use crate::template::ItemRow;
+        let (Some(g), Some(w)) = (&game.guild, window) else { return };
+        set(Role::Value(text::NAME), Fill::Text(g.name.clone()));
+        set(Role::Value(text::LEVEL), Fill::Text(texts::level(g.level)));
+        let (floor, now, ceiling) = g.experience;
+        let part =
+            if ceiling > floor { ((now - floor) as f32 / (ceiling - floor) as f32).clamp(0.0, 1.0) } else { 0.0 };
+        set(Role::Gauge(gauge::EXPERIENCE), Fill::Gauge(part));
+        let connected = g.members.iter().filter(|m| m.connected()).count();
+        set(Role::Value(text::COUNT), Fill::Text(texts::guild_count(g.members.len(), connected)));
+        for t in 0..5 {
+            set(Role::Tab(t), if t == w.tab { Fill::Pressed } else { Fill::Released });
+        }
+        if w.tab != 0 {
+            return;
+        }
+        let rows: Vec<ItemRow> = g
+            .members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let picked = w.selected == Some(i);
+                let right = if picked {
+                    (if m.id() == game.me { texts::LEAVE } else { texts::KICK }).to_owned()
+                } else {
+                    texts::guild_member_state(m.level(), m.rank(), m.connected())
+                };
+                ItemRow { pieces: Vec::new(), name: m.name().to_owned(), right, selected: picked }
+            })
+            .collect();
+        set(Role::ItemList(0), Fill::ItemRows(rows));
         return;
     }
     if kind == Kind::Friends {
@@ -1005,6 +1039,24 @@ pub fn shop_row(game: &GameState, row: usize) -> Option<ShopRow> {
         Some(o) => Some(ShopRow::Offer(o.model)),
         None => bag_items(game).get(row - offers.len()).map(|i| ShopRow::Mine(i.id)),
     }
+}
+
+/// A click on a member of the guild drawn from the pack: picks the member; on the right end of the picked row, kicks
+/// them (or, on my own row, leaves the guild).
+pub fn guild_member_click(w: &mut Window, game: &GameState, row: usize, action: bool) -> WindowOutput {
+    if w.tab != 0 {
+        return WindowOutput::default();
+    }
+    let Some(m) = game.guild.as_ref().and_then(|g| g.members.get(row)) else {
+        w.selected = None;
+        return WindowOutput::default();
+    };
+    if action && w.selected == Some(row) {
+        let kick = C::GuildKick(m.name().to_owned());
+        return WindowOutput { requests: vec![Request::Send(kick)], ..Default::default() };
+    }
+    w.selected = Some(row);
+    WindowOutput::default()
 }
 
 /// A click on a row of the friends list drawn from the pack: picks the entry, or, on its remove button, asks to take

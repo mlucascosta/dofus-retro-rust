@@ -132,6 +132,7 @@ impl Resources {
             alpha: 1.0,
             tint: None,
             key: None,
+            tone: None,
             clip: None,
         })
     }

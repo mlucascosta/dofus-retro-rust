@@ -191,6 +191,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::GuildGeneral { valid: false, level: 4, experience: (5000, 6200, 9000) });
         game.apply(&S::GuildMembers(members));
         ui.toggle(crate::windows::Kind::Guild, &mut game);
+        // the second member is picked: its row offers to kick
+        if let Some(w) = &mut ui.window {
+            w.selected = Some(1);
+        }
         others.push(("guilda.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;
         game.guild = None;

@@ -37,6 +37,9 @@ pub struct Piece {
     /// Color (0xRRGGBB) that replaces the key color of the art ([`KEY_COLOR`]): UI skins are drawn in the key color
     /// where the style of the component chooses the color.
     pub key: Option<u32>,
+    /// Colors (background, border) that replace the drawn background and border of a skin whose parts are not in the
+    /// key color (the tab skins): see [`paint_tone`].
+    pub tone: Option<(u32, u32)>,
     /// Only the part inside this box (x0, y0, x1, y1, scene pixels) is drawn (template masks).
     pub clip: Option<(f32, f32, f32, f32)>,
 }
@@ -48,6 +51,28 @@ pub const KEY_COLOR: [u8; 3] = [255, 0, 255];
 /// lighter edge and its darker edge).
 pub fn is_key(c: [u8; 4]) -> bool {
     c[0].abs_diff(c[2]) <= 12 && c[0] >= 96 && u16::from(c[1]) + 40 <= u16::from(c[0])
+}
+
+/// Drawn color of the background of the tab skins (a gradient of this hue, darker towards the edges) and of their
+/// border. The original paints these named parts with the colors of the style; the flattened art keeps them drawn.
+pub const TONE_BACKGROUND: [u8; 3] = [0x99, 0x33, 0x00];
+pub const TONE_BORDER: [u8; 3] = [0xCC, 0xCC, 0xCC];
+
+/// A point of a tab skin painted with the style colors: the background hue (red three times the green, no blue)
+/// takes `background` with the same shade, the border gray takes `border`; any other point stays as drawn.
+pub fn paint_tone(c: [u8; 4], (background, border): (u32, u32)) -> [u8; 4] {
+    let rgb = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+    if c[2] == 0 && c[0] >= 0x60 && (i32::from(c[1]) * 3 - i32::from(c[0])).abs() <= 6 {
+        let shade = f32::from(c[0]) / f32::from(TONE_BACKGROUND[0]);
+        let [r, g, b] = rgb(background);
+        let s = |x: u8| (f32::from(x) * shade).round().clamp(0.0, 255.0) as u8;
+        return [s(r), s(g), s(b), c[3]];
+    }
+    if [c[0], c[1], c[2]] == TONE_BORDER {
+        let [r, g, b] = rgb(border);
+        return [r, g, b, c[3]];
+    }
+    c
 }
 
 /// The key-colored point painted with `color` (0xRRGGBB), keeping its shade: a darker key gives a darker color, a

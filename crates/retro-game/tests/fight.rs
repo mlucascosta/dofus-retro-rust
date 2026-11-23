@@ -137,3 +137,62 @@ fn casting_checks() {
     let castable = f.castable(&g, &l);
     assert!(castable.contains(&other) && !castable.contains(&behind));
 }
+
+#[test]
+fn the_timeline_lines_up_portraits_frames_the_current_one_and_shows_life() {
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::state::GameState;
+    use retro_game::windows::{timeline, timeline_place, TEAM_COLORS, TIMELINE_LIFE, TIMELINE_STEP};
+    let pack = std::env::temp_dir().join(format!("retro-timeline-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let (mut f, ..) = fight(3);
+    f.apply(&S::TurnOrder(vec![-9, 5]), 0);
+    f.apply(
+        &S::FighterStates(vec![
+            alive(5, 0, 6, 3),
+            FighterTurnState::Alive { id: -9, life: 25, ap: 6, mp: 3, cell: None, max_life: 100 },
+        ]),
+        0,
+    );
+    f.current = Some(5);
+    let mut game = GameState::new(1);
+
+    // the row ends at the timeline component, one step per portrait, in turn order
+    assert_eq!(timeline_place(1, 2), (727.0 - TIMELINE_STEP, 390.0));
+    assert_eq!(timeline_place(0, 2), (727.0 - 2.0 * TIMELINE_STEP, 390.0));
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    game.fight = Some(f.clone());
+    timeline(&mut c, &mut rec, &game, &f);
+    let bars: Vec<(f32, f32, [u8; 4])> = c
+        .items()
+        .iter()
+        .filter_map(|(_, d)| match d {
+            Drawing::Rect { x, height, color, .. } if TEAM_COLORS.contains(color) => Some((*x, *height, *color)),
+            _ => None,
+        })
+        .collect();
+    // the monster first (team 1, a quarter of its life), then me (team 0, full)
+    let (x0, _) = timeline_place(0, 2);
+    let (x1, _) = timeline_place(1, 2);
+    let full = TIMELINE_LIFE.3;
+    assert_eq!(
+        bars,
+        [(x0 + TIMELINE_LIFE.0, (full * 0.25).round(), TEAM_COLORS[1]), (x1 + TIMELINE_LIFE.0, full, TEAM_COLORS[0])]
+    );
+
+    // a dead fighter leaves the row; the other one takes the end of it
+    f.apply(&S::FighterStates(vec![alive(5, 0, 6, 3), FighterTurnState::Dead(-9)]), 0);
+    let mut c = Scene::new(742, 556, [0, 0, 0, 255]);
+    timeline(&mut c, &mut rec, &game, &f);
+    let xs: Vec<f32> = c
+        .items()
+        .iter()
+        .filter_map(|(_, d)| match d {
+            Drawing::Rect { x, color, .. } if TEAM_COLORS.contains(color) => Some(*x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(xs, [timeline_place(0, 1).0 + TIMELINE_LIFE.0]);
+    let _ = std::fs::remove_dir_all(&pack);
+}

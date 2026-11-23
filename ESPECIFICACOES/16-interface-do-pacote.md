@@ -86,6 +86,29 @@ da reserva some.
 quando só recebe a origem, girado para o alvo no quarto de volta mais próximo quando recebe ângulo. As partículas
 (clipes criados por código) não são executadas: só a animação raiz.
 
+Raiz de um quadro só (23/11/2026): mais da metade dos arquivos de efeito (151 de 273) tem a linha do tempo principal com
+um único quadro; quem anima são os clipes colocados nela, que no Flash têm a sua própria linha do tempo e continuam
+tocando. O conversor agora desenha essa raiz pelo tempo das peças de dentro (o maior número de quadros entre os clipes
+colocados, olhando também os clipes dentro deles, com teto de 240), e o `efeito.json` traz essa duração. No jogo nada
+muda: a folha passa a ter os quadros, e o efeito toca uma vez e acaba no último. Os que continuam com um quadro só (24)
+não têm clipe animado dentro, ou animam só por código (partículas).
+
+## 4b. Linha do tempo da luta
+
+A fila de turnos no canto de baixo à direita, sobre o mapa. O molde `UI_Timeline` só traz o componente (no canto, em
+727, 390), as setas de rolar e os números de volta; os retratos o original cria por código:
+
+- Um retrato por lutador vivo, na ordem dos turnos (`GTL`), lado a lado: cada um ocupa 34 pontos, e o último termina no
+  componente, então a fila cresce para a esquerda. Um lutador morto sai da fila e os outros andam.
+- O retrato é a arte `TimelineItem` (30 × 35): por dentro, a figura do lutador na animação parada de lado, espelhada e
+  a 80%, com os pés em (15, 32), recortada na área clara do retrato; na faixa da direita, a vida, como barra vertical
+  que cresce de baixo para cima na proporção vida ÷ vida máxima, na cor da equipe (vermelho para a primeira,
+  azul para a segunda).
+- O ponteiro (`TimelinePointer`, com a seta em cima) fica atrás do retrato de quem está jogando, emoldurando-o.
+- A conferir e a fazer: invocações (o original as põe menores, a 80%, dois pontos abaixo, ligadas ao dono por um fundo
+  próprio); o ponteiro deslizando de um retrato a outro; clique num retrato abrindo a ficha do lutador; passar o mouse
+  destacando o lutador no mapa; rolagem quando a fila não cabe.
+
 ## 5. Quadros para o autor (`client --shot`)
 
 `tela-entrada.png` (entrada pelo pacote, conta digitada), `tela-personagens.png` (um personagem com a figura do
@@ -149,6 +172,18 @@ A conferir: o seletor de classes da criação (carrossel com as ilustrações) e
 pacote, vale a lista de reserva; a ilustração de cada servidor não está no pacote; os botões de PvP e de montaria da barra aparecem por nível do personagem (hoje ficam escondidos); a faixa
 dos ovos da entrada depende das notícias; o efeito de feitiço cuja animação-raiz tem um quadro só precisa do executor
 das partes internas (não feito).
+
+### Cores das partes de um botão (abas)
+
+O fundo de um botão é feito de três partes (esquerda, meio e direita). Dentro de cada uma o original tem peças com
+nome (`bg`, `border` e outras) e pinta cada peça, inteira, com a cor do estilo do botão de mesmo nome: `bgcolor` e
+`bordercolor` com o botão solto, `bgdowncolor` e `borderdowncolor` com ele apertado; peça sem cor no estilo fica como
+foi desenhada. Na maioria dos fundos essas peças estão desenhadas em magenta, e a regra da cor-chave faz o mesmo
+papel. Nas abas (`ButtonTabUp`, `ButtonTabDown`) não: o fundo vem num degradê de laranja-escuro (vermelho três vezes o
+verde, sem azul, o tom cheio é `#993300`) e a borda em cinza `#cccccc`, porque a conversão achatou as peças com os
+nomes. Regra aplicada às artes de aba: o tom do fundo recebe a cor de fundo do estilo, com o mesmo sombreado; o cinza
+da borda recebe a cor de borda; o resto (o filete vermelho da beirada) fica como está. O certo a longo prazo é o
+conversor guardar as peças com nome como máscara.
 
 ## 7. Como se testa
 

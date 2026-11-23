@@ -715,6 +715,40 @@ pub const FRIENDS_WINDOW: ScreenTemplate = ScreenTemplate {
     }),
 };
 
+/// The guild (`UI_Guild`): its name, level and experience gauge on top, the tabs, and the members drawn in the box
+/// of the tab content (the original makes the member list at run time), with how many are connected under it. Only
+/// the members tab works; the emblem, the boosts, the tax collectors, the paddocks and the houses are not done.
+pub const GUILD_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Guild",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::Value(text::NAME), "Label#0"),
+        (Role::Value(text::LEVEL), "Label#1"),
+        (Role::Gauge(gauge::EXPERIENCE), "_pbXP"),
+        (Role::Value(text::COUNT), "Label#2"),
+        (Role::Tab(0), "_btnTabMembers"),
+        (Role::Tab(1), "_btnTabBoosts"),
+        (Role::Tab(2), "_btnTabTaxCollectors"),
+        (Role::Tab(3), "_btnTabMountParks"),
+        (Role::Tab(4), "_btnTabGuildHouses"),
+        (Role::ItemList(0), "Rectangle#0"),
+    ],
+    // the second content box is a key-colored piece the original paints by code; the first one, under it, holds the list
+    hidden: &["_eEmblem", "Rectangle#1", "clipe#0"],
+    labels: &[
+        ("Window#0", "GUILD", crate::texts::GUILD_TITLE),
+        ("_btnTabMembers", "GUILD_MEMBERS", crate::texts::GUILD_TITLE),
+        ("_btnTabBoosts", "GUILD_BOOSTS", crate::texts::GUILD_TITLE),
+        ("_btnTabTaxCollectors", "GUILD_TAXCOLLECTORS", crate::texts::GUILD_TITLE),
+        ("_btnTabMountParks", "MOUNT_PARK", crate::texts::GUILD_TITLE),
+        ("_btnTabGuildHouses", "HOUSES_WORD", crate::texts::GUILD_TITLE),
+    ],
+    rows: None,
+};
+
 /// Numbers of the marks of a row.
 pub mod mark {
     /// A quest in progress, a finished one, and the kinds not done yet (repeatable, of the account).
@@ -777,4 +811,5 @@ pub const WINDOWS: &[(crate::windows::Kind, &ScreenTemplate)] = &[
     (crate::windows::Kind::Craft, &CRAFT_WINDOW),
     (crate::windows::Kind::Quests, &QUESTS_WINDOW),
     (crate::windows::Kind::Friends, &FRIENDS_WINDOW),
+    (crate::windows::Kind::Guild, &GUILD_WINDOW),
 ];

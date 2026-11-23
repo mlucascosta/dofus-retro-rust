@@ -220,6 +220,8 @@ struct Pass<'a> {
     clip: Option<(f32, f32, f32, f32)>,
     /// Color the next art takes in its key-colored points (a skin painted by the component style).
     key: Option<u32>,
+    /// Colors (background, border) the next art takes in its drawn background and border (a tab skin).
+    tone: Option<(u32, u32)>,
     /// Font and size of the next texts (from the component style); the default when none.
     face: Option<(String, u16)>,
 }
@@ -368,6 +370,7 @@ impl Pass<'_> {
             p.tint = Some(*tint);
         }
         p.key = self.key;
+        p.tone = self.tone;
         self.push(Drawing::Piece(p));
         true
     }
@@ -416,6 +419,7 @@ impl Pass<'_> {
                 p.tint = Some(*tint);
             }
             p.key = self.key;
+            p.tone = self.tone;
             self.push(Drawing::Piece(p));
         }
         true
@@ -637,8 +641,17 @@ impl Pass<'_> {
                 // the style paints the key-colored points of the skin (white when the style has no color)
                 let paint = style.and_then(|s| rec.styles().color(s, if pressed { "bgdowncolor" } else { "bgcolor" }));
                 self.key = Some(paint.unwrap_or(0xFF_FF_FF));
+                // the tab skins have their background and border drawn, not in the key color: the style paints them
+                if skin.starts_with("ButtonTab") {
+                    let border = style
+                        .and_then(|s| rec.styles().color(s, if pressed { "borderdowncolor" } else { "bordercolor" }));
+                    if let (Some(bg), Some(border)) = (paint, border) {
+                        self.tone = Some((bg, border));
+                    }
+                }
                 let drawn = self.skin(rec, skin, rect, &f.tint);
                 self.key = None;
+                self.tone = None;
                 if !drawn {
                     let bg = style.and_then(|s| rec.styles().color(s, if pressed { "bgdowncolor" } else { "bgcolor" }));
                     self.rect(rect, rgba(bg.unwrap_or(0x8C_6A_3E), 1.0), &f.tint);
@@ -863,6 +876,7 @@ pub fn draw(
         level: 0,
         clip: None,
         key: None,
+        tone: None,
         face: None,
     };
     let frame = Frame { x: origin.0, y: origin.1, sx: 1.0, sy: 1.0, tint: ColorTransform::IDENTITY };
@@ -881,6 +895,7 @@ pub fn measure(rec: &mut Resources, name: &str, origin: (f32, f32), fills: &Fill
         level: 0,
         clip: None,
         key: None,
+        tone: None,
         face: None,
     };
     let frame = Frame { x: origin.0, y: origin.1, sx: 1.0, sy: 1.0, tint: ColorTransform::IDENTITY };
