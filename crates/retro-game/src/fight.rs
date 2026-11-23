@@ -70,6 +70,10 @@ pub struct FightState {
     /// Spells cast, as the server announced them (caster, spell, cell), last ones at the end.
     pub casts: Vec<(i64, u32, i32)>,
     pub duration_ms: Option<i64>,
+    /// Lasting effects on the fighters, as the server announced them: fighter, effect, the other fields.
+    pub effects_on: Vec<(i64, u32, Vec<String>)>,
+    /// Challenges of the fight: number and, once decided, whether it was met.
+    pub challenges: Vec<(u32, Option<bool>)>,
 }
 
 impl FightState {
@@ -87,6 +91,8 @@ impl FightState {
             selected_spell: None,
             casts: Vec::new(),
             duration_ms: None,
+            effects_on: Vec::new(),
+            challenges: Vec::new(),
         }
     }
 
@@ -153,6 +159,18 @@ impl FightState {
             }
             S::FightStarted => self.phase = FightPhase::Running,
             S::TurnOrder(v) => self.order = v.clone(),
+            S::FighterEffect { effect, fighter, fields } => {
+                self.effects_on.push((*fighter, *effect, fields.clone()));
+            }
+            S::ChallengeShown { challenge, .. } => {
+                if !self.challenges.iter().any(|(c, _)| c == challenge) {
+                    self.challenges.push((*challenge, None));
+                }
+            }
+            S::ChallengeResult { challenge, met } => match self.challenges.iter_mut().find(|(c, _)| c == challenge) {
+                Some(c) => c.1 = Some(*met),
+                None => self.challenges.push((*challenge, Some(*met))),
+            },
             S::TurnStarted { id, time_ms } => {
                 self.current = Some(*id);
                 self.turn_ends_ms = Some(now_ms + (*time_ms).max(0) as u64);

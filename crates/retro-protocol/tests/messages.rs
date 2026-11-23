@@ -117,7 +117,7 @@ fn server_map_and_movement() {
 
 #[test]
 fn unknown_stay_raw() {
-    for t in ["XYZ", "GAx7", "cC+*#$p%i:?!", "SLo+", "GDX1"] {
+    for t in ["XYZ", "GAx7", "Qz9", "SLo+", "GDX1"] {
         assert_eq!(server_back(t), S::Unknown(t.into()));
     }
 }
@@ -171,4 +171,46 @@ fn game_client() {
     assert_eq!(client_back("BD", n), C::Unknown("BD".into()));
     assert!(C::read("AAsó|8|0", n).is_err());
     assert!(C::read("AATeste|8|2|-1|-1|-1", n).is_err());
+}
+
+#[test]
+fn messages_seen_on_the_reference_server() {
+    // the emote mask comes as a signed 32-bit number
+    assert_eq!(server_back("eL-2147483648|0"), S::EmoteList { mask: 1 << 31, rest: "0".into() });
+    assert_eq!(server_back("eL5|0"), S::EmoteList { mask: 5, rest: "0".into() });
+    assert_eq!(server_back("GDO"), S::NoGroundObjects);
+    assert_eq!(server_back("cs<b>Bem-vindo</b>"), S::ServerNotice("<b>Bem-vindo</b>".into()));
+    assert_eq!(server_back("ILS2000"), S::LifeRegenInterval(2000));
+    assert_eq!(server_back("ILF1"), S::LifeRegained(1));
+    assert_eq!(server_back("cC+*#%!pi$:?^"), S::ChatChannels { on: true, channels: "*#%!pi$:?^".into() });
+    assert_eq!(server_back("cC-?"), S::ChatChannels { on: false, channels: "?".into() });
+    let policy = "<?xml version=\"1.0\"?><cross-domain-policy/>";
+    assert_eq!(server_back(policy), S::Policy(policy.into()));
+}
+
+#[test]
+fn more_messages_seen_on_the_reference_server() {
+    assert_eq!(server_back("AR6bk"), S::AccountRights("6bk".into()));
+    assert_eq!(server_back("FO+"), S::FriendNotices(true));
+    assert_eq!(server_back("FO-"), S::FriendNotices(false));
+    assert_eq!(server_back("Rx0"), S::MountExperienceShare(0));
+    assert_eq!(server_back("ZS0"), S::AlignmentSide(0));
+    assert_eq!(server_back("al|0;0|512;1|513;-1"), S::SubareaSides(vec![(0, 0), (512, 1), (513, -1)]));
+    assert_eq!(server_back("am512|1|1"), S::SubareaSide { subarea: 512, side: 1, n: 1 });
+    assert_eq!(server_back("am512|-1|0"), S::SubareaSide { subarea: 512, side: -1, n: 0 });
+    let gie = server_back("GIE101;2;1;;;;1;249");
+    assert_eq!(
+        gie,
+        S::FighterEffect {
+            effect: 101,
+            fighter: 2,
+            fields: ["1", "", "", "", "1", "249"].iter().map(|s| s.to_string()).collect()
+        }
+    );
+    assert_eq!(
+        server_back("Gd47;0;;106;0;106;0;"),
+        S::ChallengeShown { challenge: 47, rest: "0;;106;0;106;0;".into() }
+    );
+    assert_eq!(server_back("GdOK47"), S::ChallengeResult { challenge: 47, met: true });
+    assert_eq!(server_back("GdKO47"), S::ChallengeResult { challenge: 47, met: false });
 }

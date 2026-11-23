@@ -230,6 +230,7 @@ pub const HEADLESS_HELP: &str = "Uso: headless-client [opções]
   --pack PASTA            pacote de dados (mapas em claro) para buscar caminho; padrão: DOFUS_RETRO_DADOS
   --walk ALVO             depois de entrar, anda (pode repetir): CÉLULA (busca o caminho) ou
                           DIREÇÃO+CÉLULA como a sonda (ex.: b300); acompanha a troca de mapa
+  --fight                 depois de andar, entra numa luta contra um grupo de monstros do mapa e passa os turnos
   --time-per-cell MS      espera por célula antes de avisar o fim da ação (padrão 300)";
 
 pub fn probe_ok(step: &str) -> String {
@@ -342,6 +343,30 @@ pub const PROBE_PATH_NOT_COMPRESSED: &str = "caminho sem compressão";
 
 pub fn probe_path_refused(path: &str, from: i32) -> String {
     format!("o jogo recusou o caminho {path} a partir de {from} (GA;0)")
+}
+
+pub const PROBE_NO_MONSTERS: &str = "nenhum grupo de monstros alcançável neste mapa";
+pub const PROBE_FIGHT_STARTED: &str = "a luta começou";
+pub const PROBE_FIGHT_ON_THE_WAY: &str = "uma luta começou no caminho";
+
+pub fn probe_fight_joined(group: i64, cell: i32) -> String {
+    format!("entrou na luta contra o grupo {group} (célula {cell})")
+}
+
+pub fn probe_fight_over(my_turns: u32, ended: bool) -> String {
+    if ended {
+        format!("a luta acabou depois de {my_turns} turno(s) meu(s)")
+    } else {
+        format!("a luta não acabou no tempo; {my_turns} turno(s) meu(s)")
+    }
+}
+
+pub fn probe_unknown(head: &str, n: usize, sample: &str) -> String {
+    format!("  ??  mensagem não entendida: {head}... ({n}x), por exemplo: {sample}")
+}
+
+pub fn probe_already_there(cell: i32) -> String {
+    format!("já estava na célula {cell}; nada a andar")
 }
 
 pub fn probe_walked(from: i32, to: i32, path: &str, action: u32) -> String {
@@ -907,4 +932,19 @@ pub fn guild_member_state(level: Option<u32>, rank: Option<u32>, connected: bool
 pub fn guild_count(members: usize, connected: usize) -> String {
     let m = if members == 1 { "1 membro".to_owned() } else { format!("{members} membros") };
     format!("{m}, {connected} conectado{}", if connected == 1 { "" } else { "s" })
+}
+
+/// A text of the server with its simple HTML tags (`<font ...>`, `<b>`) taken out.
+pub fn without_tags(t: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in t.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }

@@ -111,3 +111,13 @@ fn tab_skins_take_the_style_colors_in_their_drawn_parts() {
         assert_eq!(paint_tone(c, colors), c);
     }
 }
+
+#[test]
+fn server_notices_go_to_the_chat_without_tags() {
+    use retro_game::state::GameState;
+    use retro_protocol::ServerMessage as S;
+    let mut game = GameState::new(1);
+    game.apply(&S::ServerNotice("<font color='#B9121B'>Servidor de teste</font>".into()));
+    game.show_notices();
+    assert_eq!(game.chat.last().map(|l| l.shown()), Some("Servidor de teste".to_owned()));
+}

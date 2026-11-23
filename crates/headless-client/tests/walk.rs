@@ -69,3 +69,28 @@ fn straight_step_like_probe_and_refusal() {
     assert_eq!(r.maps, vec![1001]);
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn walks_to_the_monster_group_and_fights() {
+    let pack = std::env::temp_dir().join(format!("sem-tela-luta-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let srv = FakeServer::start(WorldConfig { stroll: None, ..Default::default() }).unwrap();
+    let maps = synthetic::maps();
+    let east = *maps[0].exits.keys().max().unwrap();
+    let mut o = options(srv.login_port, &pack, vec![StepTarget::Cell(east as u16)]);
+    o.fight = true;
+    o.fight_time = Duration::from_secs(8);
+    let mut out = Vec::new();
+    let r = probe(&o, &mut out).unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
+    let text = String::from_utf8_lossy(&out);
+    let fight = r.fight.clone().expect("a fight");
+    assert!(text.contains("entrou na luta contra o grupo"), "{text}");
+    assert!(text.contains("a luta começou"), "{text}");
+    assert!(fight.my_turns >= 1, "{text}");
+    let received = srv.received();
+    assert!(received.iter().any(|l| l == "jogo:GR1"), "ready");
+    assert!(received.iter().any(|l| l == "jogo:Gt"), "passed a turn");
+    // the fake server speaks only what the client knows
+    assert!(r.unknown.is_empty(), "{:?}", r.unknown);
+    let _ = std::fs::remove_dir_all(&pack);
+}

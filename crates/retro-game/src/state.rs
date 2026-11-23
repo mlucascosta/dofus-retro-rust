@@ -227,6 +227,7 @@ impl GameState {
             }
         }
         match m {
+            S::ServerNotice(t) => self.infos.push(crate::texts::without_tags(t)),
             S::QuantityGained { actor, quantity } if Some(*actor) == self.me => {
                 self.infos.push(crate::texts::quantity_gained(*quantity));
             }

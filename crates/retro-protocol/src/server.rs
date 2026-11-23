@@ -424,6 +424,54 @@ pub enum ServerMessage {
     Chat(ChatMessage),
     /// `BN`: nothing (empty acknowledgement).
     Nothing,
+    /// `GDO` with nothing after it: no object on the ground of the map.
+    NoGroundObjects,
+    /// `cs<text>`: a message of the server to the player (may carry simple HTML).
+    ServerNotice(String),
+    /// `ILS<ms>`: how often the character regains life while standing (milliseconds).
+    LifeRegenInterval(u32),
+    /// `ILF<points>`: life regained.
+    LifeRegained(u32),
+    /// `cC+<channels>` / `cC-<channels>`: chat channels turned on or off (one character each).
+    ChatChannels {
+        on: bool,
+        channels: String,
+    },
+    /// The cross-domain policy text the server sends first on a connection (`<?xml ...`); nothing to do with it.
+    Policy(String),
+    /// `AR<rights>`: what the account may do (letters, as they came).
+    AccountRights(String),
+    /// `FO+` / `FO-`: whether the player is told when a friend connects.
+    FriendNotices(bool),
+    /// `Rx<percent>`: share of the experience that goes to the mount.
+    MountExperienceShare(u32),
+    /// `ZS<side>`: the alignment side of the character (0 neutral, 1 and 2 the two cities).
+    AlignmentSide(i32),
+    /// `al|<subarea>;<side>|...`: the side that holds each conquerable subarea.
+    SubareaSides(Vec<(u32, i32)>),
+    /// `am<subarea>|<side>|<n>`: one subarea changed side.
+    SubareaSide {
+        subarea: u32,
+        side: i32,
+        n: i32,
+    },
+    /// `GIE<effect>;<fighter>;...`: a lasting effect on a fighter (the values, text, turns left and spell follow, as
+    /// they came).
+    FighterEffect {
+        effect: u32,
+        fighter: i64,
+        fields: Vec<String>,
+    },
+    /// `Gd<challenge>;...`: a challenge of the fight is shown (the rest of its fields as they came).
+    ChallengeShown {
+        challenge: u32,
+        rest: String,
+    },
+    /// `GdOK<challenge>` / `GdKO<challenge>`: the challenge was met or lost.
+    ChallengeResult {
+        challenge: u32,
+        met: bool,
+    },
     /// `Im<code>[;params]`: info message by the text number in the lang (the first digit of the code is the kind; the
     /// params, separated by `~`, go into the text).
     Info {
@@ -483,7 +531,12 @@ impl ServerMessage {
             Some(M::Turned { actor: actor.parse().ok()?, direction: direction.parse().ok().filter(|d| *d < 8)? })
         } else if let Some(r) = t.strip_prefix("eL") {
             let (mask, rest) = r.split_once('|').unwrap_or((r, ""));
-            Some(M::EmoteList { mask: mask.parse().ok()?, rest: rest.to_owned() })
+            // the reference server writes the mask as a signed 32-bit number (all emotes: -2147483648 and the like)
+            let mask = match mask.parse::<u64>() {
+                Ok(m) => m,
+                Err(_) => u64::from(mask.parse::<i32>().ok()? as u32),
+            };
+            Some(M::EmoteList { mask, rest: rest.to_owned() })
         } else if let Some(r) = t.strip_prefix("PIK") {
             let (from, to) = r.split_once('|')?;
             Some(M::PartyInvited { from: from.to_owned(), to: to.to_owned() })
@@ -751,6 +804,10 @@ impl ServerMessage {
                 Some(v) if r.is_empty() || r.starts_with('|') => M::MapObjects(v),
                 _ => M::Unknown(t.to_owned()),
             }
+        } else if t == "GDO" {
+            M::NoGroundObjects
+        } else if t.starts_with("<?xml") {
+            M::Policy(t.to_owned())
         } else if let Some(r) = t.strip_prefix("GDO") {
             let mut cs = r.chars();
             let placed = match cs.next() {
@@ -779,6 +836,54 @@ impl ServerMessage {
             M::Chat(ChatMessage::read(r).ok_or_else(|| ProtocolError::malformed(t, "chat without id, name or text"))?)
         } else if t == "BN" {
             M::Nothing
+        } else if let Some(r) = t.strip_prefix("AR") {
+            M::AccountRights(r.to_owned())
+        } else if t == "FO+" || t == "FO-" {
+            M::FriendNotices(t == "FO+")
+        } else if let Some(r) = t.strip_prefix("Rx") {
+            M::MountExperienceShare(num(t, r, "share")?)
+        } else if let Some(r) = t.strip_prefix("ZS") {
+            M::AlignmentSide(num(t, r, "side")?)
+        } else if let Some(r) = t.strip_prefix("al|") {
+            let pairs: Option<Vec<(u32, i32)>> = r
+                .split('|')
+                .filter(|x| !x.is_empty())
+                .map(|x| {
+                    let (a, b) = x.split_once(';')?;
+                    Some((a.parse().ok()?, b.parse().ok()?))
+                })
+                .collect();
+            M::SubareaSides(pairs.ok_or_else(|| ProtocolError::malformed(t, "subarea without side"))?)
+        } else if let Some(r) = t.strip_prefix("am") {
+            let c: Vec<&str> = r.split('|').collect();
+            let field = |i: usize| c.get(i).copied().unwrap_or("");
+            M::SubareaSide {
+                subarea: num(t, field(0), "subarea")?,
+                side: num(t, field(1), "side")?,
+                n: num(t, field(2), "n")?,
+            }
+        } else if let Some(r) = t.strip_prefix("GIE") {
+            let mut c = r.split(';');
+            let effect = num(t, c.next().unwrap_or(""), "effect")?;
+            let fighter = num(t, c.next().unwrap_or(""), "fighter")?;
+            M::FighterEffect { effect, fighter, fields: c.map(str::to_owned).collect() }
+        } else if let Some(r) = t.strip_prefix("GdOK") {
+            M::ChallengeResult { challenge: num(t, r, "challenge")?, met: true }
+        } else if let Some(r) = t.strip_prefix("GdKO") {
+            M::ChallengeResult { challenge: num(t, r, "challenge")?, met: false }
+        } else if let Some(r) = t.strip_prefix("Gd") {
+            let (c, rest) = r.split_once(';').unwrap_or((r, ""));
+            M::ChallengeShown { challenge: num(t, c, "challenge")?, rest: rest.to_owned() }
+        } else if let Some(r) = t.strip_prefix("cs") {
+            M::ServerNotice(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("ILS") {
+            M::LifeRegenInterval(num(t, r, "interval")?)
+        } else if let Some(r) = t.strip_prefix("ILF") {
+            M::LifeRegained(num(t, r, "life")?)
+        } else if let Some(r) = t.strip_prefix("cC+") {
+            M::ChatChannels { on: true, channels: r.to_owned() }
+        } else if let Some(r) = t.strip_prefix("cC-") {
+            M::ChatChannels { on: false, channels: r.to_owned() }
         } else if let Some(r) = t.strip_prefix("Im") {
             match r.split_once(';') {
                 Some((c, p)) => M::Info { code: c.to_owned(), params: Some(p.to_owned()) },
@@ -928,6 +1033,31 @@ impl ServerMessage {
             }
             M::Chat(c) => c.write(),
             M::Nothing => "BN".to_owned(),
+            M::NoGroundObjects => "GDO".to_owned(),
+            M::ServerNotice(x) => format!("cs{x}"),
+            M::LifeRegenInterval(ms) => format!("ILS{ms}"),
+            M::LifeRegained(n) => format!("ILF{n}"),
+            M::ChatChannels { on, channels } => format!("cC{}{channels}", if *on { '+' } else { '-' }),
+            M::Policy(x) => x.clone(),
+            M::AccountRights(r) => format!("AR{r}"),
+            M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
+            M::MountExperienceShare(n) => format!("Rx{n}"),
+            M::AlignmentSide(s) => format!("ZS{s}"),
+            M::SubareaSides(v) => {
+                format!("al|{}", v.iter().map(|(a, s)| format!("{a};{s}")).collect::<Vec<_>>().join("|"))
+            }
+            M::SubareaSide { subarea, side, n } => format!("am{subarea}|{side}|{n}"),
+            M::FighterEffect { effect, fighter, fields } => {
+                let mut s = format!("GIE{effect};{fighter}");
+                for f in fields {
+                    s.push(';');
+                    s.push_str(f);
+                }
+                s
+            }
+            M::ChallengeShown { challenge, rest } if rest.is_empty() => format!("Gd{challenge}"),
+            M::ChallengeShown { challenge, rest } => format!("Gd{challenge};{rest}"),
+            M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
@@ -945,6 +1075,9 @@ impl ServerMessage {
             M::GuildKickRefused(r) => format!("gKE{r}"),
             M::EmoteUsed { actor, emote } => format!("eUK{actor}|{emote}"),
             M::Turned { actor, direction } => format!("eD{actor}|{direction}"),
+            M::EmoteList { mask, rest } if *mask >= 1 << 31 && *mask <= u64::from(u32::MAX) => {
+                format!("eL{}|{rest}", *mask as u32 as i32)
+            }
             M::EmoteList { mask, rest } => format!("eL{mask}|{rest}"),
             M::PartyInvited { from, to } => format!("PIK{from}|{to}"),
             M::PartyInviteRefused(r) => format!("PIE{r}"),

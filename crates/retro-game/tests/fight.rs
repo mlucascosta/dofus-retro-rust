@@ -196,3 +196,16 @@ fn the_timeline_lines_up_portraits_frames_the_current_one_and_shows_life() {
     assert_eq!(xs, [timeline_place(0, 1).0 + TIMELINE_LIFE.0]);
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn the_fight_keeps_effects_on_fighters_and_challenges() {
+    let (mut f, ..) = fight(3);
+    f.apply(&S::read("GIE101;-9;1;;;;1;249").unwrap(), 0);
+    assert_eq!(f.effects_on, [(-9, 101, ["1", "", "", "", "1", "249"].map(String::from).to_vec())]);
+    f.apply(&S::read("Gd47;0;;106;0;106;0;").unwrap(), 0);
+    f.apply(&S::read("Gd47;0;;106;0;106;0;").unwrap(), 0);
+    assert_eq!(f.challenges, [(47, None)]);
+    f.apply(&S::read("GdOK47").unwrap(), 0);
+    f.apply(&S::read("GdKO3").unwrap(), 0);
+    assert_eq!(f.challenges, [(47, Some(true)), (3, Some(false))]);
+}

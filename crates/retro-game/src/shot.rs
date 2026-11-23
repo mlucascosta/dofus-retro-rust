@@ -536,7 +536,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         .map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect())
         .unwrap_or_default();
     numbers.sort_unstable();
-    // prefer one whose root animation moves (a single-frame root only carries nested parts, not drawn yet)
+    // prefer one whose root animation moves
     let frames = |rec: &mut Resources, n: u32| {
         rec.sheet_at(&format!("feiticos/{n}")).map(|f| {
             let sheet = rec.sheet(f);
@@ -556,9 +556,24 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         .unwrap_or(0);
     game.effects.push(crate::effects::ActiveEffect::new(spell, anim, a, b, o.now_ms.saturating_sub(400)));
     out.push((format!("luta-{}-turno.png", o.map), draw(&ui, &game, rec)));
+    // an effect whose drawing lives in nested clips (the first one of the pack with a single-frame root before the
+    // conversion drew them over time), halfway through
+    let nested = if frames(rec, SPELL_FRAME_EFFECT).is_some() { SPELL_FRAME_EFFECT } else { anim };
+    let half_ms = rec.sheet_at(&format!("feiticos/{nested}")).map_or(0, |f| {
+        let sheet = rec.sheet(f);
+        let fps = if sheet.frames_per_second > 0.0 { sheet.frames_per_second } else { 12.0 };
+        let n = sheet.animations.first().map_or(1, |a| a.frames.len());
+        (n as f64 / fps * 500.0) as u64
+    });
+    game.effects.clear();
+    game.effects.push(crate::effects::ActiveEffect::new(spell, nested, a, b, o.now_ms.saturating_sub(half_ms)));
+    out.push((format!("luta-{}-feitico.png", o.map), draw(&ui, &game, rec)));
     out.extend(others);
     Ok(out)
 }
+
+/// Spell animation shown halfway in the spell frame (one drawn through its nested clips).
+const SPELL_FRAME_EFFECT: u32 = 1001;
 
 /// Level used when the pack lang has no spell levels: 3 AP, range 1 to 6, needs line of sight.
 fn fallback_level() -> SpellLevel {

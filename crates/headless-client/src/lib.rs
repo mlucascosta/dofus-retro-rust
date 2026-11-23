@@ -57,6 +57,10 @@ pub struct Options {
     pub time_per_cell: Duration,
     /// How long to wait, after the end of the action, for a map change.
     pub change_wait: Duration,
+    /// After the steps: walk onto a monster group of the map, be ready, pass the turns until the fight ends.
+    pub fight: bool,
+    /// Longest a fight may last before the probe gives up.
+    pub fight_time: Duration,
 }
 
 /// A step requested from the headless client.
@@ -100,6 +104,8 @@ impl Default for Options {
             targets: Vec::new(),
             time_per_cell: Duration::from_millis(300),
             change_wait: Duration::from_millis(1500),
+            fight: false,
+            fight_time: Duration::from_secs(240),
         }
     }
 }
@@ -158,13 +164,21 @@ pub struct Connection {
     pub recent: Vec<String>,
     /// Received messages that were not the expected ones, since the last time they were taken.
     pub seen: Vec<S>,
+    /// Messages the client does not understand, by their first letters: how many came and the first one, as it came.
+    pub unknown: std::collections::BTreeMap<String, (usize, String)>,
 }
 
 impl Connection {
     pub fn connect(address: SocketAddr, time: Duration) -> Result<Self, ClientError> {
         let stream = TcpStream::connect_timeout(&address, time)?;
         stream.set_nodelay(true)?;
-        Ok(Connection { stream, reader: FrameReader::new(Flow::FromServer), recent: Vec::new(), seen: Vec::new() })
+        Ok(Connection {
+            stream,
+            reader: FrameReader::new(Flow::FromServer),
+            recent: Vec::new(),
+            seen: Vec::new(),
+            unknown: Default::default(),
+        })
     }
 
     /// Sends the messages in a single packet (one line each).
@@ -186,6 +200,11 @@ impl Connection {
         loop {
             while let Some(t) = self.reader.next_message() {
                 let m = S::read_or_raw(&t);
+                if let S::Unknown(raw) = &m {
+                    let head: String = raw.chars().take_while(|c| c.is_ascii_alphabetic()).take(3).collect();
+                    let e = self.unknown.entry(head).or_insert_with(|| (0, raw.chars().take(120).collect()));
+                    e.0 += 1;
+                }
                 if accepted(&m) {
                     return Ok(m);
                 }
@@ -229,6 +248,18 @@ pub struct Report {
     pub maps: Vec<u32>,
     /// Cell where it ended.
     pub final_cell: Option<i32>,
+    /// Messages of the game server the client did not understand (first letters, count, the first one as it came).
+    pub unknown: Vec<(String, usize, String)>,
+    /// How the fight ended, when there was one: the turns it took and whether the result came.
+    pub fight: Option<FightReport>,
+}
+
+/// What the probe saw of a fight.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FightReport {
+    pub group: i64,
+    pub my_turns: u32,
+    pub ended: bool,
 }
 
 /// Runs the whole probe, writing each step to `out`.
@@ -384,6 +415,11 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
                     .ok_or_else(|| ClientError::Refused(texts::PROBE_BAD_DIRECTION.into()))?,
                 cell: CellId(cell),
             }]),
+            // already there: nothing to ask (the server drops the connection on an empty path)
+            StepTarget::Cell(c) if i32::from(c) == from => {
+                ok(&mut r, texts::probe_already_there(from));
+                continue;
+            }
             StepTarget::Cell(c) => {
                 let g = grid.as_ref().ok_or_else(|| ClientError::Map(texts::PROBE_NEEDS_CELLS.into()))?;
                 let cells = find_path(g, from, i32::from(c), &PathOptions::default())
@@ -392,6 +428,11 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
                     .ok_or_else(|| ClientError::Refused(texts::PROBE_PATH_NOT_COMPRESSED.into()))?
             }
         };
+        // a fight that started on the way ends the walk
+        if game.seen.iter().any(|m| matches!(m, S::FightJoined(_))) {
+            ok(&mut r, texts::PROBE_FIGHT_ON_THE_WAY.into());
+            break;
+        }
         game.send(&[C::RequestMove(path.clone())])?;
         let reply = game.wait_for("GA", time, |m| match m {
             S::Movement { actor, .. } => *actor == p.id.0,
@@ -413,7 +454,11 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
         game.send(&[C::ActionFinished(action)])?;
         my_cell = Some(end);
         ok(&mut r, texts::probe_walked(from, end, &path.to_string(), action));
-        match game.wait_for("GDM", o.change_wait, |m| matches!(m, S::MapData { .. })) {
+        match game.wait_for("GDM", o.change_wait, |m| matches!(m, S::MapData { .. } | S::FightJoined(_))) {
+            Ok(j @ S::FightJoined(_)) => {
+                // put back the fight start: the fight part reads it from what was seen
+                game.seen.push(j);
+            }
             Ok(S::MapData { map: new_map, data, .. }) => {
                 game.seen.clear();
                 game.send(&[C::RequestMapContent])?;
@@ -431,8 +476,103 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
             Err(e) => return Err(e),
         }
     }
+    // ----- a fight against a monster group of the map -----
+    if o.fight {
+        // a fight may already have started on the way (an aggressive group, a scripted cell)
+        let mut group = 0;
+        if !game.seen.iter().any(|m| matches!(m, S::FightJoined(_))) {
+            let groups = monster_groups(&game.seen);
+            let from = my_cell.ok_or_else(|| ClientError::Refused(texts::PROBE_UNKNOWN_CELL.into()))?;
+            let g = grid.as_ref().ok_or_else(|| ClientError::Map(texts::PROBE_NEEDS_CELLS.into()))?;
+            let Some((id, cell, path)) = groups.iter().find_map(|(id, cell)| {
+                let cells = find_path(g, from, *cell, &PathOptions::default())?;
+                Some((*id, *cell, compress(g, from, &cells, false)?))
+            }) else {
+                return Err(ClientError::Refused(texts::PROBE_NO_MONSTERS.into()));
+            };
+            group = id;
+            game.send(&[C::RequestMove(path)])?;
+            let reply = game.wait_for("GA", time, |m| match m {
+                S::Movement { actor, .. } => *actor == p.id.0,
+                S::ActionRefused => true,
+                _ => false,
+            })?;
+            if let S::Movement { action, .. } = reply {
+                std::thread::sleep(o.time_per_cell * g.distance(from, cell).max(1) as u32);
+                game.send(&[C::ActionFinished(action)])?;
+            }
+            game.wait_for("GJK", long, |m| matches!(m, S::FightJoined(_)))?;
+            ok(&mut r, texts::probe_fight_joined(group, cell));
+        } else {
+            ok(&mut r, texts::PROBE_FIGHT_ON_THE_WAY.into());
+        }
+        if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
+            game.wait_for("GP", time, |m| matches!(m, S::FightPlaces(_)))?;
+        }
+        game.send(&[C::Ready(true)])?;
+        game.wait_for("GS", long, |m| matches!(m, S::FightStarted))?;
+        ok(&mut r, texts::PROBE_FIGHT_STARTED.into());
+        let mut report = FightReport { group, ..Default::default() };
+        let end = Instant::now() + o.fight_time;
+        while Instant::now() < end {
+            let m = match game.wait_for("GE", end.saturating_duration_since(Instant::now()), |_| true) {
+                Ok(m) => m,
+                Err(ClientError::TimedOut { .. }) => break,
+                Err(e) => return Err(e),
+            };
+            match m {
+                S::TurnStarted { id, .. } if id == p.id.0 => {
+                    report.my_turns += 1;
+                    std::thread::sleep(Duration::from_millis(300));
+                    game.send(&[C::PassTurn])?;
+                }
+                // the moves and actions of the fight are acknowledged once seen, like the client does after the
+                // animation
+                S::Movement { action, .. } => game.send(&[C::ActionFinished(action)])?,
+                S::GameAction { action: Some(a), .. } if a > 0 => game.send(&[C::ActionFinished(a)])?,
+                S::FightEnded { .. } => {
+                    report.ended = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        ok(&mut r, texts::probe_fight_over(report.my_turns, report.ended));
+        r.fight = Some(report);
+    }
     r.final_cell = my_cell;
+    let mut unknown: Vec<(String, usize, String)> = login.unknown.into_iter().map(|(k, (n, s))| (k, n, s)).collect();
+    for (k, (n, sample)) in game.unknown {
+        match unknown.iter_mut().find(|(x, ..)| *x == k) {
+            Some(e) => e.1 += n,
+            None => unknown.push((k, n, sample)),
+        }
+    }
+    r.unknown = unknown;
     Ok(r)
+}
+
+/// Monster groups standing on the map, by the actor messages seen (the last word of each actor wins).
+pub fn monster_groups(seen: &[S]) -> Vec<(i64, i32)> {
+    let mut v: Vec<(i64, i32)> = Vec::new();
+    for m in seen {
+        let S::MapActors(changes) = m else { continue };
+        for c in changes {
+            match c {
+                ActorChange::Enter(a) | ActorChange::Change(a) => {
+                    if let (Some(retro_protocol::map::ActorKind::MonsterGroup), Some(id), Some(cell)) =
+                        (a.kind(), a.id(), a.cell())
+                    {
+                        v.retain(|(x, _)| *x != id);
+                        v.push((id, i32::from(cell.0)));
+                    }
+                }
+                ActorChange::Leave(id) => v.retain(|(x, _)| x != id),
+                ActorChange::Raw(_) => {}
+            }
+        }
+    }
+    v
 }
 
 /// The cell of actor `id` in its last entry in the actor messages.

@@ -34,6 +34,7 @@ fn read_options() -> Result<Options, String> {
             "--use-login-host" => o.use_login_host = true,
             "--pack" => o.pack = Some(value()?.into()),
             "--walk" => o.targets.push(StepTarget::read(&value()?).ok_or(texts::INVALID_TARGET)?),
+            "--fight" => o.fight = true,
             "--time-per-cell" => {
                 o.time_per_cell = Duration::from_millis(value()?.parse().map_err(|_| texts::INVALID_TIME)?)
             }
@@ -58,6 +59,9 @@ fn main() -> ExitCode {
     let mut out = std::io::stdout();
     match probe(&o, &mut out) {
         Ok(r) => {
+            for (head, n, sample) in &r.unknown {
+                println!("{}", texts::probe_unknown(head, *n, sample));
+            }
             println!("{}", texts::probe_passed(r.steps.len()));
             ExitCode::SUCCESS
         }
