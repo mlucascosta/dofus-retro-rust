@@ -104,6 +104,13 @@ impl Actor {
         let number = t.split(',').next()?.trim().parse().ok()?;
         Some(ActorKind::from_number(number))
     }
+    /// The extra clip drawn over an NPC (quest marks), if any: the field after the accessories.
+    pub fn extra_clip(&self) -> Option<u32> {
+        if self.kind() != Some(ActorKind::Npc) {
+            return None;
+        }
+        field::<i64>(&self.fields, 12).and_then(|c| u32::try_from(c).ok())
+    }
     /// Actor sprites. Character and NPC have one (the character may carry a pet after the comma); a monster group has
     /// one per monster.
     pub fn sprites(&self) -> Vec<ScaledSprite> {

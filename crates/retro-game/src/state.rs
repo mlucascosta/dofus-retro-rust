@@ -113,6 +113,9 @@ pub struct GameState {
     pub dialog: Option<crate::dialog::Dialog>,
     /// Kind of each item model, from the items lang (filled on map load; tests set it): it says where an item is worn.
     pub item_kinds: BTreeMap<u32, u32>,
+    /// Templates of the server notices (`Im`), by lang key: information, error and PvP texts. Filled on the first
+    /// clock step (tests may set it).
+    pub notice_texts: BTreeMap<String, String>,
     /// Level of the selected character.
     pub level: u32,
     pub shown_path: Vec<i32>,
@@ -120,6 +123,8 @@ pub struct GameState {
     pub sound: SoundDirector,
     /// The fight the character is in (C19), from `GJK` until the next map load after the end.
     pub fight: Option<FightState>,
+    /// The last fight that ended, as it was when the map came back (who fell, my life).
+    pub last_fight: Option<FightState>,
     /// Levels of my spells, as the lang gives them for the learned level (filled on map load; tests set it).
     pub spell_levels: BTreeMap<u32, SpellLevel>,
     /// Spell effects playing on the map (cast in a fight), see [`crate::effects`].
@@ -166,11 +171,13 @@ impl GameState {
             npc_actions: BTreeMap::new(),
             dialog: None,
             item_kinds: BTreeMap::new(),
+            notice_texts: BTreeMap::new(),
             level: 0,
             shown_path: Vec::new(),
             seed,
             sound: SoundDirector::new(seed),
             fight: None,
+            last_fight: None,
             spell_levels: BTreeMap::new(),
             effects: Vec::new(),
             my_movement: None,
@@ -200,6 +207,10 @@ impl GameState {
                 }
             }
             f.apply(m, self.now_ms);
+            // after the end of my fight the server waits for the game to be created again before it sends the map
+            if let S::FightEnded { .. } = m {
+                out.push(Output::Send(C::CreateGame(1)));
+            }
         }
         if let S::GameAction { kind, fields, .. } = m {
             if let Some(retro_protocol::fight::FightAction::SpellCast { caster, spell, cell, animation, .. }) =
@@ -446,6 +457,15 @@ impl GameState {
                 }
             }
             S::DialogEnded | S::DialogRefused => self.dialog = None,
+            S::LevelUp(level) => {
+                self.level = *level;
+                self.infos.push(crate::texts::level_up(&self.notice_texts, *level));
+            }
+            S::NpcExtraClip { clip, actor } => {
+                if let Some(a) = self.actors.get_mut(actor) {
+                    a.extra_clip = *clip;
+                }
+            }
             S::ItemsAdded(v) | S::ItemsChanged(v) => {
                 for i in v {
                     self.items.insert(i.id, i.clone());
@@ -519,7 +539,7 @@ impl GameState {
             }
             S::Chat(c) => self.chat.push(ChatLine { name: c.name.clone(), text: c.text.clone() }),
             S::Info { code, params } => {
-                self.infos.push(format!("{code}{}", params.as_deref().map(|p| format!(" ({p})")).unwrap_or_default()))
+                self.infos.push(crate::texts::server_notice(&self.notice_texts, code, params.as_deref()))
             }
             S::Stats(a) => self.stats = Some(a.clone()),
             S::Spells(f) => self.spells = f.clone(),
@@ -561,7 +581,7 @@ impl GameState {
             self.npc_actions = rec.lang.npcs.npcs.iter().map(|(id, n)| (*id, n.actions.clone())).collect();
         }
         if self.fight.as_ref().is_some_and(|f| f.phase == FightPhase::Ended) {
-            self.fight = None;
+            self.last_fight = self.fight.take();
         }
         for s in &self.spells {
             if let Some(l) = rec.lang.spells.get(&s.id).and_then(|x| x.level(s.level)) {
@@ -579,6 +599,18 @@ impl GameState {
     /// Advances the clock to `now_ms`: movements, animations, sound events and the end notice of my movement.
     pub fn advance(&mut self, rec: &mut Resources, now_ms: u64) -> Vec<Output> {
         self.now_ms = now_ms.max(self.now_ms);
+        if self.notice_texts.is_empty() {
+            self.notice_texts = rec
+                .lang
+                .texts
+                .iter()
+                .filter(|(k, _)| {
+                    crate::texts::NOTICE_KINDS.iter().any(|p| k.starts_with(p))
+                        || crate::texts::NOTICE_KEYS.contains(&k.as_str())
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+        }
         self.show_notices();
         let mut out = crate::effects::advance(&mut self.effects, rec, &mut self.sound, self.now_ms);
         let Some(map) = &self.map else { return out };
@@ -687,6 +719,24 @@ impl GameState {
             let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
             self.shown_path = steps;
             self.pending_skill = Some((target.0, skill));
+            return vec![Output::Send(C::RequestMove(path))];
+        }
+        // a click on a monster group walks to it (on its cell, or next to it when its cell cannot be reached); the
+        // server starts the fight when the character gets there
+        let group = self
+            .actors
+            .values()
+            .any(|a| a.kind == Some(retro_protocol::map::ActorKind::MonsterGroup) && a.cell == cell);
+        if group {
+            let best = std::iter::once(cell)
+                .chain((0..map.grid.cells.len() as i32).filter(|c| map.grid.distance(*c, cell) == 1))
+                .filter(|c| *c == from || map.grid.walkable(*c, false))
+                .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
+                .filter(|p| !p.is_empty())
+                .min_by_key(Vec::len);
+            let Some(steps) = best else { return vec![] };
+            let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
+            self.shown_path = steps;
             return vec![Output::Send(C::RequestMove(path))];
         }
         let Some(cell) = find_path(&map.grid, from, cell, &PathOptions::default()) else { return vec![] };

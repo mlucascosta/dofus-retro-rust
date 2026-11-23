@@ -7,6 +7,8 @@
 
 pub mod app;
 pub mod net;
+pub mod record;
+pub mod script;
 
 #[cfg(feature = "sound")]
 pub mod audio;

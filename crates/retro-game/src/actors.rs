@@ -93,6 +93,8 @@ pub struct MapActor {
     pub movement: Option<ActiveMove>,
     pub action: String,
     pub animator: Animator,
+    /// Extra clip over an NPC (quest marks; `GM` field and `GX`).
+    pub extra_clip: Option<u32>,
 }
 
 impl MapActor {
@@ -123,6 +125,7 @@ impl MapActor {
             movement: None,
             action: "static".into(),
             animator: Animator::new(now_ms, true),
+            extra_clip: a.extra_clip(),
         })
     }
 

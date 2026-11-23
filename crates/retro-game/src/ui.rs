@@ -865,7 +865,12 @@ impl Ui {
                     self.screen = Screen::Queue;
                 }
             }
-            S::ServerStatuses(v) => self.servers = v.clone(),
+            S::ServerStatuses(v) => {
+                // the screen has few slots: the servers that are up come first (stable), so they are seen and the
+                // default choice is one that accepts the entry
+                self.servers = v.clone();
+                self.servers.sort_by_key(|s| s.state != 1);
+            }
             S::AccountAccepted { .. } => out.push(Request::Send(C::RequestServers)),
             S::AccountServers { .. } => {
                 self.screen = Screen::Servers;

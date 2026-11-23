@@ -756,8 +756,11 @@ impl Pass<'_> {
                     }
                     if let Fill::Lines { lines, selected } = x {
                         let sel = style.and_then(|s| rec.styles().color(s, "cellselectedcolor")).unwrap_or(0xE6_C8_8C);
-                        for (i, l) in lines.iter().enumerate() {
-                            let y = rect.1 + i as f32 * row;
+                        // a chat area keeps the newest lines in view: the oldest that do not fit scroll out
+                        let fit = ((rect.3 + 0.5) / row.max(1.0)).floor() as usize;
+                        let skip = if c.kind == "ChatArea" { lines.len().saturating_sub(fit) } else { 0 };
+                        for (i, l) in lines.iter().enumerate().skip(skip) {
+                            let y = rect.1 + (i - skip) as f32 * row;
                             if y + row > rect.1 + rect.3 + 0.5 {
                                 break;
                             }

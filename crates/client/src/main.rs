@@ -22,6 +22,12 @@ struct Options {
     synthetic: bool,
     headless: Option<f64>,
     capture: Option<PathBuf>,
+    record: Option<PathBuf>,
+    enter: bool,
+    script: Option<String>,
+    character: Option<String>,
+    from: usize,
+    every_ms: u64,
     shot: Option<PathBuf>,
     shot_options: retro_game::shot::ShotOptions,
 }
@@ -37,6 +43,12 @@ fn read_options() -> Result<Options, String> {
         synthetic: false,
         headless: None,
         capture: None,
+        record: None,
+        enter: false,
+        script: None,
+        character: None,
+        from: 1,
+        every_ms: 1000,
         shot: None,
         shot_options: retro_game::shot::ShotOptions { map: 0, cell: None, sprite: None, fight: false, now_ms: 0 },
     };
@@ -53,6 +65,12 @@ fn read_options() -> Result<Options, String> {
             "--synthetic" => o.synthetic = true,
             "--headless" => o.headless = Some(value()?.parse().map_err(|_| texts::INVALID_SECONDS)?),
             "--capture" => o.capture = Some(value()?.into()),
+            "--enter" => o.enter = true,
+            "--script" => o.script = Some(value()?),
+            "--character" => o.character = Some(value()?),
+            "--from" => o.from = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
+            "--record" => o.record = Some(value()?.into()),
+            "--every" => o.every_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--shot" => o.shot = Some(value()?.into()),
             "--map" => o.shot_options.map = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--cell" => o.shot_options.cell = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
@@ -169,12 +187,69 @@ fn main() -> ExitCode {
     app.ui.account = o.account.clone();
     app.ui.password = o.password.clone();
     app.ui.preferred_server = o.server.map(retro_protocol::ids::ServerId);
+    if let Some(name) = &o.character {
+        app.ui.new_name = name.clone();
+    }
 
     if let Some(secs) = o.headless {
         let start = Instant::now();
+        let mut recorder = o.record.as_deref().map(|f| client::record::Recorder::new(f, o.every_ms));
+        let mut confirmed = None;
+        let mut script = match o.script.as_deref() {
+            None => None,
+            Some("tutorial") => {
+                let mut s = client::script::Script::new(client::script::tutorial_start());
+                s.start_at(o.from);
+                Some(s)
+            }
+            Some(other) => {
+                eprintln!("{}", texts::unknown_script(other));
+                return ExitCode::from(2);
+            }
+        };
+        let mut outcome = client::script::Outcome::Running;
         while start.elapsed().as_secs_f64() < secs {
-            app.step(start.elapsed().as_millis() as u64);
+            let now = start.elapsed().as_millis() as u64;
+            app.step(now);
+            // confirms on entering an entry screen and again every 3 s while still there (server still starting)
+            let again = confirmed.is_none_or(|(s, at)| s != app.ui.screen || now >= at + 3000);
+            if o.enter && again && client::record::enters(app.ui.screen) {
+                confirmed = Some((app.ui.screen, now));
+                app.event(retro_game::ui::Event::Confirm);
+            }
+            if let Some(r) = &mut recorder {
+                if let Err(e) = r.tick(&mut app, now) {
+                    eprintln!("{}", texts::capture_error(&e));
+                    return ExitCode::from(1);
+                }
+            }
+            if let Some(s) = &mut script {
+                if app.ui.screen == retro_game::ui::Screen::Game {
+                    outcome = s.tick(&mut app, now);
+                    if outcome != client::script::Outcome::Running {
+                        break;
+                    }
+                }
+            }
             std::thread::sleep(Duration::from_millis(16));
+        }
+        if let Some(s) = &script {
+            for line in &s.log {
+                println!("{line}");
+            }
+            println!("{}", texts::script_outcome(&format!("{outcome:?}")));
+        }
+        for (prefix, (count, sample)) in &app.unknown {
+            println!("{}", texts::probe_unknown(prefix, *count, sample));
+        }
+        if let Some(r) = &mut recorder {
+            let step = format!("{}-fim", client::record::step_name(&app));
+            if let Err(e) = r.write(&mut app, &step) {
+                eprintln!("{}", texts::capture_error(&e));
+                return ExitCode::from(1);
+            }
+            let folder = o.record.as_ref().map(|f| f.display().to_string()).unwrap_or_default();
+            println!("{}", texts::frames_recorded(r.written.len(), &folder));
         }
         if let Some(file) = &o.capture {
             let img = app.frame().clone();

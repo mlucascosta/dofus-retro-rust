@@ -40,7 +40,14 @@ pub struct App {
     compositor: CpuCompositor,
     /// Original client folder (with `data/maps`), to open maps the data pack does not have.
     pub client_dir: Option<std::path::PathBuf>,
+    /// Server messages the core did not understand: by their first two letters, how many and one sample.
+    pub unknown: std::collections::BTreeMap<String, (usize, String)>,
+    /// Every message sent and received, in order (`>` sent, `<` received), up to [`TRAFFIC_LIMIT`] lines.
+    pub traffic: Vec<String>,
 }
+
+/// Most lines kept in [`App::traffic`].
+pub const TRAFFIC_LIMIT: usize = 100_000;
 
 impl App {
     pub fn new(resources: Option<Resources>, login: String, player: Box<dyn SoundPlayer>) -> Self {
@@ -54,6 +61,8 @@ impl App {
             connection: None,
             compositor: CpuCompositor::default(),
             client_dir: None,
+            unknown: std::collections::BTreeMap::new(),
+            traffic: Vec::new(),
         }
     }
 
@@ -76,6 +85,9 @@ impl App {
                     self.connect(&format!("{host}:{port}"));
                 }
                 Request::Send(m) => {
+                    if self.traffic.len() < TRAFFIC_LIMIT {
+                        self.traffic.push(format!("> {}", m.write()));
+                    }
                     if let Some(c) = &mut self.connection {
                         if let Err(e) = c.send(&m) {
                             self.notify(texts::network_error(&e));
@@ -137,6 +149,13 @@ impl App {
         for x in arrivals {
             match x {
                 Incoming::Message(m) => {
+                    if self.traffic.len() < TRAFFIC_LIMIT {
+                        self.traffic.push(format!("< {}", m.write()));
+                    }
+                    if let retro_protocol::ServerMessage::Unknown(t) = &m {
+                        let e = self.unknown.entry(t.chars().take(2).collect()).or_insert((0, t.clone()));
+                        e.0 += 1;
+                    }
                     let p = self.ui.message(&m, &mut self.game);
                     self.run(p);
                 }

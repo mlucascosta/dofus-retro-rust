@@ -147,12 +147,30 @@ pub const CLIENT_HELP: &str = "Uso: client [opções]
   --synthetic           mundo sintético: pacote inventado e servidor falso dentro do programa
   --headless SEG        roda sem janela por SEG segundos (prova de fumaça)
   --capture ARQ.png     com --headless, grava o último quadro
+  --enter              com --headless, confirma sozinho a entrada, o servidor e o personagem
+  --script tutorial     com --headless, joga o começo do tutorial (saídas até o primeiro NPC, diálogo e missão)
+  --character NOME      personagem escolhido na lista (padrão: o primeiro)
+  --from N              com --script, começa no passo N (o personagem já fez os anteriores)
+  --record PASTA        com --headless, grava em PASTA um quadro PNG a cada passo (tela, mapa, diálogo, luta)
+    --every MS          e também a cada MS milissegundos (padrão 1000; 0 = só a cada passo)
   --shot PASTA          sem servidor e sem janela: grava em PASTA o quadro de um mapa do pacote
     --map N             mapa (obrigatório com --shot)
     --cell N            célula do personagem (padrão: a andável mais perto do meio)
     --sprite N          figura do personagem (padrão: 80, se o pacote tiver)
     --fight             grava também dois quadros de luta: posicionamento e um turno com o alcance
     --time MS           instante do relógio do quadro (animados andam com ele; padrão 0)";
+
+pub fn unknown_script(name: &str) -> String {
+    format!("roteiro desconhecido: {name} (há: tutorial)")
+}
+
+pub fn script_outcome(outcome: &str) -> String {
+    format!("roteiro: {outcome}")
+}
+
+pub fn frames_recorded(count: usize, folder: &str) -> String {
+    format!("{count} quadros gravados em {folder}")
+}
 
 pub fn option_needs_value(option: &str) -> String {
     format!("{option} precisa de valor")
@@ -947,6 +965,73 @@ pub fn guild_count(members: usize, connected: usize) -> String {
 }
 
 /// A text of the server with its simple HTML tags (`<font ...>`, `<b>`) taken out.
+/// Lang key prefixes of the server notices, by the first digit of the code: 0 information, 1 error, 2 PvP.
+pub const NOTICE_KINDS: [&str; 3] = ["INFOS_", "ERROR_", "PVP_"];
+
+/// Other lang texts the game state keeps with the notices (it has no lang of its own).
+pub const NOTICE_KEYS: [&str; 2] = ["NEW_LEVEL", "NEW_JOB_LEVEL"];
+
+/// The notice of a new level: the lang text with the level in it, in one line; without it, a short one.
+pub fn level_up(templates: &std::collections::BTreeMap<String, String>, level: u32) -> String {
+    match templates.get("NEW_LEVEL") {
+        Some(t) => without_tags(&t.replace("%1", &level.to_string())).split_whitespace().collect::<Vec<_>>().join(" "),
+        None => format!("Nível {level}."),
+    }
+}
+
+/// The text of a server notice (`Im<kind><number>;<p1>~<p2>...`): the lang template with `%1`, `%2`... replaced by the
+/// params and the markup removed. Without a template (or with an unknown kind), the raw code and params.
+pub fn server_notice(
+    templates: &std::collections::BTreeMap<String, String>,
+    code: &str,
+    params: Option<&str>,
+) -> String {
+    let raw = || format!("{code}{}", params.map(|p| format!(" ({p})")).unwrap_or_default());
+    let mut chars = code.chars();
+    let Some(kind) = chars.next().and_then(|c| c.to_digit(10)).and_then(|d| NOTICE_KINDS.get(d as usize)) else {
+        return raw();
+    };
+    let Ok(number) = chars.as_str().parse::<u32>() else { return raw() };
+    let Some(t) = templates.get(&format!("{kind}{number}")) else { return raw() };
+    let values: Vec<&str> = params.map(|p| p.split('~').collect()).unwrap_or_default();
+    let mut text = t.clone();
+    // from the highest so that %1 does not eat the start of %10
+    for (i, v) in values.iter().enumerate().rev() {
+        text = text.replace(&format!("%{}", i + 1), v);
+    }
+    // the number the text speaks of decides singular or plural (the first param that is a number)
+    let plural = values.iter().find_map(|v| v.trim().parse::<i64>().ok()).is_some_and(|n| n != 1);
+    let text = lang_marks(&text, plural);
+    // one chat line: the line breaks of the template become spaces
+    without_tags(&text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Resolves the marks of a lang text: `{~p<x>}` gives `x` in the plural, `{~s<x>}` in the singular; `{~f<x>}`
+/// (feminine) is dropped, since the text does not say; any other mark gives its content.
+pub fn lang_marks(t: &str, plural: bool) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find("{~") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        let mut c = after[..end].chars();
+        match c.next() {
+            Some('p') if plural => out.push_str(c.as_str()),
+            Some('s') if !plural => out.push_str(c.as_str()),
+            Some('p' | 's' | 'f') | None => {}
+            Some(_) => out.push_str(c.as_str()),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn without_tags(t: &str) -> String {
     let mut out = String::new();
     let mut inside = false;

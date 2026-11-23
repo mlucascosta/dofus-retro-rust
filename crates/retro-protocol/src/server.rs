@@ -441,6 +441,8 @@ pub enum ServerMessage {
     Policy(String),
     /// `AR<rights>`: what the account may do (letters, as they came).
     AccountRights(String),
+    /// `AN<level>`: the character went up to this level.
+    LevelUp(u32),
     /// `FO+` / `FO-`: whether the player is told when a friend connects.
     FriendNotices(bool),
     /// `Rx<percent>`: share of the experience that goes to the mount.
@@ -466,6 +468,11 @@ pub enum ServerMessage {
     ChallengeShown {
         challenge: u32,
         rest: String,
+    },
+    /// `GX<clip>|<actor>`: the extra clip drawn over an NPC changes (the quest marks); `-` removes it.
+    NpcExtraClip {
+        clip: Option<u32>,
+        actor: i64,
     },
     /// `Gf<fighter>|<cell>`: the cell of a fighter is pointed out (the target of a challenge, a fighter clicked).
     FighterPointed {
@@ -843,6 +850,8 @@ impl ServerMessage {
             M::Nothing
         } else if let Some(r) = t.strip_prefix("AR") {
             M::AccountRights(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("AN") {
+            M::LevelUp(num(t, r, "level")?)
         } else if t == "FO+" || t == "FO-" {
             M::FriendNotices(t == "FO+")
         } else if let Some(r) = t.strip_prefix("Rx") {
@@ -872,6 +881,10 @@ impl ServerMessage {
             let effect = num(t, c.next().unwrap_or(""), "effect")?;
             let fighter = num(t, c.next().unwrap_or(""), "fighter")?;
             M::FighterEffect { effect, fighter, fields: c.map(str::to_owned).collect() }
+        } else if let Some(r) = t.strip_prefix("GX") {
+            let (c, a) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "GX without actor"))?;
+            let clip = if c == "-" { None } else { Some(num(t, c, "clip")?) };
+            M::NpcExtraClip { clip, actor: num(t, a, "actor")? }
         } else if let Some(r) = t.strip_prefix("Gf") {
             let (f, c) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "Gf without cell"))?;
             M::FighterPointed { fighter: num(t, f, "fighter")?, cell: num(t, c, "cell")? }
@@ -1048,6 +1061,7 @@ impl ServerMessage {
             M::ChatChannels { on, channels } => format!("cC{}{channels}", if *on { '+' } else { '-' }),
             M::Policy(x) => x.clone(),
             M::AccountRights(r) => format!("AR{r}"),
+            M::LevelUp(l) => format!("AN{l}"),
             M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
             M::MountExperienceShare(n) => format!("Rx{n}"),
             M::AlignmentSide(s) => format!("ZS{s}"),
@@ -1066,6 +1080,9 @@ impl ServerMessage {
             M::ChallengeShown { challenge, rest } if rest.is_empty() => format!("Gd{challenge}"),
             M::ChallengeShown { challenge, rest } => format!("Gd{challenge};{rest}"),
             M::FighterPointed { fighter, cell } => format!("Gf{fighter}|{cell}"),
+            M::NpcExtraClip { clip, actor } => {
+                format!("GX{}|{actor}", clip.map_or_else(|| "-".to_owned(), |c| c.to_string()))
+            }
             M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),

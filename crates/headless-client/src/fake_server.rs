@@ -1255,9 +1255,9 @@ fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, ms
                 if f.monster_life == 0 {
                     p.sends(&turn_states(f, me));
                     p.sends(&S::FightEnded { duration_ms: Some(1000), raw: format!("1000|{me}|0|2;{me};1;0") });
-                    // after the fight the character goes back to its map cell (the map is sent again)
+                    // like the reference server, the map comes back only when the client creates the game again
+                    // (`GC`) after the end
                     s.fight = None;
-                    p.sends(&map_data(map));
                 }
             }
         }
