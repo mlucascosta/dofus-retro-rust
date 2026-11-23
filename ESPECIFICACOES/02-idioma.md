@@ -98,3 +98,10 @@ reais (atrás de `DOFUS_RETRO_IDIOMA`, teste `typed_lang`): as contagens de mapa
 itens e feitiços batem com o dossiê; 9.569 níveis de feitiço lidos, nenhum pulado; 1.553 monstros (7.909 graus), 78
 raças, 20 super-raças, 1.191 não jogáveis e 8 ações. Perguntas e respostas: 7.459 e 6.857 (o dossiê dá 7.365 e
 6.842, de uma leitura anterior; o teste só exige mais de 7.000 e 6.500).
+
+## 6. Tradução própria por cima do idioma
+
+- O pacote de dados pode ter `idioma/traducao_<língua>.json` (formato `traducao-1`): `{"itens": {"<id>": "<nome>"}, "tipos": {...}, "profissoes": {...}}`. Ao abrir o idioma, cada nome dali troca o do idioma oficial; números que o idioma não tem são ignorados. Arquivo ilegível é erro (melhor falhar que mostrar metade).
+- `monstros` também: os nomes de monstro mudam com o mesmo glossário dos itens, para o item e o monstro de onde ele cai terem o mesmo nome.
+- O arquivo fica só no pacote, nunca em repositório: os nomes são do jogo. Quem o gera é uma ferramenta da ferramentas externas (`ferramentas/traducao/gerar_traducao.py`).
+- Medição no idioma `pt` (23/11): profissões todas em português; dos 11.641 itens, os nomes já vêm em português, mas deixam em inglês os nomes próprios de criaturas e lugares (664 palavras; as mais comuns aparecem de 30 a 64 vezes). A primeira tradução troca 20 desses nomes por formas em português, decididas pelo sentido do nome original francês (420 itens mudam); a segunda, mais 10 (462 itens e 133 monstros). A concordância de gênero ainda não é tratada: um nome que o idioma oficial tratava como feminino pode ficar com adjetivo feminino depois de um nome português masculino. Nomes de classe e palavras que já são portuguesas ficam.

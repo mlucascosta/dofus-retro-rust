@@ -288,3 +288,38 @@ fn the_card_of_the_fighter_under_the_pointer() {
     assert!(texts_at((300.0, 5.0), &mut rec).is_empty());
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+/// The limits of a spell, as the original client greys it out: casts per turn, casts on one target in the turn,
+/// and turns to wait. A level-200 fighter cast a spell over and over that the server kept refusing.
+#[test]
+fn spell_limits_per_turn_per_target_and_cooldown() {
+    let (mut f, g, start, other) = fight(3);
+    f.apply(&S::FightStarted, 0);
+    f.apply(&S::FighterStates(vec![alive(5, start, 12, 3), alive(-9, other, 4, 2)]), 0);
+    f.apply(&S::TurnStarted { id: 5, time_ms: 30000 }, 0);
+    let cast = |f: &mut FightState, cell: i32| {
+        f.apply(&S::read(&format!("GA;300;5;7,{cell},806,1,21,2,1")).unwrap(), 0);
+    };
+    let mut l = level(3, 1, 6, false, false, false);
+    l.casts_per_turn = 2;
+    l.casts_per_target = 1;
+    assert_eq!(f.check_limits(7, &l, other), Ok(()));
+    cast(&mut f, other);
+    assert_eq!(f.check_limits(7, &l, other), Err(FightRefusal::TooManyOnTarget));
+    assert_eq!(f.cast(&g, 7, &l, other), Err(FightRefusal::TooManyOnTarget));
+    let elsewhere = g.neighbor(other, 1, true);
+    assert_eq!(f.check_limits(7, &l, elsewhere), Ok(()));
+    cast(&mut f, elsewhere);
+    assert_eq!(f.check_limits(7, &l, start), Err(FightRefusal::TooManyCasts));
+    // a new turn of mine clears the turn counts; a cooldown of 2 still waits one more turn
+    l.cooldown = 2;
+    f.apply(&S::TurnFinished(5), 0);
+    f.apply(&S::TurnStarted { id: 5, time_ms: 30000 }, 0);
+    assert_eq!(f.check_limits(7, &l, other), Err(FightRefusal::Cooldown));
+    f.apply(&S::TurnFinished(5), 0);
+    f.apply(&S::TurnStarted { id: 5, time_ms: 30000 }, 0);
+    assert_eq!(f.check_limits(7, &l, other), Ok(()));
+    // the monster's casts do not count for me
+    f.apply(&S::read(&format!("GA;300;-9;7,{other},806,1,21,2,1")).unwrap(), 0);
+    assert_eq!(f.turn_casts.len(), 0);
+}

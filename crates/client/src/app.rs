@@ -173,6 +173,11 @@ impl App {
         }
     }
 
+    /// Sends a line to the administrator console (only a character the server allows gets an answer).
+    pub fn admin(&mut self, line: &str) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);
+    }
+
     pub fn event(&mut self, e: Event) {
         let p = self.ui.event(e, &mut self.game);
         self.run(p);

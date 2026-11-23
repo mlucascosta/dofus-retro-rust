@@ -117,6 +117,13 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **Diferença corrigida:** o clique num grupo de monstros parava ao lado dele (o caminho mais curto entre a casa do grupo e as vizinhas), e o servidor só começa a luta quando o personagem pisa na casa do grupo. Agora o caminho vai até a casa do grupo; a vizinha só quando não há caminho até ela.
 - **Não provado:** a luta contra o grupo do 970 começou e foi perdida (o personagem de nível 3 só tem feitiço corpo a corpo e o monstro fica longe). Nenhum dos quatro monstros foi vencido ainda.
 
+- **Personagem de teste forte (pedido do autor, 23/11):** o personagem de classe 8 passou ao nível 200 pelo console de administrador do servidor (`BA<linha>`, nova mensagem do cliente; `headless-client --admin`), que aprende os feitiços da classe; pelo banco local, com o servidor parado: feitiços no nível 6 na barra, força 499 e 101 nos outros atributos, catorze itens de ponta vestidos (amuleto, dois anéis, cinto, botas, chapéu, capa, arma e seis Dofus) com cada atributo no máximo do modelo (penalidades no mínimo, dano da arma como no modelo), ponto de volta no mapa 10307.
+- **Provado contra o the reference:** com ele, as lutas contra o 980, o 971 e o 974 foram vencidas (`Im055;174` em cada uma). O 976 não apareceu nos mapas 10338 e 10339 em dez lutas de reposição (todas vencidas); falta procurá-lo nos outros mapas dele (10343, 10346, 10348, 10351).
+- **Diferenças corrigidas:** o cliente não respeitava os limites do feitiço (lançamentos por turno, por alvo e espera entre turnos), que o original usa para apagar o feitiço; agora a luta conta os lançamentos confirmados no meu turno e recusa antes de mandar. O roteiro prefere feitiços de dano, tenta cada feitiço no máximo duas vezes por turno e passa a vez depois de doze ações (um feitiço recusado pelo servidor era repetido para sempre).
+- **Mensagem não entendida:** `OS+<n>|<itens>|<efeitos>` (bônus de conjunto de itens).
+- **976 (23/11, segunda volta):** em duas voltas o 976 não apareceu nos mapas dele. Decisão: no canteiro, o roteiro pede um grupo pelo console de administrador (passo `Console("SPAWN 976,1,1")`, só no servidor de teste; a linha espera o mapa e o personagem parado). A luta foi vencida e o NPC 847 respondeu com a fala de missão concluída (3578). A mensagem de conclusão (`Im056;174`) não apareceu nesta rodada; o banco de referência não guarda missões na tabela de missões do personagem, então a conclusão fica confirmada só pela fala do NPC.
+- **Diferença corrigida:** a resposta do console (`BAT<tipo>[|..||]<texto>`) não era entendida; agora vai para o chat.
+
 ## 16. Diferenças anotadas, ainda abertas
 
 - Linhas longas do chat passam da borda em vez de quebrar.

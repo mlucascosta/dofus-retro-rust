@@ -151,6 +151,8 @@ pub enum ClientMessage {
     TradeReady,
     /// `QL`: asks for the quest list.
     QuestList,
+    /// `BA<text>`: a line typed in the administrator console (the server answers only to characters allowed to).
+    AdminCommand(String),
     /// `QS<quest>`: asks where the character is in a quest.
     QuestSteps(u32),
     /// `ER<kind>|<target>`: asks for an exchange (kind 0: the shop of the NPC with this actor number).
@@ -256,6 +258,8 @@ impl ClientMessage {
             Some(M::TradeItem { add, item, quantity: q.parse().ok()? })
         } else if t == "QL" {
             Some(M::QuestList)
+        } else if let Some(r) = t.strip_prefix("BA") {
+            Some(M::AdminCommand(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("QS") {
             Some(M::QuestSteps(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("ER") {
@@ -429,6 +433,7 @@ impl ClientMessage {
             M::TradeKamas(k) => format!("EMG{k}"),
             M::TradeItem { add, item, quantity } => format!("EMO{}{item}|{quantity}", if *add { '+' } else { '-' }),
             M::QuestList => "QL".to_owned(),
+            M::AdminCommand(t) => format!("BA{t}"),
             M::QuestSteps(q) => format!("QS{q}"),
             M::ExchangeRequest { kind, target } => format!("ER{kind}|{target}"),
             M::ShopBuy { model, quantity } => format!("EB{model}|{quantity}"),

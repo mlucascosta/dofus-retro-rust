@@ -31,6 +31,8 @@ pub enum Goal {
     /// Fights only groups with this monster, walking the `roam` exits when there is none here; done once such a
     /// fight is won (a quest that asks to beat the monster).
     Hunt { monster: u32, roam: Vec<(u32, i32, u32)> },
+    /// Sends a line to the administrator console once (on the test server only: a character with the rights).
+    Console(String),
 }
 
 impl Goal {
@@ -70,6 +72,9 @@ pub struct Script {
     /// The fight of a [`Goal::Fight`]: seen started, and its result once known (true = won).
     fight_seen: bool,
     fight_won: Option<bool>,
+    /// My turn being played (its number in the fight) and the spells tried in it.
+    turn_seen: u32,
+    turn_tries: std::collections::BTreeMap<u32, u32>,
     /// The fight going on was started on a group with the hunted monster.
     on_target: bool,
     /// Longest a step may take.
@@ -176,6 +181,8 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Exit { map: 10291, cell: 318, to: 10293 },
         Goal::Exit { map: 10293, cell: 453, to: 10302 },
         Goal::Exit { map: 10302, cell: 458, to: 10338 },
+        // the 976 seldom shows on these maps: on the test server the console brings a group of it here
+        Goal::Console("SPAWN 976,1,1".into()),
         Goal::Hunt { monster: 976, roam: vec![(10338, 457, 10339), (10339, 21, 10338)] },
         Goal::Exit { map: 10339, cell: 21, to: 10338 },
         Goal::Exit { map: 10338, cell: 24, to: 10302 },
@@ -200,6 +207,8 @@ impl Script {
             roam_misses: 0,
             fight_seen: false,
             fight_won: None,
+            turn_seen: 0,
+            turn_tries: std::collections::BTreeMap::new(),
             on_target: false,
             step_limit_ms: 30_000,
             log: Vec::new(),
@@ -239,6 +248,8 @@ impl Script {
             Goal::DialogClosed | Goal::Leave => app.game.dialog.is_none(),
             // judged in `tick`, which follows the fight
             Goal::Fight { .. } | Goal::Hunt { .. } => false,
+            // done once sent (judged in `tick`)
+            Goal::Console(_) => true,
             Goal::Collect { item, count, .. } => app.game.fight.is_none() && carried(app, *item) >= *count,
         }
     }
@@ -285,6 +296,14 @@ impl Script {
                 Some(format!("resposta {answer} à pergunta {question}"))
             }
             Goal::DialogClosed => None,
+            Goal::Console(line) => {
+                // on the map, standing (the server acts where the character is)
+                if app.game.map.is_none() || !idle {
+                    return None;
+                }
+                app.admin(line);
+                Some(format!("console: {line}"))
+            }
             Goal::Leave => {
                 app.game.dialog.as_ref()?;
                 app.frame();
@@ -355,7 +374,7 @@ impl Script {
 
     /// One action of mine in the fight: ready in the placement; in my turn, a spell that reaches the nearest enemy,
     /// else a step toward it, else passing.
-    fn fight_action(app: &mut App) -> Option<String> {
+    fn fight_action(&mut self, app: &mut App) -> Option<String> {
         use retro_game::fight::FightPhase;
         let f = app.game.fight.as_ref()?;
         let grid = &app.game.map.as_ref()?.grid;
@@ -378,13 +397,30 @@ impl Script {
                     .filter(|x| !x.dead && x.life > 0 && x.team.is_some() && x.team != me.team)
                     .min_by_key(|x| grid.distance(me.cell, x.cell))
                     .map(|x| x.cell)?;
-                let spell = app
-                    .game
-                    .spell_levels
+                // a new turn of mine: nothing tried yet
+                if self.turn_seen != f.my_turns {
+                    self.turn_seen = f.my_turns;
+                    self.turn_tries.clear();
+                }
+                let actions: u32 = self.turn_tries.values().sum();
+                // damage first (effects 91 to 100 take life), then any other spell; each one twice a turn at most,
+                // since the server may still refuse what the client allows
+                let hurts =
+                    |l: &retro_data::typed_lang::SpellLevel| l.effects.iter().any(|e| (91..=100).contains(&e.effect));
+                let usable = |id: &u32, l: &retro_data::typed_lang::SpellLevel| {
+                    f.check_cast(grid, l, target).is_ok()
+                        && f.check_limits(*id, l, target).is_ok()
+                        && self.turn_tries.get(id).copied().unwrap_or(0) < 2
+                };
+                let levels = &app.game.spell_levels;
+                let spell = levels
                     .iter()
-                    .find(|(_, l)| f.check_cast(grid, l, target).is_ok())
+                    .filter(|(_, l)| hurts(l))
+                    .find(|(id, l)| usable(id, l))
+                    .or_else(|| levels.iter().find(|(id, l)| usable(id, l)))
                     .map(|(id, _)| *id);
-                if let Some(spell) = spell {
+                if let (Some(spell), true) = (spell, actions < 12) {
+                    *self.turn_tries.entry(spell).or_default() += 1;
                     app.game.select_spell(spell);
                     Self::click_cell(app, target);
                     return Some(format!("feitiço {spell} na casa {target}"));
@@ -454,7 +490,9 @@ impl Script {
             if self.fight_seen && app.game.fight.is_none() && app.game.own_actor().is_some() {
                 let won = self.fight_won.unwrap_or(false);
                 let result = if won { "vitória" } else { "derrota" };
-                self.log.push(format!("ok   {goal:?} em {} ms: {result}", now_ms - started));
+                let target = !matches!(goal, Goal::Hunt { .. }) || self.on_target;
+                let mark = if target { "ok  " } else { "    " };
+                self.log.push(format!("{mark} luta de {goal:?} em {} ms: {result}", now_ms - started));
                 self.fight_seen = false;
                 self.fight_won = None;
                 self.last_try_ms = None;
@@ -476,7 +514,7 @@ impl Script {
             }
         }
         // an answer counts only once it was clicked (no dialog at all is not an answer given)
-        let answered = !matches!(goal, Goal::Answer { .. }) || self.last_try_ms.is_some();
+        let answered = !matches!(goal, Goal::Answer { .. } | Goal::Console(_)) || self.last_try_ms.is_some();
         if answered && Self::reached(&goal, app) {
             self.log.push(format!("ok   {goal:?} em {} ms", now_ms - started));
             self.at += 1;
@@ -506,7 +544,7 @@ impl Script {
         let in_fight = app.game.fight.is_some();
         let pause = if in_fight { 800 } else { 2000 };
         if self.last_try_ms.is_none_or(|t| now_ms >= t + pause) {
-            let tried = if in_fight { Self::fight_action(app) } else { self.try_goal(&goal, app) };
+            let tried = if in_fight { self.fight_action(app) } else { self.try_goal(&goal, app) };
             if let Some(what) = tried {
                 self.log.push(format!("     {what}"));
                 self.last_try_ms = Some(now_ms);

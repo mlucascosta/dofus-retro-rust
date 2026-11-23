@@ -61,6 +61,8 @@ pub struct Options {
     pub fight: bool,
     /// Longest a fight may last before the probe gives up.
     pub fight_time: Duration,
+    /// Lines sent to the administrator console once on the map (`--admin`), each followed by a short wait.
+    pub admin: Vec<String>,
 }
 
 /// A step requested from the headless client.
@@ -106,6 +108,7 @@ impl Default for Options {
             change_wait: Duration::from_millis(1500),
             fight: false,
             fight_time: Duration::from_secs(240),
+            admin: Vec::new(),
         }
     }
 }
@@ -419,6 +422,13 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
         );
         r.cells = Some(cells.len());
         grid = Some(Grid::from_cells(file.width, file.height, &cells));
+    }
+
+    // ----- administrator console (only for a character the server allows) -----
+    for line in &o.admin {
+        game.send(&[C::AdminCommand(line.clone())])?;
+        std::thread::sleep(Duration::from_millis(800));
+        ok(&mut r, texts::probe_admin(line));
     }
 
     // ----- steps (C6) -----

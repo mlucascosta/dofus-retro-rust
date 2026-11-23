@@ -249,6 +249,7 @@ pub const HEADLESS_HELP: &str = "Uso: headless-client [opções]
   --walk ALVO             depois de entrar, anda (pode repetir): CÉLULA (busca o caminho) ou
                           DIREÇÃO+CÉLULA como a sonda (ex.: b300); acompanha a troca de mapa
   --fight                 depois de andar, entra numa luta contra um grupo de monstros do mapa e luta
+  --admin TEXTO           linha para o console de administrador, já no mapa (pode repetir)
   --fight-time SEGUNDOS   tempo máximo da luta (padrão 240)
   --time-per-cell MS      espera por célula antes de avisar o fim da ação (padrão 300)";
 
@@ -391,6 +392,10 @@ pub fn probe_fight_damage(enemy_damage: i64, my_life: Option<(i64, i64)>) -> Str
     }
 }
 
+pub fn probe_admin(line: &str) -> String {
+    format!("console: {line}")
+}
+
 pub fn probe_unknown(head: &str, n: usize, sample: &str) -> String {
     format!("  ??  mensagem não entendida: {head}... ({n}x), por exemplo: {sample}")
 }
@@ -440,6 +445,9 @@ pub fn fight_refusal(e: crate::fight::FightRefusal) -> &'static str {
         R::NoLineOfSight => "Sem linha de vis\u{e3}o.",
         R::CellNotFree => "A c\u{e9}lula precisa estar livre.",
         R::UnknownSpell => "Feiti\u{e7}o sem dados no idioma.",
+        R::TooManyCasts => "Esse feiti\u{e7}o j\u{e1} foi lan\u{e7}ado as vezes que pode neste turno.",
+        R::TooManyOnTarget => "Esse feiti\u{e7}o j\u{e1} foi lan\u{e7}ado nesse alvo as vezes que pode neste turno.",
+        R::Cooldown => "Esse feiti\u{e7}o ainda est\u{e1} recarregando.",
     }
 }
 

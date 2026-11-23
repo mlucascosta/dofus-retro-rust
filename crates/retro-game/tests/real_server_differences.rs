@@ -151,3 +151,25 @@ fn a_new_level_is_kept_and_told() {
     assert_eq!(g.level, 2);
     assert_eq!(g.infos.last().map(String::as_str), Some("Você foi para o nível 2. Ganha pontos."));
 }
+
+#[test]
+fn the_admin_console_line_goes_as_typed() {
+    use retro_protocol::ClientMessage as C;
+    let m = C::AdminCommand("LEVEL 200 Fulano".into());
+    assert_eq!(m.write(), "BALEVEL 200 Fulano");
+    assert_eq!(
+        C::read("BAITEM 1 1 jp", retro_protocol::client::ClientPhase::Normal).ok(),
+        Some(C::AdminCommand("ITEM 1 1 jp".into()))
+    );
+}
+
+#[test]
+fn a_console_answer_goes_to_the_chat() {
+    let m = S::read("BAT0|12||Vous avez ajoute un groupe.").unwrap();
+    assert_eq!(m, S::AdminOutput { kind: 0, rest: "|12||Vous avez ajoute un groupe.".into() });
+    assert_eq!(m.write(), "BAT0|12||Vous avez ajoute un groupe.");
+    let mut g = GameState::new(1);
+    g.apply(&m);
+    g.apply(&S::read("BAT2<b>Feito</b>").unwrap());
+    assert_eq!(g.infos, ["Vous avez ajoute un groupe.", "Feito"]);
+}

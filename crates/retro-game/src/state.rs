@@ -457,6 +457,11 @@ impl GameState {
                 }
             }
             S::DialogEnded | S::DialogRefused => self.dialog = None,
+            S::AdminOutput { rest, .. } => {
+                // the text after the optional `|..||` part
+                let text = rest.rsplit_once("||").map_or(rest.as_str(), |(_, t)| t);
+                self.infos.push(crate::texts::without_tags(text));
+            }
             S::LevelUp(level) => {
                 self.level = *level;
                 self.infos.push(crate::texts::level_up(&self.notice_texts, *level));

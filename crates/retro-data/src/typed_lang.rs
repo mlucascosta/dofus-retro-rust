@@ -855,6 +855,51 @@ impl GameLang {
         if let Some(a) = read("lang")? {
             r.texts = a.data().filter_map(|(k, v)| Some((k.clone(), v.as_text()?.to_owned()))).collect();
         }
+        // our own translation over the lang (`traducao_<language>.json`, in the data pack, never in the repository)
+        let own = pack.join("idioma").join(format!("traducao_{language}.json"));
+        if own.exists() {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(own)?)
+                .map_err(|e| DataError::Format(format!("traducao_{language}.json: {e}")))?;
+            r.apply_translation(&v);
+        }
         Ok(r)
+    }
+
+    /// Puts our own names over the lang ones: `{"itens": {"<id>": "<name>"}, "tipos": {...}, "monstros": {...},
+    /// "profissoes": {...}}`.
+    /// Ids that the lang does not have are left out; returns how many names changed.
+    pub fn apply_translation(&mut self, v: &serde_json::Value) -> usize {
+        let pairs = |key: &str| -> Vec<(u32, String)> {
+            v.get(key)
+                .and_then(|m| m.as_object())
+                .map(|m| m.iter().filter_map(|(k, n)| Some((k.parse().ok()?, n.as_str()?.to_owned()))).collect())
+                .unwrap_or_default()
+        };
+        let mut changed = 0;
+        for (id, name) in pairs("itens") {
+            if let Some(i) = self.items.items.get_mut(&id) {
+                i.name = name;
+                changed += 1;
+            }
+        }
+        for (id, name) in pairs("tipos") {
+            if let Some(k) = self.items.kinds.get_mut(&id) {
+                *k = name;
+                changed += 1;
+            }
+        }
+        for (id, name) in pairs("monstros") {
+            if let Some(m) = self.monsters.monsters.get_mut(&id) {
+                m.name = name;
+                changed += 1;
+            }
+        }
+        for (id, name) in pairs("profissoes") {
+            if let Some(j) = self.jobs.get_mut(&id) {
+                *j = name;
+                changed += 1;
+            }
+        }
+        changed
     }
 }

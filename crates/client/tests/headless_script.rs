@@ -347,3 +347,44 @@ fn a_click_on_a_group_walks_onto_its_cell() {
     assert_eq!(last, Some(group as u16), "{out:?}");
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn a_console_line_goes_once_before_the_hunt() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-console-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    let west = *synthetic::maps()[1].exits.keys().min().unwrap();
+    // the group stands on the second map; the collect starts on the first, which has none
+    let roam = vec![(synthetic::MAPS[0], east, synthetic::MAPS[1]), (synthetic::MAPS[1], west, synthetic::MAPS[0])];
+    let mut script = Script::new(vec![Goal::Console("SPAWN 1,1,1".into()), Goal::Hunt { monster: 1, roam }]);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = script.log.join("\n");
+    assert_eq!(outcome, Outcome::Finished, "{log}");
+    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
+    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
+    assert_eq!(app.traffic.iter().filter(|l| *l == "> BASPAWN 1,1,1").count(), 1, "sent once");
+    let _ = std::fs::remove_dir_all(&pack);
+}

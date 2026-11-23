@@ -49,6 +49,9 @@ pub enum FightRefusal {
     NoLineOfSight,
     CellNotFree,
     UnknownSpell,
+    TooManyCasts,
+    TooManyOnTarget,
+    Cooldown,
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +77,12 @@ pub struct FightState {
     pub effects_on: Vec<(i64, u32, Vec<String>)>,
     /// Challenges of the fight: number and, once decided, whether it was met.
     pub challenges: Vec<(u32, Option<bool>)>,
+    /// How many of my turns have started (the clock of the spell waits).
+    pub my_turns: u32,
+    /// My casts confirmed in my current turn: spell and target cell.
+    pub turn_casts: Vec<(u32, i32)>,
+    /// The turn (of [`Self::my_turns`]) in which I last cast each spell.
+    pub last_cast_turn: std::collections::BTreeMap<u32, u32>,
 }
 
 impl FightState {
@@ -93,6 +102,9 @@ impl FightState {
             duration_ms: None,
             effects_on: Vec::new(),
             challenges: Vec::new(),
+            my_turns: 0,
+            turn_casts: Vec::new(),
+            last_cast_turn: std::collections::BTreeMap::new(),
         }
     }
 
@@ -172,6 +184,10 @@ impl FightState {
                 None => self.challenges.push((*challenge, Some(*met))),
             },
             S::TurnStarted { id, time_ms } => {
+                if *id == self.me {
+                    self.my_turns += 1;
+                    self.turn_casts.clear();
+                }
                 self.current = Some(*id);
                 self.turn_ends_ms = Some(now_ms + (*time_ms).max(0) as u64);
                 self.phase = FightPhase::Running;
@@ -212,6 +228,10 @@ impl FightState {
             S::GameAction { kind, fields, .. } => match FightAction::read(*kind, fields) {
                 Some(FightAction::SpellCast { caster, spell, cell, .. }) => {
                     self.casts.push((caster, spell, i32::from(cell.0)));
+                    if caster == self.me {
+                        self.turn_casts.push((spell, i32::from(cell.0)));
+                        self.last_cast_turn.insert(spell, self.my_turns);
+                    }
                 }
                 Some(FightAction::Life { target, delta, .. }) => {
                     if let Some(f) = self.fighters.get_mut(&target) {
@@ -319,9 +339,29 @@ impl FightState {
         Ok(())
     }
 
+    /// The limits of a spell in my turn: casts per turn, casts on the same target in the turn, and the turns to
+    /// wait between casts.
+    pub fn check_limits(&self, spell: u32, level: &SpellLevel, cell: i32) -> Result<(), FightRefusal> {
+        let this_turn = self.turn_casts.iter().filter(|(s, _)| *s == spell);
+        if level.casts_per_turn > 0 && this_turn.clone().count() as i64 >= level.casts_per_turn {
+            return Err(FightRefusal::TooManyCasts);
+        }
+        if level.casts_per_target > 0 && this_turn.filter(|(_, c)| *c == cell).count() as i64 >= level.casts_per_target
+        {
+            return Err(FightRefusal::TooManyOnTarget);
+        }
+        if let Some(last) = self.last_cast_turn.get(&spell) {
+            if level.cooldown > 0 && i64::from(self.my_turns - last) < level.cooldown {
+                return Err(FightRefusal::Cooldown);
+            }
+        }
+        Ok(())
+    }
+
     /// Asks to cast the spell (with its current level) on the cell.
     pub fn cast(&self, grid: &Grid, spell: u32, level: &SpellLevel, cell: i32) -> Result<C, FightRefusal> {
         self.check_cast(grid, level, cell)?;
+        self.check_limits(spell, level, cell)?;
         Ok(C::CastSpell { spell, cell: CellId(u16::try_from(cell).map_err(|_| FightRefusal::OutOfRange)?) })
     }
 

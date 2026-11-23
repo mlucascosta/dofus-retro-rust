@@ -443,6 +443,12 @@ pub enum ServerMessage {
     AccountRights(String),
     /// `AN<level>`: the character went up to this level.
     LevelUp(u32),
+    /// `BAT<kind><rest>`: a line of the administrator console (0 plain, 1 error, 2 done); newer servers put
+    /// `|12||` before the text. `rest` is kept as it came.
+    AdminOutput {
+        kind: u8,
+        rest: String,
+    },
     /// `FO+` / `FO-`: whether the player is told when a friend connects.
     FriendNotices(bool),
     /// `Rx<percent>`: share of the experience that goes to the mount.
@@ -850,6 +856,13 @@ impl ServerMessage {
             M::Nothing
         } else if let Some(r) = t.strip_prefix("AR") {
             M::AccountRights(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("BAT") {
+            let kind = r
+                .chars()
+                .next()
+                .and_then(|c| c.to_digit(10))
+                .ok_or_else(|| ProtocolError::malformed(t, "BAT without kind"))?;
+            M::AdminOutput { kind: kind as u8, rest: r[1..].to_owned() }
         } else if let Some(r) = t.strip_prefix("AN") {
             M::LevelUp(num(t, r, "level")?)
         } else if t == "FO+" || t == "FO-" {
@@ -1062,6 +1075,7 @@ impl ServerMessage {
             M::Policy(x) => x.clone(),
             M::AccountRights(r) => format!("AR{r}"),
             M::LevelUp(l) => format!("AN{l}"),
+            M::AdminOutput { kind, rest } => format!("BAT{kind}{rest}"),
             M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
             M::MountExperienceShare(n) => format!("Rx{n}"),
             M::AlignmentSide(s) => format!("ZS{s}"),

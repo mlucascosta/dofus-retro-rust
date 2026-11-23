@@ -35,6 +35,7 @@ fn read_options() -> Result<Options, String> {
             "--pack" => o.pack = Some(value()?.into()),
             "--walk" => o.targets.push(StepTarget::read(&value()?).ok_or(texts::INVALID_TARGET)?),
             "--fight" => o.fight = true,
+            "--admin" => o.admin.push(value()?),
             "--fight-time" => {
                 o.fight_time = Duration::from_secs_f64(value()?.parse().map_err(|_| texts::INVALID_TIME)?)
             }
