@@ -709,6 +709,10 @@ impl Ui {
                 }
                 Role::SlotDelete(i) => return self.delete_click(usize::from(*i)),
                 Role::Slot(i) | Role::SlotName(i) | Role::SlotInfo(i) | Role::SlotPicture(i) => {
+                    // an empty server card has no server to choose: the click keeps the current choice
+                    if self.screen == Screen::Servers && usize::from(*i) >= self.servers.len() {
+                        return vec![];
+                    }
                     self.selected = usize::from(*i);
                     self.pending_delete = None;
                     return vec![];

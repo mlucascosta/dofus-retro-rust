@@ -11,7 +11,7 @@ use retro_game::template::{self, Fill, Fills};
 use retro_game::ui::{Event, Request, Role, Screen, Ui};
 use retro_game::{synthetic, synthetic_ui};
 use retro_protocol::ids::{CharacterId, Color, ServerId, SpriteId};
-use retro_protocol::server::CharacterSummary;
+use retro_protocol::server::{CharacterSummary, ServerStatus};
 use retro_protocol::{ClientMessage as C, ServerMessage as S};
 
 fn pack(name: &str) -> (std::path::PathBuf, Resources) {
@@ -248,5 +248,66 @@ fn spell_effect_plays_and_ends() {
     game.apply(&S::read("GA;300;1;1,200,4242,1,").unwrap());
     game.advance(&mut rec, 520);
     assert!(game.effects.is_empty());
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn login_hides_the_registrar_offer() {
+    let (p, mut rec) = pack("registrar");
+    // the label is the ninth of the template's labels: the path of "Label#8" is whatever the pack names it
+    let label = template::resolve(&mut rec, "UI_Login", "Label#8").unwrap();
+    let ui = Ui::new(Some(&mut rec));
+    let l = ui.layout(Screen::Input);
+    // the band and its label are the website's sign-up offer: hidden, and their text is not drawn
+    assert!(l.hidden.iter().any(|h| h == "_mcSubscribe"));
+    assert!(l.hidden.contains(&label));
+    assert!(!l.labels.iter().any(|(_, t)| t == "Registrar"));
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn servers_are_chosen_by_the_card_box() {
+    const MARK: [u8; 4] = [255, 230, 140, 255];
+    let (p, mut rec) = pack("servers-click");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    // the server that is up comes first, whatever the order it arrives in
+    let statuses = vec![
+        ServerStatus { id: ServerId(602), state: 0, completeness: 0, can_enter: false },
+        ServerStatus { id: ServerId(601), state: 1, completeness: 0, can_enter: true },
+        ServerStatus { id: ServerId(603), state: 0, completeness: 0, can_enter: false },
+    ];
+    ui.message(&S::ServerStatuses(statuses), &mut game);
+    ui.message(&S::AccountServers { subscription_ms: 0, servers: vec![(ServerId(601), 1)] }, &mut game);
+    assert_eq!(ui.screen, Screen::Servers);
+    // the one server that is up is marked as the screen opens
+    assert_eq!(ui.selected, 0);
+    let card = |ui: &Ui, r: Role| ui.layout(Screen::Servers).widget(r).unwrap();
+    let c0 = card(&ui, Role::Slot(0));
+    let img = frame(&ui, &game, &mut rec);
+    assert_eq!(at(&img, c0.x, c0.y + c0.h / 2.0), MARK, "marked on open");
+
+    // the middle of the box of the second card (closed, so not enterable) selects it and moves the mark
+    let c1 = card(&ui, Role::Slot(1));
+    ui.event(Event::Click { x: c1.x + c1.w / 2.0, y: c1.y + c1.h / 2.0 }, &mut game);
+    assert_eq!(ui.selected, 1);
+    let img = frame(&ui, &game, &mut rec);
+    assert_eq!(at(&img, c1.x, c1.y + c1.h / 2.0), MARK, "the mark follows the click");
+    assert_ne!(at(&img, c0.x, c0.y + c0.h / 2.0), MARK, "the first card is no longer marked");
+
+    // the name line of the first card selects it too
+    let name0 = card(&ui, Role::SlotName(0));
+    ui.event(Event::Click { x: name0.x + 2.0, y: name0.y + 2.0 }, &mut game);
+    assert_eq!(ui.selected, 0);
+
+    // an empty card (slot 4 has no server) does not take the choice away
+    let c4 = card(&ui, Role::Slot(4));
+    ui.event(Event::Click { x: c4.x + c4.w / 2.0, y: c4.y + c4.h / 2.0 }, &mut game);
+    assert_eq!(ui.selected, 0, "empty card keeps the choice");
+
+    // "Selecionar" sends the marked server
+    let enter = card(&ui, Role::Enter);
+    let r = ui.event(Event::Click { x: enter.x + 1.0, y: enter.y + 1.0 }, &mut game);
+    assert_eq!(r, vec![Request::Send(C::SelectServer(ServerId(601)))]);
     let _ = std::fs::remove_dir_all(&p);
 }

@@ -55,8 +55,13 @@ pub const LOGIN: ScreenTemplate = ScreenTemplate {
     template: "UI_Login",
     origin: (0.0, 0.0),
     roles: &[(Role::Account, "TextInput#0"), (Role::Password, "TextInput#1"), (Role::Enter, "_btnOK")],
-    // plain login: no automatic connection, no test server, no alert, advanced options closed, news list showing
+    // plain login: no automatic connection, no test server, no alert, advanced options closed, news list showing.
+    // "Registrar" (the orange band `_mcSubscribe` and its label) is the website's sign-up offer: the offline game has
+    // no site to send the player to. The band is one still frame (no other frame to rest on) and its anchor is not
+    // verified by the pack (`ancora_conferida` false): drawn, the label sits right of the band, so both stay hidden.
     hidden: &[
+        "_mcSubscribe",
+        "Label#8",
         "_mcGoToStatus",
         "Label#12",
         "_mcMask",
@@ -85,7 +90,6 @@ pub const LOGIN: ScreenTemplate = ScreenTemplate {
         ("Label#2", "LOGIN_PASSWORD", crate::texts::PASSWORD_LABEL),
         ("Label#7", "LOGIN_FORGET", crate::texts::FORGOT_PASSWORD),
         ("Label#3", "ADVANCED_LOGIN", crate::texts::ADVANCED_OPTIONS),
-        ("Label#8", "LOGIN_SUBSCRIBE", crate::texts::SUBSCRIBE),
         ("_btnMembers", "LOGIN_MEMBERS", crate::texts::MEMBERS),
     ],
     rows: None,

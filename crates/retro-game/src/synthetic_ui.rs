@@ -230,18 +230,21 @@ pub fn write(root: &Path) -> std::io::Result<()> {
     template(&t, "MouseShortcuts", shortcuts)?;
 
     // screens
-    template(
-        &t,
-        "UI_Login",
-        vec![
-            composite(None, 1, "Rectangle", 0.0, 0.0, (7.42, 5.56), paint([30, 50, 70])),
-            piece(2, "simbolo-2", 311.0, 60.0, (1.0, 1.0), None),
-            label(None, 3, 80.0, 150.0, 220.0, 20.0, "WhiteCenterBigBoldLabel"),
-            text_input(None, 4, 108.0, 180.0, 145.0, 25.0),
-            text_input(None, 5, 108.0, 243.0, 160.0, 25.0),
-            button("_btnOK", 6, 136.0, 298.0, 60.0, 30.0, "ButtonLoginUp", "ButtonLoginDown", ""),
-        ],
-    )?;
+    // labels are found by their index among the labels (`Label#8` is the ninth): the unnamed ones fill the gap
+    let mut login: Vec<Value> =
+        (1..8).map(|k| label(None, 20 + k, 80.0, 380.0, 10.0, 10.0, "WhiteCenterMediumBoldLabel")).collect();
+    login.extend(vec![
+        composite(None, 1, "Rectangle", 0.0, 0.0, (7.42, 5.56), paint([30, 50, 70])),
+        piece(2, "simbolo-2", 311.0, 60.0, (1.0, 1.0), None),
+        label(None, 3, 80.0, 150.0, 220.0, 20.0, "WhiteCenterBigBoldLabel"),
+        text_input(None, 4, 108.0, 180.0, 145.0, 25.0),
+        text_input(None, 5, 108.0, 243.0, 160.0, 25.0),
+        button("_btnOK", 6, 136.0, 298.0, 60.0, 30.0, "ButtonLoginUp", "ButtonLoginDown", ""),
+        // the "Registrar" band and its label, which the login screen hides
+        comp(Some("_mcSubscribe"), 7, "forma", 191.85, 295.0, None, json!({})),
+        label(Some("Label#8"), 30, 205.0, 304.0, 90.0, 20.0, "WhiteCenterMediumBoldLabel"),
+    ]);
+    template(&t, "UI_Login", login)?;
     let mut servers = vec![composite(None, 1, "Rectangle", 0.0, 0.0, (7.42, 5.56), paint([40, 30, 50]))];
     for i in 0..5u32 {
         let x = 62.0 + f64::from(i) * 127.0;

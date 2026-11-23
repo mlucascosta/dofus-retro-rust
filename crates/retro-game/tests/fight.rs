@@ -337,7 +337,7 @@ fn the_card_of_the_challenge_under_the_pointer() {
     use retro_game::windows::{challenge_card, challenge_place};
     let pack = std::env::temp_dir().join(format!("retro-challenge-card-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
-    let mut rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
     let (mut f, ..) = fight(3);
     f.apply(&S::read("Gd1").unwrap(), 0);
     let card_at = |p: (f32, f32), f: &retro_game::fight::FightState, rec: &retro_game::resources::Resources| {

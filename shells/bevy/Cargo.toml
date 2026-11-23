@@ -1,0 +1,30 @@
+[package]
+name = "bevy-shell"
+description = "Bevy shell over the core (retro-game): shows the core's frame as a full-screen sprite. Not a member of the main workspace."
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+# Own workspace root: this crate is kept out of the main workspace so that `cargo test --workspace` never builds Bevy.
+[workspace]
+
+[dependencies]
+retro-game = { path = "../../crates/retro-game" }
+retro-data = { path = "../../crates/retro-data" }
+client = { path = "../../crates/client" }
+# Bevy 0.15 with only what a 2D sprite, a window and the mouse and keyboard need (no 3D, no audio, no UI, no decoders).
+bevy = { version = "0.15", default-features = false, features = [
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_window",
+    "bevy_winit",
+] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

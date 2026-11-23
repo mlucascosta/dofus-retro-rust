@@ -33,7 +33,6 @@ pub const ACCOUNT_LABEL: &str = "Conta";
 pub const PASSWORD_LABEL: &str = "Senha";
 pub const FORGOT_PASSWORD: &str = "Esqueceu a senha?";
 pub const ADVANCED_OPTIONS: &str = "Opções avançadas";
-pub const SUBSCRIBE: &str = "Registrar";
 pub const MEMBERS: &str = "Vantagens da assinatura";
 pub const NAME_LABEL: &str = "Nome";
 

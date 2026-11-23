@@ -600,7 +600,7 @@ impl Pass<'_> {
         } else {
             // a bar drawn from its art grows with the gauge the game sets on it, from its origin (the bottom)
             let gauge = fills.get(path).iter().find_map(|x| if let Fill::Gauge(g) = x { Some(*g) } else { None });
-            let sy = gauge.map_or(f.sy, |g| f.sy * g.clamp(0.0, 1.0) as f32);
+            let sy = gauge.map_or(f.sy, |g| f.sy * g.clamp(0.0, 1.0));
             self.art(rec, &c.kind, (f.x, f.y), (f.sx, sy), None, &f.tint);
         }
         for x in fills.get(path) {

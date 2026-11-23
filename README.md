@@ -158,8 +158,9 @@ O núcleo (`retro-game`) não sabe de janela; a **cena** é o único contrato co
 
 - **Casca leve** (`crates/client`, feito): winit + softbuffer, desenha com o compositor por software do núcleo.
   Rodar: comandos acima. Verificado aqui: compila (Linux e Mac) e roda sem janela.
-- **Casca Bevy** (a fazer, `PORTE.md` C24): crate separado, fora dos membros padrão do workspace, que consome a
-  cena. Ainda não existe; quando existir, aqui só se confere a compilação.
+- **Casca Bevy** (primeiro passo, `PORTE.md` C24, `ESPECIFICACOES/33-casca-bevy.md`): crate `shells/bevy`, fora dos
+  membros padrão do workspace (`cargo test` dele é separado). Mostra o quadro do núcleo como sprite em tela cheia; sem
+  entrada de mouse e teclado, sem quadro por frame e sem som ainda.
 - Decisão do autor: depois do porte, o gráfico vai para semi 3D (cenário 3D, câmera isométrica fixa, personagens com
   cel shading), provavelmente numa casca Bevy.
 
