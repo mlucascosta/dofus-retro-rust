@@ -312,6 +312,8 @@ pub const MONSTER_FIGHTER: i64 = -100;
 pub const FIGHT_AP: i64 = 6;
 pub const FIGHT_MP: i64 = 3;
 pub const MONSTER_LIFE: i64 = 20;
+/// Item model each won fight leaves in the bag (one at a time).
+pub const FIGHT_LOOT: u32 = 9;
 /// Animation number the fake server sends with every spell cast (the synthetic pack has `feiticos/900`).
 pub const SPELL_ANIMATION: u32 = 900;
 
@@ -1256,8 +1258,9 @@ fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, ms
                     p.sends(&turn_states(f, me));
                     p.sends(&S::FightEnded { duration_ms: Some(1000), raw: format!("1000|{me}|0|2;{me};1;0") });
                     // like the reference server, the map comes back only when the client creates the game again
-                    // (`GC`) after the end
+                    // (`GC`) after the end; the winner gets one loot item
                     s.fight = None;
+                    s.sheet.gain(p, FIGHT_LOOT, 1);
                 }
             }
         }

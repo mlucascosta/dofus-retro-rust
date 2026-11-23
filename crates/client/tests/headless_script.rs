@@ -4,7 +4,7 @@
 
 use client::app::{App, SilentPlayer};
 use client::script::{Goal, Outcome, Script};
-use headless_client::fake_server::{FakeServer, WorldConfig};
+use headless_client::fake_server::{FakeServer, WorldConfig, FIGHT_LOOT};
 use retro_game::resources::Resources;
 use retro_game::synthetic;
 use retro_game::ui::{Event, Screen};
@@ -105,5 +105,245 @@ fn walk_out_and_win_the_fight_by_clicks() {
     assert!(app.traffic.iter().skip(gc_at).any(|l| l.starts_with("< GDM")), "the map after GC1");
     // the exit was not clicked again while standing on it (that click would open the emotes panel)
     assert!(app.ui.window.is_none(), "{:?}", app.ui.window.as_ref().map(|w| w.kind));
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn fight_again_until_the_bag_holds_enough() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-coleta-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    let mut script = Script::new(vec![
+        Goal::Exit { map: synthetic::MAPS[0], cell: east, to: synthetic::MAPS[1] },
+        Goal::Collect { monster: 1, item: FIGHT_LOOT, count: 2, roam: vec![] },
+    ]);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = script.log.join("\n");
+    assert_eq!(outcome, Outcome::Finished, "{log}");
+    assert_eq!(log.matches("a luta começou").count(), 2, "two fights: {log}");
+    assert!(log.contains(&format!("na bolsa: 1 do item {FIGHT_LOOT}")), "{log}");
+    assert_eq!(client::script::carried(&app, FIGHT_LOOT), 2);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn a_goal_that_is_not_a_trip_is_not_skipped_when_starting_later() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-retoma-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    // starting at the talk, on the map where an exit of the list starts: the talk is played, not skipped
+    let mut script = Script::new(vec![
+        Goal::Exit { map: 9999, cell: 1, to: synthetic::MAPS[0] },
+        Goal::Talk { npc: 1 },
+        Goal::Leave,
+        Goal::Exit { map: synthetic::MAPS[0], cell: east, to: synthetic::MAPS[1] },
+    ]);
+    script.start_at(2);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = script.log.join("\n");
+    assert_eq!(outcome, Outcome::Finished, "{log}");
+    assert!(log.contains("ok   Talk { npc: 1 }"), "{log}");
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn roam_the_maps_until_a_group_of_the_monster_shows() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-ronda-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    let west = *synthetic::maps()[1].exits.keys().min().unwrap();
+    // the group stands on the second map; the collect starts on the first, which has none
+    let roam = vec![(synthetic::MAPS[0], east, synthetic::MAPS[1]), (synthetic::MAPS[1], west, synthetic::MAPS[0])];
+    let mut script = Script::new(vec![Goal::Collect { monster: 1, item: FIGHT_LOOT, count: 1, roam }]);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = script.log.join("\n");
+    assert_eq!(outcome, Outcome::Finished, "{log}");
+    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
+    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn an_answer_without_a_dialog_is_not_given() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-resposta-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    // no talk before: the answer waits for its question and fails after its limit instead of passing
+    let mut script = Script::new(vec![Goal::Answer { question: 1, answer: 1 }]);
+    script.step_limit_ms = 1500;
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}: {}", script.log.join("\n"));
+    assert!(sent(&srv, "DR").is_empty());
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn hunt_walks_to_the_monster_and_ends_with_the_won_fight() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-caca-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    let west = *synthetic::maps()[1].exits.keys().min().unwrap();
+    // the group stands on the second map; the collect starts on the first, which has none
+    let roam = vec![(synthetic::MAPS[0], east, synthetic::MAPS[1]), (synthetic::MAPS[1], west, synthetic::MAPS[0])];
+    let mut script = Script::new(vec![Goal::Hunt { monster: 1, roam }]);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let log = script.log.join("\n");
+    assert_eq!(outcome, Outcome::Finished, "{log}");
+    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
+    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn a_click_on_a_group_walks_onto_its_cell() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-grupo-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let east = *synthetic::maps()[0].exits.keys().max().unwrap();
+    let mut script = Script::new(vec![Goal::Exit { map: synthetic::MAPS[0], cell: east, to: synthetic::MAPS[1] }]);
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running
+        || !app.game.actors.values().any(|a| a.kind == Some(retro_protocol::map::ActorKind::MonsterGroup))
+    {
+        assert!(Instant::now() < end, "script stuck: {}", script.log.join("\n"));
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() && outcome == Outcome::Running {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // the server starts a fight when the character steps on the group: the path ends on the group's cell
+    let group =
+        app.game.actors.values().find(|a| a.kind == Some(retro_protocol::map::ActorKind::MonsterGroup)).unwrap().cell;
+    let out = app.game.click_cell(group);
+    let last = out.iter().find_map(|o| match o {
+        retro_game::state::Output::Send(retro_protocol::ClientMessage::RequestMove(p)) => p.0.last().map(|s| s.cell.0),
+        _ => None,
+    });
+    assert_eq!(last, Some(group as u16), "{out:?}");
     let _ = std::fs::remove_dir_all(&pack);
 }

@@ -91,7 +91,33 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **`AN<nível>` não era entendido**: guarda o nível novo e põe no chat o texto de nível novo do idioma (o original abre um quadro; aqui é uma linha).
 - **O roteiro clicava de novo na casa de saída com o personagem parado nela**, o que é um clique no próprio personagem e abre os Emotes (era o caso da volta anterior). O roteiro não clica mais na casa em que já está.
 
-## 13. Diferenças anotadas, ainda abertas
+## 13. Missão 173 (em andamento)
+
+- O item 384 da missão cai do monstro 971 (os grupos de Incarnam são sorteados por mapa entre os monstros que cada mapa aceita; o 971 entra nos mapas 10277, 10278, 10280, 10281, 10282, 10286, 10287, 10293 e outros).
+- Passo `Collect { monster, item, count }`: luta uma vez atrás da outra até a bolsa ter a quantidade; sem grupo do monstro no mapa, luta contra o menor grupo (até dois monstros) de outro tipo, para o mapa repor grupos; se o personagem está na casa do grupo, primeiro sai dela (clicar ali seria clicar nele mesmo).
+- Rotas: 10295 → 10288 (casa 26) → 10290 (115); 10290 → 10286 (24) → 10282 (115) → 10281 (231) → 10306 (405) → 10307 (260); volta 10286 → 10290 (459).
+- **Provado contra o the reference (23/11):** caminho até o NPC 846, diálogo inteiro (3567/3150 → 3568/3152 → 3569/3154) e missão começada (`Im054;173`); caminho até o mapa 10307. Três lutas vencidas seguidas no mapa 10286 contra grupos de dois monstros (972 e 973), com itens ganhos; a quarta perdida. **Não provado:** o item 384 — nenhum grupo com o 971 apareceu no 10286 nesse tempo.
+- **Erro do roteiro corrigido:** a retomada pulava um passo que não era saída (o `Collect`) quando o personagem estava num mapa de onde parte uma saída mais adiante. Agora só uma viagem que não começa no mapa atual é avançada.
+
+- **Segunda tentativa (23/11): missão 173 concluída.** O `Collect` ganhou uma ronda de mapas (`roam`: 10286 → 10282 → 10281 → 10282 → 10286): sem grupo do monstro no mapa, vai para o próximo da ronda em vez de lutar contra outro grupo. Em duas lutas vencidas contra grupos com o 971 vieram as três lãs; a entrega no NPC 846 tirou os itens (`Im022;3~384`), cumpriu o objetivo e deu 150 kamas (`Im045;150`); a chegada ao mapa 10307 terminou a missão (`Im056;173`). O personagem subiu ao nível 3.
+- A retomada passou a valer a cada passo: uma saída que não começa no mapa atual pula para a primeira saída adiante que começa nele ou leva a ele (a ronda pode terminar em qualquer mapa dela).
+- **Aberto:** depois de uma derrota o servidor devolve o personagem ao mapa da estátua da classe, e o roteiro não tem o caminho de lá de volta (só pelo começo do tutorial).
+
+## 14. Missões 174 (aceita) e 179 (concluída)
+
+- 174: NPC 847 (10307, casa 294), pergunta 3573 → resposta 3158 → pergunta 3575 → resposta 3159; o servidor confirma (`Im054;174`). As quatro lutas (monstros 976, 974, 971 e 980, cada um sozinho) ficam para outra volta.
+- 179: NPC 855 (10307, casa 251), pergunta 3636 → resposta 3208. Guardas: 860 no mapa 10317 (casa 183), 861 no 10281 (casa 401), 862 no 10341 (casa 52); cada um responde com uma fala sem respostas e cumpre o objetivo (`Im055;179`); de volta ao 855, a missão termina (`Im056;179`). Rotas: 10307 → 10308 (376) → 10309 (455) → 10314 (453) → 10317 (451); volta 10317 → 10314 (16) → 10309 (18) → 10308 (20) → 10307 (363) → 10306 (247) → 10281 (392); 10281 → 10306 (405) → 10311 (455) → 10312 (456) → 10332 (453) → 10333 (452) → 10341 (457); volta 10341 → 10333 (22) → 10332 (17) → 10312 (18) → 10311 (19) → 10306 (20) → 10307 (260).
+- **Provado contra o the reference (23/11):** as 22 trocas de mapa, as quatro conversas e a missão 179 concluída; a 174 aceita.
+- **Erro do roteiro corrigido:** uma resposta contava como dada sem diálogo aberto (com a conversa anterior pulada, as respostas "passavam" em 0 ms). Agora só conta depois do clique nela.
+
+## 15. Lutas da missão 174 (em andamento)
+
+- Os quatro monstros ficam em regiões diferentes: 980 em 10303 e 10306 a 10314; 971 em 10277 a 10293; 974 em 10288, 10290, 10295 e 10338 a 10351; 976 em 10338 a 10351. O roteiro passa por cada região com um passo `Hunt { monster, roam }`: luta só contra grupos com o monstro, roda pela ronda de mapas quando não há nenhum e termina com a primeira luta vencida contra um deles.
+- **Achado:** os grupos de um mapa só mudam quando um deles é derrotado; rodar pelos mapas não traz grupo novo. Depois de uma volta inteira sem o alvo, o `Hunt` (e o `Collect`) luta contra o menor grupo do mapa para forçar a reposição.
+- **Diferença corrigida:** o clique num grupo de monstros parava ao lado dele (o caminho mais curto entre a casa do grupo e as vizinhas), e o servidor só começa a luta quando o personagem pisa na casa do grupo. Agora o caminho vai até a casa do grupo; a vizinha só quando não há caminho até ela.
+- **Não provado:** a luta contra o grupo do 970 começou e foi perdida (o personagem de nível 3 só tem feitiço corpo a corpo e o monstro fica longe). Nenhum dos quatro monstros foi vencido ainda.
+
+## 16. Diferenças anotadas, ainda abertas
 
 - Linhas longas do chat passam da borda em vez de quebrar.
 - Marca de missão sobre o NPC (clipe extra) não é desenhada.

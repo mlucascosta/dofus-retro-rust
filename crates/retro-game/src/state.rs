@@ -728,12 +728,16 @@ impl GameState {
             .values()
             .any(|a| a.kind == Some(retro_protocol::map::ActorKind::MonsterGroup) && a.cell == cell);
         if group {
-            let best = std::iter::once(cell)
-                .chain((0..map.grid.cells.len() as i32).filter(|c| map.grid.distance(*c, cell) == 1))
-                .filter(|c| *c == from || map.grid.walkable(*c, false))
-                .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
-                .filter(|p| !p.is_empty())
-                .min_by_key(Vec::len);
+            // onto its cell (the server starts the fight when the character steps on it); next to it only when its
+            // cell cannot be reached
+            let onto = find_path(&map.grid, from, cell, &PathOptions::default()).filter(|p| !p.is_empty());
+            let best = onto.or_else(|| {
+                (0..map.grid.cells.len() as i32)
+                    .filter(|c| map.grid.distance(*c, cell) == 1 && map.grid.walkable(*c, false))
+                    .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
+                    .filter(|p| !p.is_empty())
+                    .min_by_key(Vec::len)
+            });
             let Some(steps) = best else { return vec![] };
             let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
             self.shown_path = steps;

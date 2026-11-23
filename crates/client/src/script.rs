@@ -24,6 +24,28 @@ pub enum Goal {
     Fight { monster: u32 },
     /// Clicks the close mark of the dialog bubble; done when no dialog is open.
     Leave,
+    /// Fights groups with this monster, one fight after the other, until the bag holds `count` of the item model.
+    /// With no group of the monster on the map, the character walks the `roam` exits (map, exit cell, map it leads
+    /// to), round and round, looking for one; without `roam`, it fights the smallest group of another kind.
+    Collect { monster: u32, item: u32, count: u32, roam: Vec<(u32, i32, u32)> },
+    /// Fights only groups with this monster, walking the `roam` exits when there is none here; done once such a
+    /// fight is won (a quest that asks to beat the monster).
+    Hunt { monster: u32, roam: Vec<(u32, i32, u32)> },
+}
+
+impl Goal {
+    /// The monster the goal fights, if it fights.
+    fn monster(&self) -> Option<u32> {
+        match self {
+            Goal::Fight { monster } | Goal::Collect { monster, .. } | Goal::Hunt { monster, .. } => Some(*monster),
+            _ => None,
+        }
+    }
+}
+
+/// How many of an item model the bag holds.
+pub fn carried(app: &App, model: u32) -> u32 {
+    app.game.items.values().filter(|i| i.model == model).map(|i| i.quantity).sum()
 }
 
 /// How a step ended.
@@ -41,10 +63,15 @@ pub struct Script {
     last_try_ms: Option<u64>,
     /// How many lines of the application traffic are already in the log.
     traffic_seen: usize,
-    resumed: bool,
+    /// Where the roam of a [`Goal::Collect`] goes on from.
+    roam_next: usize,
+    /// Roam moves made since the last fight was started.
+    roam_misses: usize,
     /// The fight of a [`Goal::Fight`]: seen started, and its result once known (true = won).
     fight_seen: bool,
     fight_won: Option<bool>,
+    /// The fight going on was started on a group with the hunted monster.
+    on_target: bool,
     /// Longest a step may take.
     pub step_limit_ms: u64,
     /// What happened, one line per event, in Portuguese for the report.
@@ -68,6 +95,96 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Fight { monster: 973 },
         Goal::Talk { npc: 843 },
         Goal::Leave,
+        // second quest (173): to its giver, accept, gather three wool from the small sheep of the next map, bring
+        // them, then find the map it names
+        Goal::Exit { map: 10295, cell: 26, to: 10288 },
+        Goal::Exit { map: 10288, cell: 115, to: 10290 },
+        Goal::Talk { npc: 846 },
+        Goal::Answer { question: 3567, answer: 3150 },
+        Goal::Answer { question: 3568, answer: 3152 },
+        Goal::Answer { question: 3569, answer: 3154 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10290, cell: 24, to: 10286 },
+        Goal::Collect {
+            monster: 971,
+            item: 384,
+            count: 3,
+            roam: vec![(10286, 115, 10282), (10282, 231, 10281), (10281, 218, 10282), (10282, 102, 10286)],
+        },
+        // back to the giver from wherever the roam ended
+        Goal::Exit { map: 10281, cell: 218, to: 10282 },
+        Goal::Exit { map: 10282, cell: 102, to: 10286 },
+        Goal::Exit { map: 10286, cell: 459, to: 10290 },
+        Goal::Talk { npc: 846 },
+        Goal::Leave,
+        Goal::Exit { map: 10290, cell: 24, to: 10286 },
+        Goal::Exit { map: 10286, cell: 115, to: 10282 },
+        Goal::Exit { map: 10282, cell: 231, to: 10281 },
+        Goal::Exit { map: 10281, cell: 405, to: 10306 },
+        Goal::Exit { map: 10306, cell: 260, to: 10307 },
+        // third quest (174) accepted here; its fights come later
+        Goal::Talk { npc: 847 },
+        Goal::Answer { question: 3573, answer: 3158 },
+        Goal::Answer { question: 3575, answer: 3159 },
+        Goal::DialogClosed,
+        // fourth quest (179): talk to three guards and come back
+        Goal::Talk { npc: 855 },
+        Goal::Answer { question: 3636, answer: 3208 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10307, cell: 376, to: 10308 },
+        Goal::Exit { map: 10308, cell: 455, to: 10309 },
+        Goal::Exit { map: 10309, cell: 453, to: 10314 },
+        Goal::Exit { map: 10314, cell: 451, to: 10317 },
+        Goal::Talk { npc: 860 },
+        Goal::Leave,
+        Goal::Exit { map: 10317, cell: 16, to: 10314 },
+        Goal::Exit { map: 10314, cell: 18, to: 10309 },
+        Goal::Exit { map: 10309, cell: 20, to: 10308 },
+        Goal::Exit { map: 10308, cell: 363, to: 10307 },
+        Goal::Exit { map: 10307, cell: 247, to: 10306 },
+        Goal::Exit { map: 10306, cell: 392, to: 10281 },
+        Goal::Talk { npc: 861 },
+        Goal::Leave,
+        Goal::Exit { map: 10281, cell: 405, to: 10306 },
+        Goal::Exit { map: 10306, cell: 455, to: 10311 },
+        Goal::Exit { map: 10311, cell: 456, to: 10312 },
+        Goal::Exit { map: 10312, cell: 453, to: 10332 },
+        Goal::Exit { map: 10332, cell: 452, to: 10333 },
+        Goal::Exit { map: 10333, cell: 457, to: 10341 },
+        Goal::Talk { npc: 862 },
+        Goal::Leave,
+        Goal::Exit { map: 10341, cell: 22, to: 10333 },
+        Goal::Exit { map: 10333, cell: 17, to: 10332 },
+        Goal::Exit { map: 10332, cell: 18, to: 10312 },
+        Goal::Exit { map: 10312, cell: 19, to: 10311 },
+        Goal::Exit { map: 10311, cell: 20, to: 10306 },
+        Goal::Exit { map: 10306, cell: 260, to: 10307 },
+        Goal::Talk { npc: 855 },
+        Goal::Leave,
+        // the fights of the third quest (174): one of each monster, each in a fight of its own
+        Goal::Hunt { monster: 980, roam: vec![(10307, 376, 10308), (10308, 363, 10307)] },
+        Goal::Exit { map: 10308, cell: 363, to: 10307 },
+        Goal::Exit { map: 10307, cell: 247, to: 10306 },
+        Goal::Exit { map: 10306, cell: 392, to: 10281 },
+        Goal::Hunt { monster: 971, roam: vec![(10281, 218, 10282), (10282, 231, 10281)] },
+        Goal::Exit { map: 10281, cell: 218, to: 10282 },
+        Goal::Exit { map: 10282, cell: 102, to: 10286 },
+        Goal::Exit { map: 10286, cell: 459, to: 10290 },
+        Goal::Hunt { monster: 974, roam: vec![(10290, 131, 10288), (10288, 115, 10290)] },
+        Goal::Exit { map: 10288, cell: 115, to: 10290 },
+        Goal::Exit { map: 10290, cell: 260, to: 10291 },
+        Goal::Exit { map: 10291, cell: 318, to: 10293 },
+        Goal::Exit { map: 10293, cell: 453, to: 10302 },
+        Goal::Exit { map: 10302, cell: 458, to: 10338 },
+        Goal::Hunt { monster: 976, roam: vec![(10338, 457, 10339), (10339, 21, 10338)] },
+        Goal::Exit { map: 10339, cell: 21, to: 10338 },
+        Goal::Exit { map: 10338, cell: 24, to: 10302 },
+        Goal::Exit { map: 10302, cell: 18, to: 10293 },
+        Goal::Exit { map: 10293, cell: 16, to: 10281 },
+        Goal::Exit { map: 10281, cell: 405, to: 10306 },
+        Goal::Exit { map: 10306, cell: 260, to: 10307 },
+        Goal::Talk { npc: 847 },
+        Goal::Leave,
     ]
 }
 
@@ -79,9 +196,11 @@ impl Script {
             started_ms: None,
             last_try_ms: None,
             traffic_seen: 0,
-            resumed: false,
+            roam_next: 0,
+            roam_misses: 0,
             fight_seen: false,
             fight_won: None,
+            on_target: false,
             step_limit_ms: 30_000,
             log: Vec::new(),
         }
@@ -119,12 +238,13 @@ impl Script {
             }
             Goal::DialogClosed | Goal::Leave => app.game.dialog.is_none(),
             // judged in `tick`, which follows the fight
-            Goal::Fight { .. } => false,
+            Goal::Fight { .. } | Goal::Hunt { .. } => false,
+            Goal::Collect { item, count, .. } => app.game.fight.is_none() && carried(app, *item) >= *count,
         }
     }
 
     /// Tries the goal once (a click), when the game is ready for it.
-    fn try_goal(goal: &Goal, app: &mut App) -> Option<String> {
+    fn try_goal(&mut self, goal: &Goal, app: &mut App) -> Option<String> {
         let idle = app.game.own_actor().is_some_and(|a| a.movement.is_none());
         match goal {
             Goal::Exit { map, cell, .. } | Goal::Walk { map, cell } => {
@@ -172,17 +292,57 @@ impl Script {
                 app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
                 Some("fecha o balão".into())
             }
-            Goal::Fight { monster } => {
+            Goal::Fight { monster } | Goal::Collect { monster, .. } | Goal::Hunt { monster, .. } => {
                 if app.game.fight.is_some() || !idle {
                     return None;
                 }
-                let group = app.game.actors.values().find(|a| {
-                    a.kind == Some(ActorKind::MonsterGroup)
-                        && a.name.split(',').any(|m| m.trim() == monster.to_string())
-                });
-                let cell = group?.cell;
+                let groups = || app.game.actors.values().filter(|a| a.kind == Some(ActorKind::MonsterGroup));
+                let wanted = groups().find(|a| a.name.split(',').any(|m| m.trim() == monster.to_string()));
+                // collecting with no group of that monster here: the smallest group (two monsters at most) of another
+                // kind, so that the map brings new groups (one may be the wanted one)
+                let size = |a: &&retro_game::actors::MapActor| a.name.split(',').count();
+                let other = || groups().filter(|a| size(a) <= 2).min_by_key(size);
+                // groups only come back after being beaten: after a whole round of the roam without the monster,
+                // one fight against the smallest group here makes the map bring a new one
+                let round_done = match goal {
+                    Goal::Collect { roam, .. } | Goal::Hunt { roam, .. } => self.roam_misses >= roam.len().max(1),
+                    _ => false,
+                };
+                let group = match goal {
+                    Goal::Collect { roam, .. } if roam.is_empty() => wanted.or_else(other),
+                    Goal::Collect { .. } | Goal::Hunt { .. } if round_done => wanted.or_else(other),
+                    _ => wanted,
+                };
+                let Some(group) = group else {
+                    // no group to fight here: the next exit of the roam that starts on this map
+                    let (Goal::Collect { roam, .. } | Goal::Hunt { roam, .. }) = goal else { return None };
+                    let here = Self::map_of(app)?;
+                    let n = roam.len();
+                    let i = (0..n).map(|k| (self.roam_next + k) % n).find(|i| roam[*i].0 == here)?;
+                    let (_, cell, to) = roam[i];
+                    if app.game.own_actor().is_some_and(|a| a.cell == cell) {
+                        return None;
+                    }
+                    self.roam_next = i + 1;
+                    self.roam_misses += 1;
+                    Self::click_cell(app, cell);
+                    return Some(format!(
+                        "nenhum grupo com o monstro {monster} aqui: vai para o mapa {to} (casa {cell})"
+                    ));
+                };
+                let (cell, monsters) = (group.cell, group.name.clone());
+                // standing on the group's cell (where the last fight left the character): a click there is a click
+                // on the own character, so first a step off it
+                if app.game.own_actor().is_some_and(|a| a.cell == cell) {
+                    let grid = &app.game.map.as_ref()?.grid;
+                    let off = (0..grid.cells.len() as i32)
+                        .find(|c| grid.distance(*c, cell) == 1 && grid.walkable(*c, false))?;
+                    Self::click_cell(app, off);
+                    return Some(format!("sai da casa do grupo para a casa {off}"));
+                }
                 Self::click_cell(app, cell);
-                Some(format!("clique no grupo do monstro {monster} (casa {cell})"))
+                self.on_target = monsters.split(',').any(|m| m.trim() == monster.to_string());
+                Some(format!("clique no grupo {monsters} (casa {cell}; alvo {monster})"))
             }
         }
     }
@@ -250,10 +410,14 @@ impl Script {
     /// map an exit leads to, after it.
     fn resume(&mut self, app: &App) {
         let Some(here) = Self::map_of(app) else { return };
-        self.resumed = true;
-        let at = self.goals.iter().enumerate().rev().find_map(|(i, g)| match g {
-            Goal::Exit { to, .. } if *to == here => Some(i + 1),
+        // only a trip that does not start here is moved along; any other goal is played where it is
+        if !matches!(self.goals.get(self.at), Some(Goal::Exit { map, .. }) if *map != here) {
+            return;
+        }
+        // the first exit from here on that starts on this map or leads to it (a route may pass a map twice)
+        let at = self.goals.iter().enumerate().skip(self.at).find_map(|(i, g)| match g {
             Goal::Exit { map, .. } if *map == here => Some(i),
+            Goal::Exit { to, .. } if *to == here => Some(i + 1),
             _ => None,
         });
         if let Some(at) = at.filter(|a| *a > self.at) {
@@ -269,15 +433,14 @@ impl Script {
             self.log.push(format!("       {}", line.chars().take(120).collect::<String>()));
         }
         self.traffic_seen = app.traffic.len();
-        if !self.resumed {
-            self.resume(app);
-        }
         let Some(goal) = self.goals.get(self.at).cloned() else { return Outcome::Finished };
         let started = *self.started_ms.get_or_insert(now_ms);
-        if let Goal::Fight { .. } = goal {
+        if goal.monster().is_some() {
             if let Some(f) = &app.game.fight {
                 if !self.fight_seen {
                     self.fight_seen = true;
+                    // a fight started: the roam counts again from zero after it
+                    self.roam_misses = 0;
                     self.log.push("     a luta começou".into());
                 }
                 if f.phase == retro_game::fight::FightPhase::Ended && self.fight_won.is_none() {
@@ -294,23 +457,46 @@ impl Script {
                 self.log.push(format!("ok   {goal:?} em {} ms: {result}", now_ms - started));
                 self.fight_seen = false;
                 self.fight_won = None;
-                self.at += 1;
-                self.started_ms = None;
                 self.last_try_ms = None;
                 if !won {
                     return Outcome::Failed(format!("{goal:?}: derrota"));
                 }
-                return if self.at == self.goals.len() { Outcome::Finished } else { Outcome::Running };
+                let on_target = std::mem::take(&mut self.on_target);
+                if let Goal::Collect { item, .. } = goal {
+                    // one more fight, unless the bag already has enough (checked below)
+                    self.log.push(format!("     na bolsa: {} do item {item}", carried(app, item)));
+                } else if matches!(goal, Goal::Hunt { .. }) && !on_target {
+                    // a fight that was not with the hunted monster (a group that attacked on the way): go on hunting
+                    self.log.push("     luta sem o monstro caçado: continua".into());
+                } else {
+                    self.at += 1;
+                    self.started_ms = None;
+                    return if self.at == self.goals.len() { Outcome::Finished } else { Outcome::Running };
+                }
             }
         }
-        if Self::reached(&goal, app) {
+        // an answer counts only once it was clicked (no dialog at all is not an answer given)
+        let answered = !matches!(goal, Goal::Answer { .. }) || self.last_try_ms.is_some();
+        if answered && Self::reached(&goal, app) {
             self.log.push(format!("ok   {goal:?} em {} ms", now_ms - started));
             self.at += 1;
             self.started_ms = None;
             self.last_try_ms = None;
             return if self.at == self.goals.len() { Outcome::Finished } else { Outcome::Running };
         }
-        let limit = if matches!(goal, Goal::Fight { .. }) { self.step_limit_ms * 20 } else { self.step_limit_ms };
+        // a trip that does not start where the character is (a start further on, or a roam that ended elsewhere)
+        let before = self.at;
+        self.resume(app);
+        if self.at != before {
+            self.started_ms = None;
+            self.last_try_ms = None;
+            return Outcome::Running;
+        }
+        let limit = match goal {
+            Goal::Fight { .. } => self.step_limit_ms * 20,
+            Goal::Collect { .. } | Goal::Hunt { .. } => self.step_limit_ms * 80,
+            _ => self.step_limit_ms,
+        };
         if now_ms >= started + limit {
             let why = format!("{goal:?} não aconteceu em {limit} ms");
             self.log.push(format!("FALHA {why}"));
@@ -320,7 +506,7 @@ impl Script {
         let in_fight = app.game.fight.is_some();
         let pause = if in_fight { 800 } else { 2000 };
         if self.last_try_ms.is_none_or(|t| now_ms >= t + pause) {
-            let tried = if in_fight { Self::fight_action(app) } else { Self::try_goal(&goal, app) };
+            let tried = if in_fight { Self::fight_action(app) } else { self.try_goal(&goal, app) };
             if let Some(what) = tried {
                 self.log.push(format!("     {what}"));
                 self.last_try_ms = Some(now_ms);
