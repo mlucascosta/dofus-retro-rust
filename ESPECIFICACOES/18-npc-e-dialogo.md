@@ -63,12 +63,28 @@ as ações que ele oferece (`N.d.<número>.a`, nomes em `N.a`).
 - Na tela: a loja abre quando o servidor manda `ECK0` e fecha no `EV`. Por enquanto é o painel de reserva: primeiro as
   ofertas ("nome: preço", coluna "Comprar"), depois a bolsa (coluna "Vender"), uma unidade por clique; o "x" manda `EV`.
 
+## 4b. A loja pelo molde do pacote
+
+Com o pacote real a loja é desenhada pelo molde `UI_NpcShop` (o painel de reserva fica para pacote sem o molde):
+
+- À esquerda o que o NPC vende, à direita a bolsa. Cada lado é um visor de lista de itens; a lista em si o original
+  cria na hora, dentro da caixa do visor, então aqui as linhas são desenhadas nessa caixa: ícone, nome e, à direita,
+  o preço (loja) ou a quantidade (bolsa). Linha de 20 pontos.
+- Um clique numa linha escolhe o item (a linha fica destacada). Só um item fica escolhido, de um lado ou do outro.
+- No meio, o visor do item escolhido: nome, nível, tipo, figura, descrição e, para item da loja, o preço. Sem item
+  escolhido o visor não aparece.
+- Item da loja escolhido: aparece "Comprar" com a seta para a bolsa. Item da bolsa escolhido: aparece "Vender" com a
+  seta para a loja. Cada clique no botão compra ou vende uma unidade.
+- Embaixo da bolsa, os kamas do personagem. O botão de fechar avisa o servidor (`EV`).
+
+A conferir e a fazer nesta janela: quantidade a comprar ou vender de uma vez, filtros por tipo (desenhados, sem
+efeito), efeitos e condições do item no visor, retrato do NPC, barra de carga, preço de venda.
+
 ## 5. A conferir e a fazer
 
 - O balão é desenhado por código próprio com as cores do estilo do molde; o original monta a fala e as respostas num
   componente à parte e redimensiona a janela. A quebra de linha aqui é por número de caracteres, lá por largura.
 - A ilustração grande do NPC ao lado do balão (das ilustrações, ainda não convertidas).
-- A loja pelo molde `UI_NpcShop` (duas grades de itens, detalhes do item, quantidade a comprar ou vender).
 - Ações do menu ainda não feitas (trocar, mascotes, montaria) aparecem apagadas.
 - Missões, trocas entre jogadores, banco e ofícios: próximas partes do C20.
 - Provado contra o servidor falso (diálogo de duas falas; loja com duas ofertas, compra, recusa, venda); contra o

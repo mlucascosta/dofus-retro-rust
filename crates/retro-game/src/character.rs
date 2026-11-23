@@ -541,6 +541,33 @@ pub fn raise_click(game: &GameState, number: u8) -> WindowOutput {
     }
 }
 
+/// The item viewer of a window: the item model shown (with a price text), or nothing, which hides the viewer.
+fn viewer_fills(
+    rec: &mut Resources,
+    set: &mut dyn FnMut(crate::ui::Role, crate::template::Fill),
+    shown: Option<(u32, String)>,
+) {
+    use crate::template::Fill;
+    use crate::ui::Role;
+    use crate::ui_roles::text;
+    let Some((model, price)) = shown else {
+        set(Role::Viewer, Fill::Hidden);
+        return;
+    };
+    let item = rec.lang.items.items.get(&model).cloned();
+    let name = item.as_ref().map_or_else(|| model.to_string(), |x| x.name.clone());
+    set(Role::Value(text::NAME), Fill::Text(name));
+    set(Role::Value(text::PRICE), Fill::Text(price));
+    if let Some(i) = item {
+        set(Role::Value(text::LEVEL), Fill::Text(texts::level(i.level)));
+        set(Role::Value(text::KIND), Fill::Text(rec.lang.items.kinds.get(&i.kind).cloned().unwrap_or_default()));
+        set(Role::Value(text::DESCRIPTION), Fill::Text(i.description));
+    }
+    if let Some(p) = crate::windows::item_icon(rec, model, 60.0) {
+        set(Role::Picture, Fill::Pieces(vec![p]));
+    }
+}
+
 /// What goes into the components of a window drawn from the pack.
 pub fn window_fills(
     kind: Kind,
@@ -549,6 +576,7 @@ pub fn window_fills(
     l: &crate::ui::ScreenLayout,
     f: &mut crate::template::Fills,
     picked: Option<u32>,
+    selected: Option<usize>,
 ) {
     use crate::template::Fill;
     use crate::ui::Role;
@@ -596,6 +624,88 @@ pub fn window_fills(
             })
             .collect();
         set(Role::Rows, Fill::Rows(rows));
+        return;
+    }
+    if kind == Kind::Shop {
+        use crate::template::ItemRow;
+        let name = |rec: &Resources, model: u32| {
+            rec.lang.items.items.get(&model).map_or_else(|| model.to_string(), |x| x.name.clone())
+        };
+        let picked = selected.and_then(|row| shop_row(game, row));
+        let offers: Vec<_> = game.shop.iter().flat_map(|s| s.offers.iter()).cloned().collect();
+        let goods: Vec<ItemRow> = offers
+            .iter()
+            .map(|o| ItemRow {
+                pieces: crate::windows::item_icon(rec, o.model, 16.0).into_iter().collect(),
+                name: name(rec, o.model),
+                right: o.price.to_string(),
+                selected: picked == Some(ShopRow::Offer(o.model)),
+            })
+            .collect();
+        set(Role::ItemList(0), Fill::ItemRows(goods));
+        let bag: Vec<ItemRow> = bag_items(game)
+            .into_iter()
+            .map(|i| ItemRow {
+                pieces: crate::windows::item_icon(rec, i.model, 16.0).into_iter().collect(),
+                name: name(rec, i.model),
+                right: if i.quantity > 1 { format!("x{}", i.quantity) } else { String::new() },
+                selected: picked == Some(ShopRow::Mine(i.id)),
+            })
+            .collect();
+        set(Role::ItemList(1), Fill::ItemRows(bag));
+        if let Some(s) = &game.stats {
+            set(Role::Value(text::KAMAS), value(s.kamas().unwrap_or_default()));
+        }
+        if let Some((used, max)) = game.pods {
+            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        }
+        // the picked item in the viewer, with the button of what can be done with it
+        let shown = match picked {
+            Some(ShopRow::Offer(model)) => {
+                let price = offers.iter().find(|o| o.model == model).map_or(0, |o| o.price);
+                Some((model, texts::shop_price(price)))
+            }
+            Some(ShopRow::Mine(id)) => game.items.get(&id).map(|i| (i.model, String::new())),
+            None => None,
+        };
+        if !matches!(picked, Some(ShopRow::Offer(_))) {
+            set(Role::Buy, Fill::Hidden);
+        }
+        if !matches!(picked, Some(ShopRow::Mine(_))) {
+            set(Role::Sell, Fill::Hidden);
+        }
+        viewer_fills(rec, &mut set, shown);
+        return;
+    }
+    if kind == Kind::Bank {
+        use crate::template::Cell;
+        let Some(bank) = &game.bank else { return };
+        let side = l.widget(Role::ItemGrid(1)).map_or(30.0, |w| w.w / crate::template::GRID_COLUMNS as f32 - 6.0);
+        let mut cells = |items: Vec<&CarriedItem>| -> Vec<Cell> {
+            items
+                .into_iter()
+                .map(|i| Cell {
+                    pieces: crate::windows::item_icon(rec, i.model, side).into_iter().collect(),
+                    label: if i.quantity > 1 { i.quantity.to_string() } else { String::new() },
+                    selected: picked == Some(i.id),
+                })
+                .collect()
+        };
+        let stored = cells(bank.items.values().collect());
+        let mine = cells(bag_items(game));
+        set(Role::ItemGrid(0), Fill::Cells(stored));
+        set(Role::ItemGrid(1), Fill::Cells(mine));
+        set(Role::KamasOf(0), value(bank.kamas));
+        if let Some(s) = &game.stats {
+            set(Role::KamasOf(1), value(s.kamas().unwrap_or_default()));
+        }
+        if let Some((used, max)) = game.pods {
+            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        }
+        let model = picked.and_then(|id| game.items.get(&id).or_else(|| bank.items.get(&id))).map(|i| i.model);
+        viewer_fills(rec, &mut set, model.map(|m| (m, String::new())));
         return;
     }
     if kind == Kind::Inventory {
@@ -723,6 +833,51 @@ pub fn shop_row(game: &GameState, row: usize) -> Option<ShopRow> {
     match offers.get(row) {
         Some(o) => Some(ShopRow::Offer(o.model)),
         None => bag_items(game).get(row - offers.len()).map(|i| ShopRow::Mine(i.id)),
+    }
+}
+
+/// A click on a row of an item list of the shop drawn from the pack: picks what the NPC sells (side 0) or an item of
+/// the bag (side 1); a click below the last row picks nothing.
+pub fn item_list_click(w: &mut Window, game: &GameState, side: u8, row: usize) -> WindowOutput {
+    let offers = game.shop.as_ref().map_or(0, |s| s.offers.len());
+    let index = if side == 0 { (row < offers).then_some(row) } else { Some(offers + row) };
+    w.selected = index.filter(|i| shop_row(game, *i).is_some());
+    WindowOutput::default()
+}
+
+/// A click on a cell of an item grid of the bank drawn from the pack (side 0: the bank, side 1: the bag): the first
+/// click picks the item, the next one on it moves one of it to the other side.
+pub fn item_grid_click(w: &mut Window, game: &GameState, side: u8, cell: usize) -> WindowOutput {
+    let id = if side == 0 {
+        game.bank.as_ref().and_then(|b| b.items.keys().nth(cell).copied())
+    } else {
+        bag_items(game).get(cell).map(|i| i.id)
+    };
+    let Some(id) = id else {
+        w.picked_item = None;
+        return WindowOutput::default();
+    };
+    if w.picked_item == Some(id) {
+        let m = C::TradeItem { add: side == 1, item: id, quantity: 1 };
+        return WindowOutput { requests: vec![Request::Send(m)], ..Default::default() };
+    }
+    w.picked_item = Some(id);
+    WindowOutput::default()
+}
+
+/// A click on the kamas of a side of the bank drawn from the pack: the bag's deposits a step, the bank's withdraws it.
+pub fn kamas_click(side: u8) -> WindowOutput {
+    let step = if side == 1 { TRADE_KAMAS_STEP } else { -TRADE_KAMAS_STEP };
+    WindowOutput { requests: vec![Request::Send(C::TradeKamas(step))], ..Default::default() }
+}
+
+/// The buy or sell button of the shop drawn from the pack: one of the picked item.
+pub fn shop_button(w: &mut Window, game: &GameState, buy: bool) -> WindowOutput {
+    let send = |m: C| WindowOutput { requests: vec![Request::Send(m)], ..Default::default() };
+    match (w.selected.and_then(|row| shop_row(game, row)), buy) {
+        (Some(ShopRow::Offer(model)), true) => send(C::ShopBuy { model, quantity: 1 }),
+        (Some(ShopRow::Mine(item)), false) => send(C::ShopSell { item, quantity: 1 }),
+        _ => WindowOutput::default(),
     }
 }
 

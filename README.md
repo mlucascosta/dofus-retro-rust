@@ -1,6 +1,8 @@
 # dofus-retro-rust
 
-(decisão do autor, 18/11/2026). **Privado. Sem licença: não distribuir.**
+Reescrita do Dofus Retro 1.39.8 em Rust: **o Dofus Retro completo**, como laboratório de estudo. **Só Dofus**: este
+noutro repositório (decisão do autor, 23/11/2026).
+**Privado. Sem licença: não distribuir.**
 
 ## Idioma (regra do autor, 19/11/2026)
 
@@ -47,7 +49,8 @@ cargo test --workspace                 # tudo, só com dados sintéticos
 cargo run -p headless-client -- --help
 
 # no Mac, com o canteiro ligado (~/DofusOffline/jogar.sh):
-cargo run --release -p headless-client -- --account tester --password tester --name Provador \
+# conta e senha: as da conta local do jogo offline (ver o LEIA-ME de ~/DofusOffline)
+cargo run --release -p headless-client -- --account <conta> --password <senha> --name Provador \
     --client-dir "<pasta do cliente com data/maps>"
 
 # testes contra os arquivos reais (ignorados sem as variáveis):
@@ -64,7 +67,7 @@ cargo run --release -p client --features window,sound -- --synthetic
 
 # com o pacote de dados e o the reference ligado (~/DofusOffline/jogar.sh):
 DOFUS_RETRO_DADOS=~/DofusDados cargo run --release -p client --features window,sound -- \
-    --account tester --password tester --client-dir "<pasta do cliente com data/maps>"
+    --account <conta> --password <senha> --client-dir "<pasta do cliente com data/maps>"
 ```
 
 O que deve aparecer: tela de entrada (conta e senha; Enter entra), lista de servidores, lista de personagens

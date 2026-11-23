@@ -40,11 +40,26 @@ pub enum Fill {
     Rows(Vec<Fills>),
     /// Pieces drawn with their origin on the component origin (content of a loader: a sprite standing on it).
     PiecesAtOrigin(Vec<Piece>),
+    /// Rows of an item list drawn by code in the component box (the original makes the list at run time): icon, name,
+    /// a text at the right end, and the picked one highlighted.
+    ItemRows(Vec<ItemRow>),
     /// Text field with the keyboard focus (draws a cursor).
     Focused,
     /// Selected slot or row: a light frame around the component box.
     Selected,
 }
+
+/// One row of an item list.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ItemRow {
+    pub pieces: Vec<Piece>,
+    pub name: String,
+    pub right: String,
+    pub selected: bool,
+}
+
+/// Height of a row of an item list.
+pub const ITEM_ROW: f32 = 20.0;
 
 /// One cell of an item grid.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -512,6 +527,25 @@ impl Pass<'_> {
             match x {
                 Fill::Pieces(ps) => self.pieces(ps, rect),
                 Fill::PiecesAtOrigin(ps) => self.pieces(ps, (f.x, f.y, 0.0, 0.0)),
+                Fill::ItemRows(rows) => {
+                    let id = ColorTransform::IDENTITY;
+                    for (i, r) in rows.iter().enumerate() {
+                        let y = rect.1 + i as f32 * ITEM_ROW;
+                        if y + ITEM_ROW > rect.1 + rect.3 + 0.5 {
+                            break;
+                        }
+                        if r.selected {
+                            self.rect((rect.0, y, rect.2, ITEM_ROW), SLOT_PICKED, &id);
+                        } else if i % 2 == 1 {
+                            self.rect((rect.0, y, rect.2, ITEM_ROW), [0, 0, 0, 18], &id);
+                        }
+                        self.pieces(&r.pieces, (rect.0 + 2.0, y + 2.0, 16.0, 16.0));
+                        self.face = Some((DEFAULT_FACE.0.to_owned(), 10));
+                        let ink = [60, 48, 30, 255];
+                        self.text((rect.0 + 22.0, y + 3.0, rect.2 - 26.0, 14.0), &r.name, ink, "left");
+                        self.text((rect.0 + 22.0, y + 3.0, rect.2 - 26.0, 14.0), &r.right, ink, "right");
+                    }
+                }
                 Fill::Selected => {
                     let (x, y, w, h) = rect;
                     let c = [255, 230, 140, 255];

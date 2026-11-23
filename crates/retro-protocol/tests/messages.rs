@@ -139,7 +139,7 @@ fn client_back(text: &str, phase: ClientPhase) -> C {
 #[test]
 fn login_client() {
     assert_eq!(client_back("1.39.8", ClientPhase::AwaitingVersion), C::Version("1.39.8".into()));
-    assert_eq!(client_back("tester", ClientPhase::AwaitingAccount), C::Account("tester".into()));
+    assert_eq!(client_back("conta", ClientPhase::AwaitingAccount), C::Account("conta".into()));
     assert_eq!(client_back("#1LIab", ClientPhase::AwaitingAccount), C::Password("#1LIab".into()));
     assert_eq!(client_back("Af", ClientPhase::Normal), C::RequestQueue);
     assert_eq!(client_back("Ax", ClientPhase::Normal), C::RequestServers);

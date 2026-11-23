@@ -216,8 +216,8 @@ pub const WINDOW_TITLE: &str = "Dofus Retro (Rust)";
 
 pub const HEADLESS_HELP: &str = "Uso: headless-client [opções]
   --login HOST:PORTA      login (padrão 127.0.0.1:450)
-  --account NOME          conta (padrão tester)
-  --password SENHA        senha (padrão tester)
+  --account NOME          conta (padrão conta)
+  --password SENHA        senha (padrão senha)
   --name NOME             personagem a usar ou criar (padrão Provador)
   --breed N               classe na criação (padrão 8)
   --gender 0|1            sexo na criação (padrão 0)
@@ -818,4 +818,9 @@ pub fn craft_notice(r: retro_protocol::inventory::CraftResult) -> &'static str {
         R::Failed => "A criação falhou; os ingredientes se perderam.",
         R::Impossible => "Não é possível criar nada com estes ingredientes.",
     }
+}
+
+/// The price of what a shop sells, under the item.
+pub fn shop_price(price: i64) -> String {
+    format!("{price} kamas")
 }

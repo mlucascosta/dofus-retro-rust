@@ -256,6 +256,8 @@ pub struct Item {
     /// Graphic number (icon and, for worn items, the accessory on the sprite).
     pub gfx: u32,
     pub level: u32,
+    /// What the item is, in words.
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -279,6 +281,7 @@ impl Items {
                         kind: int(v, "t").unwrap_or(0) as u32,
                         gfx: int(v, "g").unwrap_or(0) as u32,
                         level: int(v, "l").unwrap_or(0) as u32,
+                        description: text(v, "d"),
                     },
                 )
             })

@@ -46,9 +46,9 @@ fn invalid_utf8_does_not_crash() {
 #[test]
 fn client_many_lines_in_one_packet() {
     let mut l = FrameReader::new(Flow::FromClient);
-    l.feed(&client_frame(&["tester", "#1abcd"])).unwrap();
+    l.feed(&client_frame(&["conta", "#1abcd"])).unwrap();
     l.feed(&client_frame(&["Af"])).unwrap();
-    assert_eq!(l.next_message().as_deref(), Some("tester"));
+    assert_eq!(l.next_message().as_deref(), Some("conta"));
     assert_eq!(l.next_message().as_deref(), Some("#1abcd"));
     assert_eq!(l.next_message().as_deref(), Some("Af"));
     assert_eq!(l.next_message(), None);

@@ -33,8 +33,22 @@ O painel abre no `ECK5` e fecha no `EV`. Por enquanto é o painel de reserva: os
 retira), cada item da bolsa ("guardar"), uma linha de separação, e cada item do banco ("retirar"), uma unidade por
 clique. O "x" sai do banco.
 
+## 2b. O banco pelo molde do pacote
+
+Com o pacote real o banco é desenhado pelo molde `UI_Storage` (o painel de reserva fica para pacote sem o molde):
+
+- À esquerda o que o banco guarda, à direita a bolsa, cada lado numa grade de itens de quatro colunas com a
+  quantidade no canto da casa, e os kamas embaixo de cada grade.
+- O primeiro clique numa casa escolhe o item (a casa ganha a moldura de escolhido); o segundo clique no mesmo item
+  move uma unidade para o outro lado (`EMO-` retira do banco, `EMO+` guarda). Só um item fica escolhido. Clique numa
+  casa vazia desfaz a escolha.
+- No meio, o visor do item escolhido (nome, nível, tipo, figura, descrição); sem item escolhido ele não aparece.
+- Clique nos kamas da bolsa guarda 10; nos kamas do banco, retira 10.
+- O botão de fechar avisa o servidor (`EV`). A carga das montarias não aparece.
+
 ## 3. A conferir e a fazer
 
-- A janela pelo molde `UI_Storage` (duas grades, campo de kamas, detalhes do item).
+- No molde: arrastar entre as grades, filtros por tipo (desenhados, sem efeito), campo para digitar kamas e
+  quantidade.
 - Quantidade livre; baús de casa e de guilda (mesma família de mensagens, outros tipos de troca).
 - Provado contra o servidor falso (um banqueiro cujo diálogo abre o cofre); contra o the reference, não.

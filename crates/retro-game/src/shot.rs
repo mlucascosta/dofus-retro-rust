@@ -356,6 +356,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         ui.message(&S::ExchangeStarted { kind: 0, target: Some(NPC) }, &mut game);
         game.apply(&S::ExchangeStarted { kind: 0, target: Some(NPC) });
         game.apply(&S::ShopOffers(offers));
+        // the second thing the NPC sells is picked: the viewer shows it, with the button that buys it
+        if let Some(w) = &mut ui.window {
+            w.selected = Some(1);
+        }
         others.push(("loja.png".to_owned(), draw(&ui, &game, rec)));
         ui.message(&S::ExchangeEnded(String::new()), &mut game);
         game.apply(&S::ExchangeEnded(String::new()));
@@ -401,6 +405,11 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         ui.message(&opened, &mut game);
         game.apply(&opened);
         game.apply(&S::BankContents { items: kept, kamas: 12_500 });
+        // the first thing the bank holds is picked: the viewer shows it
+        let first = game.bank.as_ref().and_then(|b| b.items.keys().next().copied());
+        if let Some(w) = &mut ui.window {
+            w.picked_item = first;
+        }
         others.push(("banco.png".to_owned(), draw(&ui, &game, rec)));
         ui.message(&S::ExchangeEnded(String::new()), &mut game);
         game.apply(&S::ExchangeEnded(String::new()));

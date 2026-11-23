@@ -185,3 +185,176 @@ fn the_inventory_window_picks_wears_takes_off_and_uses() {
     assert_eq!(sent(&out), [C::MoveItem { id: 1, position: -1, quantity: None }]);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_shop_window_picks_buys_and_sells() {
+    use retro_game::template::{ITEM_ROW, SLOT_PICKED};
+    use retro_protocol::inventory::{CarriedItem, ShopOffer};
+    use retro_protocol::ServerMessage as S;
+    let (root, mut rec) = pack("shop");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let shop = json!({"formato": "leiaute-1", "tela": "NpcShop", "quadros": 1, "componentes": [
+        component("_winShop", "Window", 1, [5.0, 130.0, 730.0, 290.0], json!({})),
+        component("_goods", "Rectangle", 2, [8.0, 160.0, 195.0, 180.0], json!({})),
+        component("_bag", "Rectangle", 3, [539.0, 160.0, 195.0, 180.0], json!({})),
+        component("_lblName", "Label", 4, [220.0, 140.0, 250.0, 20.0], json!({})),
+        component("_btnBuy", "Button", 5, [229.0, 342.0, 120.0, 20.0], json!({})),
+        component("_btnSell", "Button", 6, [392.0, 342.0, 120.0, 20.0], json!({})),
+        component("_btnClose", "Button", 7, [717.0, 140.0, 12.0, 12.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_NpcShop.json"), shop.to_string()).unwrap();
+    let mut rec2 = Resources::open(&root, "pt").unwrap();
+    std::mem::swap(&mut rec, &mut rec2);
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winShop"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::ItemList(0), "_goods"),
+            (Role::ItemList(1), "_bag"),
+            (Role::Value(retro_game::ui_roles::text::NAME), "_lblName"),
+            (Role::Buy, "_btnBuy"),
+            (Role::Sell, "_btnSell"),
+        ],
+        hidden: &[],
+        labels: &[],
+        ..retro_game::ui_roles::SHOP_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Shop);
+    ui.window_layouts.push((Kind::Shop, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    game.apply(&S::ItemsAdded(vec![CarriedItem {
+        id: 7,
+        model: 100,
+        quantity: 3,
+        position: None,
+        effects: String::new(),
+    }]));
+    let opened = S::ExchangeStarted { kind: 0, target: Some(-2) };
+    ui.message(&opened, &mut game);
+    game.apply(&opened);
+    let offer = |model, price| ShopOffer { model, effects: String::new(), currency: None, price, rest: ";".into() };
+    game.apply(&S::ShopOffers(vec![offer(100, 10), offer(101, 250)]));
+    assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Shop));
+
+    let (goods, bag) = (layout.widget(Role::ItemList(0)).unwrap(), layout.widget(Role::ItemList(1)).unwrap());
+    let (buy, sell) = (layout.widget(Role::Buy).unwrap(), layout.widget(Role::Sell).unwrap());
+    let click = |ui: &mut Ui, game: &mut GameState, x: f32, y: f32| sent(&ui.event(Event::Click { x, y }, game));
+    let row = |i: f32| ITEM_ROW * i + ITEM_ROW / 2.0;
+    let edge = |img: &Image, w: &retro_game::ui::Widget, i: f32| {
+        img.point((w.x + w.w - 2.0) as u32, (w.y + ITEM_ROW * i + 1.0) as u32).unwrap()
+    };
+
+    // nothing picked: the buttons do nothing
+    assert_eq!(click(&mut ui, &mut game, buy.x + 5.0, buy.y + 5.0), []);
+    assert_ne!(edge(&frame(&ui, &game, &mut rec), &goods, 1.0), SLOT_PICKED);
+
+    // the second thing on sale is picked (its row is highlighted) and bought, one at a time
+    assert_eq!(click(&mut ui, &mut game, goods.x + 30.0, goods.y + row(1.0)), []);
+    assert_eq!(ui.window.as_ref().unwrap().selected, Some(1));
+    assert_eq!(edge(&frame(&ui, &game, &mut rec), &goods, 1.0), SLOT_PICKED);
+    assert_eq!(click(&mut ui, &mut game, sell.x + 5.0, sell.y + 5.0), []);
+    assert_eq!(click(&mut ui, &mut game, buy.x + 5.0, buy.y + 5.0), [C::ShopBuy { model: 101, quantity: 1 }]);
+
+    // an item of the bag is picked instead and sold
+    assert_eq!(click(&mut ui, &mut game, bag.x + 30.0, bag.y + row(0.0)), []);
+    let img = frame(&ui, &game, &mut rec);
+    assert_eq!(edge(&img, &bag, 0.0), SLOT_PICKED);
+    assert_ne!(edge(&img, &goods, 1.0), SLOT_PICKED);
+    assert_eq!(click(&mut ui, &mut game, buy.x + 5.0, buy.y + 5.0), []);
+    assert_eq!(click(&mut ui, &mut game, sell.x + 5.0, sell.y + 5.0), [C::ShopSell { item: 7, quantity: 1 }]);
+
+    // a click under the last row picks nothing; closing tells the server
+    assert_eq!(click(&mut ui, &mut game, bag.x + 30.0, bag.y + row(4.0)), []);
+    assert_eq!(ui.window.as_ref().unwrap().selected, None);
+    let close = layout.widget(Role::CloseWindow).unwrap();
+    assert_eq!(click(&mut ui, &mut game, close.x + 3.0, close.y + 3.0), [C::ExchangeLeave]);
+    assert!(ui.window.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_bank_window_picks_moves_and_shows_kamas() {
+    use retro_game::template::{SLOT_FRAME, SLOT_PICKED};
+    use retro_protocol::inventory::CarriedItem;
+    use retro_protocol::ServerMessage as S;
+    let (root, _) = pack("bank");
+    let folder = root.join(PROGRAM_FOLDER).join("moldes");
+    let storage = json!({"formato": "leiaute-1", "tela": "Storage", "quadros": 1, "componentes": [
+        component("_winStorage", "Window", 1, [10.0, 80.0, 720.0, 340.0], json!({})),
+        component("_cgBank", "ContainerGrid", 2, [20.0, 112.0, 172.0, 129.0], json!({})),
+        component("_cgBag", "ContainerGrid", 3, [550.0, 112.0, 172.0, 129.0], json!({})),
+        component("_lblBankKamas", "Label", 4, [72.0, 396.0, 80.0, 18.0], json!({})),
+        component("_lblBagKamas", "Label", 5, [602.0, 396.0, 80.0, 18.0], json!({})),
+        component("_lblName", "Label", 6, [220.0, 84.0, 250.0, 20.0], json!({})),
+        component("_btnClose", "Button", 7, [712.0, 89.0, 12.0, 12.0], json!({})),
+    ]});
+    std::fs::write(folder.join("UI_Storage.json"), storage.to_string()).unwrap();
+    let mut rec = Resources::open(&root, "pt").unwrap();
+    use retro_game::ui_roles::text;
+    let template = retro_game::ui_roles::ScreenTemplate {
+        roles: &[
+            (Role::WindowPanel, "_winStorage"),
+            (Role::CloseWindow, "_btnClose"),
+            (Role::ItemGrid(0), "_cgBank"),
+            (Role::ItemGrid(1), "_cgBag"),
+            (Role::KamasOf(0), "_lblBankKamas"),
+            (Role::KamasOf(1), "_lblBagKamas"),
+            (Role::Value(text::NAME), "_lblName"),
+        ],
+        hidden: &[],
+        labels: &[],
+        ..retro_game::ui_roles::BANK_WINDOW
+    };
+    let layout = retro_game::ui::ScreenLayout::window_from_pack(&mut rec, &template).expect("layout");
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.window_layouts.retain(|(k, _)| *k != Kind::Bank);
+    ui.window_layouts.push((Kind::Bank, layout.clone()));
+    ui.screen = Screen::Game;
+    let mut game = GameState::new(1);
+    let item = |id, model, quantity| CarriedItem { id, model, quantity, position: None, effects: String::new() };
+    game.apply(&S::ItemsAdded(vec![item(7, 100, 3)]));
+    let opened = S::ExchangeStarted { kind: 5, target: None };
+    ui.message(&opened, &mut game);
+    game.apply(&opened);
+    game.apply(&S::BankContents { items: vec![item(40, 101, 2)], kamas: 500 });
+    assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Bank));
+
+    let (bank, bag) = (layout.widget(Role::ItemGrid(0)).unwrap(), layout.widget(Role::ItemGrid(1)).unwrap());
+    let side = bank.w / 4.0;
+    let click = |ui: &mut Ui, game: &mut GameState, x: f32, y: f32| sent(&ui.event(Event::Click { x, y }, game));
+    let corner = |img: &Image, g: &retro_game::ui::Widget| img.point((g.x + 1.0) as u32, (g.y + 1.0) as u32).unwrap();
+
+    // the first click on what the bank holds picks it (its cell gets the picked frame); the second takes one out
+    assert_eq!(corner(&frame(&ui, &game, &mut rec), &bank), SLOT_FRAME);
+    assert_eq!(click(&mut ui, &mut game, bank.x + side / 2.0, bank.y + side / 2.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, Some(40));
+    assert_eq!(corner(&frame(&ui, &game, &mut rec), &bank), SLOT_PICKED);
+    let take = C::TradeItem { add: false, item: 40, quantity: 1 };
+    assert_eq!(click(&mut ui, &mut game, bank.x + side / 2.0, bank.y + side / 2.0), [take]);
+
+    // an item of the bag: picked, then stored one at a time
+    assert_eq!(click(&mut ui, &mut game, bag.x + side / 2.0, bag.y + side / 2.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, Some(7));
+    let img = frame(&ui, &game, &mut rec);
+    assert_eq!((corner(&img, &bag), corner(&img, &bank)), (SLOT_PICKED, SLOT_FRAME));
+    let store = C::TradeItem { add: true, item: 7, quantity: 1 };
+    assert_eq!(click(&mut ui, &mut game, bag.x + side / 2.0, bag.y + side / 2.0), [store]);
+
+    // an empty cell picks nothing
+    assert_eq!(click(&mut ui, &mut game, bag.x + side * 2.5, bag.y + side / 2.0), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_item, None);
+
+    // the kamas: the bag's deposit ten, the bank's withdraw ten
+    let (bank_kamas, bag_kamas) = (layout.widget(Role::KamasOf(0)).unwrap(), layout.widget(Role::KamasOf(1)).unwrap());
+    assert_eq!(click(&mut ui, &mut game, bag_kamas.x + 5.0, bag_kamas.y + 5.0), [C::TradeKamas(10)]);
+    assert_eq!(click(&mut ui, &mut game, bank_kamas.x + 5.0, bank_kamas.y + 5.0), [C::TradeKamas(-10)]);
+
+    // closing tells the server
+    let close = layout.widget(Role::CloseWindow).unwrap();
+    assert_eq!(click(&mut ui, &mut game, close.x + 3.0, close.y + 3.0), [C::ExchangeLeave]);
+    assert!(ui.window.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

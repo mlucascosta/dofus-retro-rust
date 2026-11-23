@@ -437,6 +437,96 @@ pub const INVENTORY_WINDOW: ScreenTemplate = ScreenTemplate {
     rows: None,
 };
 
+/// The shop of an NPC (`UI_NpcShop`): what the NPC sells on the left, the bag on the right, the picked item in the
+/// middle with the button that buys or sells it. The lists are made by the original at run time inside the box of
+/// each list viewer; here they are drawn in that box. The type filters and the NPC picture are not done.
+pub const SHOP_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_NpcShop",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::WindowPanel, "Window#1"),
+        (Role::WindowPanel, "Window#2"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::ItemList(0), "_livInventory2/Rectangle#1"),
+        (Role::ItemList(1), "_livInventory/Rectangle#1"),
+        (Role::Value(text::KAMAS), "_livInventory/Label#0"),
+        (Role::Viewer, "ItemViewer#0"),
+        (Role::Picture, "ItemViewer#0/_ldrIcon"),
+        (Role::Value(text::NAME), "ItemViewer#0/Label#1"),
+        (Role::Value(text::LEVEL), "ItemViewer#0/Label#2"),
+        (Role::Value(text::KIND), "ItemViewer#0/Label#0"),
+        (Role::Value(text::DESCRIPTION), "ItemViewer#0/TextArea#1"),
+        (Role::Value(text::PRICE), "ItemViewer#0/_txtPriceLabel"),
+        (Role::Buy, "_btnBuy"),
+        (Role::Buy, "_mcBuyArrow"),
+        (Role::Sell, "_btnSell"),
+        (Role::Sell, "_mcSellArrow"),
+        (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
+    ],
+    hidden: &[
+        "_ldrArtwork",
+        "_livInventory2/Label#0",
+        "_livInventory2/KamaSymbol#0",
+        "_livInventory2/_cbTypes",
+        "_livInventory/_cbTypes",
+        "ItemViewer#0/_ldrMoneyIcon",
+        "ItemViewer#0/_btnTabEffects",
+        "ItemViewer#0/_btnTabCharacteristics",
+        "ItemViewer#0/_btnTabConditions",
+        "ItemViewer#0/_pbEthereal",
+        "ItemViewer#0/_ldrTwoHanded",
+        "ItemViewer#0/_btnAction",
+        "ItemViewer#0/List#0",
+    ],
+    labels: &[("_btnBuy", "BUY", crate::texts::BUY), ("_btnSell", "SELL", crate::texts::SELL)],
+    rows: None,
+};
+
+/// The bank (`UI_Storage`): what the bank holds on the left, the bag on the right, each in a grid with its kamas
+/// under it, and the picked item in the viewer in the middle. The type filters are drawn but do nothing; the mount
+/// load is hidden.
+pub const BANK_WINDOW: ScreenTemplate = ScreenTemplate {
+    screen: Screen::Game,
+    template: "UI_Storage",
+    origin: (0.0, 0.0),
+    roles: &[
+        (Role::WindowPanel, "Window#0"),
+        (Role::WindowPanel, "Window#1"),
+        (Role::WindowPanel, "Window#2"),
+        (Role::CloseWindow, "_btnClose"),
+        (Role::ItemGrid(0), "_ivInventoryViewer2/_cgGrid"),
+        (Role::ItemGrid(1), "_ivInventoryViewer/_cgGrid"),
+        (Role::KamasOf(0), "_ivInventoryViewer2/Label#0"),
+        (Role::KamasOf(1), "_ivInventoryViewer/Label#0"),
+        (Role::Viewer, "ItemViewer#0"),
+        (Role::Picture, "ItemViewer#0/_ldrIcon"),
+        (Role::Value(text::NAME), "ItemViewer#0/Label#1"),
+        (Role::Value(text::LEVEL), "ItemViewer#0/Label#2"),
+        (Role::Value(text::KIND), "ItemViewer#0/Label#0"),
+        (Role::Value(text::DESCRIPTION), "ItemViewer#0/TextArea#1"),
+        (Role::Value(text::PRICE), "ItemViewer#0/_txtPriceLabel"),
+        (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
+    ],
+    hidden: &[
+        "MountWeight#0",
+        "_ivInventoryViewer/_cbTypes",
+        "_ivInventoryViewer2/_cbTypes",
+        "ItemViewer#0/KamaSymbol#0",
+        "ItemViewer#0/_ldrMoneyIcon",
+        "ItemViewer#0/_btnTabEffects",
+        "ItemViewer#0/_btnTabCharacteristics",
+        "ItemViewer#0/_btnTabConditions",
+        "ItemViewer#0/_pbEthereal",
+        "ItemViewer#0/_ldrTwoHanded",
+        "ItemViewer#0/_btnAction",
+        "ItemViewer#0/List#0",
+    ],
+    labels: &[],
+    rows: None,
+};
+
 /// Numbers of the texts of a row.
 pub mod row {
     pub const NAME: u8 = 0;
@@ -461,6 +551,10 @@ pub mod text {
     pub const KAMAS: u8 = 22;
     /// Name of the picked item (or the invitation to pick one).
     pub const PICKED: u8 = 23;
+    /// Of the item shown in a viewer: its kind, what it is, and its price.
+    pub const KIND: u8 = 24;
+    pub const DESCRIPTION: u8 = 25;
+    pub const PRICE: u8 = 26;
     /// The title of the window panel.
     pub const TITLE: u8 = 21;
 }
@@ -477,4 +571,6 @@ pub const WINDOWS: &[(crate::windows::Kind, &ScreenTemplate)] = &[
     (crate::windows::Kind::Stats, &STATS_WINDOW),
     (crate::windows::Kind::Spells, &SPELLS_WINDOW),
     (crate::windows::Kind::Inventory, &INVENTORY_WINDOW),
+    (crate::windows::Kind::Shop, &SHOP_WINDOW),
+    (crate::windows::Kind::Bank, &BANK_WINDOW),
 ];

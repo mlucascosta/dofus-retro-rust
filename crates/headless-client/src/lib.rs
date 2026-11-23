@@ -83,8 +83,8 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             login: "127.0.0.1:450".into(),
-            account: "tester".into(),
-            password: "tester".into(),
+            account: "conta".into(),
+            password: "senha".into(),
             name: "Provador".into(),
             breed: BreedId(8),
             gender: Gender::Male,

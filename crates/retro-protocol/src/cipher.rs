@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let key = "kqjxzwbvnmplrtsdgfhcueyoaiKQJXZW";
-        for password in ["tester", "test", "Senha-Com_Simbolos!9", "ção"] {
+        for password in ["senha", "test", "Senha-Com_Simbolos!9", "ção"] {
             let c = encrypt_password(password, key).unwrap();
             assert_eq!(decrypt_password(&c, key).unwrap(), password);
         }

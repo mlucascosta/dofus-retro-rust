@@ -144,6 +144,16 @@ pub enum Role {
     Bag,
     /// In the stats window: the heading of the jobs, which opens the jobs panel.
     OpenJobs,
+    /// An item list of a window (0: what the other side has, 1: the bag), the picture of the picked item, the viewer
+    /// that shows it, and the buttons that buy and sell it.
+    ItemList(u8),
+    /// An item grid of a window with two sides (0: the other side, 1: the bag) and the kamas of each side.
+    ItemGrid(u8),
+    KamasOf(u8),
+    Picture,
+    Viewer,
+    Buy,
+    Sell,
 }
 
 /// Layout of a screen: box of each role.

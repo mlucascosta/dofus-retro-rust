@@ -151,8 +151,21 @@ impl Window {
             let under = |pick: &dyn Fn(Role) -> bool| {
                 l.widgets.iter().rev().find(|(r, w)| pick(*r) && w.contains(*x, *y)).map(|(r, _)| *r)
             };
-            let button =
-                |r: Role| matches!(r, Role::CloseWindow | Role::Raise(_) | Role::Worn(_) | Role::Bag | Role::OpenJobs);
+            let button = |r: Role| {
+                matches!(
+                    r,
+                    Role::CloseWindow
+                        | Role::Raise(_)
+                        | Role::Worn(_)
+                        | Role::Bag
+                        | Role::OpenJobs
+                        | Role::ItemList(_)
+                        | Role::ItemGrid(_)
+                        | Role::KamasOf(_)
+                        | Role::Buy
+                        | Role::Sell
+                )
+            };
             let role = under(&button).or_else(|| under(&|_| true))?;
             if let Role::Bag = role {
                 let g = l.widget(Role::Bag)?;
@@ -161,8 +174,29 @@ impl Window {
                     + ((*x - g.x) / side).floor() as usize;
                 return Some(crate::character::bag_click(self, game, cell));
             }
+            if let Role::ItemGrid(which) = role {
+                let g = l.widget(role)?;
+                let side = g.w / crate::template::GRID_COLUMNS as f32;
+                let cell = ((*y - g.y) / side).floor() as usize * crate::template::GRID_COLUMNS as usize
+                    + ((*x - g.x) / side).floor() as usize;
+                return Some(crate::character::item_grid_click(self, game, which, cell));
+            }
+            if let Role::KamasOf(which) = role {
+                return Some(crate::character::kamas_click(which));
+            }
+            if let Role::ItemList(side) = role {
+                let g = l.widgets.iter().find(|(r, w)| *r == role && w.contains(*x, *y)).map(|(_, w)| *w)?;
+                let row = ((*y - g.y) / crate::template::ITEM_ROW).floor() as usize;
+                return Some(crate::character::item_list_click(self, game, side, row));
+            }
             return Some(match role {
-                Role::CloseWindow => WindowOutput { open: None, close: true, requests: vec![] },
+                // leaving an exchange tells the server
+                Role::CloseWindow => {
+                    let leave = matches!(self.kind, Kind::Shop | Kind::Trade | Kind::Bank | Kind::Craft)
+                        .then_some(Request::Send(retro_protocol::ClientMessage::ExchangeLeave));
+                    WindowOutput { open: None, close: true, requests: leave.into_iter().collect() }
+                }
+                Role::Buy | Role::Sell => crate::character::shop_button(self, game, role == Role::Buy),
                 Role::Raise(n) => crate::character::raise_click(game, n),
                 Role::Worn(p) => crate::character::worn_click(self, game, p),
                 Role::OpenJobs => WindowOutput { open: Some(Kind::Jobs), ..Default::default() },
@@ -206,7 +240,7 @@ impl Window {
         if let Some((l, (name, origin))) = layout.and_then(|l| Some((l, l.template?))) {
             let mut fills = Fills::default();
             l.fixed_fills(&mut fills);
-            crate::character::window_fills(self.kind, game, rec, l, &mut fills, self.picked_item);
+            crate::character::window_fills(self.kind, game, rec, l, &mut fills, self.picked_item, self.selected);
             if template::draw(c, rec, name, origin, &fills, 100).is_some() {
                 return;
             }
