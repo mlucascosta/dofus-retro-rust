@@ -116,6 +116,13 @@ pub struct GameState {
     /// Templates of the server notices (`Im`), by lang key: information, error and PvP texts. Filled on the first
     /// clock step (tests may set it).
     pub notice_texts: BTreeMap<String, String>,
+    /// Item sets with pieces worn: set → item models worn and the bonus effects in force (`OS`).
+    pub item_sets: BTreeMap<u32, (Vec<u32>, String)>,
+    /// Names of items and quests for the notices that carry their numbers (`item:<n>`, `quest:<n>`), filled with
+    /// the notice texts.
+    pub notice_names: BTreeMap<String, String>,
+    /// World coordinates of the map the compass points to (`IC`), if any.
+    pub compass: Option<(i32, i32)>,
     /// Level of the selected character.
     pub level: u32,
     pub shown_path: Vec<i32>,
@@ -172,6 +179,9 @@ impl GameState {
             dialog: None,
             item_kinds: BTreeMap::new(),
             notice_texts: BTreeMap::new(),
+            item_sets: BTreeMap::new(),
+            notice_names: BTreeMap::new(),
+            compass: None,
             level: 0,
             shown_path: Vec::new(),
             seed,
@@ -457,6 +467,15 @@ impl GameState {
                 }
             }
             S::DialogEnded | S::DialogRefused => self.dialog = None,
+            S::Compass(c) => self.compass = *c,
+            S::ItemSet { set, worn } => match worn {
+                Some(w) => {
+                    self.item_sets.insert(*set, w.clone());
+                }
+                None => {
+                    self.item_sets.remove(set);
+                }
+            },
             S::AdminOutput { rest, .. } => {
                 // the text after the optional `|..||` part
                 let text = rest.rsplit_once("||").map_or(rest.as_str(), |(_, t)| t);
@@ -544,6 +563,7 @@ impl GameState {
             }
             S::Chat(c) => self.chat.push(ChatLine { name: c.name.clone(), text: c.text.clone() }),
             S::Info { code, params } => {
+                let params = params.as_deref().map(|p| crate::texts::named_params(code, p, &self.notice_names));
                 self.infos.push(crate::texts::server_notice(&self.notice_texts, code, params.as_deref()))
             }
             S::Stats(a) => self.stats = Some(a.clone()),
@@ -615,6 +635,9 @@ impl GameState {
                 })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            let items = rec.lang.items.items.iter().map(|(id, i)| (format!("item:{id}"), i.name.clone()));
+            let quests = rec.lang.quests.names.iter().map(|(id, n)| (format!("quest:{id}"), n.clone()));
+            self.notice_names = items.chain(quests).collect();
         }
         self.show_notices();
         let mut out = crate::effects::advance(&mut self.effects, rec, &mut self.sound, self.now_ms);

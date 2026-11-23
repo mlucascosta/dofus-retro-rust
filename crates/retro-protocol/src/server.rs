@@ -443,6 +443,14 @@ pub enum ServerMessage {
     AccountRights(String),
     /// `AN<level>`: the character went up to this level.
     LevelUp(u32),
+    /// `OS+<set>|<models worn>|<effects>` or `OS-<set>`: the item set bonus now in force (the item models of the set
+    /// that are worn, `;` separated, and the bonus effects as they came); `None` when no piece is worn any more.
+    ItemSet {
+        set: u32,
+        worn: Option<(Vec<u32>, String)>,
+    },
+    /// `IC<x>|<y>`: the compass points to the map at these world coordinates; `IC|` takes it away.
+    Compass(Option<(i32, i32)>),
     /// `BAT<kind><rest>`: a line of the administrator console (0 plain, 1 error, 2 done); newer servers put
     /// `|12||` before the text. `rest` is kept as it came.
     AdminOutput {
@@ -856,6 +864,22 @@ impl ServerMessage {
             M::Nothing
         } else if let Some(r) = t.strip_prefix("AR") {
             M::AccountRights(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("IC") {
+            let (x, y) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "IC without |"))?;
+            M::Compass(if x.is_empty() { None } else { Some((num(t, x, "x")?, num(t, y, "y")?)) })
+        } else if let Some(r) = t.strip_prefix("OS-") {
+            M::ItemSet { set: num(t, r, "set")?, worn: None }
+        } else if let Some(r) = t.strip_prefix("OS+") {
+            let mut f = r.splitn(3, '|');
+            let set = num(t, f.next().unwrap_or(""), "set")?;
+            let worn = f
+                .next()
+                .unwrap_or("")
+                .split(';')
+                .filter(|x| !x.is_empty())
+                .map(|x| num(t, x, "item"))
+                .collect::<Result<Vec<u32>, _>>()?;
+            M::ItemSet { set, worn: Some((worn, f.next().unwrap_or("").to_owned())) }
         } else if let Some(r) = t.strip_prefix("BAT") {
             let kind = r
                 .chars()
@@ -1076,6 +1100,13 @@ impl ServerMessage {
             M::AccountRights(r) => format!("AR{r}"),
             M::LevelUp(l) => format!("AN{l}"),
             M::AdminOutput { kind, rest } => format!("BAT{kind}{rest}"),
+            M::Compass(None) => "IC|".to_owned(),
+            M::Compass(Some((x, y))) => format!("IC{x}|{y}"),
+            M::ItemSet { set, worn: None } => format!("OS-{set}"),
+            M::ItemSet { set, worn: Some((items, effects)) } => {
+                let items: Vec<String> = items.iter().map(u32::to_string).collect();
+                format!("OS+{set}|{}|{effects}", items.join(";"))
+            }
             M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
             M::MountExperienceShare(n) => format!("Rx{n}"),
             M::AlignmentSide(s) => format!("ZS{s}"),

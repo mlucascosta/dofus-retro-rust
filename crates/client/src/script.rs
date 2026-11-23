@@ -6,6 +6,99 @@ use crate::app::App;
 use retro_game::ui::Event;
 use retro_protocol::map::ActorKind;
 
+/// Exit cells of the starting island maps (map, cells), from the reference server's map scripts: the server
+/// stops a walk on any of them and moves the character, so a walk must not cross one it is not going to.
+pub const ISLAND_EXITS: &[(u32, &[i32])] = &[
+    (10251, &[210, 214, 322, 438]),
+    (10252, &[418]),
+    (10253, &[74, 104, 287, 354, 385]),
+    (10254, &[343]),
+    (10255, &[394]),
+    (10258, &[463]),
+    (10271, &[387]),
+    (10273, &[459]),
+    (10276, &[405]),
+    (10277, &[260, 460]),
+    (10278, &[218, 289, 457]),
+    (10279, &[392]),
+    (10280, &[305, 347, 453, 460]),
+    (10281, &[17, 25, 218, 405, 451, 461]),
+    (10282, &[22, 102, 231, 455]),
+    (10283, &[421]),
+    (10284, &[276]),
+    (10286, &[25, 115, 225, 247, 459]),
+    (10287, &[260, 460]),
+    (10288, &[26, 115, 460]),
+    (10289, &[405]),
+    (10290, &[24, 131, 260, 456]),
+    (10291, &[20, 247, 318, 455]),
+    (10292, &[392, 430]),
+    (10293, &[16, 26, 218, 405, 453]),
+    (10294, &[405]),
+    (10295, &[26, 189, 405, 458]),
+    (10296, &[392]),
+    (10297, &[20, 289, 363, 452]),
+    (10298, &[392]),
+    (10299, &[421]),
+    (10300, &[434]),
+    (10301, &[21, 260, 276, 458]),
+    (10302, &[18, 276, 327, 332, 376, 458]),
+    (10303, &[318, 334, 457]),
+    (10304, &[305, 454]),
+    (10305, &[334, 376]),
+    (10306, &[22, 260, 392, 455]),
+    (10307, &[19, 247, 311, 376, 458]),
+    (10308, &[363, 455]),
+    (10309, &[20, 189, 453]),
+    (10310, &[24, 202, 247, 456]),
+    (10311, &[20, 260, 392, 456]),
+    (10312, &[19, 363, 405, 453]),
+    (10313, &[21, 86, 392, 456]),
+    (10314, &[18, 73, 451]),
+    (10315, &[196]),
+    (10316, &[337]),
+    (10317, &[16, 247, 318, 451]),
+    (10318, &[198, 305, 320]),
+    (10319, &[21, 73, 231, 461]),
+    (10321, &[334, 434]),
+    (10322, &[334, 434]),
+    (10323, &[289, 334]),
+    (10324, &[334, 434]),
+    (10325, &[334, 434]),
+    (10326, &[334, 434]),
+    (10327, &[334, 434]),
+    (10328, &[334]),
+    (10329, &[334]),
+    (10330, &[334, 434]),
+    (10331, &[334, 434]),
+    (10332, &[18, 86, 247, 452]),
+    (10333, &[17, 189, 405, 457]),
+    (10334, &[26, 86, 392, 461]),
+    (10335, &[17, 73, 211]),
+    (10336, &[215]),
+    (10337, &[18, 447]),
+    (10338, &[24, 131, 260, 457]),
+    (10339, &[21, 202, 247, 456]),
+    (10340, &[21, 57, 102]),
+    (10341, &[22, 44, 144]),
+    (10342, &[26, 131]),
+    (10343, &[23, 144, 305, 460]),
+    (10344, &[18, 247, 318, 459]),
+    (10345, &[23, 202, 459]),
+    (10346, &[24, 202]),
+    (10347, &[24, 202, 218, 454]),
+    (10348, &[25, 189, 231, 459]),
+    (10349, &[24, 115, 160]),
+    (10351, &[19, 173]),
+    (10352, &[84, 108]),
+    (10353, &[423]),
+    (10354, &[108, 324, 403]),
+    (10355, &[151, 329]),
+    (10356, &[182]),
+    (10357, &[308]),
+    (10358, &[308, 352]),
+];
+
 /// One goal of the script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Goal {
@@ -67,6 +160,9 @@ pub struct Script {
     traffic_seen: usize,
     /// Where the roam of a [`Goal::Collect`] goes on from.
     roam_next: usize,
+    /// The cell a walk keeps starting from, and how many tries were made from it.
+    stuck_at: Option<i32>,
+    stuck_tries: u32,
     /// Roam moves made since the last fight was started.
     roam_misses: usize,
     /// The fight of a [`Goal::Fight`]: seen started, and its result once known (true = won).
@@ -192,6 +288,79 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Exit { map: 10306, cell: 260, to: 10307 },
         Goal::Talk { npc: 847 },
         Goal::Leave,
+        // fifth quest (180): the same giver as the fourth sends the character to three people of the island
+        Goal::Talk { npc: 855 },
+        Goal::Answer { question: 3637, answer: 3240 },
+        Goal::Leave,
+        Goal::Exit { map: 10307, cell: 247, to: 10306 },
+        Goal::Exit { map: 10306, cell: 392, to: 10281 },
+        Goal::Exit { map: 10281, cell: 218, to: 10282 },
+        Goal::Exit { map: 10282, cell: 102, to: 10286 },
+        Goal::Talk { npc: 858 },
+        Goal::Leave,
+        Goal::Exit { map: 10286, cell: 115, to: 10282 },
+        Goal::Exit { map: 10282, cell: 231, to: 10281 },
+        Goal::Exit { map: 10281, cell: 451, to: 10293 },
+        Goal::Exit { map: 10293, cell: 453, to: 10302 },
+        Goal::Talk { npc: 848 },
+        Goal::Leave,
+        Goal::Exit { map: 10302, cell: 376, to: 10312 },
+        Goal::Exit { map: 10312, cell: 405, to: 10313 },
+        Goal::Exit { map: 10313, cell: 86, to: 10314 },
+        Goal::Exit { map: 10314, cell: 451, to: 10317 },
+        Goal::Talk { npc: 859 },
+        Goal::Leave,
+        Goal::Exit { map: 10317, cell: 16, to: 10314 },
+        Goal::Exit { map: 10314, cell: 18, to: 10309 },
+        Goal::Exit { map: 10309, cell: 20, to: 10308 },
+        Goal::Exit { map: 10308, cell: 363, to: 10307 },
+        Goal::Talk { npc: 855 },
+        Goal::Leave,
+        // sixth quest (181): accept in the temple, get the recipe from the next map, take it to the cook
+        Goal::Exit { map: 10307, cell: 247, to: 10306 },
+        Goal::Exit { map: 10306, cell: 392, to: 10281 },
+        Goal::Exit { map: 10281, cell: 218, to: 10282 },
+        Goal::Exit { map: 10282, cell: 102, to: 10286 },
+        Goal::Exit { map: 10286, cell: 247, to: 10287 },
+        Goal::Exit { map: 10287, cell: 460, to: 10288 },
+        Goal::Exit { map: 10288, cell: 460, to: 10295 },
+        Goal::Talk { npc: 856 },
+        Goal::Answer { question: 3646, answer: 3213 },
+        Goal::Answer { question: 3647, answer: 3216 },
+        Goal::Answer { question: 3648, answer: 3217 },
+        Goal::Answer { question: 3649, answer: 3218 },
+        Goal::Answer { question: 3650, answer: 3219 },
+        Goal::Answer { question: 3651, answer: 3221 },
+        Goal::Answer { question: 3652, answer: 3222 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10295, cell: 405, to: 10297 },
+        Goal::Talk { npc: 857 },
+        Goal::Answer { question: 3655, answer: 3223 },
+        Goal::Answer { question: 3656, answer: 3224 },
+        Goal::Answer { question: 3657, answer: 3226 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10297, cell: 20, to: 10290 },
+        Goal::Exit { map: 10290, cell: 24, to: 10286 },
+        Goal::Talk { npc: 858 },
+        Goal::Leave,
+        // seventh quest (183) and the last fight quest (188) are on the west side of the island, which the exits
+        // of the east side do not reach: on the test server the console takes the character there
+        Goal::Console("TP 10337 32".into()),
+        Goal::Talk { npc: 868 },
+        Goal::Answer { question: 3706, answer: 3248 },
+        Goal::Answer { question: 3707, answer: 3249 },
+        Goal::Answer { question: 3708, answer: 3251 },
+        Goal::Answer { question: 3709, answer: 3253 },
+        Goal::DialogClosed,
+        Goal::Console("TP 10331 349".into()),
+        Goal::Talk { npc: 876 },
+        Goal::Answer { question: 3771, answer: 3398 },
+        Goal::DialogClosed,
+        Goal::Console("TP 10327 349".into()),
+        Goal::Hunt { monster: 999, roam: vec![] },
+        Goal::Console("TP 10331 349".into()),
+        Goal::Talk { npc: 876 },
+        Goal::Leave,
     ]
 }
 
@@ -205,6 +374,8 @@ impl Script {
             traffic_seen: 0,
             roam_next: 0,
             roam_misses: 0,
+            stuck_at: None,
+            stuck_tries: 0,
             fight_seen: false,
             fight_won: None,
             turn_seen: 0,
@@ -261,9 +432,37 @@ impl Script {
             Goal::Exit { map, cell, .. } | Goal::Walk { map, cell } => {
                 // standing on the cell already (waiting for the server to move it): a click there would be a click
                 // on the own character, which opens the emotes panel
-                let here = app.game.own_actor().is_some_and(|a| a.cell == *cell);
+                let me = app.game.own_actor().map(|a| a.cell);
+                let here = me == Some(*cell);
                 if Self::map_of(app) != Some(*map) || !idle || here {
                     return None;
+                }
+                // the server may stop a walk on a cell it does not let through (a scenery object it counts as an
+                // obstacle) and then refuse the same path again: after three tries from the same cell, a detour
+                // by a walkable cell three steps away, the one nearest to the target first, then the next ones
+                if me == self.stuck_at {
+                    self.stuck_tries += 1;
+                } else {
+                    self.stuck_at = me;
+                    self.stuck_tries = 1;
+                }
+                if let (Some(from), true) = (me, self.stuck_tries > 3) {
+                    let grid = &app.game.map.as_ref()?.grid;
+                    let mut around: Vec<i32> = (0..grid.cells.len() as i32)
+                        .filter(|c| grid.distance(*c, from) == 3 && grid.walkable(*c, false))
+                        .collect();
+                    around.sort_by_key(|c| (grid.distance(*c, *cell), *c));
+                    if !around.is_empty() {
+                        let detour = around[(self.stuck_tries as usize - 4) % around.len()];
+                        Self::click_cell(app, detour);
+                        return Some(format!("desvio pela casa {detour} (preso na casa {from})"));
+                    }
+                }
+                // the client walks the shortest path; if it crosses another exit of the map, the server would stop
+                // the walk there and move the character elsewhere: first a stop on a path that keeps clear of them
+                if let Some(w) = me.and_then(|from| Self::waypoint(app, *map, from, *cell)) {
+                    Self::click_cell(app, w);
+                    return Some(format!("escala pela casa {w} para não passar por outra saída"));
                 }
                 Self::click_cell(app, *cell);
                 Some(format!("clique na casa {cell} do mapa {map}"))
@@ -324,7 +523,10 @@ impl Script {
                 // groups only come back after being beaten: after a whole round of the roam without the monster,
                 // one fight against the smallest group here makes the map bring a new one
                 let round_done = match goal {
-                    Goal::Collect { roam, .. } | Goal::Hunt { roam, .. } => self.roam_misses >= roam.len().max(1),
+                    // without a roam there is nowhere else to look: the refill fight comes at once
+                    Goal::Collect { roam, .. } | Goal::Hunt { roam, .. } => {
+                        roam.is_empty() || self.roam_misses >= roam.len()
+                    }
                     _ => false,
                 };
                 let group = match goal {
@@ -372,6 +574,42 @@ impl Script {
         !f.fighters.values().any(|x| !x.dead && x.life > 0 && x.team.is_some() && me.is_some_and(|m| x.team != m.team))
     }
 
+    /// A stop on the way from `from` to `to` when the direct path crosses an exit of the map other than `to`: the
+    /// farthest cell of a path clear of the exits that the direct path reaches without crossing one.
+    fn waypoint(app: &App, map: u32, from: i32, to: i32) -> Option<i32> {
+        let exits: std::collections::HashSet<i32> =
+            ISLAND_EXITS.iter().find(|(m, _)| *m == map)?.1.iter().copied().filter(|c| *c != to).collect();
+        clear_stop(&app.game.map.as_ref()?.grid, &exits, from, to)
+    }
+}
+
+/// The stop of [`Script`]'s walks: when the direct path from `from` to `to` crosses one of `exits`, the farthest
+/// cell of a path clear of them that the direct path reaches without crossing one; `None` when the direct path is
+/// clear (or nothing better is found).
+pub fn clear_stop(
+    grid: &retro_game::grid::Grid,
+    exits: &std::collections::HashSet<i32>,
+    from: i32,
+    to: i32,
+) -> Option<i32> {
+    use retro_game::pathfinding::{find_path, PathOptions};
+    {
+        let crosses = |p: &[i32]| p.iter().any(|c| exits.contains(c));
+        let direct = find_path(grid, from, to, &PathOptions::default())?;
+        if !crosses(&direct) {
+            return None;
+        }
+        let clear = find_path(grid, from, to, &PathOptions { occupied: exits.clone(), ..PathOptions::default() })?;
+        clear
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|w| find_path(grid, from, **w, &PathOptions::default()).is_some_and(|p| !crosses(&p)))
+            .copied()
+    }
+}
+
+impl Script {
     /// One action of mine in the fight: ready in the placement; in my turn, a spell that reaches the nearest enemy,
     /// else a step toward it, else passing.
     fn fight_action(&mut self, app: &mut App) -> Option<String> {

@@ -973,6 +973,39 @@ pub fn guild_count(members: usize, connected: usize) -> String {
 }
 
 /// A text of the server with its simple HTML tags (`<font ...>`, `<b>`) taken out.
+/// Notices whose params are numbers of things with a name: (lang key, param position from 0, what it names).
+/// Items received or lost, quests started, updated or done.
+pub const NAMED_PARAMS: [(&str, usize, &str); 5] = [
+    ("INFOS_21", 1, "item"),
+    ("INFOS_22", 1, "item"),
+    ("INFOS_54", 0, "quest"),
+    ("INFOS_55", 0, "quest"),
+    ("INFOS_56", 0, "quest"),
+];
+
+/// The params of a notice with the numbers of items and quests turned into their names (`names` keyed
+/// `item:<n>` and `quest:<n>`); params without a known name stay as they came.
+pub fn named_params(code: &str, params: &str, names: &std::collections::BTreeMap<String, String>) -> String {
+    let mut chars = code.chars();
+    let key = chars
+        .next()
+        .and_then(|c| c.to_digit(10))
+        .and_then(|d| NOTICE_KINDS.get(d as usize))
+        .zip(chars.as_str().parse::<u32>().ok())
+        .map(|(k, n)| format!("{k}{n}"));
+    let mut values: Vec<String> = params.split('~').map(str::to_owned).collect();
+    for (k, i, what) in NAMED_PARAMS {
+        if key.as_deref() == Some(k) {
+            if let Some(v) = values.get_mut(i) {
+                if let Some(name) = names.get(&format!("{what}:{v}")) {
+                    *v = name.clone();
+                }
+            }
+        }
+    }
+    values.join("~")
+}
+
 /// Lang key prefixes of the server notices, by the first digit of the code: 0 information, 1 error, 2 PvP.
 pub const NOTICE_KINDS: [&str; 3] = ["INFOS_", "ERROR_", "PVP_"];
 

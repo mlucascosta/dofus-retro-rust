@@ -173,3 +173,67 @@ fn a_console_answer_goes_to_the_chat() {
     g.apply(&S::read("BAT2<b>Feito</b>").unwrap());
     assert_eq!(g.infos, ["Vous avez ajoute un groupe.", "Feito"]);
 }
+
+#[test]
+fn the_item_set_bonus_is_kept_by_set() {
+    for (text, set, worn) in [
+        ("OS+6|2469|", 6, Some((vec![2469], String::new()))),
+        ("OS+5|100;101|7d#1e#0#0,76#a#0#0", 5, Some((vec![100, 101], "7d#1e#0#0,76#a#0#0".to_owned()))),
+        ("OS-5", 5, None),
+    ] {
+        let m = S::read(text).unwrap();
+        assert_eq!(m, S::ItemSet { set, worn: worn.clone() });
+        assert_eq!(m.write(), text);
+    }
+    let mut g = GameState::new(1);
+    g.apply(&S::read("OS+5|100;101|7d#1e#0#0").unwrap());
+    g.apply(&S::read("OS+6|2469|").unwrap());
+    assert_eq!(g.item_sets.keys().copied().collect::<Vec<_>>(), [5, 6]);
+    g.apply(&S::read("OS-5").unwrap());
+    assert_eq!(g.item_sets.keys().copied().collect::<Vec<_>>(), [6]);
+}
+
+#[test]
+fn notices_name_the_items_and_quests_they_carry() {
+    let mut g = GameState::new(1);
+    g.notice_texts.insert("INFOS_21".into(), "Você recebeu %1 '%2'.".into());
+    g.notice_texts.insert("INFOS_55".into(), "Missão atualizada : %1".into());
+    g.notice_names.insert("item:8535".into(), "Anel de Teste".into());
+    g.notice_names.insert("quest:180".into(), "Milícia Popular".into());
+    g.apply(&S::Info { code: "021".into(), params: Some("1~8535".into()) });
+    g.apply(&S::Info { code: "055".into(), params: Some("180".into()) });
+    // a number without a known name stays
+    g.apply(&S::Info { code: "055".into(), params: Some("9999".into()) });
+    assert_eq!(
+        g.infos,
+        ["Você recebeu 1 'Anel de Teste'.", "Missão atualizada : Milícia Popular", "Missão atualizada : 9999"]
+    );
+}
+
+/// Life with four digits did not fit the counter of the bar: a label takes the largest smaller font that fits.
+#[test]
+fn a_label_too_wide_for_its_box_takes_a_smaller_size() {
+    use retro_game::compositor::fit_size;
+    // each glyph as wide as the size: "3311" is 4 × size pixels
+    let width = |s: u16| Some(4.0 * f32::from(s));
+    assert_eq!(fit_size(10, 40.0, width), 10, "fits as it is");
+    assert_eq!(fit_size(10, 30.0, width), 7, "7 × 4 = 28 fits");
+    assert_eq!(fit_size(10, 10.0, width), 10, "nothing down to 6 fits: the size stays");
+    // sizes the pack lacks are skipped
+    assert_eq!(fit_size(10, 30.0, |s| if s == 7 { None } else { Some(4.0 * f32::from(s)) }), 6);
+    assert_eq!(fit_size(10, 30.0, |_| None), 10);
+}
+
+#[test]
+fn the_compass_points_to_a_map_and_goes_away() {
+    for (text, c) in [("IC1|3", Some((1, 3))), ("IC-4|12", Some((-4, 12))), ("IC|", None)] {
+        let m = S::read(text).unwrap();
+        assert_eq!(m, S::Compass(c));
+        assert_eq!(m.write(), text);
+    }
+    let mut g = GameState::new(1);
+    g.apply(&S::read("IC1|3").unwrap());
+    assert_eq!(g.compass, Some((1, 3)));
+    g.apply(&S::read("IC|").unwrap());
+    assert_eq!(g.compass, None);
+}

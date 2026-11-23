@@ -124,11 +124,35 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **976 (23/11, segunda volta):** em duas voltas o 976 não apareceu nos mapas dele. Decisão: no canteiro, o roteiro pede um grupo pelo console de administrador (passo `Console("SPAWN 976,1,1")`, só no servidor de teste; a linha espera o mapa e o personagem parado). A luta foi vencida e o NPC 847 respondeu com a fala de missão concluída (3578). A mensagem de conclusão (`Im056;174`) não apareceu nesta rodada; o banco de referência não guarda missões na tabela de missões do personagem, então a conclusão fica confirmada só pela fala do NPC.
 - **Diferença corrigida:** a resposta do console (`BAT<tipo>[|..||]<texto>`) não era entendida; agora vai para o chat.
 
-## 16. Diferenças anotadas, ainda abertas
+## 16. Missão 180 (concluída)
+
+- NPC 855 (10307): pergunta 3637 → resposta 3240 (fala 3681 sem respostas; fecha pelo X). Pessoas a visitar: 858 (10286, casa 269), 848 (10302, casa 220; duas falas seguidas), 859 (10317, casa 208); de volta ao 855, missão concluída com um item de recompensa.
+- **Provado contra o the reference (23/11):** `Im054;180`, três `Im055;180`, `Im021;1~8535` e `Im056;180`.
+- **Achado:** no mapa 10302, o servidor corta o caminho antes da casa 281, que tem um objeto de cenário (gráfico 2895) sem a marca de interativo, mas que o servidor conta como obstáculo, e depois recusa o mesmo caminho (`GA;0`). O cliente original, que também anda pelo campo de movimento da casa, cairia no mesmo corte; o cliente não muda. O roteiro, como um jogador, faz um desvio por uma casa a três passos depois de três tentativas sem sair do lugar.
+- **Diferenças corrigidas:** `OS` (bônus de conjunto: peças vestidas e efeitos em vigor, por conjunto) agora é entendido; as mensagens de item recebido ou perdido e de missão nova, atualizada ou concluída mostram o nome do item e da missão em vez do número.
+
+## 17. Missão 181 (concluída)
+
+- NPC 856 (10295, casa 214): 3646 → 3213, 3647 → 3216, 3648 → 3217, 3649 → 3218, 3650 → 3219, 3651 → 3221, 3652 → 3222 (aceita). NPC 857 (10297, casa 220): 3655 → 3223, 3656 → 3224, 3657 → 3226 (entrega a receita, item 8528). NPC 858 (10286): a receita sai da bolsa e a missão termina.
+- **Provado contra o the reference (23/11):** `Im054;181`, `Im021;1~8528`, `Im022;1~8528`, `Im045;75`, `Im056;181`.
+- **Achado:** o servidor para o personagem em qualquer casa de saída que o caminho atravesse e o leva para o mapa dela (no 10286, a casa 225 leva a Astrub). O roteiro tem a lista das casas de saída dos mapas da ilha (só números, dos roteiros do servidor) e, quando o caminho direto passa por uma saída que não é a do passo, clica antes numa casa de um caminho que as evita.
+- **Diferença corrigida:** `IC<x>|<y>` (bússola apontando o mapa seguinte; `IC|` apaga) agora é entendida e guardada.
+- **Anotado:** o mapa 10337 (missão 183) não tem caminho pelas saídas do lado leste da ilha; só pelo oeste (estátuas). Para o canteiro, usar o `TP` do console.
+
+## 18. Missões 183 e 188 (concluídas)
+
+- O lado oeste da ilha (mapas 10273, 10327, 10331, 10337 e as estátuas) não se alcança pelas saídas do lado leste nos roteiros do servidor (várias saídas de lá são de mão única). No canteiro, o roteiro usa o `TP` do console de administrador para ir a 10337, 10331 e 10327.
+- 183: NPC 868 (10337, casa 225): 3706 → 3248 (começa), 3707 → 3249, 3708 → 3251, 3709 → 3253 (termina, com 20 de XP).
+- 188: NPC 876 (10331, casa 236) começa a missão ao falar (3771 → 3398); vencer sozinho um 999 (mapa 10327); de volta ao 876, a fala de concluída (3773).
+- **Provado contra o the reference (23/11):** `Im054;183`, `Im055;183`, `Im056;183`, `Im054;188`, `Im055;188`, `Im056;188`.
+- **Roteiro:** um `Hunt` sem ronda luta logo contra o menor grupo quando o alvo não está no mapa (antes ficava parado).
+
+## 19. Diferenças anotadas, ainda abertas
+
+- Vida com quatro dígitos passa da borda do coração da barra. Um rótulo cujo texto não cabe na caixa agora desce de tamanho (até 60%, só tamanhos que o pacote tem), mas a caixa do rótulo da vida é mais larga que o coração, então o número continua grande; falta comparar a caixa e a fonte com o original.
 
 - Linhas longas do chat passam da borda em vez de quebrar.
 - Marca de missão sobre o NPC (clipe extra) não é desenhada.
 - O nome da subárea aparece com `//` na frente no topo da tela (o idioma marca assim alguns nomes).
 - A janela de Emotes mostra `[texto 32]` numa linha.
-- As mensagens de missão saem com o número da missão (`Missão atualizada : 172`); o original provavelmente põe o nome da missão. A conferir.
 - Subida de nível sem o quadro próprio (só a linha no chat).

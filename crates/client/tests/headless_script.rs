@@ -388,3 +388,25 @@ fn a_console_line_goes_once_before_the_hunt() {
     assert_eq!(app.traffic.iter().filter(|l| *l == "> BASPAWN 1,1,1").count(), 1, "sent once");
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+/// A walk to an exit must not cross another exit of the map (the server stops there and moves the character): the
+/// script first stops on a path clear of them.
+#[test]
+fn a_walk_stops_short_of_crossing_another_exit() {
+    use retro_game::grid::Grid;
+    use retro_game::pathfinding::{find_path, PathOptions};
+    let m = synthetic::maps().remove(0);
+    let grid = Grid::from_cells(m.plain.width, m.plain.height, &m.plain.cells);
+    let (from, to) = (m.input, *m.exits.keys().max().unwrap());
+    let direct = find_path(&grid, from, to, &PathOptions::default()).unwrap();
+    let middle = direct[direct.len() / 2];
+    let clear: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    assert_eq!(client::script::clear_stop(&grid, &clear, from, to), None, "nothing in the way");
+    let exits: std::collections::HashSet<i32> = [middle].into_iter().collect();
+    let stop = client::script::clear_stop(&grid, &exits, from, to).expect("a stop");
+    assert_ne!(stop, middle);
+    let to_stop = find_path(&grid, from, stop, &PathOptions::default()).unwrap();
+    assert!(!to_stop.contains(&middle), "the way to the stop is clear: {to_stop:?}");
+    let around = find_path(&grid, from, to, &PathOptions { occupied: exits, ..PathOptions::default() }).unwrap();
+    assert!(around.contains(&stop), "the stop is on the clear path");
+}

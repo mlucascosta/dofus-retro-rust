@@ -187,6 +187,9 @@ impl CpuCompositor {
             2 => x + w - tw - 2.0,
             _ => x + 2.0,
         };
+        // a text wider than its box (life with four digits in a small counter) takes the largest size that fits,
+        // down to 60%; when none does, the box size stays
+        let size = fit_size(size, w, |s| pages.font(face, s).map(|a| a.width(t)));
         let Some(atlas) = pages.font(face, size) else {
             let tw = crate::font::width(t);
             self.text(start(tw), y + ((h - 8.0) / 2.0).max(0.0), t, color, 1);
@@ -262,5 +265,19 @@ impl Painter for CpuCompositor {
             }
         }
         &self.image
+    }
+}
+
+/// The font size a label uses: `size` when the text fits in `width` (or the width is unknown), else the largest
+/// smaller size, down to 60% of it, whose text fits; `size` again when none does.
+pub fn fit_size(size: u16, width: f32, text_width: impl FnMut(u16) -> Option<f32>) -> u16 {
+    let mut text_width = text_width;
+    let fits = |w: Option<f32>| w.is_some_and(|w| w <= width);
+    match text_width(size) {
+        Some(w) if w > width && width > 0.0 => {
+            let floor = (u32::from(size) * 6).div_ceil(10) as u16;
+            (floor..size).rev().find(|s| fits(text_width(*s))).unwrap_or(size)
+        }
+        _ => size,
     }
 }
