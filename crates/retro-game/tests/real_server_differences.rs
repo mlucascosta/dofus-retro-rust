@@ -141,6 +141,48 @@ fn the_chat_area_keeps_the_newest_lines_in_view() {
 }
 
 #[test]
+fn a_long_chat_line_breaks_inside_the_chat_box() {
+    use retro_game::font::width;
+    use retro_game::resources::{Resources, PROGRAM_FOLDER};
+    use retro_game::scene::{Drawing, Scene};
+    use retro_game::template::{draw, Fill, Fills};
+    use serde_json::json;
+    let p = std::env::temp_dir().join(format!("retro-chat-wrap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    retro_game::synthetic::write_pack(&p).unwrap();
+    let folder = p.join(PROGRAM_FOLDER).join("moldes");
+    std::fs::create_dir_all(&folder).unwrap();
+    // a chat box 200 px wide and 100 px tall: five rows of 20 px
+    let chat = json!({"formato": "leiaute-1", "tela": "ChatWrap", "quadros": 1, "componentes": [
+        {"nome": "_taChat", "profundidade": 1, "tipo": "ChatArea", "simbolo": 1, "x": 0.0, "y": 0.0, "escala": [1.0, 1.0],
+         "giro": [0.0, 0.0], "caixa": [0.0, 0.0, 200.0, 100.0], "largura": 200.0, "altura": 100.0,
+         "tamanho": [200.0, 100.0], "parametros": {}, "cor": null, "arte": null}]});
+    std::fs::write(folder.join("ChatWrap.json"), chat.to_string()).unwrap();
+    let mut rec = Resources::open(&p, "pt").unwrap();
+    let newest = "uma frase bem comprida que nao cabe numa linha da caixa de chat ate o fim";
+    let mut fills = Fills::default();
+    fills.set("_taChat", Fill::Lines { lines: vec!["primeira".to_owned(), newest.to_owned()], selected: None });
+    let mut scene = Scene::new(742, 556, [0, 0, 0, 255]);
+    draw(&mut scene, &mut rec, "ChatWrap", (0.0, 0.0), &fills, 0).expect("template");
+    let labels: Vec<(f32, String)> = scene
+        .items()
+        .into_iter()
+        .filter_map(
+            |(_, d)| if let Drawing::Label { rect, text, .. } = d { Some((rect.2, text.clone())) } else { None },
+        )
+        .collect();
+    // the newest line took more than one row, and no row is wider than the box
+    let rows_of_newest: Vec<&String> = labels.iter().skip(1).map(|(_, t)| t).collect();
+    assert!(rows_of_newest.len() > 1, "{labels:?}");
+    assert!(labels.iter().all(|(w, t)| *w <= 200.0 && width(t) <= 200.0), "{labels:?}");
+    // the rows put the newest line back together, and its end is the last row shown
+    let joined = rows_of_newest.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
+    assert_eq!(joined, newest);
+    assert!(labels.last().is_some_and(|(_, t)| t.ends_with("fim")), "{labels:?}");
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
 fn a_new_level_is_kept_and_told() {
     let m = S::read("AN2").unwrap();
     assert_eq!(m, S::LevelUp(2));

@@ -849,3 +849,10 @@ fn the_guild_window_lists_members_kicks_and_leaves() {
     assert!(!retro_game::windows::from_pack_now(Kind::Guild, &game));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn an_emote_the_lang_does_not_name_has_an_empty_label_not_a_placeholder() {
+    let names = std::collections::BTreeMap::from([(1, "Sentar".to_owned())]);
+    assert_eq!(retro_game::character::emote_name(&names, 1), "Sentar");
+    assert_eq!(retro_game::character::emote_name(&names, 32), "", "no \"[texto 32]\" in the emotes window");
+}

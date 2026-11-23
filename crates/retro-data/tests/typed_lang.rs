@@ -10,6 +10,18 @@ fn lang(json: &str) -> LangFile {
 }
 
 #[test]
+fn a_subarea_name_loses_the_internal_double_slash_mark() {
+    let m = Maps::read(&lang(
+        r#"{"MA":{"m":{"9":{"x":0,"y":3,"sa":4},"10":{"x":1,"y":3,"sa":5}},
+            "sa":{"4":{"n":"//Sala do Templo","a":1},"5":{"n":"Vale","a":1}},
+            "a":{"1":{"n":"Incarnam","sua":0}},"sua":{"0":"Mundo"}}}"#,
+    ));
+    assert_eq!(m.subareas[&4].name, "Sala do Templo");
+    assert_eq!(m.describe(9), Some(("Incarnam (Sala do Templo)".into(), 0, 3)));
+    assert_eq!(m.subareas[&5].name, "Vale", "a name without the mark does not change");
+}
+
+#[test]
 fn synthetic_kinds() {
     let m = Maps::read(&lang(
         r#"{"MA":{"m":{"7":{"x":-3,"y":4,"sa":2},"8":{"x":1}},"sa":{"2":{"n":"Vale","a":1,"m":[5]}},

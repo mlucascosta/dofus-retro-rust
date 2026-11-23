@@ -168,9 +168,9 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
         Kind::Emotes => {
             let mut v = vec![texts::TURN.to_owned()];
             v.extend(
-                listed_emotes(game).into_iter().map(|e| {
-                    rec.and_then(|r| r.lang.emotes.get(&e)).cloned().unwrap_or_else(|| texts::unknown_text(e))
-                }),
+                listed_emotes(game)
+                    .into_iter()
+                    .map(|e| rec.map_or_else(String::new, |r| emote_name(&r.lang.emotes, e))),
             );
             v
         }
@@ -1410,6 +1410,12 @@ pub fn listed_emotes(game: &GameState) -> Vec<u32> {
     } else {
         game.emotes.clone()
     }
+}
+
+/// The label of an emote: its name in the lang. An emote the lang does not name (emote 32 is in no language file)
+/// gets an empty label, so the row stays without a "[texto n]".
+pub fn emote_name(names: &std::collections::BTreeMap<u32, String>, emote: u32) -> String {
+    names.get(&emote).cloned().unwrap_or_default()
 }
 
 /// How many positions around the current map the world-map panel draws, each way.

@@ -124,6 +124,8 @@ pub enum Goal {
     /// Fights only groups with this monster, walking the `roam` exits when there is none here; done once such a
     /// fight is won (a quest that asks to beat the monster).
     Hunt { monster: u32, roam: Vec<(u32, i32, u32)> },
+    /// Asks once to add this character as a friend.
+    Friend(String),
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
     Console(String),
 }
@@ -361,6 +363,102 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Console("TP 10331 349".into()),
         Goal::Talk { npc: 876 },
         Goal::Leave,
+        // the delivery quests: 182 (the second paper of the temple's copyist to the clockmaker), 184 and 185 (wheat,
+        // nettle and water). Their items come from gathering with jobs the test character does not have: on the
+        // test server the console gives them, and the delivery itself is played
+        Goal::Console("TP 10295 218".into()),
+        Goal::Exit { map: 10295, cell: 405, to: 10297 },
+        Goal::Talk { npc: 857 },
+        Goal::Answer { question: 3660, answer: 3227 },
+        Goal::Answer { question: 3661, answer: 3229 },
+        Goal::Answer { question: 3662, answer: 3230 },
+        Goal::Answer { question: 3663, answer: 3231 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10297, cell: 452, to: 10344 },
+        Goal::Exit { map: 10344, cell: 318, to: 10343 },
+        Goal::Exit { map: 10343, cell: 144, to: 10338 },
+        Goal::Exit { map: 10338, cell: 260, to: 10332 },
+        Goal::Exit { map: 10332, cell: 86, to: 10319 },
+        Goal::Exit { map: 10319, cell: 231, to: 10317 },
+        Goal::Talk { npc: 859 },
+        Goal::Answer { question: 3666, answer: 3232 },
+        Goal::DialogClosed,
+        Goal::Exit { map: 10317, cell: 16, to: 10314 },
+        Goal::Exit { map: 10314, cell: 18, to: 10309 },
+        Goal::Exit { map: 10309, cell: 20, to: 10308 },
+        Goal::Exit { map: 10308, cell: 363, to: 10307 },
+        Goal::Exit { map: 10307, cell: 247, to: 10306 },
+        Goal::Exit { map: 10306, cell: 392, to: 10281 },
+        Goal::Exit { map: 10281, cell: 218, to: 10282 },
+        Goal::Talk { npc: 869 },
+        Goal::Answer { question: 3710, answer: 3262 },
+        Goal::Answer { question: 3724, answer: 3269 },
+        Goal::Answer { question: 3723, answer: 3263 },
+        Goal::Answer { question: 3725, answer: 3266 },
+        Goal::DialogClosed,
+        Goal::Console("ITEM 289 6".into()),
+        Goal::Console("ITEM 421 6".into()),
+        Goal::Talk { npc: 869 },
+        Goal::Leave,
+        Goal::Console("TP 10258 177".into()),
+        Goal::Talk { npc: 870 },
+        Goal::Answer { question: 3718, answer: 3258 },
+        Goal::DialogClosed,
+        Goal::Console("ITEM 311 4".into()),
+        Goal::Talk { npc: 870 },
+        Goal::Answer { question: 3719, answer: 3259 },
+        Goal::DialogClosed,
+        // the last quests of the island: 189 (have a friend), 191 and 193 (fights the giver starts), 199 (a
+        // delivery) and 200 (on the west side)
+        Goal::Exit { map: 10258, cell: 463, to: 10295 },
+        Goal::Exit { map: 10295, cell: 405, to: 10297 },
+        Goal::Exit { map: 10297, cell: 289, to: 10301 },
+        Goal::Exit { map: 10301, cell: 260, to: 10302 },
+        Goal::Exit { map: 10302, cell: 327, to: 10354 },
+        Goal::Talk { npc: 879 },
+        Goal::Answer { question: 3791, answer: 3328 },
+        Goal::Answer { question: 3792, answer: 3330 },
+        Goal::DialogClosed,
+        Goal::Friend("Sentinela".into()),
+        Goal::Talk { npc: 879 },
+        Goal::Leave,
+        Goal::Exit { map: 10354, cell: 324, to: 10302 },
+        Goal::Exit { map: 10302, cell: 18, to: 10293 },
+        Goal::Exit { map: 10293, cell: 16, to: 10281 },
+        // the exit of the map 10280 toward 10303 is on a cell the client map does not let walk: the way by 10306
+        Goal::Exit { map: 10281, cell: 405, to: 10306 },
+        Goal::Exit { map: 10306, cell: 22, to: 10303 },
+        Goal::Talk { npc: 880 },
+        Goal::Answer { question: 3798, answer: 3335 },
+        Goal::Answer { question: 3801, answer: 3333 },
+        Goal::Fight { monster: 1002 },
+        Goal::Exit { map: 10303, cell: 457, to: 10306 },
+        Goal::Exit { map: 10306, cell: 455, to: 10311 },
+        Goal::Exit { map: 10311, cell: 456, to: 10312 },
+        Goal::Exit { map: 10312, cell: 453, to: 10332 },
+        Goal::Talk { npc: 884 },
+        Goal::Answer { question: 3813, answer: 3349 },
+        Goal::Fight { monster: 984 },
+        Goal::Talk { npc: 884 },
+        Goal::Leave,
+        Goal::Exit { map: 10332, cell: 18, to: 10312 },
+        Goal::Exit { map: 10312, cell: 19, to: 10311 },
+        Goal::Exit { map: 10311, cell: 20, to: 10306 },
+        Goal::Exit { map: 10306, cell: 22, to: 10303 },
+        Goal::Exit { map: 10303, cell: 318, to: 10304 },
+        Goal::Talk { npc: 887 },
+        Goal::Answer { question: 3832, answer: 3363 },
+        Goal::DialogClosed,
+        Goal::Console("ITEM 884 2".into()),
+        Goal::Talk { npc: 887 },
+        Goal::Leave,
+        Goal::Console("TP 10273 276".into()),
+        Goal::Talk { npc: 891 },
+        Goal::Answer { question: 3850, answer: 3389 },
+        Goal::Answer { question: 3851, answer: 3391 },
+        Goal::Answer { question: 3852, answer: 3393 },
+        Goal::Answer { question: 3853, answer: 3394 },
+        Goal::DialogClosed,
     ]
 }
 
@@ -420,7 +518,7 @@ impl Script {
             // judged in `tick`, which follows the fight
             Goal::Fight { .. } | Goal::Hunt { .. } => false,
             // done once sent (judged in `tick`)
-            Goal::Console(_) => true,
+            Goal::Console(_) | Goal::Friend(_) => true,
             Goal::Collect { item, count, .. } => app.game.fight.is_none() && carried(app, *item) >= *count,
         }
     }
@@ -495,6 +593,11 @@ impl Script {
                 Some(format!("resposta {answer} à pergunta {question}"))
             }
             Goal::DialogClosed => None,
+            Goal::Friend(name) => {
+                app.game.map.as_ref()?;
+                app.add_friend(name);
+                Some(format!("pede amizade a {name}"))
+            }
             Goal::Console(line) => {
                 // on the map, standing (the server acts where the character is)
                 if app.game.map.is_none() || !idle {
@@ -752,7 +855,8 @@ impl Script {
             }
         }
         // an answer counts only once it was clicked (no dialog at all is not an answer given)
-        let answered = !matches!(goal, Goal::Answer { .. } | Goal::Console(_)) || self.last_try_ms.is_some();
+        let answered =
+            !matches!(goal, Goal::Answer { .. } | Goal::Console(_) | Goal::Friend(_)) || self.last_try_ms.is_some();
         if answered && Self::reached(&goal, app) {
             self.log.push(format!("ok   {goal:?} em {} ms", now_ms - started));
             self.at += 1;

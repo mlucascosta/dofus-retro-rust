@@ -147,12 +147,33 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **Provado contra o the reference (23/11):** `Im054;183`, `Im055;183`, `Im056;183`, `Im054;188`, `Im055;188`, `Im056;188`.
 - **Roteiro:** um `Hunt` sem ronda luta logo contra o menor grupo quando o alvo não está no mapa (antes ficava parado).
 
-## 19. Diferenças anotadas, ainda abertas
+## 19. Entregas 182, 184 e 185 (concluídas)
+
+- 182: depois da 181, o NPC 857 (10297) tem outra conversa: 3660 → 3227, 3661 → 3229, 3662 → 3230, 3663 → 3231; entrega o item 8529 e começa a missão. O NPC 859 (10317, casa 208) recebe o item e responde 3666 (resposta 3232 fecha). Rota 10297 → 10344 → 10343 → 10338 → 10332 → 10319 → 10317.
+- 184: NPC 869 (10282, casa 433): 3710 → 3262, 3724 → 3269, 3723 → 3263, 3725 → 3266 (aceita). Entregar 6 do 289 e 6 do 421; recompensa: 2 do 6897 e 1 do 8537.
+- 185: NPC 870 (10258, casa 271): 3718 → 3258 (aceita). Entregar 4 do 311; ao falar de novo, 3719 → 3259.
+- **Decisão (canteiro):** os itens da 184 e da 185 vêm de colheita com profissões que o personagem de teste não tem; o console de teste os dá (`ITEM`) e a entrega é jogada. A colheita contra o servidor real continua não provada.
+- **Provado contra o the reference (23/11):** `Im054/055/056` das três missões, com os itens saindo da bolsa (`Im022`) e as recompensas (`Im021`, `Im045`). O desvio do roteiro destravou um caminho cortado no caminho para o 10317.
+
+## 20. Últimas missões da ilha
+
+- 189: NPC 879 (10354, casa 241): 3791 → 3328, 3792 → 3330 (aceita, `Im054;189`); o objetivo é ter um amigo na conta. O pedido de amizade a um personagem da mesma conta é recusado (`FAEf`) e o NPC responde 3795; **não fecha** no canteiro sem uma segunda conta.
+- 191: NPC 880 (10303, casa 225): 3798 → 3335, 3801 → 3333; o próprio NPC começa a luta contra o 1002. Vencida; `Im056;191`.
+- 193: NPC 884 (10332, casa 387): 3813 → 3349; o NPC começa a luta contra o 984. Vencida; ao falar de novo (3815), `Im056;193`.
+- 198: vazia nos roteiros do servidor (marcada como a fazer); fora.
+- 199: NPC 887 (10304, casa 283): 3832 → 3363; entregar 2 do 884 (pelo console de teste); `Im056;199`, 75 kamas.
+- 200: NPC 891 (10273, casa 222, lado oeste, pelo `TP`): 3850 → 3389, 3851 → 3391, 3852 → 3393, 3853 → 3394; `Im056;200`.
+- **Achado:** a saída do mapa 10280 para o 10303 (casa 347) cai numa casa que o mapa do cliente não deixa andar; o roteiro vai pelo 10306 (casa 22).
+- Passo novo do roteiro: `Friend(nome)` pede amizade como a janela de amigos.
+
+## 21a. Diferenças de tela corrigidas (voltas 52 e 53)
+
+- A marca `//` da frente dos nomes de subárea sai ao ler o idioma (`player_name`, em `retro-data/src/typed_lang.rs`); o topo da tela mostra "Incarnam (Saída do Templo) [0,3]" no mapa 10295. A emote que o idioma não nomeia (32) fica com rótulo vazio em vez de `[texto 32]` (`emote_name`, em `retro-game/src/character.rs`). Testes novos nos dois crates.
+- Linhas longas do chat quebram em várias linhas dentro da largura da caixa, e as mais novas continuam embaixo (`break_line` e o desenho do `ChatArea`, em `retro-game/src/template.rs`; a janela de linhas do chat passou de 5 para 20, em `retro-game/src/ui.rs`). Teste novo em `retro-game/tests/real_server_differences.rs`.
+
+## 21. Diferenças anotadas, ainda abertas
 
 - Vida com quatro dígitos passa da borda do coração da barra. Um rótulo cujo texto não cabe na caixa agora desce de tamanho (até 60%, só tamanhos que o pacote tem), mas a caixa do rótulo da vida é mais larga que o coração, então o número continua grande; falta comparar a caixa e a fonte com o original.
 
-- Linhas longas do chat passam da borda em vez de quebrar.
 - Marca de missão sobre o NPC (clipe extra) não é desenhada.
-- O nome da subárea aparece com `//` na frente no topo da tela (o idioma marca assim alguns nomes).
-- A janela de Emotes mostra `[texto 32]` numa linha.
 - Subida de nível sem o quadro próprio (só a linha no chat).

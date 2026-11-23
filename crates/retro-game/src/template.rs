@@ -756,15 +756,29 @@ impl Pass<'_> {
                     }
                     if let Fill::Lines { lines, selected } = x {
                         let sel = style.and_then(|s| rec.styles().color(s, "cellselectedcolor")).unwrap_or(0xE6_C8_8C);
-                        // a chat area keeps the newest lines in view: the oldest that do not fit scroll out
+                        // a chat line wider than the box breaks into rows that fit it; each row keeps its line's index
+                        let rows: Vec<(usize, String)> = if c.kind == "ChatArea" {
+                            use crate::resources::PageSource;
+                            let (face, size) = self.face.clone().unwrap_or((DEFAULT_FACE.0.to_owned(), DEFAULT_FACE.1));
+                            let atlas = rec.font(&face, size);
+                            let width = |s: &str| atlas.map_or(crate::font::width(s), |a| a.width(s));
+                            lines
+                                .iter()
+                                .enumerate()
+                                .flat_map(|(i, l)| break_line(l, rect.2, &width).into_iter().map(move |p| (i, p)))
+                                .collect()
+                        } else {
+                            lines.iter().enumerate().map(|(i, l)| (i, l.clone())).collect()
+                        };
+                        // a chat area keeps the newest rows in view: the oldest that do not fit scroll out
                         let fit = ((rect.3 + 0.5) / row.max(1.0)).floor() as usize;
-                        let skip = if c.kind == "ChatArea" { lines.len().saturating_sub(fit) } else { 0 };
-                        for (i, l) in lines.iter().enumerate().skip(skip) {
+                        let skip = if c.kind == "ChatArea" { rows.len().saturating_sub(fit) } else { 0 };
+                        for (i, (n, l)) in rows.iter().enumerate().skip(skip) {
                             let y = rect.1 + (i - skip) as f32 * row;
                             if y + row > rect.1 + rect.3 + 0.5 {
                                 break;
                             }
-                            if *selected == Some(i) {
+                            if *selected == Some(*n) {
                                 self.rect((rect.0, y, rect.2, row), rgba(sel, 0.6), &f.tint);
                             }
                             self.text((rect.0, y, rect.2, row), l, DEFAULT_TEXT, "left");
@@ -858,6 +872,32 @@ impl Pass<'_> {
             }
         }
     }
+}
+
+/// Breaks one chat line into pieces no wider than `max` pixels (`width` measures a text): whole words first, and a
+/// word wider than a row is cut by letters. An empty line stays one empty piece.
+fn break_line(text: &str, max: f32, width: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for word in text.split(' ') {
+        let candidate = if current.is_empty() { word.to_owned() } else { format!("{current} {word}") };
+        if width(&candidate) <= max {
+            current = candidate;
+            continue;
+        }
+        if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+        for ch in word.chars() {
+            current.push(ch);
+            if current.chars().count() > 1 && width(&current) > max {
+                let last = current.pop().unwrap_or(ch);
+                out.push(std::mem::replace(&mut current, last.to_string()));
+            }
+        }
+    }
+    out.push(current);
+    out
 }
 
 /// Draws template `name` at `origin` into the scene (UI layer, at `depth`). Returns the placed components (for

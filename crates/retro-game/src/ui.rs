@@ -1193,7 +1193,8 @@ impl Ui {
             }
         };
         // chat: last lines, and the speech field
-        let lines: Vec<String> = game.chat.iter().rev().take(5).rev().map(crate::state::ChatLine::shown).collect();
+        // the newest lines; the chat box breaks the long ones into rows, so keep more lines than fit on one row each
+        let lines: Vec<String> = game.chat.iter().rev().take(20).rev().map(crate::state::ChatLine::shown).collect();
         set(Role::ChatLog, Fill::Lines { lines, selected: None });
         set(Role::ChatInput, Fill::Text(self.chat.clone()));
         if self.chat_focused {

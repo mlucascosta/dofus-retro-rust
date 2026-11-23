@@ -14,6 +14,11 @@ use std::path::Path;
 fn text(v: &AvmValue, c: &str) -> String {
     v.field(c).and_then(AvmValue::as_text).unwrap_or_default().to_owned()
 }
+/// The name of a sub-area as the player reads it: some lang names start with a "//" mark, which is internal and not
+/// part of the text, and the spaces after it go too.
+fn player_name(raw: &str) -> String {
+    raw.trim_start_matches('/').trim().to_owned()
+}
 fn int(v: &AvmValue, c: &str) -> Option<i64> {
     v.field(c).and_then(AvmValue::as_int)
 }
@@ -85,7 +90,10 @@ impl Maps {
         }
         for (id, v) in entries(ma.field("sa")) {
             let musics = int_list(v.field("m")).into_iter().map(|m| m as u32).collect();
-            r.subareas.insert(id, Subarea { id, name: text(v, "n"), area: int(v, "a").unwrap_or(0) as u32, musics });
+            r.subareas.insert(
+                id,
+                Subarea { id, name: player_name(&text(v, "n")), area: int(v, "a").unwrap_or(0) as u32, musics },
+            );
         }
         for (id, v) in entries(ma.field("a")) {
             r.areas.insert(id, Area { id, name: text(v, "n"), superarea: int(v, "sua").unwrap_or(0) as u32 });

@@ -173,6 +173,11 @@ impl App {
         }
     }
 
+    /// Asks to add a friend by name, as the friends window does.
+    pub fn add_friend(&mut self, name: &str) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::FriendAdd { enemy: false, name: name.to_owned() })]);
+    }
+
     /// Sends a line to the administrator console (only a character the server allows gets an answer).
     pub fn admin(&mut self, line: &str) {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);
