@@ -176,9 +176,9 @@ O servidor em Rust só começa na fase H. Até lá o the reference é a referên
 | # | Sistema | Critério de pronto | Estado |
 |---|---|---|---|
 | S1 | Login (contas, chave, senha, fila, servidores, bilhete) | `headless-client` e o cliente original entram nele | parcial: login mínimo em `crates/login-server` (21 testes); falta fila real, apelido novo, banco, banimento, pergunta secreta, personagens e estados reais (spec 40) |
-| S2 | Rede do jogo e sessões (bilhete, lista, criação, escolha) | idem, até `ASK` | parcial: primeira parte feita em `crates/game-server` (bilhete via cofre `server-common`, lista e escolha, spec 41; 5 testes ponta a ponta com o cliente). Falta criação de personagem, apagar, mapa (`GDM`) e demais |
-| S3 | Mundo: carga dos mapas (Lua → formato próprio), células, saídas | 9.346 mapas, 23.629 saídas, nenhuma para mapa ausente | a fazer |
-| S4 | Movimento e caminho no servidor, troca de mapa, ações de célula | sonda de passo igual à do the reference | a fazer |
+| S2 | Rede do jogo e sessões (bilhete, lista, criação, escolha, entrada) | idem, até o mapa | parcial: `crates/game-server` com bilhete, lista, escolha e entrada (`GC1`/`GCK`/`GDM`/`GI`/`GM`/`GDK`, spec 41 §4b); testes ponta a ponta com o cliente, e `client --headless --enter` contra o `server` local termina em "tela final: Game". Falta criação de personagem, apagar e demais |
+| S3 | Mundo: carga dos mapas (Lua → formato próprio), células, saídas | 9.346 mapas, 23.629 saídas, nenhuma para mapa ausente | parcial (começo): o servidor lê a data de cada mapa do pacote (`--pack`) e a chave de `--map-keys` (o pacote não tem chave); entrada no mapa feita. Falta carga de células e saídas pelo servidor |
+| S4 | Movimento e caminho no servidor, troca de mapa, ações de célula | sonda de passo igual à do the reference | parcial (primeira parte): andar com caminho conferido no grid do pacote (`GA001`/`GA`/`GKK`), casa final guardada, entregue em nova conexão e gravada no arquivo de personagens a cada `GKK` (escrita atômica; spec 41 §4c). Falta: outros jogadores vendo, saídas e troca de mapa, ações de célula, comparação com o the reference |
 | S5 | Personagens e classes (12 + as do autor), atributos, níveis, XP | criação e subida de nível iguais | a fazer |
 | S6 | Fórmulas (dano, resistência, esquiva, cura, XP, drop) | tabelas de casos contra o Java | a fazer |
 | S7 | Feitiços e efeitos (~180 efeitos) | cada efeito com caso de teste | a fazer |

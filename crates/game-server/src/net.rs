@@ -2,7 +2,8 @@
 //! listener; the binaries always bind 127.0.0.1.
 
 use crate::characters::Characters;
-use crate::session::Session;
+use crate::maps::{MapIndex, DEFAULT_START};
+use crate::session::{Places, Session, World};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::ServerId;
 use retro_protocol::ServerMessage;
@@ -21,11 +22,24 @@ pub struct Shared {
     pub characters: Characters,
     /// Tickets handed out by the login. Shared with the login when both run in the same process.
     pub tickets: SharedTickets,
+    /// Date and key of each map (empty without a data pack: then no map is sent).
+    pub maps: MapIndex,
+    /// Map and cell of a character whose line has no place.
+    pub start: (u32, i32),
+    /// Where each character stands after its last walk (kept while the process runs).
+    pub places: Places,
 }
 
 impl Shared {
     pub fn new(server: ServerId, characters: Characters, tickets: SharedTickets) -> Self {
-        Shared { server, characters, tickets }
+        Shared {
+            server,
+            characters,
+            tickets,
+            maps: MapIndex::default(),
+            start: DEFAULT_START,
+            places: Places::default(),
+        }
     }
 }
 
@@ -57,7 +71,13 @@ fn connection(mut stream: TcpStream, shared: &Shared) {
         while let Some(line) = reader.next_message() {
             let reply = {
                 let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                session.handle(&line, &shared.characters, &mut tickets)
+                let world = World {
+                    characters: &shared.characters,
+                    maps: &shared.maps,
+                    start: shared.start,
+                    places: &shared.places,
+                };
+                session.handle(&line, &world, &mut tickets)
             };
             for message in &reply.messages {
                 if send(&mut stream, message).is_err() {

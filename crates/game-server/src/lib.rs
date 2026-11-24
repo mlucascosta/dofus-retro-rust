@@ -7,9 +7,11 @@
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
 pub mod characters;
+pub mod maps;
 pub mod net;
 pub mod session;
 
 pub use characters::{Character, Characters};
+pub use maps::{MapIndex, DEFAULT_START};
 pub use net::{serve, Shared};
-pub use session::{Reply, Session};
+pub use session::{Reply, Session, World};

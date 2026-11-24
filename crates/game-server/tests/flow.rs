@@ -1,9 +1,11 @@
 //! End to end on 127.0.0.1 with free ports, in one process: the login and the game server share the ticket store. The
 //! client is the `headless-client` library: login, then the game (ticket, list, choice).
 
-use game_server::{Characters, Shared as GameShared};
-use headless_client::{choose_character, login, Connection, GameEntry, Options};
+use game_server::{Characters, MapIndex, Shared as GameShared};
+use headless_client::{choose_character, login, probe, Connection, GameEntry, Options, StepTarget};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
+use retro_game::grid::Grid;
+use retro_game::synthetic;
 use retro_protocol::ids::{ServerId, Ticket};
 use retro_protocol::{ClientMessage as C, ServerMessage as S, CLIENT_VERSION};
 use server_common::{new_shared_tickets, SharedTickets};
@@ -15,11 +17,18 @@ const CHARACTERS: &str = "conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:255:-1:-1
 
 /// Starts the game server, then the login that offers it. Returns the login address, the game port and the store.
 fn start() -> (String, u16, SharedTickets) {
+    start_with(|_| {})
+}
+
+/// Same, with the game server set up by `setup` (maps, start place).
+fn start_with(setup: impl FnOnce(&mut GameShared)) -> (String, u16, SharedTickets) {
     let store = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let characters = Characters::parse(CHARACTERS).unwrap();
-    let game = Arc::new(GameShared::new(ServerId(601), characters, store.clone()));
+    let mut shared = GameShared::new(ServerId(601), characters, store.clone());
+    setup(&mut shared);
+    let game = Arc::new(shared);
     std::thread::spawn(move || game_server::serve(game_listener, game));
 
     let login_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -111,4 +120,76 @@ fn ticket_of_a_login_that_is_not_this_store_is_refused() {
     let grant = server_common::Grant { account: "conta".into(), server: ServerId(601) };
     let ticket = other.lock().unwrap().issue(grant, &mut server_common::random::Random::with_seed(3));
     assert_eq!(ticket_answer(game_port, &ticket.0), S::TicketRefused);
+}
+
+#[test]
+fn client_enters_the_map_with_its_character_on_the_start_cell() {
+    // the synthetic pack: the date comes from the file names; the start place is the first synthetic map's entry cell
+    let pack = std::env::temp_dir().join(format!("game-server-entrada-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let start = synthetic::maps()[0].clone();
+    let (map, cell) = (start.plain.id, start.input);
+    let index = MapIndex::from_pack(&pack, &Default::default()).unwrap();
+    let (address, _, _) = start_with(move |game| {
+        game.maps = index;
+        game.start = (map, cell);
+    });
+    let o = Options { pack: Some(pack.clone()), ..options(&address, "Brisa") };
+    let mut out = Vec::new();
+    let report = probe(&o, &mut out).unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
+    assert_eq!(report.character, Some(2), "Brisa is the second line");
+    assert_eq!(report.map, Some(map), "{}", String::from_utf8_lossy(&out));
+    assert_eq!(report.maps, vec![map]);
+    assert_eq!(report.final_cell, Some(cell));
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn walk_is_checked_by_the_server_and_the_end_is_kept_for_the_next_connection() {
+    // the synthetic pack: the walk is planned by the client on the same grid; a wall next to the target is sent as it is
+    let pack = std::env::temp_dir().join(format!("game-server-andar-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let synth = synthetic::maps().remove(0);
+    let (map, from) = (synth.plain.id, synth.input);
+    let grid = Grid::from_cells(synth.plain.width, synth.plain.height, &synth.plain.cells);
+    let target = (0..8u8)
+        .map(|d| grid.neighbor(from, d, false))
+        .find(|n| grid.cell(*n).is_some() && grid.walkable(*n, false))
+        .expect("the entry cell has a walkable neighbour");
+    let index = MapIndex::from_pack(&pack, &Default::default()).unwrap();
+    let (address, _, _) = start_with(move |game| {
+        game.maps = index;
+        game.start = (map, from);
+    });
+    let fast =
+        |o: Options| Options { time_per_cell: Duration::from_millis(1), change_wait: Duration::from_millis(200), ..o };
+    let walk = fast(Options {
+        pack: Some(pack.clone()),
+        targets: vec![StepTarget::Cell(target as u16)],
+        ..options(&address, "Brisa")
+    });
+    let mut out = Vec::new();
+    let report = probe(&walk, &mut out).unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
+    assert_eq!(report.final_cell, Some(target), "{}", String::from_utf8_lossy(&out));
+
+    // a wall next to the character, sent without being checked by the client: the server refuses it
+    let wall = (0..8u8)
+        .find_map(|d| {
+            let n = grid.neighbor(target, d, false);
+            (grid.cell(n).is_some() && !grid.walkable(n, false)).then_some((d, n))
+        })
+        .expect("a wall next to the target");
+    let bump = fast(Options {
+        pack: Some(pack.clone()),
+        targets: vec![StepTarget::Straight { direction: wall.0, cell: wall.1 as u16 }],
+        ..options(&address, "Brisa")
+    });
+    let report = probe(&bump, &mut Vec::new()).unwrap();
+    assert_eq!(report.final_cell, Some(target), "the refused walk moved nothing");
+
+    // a new connection finds the character where its last walk ended
+    let again = fast(Options { pack: Some(pack.clone()), ..options(&address, "Brisa") });
+    let report = probe(&again, &mut Vec::new()).unwrap();
+    assert_eq!(report.final_cell, Some(target));
+    let _ = std::fs::remove_dir_all(&pack);
 }

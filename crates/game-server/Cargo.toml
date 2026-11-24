@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 retro-protocol = { path = "../retro-protocol" }
+retro-data = { path = "../retro-data" }
+retro-game = { path = "../retro-game" }
 server-common = { path = "../server-common" }
 
 [dev-dependencies]

@@ -41,7 +41,12 @@ pub struct Resources {
     styles: Option<retro_data::layout::Styles>,
     ui_art: Option<(SheetId, HashMap<String, usize>)>,
     fonts: HashMap<(String, u16), Option<retro_data::font_atlas::FontAtlas>>,
+    /// Visible rows of a frame (see `visible_rows`), per (sheet, animation, frame); scanned once.
+    visible_rows: HashMap<(SheetId, usize, usize), (u32, u32)>,
 }
+
+/// Alpha above which a pixel counts as art when measuring the top of a frame.
+const VISIBLE_ALPHA: u8 = 16;
 
 /// Folder of the program art and templates in the pack.
 pub const PROGRAM_FOLDER: &str = "interface/programa/loader";
@@ -66,6 +71,7 @@ impl Resources {
             styles: None,
             ui_art: None,
             fonts: HashMap::new(),
+            visible_rows: HashMap::new(),
         })
     }
 
@@ -204,6 +210,43 @@ impl Resources {
         }
         let (id, names) = self.ui_art.as_ref()?;
         names.get(name).map(|i| (*id, *i))
+    }
+
+    /// Visible rows of a frame's crop, as `(top, end)`: `top` is the number of transparent rows above the first
+    /// pixel of art, `end` is the row after the last one (both from the top of the crop; `(0, height)` when the frame
+    /// has no art). The page is scanned once per frame and the answer kept, so drawing does not rescan the image.
+    pub fn visible_rows(&mut self, sheet: SheetId, animation: usize, frame: usize) -> (u32, u32) {
+        if let Some(t) = self.visible_rows.get(&(sheet, animation, frame)) {
+            return *t;
+        }
+        let rows = self.scan_visible_rows(sheet, animation, frame).unwrap_or((0, 0));
+        self.visible_rows.insert((sheet, animation, frame), rows);
+        rows
+    }
+
+    fn scan_visible_rows(&mut self, sheet: SheetId, animation: usize, frame: usize) -> Option<(u32, u32)> {
+        let p = self.piece(sheet, animation, frame)?;
+        let (x0, y0, w, h) = p.crop;
+        let (base, _) = PageSource::page(self, sheet, p.page)?;
+        let mut rows: Option<(u32, u32)> = None;
+        for r in 0..h {
+            let py = y0 + r;
+            if py >= base.height {
+                break;
+            }
+            let art = (0..w).any(|c| {
+                let px = x0 + c;
+                px < base.width
+                    && base.rgba.get(((py * base.width + px) * 4 + 3) as usize).is_some_and(|a| *a > VISIBLE_ALPHA)
+            });
+            if art {
+                rows = Some(match rows {
+                    None => (r, r + 1),
+                    Some((top, _)) => (top, r + 1),
+                });
+            }
+        }
+        Some(rows.unwrap_or((0, h)))
     }
 
     /// Size (width, height) in scene pixels and anchor of an animation's frames.

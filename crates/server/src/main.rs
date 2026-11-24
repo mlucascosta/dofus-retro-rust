@@ -1,10 +1,12 @@
 //! Runs the login server and the game server in one process, on 127.0.0.1, with one ticket store: the login puts the
 //! tickets in, the game takes them out.
 //!
-//! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]`
-//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`.
+//! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
+//!                [--pack DIR] [--map-keys FILE] [--start MAP:CELL]`
+//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys` and `--start`
+//! are the same as in `game-server`.
 
-use game_server::{Characters, Shared as GameShared};
+use game_server::{maps, Characters, Shared as GameShared};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_protocol::ids::ServerId;
 use retro_protocol::CLIENT_VERSION;
@@ -19,6 +21,9 @@ struct Args {
     server: ServerId,
     accounts: PathBuf,
     characters: PathBuf,
+    pack: Option<PathBuf>,
+    map_keys: Option<PathBuf>,
+    start: (u32, i32),
 }
 
 fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -28,6 +33,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         server: ServerId(601),
         accounts: PathBuf::new(),
         characters: PathBuf::new(),
+        pack: None,
+        map_keys: None,
+        start: game_server::DEFAULT_START,
     };
     let (mut has_accounts, mut has_characters) = (false, false);
     while let Some(flag) = raw.next() {
@@ -46,6 +54,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
                 args.characters = value()?.into();
                 has_characters = true;
             }
+            "--pack" => args.pack = Some(value()?.into()),
+            "--map-keys" => args.map_keys = Some(value()?.into()),
+            "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -64,6 +75,7 @@ fn main() {
     let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|m| fail(m));
     let accounts = Accounts::from_file(&args.accounts).unwrap_or_else(|m| fail(m));
     let characters = Characters::from_file(&args.characters).unwrap_or_else(|m| fail(m));
+    let index = maps::load(args.pack.as_deref(), args.map_keys.as_deref(), args.start).unwrap_or_else(|m| fail(m));
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
     };
@@ -77,7 +89,10 @@ fn main() {
         servers: vec![ServerEntry { id: args.server, host: "127.0.0.1".into(), port: args.game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
-    let game = Arc::new(GameShared::new(args.server, characters, store));
+    let mut game = GameShared::new(args.server, characters, store);
+    game.maps = index;
+    game.start = args.start;
+    let game = Arc::new(game);
     std::thread::spawn(move || login_server::serve(login_listener, login));
     println!("server: login 127.0.0.1:{}, game 127.0.0.1:{} (server {})", args.login_port, args.game_port, args.server);
     game_server::serve(game_listener, game);
@@ -97,5 +112,7 @@ mod tests {
         assert_eq!((a.login_port, a.game_port, a.server.0), (450, 5600, 601));
         assert!(parse_args(words("--accounts a.txt")).is_err());
         assert!(parse_args(words("--accounts a.txt --characters c.txt --host 0.0.0.0")).is_err());
+        let a = parse_args(words("--accounts a.txt --characters c.txt --pack p --start 1001:200")).unwrap();
+        assert_eq!((a.pack.unwrap(), a.start), ("p".into(), (1001, 200)));
     }
 }

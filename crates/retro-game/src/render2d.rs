@@ -103,9 +103,9 @@ fn animation_piece(
 /// Gap, in scene pixels, between the quest mark and the top of the NPC.
 const QUEST_MARK_GAP: f32 = 2.0;
 
-/// The quest mark (`interface/clips/extra/<clip>`, animated by the actor's clock): centered over the NPC, its bottom
-/// `QUEST_MARK_GAP` pixels above `head_top`. The clip's own anchor says where its crop sits, so the placement counts
-/// it back from the bottom.
+/// The quest mark (`interface/clips/extra/<clip>`, animated by the actor's clock): centered over the NPC, the bottom of
+/// its visible art `QUEST_MARK_GAP` pixels above `head_top` (the visible top of the NPC). The clip's own anchor says
+/// where its crop sits, so the placement counts back from the visible bottom.
 fn quest_mark(
     rec: &mut Resources,
     clip: u32,
@@ -122,9 +122,10 @@ fn quest_mark(
     };
     let mut p = rec.piece(sheet, 0, frame)?;
     let k = 1.0 / p.zoom;
-    let (w, h) = (p.crop.2 as f32, p.crop.3 as f32);
+    let w = p.crop.2 as f32;
+    let (_, end) = rec.visible_rows(sheet, 0, frame);
     p.x = cx - (w / 2.0 - p.anchor.0) * k;
-    p.y = head_top - QUEST_MARK_GAP - (h - p.anchor.1) * k;
+    p.y = head_top - QUEST_MARK_GAP - (end as f32 - p.anchor.1) * k;
     Some(p)
 }
 
@@ -186,8 +187,11 @@ pub fn draw_actor(
             let z = sheet.zoom.max(1) as f32;
             let q = a.animator.frame(&an, sheet.frames_per_second, now_ms);
             let e = (if flip { -size.0 } else { size.0 }, size.1);
+            // the top of the visible art, not of the crop: the crop may have transparent rows above the head
+            let (top, _) = rec.visible_rows(f, anim, q);
+            let empty_rows = top as f32;
             if let Some(p) = animation_piece(rec, f, anim, q, body_origin, e, slot_colors(&a.colors)) {
-                head_top = Some(body_origin.1 - e.1 * an.anchor.1 as f32 / z);
+                head_top = Some(body_origin.1 - e.1 * (an.anchor.1 as f32 - empty_rows) / z);
                 scene.push(order, Drawing::Piece(p));
                 placed += 1;
             }
