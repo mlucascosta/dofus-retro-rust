@@ -22,10 +22,11 @@ use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use crate::shops::Shops;
 use crate::spells::Spells;
+use crate::trades::{Player, Trade};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::inventory::{CarriedItem, ShopOffer};
+use retro_protocol::inventory::{CarriedItem, ShopOffer, TradeItem, EXCHANGE_PLAYER};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -122,6 +123,24 @@ fn save_shop(world: &World) {
     if let Err(error) = world.characters.save_places(world.places) {
         eprintln!("game-server: {error}");
     }
+}
+
+/// The ready marks a change took back, one message per side that was ready (`EK0<character>`), to both sides.
+fn unready_messages(ready: &[bool], players: &[Player; 2]) -> Vec<ServerMessage> {
+    ready
+        .iter()
+        .zip(players.iter())
+        .filter(|(was, _)| **was)
+        .map(|(_, p)| ServerMessage::TradeReady { ready: false, player: p.character.0 })
+        .collect()
+}
+
+/// Sends `theirs` to the other connection of a trade and returns `mine` as the reply of this one.
+fn route(mine: Vec<ServerMessage>, other: ConnId, theirs: Vec<ServerMessage>, world: &World) -> Reply {
+    for message in theirs {
+        world.presence.send_to(other, message);
+    }
+    Reply { messages: mine, close: false }
 }
 
 fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
@@ -247,7 +266,13 @@ impl Session {
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
-            ClientMessage::ExchangeLeave => self.shop_leave(),
+            ClientMessage::ExchangeLeave => self.leave_exchange(world),
+            ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
+            ClientMessage::ExchangeAccept => self.trade_accept(world),
+            ClientMessage::TradeItem { add, item, quantity } => self.trade_item(add, item, quantity, world),
+            ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
+            ClientMessage::TradeReady => self.trade_ready(world),
+            ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
             _ => Reply::default(),
         }
     }
@@ -312,6 +337,44 @@ impl Session {
         Reply { messages: vec![self.list(world.characters, account)], close: false }
     }
 
+    /// `Od<object>|<quantity>` (the client's destruction): takes `quantity` of an object of the bag out of the character's
+    /// list (the object goes when none is left). Refused (`OdE`) when the object is not the character's, is worn, the
+    /// quantity is 0, or the character is in a fight. Answers with `OR` or `OQ`, then the sheet and the pods.
+    fn destroy_item(&mut self, id: u32, quantity: u32, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ItemDestroyRefused], close: false };
+        let Some(cid) = self.selected else {
+            return refused;
+        };
+        let Some(owner) = world.characters.get(cid).map(|c| c.name.clone()) else {
+            return refused;
+        };
+        if self.fight.is_some() || quantity == 0 {
+            return refused;
+        }
+        let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
+            return refused;
+        };
+        if object.position.is_some() {
+            return refused;
+        }
+        let Some(left) = world.inventories.take(&owner, id, quantity) else {
+            return refused;
+        };
+        let mut messages = vec![if left == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: left }
+        }];
+        if let Some(c) = world.characters.get(cid) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: {message}");
+        }
+        Reply { messages, close: false }
+    }
+
     /// `OM<object>|<position>` (the client's move): wears the object at the position, or takes it to the bag (-1). It is
     /// allowed when the type of the object takes that position and the character has the level; otherwise the server
     /// answers with the position the object has now (the protocol has no refusal for this). What wore the position before
@@ -350,6 +413,7 @@ impl Session {
         messages.push(ServerMessage::ItemMoved { id, position: wanted });
         if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
         }
         if let Err(message) = world.inventories.save() {
             eprintln!("game-server: {message}");
@@ -417,6 +481,7 @@ impl Session {
         let messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            pods_of(c, world.items, world.inventories),
             learned(world, c),
             ServerMessage::MapComplete,
         ];
@@ -429,6 +494,9 @@ impl Session {
     /// stop a walk: the change of map comes on `GKK`.
     fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        if self.trading(world) {
+            return refused;
+        }
         let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
             (Some(fight), Some(grid)) => Some(fight.walk(grid, path)),
             _ => None,
@@ -687,7 +755,12 @@ impl Session {
         let Some((map, _)) = self.place else {
             return refused;
         };
-        if self.selected.is_none() || self.fight.is_some() || self.talk.is_some() || self.shop.is_some() {
+        if self.selected.is_none()
+            || self.fight.is_some()
+            || self.talk.is_some()
+            || self.shop.is_some()
+            || self.link.is_some_and(|conn| world.presence.trades.busy(conn))
+        {
             return refused;
         }
         let model = world
@@ -758,6 +831,7 @@ impl Session {
         let mut messages = vec![ServerMessage::ItemsAdded(vec![item])];
         if let Some(c) = world.characters.get(id) {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
         }
         messages.push(ServerMessage::BuyAccepted);
         save_shop(world);
@@ -802,6 +876,7 @@ impl Session {
         }
         if let Some(c) = world.characters.get(id) {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
         }
         messages.push(ServerMessage::SellAccepted);
         save_shop(world);
@@ -814,6 +889,244 @@ impl Session {
             return Reply::default();
         }
         Reply { messages: vec![ServerMessage::ExchangeEnded(String::new())], close: false }
+    }
+
+    /// True when this connection is in an open trade.
+    fn trading(&self, world: &World) -> bool {
+        self.link.is_some_and(|conn| world.presence.trades.is_open(conn))
+    }
+
+    /// `ER1|<character>`: asks a player of the map for a trade. Refused (`ERE`) when either one is busy, in a dialog, a
+    /// shop or a fight, or the character is not on the map. The invitation goes to both: `ERK<asker>|<asked>|1`.
+    fn trade_ask(&mut self, target: i64, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ExchangeRefused("E".into())], close: false };
+        let (Some(me), Some(id), Some((map, _))) = (self.link, self.selected, self.place) else {
+            return refused;
+        };
+        if self.fight.is_some() || self.talk.is_some() || self.shop.is_some() || world.presence.trades.busy(me) {
+            return refused;
+        }
+        let asked = CharacterId(target);
+        let Some(other) = world.presence.find_on_map(map, asked) else {
+            return refused;
+        };
+        let from = Player { conn: me, character: id };
+        if !world.presence.trades.invite(from, Player { conn: other, character: asked }) {
+            return refused;
+        }
+        let message = ServerMessage::ExchangeAsked { from: id.0, to: target, kind: EXCHANGE_PLAYER };
+        world.presence.send_to(other, message.clone());
+        Reply { messages: vec![message], close: false }
+    }
+
+    /// `EA`: accepts the invitation. The trade opens for both: `ECK1|<the other character>`.
+    fn trade_accept(&mut self, world: &mut World) -> Reply {
+        let Some(me) = self.link else {
+            return Reply::default();
+        };
+        let Some([asker, mine]) = world.presence.trades.accept(me) else {
+            return Reply::default();
+        };
+        world.presence.send_to(
+            asker.conn,
+            ServerMessage::ExchangeStarted { kind: EXCHANGE_PLAYER, target: Some(mine.character.0) },
+        );
+        Reply {
+            messages: vec![ServerMessage::ExchangeStarted { kind: EXCHANGE_PLAYER, target: Some(asker.character.0) }],
+            close: false,
+        }
+    }
+
+    /// `EMO+<item>|<quantity>` / `EMO-<item>|<quantity>`: puts objects of the bag in the trade, or takes them out. The
+    /// quantity is the total now in the trade. Refused silently: a worn object, one of another bag, more than the bag has,
+    /// nothing to take out. Any change takes the ready marks of both sides back.
+    fn trade_item(&mut self, add: bool, item: u32, quantity: u32, world: &mut World) -> Reply {
+        let (Some(me), Some(id)) = (self.link, self.selected) else {
+            return Reply::default();
+        };
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return Reply::default();
+        };
+        let Some(object) = world.inventories.of(&owner).into_iter().find(|o| o.id == item && o.position.is_none())
+        else {
+            return Reply::default();
+        };
+        let Some((trade, s)) = world.presence.trades.trade_mut(me) else {
+            return Reply::default();
+        };
+        let offered = trade.offers[s].items.get(&item).copied().unwrap_or(0);
+        let total = if add {
+            if quantity == 0 || offered.saturating_add(quantity) > object.quantity {
+                return Reply::default();
+            }
+            offered + quantity
+        } else {
+            if quantity == 0 || offered == 0 {
+                return Reply::default();
+            }
+            offered.saturating_sub(quantity)
+        };
+        if total == 0 {
+            trade.offers[s].items.remove(&item);
+        } else {
+            trade.offers[s].items.insert(item, total);
+        }
+        let ready = trade.clear_ready();
+        let players = trade.players;
+        let unready = unready_messages(&ready, &players);
+        let mut mine = vec![ServerMessage::TradeItem {
+            mine: true,
+            item: TradeItem { add, item, quantity: total, model: None, effects: String::new() },
+        }];
+        mine.extend(unready.iter().cloned());
+        let mut theirs = vec![ServerMessage::TradeItem {
+            mine: false,
+            item: TradeItem { add, item, quantity: total, model: Some(object.model), effects: object.effects.clone() },
+        }];
+        theirs.extend(unready);
+        route(mine, players[1 - s].conn, theirs, world)
+    }
+
+    /// `EMG<kamas>`: sets the kamas this side offers. Refused silently above the kamas of the character. Any change
+    /// takes the ready marks of both sides back.
+    fn trade_kamas(&mut self, kamas: i64, world: &mut World) -> Reply {
+        let (Some(me), Some(id)) = (self.link, self.selected) else {
+            return Reply::default();
+        };
+        let Ok(offered) = u64::try_from(kamas) else {
+            return Reply::default();
+        };
+        let Some(have) = world.characters.get(id).map(|c| c.kamas) else {
+            return Reply::default();
+        };
+        if offered > have {
+            return Reply::default();
+        }
+        let Some((trade, s)) = world.presence.trades.trade_mut(me) else {
+            return Reply::default();
+        };
+        trade.offers[s].kamas = offered;
+        let ready = trade.clear_ready();
+        let players = trade.players;
+        let unready = unready_messages(&ready, &players);
+        let mut mine = vec![ServerMessage::TradeKamas { mine: true, kamas }];
+        mine.extend(unready.iter().cloned());
+        let mut theirs = vec![ServerMessage::TradeKamas { mine: false, kamas }];
+        theirs.extend(unready);
+        route(mine, players[1 - s].conn, theirs, world)
+    }
+
+    /// `EK`: toggles the ready mark of this side (`EK1<character>` or `EK0<character>` to both). When both are ready the
+    /// trade is done at once (see `swap`), and the trade ends for both.
+    fn trade_ready(&mut self, world: &mut World) -> Reply {
+        let (Some(me), Some(id)) = (self.link, self.selected) else {
+            return Reply::default();
+        };
+        let Some((trade, s)) = world.presence.trades.trade_mut(me) else {
+            return Reply::default();
+        };
+        let now = !trade.offers[s].ready;
+        trade.offers[s].ready = now;
+        let both = trade.offers.iter().all(|o| o.ready);
+        let players = trade.players;
+        let mark = ServerMessage::TradeReady { ready: now, player: id.0 };
+        if !both {
+            return route(vec![mark.clone()], players[1 - s].conn, vec![mark], world);
+        }
+        let Some(trade) = world.presence.trades.take(me) else {
+            return Reply::default();
+        };
+        let sides = Self::swap(&trade, world).unwrap_or_else(|| {
+            [vec![ServerMessage::ExchangeEnded(String::new())], vec![ServerMessage::ExchangeEnded(String::new())]]
+        });
+        let mut mine = vec![mark.clone()];
+        mine.extend(sides[s].iter().cloned());
+        let mut theirs = vec![mark];
+        theirs.extend(sides[1 - s].iter().cloned());
+        route(mine, players[1 - s].conn, theirs, world)
+    }
+
+    /// The swap of a trade whose two sides are ready: objects and kamas change owner, the sheets and the weights follow,
+    /// and the bags and characters are written. Refused as a whole (None, nothing changes) when an offer no longer fits
+    /// the bag or the kamas of its side. Returns what each side is told, the end of the trade included.
+    fn swap(trade: &Trade, world: &mut World) -> Option<[Vec<ServerMessage>; 2]> {
+        let mut owners: [String; 2] = [String::new(), String::new()];
+        let mut kamas = [0u64; 2];
+        for i in 0..2 {
+            let c = world.characters.get(trade.players[i].character)?;
+            owners[i] = c.name.clone();
+            kamas[i] = trade.offers[i].kamas;
+            if c.kamas < kamas[i] {
+                return None;
+            }
+            for (&item, &quantity) in &trade.offers[i].items {
+                let object =
+                    world.inventories.of(&owners[i]).into_iter().find(|o| o.id == item && o.position.is_none())?;
+                if object.quantity < quantity {
+                    return None;
+                }
+            }
+        }
+        let mut messages: [Vec<ServerMessage>; 2] = [Vec::new(), Vec::new()];
+        for i in 0..2 {
+            let j = 1 - i;
+            for (&item, &quantity) in &trade.offers[i].items {
+                let object = world.inventories.of(&owners[i]).into_iter().find(|o| o.id == item)?;
+                let left = world.inventories.take(&owners[i], item, quantity)?;
+                messages[i].push(if left == 0 {
+                    ServerMessage::ItemRemoved(item)
+                } else {
+                    ServerMessage::ItemQuantity { id: item, quantity: left }
+                });
+                let before = world.inventories.next_id();
+                let got = world.inventories.add(&owners[j], object.model, quantity, &object.effects);
+                let received: Vec<CarriedItem> =
+                    world.inventories.of(&owners[j]).into_iter().filter(|o| o.id == got || o.id >= before).collect();
+                if !received.is_empty() {
+                    messages[j].push(ServerMessage::ItemsAdded(received));
+                }
+            }
+        }
+        // each side loses its offer and gets the other one (the kamas were checked above)
+        let mut next = [0u64; 2];
+        for i in 0..2 {
+            let c = world.characters.get(trade.players[i].character)?;
+            next[i] = c.kamas - kamas[i] + kamas[1 - i];
+        }
+        for i in 0..2 {
+            if let Some(c) = world.characters.get_mut(trade.players[i].character) {
+                c.kamas = next[i];
+            }
+        }
+        for i in 0..2 {
+            if let Some(c) = world.characters.get(trade.players[i].character) {
+                messages[i].push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                messages[i].push(pods_of(c, world.items, world.inventories));
+            }
+            messages[i].push(ServerMessage::ExchangeEnded(String::new()));
+        }
+        save_shop(world);
+        Some(messages)
+    }
+
+    /// `EV` while a trade or an invitation is on: both sides are told it ended, nothing changes.
+    fn trade_leave(&mut self, world: &mut World) -> Reply {
+        let Some(me) = self.link else {
+            return Reply::default();
+        };
+        for other in world.presence.trades.close(me) {
+            world.presence.send_to(other, ServerMessage::ExchangeEnded(String::new()));
+        }
+        Reply { messages: vec![ServerMessage::ExchangeEnded(String::new())], close: false }
+    }
+
+    /// `EV`: ends the trade or the invitation of this connection when there is one, else leaves the shop.
+    fn leave_exchange(&mut self, world: &mut World) -> Reply {
+        if self.link.is_some_and(|conn| world.presence.trades.busy(conn)) {
+            self.trade_leave(world)
+        } else {
+            self.shop_leave()
+        }
     }
 
     /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
@@ -1009,6 +1322,24 @@ fn sheet(c: &Character, worn: &Bonus) -> Stats {
         .with_equipment(&worn.equipment())
 }
 
+/// Pods of the reference (`Player.getMaxPod` in the reference): 1000, 5 more per point of strength, and 9000 more on top.
+/// The base strength and the jobs are not kept by the server yet, so only the strength of the worn objects counts.
+const POD_BASE: i64 = 1000;
+const POD_EXTRA: i64 = 9000;
+
+/// `Ow<used>|<max>`: the weight the character carries (the weight of each model times its quantity, `itens.txt`) and
+/// its maximum with the strength the worn objects give.
+fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventories) -> ServerMessage {
+    let used = inventories
+        .of(&c.name)
+        .iter()
+        .map(|i| items.get(i.model).map_or(0, |m| i64::from(m.weight)) * i64::from(i.quantity))
+        .sum();
+    let strength = worn_bonus(c, inventories).traits[0];
+    let max = (POD_BASE + 5 * strength).max(POD_BASE) + POD_EXTRA;
+    ServerMessage::Pods { used, max }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1170,7 +1501,7 @@ mod tests {
             ]
         );
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::Spells(_), ServerMessage::MapComplete] =
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
             &entered[..]
         else {
             panic!("expected the actor, the sheet and GDK, got {entered:?}");
@@ -1198,7 +1529,7 @@ mod tests {
         realm.handle(&mut s, "AS1");
         realm.handle(&mut s, "GC1");
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::Spells(_), ServerMessage::MapComplete] =
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
             &entered[..]
         else {
             panic!("expected the actors, the sheet and GDK, got {entered:?}");
@@ -1511,7 +1842,7 @@ mod tests {
         realm.handle(&mut s, "ER0|-1");
         let bought = realm.handle(&mut s, "EB9101|1").messages;
         assert!(
-            matches!(&bought[..], [ServerMessage::ItemsAdded(v), ServerMessage::Stats(_), ServerMessage::BuyAccepted]
+            matches!(&bought[..], [ServerMessage::ItemsAdded(v), ServerMessage::Stats(_), ServerMessage::Pods { .. }, ServerMessage::BuyAccepted]
                 if v.len() == 1 && v[0].model == 9101 && v[0].quantity == 1 && v[0].position.is_none()),
             "{bought:?}"
         );
@@ -1542,7 +1873,12 @@ mod tests {
         realm.handle(&mut s, "ER0|-1");
         let id = realm.inventories.give("Arco", 9101, 3, "");
         assert_eq!(
-            realm.handle(&mut s, &format!("ES{id}|2")).messages,
+            realm
+                .handle(&mut s, &format!("ES{id}|2"))
+                .messages
+                .into_iter()
+                .filter(|m| !matches!(m, ServerMessage::Pods { .. }))
+                .collect::<Vec<_>>(),
             vec![
                 ServerMessage::ItemQuantity { id, quantity: 1 },
                 ServerMessage::Stats(match realm.characters.named("Arco") {
@@ -1628,7 +1964,7 @@ mod tests {
         realm.handle(&mut s, "AS1");
         realm.handle(&mut s, "GC1");
         let entered = realm.handle(&mut s, "GI").messages;
-        let [_, _, ServerMessage::Spells(known), _] = &entered[..] else { panic!("{entered:?}") };
+        let [_, _, _, ServerMessage::Spells(known), _] = &entered[..] else { panic!("{entered:?}") };
         let got: Vec<(u32, u8, &str)> = known.iter().map(|k| (k.id, k.level, k.position.as_str())).collect();
         assert_eq!(got, vec![(9001, 1, "1"), (9002, 1, "2")]);
     }
@@ -1659,6 +1995,56 @@ mod tests {
 
     /// Invented models for the tests: a hat (type 16, level 1) and a sword (type 6, level 3, one hand).
     const ITEMS: &str = "9001:16:1:2:10:6:1f#0#0#0\n9002:6:3:5:50:1:70#2#0#0#0+1\n";
+
+    #[test]
+    fn destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Novato:2:0:2:-1:-1:-1\n");
+        realm.items = ItemTable::parse(&format!("{ITEMS}9005:16:1:2:10:6:{:x}#3#0#0#0\n", effect::STRENGTH)).unwrap();
+        let potion = realm.inventories.give("Arco", 9002, 5, "");
+        let hat = realm.inventories.give("Arco", 9001, 1, "");
+        let belt = realm.inventories.give("Arco", 9005, 1, &format!("{:x}#3#0#0#0", effect::STRENGTH));
+        let other = realm.inventories.give("Novato", 9002, 1, "");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        let said = |realm: &mut Realm, s: &mut Session, line: &str| {
+            realm
+                .handle(s, line)
+                .messages
+                .into_iter()
+                .filter(|m| !matches!(m, ServerMessage::Stats(_)))
+                .collect::<Vec<_>>()
+        };
+        // weights: the hat 2, the belt 2, the potion 5; five potions and the two others weigh 29 at the start
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{potion}|2")),
+            vec![ServerMessage::ItemQuantity { id: potion, quantity: 3 }, ServerMessage::Pods { used: 19, max: 10000 }],
+            "two of five potions go, the rest stays and the weight drops by ten"
+        );
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{potion}|9")),
+            vec![ServerMessage::ItemRemoved(potion), ServerMessage::Pods { used: 4, max: 10000 }],
+            "more than there is takes them all: the object goes"
+        );
+        assert!(
+            said(&mut realm, &mut s, &format!("OM{belt}|6")).contains(&ServerMessage::Pods { used: 4, max: 10015 }),
+            "the belt gives 3 strength: 5 pods each, on the 1000 and the 9000 of the reference"
+        );
+        assert_eq!(said(&mut realm, &mut s, &format!("Od{belt}|1")), vec![ServerMessage::ItemDestroyRefused], "worn");
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{other}|1")),
+            vec![ServerMessage::ItemDestroyRefused],
+            "not Arco's"
+        );
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{hat}|0")),
+            vec![ServerMessage::ItemDestroyRefused],
+            "no quantity"
+        );
+        assert_eq!(said(&mut realm, &mut s, "Od999|1"), vec![ServerMessage::ItemDestroyRefused], "no such object");
+        assert_eq!(realm.inventories.of("Arco").len(), 2, "the hat and the belt stay");
+    }
 
     #[test]
     fn worn_objects_change_the_sheet_and_the_new_sheet_follows_each_move() {
@@ -1734,7 +2120,7 @@ mod tests {
                 .handle(s, line)
                 .messages
                 .into_iter()
-                .filter(|m| !matches!(m, ServerMessage::Stats(_)))
+                .filter(|m| !matches!(m, ServerMessage::Stats(_) | ServerMessage::Pods { .. }))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -2020,7 +2406,7 @@ mod tests {
         assert_eq!(realm.place_of(1).map(|p| p.1), Some(target));
         // the same connection sees the character on the new cell, and so does a new connection
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
         let mut again = Session::new(SERVER);
@@ -2029,7 +2415,7 @@ mod tests {
         realm.handle(&mut again, "AS1");
         realm.handle(&mut again, "GC1");
         let back = realm.handle(&mut again, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _] = &back[..] else { panic!("{back:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _, _] = &back[..] else { panic!("{back:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
     }
@@ -2055,7 +2441,7 @@ mod tests {
         assert_eq!(realm.place_of(1), Some((1002, 40)));
         // the content request enters the character on the arrival cell
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(40)));
     }
@@ -2125,5 +2511,172 @@ mod tests {
             Hero { life: 545, max_life: 545, ap: 7, mp: 3, prospecting: 100 },
             "level 100: one more AP"
         );
+    }
+
+    /// Arco (character 1, with `kamas` kamas) and Brisa (character 2) of one account, each one in the game on the start
+    /// map, on connections 1 and 2. Returns the messages each connection gets from the others.
+    fn two_traders(
+        kamas: u64,
+    ) -> (Realm, Session, Session, std::sync::mpsc::Receiver<ServerMessage>, std::sync::mpsc::Receiver<ServerMessage>)
+    {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:2:0:5:-1:-1:-1\n");
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let a = trader(&mut realm, 1, 1);
+        let b = trader(&mut realm, 2, 2);
+        let arco = realm.characters.named("Arco").unwrap().id;
+        realm.characters.get_mut(arco).unwrap().kamas = kamas;
+        // what the two of them heard when they entered (Brisa is told to Arco, and the reverse) is not part of a trade
+        heard(&rx1);
+        heard(&rx2);
+        (realm, a, b, rx1, rx2)
+    }
+
+    /// A linked session of `conta` with the character `character` in the game (after `GC1` and `GI`).
+    fn trader(realm: &mut Realm, conn: u64, character: i64) -> Session {
+        let mut s = Session::linked(SERVER, conn);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, &format!("AS{character}"));
+        realm.handle(&mut s, "GC1");
+        realm.handle(&mut s, "GI");
+        s
+    }
+
+    fn heard(rx: &std::sync::mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
+        rx.try_iter().collect()
+    }
+
+    fn invited(realm: &mut Realm, a: &mut Session, b: &mut Session) {
+        assert_eq!(realm.handle(a, "ER1|2").messages, vec![ServerMessage::ExchangeAsked { from: 1, to: 2, kind: 1 }]);
+        assert_eq!(realm.handle(b, "EA").messages, vec![ServerMessage::ExchangeStarted { kind: 1, target: Some(1) }]);
+    }
+
+    #[test]
+    fn a_trade_swaps_objects_and_kamas_once_both_are_ready() {
+        let (mut realm, mut a, mut b, rx_a, rx_b) = two_traders(500);
+        let object = realm.inventories.give("Arco", 9201, 3, "");
+        let (rx_a, rx_b) = (rx_a, rx_b);
+        invited(&mut realm, &mut a, &mut b);
+        assert_eq!(heard(&rx_b), vec![ServerMessage::ExchangeAsked { from: 1, to: 2, kind: 1 }]);
+        assert_eq!(heard(&rx_a), vec![ServerMessage::ExchangeStarted { kind: 1, target: Some(2) }]);
+        realm.handle(&mut a, &format!("EMO+{object}|2"));
+        assert_eq!(
+            heard(&rx_b),
+            vec![ServerMessage::TradeItem {
+                mine: false,
+                item: TradeItem { add: true, item: object, quantity: 2, model: Some(9201), effects: String::new() },
+            }]
+        );
+        realm.handle(&mut a, "EMG40");
+        heard(&rx_b);
+        assert_eq!(
+            realm.handle(&mut a, "EK").messages,
+            vec![ServerMessage::TradeReady { ready: true, player: 1 }],
+            "one side ready is not a trade"
+        );
+        heard(&rx_b);
+        let done = realm.handle(&mut b, "EK").messages;
+        assert_eq!(done[0], ServerMessage::TradeReady { ready: true, player: 2 });
+        assert_eq!(done.last(), Some(&ServerMessage::ExchangeEnded(String::new())));
+        assert!(done.iter().any(
+            |m| matches!(m, ServerMessage::ItemsAdded(v) if v.len() == 1 && v[0].model == 9201 && v[0].quantity == 2)
+        ));
+        assert!(heard(&rx_a).contains(&ServerMessage::ItemQuantity { id: object, quantity: 1 }));
+        assert_eq!(realm.inventories.of("Arco").iter().find(|o| o.id == object).map(|o| o.quantity), Some(1));
+        let brisa = realm.inventories.of("Brisa");
+        assert_eq!(brisa.len(), 1);
+        assert_eq!((brisa[0].model, brisa[0].quantity, brisa[0].position), (9201, 2, None));
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 460);
+        assert_eq!(realm.characters.named("Brisa").unwrap().kamas, 40);
+        assert!(!realm.presence.trades.busy(1) && !realm.presence.trades.busy(2), "the trade is over for both");
+    }
+
+    #[test]
+    fn leaving_the_trade_ends_it_for_both_and_changes_nothing() {
+        let (mut realm, mut a, mut b, rx_a, _rx_b) = two_traders(500);
+        let object = realm.inventories.give("Arco", 9201, 3, "");
+        invited(&mut realm, &mut a, &mut b);
+        realm.handle(&mut a, &format!("EMO+{object}|1"));
+        heard(&rx_a);
+        assert_eq!(realm.handle(&mut b, "EV").messages, vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert_eq!(heard(&rx_a), vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert_eq!(realm.inventories.of("Arco")[0].quantity, 3);
+        assert!(realm.inventories.of("Brisa").is_empty());
+        assert_eq!(realm.handle(&mut a, "EK"), Reply::default(), "no trade, nothing answered");
+    }
+
+    #[test]
+    fn changing_the_offer_after_ready_takes_the_ready_marks_back() {
+        let (mut realm, mut a, mut b, rx_a, rx_b) = two_traders(500);
+        invited(&mut realm, &mut a, &mut b);
+        realm.handle(&mut a, "EK");
+        heard(&rx_a);
+        heard(&rx_b);
+        assert_eq!(
+            realm.handle(&mut a, "EMG10").messages,
+            vec![
+                ServerMessage::TradeKamas { mine: true, kamas: 10 },
+                ServerMessage::TradeReady { ready: false, player: 1 }
+            ]
+        );
+        assert_eq!(
+            heard(&rx_b),
+            vec![
+                ServerMessage::TradeKamas { mine: false, kamas: 10 },
+                ServerMessage::TradeReady { ready: false, player: 1 }
+            ]
+        );
+        assert_eq!(
+            realm.handle(&mut b, "EK").messages,
+            vec![ServerMessage::TradeReady { ready: true, player: 2 }],
+            "a is not ready any more: no swap"
+        );
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 500, "nothing moved");
+        assert_eq!(realm.characters.named("Brisa").unwrap().kamas, 0);
+    }
+
+    #[test]
+    fn cancelling_before_the_accept_ends_the_invitation_for_both() {
+        let (mut realm, mut a, mut b, rx_a, rx_b) = two_traders(500);
+        realm.handle(&mut a, "ER1|2");
+        heard(&rx_b);
+        assert_eq!(realm.handle(&mut a, "EV").messages, vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert_eq!(heard(&rx_b), vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert_eq!(realm.handle(&mut b, "EA"), Reply::default(), "the invitation is gone");
+        assert!(heard(&rx_a).is_empty());
+    }
+
+    #[test]
+    fn refusals_leave_the_trade_as_it_was() {
+        let (mut realm, mut a, mut b, _rx_a, _rx_b) = two_traders(500);
+        let refused = vec![ServerMessage::ExchangeRefused("E".into())];
+        assert_eq!(realm.handle(&mut a, "ER1|1").messages, refused, "not itself");
+        assert_eq!(realm.handle(&mut a, "ER1|99").messages, refused, "nobody with that character");
+        let object = realm.inventories.give("Arco", 9201, 3, "");
+        let other = realm.inventories.give("Brisa", 9202, 1, "");
+        invited(&mut realm, &mut a, &mut b);
+        assert_eq!(realm.handle(&mut b, "ER1|1").messages, refused, "busy: already in a trade");
+        assert_eq!(realm.handle(&mut a, "ER1|2").messages, refused, "busy: already in a trade");
+        assert_eq!(realm.handle(&mut a, &format!("EMO+{other}|1")).messages, vec![], "object of another bag");
+        assert_eq!(realm.handle(&mut a, &format!("EMO+{object}|4")).messages, vec![], "more than the bag has");
+        assert_eq!(realm.handle(&mut a, &format!("EMO+{object}|0")).messages, vec![], "no quantity");
+        assert_eq!(realm.handle(&mut a, "EMG501").messages, vec![], "more kamas than it has");
+        assert_eq!(realm.handle(&mut a, "EMG-1").messages, vec![], "negative kamas");
+        realm.inventories.set_position("Arco", object, Some(1));
+        assert_eq!(realm.handle(&mut a, &format!("EMO+{object}|1")).messages, vec![], "worn object");
+        realm.inventories.set_position("Arco", object, None);
+        realm.presence.leave(2);
+        assert_eq!(realm.handle(&mut a, "EK"), Reply::default(), "leaving the map ended the trade");
+        assert!(!realm.presence.trades.busy(1));
+    }
+
+    #[test]
+    fn a_player_who_left_the_map_cannot_be_asked() {
+        let (mut realm, mut a, _b, _rx_a, _rx_b) = two_traders(500);
+        realm.presence.leave(2);
+        assert_eq!(realm.handle(&mut a, "ER1|2").messages, vec![ServerMessage::ExchangeRefused("E".into())]);
     }
 }

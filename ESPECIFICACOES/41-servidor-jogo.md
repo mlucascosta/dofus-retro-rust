@@ -512,7 +512,7 @@ the reference real nesta volta.
 - Roteiros do cliente (volta 111): `--script inventario` abre a janela de inventário pelo botão da barra (`_btnInventory`);
   `--script vestir:MODELO:POSICAO` manda o `OM` do objeto da bolsa com esse modelo; os dois juntos com `+`
   (`inventario+vestir:MODELO:6`), nessa ordem.
-- Não feito na volta 110 (feito na volta 114, §4s): efeitos na ficha, `As` depois de vestir. Ainda não feito: `Ow` (carga; o cliente em Rust não lê), `Od` e `OU`, largar no chão.
+- Não feito na volta 110 (feito na volta 114, §4s): efeitos na ficha, `As` depois de vestir. Feito na volta 118 (§4u): `Ow` e `Od`. Ainda não feito: `OU`, largar no chão.
 - `--give PERSONAGEM:MODELO:QUANTIDADE` (repetível, nos dois servidores): só para prova; o modelo precisa estar em `--items`,
   e o objeto vai para a bolsa com o próximo id, gravado em `inventarios.txt` antes de subir.
 - Prova real (volta 110): servidor release 4510/4511 com `--items` e três `--give` (um chapéu, uma espada e três poções,
@@ -631,6 +631,40 @@ the reference real nesta volta.
   (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: outras moedas (`currency` fica
   vazio), preço que muda com a hora ou com o personagem, vender só o que a loja aceita.
 
+### 4v. Troca entre jogadores (volta 119)
+
+- Quem: dois personagens da mesma conexão de jogo ou de conexões diferentes, no mesmo mapa (ambos na lista do mapa, sem
+  luta nem diálogo nem loja). Código: `trades::Trades` (estado: convites e trocas abertas, só de quem está no mapa) e
+  `session::trade_*` (regra e troca). O estado vive em `Presence`, que já liga as conexões.
+- `ER1|<personagem>`: pede a troca. Recusado (`ERE`) se o próprio personagem está ocupado (luta, diálogo, loja,
+  convite ou troca aberta), se o outro não está no mapa, se está ocupado ou se é o próprio. Aceito: `ERK<pede>|<outro>|1`
+  para os dois.
+- `EA`: aceita o convite (só quem recebeu). Abre a troca para os dois: `ECK1|<o outro>`, cada um com o id do outro.
+- `EMO+<objeto>|<quantidade>` e `EMO-<objeto>|<quantidade>`: põe ou tira objetos da bolsa na oferta. A quantidade é o total
+  da oferta daquele objeto. Recusado em silêncio: objeto vestido ou de outra bolsa, quantidade zero, mais do que a bolsa
+  tem, tirar o que não está na oferta. Aceito: `EMKO+` (ou `EMKO-`) para quem põe, `EmKO` para o outro (com modelo e
+  efeitos do objeto).
+- `EMG<kamas>`: a oferta de kamas deste lado (valor, não soma). Recusado em silêncio acima das kamas do personagem ou
+  negativo. Aceito: `EMKG` e `EmKG`.
+- Qualquer mudança de oferta (objeto ou kamas) tira o pronto dos dois: `EK0<personagem>` para os dois lados de quem
+  estava pronto.
+- `EK`: liga e desliga o pronto deste lado (`EK1<personagem>` ou `EK0<personagem>` para os dois). Com os dois prontos, a
+  troca acontece de uma vez (`swap`): cada objeto muda de bolsa (empilha quando o modelo não tem efeito, como na
+  recompensa de luta), as kamas trocam, a ficha (`As`) e o peso (`Ow`) saem para os dois, `OR`/`OQ` para quem perdeu e
+  `OAKO` para quem ganhou, e a troca acaba (`EV` para os dois). Inventário e personagens são gravados.
+- Se a conferência do momento da troca falha (objeto que sumiu, kamas que faltam), nada muda e a troca acaba com `EV`.
+- `EV` com troca ou convite aberto: acaba para os dois, nada muda. Sem troca, `EV` segue o que já fazia (fecha a loja).
+- Quem sai do mapa (troca de mapa, entrada numa luta ou desconexão) tem a troca ou o convite encerrados e o outro
+  recebe `EV`: a saída do mapa passa por `Presence::leave`.
+- Andar com a troca aberta é recusado (`GA` de recusa).
+- Testes sintéticos (`session::tests::a_trade_*`, `leaving_the_trade_*`, `changing_the_offer_*`,
+  `cancelling_before_*`, `refusals_*`, `a_player_who_left_*`; `trades::tests`): troca completa de objeto e kamas nos dois
+  sentidos; sair no meio; mudar a oferta depois de pronto tira o pronto e não troca; recusas. Personagens e objetos
+  inventados (nenhum id real).
+- Não feito: prova real com dois clientes; teste de integração em `crates/server/tests/` com duas conexões de rede;
+  recusa com mensagem própria (o protocolo não tem; o cliente fica como está); troca de objeto com efeitos mistos no
+  mesmo lado (sai uma unidade por objeto, como `add`); troca com o banco e com o mercado.
+
 ## 5. Testes
 
 - Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria
@@ -656,6 +690,15 @@ the reference real nesta volta.
   alheia recusada na escolha. Bilhete inválido e bilhete reusado recusados. Entrada: `probe` com o pacote sintético
   termina no mapa configurado, com o personagem na casa configurada.
 - `server-common`: bilhete de uso único (no `tickets`) e gerador.
+
+### 4u. Destruir objeto e peso (volta 118)
+
+- `Od<objeto>|<quantidade>` (cliente): tira a quantidade da bolsa; o objeto sai quando não sobra nenhum, e quantidade acima do que há tira tudo (como o the reference, `destroyObject`, só leitura). Recusado com `OdE` quando o objeto não é do personagem, está vestido (posição 0 a 15), a quantidade é 0, o personagem está em luta ou o objeto não existe. Aceito: `OR<objeto>` (saiu) ou `OQ<objeto>|<restante>`, depois `As` e `Ow`. Gravado em `inventarios.txt`. Código: `session::destroy_item`.
+- Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o the reference soma (`Player.getMaxPod`, só leitura). Constantes `POD_BASE` e `POD_EXTRA` em `session.rs`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
+- `Ow` sai ao entrar no mapa (`GI`, depois de `As`) e depois de cada mudança do inventário: `OM` (vestir e tirar), compra, venda e destruição. Não sai ainda depois de ganho de luta (falta).
+- Cliente: o `Ow` já era lido (`S::Pods`, `state.rs`) e a barra de carga já era preenchida. A janela de inventário escreve `usado/máximo` no rótulo do peso (`Label#2`, `ui_roles::text::PODS`). O rótulo fixo "Peso" saiu da janela: ele pintava por cima do número (prova real: a primeira volta mostrou "Pods" e nenhum número; sem o rótulo, `4/10000`). A palavra Pods não aparece mais no rótulo.
+- Testes sintéticos: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantidade, objeto inteiro, as recusas, peso e força do cinto de 3 de força); os testes de compra, venda, entrada e movimento passaram a aceitar o `Ow` novo; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` prova o rótulo.
+- Não feito: `OU`, largar no chão, `Ow` depois de ganho de luta, força base e PODS na conta do máximo.
 
 ## 5b. Prova ponta a ponta (volta 83)
 

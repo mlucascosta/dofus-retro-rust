@@ -2,6 +2,7 @@
 //! characters are). A connection sends to the others through its outbox, which its own thread writes to its socket;
 //! nothing here touches a socket, so it is tested with plain channels.
 
+use crate::trades::Trades;
 use retro_protocol::ids::{CellId, CharacterId};
 use retro_protocol::map::{Actor, ActorChange};
 use retro_protocol::ServerMessage;
@@ -33,6 +34,8 @@ pub struct Presence {
     gone: BTreeMap<(u32, i64), u64>,
     /// How many times each group came back (its generation: the composition is drawn from it).
     generation: BTreeMap<(u32, i64), u32>,
+    /// Trades between two players of the map: an invitation or an open trade ends when one of them leaves (see `leave`).
+    pub trades: Trades,
 }
 
 impl Presence {
@@ -91,6 +94,13 @@ impl Presence {
         })
     }
 
+    /// The connection of the character on `map`, if it is in the game there.
+    pub fn find_on_map(&self, map: u32, character: CharacterId) -> Option<ConnId> {
+        self.links
+            .iter()
+            .find_map(|(id, l)| l.on_map.as_ref().filter(|on| on.map == map && on.character == character).map(|_| *id))
+    }
+
     /// Sends `message` to one open connection (a private message reaches the one it is for and no other).
     pub fn send_to(&self, conn: ConnId, message: ServerMessage) {
         if let Some(link) = self.links.get(&conn) {
@@ -101,6 +111,9 @@ impl Presence {
     /// The character of `conn` leaves its map, if it is on one: the others there are told (`GM|-<id>`). Used by a map
     /// change before the character enters the new map with `enter`.
     pub fn leave(&mut self, conn: ConnId) {
+        for other in self.trades.close(conn) {
+            self.send_to(other, ServerMessage::ExchangeEnded(String::new()));
+        }
         let Some(on) = self.links.get_mut(&conn).and_then(|l| l.on_map.take()) else {
             return;
         };

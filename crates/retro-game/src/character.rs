@@ -944,6 +944,8 @@ pub fn window_fills(
         if let Some((used, max)) = game.pods {
             let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
             set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+            // the number of the pods, on the weight label (`Ow` from the server)
+            set(Role::Value(text::PODS), Fill::Text(format!("{used}/{max}")));
         }
         return;
     }

@@ -20,6 +20,7 @@ pub mod presence;
 pub mod session;
 pub mod shops;
 pub mod spells;
+pub mod trades;
 
 pub use characters::{Character, Characters};
 pub use dialogs::Dialogs;

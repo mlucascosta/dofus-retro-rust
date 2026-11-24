@@ -67,6 +67,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_inventory_window_writes_the_pods_number_on_the_weight_label() {
+        // the number goes on the weight label (`Label#2`); it has no fixed caption, which would paint over the number
+        assert!(INVENTORY_WINDOW.roles.contains(&(Role::Value(text::PODS), "Label#2")));
+        assert!(!INVENTORY_WINDOW.labels.iter().any(|(sel, _, _)| *sel == "Label#2"));
+    }
+
+    #[test]
     fn chosen_server_card_shows_the_highlight_and_the_others_hide_it() {
         assert!(!server_card_hides(true).contains(&SERVER_SLOT_HIGHLIGHT));
         assert!(server_card_hides(false).contains(&SERVER_SLOT_HIGHLIGHT));
@@ -459,6 +466,7 @@ pub const INVENTORY_WINDOW: ScreenTemplate = ScreenTemplate {
         (Role::Bag, "_cgGrid"),
         (Role::Value(text::KAMAS), "Label#1"),
         (Role::Value(text::PICKED), "Label#0"),
+        (Role::Value(text::PODS), "Label#2"),
         (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
     ],
     hidden: &[
@@ -481,7 +489,6 @@ pub const INVENTORY_WINDOW: ScreenTemplate = ScreenTemplate {
     ],
     labels: &[
         ("Window#0", "INVENTORY", crate::texts::INVENTORY_TITLE),
-        ("Label#2", "WEIGHT", crate::texts::LOAD),
         ("Label#3", "INVENTORY", crate::texts::INVENTORY_TITLE),
     ],
     rows: None,
@@ -841,6 +848,8 @@ pub mod text {
     pub const COUNT: u8 = 28;
     /// The title of the window panel.
     pub const TITLE: u8 = 21;
+    /// The pods of the character as `used/max` (from `Ow`), on the weight label of the inventory window.
+    pub const PODS: u8 = 29;
 }
 
 /// Numbers of the gauges of the windows.
