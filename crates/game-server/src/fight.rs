@@ -41,6 +41,8 @@ pub struct Hero {
     pub max_life: i64,
     pub ap: i64,
     pub mp: i64,
+    /// Prospection: the base (`PROSPECTION`) plus what the worn objects give.
+    pub prospecting: i64,
 }
 /// AP cost of a spell (our value).
 pub const SPELL_AP: i64 = 3;
@@ -51,8 +53,9 @@ pub const SPELL_RANGE: i32 = 6;
 /// Life taken by a monster hit (our value, fixed).
 pub const MONSTER_DAMAGE: i64 = 5;
 
-/// The prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro (the character has no other yet). It
-/// multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when its ceil is at most it.
+/// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
+/// (`Hero::prospecting`). It multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when
+/// its ceil is at most it.
 pub const PROSPECTION: u32 = 100;
 
 /// Spell level sent in the action (our value; spell tables are not used yet).
@@ -94,6 +97,8 @@ pub struct Fight {
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
     drops: Vec<Vec<crate::monsters::DropRule>>,
     seed: u64,
+    /// Prospection of the character: it multiplies the chances and lets a drop come when its ceil is at most it.
+    prospecting: i64,
 }
 
 /// The character as the end of a fight shows it: name, figure, level and its experience bar (`xp_min` where the level
@@ -221,6 +226,7 @@ impl Fight {
             foes,
             drops,
             seed,
+            prospecting: hero.prospecting,
         })
     }
 
@@ -376,13 +382,16 @@ impl Fight {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
-        let factor = u64::from(PROSPECTION.max(100));
+        let factor = u64::try_from(self.prospecting.max(100)).unwrap_or(100);
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2) || rule.ceil > PROSPECTION || once.contains(&rule.model) {
+                if !matches!(rule.action, -1 | -2)
+                    || i64::from(rule.ceil) > self.prospecting
+                    || once.contains(&rule.model)
+                {
                     continue;
                 }
                 let jet = roll(self.seed, index) % 100_000;
@@ -731,7 +740,7 @@ mod tests {
 
     /// The character of the tests: 50 life, 6 AP and 3 MP.
     fn hero() -> Hero {
-        Hero { life: 50, max_life: 50, ap: 6, mp: 3 }
+        Hero { life: 50, max_life: 50, ap: 6, mp: 3, prospecting: 100 }
     }
 
     /// A started fight of the character (id 1, cell 200) against two monsters, its turn first.
@@ -1041,6 +1050,20 @@ mod tests {
         let mut never = fight.clone();
         never.drops = vec![vec![rule(9102, -1, 100, 0)]];
         assert!(never.items_won().is_empty());
+    }
+
+    #[test]
+    fn the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop() {
+        use crate::monsters::DropRule;
+        // Invented item 9103 with a ceil of 150: out of reach of the base prospection (100), in reach with 160.
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        fight.drops = vec![vec![DropRule { model: 9103, action: -1, ceil: 150, chance: 100_000 }]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        assert!(fight.items_won().is_empty(), "the base prospection is under the ceil");
+        fight.prospecting = 160;
+        assert_eq!(fight.items_won(), vec![(9103, 1)], "the worn objects add to the prospection");
     }
 
     #[test]

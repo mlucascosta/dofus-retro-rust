@@ -512,8 +512,7 @@ the reference real nesta volta.
 - Roteiros do cliente (volta 111): `--script inventario` abre a janela de inventário pelo botão da barra (`_btnInventory`);
   `--script vestir:MODELO:POSICAO` manda o `OM` do objeto da bolsa com esse modelo; os dois juntos com `+`
   (`inventario+vestir:MODELO:6`), nessa ordem.
-- Não feito nesta volta: efeitos na ficha (vestir não muda atributos), `Ow` (carga; o cliente em Rust não lê), `As` depois
-  de vestir, `Od` e `OU`, largar no chão.
+- Não feito na volta 110 (feito na volta 114, §4s): efeitos na ficha, `As` depois de vestir. Ainda não feito: `Ow` (carga; o cliente em Rust não lê), `Od` e `OU`, largar no chão.
 - `--give PERSONAGEM:MODELO:QUANTIDADE` (repetível, nos dois servidores): só para prova; o modelo precisa estar em `--items`,
   e o objeto vai para a bolsa com o próximo id, gravado em `inventarios.txt` antes de subir.
 - Prova real (volta 110): servidor release 4510/4511 com `--items` e três `--give` (um chapéu, uma espada e três poções,
@@ -528,19 +527,22 @@ the reference real nesta volta.
   dos três modelos saem do pacote (`itens/16/20`, `itens/6`, `itens/12`, pelo tipo de cada modelo); nenhum faltou. Não conferido: o número `3` da
   pilha da poção não se lê no quadro (a legenda da pilha existe no código, `character.rs`).
 
-### 4r. Drops no fim da luta (volta 112)
+### 4r. Drops no fim da luta (voltas 112 e 113)
 
 - Tabela `drops.txt` (pasta de dados, fora do repositório), gerada por `the table tool` (ferramentas externas) a partir da
-  tabela `drops` do dump e dos patches `05` a `09` (o `DROP TABLE` do patch 08 zera o que veio antes). Uma linha por monstro
-  e objeto: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`, chance em porcento. Drop do monstro 0 (global)
-  sai copiado para cada monstro; objeto sem modelo fica de fora. Números da volta 112: 3 987 linhas no dump e nos patches;
-  arquivo com 23 403 linhas (3 971 do próprio monstro e 19 432 cópias das 14 globais). Grau acima de 5 não tem chance.
-- O que o dump de fato dá (achado da volta 112): as 3 971 linhas do próprio monstro são todas ação 1 (drop de caçador, que
-  pede a profissão 41; não lido ainda). Os drops de luta que valem são as 14 globais (ação -1: 5; ação -2: 9), com chance de
-  0,001 a 0,002 % e teto 100 ou 120. Com prospecção 100, só o teto 100 entra: na prática quase nenhuma luta dá item.
-- Regra (lida no the reference, , só leitura; descrita com palavras próprias): cada monstro da luta vencida rola, para
-  cada drop do seu grau, a chance em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração
-  são 1). Não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
+  tabela `drops` do dump e dos patches `05` a `09`. Uma linha por monstro e objeto: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`,
+  chance em porcento. Drop do monstro 0 (global) sai copiado para cada monstro; objeto sem modelo fica de fora. Grau acima de 5 não tem chance.
+- Correção da volta 113: a volta 112 leu o patch 08 como verdade. O patch 08 refaz a tabela inteira e, nela, saem com ação 1
+  e nível 0 os drops normais do dump (3 165 de ação -1, 148 de ação -2 e as com condição), além de 438 drops novos com a
+  mesma marca. Caçador de verdade tem nível de caçador 1 ou mais (carnes, graxas, viandas: `Chair de Larve`, nível 1 a 91),
+  então ação 1 com nível 0 não é caçador. O gerador agora devolve a ação e a condição de antes do patch 08 (3 366 linhas);
+  drop novo com essa marca vira normal (-1) (438 linhas). Ação 1 com nível acima de 0 fica como está.
+- Números da volta 113: 3 987 linhas no dump e nos patches (as 14 globais e as 3 973 do próprio monstro); arquivo com 23 403
+  linhas (3 971 do próprio monstro e 19 432 cópias das globais). Ações do arquivo: -1 (10 541), -2 (12 640), 1 (169, caçador
+  com nível que não rola aqui), 2 a 5 e 7 a 9 (com condição, não rolam aqui). Os drops normais voltam a valer: as linhas -1 passam a rolar.
+- Regra do servidor (não mudou na volta 113): cada monstro da luta vencida rola, para cada drop do seu grau, a chance
+  em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração são 1).
+- Regra (lida no the reference, , só leitura; descrita com palavras próprias): não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
   condição). Ação -2 vale uma vez por luta. Ganho de luta perdida: nenhum.
 - Prospecção do personagem: 100 (`PROSPECTION` em `fight.rs`, base do Retro; o personagem ainda não tem atributo de
   prospecção). Sorteio determinístico: semente da luta (personagem e casa do grupo, `roll`), uma rolagem por drop
@@ -560,8 +562,44 @@ the reference real nesta volta.
 - Caminho dos itens na prova: cópia das tabelas no scratchpad (não no repositório nem em `~/DofusDados`) com drop de 100 % para
   todo monstro, o modelo 51 (com efeitos) e o 40 (ação -2). Vitória com GE `...;40~1,51~6;202|`; `inventarios.txt` com o
   objeto 40 e seis objetos 51 de uma unidade cada; quadro final com a linha `Objetos ganhos` no registro.
-- Não feito: drops por profissão (ação 1, modelo do caçador), drops com condição (ações 2 a 5), taxa de drop do servidor,
+- Não feito: drops por profissão (ação 1, modelo do caçador; nível de caçador vem na coluna `level` do dump), drops com condição (ações 2 a 5), taxa de drop do servidor,
   prospecção por atributo, semente com o id do grupo do mapa.
+
+### 4s. Efeitos de característica na ficha (volta 114)
+
+- Texto de efeitos do objeto (`inventarios.txt` e `itens.txt`): entradas separadas por `,`; cada uma `id#a#b#c#d` em
+  hexadecimal. Lido assim (como o the reference lê o campo `stats`, só leitura): o valor é o quarto campo quando não é zero
+  (valor já fixado no objeto); senão, o segundo (mínimo do jato `1d5+10`). Entrada com número que não lê, ou id que não é
+  de característica, não soma. Código: `items::Bonus::of_effects`.
+- Ids de característica (`items::effect`, constantes `STATS_ADD_*` do the reference, só leitura): vida 110, PA 111, PM 128,
+  força 118, agilidade 119, sorte 123, sabedoria 124, vitalidade 125, inteligência 126, iniciativa 174, prospecção 176,
+  alcance 117. Os ids de PA e PM de segunda linha (120, 78) ficam de fora por enquanto.
+- Soma só dos objetos **vestidos** (posição 0 a 15, `CarriedItem::worn`). A ficha (`session::hero_of`, `session::sheet`):
+  vida máxima mais a vida do objeto e a vitalidade (o the reference soma a vitalidade à vida máxima no lutador, `Fighter`;
+  nosso valor igual); PA e PM do turno mais os dos objetos; prospecção base 100 mais a do objeto; no `As`,
+  PA e PM mostram base, equipamento e total; iniciativa e prospecção saem como base mais equipamento; cada característica
+  mostra o equipamento na sua parte. Ordem das características no `As`: força, vitalidade, sabedoria, sorte, agilidade,
+  inteligência (`Stats::traits`).
+- `As` nova depois de `OM` aceito (vestir ou tirar), logo depois do `OM` do objeto. Em luta, `OM` é recusado e não há `As`.
+  A ficha que entra no mapa, a que sai da luta (vitória) e a da luta levam o bônus dos objetos vestidos.
+- Prospecção do objeto na luta: `Fight` guarda a prospecção do personagem (`Hero::prospecting`); o drop rola com ela no
+  lugar da fixa de 100 (chance vezes `max(prospecção, 100)/100`; teto acima da prospecção não rola). `PROSPECTION` ficou
+  como base.
+- Prova real (volta 114): servidor release 4510/4511 com as tabelas de `~/DofusDados/servidor` (`--items`, `--start 25:48`),
+  `--give Prova114:82:1` (amuleto 82, posição 0, vitalidade 4 pelo modelo); conta `sint114`, personagem `Prova114` nível 5.
+  Antes de vestir: `As` com vida 70 de 70 e quadro com o coração em 70 (`~/quadros/volta114-antes2/0060-game-mapa25.png`).
+  Cliente `--script 'inventario+vestir:82:0'`: `OM1|0` confirmado, e logo depois `As` com `74,74`. Quadro final
+  (`~/quadros/volta114-depois2/0007-game-mapa25-janela-inventory-fim.png`): coração em 74 e o amuleto no espaço de
+  equipamento, bolsa vazia. Achado da prova: `--give` ia sem os efeitos do modelo (a ficha não mudava); corrigido.
+- Não feito: alcance do objeto não entra em nenhum campo da ficha (o `As` não tem campo de alcance; a luta usa
+  `SPELL_RANGE` fixo); efeitos fora de característica (dano, resistência, etc.) não mudam nada; carga `Ow` (o cliente em
+  Rust não lê; não enviada); os jatos saem no mínimo, não sorteados.
+- `--give` (prova) põe o objeto com os efeitos base do modelo, como um item ganho na luta; antes ia sem efeitos e a ficha não
+  mudava (achado da prova da volta 114).
+- Testes sintéticos (efeitos inventados com as constantes, nenhum id real de modelo): leitura do texto e valor do quarto
+  campo, soma e acúmulo, `As` depois de vestir e de tirar (vida máxima, PA, força), prospecção maior que o teto de um drop
+  (`fight::tests::the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop`), `As` com a parte de equipamento
+  (`retro-protocol/tests/map.rs`).
 
 ## 5. Testes
 

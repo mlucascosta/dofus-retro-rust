@@ -194,7 +194,9 @@ pub fn start(
         if table.get(give.model).is_none() {
             return Err(format!("--give: model {} is not in the items table", give.model));
         }
-        inventories.give(&owner, give.model, give.quantity, "");
+        // the object comes with the base effects of its model, as an item won in a fight does (spec 41 4s)
+        let effects = table.get(give.model).map(|m| m.effects.clone()).unwrap_or_default();
+        inventories.add(&owner, give.model, give.quantity, &effects);
     }
     if !gives.is_empty() {
         inventories.save()?;

@@ -536,6 +536,42 @@ impl Stats {
     }
 }
 
+/// What the worn objects add to the sheet, as the equipment part of each stat of `As`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Equipment {
+    pub ap: i64,
+    pub mp: i64,
+    pub initiative: i64,
+    pub prospecting: i64,
+    /// Strength, vitality, wisdom, chance, agility, intelligence (the order of `Stats::traits`).
+    pub traits: [i64; 6],
+}
+
+impl Stats {
+    /// Adds the equipment to a sheet made by `minimal`: AP and MP keep their base and show the equipment and the total;
+    /// initiative and prospecting are sent as base plus equipment (they are single numbers); each trait shows its
+    /// equipment part.
+    pub fn with_equipment(mut self, e: &Equipment) -> Self {
+        for (g, eq) in [(group::AP, e.ap), (group::MP, e.mp)] {
+            let base = self.one(g).unwrap_or(0);
+            self.put(g, format!("{base},{eq},0,0,{}", base + eq));
+        }
+        for (g, eq) in [(group::INITIATIVE, e.initiative), (group::PROSPECTING, e.prospecting)] {
+            let base = self.one(g).unwrap_or(0);
+            self.put(g, (base + eq).to_string());
+        }
+        for (k, eq) in e.traits.iter().enumerate() {
+            self.put(group::STRENGTH + k, format!("0,{eq},0,0"));
+        }
+        self
+    }
+    fn put(&mut self, g: usize, text: String) {
+        if let Some(slot) = self.groups.get_mut(g) {
+            *slot = text;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- spells (SL)
 
 /// A spell the character knows (`id~level~position`, position in hexadecimal; outside the bar the server uses a high

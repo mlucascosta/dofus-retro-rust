@@ -159,3 +159,21 @@ fn real_capture() {
     }
     eprintln!("capture: {read} messages read without error ({unknown} unknown)");
 }
+
+#[test]
+fn worn_equipment_shows_in_each_stat_part_and_totals() {
+    let sheet = Stats::minimal((60, 60), 6, 3, 0).with_equipment(&Equipment {
+        ap: 2,
+        mp: 1,
+        initiative: 5,
+        prospecting: 20,
+        traits: [0, 7, 0, 0, 0, 3],
+    });
+    assert_eq!(sheet.ap().map(|s| (s.base, s.equipment, s.value())), Some((6, 2, 8)));
+    assert_eq!(sheet.mp().map(|s| s.value()), Some(4));
+    assert_eq!(sheet.initiative(), Some(105));
+    assert_eq!(sheet.prospecting(), Some(120));
+    let traits = sheet.traits();
+    assert_eq!((traits[1].equipment, traits[5].equipment, traits[0].value()), (7, 3, 0));
+    assert_eq!(back(&format!("As{}", sheet.write())), S::Stats(sheet));
+}

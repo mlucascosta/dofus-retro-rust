@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use retro_protocol::map::Equipment;
+
 /// What the server needs of one item model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
@@ -89,6 +91,91 @@ impl ItemTable {
     }
 }
 
+/// Effect ids of the characteristics a worn item gives (the reference's `STATS_ADD_*`, read only).
+pub mod effect {
+    pub const LIFE: u32 = 110;
+    pub const AP: u32 = 111;
+    pub const RANGE: u32 = 117;
+    pub const STRENGTH: u32 = 118;
+    pub const AGILITY: u32 = 119;
+    pub const CHANCE: u32 = 123;
+    pub const WISDOM: u32 = 124;
+    pub const VITALITY: u32 = 125;
+    pub const INTELLIGENCE: u32 = 126;
+    pub const MP: u32 = 128;
+    pub const INITIATIVE: u32 = 174;
+    pub const PROSPECTING: u32 = 176;
+}
+
+/// What worn items add to the sheet. The traits are in the order of the `As` groups: strength, vitality, wisdom,
+/// chance, agility, intelligence. The range is read but no sheet field carries it yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bonus {
+    pub life: i64,
+    pub ap: i64,
+    pub mp: i64,
+    pub initiative: i64,
+    pub prospecting: i64,
+    pub range: i64,
+    pub traits: [i64; 6],
+}
+
+impl Bonus {
+    /// The characteristic effects of an effects text (`id#a#b#c#d` separated by `,`, numbers in hexadecimal). The value
+    /// is the fourth field when it is not zero (a value already fixed), else the second one (the minimum of a roll).
+    /// Effects that are not characteristics, and entries that do not read, add nothing.
+    pub fn of_effects(text: &str) -> Self {
+        let mut bonus = Bonus::default();
+        for entry in text.split(',').filter(|e| !e.is_empty()) {
+            let fields: Vec<&str> = entry.split('#').collect();
+            let Some(id) = fields.first().and_then(|x| u32::from_str_radix(x, 16).ok()) else { continue };
+            let field = |i: usize| fields.get(i).and_then(|x| i64::from_str_radix(x, 16).ok());
+            let Some(value) = field(3).filter(|v| *v != 0).or_else(|| field(1)) else { continue };
+            match id {
+                effect::LIFE => bonus.life += value,
+                effect::AP => bonus.ap += value,
+                effect::MP => bonus.mp += value,
+                effect::INITIATIVE => bonus.initiative += value,
+                effect::PROSPECTING => bonus.prospecting += value,
+                effect::RANGE => bonus.range += value,
+                effect::STRENGTH => bonus.traits[0] += value,
+                effect::VITALITY => bonus.traits[1] += value,
+                effect::WISDOM => bonus.traits[2] += value,
+                effect::CHANCE => bonus.traits[3] += value,
+                effect::AGILITY => bonus.traits[4] += value,
+                effect::INTELLIGENCE => bonus.traits[5] += value,
+                _ => {}
+            }
+        }
+        bonus
+    }
+
+    /// The part of the sheet that `As` shows as equipment.
+    pub fn equipment(&self) -> Equipment {
+        Equipment {
+            ap: self.ap,
+            mp: self.mp,
+            initiative: self.initiative,
+            prospecting: self.prospecting,
+            traits: self.traits,
+        }
+    }
+}
+
+impl std::ops::AddAssign for Bonus {
+    fn add_assign(&mut self, other: Bonus) {
+        self.life += other.life;
+        self.ap += other.ap;
+        self.mp += other.mp;
+        self.initiative += other.initiative;
+        self.prospecting += other.prospecting;
+        self.range += other.range;
+        for (mine, theirs) in self.traits.iter_mut().zip(other.traits) {
+            *mine += theirs;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +220,49 @@ mod tests {
     #[test]
     fn without_a_path_the_table_is_empty() {
         assert!(ItemTable::load(None).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bonus_tests {
+    use super::*;
+
+    #[test]
+    fn characteristic_effects_add_their_value_and_others_add_nothing() {
+        let text = format!(
+            "{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#5#0#0#0,{:x}#7#0#0#0,{:x}#9#0#0#0,{:x}#1#0#0#0,1f#4#0#0#0,zz#1#0#0#0",
+            effect::LIFE,
+            effect::AP,
+            effect::STRENGTH,
+            effect::AGILITY,
+            effect::PROSPECTING,
+            effect::INITIATIVE,
+            effect::MP,
+        );
+        let b = Bonus::of_effects(&text);
+        assert_eq!((b.life, b.ap, b.mp), (20, 3, 1));
+        assert_eq!((b.initiative, b.prospecting), (9, 7));
+        assert_eq!(
+            b.traits,
+            [2, 0, 0, 0, 5, 0],
+            "strength and agility only; the unknown id and the bad entry add nothing"
+        );
+    }
+
+    #[test]
+    fn a_fixed_value_wins_over_the_first_field_and_a_roll_gives_its_minimum() {
+        let fixed = format!("{:x}#0#0#6", effect::VITALITY);
+        assert_eq!(Bonus::of_effects(&fixed).traits[1], 6);
+        let roll = format!("{:x}#a#f#0#1d5+10", effect::VITALITY);
+        assert_eq!(Bonus::of_effects(&roll).traits[1], 10);
+        assert_eq!(Bonus::of_effects(""), Bonus::default());
+    }
+
+    #[test]
+    fn bonuses_add_up_over_the_worn_objects() {
+        let mut total = Bonus::of_effects(&format!("{:x}#2#0#0#0", effect::LIFE));
+        total += Bonus::of_effects(&format!("{:x}#3#0#0#0", effect::LIFE));
+        assert_eq!(total.life, 5);
+        assert_eq!(total.equipment().traits, [0; 6]);
     }
 }

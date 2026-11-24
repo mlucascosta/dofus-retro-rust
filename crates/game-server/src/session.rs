@@ -15,7 +15,7 @@ use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
 use crate::fight::{self, Fight, Hero, Who};
 use crate::inventories::Inventories;
-use crate::items::ItemTable;
+use crate::items::{Bonus, ItemTable};
 use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
@@ -328,6 +328,9 @@ impl Session {
         }
         world.inventories.set_position(&owner, id, wanted);
         messages.push(ServerMessage::ItemMoved { id, position: wanted });
+        if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+        }
         if let Err(message) = world.inventories.save() {
             eprintln!("game-server: {message}");
         }
@@ -393,7 +396,7 @@ impl Session {
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         let messages = vec![
             ServerMessage::MapActors(changes),
-            ServerMessage::Stats(sheet(c)),
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
             learned(world, c),
             ServerMessage::MapComplete,
         ];
@@ -490,7 +493,7 @@ impl Session {
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
         };
         let candidates = fight::placement_cells(grid, blocked);
-        let Some(hero) = world.characters.get(id).map(hero_of) else {
+        let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories))) else {
             return Reply::default();
         };
         let Some(fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates) else {
@@ -609,7 +612,7 @@ impl Session {
         if let Some((before, after)) = progress {
             messages.extend((before + 1..=after).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
-                messages.push(ServerMessage::Stats(sheet(c)));
+                messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
             }
         }
         let cell = fight.cell_of(fight.me);
@@ -811,24 +814,48 @@ const START_LIFE: i64 = 50;
 const START_AP: i64 = 6;
 const START_MP: i64 = 3;
 
-/// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
-/// most, and its AP and MP of a turn.
-fn hero_of(c: &Character) -> Hero {
-    let level = i64::from(c.level.max(1));
-    let max_life = START_LIFE + 5 * (level - 1);
-    let ap = START_AP + i64::from(level >= 100);
-    Hero { life: c.life.unwrap_or(max_life).min(max_life), max_life, ap, mp: START_MP }
+/// What the objects worn by the character add to its sheet: the characteristic effects of each one worn.
+fn worn_bonus(c: &Character, inventories: &Inventories) -> Bonus {
+    let mut bonus = Bonus::default();
+    for item in inventories.of(&c.name).iter().filter(|i| i.worn()) {
+        bonus += Bonus::of_effects(&item.effects);
+    }
+    bonus
 }
 
-/// The sheet (`As`) sent when the character enters the map: life, action and movement points, and its kamas.
-fn sheet(c: &Character) -> Stats {
-    let hero = hero_of(c);
-    Stats::minimal((hero.life, hero.max_life), hero.ap, hero.mp, i64::try_from(c.kamas).unwrap_or(i64::MAX))
+/// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
+/// most, its AP, MP and prospection with what the worn objects give.
+fn hero_of(c: &Character, worn: &Bonus) -> Hero {
+    let level = i64::from(c.level.max(1));
+    // Vitality adds to the life at most, as the reference does (its fighter: base life plus the vitality stat).
+    let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1];
+    let ap = base_ap(c) + worn.ap;
+    Hero {
+        life: c.life.unwrap_or(max_life).min(max_life),
+        max_life,
+        ap,
+        mp: START_MP + worn.mp,
+        prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
+    }
+}
+
+/// AP of a turn without objects: 6, and 7 from level 100.
+fn base_ap(c: &Character) -> i64 {
+    START_AP + i64::from(c.level.max(1) >= 100)
+}
+
+/// The sheet (`As`) sent when the character enters the map, fights or wears and takes objects: life, action and movement
+/// points, its kamas, and the equipment part of each stat.
+fn sheet(c: &Character, worn: &Bonus) -> Stats {
+    let hero = hero_of(c, worn);
+    Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, i64::try_from(c.kamas).unwrap_or(i64::MAX))
+        .with_equipment(&worn.equipment())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::items::effect;
     use retro_game::pathfinding::{compress, find_path, PathOptions};
     use retro_game::synthetic;
     use retro_protocol::ids::{BreedId, Color, Gender};
@@ -1368,6 +1395,59 @@ mod tests {
     const ITEMS: &str = "9001:16:1:2:10:6:1f#0#0#0\n9002:6:3:5:50:1:70#2#0#0#0+1\n";
 
     #[test]
+    fn worn_objects_change_the_sheet_and_the_new_sheet_follows_each_move() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let hat_model = 9004;
+        realm.items = ItemTable::parse(&format!(
+            "9004:16:1:2:10:6:{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#3#0#0#0\n",
+            effect::LIFE,
+            effect::AP,
+            effect::STRENGTH,
+            effect::VITALITY
+        ))
+        .unwrap();
+        let hat = realm.inventories.give(
+            "Arco",
+            hat_model,
+            1,
+            &format!(
+                "{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#3#0#0#0",
+                effect::LIFE,
+                effect::AP,
+                effect::STRENGTH,
+                effect::VITALITY
+            ),
+        );
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        let sheet_of = |messages: &[ServerMessage]| -> Stats {
+            let found: Vec<&Stats> = messages
+                .iter()
+                .filter_map(|m| match m {
+                    ServerMessage::Stats(st) => Some(st),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "one As after OM: {messages:?}");
+            found[0].clone()
+        };
+        let base_life = 50 + 5 * (5 - 1);
+        let wear = realm.handle(&mut s, &format!("OM{hat}|6")).messages;
+        assert!(matches!(wear.first(), Some(ServerMessage::ItemMoved { .. })), "the move comes first: {wear:?}");
+        let worn = sheet_of(&wear);
+        assert_eq!(worn.life().map(|(_, max)| max), Some(base_life + 20 + 3), "life and vitality of the hat");
+        assert_eq!(worn.ap().map(|a| a.value()), Some(START_AP + 3));
+        assert_eq!(worn.traits()[0].equipment, 2, "strength is the first trait");
+        let off = realm.handle(&mut s, &format!("OM{hat}|-1")).messages;
+        let bare = sheet_of(&off);
+        assert_eq!(bare.life().map(|(_, max)| max), Some(base_life));
+        assert_eq!(bare.ap().map(|a| a.value()), Some(START_AP));
+        assert_eq!(bare.traits()[0].value(), 0);
+    }
+
+    #[test]
     fn selection_lists_the_objects_and_wearing_follows_the_type_and_the_level() {
         let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Novato:2:0:2:-1:-1:-1\n");
         realm.items = ItemTable::parse(ITEMS).unwrap();
@@ -1382,7 +1462,15 @@ mod tests {
         assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Arco")));
         assert_eq!(chosen.inventory.matches(';').count(), 2);
 
-        let moved = |realm: &mut Realm, s: &mut Session, line: &str| realm.handle(s, line).messages;
+        // The sheet that follows a move is checked in the next test; here only the item messages count.
+        let moved = |realm: &mut Realm, s: &mut Session, line: &str| {
+            realm
+                .handle(s, line)
+                .messages
+                .into_iter()
+                .filter(|m| !matches!(m, ServerMessage::Stats(_)))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             moved(&mut realm, &mut s, &format!("OM{hat}|6")),
             vec![ServerMessage::ItemMoved { id: hat, position: Some(6) }],
@@ -1756,11 +1844,20 @@ mod tests {
             xp: None,
             kamas: 0,
         };
-        assert_eq!(hero_of(&c), Hero { life: 70, max_life: 70, ap: 6, mp: 3 }, "level 5: 50 plus 5 per level above 1");
+        let none = Bonus::default();
+        assert_eq!(
+            hero_of(&c, &none),
+            Hero { life: 70, max_life: 70, ap: 6, mp: 3, prospecting: 100 },
+            "level 5: 50 plus 5 per level above 1"
+        );
         c.life = Some(20);
-        assert_eq!(hero_of(&c).life, 20, "the life left after the last fight");
+        assert_eq!(hero_of(&c, &none).life, 20, "the life left after the last fight");
         c.level = 100;
         c.life = None;
-        assert_eq!(hero_of(&c), Hero { life: 545, max_life: 545, ap: 7, mp: 3 }, "level 100: one more AP");
+        assert_eq!(
+            hero_of(&c, &none),
+            Hero { life: 545, max_life: 545, ap: 7, mp: 3, prospecting: 100 },
+            "level 100: one more AP"
+        );
     }
 }
