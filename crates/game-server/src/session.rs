@@ -12,9 +12,10 @@
 
 use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
-use crate::fight::{self, Fight};
+use crate::experience::Levels;
+use crate::fight::{self, Fight, Hero, Who};
 use crate::maps::{Exit, MapIndex};
-use crate::monsters::{Monsters, GROUP_ID};
+use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use crate::spells::Spells;
@@ -40,17 +41,53 @@ pub struct World<'a> {
     pub maps: &'a MapIndex,
     /// NPCs of the maps: the actors a character gets when it enters its map.
     pub npcs: &'a Npcs,
-    /// Monster groups of the maps: the actors a character gets when it enters its map.
+    /// Monster groups of the maps (what each one is, by generation): the actors a character gets when it enters its map.
     pub monsters: &'a Monsters,
+    /// Seconds of the server clock (the respawn and the fights read it; tests give their own).
+    pub now: u64,
     /// Dialogs with the NPCs: the first question of each model and the answers of each question.
     pub dialogs: &'a Dialogs,
     /// Spell tables and the starting spells of the classes.
     pub spells: &'a Spells,
+    /// Experience each level needs (empty without a table: the level then stays).
+    pub levels: &'a Levels,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     pub places: &'a Places,
     /// Who is in the game and on which map; the others on the map of a character hear its entry, walks and leaving.
     pub presence: &'a mut Presence,
+}
+
+/// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
+/// fight or gone.
+fn visible_groups(world: &World, map: u32) -> Vec<Group> {
+    (0..world.monsters.count(map))
+        .filter(|k| !world.presence.group_hidden(map, group_id(*k)))
+        .filter_map(|k| {
+            let generation = world.presence.group_generation(map, group_id(k));
+            world.monsters.group(map, k, generation, world.maps, world.npcs)
+        })
+        .collect()
+}
+
+/// Groups whose respawn time came (`delay` seconds after they left, by `now`): they come back in their next composition,
+/// and the players on their map are told (`GM|+`). Returns them (map, group id). Called by the server's clock.
+pub fn respawn_groups(
+    now: u64,
+    delay: u64,
+    monsters: &Monsters,
+    maps: &MapIndex,
+    npcs: &Npcs,
+    presence: &mut Presence,
+) -> Vec<(u32, i64)> {
+    let due = presence.respawn_due(now, delay);
+    for &(map, group) in &due {
+        let generation = presence.group_generation(map, group);
+        if let Some(g) = monsters.group(map, (GROUP_ID - group) as usize, generation, maps, npcs) {
+            presence.announce_group(map, g.actor);
+        }
+    }
+    due
 }
 
 /// Direction the character looks at when it enters (south-east, the client's default).
@@ -103,6 +140,8 @@ pub struct Session {
     talk: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
     fight: Option<Fight>,
+    /// Map and group id of the group of `fight`, to bring it back when the fight is lost.
+    fight_group: Option<(u32, i64)>,
 }
 
 impl Session {
@@ -119,6 +158,7 @@ impl Session {
             next_action: 1,
             talk: None,
             fight: None,
+            fight_group: None,
         }
     }
 
@@ -301,8 +341,7 @@ impl Session {
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
-        let taken = world.presence.group_taken(map);
-        changes.extend(world.monsters.on(map).iter().filter(|_| !taken).cloned().map(ActorChange::Enter));
+        changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         let messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c)),
@@ -381,36 +420,35 @@ impl Session {
         Reply::default()
     }
 
-    /// The walk ended on the cell of a monster group of the map or next to it: the fight starts. The character leaves
-    /// the map (the others there are told `GM|-`), the group leaves it too, and the answer is the join (`GJK`), the
-    /// placement cells (`GP`) and the fighters' cells (`GIC`). Nothing when the group is already in a fight, has no cell,
-    /// or the character is not next to it.
+    /// The walk ended on the cell of a monster group of the map or next to it: the fight starts with that group. The
+    /// character leaves the map (the others there are told `GM|-`), the group leaves it too, and the answer is the join
+    /// (`GJK`), the placement cells (`GP`) and the fighters' cells (`GIC`). Nothing when no group on the map is next to
+    /// the walk, or the character has no fight to start.
     fn meet_group(&mut self, id: CharacterId, map: u32, end: i32, world: &mut World) -> Reply {
         let nothing = Reply::default();
-        if world.presence.group_taken(map) {
-            return nothing;
-        }
-        let Some(group_cell) = world.monsters.on(map).first().and_then(|g| g.cell()).map(|c| i32::from(c.0)) else {
-            return nothing;
-        };
         let Some(grid) = self.grid.as_ref() else {
             return nothing;
         };
-        let next_to = end == group_cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == group_cell);
-        if !next_to {
+        let groups = visible_groups(world, map);
+        let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
+        let next_to = |g: &Group| end == g.cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == g.cell);
+        let Some(group) = groups.iter().find(|g| next_to(g)) else {
             return nothing;
-        }
+        };
         let blocked = |c: i32| {
-            c == group_cell
+            cells.contains(&c)
                 || world.maps.exit(map, c).is_some()
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
         };
         let candidates = fight::placement_cells(grid, blocked);
-        let Some(fight) = Fight::new(grid, id.0, end, group_cell, world.monsters.members(map), &candidates) else {
+        let Some(hero) = world.characters.get(id).map(hero_of) else {
+            return Reply::default();
+        };
+        let Some(fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates) else {
             return nothing;
         };
         let messages = vec![
-            ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)]),
+            ServerMessage::MapActors(vec![ActorChange::Leave(group.id)]),
             fight.join(),
             fight.places(),
             fight.positions(),
@@ -419,7 +457,8 @@ impl Session {
         if let Some(conn) = conn {
             world.presence.leave(conn);
         }
-        world.presence.take_group(conn, map);
+        world.presence.take_group(conn, map, group.id);
+        self.fight_group = Some((map, group.id));
         self.fight = Some(fight);
         Reply { messages, close: false }
     }
@@ -450,14 +489,15 @@ impl Session {
     /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
     fn pass_turn(&mut self, world: &mut World) -> Reply {
         let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => fight.pass(grid),
+            (Some(fight), Some(grid)) => fight.pass(grid, &world.spells.table),
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
     }
 
     /// After an action of a fight: when a team has no fighter alive, the fight ends (`GE`) and the character goes back to
-    /// its map (`GDM`; the client then asks for the content with `GI`, as after an exit). The group does not come back.
+    /// its map (`GDM`; the client then asks for the content with `GI`, as after an exit). A won fight takes its group off
+    /// the map until it respawns; a lost one puts the same group back on the map.
     fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
         let finished = self.fight.as_ref().is_some_and(|f| f.outcome().is_some());
         if !finished {
@@ -466,7 +506,45 @@ impl Session {
         let Some(fight) = self.fight.take() else {
             return Reply { messages, close: false };
         };
-        messages.push(fight.end());
+        let me = CharacterId(fight.me);
+        let level = world.characters.get(me).map_or(1, |c| c.level);
+        let gain = fight.gain(level);
+        if let Some((map, group)) = self.fight_group.take() {
+            if fight.outcome() == Some(0) {
+                world.presence.group_won(map, group, world.now);
+            } else if let Some(back) = world.monsters.group(
+                map,
+                (GROUP_ID - group) as usize,
+                world.presence.group_generation(map, group),
+                world.maps,
+                world.npcs,
+            ) {
+                world.presence.group_lost(map, group, back.actor);
+            }
+        }
+        let progress = world.characters.progress(me, fight.hero_life().max(1), gain.xp, gain.kamas, world.levels);
+        // the end shows the experience bar after the gain, at the level the character has now
+        let who = world.characters.get(me).map_or_else(
+            || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
+            |c| {
+                let xp = c.xp.unwrap_or_else(|| world.levels.floor_xp(c.level));
+                Who {
+                    name: c.name.clone(),
+                    figure: figure(c).0,
+                    level: c.level,
+                    xp_min: world.levels.floor_xp(c.level),
+                    xp,
+                    xp_max: world.levels.floor_xp(c.level + 1).max(xp),
+                }
+            },
+        );
+        messages.push(fight.end(gain, &who));
+        if let Some((before, after)) = progress {
+            messages.extend((before + 1..=after).map(ServerMessage::LevelUp));
+            if let Some(c) = world.characters.get(me) {
+                messages.push(ServerMessage::Stats(sheet(c)));
+            }
+        }
         let cell = fight.cell_of(fight.me);
         self.pending = None;
         if let (Some(id), Some((map, _))) = (self.selected, self.place) {
@@ -660,15 +738,25 @@ fn figure(c: &Character) -> SpriteId {
     SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender))
 }
 
-/// Starting life, action points and movement points of a new character, and the same for the twelve classes for now.
-/// These are our values, to check against the reference server (spec 41 §3c); they are not read from it yet.
+/// Life, action points and movement points of a level 1 character, the same for the twelve classes (read from the
+/// reference server, the reference `Player`: life 50 plus 5 per level above 1, 6 AP, 3 MP, and 1 more AP from level 100).
 const START_LIFE: i64 = 50;
 const START_AP: i64 = 6;
 const START_MP: i64 = 3;
 
-/// The sheet (`As`) sent when the character enters the map: life, action and movement points, kamas (none yet).
-fn sheet(_c: &Character) -> Stats {
-    Stats::minimal((START_LIFE, START_LIFE), START_AP, START_MP, 0)
+/// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
+/// most, and its AP and MP of a turn.
+fn hero_of(c: &Character) -> Hero {
+    let level = i64::from(c.level.max(1));
+    let max_life = START_LIFE + 5 * (level - 1);
+    let ap = START_AP + i64::from(level >= 100);
+    Hero { life: c.life.unwrap_or(max_life).min(max_life), max_life, ap, mp: START_MP }
+}
+
+/// The sheet (`As`) sent when the character enters the map: life, action and movement points, and its kamas.
+fn sheet(c: &Character) -> Stats {
+    let hero = hero_of(c);
+    Stats::minimal((hero.life, hero.max_life), hero.ap, hero.mp, i64::try_from(c.kamas).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]
@@ -696,6 +784,8 @@ mod tests {
         store: TicketStore,
         rng: Random,
         start: (u32, i32),
+        levels: Levels,
+        now: u64,
     }
 
     impl Realm {
@@ -708,11 +798,13 @@ mod tests {
                 monsters: Monsters::default(),
                 dialogs: Dialogs::default(),
                 spells: Spells::default(),
+                levels: Levels::default(),
                 places: Places::default(),
                 presence: Presence::default(),
                 store: TicketStore::default(),
                 rng: Random::with_seed(5),
                 start: (1001, 200),
+                now: 0,
             }
         }
 
@@ -722,8 +814,10 @@ mod tests {
                 maps: &self.maps,
                 npcs: &self.npcs,
                 monsters: &self.monsters,
+                now: self.now,
                 dialogs: &self.dialogs,
                 spells: &self.spells,
+                levels: &self.levels,
                 start: self.start,
                 places: &self.places,
                 presence: &mut self.presence,
@@ -825,7 +919,8 @@ mod tests {
         assert_eq!((actor.id(), actor.cell()), (Some(1), Some(CellId(200))));
         // the figure is the class times ten plus the gender (Arco: class 2, male); the sheet has the start values
         assert_eq!(actor.sprite().map(|s| s.sprite), Some(SpriteId(20)));
-        assert_eq!(sheet, &Stats::minimal((START_LIFE, START_LIFE), START_AP, START_MP, 0));
+        // Arco is level 5: 50 life plus 5 per level above 1
+        assert_eq!(sheet, &Stats::minimal((70, 70), START_AP, START_MP, 0));
         // messages after entering get no answer and do not close the connection
         assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
     }
@@ -858,6 +953,69 @@ mod tests {
         );
     }
 
+    /// A second group on the synthetic map (the same invented monsters), next to the first one: (map, its cell).
+    fn second_group(realm: &Realm) -> (u32, i32) {
+        let map = realm.start.0;
+        let cell = realm.monsters.group(map, 1, 0, &realm.maps, &Npcs::default()).expect("a second group").cell;
+        (map, cell)
+    }
+
+    #[test]
+    fn walking_onto_the_second_group_starts_the_fight_with_it() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let (map, second) = second_group(&realm);
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let mut s1 = log_in(&mut realm, 1);
+        realm.handle(&mut s1, "GI");
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, second)));
+        let fought = realm.handle(&mut s1, "GKK1").messages;
+        let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(_), ..] = &fought[..] else {
+            panic!("the fight with the second group, got {fought:?}")
+        };
+        assert_eq!(gone, &vec![ActorChange::Leave(crate::monsters::group_id(1))]);
+        assert!(realm.presence.group_hidden(map, crate::monsters::group_id(1)));
+        assert!(!realm.presence.group_hidden(map, GROUP_ID), "the first group stays on the map");
+    }
+
+    #[test]
+    fn a_won_group_comes_back_after_the_respawn_time_as_a_new_composition_and_the_map_hears_it() {
+        let (mut realm, _grid, _from, _group) = group_realm();
+        let map = realm.start.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(77, tx);
+        let watcher = retro_protocol::map::Actor::character(
+            9,
+            "Watcher",
+            2,
+            0,
+            CellId(200),
+            1,
+            retro_protocol::ids::SpriteId(2),
+            [Color::NONE; 3],
+            &[],
+        );
+        realm.presence.enter(77, map, CharacterId(9), watcher);
+        realm.presence.group_won(map, GROUP_ID, 100);
+        assert!(realm.presence.group_hidden(map, GROUP_ID), "gone while it respawns");
+        let npcs = Npcs::default();
+        assert!(respawn_groups(219, 120, &realm.monsters, &realm.maps, &npcs, &mut realm.presence).is_empty());
+        assert_eq!(
+            respawn_groups(220, 120, &realm.monsters, &realm.maps, &npcs, &mut realm.presence),
+            vec![(map, GROUP_ID)]
+        );
+        assert!(!realm.presence.group_hidden(map, GROUP_ID));
+        assert_eq!(realm.presence.group_generation(map, GROUP_ID), 1);
+        let expected = realm.monsters.group(map, 0, 1, &realm.maps, &npcs).expect("the new composition").actor;
+        let heard: Vec<ServerMessage> = rx.try_iter().collect();
+        assert!(
+            heard
+                .iter()
+                .any(|m| matches!(m, ServerMessage::MapActors(c) if c == &vec![ActorChange::Enter(expected.clone())])),
+            "the watcher hears the group back: {heard:?}"
+        );
+    }
+
     /// The synthetic map with a monster group on it (invented monsters 9001 and 9002); the character stands at `from`.
     fn group_realm() -> (Realm, Grid, i32, i32) {
         let (mut realm, grid, from) = walking();
@@ -866,9 +1024,13 @@ mod tests {
             "9001:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
             &format!("{map}:3:3:-1:8:9001,1|9002,1\n"),
         )
+        .unwrap()
+        .with_sheets("9001:1:3:50:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_rewards("9001:1:200:50:70\n9002:1:300:10:10\n")
         .unwrap();
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
-        let group = realm.monsters.on(map)[0].cell().map(|c| i32::from(c.0)).unwrap();
+        let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         (realm, grid, from, group)
     }
 
@@ -885,6 +1047,8 @@ mod tests {
     #[test]
     fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group() {
         let (mut realm, grid, from, group) = group_realm();
+        // a table where the win of this fight takes the character up a level (Arco is level 5, with 40 experience)
+        realm.levels = Levels::parse("1:0\n2:10\n3:20\n4:30\n5:40\n6:50\n7:60\n8:70\n9:80\n10:90\n").unwrap();
         let map = realm.start.0;
         let (tx1, _rx1) = std::sync::mpsc::channel();
         realm.presence.open(1, tx1);
@@ -905,9 +1069,13 @@ mod tests {
         };
         assert_eq!(gone, &vec![ActorChange::Leave(GROUP_ID)]);
         assert_eq!((join.state, join.kind, join.time_ms), (2, 4, 45_000));
-        assert_eq!(cells.len(), 1 + realm.monsters.members(map).len(), "the character and the monsters");
+        assert_eq!(
+            cells.len(),
+            1 + realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map_or(0, |g| g.members.len()),
+            "the character and the monsters"
+        );
         assert_eq!(cells[0], (1, CellId(group as u16)));
-        assert!(realm.presence.group_taken(map));
+        assert!(realm.presence.group_hidden(map, GROUP_ID));
 
         // the other connection on the map sees the character and the group leave
         let heard: Vec<ServerMessage> = rx2.try_iter().collect();
@@ -936,9 +1104,14 @@ mod tests {
         let started = realm.handle(&mut s1, "GR1").messages;
         assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 1 });
         assert_eq!(started[2], ServerMessage::FightStarted);
-        let monsters = realm.monsters.members(map).len() as i64;
-        let order: Vec<i64> = std::iter::once(1).chain((0..monsters).map(|i| -2000 - i)).collect();
-        assert_eq!(started[3], ServerMessage::TurnOrder(order));
+        let monsters =
+            realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map_or(0, |g| g.members.len()) as i64;
+        // the monsters play by initiative (not by their place in the group): the character first, then each monster once
+        let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
+        let mut rest: Vec<i64> = order.iter().skip(1).copied().collect();
+        rest.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(order[0], 1);
+        assert_eq!(rest, (0..monsters).map(|i| -2000 - i).collect::<Vec<i64>>());
         assert_eq!(started[5], ServerMessage::TurnStarted { id: 1, time_ms: 30_000 });
         assert!(realm.handle(&mut s1, "GR1").messages.is_empty());
 
@@ -961,6 +1134,22 @@ mod tests {
         assert!(won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{won:?}");
         assert!(matches!(won.last(), Some(ServerMessage::MapData { .. })), "{won:?}");
         assert!(s1.fight.is_none(), "the fight is over");
+        // the end (GE) carries Arco's line and the experience it won; then the level up (AN from 6) and the new sheet (As)
+        let raw = won
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightEnded { raw, .. } => Some(raw.clone()),
+                _ => None,
+            })
+            .expect("the end");
+        let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
+        assert_eq!(end.entries[0].name, "Arco", "{raw}");
+        assert!(end.entries[0].xp_won > 0 && end.entries[0].kamas_won >= 0, "{raw}");
+        let at = |f: fn(&ServerMessage) -> bool| won.iter().position(f).expect("the message");
+        let ge = at(|m| matches!(m, ServerMessage::FightEnded { .. }));
+        let an = at(|m| matches!(m, ServerMessage::LevelUp(6)));
+        let sheet = at(|m| matches!(m, ServerMessage::Stats(_)));
+        assert!(ge < an && an < sheet, "{won:?}");
     }
 
     fn join_places(cells: &[CellId]) -> Vec<i32> {
@@ -1058,6 +1247,9 @@ mod tests {
             level: 1,
             colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
             place: None,
+            life: None,
+            xp: None,
+            kamas: 0,
         };
         let female = Character { gender: 1, ..male.clone() };
         assert_eq!(figure(&male), SpriteId(90));
@@ -1374,5 +1566,28 @@ mod tests {
         assert_eq!(realm.place_of(1), None, "another action does not end this walk");
         realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
         assert_eq!(realm.place_of(1).map(|p| p.1), Some(first));
+    }
+
+    #[test]
+    fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_fight() {
+        let mut c = Character {
+            id: CharacterId(1),
+            account: "conta".into(),
+            name: "Arco".into(),
+            breed: BreedId(2),
+            gender: 0,
+            level: 5,
+            colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
+            place: None,
+            life: None,
+            xp: None,
+            kamas: 0,
+        };
+        assert_eq!(hero_of(&c), Hero { life: 70, max_life: 70, ap: 6, mp: 3 }, "level 5: 50 plus 5 per level above 1");
+        c.life = Some(20);
+        assert_eq!(hero_of(&c).life, 20, "the life left after the last fight");
+        c.level = 100;
+        c.life = None;
+        assert_eq!(hero_of(&c), Hero { life: 545, max_life: 545, ap: 7, mp: 3 }, "level 100: one more AP");
     }
 }

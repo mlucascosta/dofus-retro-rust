@@ -1,8 +1,10 @@
 //! Characters of the game server, read from text: one line per character,
 //! `account:name:breed:gender:level:color1:color2:color3`, optionally followed by `:map:cell` (where the character
-//! stands; without it the server's start place). Colors are decimal, `-1` means none. Ids are the line numbers (from
-//! 1). The file stays outside the repository.
+//! stands; without it the server's start place) and then `:xp:kamas:life` (experience, kamas and life left after the last
+//! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n). Colors are decimal, `-1`
+//! means none. Ids are the line numbers (from 1). The file stays outside the repository.
 
+use crate::experience::{Levels, MAX_LEVEL};
 use crate::session::Places;
 use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
 use retro_protocol::server::CreationRefusal;
@@ -60,6 +62,12 @@ pub struct Character {
     pub colors: [Color; 3],
     /// Map and cell where the character stands, when the line gives them.
     pub place: Option<(u32, i32)>,
+    /// Life left after the last fight; None until a fight, then full life.
+    pub life: Option<i64>,
+    /// Total experience; None for a line without it (then the level's own floor, see `progress`).
+    pub xp: Option<u64>,
+    /// Kamas won in the fights (0 at first).
+    pub kamas: u64,
 }
 
 /// The file the characters were read from, with its text: the places are written back into it.
@@ -83,8 +91,10 @@ impl Characters {
             }
             let at = |msg: &str| format!("line {}: {msg}", number + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            if fields.len() != 8 && fields.len() != 10 {
-                return Err(at("expected account:name:breed:gender:level:color1:color2:color3[:map:cell]"));
+            if !matches!(fields.len(), 8 | 10 | 13) {
+                return Err(at(
+                    "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life]]",
+                ));
             }
             let [account, name, breed, gender, level, c1, c2, c3] = fields[..8] else { unreachable!("checked above") };
             if account.is_empty() || name.is_empty() {
@@ -101,12 +111,20 @@ impl Characters {
                 color(c2).ok_or_else(|| at("color2"))?,
                 color(c3).ok_or_else(|| at("color3"))?,
             ];
-            let place = match fields[8..] {
-                [] => None,
-                [map, cell] => {
-                    let map: u32 = map.parse().map_err(|_| at("map: not a number"))?;
-                    let cell: i32 = cell.parse().ok().filter(|c| *c >= 0).ok_or_else(|| at("cell: 0 or more"))?;
-                    Some((map, cell))
+            let place_of = |map: &str, cell: &str| -> Result<(u32, i32), String> {
+                let map: u32 = map.parse().map_err(|_| at("map: not a number"))?;
+                let cell: i32 = cell.parse().ok().filter(|c| *c >= 0).ok_or_else(|| at("cell: 0 or more"))?;
+                Ok((map, cell))
+            };
+            let (place, progress) = match fields[8..] {
+                [] => (None, None),
+                [map, cell] => (Some(place_of(map, cell)?), None),
+                [map, cell, xp, kamas, life] => {
+                    let place = place_of(map, cell)?;
+                    let xp: u64 = xp.parse().map_err(|_| at("xp: not a number"))?;
+                    let kamas: u64 = kamas.parse().map_err(|_| at("kamas: not a number"))?;
+                    let life: i64 = life.parse().map_err(|_| at("life: not a number"))?;
+                    (Some(place), Some((xp, kamas, life)))
                 }
                 _ => unreachable!("checked above"),
             };
@@ -119,6 +137,9 @@ impl Characters {
                 level,
                 colors,
                 place,
+                life: progress.and_then(|(_, _, life)| (life >= 0).then_some(life)),
+                xp: progress.map(|(xp, _, _)| xp),
+                kamas: progress.map_or(0, |(_, kamas, _)| kamas),
             });
         }
         Ok(Characters(out, None))
@@ -131,10 +152,10 @@ impl Characters {
         Ok(characters)
     }
 
-    /// Writes the place of every character that has one (from `stored`, else its line) back into the file it was read
-    /// from: the other lines and their order stay, a line without a place gets `:map:cell` added. A temporary file next
-    /// to it is renamed over it, so a reader sees the old file or the new one. Nothing is written for characters that
-    /// were not read from a file.
+    /// Writes the characters back into the file they were read from: the other lines and their order stay. Each line
+    /// of a character is written from its values (level included) with its place (from `stored`, else its line) and,
+    /// once it has experience, `:xp:kamas:life`. A temporary file next to it is renamed over it, so a reader sees the
+    /// old file or the new one. Nothing is written for characters that were not read from a file.
     pub fn save_places(&self, stored: &Places) -> Result<(), String> {
         let Some(source) = &self.1 else {
             return Ok(());
@@ -154,9 +175,23 @@ impl Characters {
                 }
             };
             index += 1;
-            out.push_str(&fields[..8].join(":"));
+            out.push_str(&format!(
+                "{}:{}:{}:{}:{}:{}:{}:{}",
+                character.account,
+                character.name,
+                character.breed.0,
+                character.gender,
+                character.level,
+                character.colors[0].decimal(),
+                character.colors[1].decimal(),
+                character.colors[2].decimal()
+            ));
             if let Some((map, cell)) = stored.get(&character.id).copied().or(character.place) {
                 out.push_str(&format!(":{map}:{cell}"));
+                if let Some(xp) = character.xp {
+                    let life = character.life.unwrap_or(-1);
+                    out.push_str(&format!(":{xp}:{}:{life}", character.kamas));
+                }
             }
             out.push('\n');
         }
@@ -211,6 +246,9 @@ impl Characters {
             level: 1,
             colors,
             place: None,
+            life: None,
+            xp: None,
+            kamas: 0,
         });
         self.commit(text, characters).map_err(|error| {
             eprintln!("game-server: the character file was not written: {error}");
@@ -293,6 +331,28 @@ impl Characters {
     pub fn get(&self, id: CharacterId) -> Option<&Character> {
         self.0.iter().find(|c| c.id == id)
     }
+
+    /// After a fight: the life left, the experience and kamas won. The experience of a line without it starts at the floor
+    /// of its level. The level follows the experience and never goes down. Returns the old and the new level (None when
+    /// the character does not exist). Kept in memory until the next `save_places`.
+    pub fn progress(
+        &mut self,
+        id: CharacterId,
+        life: i64,
+        xp_won: u64,
+        kamas_won: u64,
+        levels: &Levels,
+    ) -> Option<(u32, u32)> {
+        let c = self.0.iter_mut().find(|c| c.id == id)?;
+        let before = c.level;
+        let base = c.xp.unwrap_or_else(|| levels.floor_xp(before));
+        let xp = base.saturating_add(xp_won);
+        c.xp = Some(xp);
+        c.kamas = c.kamas.saturating_add(kamas_won);
+        c.life = Some(life);
+        c.level = levels.level_for(xp).max(before).min(MAX_LEVEL);
+        Some((before, c.level))
+    }
 }
 
 fn color(text: &str) -> Option<Color> {
@@ -359,6 +419,47 @@ mod tests {
             let err = Characters::parse(bad).unwrap_err();
             assert!(err.starts_with("line "), "{err}");
         }
+    }
+
+    #[test]
+    fn a_line_with_experience_is_read_and_an_old_line_gets_none() {
+        let c = Characters::parse("conta:Arco:2:0:5:1:2:-1:7:9:120:33:-1\nconta:Bolt:2:0:1:1:2:-1\n").unwrap();
+        let first = c.get(CharacterId(1)).unwrap();
+        assert_eq!(
+            (first.level, first.place, first.xp, first.kamas, first.life),
+            (5, Some((7, 9)), Some(120), 33, None)
+        );
+        let second = c.get(CharacterId(2)).unwrap();
+        assert_eq!((second.place, second.xp, second.kamas, second.life), (None, None, 0, None));
+        assert!(Characters::parse("conta:Arco:2:0:5:1:2:-1:7:9:120\n").is_err());
+    }
+
+    #[test]
+    fn a_fight_saves_level_experience_kamas_and_life_and_old_lines_stay_readable() {
+        let path = path_for("progress");
+        std::fs::write(&path, "# c\nconta:Arco:2:0:1:1:2:-1\nconta:Bolt:2:0:1:1:2:-1:4:5\n").unwrap();
+        let mut c = Characters::from_file(&path).unwrap();
+        let levels = Levels::parse("1:0\n2:100\n3:600\n").unwrap();
+        assert_eq!(c.progress(CharacterId(1), 40, 700, 25, &levels), Some((1, 3)));
+        let places = Places::default();
+        places.lock().unwrap().insert(CharacterId(1), (1001, 200));
+        c.save_places(&places).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "# c\nconta:Arco:2:0:3:1:2:-1:1001:200:700:25:40\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
+        let again = Characters::from_file(&path).unwrap();
+        let arco = again.get(CharacterId(1)).unwrap();
+        assert_eq!((arco.level, arco.xp, arco.kamas, arco.life), (3, Some(700), 25, Some(40)));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn experience_never_lowers_the_level_and_a_line_without_experience_starts_at_its_floor() {
+        let mut c = Characters::parse("conta:Arco:2:0:2:1:2:-1\n").unwrap();
+        let levels = Levels::parse("1:0\n2:100\n3:600\n").unwrap();
+        assert_eq!(c.progress(CharacterId(1), 50, 5, 0, &levels), Some((2, 2)));
+        assert_eq!(c.get(CharacterId(1)).unwrap().xp, Some(105));
+        assert_eq!(c.progress(CharacterId(1), 50, 0, 0, &Levels::default()), Some((2, 2)));
+        assert_eq!(c.progress(CharacterId(9), 50, 0, 0, &levels), None);
     }
 
     fn path_for(tag: &str) -> PathBuf {

@@ -98,6 +98,21 @@ fn placement_and_turns() {
 }
 
 #[test]
+fn the_end_keeps_my_experience_and_kamas_from_the_server_text() {
+    let join = FightJoin { state: 2, cancel_button: true, duel: false, spectator: false, time_ms: 0, kind: 4 };
+    let mut f = FightState::new(join.clone(), 5);
+    f.apply(&S::FightEnded { duration_ms: Some(9), raw: "9|5|0|2;5;Arco;5;21;0;40;55;100;25;;;;12|".into() }, 2000);
+    let mine = f.end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == 5)).expect("my line");
+    assert_eq!((mine.xp_won, mine.xp, mine.xp_min, mine.xp_max, mine.kamas_won), (25, 55, 40, 100, 12));
+    assert_eq!(retro_game::texts::fight_kamas_won(12), "Kamas +12");
+    assert_eq!(retro_game::texts::fight_xp_won(25, 55, 40, 100), "XP +25  (nível: 40 / 55 / 100)");
+    // a text that does not read keeps the end without the lines
+    let mut g2 = FightState::new(join, 5);
+    g2.apply(&S::FightEnded { duration_ms: Some(9), raw: "x|5|0".into() }, 2000);
+    assert!(g2.end.is_none() && g2.phase == FightPhase::Ended);
+}
+
+#[test]
 fn walking_uses_the_mp_and_avoids_fighters() {
     let (mut f, g, start, other) = fight(2);
     f.apply(&S::FightStarted, 0);

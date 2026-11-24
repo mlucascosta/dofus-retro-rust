@@ -8,6 +8,7 @@
 
 pub mod characters;
 pub mod dialogs;
+pub mod experience;
 pub mod fight;
 pub mod maps;
 pub mod monsters;
@@ -19,6 +20,7 @@ pub mod spells;
 
 pub use characters::{Character, Characters};
 pub use dialogs::Dialogs;
+pub use experience::Levels;
 pub use maps::{MapIndex, DEFAULT_START};
 pub use monsters::{Monsters, Table as MonsterTable};
 pub use net::{serve, Shared};

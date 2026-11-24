@@ -2,11 +2,10 @@
 //! characters are). A connection sends to the others through its outbox, which its own thread writes to its socket;
 //! nothing here touches a socket, so it is tested with plain channels.
 
-use crate::monsters::GROUP_ID;
 use retro_protocol::ids::{CellId, CharacterId};
 use retro_protocol::map::{Actor, ActorChange};
 use retro_protocol::ServerMessage;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 /// Number of a connection, unique while the server runs.
@@ -28,8 +27,12 @@ struct Link {
 #[derive(Default)]
 pub struct Presence {
     links: HashMap<ConnId, Link>,
-    /// Maps whose monster group is in a fight: the group is not shown there any more.
-    taken: HashSet<u32>,
+    /// Groups (map, group id) in a fight: hidden from their map while it lasts.
+    fighting: HashSet<(u32, i64)>,
+    /// Groups that left their map after a won fight, with the second they left (see `respawn_due`).
+    gone: BTreeMap<(u32, i64), u64>,
+    /// How many times each group came back (its generation: the composition is drawn from it).
+    generation: BTreeMap<(u32, i64), u32>,
 }
 
 impl Presence {
@@ -104,16 +107,50 @@ impl Presence {
         self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(on.character.0)]));
     }
 
-    /// The monster group of `map` goes into a fight: the others there are told (`GM|-` of the group, except `conn`, which
-    /// answers it itself), and no entry of the map gets the group from now on.
-    pub fn take_group(&mut self, conn: Option<ConnId>, map: u32) {
-        self.taken.insert(map);
-        self.send_to_map(map, conn, ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)]));
+    /// Group `group` of `map` goes into a fight: the others there are told (`GM|-` of the group, except `conn`, which
+    /// answers it itself), and no entry of the map gets it while the fight lasts.
+    pub fn take_group(&mut self, conn: Option<ConnId>, map: u32, group: i64) {
+        self.fighting.insert((map, group));
+        self.send_to_map(map, conn, ServerMessage::MapActors(vec![ActorChange::Leave(group)]));
     }
 
-    /// True when the monster group of `map` is in a fight (or was).
-    pub fn group_taken(&self, map: u32) -> bool {
-        self.taken.contains(&map)
+    /// True when group `group` of `map` is not on the map: in a fight, or gone after a won fight (until it comes back).
+    pub fn group_hidden(&self, map: u32, group: i64) -> bool {
+        self.fighting.contains(&(map, group)) || self.gone.contains_key(&(map, group))
+    }
+
+    /// How many times group `group` of `map` came back (0 for the first composition).
+    pub fn group_generation(&self, map: u32, group: i64) -> u32 {
+        self.generation.get(&(map, group)).copied().unwrap_or(0)
+    }
+
+    /// The fight of group `group` of `map` was won: the group leaves for good until its respawn, counted from `now`.
+    pub fn group_won(&mut self, map: u32, group: i64, now: u64) {
+        self.fighting.remove(&(map, group));
+        self.gone.insert((map, group), now);
+    }
+
+    /// The fight of group `group` of `map` was lost: the group is back on its map, as `actor` (the same group as before).
+    pub fn group_lost(&mut self, map: u32, group: i64, actor: Actor) {
+        self.fighting.remove(&(map, group));
+        self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Enter(actor)]));
+    }
+
+    /// Groups that left at least `delay` seconds before `now` come back: they are in their next generation from now on.
+    /// Returns them (map, group id); the caller tells the map (see `announce_group`).
+    pub fn respawn_due(&mut self, now: u64, delay: u64) -> Vec<(u32, i64)> {
+        let due: Vec<(u32, i64)> =
+            self.gone.iter().filter(|(_, since)| now.saturating_sub(**since) >= delay).map(|(key, _)| *key).collect();
+        for key in &due {
+            self.gone.remove(key);
+            *self.generation.entry(*key).or_insert(0) += 1;
+        }
+        due
+    }
+
+    /// The group `actor` is on the map again: the players there are told (`GM|+`).
+    pub fn announce_group(&self, map: u32, actor: Actor) {
+        self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Enter(actor)]));
     }
 
     /// The connections on `map`, with their character.
@@ -248,5 +285,24 @@ mod tests {
         assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![leave_message(2)]);
         assert_eq!(third.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Brisa"))]);
         assert_eq!(second.try_iter().count(), 0);
+    }
+
+    #[test]
+    fn a_lost_fight_puts_the_same_group_back_on_the_map_for_everyone_there() {
+        let mut p = Presence::default();
+        let rx = open(&mut p, 1);
+        let _ = open(&mut p, 2);
+        p.enter(1, 7, CharacterId(1), actor(1, 10, "Arco"));
+        p.enter(2, 7, CharacterId(2), actor(2, 11, "Bela"));
+        p.take_group(Some(2), 7, -1000);
+        assert!(p.group_hidden(7, -1000));
+        let _: Vec<ServerMessage> = rx.try_iter().collect();
+        p.group_lost(7, -1000, actor(-1000, 40, "9001"));
+        assert!(!p.group_hidden(7, -1000), "back on the map");
+        let heard: Vec<ServerMessage> = rx.try_iter().collect();
+        assert!(
+            heard.contains(&ServerMessage::MapActors(vec![ActorChange::Enter(actor(-1000, 40, "9001"))])),
+            "{heard:?}"
+        );
     }
 }

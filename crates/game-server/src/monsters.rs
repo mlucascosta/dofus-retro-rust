@@ -27,6 +27,18 @@ pub const GROUP_ID: i64 = -1000;
 const MAX_NPCS: usize = 999;
 /// Fixed salt of the per-map seed (the map number is mixed in with it).
 const SEED: u64 = 0x4D4F_4E53;
+/// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
+const MAX_GROUPS: usize = 50;
+/// Most monsters of one group, whatever the dump says.
+const MAX_MEMBERS: usize = 12;
+/// Seconds a group stays away after its fight was won, before it comes back in a new composition. Our value, to be
+/// checked: the reference rule was not found in the pack.
+pub const RESPAWN_SECS: u64 = 120;
+
+/// Id of group `k` of a map (0 is the first): `GROUP_ID`, then one less for each next group.
+pub fn group_id(k: usize) -> i64 {
+    GROUP_ID - k as i64
+}
 
 /// One monster grade of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +47,29 @@ pub struct Template {
     pub size: u32,
     pub colors: [String; 3],
     pub level: u32,
+}
+
+/// What a monster grade gives when it is beaten (`monstros-recompensas.txt`): its experience and the kamas range of its
+/// monster (kept per grade, the same for every grade of the monster). Zero when the file has no line for the grade.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reward {
+    pub xp: u64,
+    pub kamas_min: u32,
+    pub kamas_max: u32,
+}
+
+/// The real sheet of one monster grade (`monstros-fichas.txt`): level, life, AP, MP, initiative, the seven resistances
+/// (kept, not used yet), the spells of the grade as (spell, level), and what it gives when beaten.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    pub level: u32,
+    pub life: i64,
+    pub ap: i64,
+    pub mp: i64,
+    pub initiative: i64,
+    pub resistances: [i64; 7],
+    pub spells: Vec<(u32, u8)>,
+    pub reward: Reward,
 }
 
 /// The monsters a map may have: candidates as (monster, grade) pairs.
@@ -53,14 +88,49 @@ pub struct MapMonsters {
 pub struct Table {
     pub templates: BTreeMap<(u32, u8), Template>,
     pub maps: Vec<MapMonsters>,
+    /// The sheets by (monster, grade); a candidate without a sheet is not placed.
+    pub sheets: BTreeMap<(u32, u8), Sheet>,
 }
 
-/// The group actors of the maps (at most one per map).
+/// The groups the maps can have: the table, and how many groups each map gets.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Monsters {
-    by_map: BTreeMap<u32, Vec<Actor>>,
-    /// The members of the group of each map: (monster, grade, level of the grade), in the order of the group.
-    members: BTreeMap<u32, Vec<(u32, u8, u32)>>,
+    table: Table,
+    by_map: BTreeMap<u32, usize>,
+}
+
+/// One group of a map in one generation: its id, cell, direction, members (monster, grade, sheet) and the actor the
+/// clients see.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub id: i64,
+    pub cell: i32,
+    pub direction: u8,
+    pub members: Vec<(u32, u8, Sheet)>,
+    pub actor: Actor,
+}
+
+/// Groups of a map: the number of the dump, at least one (one when the dump has none).
+fn group_count(map: &MapMonsters) -> usize {
+    if map.groups < 1 {
+        return 1;
+    }
+    (map.groups as usize).min(MAX_GROUPS)
+}
+
+/// Monsters of a group: the fixed size of the dump, else the range from its minimum to its maximum (1 to 3 when the
+/// dump has neither).
+fn size_range(map: &MapMonsters) -> (usize, usize) {
+    if map.fixed_size >= 1 {
+        let n = (map.fixed_size as usize).min(MAX_MEMBERS);
+        return (n, n);
+    }
+    if map.min_size < 1 && map.max_size < 1 {
+        return (1, 3);
+    }
+    let low = map.min_size.max(1) as usize;
+    let high = (map.max_size.max(low as i32) as usize).min(MAX_MEMBERS);
+    (low.min(high), high)
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str, at: impl Fn(&str) -> String) -> Result<T, String> {
@@ -144,7 +214,87 @@ impl Table {
             let path = dir.join(name);
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
         };
-        Table::parse(&read("monstros.txt")?, &read("grupos-mapas.txt")?)
+        let mut table = Table::parse(&read("monstros.txt")?, &read("grupos-mapas.txt")?)?
+            .with_sheets(&read("monstros-fichas.txt")?)?;
+        // The rewards are optional: without the file the monsters give nothing (and the fights say so).
+        if let Ok(text) = read("monstros-recompensas.txt") {
+            table = table.with_rewards(&text)?;
+        }
+        Ok(table)
+    }
+
+    /// Reads `monstros-recompensas.txt`: `monster:grade:xp:kamas-min:kamas-max`, for the grades that have a sheet (a
+    /// line of a grade without a sheet is skipped). A bad line is refused with its number.
+    pub fn with_rewards(mut self, text: &str) -> Result<Table, String> {
+        for (number_of, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |msg: &str| format!("monstros-recompensas line {}: {msg}", number_of + 1);
+            let fields: Vec<&str> = line.split(':').collect();
+            let [monster, grade, xp, kamas_min, kamas_max] = fields[..] else {
+                return Err(at("needs 5 fields"));
+            };
+            let key = (number(monster, "monster", at)?, number(grade, "grade", at)?);
+            let reward = Reward {
+                xp: number(xp, "experience", at)?,
+                kamas_min: number(kamas_min, "kamas min", at)?,
+                kamas_max: number(kamas_max, "kamas max", at)?,
+            };
+            if reward.kamas_max < reward.kamas_min {
+                return Err(at("kamas: max under min"));
+            }
+            if let Some(sheet) = self.sheets.get_mut(&key) {
+                sheet.reward = reward;
+            }
+        }
+        Ok(self)
+    }
+
+    /// Reads the sheets of `monstros-fichas.txt`: `monster:grade:level:life:AP:MP:initiative:r1,...,r7:spell@level,...`.
+    /// Empty lines and lines starting with `#` are skipped; a bad line is refused with its number.
+    pub fn with_sheets(mut self, text: &str) -> Result<Table, String> {
+        for (number_of, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |msg: &str| format!("monstros-fichas line {}: {msg}", number_of + 1);
+            let fields: Vec<&str> = line.split(':').collect();
+            let [monster, grade, level, life, ap, mp, initiative, res, spells] = fields[..] else {
+                return Err(at("needs 9 fields"));
+            };
+            let monster: u32 = number(monster, "monster", at)?;
+            let grade: u8 = number(grade, "grade", at)?;
+            let resistances: Vec<i64> =
+                res.split(',').map(|r| number(r, "resistance", at)).collect::<Result<_, _>>()?;
+            let [r1, r2, r3, r4, r5, r6, r7] = resistances[..] else {
+                return Err(at("needs 7 resistances"));
+            };
+            let mut list = Vec::new();
+            for pair in spells.split(',').filter(|p| !p.is_empty()) {
+                let Some((spell, spell_level)) = pair.split_once('@') else {
+                    return Err(at("spell is spell@level"));
+                };
+                list.push((number(spell, "spell", at)?, number(spell_level, "spell level", at)?));
+            }
+            let sheet = Sheet {
+                level: number(level, "level", at)?,
+                life: number(life, "life", at)?,
+                ap: number(ap, "AP", at)?,
+                mp: number(mp, "MP", at)?,
+                initiative: number(initiative, "initiative", at)?,
+                resistances: [r1, r2, r3, r4, r5, r6, r7],
+                spells: list,
+                reward: Reward::default(),
+            };
+            if !self.templates.contains_key(&(monster, grade)) {
+                return Err(at("no template in monstros.txt"));
+            }
+            self.sheets.insert((monster, grade), sheet);
+        }
+        Ok(self)
     }
 }
 
@@ -168,7 +318,7 @@ impl Seeded {
 
 /// The item of the group, in the field order of the protocol (as `Actor::monster_group` writes it): cell, direction, 0,
 /// id, monster list, `-3`, `figure^size` list, grade list, then per monster its colors and `0,0,0,0`.
-pub fn group_item(cell: i32, direction: u8, members: &[(u32, &Template, u8)]) -> String {
+pub fn group_item(id: i64, cell: i32, direction: u8, members: &[(u32, &Template, u8)]) -> String {
     let ids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
     let sprites: Vec<String> = members.iter().map(|m| format!("{}^{}", m.1.figure, m.1.size)).collect();
     let grades: Vec<String> = members.iter().map(|m| m.2.to_string()).collect();
@@ -176,7 +326,7 @@ pub fn group_item(cell: i32, direction: u8, members: &[(u32, &Template, u8)]) ->
         cell.to_string(),
         direction.to_string(),
         "0".to_owned(),
-        GROUP_ID.to_string(),
+        id.to_string(),
         ids.join(","),
         "-3".to_owned(),
         sprites.join(","),
@@ -204,11 +354,10 @@ fn free_cells(grid: &Grid, map: u32, index: &MapIndex, taken: &HashSet<i32>) -> 
 }
 
 impl Monsters {
-    /// Generates one group on each map of the table that is in the index and has a grid. A map with NPCs beyond the
-    /// limit gets no group. Maps outside the pack are left out.
+    /// Records the groups of each map of the table that is in the index, has a grid and at least one free cell. A map
+    /// with NPCs beyond the limit gets no group. Maps outside the pack are left out.
     pub fn place(table: &Table, index: &MapIndex, npcs: &Npcs) -> Monsters {
         let mut by_map = BTreeMap::new();
-        let mut members_of = BTreeMap::new();
         for map in &table.maps {
             if npcs.on(map.map).len() > MAX_NPCS {
                 continue;
@@ -217,39 +366,65 @@ impl Monsters {
                 continue;
             };
             let taken: HashSet<i32> = npcs.on(map.map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
-            let cells = free_cells(&grid, map.map, index, &taken);
-            if cells.is_empty() {
+            if free_cells(&grid, map.map, index, &taken).is_empty() {
                 continue;
             }
-            let mut rng = Seeded(u64::from(map.map) ^ SEED);
-            let count = 1 + rng.below(3);
-            let members: Vec<(u32, &Template, u8)> = (0..count)
+            by_map.insert(map.map, group_count(map));
+        }
+        Monsters { table: table.clone(), by_map }
+    }
+
+    /// Every group of `map` in `generation`, drawn from a fixed seed per (map, generation): the same generation always
+    /// gives the same groups, on distinct walkable cells. A later generation is a new composition (the respawn).
+    fn generate(&self, map: u32, generation: u32, index: &MapIndex, npcs: &Npcs) -> Vec<Group> {
+        let (Some(&count), Some(pack), Some(grid)) =
+            (self.by_map.get(&map), self.table.maps.iter().find(|m| m.map == map), index.grid(map))
+        else {
+            return Vec::new();
+        };
+        let taken: HashSet<i32> = npcs.on(map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
+        let mut cells = free_cells(&grid, map, index, &taken);
+        let mut rng = Seeded(u64::from(map) ^ SEED ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let (low, high) = size_range(pack);
+        let mut groups = Vec::new();
+        for k in 0..count {
+            let size = low + rng.below(high - low + 1);
+            let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
                 .filter_map(|_| {
-                    let (monster, grade) = map.candidates[rng.below(map.candidates.len())];
-                    table.templates.get(&(monster, grade)).map(|t| (monster, t, grade))
+                    let (monster, grade) = pack.candidates[rng.below(pack.candidates.len())];
+                    let t = self.table.templates.get(&(monster, grade))?;
+                    self.table.sheets.get(&(monster, grade)).map(|s| (monster, t, grade, s.clone()))
                 })
                 .collect();
-            let cell = cells[rng.below(cells.len())];
+            if cells.is_empty() {
+                break;
+            }
+            let cell = cells.remove(rng.below(cells.len()));
             let direction = rng.below(8) as u8;
-            let item = group_item(cell, direction, &members);
-            by_map.insert(map.map, vec![Actor::read(&item)]);
-            let roster = members.iter().map(|(monster, t, grade)| (*monster, *grade, t.level)).collect();
-            members_of.insert(map.map, roster);
+            if members.is_empty() {
+                continue;
+            }
+            let shown: Vec<(u32, &Template, u8)> = members.iter().map(|(m, t, g, _)| (*m, *t, *g)).collect();
+            let id = group_id(k);
+            let actor = Actor::read(&group_item(id, cell, direction, &shown));
+            let members = members.into_iter().map(|(m, _, g, s)| (m, g, s)).collect();
+            groups.push(Group { id, cell, direction, members, actor });
         }
-        Monsters { by_map, members: members_of }
+        groups
     }
 
-    /// The members of the group of `map` (monster, grade, level of the grade); none for a map without a group.
-    pub fn members(&self, map: u32) -> &[(u32, u8, u32)] {
-        self.members.get(&map).map_or(&[], Vec::as_slice)
+    /// Group `k` of `map` (0 is the first) in `generation`; None when the map has no such group in that generation.
+    pub fn group(&self, map: u32, k: usize, generation: u32, index: &MapIndex, npcs: &Npcs) -> Option<Group> {
+        let id = group_id(k);
+        self.generate(map, generation, index, npcs).into_iter().find(|g| g.id == id)
     }
 
-    /// The group actors of `map` (none for a map without a group).
-    pub fn on(&self, map: u32) -> &[Actor] {
-        self.by_map.get(&map).map_or(&[], Vec::as_slice)
+    /// How many groups `map` is given (none for a map without one).
+    pub fn count(&self, map: u32) -> usize {
+        self.by_map.get(&map).copied().unwrap_or(0)
     }
 
-    /// Number of group actors (one per map that got a group).
+    /// Number of maps that get groups.
     pub fn len(&self) -> usize {
         self.by_map.len()
     }
@@ -265,6 +440,7 @@ mod tests {
     use retro_game::grid::GridCell;
     use retro_protocol::ids::CellId;
     use retro_protocol::map::ActorKind;
+    use std::collections::HashSet;
 
     // Invented numbers, not the data of the dump: monsters 9001 (grades 1 and 2) and 9002 (grade 1).
     const TEMPLATES: &str = "# comment\n\n\
@@ -273,6 +449,10 @@ mod tests {
         9002:1:7002:120:ffffff:-1:-1:4\n";
     const MAPS: &str = "5001:3:3:-1:8:9001,1|9002,1\n\
         5002:2:1:-1:4:9001,2\n";
+    /// Sheets of the templates above (invented): life, AP, MP, initiative, resistances, spells.
+    const SHEETS: &str = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:\n\
+        9001:2:5:70:6:3:10:1,2,3,4,5,6,7:\n\
+        9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n";
 
     /// A map of 15 x 17 cells, all active and walkable outside fights.
     fn grid() -> Grid {
@@ -288,22 +468,42 @@ mod tests {
     }
 
     #[test]
-    fn a_map_gets_one_group_of_one_to_three_monsters_on_a_walkable_cell() {
-        let table = Table::parse(TEMPLATES, MAPS).unwrap();
+    fn a_map_gets_its_groups_on_distinct_walkable_cells_with_its_size_range() {
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let monsters = Monsters::place(&table, &index(), &Npcs::default());
-        assert_eq!((monsters.len(), monsters.on(5001).len(), monsters.on(5002).len()), (2, 1, 1));
-        let [group] = monsters.on(5001) else { panic!("one group on 5001") };
-        assert_eq!(group.id(), Some(GROUP_ID));
-        assert_eq!(group.kind(), Some(ActorKind::MonsterGroup));
-        let cell = group.cell().expect("a cell");
-        assert!(grid().cell(i32::from(cell.0)).is_some_and(|g| g.active && g.movement >= 1));
-        let ids = group.name().split(',').count();
-        assert!((1..=3).contains(&ids), "{} monsters", ids);
+        // 5001: three groups of three to eight monsters; 5002: two groups of one to four
+        assert_eq!((monsters.len(), monsters.count(5001), monsters.count(5002), monsters.count(5003)), (2, 3, 2, 0));
+        let groups: Vec<Group> =
+            (0..3).map(|k| monsters.group(5001, k, 0, &index(), &Npcs::default()).expect("a group")).collect();
+        let ids: Vec<i64> = groups.iter().map(|g| g.id).collect();
+        assert_eq!(ids, vec![GROUP_ID, GROUP_ID - 1, GROUP_ID - 2]);
+        let cells: HashSet<i32> = groups.iter().map(|g| g.cell).collect();
+        assert_eq!(cells.len(), 3, "no two groups share a cell");
+        for g in &groups {
+            assert!(grid().cell(g.cell).is_some_and(|c| c.active && c.movement >= 1));
+            assert!((3..=8).contains(&g.members.len()), "{} monsters", g.members.len());
+            assert_eq!(g.actor.kind(), Some(ActorKind::MonsterGroup));
+            assert_eq!(g.actor.cell(), Some(CellId(g.cell as u16)));
+        }
+        assert!(monsters.group(5001, 3, 0, &index(), &Npcs::default()).is_none(), "no fourth group");
+    }
+
+    #[test]
+    fn a_new_generation_is_a_new_composition_that_is_the_same_every_time() {
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        let (first, again) = (
+            monsters.group(5001, 0, 1, &index(), &Npcs::default()),
+            monsters.group(5001, 0, 1, &index(), &Npcs::default()),
+        );
+        assert_eq!(first, again);
+        let gen0 = monsters.group(5001, 0, 0, &index(), &Npcs::default()).unwrap();
+        assert_eq!(first.unwrap().id, gen0.id);
     }
 
     #[test]
     fn the_same_table_always_gives_the_same_group() {
-        let table = Table::parse(TEMPLATES, MAPS).unwrap();
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let first = Monsters::place(&table, &index(), &Npcs::default());
         let second = Monsters::place(&table, &index(), &Npcs::default());
         assert_eq!(first, second);
@@ -311,17 +511,21 @@ mod tests {
 
     #[test]
     fn the_group_actor_has_the_fields_the_client_reads() {
-        let table = Table::parse(TEMPLATES, MAPS).unwrap();
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let monsters = Monsters::place(&table, &index(), &Npcs::default());
-        let [group] = monsters.on(5002) else { panic!("one group on 5002") };
+        let group = monsters.group(5002, 0, 0, &index(), &Npcs::default()).expect("a group on 5002").actor;
         // 5002 has one candidate: monster 9001 grade 2, figure 7001, size 90
         assert!(group.name().split(',').all(|m| m == "9001"), "{}", group.name());
         let sprites: Vec<_> = group.sprites().iter().map(|s| (s.sprite.0, s.scale)).collect();
         assert!(!sprites.is_empty() && sprites.iter().all(|s| *s == (7001, (90, 90))), "{sprites:?}");
         let grades = group.write().split(';').nth(7).unwrap_or_default().to_owned();
         assert!(!grades.is_empty() && grades.split(',').all(|g| g == "2"), "grade list {grades}");
-        let item =
-            group_item(296, 3, &[(9001, &table.templates[&(9001, 1)], 1), (9002, &table.templates[&(9002, 1)], 1)]);
+        let item = group_item(
+            GROUP_ID,
+            296,
+            3,
+            &[(9001, &table.templates[&(9001, 1)], 1), (9002, &table.templates[&(9002, 1)], 1)],
+        );
         let actor = Actor::read(&item);
         assert_eq!(actor.name(), "9001,9002");
         assert_eq!(actor.kind(), Some(ActorKind::MonsterGroup));
@@ -336,18 +540,19 @@ mod tests {
 
     #[test]
     fn a_map_without_monsters_has_no_group() {
-        let table = Table::parse(TEMPLATES, MAPS).unwrap();
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let mut index = index();
         index.set_grid(5003, grid());
         let monsters = Monsters::place(&table, &index, &Npcs::default());
-        assert!(monsters.on(5003).is_empty());
+        assert_eq!(monsters.count(5003), 0);
+        assert!(monsters.group(5003, 0, 0, &index, &Npcs::default()).is_none());
         assert!(Monsters::default().is_empty());
         assert!(Table::load(None).unwrap().maps.is_empty());
     }
 
     #[test]
     fn a_map_outside_the_pack_or_without_grid_has_no_group() {
-        let table = Table::parse(TEMPLATES, MAPS).unwrap();
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let index = MapIndex::with(&[(5002, "sintetico", "ab")]);
         assert!(Monsters::place(&table, &index, &Npcs::default()).is_empty());
     }
@@ -378,6 +583,28 @@ mod tests {
         ] {
             let err = Table::parse(&table, bad).unwrap_err();
             assert!(err.starts_with("grupos-mapas line 1:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn sheets_give_the_real_life_ap_mp_and_spells_of_each_grade_and_bad_ones_are_refused() {
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
+        let sheet = &table.sheets[&(9001, 1)];
+        assert_eq!((sheet.level, sheet.life, sheet.ap, sheet.mp, sheet.initiative), (3, 50, 6, 3, 10));
+        assert_eq!(sheet.resistances, [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(table.sheets[&(9002, 1)].initiative, 5);
+        let with_spells =
+            Table::parse(TEMPLATES, MAPS).unwrap().with_sheets("9001:1:3:50:6:3:10:0,0,0,0,0,0,0:7@2,8@1\n");
+        assert_eq!(with_spells.unwrap().sheets[&(9001, 1)].spells, vec![(7, 2), (8, 1)]);
+        let base = Table::parse(TEMPLATES, MAPS).unwrap();
+        for bad in [
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6:\n",
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:7\n",
+            "9001:1:3:x:6:3:10:1,2,3,4,5,6,7:\n",
+            "9003:1:3:50:6:3:10:1,2,3,4,5,6,7:\n",
+        ] {
+            let err = base.clone().with_sheets(bad).unwrap_err();
+            assert!(err.starts_with("monstros-fichas line 1:"), "{bad:?} gave {err}");
         }
     }
 }

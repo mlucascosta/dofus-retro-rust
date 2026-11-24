@@ -216,3 +216,80 @@ pub(crate) fn write_turn_states(v: &[FighterTurnState]) -> String {
     }
     s
 }
+
+/// The end of a fight, read from the text that `GE` keeps (see [`read_fight_end`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FightEnd {
+    /// Time of the fight in milliseconds (the first field).
+    pub duration_ms: i64,
+    /// The character the message is for (the second field of the header).
+    pub me: i64,
+    /// Fight kind (the third field of the header; 0 in our fights).
+    pub kind: i64,
+    /// One entry per fighter the reference server lists (the characters; monsters are not in the list).
+    pub entries: Vec<FightEndEntry>,
+}
+
+/// One fighter of the end of a fight. Our reading of the reference entry (`Fight.getGE`, read only): a figure field is
+/// there only in the longer form; empty fields are zero or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FightEndEntry {
+    /// Situation: 2 in the entries of a fight against monsters (the reference list is the same for winners and losers).
+    pub situation: i64,
+    pub id: i64,
+    pub name: String,
+    pub level: i64,
+    pub dead: bool,
+    /// Experience of the character's level: where the level starts, the experience now, where the next level starts.
+    pub xp_min: i64,
+    pub xp: i64,
+    pub xp_max: i64,
+    /// Experience won in the fight.
+    pub xp_won: i64,
+    /// Kamas won in the fight.
+    pub kamas_won: i64,
+    /// Items won, as the reference writes them (empty in our fights).
+    pub items: String,
+}
+
+/// Reads the text of a `GE` message: `<time>[;<bonus>]|<me>|<kind>|` then one entry per fighter, each ending with `|`:
+/// `2;<id>;<name>;<level>[;<figure>];<dead 1/0>;<xp min>;<xp>;<xp max>;<xp won>;<guild xp>;<mount xp>;<items>;<kamas>`.
+/// The figure field is there in the longer form only (14 fields), the shorter one has 13.
+pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
+    let mut parts = raw.split('|');
+    let head = parts.next().unwrap_or("");
+    let time = head.split(';').next().unwrap_or("");
+    let duration_ms: i64 = num(raw, time, "time")?;
+    let me: i64 = num(raw, parts.next().unwrap_or(""), "character")?;
+    let kind: i64 = num(raw, parts.next().unwrap_or(""), "kind")?;
+    let mut entries = Vec::new();
+    for entry in parts.filter(|p| !p.is_empty()) {
+        let f: Vec<&str> = entry.split(';').collect();
+        let rest = match f.len() {
+            13 => &f[4..],
+            14 => &f[5..],
+            n => return Err(ProtocolError::malformed(raw, format!("a fight end entry has {n} fields"))),
+        };
+        let number = |text: &str, name: &str| -> Result<i64, ProtocolError> {
+            if text.is_empty() {
+                Ok(0)
+            } else {
+                num(raw, text, name)
+            }
+        };
+        entries.push(FightEndEntry {
+            situation: num(raw, f[0], "situation")?,
+            id: num(raw, f[1], "id")?,
+            name: f[2].to_owned(),
+            level: num(raw, f[3], "level")?,
+            dead: rest[0] == "1",
+            xp_min: number(rest[1], "xp min")?,
+            xp: number(rest[2], "xp")?,
+            xp_max: number(rest[3], "xp max")?,
+            xp_won: number(rest[4], "xp won")?,
+            kamas_won: number(rest[8], "kamas won")?,
+            items: rest[7].to_owned(),
+        });
+    }
+    Ok(FightEnd { duration_ms, me, kind, entries })
+}

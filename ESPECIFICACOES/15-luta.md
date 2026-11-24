@@ -19,7 +19,7 @@ cliente), `retro_game::state` (ligação com o jogo), `retro_game::ui` (painel d
 | fim de turno, pronto para o próximo | `GTF<id>`, `GTR<id>` | `TurnFinished`, `TurnReady` |
 | estado dos lutadores | `GTM\|<id>;1` (morto) ou `\|<id>;0;<vida>;<PA>;<PM>;<célula ou -1>;;<vida máxima>` | `FighterStates` |
 | sequência de ações | `GAS<id>`, `GAF<n>\|<id>` | `ActionStarted`, `ActionFinishedBy` |
-| fim | `GE<duração ms>\|...` (o resto fica em texto) | `FightEnded` |
+| fim | `GE<duração ms>\|<personagem>\|<tipo>\|` e uma entrada `2;<id>;<nome>;<nível>;<figura>;<morto>;<xp mín>;<xp>;<xp máx>;<xp ganho>;;;;<kamas>\|` por personagem (spec 41 §4o); `retro_protocol::fight::read_fight_end` lê | `FightEnded`, `FightEnd` |
 
 Ações de luta dentro de `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` feitiço lançado (`<feitiço>,<célula>,
 <figura>,<nível>,...`; 301 = golpe crítico), `100` vida (`<alvo>,<±n>`), `102` PA e `129` PM (`<lutador>,<±n>`). O

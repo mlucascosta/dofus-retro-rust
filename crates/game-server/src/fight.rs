@@ -14,6 +14,7 @@
 //! cells; with `--spells` it takes the cost, range and damage of its level (spec 41 §4l); a monster hits for 5 life, costs no AP and moves with its MP; a fighter at 0 life
 //! is dead (`GTM ;1`, the reference action 103 was not found, so it is not sent).
 
+use crate::monsters::Sheet;
 use crate::spells::{self, Effect, SpellTable, Starting};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
@@ -33,11 +34,14 @@ pub const TURN_MS: i64 = 30_000;
 pub const KIND_MONSTERS: i32 = 4;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
 pub const FIRST_MONSTER_ID: i64 = -2000;
-const CHARACTER_LIFE: i64 = 50;
-const CHARACTER_AP: i64 = 6;
-const CHARACTER_MP: i64 = 3;
-const MONSTER_AP: i64 = 6;
-const MONSTER_MP: i64 = 3;
+/// The character's sheet for a fight: life now and at most, AP and MP of a turn (see `session`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hero {
+    pub life: i64,
+    pub max_life: i64,
+    pub ap: i64,
+    pub mp: i64,
+}
 /// AP cost of a spell (our value).
 pub const SPELL_AP: i64 = 3;
 /// Life taken by a spell (our value, fixed).
@@ -49,15 +53,20 @@ pub const MONSTER_DAMAGE: i64 = 5;
 /// Spell level sent in the action (our value; spell tables are not used yet).
 const SPELL_LEVEL: u8 = 1;
 
-/// One fighter of the fight.
+/// One fighter of the fight. `max_*` are the values it gets back at the start of each of its turns; `spells` are the
+/// spells of a monster grade as (spell, level), empty for the character.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fighter {
     pub id: i64,
     pub team: u8,
     pub life: i64,
+    pub max_life: i64,
     pub ap: i64,
+    pub max_ap: i64,
     pub mp: i64,
+    pub max_mp: i64,
     pub cell: i32,
+    pub spells: Vec<(u32, u8)>,
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -75,6 +84,35 @@ pub struct Fight {
     pub current: usize,
     /// Number of the next action sequence (`GA<n>`).
     actions: u32,
+    /// Level and reward of each monster of the group that fights (the ones that got a cell).
+    foes: Vec<(u32, crate::monsters::Reward)>,
+}
+
+/// The character as the end of a fight shows it: name, figure, level and its experience bar (`xp_min` where the level
+/// starts, `xp` now, `xp_max` where the next one starts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Who {
+    pub name: String,
+    pub figure: u32,
+    pub level: u32,
+    pub xp_min: u64,
+    pub xp: u64,
+    pub xp_max: u64,
+}
+
+/// What a character wins by beating the group: experience and kamas (see `Fight::gain`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gain {
+    pub xp: u64,
+    pub kamas: u64,
+}
+
+/// One roll of splitmix64 for `seed` and `index`: the same fight always gives the same kamas.
+fn roll(seed: u64, index: u64) -> u64 {
+    let mut z = seed.wrapping_add(index.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 /// Placement cells of a map: active, walkable outside fights, not on the edge, and not `blocked` (exits, NPCs, the group).
@@ -115,7 +153,8 @@ impl Fight {
         me: i64,
         cell: i32,
         group_cell: i32,
-        members: &[(u32, u8, u32)],
+        hero: Hero,
+        members: &[(u32, u8, Sheet)],
         candidates: &[i32],
     ) -> Option<Fight> {
         if members.is_empty() {
@@ -129,20 +168,39 @@ impl Fight {
         if team1.is_empty() {
             return None;
         }
-        let mut fighters =
-            vec![Fighter { id: me, team: 0, life: CHARACTER_LIFE, ap: CHARACTER_AP, mp: CHARACTER_MP, cell }];
-        for (i, (_, _, level)) in members.iter().take(team1.len()).enumerate() {
+        let mut fighters = vec![Fighter {
+            id: me,
+            team: 0,
+            life: hero.life,
+            max_life: hero.max_life,
+            ap: hero.ap,
+            max_ap: hero.ap,
+            mp: hero.mp,
+            max_mp: hero.mp,
+            cell,
+            spells: Vec::new(),
+        }];
+        for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
                 id: FIRST_MONSTER_ID - i as i64,
                 team: 1,
-                life: 20 + 10 * i64::from(*level),
-                ap: MONSTER_AP,
-                mp: MONSTER_MP,
+                life: sheet.life,
+                max_life: sheet.life,
+                ap: sheet.ap,
+                max_ap: sheet.ap,
+                mp: sheet.mp,
+                max_mp: sheet.mp,
                 cell: team1[i],
+                spells: sheet.spells.clone(),
             });
         }
-        let order = fighters.iter().map(|f| f.id).collect();
-        Some(Fight { me, fighters, places: [team0, team1], started: false, order, current: 0, actions: 1 })
+        // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
+        let mut monsters: Vec<&Fighter> = fighters[1..].iter().collect();
+        let initiative = |f: &Fighter| members[(-(f.id - FIRST_MONSTER_ID)) as usize].2.initiative;
+        monsters.sort_by_key(|f| std::cmp::Reverse(initiative(f)));
+        let order = std::iter::once(me).chain(monsters.iter().map(|f| f.id)).collect();
+        let foes = members.iter().take(team1.len()).map(|(_, _, sheet)| (sheet.level, sheet.reward)).collect();
+        Some(Fight { me, fighters, places: [team0, team1], started: false, order, current: 0, actions: 1, foes })
     }
 
     /// `GJK`: the character joined the fight, in the placement phase.
@@ -183,7 +241,7 @@ impl Fight {
                             ap: f.ap,
                             mp: f.mp,
                             cell: Some(CellId(f.cell as u16)),
-                            max_life: f.life.max(CHARACTER_LIFE),
+                            max_life: f.max_life,
                         }
                     }
                 })
@@ -236,6 +294,11 @@ impl Fight {
         self.fighters.iter().find(|f| f.id == id).map_or(-1, |f| f.cell)
     }
 
+    /// Life of the character now (what it keeps after the fight).
+    pub fn hero_life(&self) -> i64 {
+        self.fighters.iter().find(|f| f.id == self.me).map_or(0, |f| f.life)
+    }
+
     /// True while the fighter `id` has life.
     fn alive(&self, id: i64) -> bool {
         self.fighters.iter().any(|f| f.id == id && f.life > 0)
@@ -253,11 +316,58 @@ impl Fight {
         }
     }
 
-    /// The end of the fight (`GE<time>|<character>|0|`, the reference header; the team lists are not sent). Time is
-    /// our value: 1 s per action sequence.
-    pub fn end(&self) -> ServerMessage {
+    /// What the character wins when its team beat the group, at `level` (zero otherwise). Our reading of the reference
+    /// share (`FormuleOfficiel.getXp`, read only): for one character alone, experience = (1 + wisdom/100) * (1 + 0.6) *
+    /// group factor * the sum of the experience of the group, where wisdom = level / 2 (no wisdom stat yet), the group
+    /// factor is 1 when the highest level is under three times the lowest and the inverse of the ratio otherwise (at
+    /// most 1), and 0.6 is the share of a single winner. Kamas: one roll per monster in its range (a conferir: the
+    /// reference bonus is taken as 1).
+    pub fn gain(&self, level: u32) -> Gain {
+        if self.outcome() != Some(0) || self.foes.is_empty() {
+            return Gain::default();
+        }
+        let group: u64 = self.foes.iter().map(|(_, reward)| reward.xp).sum();
+        let lowest = self.foes.iter().map(|(l, _)| *l).min().unwrap_or(1).max(1);
+        let highest = self.foes.iter().map(|(l, _)| *l).max().unwrap_or(1).max(1);
+        let ratio = f64::from(highest) / f64::from(lowest);
+        let group_factor = if ratio < 3.0 { 1.0 } else { (1.0 / ratio).clamp(0.0, 1.0) };
+        let wisdom = f64::from(level) * 0.5;
+        let xp = ((1.0 + wisdom / 100.0) * (1.0 + 0.6) * group_factor * group as f64).floor() as u64;
+        let seed = self.me as u64;
+        let kamas = self
+            .foes
+            .iter()
+            .enumerate()
+            .map(|(i, (_, reward))| {
+                let span = u64::from(reward.kamas_max - reward.kamas_min) + 1;
+                u64::from(reward.kamas_min) + roll(seed, i as u64) % span
+            })
+            .sum();
+        Gain { xp, kamas }
+    }
+
+    /// The end of the fight (`GE`, the reference layout read in `retro_protocol::fight::read_fight_end`): the header
+    /// `<time>|<character>|0|`, then one entry for the character, `2;<id>;<name>;<level>;<figure>;<dead 1/0>;<xp min>;
+    /// <xp>;<xp max>;<xp won>;;;;<kamas won>|` (guild and mount experience and items are empty). Time is our value: 1 s
+    /// per action sequence. `who` is the character after the gain (its experience bar is the one of the level it has).
+    pub fn end(&self, gain: Gain, who: &Who) -> ServerMessage {
         let duration = i64::from(self.actions) * 1000;
-        ServerMessage::FightEnded { duration_ms: Some(duration), raw: format!("{duration}|{}|0|", self.me) }
+        let dead = u8::from(!self.alive(self.me));
+        ServerMessage::FightEnded {
+            duration_ms: Some(duration),
+            raw: format!(
+                "{duration}|{me}|0|2;{me};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;;{kamas}|",
+                me = self.me,
+                name = who.name,
+                level = who.level,
+                figure = who.figure,
+                min = who.xp_min,
+                xp = who.xp,
+                max = who.xp_max,
+                won = gain.xp,
+                kamas = gain.kamas,
+            ),
+        }
     }
 
     /// True when it is the character's turn in a fight that goes on.
@@ -310,12 +420,12 @@ impl Fight {
     }
 
     /// `Gt`: the character passes its turn. The others play in their order and the next turn of the character starts.
-    pub fn pass(&mut self, grid: &Grid) -> Vec<ServerMessage> {
+    pub fn pass(&mut self, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
         if !self.is_my_turn() {
             return Vec::new();
         }
         let mut out = vec![ServerMessage::TurnFinished(self.me)];
-        self.next_turn(grid, &mut out);
+        self.next_turn(grid, table, &mut out);
         out
     }
 
@@ -380,7 +490,7 @@ impl Fight {
 
     /// Plays the turns after the one that just ended: the next living fighter gets its AP and MP back and its turn starts;
     /// a monster plays its turn at once (`monster_turn`) and its turn ends. Stops at the character's turn or at the end.
-    fn next_turn(&mut self, grid: &Grid, out: &mut Vec<ServerMessage>) {
+    fn next_turn(&mut self, grid: &Grid, table: &SpellTable, out: &mut Vec<ServerMessage>) {
         loop {
             if self.outcome().is_some() {
                 return;
@@ -390,20 +500,16 @@ impl Fight {
             let Some(i) = next else { return };
             self.current = i;
             let id = self.order[i];
-            let (ap, mp) = match self.fighters.iter().find(|f| f.id == id).map(|f| f.team) {
-                Some(0) => (CHARACTER_AP, CHARACTER_MP),
-                _ => (MONSTER_AP, MONSTER_MP),
-            };
             if let Some(f) = self.fighter_mut(id) {
-                f.ap = ap;
-                f.mp = mp;
+                f.ap = f.max_ap;
+                f.mp = f.max_mp;
             }
             out.push(self.states());
             out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
             if id == self.me {
                 return;
             }
-            self.monster_turn(grid, id, out);
+            self.monster_turn(grid, table, id, out);
             if self.outcome().is_some() {
                 return;
             }
@@ -411,29 +517,60 @@ impl Fight {
         }
     }
 
-    /// The turn of monster `id`: walks next to the character with its MP (`GA<n>;1` and `GA;129`), and when it is next
-    /// to the character it hits it (`GA<n>;100`). Then the states and the end of the action sequence.
-    fn monster_turn(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
+    /// The spell a monster of the fight plays: the first spell of its grade that deals direct damage, that the table
+    /// knows and that its AP can pay (the AP of its turn is full). None for a monster without one (it hits by melee).
+    fn monster_spell(&self, table: &SpellTable, id: i64) -> Option<Chosen> {
+        let f = self.fighters.iter().find(|f| f.id == id)?;
+        f.spells.iter().find_map(|&(spell, level)| {
+            let l = table.level(spell, level)?;
+            let damage = l.damage()?;
+            (l.ap <= f.max_ap).then_some(Chosen { spell, level, ap: l.ap, range: l.min_range..=l.max_range, damage })
+        })
+    }
+
+    /// The turn of monster `id`. A monster with a damage spell walks into the spell's range with its MP and casts it
+    /// when it has the AP (`GA300`-like action from the monster, `GA<n>;<spell>`). A monster without one, or that could not
+    /// cast this turn, walks next to the character and hits it for [`MONSTER_DAMAGE`] (our reserve). Then the states and
+    /// the end of the action sequence.
+    fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
         let me = self.me;
         out.push(ServerMessage::ActionStarted(id));
-        let from = self.cell_of(id);
-        if !adjacent(grid, from, self.cell_of(me)) {
-            let steps = self.approach(grid, id);
-            if let (false, Some(path)) = (steps.is_empty(), compress(grid, from, &steps, true)) {
-                let spent = steps.len() as i64;
-                let last = steps[steps.len() - 1];
-                if let Some(f) = self.fighter_mut(id) {
-                    f.cell = last;
-                    f.mp -= spent;
-                }
-                let notice =
-                    MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
-                out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
-                out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
+        let target = self.cell_of(me);
+        let spell = self.monster_spell(table, id);
+        let mut cast = false;
+        if let Some(s) = &spell {
+            let in_range = |c: i32| s.range.contains(&grid.distance(c, target));
+            if !in_range(self.cell_of(id)) {
+                self.walk_monster(grid, id, n, out, in_range);
             }
+            let distance = grid.distance(self.cell_of(id), target);
+            let ap = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ap);
+            if s.range.contains(&distance) && ap >= s.ap {
+                if let Some(f) = self.fighter_mut(id) {
+                    f.ap -= s.ap;
+                }
+                let v = spells::draw(s.damage, (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
+                if let Some(f) = self.fighter_mut(me) {
+                    f.life -= v;
+                }
+                let cast_action = FightAction::SpellCast {
+                    caster: id,
+                    spell: s.spell,
+                    cell: CellId(target as u16),
+                    animation: 0,
+                    level: s.level,
+                    critical: false,
+                };
+                out.push(game(Some(n), cast_action));
+                out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
+                out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
+                cast = true;
+            }
+        } else if !adjacent(grid, self.cell_of(id), target) {
+            self.walk_monster(grid, id, n, out, |c| adjacent(grid, c, target));
         }
-        if adjacent(grid, self.cell_of(id), self.cell_of(me)) {
+        if !cast && adjacent(grid, self.cell_of(id), target) {
             if let Some(f) = self.fighter_mut(me) {
                 f.life -= MONSTER_DAMAGE;
             }
@@ -443,9 +580,35 @@ impl Fight {
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
     }
 
-    /// The cells the monster `id` walks on its MP to get next to the character: the shortest path that avoids the
-    /// other living fighters, cut at the MP or where the monster becomes adjacent. Empty when there is no way.
-    fn approach(&self, grid: &Grid, id: i64) -> Vec<i32> {
+    /// Walks the monster `id` on its MP towards the character, up to the first cell where `reached` holds: `GA<n>;1`
+    /// (the walk) and the MP spent. Nothing when there is no way.
+    fn walk_monster(
+        &mut self,
+        grid: &Grid,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+        reached: impl Fn(i32) -> bool,
+    ) {
+        let from = self.cell_of(id);
+        let steps = self.approach(grid, id, reached);
+        let Some(path) = (!steps.is_empty()).then(|| compress(grid, from, &steps, true)).flatten() else {
+            return;
+        };
+        let spent = steps.len() as i64;
+        let last = steps[steps.len() - 1];
+        if let Some(f) = self.fighter_mut(id) {
+            f.cell = last;
+            f.mp -= spent;
+        }
+        let notice = MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
+        out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
+        out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
+    }
+
+    /// The cells the monster `id` walks on its MP towards the character: the shortest path that avoids the other living
+    /// fighters, cut at the MP or at the first cell where `reached` holds. Empty when there is no way.
+    fn approach(&self, grid: &Grid, id: i64, reached: impl Fn(i32) -> bool) -> Vec<i32> {
         let from = self.cell_of(id);
         let target = self.cell_of(self.me);
         let mp = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.mp).max(0) as usize;
@@ -457,7 +620,7 @@ impl Fight {
                 break;
             }
             walk.push(c);
-            if adjacent(grid, c, target) {
+            if reached(c) {
                 break;
             }
         }
@@ -465,8 +628,22 @@ impl Fight {
     }
 }
 
+/// A monster's spell chosen for its turn.
+struct Chosen {
+    spell: u32,
+    level: u8,
+    ap: i64,
+    range: std::ops::RangeInclusive<i32>,
+    damage: Effect,
+}
+
 #[cfg(test)]
 mod tests {
+    /// The character of the end-of-fight tests: level 4, 100 experience at its level start, 500 at the next one.
+    fn who() -> Who {
+        Who { name: "Prova".into(), figure: 21, level: 4, xp_min: 100, xp: 250, xp_max: 500 }
+    }
+
     use super::*;
     use retro_game::grid::{Grid, GridCell};
 
@@ -479,12 +656,31 @@ mod tests {
         placement_cells(&grid(), |_| false)
     }
 
-    const MEMBERS: [(u32, u8, u32); 2] = [(9001, 1, 3), (9002, 1, 4)];
+    /// Invented sheets (not the data of the dump): monster 9001 (life 50, initiative 10) and 9002 (life 60, initiative 5),
+    /// neither with spells.
+    fn members() -> Vec<(u32, u8, Sheet)> {
+        let sheet = |level, life, initiative| Sheet {
+            level,
+            life,
+            ap: 6,
+            mp: 3,
+            initiative,
+            resistances: [0; 7],
+            spells: Vec::new(),
+            reward: Default::default(),
+        };
+        vec![(9001, 1, sheet(3, 50, 10)), (9002, 1, sheet(4, 60, 5))]
+    }
+
+    /// The character of the tests: 50 life, 6 AP and 3 MP.
+    fn hero() -> Hero {
+        Hero { life: 50, max_life: 50, ap: 6, mp: 3 }
+    }
 
     /// A started fight of the character (id 1, cell 200) against two monsters, its turn first.
     fn started() -> (Grid, Fight) {
         let g = grid();
-        let mut fight = Fight::new(&g, 1, 200, 150, &MEMBERS, &cells()).unwrap();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
         fight.set_ready(true);
         (g, fight)
     }
@@ -510,16 +706,17 @@ mod tests {
 
     #[test]
     fn the_character_starts_on_its_cell_and_the_team_has_its_cells_first() {
-        let fight = Fight::new(&grid(), 1, 200, 150, &MEMBERS, &cells()).unwrap();
+        let fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
         assert_eq!(fight.places[0][0], 200);
         assert!(fight.places[0].len() <= PLACES_PER_TEAM);
         assert!(fight.places[1].iter().all(|c| !fight.places[0].contains(c)), "teams share a cell");
-        assert_eq!(fight.fighters[0], Fighter { id: 1, team: 0, life: 50, ap: 6, mp: 3, cell: 200 });
+        assert_eq!(fight.fighters[0].cell, 200);
+        assert_eq!((fight.fighters[0].life, fight.fighters[0].ap, fight.fighters[0].mp), (50, 6, 3));
     }
 
     #[test]
-    fn monsters_take_a_cell_of_the_second_team_with_life_from_their_level() {
-        let fight = Fight::new(&grid(), 1, 200, 150, &MEMBERS, &cells()).unwrap();
+    fn monsters_take_a_cell_of_the_second_team_with_the_life_of_their_sheet() {
+        let fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
         let monsters: Vec<_> = fight.fighters[1..].iter().map(|f| (f.id, f.team, f.life, f.cell)).collect();
         assert_eq!(monsters.len(), 2);
         assert_eq!(monsters[0], (FIRST_MONSTER_ID, 1, 50, fight.places[1][0]));
@@ -528,13 +725,13 @@ mod tests {
 
     #[test]
     fn no_members_or_no_cell_for_the_second_team_is_no_fight() {
-        assert!(Fight::new(&grid(), 1, 200, 150, &[], &cells()).is_none());
-        assert!(Fight::new(&grid(), 1, 200, 150, &MEMBERS, &[200]).is_none());
+        assert!(Fight::new(&grid(), 1, 200, 150, hero(), &[], &cells()).is_none());
+        assert!(Fight::new(&grid(), 1, 200, 150, hero(), &members(), &[200]).is_none());
     }
 
     #[test]
     fn placing_moves_the_character_inside_its_team_only() {
-        let mut fight = Fight::new(&grid(), 1, 200, 150, &MEMBERS, &cells()).unwrap();
+        let mut fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
         let mine = fight.places[0][1];
         assert_eq!(fight.place(mine), Some(ServerMessage::FightCells(vec![(1, CellId(mine as u16))])));
         assert_eq!(fight.cells()[&1], mine);
@@ -545,7 +742,7 @@ mod tests {
 
     #[test]
     fn ready_starts_the_fight_once_and_nothing_moves_after() {
-        let mut fight = Fight::new(&grid(), 1, 200, 150, &MEMBERS, &cells()).unwrap();
+        let mut fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
         assert_eq!(fight.set_ready(false), vec![ServerMessage::FighterReady { ready: false, id: 1 }]);
         let started = fight.set_ready(true);
         assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 1 });
@@ -588,12 +785,12 @@ mod tests {
         set_cell(&mut fight, MONSTER, c3);
         fight.fighters[0].mp = 0;
         fight.fighters[0].ap = 1;
-        let out = fight.pass(&g);
+        let out = fight.pass(&g, &SpellTable::parse("").unwrap());
         assert_eq!(out[0], ServerMessage::TurnFinished(1));
         assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -5 })));
         assert_eq!(life_of(&fight, 1), 45);
-        assert_eq!(fight.fighters[0].ap, CHARACTER_AP, "AP is back at the start of the turn");
-        assert_eq!(fight.fighters[0].mp, CHARACTER_MP, "MP is back at the start of the turn");
+        assert_eq!(fight.fighters[0].ap, 6, "AP is back at the start of the turn");
+        assert_eq!(fight.fighters[0].mp, 3, "MP is back at the start of the turn");
         assert_eq!(out.last(), Some(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }));
     }
 
@@ -602,7 +799,7 @@ mod tests {
         let (g, mut fight) = started();
         let before = fight.cell_of(MONSTER);
         let gap = g.distance(before, 200);
-        let out = fight.pass(&g);
+        let out = fight.pass(&g, &SpellTable::parse("").unwrap());
         let after = fight.cell_of(MONSTER);
         assert!(after != before, "the monster stayed still");
         assert!(g.distance(after, 200) < gap);
@@ -619,9 +816,9 @@ mod tests {
         let out = fight.cast(&g, 7, c1, &SpellTable::default(), &[]);
         assert!(out.contains(&game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 })));
         assert!(out.contains(&game(Some(1), FightAction::Ap { target: 1, delta: -3 })));
-        assert_eq!(fight.fighters[0].ap, CHARACTER_AP - SPELL_AP);
+        assert_eq!(fight.fighters[0].ap, 6 - SPELL_AP);
         assert_eq!(fight.outcome(), Some(0));
-        assert!(matches!(fight.end(), ServerMessage::FightEnded { .. }));
+        assert!(matches!(fight.end(Gain::default(), &who()), ServerMessage::FightEnded { .. }));
     }
 
     #[test]
@@ -666,7 +863,7 @@ mod tests {
             }
         )));
         assert_eq!(life_of(&fight, MONSTER), 6);
-        assert_eq!(fight.fighters[0].ap, CHARACTER_AP - 2);
+        assert_eq!(fight.fighters[0].ap, 6 - 2);
     }
 
     #[test]
@@ -693,7 +890,7 @@ mod tests {
         let c3 = g.neighbor(200, 3, true);
         set_cell(&mut fight, MONSTER, c3);
         set_life(&mut fight, 1, 5);
-        let out = fight.pass(&g);
+        let out = fight.pass(&g, &SpellTable::parse("").unwrap());
         assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -5 })));
         assert_eq!(fight.outcome(), Some(1));
         assert!(matches!(fight.states(), ServerMessage::FighterStates(v) if v.contains(&FighterTurnState::Dead(1))));
@@ -701,5 +898,70 @@ mod tests {
             !out.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id: 1, .. })),
             "no turn of the character after the end"
         );
+    }
+
+    #[test]
+    fn a_monster_with_a_damage_spell_walks_into_its_range_and_casts_it() {
+        let g = grid();
+        let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n").unwrap();
+        let mut members = members();
+        members[0].2.spells = vec![(7, 1)];
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(true);
+        let far: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) == 6).collect();
+        let farther: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) >= 8).collect();
+        set_cell(&mut fight, MONSTER, far[0]);
+        set_cell(&mut fight, MONSTER - 1, farther[0]);
+        fight.pass(&g, &table);
+        let d = g.distance(fight.cell_of(MONSTER), 200);
+        assert!((2..=3).contains(&d), "the monster stands at distance {d}");
+        assert_eq!(life_of(&fight, 1), 46, "the spell hit for 4 and nothing else reached the character");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(monster.ap, 3, "the spell cost its 3 AP");
+    }
+
+    #[test]
+    fn a_monster_without_a_damage_spell_hits_by_melee_for_five() {
+        let g = grid();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        fight.set_ready(true);
+        let next = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, next);
+        set_cell(&mut fight, MONSTER - 1, cells().into_iter().find(|&c| g.distance(200, c) >= 8).unwrap());
+        fight.pass(&g, &SpellTable::parse("").unwrap());
+        assert_eq!(life_of(&fight, 1), 45);
+    }
+
+    #[test]
+    fn a_won_fight_gives_one_share_of_the_group_experience_and_kamas_in_range() {
+        let reward = |xp, kamas_min, kamas_max| crate::monsters::Reward { xp, kamas_min, kamas_max };
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, reward(200, 50, 70)), (4, reward(300, 10, 10))];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        let gain = fight.gain(1);
+        assert!((800..=808).contains(&gain.xp), "{gain:?}");
+        assert!((60..=80).contains(&gain.kamas), "{gain:?}");
+        assert_eq!(gain, fight.gain(1), "the same fight gives the same kamas");
+        let ServerMessage::FightEnded { raw, .. } = fight.end(gain, &who()) else { panic!("no GE") };
+        let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
+        assert_eq!(end.me, 1);
+        let e = &end.entries[0];
+        let won = (e.name.as_str(), e.level, e.dead, e.xp_min, e.xp, e.xp_max, e.xp_won, e.kamas_won);
+        assert_eq!(won, ("Prova", 4, false, 100, 250, 500, gain.xp as i64, gain.kamas as i64), "{raw}");
+    }
+
+    #[test]
+    fn a_lost_fight_gives_nothing_and_a_group_of_ratio_three_or_more_gives_less() {
+        let reward = |xp, kamas_min, kamas_max| crate::monsters::Reward { xp, kamas_min, kamas_max };
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, reward(200, 0, 0))];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        let near = fight.gain(1).xp;
+        fight.foes = vec![(3, reward(200, 0, 0)), (30, reward(200, 0, 0))];
+        assert!(fight.gain(1).xp < near, "a far level in the group shares less");
+        set_life(&mut fight, 1, 0);
+        assert_eq!(fight.gain(1), Gain::default());
     }
 }

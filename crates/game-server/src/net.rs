@@ -5,10 +5,10 @@
 use crate::characters::Characters;
 use crate::dialogs::Dialogs;
 use crate::maps::{MapIndex, DEFAULT_START};
-use crate::monsters::Monsters;
+use crate::monsters::{Monsters, RESPAWN_SECS};
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
-use crate::session::{Places, Session, World};
+use crate::session::{respawn_groups, Places, Session, World};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::ServerId;
 use retro_protocol::ServerMessage;
@@ -18,7 +18,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Longest wait for the client's next bytes before the connection is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -46,6 +46,8 @@ pub struct Shared {
     pub dialogs: Dialogs,
     /// Spell tables and the starting spells of the classes (read-only once the server runs; empty without a folder).
     pub spells: crate::spells::Spells,
+    /// Experience each level needs (read-only once the server runs; empty without a folder).
+    pub levels: crate::experience::Levels,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     /// Where each character stands after its last walk (kept while the process runs).
@@ -65,6 +67,7 @@ impl Shared {
             monsters: Monsters::default(),
             dialogs: Dialogs::default(),
             spells: crate::spells::Spells::default(),
+            levels: crate::experience::Levels::default(),
             start: DEFAULT_START,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
@@ -72,8 +75,24 @@ impl Shared {
     }
 }
 
+/// Seconds of the server clock (the respawn of the monster groups counts them).
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Brings back the monster groups whose respawn time came, and tells the players of their maps (see `respawn_groups`).
+fn respawn_tick(shared: &Shared) {
+    let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    respawn_groups(now_secs(), RESPAWN_SECS, &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+}
+
 /// Accepts connections forever, one thread each.
 pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
+    let clock = shared.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        respawn_tick(&clock);
+    });
     for stream in listener.incoming().flatten() {
         let shared = shared.clone();
         std::thread::spawn(move || connection(stream, &shared));
@@ -117,8 +136,10 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             maps: &shared.maps,
                             npcs: &shared.npcs,
                             monsters: &shared.monsters,
+                            now: now_secs(),
                             dialogs: &shared.dialogs,
                             spells: &shared.spells,
+                            levels: &shared.levels,
                             start: shared.start,
                             places: &shared.places,
                             presence: &mut presence,

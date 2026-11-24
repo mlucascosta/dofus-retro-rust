@@ -54,6 +54,35 @@ fn turn_messages() {
 }
 
 #[test]
+fn fight_end_entries_read_back_in_both_forms() {
+    use retro_protocol::fight::{read_fight_end, FightEndEntry};
+    // the short form (13 fields) and the long one with the figure (14 fields); empty fields are zero
+    let raw = "9000|5|0|2;5;Prova;4;0;100;250;500;40;;;;70|2;-2000;Monstro;3;1;0;0;0;0;;;;0|";
+    let end = read_fight_end(raw).expect("reads");
+    assert_eq!((end.duration_ms, end.me, end.kind, end.entries.len()), (9000, 5, 0, 2));
+    assert_eq!(
+        end.entries[0],
+        FightEndEntry {
+            situation: 2,
+            id: 5,
+            name: "Prova".into(),
+            level: 4,
+            dead: false,
+            xp_min: 100,
+            xp: 250,
+            xp_max: 500,
+            xp_won: 40,
+            kamas_won: 70,
+            items: String::new(),
+        }
+    );
+    assert!(end.entries[1].dead);
+    let long = read_fight_end("9|5|0|2;5;Prova;4;21;0;100;250;500;40;;;;70|").expect("the figure form reads");
+    assert_eq!((long.entries[0].xp, long.entries[0].kamas_won), (250, 70));
+    assert!(read_fight_end("9|5|0|2;5;Prova;4;0|").is_err(), "a short entry is an error");
+}
+
+#[test]
 fn fight_actions() {
     let read = |t: &str| {
         let S::GameAction { kind, fields, .. } = S::read(t).unwrap() else { panic!("{t}") };

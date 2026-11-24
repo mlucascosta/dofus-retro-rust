@@ -232,6 +232,12 @@ impl GameState {
             // after the end of my fight the server waits for the game to be created again before it sends the map
             if let S::FightEnded { .. } = m {
                 out.push(Output::Send(C::CreateGame(1)));
+                // what the fight gave me stays in the log, since the map comes back at once
+                let mine = f.end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == f.me)).cloned();
+                if let Some(mine) = mine {
+                    self.infos.push(crate::texts::fight_xp_won(mine.xp_won, mine.xp, mine.xp_min, mine.xp_max));
+                    self.infos.push(crate::texts::fight_kamas_won(mine.kamas_won));
+                }
             }
         }
         if let S::GameAction { kind, fields, .. } = m {

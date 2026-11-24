@@ -433,6 +433,16 @@ pub fn fight_seconds_left(s: u64) -> String {
     format!("{s} s")
 }
 
+/// The experience of the fight at the end: the amount won, and the bar of the level (from, now, to).
+pub fn fight_xp_won(won: i64, now: i64, from: i64, to: i64) -> String {
+    format!("XP +{won}  (nível: {from} / {now} / {to})")
+}
+
+/// The kamas won in the fight at the end.
+pub fn fight_kamas_won(kamas: i64) -> String {
+    format!("Kamas +{kamas}")
+}
+
 /// Why a fight request was not sent.
 pub fn fight_refusal(e: crate::fight::FightRefusal) -> &'static str {
     use crate::fight::FightRefusal as R;

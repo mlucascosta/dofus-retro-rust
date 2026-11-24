@@ -403,6 +403,86 @@ the reference real nesta volta.
   sorteio entre os limites), `fight.rs` (custo, dano e alcance de um feitiço conhecido; recusas por feitiço não
   conhecido, fora de alcance e sem PA), `session.rs` (`SL` da classe ao entrar). Tabelas sintéticas; sem id real.
 
+### 4m. Fichas reais: monstros, personagem e vida guardada (volta 105)
+
+- **Tabela de fichas** (`~/DofusDados/servidor/monstros-fichas.txt`, gerada por `the table tool` na ferramentas externas):
+  uma linha por monstro e grau, `monstro:grau:nivel:vida:PA:PM:iniciativa:r1,...,r7:feitico@nivel,...`. Fontes: colunas
+  `pdvs`, `points`, `inits`, `grades` (nível e as sete resistências, ainda sem uso) e `spells` (feitiço@nível por grau) da
+  tabela `monsters` do dump. Grau sem ficha completa fica de fora. Lida por `monsters::Table::with_sheets`; sem o
+  arquivo, `--monsters` recusa o pacote.
+- **Monstro na luta**: vida, PA, PM e iniciativa da ficha (não mais 20 + 10 por nível). Os feitiços do grau com dano
+  direto (ids 96 a 100) são o ataque: o monstro anda com os PM até o alcance do feitiço, lança se tiver os PA (mesma regra
+  de dano do §4l) e pode lançar um por turno. Sem feitiço com dano, ou sem PA para lançar, bate por corpo a corpo com 5
+  de vida (reserva nossa), se estiver ao lado. A ordem dos monstros segue a iniciativa (maior primeiro); o personagem joga
+  primeiro (a iniciativa dele não é conhecida).
+- **Personagem**: vida do nível = 50 + 5 por nível acima de 1, PA 6 (7 a partir do nível 100), PM 3. Conferido só de
+  leitura no the reference (`Player`: `maxPdv = (nível - 1) * 5 + 50`, `pa = 6`, `pm = 3` no novo personagem, +1 PA no nível
+  100). O the reference não tem vida base por classe; as 12 classes têm a mesma regra. (Há um caminho antigo no the reference com
+  base 55; não foi usado.) A ficha vai no `As` ao entrar.
+- **Vida guardada**: a vida do personagem fica na memória do servidor (`Character::life`) depois de cada luta; ao entrar
+  de novo no mapa, a ficha mostra essa vida. Morrer na luta deixa 1 de vida (regra nossa; o the reference não foi conferido
+  sobre a morte). Não vai para o arquivo de personagens: some ao reiniciar o servidor.
+- **Não feito**: resistências, linha de visão do monstro, iniciativa do personagem, e vencer com o nível 1 da prova (ver
+  registro da volta 105).
+- **Testes**: sintéticos (tabelas inventadas, sem id real): ficha lida e recusa de linha ruim (`monsters.rs`); monstro que
+  anda até o alcance e lança, e monstro sem feitiço que bate por 5 (`fight.rs`); ficha do personagem por nível e vida
+  guardada (`session.rs`).
+
+### 4n. Ganhos da luta: experiência, nível, kamas e arquivo (volta 106)
+
+- Fonte: `monstros-recompensas.txt` (`monstro:grau:experiencia:kamas-min:kamas-max`, gerado por `the table tool`
+  das colunas `exps`, `minKamas` e `maxKamas` do dump; a faixa de kamas é por monstro, repetida em cada grau). Tabela de
+  níveis: `experiencia.txt` (`nível:experiência acumulada`, de `PlayerLevelExp` do the reference; 200 níveis). Sem o arquivo
+  o monstro dá zero e o nível não sobe.
+- Só vence a luta do personagem (time 0). Experiência para um personagem sozinho, em palavras nossas: (1 + sabedoria/100)
+  x (1 + 0,6) x fator do grupo x soma da experiência dos monstros que lutaram. Sabedoria = nível / 2 (o personagem não
+  tem atributo de sabedoria ainda). Fator do grupo: 1 se o maior nível do grupo for menor que três vezes o menor; senão
+  o inverso da razão, no máximo 1. 0,6 é a parte de um só vencedor. **A conferir**: o bônus do Retro (um valor fixo 1 aqui),
+  o fator de desafio e de estrelas (zero aqui) e se a conta é arredondada para baixo (usamos piso).
+- Kamas: um sorteio por monstro dentro da faixa, determinístico pela luta (mesma luta, mesmo valor). **A conferir**: a
+  regra de kamas do Retro (pode ser por grau, não por monstro).
+- Fim (`GE`): formato da volta 107 (§4o). Depois do `GE`: `AN<nível>` para cada nível ganho, e a ficha (`As`) com o nível
+  e os kamas novos. A volta 107 põe o `GE` no formato lido no the reference (`Fight.getGE`, só leitura).
+- Arquivo de personagens: linhas de 8 campos (antigas) e de 10 (com `:mapa:célula`) continuam lidas. Linha com ganhos
+  de luta tem 13: `...:mapa:célula:xp:kamas:vida` (vida `-1` = cheia). A gravação reescreve nível, cores e lugar de
+  cada linha de arquivo lido. XP sem linha: começa no piso do nível. O nível nunca desce.
+- Fora desta volta: drops de itens (depois).
+
+### 4o. Fim da luta no formato do Retro e na tela (volta 107)
+
+- Formato do `GE` (lido no the reference `Fight.getGE`, só leitura; o cliente em Rust lê pelo `retro_protocol::fight::read_fight_end`):
+  cabeçalho `<tempo>|<personagem>|<tipo>|` (tipo 0 nas nossas lutas) e uma entrada por personagem, terminada em `|`:
+  `2;<id>;<nome>;<nível>;<figura>;<morto 1/0>;<xp mínimo do nível>;<xp agora>;<xp máximo do nível>;<xp ganho>;<guilda>;<montaria>;<itens>;<kamas>`.
+  A figura só vem na forma longa (14 campos); a curta (13) também é lida. Campos vazios valem zero.
+- Nosso servidor escreve a forma longa, com a figura do personagem; a barra de experiência é a do nível que ele tem depois do
+  ganho (`xp mínimo` = piso do nível, `xp máximo` = piso do nível seguinte). Guilda, montaria e itens ficam vazios.
+- Cliente: lê a entrada do personagem e põe no registro da luta a linha `XP +<ganho>  (nível: <mínimo> / <agora> / <máximo>)`
+  e `Kamas +<kamas>`, também no registro de mensagens (a luta sai do mapa na mesma hora). Texto nosso, em português.
+- Prova real (volta 107): luta contra o grau 4 do monstro 491, vitória, `GE7000|1|0|2;1;Prova107;5;20;0;2800;3013;4800;213;;;;27|`
+  (ganho de 213 de experiência, 27 kamas); linha gravada `...:25:33:3013:27:64`. Sem subida de nível nessa prova; a subida
+  (`AN6`, depois `As`, depois o mapa) fica no teste de sessão.
+- O `server` agora carrega `experiencia.txt` (`--monsters`), como o `game-server` já fazia; sem ele o nível não subia na prova.
+
+### 4p. Vários grupos por mapa, reaparecimento e luta com qualquer grupo (volta 108)
+
+- Cada mapa do pacote ganha os grupos que o dump dá (coluna de grupos do mapa; sem valor, um grupo). Cada grupo tem o
+  seu id: `-1000`, `-1001`, ... (até 50 grupos; abaixo dos ids de PNJ). O número de monstros de um grupo sai da faixa do
+  dump (mínimo a máximo; fixo quando o dump dá tamanho fixo; sem nada, de 1 a 3). Quando o dump não tem nada, o mapa
+  sai com um grupo de 1 a 3, como antes.
+- Sorteio determinístico por (mapa, geração): a mesma geração sempre dá os mesmos grupos, em casas andáveis distintas
+  (sem casa de PNJ, sem saída, sem borda). Os grupos são gerados em ordem, e cada um tira a sua casa das que sobram.
+- Reaparecimento: quando a luta contra um grupo é vencida, o grupo sai do mapa e volta depois de 120 segundos, numa
+  geração nova (composição nova, sorteada da geração seguinte). 120 s é valor nosso, A CONFERIR: o pacote não trouxe a
+  regra de reaparecimento (busca no código original sem resultado). Quem está no mapa recebe `GM|+` do grupo que volta.
+  O relógio é o do servidor, lido uma vez por segundo por uma thread própria; os testes passam o tempo à mão.
+- Luta: o clique num grupo (a casa dele ou vizinha) começa a luta com esse grupo, não só com o primeiro.
+- Derrota: o grupo volta ao mapa na mesma casa, com a mesma geração (o mesmo grupo de antes), e quem está no mapa recebe `GM|+`.
+- Testes sintéticos (ids e valores inventados, nenhum dado do pacote): grupos sem casa repetida; luta com o segundo grupo;
+  grupo vencido sai e volta depois do tempo com relógio falso, com a composição nova e `GM|+` para quem está no mapa;
+  derrota devolve o grupo (no nível da presença).
+- Não feito nesta volta: prova real com o servidor e o cliente (adiada, não rodada); a derrota ponta a ponta na sessão
+  (testada só na presença); a regra de reaparecimento do the reference (a conferir).
+
 ## 5. Testes
 
 - Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria

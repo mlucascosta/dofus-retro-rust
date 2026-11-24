@@ -1256,7 +1256,10 @@ fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, ms
                 p.sends(&S::GameAction { action: None, kind, fields });
                 if f.monster_life == 0 {
                     p.sends(&turn_states(f, me));
-                    p.sends(&S::FightEnded { duration_ms: Some(1000), raw: format!("1000|{me}|0|2;{me};1;0") });
+                    p.sends(&S::FightEnded {
+                        duration_ms: Some(1000),
+                        raw: format!("1000|{me}|0|2;{me};Arco;1;0;0;0;0;0;;;;0|"),
+                    });
                     // like the reference server, the map comes back only when the client creates the game again
                     // (`GC`) after the end; the winner gets one loot item
                     s.fight = None;

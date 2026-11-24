@@ -119,6 +119,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let levels = match game_server::Levels::load(args.monsters.as_deref()) {
+        Ok(levels) => levels,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
     let monsters = Monsters::place(&table, &index, &npcs);
     let listener = match TcpListener::bind(("127.0.0.1", args.port)) {
         Ok(listener) => listener,
@@ -135,6 +142,7 @@ fn main() {
     );
     let mut shared = Shared::new(args.server, characters, new_shared_tickets());
     shared.maps = index;
+    shared.levels = levels;
     shared.start = args.start;
     println!("game-server: {} NPCs on the pack's maps ({left_out} outside the pack left out)", npcs.len());
     shared.npcs = npcs;

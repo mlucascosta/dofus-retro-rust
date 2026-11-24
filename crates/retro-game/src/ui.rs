@@ -1462,6 +1462,11 @@ impl Ui {
             let left = f.turn_ends_ms.map(|e| texts::fight_seconds_left(e.saturating_sub(game.now_ms) / 1000));
             let mut rows = vec![head];
             rows.extend(left);
+            // the end of the fight: my experience (the bar of my level) and kamas, from the server's end text
+            if let Some(mine) = f.end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == f.me)) {
+                rows.push(texts::fight_xp_won(mine.xp_won, mine.xp, mine.xp_min, mine.xp_max));
+                rows.push(texts::fight_kamas_won(mine.kamas_won));
+            }
             if let Some(me) = f.my_fighter() {
                 rows.push(texts::ap_mp(me.ap, me.mp));
             }

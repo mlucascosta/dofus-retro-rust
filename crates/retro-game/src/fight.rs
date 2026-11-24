@@ -73,6 +73,9 @@ pub struct FightState {
     /// Spells cast, as the server announced them (caster, spell, cell), last ones at the end.
     pub casts: Vec<(i64, u32, i32)>,
     pub duration_ms: Option<i64>,
+    /// The end as the server gave it (`GE`): my experience and kamas, and each fighter's line. None until the end, or
+    /// when the text does not read.
+    pub end: Option<retro_protocol::fight::FightEnd>,
     /// Lasting effects on the fighters, as the server announced them: fighter, effect, the other fields.
     pub effects_on: Vec<(i64, u32, Vec<String>)>,
     /// Challenges of the fight: number and, once decided, whether it was met.
@@ -100,6 +103,7 @@ impl FightState {
             selected_spell: None,
             casts: Vec::new(),
             duration_ms: None,
+            end: None,
             effects_on: Vec::new(),
             challenges: Vec::new(),
             my_turns: 0,
@@ -256,6 +260,10 @@ impl FightState {
             S::FightEnded { duration_ms, .. } => {
                 self.phase = FightPhase::Ended;
                 self.duration_ms = *duration_ms;
+                self.end = match m {
+                    S::FightEnded { raw, .. } => retro_protocol::fight::read_fight_end(raw).ok(),
+                    _ => None,
+                };
                 self.current = None;
             }
             _ => return false,

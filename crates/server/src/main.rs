@@ -99,6 +99,7 @@ fn main() {
     let dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
     let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
     let spells = game_server::spells::load(args.spells.as_deref()).unwrap_or_else(|m| fail(m));
+    let levels = game_server::Levels::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
     let monsters = Monsters::place(&table, &index, &npcs);
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
@@ -119,6 +120,7 @@ fn main() {
     game.dialogs = dialogs;
     game.monsters = monsters;
     game.spells = spells;
+    game.levels = levels;
     game.start = args.start;
     let game = Arc::new(game);
     std::thread::spawn(move || login_server::serve(login_listener, login));
