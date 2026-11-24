@@ -216,6 +216,13 @@ fn main() -> ExitCode {
                 s.start_at(o.from);
                 Some(s)
             }
+            Some(other) if other.starts_with("luta:") => match client::script::fight_script(other) {
+                Ok(goals) => Some(client::script::Script::new(goals)),
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::from(2);
+                }
+            },
             Some(other) if other.starts_with("saida:") => match client::script::exit_script(other) {
                 Ok(goals) => Some(client::script::Script::new(goals)),
                 Err(message) => {

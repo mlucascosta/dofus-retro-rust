@@ -44,6 +44,8 @@ pub struct Shared {
     pub monsters: Monsters,
     /// Dialogs with the NPCs (read-only once the server runs).
     pub dialogs: Dialogs,
+    /// Spell tables and the starting spells of the classes (read-only once the server runs; empty without a folder).
+    pub spells: crate::spells::Spells,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     /// Where each character stands after its last walk (kept while the process runs).
@@ -62,6 +64,7 @@ impl Shared {
             npcs: Npcs::default(),
             monsters: Monsters::default(),
             dialogs: Dialogs::default(),
+            spells: crate::spells::Spells::default(),
             start: DEFAULT_START,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
@@ -115,6 +118,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             npcs: &shared.npcs,
                             monsters: &shared.monsters,
                             dialogs: &shared.dialogs,
+                            spells: &shared.spells,
                             start: shared.start,
                             places: &shared.places,
                             presence: &mut presence,

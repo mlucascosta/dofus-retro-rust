@@ -337,6 +337,72 @@ Testes: `fight.rs` (casas, vida dos monstros, sem grupo ou sem casa, troca de ca
 recebe a saída do personagem e do grupo; quem entra depois não vê o grupo; andar e casa de monstro recusados na luta;
 `GR1` com `GTL` e `GTS`). Teste de sockets e prova com o pacote real: não feitos nesta volta.
 
+### 4k. Luta contra um grupo: turnos, IA mínima, ataque, morte e fim (volta 101)
+
+Como o servidor de referência (the reference, só lido) conduz a luta depois do primeiro turno, com palavras próprias: cada
+lutador joga na sua vez; quem joga anda (com o PM), lança ou passa (`Gt`); o turno acaba com `GTF`, o próximo começa
+com `GTS` e o estado de todos vai em `GTM` com os PA e PM de volta ao valor cheio. O fim vem em `GE`. No the reference, a
+morte chega pelo estado do lutador e o fim pelo cabeçalho `GE<tempo>|<personagem>|0|` seguido das listas dos times,
+que não são enviadas aqui.
+
+Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`):
+
+- **Andar (`GA001<caminho>`)**: só no meu turno. O caminho é lido nas direções de luta (diagonais; `expand` com o modo
+  de luta), não pode passar nem parar numa casa com outro lutador vivo, nem numa casa não andável; custa um PM por
+  casa e é recusado se faltar PM (`GA;0`). Resposta: `GA<n>;1;<personagem>;<caminho>` (com a casa de saída) e
+  `GA;129;<personagem>;<personagem>,-<passos>`. O fim da animação do cliente (`GKK`) não muda nada.
+- **Passar (`Gt`)**: só no meu turno. Respostas: `GTF<meu>`; depois, cada lutador vivo na ordem da luta: o PA e o PM
+  voltam ao valor cheio (6 e 3 do personagem, 6 e 3 dos monstros, nossos), `GTM`, `GTS<id>|30000`. Um monstro joga
+  na sua vez na hora e termina com `GTF<id>`. Volta para o meu turno com `GTS<meu>|30000`.
+- **IA dos monstros (nossa, determinística)**: se um vizinho (diagonal) do personagem está ao alcance, bate: `GA<n>;100;<monstro>;<personagem>,-5`
+  (5 de vida fixos, sem custo de PA). Se não, anda pelo caminho mais curto que não passa por outros lutadores (busca
+  de `retro_game::pathfinding::find_path`), até o PM acabar ou até ficar vizinho; o passo é `GA<n>;1;...` com `GA;129`
+  do PM gasto, e, se ficou vizinho, bate na mesma ação. Ação em `GAS<id>` e `GAF<n>|<id>`, depois `GTM` e `GTF`. Sem
+  escolha de alvo: só há um personagem.
+- **Feitiço (`GA300<feitiço>;<casa>`)**: só no meu turno; a casa tem de ter um monstro vivo a uma distância de 1 a 6
+  casas (distância de grade) e o personagem de 3 PA. Nosso: custa 3 PA, tira 10 de vida, qualquer número de feitiço é
+  aceito (a tabela de feitiços não entra aqui). Resposta: `GAS<meu>`, `GA<n>;300;<meu>;<feitiço>,<casa>,0,1,`, `GA<n>;100`
+  (-10), `GA<n>;102` (-3 PA), `GTM`, `GAF<n>|<meu>`. Ataque corpo a corpo é o mesmo feitiço à distância 1.
+- **Morte**: vida zero ou menos. Não há ação de morte: a morte chega pelo `GTM` com `<id>;1` (o the reference também a
+  manda pelo estado; o número de ação 103 não foi achado no servidor de referência e não é usado). O lutador morto sai
+  da ordem.
+- **Fim**: quando um time não tem lutador vivo, a luta acaba: `GE<tempo>|<personagem>|0|` (tempo = 1 s por ação de
+  luta, nosso), o personagem volta ao mapa com `GDM` (o cliente pede o conteúdo com `GI` como depois de uma saída). O
+  grupo de monstros não volta (reaparecimento fica para depois). Não há ganho nem XP. A vida do personagem **não é
+  guardada**: ao voltar ao mapa, a ficha volta ao que estava antes da luta (regra mais simples; a ficha não muda na
+  luta).
+- **Recusas**: andar, passar e lançar fora do meu turno, fora da luta ou sem recursos não têm efeito ou respondem
+  `GA;0`; nada fica pendente.
+
+Testes: `fight.rs` (andar gasta PM e recusa sem PM; monstro vizinho bate e o turno volta com PA e PM cheios; monstro
+longe anda na direção do personagem; feitiço gasta PA, mata e termina a luta; feitiço recusado sem monstro ou sem PA;
+personagem morre e os monstros vencem, sem turno depois do fim) e `session.rs`
+(`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: `Gt` com `GTF` e volta ao turno do
+personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a luta sai da sessão). Sem prova contra o
+the reference real nesta volta.
+
+
+### 4l. Feitiços: tabela, SL na entrada e custo, alcance e dano na luta (volta 103)
+
+- **Tabelas fora do repositório** (`~/DofusDados/servidor/`, geradas por `ferramentas/servidor/the table tool`
+  na ferramentas externas): `feiticos.txt` (uma linha por feitiço e nível: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
+  e `feiticos-classe.txt` (`classe:feitico:nivel:posicao`, os feitiços iniciais). Fontes: a tabela `sorts` do dump e os
+  patches 05 a 09 do the reference (`UPDATE`); os feitiços iniciais e as posições saem de `getStartSortsPlaces` em
+  `kernel/ (classes 1 Feca a 12 Pandawa; o conjunto confere com `getStartSorts`). Nada disso entra no repositório.
+- **Servidor**: `--spells DIR` (no `game-server` e no `server`) lê as duas tabelas (`crates/game-server/src/spells.rs`);
+  sem a pasta, as tabelas ficam vazias e vale a regra antiga (§4k). Ao entrar no mapa (`GI`) o servidor manda `SL` com
+  os feitiços iniciais da classe, nível 1 e posição na barra em hexadecimal (`id~nível~posição`).
+- **Luta (`GA300`)**: o feitiço tem de estar na lista do personagem e ter nível na tabela; o custo em PA e o alcance
+  (mínimo a máximo) vêm do nível; o primeiro efeito de dano direto (ids 96 a 100: água, terra, ar, fogo e neutro) tira
+  vida, sorteado entre o mínimo e o máximo com semente fixa (`spells::draw`: mesma jogada, mesmo valor). Efeito que
+  não é dano direto (roubo de vida, percentual, PA, teleporte etc.) é lido e ignorado; o custo e o alcance são aplicados.
+  Recusa sem PA, fora de alcance, feitiço não conhecido ou sem nível na tabela.
+- **Não feito**: linha de visão (o campo LDV é lido e não é conferido no servidor), o ataque crítico e a falha
+  (taxas CC e EC), resistências, outros efeitos, e o efeito de dano aplicado ao lançador.
+- **Testes**: `spells.rs` (leitura de `feiticos.txt` e de `feiticos-classe.txt`, linha ruim recusada com o número,
+  sorteio entre os limites), `fight.rs` (custo, dano e alcance de um feitiço conhecido; recusas por feitiço não
+  conhecido, fora de alcance e sem PA), `session.rs` (`SL` da classe ao entrar). Tabelas sintéticas; sem id real.
+
 ## 5. Testes
 
 - Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria

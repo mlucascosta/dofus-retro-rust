@@ -2,9 +2,10 @@
 //! tickets in, the game takes them out.
 //!
 //! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
-//!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR] [--start MAP:CELL]`
+//!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR]
+//!                [--spells DIR] [--start MAP:CELL]`
 //! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
-//! `--npcs`, `--dialogs`, `--monsters` and `--start` are the same as in `game-server`.
+//! `--npcs`, `--dialogs`, `--monsters`, `--spells` and `--start` are the same as in `game-server`.
 
 use game_server::{maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared as GameShared};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
@@ -27,6 +28,7 @@ struct Args {
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
     monsters: Option<PathBuf>,
+    spells: Option<PathBuf>,
     start: (u32, i32),
 }
 
@@ -43,6 +45,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         npcs: None,
         dialogs: None,
         monsters: None,
+        spells: None,
         start: game_server::DEFAULT_START,
     };
     let (mut has_accounts, mut has_characters) = (false, false);
@@ -68,6 +71,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
+            "--spells" => args.spells = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -94,6 +98,7 @@ fn main() {
     npcs.keep_maps_of(&index);
     let dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
     let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
+    let spells = game_server::spells::load(args.spells.as_deref()).unwrap_or_else(|m| fail(m));
     let monsters = Monsters::place(&table, &index, &npcs);
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
@@ -113,6 +118,7 @@ fn main() {
     game.npcs = npcs;
     game.dialogs = dialogs;
     game.monsters = monsters;
+    game.spells = spells;
     game.start = args.start;
     let game = Arc::new(game);
     std::thread::spawn(move || login_server::serve(login_listener, login));
@@ -140,5 +146,7 @@ mod tests {
         assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
         let a = parse_args(words("--accounts a.txt --characters c.txt --dialogs d.txt")).unwrap();
         assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
+        let a = parse_args(words("--accounts a.txt --characters c.txt --spells s")).unwrap();
+        assert_eq!(a.spells.unwrap(), PathBuf::from("s"));
     }
 }

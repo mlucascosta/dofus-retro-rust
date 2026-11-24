@@ -592,11 +592,24 @@ impl GameState {
                 self.infos.push(crate::texts::server_notice(&self.notice_texts, code, params.as_deref()))
             }
             S::Stats(a) => self.stats = Some(a.clone()),
-            S::Spells(f) => self.spells = f.clone(),
+            S::Spells(f) => {
+                self.spells = f.clone();
+                self.spell_levels.clear();
+            }
             S::Pods { used, max } => self.pods = Some((*used, *max)),
             _ => {}
         }
         out
+    }
+
+    /// The levels of the learned spells, read from the lang. The spell list (`SL`) can arrive after the map is loaded,
+    /// so the shell calls this on every step; without it no spell can be cast.
+    pub fn sync_spell_levels(&mut self, lang: &retro_data::typed_lang::GameLang) {
+        for s in &self.spells {
+            if let Some(l) = lang.spells.get(&s.id).and_then(|x| x.level(s.level)) {
+                self.spell_levels.insert(s.id, l.clone());
+            }
+        }
     }
 
     /// The shell opened the requested map: changes map, requests the content and decides the sound.
@@ -633,11 +646,7 @@ impl GameState {
         if self.fight.as_ref().is_some_and(|f| f.phase == FightPhase::Ended) {
             self.last_fight = self.fight.take();
         }
-        for s in &self.spells {
-            if let Some(l) = rec.lang.spells.get(&s.id).and_then(|x| x.level(s.level)) {
-                self.spell_levels.insert(s.id, l.clone());
-            }
-        }
+        self.sync_spell_levels(&rec.lang);
         if self.item_kinds.is_empty() {
             self.item_kinds = rec.lang.items.items.iter().map(|(id, i)| (*id, i.kind)).collect();
         }

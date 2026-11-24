@@ -950,9 +950,31 @@ pub fn exit_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
+/// `luta:MODELO`: a script of one goal, fighting the group with the monster model MODELO until the fight is over,
+/// won or lost (the `--script` of a run that proves a fight of the server).
+pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
+    let bad = || format!("roteiro de luta: use luta:MODELO ({spec})");
+    match spec.split(':').collect::<Vec<_>>().as_slice() {
+        ["luta", monster] => {
+            let monster = monster.parse::<u32>().map_err(|_| bad())?;
+            Ok(vec![Goal::Fight { monster }])
+        }
+        _ => Err(bad()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fight_script_reads_the_monster_model() {
+        assert_eq!(fight_script("luta:490"), Ok(vec![Goal::Fight { monster: 490 }]));
+        assert!(fight_script("luta:").is_err());
+        assert!(fight_script("luta:490:1").is_err());
+        assert!(fight_script("luta:x").is_err());
+        assert!(fight_script("saida:1001:434:1002").is_err());
+    }
 
     #[test]
     fn exit_script_reads_map_cell_and_destination() {

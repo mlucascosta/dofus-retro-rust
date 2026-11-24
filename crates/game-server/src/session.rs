@@ -17,10 +17,11 @@ use crate::maps::{Exit, MapIndex};
 use crate::monsters::{Monsters, GROUP_ID};
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
+use crate::spells::Spells;
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::map::{Actor, ActorChange, ChatMessage, Stats};
+use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
 use retro_protocol::{ClientMessage, ClientPhase, ServerMessage};
@@ -43,6 +44,8 @@ pub struct World<'a> {
     pub monsters: &'a Monsters,
     /// Dialogs with the NPCs: the first question of each model and the answers of each question.
     pub dialogs: &'a Dialogs,
+    /// Spell tables and the starting spells of the classes.
+    pub spells: &'a Spells,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     pub places: &'a Places,
@@ -176,6 +179,8 @@ impl Session {
             }
             ClientMessage::Place(cell) => self.place_fighter(cell),
             ClientMessage::Ready(ready) => self.ready(ready),
+            ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
+            ClientMessage::PassTurn => self.pass_turn(world),
             _ => Reply::default(),
         }
     }
@@ -298,8 +303,12 @@ impl Session {
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
         let taken = world.presence.group_taken(map);
         changes.extend(world.monsters.on(map).iter().filter(|_| !taken).cloned().map(ActorChange::Enter));
-        let messages =
-            vec![ServerMessage::MapActors(changes), ServerMessage::Stats(sheet(c)), ServerMessage::MapComplete];
+        let messages = vec![
+            ServerMessage::MapActors(changes),
+            ServerMessage::Stats(sheet(c)),
+            learned(world, c),
+            ServerMessage::MapComplete,
+        ];
         Reply { messages, close: false }
     }
 
@@ -309,6 +318,13 @@ impl Session {
     /// stop a walk: the change of map comes on `GKK`.
     fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => Some(fight.walk(grid, path)),
+            _ => None,
+        };
+        if let Some(messages) = messages {
+            return self.after_fight(messages, world);
+        }
         if self.fight.is_some() {
             return refused;
         }
@@ -417,6 +433,56 @@ impl Session {
     /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
     fn ready(&mut self, ready: bool) -> Reply {
         let messages = self.fight.as_mut().map_or_else(Vec::new, |f| f.set_ready(ready));
+        Reply { messages, close: false }
+    }
+
+    /// `GA300<spell>;<cell>` in a fight: the spell on a monster of the cell (see `Fight::cast`). Nothing outside a fight.
+    fn cast(&mut self, spell: u32, cell: CellId, world: &mut World) -> Reply {
+        let known = self.selected.and_then(|id| world.characters.get(id)).map(|c| world.spells.classes.of(c.breed.0));
+        let known = known.map_or_else(Vec::new, <[_]>::to_vec);
+        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.cast(grid, spell, i32::from(cell.0), &world.spells.table, &known),
+            _ => return Reply::default(),
+        };
+        self.after_fight(messages, world)
+    }
+
+    /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
+    fn pass_turn(&mut self, world: &mut World) -> Reply {
+        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.pass(grid),
+            _ => return Reply::default(),
+        };
+        self.after_fight(messages, world)
+    }
+
+    /// After an action of a fight: when a team has no fighter alive, the fight ends (`GE`) and the character goes back to
+    /// its map (`GDM`; the client then asks for the content with `GI`, as after an exit). The group does not come back.
+    fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
+        let finished = self.fight.as_ref().is_some_and(|f| f.outcome().is_some());
+        if !finished {
+            return Reply { messages, close: false };
+        }
+        let Some(fight) = self.fight.take() else {
+            return Reply { messages, close: false };
+        };
+        messages.push(fight.end());
+        let cell = fight.cell_of(fight.me);
+        self.pending = None;
+        if let (Some(id), Some((map, _))) = (self.selected, self.place) {
+            self.place = Some((map, cell));
+            world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, cell));
+            if let Err(error) = world.characters.save_places(world.places) {
+                eprintln!("game-server: the character file was not written: {error}");
+            }
+            if let Some(entry) = world.maps.get(map) {
+                messages.push(ServerMessage::MapData {
+                    map: MapId(map),
+                    data: MapDate(entry.date.clone()),
+                    key: MapKey(entry.key.clone()),
+                });
+            }
+        }
         Reply { messages, close: false }
     }
 
@@ -576,6 +642,19 @@ fn selected(c: &Character) -> SelectedCharacter {
     }
 }
 
+/// `SL`: the spells the character knows when it enters the game, at level 1 (the starting spells of its class, with
+/// their places on the bar). Empty without a spell folder.
+fn learned(world: &World, c: &Character) -> ServerMessage {
+    let spells = world
+        .spells
+        .classes
+        .of(c.breed.0)
+        .iter()
+        .map(|s| LearnedSpell { id: s.spell, level: s.level, position: format!("{:x}", s.place) })
+        .collect();
+    ServerMessage::Spells(spells)
+}
+
 /// Figure (look) of a character: the class times ten, plus one for the female (the client's own rule, `ui.rs`).
 fn figure(c: &Character) -> SpriteId {
     SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender))
@@ -611,6 +690,7 @@ mod tests {
         npcs: Npcs,
         monsters: Monsters,
         dialogs: Dialogs,
+        spells: Spells,
         places: Places,
         presence: Presence,
         store: TicketStore,
@@ -627,6 +707,7 @@ mod tests {
                 npcs: Npcs::default(),
                 monsters: Monsters::default(),
                 dialogs: Dialogs::default(),
+                spells: Spells::default(),
                 places: Places::default(),
                 presence: Presence::default(),
                 store: TicketStore::default(),
@@ -642,6 +723,7 @@ mod tests {
                 npcs: &self.npcs,
                 monsters: &self.monsters,
                 dialogs: &self.dialogs,
+                spells: &self.spells,
                 start: self.start,
                 places: &self.places,
                 presence: &mut self.presence,
@@ -734,7 +816,8 @@ mod tests {
             ]
         );
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::MapComplete] = &entered[..]
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::Spells(_), ServerMessage::MapComplete] =
+            &entered[..]
         else {
             panic!("expected the actor, the sheet and GDK, got {entered:?}");
         };
@@ -760,7 +843,8 @@ mod tests {
         realm.handle(&mut s, "AS1");
         realm.handle(&mut s, "GC1");
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::MapComplete] = &entered[..]
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::Spells(_), ServerMessage::MapComplete] =
+            &entered[..]
         else {
             panic!("expected the actors, the sheet and GDK, got {entered:?}");
         };
@@ -857,6 +941,26 @@ mod tests {
         assert_eq!(started[3], ServerMessage::TurnOrder(order));
         assert_eq!(started[5], ServerMessage::TurnStarted { id: 1, time_ms: 30_000 });
         assert!(realm.handle(&mut s1, "GR1").messages.is_empty());
+
+        // the character passes its turn: the monsters play (walk, hit) and the turn comes back to the character
+        let passed = realm.handle(&mut s1, "Gt").messages;
+        assert_eq!(passed.first(), Some(&ServerMessage::TurnFinished(1)), "{passed:?}");
+        assert!(passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id < 0)), "{passed:?}");
+        assert_eq!(passed.last(), Some(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "{passed:?}");
+
+        // the character casts on the one monster left alive (next to it): the fight ends (GE) and it goes back to the map
+        let monster_cell = grid.neighbor(mine, 1, true);
+        let fight = s1.fight.as_mut().expect("the fight goes on");
+        for f in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+            f.life = 0;
+        }
+        let target = fight.fighters.iter_mut().find(|f| f.team == 1).expect("a monster");
+        target.cell = monster_cell;
+        target.life = 10;
+        let won = realm.handle(&mut s1, &format!("GA3007;{monster_cell}")).messages;
+        assert!(won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{won:?}");
+        assert!(matches!(won.last(), Some(ServerMessage::MapData { .. })), "{won:?}");
+        assert!(s1.fight.is_none(), "the fight is over");
     }
 
     fn join_places(cells: &[CellId]) -> Vec<i32> {
@@ -923,6 +1027,23 @@ mod tests {
         realm.handle(&mut s, "DV");
         realm.dialogs = Dialogs::default();
         assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no table, no dialog");
+    }
+
+    #[test]
+    fn entering_the_game_sends_the_starting_spells_of_the_class_at_level_1_with_their_places() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        // invented spells: class 2 (Arco) starts with 9001 on place 1 and 9002 on place 2; class 3 has 9003
+        let classes = crate::spells::ClassSpells::parse("2:9001:1:1\n2:9002:1:2\n3:9003:1:1\n").unwrap();
+        realm.spells = crate::spells::Spells { table: crate::spells::SpellTable::default(), classes };
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        realm.handle(&mut s, "GC1");
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [_, _, ServerMessage::Spells(known), _] = &entered[..] else { panic!("{entered:?}") };
+        let got: Vec<(u32, u8, &str)> = known.iter().map(|k| (k.id, k.level, k.position.as_str())).collect();
+        assert_eq!(got, vec![(9001, 1, "1"), (9002, 1, "2")]);
     }
 
     #[test]
@@ -1180,7 +1301,7 @@ mod tests {
         assert_eq!(realm.place_of(1).map(|p| p.1), Some(target));
         // the same connection sees the character on the new cell, and so does a new connection
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
         let mut again = Session::new(SERVER);
@@ -1189,7 +1310,7 @@ mod tests {
         realm.handle(&mut again, "AS1");
         realm.handle(&mut again, "GC1");
         let back = realm.handle(&mut again, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _] = &back[..] else { panic!("{back:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _] = &back[..] else { panic!("{back:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
     }
@@ -1215,7 +1336,7 @@ mod tests {
         assert_eq!(realm.place_of(1), Some((1002, 40)));
         // the content request enters the character on the arrival cell
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(40)));
     }

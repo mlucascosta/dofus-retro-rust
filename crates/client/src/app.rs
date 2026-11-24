@@ -168,6 +168,7 @@ impl App {
             }
         }
         if let Some(rec) = &mut self.resources {
+            self.game.sync_spell_levels(&rec.lang);
             let s = self.game.advance(rec, now_ms);
             self.run(s.into_iter().map(Request::Game).collect());
         }
