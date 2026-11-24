@@ -130,9 +130,10 @@ pub fn map_pieces(map: &PlainMap) -> Vec<MapPiece> {
     out
 }
 
-/// The map graphics sheets of the data pack (`graficos-de-mapa/<g1, g2, o1..o12, cell>` and
-/// `graficos-de-mapa/fundos/*`) and, for each number, where it is. Ground comes from the `g*` sheets, objects from
-/// `o*`, backgrounds from `fundos/*`.
+/// The map graphics sheets of the data pack (`graficos-de-mapa/<g1, g2, o1..o12, cell>`) and, for each number, where
+/// it is. Ground and backgrounds come from the `g*` sheets (the original attaches both from the same library, by the
+/// same number), objects from `o*`. `graficos-de-mapa/fundos/*` is the sub-area art of the world map, not backgrounds,
+/// so it is not read here.
 #[derive(Debug, Default)]
 pub struct MapGraphics {
     pub sheets: Vec<FrameSheet>,
@@ -159,11 +160,7 @@ impl MapGraphics {
         names.sort();
         for p in names {
             let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if name == "fundos" {
-                let mut f: Vec<_> = std::fs::read_dir(&p)?.flatten().map(|e| e.path()).collect();
-                f.sort();
-                folders.extend(f.into_iter().map(|x| (MapLayer::Background, x)));
-            } else if let Some(c) = folder_layer(&name) {
+            if let Some(c) = folder_layer(&name) {
                 folders.push((c, p));
             }
         }
@@ -187,7 +184,12 @@ impl MapGraphics {
 
     /// Sheet and animation of a piece (objects 1 and 2 look in the same sheets).
     pub fn locate(&self, piece: &MapPiece) -> Option<(&FrameSheet, &SheetAnimation)> {
-        let layer = if piece.layer == MapLayer::Object2 { MapLayer::Object1 } else { piece.layer };
+        // object 2 is drawn from the object sheets; the background is a ground symbol with the `backgroundNum` number
+        let layer = match piece.layer {
+            MapLayer::Object2 => MapLayer::Object1,
+            MapLayer::Background => MapLayer::Ground,
+            layer => layer,
+        };
         let &(f, a) = self.index.get(&(layer, piece.number))?;
         let sheet = &self.sheets[f];
         Some((sheet, &sheet.animations[a]))

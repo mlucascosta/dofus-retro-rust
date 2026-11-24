@@ -9,11 +9,19 @@ Leitor: `retro_data::map_graphics` (`map_pieces`, `MapGraphics`, `screen_corner`
 |---|---|---|
 | `clips/gfx/g1.swf`, `g2.swf` | chão: um símbolo exportado por número; símbolos com vários quadros = um quadro por inclinação | `graficos-de-mapa/g1`, `g2` |
 | `clips/gfx/o1.swf` a `o12.swf`, `cell.swf` | objetos (camadas 1 e 2 da célula); alguns animados, alguns começam num quadro sorteado | `graficos-de-mapa/o1` … `o12`, `cell` |
-| `clips/maps/0.swf`, `2`, `3`, `hints`, `dungeon` | fundos de mapa (`backgroundNum`) e marcadores | `graficos-de-mapa/fundos/<nome>` |
+| `clips/maps/0.swf`, `2`, `3`, `hints`, `dungeon` | arte de sub-área do mapa-do-mundo e marcadores (**não** são os fundos de mapa) | `graficos-de-mapa/fundos/<nome>` (não é lida pelo cliente de mapa) |
 
 Cada arquivo vira **uma folha** (`05-figura.md`) com uma animação por número exportado (`nome` e `numero` = o número;
 `aleatorio` = o código do símbolo sorteia o quadro inicial). Arquivo sem nomes exportados vai inteiro (animação
-`raiz`). Desenho em zoom 1 (pixels do cliente original); a âncora é a origem do símbolo, que o programa põe no ponto
+`raiz`).
+
+**Fundo de mapa (`backgroundNum`).** O fundo é um símbolo da biblioteca do chão, com o mesmo número: procura-se
+`backgroundNum` entre as folhas `g*` (`g1` antes de `g2`), pelo campo `numero`. O código do símbolo (`simbolo`) é um
+número interno do arquivo SWF e **não** é o número do fundo: nunca se escolhe o fundo por ele (volta 97 fez isso e
+pegou a peça errada, `2_0` de `fundos/0`). Fundo 71 = a animação `71` de `g1` (994 × 620, âncora 21,25 / 18,25).
+Como a biblioteca é a mesma do chão, o número 71 é o mesmo símbolo que o chão usaria.
+
+Desenho em zoom 1 (pixels do cliente original); a âncora é a origem do símbolo, que o programa põe no ponto
 da célula dado por `screen_position`.
 
 Há números repetidos entre arquivos de objetos (646, segundo o dossiê). `MapGraphics` usa o primeiro na ordem
@@ -36,7 +44,9 @@ Leitura: `Cell::layers()`; montagem sintética: `Cell::with_layers`.
 
 Para cada célula **ativa**, na posição de `screen_position` (`03-mapa.md`):
 
-1. **Fundo**: se `backgroundNum` > 0, o símbolo de fundo com esse número na origem do mapa, atrás de tudo.
+1. **Fundo**: se `backgroundNum` > 0, o símbolo `backgroundNum` de `g*` na origem do mapa (0, 0), atrás de tudo. Sem
+   zoom e sem giro: o canto da folha fica em origem − âncora. Em 742 × 432 ele cobre a janela inteira (a peça 994 × 620
+   começa 21,25 px à esquerda e 18,25 px acima da origem).
 2. **Chão** (se o número ≠ 0): se a inclinação ≠ 1, o símbolo fica **parado no quadro da inclinação** (quadro
    `inclinação`, contando de 1) e não gira; se a inclinação = 1 (plano) e o giro ≠ 0, gira `giro × 90°` e, quando o
    giro é ímpar (um quarto ou três quartos), a escala vira 51,85 % na horizontal e 192,86 % na vertical (o losango

@@ -10,7 +10,8 @@
 //! The group of a map is generated once, when the server starts, from a fixed seed per map (no clock): 1 to 3 monsters
 //! drawn from the list of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
 //! group is an actor of kind `-3` (see `retro_protocol::map::ActorKind::MonsterGroup`) with id `-1000`, so it never
-//! clashes with an NPC (ids `-1`, `-2`, ...). The server does not fight yet: a click on the group is ignored.
+//! clashes with an NPC (ids `-1`, `-2`, ...). A character that walks next to the group
+//! starts a fight with it (see `fight`); the group then leaves the map (`Presence::take_group`).
 
 use crate::maps::MapIndex;
 use crate::npcs::Npcs;
@@ -58,6 +59,8 @@ pub struct Table {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Monsters {
     by_map: BTreeMap<u32, Vec<Actor>>,
+    /// The members of the group of each map: (monster, grade, level of the grade), in the order of the group.
+    members: BTreeMap<u32, Vec<(u32, u8, u32)>>,
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str, at: impl Fn(&str) -> String) -> Result<T, String> {
@@ -205,6 +208,7 @@ impl Monsters {
     /// limit gets no group. Maps outside the pack are left out.
     pub fn place(table: &Table, index: &MapIndex, npcs: &Npcs) -> Monsters {
         let mut by_map = BTreeMap::new();
+        let mut members_of = BTreeMap::new();
         for map in &table.maps {
             if npcs.on(map.map).len() > MAX_NPCS {
                 continue;
@@ -229,8 +233,15 @@ impl Monsters {
             let direction = rng.below(8) as u8;
             let item = group_item(cell, direction, &members);
             by_map.insert(map.map, vec![Actor::read(&item)]);
+            let roster = members.iter().map(|(monster, t, grade)| (*monster, *grade, t.level)).collect();
+            members_of.insert(map.map, roster);
         }
-        Monsters { by_map }
+        Monsters { by_map, members: members_of }
+    }
+
+    /// The members of the group of `map` (monster, grade, level of the grade); none for a map without a group.
+    pub fn members(&self, map: u32) -> &[(u32, u8, u32)] {
+        self.members.get(&map).map_or(&[], Vec::as_slice)
     }
 
     /// The group actors of `map` (none for a map without a group).

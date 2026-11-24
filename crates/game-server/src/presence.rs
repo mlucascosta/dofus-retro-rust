@@ -2,10 +2,11 @@
 //! characters are). A connection sends to the others through its outbox, which its own thread writes to its socket;
 //! nothing here touches a socket, so it is tested with plain channels.
 
+use crate::monsters::GROUP_ID;
 use retro_protocol::ids::{CellId, CharacterId};
 use retro_protocol::map::{Actor, ActorChange};
 use retro_protocol::ServerMessage;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 /// Number of a connection, unique while the server runs.
@@ -27,6 +28,8 @@ struct Link {
 #[derive(Default)]
 pub struct Presence {
     links: HashMap<ConnId, Link>,
+    /// Maps whose monster group is in a fight: the group is not shown there any more.
+    taken: HashSet<u32>,
 }
 
 impl Presence {
@@ -99,6 +102,18 @@ impl Presence {
             return;
         };
         self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(on.character.0)]));
+    }
+
+    /// The monster group of `map` goes into a fight: the others there are told (`GM|-` of the group, except `conn`, which
+    /// answers it itself), and no entry of the map gets the group from now on.
+    pub fn take_group(&mut self, conn: Option<ConnId>, map: u32) {
+        self.taken.insert(map);
+        self.send_to_map(map, conn, ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)]));
+    }
+
+    /// True when the monster group of `map` is in a fight (or was).
+    pub fn group_taken(&self, map: u32) -> bool {
+        self.taken.contains(&map)
     }
 
     /// The connections on `map`, with their character.

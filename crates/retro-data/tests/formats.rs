@@ -306,6 +306,11 @@ fn map_graphics_find_each_piece_sheet() {
     let root = folder("graficos");
     write_sheet(&root.join("graficos-de-mapa/g1"), &sheet_json("").replace("\"numero\":12", "\"numero\":10"));
     write_sheet(&root.join("graficos-de-mapa/o1"), &sheet_json("").replace("\"numero\":12", "\"numero\":70"));
+    // the background (number 5) is a ground symbol: the g2 sheet holds it, the sub-area sheet in `fundos` does not
+    write_sheet(
+        &root.join("graficos-de-mapa/g2"),
+        &sheet_json("").replace("\"numero\":12", "\"numero\":5").replace("teste.swf", "clips/gfx/g2.swf"),
+    );
     write_sheet(&root.join("graficos-de-mapa/fundos/f1"), &sheet_json("").replace("\"numero\":12", "\"numero\":5"));
     std::fs::create_dir_all(root.join("graficos-de-mapa/lixo")).unwrap();
     let g = MapGraphics::open(&root).unwrap();
@@ -314,6 +319,11 @@ fn map_graphics_find_each_piece_sheet() {
     let found: Vec<_> = pieces.iter().filter(|p| g.locate(p).is_some()).map(|p| (p.layer, p.cell)).collect();
     use MapLayer::*;
     assert_eq!(found, vec![(Background, 0), (Ground, 0), (Ground, 3), (Ground, 4), (Ground, 6), (Object2, 4)]);
+    // the background: number 5 from the ground sheet, drawn from the origin with its anchor (2, 3) at zoom 2
+    let bg = pieces.iter().find(|p| p.layer == Background).unwrap();
+    let (sheet, anim) = g.locate(bg).unwrap();
+    assert_eq!((sheet.origin.as_str(), anim.name.as_str()), ("clips/gfx/g2.swf", "12"));
+    assert_eq!(screen_corner(bg, sheet, anim), (-1.0, -1.5));
     let p = pieces.iter().find(|p| p.layer == Ground && p.cell == 3).unwrap();
     let (sheet, anim) = g.locate(p).unwrap();
     assert_eq!(anim.name, "12");

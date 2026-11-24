@@ -457,7 +457,7 @@ pub fn maps() -> Vec<SyntheticMap> {
         e.object2 = 0;
         cells[input as usize] = Cell::build(&e);
         let mut fields = BTreeMap::new();
-        fields.insert("backgroundNum".into(), "1".into());
+        fields.insert("backgroundNum".into(), "71".into());
         fields.insert("ambianceId".into(), if k == 2 { "0".into() } else { "1".into() });
         fields.insert(
             "musicId".into(),
@@ -593,6 +593,8 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
                 (0..4).map(|q| tile([120 + 20 * q as u8, 150, 90, 255], [80, 110, 60, 255], q as f32)).collect(),
             )
             .with("numero", number(3)),
+            // the background is a ground symbol too: the original attaches it by the same number (backgroundNum)
+            AnimationBuilder::new("71", (0.0, 0.0), vec![background()]).with("numero", number(71)),
         ],
     )?;
     write_sheet(
@@ -608,13 +610,6 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
                 .with("numero", number(12))
                 .with("aleatorio", json!(true)),
         ],
-    )?;
-    write_sheet(
-        &root.join("graficos-de-mapa/fundos/1"),
-        "sintetico/fundo",
-        1.0,
-        false,
-        &[AnimationBuilder::new("1", (0.0, 0.0), vec![background()]).with("numero", number(1))],
     )?;
 
     // maps

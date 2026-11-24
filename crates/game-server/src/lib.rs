@@ -8,6 +8,7 @@
 
 pub mod characters;
 pub mod dialogs;
+pub mod fight;
 pub mod maps;
 pub mod monsters;
 pub mod net;

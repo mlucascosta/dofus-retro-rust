@@ -12,8 +12,9 @@
 
 use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
+use crate::fight::{self, Fight};
 use crate::maps::{Exit, MapIndex};
-use crate::monsters::Monsters;
+use crate::monsters::{Monsters, GROUP_ID};
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use retro_game::grid::Grid;
@@ -97,6 +98,8 @@ pub struct Session {
     next_action: u32,
     /// Question on screen of the dialog with an NPC, None when no dialog is open.
     talk: Option<u32>,
+    /// Fight of the character with a monster group (placement and start), None outside a fight.
+    fight: Option<Fight>,
 }
 
 impl Session {
@@ -112,6 +115,7 @@ impl Session {
             pending: None,
             next_action: 1,
             talk: None,
+            fight: None,
         }
     }
 
@@ -170,6 +174,8 @@ impl Session {
                 self.talk = None;
                 Reply::default()
             }
+            ClientMessage::Place(cell) => self.place_fighter(cell),
+            ClientMessage::Ready(ready) => self.ready(ready),
             _ => Reply::default(),
         }
     }
@@ -290,7 +296,8 @@ impl Session {
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
-        changes.extend(world.monsters.on(map).iter().cloned().map(ActorChange::Enter));
+        let taken = world.presence.group_taken(map);
+        changes.extend(world.monsters.on(map).iter().filter(|_| !taken).cloned().map(ActorChange::Enter));
         let messages =
             vec![ServerMessage::MapActors(changes), ServerMessage::Stats(sheet(c)), ServerMessage::MapComplete];
         Reply { messages, close: false }
@@ -302,6 +309,9 @@ impl Session {
     /// stop a walk: the change of map comes on `GKK`.
     fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        if self.fight.is_some() {
+            return refused;
+        }
         let (Some(id), Some((_, from)), Some(grid), None) =
             (self.selected, self.place, self.grid.as_ref(), self.pending)
         else {
@@ -350,8 +360,64 @@ impl Session {
             if let Some(conn) = self.link {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
+            return self.meet_group(id, map, end, world);
         }
         Reply::default()
+    }
+
+    /// The walk ended on the cell of a monster group of the map or next to it: the fight starts. The character leaves
+    /// the map (the others there are told `GM|-`), the group leaves it too, and the answer is the join (`GJK`), the
+    /// placement cells (`GP`) and the fighters' cells (`GIC`). Nothing when the group is already in a fight, has no cell,
+    /// or the character is not next to it.
+    fn meet_group(&mut self, id: CharacterId, map: u32, end: i32, world: &mut World) -> Reply {
+        let nothing = Reply::default();
+        if world.presence.group_taken(map) {
+            return nothing;
+        }
+        let Some(group_cell) = world.monsters.on(map).first().and_then(|g| g.cell()).map(|c| i32::from(c.0)) else {
+            return nothing;
+        };
+        let Some(grid) = self.grid.as_ref() else {
+            return nothing;
+        };
+        let next_to = end == group_cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == group_cell);
+        if !next_to {
+            return nothing;
+        }
+        let blocked = |c: i32| {
+            c == group_cell
+                || world.maps.exit(map, c).is_some()
+                || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
+        };
+        let candidates = fight::placement_cells(grid, blocked);
+        let Some(fight) = Fight::new(grid, id.0, end, group_cell, world.monsters.members(map), &candidates) else {
+            return nothing;
+        };
+        let messages = vec![
+            ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)]),
+            fight.join(),
+            fight.places(),
+            fight.positions(),
+        ];
+        let conn = self.link;
+        if let Some(conn) = conn {
+            world.presence.leave(conn);
+        }
+        world.presence.take_group(conn, map);
+        self.fight = Some(fight);
+        Reply { messages, close: false }
+    }
+
+    /// `Gp<cell>`: the character picks its placement cell in its team (refused silently otherwise).
+    fn place_fighter(&mut self, cell: CellId) -> Reply {
+        let messages = self.fight.as_mut().and_then(|f| f.place(i32::from(cell.0))).into_iter().collect();
+        Reply { messages, close: false }
+    }
+
+    /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
+    fn ready(&mut self, ready: bool) -> Reply {
+        let messages = self.fight.as_mut().map_or_else(Vec::new, |f| f.set_ready(ready));
+        Reply { messages, close: false }
     }
 
     /// The walk ended on an exit: the character leaves its map (the others there are told `GM|-`) and the answer is the
@@ -706,6 +772,95 @@ mod tests {
             (npc.id(), npc.cell(), npc.kind()),
             (Some(-1), Some(CellId(250)), Some(retro_protocol::map::ActorKind::Npc))
         );
+    }
+
+    /// The synthetic map with a monster group on it (invented monsters 9001 and 9002); the character stands at `from`.
+    fn group_realm() -> (Realm, Grid, i32, i32) {
+        let (mut realm, grid, from) = walking();
+        let map = realm.start.0;
+        let table = crate::monsters::Table::parse(
+            "9001:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
+            &format!("{map}:3:3:-1:8:9001,1|9002,1\n"),
+        )
+        .unwrap();
+        realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
+        let group = realm.monsters.on(map)[0].cell().map(|c| i32::from(c.0)).unwrap();
+        (realm, grid, from, group)
+    }
+
+    /// Account, game and map of a linked connection (the content request is left to the caller).
+    fn log_in(realm: &mut Realm, conn: u64) -> Session {
+        let mut s = Session::linked(SERVER, conn);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        realm.handle(&mut s, "GC1");
+        s
+    }
+
+    #[test]
+    fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group() {
+        let (mut realm, grid, from, group) = group_realm();
+        let map = realm.start.0;
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let mut s1 = log_in(&mut realm, 1);
+        realm.handle(&mut s1, "GI");
+        let mut s2 = log_in(&mut realm, 2);
+        realm.handle(&mut s2, "GI");
+
+        let walk = realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages;
+        assert!(matches!(walk[0], ServerMessage::Movement { action: 1, .. }), "{walk:?}");
+        let fought = realm.handle(&mut s1, "GKK1").messages;
+        let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::FightCells(cells)] =
+            &fought[..]
+        else {
+            panic!("join, places and cells after the group leaves, got {fought:?}")
+        };
+        assert_eq!(gone, &vec![ActorChange::Leave(GROUP_ID)]);
+        assert_eq!((join.state, join.kind, join.time_ms), (2, 4, 45_000));
+        assert_eq!(cells.len(), 1 + realm.monsters.members(map).len(), "the character and the monsters");
+        assert_eq!(cells[0], (1, CellId(group as u16)));
+        assert!(realm.presence.group_taken(map));
+
+        // the other connection on the map sees the character and the group leave
+        let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+        assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(1)])), "{heard:?}");
+        assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)])), "{heard:?}");
+
+        // a character entering the map later gets no group
+        let mut s3 = log_in(&mut realm, 3);
+        let entered = realm.handle(&mut s3, "GI").messages;
+        let [ServerMessage::MapActors(changes), ..] = &entered[..] else { panic!("{entered:?}") };
+        assert!(!changes.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(GROUP_ID))));
+
+        // while in the fight: walking is refused, a cell of the other team or of a monster is refused, a cell of
+        // the own team is taken, and ready starts the turns once
+        assert_eq!(
+            realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages,
+            vec![ServerMessage::ActionRefused]
+        );
+        let own = join_places(&places.teams[0]);
+        assert_eq!(realm.handle(&mut s1, &format!("Gp{}", cells[1].1 .0)).messages, vec![]);
+        let mine = own.iter().copied().find(|c| *c != group).expect("a second cell of the team");
+        assert_eq!(
+            realm.handle(&mut s1, &format!("Gp{mine}")).messages,
+            vec![ServerMessage::FightCells(vec![(1, CellId(mine as u16))])]
+        );
+        let started = realm.handle(&mut s1, "GR1").messages;
+        assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 1 });
+        assert_eq!(started[2], ServerMessage::FightStarted);
+        let monsters = realm.monsters.members(map).len() as i64;
+        let order: Vec<i64> = std::iter::once(1).chain((0..monsters).map(|i| -2000 - i)).collect();
+        assert_eq!(started[3], ServerMessage::TurnOrder(order));
+        assert_eq!(started[5], ServerMessage::TurnStarted { id: 1, time_ms: 30_000 });
+        assert!(realm.handle(&mut s1, "GR1").messages.is_empty());
+    }
+
+    fn join_places(cells: &[CellId]) -> Vec<i32> {
+        cells.iter().map(|c| i32::from(c.0)).collect()
     }
 
     // Invented numbers: model 7001 talks (three questions), 7002 has no dialog, 7003 has a question not in the table.

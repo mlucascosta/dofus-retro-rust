@@ -299,6 +299,44 @@ mesmo grupo a cada carga, campos do ator, mapa sem monstro, mapa sem grade, linh
 Prova com o pacote real (volta 95, registro no store): mapa 25, casa de início 433; o grupo sai no servidor, mas o
 quadro lido não mostra a figura dele na tela (ver registro).
 
+### 4j. Luta contra um grupo: início e posicionamento (volta 99)
+
+Como o servidor de referência (the reference, só lido) começa uma luta contra um grupo de monstros, com palavras próprias:
+quando o andar do personagem termina e um grupo do mapa está ao alcance de atração, a luta é criada; o grupo sai do
+mapa (`GM|-` para todos), o personagem também sai para os outros, e ele recebe a entrada na luta, as casas de
+posicionamento dos dois times, as posições dos lutadores e a fase de posicionamento. Só quando o personagem fica
+pronto a luta começa (`GS`), com a ordem dos turnos e o primeiro turno.
+
+Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`, `presence.rs`):
+
+- **Gatilho**: o andar termina na casa do grupo ou numa casa vizinha dela (não o alcance de atração do the reference, que
+  não foi tabelado). Um andar que termina numa saída não luta: troca de mapa, como antes.
+- **Saída do grupo**: `GM|-` do grupo (`-1000`) para os outros do mapa e para o próprio personagem, pela resposta; o
+  grupo não volta a aparecer nesse mapa (sem reaparecimento ainda; a luta não termina aqui). O personagem sai do mapa
+  para os outros (`GM|-` dele) e não recebe mais o grupo quando entra no mapa (`GI`).
+- **Mensagens de entrada**: `GJK2|1|0|0|45000|4` (fase de posicionamento, botão de cancelar, sem duelo, sem
+  espectador, 45 s, luta contra monstros); `GP` com as casas dos dois times e o time do personagem (0); `GIC` com a
+  casa de cada lutador (o personagem e os monstros).
+- **Casas de posicionamento (nossas)**: o pacote não traz casas de luta. Time 0: a casa do personagem e as 6 casas
+  livres mais perto dela. Time 1: as 7 casas livres mais perto da casa do grupo, sem repetir as do time 0. Casa livre:
+  ativa, andável, fora da borda, sem saída e sem PNJ. Sem sorteio: a casa é a mesma em toda volta.
+- **Lutadores (nossos)**: o personagem com 50 de vida, 6 PA e 3 PM; cada monstro com 20 de vida mais 10 por nível do
+  grau, 6 PA e 3 PM (a tabela `monstros.txt` não traz vida, PA nem PM). Monstros com ids negativos a partir de `-2000`.
+  A tabela do grupo traz o monstro, o grau e o nível (`Monsters::members`).
+- **Posicionamento**: `Gp<casa>` só na fase de posicionamento, numa casa do time do personagem e livre; qualquer outra
+  coisa não tem resposta. Responde `GIC` com a nova casa.
+- **Pronto**: `GR1` marca o personagem como pronto e, nessa mesma volta, começa a luta: `GR1<id>`, `GIC`, `GS`, a ordem
+  dos turnos (`GTL`, o personagem primeiro, depois os monstros pela ordem do grupo), o estado dos lutadores (`GTM`,
+  vida, PA, PM e casa) e o começo do primeiro turno (`GTS`, 30 s, nosso). `GR0` antes do início só desmarca. Depois do
+  início, nada responde a `GR`, `Gp` nem `GA` (andar é recusado com `GA;0`).
+- **Fora desta volta**: turnos, feitiços, passar o turno, morte, fim (`GE`), ganhos e reaparecimento do grupo; a
+  luta fica aberta no servidor até lá.
+
+Testes: `fight.rs` (casas, vida dos monstros, sem grupo ou sem casa, troca de casa, pronto uma vez só) e
+`session.rs` (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: o outro jogador do mapa
+recebe a saída do personagem e do grupo; quem entra depois não vê o grupo; andar e casa de monstro recusados na luta;
+`GR1` com `GTL` e `GTS`). Teste de sockets e prova com o pacote real: não feitos nesta volta.
+
 ## 5. Testes
 
 - Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria

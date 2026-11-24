@@ -43,6 +43,9 @@ têm campo conhecido; a célula guarda os 10 valores brutos.
 
 ## 4. Geometria
 
+O mapa é desenhado na origem (0, 0) da área de jogo, **sem centrar**: as células ocupam 0 a 742 × 0 a 432 e as meias-casas
+da borda de cima e da esquerda são cortadas pela janela, como no cliente original (volta 98; a volta 97 tinha centrado).
+
 - Linhas alternadas: a primeira com `largura` células, a segunda com `largura - 1` (deslocada meia célula), e assim
   por diante. O número de células costuma ser `largura × altura + (largura − 1) × (altura − 1)` (479 em 15×17),
   mas há mapas com outro total: use o que o texto traz.
