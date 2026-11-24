@@ -3,9 +3,11 @@
 //!
 //! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
 //!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR]
-//!                [--spells DIR] [--start MAP:CELL] [--items FILE] [--give PERSONAGEM:MODELO:QUANTIDADE]...`
+//!                [--spells DIR] [--start MAP:CELL] [--items FILE] [--shops FILE]
+//!                [--give PERSONAGEM:MODELO:QUANTIDADE]...`
 //! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
-//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--start`, `--items` and `--give` are the same as in `game-server`.
+//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--start`, `--items`, `--shops` and `--give` are the same as in
+//! `game-server`.
 
 use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared as GameShared};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
@@ -31,6 +33,7 @@ struct Args {
     spells: Option<PathBuf>,
     start: (u32, i32),
     items: Option<PathBuf>,
+    shops: Option<PathBuf>,
     gives: Vec<String>,
 }
 
@@ -49,6 +52,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         monsters: None,
         spells: None,
         items: None,
+        shops: None,
         gives: Vec::new(),
         start: game_server::DEFAULT_START,
     };
@@ -77,6 +81,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--monsters" => args.monsters = Some(value()?.into()),
             "--spells" => args.spells = Some(value()?.into()),
             "--items" => args.items = Some(value()?.into()),
+            "--shops" => args.shops = Some(value()?.into()),
             "--give" => args.gives.push(value()?),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
@@ -105,6 +110,7 @@ fn main() {
     let dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
     let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
     let spells = game_server::spells::load(args.spells.as_deref()).unwrap_or_else(|m| fail(m));
+    let shops = game_server::Shops::load(args.shops.as_deref()).unwrap_or_else(|m| fail(m));
     let levels = game_server::Levels::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
     let (items, inventories) = inventories::start(&args.characters, &characters, args.items.as_deref(), &args.gives)
         .unwrap_or_else(|m| fail(m));
@@ -131,6 +137,7 @@ fn main() {
     game.levels = levels;
     game.start = args.start;
     game.items = items;
+    game.shops = shops;
     game.inventories = std::sync::Mutex::new(inventories);
     let game = Arc::new(game);
     std::thread::spawn(move || login_server::serve(login_listener, login));

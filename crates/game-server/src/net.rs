@@ -44,6 +44,8 @@ pub struct Shared {
     pub monsters: Monsters,
     /// Dialogs with the NPCs (read-only once the server runs).
     pub dialogs: Dialogs,
+    /// Items each NPC model sells (read-only once the server runs; empty without a file).
+    pub shops: crate::shops::Shops,
     /// Item models (read-only once the server runs; empty without a file).
     pub items: crate::items::ItemTable,
     /// Objects the characters carry (written to their file when they change).
@@ -70,6 +72,7 @@ impl Shared {
             npcs: Npcs::default(),
             monsters: Monsters::default(),
             dialogs: Dialogs::default(),
+            shops: crate::shops::Shops::default(),
             items: crate::items::ItemTable::default(),
             inventories: Mutex::new(crate::inventories::Inventories::default()),
             spells: crate::spells::Spells::default(),
@@ -146,6 +149,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             monsters: &shared.monsters,
                             now: now_secs(),
                             dialogs: &shared.dialogs,
+                            shops: &shared.shops,
                             spells: &shared.spells,
                             levels: &shared.levels,
                             start: shared.start,

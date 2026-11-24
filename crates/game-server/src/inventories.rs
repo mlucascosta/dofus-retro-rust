@@ -116,6 +116,18 @@ impl Inventories {
         last
     }
 
+    /// Takes `quantity` of the object `id` of `owner` out of the bag: the object goes when none is left. Returns what is
+    /// left (0 when it went), None when the owner has no such object.
+    pub fn take(&mut self, owner: &str, id: u32, quantity: u32) -> Option<u32> {
+        let k = self.objects.iter().position(|o| o.owner == owner && o.item.id == id)?;
+        if quantity >= self.objects[k].item.quantity {
+            self.objects.remove(k);
+            return Some(0);
+        }
+        self.objects[k].item.quantity -= quantity;
+        Some(self.objects[k].item.quantity)
+    }
+
     /// The ids of the objects of `owner` worn at `position`.
     pub fn worn_at(&self, owner: &str, position: u8) -> Vec<u32> {
         self.objects

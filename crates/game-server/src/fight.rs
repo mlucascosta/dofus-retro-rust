@@ -1053,6 +1053,14 @@ mod tests {
     }
 
     #[test]
+    fn the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn() {
+        let worn = Hero { life: 50, max_life: 50, ap: 9, mp: 5, prospecting: 100 };
+        let fight = Fight::new(&grid(), 1, 200, 150, worn, &members(), &cells()).unwrap();
+        let me = fight.fighters.iter().find(|f| f.id == 1).unwrap();
+        assert_eq!((me.max_ap, me.max_mp), (9, 5), "the turn starts with the sheet's AP and MP");
+    }
+
+    #[test]
     fn the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop() {
         use crate::monsters::DropRule;
         // Invented item 9103 with a ceil of 150: out of reach of the base prospection (100), in reach with 160.

@@ -523,3 +523,88 @@ fn inventory_window_opens_and_the_bag_item_is_worn() {
     assert!(app.ui.window_is(retro_game::windows::Kind::Inventory), "the inventory window is open");
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn shop_goal_opens_the_npc_shop_and_buys_one_unit() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-loja-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    // the synthetic merchant is NPC 2 (it sells the hat, model 100, for ten kamas)
+    let mut script = Script::new(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }]);
+    script.step_limit_ms = 6000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert_eq!(sent(&srv, "ER"), ["jogo:ER0|-2"], "the menu's buy/sell asked for the shop");
+    assert_eq!(sent(&srv, "EB"), ["jogo:EB100|1"], "one unit asked, once");
+    let kamas = app.game.stats.as_ref().and_then(|s| s.kamas()).unwrap();
+    assert_eq!(kamas, 90, "the hat cost ten kamas");
+    // the fake bag holds one of the model already: the purchase makes two
+    assert_eq!(carried(&app, 100), 2);
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn shop_goal_sells_one_unit_and_closes_the_shop() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-venda-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let mut script =
+        Script::new(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }, Goal::Sell { model: 100 }, Goal::Close]);
+    script.step_limit_ms = 6000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert_eq!(sent(&srv, "EB"), ["jogo:EB100|1"], "one unit bought, once");
+    assert_eq!(sent(&srv, "ES").len(), 1, "one unit sold, once");
+    assert_eq!(sent(&srv, "EV"), ["jogo:EV"], "the shop left once");
+    assert!(app.game.shop.is_none(), "the shop is gone");
+    // the fake takes ten kamas for the hat and pays one kama per unit sold (the real server pays a tenth of the price)
+    let kamas = app.game.stats.as_ref().and_then(|s| s.kamas()).unwrap();
+    assert_eq!(kamas, 91, "ten kamas spent, one kama earned");
+    // the fake bag held one of the model already: the purchase made two, the sale takes one back
+    assert_eq!(carried(&app, 100), 1);
+    let _ = std::fs::remove_dir_all(&pack);
+}

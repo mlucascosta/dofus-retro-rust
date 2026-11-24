@@ -332,6 +332,10 @@ impl Characters {
         self.0.iter().find(|c| c.id == id)
     }
 
+    pub fn get_mut(&mut self, id: CharacterId) -> Option<&mut Character> {
+        self.0.iter_mut().find(|c| c.id == id)
+    }
+
     /// The character called `name` (names do not differ by case).
     pub fn named(&self, name: &str) -> Option<&Character> {
         self.0.iter().find(|c| c.name.eq_ignore_ascii_case(name))

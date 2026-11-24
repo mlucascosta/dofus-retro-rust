@@ -20,11 +20,12 @@ use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
+use crate::shops::Shops;
 use crate::spells::Spells;
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::inventory::CarriedItem;
+use retro_protocol::inventory::{CarriedItem, ShopOffer};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -50,6 +51,8 @@ pub struct World<'a> {
     pub now: u64,
     /// Dialogs with the NPCs: the first question of each model and the answers of each question.
     pub dialogs: &'a Dialogs,
+    /// Items each NPC model sells (prices come from the item table).
+    pub shops: &'a Shops,
     /// Spell tables and the starting spells of the classes.
     pub spells: &'a Spells,
     /// Experience each level needs (empty without a table: the level then stays).
@@ -111,6 +114,16 @@ fn chat_text(text: &str) -> Option<String> {
 }
 
 /// `DQ` of a question of the dialog table: its parameters and the answers it offers. None for a question not in the table.
+/// Writes the objects and the characters after a purchase or a sale; a write that fails is printed, the answer stays.
+fn save_shop(world: &World) {
+    if let Err(message) = world.inventories.save() {
+        eprintln!("game-server: {message}");
+    }
+    if let Err(error) = world.characters.save_places(world.places) {
+        eprintln!("game-server: {error}");
+    }
+}
+
 fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
     let q = dialogs.question(question)?;
     Some(ServerMessage::DialogQuestion { question, params: q.params.clone(), answers: q.answers.clone() })
@@ -144,6 +157,8 @@ pub struct Session {
     next_action: u32,
     /// Question on screen of the dialog with an NPC, None when no dialog is open.
     talk: Option<u32>,
+    /// NPC model whose shop is open (its items are the offers), None outside a shop.
+    shop: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
     fight: Option<Fight>,
     /// Map and group id of the group of `fight`, to bring it back when the fight is lost.
@@ -163,6 +178,7 @@ impl Session {
             pending: None,
             next_action: 1,
             talk: None,
+            shop: None,
             fight: None,
             fight_group: None,
         }
@@ -228,6 +244,10 @@ impl Session {
             ClientMessage::Ready(ready) => self.ready(ready),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
+            ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
+            ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
+            ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
+            ClientMessage::ExchangeLeave => self.shop_leave(),
             _ => Reply::default(),
         }
     }
@@ -659,6 +679,143 @@ impl Session {
         Reply { messages: vec![message], close: false }
     }
 
+    /// `ER0|<actor>`: opens the shop of the NPC with this actor number. The NPC must be on the map of the character, its
+    /// model must sell an item the item table prices, and no dialog or fight may be on; otherwise refused (`ERE`).
+    /// Opened: `ECK0|<actor>`, then the offers (`EL`), each one at the price of the table.
+    fn shop_open(&mut self, actor: i64, world: &World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ExchangeRefused("E".into())], close: false };
+        let Some((map, _)) = self.place else {
+            return refused;
+        };
+        if self.selected.is_none() || self.fight.is_some() || self.talk.is_some() || self.shop.is_some() {
+            return refused;
+        }
+        let model = world
+            .npcs
+            .on(map)
+            .iter()
+            .find(|npc| npc.id() == Some(actor))
+            .and_then(|npc| npc.name().parse::<u32>().ok());
+        let Some(model) = model else {
+            return refused;
+        };
+        let offers: Vec<ShopOffer> = world
+            .shops
+            .items(model)
+            .iter()
+            .filter_map(|&item| {
+                let price = world.items.get(item)?.price;
+                Some(ShopOffer {
+                    model: item,
+                    effects: String::new(),
+                    currency: None,
+                    price: i64::from(price),
+                    rest: ";".into(),
+                })
+            })
+            .collect();
+        if offers.is_empty() {
+            return refused;
+        }
+        self.shop = Some(model);
+        Reply {
+            messages: vec![
+                ServerMessage::ExchangeStarted { kind: 0, target: Some(actor) },
+                ServerMessage::ShopOffers(offers),
+            ],
+            close: false,
+        }
+    }
+
+    /// `EB<model>|<quantity>`: buys from the open shop an item it sells, at the price of the table times the quantity. The
+    /// kamas must cover it; otherwise refused (`EBE`). Bought: the object goes to the bag (`OAKO`), the sheet, `EBK`.
+    fn shop_buy(&mut self, model: u32, quantity: u32, world: &mut World) -> Reply {
+        let Some(npc) = self.shop else {
+            return Reply::default();
+        };
+        let refused = Reply { messages: vec![ServerMessage::BuyRefused], close: false };
+        let Some(id) = self.selected else {
+            return refused;
+        };
+        let unit = world.items.get(model).map(|m| u64::from(m.price));
+        let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
+        let sold_here = world.shops.items(npc).contains(&model);
+        let (Some(total), true, true) = (total, sold_here, quantity > 0) else {
+            return refused;
+        };
+        let Some(c) = world.characters.get_mut(id) else {
+            return refused;
+        };
+        if c.kamas < total {
+            return refused;
+        }
+        c.kamas -= total;
+        let owner = c.name.clone();
+        let object = world.inventories.add(&owner, model, quantity, "");
+        let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) else {
+            return refused;
+        };
+        let mut messages = vec![ServerMessage::ItemsAdded(vec![item])];
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+        }
+        messages.push(ServerMessage::BuyAccepted);
+        save_shop(world);
+        Reply { messages, close: false }
+    }
+
+    /// `ES<item>|<quantity>`: sells to the open shop an object of the bag that is not worn. Each unit gives the price of
+    /// its model in the table divided by ten. Refused (`ESE`) when the object is not in the bag, its model has no price,
+    /// or the quantity is none. Sold: the object goes or loses the units (`OR` or `OQ`), the sheet, `ESK`.
+    fn shop_sell(&mut self, item: u32, quantity: u32, world: &mut World) -> Reply {
+        if self.shop.is_none() {
+            return Reply::default();
+        }
+        let refused = Reply { messages: vec![ServerMessage::SellRefused], close: false };
+        let Some(id) = self.selected else {
+            return refused;
+        };
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return refused;
+        };
+        let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == item && i.position.is_none())
+        else {
+            return refused;
+        };
+        let Some(unit) = world.items.get(object.model).map(|m| u64::from(m.price) / 10) else {
+            return refused;
+        };
+        let sold = quantity.min(object.quantity);
+        if sold == 0 {
+            return refused;
+        }
+        let Some(left) = world.inventories.take(&owner, item, sold) else {
+            return refused;
+        };
+        let mut messages = vec![if left == 0 {
+            ServerMessage::ItemRemoved(item)
+        } else {
+            ServerMessage::ItemQuantity { id: item, quantity: left }
+        }];
+        if let Some(c) = world.characters.get_mut(id) {
+            c.kamas = c.kamas.saturating_add(unit * u64::from(sold));
+        }
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+        }
+        messages.push(ServerMessage::SellAccepted);
+        save_shop(world);
+        Reply { messages, close: false }
+    }
+
+    /// `EV`: leaves the open shop (`EV` back, with nothing after it). Without a shop open nothing is written.
+    fn shop_leave(&mut self) -> Reply {
+        if self.shop.take().is_none() {
+            return Reply::default();
+        }
+        Reply { messages: vec![ServerMessage::ExchangeEnded(String::new())], close: false }
+    }
+
     /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
     /// a first question in the table, and no other dialog may be open; otherwise the dialog is refused (`DCE`). Opened:
     /// `DCK<actor>`, then the first question (`DQ`).
@@ -872,6 +1029,7 @@ mod tests {
         npcs: Npcs,
         monsters: Monsters,
         dialogs: Dialogs,
+        shops: Shops,
         spells: Spells,
         places: Places,
         presence: Presence,
@@ -893,6 +1051,7 @@ mod tests {
                 npcs: Npcs::default(),
                 monsters: Monsters::default(),
                 dialogs: Dialogs::default(),
+                shops: Shops::default(),
                 spells: Spells::default(),
                 levels: Levels::default(),
                 places: Places::default(),
@@ -914,6 +1073,7 @@ mod tests {
                 monsters: &self.monsters,
                 now: self.now,
                 dialogs: &self.dialogs,
+                shops: &self.shops,
                 spells: &self.spells,
                 levels: &self.levels,
                 start: self.start,
@@ -1304,6 +1464,112 @@ mod tests {
         realm.dialogs = Dialogs::parse(DIALOGS).unwrap();
         let s = enter(&mut realm);
         (realm, s)
+    }
+
+    /// The NPC -1 of `talking` is the model 7001, which sells 9101 (40 kamas), 9102 (100) and 9103 (no line in the item table: no price).
+    /// Arco has `kamas` kamas.
+    fn shop_realm(kamas: u64) -> (Realm, Session) {
+        let (mut realm, s) = talking();
+        realm.shops = Shops::parse("7001:9101,9102,9103\n").unwrap();
+        realm.items = ItemTable::parse("9101:10:1:1:40::\n9102:10:1:1:100::\n").unwrap();
+        let id = realm.characters.named("Arco").unwrap().id;
+        realm.characters.get_mut(id).unwrap().kamas = kamas;
+        (realm, s)
+    }
+
+    fn offer(model: u32, price: i64) -> ShopOffer {
+        ShopOffer { model, effects: String::new(), currency: None, price, rest: ";".into() }
+    }
+
+    #[test]
+    fn shop_opens_with_the_priced_offers_and_other_npcs_or_a_shop_already_open_are_refused() {
+        let (mut realm, mut s) = shop_realm(0);
+        assert_eq!(
+            realm.handle(&mut s, "ER0|-1").messages,
+            vec![
+                ServerMessage::ExchangeStarted { kind: 0, target: Some(-1) },
+                ServerMessage::ShopOffers(vec![offer(9101, 40), offer(9102, 100)]),
+            ]
+        );
+        assert_eq!(
+            realm.handle(&mut s, "ER0|-1").messages,
+            vec![ServerMessage::ExchangeRefused("E".into())],
+            "one shop"
+        );
+        assert_eq!(realm.handle(&mut s, "EV").messages, vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert_eq!(
+            realm.handle(&mut s, "ER0|-2").messages,
+            vec![ServerMessage::ExchangeRefused("E".into())],
+            "no shop"
+        );
+        assert_eq!(realm.handle(&mut s, "EV"), Reply::default(), "nothing open, nothing written");
+    }
+
+    #[test]
+    fn buying_takes_the_price_and_refuses_without_kamas_or_an_offer() {
+        let (mut realm, mut s) = shop_realm(130);
+        realm.handle(&mut s, "ER0|-1");
+        let bought = realm.handle(&mut s, "EB9101|1").messages;
+        assert!(
+            matches!(&bought[..], [ServerMessage::ItemsAdded(v), ServerMessage::Stats(_), ServerMessage::BuyAccepted]
+                if v.len() == 1 && v[0].model == 9101 && v[0].quantity == 1 && v[0].position.is_none()),
+            "{bought:?}"
+        );
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 90);
+        assert_eq!(
+            realm.handle(&mut s, "EB9102|1").messages,
+            vec![ServerMessage::BuyRefused],
+            "90 kamas, 100 needed at 1"
+        );
+        assert_eq!(realm.handle(&mut s, "EB9102|2").messages, vec![ServerMessage::BuyRefused], "two cost 200");
+        assert_eq!(realm.handle(&mut s, "EB9103|1").messages, vec![ServerMessage::BuyRefused], "no price");
+        assert_eq!(realm.handle(&mut s, "EB9101|0").messages, vec![ServerMessage::BuyRefused], "no quantity");
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 90, "refusals take nothing");
+        assert_eq!(realm.inventories.of("Arco").len(), 1);
+    }
+
+    #[test]
+    fn a_character_without_kamas_cannot_buy() {
+        let (mut realm, mut s) = shop_realm(39);
+        realm.handle(&mut s, "ER0|-1");
+        assert_eq!(realm.handle(&mut s, "EB9101|1").messages, vec![ServerMessage::BuyRefused]);
+        assert!(realm.inventories.of("Arco").is_empty());
+    }
+
+    #[test]
+    fn selling_gives_a_tenth_of_the_price_and_takes_the_object_out_of_the_bag() {
+        let (mut realm, mut s) = shop_realm(0);
+        realm.handle(&mut s, "ER0|-1");
+        let id = realm.inventories.give("Arco", 9101, 3, "");
+        assert_eq!(
+            realm.handle(&mut s, &format!("ES{id}|2")).messages,
+            vec![
+                ServerMessage::ItemQuantity { id, quantity: 1 },
+                ServerMessage::Stats(match realm.characters.named("Arco") {
+                    Some(c) => sheet(c, &Bonus::default()),
+                    None => panic!("Arco"),
+                }),
+                ServerMessage::SellAccepted,
+            ]
+        );
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 8, "2 units at 40 / 10");
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|5")).messages.last(), Some(&ServerMessage::SellAccepted));
+        assert!(realm.inventories.of("Arco").is_empty(), "the last unit leaves the bag");
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 12, "1 unit more at 4");
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|1")).messages, vec![ServerMessage::SellRefused], "gone");
+        assert_eq!(realm.handle(&mut s, "ES9999|1").messages, vec![ServerMessage::SellRefused], "not in the bag");
+    }
+
+    #[test]
+    fn a_worn_object_and_a_quantity_of_none_are_not_sold() {
+        let (mut realm, mut s) = shop_realm(0);
+        realm.handle(&mut s, "ER0|-1");
+        let id = realm.inventories.give("Arco", 9101, 1, "");
+        realm.inventories.set_position("Arco", id, Some(1));
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|1")).messages, vec![ServerMessage::SellRefused], "worn");
+        realm.inventories.set_position("Arco", id, None);
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|0")).messages, vec![ServerMessage::SellRefused], "none");
+        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 0);
     }
 
     #[test]

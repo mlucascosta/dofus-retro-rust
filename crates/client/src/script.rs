@@ -131,6 +131,17 @@ pub enum Goal {
     Equip { model: u32, position: u8 },
     /// Clicks the inventory button of the game bar (a try every 2 s); done when the inventory window is open.
     Inventory,
+    /// Opens the shop of the NPC of this model: clicks the NPC, then its "buy/sell" action of the menu (a try every
+    /// 2 s); done when the shop is open.
+    Shop { npc: u32 },
+    /// Buys one unit of the shop offer of this model, once the shop is open (asked once); done when the bag holds
+    /// one more of it.
+    Buy { model: u32 },
+    /// Sells one unit of a bag item of this model, once the shop is open (asked once); done when the bag holds one
+    /// less of it.
+    Sell { model: u32 },
+    /// Closes the shop (asked once: an exchange leave); done when the shop is gone.
+    Close,
     /// Asks once to add this character as a friend.
     Friend(String),
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
@@ -182,6 +193,12 @@ pub struct Script {
     turn_tries: std::collections::BTreeMap<u32, u32>,
     /// The fight going on was started on a group with the hunted monster.
     on_target: bool,
+    /// What the bag held of the model of a [`Goal::Buy`] when it was asked for (asked once).
+    bought_base: Option<u32>,
+    /// What the bag held of the model of a [`Goal::Sell`] when it was asked for (asked once), and whether the
+    /// shop was already asked to close.
+    sold_base: Option<u32>,
+    close_asked: bool,
     /// Longest a step may take.
     pub step_limit_ms: u64,
     /// What happened, one line per event, in Portuguese for the report.
@@ -497,6 +514,9 @@ impl Script {
             turn_seen: 0,
             turn_tries: std::collections::BTreeMap::new(),
             on_target: false,
+            bought_base: None,
+            sold_base: None,
+            close_asked: false,
             step_limit_ms: 30_000,
             log: Vec::new(),
         }
@@ -523,7 +543,7 @@ impl Script {
     }
 
     /// Whether the goal is reached now.
-    fn reached(goal: &Goal, app: &App) -> bool {
+    fn reached(&self, goal: &Goal, app: &App) -> bool {
         let me = app.game.own_actor();
         match goal {
             Goal::Exit { to, .. } => Self::map_of(app) == Some(*to) && me.is_some(),
@@ -543,6 +563,10 @@ impl Script {
                 app.game.items.values().any(|i| i.model == *model && i.position == Some(*position))
             }
             Goal::Inventory => app.ui.window_is(retro_game::windows::Kind::Inventory),
+            Goal::Shop { .. } => app.game.shop.is_some(),
+            Goal::Buy { model } => self.bought_base.is_some_and(|base| carried(app, *model) > base),
+            Goal::Sell { model } => self.sold_base.is_some_and(|base| carried(app, *model) < base),
+            Goal::Close => app.game.shop.is_none(),
         }
     }
 
@@ -653,6 +677,66 @@ impl Script {
                 let (x, y) = app.ui.game_widget_centre(retro_game::ui::Role::OpenInventory)?;
                 app.event(Event::Click { x, y });
                 Some("clica no botão do inventário".into())
+            }
+            Goal::Shop { npc } => {
+                if app.game.shop.is_some() {
+                    return None;
+                }
+                let (id, cell) = app
+                    .game
+                    .actors
+                    .values()
+                    .find(|a| a.kind == Some(ActorKind::Npc) && a.name.parse::<u32>().ok() == Some(*npc))
+                    .map(|a| (a.id, a.cell))?;
+                // the menu of this NPC is open: its "buy/sell" action asks for the shop (a click elsewhere would close it)
+                if app.game.npc_menu.as_ref().is_some_and(|m| m.npc == id) {
+                    app.frame();
+                    let w = app
+                        .ui
+                        .menu_boxes
+                        .borrow()
+                        .iter()
+                        .find(|(a, _)| *a == retro_game::dialog::action::BUY_SELL)
+                        .map(|(_, w)| *w)?;
+                    app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
+                    return Some(format!("escolhe comprar/vender do NPC {npc}"));
+                }
+                if !idle {
+                    return None;
+                }
+                Self::click_cell(app, cell);
+                Some(format!("clique no NPC {npc} (casa {cell}): abre o menu"))
+            }
+            Goal::Buy { model } => {
+                // asked once: the answer comes in the bag (judged in `reached`)
+                if self.bought_base.is_some() {
+                    return None;
+                }
+                let shop = app.game.shop.as_ref()?;
+                if !shop.offers.iter().any(|o| o.model == *model) {
+                    return None;
+                }
+                self.bought_base = Some(carried(app, *model));
+                app.buy_one(*model);
+                Some(format!("compra 1 unidade do modelo {model}"))
+            }
+            Goal::Sell { model } => {
+                // asked once: the answer comes in the bag (judged in `reached`)
+                if self.sold_base.is_some() || app.game.shop.is_none() {
+                    return None;
+                }
+                let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
+                self.sold_base = Some(carried(app, *model));
+                app.sell_one(id);
+                Some(format!("vende 1 unidade do item {id} (modelo {model})"))
+            }
+            Goal::Close => {
+                if self.close_asked || app.game.shop.is_none() {
+                    return None;
+                }
+                self.close_asked = true;
+                app.leave_exchange();
+                Some("fecha a loja (EV)".into())
             }
             Goal::Leave => {
                 app.game.dialog.as_ref()?;
@@ -903,9 +987,9 @@ impl Script {
             }
         }
         // an answer counts only once it was clicked (no dialog at all is not an answer given)
-        let answered =
-            !matches!(goal, Goal::Answer { .. } | Goal::Console(_) | Goal::Friend(_)) || self.last_try_ms.is_some();
-        if answered && Self::reached(&goal, app) {
+        let answered = !matches!(goal, Goal::Answer { .. } | Goal::Console(_) | Goal::Friend(_) | Goal::Buy { .. })
+            || self.last_try_ms.is_some();
+        if answered && self.reached(&goal, app) {
             self.log.push(format!("ok   {goal:?} em {} ms", now_ms - started));
             self.at += 1;
             self.started_ms = None;
@@ -972,13 +1056,23 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
-/// `inventario` and `vestir:MODELO:POSICAO`, joined by `+` to run in this order (the `--script` of a run that proves
-/// the inventory: open the window, then wear the item of the model at the position, spec 17 §3).
+/// `inventario`, `vestir:MODELO:POSICAO`, `loja:MODELO_NPC`, `comprar:MODELO_ITEM`, `vender:MODELO_ITEM` and `fechar`,
+/// joined by `+` to run in this order (the `--script` of a run that proves the inventory: open the window, then wear
+/// the item of the model at the position, spec 17 §3; or the shop: open the NPC's shop, buy one unit of an offer,
+/// sell one unit of a bag item and close the shop, spec 41 §4t).
 pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
-    let bad = || format!("roteiro de inventário: use inventario ou vestir:MODELO:POSICAO, juntos com + ({spec})");
+    let bad = || {
+        format!(
+            "roteiro de inventário ou loja: use inventario, vestir:MODELO:POSICAO, loja:MODELO_NPC, comprar:MODELO_ITEM, vender:MODELO_ITEM ou fechar, juntos com + ({spec})"
+        )
+    };
     spec.split('+')
         .map(|part| match part.split(':').collect::<Vec<_>>().as_slice() {
             ["inventario"] => Ok(Goal::Inventory),
+            ["loja", npc] => Ok(Goal::Shop { npc: npc.parse::<u32>().map_err(|_| bad())? }),
+            ["comprar", model] => Ok(Goal::Buy { model: model.parse::<u32>().map_err(|_| bad())? }),
+            ["vender", model] => Ok(Goal::Sell { model: model.parse::<u32>().map_err(|_| bad())? }),
+            ["fechar"] => Ok(Goal::Close),
             ["vestir", model, position] => {
                 let model = model.parse::<u32>().map_err(|_| bad())?;
                 let position = position.parse::<u8>().ok().filter(|p| *p <= 15).ok_or_else(bad)?;
@@ -992,6 +1086,22 @@ pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shop_script_opens_the_npc_shop_and_buys_one() {
+        assert_eq!(item_script("loja:2+comprar:100"), Ok(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }]));
+        assert!(item_script("comprar:x").is_err());
+    }
+
+    #[test]
+    fn shop_script_sells_one_and_closes() {
+        assert_eq!(
+            item_script("loja:2+comprar:100+vender:100+fechar"),
+            Ok(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }, Goal::Sell { model: 100 }, Goal::Close])
+        );
+        assert!(item_script("vender:x").is_err());
+        assert!(item_script("fechar:1").is_err());
+    }
 
     #[test]
     fn item_script_reads_the_inventory_and_the_wear_steps() {

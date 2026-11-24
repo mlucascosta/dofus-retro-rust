@@ -230,7 +230,16 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            Some(other) if other.split('+').all(|p| p == "inventario" || p.starts_with("vestir:")) => {
+            Some(other)
+                if other.split('+').all(|p| {
+                    p == "inventario"
+                        || p == "fechar"
+                        || p.starts_with("vestir:")
+                        || p.starts_with("loja:")
+                        || p.starts_with("comprar:")
+                        || p.starts_with("vender:")
+                }) =>
+            {
                 match client::script::item_script(other) {
                     Ok(goals) => Some(client::script::Script::new(goals)),
                     Err(message) => {

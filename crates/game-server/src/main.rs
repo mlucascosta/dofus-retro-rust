@@ -6,7 +6,8 @@
 //! `--pack` is the data pack (its `mapas` folder gives the date of each map); `--map-keys` gives the keys (outside the
 //! repository, `map:key` per line); `--exits` gives the exits between maps (outside the repository, see `maps::parse_exits`);
 //! `--npcs` gives the NPCs of the maps (outside the repository, see `npcs`); the NPCs of a map outside the pack are left out.
-//! `--dialogs` gives the dialogs with the NPCs (outside the repository, see `dialogs`).
+//! `--dialogs` gives the dialogs with the NPCs (outside the repository, see `dialogs`); `--shops` the items the NPCs sell
+//! (see `shops`).
 //! `--monsters` gives the monster groups of the maps (outside the repository, a directory with `monstros.txt` and
 //! `grupos-mapas.txt`, see `monsters`): one group per map of the pack that has candidates.
 //! `--start` is the place of a character whose line has none.
@@ -15,7 +16,7 @@
 //! `--give PERSONAGEM:MODELO:QUANTIDADE` (repeatable) puts an object in the bag of a character when the server starts,
 //! for tests only: the model must be in the `--items` table, and the object is written to the inventory file.
 
-use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared};
+use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared, Shops};
 use retro_protocol::ids::ServerId;
 use server_common::new_shared_tickets;
 use std::net::TcpListener;
@@ -31,6 +32,7 @@ struct Args {
     exits: Option<PathBuf>,
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
+    shops: Option<PathBuf>,
     monsters: Option<PathBuf>,
     start: (u32, i32),
     items: Option<PathBuf>,
@@ -47,6 +49,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         exits: None,
         npcs: None,
         dialogs: None,
+        shops: None,
         monsters: None,
         start: game_server::DEFAULT_START,
         items: None,
@@ -67,6 +70,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--exits" => args.exits = Some(value()?.into()),
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
+            "--shops" => args.shops = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             "--items" => args.items = Some(value()?.into()),
@@ -122,6 +126,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let shops = match Shops::load(args.shops.as_deref()) {
+        Ok(shops) => shops,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
     let dialogs = match Dialogs::load(args.dialogs.as_deref()) {
         Ok(dialogs) => dialogs,
         Err(message) => {
@@ -166,6 +177,8 @@ fn main() {
     shared.npcs = npcs;
     println!("game-server: {} dialogs of NPC models, {} questions", dialogs.models(), dialogs.questions());
     shared.dialogs = dialogs;
+    println!("game-server: {} NPC models with a shop", shops.len());
+    shared.shops = shops;
     println!("game-server: {} monster groups of {} candidate maps", monsters.len(), table.maps.len());
     shared.monsters = monsters;
     println!("game-server: {} item models, {} objects in the inventory file", items.len(), inventories.len());

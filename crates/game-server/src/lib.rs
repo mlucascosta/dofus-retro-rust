@@ -18,6 +18,7 @@ pub mod net;
 pub mod npcs;
 pub mod presence;
 pub mod session;
+pub mod shops;
 pub mod spells;
 
 pub use characters::{Character, Characters};
@@ -31,4 +32,5 @@ pub use net::{serve, Shared};
 pub use npcs::Npcs;
 pub use presence::Presence;
 pub use session::{Reply, Session, World};
+pub use shops::Shops;
 pub use spells::Spells;

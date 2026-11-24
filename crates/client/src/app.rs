@@ -188,6 +188,21 @@ impl App {
         })]);
     }
 
+    /// Buys one unit of the shop offer of this model, as the shop window does.
+    pub fn buy_one(&mut self, model: u32) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::ShopBuy { model, quantity: 1 })]);
+    }
+
+    /// Sells one unit of the bag item of this number, as the shop window does.
+    pub fn sell_one(&mut self, item: u32) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::ShopSell { item, quantity: 1 })]);
+    }
+
+    /// Leaves the exchange (the shop goes when the server answers), as the shop window's close box does.
+    pub fn leave_exchange(&mut self) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::ExchangeLeave)]);
+    }
+
     /// Sends a line to the administrator console (only a character the server allows gets an answer).
     pub fn admin(&mut self, line: &str) {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);

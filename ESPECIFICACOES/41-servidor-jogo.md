@@ -598,8 +598,38 @@ the reference real nesta volta.
   mudava (achado da prova da volta 114).
 - Testes sintéticos (efeitos inventados com as constantes, nenhum id real de modelo): leitura do texto e valor do quarto
   campo, soma e acúmulo, `As` depois de vestir e de tirar (vida máxima, PA, força), prospecção maior que o teto de um drop
-  (`fight::tests::the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop`), `As` com a parte de equipamento
+  (`fight::tests::the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop`), PA e PM do turno da luta vindos da ficha
+  (`fight::tests::the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn`), `As` com a parte de equipamento
   (`retro-protocol/tests/map.rs`).
+
+### 4t. Loja de NPC: comprar e vender (volta 115)
+
+- Tabela `lojas.txt` (`--shops`, na pasta de dados, fora do repositório; o gerador `the table tool` a grava
+  do dump do the reference, coluna `ventes` do `npc_template`, só leitura). Uma linha por modelo de NPC que vende:
+  `modelo_npc:modelo_item,modelo_item,...`, na ordem do arquivo; repetido sai uma vez. Modelo sem linha não vende.
+  Duas linhas com o mesmo NPC são recusadas. Código: `shops::Shops`.
+- Preço: o preço do modelo em `itens.txt` (`items::ItemTable`). Item sem linha na tabela de itens não entra na loja
+  (nem preço, nem oferta).
+- `ER0|<ator>` (tipo 0 é a loja): abre a loja do NPC do mapa do personagem. Recusado (`ERE`) se: não há personagem
+  escolhido ou mapa, há luta, diálogo ou outra loja aberta, o ator não é NPC do mapa, o modelo não vende nada com preço.
+  Aberto: `ECK0|<ator>`, depois as ofertas (`EL`, preço da tabela, moeda kamas).
+- `EB<modelo>|<quantidade>` (compra): quantidade maior que zero, modelo na loja, preço conhecido; total = preço vezes
+  quantidade; kamas do personagem têm de cobrir. Comprado: kamas descontadas, objeto no saco (`OAKO` com o objeto,
+  `inventories.add`, empilha quando o modelo não tem efeito), ficha (`As`) e `EBK`. Sem kamas ou fora da loja: `EBE`, e
+  nada muda. Sem loja aberta: nada é respondido.
+- `ES<objeto>|<quantidade>` (venda): objeto do saco (não vestido) e quantidade maior que zero; cada unidade dá o preço
+  do modelo na tabela dividido por dez (inteiro), vezes a quantidade: é o `sellItem` do the reference (, só leitura).
+  Vendido: sai o `OR` (saco zerado) ou `OQ` (sobra), kamas somadas, ficha (`As`) e `ESK`. Recusado (`ESE`): objeto que não
+  está no saco, sem preço, quantidade zero. Qualquer modelo com preço pode ser vendido (a loja não recusa por tipo).
+- `EV` fecha: `EV` de volta, sem nada depois. Sem loja aberta, nada é respondido.
+- Gravação: a cada compra ou venda, inventário (`inventarios.txt`) e personagens (kamas, em `:xp:kamas:life`) são
+  gravados; falha de gravação sai no terminal e a resposta fica.
+- Testes sintéticos (tabela inventada, ids de modelo de 9101 a 9103 e NPC 7001, nenhum id real): abrir com ofertas com
+  preço, outro NPC e segunda loja recusados, comprar com kamas (cobra e põe no saco), sem kamas ou sem preço (recusa e nada
+  muda), vender (preço/10 por unidade, objeto some ou perde unidades), vestido e quantidade zero recusados, fechar.
+- Não feito: prova real com o cliente. O roteiro do cliente headless (`--script`) só tem passos de item
+  (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: outras moedas (`currency` fica
+  vazio), preço que muda com a hora ou com o personagem, vender só o que a loja aceita.
 
 ## 5. Testes
 
