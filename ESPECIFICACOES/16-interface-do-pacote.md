@@ -86,6 +86,22 @@ da reserva some.
 quando só recebe a origem, girado para o alvo no quarto de volta mais próximo quando recebe ângulo. As partículas
 (clipes criados por código) não são executadas: só a animação raiz.
 
+Partículas (24/11/2026, primeiro executor; `retro_game::particles`, usado por `retro_game::effects`): para um efeito
+`particulas` com `clipes_criados`, cada nome vira a animação de mesmo nome da folha (uma cópia por clipe, três cópias
+cada), emitida na célula alvo, com direção sorteada numa semente fixa do efeito (o número da animação). Cada partícula
+anda em linha reta, a cada quadro, e some ao fim da vida; o efeito só sai da cena quando a raiz acabou e não resta
+partícula. O relógio é o do jogo: quadros = (tempo − início) × 12 / 1000, sem relógio real, então o estado de um quadro
+depende só da emissão e do tempo. Valores nossos, a conferir com o original (no código do Flash, não no pacote):
+- 3 cópias por clipe; no máximo 64 vivas ao mesmo tempo;
+- vida de 12 a 24 quadros; velocidade de 1 a 3 pixels de cena por quadro; direção sorteada, sem gravidade;
+- opacidade cai linearmente de 1 a 0 com a idade.
+Não feito: os 76 efeitos que só sorteiam números (quadro ou posição inicial) e o que o original faz com a origem e o
+destino das partículas; emissão ao longo do tempo (aqui é só no início). Quadro de conferência:
+`client --shot <pasta> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (efeito 2012: fumaça criada por
+código; `--time` obrigatório, porque o início do efeito é `tempo − 250 ms` e com 0 o efeito ficaria no quadro 0).
+No quadro, a diferença para o padrão fica na área da célula alvo; a fumaça ainda é pouco visível e precisa de olho do
+autor.
+
 Raiz de um quadro só (23/11/2026): mais da metade dos arquivos de efeito (151 de 273) tem a linha do tempo principal com
 um único quadro; quem anima são os clipes colocados nela, que no Flash têm a sua própria linha do tempo e continuam
 tocando. O conversor agora desenha essa raiz pelo tempo das peças de dentro (o maior número de quadros entre os clipes

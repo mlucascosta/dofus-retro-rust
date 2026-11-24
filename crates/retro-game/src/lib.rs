@@ -21,6 +21,7 @@ pub mod fight;
 pub mod font;
 pub mod grid;
 pub mod logical;
+pub mod particles;
 pub mod pathfinding;
 pub mod render2d;
 pub mod resources;

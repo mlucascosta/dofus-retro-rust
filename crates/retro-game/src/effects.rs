@@ -5,10 +5,11 @@
 //! Placement by behavior (**to be checked** with the original): a `linha_do_tempo` effect plays on the target cell; an
 //! `orientado` one plays on the target cell (destination input) or the caster's cell (origin only), turned towards the
 //! target by the nearest quarter turn when it takes an angle; a `particulas` effect plays its root animation on the
-//! target (its particles need their own executor, not done). The effect ends at its `fim`/`remover` event or after its
-//! last frame.
+//! target and its particles (see [`crate::particles`]) start from the target cell. The effect ends at its `fim`/`remover`
+//! event or after its last frame; its particles end at their own life.
 
 use crate::animation::{Animator, Trigger};
+use crate::particles::{self, ParticleSystem};
 use crate::resources::{Resources, SheetId};
 use crate::scene::{layer, DrawOrder, Drawing, Scene};
 use crate::sound::SoundDirector;
@@ -27,7 +28,11 @@ pub struct ActiveEffect {
     pub to: i32,
     pub animator: Animator,
     pub start_ms: u64,
+    /// The root animation has ended (the effect is removed once its particles are gone too).
     pub done: bool,
+    /// Particles emitted at the start (done by the first advance or draw of the effect).
+    pub particles: ParticleSystem,
+    pub spawned: bool,
 }
 
 impl ActiveEffect {
@@ -40,6 +45,8 @@ impl ActiveEffect {
             animator: Animator::new(now_ms, false),
             start_ms: now_ms,
             done: false,
+            particles: ParticleSystem::new(u64::from(animation)),
+            spawned: false,
         }
     }
 }
@@ -58,7 +65,31 @@ fn open(rec: &mut Resources, n: u32) -> Option<(SheetId, usize, Option<Effect>)>
     Some((sheet, anim, effect))
 }
 
-/// Advances the effects: sounds of their frames, end. Effects without a sheet in the pack end at once.
+/// Animations of the sheet with the names the effect creates at run time (`clipes_criados`).
+fn created_clips(rec: &Resources, sheet: SheetId, effect: Option<&Effect>) -> Vec<usize> {
+    let Some(x) = effect.filter(|x| x.behavior == Behavior::Particles) else { return Vec::new() };
+    let f = rec.sheet(sheet);
+    x.created_clips.iter().filter_map(|name| f.animations.iter().position(|a| &a.name == name)).collect()
+}
+
+/// The particles of an effect at game time `now_ms`: the stored ones, plus the emission if it did not happen yet. The
+/// state depends only on the emission and on the clock, so drawing and advancing agree.
+fn particles_at(
+    e: &ActiveEffect,
+    rec: &Resources,
+    sheet: SheetId,
+    effect: Option<&Effect>,
+    now_ms: u64,
+) -> ParticleSystem {
+    let mut ps = e.particles.clone();
+    if !e.spawned {
+        ps.emit(&created_clips(rec, sheet, effect));
+    }
+    ps.advance_to(particles::frame_at(e.start_ms, now_ms));
+    ps
+}
+
+/// Advances the effects: sounds of their frames, end, particles. Effects without a sheet in the pack end at once.
 pub fn advance(
     effects: &mut Vec<ActiveEffect>,
     rec: &mut Resources,
@@ -67,7 +98,7 @@ pub fn advance(
 ) -> Vec<Output> {
     let mut out = Vec::new();
     for e in effects.iter_mut() {
-        let Some((sheet, anim, _)) = open(rec, e.animation) else {
+        let Some((sheet, anim, effect)) = open(rec, e.animation) else {
             e.done = true;
             continue;
         };
@@ -75,6 +106,8 @@ pub fn advance(
             let f = rec.sheet(sheet);
             (f.animations[anim].clone(), if f.frames_per_second > 0.0 { f.frames_per_second } else { 12.0 })
         };
+        e.particles = particles_at(e, rec, sheet, effect.as_ref(), now_ms);
+        e.spawned = true;
         for t in e.animator.advance(&a, fps, now_ms) {
             match t {
                 Trigger::Sound { name, sound: id } => {
@@ -90,7 +123,7 @@ pub fn advance(
             e.done = true;
         }
     }
-    effects.retain(|e| !e.done);
+    effects.retain(|e| !(e.done && e.particles.is_empty()));
     out
 }
 
@@ -102,31 +135,46 @@ fn quarter_turns(game: &GameState, from: i32, to: i32) -> u8 {
     (((angle / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4)) as u8
 }
 
-/// Draws the effects playing, over the world.
+/// Draws the effects playing, over the world: the root animation while it runs, then the particles.
 pub fn draw(c: &mut Scene, rec: &mut Resources, game: &GameState) {
     let Some(m) = &game.map else { return };
     for e in &game.effects {
         let Some((sheet, anim, effect)) = open(rec, e.animation) else { continue };
-        let (a, fps) = {
-            let f = rec.sheet(sheet);
-            (f.animations[anim].clone(), if f.frames_per_second > 0.0 { f.frames_per_second } else { 12.0 })
-        };
-        let frame = e.animator.frame(&a, fps, game.now_ms);
-        let Some(mut p) = rec.piece(sheet, anim, frame) else { continue };
-        let (behavior, inputs) = effect.map_or((Behavior::Timeline, Vec::new()), |x| (x.behavior, x.inputs));
+        let (behavior, inputs) =
+            effect.as_ref().map_or((Behavior::Timeline, Vec::new()), |x| (x.behavior, x.inputs.clone()));
         let on_caster =
             behavior == Behavior::Oriented && inputs.contains(&Input::Origin) && !inputs.contains(&Input::Destination);
         let cell = if on_caster { e.from } else { e.to };
         let (x, y) = m.grid.center(cell);
-        p.x = x;
-        p.y = y;
-        if behavior == Behavior::Oriented
-            && (inputs.contains(&Input::Angle)
-                || inputs.contains(&Input::ComputedAngle)
-                || inputs.contains(&Input::Rotation))
-        {
-            p.rotation = quarter_turns(game, e.from, e.to);
+        if !e.done {
+            let (a, fps) = {
+                let f = rec.sheet(sheet);
+                (f.animations[anim].clone(), if f.frames_per_second > 0.0 { f.frames_per_second } else { 12.0 })
+            };
+            let frame = e.animator.frame(&a, fps, game.now_ms);
+            if let Some(mut p) = rec.piece(sheet, anim, frame) {
+                p.x = x;
+                p.y = y;
+                if behavior == Behavior::Oriented
+                    && (inputs.contains(&Input::Angle)
+                        || inputs.contains(&Input::ComputedAngle)
+                        || inputs.contains(&Input::Rotation))
+                {
+                    p.rotation = quarter_turns(game, e.from, e.to);
+                }
+                c.push(DrawOrder { layer: layer::OVERLAY, depth: i64::from(cell) }, Drawing::Piece(p));
+            }
         }
-        c.push(DrawOrder { layer: layer::OVERLAY, depth: i64::from(cell) }, Drawing::Piece(p));
+        if behavior == Behavior::Particles {
+            let ps = particles_at(e, rec, sheet, effect.as_ref(), game.now_ms);
+            for q in ps.live() {
+                let frames = rec.sheet(sheet).animations[q.clip].frames.len().max(1);
+                let Some(mut p) = rec.piece(sheet, q.clip, q.age as usize % frames) else { continue };
+                p.x = x + q.x;
+                p.y = y + q.y;
+                p.alpha = q.alpha();
+                c.push(DrawOrder { layer: layer::OVERLAY, depth: i64::from(cell) }, Drawing::Piece(p));
+            }
+        }
     }
 }

@@ -1579,7 +1579,9 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "game-server",
+ "headless-client",
  "login-server",
+ "retro-game",
  "retro-protocol",
  "server-common",
 ]

@@ -206,6 +206,16 @@ impl Actor {
         Actor { fields }
     }
 
+    /// Puts the actor on `cell` facing `direction` (the other fields stay as they came).
+    pub fn set_place(&mut self, cell: CellId, direction: u8) {
+        if let Some(field) = self.fields.get_mut(0) {
+            *field = cell.to_string();
+        }
+        if let Some(field) = self.fields.get_mut(1) {
+            *field = direction.to_string();
+        }
+    }
+
     /// Builds an NPC (for fake servers and tests).
     pub fn npc(id: i64, model: u32, cell: CellId, direction: u8, sprite: SpriteId) -> Self {
         let fields = vec![

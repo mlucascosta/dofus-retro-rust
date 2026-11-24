@@ -33,6 +33,9 @@ pub struct ShotOptions {
     pub fight: bool,
     /// Game clock of the frame (animated graphics move with it).
     pub now_ms: u64,
+    /// Spell effect (`feiticos/<n>`) shown halfway in the fight frame instead of the default one (e.g. a particle
+    /// effect, to check its executor).
+    pub effect: Option<u32>,
 }
 
 /// Walkable, non-edge cell nearest to the middle of the map (by cell number).
@@ -593,13 +596,22 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     out.push((format!("luta-{}-turno.png", o.map), draw(&ui, &game, rec)));
     // an effect whose drawing lives in nested clips (the first one of the pack with a single-frame root before the
     // conversion drew them over time), halfway through
-    let nested = if frames(rec, SPELL_FRAME_EFFECT).is_some() { SPELL_FRAME_EFFECT } else { anim };
-    let half_ms = rec.sheet_at(&format!("feiticos/{nested}")).map_or(0, |f| {
-        let sheet = rec.sheet(f);
-        let fps = if sheet.frames_per_second > 0.0 { sheet.frames_per_second } else { 12.0 };
-        let n = sheet.animations.first().map_or(1, |a| a.frames.len());
-        (n as f64 / fps * 500.0) as u64
-    });
+    let nested = match o.effect {
+        Some(n) if rec.sheet_at(&format!("feiticos/{n}")).is_some() => n,
+        _ if frames(rec, SPELL_FRAME_EFFECT).is_some() => SPELL_FRAME_EFFECT,
+        _ => anim,
+    };
+    // a chosen effect is shown 250 ms after its start (3 particle frames, while its copies are alive)
+    let half_ms = if o.effect.is_some() {
+        250
+    } else {
+        rec.sheet_at(&format!("feiticos/{nested}")).map_or(0, |f| {
+            let sheet = rec.sheet(f);
+            let fps = if sheet.frames_per_second > 0.0 { sheet.frames_per_second } else { 12.0 };
+            let n = sheet.animations.first().map_or(1, |a| a.frames.len());
+            (n as f64 / fps * 500.0) as u64
+        })
+    };
     game.effects.clear();
     game.effects.push(crate::effects::ActiveEffect::new(spell, nested, a, b, o.now_ms.saturating_sub(half_ms)));
     out.push((format!("luta-{}-feitico.png", o.map), draw(&ui, &game, rec)));

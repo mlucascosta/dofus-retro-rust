@@ -9,9 +9,11 @@
 pub mod characters;
 pub mod maps;
 pub mod net;
+pub mod presence;
 pub mod session;
 
 pub use characters::{Character, Characters};
 pub use maps::{MapIndex, DEFAULT_START};
 pub use net::{serve, Shared};
+pub use presence::Presence;
 pub use session::{Reply, Session, World};

@@ -1,25 +1,36 @@
 //! TCP side of the game server: one thread per connection, framing with `retro-protocol`. The caller chooses the
-//! listener; the binaries always bind 127.0.0.1.
+//! listener; the binaries always bind 127.0.0.1. A connection also hears the others on its map: what they send to it
+//! waits in its inbox and is written between two reads of its socket.
 
 use crate::characters::Characters;
 use crate::maps::{MapIndex, DEFAULT_START};
+use crate::presence::{ConnId, Presence};
 use crate::session::{Places, Session, World};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::ServerId;
 use retro_protocol::ServerMessage;
 use server_common::SharedTickets;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Longest wait for the client's next bytes before the connection is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Longest wait on the socket before the messages of the others are written: a connection that hears nothing from its
+/// client still passes them on this often.
+const TICK: Duration = Duration::from_millis(50);
+
+static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+
 /// What all connections share.
 pub struct Shared {
     pub server: ServerId,
-    pub characters: Characters,
+    /// The characters. A creation or a deletion changes them, and the file they are read from.
+    pub characters: Mutex<Characters>,
     /// Tickets handed out by the login. Shared with the login when both run in the same process.
     pub tickets: SharedTickets,
     /// Date and key of each map (empty without a data pack: then no map is sent).
@@ -28,17 +39,20 @@ pub struct Shared {
     pub start: (u32, i32),
     /// Where each character stands after its last walk (kept while the process runs).
     pub places: Places,
+    /// The open connections and the characters on their maps.
+    pub presence: Mutex<Presence>,
 }
 
 impl Shared {
     pub fn new(server: ServerId, characters: Characters, tickets: SharedTickets) -> Self {
         Shared {
             server,
-            characters,
+            characters: Mutex::new(characters),
             tickets,
             maps: MapIndex::default(),
             start: DEFAULT_START,
             places: Places::default(),
+            presence: Mutex::new(Presence::default()),
         }
     }
 }
@@ -51,41 +65,69 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
-fn connection(mut stream: TcpStream, shared: &Shared) {
+/// One connection from its opening to its end: it is open in the presence while its lines are read.
+fn connection(stream: TcpStream, shared: &Shared) {
+    let conn: ConnId = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+    let (outbox, inbox) = channel();
+    shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).open(conn, outbox);
+    lines(stream, shared, conn, &inbox);
+    shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).close(conn);
+}
+
+fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<ServerMessage>) {
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(IDLE_TIMEOUT));
-    let mut session = Session::new(shared.server);
+    let _ = stream.set_read_timeout(Some(TICK));
+    let mut session = Session::linked(shared.server, conn);
     if send(&mut stream, &session.greeting()).is_err() {
         return;
     }
     let mut reader = FrameReader::new(Flow::FromClient);
     let mut buf = [0u8; 4096];
+    let mut idle = Duration::ZERO;
     loop {
-        let n = match stream.read(&mut buf) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => n,
-        };
-        if reader.feed(&buf[..n]).is_err() {
-            return;
-        }
-        while let Some(line) = reader.next_message() {
-            let reply = {
-                let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let world = World {
-                    characters: &shared.characters,
-                    maps: &shared.maps,
-                    start: shared.start,
-                    places: &shared.places,
-                };
-                session.handle(&line, &world, &mut tickets)
-            };
-            for message in &reply.messages {
-                if send(&mut stream, message).is_err() {
+        match stream.read(&mut buf) {
+            Ok(0) => return,
+            Ok(n) => {
+                idle = Duration::ZERO;
+                if reader.feed(&buf[..n]).is_err() {
+                    return;
+                }
+                while let Some(line) = reader.next_message() {
+                    let reply = {
+                        let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut world = World {
+                            characters: &mut characters,
+                            maps: &shared.maps,
+                            start: shared.start,
+                            places: &shared.places,
+                            presence: &mut presence,
+                        };
+                        session.handle(&line, &mut world, &mut tickets)
+                    };
+                    for message in &reply.messages {
+                        if send(&mut stream, message).is_err() {
+                            return;
+                        }
+                    }
+                    if reply.close {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return;
+                    }
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                idle += TICK;
+                if idle >= IDLE_TIMEOUT {
                     return;
                 }
             }
-            if reply.close {
-                let _ = stream.shutdown(Shutdown::Both);
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+        for message in inbox.try_iter() {
+            if send(&mut stream, &message).is_err() {
                 return;
             }
         }

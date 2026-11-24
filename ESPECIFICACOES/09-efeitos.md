@@ -44,4 +44,5 @@ calculado 11. Auras: 2 `linha_do_tempo`, 2 `particulas` (temporizador e sorteio)
 ## Executor na cena (19/11/2026)
 
 O efeito de um feitiço lançado na luta toca na cena pelo número de animação que o servidor manda (`GA;300`): ver
-`16-interface-do-pacote.md` §4 (lugar por tipo, eventos, fim). Partículas: só a animação raiz, sem executor.
+`16-interface-do-pacote.md` §4 (lugar por tipo, eventos, fim). Partículas: há um executor novo (`crates/retro-game/src/particles.rs`, o que `16` §4 descreve); os valores de
+trajetória e quantidade são nossos, a conferir com o original.

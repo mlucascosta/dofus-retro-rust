@@ -12,5 +12,9 @@ server-common = { path = "../server-common" }
 login-server = { path = "../login-server" }
 game-server = { path = "../game-server" }
 
+[dev-dependencies]
+headless-client = { path = "../headless-client" }
+retro-game = { path = "../retro-game" }
+
 [lints]
 workspace = true

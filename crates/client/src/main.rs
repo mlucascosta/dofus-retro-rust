@@ -53,7 +53,14 @@ fn read_options() -> Result<Options, String> {
         every_ms: 1000,
         shot: None,
         only: Vec::new(),
-        shot_options: retro_game::shot::ShotOptions { map: 0, cell: None, sprite: None, fight: false, now_ms: 0 },
+        shot_options: retro_game::shot::ShotOptions {
+            map: 0,
+            cell: None,
+            sprite: None,
+            fight: false,
+            now_ms: 0,
+            effect: None,
+        },
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -81,6 +88,7 @@ fn read_options() -> Result<Options, String> {
             "--sprite" => o.shot_options.sprite = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
             "--time" => o.shot_options.now_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--fight" => o.shot_options.fight = true,
+            "--efeito" => o.shot_options.effect = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
             "-h" | "--help" => return Err(String::new()),
             other => return Err(texts::unknown_option(other)),
         }

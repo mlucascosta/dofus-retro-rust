@@ -4,9 +4,49 @@
 //! 1). The file stays outside the repository.
 
 use crate::session::Places;
-use retro_protocol::ids::{BreedId, CharacterId, Color};
+use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
+use retro_protocol::server::CreationRefusal;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Most characters one account keeps.
+pub const MAX_PER_ACCOUNT: usize = 5;
+
+/// From this level on, deleting needs the secret answer. The file keeps no answer yet, so such a character stays.
+const SECRET_ANSWER_LEVEL: u32 = 20;
+
+/// Highest class number (the twelve classes).
+const LAST_BREED: u16 = 12;
+
+/// Words a character name may not contain.
+const BANNED_IN_NAMES: [&str; 5] = ["modo", "admin", "putain", "administrateur", "puta"];
+
+/// Name rules, in our words: 3 to 20 characters, letters (without accent) and hyphens, at most six hyphens, no three
+/// equal letters in a row, and no banned word. Case does not matter.
+fn valid_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let length = lower.chars().count();
+    if !(3..=20).contains(&length) || !lower.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+        return false;
+    }
+    if lower.chars().filter(|c| *c == '-').count() > 6 {
+        return false;
+    }
+    let letters: Vec<char> = lower.chars().filter(|c| c.is_ascii_lowercase()).collect();
+    if letters.windows(3).any(|w| w[0] == w[1] && w[1] == w[2]) {
+        return false;
+    }
+    !BANNED_IN_NAMES.iter().any(|word| lower.contains(word))
+}
+
+/// Writes `text` over `path` through a temporary file next to it, so a reader sees the old file or the new one.
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    let mut temporary = path.to_path_buf().into_os_string();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    std::fs::write(&temporary, text).map_err(|e| format!("{}: {e}", temporary.display()))?;
+    std::fs::rename(&temporary, path).map_err(|e| format!("{}: {e}", path.display()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Character {
@@ -120,11 +160,129 @@ impl Characters {
             }
             out.push('\n');
         }
-        let mut temporary = source.path.clone().into_os_string();
-        temporary.push(".tmp");
-        let temporary = PathBuf::from(temporary);
-        std::fs::write(&temporary, &out).map_err(|e| format!("{}: {e}", temporary.display()))?;
-        std::fs::rename(&temporary, &source.path).map_err(|e| format!("{}: {e}", source.path.display()))
+        write_file(&source.path, &out)
+    }
+
+    /// Adds a character of level 1 to `account` (and its line to the file, when there is one). Refusals: name used on
+    /// the server, in any account (`NameTaken`); name or class not valid, or an account without a name (`Failed`);
+    /// `MAX_PER_ACCOUNT` characters already (`AccountFull`). Returns the new id (the last line).
+    pub fn create(
+        &mut self,
+        account: &str,
+        name: &str,
+        breed: BreedId,
+        gender: Gender,
+        colors: [Color; 3],
+    ) -> Result<CharacterId, CreationRefusal> {
+        if self.0.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            return Err(CreationRefusal::NameTaken);
+        }
+        if account.is_empty() || account.contains(':') || !valid_name(name) || !(1..=LAST_BREED).contains(&breed.0) {
+            return Err(CreationRefusal::Failed);
+        }
+        if self.of_account(account).count() >= MAX_PER_ACCOUNT {
+            return Err(CreationRefusal::AccountFull);
+        }
+        let id = CharacterId(self.0.len() as i64 + 1);
+        let line = format!(
+            "{account}:{name}:{}:{}:1:{}:{}:{}",
+            breed.0,
+            gender.number(),
+            colors[0].decimal(),
+            colors[1].decimal(),
+            colors[2].decimal()
+        );
+        let text = self.1.as_ref().map(|source| {
+            let mut text = source.text.clone();
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&line);
+            text.push('\n');
+            text
+        });
+        let mut characters = self.0.clone();
+        characters.push(Character {
+            id,
+            account: account.into(),
+            name: name.into(),
+            breed,
+            gender: gender.number(),
+            level: 1,
+            colors,
+            place: None,
+        });
+        self.commit(text, characters).map_err(|error| {
+            eprintln!("game-server: the character file was not written: {error}");
+            CreationRefusal::Failed
+        })?;
+        Ok(id)
+    }
+
+    /// Deletes a character of `account`: its line leaves the file, and the characters after it take the id one less
+    /// (ids are line numbers). Their places in `places` move the same way. Refused (false) when the character is not
+    /// of the account, is level `SECRET_ANSWER_LEVEL` or more, or the file cannot be written.
+    pub fn delete(&mut self, account: &str, id: CharacterId, places: &Places) -> bool {
+        let Some(level) = self.get(id).filter(|c| c.account == account).map(|c| c.level) else {
+            return false;
+        };
+        if level >= SECRET_ANSWER_LEVEL {
+            return false;
+        }
+        let index = (id.0 - 1) as usize;
+        let text = self.1.as_ref().map(|source| {
+            let mut out = String::with_capacity(source.text.len());
+            let mut seen = 0;
+            for line in source.text.lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    seen += 1;
+                    if seen - 1 == index {
+                        continue;
+                    }
+                }
+                out.push_str(line);
+                out.push('\n');
+            }
+            out
+        });
+        let characters = self
+            .0
+            .iter()
+            .filter(|c| c.id != id)
+            .map(|c| {
+                let mut c = c.clone();
+                if c.id.0 > id.0 {
+                    c.id = CharacterId(c.id.0 - 1);
+                }
+                c
+            })
+            .collect();
+        if let Err(error) = self.commit(text, characters) {
+            eprintln!("game-server: the character file was not written: {error}");
+            return false;
+        }
+        let mut stored = places.lock().unwrap_or_else(|p| p.into_inner());
+        let moved: Vec<_> = stored
+            .drain()
+            .filter(|(key, _)| *key != id)
+            .map(|(key, place)| (if key.0 > id.0 { CharacterId(key.0 - 1) } else { key }, place))
+            .collect();
+        stored.extend(moved);
+        true
+    }
+
+    /// Puts `characters` and the new file text in place. The file is written first, so a failed write leaves both as
+    /// they were. Without a file (characters given as text) only the list changes.
+    fn commit(&mut self, text: Option<String>, characters: Vec<Character>) -> Result<(), String> {
+        if let (Some(source), Some(text)) = (&self.1, &text) {
+            write_file(&source.path, text)?;
+        }
+        if let (Some(source), Some(text)) = (&mut self.1, text) {
+            source.text = text;
+        }
+        self.0 = characters;
+        Ok(())
     }
 
     /// The characters of one account, in file order.
@@ -201,5 +359,80 @@ mod tests {
             let err = Characters::parse(bad).unwrap_err();
             assert!(err.starts_with("line "), "{err}");
         }
+    }
+
+    fn path_for(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("game-server-{tag}-{}.txt", std::process::id()))
+    }
+
+    const ORIGINAL: &str = "# topo\nacct1:Arco:2:0:5:-1:-1:-1\n\nacct2:Brisa:4:1:1:255:-1:-1:1001:300\n";
+    const NO_COLORS: [Color; 3] = [Color::NONE; 3];
+
+    #[test]
+    fn created_character_is_appended_and_the_other_lines_stay() {
+        let path = path_for("criar");
+        std::fs::write(&path, ORIGINAL).unwrap();
+        let mut characters = Characters::from_file(&path).unwrap();
+        let colors = [Color(Some(255)), Color::NONE, Color(Some(10))];
+        let id = characters.create("acct1", "Tester", BreedId(3), Gender::Female, colors).unwrap();
+        assert_eq!(id, CharacterId(3));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{ORIGINAL}acct1:Tester:3:1:1:255:-1:10\n"));
+        assert!(!path.with_extension("txt.tmp").exists());
+        // the file reads back the same, and the next save keeps the new line
+        let reread = Characters::from_file(&path).unwrap();
+        assert_eq!(reread.get(id).unwrap().name, "Tester");
+        assert_eq!(reread.of_account("acct1").count(), 2);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn creation_refusals_name_taken_name_and_class_invalid_account_full() {
+        let mut characters = Characters::parse(ORIGINAL).unwrap();
+        let taken = characters.create("acct3", "arco", BreedId(1), Gender::Male, NO_COLORS);
+        assert_eq!(taken, Err(CreationRefusal::NameTaken));
+        for breed in [0, 13] {
+            let refused = characters.create("acct1", "Tester", BreedId(breed), Gender::Male, NO_COLORS);
+            assert_eq!(refused, Err(CreationRefusal::Failed), "class {breed}");
+        }
+        for name in ["Ab", "Te5ter", "Tessster", "Admin", "Ana--------------------"] {
+            let refused = characters.create("acct1", name, BreedId(1), Gender::Male, NO_COLORS);
+            assert_eq!(refused, Err(CreationRefusal::Failed), "name {name}");
+        }
+        for name in ["Aaron", "Bruno", "Carla", "Denis"] {
+            characters.create("acct1", name, BreedId(1), Gender::Male, NO_COLORS).unwrap();
+        }
+        assert_eq!(characters.of_account("acct1").count(), 5);
+        let full = characters.create("acct1", "Edson", BreedId(1), Gender::Male, NO_COLORS);
+        assert_eq!(full, Err(CreationRefusal::AccountFull));
+        // another account still has room
+        assert!(characters.create("acct2", "Edson", BreedId(1), Gender::Male, NO_COLORS).is_ok());
+    }
+
+    #[test]
+    fn deleted_line_leaves_the_file_and_later_ids_move_back_with_their_places() {
+        let path = path_for("apagar");
+        std::fs::write(&path, ORIGINAL).unwrap();
+        let mut characters = Characters::from_file(&path).unwrap();
+        let places: Places = Mutex::new(HashMap::from([(CharacterId(2), (1002, 7))]));
+        assert!(characters.delete("acct1", CharacterId(1), &places));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# topo\n\nacct2:Brisa:4:1:1:255:-1:-1:1001:300\n");
+        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Brisa");
+        assert_eq!(characters.get(CharacterId(2)), None);
+        assert_eq!(places.lock().unwrap().get(&CharacterId(1)), Some(&(1002, 7)));
+        assert_eq!(places.lock().unwrap().len(), 1);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn deletion_refusals_unknown_other_account_and_level_twenty() {
+        let mut characters = Characters::parse("acct1:Arco:2:0:5:-1:-1:-1\nacct2:Brisa:4:1:20:-1:-1:-1\n").unwrap();
+        let places: Places = Mutex::new(HashMap::new());
+        assert!(!characters.delete("acct1", CharacterId(9), &places));
+        assert!(!characters.delete("acct1", CharacterId(2), &places));
+        assert!(!characters.delete("acct2", CharacterId(2), &places));
+        assert!(!characters.delete("acct2", CharacterId(1), &places));
+        assert_eq!(characters.of_account("acct1").count(), 1);
+        assert!(characters.delete("acct1", CharacterId(1), &places));
+        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Brisa");
     }
 }

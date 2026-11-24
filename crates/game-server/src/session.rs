@@ -4,13 +4,16 @@
 //! Order the client follows: ticket (`AT`), regional version (`AV`), character list (`AL`), choice (`AS<id>`), game
 //! creation (`GC1`: `GCK` and the map `GDM`), map content (`GI`: the character as an actor, then `GDK`), walks
 //! (`GA001<path>`: `GA<action>;1;<actor>;<path>` or `GA;0`, then `GKK<action>` when the client has played it; spec 41
-//! §4c). Map changes and other actors are not there yet. Other messages are read and ignored.
+//! §4c). Creation (`AA`) and deletion (`AD`) change the list of the account (spec 41 §3b). The characters of the other
+//! connections on the same map are told by entries (`GM|+`), walks (`GA`) and leavings (`GM|-`) (spec 41 §4d). Map
+//! changes are not there yet. Other messages are read and ignored.
 
 use crate::characters::{Character, Characters};
 use crate::maps::MapIndex;
+use crate::presence::{ConnId, Presence};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
-use retro_protocol::ids::{CellId, CharacterId, MapDate, MapId, MapKey, ServerId, SpriteId};
+use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
 use retro_protocol::map::{Actor, ActorChange};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -25,11 +28,14 @@ pub type Places = Mutex<HashMap<CharacterId, (u32, i32)>>;
 
 /// What the session reads from the server: the characters, the map index, the start place and the places.
 pub struct World<'a> {
-    pub characters: &'a Characters,
+    /// Mutable: a creation or a deletion changes the list (and its file).
+    pub characters: &'a mut Characters,
     pub maps: &'a MapIndex,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     pub places: &'a Places,
+    /// Who is in the game and on which map; the others on the map of a character hear its entry, walks and leaving.
+    pub presence: &'a mut Presence,
 }
 
 /// Direction the character looks at when it enters (south-east, the client's default).
@@ -47,6 +53,8 @@ pub struct Reply {
 
 pub struct Session {
     server: ServerId,
+    /// The connection of this session in the presence; None for a session without a connection (no one hears it).
+    link: Option<ConnId>,
     /// Account whose ticket was accepted. Nothing is answered before that.
     account: Option<String>,
     /// Character chosen with `AS` (of that account).
@@ -65,6 +73,7 @@ impl Session {
     pub fn new(server: ServerId) -> Self {
         Session {
             server,
+            link: None,
             account: None,
             selected: None,
             place: None,
@@ -75,15 +84,20 @@ impl Session {
         }
     }
 
+    /// A session of the open connection `conn`: the others on its map hear it.
+    pub fn linked(server: ServerId, conn: ConnId) -> Self {
+        Session { link: Some(conn), ..Session::new(server) }
+    }
+
     /// First message of the connection.
     pub fn greeting(&self) -> ServerMessage {
         ServerMessage::GameHello
     }
 
     /// Handles one line. Lines that do not parse or are not expected in this state get no answer.
-    pub fn handle(&mut self, line: &str, world: &World, tickets: &mut TicketStore) -> Reply {
+    pub fn handle(&mut self, line: &str, world: &mut World, tickets: &mut TicketStore) -> Reply {
         let Ok(message) = ClientMessage::read(line, ClientPhase::Normal) else {
-            return Reply::default();
+            return self.unread(line);
         };
         if let ClientMessage::SendTicket(ticket) = &message {
             return self.ticket(&ticket.0, tickets);
@@ -91,20 +105,15 @@ impl Session {
         let Some(account) = self.account.clone() else {
             return Reply::default();
         };
-        let characters = world.characters;
         match message {
             ClientMessage::RequestRegionalVersion => {
                 Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
             }
-            ClientMessage::RequestCharacters => Reply {
-                messages: vec![ServerMessage::CharacterList {
-                    subscription_ms: 0,
-                    characters: characters.of_account(&account).map(|c| summary(c, self.server)).collect(),
-                }],
-                close: false,
-            },
+            ClientMessage::RequestCharacters => {
+                Reply { messages: vec![self.list(world.characters, &account)], close: false }
+            }
             ClientMessage::SelectCharacter(id) => {
-                let mine = characters.get(id).filter(|c| c.account == account);
+                let mine = world.characters.get(id).filter(|c| c.account == account);
                 let messages = match mine {
                     Some(c) => {
                         self.selected = Some(c.id);
@@ -116,14 +125,74 @@ impl Session {
             }
             ClientMessage::CreateGame(_) => self.create_game(world),
             ClientMessage::RequestMapContent => self.map_content(world),
-            ClientMessage::RequestMove(path) => self.walk(&path),
+            ClientMessage::RequestMove(path) => self.walk(&path, world),
             ClientMessage::ActionFinished(action) => self.finish(action, world),
-            // Creating characters is not part of S2 yet: refused as a general failure.
-            ClientMessage::CreateCharacter { .. } => {
-                Reply { messages: vec![ServerMessage::CreationRefused(CreationRefusal::Failed)], close: false }
+            ClientMessage::CreateCharacter { name, breed, gender, colors } => {
+                self.create(&account, &name, breed, gender, colors, world)
             }
+            ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
             _ => Reply::default(),
         }
+    }
+
+    /// The list of the account's characters, the answer to `AL` and to a creation or deletion.
+    fn list(&self, characters: &Characters, account: &str) -> ServerMessage {
+        ServerMessage::CharacterList {
+            subscription_ms: 0,
+            characters: characters.of_account(account).map(|c| summary(c, self.server)).collect(),
+        }
+    }
+
+    /// A line of the account that does not read: a creation or a deletion gets its refusal (the client waits for one),
+    /// anything else gets no answer.
+    fn unread(&self, line: &str) -> Reply {
+        if self.account.is_none() {
+            return Reply::default();
+        }
+        if line.starts_with("AA") {
+            return Reply { messages: vec![ServerMessage::CreationRefused(CreationRefusal::Failed)], close: false };
+        }
+        if line.starts_with("AD") {
+            return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
+        }
+        Reply::default()
+    }
+
+    /// `AA`: adds the character to the account and answers `AAK` with the list; a refusal is `AAE` with its reason.
+    /// Refused as a general failure once a character is chosen: the creation belongs to the list before the choice.
+    fn create(
+        &mut self,
+        account: &str,
+        name: &str,
+        breed: BreedId,
+        gender: Gender,
+        colors: [Color; 3],
+        world: &mut World,
+    ) -> Reply {
+        if self.selected.is_some() {
+            return Reply { messages: vec![ServerMessage::CreationRefused(CreationRefusal::Failed)], close: false };
+        }
+        match world.characters.create(account, name, breed, gender, colors) {
+            Ok(_) => Reply {
+                messages: vec![ServerMessage::CreationAccepted, self.list(world.characters, account)],
+                close: false,
+            },
+            Err(reason) => Reply { messages: vec![ServerMessage::CreationRefused(reason)], close: false },
+        }
+    }
+
+    /// `AD<id>|<answer>`: removes the character and answers with the list; `ADE` when it cannot be removed. The answer
+    /// is not read: a character of level 20 or more is refused (no secret answer is kept yet). Refused once a
+    /// character is chosen, as the ids after it move back, and while the character is in the game on another
+    /// connection.
+    fn delete(&mut self, account: &str, id: CharacterId, world: &mut World) -> Reply {
+        if self.selected.is_some()
+            || world.presence.is_playing(id)
+            || !world.characters.delete(account, id, world.places)
+        {
+            return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
+        }
+        Reply { messages: vec![self.list(world.characters, account)], close: false }
     }
 
     /// `GC1`: the game is created for the chosen character; the answer names the map with its date and key. The place
@@ -155,9 +224,10 @@ impl Session {
         Reply { messages, close: false }
     }
 
-    /// `GI`: the character stands on its cell (as an actor), then the map content is complete.
-    fn map_content(&mut self, world: &World) -> Reply {
-        let (Some(id), Some((_, cell))) = (self.selected, self.place) else {
+    /// `GI`: the character stands on its cell (as an actor), with the characters already on the map; the others on the
+    /// map get its entry. Then the map content is complete.
+    fn map_content(&mut self, world: &mut World) -> Reply {
+        let (Some(id), Some((map, cell))) = (self.selected, self.place) else {
             return Reply::default();
         };
         let Some(c) = world.characters.get(id) else {
@@ -174,14 +244,21 @@ impl Session {
             c.colors,
             &[],
         );
-        let messages = vec![ServerMessage::MapActors(vec![ActorChange::Enter(actor)]), ServerMessage::MapComplete];
+        let others = match self.link {
+            Some(conn) => world.presence.enter(conn, map, id, actor.clone()),
+            None => Vec::new(),
+        };
+        let mut changes = vec![ActorChange::Enter(actor)];
+        changes.extend(others.into_iter().map(ActorChange::Enter));
+        let messages = vec![ServerMessage::MapActors(changes), ServerMessage::MapComplete];
         Reply { messages, close: false }
     }
 
     /// `GA001<path>`: the path is checked against the grid of the map (`check`: straight segments, walkable cells). A
-    /// valid path, or the part of it that can be walked, is answered to this connection; its end is kept until `GKK`.
-    /// Anything else is refused with `GA;0`. There are no exits and no other actors yet, so nothing stops a walk.
-    fn walk(&mut self, path: &MovePath) -> Reply {
+    /// valid path, or the part of it that can be walked, is answered to this connection and shown to the others on
+    /// its map with the same action; its end is kept until `GKK`. Anything else is refused with `GA;0`. There are no
+    /// exits yet, so nothing stops a walk.
+    fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
         let (Some(id), Some((_, from)), Some(grid), None) =
             (self.selected, self.place, self.grid.as_ref(), self.pending)
@@ -202,11 +279,15 @@ impl Session {
         self.pending = Some((action, end, direction));
         // the notice starts on the cell the character leaves, with direction 0 as the reference server writes it
         let notice = MovePath::read(&format!("a{}{walked}", encode_cell(CellId(from as u16)))).unwrap_or_default();
-        Reply { messages: vec![ServerMessage::Movement { action, actor: id.0, path: notice }], close: false }
+        let movement = ServerMessage::Movement { action, actor: id.0, path: notice };
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, movement.clone());
+        }
+        Reply { messages: vec![movement], close: false }
     }
 
     /// `GKK<action>`: the client has played its walk. Only the walk that is pending moves the character.
-    fn finish(&mut self, action: u32, world: &World) -> Reply {
+    fn finish(&mut self, action: u32, world: &mut World) -> Reply {
         let Some((pending, end, direction)) = self.pending else {
             return Reply::default();
         };
@@ -220,6 +301,9 @@ impl Session {
             world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, end));
             if let Err(error) = world.characters.save_places(world.places) {
                 eprintln!("game-server: the character file was not written: {error}");
+            }
+            if let Some(conn) = self.link {
+                world.presence.set_place(conn, CellId(end as u16), direction);
             }
         }
         Reply::default()
@@ -290,6 +374,7 @@ mod tests {
         characters: Characters,
         maps: MapIndex,
         places: Places,
+        presence: Presence,
         store: TicketStore,
         rng: Random,
         start: (u32, i32),
@@ -302,6 +387,7 @@ mod tests {
                 characters: Characters::parse(text).unwrap(),
                 maps: MapIndex::with(&[(1001, "sintetico", "ab"), (1002, "sintetico", "")]),
                 places: Places::default(),
+                presence: Presence::default(),
                 store: TicketStore::default(),
                 rng: Random::with_seed(5),
                 start: (1001, 200),
@@ -309,9 +395,14 @@ mod tests {
         }
 
         fn handle(&mut self, s: &mut Session, line: &str) -> Reply {
-            let world =
-                World { characters: &self.characters, maps: &self.maps, start: self.start, places: &self.places };
-            s.handle(line, &world, &mut self.store)
+            let mut world = World {
+                characters: &mut self.characters,
+                maps: &self.maps,
+                start: self.start,
+                places: &self.places,
+                presence: &mut self.presence,
+            };
+            s.handle(line, &mut world, &mut self.store)
         }
 
         /// A ticket for `account` on `server`.
@@ -493,21 +584,102 @@ mod tests {
         assert!(realm.handle(&mut s, &format!("AT{second}")).close);
     }
 
+    /// `AA` line with the given name and class (colors: the first one is 255, the others none).
+    fn create_line(name: &str, breed: u16) -> String {
+        let colors = [Color(Some(255)), Color::NONE, Color::NONE];
+        ClientMessage::CreateCharacter { name: name.into(), breed: BreedId(breed), gender: Gender::Male, colors }
+            .write()
+    }
+
+    /// The names of a list answer, in order.
+    fn names(messages: &[ServerMessage]) -> Vec<String> {
+        let [ServerMessage::CharacterList { characters, .. }] = messages else { panic!("{messages:?}") };
+        characters.iter().map(|c| c.name.clone()).collect()
+    }
+
     #[test]
-    fn creation_is_refused_for_now() {
+    fn creation_is_accepted_then_the_list_follows() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        assert!(realm.handle(&mut s, &create_line("Nome", 1)).messages.is_empty(), "nothing before the ticket");
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let reply = realm.handle(&mut s, &create_line("Nome", 1));
+        let [ServerMessage::CreationAccepted, list] = &reply.messages[..] else { panic!("{reply:?}") };
+        assert_eq!(names(std::slice::from_ref(list)), ["Arco", "Nome"]);
+        assert_eq!(realm.characters.get(CharacterId(3)).unwrap().account, "conta");
+        // the new character is in the list the client asks for next
+        let again = realm.handle(&mut s, "AL");
+        assert_eq!(names(&again.messages), ["Arco", "Nome"]);
+    }
+
+    #[test]
+    fn creation_refusals_are_answered_with_their_reason() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let refused = |reply: Reply| reply.messages;
+        assert_eq!(
+            refused(realm.handle(&mut s, &create_line("brisa", 1))),
+            [ServerMessage::CreationRefused(CreationRefusal::NameTaken)]
+        );
+        for breed in [0, 13] {
+            assert_eq!(
+                refused(realm.handle(&mut s, &create_line("Nome", breed))),
+                [ServerMessage::CreationRefused(CreationRefusal::Failed)],
+                "class {breed}"
+            );
+        }
+        // a color that is not a number does not read: still an answer, not silence
+        assert_eq!(
+            refused(realm.handle(&mut s, "AANome|1|0|zz|-1|-1")),
+            [ServerMessage::CreationRefused(CreationRefusal::Failed)]
+        );
+        for name in ["Aaron", "Bruno", "Carla", "Denis"] {
+            assert!(matches!(realm.handle(&mut s, &create_line(name, 1)).messages[0], ServerMessage::CreationAccepted));
+        }
+        assert_eq!(
+            refused(realm.handle(&mut s, &create_line("Edson", 1))),
+            [ServerMessage::CreationRefused(CreationRefusal::AccountFull)]
+        );
+    }
+
+    #[test]
+    fn creation_is_refused_once_a_character_is_chosen() {
         let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
-        let create = ClientMessage::CreateCharacter {
-            name: "Nome".into(),
-            breed: BreedId(1),
-            gender: Gender::Male,
-            colors: [Color::NONE; 3],
-        }
-        .write();
-        let reply = realm.handle(&mut s, &create);
-        assert_eq!(reply.messages, vec![ServerMessage::CreationRefused(CreationRefusal::Failed)]);
+        realm.handle(&mut s, "AS1");
+        assert_eq!(
+            realm.handle(&mut s, &create_line("Nome", 1)).messages,
+            [ServerMessage::CreationRefused(CreationRefusal::Failed)]
+        );
+        assert_eq!(realm.characters.of_account("conta").count(), 1);
+    }
+
+    #[test]
+    fn deletion_removes_the_character_and_answers_with_the_list() {
+        let mut realm = Realm::new(
+            "conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\nconta:Dani:3:0:20:-1:-1:-1\nconta:Caio:1:0:1:-1:-1:-1\n",
+        );
+        realm.places.lock().unwrap().insert(CharacterId(2), (1002, 7));
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        // Dani is level 20: refused, the secret answer is not kept
+        assert_eq!(realm.handle(&mut s, "AD3|resposta").messages, [ServerMessage::DeletionRefused]);
+        // an id of another account, an unknown id and a line that does not read are refused
+        assert_eq!(realm.handle(&mut s, "AD2|").messages, [ServerMessage::DeletionRefused]);
+        assert_eq!(realm.handle(&mut s, "AD99|").messages, [ServerMessage::DeletionRefused]);
+        assert_eq!(realm.handle(&mut s, "ADx|").messages, [ServerMessage::DeletionRefused]);
+        // Arco goes; the ids after it move back, and so does Brisa's stored place
+        let reply = realm.handle(&mut s, "AD1|");
+        assert_eq!(names(&reply.messages), ["Dani", "Caio"]);
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().name, "Dani");
+        assert_eq!(realm.place_of(1), Some((1002, 7)));
+        assert_eq!(realm.place_of(2), None);
     }
 
     #[test]
