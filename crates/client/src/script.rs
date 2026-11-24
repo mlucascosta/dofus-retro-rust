@@ -142,6 +142,17 @@ pub enum Goal {
     Sell { model: u32 },
     /// Closes the shop (asked once: an exchange leave); done when the shop is gone.
     Close,
+    /// Asks the character of this name on the map for a trade (the menu's "trade"); done when the trade window is open.
+    Trade { name: String },
+    /// Accepts the trade someone asked for (`EA`, a try every 2 s); done when the trade window is open.
+    AcceptTrade,
+    /// Puts items of this model in the trade until the offer has `quantity` of them (a try every 2 s); done when so.
+    Offer { model: u32, quantity: u32 },
+    /// Sets the kamas offered in the trade (a try every 2 s); done when the offer has that many.
+    OfferKamas(i64),
+    /// Says the trade is fine when the mark is not set (`EK`, again after the other side changed the offers); done
+    /// when the trade is over (both marks: the server swaps).
+    TradeReady,
     /// Asks once to add this character as a friend.
     Friend(String),
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
@@ -567,7 +578,21 @@ impl Script {
             Goal::Buy { model } => self.bought_base.is_some_and(|base| carried(app, *model) > base),
             Goal::Sell { model } => self.sold_base.is_some_and(|base| carried(app, *model) < base),
             Goal::Close => app.game.shop.is_none(),
+            Goal::Trade { .. } | Goal::AcceptTrade => app.game.trade.as_ref().is_some_and(|t| t.open),
+            Goal::Offer { model, quantity } => {
+                let offered = Self::offered_of(app, *model);
+                offered.is_some_and(|q| q >= *quantity)
+            }
+            Goal::OfferKamas(kamas) => app.game.trade.as_ref().is_some_and(|t| t.my_kamas == *kamas),
+            Goal::TradeReady => app.game.trade.is_none(),
         }
+    }
+
+    /// How many of the bag items of this model the open trade offers (none when there is no trade or no such item).
+    fn offered_of(app: &App, model: u32) -> Option<u32> {
+        let trade = app.game.trade.as_ref().filter(|t| t.open)?;
+        let id = app.game.items.values().find(|i| i.model == model && i.position.is_none())?.id;
+        Some(trade.mine.iter().find(|x| x.item == id).map_or(0, |x| x.quantity))
     }
 
     /// Tries the goal once (a click), when the game is ready for it.
@@ -729,6 +754,67 @@ impl Script {
                 self.sold_base = Some(carried(app, *model));
                 app.sell_one(id);
                 Some(format!("vende 1 unidade do item {id} (modelo {model})"))
+            }
+            Goal::Trade { name } => {
+                // asked from the menu of the character; a request already on its way is waited out
+                if app.game.trade.is_some() || !idle {
+                    return None;
+                }
+                let (id, cell) = app
+                    .game
+                    .actors
+                    .values()
+                    .find(|a| matches!(a.kind, Some(ActorKind::Character { .. })) && a.name == *name)
+                    .map(|a| (a.id, a.cell))?;
+                if app.game.npc_menu.as_ref().is_some_and(|m| m.npc == id) {
+                    app.frame();
+                    let w = app
+                        .ui
+                        .menu_boxes
+                        .borrow()
+                        .iter()
+                        .find(|(a, _)| *a == retro_game::dialog::action::PLAYER_TRADE)
+                        .map(|(_, w)| *w)?;
+                    app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
+                    return Some(format!("escolhe troca com {name}"));
+                }
+                Self::click_cell(app, cell);
+                Some(format!("clique em {name} (casa {cell}): abre o menu"))
+            }
+            Goal::AcceptTrade => {
+                let asked = app.game.trade.as_ref().is_some_and(|t| !t.open && !t.asked_by_me);
+                if !asked {
+                    return None;
+                }
+                app.accept_trade();
+                Some("aceita a troca (EA)".into())
+            }
+            Goal::Offer { model, quantity } => {
+                let offered = Self::offered_of(app, *model)?;
+                if offered >= *quantity {
+                    return None;
+                }
+                let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
+                app.trade_item(id, quantity - offered);
+                Some(format!("põe {} do item {id} na troca", quantity - offered))
+            }
+            Goal::OfferKamas(kamas) => {
+                let t = app.game.trade.as_ref().filter(|t| t.open)?;
+                if t.my_kamas == *kamas {
+                    return None;
+                }
+                app.trade_kamas(*kamas);
+                Some(format!("põe {kamas} kamas na troca"))
+            }
+            Goal::TradeReady => {
+                // a mark is a toggle on the server, so it is said only while it is not set (the other side's change
+                // takes it back, and the next try says it again)
+                let t = app.game.trade.as_ref().filter(|t| t.open)?;
+                if t.ready_mine {
+                    return None;
+                }
+                app.trade_ready();
+                Some("diz que a troca está pronta (EK)".into())
             }
             Goal::Close => {
                 if self.close_asked || app.game.shop.is_none() {
@@ -1057,6 +1143,7 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
 }
 
 /// `inventario`, `vestir:MODELO:POSICAO`, `loja:MODELO_NPC`, `comprar:MODELO_ITEM`, `vender:MODELO_ITEM` and `fechar`,
+/// and the trade with another player `trocar:NOME`, `aceitar`, `oferecer:MODELO:QTD`, `kamas:QTD` and `pronto`,
 /// joined by `+` to run in this order (the `--script` of a run that proves the inventory: open the window, then wear
 /// the item of the model at the position, spec 17 §3; or the shop: open the NPC's shop, buy one unit of an offer,
 /// sell one unit of a bag item and close the shop, spec 41 §4t).
@@ -1073,6 +1160,14 @@ pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
             ["comprar", model] => Ok(Goal::Buy { model: model.parse::<u32>().map_err(|_| bad())? }),
             ["vender", model] => Ok(Goal::Sell { model: model.parse::<u32>().map_err(|_| bad())? }),
             ["fechar"] => Ok(Goal::Close),
+            ["trocar", name] if !name.is_empty() => Ok(Goal::Trade { name: (*name).to_owned() }),
+            ["aceitar"] => Ok(Goal::AcceptTrade),
+            ["oferecer", model, quantity] => {
+                let quantity = quantity.parse::<u32>().ok().filter(|q| *q > 0).ok_or_else(bad)?;
+                Ok(Goal::Offer { model: model.parse::<u32>().map_err(|_| bad())?, quantity })
+            }
+            ["kamas", kamas] => Ok(Goal::OfferKamas(kamas.parse::<i64>().ok().filter(|k| *k >= 0).ok_or_else(bad)?)),
+            ["pronto"] => Ok(Goal::TradeReady),
             ["vestir", model, position] => {
                 let model = model.parse::<u32>().map_err(|_| bad())?;
                 let position = position.parse::<u8>().ok().filter(|p| *p <= 15).ok_or_else(bad)?;

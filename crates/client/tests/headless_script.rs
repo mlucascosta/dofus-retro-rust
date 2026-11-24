@@ -608,3 +608,66 @@ fn shop_goal_sells_one_unit_and_closes_the_shop() {
     assert_eq!(carried(&app, 100), 1);
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn trade_steps_ask_offer_kamas_and_confirm_until_the_trade_is_over() {
+    use headless_client::fake_server::{FAKE_POTION_MODEL, NEIGHBOR_KAMAS};
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-troca-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    let goals = client::script::item_script("trocar:Vizinho+oferecer:999:1+kamas:10+pronto").unwrap();
+    assert_eq!(goals.len(), 4);
+    let mut script = Script::new(goals);
+    script.step_limit_ms = 6000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    let mut potion_before = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            potion_before.get_or_insert_with(|| carried(&app, FAKE_POTION_MODEL));
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert_eq!(sent(&srv, "ER"), ["jogo:ER1|900"], "one request, to the neighbor");
+    assert_eq!(sent(&srv, "EMO").len(), 1, "one item put in, once: {:?}", script.log);
+    assert_eq!(sent(&srv, "EMG"), ["jogo:EMG10"], "the kamas, once");
+    assert_eq!(sent(&srv, "EK").len(), 1, "one mark: the trade is confirmed and swapped");
+    assert!(app.game.trade.is_none(), "the trade is over");
+    let kamas = app.game.stats.as_ref().and_then(|s| s.kamas()).unwrap();
+    assert_eq!(kamas, 100 - 10 + NEIGHBOR_KAMAS, "ten kamas out, five in");
+    assert_eq!(carried(&app, FAKE_POTION_MODEL), potion_before.unwrap() - 1, "one potion out");
+    let _ = std::fs::remove_dir_all(&pack);
+}
+
+#[test]
+fn trade_steps_parse_and_refuse_what_they_cannot_mean() {
+    use client::script::item_script;
+    assert_eq!(
+        item_script("trocar:TrocaB+aceitar+pronto").unwrap(),
+        vec![Goal::Trade { name: "TrocaB".into() }, Goal::AcceptTrade, Goal::TradeReady]
+    );
+    assert_eq!(
+        item_script("oferecer:1934:1+kamas:50").unwrap(),
+        vec![Goal::Offer { model: 1934, quantity: 1 }, Goal::OfferKamas(50)]
+    );
+    assert!(item_script("oferecer:1934:0").is_err(), "a zero offer is no offer");
+    assert!(item_script("kamas:-5").is_err(), "negative kamas are refused");
+    assert!(item_script("trocar:").is_err(), "a trade needs a name");
+}

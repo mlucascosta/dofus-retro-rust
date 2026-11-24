@@ -2,6 +2,7 @@
 //! characters are). A connection sends to the others through its outbox, which its own thread writes to its socket;
 //! nothing here touches a socket, so it is tested with plain channels.
 
+use crate::parties::{departure_messages, Parties};
 use crate::trades::Trades;
 use retro_protocol::ids::{CellId, CharacterId};
 use retro_protocol::map::{Actor, ActorChange};
@@ -36,6 +37,10 @@ pub struct Presence {
     generation: BTreeMap<(u32, i64), u32>,
     /// Trades between two players of the map: an invitation or an open trade ends when one of them leaves (see `leave`).
     pub trades: Trades,
+    /// Groups of players and their invitations (spec 41 §4w). A map change keeps them; a closed connection leaves them.
+    pub parties: Parties,
+    /// Characters in a fight and the connection each one plays through (see `join_fight`).
+    fight_links: HashMap<i64, ConnId>,
 }
 
 impl Presence {
@@ -47,6 +52,17 @@ impl Presence {
     /// A connection closes: its character leaves its map, and the others there are told (`GM|-`).
     pub fn close(&mut self, conn: ConnId) {
         self.leave(conn);
+        self.fight_links.retain(|_, c| *c != conn);
+        for other in self.parties.drop_invites(conn) {
+            self.send_to(other, ServerMessage::PartyInviteClosed);
+        }
+        if let Some(departure) = self.parties.leave(conn) {
+            for (to, message) in departure_messages(&departure) {
+                if to != conn {
+                    self.send_to(to, message);
+                }
+            }
+        }
         self.links.remove(&conn);
     }
 
@@ -118,6 +134,23 @@ impl Presence {
             return;
         };
         self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(on.character.0)]));
+    }
+
+    /// The character `character` fights through `conn`: the messages of its fight reach it with `send_to_character`.
+    pub fn join_fight(&mut self, conn: ConnId, character: i64) {
+        self.fight_links.insert(character, conn);
+    }
+
+    /// The character leaves its fight (its end): it hears nothing of the fights any more.
+    pub fn leave_fight(&mut self, character: i64) {
+        self.fight_links.remove(&character);
+    }
+
+    /// Sends `message` to the connection of the character `character` in a fight (nothing when it has none).
+    pub fn send_to_character(&self, character: i64, message: ServerMessage) {
+        if let Some(conn) = self.fight_links.get(&character) {
+            self.send_to(*conn, message);
+        }
     }
 
     /// Group `group` of `map` goes into a fight: the others there are told (`GM|-` of the group, except `conn`, which
@@ -316,5 +349,22 @@ mod tests {
             heard.contains(&ServerMessage::MapActors(vec![ActorChange::Enter(actor(-1000, 40, "9001"))])),
             "{heard:?}"
         );
+    }
+
+    #[test]
+    fn a_closed_connection_leaves_its_group_and_the_others_are_told() {
+        use crate::trades::Player;
+        let mut p = Presence::default();
+        let heard = open(&mut p, 1);
+        let _gone = open(&mut p, 2);
+        let player = |conn: ConnId, id: i64| Player { conn, character: CharacterId(id) };
+        p.parties.invite(player(1, 1), player(2, 2)).unwrap();
+        p.parties.accept(2).unwrap();
+        p.close(2);
+        assert!(
+            heard.try_iter().any(|m| matches!(m, ServerMessage::PartyLeft(w) if w.is_empty())),
+            "the one left in the group is told it ended"
+        );
+        assert!(p.parties.group(1).is_none());
     }
 }

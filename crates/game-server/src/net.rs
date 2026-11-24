@@ -60,6 +60,8 @@ pub struct Shared {
     pub places: Places,
     /// The open connections and the characters on their maps.
     pub presence: Mutex<Presence>,
+    /// The fights in progress, by id (a session keeps the id of its fight).
+    pub fights: Mutex<crate::fights::Fights>,
 }
 
 impl Shared {
@@ -80,6 +82,7 @@ impl Shared {
             start: DEFAULT_START,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
+            fights: Mutex::new(crate::fights::Fights::default()),
         }
     }
 }
@@ -142,6 +145,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                         let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut inventories =
                             shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut fights = shared.fights.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut world = World {
                             characters: &mut characters,
                             maps: &shared.maps,
@@ -157,6 +161,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             presence: &mut presence,
                             items: &shared.items,
                             inventories: &mut inventories,
+                            fights: &mut fights,
                         };
                         session.handle(&line, &mut world, &mut tickets)
                     };

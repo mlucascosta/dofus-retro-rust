@@ -214,7 +214,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - **Regras nossas** (não vêm do de referência):
   - texto vazio ou só de espaços não é dito e não tem resposta;
   - texto com mais de 200 caracteres é cortado nos primeiros 200 (não é recusado).
-- **Fora desta volta** (anotado, a fazer): canais de equipe da luta, grupo, comércio, recrutamento, aliança, guilda e
+- **Fora desta volta** (anotado, a fazer): canais de equipe da luta, comércio (o grupo tem o seu canal, §4w), recrutamento, aliança, guilda e
   Incarnam; limite de frequência (o de referência tem intervalo entre mensagens e aviso de "bloqueado" que o cliente
   mostra); silêncio de conta e de mapa; bloqueio de inimigos e de quem não está disponível; personagem invisível para
   quem não é da equipe; palavras proibidas; comandos de administrador; tradução de idioma de item.
@@ -664,6 +664,82 @@ the reference real nesta volta.
 - Não feito: prova real com dois clientes; teste de integração em `crates/server/tests/` com duas conexões de rede;
   recusa com mensagem própria (o protocolo não tem; o cliente fica como está); troca de objeto com efeitos mistos no
   mesmo lado (sai uma unidade por objeto, como `add`); troca com o banco e com o mercado.
+
+### 4w. Grupo de jogadores (volta 122)
+
+- **Estado**: `parties::Parties`, no `Presence` (campo `parties`), com um grupo = líder (personagem) e membros (conexão
+  e personagem, até 8). Regra das sessões em `session::party_*`. O grupo não depende do mapa: trocar de mapa não tira
+  ninguém; fechar a conexão tira (`Presence::close`, com os mesmos avisos da saída).
+- **Convidar** (`PI<nome>`): o personagem de nome igual (sem diferença de maiúscula) precisa estar no jogo, em qualquer
+  mapa. Os dois recebem `PIK<quem convidou>|<convidado>`. Recusa por `PIE<código>`, só a quem convidou: `n` (não está no
+  jogo, ou é ele mesmo), `a` (o convidado já está num grupo ou tem convite aberto), `f` (o grupo de quem convida já tem 8).
+  Quem convida sem grupo faz o grupo com os dois, quando o convite é aceito.
+- **Aceitar** (`PA`, de quem recebeu): grupo novo: os dois recebem `PCK<líder>`, `PL<líder>` e `PM+` com os dois membros.
+  Entrada em grupo: quem entra recebe `PCK`, `PL` e `PM+` com todos; os outros recebem `PM+` só com quem entrou. Quem
+  convidou recebe `PR` (convite fechado). Se o grupo encheu depois do convite: quem convidou recebe `PIE f` e `PR`, e quem
+  recebeu também recebe `PR`.
+- **Recusar ou cancelar** (`PR`): de quem recebeu, recusa; de quem convidou, cancela. Os dois recebem `PR`.
+- **Sair** (`PV`, sem número): quem sai recebe `PV` vazio; os que ficam recebem `PM-<quem saiu>` e, se o líder saiu, `PL`
+  com o novo líder (o primeiro que sobrou). Se sobra um só, o grupo acaba: esse recebe `PV` vazio, sem `PM-`.
+- **Expulsar** (`PV<personagem>`, só o líder): o expulso recebe `PV<id do líder>` (a expulsão, como `PV<quem>`); os
+  outros, como na saída. Quem não é líder, ou o expulso que não está no grupo, não faz nada.
+- **Desconexão**: sai do grupo como na saída (avisos iguais) e os convites dela são cancelados com `PR` ao outro lado.
+- **Chat do grupo** (`BM$|<texto>|`): os membros recebem `cMK` com o canal `$`; quem falou recebe a própria linha de
+  volta, como no mapa. Fora de grupo, nada. Texto vazio e corte de 200 caracteres, como no mapa (§4f).
+- **Ficha do membro** (`PM`): id, nome, figura, as três cores (-1 para nenhuma), itens (vazio), vida e máximo, nível, e
+  depois 100, 100 e 0 (iniciativa e prospecção, lado). O máximo é a base mais 5 por nível, sem o bônus de equipamento.
+- **Conferido por leitura** do servidor de referência (só leitura, sem copiar código nem texto): os formatos `PIK`,
+  `PIE`, `PCK`, `PL`, `PM+`, `PM-`, `PV`; o líder passa para o primeiro que sobra quando sai; grupo que fica com um só
+  acaba com `PV`; aceitar manda `PR` a quem convidou; grupo novo sai com `PCK`, `PL` e `PM+`.
+- **Regras nossas** (não vistas no trecho lido): limite de 8 membros (pedido da volta); `n` para convidar a si mesmo.
+  Não conferido: as recusas `a` e `f` na referência e a ficha do membro (a vida máxima sem equipamento).
+- **Fora desta volta** (anotado): partilha de XP em luta de grupo e luta conjunta; `PM~` (mudança de vida ou nível do
+  membro ao vivo: hoje a ficha sai só na entrada no grupo); seguir um membro; convite com condição de mapa ou de luta.
+- **Testes**: unidade em `parties.rs` (formar grupo; entrar até 8 e o nono recusado; ocupado, convite aberto e a própria
+  pessoa; recusa e cancelamento; só o líder expulsa; líder que sai passa a liderança; desconexão cancela e tira) e em
+  `presence.rs` (fechar a conexão avisa o grupo); integração `crates/server/tests/party.rs` com três contas sintéticas
+  (Arco convida Brisa, que aceita; Arco convida Caio, que recusa; `PIE n` para nome que não está no jogo; chat do grupo
+  chega a Brisa e não a Caio; Brisa sai e Arco recebe `PV`).
+- **Não feito**: prova real com dois clientes (roteiro `grupo:NOME` e `entrar-grupo`), que fica para a próxima volta.
+
+### 4x. Luta em grupo: regras puras (volta 123)
+
+- **Escopo desta volta**: as regras de luta em grupo como funções puras em `fight.rs`, com teste. A ligação no servidor
+  (a luta guardada por mapa e não por conexão, o `GA903` que entra numa luta, a ordem de turnos com vários personagens
+  e a partilha do `GE`) **não foi feita**: a `Fight` ainda é de um personagem só (`me`), guardada em `Session`.
+- **Entrada numa luta já começada** (`join_refusal`): ordem das recusas, nossa: outro mapa, luta já começada (pronto),
+  time cheio (`TEAM_MAX` = 8 na equipe 0). Conferido por leitura do servidor de referência (`GameClient.gameJoinFight`,
+  só leitura): o pedido é `GA903;<id do lutador>` (o alvo é o personagem que já está na luta); a referência recusa quem
+  está ausente, quem está morto e a luta com estado acima de 2 (depois do posicionamento). O código de erro do `GA903`
+  não foi conferido, então não é codificado aqui.
+- **Ordem de turnos** (`turn_order`): iniciativa do maior para o menor; empate: personagem antes do monstro; entre
+  iguais, a ordem das listas (personagens, depois monstros). Regra nossa, não conferida na referência.
+- **Partilha de XP** (`share_xp`): leitura de `FormuleOfficiel.getXp` (só leitura, com palavras próprias). Cada vencedor
+  recebe `(1 + sabedoria/100) * (1 + rapport) * fator do grupo * xp do grupo / n`, com sabedoria = nível / 2 (sem
+  atributo de sabedoria ainda), bônus da referência = 1 (nosso), `n` = vencedores (até 8). Rapport = 0,6 sozinho; com
+  mais de um, a razão entre os níveis dos perdedores e dos vencedores: 1 entre 0,9 e 1,1, o inverso acima de 1, no
+  mínimo 0,01. Sem nível de perdedor, ninguém ganha. Com um vencedor, a conta é a mesma de `Fight::gain`.
+- **Não feito**: drops por personagem com a prospecção de cada um; `GE` com uma entrada por personagem; volta de todos
+  ao mapa; teste de integração com duas contas; prova com dois clientes.
+- **Testes**: unidade em `fight.rs` (`group_rules_tests`): recusas e a ordem delas; turnos por iniciativa e empate;
+  partilha de um e de dois vencedores; sem perdedor, nada.
+
+### 4y. Luta guardada no servidor (volta 124)
+
+- **Estrutura, sem comportamento novo**: a luta sai da `Session` e vai para `Fights` (`fights.rs`), no estado do servidor
+  (`Shared.fights`, um `Mutex`, como a presença). A sessão guarda só o id da luta (`FightId`). A `Fight` tem `heroes`
+  (lista de personagens da equipe 0; um por enquanto) no lugar de `me`, e cada ação diz o personagem que a faz (`hero`).
+- **Ordem de turnos**: sai de `turn_order` (da volta 123). Os heróis entram com iniciativa máxima, porque ainda não têm
+  iniciativa própria; assim o personagem joga primeiro, como antes, e a ordem dos monstros não muda.
+- **Quem recebe**: `Presence::join_fight` liga o personagem à conexão da luta e `send_to_character` envia por personagem.
+  As mensagens de uma ação vão à conexão de quem agiu (como antes) e aos outros personagens da luta, sem `GA;0`. Com um
+  personagem não há outros: a rede fica igual, byte a byte.
+- **Testes**: todos os testes existentes de `game-server` e `server` seguem com o mesmo esperado (nas chamadas de
+  `fight.rs` entrou só o argumento do personagem). Novo: `a_fight_is_found_by_its_id_from_another_connection` (cria pelo
+  registro, acha pelo id a partir de outra conexão, envia por personagem, sai do registro no fim).
+- **Não feito (volta 125)**: `GA903` (entrar em luta começada), partilha de XP no `GE`, drops por personagem, `GE` com uma
+  entrada por personagem, volta de cada um ao mapa. Com vários personagens, só o que fecha a luta é tratado no fim
+  (`after_fight` usa `heroes[0]`); o monstro ataca o primeiro personagem vivo.
 
 ## 5. Testes
 

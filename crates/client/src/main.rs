@@ -238,6 +238,11 @@ fn main() -> ExitCode {
                         || p.starts_with("loja:")
                         || p.starts_with("comprar:")
                         || p.starts_with("vender:")
+                        || p == "aceitar"
+                        || p == "pronto"
+                        || p.starts_with("trocar:")
+                        || p.starts_with("oferecer:")
+                        || p.starts_with("kamas:")
                 }) =>
             {
                 match client::script::item_script(other) {

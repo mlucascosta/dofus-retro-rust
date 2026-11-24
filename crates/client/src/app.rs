@@ -203,6 +203,26 @@ impl App {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::ExchangeLeave)]);
     }
 
+    /// Accepts the trade someone asked for, as the trade window's button does.
+    pub fn accept_trade(&mut self) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::ExchangeAccept)]);
+    }
+
+    /// Puts `quantity` of the bag item of this number in the open trade (`EMO+`).
+    pub fn trade_item(&mut self, item: u32, quantity: u32) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::TradeItem { add: true, item, quantity })]);
+    }
+
+    /// Sets the kamas offered in the open trade (`EMG`).
+    pub fn trade_kamas(&mut self, kamas: i64) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::TradeKamas(kamas))]);
+    }
+
+    /// Says the open trade is fine as it is (`EK`), as the trade window's confirm button does.
+    pub fn trade_ready(&mut self) {
+        self.run(vec![Request::Send(retro_protocol::ClientMessage::TradeReady)]);
+    }
+
     /// Sends a line to the administrator console (only a character the server allows gets an answer).
     pub fn admin(&mut self, line: &str) {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);

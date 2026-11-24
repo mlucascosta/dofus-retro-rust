@@ -14,11 +14,13 @@ use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
 use crate::fight::{self, Fight, Hero, Who};
+use crate::fights::{FightId, Fights};
 use crate::inventories::Inventories;
 use crate::items::{Bonus, ItemTable};
 use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
+use crate::parties::{departure_messages, Refusal};
 use crate::presence::{ConnId, Presence};
 use crate::shops::Shops;
 use crate::spells::Spells;
@@ -26,7 +28,7 @@ use crate::trades::{Player, Trade};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::inventory::{CarriedItem, ShopOffer, TradeItem, EXCHANGE_PLAYER};
+use retro_protocol::inventory::{CarriedItem, PartyMember, ShopOffer, TradeItem, EXCHANGE_PLAYER};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -67,6 +69,8 @@ pub struct World<'a> {
     pub items: &'a ItemTable,
     /// Objects the characters carry; written to their file when they change.
     pub inventories: &'a mut Inventories,
+    /// The fights in progress, by id: the session of a character names the one it is in.
+    pub fights: &'a mut Fights,
 }
 
 /// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
@@ -179,7 +183,7 @@ pub struct Session {
     /// NPC model whose shop is open (its items are the offers), None outside a shop.
     shop: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
-    fight: Option<Fight>,
+    fight: Option<FightId>,
     /// Map and group id of the group of `fight`, to bring it back when the fight is lost.
     fight_group: Option<(u32, i64)>,
 }
@@ -259,8 +263,8 @@ impl Session {
                 self.talk = None;
                 Reply::default()
             }
-            ClientMessage::Place(cell) => self.place_fighter(cell),
-            ClientMessage::Ready(ready) => self.ready(ready),
+            ClientMessage::Place(cell) => self.place_fighter(cell, world),
+            ClientMessage::Ready(ready) => self.ready(ready, world),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
@@ -273,6 +277,10 @@ impl Session {
             ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
+            ClientMessage::PartyInvite(name) => self.party_invite(&name, world),
+            ClientMessage::PartyAccept => self.party_accept(world),
+            ClientMessage::PartyRefuse => self.party_refuse(world),
+            ClientMessage::PartyLeave(target) => self.party_leave(target, world),
             _ => Reply::default(),
         }
     }
@@ -497,8 +505,9 @@ impl Session {
         if self.trading(world) {
             return refused;
         }
-        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => Some(fight.walk(grid, path)),
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => Some(fight.walk(hero, grid, path)),
             _ => None,
         };
         if let Some(messages) = messages {
@@ -599,19 +608,33 @@ impl Session {
         }
         world.presence.take_group(conn, map, group.id);
         self.fight_group = Some((map, group.id));
-        self.fight = Some(fight);
+        let fight_id = world.fights.create(fight);
+        self.fight = Some(fight_id);
+        if let Some(conn) = conn {
+            world.presence.join_fight(conn, id.0);
+        }
         Reply { messages, close: false }
     }
 
     /// `Gp<cell>`: the character picks its placement cell in its team (refused silently otherwise).
-    fn place_fighter(&mut self, cell: CellId) -> Reply {
-        let messages = self.fight.as_mut().and_then(|f| f.place(i32::from(cell.0))).into_iter().collect();
+    fn place_fighter(&mut self, cell: CellId, world: &mut World) -> Reply {
+        let hero = self.hero();
+        let messages: Vec<ServerMessage> = self
+            .fight
+            .and_then(|id| world.fights.get_mut(id))
+            .and_then(|f| f.place(hero, i32::from(cell.0)))
+            .into_iter()
+            .collect();
+        self.tell_others(&messages, world);
         Reply { messages, close: false }
     }
 
     /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
-    fn ready(&mut self, ready: bool) -> Reply {
-        let messages = self.fight.as_mut().map_or_else(Vec::new, |f| f.set_ready(ready));
+    fn ready(&mut self, ready: bool, world: &mut World) -> Reply {
+        let hero = self.hero();
+        let messages =
+            self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
+        self.tell_others(&messages, world);
         Reply { messages, close: false }
     }
 
@@ -619,8 +642,9 @@ impl Session {
     fn cast(&mut self, spell: u32, cell: CellId, world: &mut World) -> Reply {
         let known = self.selected.and_then(|id| world.characters.get(id)).map(|c| world.spells.classes.of(c.breed.0));
         let known = known.map_or_else(Vec::new, <[_]>::to_vec);
-        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => fight.cast(grid, spell, i32::from(cell.0), &world.spells.table, &known),
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.cast(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known),
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
@@ -628,27 +652,54 @@ impl Session {
 
     /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
     fn pass_turn(&mut self, world: &mut World) -> Reply {
-        let messages = match (self.fight.as_mut(), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => fight.pass(grid, &world.spells.table),
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.pass(hero, grid, &world.spells.table),
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
+    }
+
+    /// The character of this session (the hero of its fight actions); -1 without one.
+    fn hero(&self) -> i64 {
+        self.selected.map_or(-1, |c| c.0)
+    }
+
+    /// Sends the messages of an action of the fight of this session to the other characters in it (`ActionRefused` is
+    /// only for the one who acted). With one character in a fight there is no other one: nothing is sent.
+    fn tell_others(&self, messages: &[ServerMessage], world: &World) {
+        let Some(fight) = self.fight.and_then(|id| world.fights.get(id)) else {
+            return;
+        };
+        let me = self.hero();
+        for &hero in fight.heroes.iter().filter(|&&h| h != me) {
+            for message in messages.iter().filter(|m| !matches!(m, ServerMessage::ActionRefused)) {
+                world.presence.send_to_character(hero, message.clone());
+            }
+        }
     }
 
     /// After an action of a fight: when a team has no fighter alive, the fight ends (`GE`) and the character goes back to
     /// its map (`GDM`; the client then asks for the content with `GI`, as after an exit). A won fight takes its group off
     /// the map until it respawns; a lost one puts the same group back on the map.
     fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
-        let finished = self.fight.as_ref().is_some_and(|f| f.outcome().is_some());
+        self.tell_others(&messages, world);
+        let finished = self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.outcome().is_some());
         if !finished {
             return Reply { messages, close: false };
         }
-        let Some(fight) = self.fight.take() else {
+        let Some(fight_id) = self.fight.take() else {
             return Reply { messages, close: false };
         };
-        let me = CharacterId(fight.me);
+        let Some(fight) = world.fights.remove(fight_id) else {
+            return Reply { messages, close: false };
+        };
+        for hero in &fight.heroes {
+            world.presence.leave_fight(*hero);
+        }
+        let me = CharacterId(fight.heroes[0]);
         let level = world.characters.get(me).map_or(1, |c| c.level);
-        let gain = fight.gain(level);
+        let gain = fight.gain(me.0, level);
         if let Some((map, group)) = self.fight_group.take() {
             if fight.outcome() == Some(0) {
                 let generation = world.presence.group_generation(map, group);
@@ -664,7 +715,7 @@ impl Session {
                 world.presence.group_lost(map, group, back.actor);
             }
         }
-        let progress = world.characters.progress(me, fight.hero_life().max(1), gain.xp, gain.kamas, world.levels);
+        let progress = world.characters.progress(me, fight.hero_life(me.0).max(1), gain.xp, gain.kamas, world.levels);
         // the end shows the experience bar after the gain, at the level the character has now
         let who = world.characters.get(me).map_or_else(
             || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
@@ -696,14 +747,14 @@ impl Session {
                 eprintln!("game-server: {message}");
             }
         }
-        messages.push(fight.end(gain, &who, &won));
+        messages.push(fight.end(me.0, gain, &who, &won));
         if let Some((before, after)) = progress {
             messages.extend((before + 1..=after).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
                 messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
             }
         }
-        let cell = fight.cell_of(fight.me);
+        let cell = fight.cell_of(me.0);
         self.pending = None;
         if let (Some(id), Some((map, _))) = (self.selected, self.place) {
             self.place = Some((map, cell));
@@ -1174,9 +1225,155 @@ impl Session {
         Reply { messages: vec![ServerMessage::DialogEnded], close: false }
     }
 
+    /// The player of this session when it is in the game (a connection and a selected character).
+    fn party_me(&self) -> Option<Player> {
+        self.place?;
+        Some(Player { conn: self.link?, character: self.selected? })
+    }
+
+    /// Sends each message to its connection; the ones for this session are returned as its reply.
+    fn party_deliver(me: ConnId, messages: Vec<(ConnId, ServerMessage)>, world: &World) -> Vec<ServerMessage> {
+        let mut mine = Vec::new();
+        for (conn, message) in messages {
+            if conn == me {
+                mine.push(message);
+            } else {
+                world.presence.send_to(conn, message);
+            }
+        }
+        mine
+    }
+
+    /// `PI<name>`: invites the character of that name, if it is in the game. Both get `PIK<from>|<to>`; a refused
+    /// invitation gets `PIE<code>` (n: not in the game or oneself, a: busy, f: full group) to the one who asked.
+    fn party_invite(&mut self, name: &str, world: &mut World) -> Reply {
+        let Some(me) = self.party_me() else {
+            return Reply::default();
+        };
+        let refused = |r: Refusal| Reply {
+            messages: r.code().map(|c| ServerMessage::PartyInviteRefused(c.to_owned())).into_iter().collect(),
+            close: false,
+        };
+        let Some((other_conn, other_id, other_name)) = world.presence.find_playing(name) else {
+            return refused(Refusal::Unknown);
+        };
+        let Some(my_name) = world.characters.get(me.character).map(|c| c.name.clone()) else {
+            return Reply::default();
+        };
+        let to = Player { conn: other_conn, character: other_id };
+        if let Err(r) = world.presence.parties.invite(me, to) {
+            return refused(r);
+        }
+        let message = ServerMessage::PartyInvited { from: my_name, to: other_name };
+        world.presence.send_to(other_conn, message.clone());
+        Reply { messages: vec![message], close: false }
+    }
+
+    /// `PA`: accepts the invitation this session got. Made group: both get `PCK<leader>`, `PL<leader>` and the members
+    /// (`PM+`). A newcomer to a group gets the same and the others get `PM+` with the newcomer only. The inviter gets
+    /// `PR` (the invitation is closed, as the reference server does). A group filled meanwhile: the inviter gets
+    /// `PIE f` and both get `PR`.
+    fn party_accept(&mut self, world: &mut World) -> Reply {
+        let Some(me) = self.party_me() else {
+            return Reply::default();
+        };
+        let inviter = world.presence.parties.inviter_of(me.conn);
+        let joined = match world.presence.parties.accept(me.conn) {
+            Ok(joined) => joined,
+            Err(Refusal::NoInvite) => return Reply::default(),
+            Err(r) => {
+                if let Some(inviter) = inviter {
+                    world.presence.send_to(inviter, ServerMessage::PartyInviteRefused(r.code().unwrap_or("f").into()));
+                    world.presence.send_to(inviter, ServerMessage::PartyInviteClosed);
+                }
+                return Reply { messages: vec![ServerMessage::PartyInviteClosed], close: false };
+            }
+        };
+        let leader_name = world.characters.get(joined.leader).map(|c| c.name.clone()).unwrap_or_default();
+        let records: Vec<_> = joined.members.iter().filter_map(|p| party_record(world, p.character)).collect();
+        let Some(newcomer) = party_record(world, joined.newcomer.character) else {
+            return Reply::default();
+        };
+        let mut messages = Vec::new();
+        for member in &joined.members {
+            if joined.created || member.conn == joined.newcomer.conn {
+                messages.push((member.conn, ServerMessage::PartyCreated(leader_name.clone())));
+                messages.push((member.conn, ServerMessage::PartyLeader(joined.leader.0)));
+                messages.push((member.conn, ServerMessage::PartyMembers { joined: true, members: records.clone() }));
+            } else {
+                messages
+                    .push((member.conn, ServerMessage::PartyMembers { joined: true, members: vec![newcomer.clone()] }));
+            }
+        }
+        if let Some(inviter) = inviter {
+            messages.push((inviter, ServerMessage::PartyInviteClosed));
+        }
+        Reply { messages: Self::party_deliver(me.conn, messages, world), close: false }
+    }
+
+    /// `PR`: refuses the invitation this session got, or cancels the one it made. The other side gets `PR` too.
+    fn party_refuse(&mut self, world: &mut World) -> Reply {
+        let Some(me) = self.party_me() else {
+            return Reply::default();
+        };
+        let Some(other) = world.presence.parties.refuse(me.conn) else {
+            return Reply::default();
+        };
+        world.presence.send_to(other, ServerMessage::PartyInviteClosed);
+        Reply { messages: vec![ServerMessage::PartyInviteClosed], close: false }
+    }
+
+    /// `PV`: leaves the group. `PV<character>` (leader only) takes that member out. Everyone left in the group is
+    /// told (`PM-`, `PL` when the lead changed, `PV` when the group ended for one of them).
+    fn party_leave(&mut self, target: Option<i64>, world: &mut World) -> Reply {
+        let Some(me) = self.party_me() else {
+            return Reply::default();
+        };
+        let departure = match target {
+            None => world.presence.parties.leave(me.conn),
+            Some(id) => world.presence.parties.expel(me.conn, CharacterId(id)),
+        };
+        let Some(departure) = departure else {
+            return Reply::default();
+        };
+        Reply { messages: Self::party_deliver(me.conn, departure_messages(&departure), world), close: false }
+    }
+
+    /// `BM$|<text>|`: the group channel. Only the members hear it, the speaker included (its line comes back as the
+    /// reply). Outside a group it says nothing.
+    fn speak_group(&mut self, text: &str, world: &mut World) -> Reply {
+        let Some(me) = self.party_me() else {
+            return Reply::default();
+        };
+        let (Some(text), Some(c)) = (chat_text(text), world.characters.get(me.character)) else {
+            return Reply::default();
+        };
+        if world.presence.parties.group(me.conn).is_none() {
+            return Reply::default();
+        }
+        let message = ServerMessage::Chat(ChatMessage {
+            channel: "$".into(),
+            id: c.id.0,
+            name: c.name.clone(),
+            text,
+            extra: vec![],
+        });
+        let messages = world
+            .presence
+            .parties
+            .group_conns(me.conn)
+            .into_iter()
+            .map(|conn| (conn, message.clone()))
+            .collect::<Vec<_>>();
+        Reply { messages: Self::party_deliver(me.conn, messages, world), close: false }
+    }
+
     /// `BM*|<text>|`: the map channel. Everyone on the map hears it, the speaker included (as the reference server does).
     /// The other channels are not handled yet (spec 41 §4f) and get no answer.
     fn speak(&mut self, channel: char, text: &str, world: &mut World) -> Reply {
+        if channel == '$' {
+            return self.speak_group(text, world);
+        }
         let (Some(id), Some(_), '*') = (self.selected, self.place, channel) else {
             return Reply::default();
         };
@@ -1274,6 +1471,32 @@ fn learned(world: &World, c: &Character) -> ServerMessage {
 }
 
 /// Figure (look) of a character: the class times ten, plus one for the female (the client's own rule, `ui.rs`).
+/// The record of a member in the group panel (`PM`): id, name, figure, the three colors (-1 for none), items (none in
+/// this rule), life and the most it has, level, then initiative and prospecting at 100 and the side 0. The most life is
+/// the base and the level's gain, without the worn bonus (not read here).
+fn party_record(world: &World, character: CharacterId) -> Option<PartyMember> {
+    let c = world.characters.get(character)?;
+    let max_life = START_LIFE + 5 * (i64::from(c.level) - 1).max(0);
+    let life = c.life.unwrap_or(max_life).min(max_life);
+    let color = |k: usize| c.colors[k].0.map_or(-1, i64::from).to_string();
+    Some(PartyMember {
+        fields: vec![
+            c.id.0.to_string(),
+            c.name.clone(),
+            figure(c).0.to_string(),
+            color(0),
+            color(1),
+            color(2),
+            String::new(),
+            format!("{life},{max_life}"),
+            c.level.to_string(),
+            "100".into(),
+            "100".into(),
+            "0".into(),
+        ],
+    })
+}
+
 fn figure(c: &Character) -> SpriteId {
     SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender))
 }
@@ -1366,6 +1589,7 @@ mod tests {
         presence: Presence,
         items: ItemTable,
         inventories: Inventories,
+        fights: Fights,
         store: TicketStore,
         rng: Random,
         start: (u32, i32),
@@ -1389,6 +1613,7 @@ mod tests {
                 presence: Presence::default(),
                 items: ItemTable::default(),
                 inventories: Inventories::default(),
+                fights: Fights::default(),
                 store: TicketStore::default(),
                 rng: Random::with_seed(5),
                 start: (1001, 200),
@@ -1412,6 +1637,7 @@ mod tests {
                 presence: &mut self.presence,
                 items: &self.items,
                 inventories: &mut self.inventories,
+                fights: &mut self.fights,
             };
             s.handle(line, &mut world, &mut self.store)
         }
@@ -1714,7 +1940,7 @@ mod tests {
 
         // the character casts on the one monster left alive (next to it): the fight ends (GE) and it goes back to the map
         let monster_cell = grid.neighbor(mine, 1, true);
-        let fight = s1.fight.as_mut().expect("the fight goes on");
+        let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
         for f in fight.fighters.iter_mut().filter(|f| f.team == 1) {
             f.life = 0;
         }
@@ -1760,8 +1986,8 @@ mod tests {
         realm.handle(&mut s1, "GKK1");
         assert!(realm.presence.group_hidden(map, GROUP_ID), "in the fight, so off the map");
         // the character loses its life: the fight ends at the next message (GE), and the group goes back
-        let fight = s1.fight.as_mut().expect("the fight goes on");
-        let me = fight.me;
+        let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+        let me = fight.heroes[0];
         for f in fight.fighters.iter_mut().filter(|f| f.id == me) {
             f.life = 0;
         }
