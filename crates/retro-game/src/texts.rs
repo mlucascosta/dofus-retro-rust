@@ -1015,6 +1015,10 @@ pub const NOTICE_KINDS: [&str; 3] = ["INFOS_", "ERROR_", "PVP_"];
 /// Other lang texts the game state keeps with the notices (it has no lang of its own).
 pub const NOTICE_KEYS: [&str; 2] = ["NEW_LEVEL", "NEW_JOB_LEVEL"];
 
+/// Title and button of the box of a new level (the text of the box is the `NEW_LEVEL` lang).
+pub const LEVEL_UP_TITLE: &str = "Novo nível";
+pub const LEVEL_UP_OK: &str = "OK";
+
 /// The notice of a new level: the lang text with the level in it, in one line; without it, a short one.
 pub fn level_up(templates: &std::collections::BTreeMap<String, String>, level: u32) -> String {
     match templates.get("NEW_LEVEL") {

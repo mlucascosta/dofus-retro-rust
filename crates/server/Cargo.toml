@@ -1,0 +1,16 @@
+[package]
+name = "server"
+description = "Runs the login server and the game server in one process, sharing the ticket store. Listens on 127.0.0.1 only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+server-common = { path = "../server-common" }
+login-server = { path = "../login-server" }
+game-server = { path = "../game-server" }
+
+[lints]
+workspace = true

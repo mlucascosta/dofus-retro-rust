@@ -195,6 +195,28 @@ fn a_new_level_is_kept_and_told() {
 }
 
 #[test]
+fn a_new_level_opens_a_box_that_its_ok_button_closes() {
+    use retro_game::dialog::draw_level_up;
+    use retro_game::scene::Scene;
+    use retro_game::ui::{Event, Screen, Ui};
+    let mut g = GameState::new(1);
+    g.notice_texts.insert("NEW_LEVEL".into(), "Você foi para o nível %1.\n\nGanha pontos.".into());
+    assert!(draw_level_up(&mut Scene::new(742, 600, [0, 0, 0, 255]), &g).is_none(), "no box without a level");
+    g.apply(&S::LevelUp(201));
+    assert_eq!(g.level_up, Some(201));
+    let ok = draw_level_up(&mut Scene::new(742, 600, [0, 0, 0, 255]), &g).expect("the box of the level");
+    let mut ui = Ui::new(None);
+    ui.screen = Screen::Game;
+    *ui.level_up_ok.borrow_mut() = Some(ok);
+    // a click out of the button leaves the box open
+    let _ = ui.event_at(Event::Click { x: 1.0, y: 1.0 }, &mut g, 0);
+    assert_eq!(g.level_up, Some(201));
+    // the OK button closes it
+    let _ = ui.event_at(Event::Click { x: ok.x + 2.0, y: ok.y + 2.0 }, &mut g, 0);
+    assert_eq!(g.level_up, None);
+}
+
+#[test]
 fn the_admin_console_line_goes_as_typed() {
     use retro_protocol::ClientMessage as C;
     let m = C::AdminCommand("LEVEL 200 Fulano".into());

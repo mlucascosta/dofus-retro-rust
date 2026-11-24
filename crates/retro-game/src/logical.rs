@@ -61,6 +61,8 @@ pub struct LogicalActor {
     pub action: String,
     /// Animation clock (start, loop, stopped frame): the frame comes from it and from the time.
     pub animator: Animator,
+    /// Extra clip over an NPC (the quest mark: 4 available, 6 account quest, 7 repeatable), if any.
+    pub extra_clip: Option<u32>,
 }
 
 impl LogicalActor {

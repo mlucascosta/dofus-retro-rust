@@ -3,12 +3,13 @@
 //! Rules in `ESPECIFICACOES/13-cena-e-desenho.md` (§2 to §6) and `08-graficos-de-mapa.md`.
 
 use crate::actors::ACCESSORY_SLOT;
-use crate::animation::select;
+use crate::animation::{select, Animator};
 use crate::grid::Grid;
 use crate::logical::{ActorPlace, LogicalActor, LogicalScene};
 use crate::resources::{Resources, SheetId};
 use crate::scene::{self, actor_depth, layer, slot_colors, DrawOrder, Drawing, Piece, Scene};
 use retro_data::destination::PlainMap;
+use retro_protocol::map::ActorKind;
 use std::collections::HashSet;
 
 /// Background color of the map scene.
@@ -99,6 +100,34 @@ fn animation_piece(
     Some(p)
 }
 
+/// Gap, in scene pixels, between the quest mark and the top of the NPC.
+const QUEST_MARK_GAP: f32 = 2.0;
+
+/// The quest mark (`interface/clips/extra/<clip>`, animated by the actor's clock): centered over the NPC, its bottom
+/// `QUEST_MARK_GAP` pixels above `head_top`. The clip's own anchor says where its crop sits, so the placement counts
+/// it back from the bottom.
+fn quest_mark(
+    rec: &mut Resources,
+    clip: u32,
+    cx: f32,
+    head_top: f32,
+    animator: &Animator,
+    now_ms: u64,
+) -> Option<Piece> {
+    let sheet = rec.sheet_at(&format!("interface/clips/extra/{clip}"))?;
+    let frame = {
+        let s = rec.sheet(sheet);
+        let an = s.animations.first()?;
+        animator.frame(an, s.frames_per_second, now_ms)
+    };
+    let mut p = rec.piece(sheet, 0, frame)?;
+    let k = 1.0 / p.zoom;
+    let (w, h) = (p.crop.2 as f32, p.crop.3 as f32);
+    p.x = cx - (w / 2.0 - p.anchor.0) * k;
+    p.y = head_top - QUEST_MARK_GAP - (h - p.anchor.1) * k;
+    Some(p)
+}
+
 /// Puts the actor in the scene: back of the mount, sprite (or rider), accessories on the attachments, front of the
 /// mount. Returns how many pieces were added.
 pub fn draw_actor(
@@ -123,6 +152,8 @@ pub fn draw_actor(
     };
     let mount = a.mount.as_ref().and_then(|m| rec.sprite(m.sprite).map(|f| (f, m)));
     let mut body_origin = origin;
+    // top of the body's frame on the screen: where the quest mark of an NPC goes
+    let mut head_top = None;
 
     if let Some((f, m)) = mount {
         if let Some((anim, flip)) = select(rec.sheet(f), &a.action, a.direction, "_Back") {
@@ -156,6 +187,7 @@ pub fn draw_actor(
             let q = a.animator.frame(&an, sheet.frames_per_second, now_ms);
             let e = (if flip { -size.0 } else { size.0 }, size.1);
             if let Some(p) = animation_piece(rec, f, anim, q, body_origin, e, slot_colors(&a.colors)) {
+                head_top = Some(body_origin.1 - e.1 * an.anchor.1 as f32 / z);
                 scene.push(order, Drawing::Piece(p));
                 placed += 1;
             }
@@ -178,6 +210,15 @@ pub fn draw_actor(
                     placed += 1;
                 }
             }
+        }
+    }
+
+    // quest mark of an NPC (`GX` extra clip), over the head; without a body, over the cell
+    if let Some(clip) = a.extra_clip.filter(|_| a.kind == Some(ActorKind::Npc)) {
+        let top = head_top.unwrap_or(origin.1);
+        if let Some(p) = quest_mark(rec, clip, origin.0, top, &a.animator, now_ms) {
+            scene.push(order, Drawing::Piece(p));
+            placed += 1;
         }
     }
 

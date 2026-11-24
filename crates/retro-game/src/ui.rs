@@ -426,6 +426,8 @@ pub struct Ui {
     pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
     /// Click boxes of the NPC action menu as it was last drawn.
     pub menu_boxes: std::cell::RefCell<Vec<(u32, Widget)>>,
+    /// Click box of the OK button of the new-level box as it was last drawn.
+    pub level_up_ok: std::cell::RefCell<Option<Widget>>,
     /// The column of the challenges of a fight is closed (only its button shows).
     pub challenges_closed: bool,
     /// Box of the challenges button as it was last drawn, in the fight.
@@ -474,6 +476,7 @@ impl Ui {
             pointer: None,
             dialog_boxes: Default::default(),
             menu_boxes: Default::default(),
+            level_up_ok: Default::default(),
             challenges_closed: false,
             challenge_button: Default::default(),
             window_layouts,
@@ -540,6 +543,13 @@ impl Ui {
         if let Event::Pointer { x, y } = e {
             self.pointer = Some((x, y));
             return Vec::new();
+        }
+        if let (Screen::Game, true, Event::Click { x, y }) = (self.screen, game.level_up.is_some(), &e) {
+            // the box of a new level closes with its OK button; the click on anything else goes on as usual
+            if self.level_up_ok.borrow().is_some_and(|w| w.contains(*x, *y)) {
+                game.level_up = None;
+                return Vec::new();
+            }
         }
         if let (Screen::Game, Some(m), Event::Click { x, y }) = (self.screen, game.npc_menu.clone(), &e) {
             // an open action menu takes the click: an action that is done asks the server, anything else closes it
@@ -1038,6 +1048,7 @@ impl Ui {
                 }
                 *self.dialog_boxes.borrow_mut() = crate::dialog::draw(&mut c, r, game);
                 *self.menu_boxes.borrow_mut() = crate::dialog::draw_menu(&mut c, r, game);
+                *self.level_up_ok.borrow_mut() = crate::dialog::draw_level_up(&mut c, game);
                 c
             }
             _ => Scene::new(WIDTH, HEIGHT, [24, 28, 36, 255]),

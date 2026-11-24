@@ -335,6 +335,23 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::DialogQuestion { question, params: vec![], answers });
         others.push(("dialogo.png".to_owned(), draw(&ui, &game, rec)));
         game.apply(&S::DialogEnded);
+        // the box of a new level (`AN201`): the state it leaves is put back for the frames after it
+        let (level, infos, notices) = (game.level, game.infos.len(), game.notice_texts.clone());
+        if game.notice_texts.is_empty() {
+            game.notice_texts = rec
+                .lang
+                .texts
+                .iter()
+                .filter(|(k, _)| k.as_str() == "NEW_LEVEL")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+        }
+        game.apply(&S::LevelUp(201));
+        others.push(("nivel.png".to_owned(), draw(&ui, &game, rec)));
+        game.level = level;
+        game.level_up = None;
+        game.infos.truncate(infos);
+        game.notice_texts = notices;
         // the shop of the same NPC: the first items of the lang as offers, two things in the bag
         let offers: Vec<retro_protocol::inventory::ShopOffer> = rec
             .lang

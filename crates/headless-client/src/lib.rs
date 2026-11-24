@@ -17,7 +17,7 @@ use retro_game::pathfinding::{compress, find_path, PathOptions};
 use retro_game::texts;
 use retro_protocol::frame::{client_frame, Flow, FrameReader};
 use retro_protocol::ids::CellId;
-use retro_protocol::ids::{BreedId, Color, Gender, ServerId};
+use retro_protocol::ids::{BreedId, Color, Gender, ServerId, Ticket};
 use retro_protocol::map::ActorChange;
 use retro_protocol::path::{Direction, MovePath, Step};
 use retro_protocol::{cipher, ClientMessage as C, ServerMessage as S};
@@ -273,17 +273,20 @@ pub struct FightReport {
     pub my_life: Option<(i64, i64)>,
 }
 
-/// Runs the whole probe, writing each step to `out`.
-pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
-    let mut r = Report::default();
-    let mut ok = |r: &mut Report, text: String| {
-        let _ = writeln!(out, "{}", texts::probe_ok(&text));
-        let _ = out.flush();
-        r.steps.push(text);
-    };
-    let time = o.timeout;
+/// Where the login sent the client: the game address and the ticket to enter with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameEntry {
+    pub host: String,
+    pub port: u16,
+    pub ticket: Ticket,
+    /// Messages of the login the client does not understand (kept for the probe report).
+    pub unknown: std::collections::BTreeMap<String, (usize, String)>,
+}
 
-    // ----- login -----
+/// Logs in and chooses the server, stopping at the game address and ticket (before the game is opened). `step`
+/// receives the text of each step, as the probe prints it.
+pub fn login(o: &Options, step: &mut dyn FnMut(String)) -> Result<GameEntry, ClientError> {
+    let time = o.timeout;
     let end_login = resolve(&o.login)?;
     let mut login = Connection::connect(end_login, time)?;
     let key = match login.wait_for("HC", time, |m| matches!(m, S::LoginKey(_)))? {
@@ -297,7 +300,7 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
         S::AccountRefused { reason, detail } => {
             return Err(ClientError::Refused(texts::probe_account_refused(&reason, &detail)))
         }
-        _ => ok(&mut r, texts::probe_account_accepted(&o.account)),
+        _ => step(texts::probe_account_accepted(&o.account)),
     }
     login.send(&[C::RequestServers])?;
     login.wait_for("AxK", time, |m| matches!(m, S::AccountServers { .. }))?;
@@ -318,7 +321,60 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
         _ => return Err(ClientError::Refused(texts::PROBE_NO_SERVER_REPLY.into())),
     };
     let host = if o.use_login_host { end_login.ip().to_string() } else { host };
-    ok(&mut r, texts::probe_game_address(&host, port));
+    step(texts::probe_game_address(&host, port));
+    Ok(GameEntry { host, port, ticket, unknown: login.unknown })
+}
+
+/// Enters the game server with the ticket, asks for the character list and chooses `o.name`. Stops at the selection
+/// (`ASK`), as the S2 step of the game server does. Returns the list and the selected character.
+pub fn choose_character(
+    o: &Options,
+    entry: &GameEntry,
+    step: &mut dyn FnMut(String),
+) -> Result<(Vec<retro_protocol::server::CharacterSummary>, retro_protocol::server::SelectedCharacter), ClientError> {
+    let time = o.timeout;
+    let mut game = Connection::connect(resolve(&format!("{}:{}", entry.host, entry.port))?, time)?;
+    game.wait_for("HG", time, |m| matches!(m, S::GameHello))?;
+    game.send(&[C::SendTicket(entry.ticket.clone())])?;
+    if let S::TicketRefused =
+        game.wait_for("ATK/ATE", time, |m| matches!(m, S::TicketAccepted(_) | S::TicketRefused))?
+    {
+        return Err(ClientError::Refused(texts::PROBE_TICKET_REFUSED.into()));
+    }
+    game.send(&[C::RequestRegionalVersion])?;
+    game.wait_for("AV", time, |m| matches!(m, S::RegionalVersion(_)))?;
+    game.send(&[C::RequestCharacters])?;
+    let characters = match game.wait_for("ALK", time, |m| matches!(m, S::CharacterList { .. }))? {
+        S::CharacterList { characters, .. } => characters,
+        _ => unreachable!(),
+    };
+    step(texts::probe_character_list(characters.len()));
+    let id = characters
+        .iter()
+        .find(|p| p.name == o.name)
+        .map(|p| p.id)
+        .ok_or_else(|| ClientError::Refused(texts::probe_missing_after_creation(&o.name)))?;
+    game.send(&[C::SelectCharacter(id)])?;
+    match game.wait_for("ASK/ASE", time * 2, |m| matches!(m, S::SelectedCharacter(_) | S::SelectionRefused))? {
+        S::SelectedCharacter(selected) => {
+            step(texts::probe_character_existed(&o.name));
+            Ok((characters, selected))
+        }
+        _ => Err(ClientError::Refused(texts::PROBE_SELECTION_REFUSED.into())),
+    }
+}
+
+/// Runs the whole probe, writing each step to `out`.
+pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
+    let mut r = Report::default();
+    let mut ok = |r: &mut Report, text: String| {
+        let _ = writeln!(out, "{}", texts::probe_ok(&text));
+        let _ = out.flush();
+        r.steps.push(text);
+    };
+    let time = o.timeout;
+
+    let GameEntry { host, port, ticket, unknown: login_unknown } = login(o, &mut |text| ok(&mut r, text))?;
 
     // ----- game -----
     std::thread::sleep(o.wait_before_game);
@@ -612,7 +668,7 @@ pub fn probe(o: &Options, out: &mut dyn Write) -> Result<Report, ClientError> {
         r.fight = Some(report);
     }
     r.final_cell = my_cell;
-    let mut unknown: Vec<(String, usize, String)> = login.unknown.into_iter().map(|(k, (n, s))| (k, n, s)).collect();
+    let mut unknown: Vec<(String, usize, String)> = login_unknown.into_iter().map(|(k, (n, s))| (k, n, s)).collect();
     for (k, (n, sample)) in game.unknown {
         match unknown.iter_mut().find(|(x, ..)| *x == k) {
             Some(e) => e.1 += n,

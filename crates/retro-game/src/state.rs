@@ -117,6 +117,8 @@ pub struct GameState {
     pub npc_actions: BTreeMap<u32, Vec<u32>>,
     /// The dialog with an NPC that is open (`18-npc-e-dialogo.md`).
     pub dialog: Option<crate::dialog::Dialog>,
+    /// The box of a new level, open until its button is clicked (`AN`): the level it shows.
+    pub level_up: Option<u32>,
     /// Kind of each item model, from the items lang (filled on map load; tests set it): it says where an item is worn.
     pub item_kinds: BTreeMap<u32, u32>,
     /// Templates of the server notices (`Im`), by lang key: information, error and PvP texts. Filled on the first
@@ -186,6 +188,7 @@ impl GameState {
             shop: None,
             npc_actions: BTreeMap::new(),
             dialog: None,
+            level_up: None,
             item_kinds: BTreeMap::new(),
             notice_texts: BTreeMap::new(),
             item_sets: BTreeMap::new(),
@@ -504,6 +507,7 @@ impl GameState {
             }
             S::LevelUp(level) => {
                 self.level = *level;
+                self.level_up = Some(*level);
                 self.infos.push(crate::texts::level_up(&self.notice_texts, *level));
             }
             S::NpcExtraClip { clip, actor } => {

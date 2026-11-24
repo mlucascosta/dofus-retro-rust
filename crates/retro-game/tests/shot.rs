@@ -50,6 +50,7 @@ fn map_and_fight_frames() {
             "oficios.png",
             "missoes.png",
             "dialogo.png",
+            "nivel.png",
             "loja.png",
             "troca.png",
             "banco.png",

@@ -211,6 +211,7 @@ impl MapActor {
             direction: self.direction,
             action: self.action.clone(),
             animator: self.animator.clone(),
+            extra_clip: self.extra_clip,
         }
     }
 }

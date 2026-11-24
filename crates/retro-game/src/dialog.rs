@@ -329,3 +329,48 @@ pub fn draw_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, 
     }
     boxes
 }
+
+// ---------------------------------------------------------------- new level
+
+/// Place of the box of a new level (the middle of the game screen, a bit up). Our own box: the original has its own art.
+pub const LEVEL_UP_LEFT: f32 = 201.0;
+pub const LEVEL_UP_TOP: f32 = 170.0;
+/// Size of the OK button, at the bottom right of the box.
+pub const LEVEL_UP_BUTTON: (f32, f32) = (60.0, 18.0);
+
+/// Draws the box of a new level while the game has one, and gives the click box of its OK button.
+pub fn draw_level_up(c: &mut Scene, game: &GameState) -> Option<Widget> {
+    let level = game.level_up?;
+    // the lang text with the level in it, the paragraphs kept; without the lang, a short line
+    let text = game
+        .notice_texts
+        .get("NEW_LEVEL")
+        .map(|t| texts::without_tags(&t.replace("%1", &level.to_string())))
+        .unwrap_or_else(|| format!("Nível {level}."));
+    let lines = wrap(&text, QUESTION_CHARS);
+    let (button_w, button_h) = LEVEL_UP_BUTTON;
+    let height = TITLE_HEIGHT + MARGIN + lines.len() as f32 * LINE + MARGIN + button_h + MARGIN;
+    let (left, top) = (LEVEL_UP_LEFT, LEVEL_UP_TOP);
+    let order = |depth| DrawOrder { layer: layer::UI, depth };
+    let rect = |x: f32, y: f32, w: f32, h: f32, color| Drawing::Rect { x, y, width: w, height: h, color };
+    c.push(order(200), rect(left, top, WIDTH, height, FRAME));
+    c.push(order(200), rect(left + 2.0, top + 2.0, WIDTH - 4.0, height - 4.0, BORDER));
+    c.push(order(200), rect(left + 6.0, top + 6.0, WIDTH - 12.0, height - 12.0, PAPER));
+    let label = |c: &mut Scene, x: f32, y: f32, w: f32, t: &str, color, face: &str, size| {
+        c.push(
+            order(201),
+            Drawing::Label { rect: (x, y, w, LINE), text: t.to_owned(), color, align: 0, face: face.to_owned(), size },
+        );
+    };
+    label(c, left + MARGIN, top + 7.0, WIDTH - 2.0 * MARGIN, texts::LEVEL_UP_TITLE, INK, "Font2", 11);
+    let mut y = top + TITLE_HEIGHT + MARGIN;
+    for l in &lines {
+        label(c, left + MARGIN, y, WIDTH - 2.0 * MARGIN, l, INK, "Font1", 10);
+        y += LINE;
+    }
+    let ok =
+        Widget { x: left + WIDTH - MARGIN - button_w, y: top + height - MARGIN - button_h, w: button_w, h: button_h };
+    c.push(order(201), rect(ok.x, ok.y, ok.w, ok.h, BORDER));
+    label(c, ok.x, ok.y + 2.0, ok.w, texts::LEVEL_UP_OK, INK, "Font2", 10);
+    Some(ok)
+}

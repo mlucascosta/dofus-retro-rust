@@ -1,0 +1,18 @@
+[package]
+name = "game-server"
+description = "Minimal game server (S2): takes the login ticket, lists the account's characters and answers the choice (stops at ASK). Listens on 127.0.0.1 only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+server-common = { path = "../server-common" }
+
+[dev-dependencies]
+login-server = { path = "../login-server" }
+headless-client = { path = "../headless-client" }
+
+[lints]
+workspace = true

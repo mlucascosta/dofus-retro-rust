@@ -1,0 +1,17 @@
+[package]
+name = "login-server"
+description = "Minimal login server (S1): accounts, password check with the login cipher, server list and game ticket. Listens on 127.0.0.1 only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+server-common = { path = "../server-common" }
+
+[dev-dependencies]
+headless-client = { path = "../headless-client" }
+
+[lints]
+workspace = true

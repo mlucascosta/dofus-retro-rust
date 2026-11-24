@@ -551,6 +551,12 @@ pub fn write_pack(root: &Path) -> std::io::Result<()> {
         npc.push(AnimationBuilder::new(format!("static{d}"), (20.0, 66.0), vec![avatar_frame(d, 0, false, false)]));
     }
     write_sheet(&root.join(format!("figuras/{NPC_SPRITE}")), "sintetico/npc", 12.0, true, &npc)?;
+    // quest mark over an NPC (extra clip 4, a short green bar with a dot), one frame
+    let mut mark = Screen::new(6, 14);
+    mark.rect(2, 0, 2, 10, [40, 200, 40, 255], None);
+    mark.rect(2, 11, 2, 2, [40, 200, 40, 255], None);
+    let mark_anim = AnimationBuilder::new("raiz", (3.0, 14.0), vec![mark]);
+    write_sheet(&root.join("interface/clips/extra/4"), "sintetico/marca", 12.0, false, &[mark_anim])?;
     let mut monster = Vec::new();
     for d in SHEET_DIRECTIONS {
         monster.push(AnimationBuilder::new(format!("static{d}"), (18.0, 33.0), (0..2).map(monster_frame).collect()));

@@ -1,0 +1,13 @@
+[package]
+name = "server-common"
+description = "Shared pieces of the Rust servers: the game ticket store (in memory, behind a mutex) and the small random generator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+retro-protocol = { path = "../retro-protocol" }
+
+[lints]
+workspace = true

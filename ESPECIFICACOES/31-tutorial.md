@@ -75,7 +75,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 ## 10. Mais diferenças achadas e corrigidas
 
-- `GX<clipe>|<ator>` (ou `-` no lugar do clipe) não era entendido: é o clipe extra sobre o NPC (as marcas de missão), que também vem no campo depois dos acessórios no `GM` do NPC. Agora o ator guarda o clipe e a mensagem o troca. O desenho da marca ainda falta.
+- `GX<clipe>|<ator>` (ou `-` no lugar do clipe) não era entendido: é o clipe extra sobre o NPC (as marcas de missão), que também vem no campo depois dos acessórios no `GM` do NPC. Agora o ator guarda o clipe e a mensagem o troca. O desenho da marca saiu na seção 21c.
 - O chat do HUD mostrava as linhas mais antigas e cortava a mais nova (o aviso da missão começada não aparecia). A área de chat agora mostra as últimas linhas que cabem.
 
 ## 11. Luta da missão 172 e volta ao NPC (feito)
@@ -190,8 +190,21 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 ## 21. Diferenças anotadas, ainda abertas
 
-- Marca de missão sobre o NPC (clipe extra) não é desenhada.
-- Subida de nível sem o quadro próprio (só a linha no chat).
+- Nenhuma aberta nesta seção. O quadro de subida de nível foi feito (ver 21d).
+
+## 21d. Quadro de novo nível (24/11)
+
+- **De onde vem.** `AN<nível>` (`LevelUp`): o estado guarda o nível em `level_up` e o cliente abre o quadro até o botão
+  "OK" ser clicado. A linha no chat continua como antes.
+- **Molde.** O pacote não tem molde próprio de subida de nível (conferido por nome: nada com `Level`, `Up`, `Gain`,
+  `NewLevel`, `Popup`). Há o molde genérico `UI_AskOk` (botão OK), mas o cliente ainda não o abre em janela. Então o
+  quadro é desenhado à mão (`dialog::draw_level_up`), na caixa do diálogo, com o título e o botão do `texts.rs` e o
+  texto do `NEW_LEVEL` do idioma (com `%1` trocado pelo nível e os parágrafos mantidos). **O original usa outra arte.**
+- **Clique.** O botão "OK" fecha o quadro. Um clique fora dele segue o caminho normal (o quadro não tranca a tela).
+- **Quadro.** `client --shot ... --map 10295 --only nivel` grava `nivel.png` com `AN201`. O estado é devolvido depois
+  do quadro, então os outros quadros não mudam (o teste `tests/shot.rs` ganhou o nome `nivel.png`).
+- **Teste.** `real_server_differences.rs::a_new_level_opens_a_box_that_its_ok_button_closes`.
+- **Não feito.** Não visto contra o servidor real; o original pode mostrar um quadro com outra arte e outra posição.
 
 ## 22. Colheita contra o servidor real (volta 56)
 
@@ -230,3 +243,12 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - Quadro com o pacote real: 601, 612, 613 e 614 com arte; 616 sem arte e sem figura.
 - `client --shot ... --only servidores` grava só os quadros cujo nome contém a palavra (o quadro ainda é calculado por inteiro).
 - Destaque do cartão escolhido: o `clipe#1` do molde `ChooseServerSprite` (`ui_roles::SERVER_SLOT_HIGHLIGHT`) aparece só no cartão escolhido; os outros o escondem (`ui_roles::server_card_hides`, com teste). A moldura fina amarela antiga saiu. Quadro com o pacote real: o 601 escolhido mostra a borda verde do molde, os demais não.
+
+## 21c. Marca de missão sobre o NPC (24/11)
+
+- **De onde vem.** O `GM` do NPC traz, depois dos acessórios, o clipe extra (`GX<clipe>|<ator>` troca depois; `GX-|<ator>` tira). No the reference,  dá três números: 4 (missão simples disponível, "!" verde), 6 (missão da conta, "!" roxo) e 7 (missão repetível, "!" azul). O servidor só manda marca para missão que o jogador ainda pode aceitar; ao aceitá-la, a marca some (`GX-`). Não há "?" de entrega neste servidor: a interrogação do Retro não aparece aqui.
+- **Arte.** O clipe 4 é `clips/extra/4.swf` do cliente original (uma animação `raiz`, 60 quadros por segundo, quadros repetidos). Convertido com o perfil `interface` (`--so clips/extra`) para `~/DofusDados/interface/clips/extra/<n>` (família `icones`). Os clipes 0 a 3, 8 a 10 são ícones de ofício, não marcas; o 5 (estrela branca com "!" azul) não é usado pelo servidor.
+- **Desenho.** `render2d::quest_mark`: a marca fica centrada sobre o NPC, com a base 2 pixels acima do topo do quadro da figura (o topo sai da âncora da animação do corpo, `head_top`); sem figura, cai sobre a casa. Só para `ActorKind::Npc` com clipe. A marca usa o relógio do ator, então pisca no ritmo da animação.
+- **Testes.** `retro-game/tests/quest_mark.rs`: NPC com clipe 4 tem uma peça da marca, centrada e 2 pixels acima da figura; NPC sem clipe não tem; `GX4|-1` põe a marca e `GX-|-1` tira. Pacote sintético ganhou `interface/clips/extra/4` (um quadro).
+- **Quadro.** `mapa-10295.png` com um NPC de teste ao lado do personagem: o "!" verde aparece sobre a cabeça do NPC e não sobre o personagem (que tem o nome escrito). A marca fica um pouco alta (cerca de 6 pixels visíveis), aceitável para o primeiro passo.
+- **Não feito.** Ainda não foi visto contra o servidor real (a marca de uma missão disponível de verdade); cores roxa e azul só pelo código do servidor, não pelo quadro; o "?" de entrega não existe neste servidor.

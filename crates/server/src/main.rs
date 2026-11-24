@@ -1,0 +1,101 @@
+//! Runs the login server and the game server in one process, on 127.0.0.1, with one ticket store: the login puts the
+//! tickets in, the game takes them out.
+//!
+//! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]`
+//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`.
+
+use game_server::{Characters, Shared as GameShared};
+use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
+use retro_protocol::ids::ServerId;
+use retro_protocol::CLIENT_VERSION;
+use server_common::new_shared_tickets;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+struct Args {
+    login_port: u16,
+    game_port: u16,
+    server: ServerId,
+    accounts: PathBuf,
+    characters: PathBuf,
+}
+
+fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut args = Args {
+        login_port: 450,
+        game_port: 5555,
+        server: ServerId(601),
+        accounts: PathBuf::new(),
+        characters: PathBuf::new(),
+    };
+    let (mut has_accounts, mut has_characters) = (false, false);
+    while let Some(flag) = raw.next() {
+        let mut value = || raw.next().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--login-port" => {
+                args.login_port = value()?.parse().map_err(|_| "--login-port: not a number".to_owned())?
+            }
+            "--game-port" => args.game_port = value()?.parse().map_err(|_| "--game-port: not a number".to_owned())?,
+            "--server" => args.server = value()?.parse().map_err(|_| "--server: not a number".to_owned())?,
+            "--accounts" => {
+                args.accounts = value()?.into();
+                has_accounts = true;
+            }
+            "--characters" => {
+                args.characters = value()?.into();
+                has_characters = true;
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    if !has_accounts || !has_characters {
+        return Err("--accounts FILE and --characters FILE are required".into());
+    }
+    Ok(args)
+}
+
+fn fail(message: String) -> ! {
+    eprintln!("server: {message}");
+    std::process::exit(2);
+}
+
+fn main() {
+    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|m| fail(m));
+    let accounts = Accounts::from_file(&args.accounts).unwrap_or_else(|m| fail(m));
+    let characters = Characters::from_file(&args.characters).unwrap_or_else(|m| fail(m));
+    let bind = |port: u16| {
+        TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
+    };
+    let login_listener = bind(args.login_port);
+    let game_listener = bind(args.game_port);
+
+    let store = new_shared_tickets();
+    let config = Config {
+        version: CLIENT_VERSION.into(),
+        accounts,
+        servers: vec![ServerEntry { id: args.server, host: "127.0.0.1".into(), port: args.game_port }],
+    };
+    let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
+    let game = Arc::new(GameShared::new(args.server, characters, store));
+    std::thread::spawn(move || login_server::serve(login_listener, login));
+    println!("server: login 127.0.0.1:{}, game 127.0.0.1:{} (server {})", args.login_port, args.game_port, args.server);
+    game_server::serve(game_listener, game);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> impl Iterator<Item = String> + '_ {
+        line.split_whitespace().map(str::to_owned)
+    }
+
+    #[test]
+    fn arguments_are_read_and_checked() {
+        let a = parse_args(words("--accounts a.txt --characters c.txt --game-port 5600")).unwrap();
+        assert_eq!((a.login_port, a.game_port, a.server.0), (450, 5600, 601));
+        assert!(parse_args(words("--accounts a.txt")).is_err());
+        assert!(parse_args(words("--accounts a.txt --characters c.txt --host 0.0.0.0")).is_err());
+    }
+}
