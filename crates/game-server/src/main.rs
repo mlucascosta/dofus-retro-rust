@@ -2,12 +2,16 @@
 //! process, so run `crates/server` (login and game together) to play. Here every ticket is refused.
 //!
 //! Usage: `game-server --characters FILE [--server 601] [--port 5555] [--pack DIR] [--map-keys FILE] [--exits FILE]
-//!                     [--start MAP:CELL]`
+//!                     [--npcs FILE] [--dialogs FILE] [--monsters DIR] [--start MAP:CELL]`
 //! `--pack` is the data pack (its `mapas` folder gives the date of each map); `--map-keys` gives the keys (outside the
 //! repository, `map:key` per line); `--exits` gives the exits between maps (outside the repository, see `maps::parse_exits`);
+//! `--npcs` gives the NPCs of the maps (outside the repository, see `npcs`); the NPCs of a map outside the pack are left out.
+//! `--dialogs` gives the dialogs with the NPCs (outside the repository, see `dialogs`).
+//! `--monsters` gives the monster groups of the maps (outside the repository, a directory with `monstros.txt` and
+//! `grupos-mapas.txt`, see `monsters`): one group per map of the pack that has candidates.
 //! `--start` is the place of a character whose line has none.
 
-use game_server::{maps, Characters, Shared};
+use game_server::{maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared};
 use retro_protocol::ids::ServerId;
 use server_common::new_shared_tickets;
 use std::net::TcpListener;
@@ -21,6 +25,9 @@ struct Args {
     pack: Option<PathBuf>,
     map_keys: Option<PathBuf>,
     exits: Option<PathBuf>,
+    npcs: Option<PathBuf>,
+    dialogs: Option<PathBuf>,
+    monsters: Option<PathBuf>,
     start: (u32, i32),
 }
 
@@ -32,6 +39,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         pack: None,
         map_keys: None,
         exits: None,
+        npcs: None,
+        dialogs: None,
+        monsters: None,
         start: game_server::DEFAULT_START,
     };
     let mut has_characters = false;
@@ -47,6 +57,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--pack" => args.pack = Some(value()?.into()),
             "--map-keys" => args.map_keys = Some(value()?.into()),
             "--exits" => args.exits = Some(value()?.into()),
+            "--npcs" => args.npcs = Some(value()?.into()),
+            "--dialogs" => args.dialogs = Some(value()?.into()),
+            "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -84,6 +97,29 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut npcs = match Npcs::load(args.npcs.as_deref()) {
+        Ok(npcs) => npcs,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
+    let dialogs = match Dialogs::load(args.dialogs.as_deref()) {
+        Ok(dialogs) => dialogs,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
+    let left_out = npcs.keep_maps_of(&index);
+    let table = match MonsterTable::load(args.monsters.as_deref()) {
+        Ok(table) => table,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
+    let monsters = Monsters::place(&table, &index, &npcs);
     let listener = match TcpListener::bind(("127.0.0.1", args.port)) {
         Ok(listener) => listener,
         Err(e) => {
@@ -100,6 +136,12 @@ fn main() {
     let mut shared = Shared::new(args.server, characters, new_shared_tickets());
     shared.maps = index;
     shared.start = args.start;
+    println!("game-server: {} NPCs on the pack's maps ({left_out} outside the pack left out)", npcs.len());
+    shared.npcs = npcs;
+    println!("game-server: {} dialogs of NPC models, {} questions", dialogs.models(), dialogs.questions());
+    shared.dialogs = dialogs;
+    println!("game-server: {} monster groups of {} candidate maps", monsters.len(), table.maps.len());
+    shared.monsters = monsters;
     game_server::serve(listener, Arc::new(shared));
 }
 
@@ -120,5 +162,9 @@ mod tests {
         let a = parse_args(words("--characters c.txt --pack p --map-keys k --start 1001:200")).unwrap();
         assert_eq!((a.pack.unwrap(), a.map_keys.unwrap(), a.start), ("p".into(), "k".into(), (1001, 200)));
         assert!(parse_args(words("--characters c.txt --start 1001")).is_err());
+        let a = parse_args(words("--characters c.txt --npcs n.txt")).unwrap();
+        assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
+        let a = parse_args(words("--characters c.txt --dialogs d.txt")).unwrap();
+        assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
     }
 }

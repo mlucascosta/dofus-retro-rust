@@ -2,11 +2,11 @@
 //! tickets in, the game takes them out.
 //!
 //! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
-//!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--start MAP:CELL]`
-//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits` and
-//! `--start` are the same as in `game-server`.
+//!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR] [--start MAP:CELL]`
+//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
+//! `--npcs`, `--dialogs`, `--monsters` and `--start` are the same as in `game-server`.
 
-use game_server::{maps, Characters, Shared as GameShared};
+use game_server::{maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared as GameShared};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_protocol::ids::ServerId;
 use retro_protocol::CLIENT_VERSION;
@@ -24,6 +24,9 @@ struct Args {
     pack: Option<PathBuf>,
     map_keys: Option<PathBuf>,
     exits: Option<PathBuf>,
+    npcs: Option<PathBuf>,
+    dialogs: Option<PathBuf>,
+    monsters: Option<PathBuf>,
     start: (u32, i32),
 }
 
@@ -37,6 +40,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         pack: None,
         map_keys: None,
         exits: None,
+        npcs: None,
+        dialogs: None,
+        monsters: None,
         start: game_server::DEFAULT_START,
     };
     let (mut has_accounts, mut has_characters) = (false, false);
@@ -59,6 +65,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--pack" => args.pack = Some(value()?.into()),
             "--map-keys" => args.map_keys = Some(value()?.into()),
             "--exits" => args.exits = Some(value()?.into()),
+            "--npcs" => args.npcs = Some(value()?.into()),
+            "--dialogs" => args.dialogs = Some(value()?.into()),
+            "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -81,6 +90,11 @@ fn main() {
     let index =
         maps::load_with_exits(args.pack.as_deref(), args.map_keys.as_deref(), args.exits.as_deref(), args.start)
             .unwrap_or_else(|m| fail(m));
+    let mut npcs = Npcs::load(args.npcs.as_deref()).unwrap_or_else(|m| fail(m));
+    npcs.keep_maps_of(&index);
+    let dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
+    let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
+    let monsters = Monsters::place(&table, &index, &npcs);
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
     };
@@ -96,6 +110,9 @@ fn main() {
     let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
     let mut game = GameShared::new(args.server, characters, store);
     game.maps = index;
+    game.npcs = npcs;
+    game.dialogs = dialogs;
+    game.monsters = monsters;
     game.start = args.start;
     let game = Arc::new(game);
     std::thread::spawn(move || login_server::serve(login_listener, login));
@@ -119,5 +136,9 @@ mod tests {
         assert!(parse_args(words("--accounts a.txt --characters c.txt --host 0.0.0.0")).is_err());
         let a = parse_args(words("--accounts a.txt --characters c.txt --pack p --start 1001:200")).unwrap();
         assert_eq!((a.pack.unwrap(), a.start), ("p".into(), (1001, 200)));
+        let a = parse_args(words("--accounts a.txt --characters c.txt --npcs n.txt")).unwrap();
+        assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
+        let a = parse_args(words("--accounts a.txt --characters c.txt --dialogs d.txt")).unwrap();
+        assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
     }
 }

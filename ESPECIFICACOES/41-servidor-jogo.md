@@ -223,6 +223,82 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   não a Caio, o próprio recebe a linha; texto vazio não é dito, texto de 250 vira 200; privado chega só a Brisa com
   `cMKF`, o eco é `cMKT`; nome sem personagem ligado recebe `cMEf`). Os mapas e o pacote são sintéticos.
 
+### 4g. NPCs no mapa (volta 92)
+
+Tabela de `--npcs FILE` (no `server` e no `game-server`), fora do repositório. O gerador da ferramentas externas grava uma linha por
+NPC posto num mapa: `mapa:casa:direção:modelo:figura:tamanho:sexo:cor1:cor2:cor3:acessórios:extraClip`. Cor em
+hexadecimal (`-1` = sem cor); acessório em hexadecimal, separado por vírgula (vazio = nenhum); `extraClip` `-1` = nenhum.
+Linha que não lê (campos, número, direção fora de 0 a 7, sexo que não é 0 ou 1, cor ou acessório que não é hexadecimal)
+é recusada com o número dela. Na carga, as linhas de mapa fora do pacote saem e são contadas.
+
+Ao entrar no mapa (`GI`), a resposta é `GM` com o próprio personagem, depois os outros jogadores do mapa e depois os NPCs
+do mapa, todos como entradas (`ActorChange::Enter`). Cada NPC é um ator de tipo -4 com id negativo (`-1`, `-2`, ... pela
+ordem da tabela naquele mapa, como no Retro), figura `figura^tamanho`, sexo, três cores, acessórios e clipe extra, na
+ordem de campos do protocolo. A coluna `isMovable` do dump não entra: todo NPC fica parado. Mapa sem NPC recebe só os
+jogadores; NPC não responde a nada do cliente (diálogo é S14).
+
+Testes: `crates/game-server/src/npcs.rs` (tabela inventada: ids negativos por mapa, mapa sem NPC, linhas ruins recusadas,
+mapa fora do pacote sai) e `session.rs` (`the_npcs_of_the_map_come_after_the_character_as_actors`). Prova com o pacote
+real e o cliente sem janela (volta 92, registro no store): num mapa de início com seis NPCs, o cliente desenha as seis
+figuras; sem `--npcs`, o mesmo mapa vem sem elas. Posição de cada NPC na tela não conferida pelo quadro.
+
+### 4h. Diálogos com NPCs (volta 94)
+
+Tabela de `--dialogs FILE` (no `server` e no `game-server`), fora do repositório. O gerador da ferramentas externas a grava como
+`dialogos.txt` a partir do dump, só com números: a pergunta, as respostas e os parâmetros. O texto fica no pacote do
+cliente. Três tipos de linha: `N<modelo>:<pergunta>` (pergunta inicial do modelo de NPC, que é o nome do ator no mapa);
+`Q<pergunta>:<parâmetros>:<respostas>` (respostas separadas por `;`; vazio = só se pode sair); `R<resposta>:<ação>`, com
+`P<pergunta>` (mostra outra pergunta), `F` (fecha) ou `X` (ação complexa: fecha, ainda não feita). Resposta sem linha
+fecha. Linha que não lê é recusada com o número dela.
+
+Fluxo, pelas mensagens já existentes do protocolo. `DC<ator>` abre o diálogo: resposta `DCK<ator>` e a pergunta inicial
+(`DQ`). Ator que não está no mapa do personagem, modelo sem pergunta na tabela ou diálogo já aberto recebe `DCE`.
+`DR<pergunta>|<resposta>`: se a pergunta é a que está na tela, a resposta é oferecida por ela e a ação é `P`, o servidor
+mostra a próxima `DQ`; qualquer outro caso recebe `DV` e o diálogo fecha. `DV` vindo do cliente encerra o diálogo sem
+resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, missão), as condições `cond` e
+`ifFalse` das perguntas (a tabela não as testa), e NPC que anda.
+
+Gerador (volta 94, dump do the reference): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
+pergunta, 27 respostas sem ação (fecham), 363 ações complexas (fecham), 145 modelos sem pergunta válida e 10 perguntas
+com parâmetro de texto (parâmetros ficam de fora). O tipo 1 da ação, com pergunta de destino, foi lido pela forma das
+linhas do dump; não foi confrontado com os scripts Lua.
+
+Testes: `crates/game-server/src/dialogs.rs` (tabela inventada: leitura, resposta sem linha, modelo cuja pergunta não
+está na tabela, linhas ruins) e `session.rs` (`dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones`,
+`answer_that_closes_is_complex_or_is_not_offered_ends_the_dialog`,
+`npc_without_dialog_unknown_npc_or_a_dialog_already_open_is_refused`). Prova com o pacote real (volta 94): servidor nas
+portas de teste com `--npcs` e `--dialogs`, personagem começando em Incarnam (10294), cliente sem janela com o roteiro do
+tutorial: cinco saídas, depois `DC-2` no NPC 843 (`DCK-2`, `DQ3540|3135;3124`), resposta, segunda pergunta
+(`DQ3557|3120`) e `DV`. O quadro `0031-game-mapa10295-pergunta3540.png` mostra a caixa do diálogo com o texto da
+pergunta e as duas respostas. Não conferido: posição e fonte da caixa contra o original.
+
+### 4i. Grupos de monstros no mapa (volta 95)
+
+Tabelas de `--monsters DIR` (no `server` e no `game-server`), fora do repositório: `monstros.txt` e `grupos-mapas.txt`,
+geradas pelo gerador da ferramentas externas. Em `monstros.txt`, uma linha por monstro e grau:
+`monstro:grau:figura:tamanho:cor1:cor2:cor3:nível`. Em `grupos-mapas.txt`, uma linha por mapa:
+`mapa:grupos:tamanhoMínimo:tamanhoFixo:tamanhoMáximo:monstro,grau|monstro,grau`. Campos vazios, texto no lugar de número,
+grau fora de 1 a 12, nível menor que 1, candidato sem linha em `monstros.txt` ou lista vazia: a linha é recusada com o
+número dela. Mapa fora do pacote sai, como nos NPCs.
+
+O segundo número da lista do mapa no dump é o nível do monstro, não o grau: o gerador troca cada par pelo grau de mesmo
+nível do monstro (par sem grau de mesmo nível fica de fora e é contado). Tamanho fixo 100, porque o dump não tem tamanho.
+
+Sorteio do grupo (regra nossa, não vem do servidor de referência): na carga, cada mapa com candidatos e grade em
+memória recebe um grupo só. A semente é fixa por mapa (o número do mapa com uma constante), sem relógio, então a mesma
+tabela dá sempre o mesmo grupo. Com ela: de 1 a 3 monstros, cada um sorteado da lista do mapa; uma casa andável
+sorteada entre as casas da grade (fora da borda, sem saída e sem NPC); uma direção sorteada entre as oito. A casa sai
+com o estado de movimento da grade (1 ou mais).
+
+Ao entrar no mapa (`GI`), depois dos NPCs, o grupo vai como ator de tipo -3, id `-1000` (negativo e abaixo dos NPCs, que
+começam em `-1`), lista de monstros, figuras `figura^tamanho`, graus e cores, na ordem de campos do protocolo. Um
+mapa com mais de 999 NPCs não recebe grupo. Não há luta: clicar no grupo é ignorado.
+
+Testes: `crates/game-server/src/monsters.rs` (tabela inventada: um grupo por mapa, de 1 a 3 monstros em casa andável,
+mesmo grupo a cada carga, campos do ator, mapa sem monstro, mapa sem grade, linhas ruins recusadas com o número).
+Prova com o pacote real (volta 95, registro no store): mapa 25, casa de início 433; o grupo sai no servidor, mas o
+quadro lido não mostra a figura dele na tela (ver registro).
+
 ## 5. Testes
 
 - Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria
@@ -299,7 +375,7 @@ duas contas. Roteiro:
   conexões e a recusa de apagar personagem ligado estão feitos, §4d.)
 - Criação com aparência, equipamento e nome de classe reais (S5).
 - Mensagens depois de entrar: tudo que o cliente manda na tela de jogo (`GI` de novo, `BD`, pedidos de informação)
-  é ignorado sem resposta. Ações de célula (S4), outros atores e objetos (S3, S5). Saídas de mapa feitas (§4e), mas
+  é ignorado sem resposta. Ações de célula (S4), outros atores (os NPCs já entram, §4g) e objetos (S3, S5). Saídas de mapa feitas (§4e), mas
   só com a tabela de `--exits`; nenhuma carga de saídas do pacote, porque o pacote não as traz.
 - Personagens com equipamento e aparência real (S5).
 - Gravação do arquivo de personagens: o lugar (§4c), a criação e a remoção (§3b) já gravam; a gravação ainda não

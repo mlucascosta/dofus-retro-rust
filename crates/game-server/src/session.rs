@@ -11,7 +11,10 @@
 //! are read and ignored.
 
 use crate::characters::{Character, Characters};
+use crate::dialogs::{Action, Dialogs};
 use crate::maps::{Exit, MapIndex};
+use crate::monsters::Monsters;
+use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
@@ -33,6 +36,12 @@ pub struct World<'a> {
     /// Mutable: a creation or a deletion changes the list (and its file).
     pub characters: &'a mut Characters,
     pub maps: &'a MapIndex,
+    /// NPCs of the maps: the actors a character gets when it enters its map.
+    pub npcs: &'a Npcs,
+    /// Monster groups of the maps: the actors a character gets when it enters its map.
+    pub monsters: &'a Monsters,
+    /// Dialogs with the NPCs: the first question of each model and the answers of each question.
+    pub dialogs: &'a Dialogs,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     pub places: &'a Places,
@@ -52,6 +61,12 @@ fn chat_text(text: &str) -> Option<String> {
         return None;
     }
     Some(text.chars().take(MAX_CHAT_CHARS).collect())
+}
+
+/// `DQ` of a question of the dialog table: its parameters and the answers it offers. None for a question not in the table.
+fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
+    let q = dialogs.question(question)?;
+    Some(ServerMessage::DialogQuestion { question, params: q.params.clone(), answers: q.answers.clone() })
 }
 
 /// A walk asked and not yet acknowledged by `GKK`: action number, end cell, direction at the end.
@@ -80,6 +95,8 @@ pub struct Session {
     grid: Option<Grid>,
     pending: Option<Pending>,
     next_action: u32,
+    /// Question on screen of the dialog with an NPC, None when no dialog is open.
+    talk: Option<u32>,
 }
 
 impl Session {
@@ -94,6 +111,7 @@ impl Session {
             grid: None,
             pending: None,
             next_action: 1,
+            talk: None,
         }
     }
 
@@ -146,6 +164,12 @@ impl Session {
             ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
             ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
             ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
+            ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
+            ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
+            ClientMessage::DialogEnd => {
+                self.talk = None;
+                Reply::default()
+            }
             _ => Reply::default(),
         }
     }
@@ -265,6 +289,8 @@ impl Session {
         };
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
+        changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
+        changes.extend(world.monsters.on(map).iter().cloned().map(ActorChange::Enter));
         let messages =
             vec![ServerMessage::MapActors(changes), ServerMessage::Stats(sheet(c)), ServerMessage::MapComplete];
         Reply { messages, close: false }
@@ -351,6 +377,51 @@ impl Session {
             key: MapKey(entry.key.clone()),
         };
         Reply { messages: vec![message], close: false }
+    }
+
+    /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
+    /// a first question in the table, and no other dialog may be open; otherwise the dialog is refused (`DCE`). Opened:
+    /// `DCK<actor>`, then the first question (`DQ`).
+    fn dialog_start(&mut self, actor: i64, world: &World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::DialogRefused], close: false };
+        let Some((map, _)) = self.place else {
+            return refused;
+        };
+        if self.talk.is_some() {
+            return refused;
+        }
+        let model = world
+            .npcs
+            .on(map)
+            .iter()
+            .find(|npc| npc.id() == Some(actor))
+            .and_then(|npc| npc.name().parse::<u32>().ok());
+        let Some(question) = model.and_then(|m| world.dialogs.start(m)) else {
+            return refused;
+        };
+        let Some(shown) = question_message(world.dialogs, question) else {
+            return refused;
+        };
+        self.talk = Some(question);
+        Reply { messages: vec![ServerMessage::DialogStarted(actor), shown], close: false }
+    }
+
+    /// `DR<question>|<answer>`: an answer to the question on screen. An answer of that question with an action to another
+    /// question shows it (`DQ`). Any other answer closes the dialog (`DV`): one with no action, a complex action (not done
+    /// yet; it is noted in spec 41), and an answer that the question on screen does not offer.
+    fn dialog_answer(&mut self, question: u32, answer: u32, world: &World) -> Reply {
+        let offered = self.talk == Some(question)
+            && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer));
+        self.talk = None;
+        if offered {
+            if let Action::Ask(next) = world.dialogs.action(answer) {
+                if let Some(shown) = question_message(world.dialogs, next) {
+                    self.talk = Some(next);
+                    return Reply { messages: vec![shown], close: false };
+                }
+            }
+        }
+        Reply { messages: vec![ServerMessage::DialogEnded], close: false }
     }
 
     /// `BM*|<text>|`: the map channel. Everyone on the map hears it, the speaker included (as the reference server does).
@@ -467,10 +538,13 @@ mod tests {
 
     const SERVER: ServerId = ServerId(601);
 
-    /// What the tests own: the characters, the maps, the places, the tickets, and the start place.
+    /// What the tests own: the characters, the maps, the NPCs, the dialogs, the places, the tickets, and the start place.
     struct Realm {
         characters: Characters,
         maps: MapIndex,
+        npcs: Npcs,
+        monsters: Monsters,
+        dialogs: Dialogs,
         places: Places,
         presence: Presence,
         store: TicketStore,
@@ -484,6 +558,9 @@ mod tests {
             Realm {
                 characters: Characters::parse(text).unwrap(),
                 maps: MapIndex::with(&[(1001, "sintetico", "ab"), (1002, "sintetico", "")]),
+                npcs: Npcs::default(),
+                monsters: Monsters::default(),
+                dialogs: Dialogs::default(),
                 places: Places::default(),
                 presence: Presence::default(),
                 store: TicketStore::default(),
@@ -496,6 +573,9 @@ mod tests {
             let mut world = World {
                 characters: &mut self.characters,
                 maps: &self.maps,
+                npcs: &self.npcs,
+                monsters: &self.monsters,
+                dialogs: &self.dialogs,
                 start: self.start,
                 places: &self.places,
                 presence: &mut self.presence,
@@ -599,6 +679,95 @@ mod tests {
         assert_eq!(sheet, &Stats::minimal((START_LIFE, START_LIFE), START_AP, START_MP, 0));
         // messages after entering get no answer and do not close the connection
         assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
+    }
+
+    #[test]
+    fn the_npcs_of_the_map_come_after_the_character_as_actors() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        // invented NPC lines: one on the map the character enters, one on the other map
+        realm.npcs =
+            Npcs::parse("1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n1002:10:0:7002:7102:100:0:-1:-1:-1:,,,,:-1\n")
+                .unwrap();
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        realm.handle(&mut s, "GC1");
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::MapComplete] = &entered[..]
+        else {
+            panic!("expected the actors, the sheet and GDK, got {entered:?}");
+        };
+        let [ActorChange::Enter(me), ActorChange::Enter(npc)] = &changes[..] else {
+            panic!("the character then the NPC of the map, got {changes:?}")
+        };
+        assert_eq!(me.id(), Some(1));
+        assert_eq!(
+            (npc.id(), npc.cell(), npc.kind()),
+            (Some(-1), Some(CellId(250)), Some(retro_protocol::map::ActorKind::Npc))
+        );
+    }
+
+    // Invented numbers: model 7001 talks (three questions), 7002 has no dialog, 7003 has a question not in the table.
+    const DIALOGS: &str = "N7001:9001\nN7003:9999\nQ9001:5:9101;9102;9103\nQ9002::9104\nQ9003::\n\
+        R9101:P9002\nR9102:X\nR9103:F\nR9104:P9003\n";
+
+    /// The character Arco in the game on the synthetic map, with three NPCs on it (-1, -2, -3) and the dialogs above.
+    fn talking() -> (Realm, Session) {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        realm.npcs = Npcs::parse(
+            "1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:251:2:7002:7102:100:0:-1:-1:-1:,,,,:-1\n\
+             1001:252:2:7003:7103:100:0:-1:-1:-1:,,,,:-1\n",
+        )
+        .unwrap();
+        realm.dialogs = Dialogs::parse(DIALOGS).unwrap();
+        let s = enter(&mut realm);
+        (realm, s)
+    }
+
+    #[test]
+    fn dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones() {
+        let (mut realm, mut s) = talking();
+        let opened = realm.handle(&mut s, "DC-1").messages;
+        let first =
+            ServerMessage::DialogQuestion { question: 9001, params: vec!["5".into()], answers: vec![9101, 9102, 9103] };
+        assert_eq!(opened, vec![ServerMessage::DialogStarted(-1), first]);
+        let second = realm.handle(&mut s, "DR9001|9101").messages;
+        assert_eq!(second, vec![ServerMessage::DialogQuestion { question: 9002, params: vec![], answers: vec![9104] }]);
+        let third = realm.handle(&mut s, "DR9002|9104").messages;
+        assert_eq!(third, vec![ServerMessage::DialogQuestion { question: 9003, params: vec![], answers: vec![] }]);
+        // the player leaves: the server writes nothing, and no dialog is open any more
+        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        assert_eq!(realm.handle(&mut s, "DR9003|9104").messages, vec![ServerMessage::DialogEnded]);
+    }
+
+    #[test]
+    fn answer_that_closes_is_complex_or_is_not_offered_ends_the_dialog() {
+        let (mut realm, mut s) = talking();
+        realm.handle(&mut s, "DC-1");
+        assert_eq!(realm.handle(&mut s, "DR9001|9103").messages, vec![ServerMessage::DialogEnded], "F closes");
+        realm.handle(&mut s, "DC-1");
+        assert_eq!(realm.handle(&mut s, "DR9001|9102").messages, vec![ServerMessage::DialogEnded], "X closes");
+        realm.handle(&mut s, "DC-1");
+        assert_eq!(realm.handle(&mut s, "DR9001|9999").messages, vec![ServerMessage::DialogEnded], "not offered");
+        realm.handle(&mut s, "DC-1");
+        assert_eq!(realm.handle(&mut s, "DR9002|9104").messages, vec![ServerMessage::DialogEnded], "another question");
+    }
+
+    #[test]
+    fn npc_without_dialog_unknown_npc_or_a_dialog_already_open_is_refused() {
+        let (mut realm, mut s) = talking();
+        for line in ["DC-2", "DC-3", "DC-9"] {
+            assert_eq!(realm.handle(&mut s, line).messages, vec![ServerMessage::DialogRefused], "{line}");
+        }
+        realm.handle(&mut s, "DC-1");
+        assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "one at a time");
+        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        assert_eq!(realm.handle(&mut s, "DC-1").messages[0], ServerMessage::DialogStarted(-1), "free again");
+        realm.handle(&mut s, "DV");
+        realm.dialogs = Dialogs::default();
+        assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no table, no dialog");
     }
 
     #[test]

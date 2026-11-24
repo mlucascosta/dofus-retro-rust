@@ -7,13 +7,19 @@
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
 pub mod characters;
+pub mod dialogs;
 pub mod maps;
+pub mod monsters;
 pub mod net;
+pub mod npcs;
 pub mod presence;
 pub mod session;
 
 pub use characters::{Character, Characters};
+pub use dialogs::Dialogs;
 pub use maps::{MapIndex, DEFAULT_START};
+pub use monsters::{Monsters, Table as MonsterTable};
 pub use net::{serve, Shared};
+pub use npcs::Npcs;
 pub use presence::Presence;
 pub use session::{Reply, Session, World};

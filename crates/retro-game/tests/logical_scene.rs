@@ -123,3 +123,17 @@ fn screen_point_follows_the_logical_place() {
     assert_eq!(ActorPlace::Between { from: start, to, progress: 0.49 }.nearest_cell(), start);
     assert_eq!(ActorPlace::Between { from: start, to, progress: 0.5 }.nearest_cell(), to);
 }
+
+/// A monster group as the game server writes it (`GM` item, id -1000, kind -3): one actor on its cell, with its
+/// figure and direction, in the logical scene of the map. Ids and figures here are synthetic.
+#[test]
+fn monster_group_from_the_server_line_is_an_actor_on_its_cell() {
+    let (mut e, _) = state();
+    let cell = 47;
+    let line = format!("+{cell};3;0;-1000;9001;-3;7001^100;2;-1,-1,-1;0,0,0,0;");
+    e.apply(&S::MapActors(vec![ActorChange::read(&line)]));
+    let s = e.logical_scene();
+    let g = s.actor(-1000).expect("the group is an actor of the map");
+    assert_eq!(g.kind, Some(retro_protocol::map::ActorKind::MonsterGroup));
+    assert_eq!((g.place, g.sprite, g.direction), (ActorPlace::On(cell), 7001, 3));
+}

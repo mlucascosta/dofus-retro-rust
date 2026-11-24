@@ -3,7 +3,10 @@
 //! waits in its inbox and is written between two reads of its socket.
 
 use crate::characters::Characters;
+use crate::dialogs::Dialogs;
 use crate::maps::{MapIndex, DEFAULT_START};
+use crate::monsters::Monsters;
+use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use crate::session::{Places, Session, World};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
@@ -35,6 +38,12 @@ pub struct Shared {
     pub tickets: SharedTickets,
     /// Date and key of each map (empty without a data pack: then no map is sent).
     pub maps: MapIndex,
+    /// NPCs of the maps (read-only once the server runs).
+    pub npcs: Npcs,
+    /// Monster groups of the maps (read-only once the server runs).
+    pub monsters: Monsters,
+    /// Dialogs with the NPCs (read-only once the server runs).
+    pub dialogs: Dialogs,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     /// Where each character stands after its last walk (kept while the process runs).
@@ -50,6 +59,9 @@ impl Shared {
             characters: Mutex::new(characters),
             tickets,
             maps: MapIndex::default(),
+            npcs: Npcs::default(),
+            monsters: Monsters::default(),
+            dialogs: Dialogs::default(),
             start: DEFAULT_START,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
@@ -100,6 +112,9 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                         let mut world = World {
                             characters: &mut characters,
                             maps: &shared.maps,
+                            npcs: &shared.npcs,
+                            monsters: &shared.monsters,
+                            dialogs: &shared.dialogs,
                             start: shared.start,
                             places: &shared.places,
                             presence: &mut presence,
