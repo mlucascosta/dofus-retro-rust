@@ -5,7 +5,7 @@
 use crate::characters::Characters;
 use crate::dialogs::Dialogs;
 use crate::maps::{MapIndex, DEFAULT_START};
-use crate::monsters::{Monsters, RESPAWN_SECS};
+use crate::monsters::Monsters;
 use crate::npcs::Npcs;
 use crate::presence::{ConnId, Presence};
 use crate::session::{respawn_groups, Places, Session, World};
@@ -44,6 +44,10 @@ pub struct Shared {
     pub monsters: Monsters,
     /// Dialogs with the NPCs (read-only once the server runs).
     pub dialogs: Dialogs,
+    /// Item models (read-only once the server runs; empty without a file).
+    pub items: crate::items::ItemTable,
+    /// Objects the characters carry (written to their file when they change).
+    pub inventories: Mutex<crate::inventories::Inventories>,
     /// Spell tables and the starting spells of the classes (read-only once the server runs; empty without a folder).
     pub spells: crate::spells::Spells,
     /// Experience each level needs (read-only once the server runs; empty without a folder).
@@ -66,6 +70,8 @@ impl Shared {
             npcs: Npcs::default(),
             monsters: Monsters::default(),
             dialogs: Dialogs::default(),
+            items: crate::items::ItemTable::default(),
+            inventories: Mutex::new(crate::inventories::Inventories::default()),
             spells: crate::spells::Spells::default(),
             levels: crate::experience::Levels::default(),
             start: DEFAULT_START,
@@ -83,7 +89,7 @@ fn now_secs() -> u64 {
 /// Brings back the monster groups whose respawn time came, and tells the players of their maps (see `respawn_groups`).
 fn respawn_tick(shared: &Shared) {
     let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    respawn_groups(now_secs(), RESPAWN_SECS, &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+    respawn_groups(now_secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
 }
 
 /// Accepts connections forever, one thread each.
@@ -131,6 +137,8 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                         let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut inventories =
+                            shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut world = World {
                             characters: &mut characters,
                             maps: &shared.maps,
@@ -143,6 +151,8 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             start: shared.start,
                             places: &shared.places,
                             presence: &mut presence,
+                            items: &shared.items,
+                            inventories: &mut inventories,
                         };
                         session.handle(&line, &mut world, &mut tickets)
                     };

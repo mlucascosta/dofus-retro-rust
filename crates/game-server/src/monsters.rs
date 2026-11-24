@@ -31,9 +31,23 @@ const SEED: u64 = 0x4D4F_4E53;
 const MAX_GROUPS: usize = 50;
 /// Most monsters of one group, whatever the dump says.
 const MAX_MEMBERS: usize = 12;
-/// Seconds a group stays away after its fight was won, before it comes back in a new composition. Our value, to be
-/// checked: the reference rule was not found in the pack.
-pub const RESPAWN_SECS: u64 = 120;
+/// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The reference
+/// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
+pub const RESPAWN_MIN_SECS: u64 = 120;
+/// Longest wait, in seconds (see `RESPAWN_MIN_SECS`).
+pub const RESPAWN_MAX_SECS: u64 = 300;
+
+/// The wait of group `group` of `map` after its fight was won, for the generation fought: a number from
+/// `RESPAWN_MIN_SECS` to `RESPAWN_MAX_SECS`, the same every time for the same group.
+pub fn respawn_delay(map: u32, group: i64, generation: u32) -> u64 {
+    let mut rng = Seeded(
+        u64::from(map)
+            ^ SEED
+            ^ (group as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
+            ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+    );
+    RESPAWN_MIN_SECS + rng.below((RESPAWN_MAX_SECS - RESPAWN_MIN_SECS + 1) as usize) as u64
+}
 
 /// Id of group `k` of a map (0 is the first): `GROUP_ID`, then one less for each next group.
 pub fn group_id(k: usize) -> i64 {
@@ -58,6 +72,17 @@ pub struct Reward {
     pub kamas_max: u32,
 }
 
+/// One drop of a monster grade (`drops.txt`, from the drop table of the the reference dump): the item model, the action (-1
+/// always, -2 once per fight, the others need a job or a condition the server does not read yet), the prospection
+/// ceil (the drop needs a prospection at least this high) and the chance in thousandths of a percent (0.001 % is 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropRule {
+    pub model: u32,
+    pub action: i32,
+    pub ceil: u32,
+    pub chance: u32,
+}
+
 /// The real sheet of one monster grade (`monstros-fichas.txt`): level, life, AP, MP, initiative, the seven resistances
 /// (kept, not used yet), the spells of the grade as (spell, level), and what it gives when beaten.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +95,8 @@ pub struct Sheet {
     pub resistances: [i64; 7],
     pub spells: Vec<(u32, u8)>,
     pub reward: Reward,
+    /// The drops of this grade (`drops.txt`); empty when the file has none for it.
+    pub drops: Vec<DropRule>,
 }
 
 /// The monsters a map may have: candidates as (monster, grade) pairs.
@@ -220,6 +247,10 @@ impl Table {
         if let Ok(text) = read("monstros-recompensas.txt") {
             table = table.with_rewards(&text)?;
         }
+        // The drops are optional too: without the file the fights give no items.
+        if let Ok(text) = read("drops.txt") {
+            table = table.with_drops(&text)?;
+        }
         Ok(table)
     }
 
@@ -247,6 +278,45 @@ impl Table {
             }
             if let Some(sheet) = self.sheets.get_mut(&key) {
                 sheet.reward = reward;
+            }
+        }
+        Ok(self)
+    }
+
+    /// Reads `drops.txt`: `monster:item:action:condition:ceil:chance-grade1,...,chance-grade5` (chances in percent; the
+    /// generator writes it). Each grade 1 to 5 with a sheet and a chance above zero gets the rule. The condition is not
+    /// read (the actions that need one are never rolled). A bad line is refused with its number.
+    pub fn with_drops(mut self, text: &str) -> Result<Table, String> {
+        for (number_of, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |msg: &str| format!("drops line {}: {msg}", number_of + 1);
+            let fields: Vec<&str> = line.split(':').collect();
+            let [monster, model, action, _condition, ceil, chances] = fields[..] else {
+                return Err(at("needs 6 fields"));
+            };
+            let monster: u32 = number(monster, "monster", at)?;
+            let model: u32 = number(model, "item", at)?;
+            let action: i32 = number(action, "action", at)?;
+            let ceil: u32 = number(ceil, "ceil", at)?;
+            let chances: Vec<&str> = chances.split(',').collect();
+            if chances.len() != 5 {
+                return Err(at("five chances, one per grade"));
+            }
+            for (grade, text) in chances.iter().enumerate() {
+                let percent: f64 = number(text, "chance", at)?;
+                if !percent.is_finite() || percent < 0.0 {
+                    return Err(at("chance under zero"));
+                }
+                let chance = (percent * 1000.0).round() as u32;
+                if chance == 0 {
+                    continue;
+                }
+                if let Some(sheet) = self.sheets.get_mut(&(monster, grade as u8 + 1)) {
+                    sheet.drops.push(DropRule { model, action, ceil, chance });
+                }
             }
         }
         Ok(self)
@@ -288,6 +358,7 @@ impl Table {
                 resistances: [r1, r2, r3, r4, r5, r6, r7],
                 spells: list,
                 reward: Reward::default(),
+                drops: Vec::new(),
             };
             if !self.templates.contains_key(&(monster, grade)) {
                 return Err(at("no template in monstros.txt"));
@@ -489,6 +560,20 @@ mod tests {
     }
 
     #[test]
+    fn the_respawn_wait_is_between_the_two_bounds_and_the_same_every_time() {
+        let mut seen = HashSet::new();
+        for map in 1..=40u32 {
+            for group in [GROUP_ID, GROUP_ID - 1, GROUP_ID - 7] {
+                let wait = respawn_delay(map, group, 0);
+                assert!((RESPAWN_MIN_SECS..=RESPAWN_MAX_SECS).contains(&wait), "{wait} out of range");
+                assert_eq!(wait, respawn_delay(map, group, 0));
+                seen.insert(wait);
+            }
+        }
+        assert!(seen.len() > 20, "the wait is drawn, not fixed");
+    }
+
+    #[test]
     fn a_new_generation_is_a_new_composition_that_is_the_same_every_time() {
         let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let monsters = Monsters::place(&table, &index(), &Npcs::default());
@@ -605,6 +690,51 @@ mod tests {
         ] {
             let err = base.clone().with_sheets(bad).unwrap_err();
             assert!(err.starts_with("monstros-fichas line 1:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn drops_go_to_the_grades_with_a_chance_and_bad_lines_are_refused() {
+        // invented monster 9001 with grades 1 and 2 (no sheet for grade 3)
+        let sheet = |grade: u8| (9001u32, grade);
+        let mut table = Table::default();
+        for grade in [1u8, 2] {
+            let (m, g) = sheet(grade);
+            table.sheets.insert(
+                (m, g),
+                Sheet {
+                    level: 3,
+                    life: 10,
+                    ap: 6,
+                    mp: 3,
+                    initiative: 1,
+                    resistances: [0; 7],
+                    spells: Vec::new(),
+                    reward: Reward::default(),
+                    drops: Vec::new(),
+                },
+            );
+        }
+        let text = "# comment\n9001:9101:-1::100:0.001,0,0.5,0,0\n9001:9102:-2::120:0.002,0.002,0.002,0.002,0.002\n";
+        let table = table.with_drops(text).unwrap();
+        let grade1 = &table.sheets[&(9001, 1)].drops;
+        assert_eq!(
+            grade1,
+            &vec![
+                DropRule { model: 9101, action: -1, ceil: 100, chance: 1 },
+                DropRule { model: 9102, action: -2, ceil: 120, chance: 2 },
+            ]
+        );
+        // grade 2: chance 0 is no rule, the 0.5 of grade 3 has no sheet
+        assert_eq!(table.sheets[&(9001, 2)].drops, vec![DropRule { model: 9102, action: -2, ceil: 120, chance: 2 }]);
+        for bad in [
+            "9001:9101:-1::100:1,2,3",
+            "9001:9101:-1::100:x,0,0,0,0",
+            "9001:9101:-1:100",
+            "9001:9101:-1::100:-1,0,0,0,0",
+        ] {
+            let err = Table::default().with_drops(bad).unwrap_err();
+            assert!(err.starts_with("drops line 1:"), "{bad:?} gave {err}");
         }
     }
 }

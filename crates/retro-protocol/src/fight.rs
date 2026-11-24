@@ -252,6 +252,17 @@ pub struct FightEndEntry {
     pub items: String,
 }
 
+/// The items of a fight end entry (its `items` field): `model~quantity` separated by `,`, as the reference writes them.
+/// A piece that does not read is left out, and an empty field is no item.
+pub fn read_items(text: &str) -> Vec<(u32, u32)> {
+    text.split(',')
+        .filter_map(|piece| {
+            let (model, quantity) = piece.split_once('~')?;
+            Some((model.parse().ok()?, quantity.parse().ok()?))
+        })
+        .collect()
+}
+
 /// Reads the text of a `GE` message: `<time>[;<bonus>]|<me>|<kind>|` then one entry per fighter, each ending with `|`:
 /// `2;<id>;<name>;<level>[;<figure>];<dead 1/0>;<xp min>;<xp>;<xp max>;<xp won>;<guild xp>;<mount xp>;<items>;<kamas>`.
 /// The figure field is there in the longer form only (14 fields), the shorter one has 13.

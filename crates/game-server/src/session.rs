@@ -14,6 +14,8 @@ use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
 use crate::fight::{self, Fight, Hero, Who};
+use crate::inventories::Inventories;
+use crate::items::ItemTable;
 use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
@@ -22,6 +24,7 @@ use crate::spells::Spells;
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
+use retro_protocol::inventory::CarriedItem;
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -56,6 +59,10 @@ pub struct World<'a> {
     pub places: &'a Places,
     /// Who is in the game and on which map; the others on the map of a character hear its entry, walks and leaving.
     pub presence: &'a mut Presence,
+    /// Item models (equipment positions and levels); empty without a file.
+    pub items: &'a ItemTable,
+    /// Objects the characters carry; written to their file when they change.
+    pub inventories: &'a mut Inventories,
 }
 
 /// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
@@ -70,17 +77,16 @@ fn visible_groups(world: &World, map: u32) -> Vec<Group> {
         .collect()
 }
 
-/// Groups whose respawn time came (`delay` seconds after they left, by `now`): they come back in their next composition,
-/// and the players on their map are told (`GM|+`). Returns them (map, group id). Called by the server's clock.
+/// Groups whose respawn time came (by `now`): they come back in their next composition, and the players on their map
+/// are told (`GM|+`). Returns them (map, group id). Called by the server's clock.
 pub fn respawn_groups(
     now: u64,
-    delay: u64,
     monsters: &Monsters,
     maps: &MapIndex,
     npcs: &Npcs,
     presence: &mut Presence,
 ) -> Vec<(u32, i64)> {
-    let due = presence.respawn_due(now, delay);
+    let due = presence.respawn_due(now);
     for &(map, group) in &due {
         let generation = presence.group_generation(map, group);
         if let Some(g) = monsters.group(map, (GROUP_ID - group) as usize, generation, maps, npcs) {
@@ -195,7 +201,7 @@ impl Session {
                 let messages = match mine {
                     Some(c) => {
                         self.selected = Some(c.id);
-                        vec![ServerMessage::SelectedCharacter(selected(c))]
+                        vec![ServerMessage::SelectedCharacter(selected(c, world.inventories))]
                     }
                     None => vec![ServerMessage::SelectionRefused],
                 };
@@ -213,6 +219,7 @@ impl Session {
             ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
             ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
             ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
+            ClientMessage::MoveItem { id, position, .. } => self.move_item(id, position, world),
             ClientMessage::DialogEnd => {
                 self.talk = None;
                 Reply::default()
@@ -283,6 +290,48 @@ impl Session {
             return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
         }
         Reply { messages: vec![self.list(world.characters, account)], close: false }
+    }
+
+    /// `OM<object>|<position>` (the client's move): wears the object at the position, or takes it to the bag (-1). It is
+    /// allowed when the type of the object takes that position and the character has the level; otherwise the server
+    /// answers with the position the object has now (the protocol has no refusal for this). What wore the position before
+    /// goes to the bag, and the server says so with its own `OM`. Not during a fight. The quantity of the client is not
+    /// used: a worn object is one object. The objects are written to their file.
+    fn move_item(&mut self, id: u32, position: i32, world: &mut World) -> Reply {
+        let Some((owner, level)) =
+            self.selected.and_then(|s| world.characters.get(s)).map(|c| (c.name.clone(), c.level))
+        else {
+            return Reply::default();
+        };
+        let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
+            return Reply::default();
+        };
+        let target: Option<Option<u8>> = match position {
+            -1 => Some(None),
+            p => u8::try_from(p).ok().map(Some),
+        };
+        let allowed = self.fight.is_none()
+            && match target {
+                Some(None) => true,
+                Some(Some(p)) => world.items.may_wear(current.model, p, level),
+                None => false,
+            };
+        let Some(wanted) = target.filter(|_| allowed) else {
+            return Reply { messages: vec![ServerMessage::ItemMoved { id, position: current.position }], close: false };
+        };
+        let mut messages = Vec::new();
+        if let Some(p) = wanted {
+            for other in world.inventories.worn_at(&owner, p).into_iter().filter(|other| *other != id) {
+                world.inventories.set_position(&owner, other, None);
+                messages.push(ServerMessage::ItemMoved { id: other, position: None });
+            }
+        }
+        world.inventories.set_position(&owner, id, wanted);
+        messages.push(ServerMessage::ItemMoved { id, position: wanted });
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: {message}");
+        }
+        Reply { messages, close: false }
     }
 
     /// `GC1`: the game is created for the chosen character; the answer names the map with its date and key. The place
@@ -511,7 +560,9 @@ impl Session {
         let gain = fight.gain(level);
         if let Some((map, group)) = self.fight_group.take() {
             if fight.outcome() == Some(0) {
-                world.presence.group_won(map, group, world.now);
+                let generation = world.presence.group_generation(map, group);
+                let delay = crate::monsters::respawn_delay(map, group, generation);
+                world.presence.group_won(map, group, world.now, delay);
             } else if let Some(back) = world.monsters.group(
                 map,
                 (GROUP_ID - group) as usize,
@@ -538,7 +589,23 @@ impl Session {
                 }
             },
         );
-        messages.push(fight.end(gain, &who));
+        // the items of the fight go to the bag of the character, and the end lists them (`model~quantity`)
+        let mut won = Vec::new();
+        if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
+            for (model, quantity) in fight.items_won() {
+                let Some(effects) = world.items.get(model).map(|m| m.effects.clone()) else {
+                    continue;
+                };
+                world.inventories.add(&owner, model, quantity, &effects);
+                won.push((model, quantity));
+            }
+        }
+        if !won.is_empty() {
+            if let Err(message) = world.inventories.save() {
+                eprintln!("game-server: {message}");
+            }
+        }
+        messages.push(fight.end(gain, &who, &won));
         if let Some((before, after)) = progress {
             messages.extend((before + 1..=after).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
@@ -707,7 +774,7 @@ fn summary(c: &Character, server: ServerId) -> CharacterSummary {
     }
 }
 
-fn selected(c: &Character) -> SelectedCharacter {
+fn selected(c: &Character, inventories: &Inventories) -> SelectedCharacter {
     SelectedCharacter {
         id: c.id,
         name: c.name.clone(),
@@ -716,7 +783,7 @@ fn selected(c: &Character) -> SelectedCharacter {
         gender: c.gender,
         sprite: figure(c),
         colors: c.colors,
-        inventory: String::new(),
+        inventory: CarriedItem::write_list(&inventories.of(&c.name)),
     }
 }
 
@@ -781,6 +848,8 @@ mod tests {
         spells: Spells,
         places: Places,
         presence: Presence,
+        items: ItemTable,
+        inventories: Inventories,
         store: TicketStore,
         rng: Random,
         start: (u32, i32),
@@ -801,6 +870,8 @@ mod tests {
                 levels: Levels::default(),
                 places: Places::default(),
                 presence: Presence::default(),
+                items: ItemTable::default(),
+                inventories: Inventories::default(),
                 store: TicketStore::default(),
                 rng: Random::with_seed(5),
                 start: (1001, 200),
@@ -821,6 +892,8 @@ mod tests {
                 start: self.start,
                 places: &self.places,
                 presence: &mut self.presence,
+                items: &self.items,
+                inventories: &mut self.inventories,
             };
             s.handle(line, &mut world, &mut self.store)
         }
@@ -996,12 +1069,12 @@ mod tests {
             &[],
         );
         realm.presence.enter(77, map, CharacterId(9), watcher);
-        realm.presence.group_won(map, GROUP_ID, 100);
+        realm.presence.group_won(map, GROUP_ID, 100, 120);
         assert!(realm.presence.group_hidden(map, GROUP_ID), "gone while it respawns");
         let npcs = Npcs::default();
-        assert!(respawn_groups(219, 120, &realm.monsters, &realm.maps, &npcs, &mut realm.presence).is_empty());
+        assert!(respawn_groups(219, &realm.monsters, &realm.maps, &npcs, &mut realm.presence).is_empty());
         assert_eq!(
-            respawn_groups(220, 120, &realm.monsters, &realm.maps, &npcs, &mut realm.presence),
+            respawn_groups(220, &realm.monsters, &realm.maps, &npcs, &mut realm.presence),
             vec![(map, GROUP_ID)]
         );
         assert!(!realm.presence.group_hidden(map, GROUP_ID));
@@ -1152,6 +1225,38 @@ mod tests {
         assert!(ge < an && an < sheet, "{won:?}");
     }
 
+    #[test]
+    fn a_lost_fight_puts_the_same_group_back_on_its_map_and_the_others_there_are_told() {
+        let (mut realm, grid, from, group) = group_realm();
+        let map = realm.start.0;
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let mut s1 = log_in(&mut realm, 1);
+        realm.handle(&mut s1, "GI");
+        let mut s2 = log_in(&mut realm, 2);
+        realm.handle(&mut s2, "GI");
+        let walk = realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages;
+        assert!(matches!(walk[0], ServerMessage::Movement { action: 1, .. }), "{walk:?}");
+        realm.handle(&mut s1, "GKK1");
+        assert!(realm.presence.group_hidden(map, GROUP_ID), "in the fight, so off the map");
+        // the character loses its life: the fight ends at the next message (GE), and the group goes back
+        let fight = s1.fight.as_mut().expect("the fight goes on");
+        let me = fight.me;
+        for f in fight.fighters.iter_mut().filter(|f| f.id == me) {
+            f.life = 0;
+        }
+        let ended = realm.handle(&mut s1, "Gt").messages;
+        assert!(ended.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{ended:?}");
+        assert!(s1.fight.is_none(), "the fight is over");
+        assert!(!realm.presence.group_hidden(map, GROUP_ID), "the lost group is back on its map");
+        let npcs = Npcs::default();
+        let back = realm.monsters.group(map, 0, 0, &realm.maps, &npcs).expect("the same group").actor;
+        let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+        assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Enter(back)])), "{heard:?}");
+    }
+
     fn join_places(cells: &[CellId]) -> Vec<i32> {
         cells.iter().map(|c| i32::from(c.0)).collect()
     }
@@ -1256,7 +1361,75 @@ mod tests {
         assert_eq!(figure(&female), SpriteId(91));
         let listed = summary(&female, SERVER);
         assert_eq!((listed.sprite, listed.colors[0]), (SpriteId(91), Color(Some(1))));
-        assert_eq!(selected(&female).sprite, SpriteId(91));
+        assert_eq!(selected(&female, &Inventories::default()).sprite, SpriteId(91));
+    }
+
+    /// Invented models for the tests: a hat (type 16, level 1) and a sword (type 6, level 3, one hand).
+    const ITEMS: &str = "9001:16:1:2:10:6:1f#0#0#0\n9002:6:3:5:50:1:70#2#0#0#0+1\n";
+
+    #[test]
+    fn selection_lists_the_objects_and_wearing_follows_the_type_and_the_level() {
+        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Novato:2:0:2:-1:-1:-1\n");
+        realm.items = ItemTable::parse(ITEMS).unwrap();
+        let hat = realm.inventories.give("Arco", 9001, 1, "1f#0#0#0");
+        let sword = realm.inventories.give("Arco", 9002, 1, "");
+        let novice_sword = realm.inventories.give("Novato", 9002, 1, "");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let ask = realm.handle(&mut s, "AS1").messages;
+        let [ServerMessage::SelectedCharacter(chosen)] = &ask[..] else { panic!("expected ASK, got {ask:?}") };
+        assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Arco")));
+        assert_eq!(chosen.inventory.matches(';').count(), 2);
+
+        let moved = |realm: &mut Realm, s: &mut Session, line: &str| realm.handle(s, line).messages;
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{hat}|6")),
+            vec![ServerMessage::ItemMoved { id: hat, position: Some(6) }],
+            "a hat is worn on the hat place"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{hat}|1")),
+            vec![ServerMessage::ItemMoved { id: hat, position: Some(6) }],
+            "a hat is not a weapon: refused with the place it has"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{sword}|6")),
+            vec![ServerMessage::ItemMoved { id: sword, position: None }],
+            "a sword is not a hat: refused, the sword stays in the bag"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{sword}|1")),
+            vec![ServerMessage::ItemMoved { id: sword, position: Some(1) }]
+        );
+        let second_hat = realm.inventories.give("Arco", 9001, 1, "");
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{second_hat}|6")),
+            vec![
+                ServerMessage::ItemMoved { id: hat, position: None },
+                ServerMessage::ItemMoved { id: second_hat, position: Some(6) },
+            ],
+            "the hat that wore the place goes to the bag, and the server says so"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{second_hat}|-1")),
+            vec![ServerMessage::ItemMoved { id: second_hat, position: None }]
+        );
+        assert!(realm.handle(&mut s, "OM999|1").messages.is_empty(), "an object of another character is unknown here");
+        assert!(
+            realm.handle(&mut s, &format!("OM{hat}|99")).messages.len() == 1,
+            "a position out of the protocol is refused"
+        );
+
+        let mut novice = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut novice, &format!("AT{ticket}"));
+        realm.handle(&mut novice, "AS2");
+        assert_eq!(
+            realm.handle(&mut novice, &format!("OM{novice_sword}|1")).messages,
+            vec![ServerMessage::ItemMoved { id: novice_sword, position: None }],
+            "level 2 is too low for the level 3 sword"
+        );
     }
 
     #[test]

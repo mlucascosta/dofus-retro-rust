@@ -29,7 +29,7 @@ pub struct Presence {
     links: HashMap<ConnId, Link>,
     /// Groups (map, group id) in a fight: hidden from their map while it lasts.
     fighting: HashSet<(u32, i64)>,
-    /// Groups that left their map after a won fight, with the second they left (see `respawn_due`).
+    /// Groups that left their map after a won fight, with the second they come back (see `respawn_due`).
     gone: BTreeMap<(u32, i64), u64>,
     /// How many times each group came back (its generation: the composition is drawn from it).
     generation: BTreeMap<(u32, i64), u32>,
@@ -124,10 +124,10 @@ impl Presence {
         self.generation.get(&(map, group)).copied().unwrap_or(0)
     }
 
-    /// The fight of group `group` of `map` was won: the group leaves for good until its respawn, counted from `now`.
-    pub fn group_won(&mut self, map: u32, group: i64, now: u64) {
+    /// The fight of group `group` of `map` was won: the group leaves for good until `delay` seconds after `now`.
+    pub fn group_won(&mut self, map: u32, group: i64, now: u64, delay: u64) {
         self.fighting.remove(&(map, group));
-        self.gone.insert((map, group), now);
+        self.gone.insert((map, group), now + delay);
     }
 
     /// The fight of group `group` of `map` was lost: the group is back on its map, as `actor` (the same group as before).
@@ -136,11 +136,10 @@ impl Presence {
         self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Enter(actor)]));
     }
 
-    /// Groups that left at least `delay` seconds before `now` come back: they are in their next generation from now on.
-    /// Returns them (map, group id); the caller tells the map (see `announce_group`).
-    pub fn respawn_due(&mut self, now: u64, delay: u64) -> Vec<(u32, i64)> {
-        let due: Vec<(u32, i64)> =
-            self.gone.iter().filter(|(_, since)| now.saturating_sub(**since) >= delay).map(|(key, _)| *key).collect();
+    /// Groups whose respawn time (see `group_won`) is at or before `now` come back: they are in their next generation
+    /// from now on. Returns them (map, group id); the caller tells the map (see `announce_group`).
+    pub fn respawn_due(&mut self, now: u64) -> Vec<(u32, i64)> {
+        let due: Vec<(u32, i64)> = self.gone.iter().filter(|(_, at)| **at <= now).map(|(key, _)| *key).collect();
         for key in &due {
             self.gone.remove(key);
             *self.generation.entry(*key).or_insert(0) += 1;

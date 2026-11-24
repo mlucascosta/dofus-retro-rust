@@ -129,6 +129,8 @@ pub enum Goal {
     Harvest { item: u32, count: u32 },
     /// Wears the bag item of this model at the position (a try every 2 s); done when the server moves it there.
     Equip { model: u32, position: u8 },
+    /// Clicks the inventory button of the game bar (a try every 2 s); done when the inventory window is open.
+    Inventory,
     /// Asks once to add this character as a friend.
     Friend(String),
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
@@ -540,6 +542,7 @@ impl Script {
             Goal::Equip { model, position } => {
                 app.game.items.values().any(|i| i.model == *model && i.position == Some(*position))
             }
+            Goal::Inventory => app.ui.window_is(retro_game::windows::Kind::Inventory),
         }
     }
 
@@ -644,6 +647,12 @@ impl Script {
                 let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
                 app.move_item(id, *position);
                 Some(format!("veste o item {id} na posição {position}"))
+            }
+            Goal::Inventory => {
+                app.frame();
+                let (x, y) = app.ui.game_widget_centre(retro_game::ui::Role::OpenInventory)?;
+                app.event(Event::Click { x, y });
+                Some("clica no botão do inventário".into())
             }
             Goal::Leave => {
                 app.game.dialog.as_ref()?;
@@ -963,9 +972,40 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
+/// `inventario` and `vestir:MODELO:POSICAO`, joined by `+` to run in this order (the `--script` of a run that proves
+/// the inventory: open the window, then wear the item of the model at the position, spec 17 §3).
+pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
+    let bad = || format!("roteiro de inventário: use inventario ou vestir:MODELO:POSICAO, juntos com + ({spec})");
+    spec.split('+')
+        .map(|part| match part.split(':').collect::<Vec<_>>().as_slice() {
+            ["inventario"] => Ok(Goal::Inventory),
+            ["vestir", model, position] => {
+                let model = model.parse::<u32>().map_err(|_| bad())?;
+                let position = position.parse::<u8>().ok().filter(|p| *p <= 15).ok_or_else(bad)?;
+                Ok(Goal::Equip { model, position })
+            }
+            _ => Err(bad()),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_script_reads_the_inventory_and_the_wear_steps() {
+        assert_eq!(item_script("inventario"), Ok(vec![Goal::Inventory]));
+        assert_eq!(
+            item_script("inventario+vestir:100:6"),
+            Ok(vec![Goal::Inventory, Goal::Equip { model: 100, position: 6 }])
+        );
+        assert!(item_script("vestir:100").is_err());
+        assert!(item_script("vestir:100:16").is_err());
+        assert!(item_script("vestir:x:6").is_err());
+        assert!(item_script("inventario:1").is_err());
+        assert!(item_script("luta:490").is_err());
+    }
 
     #[test]
     fn fight_script_reads_the_monster_model() {

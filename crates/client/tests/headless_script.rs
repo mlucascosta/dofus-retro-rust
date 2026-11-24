@@ -485,3 +485,41 @@ fn equip_wears_the_bag_item_at_the_position() {
     assert_eq!(sent(&srv, "OM1|1").len(), 1, "one move was enough");
     let _ = std::fs::remove_dir_all(&pack);
 }
+
+#[test]
+fn inventory_window_opens_and_the_bag_item_is_worn() {
+    let pack = std::env::temp_dir().join(format!("cliente-roteiro-inventario-{}", std::process::id()));
+    synthetic::write_pack(&pack).unwrap();
+    let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
+    let srv = FakeServer::start(cfg).unwrap();
+    let rec = Resources::open(&pack, "pt").unwrap();
+    let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
+    app.ui.account = "conta".into();
+    app.ui.password = "segredo".into();
+    // the fake bag holds one item of model 100 (id 1), not worn
+    let mut script = Script::new(vec![Goal::Inventory, Goal::Equip { model: 100, position: 1 }]);
+    script.step_limit_ms = 3000;
+
+    let mut t = 0u64;
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut outcome = Outcome::Running;
+    let mut entered = None;
+    while outcome == Outcome::Running {
+        assert!(Instant::now() < end, "script stuck: {:?}", script.log);
+        t += 16;
+        app.step(t);
+        if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
+            entered = Some(app.ui.screen);
+            app.event(Event::Confirm);
+        }
+        if app.ui.screen == Screen::Game && app.game.map.is_some() {
+            outcome = script.tick(&mut app, t);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(outcome, Outcome::Finished, "{:?}", script.log);
+    assert!(app.game.items.values().any(|i| i.model == 100 && i.position == Some(1)));
+    assert_eq!(sent(&srv, "OM1|1").len(), 1, "one move was enough");
+    assert!(app.ui.window_is(retro_game::windows::Kind::Inventory), "the inventory window is open");
+    let _ = std::fs::remove_dir_all(&pack);
+}

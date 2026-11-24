@@ -313,3 +313,16 @@ fn workbench_messages() {
     // an exchange with a plain target is still an exchange
     assert_eq!(server_back("ECK0|-2"), S::ExchangeStarted { kind: 0, target: Some(-2) });
 }
+
+#[test]
+fn item_ids_are_hexadecimal_in_the_lists_and_decimal_in_the_move_message() {
+    // as the reference (`GAME_SEND_OBJET_MOVE_PACKET`, `movementObject`): the lists write the id in hexadecimal, the OM
+    // writes and reads it in decimal, both ways
+    let hat = CarriedItem::read("1a~64~1~6~").unwrap();
+    assert_eq!(hat.id, 26);
+    assert_eq!(hat.write(), "1a~64~1~6~");
+    assert_eq!(server_back("OM26|6"), S::ItemMoved { id: 26, position: Some(6) });
+    assert_eq!(client_back("OM26|6"), C::MoveItem { id: 26, position: 6, quantity: None });
+    assert!(!matches!(S::read("OM1a|6"), Ok(S::ItemMoved { id: 26, .. })), "the OM id is not hexadecimal");
+    assert!(!matches!(C::read("OM1a|6", ClientPhase::Normal), Ok(C::MoveItem { id: 26, .. })));
+}

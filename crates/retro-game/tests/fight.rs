@@ -113,6 +113,14 @@ fn the_end_keeps_my_experience_and_kamas_from_the_server_text() {
 }
 
 #[test]
+fn the_end_reads_the_items_won() {
+    assert_eq!(retro_protocol::fight::read_items("3~2,4~1"), vec![(3, 2), (4, 1)]);
+    assert!(retro_protocol::fight::read_items("").is_empty());
+    assert!(retro_protocol::fight::read_items("x~1,5").is_empty());
+    assert_eq!(retro_game::texts::fight_items_won(&["Pao x2".to_owned()]), "Objetos ganhos: Pao x2");
+}
+
+#[test]
 fn walking_uses_the_mp_and_avoids_fighters() {
     let (mut f, g, start, other) = fight(2);
     f.apply(&S::FightStarted, 0);

@@ -438,6 +438,11 @@ pub fn fight_xp_won(won: i64, now: i64, from: i64, to: i64) -> String {
     format!("XP +{won}  (nível: {from} / {now} / {to})")
 }
 
+/// The items won in the fight at the end: their names (or the number of the model) with the quantity each.
+pub fn fight_items_won(names: &[String]) -> String {
+    format!("Objetos ganhos: {}", names.join(", "))
+}
+
 /// The kamas won in the fight at the end.
 pub fn fight_kamas_won(kamas: i64) -> String {
     format!("Kamas +{kamas}")

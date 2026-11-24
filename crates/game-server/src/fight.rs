@@ -50,6 +50,11 @@ pub const SPELL_DAMAGE: i64 = 10;
 pub const SPELL_RANGE: i32 = 6;
 /// Life taken by a monster hit (our value, fixed).
 pub const MONSTER_DAMAGE: i64 = 5;
+
+/// The prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro (the character has no other yet). It
+/// multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when its ceil is at most it.
+pub const PROSPECTION: u32 = 100;
+
 /// Spell level sent in the action (our value; spell tables are not used yet).
 const SPELL_LEVEL: u8 = 1;
 
@@ -86,6 +91,9 @@ pub struct Fight {
     actions: u32,
     /// Level and reward of each monster of the group that fights (the ones that got a cell).
     foes: Vec<(u32, crate::monsters::Reward)>,
+    /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
+    drops: Vec<Vec<crate::monsters::DropRule>>,
+    seed: u64,
 }
 
 /// The character as the end of a fight shows it: name, figure, level and its experience bar (`xp_min` where the level
@@ -200,7 +208,20 @@ impl Fight {
         monsters.sort_by_key(|f| std::cmp::Reverse(initiative(f)));
         let order = std::iter::once(me).chain(monsters.iter().map(|f| f.id)).collect();
         let foes = members.iter().take(team1.len()).map(|(_, _, sheet)| (sheet.level, sheet.reward)).collect();
-        Some(Fight { me, fighters, places: [team0, team1], started: false, order, current: 0, actions: 1, foes })
+        let drops = members.iter().take(team1.len()).map(|(_, _, sheet)| sheet.drops.clone()).collect();
+        let seed = roll(me as u64, u64::from(group_cell as u32));
+        Some(Fight {
+            me,
+            fighters,
+            places: [team0, team1],
+            started: false,
+            order,
+            current: 0,
+            actions: 1,
+            foes,
+            drops,
+            seed,
+        })
     }
 
     /// `GJK`: the character joined the fight, in the placement phase.
@@ -346,17 +367,51 @@ impl Fight {
         Gain { xp, kamas }
     }
 
+    /// The items the won fight gives, as (model, quantity) in model order. Our reading of the reference drop (`Fight.getGE`
+    /// and its roll, read only): each monster of the group rolls, for each of its drops, a chance of its grade times
+    /// `max(prospection, 100) / 100`, and the drop comes when the roll is under it (roll in thousandths of a percent, from
+    /// the seed of the fight). Only the drops with action -1 or -2 are rolled (the others need a job or a condition); a
+    /// drop whose ceil is over the prospection is not rolled; a drop with action -2 comes once per fight.
+    pub fn items_won(&self) -> Vec<(u32, u32)> {
+        if self.outcome() != Some(0) {
+            return Vec::new();
+        }
+        let factor = u64::from(PROSPECTION.max(100));
+        let mut won: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut once: Vec<u32> = Vec::new();
+        let mut index = 0u64;
+        for rules in &self.drops {
+            for rule in rules {
+                if !matches!(rule.action, -1 | -2) || rule.ceil > PROSPECTION || once.contains(&rule.model) {
+                    continue;
+                }
+                let jet = roll(self.seed, index) % 100_000;
+                index += 1;
+                let chance = u64::from(rule.chance) * factor / 100;
+                if jet < chance {
+                    *won.entry(rule.model).or_default() += 1;
+                    if rule.action == -2 {
+                        once.push(rule.model);
+                    }
+                }
+            }
+        }
+        won.into_iter().collect()
+    }
+
     /// The end of the fight (`GE`, the reference layout read in `retro_protocol::fight::read_fight_end`): the header
     /// `<time>|<character>|0|`, then one entry for the character, `2;<id>;<name>;<level>;<figure>;<dead 1/0>;<xp min>;
-    /// <xp>;<xp max>;<xp won>;;;;<kamas won>|` (guild and mount experience and items are empty). Time is our value: 1 s
-    /// per action sequence. `who` is the character after the gain (its experience bar is the one of the level it has).
-    pub fn end(&self, gain: Gain, who: &Who) -> ServerMessage {
+    /// <xp>;<xp max>;<xp won>;;;<items>;<kamas won>|` (guild and mount experience are empty; the items are `model~quantity`
+    /// separated by `,`). Time is our value: 1 s per action sequence. `who` is the character after the gain (its
+    /// experience bar is the one of the level it has). `items` are the ones the character got (see `items_won`).
+    pub fn end(&self, gain: Gain, who: &Who, items: &[(u32, u32)]) -> ServerMessage {
         let duration = i64::from(self.actions) * 1000;
+        let items = items.iter().map(|(model, quantity)| format!("{model}~{quantity}")).collect::<Vec<_>>().join(",");
         let dead = u8::from(!self.alive(self.me));
         ServerMessage::FightEnded {
             duration_ms: Some(duration),
             raw: format!(
-                "{duration}|{me}|0|2;{me};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;;{kamas}|",
+                "{duration}|{me}|0|2;{me};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;{items};{kamas}|",
                 me = self.me,
                 name = who.name,
                 level = who.level,
@@ -365,6 +420,7 @@ impl Fight {
                 xp = who.xp,
                 max = who.xp_max,
                 won = gain.xp,
+                items = items,
                 kamas = gain.kamas,
             ),
         }
@@ -668,6 +724,7 @@ mod tests {
             resistances: [0; 7],
             spells: Vec::new(),
             reward: Default::default(),
+            drops: Vec::new(),
         };
         vec![(9001, 1, sheet(3, 50, 10)), (9002, 1, sheet(4, 60, 5))]
     }
@@ -818,7 +875,7 @@ mod tests {
         assert!(out.contains(&game(Some(1), FightAction::Ap { target: 1, delta: -3 })));
         assert_eq!(fight.fighters[0].ap, 6 - SPELL_AP);
         assert_eq!(fight.outcome(), Some(0));
-        assert!(matches!(fight.end(Gain::default(), &who()), ServerMessage::FightEnded { .. }));
+        assert!(matches!(fight.end(Gain::default(), &who(), &[]), ServerMessage::FightEnded { .. }));
     }
 
     #[test]
@@ -943,12 +1000,47 @@ mod tests {
         assert!((800..=808).contains(&gain.xp), "{gain:?}");
         assert!((60..=80).contains(&gain.kamas), "{gain:?}");
         assert_eq!(gain, fight.gain(1), "the same fight gives the same kamas");
-        let ServerMessage::FightEnded { raw, .. } = fight.end(gain, &who()) else { panic!("no GE") };
+        let ServerMessage::FightEnded { raw, .. } = fight.end(gain, &who(), &[]) else { panic!("no GE") };
         let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
         assert_eq!(end.me, 1);
         let e = &end.entries[0];
         let won = (e.name.as_str(), e.level, e.dead, e.xp_min, e.xp, e.xp_max, e.xp_won, e.kamas_won);
         assert_eq!(won, ("Prova", 4, false, 100, 250, 500, gain.xp as i64, gain.kamas as i64), "{raw}");
+    }
+
+    #[test]
+    fn a_won_fight_rolls_its_drops_from_its_seed_and_the_end_lists_them() {
+        use crate::monsters::DropRule;
+        // Invented items (not the dump): 9101 always drops (100 %), 9102 never (0 %), 9103 has a ceil over the
+        // prospection of 100, 9104 is a job drop (action 1, not rolled), 9105 is a drop of action -2 (once per fight).
+        let rule = |model, action, ceil, chance| DropRule { model, action, ceil, chance };
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default()), (4, crate::monsters::Reward::default())];
+        fight.drops = vec![
+            vec![
+                rule(9101, -1, 100, 100_000),
+                rule(9102, -1, 100, 0),
+                rule(9103, -1, 150, 100_000),
+                rule(9104, 1, 100, 100_000),
+                rule(9105, -2, 100, 100_000),
+            ],
+            vec![rule(9105, -2, 100, 100_000), rule(9101, -1, 100, 100_000)],
+        ];
+        // a fight not won gives nothing
+        assert!(fight.items_won().is_empty());
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        let items = fight.items_won();
+        assert_eq!(items, vec![(9101, 2), (9105, 1)], "the sure drops come, the job one and the ceil one do not");
+        assert_eq!(items, fight.items_won(), "the same fight gives the same items");
+        let ServerMessage::FightEnded { raw, .. } = fight.end(Gain::default(), &who(), &items) else { panic!("no GE") };
+        let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
+        assert_eq!(retro_protocol::fight::read_items(&end.entries[0].items), items, "{raw}");
+        assert!(raw.contains(";;;9101~2,9105~1;0|"), "{raw}");
+        // a 0 % chance never comes, whatever the seed
+        let mut never = fight.clone();
+        never.drops = vec![vec![rule(9102, -1, 100, 0)]];
+        assert!(never.items_won().is_empty());
     }
 
     #[test]

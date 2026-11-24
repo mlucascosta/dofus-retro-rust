@@ -531,6 +531,17 @@ impl Ui {
         l.widgets.iter().rev().find(|(_, w)| w.contains(x, y)).map(|(r, _)| *r)
     }
 
+    /// Centre of the widget of this role in the game bar (template mode), for a script that clicks it.
+    pub fn game_widget_centre(&self, role: Role) -> Option<(f32, f32)> {
+        let w = self.layout_ref(Screen::Game)?.widget(role)?;
+        Some((w.x + w.w / 2.0, w.y + w.h / 2.0))
+    }
+
+    /// Whether the window of this kind is open.
+    pub fn window_is(&self, k: crate::windows::Kind) -> bool {
+        self.window.as_ref().is_some_and(|w| w.kind == k)
+    }
+
     // ------------------------------------------------------------ player input
 
     pub fn event(&mut self, e: Event, game: &mut GameState) -> Vec<Request> {

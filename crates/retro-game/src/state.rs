@@ -237,6 +237,20 @@ impl GameState {
                 if let Some(mine) = mine {
                     self.infos.push(crate::texts::fight_xp_won(mine.xp_won, mine.xp, mine.xp_min, mine.xp_max));
                     self.infos.push(crate::texts::fight_kamas_won(mine.kamas_won));
+                    let items: Vec<String> = retro_protocol::fight::read_items(&mine.items)
+                        .into_iter()
+                        .map(|(model, quantity)| {
+                            let name = self
+                                .notice_names
+                                .get(&format!("item:{model}"))
+                                .cloned()
+                                .unwrap_or_else(|| format!("objeto {model}"));
+                            format!("{name} x{quantity}")
+                        })
+                        .collect();
+                    if !items.is_empty() {
+                        self.infos.push(crate::texts::fight_items_won(&items));
+                    }
                 }
             }
         }

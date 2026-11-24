@@ -10,13 +10,17 @@
 //! `--monsters` gives the monster groups of the maps (outside the repository, a directory with `monstros.txt` and
 //! `grupos-mapas.txt`, see `monsters`): one group per map of the pack that has candidates.
 //! `--start` is the place of a character whose line has none.
+//! `--items` gives the item models (outside the repository, see `items`; the generator writes `itens.txt`). The objects
+//! the characters carry are read from `inventarios.txt`, next to the characters file (see `inventories`).
+//! `--give PERSONAGEM:MODELO:QUANTIDADE` (repeatable) puts an object in the bag of a character when the server starts,
+//! for tests only: the model must be in the `--items` table, and the object is written to the inventory file.
 
-use game_server::{maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared};
+use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared};
 use retro_protocol::ids::ServerId;
 use server_common::new_shared_tickets;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 struct Args {
     port: u16,
@@ -29,6 +33,8 @@ struct Args {
     dialogs: Option<PathBuf>,
     monsters: Option<PathBuf>,
     start: (u32, i32),
+    items: Option<PathBuf>,
+    gives: Vec<String>,
 }
 
 fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -43,6 +49,8 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         dialogs: None,
         monsters: None,
         start: game_server::DEFAULT_START,
+        items: None,
+        gives: Vec::new(),
     };
     let mut has_characters = false;
     while let Some(flag) = raw.next() {
@@ -61,6 +69,8 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--dialogs" => args.dialogs = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
+            "--items" => args.items = Some(value()?.into()),
+            "--give" => args.gives.push(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -85,6 +95,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let (items, inventories) =
+        match inventories::start(&args.characters, &characters, args.items.as_deref(), &args.gives) {
+            Ok(started) => started,
+            Err(message) => {
+                eprintln!("game-server: {message}");
+                std::process::exit(2);
+            }
+        };
     let index = match maps::load_with_exits(
         args.pack.as_deref(),
         args.map_keys.as_deref(),
@@ -150,6 +168,9 @@ fn main() {
     shared.dialogs = dialogs;
     println!("game-server: {} monster groups of {} candidate maps", monsters.len(), table.maps.len());
     shared.monsters = monsters;
+    println!("game-server: {} item models, {} objects in the inventory file", items.len(), inventories.len());
+    shared.items = items;
+    shared.inventories = Mutex::new(inventories);
     game_server::serve(listener, Arc::new(shared));
 }
 
@@ -174,5 +195,8 @@ mod tests {
         assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
         let a = parse_args(words("--characters c.txt --dialogs d.txt")).unwrap();
         assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
+        let a = parse_args(words("--characters c.txt --items i.txt --give Ana:9001:2 --give Bia:9002:1")).unwrap();
+        assert_eq!(a.items.unwrap(), PathBuf::from("i.txt"));
+        assert_eq!(a.gives.len(), 2);
     }
 }

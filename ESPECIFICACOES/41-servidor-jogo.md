@@ -471,17 +471,97 @@ the reference real nesta volta.
   sai com um grupo de 1 a 3, como antes.
 - Sorteio determinístico por (mapa, geração): a mesma geração sempre dá os mesmos grupos, em casas andáveis distintas
   (sem casa de PNJ, sem saída, sem borda). Os grupos são gerados em ordem, e cada um tira a sua casa das que sobram.
-- Reaparecimento: quando a luta contra um grupo é vencida, o grupo sai do mapa e volta depois de 120 segundos, numa
-  geração nova (composição nova, sorteada da geração seguinte). 120 s é valor nosso, A CONFERIR: o pacote não trouxe a
-  regra de reaparecimento (busca no código original sem resultado). Quem está no mapa recebe `GM|+` do grupo que volta.
+- Reaparecimento: quando a luta contra um grupo é vencida, o grupo sai do mapa e volta depois de uma espera entre 120 e
+  300 segundos, numa geração nova (composição nova). A espera é sorteada uma vez por grupo e geração, de modo fixo: a
+  mesma geração sempre espera o mesmo tempo (`respawn_delay` em `monsters.rs`). Quem está no mapa recebe `GM|+` do grupo
+  que volta. A regra é a do the reference, lida só para conferir (`GameMap.updatable` em `area/map/): ali o tempo
+  é uma constante do código, sorteada de 120 000 a 300 000 ms e conferida a cada 30 s. Não é configuração, então o
+  servidor também não tem opção para ele. Diferenças que ficam de fora: o the reference conta a espera desde o começo da luta
+  (não desde a vitória), e ao perder ainda agenda um grupo novo além de devolver o grupo; aqui não há essa duplicação.
   O relógio é o do servidor, lido uma vez por segundo por uma thread própria; os testes passam o tempo à mão.
 - Luta: o clique num grupo (a casa dele ou vizinha) começa a luta com esse grupo, não só com o primeiro.
 - Derrota: o grupo volta ao mapa na mesma casa, com a mesma geração (o mesmo grupo de antes), e quem está no mapa recebe `GM|+`.
 - Testes sintéticos (ids e valores inventados, nenhum dado do pacote): grupos sem casa repetida; luta com o segundo grupo;
   grupo vencido sai e volta depois do tempo com relógio falso, com a composição nova e `GM|+` para quem está no mapa;
   derrota devolve o grupo (no nível da presença).
-- Não feito nesta volta: prova real com o servidor e o cliente (adiada, não rodada); a derrota ponta a ponta na sessão
-  (testada só na presença); a regra de reaparecimento do the reference (a conferir).
+- Volta 109: a derrota tem teste na sessão (`a_lost_fight_puts_the_same_group_back_on_its_map_and_the_others_there_are_told`).
+  Prova real com servidor release 4510/4511 e cliente headless: o mapa 25 recebe os 3 grupos do pacote (`-1000`, `-1001`,
+  `-1002`; conferido com um rastro temporário no servidor, que não foi commitado). A luta com o grupo `-1000` (6 monstros)
+  foi perdida: o personagem morreu (`GE` com o campo de morto em 1) e o grupo voltou ao mapa na mesma casa, com `GM|+` no
+  mapa. A vitória e o reaparecimento não aconteceram nessa prova; o reaparecimento depois da vitória continua só nos testes.
+  O log do cliente pareceu cortar a linha em 130 caracteres, por isso a contagem de grupos não saiu dele.
+
+### 4q. Inventário no servidor (volta 110)
+
+- Modelos de item: `itens.txt` na pasta de dados, fora do repositório, gerado por `the table tool` (ferramentas externas) do
+  dump (`item_template`, mais as `UPDATE` do `05-`). Uma linha por modelo: `modelo:tipo:nivel:peso:preco:posicoes:efeitos`.
+  As posições saem do tipo (spec 17 §3); o nome não entra. Opção `--items FILE` (os dois servidores).
+- Objetos dos personagens: `inventarios.txt`, ao lado do arquivo de personagens, uma linha por objeto:
+  `personagem:objeto:modelo:quantidade:posicao:efeitos` (decimal; posição vazia na bolsa). O dono é o nome do personagem
+  (o id muda quando um é apagado). Gravação inteira e atômica, como a de personagens. Arquivo ausente = lista vazia.
+- `ASK`: o campo de objetos sai de `inventarios.txt`, no formato da spec 17 §3 (`id~modelo~quantidade~posição~efeitos`, em
+  hexadecimal, `;` depois de cada um).
+- `OM<objeto>|<posição>` (cliente): vestir numa posição ou `-1` para tirar. Aceito quando o tipo do modelo tem a posição e
+  o nível do personagem chega ao do modelo. Recusado: o servidor responde `OM<objeto>|<posição atual>` (o protocolo não tem
+  mensagem de recusa para isso; a resposta corrige o cliente). Em luta, recusado. O que vestia a posição vai para a bolsa e o
+  servidor avisa com o `OM` dele. A quantidade do cliente não é usada. Forma dos ids (conferida na volta 111 contra o
+  the reference, sem copiar código): o `OM` leva o id em decimal nos dois sentidos (no the reference, `GAME_SEND_OBJET_MOVE_PACKET`
+  escreve o guid com concatenação e `movementObject` lê com `Integer.parseInt`); a lista de objetos do `ASK` leva o id em
+  hexadecimal (`Integer.toHexString`), como a spec 17. Os dois lados do Rust seguem isso: `crates/retro-protocol/tests/character.rs`
+  prova o id 26 (`1a` na lista, `OM26` no movimento) e a sessão do servidor prova `OM` decimal de ponta a ponta.
+- Roteiros do cliente (volta 111): `--script inventario` abre a janela de inventário pelo botão da barra (`_btnInventory`);
+  `--script vestir:MODELO:POSICAO` manda o `OM` do objeto da bolsa com esse modelo; os dois juntos com `+`
+  (`inventario+vestir:MODELO:6`), nessa ordem.
+- Não feito nesta volta: efeitos na ficha (vestir não muda atributos), `Ow` (carga; o cliente em Rust não lê), `As` depois
+  de vestir, `Od` e `OU`, largar no chão.
+- `--give PERSONAGEM:MODELO:QUANTIDADE` (repetível, nos dois servidores): só para prova; o modelo precisa estar em `--items`,
+  e o objeto vai para a bolsa com o próximo id, gravado em `inventarios.txt` antes de subir.
+- Prova real (volta 110): servidor release 4510/4511 com `--items` e três `--give` (um chapéu, uma espada e três poções,
+  modelos da tabela real), conta sintética `sint110`, personagem `Prova110`; o cliente headless entrou no mapa 25 (`Game`, 63
+  quadros em `~/quadros/volta110`). O cliente não tem janela de inventário no modo headless nem passo de roteiro para abri-la:
+  o quadro não mostra os objetos. A lista do `ASK` com os objetos está provada só nos testes de sessão.
+- Prova real (volta 111): servidor release 4510/4511 com `--items` e os três `--give` da volta 110 (`Prova111`, conta `sint111`);
+  cliente `--headless 90 --enter --script 'inventario+vestir:MODELO:6' --record ~/quadros/volta111`. Roteiro: `ok Inventory`, depois
+  `OM1|6` enviado e confirmado pelo servidor (`ok Equip { model: MODELO, position: 6 }`). `inventarios.txt` saiu com o chapéu
+  na posição 6 (`Prova111:1:MODELO:1:6:`). Quadro `0005`: a bolsa mostra chapéu, espada e poção, com ícones. Quadro `0007`:
+  o chapéu aparece no slot de equipamento da coluna da direita, no alto (posição 6), e a bolsa perdeu o chapéu. Ícones
+  dos três modelos saem do pacote (`itens/16/20`, `itens/6`, `itens/12`, pelo tipo de cada modelo); nenhum faltou. Não conferido: o número `3` da
+  pilha da poção não se lê no quadro (a legenda da pilha existe no código, `character.rs`).
+
+### 4r. Drops no fim da luta (volta 112)
+
+- Tabela `drops.txt` (pasta de dados, fora do repositório), gerada por `the table tool` (ferramentas externas) a partir da
+  tabela `drops` do dump e dos patches `05` a `09` (o `DROP TABLE` do patch 08 zera o que veio antes). Uma linha por monstro
+  e objeto: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`, chance em porcento. Drop do monstro 0 (global)
+  sai copiado para cada monstro; objeto sem modelo fica de fora. Números da volta 112: 3 987 linhas no dump e nos patches;
+  arquivo com 23 403 linhas (3 971 do próprio monstro e 19 432 cópias das 14 globais). Grau acima de 5 não tem chance.
+- O que o dump de fato dá (achado da volta 112): as 3 971 linhas do próprio monstro são todas ação 1 (drop de caçador, que
+  pede a profissão 41; não lido ainda). Os drops de luta que valem são as 14 globais (ação -1: 5; ação -2: 9), com chance de
+  0,001 a 0,002 % e teto 100 ou 120. Com prospecção 100, só o teto 100 entra: na prática quase nenhuma luta dá item.
+- Regra (lida no the reference, , só leitura; descrita com palavras próprias): cada monstro da luta vencida rola, para
+  cada drop do seu grau, a chance em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração
+  são 1). Não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
+  condição). Ação -2 vale uma vez por luta. Ganho de luta perdida: nenhum.
+- Prospecção do personagem: 100 (`PROSPECTION` em `fight.rs`, base do Retro; o personagem ainda não tem atributo de
+  prospecção). Sorteio determinístico: semente da luta (personagem e casa do grupo, `roll`), uma rolagem por drop
+  sorteável, em milésimos de porcento (0 a 99,999).
+- Itens ganhos vão para a bolsa do personagem (`Inventories::add`): modelo sem efeitos empilha no objeto da bolsa de mesmo
+  modelo sem efeitos; modelo com efeitos vira um objeto por unidade, com os efeitos base do modelo (`itens.txt`). Gravados em
+  `inventarios.txt` na hora do fim.
+- GE: o campo de itens (depois da guilda e da montaria, 12º campo da entrada do personagem) sai como `modelo~quantidade`
+  separado por `,`, como o the reference escreve (`Fight.getGE`). O cliente lê com `retro_protocol::fight::read_items` e escreve no
+  registro: `Objetos ganhos: <nome> x<quantidade>` (nome do pacote de idioma, ou `objeto <modelo>`).
+- Testes sintéticos (modelos 9101 a 9105 e monstros 9001 e 9002, inventados): sorteio determinístico, teto, ação de profissão
+  fora, ação -2 uma vez, 0 % nunca cai, empilhar e não empilhar, GE com itens, carregador de `drops.txt` com linha ruim.
+- Prova real (volta 112): servidor release 4510/4511, tabelas de `~/DofusDados/servidor` com o `drops.txt` real,
+  `--start 25:48`; conta `sint112`, personagem `Prova112`. Nível 5 perdeu para o grupo 491 (seis monstros; GE com morto).
+  O nível do personagem foi subido para 20 no arquivo de personagens antes de subir o servidor (linha de oito campos). Vitória:
+  XP 228, kamas 202, GE `...;;;;;202|` com o campo de itens vazio (nenhum drop real caiu, como a chance pede).
+- Caminho dos itens na prova: cópia das tabelas no scratchpad (não no repositório nem em `~/DofusDados`) com drop de 100 % para
+  todo monstro, o modelo 51 (com efeitos) e o 40 (ação -2). Vitória com GE `...;40~1,51~6;202|`; `inventarios.txt` com o
+  objeto 40 e seis objetos 51 de uma unidade cada; quadro final com a linha `Objetos ganhos` no registro.
+- Não feito: drops por profissão (ação 1, modelo do caçador), drops com condição (ações 2 a 5), taxa de drop do servidor,
+  prospecção por atributo, semente com o id do grupo do mapa.
 
 ## 5. Testes
 

@@ -42,7 +42,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Writes `text` over `path` through a temporary file next to it, so a reader sees the old file or the new one.
-fn write_file(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), String> {
     let mut temporary = path.to_path_buf().into_os_string();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
@@ -330,6 +330,11 @@ impl Characters {
 
     pub fn get(&self, id: CharacterId) -> Option<&Character> {
         self.0.iter().find(|c| c.id == id)
+    }
+
+    /// The character called `name` (names do not differ by case).
+    pub fn named(&self, name: &str) -> Option<&Character> {
+        self.0.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
     /// After a fight: the life left, the experience and kamas won. The experience of a line without it starts at the floor
