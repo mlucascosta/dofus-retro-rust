@@ -47,7 +47,7 @@ pub fn step_name(app: &App) -> String {
 /// Entry screens that `--enter` confirms once each (account, server and character already chosen).
 pub fn enters(screen: retro_game::ui::Screen) -> bool {
     use retro_game::ui::Screen;
-    matches!(screen, Screen::Input | Screen::Servers | Screen::Characters)
+    matches!(screen, Screen::Input | Screen::Servers | Screen::Characters | Screen::Creation)
 }
 
 impl Recorder {

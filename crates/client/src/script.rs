@@ -934,3 +934,32 @@ impl Script {
         Outcome::Running
     }
 }
+
+/// `saida:MAPA:CASA:DESTINO`: a script of one goal, walking to the exit cell CASA of MAPA, which leads to DESTINO (the
+/// `--script` of a run that proves one exit of the server; the tutorial keeps its own list).
+pub fn exit_script(spec: &str) -> Result<Vec<Goal>, String> {
+    let bad = || format!("roteiro de saída: use saida:MAPA:CASA:DESTINO ({spec})");
+    match spec.split(':').collect::<Vec<_>>().as_slice() {
+        ["saida", map, cell, to] => {
+            let map = map.parse::<u32>().map_err(|_| bad())?;
+            let cell = cell.parse::<i32>().ok().filter(|c| *c >= 0).ok_or_else(bad)?;
+            let to = to.parse::<u32>().map_err(|_| bad())?;
+            Ok(vec![Goal::Exit { map, cell, to }])
+        }
+        _ => Err(bad()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_script_reads_map_cell_and_destination() {
+        assert_eq!(exit_script("saida:1001:434:1002"), Ok(vec![Goal::Exit { map: 1001, cell: 434, to: 1002 }]));
+        assert!(exit_script("saida:1001:434").is_err());
+        assert!(exit_script("andar:1001:434:1002").is_err());
+        assert!(exit_script("saida:1001:-1:1002").is_err());
+        assert!(exit_script("saida:x:434:1002").is_err());
+    }
+}

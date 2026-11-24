@@ -2,9 +2,9 @@
 //! tickets in, the game takes them out.
 //!
 //! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
-//!                [--pack DIR] [--map-keys FILE] [--start MAP:CELL]`
-//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys` and `--start`
-//! are the same as in `game-server`.
+//!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--start MAP:CELL]`
+//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits` and
+//! `--start` are the same as in `game-server`.
 
 use game_server::{maps, Characters, Shared as GameShared};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
@@ -23,6 +23,7 @@ struct Args {
     characters: PathBuf,
     pack: Option<PathBuf>,
     map_keys: Option<PathBuf>,
+    exits: Option<PathBuf>,
     start: (u32, i32),
 }
 
@@ -35,6 +36,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         characters: PathBuf::new(),
         pack: None,
         map_keys: None,
+        exits: None,
         start: game_server::DEFAULT_START,
     };
     let (mut has_accounts, mut has_characters) = (false, false);
@@ -56,6 +58,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--pack" => args.pack = Some(value()?.into()),
             "--map-keys" => args.map_keys = Some(value()?.into()),
+            "--exits" => args.exits = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -75,7 +78,9 @@ fn main() {
     let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|m| fail(m));
     let accounts = Accounts::from_file(&args.accounts).unwrap_or_else(|m| fail(m));
     let characters = Characters::from_file(&args.characters).unwrap_or_else(|m| fail(m));
-    let index = maps::load(args.pack.as_deref(), args.map_keys.as_deref(), args.start).unwrap_or_else(|m| fail(m));
+    let index =
+        maps::load_with_exits(args.pack.as_deref(), args.map_keys.as_deref(), args.exits.as_deref(), args.start)
+            .unwrap_or_else(|m| fail(m));
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
     };

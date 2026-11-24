@@ -45,8 +45,23 @@ Arquivo de texto fora do repositório (`--characters ARQUIVO`), uma linha por pe
 - Classe é o número da classe (`BreedId`). Sexo `0` ou `1`. Nível de 1 para cima. Cores em decimal, `-1` é sem cor.
 - Nomes não repetem em nenhuma conta. Linhas vazias e as que começam com `#` são ignoradas.
 - O id do personagem é o número da linha (a partir de 1).
-- Enquanto o S5 não traz as regras de classe, a aparência (`sprite`) é o número da classe: lugar provisório.
+- A aparência (figura) sai da classe e do sexo: classe vezes dez, mais um para a mulher (regra do próprio cliente, na
+  tela de criação). Ver §3c.
 - Equipamento e inventário ficam vazios. Nada disso é lido do arquivo ainda.
+
+### 3c. Aparência e ficha (volta 88)
+
+- Figura: `classe * 10 + sexo` (classe 1 homem = 10, classe 2 mulher = 21). Vai em `ALK` (lista), em `ASK` (escolha)
+  e no ator do mapa (`GM|+`, campo da figura com tamanho `^100`). Antes a figura era a classe, e o pacote não tem
+  figura de número 1 a 9: o boneco não aparecia (volta 87).
+- Cores: as três escolhidas na criação, nos três lugares acima.
+- Ficha: depois do ator, `As` com vida, PA, PM e as características zeradas, para o cliente mostrar a barra e os
+  pontos. Valores nossos, a conferir com o servidor de referência: vida 50, PA 6, PM 3, mesmos para as doze classes
+  por enquanto (ainda não lidos do the reference; o nível 1 e a ficha por classe ficam para a volta seguinte).
+- ASK não tem campo de ficha no protocolo: a ficha vem só com `As` ao entrar no mapa.
+- Prova visual (volta 88): cliente gráfico com `--script saida:25:434:675` criou a personagem Prova (classe 1, homem)
+  e o quadro mostra o boneco com o nome e a barra de vida 50 no mapa 25. A caminhada até a saída não aconteceu nessa
+  rodada (o cliente não mandou `GA`); ver o registro da volta 88.
 
 ### 3b. Criar e apagar (S2, segunda parte)
 
@@ -127,7 +142,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   Teste: `walk_end_is_written_to_the_character_file_and_a_new_server_starts_there` (arquivo temporário, andar, reabrir,
   nova sessão entra na casa gravada) e `saved_places_keep_the_other_lines_and_their_order`.
 - Grid: lido do arquivo do pacote do mapa em `GC1`, a cada conexão. Mapa sem arquivo legível: nada anda (`GA;0`).
-- Falta: troca de mapa pelas saídas e ações de célula (S3, S4 segunda parte); a sonda de passo comparada com o
+- Falta: ações de célula (S4 segunda parte; a troca de mapa pelas saídas está em §4e); a sonda de passo comparada com o
   the reference. Os outros jogadores do mapa já veem o andar (§4d).
 
 ### 4d. Outros jogadores no mapa (volta 84)
@@ -141,7 +156,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - Andar (`GA001` aceito): a mesma `GA<ação>;1;<id>;<caminho>` que vai a quem andou vai aos outros do mapa, com o mesmo
   número de ação. No `GKK`, a casa guardada no registro é trocada, para quem entrar depois.
 - Sair (conexão fechada): os outros do mapa recebem `GM|-<id>`. Troca de mapa ainda não existe (não há saídas); quando
-  houver, a conexão sai do mapa antigo (mesma mensagem) e entra no novo como no `GI`.
+  houver (§4e), a conexão sai do mapa antigo (mesma mensagem) e entra no novo como no `GI`.
 - Apagar (`AD`): personagem que está no jogo em alguma conexão aberta é recusado com `ADE`, inclusive de outra conexão
   da mesma conta. "No jogo" quer dizer depois do `GI`; só ter escolhido (`AS`) não conta.
 - Conexão sem caixa (sessão de teste, `Session::new`) não ouve nem fala com ninguém. A conexão do TCP escreve o que
@@ -149,6 +164,64 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - Testes: unidade em `presence.rs` (entrar vê e é visto; outro mapa não ouve; fechar avisa o mapa; andar chega só
   aos do mapa; quem entra depois vê a última casa; trocar de mapa sai do antigo e entra no novo); integração em
   `crates/server/tests/presence.rs` (§5c).
+
+### 4e. Saídas de mapa (volta 85)
+
+- **Como o cliente pede a troca** (lido no cliente em Rust, `crates/headless-client`, e no protocolo): anda com `GA001`,
+  recebe `GA` com o caminho, avisa `GKK` ao acabar o passo e espera `GDM`. Com `GDM` do mapa novo, pede o conteúdo
+  (`GI`) e espera `GDK`. Não há mensagem própria de "saída": a troca é o `GDM` depois do `GKK`.
+- **Onde estão as saídas**: o pacote não traz saídas. O arquivo de mapa (`mapas/<mapa>_<data>.txt`) só tem as
+  variáveis `id`, `width`, `height`, `ambianceId`, `bOutdoor`, `backgroundNum`, `capabilities`, `musicId` e `mapData`
+  (a grade cifrada); nenhum vizinho, nenhuma coordenada do mapa e nenhuma casa de gatilho. Por isso as saídas vêm de
+  `--exits FILE`, fora do repositório, com o formato abaixo. O mesmo vale para os vizinhos (cima, baixo, esquerda,
+  direita): o arquivo diz o lado, porque o pacote não tem coordenadas para calcular.
+- **Formato do arquivo de saídas** (`maps::parse_exits`): uma saída por linha,
+  `mapa:casa>mapa:casa-de-chegada [top|bottom|left|right]`. A primeira dupla é a casa de saída no mapa de origem; a
+  segunda, o mapa de destino e a casa em que o personagem chega. O lado é opcional e diz para que lado do mapa de
+  origem a saída fica. Linhas vazias e `#` são ignoradas. Duas saídas na mesma casa, casa negativa ou lado desconhecido
+  são recusados com o número da linha. Com `--pack`, toda saída tem origem e destino no pacote (`MapIndex::with_exits`):
+  mapa fora do pacote é recusado na carga, como o critério da S3 pede. Sem `--pack`, `--exits` é recusado.
+- **Como o the reference faz** (só leitura, sem copiar código nem textos): a saída é uma casa do mapa com ação de fim de
+  movimento, definida no script de cada mapa; ao chegar nela, o script manda o personagem para outro mapa e casa
+  (`teleport`), e o cliente recebe o `GDM` do mapa novo. Nosso servidor não roda scripts: a tabela vem de fora.
+- **Troca** (`GKK` de um passo que termina em saída, `session.rs`, `change_map`): o personagem sai do mapa antigo
+  (quem está nele recebe `GM|-`), a casa e o mapa dele passam para a chegada (na memória e no arquivo de personagens,
+  como em §4c) e a resposta é o `GDM` do mapa novo, com a data e a chave dele. Ainda não entra no mapa novo: quando o
+  cliente pede `GI`, a conexão entra no mapa novo (`GM|+` aos de lá, como em §4d) e chega o `GDK`. Caminho que para
+  antes da saída não troca. Uma conexão nova do personagem começa na casa de chegada do mapa novo.
+- **Limites**: a casa de chegada não é conferida contra a grade do mapa de destino (só a casa de saída o é, pelo
+  passo); o mapa de destino sem arquivo legível responde `GDM` mas não deixa andar (`GA;0`). Nada de transição por
+  cena, de mapa sem saída para outro mapa, nem de gatilho que não seja casa de borda: quando houver, entram aqui.
+- **Testes**: unidade em `maps.rs` (formato das saídas, linhas recusadas, saída só para mapa do pacote, vizinhos) e em
+  `session.rs` (`walk_onto_an_exit_answers_the_new_map_and_the_arrival_cell_is_kept`); integração em
+  `crates/server/tests/exits.rs` (§5d). Os mapas são sintéticos (`retro_game::synthetic`), e o arquivo de saídas do
+  teste é escrito a partir das saídas deles.
+
+### 4f. Chat: mapa e privado (volta 91)
+
+- **Como o cliente fala** (`retro-protocol`, `ClientMessage::Speak` e `Whisper`): `BM*|<texto>|` é o canal do mapa;
+  `BM<nome>|<texto>|` é mensagem privada para o personagem com esse nome (nome de dois caracteres ou mais; nome de um
+  caractere é lido como canal, não como privado). Outros canais ainda não são tratados.
+- **Mapa**: quem está no mapa recebe a linha `cMK` com canal vazio, nome e id de quem falou, e o texto. Quem falou
+  recebe a própria linha de volta (é a resposta da mensagem); os outros do mapa recebem pelo registro de conexões
+  (§4d). Quem está em outro mapa não recebe nada.
+- **Privado**: o destinatário tem de estar no jogo em alguma conexão aberta, em qualquer mapa. Ele recebe `cMKF` com o
+  nome e o id de quem escreveu; quem escreveu recebe `cMKT` com o nome do destinatário (o eco). Sem personagem ligado
+  com esse nome, quem escreveu recebe `cMEf<nome>`. Nome sem diferença de maiúscula.
+- **Conferido por leitura** do servidor de referência (só leitura, sem copiar código nem texto): o canal `*` é o do
+  mapa; o privado usa `cMKT`/`cMKF` e a recusa `cMEf`; o mapa manda a linha a todos do mapa, quem falou incluído. Não
+  foi rodado contra ele.
+- **Regras nossas** (não vêm do de referência):
+  - texto vazio ou só de espaços não é dito e não tem resposta;
+  - texto com mais de 200 caracteres é cortado nos primeiros 200 (não é recusado).
+- **Fora desta volta** (anotado, a fazer): canais de equipe da luta, grupo, comércio, recrutamento, aliança, guilda e
+  Incarnam; limite de frequência (o de referência tem intervalo entre mensagens e aviso de "bloqueado" que o cliente
+  mostra); silêncio de conta e de mapa; bloqueio de inimigos e de quem não está disponível; personagem invisível para
+  quem não é da equipe; palavras proibidas; comandos de administrador; tradução de idioma de item.
+- **Testes**: unidade em `presence.rs` (achar pelo nome sem maiúscula; privado chega só ao destinatário); integração
+  em `crates/server/tests/chat.rs` (Arco e Brisa no mapa sintético 1, Caio no mapa 2: fala no mapa chega a Brisa e
+  não a Caio, o próprio recebe a linha; texto vazio não é dito, texto de 250 vira 200; privado chega só a Brisa com
+  `cMKF`, o eco é `cMKT`; nome sem personagem ligado recebe `cMEf`). Os mapas e o pacote são sintéticos.
 
 ## 5. Testes
 
@@ -206,13 +279,28 @@ duas contas sintéticas (`alfa`, `bravo`) no mesmo mapa sintético, e uma tercei
 5. A terceira conexão de `alfa` apaga Arco, que está no jogo: `ADE`. Depois que `alfa` cai, o apagar passa; a
    repetição é curta porque o fechamento da conexão é visto um pouco depois, e a lista de `alfa` fica só com Dani.
 
+## 5d. Troca de mapa por saída (volta 85)
+
+Teste `crates/server/tests/exits.rs` (`walking_onto_an_exit_changes_the_map`): dois mapas sintéticos ligados (o primeiro
+tem uma saída, para a direita, no mapa seguinte), arquivo de saídas escrito a partir das saídas dos mapas sintéticos e
+duas contas. Roteiro:
+
+1. `alfa` cria Arco, que entra no primeiro mapa na casa vizinha à saída (casa inicial do teste); `bravo` cria Brisa,
+   entra na mesma casa e vê Arco.
+2. Arco anda até a casa de saída e o cliente acaba o passo (`GKK`): a resposta é o `GDM` do mapa de destino.
+3. Brisa recebe `GM|-` de Arco.
+4. Arco pede o conteúdo (`GI`): está na casa de chegada do mapa de destino.
+5. Nova conexão de `alfa`: entra no mapa de destino, na casa de chegada; o arquivo de personagens tem `:mapa:casa` com
+   esses valores.
+
 ## 6. O que falta do S2
 
 - Apagar com resposta secreta (nível 20 ou mais): depende de guardar a resposta no arquivo ou no banco. (O registro de
   conexões e a recusa de apagar personagem ligado estão feitos, §4d.)
 - Criação com aparência, equipamento e nome de classe reais (S5).
 - Mensagens depois de entrar: tudo que o cliente manda na tela de jogo (`GI` de novo, `BD`, pedidos de informação)
-  é ignorado sem resposta. Troca de mapa pelas saídas e ações de célula (S3/S4), outros atores e objetos (S3, S5).
+  é ignorado sem resposta. Ações de célula (S4), outros atores e objetos (S3, S5). Saídas de mapa feitas (§4e), mas
+  só com a tabela de `--exits`; nenhuma carga de saídas do pacote, porque o pacote não as traz.
 - Personagens com equipamento e aparência real (S5).
 - Gravação do arquivo de personagens: o lugar (§4c), a criação e a remoção (§3b) já gravam; a gravação ainda não
   é feita com a lista travada (`Shared.characters`), uma conexão por vez; não há mais de um processo gravando.

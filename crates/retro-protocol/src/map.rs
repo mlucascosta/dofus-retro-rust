@@ -513,7 +513,7 @@ impl Stats {
         (0..6).filter_map(|k| self.stat(group::STRENGTH + k)).collect()
     }
 
-    /// Builds minimal stats (for fake servers and tests): experience, kamas, capital, spell points, neutral alignment,
+    /// Builds minimal stats (for fake servers, tests and the game server's new characters): experience, kamas, capital, spell points, neutral alignment,
     /// life, energy, initiative, prospecting, AP, MP and six characteristics.
     pub fn minimal(life: (i64, i64), ap: i64, mp: i64, kamas: i64) -> Self {
         let mut g = vec![

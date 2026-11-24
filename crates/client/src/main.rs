@@ -216,6 +216,13 @@ fn main() -> ExitCode {
                 s.start_at(o.from);
                 Some(s)
             }
+            Some(other) if other.starts_with("saida:") => match client::script::exit_script(other) {
+                Ok(goals) => Some(client::script::Script::new(goals)),
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::from(2);
+                }
+            },
             Some(other) => {
                 eprintln!("{}", texts::unknown_script(other));
                 return ExitCode::from(2);
@@ -229,7 +236,12 @@ fn main() -> ExitCode {
             let again = confirmed.is_none_or(|(s, at)| s != app.ui.screen || now >= at + 3000);
             if o.enter && again && client::record::enters(app.ui.screen) {
                 confirmed = Some((app.ui.screen, now));
-                app.event(retro_game::ui::Event::Confirm);
+                if app.ui.screen == retro_game::ui::Screen::Characters && app.ui.characters.is_empty() {
+                    // with no character, Confirm only says so: the Create button is clicked (its centre, `ui.rs`)
+                    app.event(retro_game::ui::Event::Click { x: 540.0, y: 463.0 });
+                } else {
+                    app.event(retro_game::ui::Event::Confirm);
+                }
             }
             if let Some(r) = &mut recorder {
                 if let Err(e) = r.tick(&mut app, now) {

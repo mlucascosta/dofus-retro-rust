@@ -81,6 +81,12 @@ pub enum ClientMessage {
         channel: char,
         text: String,
     },
+    /// `BM<name>|<text>|`: private message to the character with this name (name of two letters or more; the other
+    /// channels are read as `Speak`).
+    Whisper {
+        name: String,
+        text: String,
+    },
     /// `Gp<cell>`: picks the starting cell in the fight placement phase.
     Place(CellId),
     /// `GR1` / `GR0`: ready (or not) to start the fight.
@@ -354,6 +360,12 @@ impl ClientMessage {
         } else if let Some(r) = t.strip_prefix("GKE") {
             let (a, c) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "GKE without cell"))?;
             M::ActionInterrupted { action: num(t, a, "action")?, cell: num(t, c, "cell")? }
+        } else if let Some((name, rest)) = t
+            .strip_prefix("BM")
+            .and_then(|r| r.split_once('|'))
+            .filter(|(n, _)| n.chars().count() >= 2 && !n.starts_with('*'))
+        {
+            M::Whisper { name: name.to_owned(), text: rest.strip_suffix('|').unwrap_or(rest).to_owned() }
         } else if let Some(r) = t.strip_prefix("BM") {
             let mut cs = r.chars();
             let channel = cs.next().ok_or_else(|| ProtocolError::malformed(t, "BM without channel"))?;
@@ -411,6 +423,7 @@ impl ClientMessage {
             M::UseSkill { cell, skill } => format!("GA500{cell};{skill}"),
             M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
             M::Speak { channel, text } => format!("BM{channel}|{text}|"),
+            M::Whisper { name, text } => format!("BM{name}|{text}|"),
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),

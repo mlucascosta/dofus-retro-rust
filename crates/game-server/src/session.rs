@@ -5,16 +5,18 @@
 //! creation (`GC1`: `GCK` and the map `GDM`), map content (`GI`: the character as an actor, then `GDK`), walks
 //! (`GA001<path>`: `GA<action>;1;<actor>;<path>` or `GA;0`, then `GKK<action>` when the client has played it; spec 41
 //! §4c). Creation (`AA`) and deletion (`AD`) change the list of the account (spec 41 §3b). The characters of the other
-//! connections on the same map are told by entries (`GM|+`), walks (`GA`) and leavings (`GM|-`) (spec 41 §4d). Map
-//! changes are not there yet. Other messages are read and ignored.
+//! connections on the same map are told by entries (`GM|+`), walks (`GA`) and leavings (`GM|-`) (spec 41 §4d). A walk
+//! that ends on an exit cell changes the map when the client finishes it: the answer is the new map (`GDM`), the
+//! character leaves the old one, and enters the new one with the content request (`GI`) (spec 41 §4e). Other messages
+//! are read and ignored.
 
 use crate::characters::{Character, Characters};
-use crate::maps::MapIndex;
+use crate::maps::{Exit, MapIndex};
 use crate::presence::{ConnId, Presence};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::map::{Actor, ActorChange};
+use retro_protocol::map::{Actor, ActorChange, ChatMessage, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
 use retro_protocol::{ClientMessage, ClientPhase, ServerMessage};
@@ -40,6 +42,17 @@ pub struct World<'a> {
 
 /// Direction the character looks at when it enters (south-east, the client's default).
 const ENTRY_DIRECTION: u8 = 1;
+
+/// Longest chat text the server passes on, in characters. A longer one is cut to this (our rule, spec 41 §4f).
+const MAX_CHAT_CHARS: usize = 200;
+
+/// The chat text as the server passes it on: `None` when it is empty (nothing is said), else cut to `MAX_CHAT_CHARS`.
+fn chat_text(text: &str) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text.chars().take(MAX_CHAT_CHARS).collect())
+}
 
 /// A walk asked and not yet acknowledged by `GKK`: action number, end cell, direction at the end.
 type Pending = (u32, i32, u8);
@@ -131,6 +144,8 @@ impl Session {
                 self.create(&account, &name, breed, gender, colors, world)
             }
             ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
+            ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
+            ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
             _ => Reply::default(),
         }
     }
@@ -240,7 +255,7 @@ impl Session {
             c.gender,
             CellId(cell as u16),
             self.direction,
-            sprite(c),
+            figure(c),
             c.colors,
             &[],
         );
@@ -250,14 +265,15 @@ impl Session {
         };
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
-        let messages = vec![ServerMessage::MapActors(changes), ServerMessage::MapComplete];
+        let messages =
+            vec![ServerMessage::MapActors(changes), ServerMessage::Stats(sheet(c)), ServerMessage::MapComplete];
         Reply { messages, close: false }
     }
 
     /// `GA001<path>`: the path is checked against the grid of the map (`check`: straight segments, walkable cells). A
     /// valid path, or the part of it that can be walked, is answered to this connection and shown to the others on
-    /// its map with the same action; its end is kept until `GKK`. Anything else is refused with `GA;0`. There are no
-    /// exits yet, so nothing stops a walk.
+    /// its map with the same action; its end is kept until `GKK`. Anything else is refused with `GA;0`. An exit does not
+    /// stop a walk: the change of map comes on `GKK`.
     fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
         let (Some(id), Some((_, from)), Some(grid), None) =
@@ -297,6 +313,9 @@ impl Session {
         self.pending = None;
         self.direction = direction;
         if let (Some(id), Some((map, _))) = (self.selected, self.place) {
+            if let Some(exit) = world.maps.exit(map, end) {
+                return self.change_map(id, exit, world);
+            }
             self.place = Some((map, end));
             world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, end));
             if let Err(error) = world.characters.save_places(world.places) {
@@ -307,6 +326,74 @@ impl Session {
             }
         }
         Reply::default()
+    }
+
+    /// The walk ended on an exit: the character leaves its map (the others there are told `GM|-`) and the answer is the
+    /// map it leads to (`GDM`). The client then asks for the content (`GI`), which enters it on the arrival cell. The
+    /// arrival cell is the place kept in memory and in the characters file, so a new connection starts there too.
+    fn change_map(&mut self, id: CharacterId, exit: Exit, world: &mut World) -> Reply {
+        let Some(entry) = world.maps.get(exit.map) else {
+            return Reply::default();
+        };
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+        }
+        self.place = Some((exit.map, exit.cell));
+        self.direction = ENTRY_DIRECTION;
+        self.grid = world.maps.grid(exit.map);
+        world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
+        if let Err(error) = world.characters.save_places(world.places) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
+        let message = ServerMessage::MapData {
+            map: MapId(exit.map),
+            data: MapDate(entry.date.clone()),
+            key: MapKey(entry.key.clone()),
+        };
+        Reply { messages: vec![message], close: false }
+    }
+
+    /// `BM*|<text>|`: the map channel. Everyone on the map hears it, the speaker included (as the reference server does).
+    /// The other channels are not handled yet (spec 41 §4f) and get no answer.
+    fn speak(&mut self, channel: char, text: &str, world: &mut World) -> Reply {
+        let (Some(id), Some(_), '*') = (self.selected, self.place, channel) else {
+            return Reply::default();
+        };
+        let (Some(text), Some(c)) = (chat_text(text), world.characters.get(id)) else {
+            return Reply::default();
+        };
+        let message = ServerMessage::Chat(ChatMessage {
+            channel: String::new(),
+            id: c.id.0,
+            name: c.name.clone(),
+            text,
+            extra: vec![],
+        });
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, message.clone());
+        }
+        Reply { messages: vec![message], close: false }
+    }
+
+    /// `BM<name>|<text>|`: private message to the character of that name, if it is in the game on any map. It gets
+    /// `cMKF` (from the sender) and the speaker gets `cMKT` (with the target's name). Without such a character the
+    /// speaker gets `cMEf<name>` (spec 41 §4f).
+    fn whisper(&mut self, name: &str, text: &str, world: &mut World) -> Reply {
+        let (Some(id), Some(_)) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        let (Some(text), Some(me)) = (chat_text(text), world.characters.get(id)) else {
+            return Reply::default();
+        };
+        let (sender_id, sender_name) = (me.id.0, me.name.clone());
+        let Some((target_conn, target_id, target_name)) = world.presence.find_playing(name) else {
+            return Reply { messages: vec![ServerMessage::WhisperRefused(name.to_owned())], close: false };
+        };
+        let received =
+            ChatMessage { channel: "F".into(), id: sender_id, name: sender_name, text: text.clone(), extra: vec![] };
+        world.presence.send_to(target_conn, ServerMessage::Chat(received));
+        let echo = ChatMessage { channel: "T".into(), id: target_id.0, name: target_name, text, extra: vec![] };
+        Reply { messages: vec![ServerMessage::Chat(echo)], close: false }
     }
 
     /// The ticket works once: it is taken out of the store whatever the answer. It must be for this server.
@@ -330,7 +417,7 @@ fn summary(c: &Character, server: ServerId) -> CharacterSummary {
         id: c.id,
         name: c.name.clone(),
         level: c.level,
-        sprite: sprite(c),
+        sprite: figure(c),
         colors: c.colors,
         equipment: String::new(),
         merchant: false,
@@ -346,15 +433,26 @@ fn selected(c: &Character) -> SelectedCharacter {
         level: c.level,
         breed: i32::from(c.breed.0),
         gender: c.gender,
-        sprite: sprite(c),
+        sprite: figure(c),
         colors: c.colors,
         inventory: String::new(),
     }
 }
 
-/// Placeholder look: the breed number. The real look per breed and gender comes with S5.
-fn sprite(c: &Character) -> SpriteId {
-    SpriteId(u32::from(c.breed.0))
+/// Figure (look) of a character: the class times ten, plus one for the female (the client's own rule, `ui.rs`).
+fn figure(c: &Character) -> SpriteId {
+    SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender))
+}
+
+/// Starting life, action points and movement points of a new character, and the same for the twelve classes for now.
+/// These are our values, to check against the reference server (spec 41 §3c); they are not read from it yet.
+const START_LIFE: i64 = 50;
+const START_AP: i64 = 6;
+const START_MP: i64 = 3;
+
+/// The sheet (`As`) sent when the character enters the map: life, action and movement points, kamas (none yet).
+fn sheet(_c: &Character) -> Stats {
+    Stats::minimal((START_LIFE, START_LIFE), START_AP, START_MP, 0)
 }
 
 #[cfg(test)]
@@ -490,13 +588,38 @@ mod tests {
             ]
         );
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::MapComplete] = &entered[..] else {
-            panic!("expected the actor and GDK, got {entered:?}");
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::MapComplete] = &entered[..]
+        else {
+            panic!("expected the actor, the sheet and GDK, got {entered:?}");
         };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("one actor, got {changes:?}") };
         assert_eq!((actor.id(), actor.cell()), (Some(1), Some(CellId(200))));
+        // the figure is the class times ten plus the gender (Arco: class 2, male); the sheet has the start values
+        assert_eq!(actor.sprite().map(|s| s.sprite), Some(SpriteId(20)));
+        assert_eq!(sheet, &Stats::minimal((START_LIFE, START_LIFE), START_AP, START_MP, 0));
         // messages after entering get no answer and do not close the connection
         assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
+    }
+
+    #[test]
+    fn figure_and_list_follow_class_and_gender() {
+        // our rule, as the client draws it: class times ten, plus one for the female
+        let male = Character {
+            id: CharacterId(1),
+            account: "conta".into(),
+            name: "Arco".into(),
+            breed: BreedId(9),
+            gender: 0,
+            level: 1,
+            colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
+            place: None,
+        };
+        let female = Character { gender: 1, ..male.clone() };
+        assert_eq!(figure(&male), SpriteId(90));
+        assert_eq!(figure(&female), SpriteId(91));
+        let listed = summary(&female, SERVER);
+        assert_eq!((listed.sprite, listed.colors[0]), (SpriteId(91), Color(Some(1))));
+        assert_eq!(selected(&female).sprite, SpriteId(91));
     }
 
     #[test]
@@ -733,7 +856,7 @@ mod tests {
         assert_eq!(realm.place_of(1).map(|p| p.1), Some(target));
         // the same connection sees the character on the new cell, and so does a new connection
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
         let mut again = Session::new(SERVER);
@@ -742,9 +865,35 @@ mod tests {
         realm.handle(&mut again, "AS1");
         realm.handle(&mut again, "GC1");
         let back = realm.handle(&mut again, "GI").messages;
-        let [ServerMessage::MapActors(changes), _] = &back[..] else { panic!("{back:?}") };
+        let [ServerMessage::MapActors(changes), _, _] = &back[..] else { panic!("{back:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
+    }
+
+    #[test]
+    fn walk_onto_an_exit_answers_the_new_map_and_the_arrival_cell_is_kept() {
+        let (mut realm, grid, from) = walking();
+        let map = realm.start.0;
+        let (_, target, _) = neighbours(&grid, from).into_iter().find(|n| n.2).unwrap();
+        let mut index = MapIndex::with(&[(map, "sintetico", "ab"), (1002, "outro", "cd")]);
+        index.set_grid(map, grid.clone());
+        index.set_grid(1002, grid.clone());
+        let exits = crate::maps::parse_exits(&format!("{map}:{target}>1002:40 right\n")).unwrap();
+        realm.maps = index.with_exits(exits).unwrap();
+        let mut s = enter(&mut realm);
+        let walk = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, target)).write());
+        let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
+        let reply = realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
+        assert_eq!(
+            reply.messages,
+            vec![ServerMessage::MapData { map: MapId(1002), data: MapDate("outro".into()), key: MapKey("cd".into()) }]
+        );
+        assert_eq!(realm.place_of(1), Some((1002, 40)));
+        // the content request enters the character on the arrival cell
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
+        assert_eq!(actor.cell(), Some(CellId(40)));
     }
 
     #[test]

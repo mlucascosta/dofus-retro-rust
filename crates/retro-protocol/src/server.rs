@@ -441,6 +441,8 @@ pub enum ServerMessage {
     ItemDestroyRefused,
     /// `cMK...`: chat message.
     Chat(ChatMessage),
+    /// `cMEf<name>`: the private message to this name was not delivered (no character of that name is in the game).
+    WhisperRefused(String),
     /// `BN`: nothing (empty acknowledgement).
     Nothing,
     /// `GDO` with nothing after it: no object on the ground of the map.
@@ -897,6 +899,8 @@ impl ServerMessage {
             m
         } else if let Some(r) = t.strip_prefix("cMK") {
             M::Chat(ChatMessage::read(r).ok_or_else(|| ProtocolError::malformed(t, "chat without id, name or text"))?)
+        } else if let Some(name) = t.strip_prefix("cMEf") {
+            M::WhisperRefused(name.to_owned())
         } else if t == "BN" {
             M::Nothing
         } else if let Some(r) = t.strip_prefix("AR") {
@@ -1127,6 +1131,7 @@ impl ServerMessage {
                 format!("SL{}", items.join(";"))
             }
             M::Chat(c) => c.write(),
+            M::WhisperRefused(name) => format!("cMEf{name}"),
             M::Nothing => "BN".to_owned(),
             M::NoGroundObjects => "GDO".to_owned(),
             M::ServerNotice(x) => format!("cs{x}"),

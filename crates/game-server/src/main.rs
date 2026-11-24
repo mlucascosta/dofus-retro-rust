@@ -1,9 +1,11 @@
 //! Runs the game server alone on 127.0.0.1. Its ticket store is empty: a ticket only comes from a login in the same
 //! process, so run `crates/server` (login and game together) to play. Here every ticket is refused.
 //!
-//! Usage: `game-server --characters FILE [--server 601] [--port 5555] [--pack DIR] [--map-keys FILE] [--start MAP:CELL]`
+//! Usage: `game-server --characters FILE [--server 601] [--port 5555] [--pack DIR] [--map-keys FILE] [--exits FILE]
+//!                     [--start MAP:CELL]`
 //! `--pack` is the data pack (its `mapas` folder gives the date of each map); `--map-keys` gives the keys (outside the
-//! repository, `map:key` per line); `--start` is the place of a character whose line has none.
+//! repository, `map:key` per line); `--exits` gives the exits between maps (outside the repository, see `maps::parse_exits`);
+//! `--start` is the place of a character whose line has none.
 
 use game_server::{maps, Characters, Shared};
 use retro_protocol::ids::ServerId;
@@ -18,6 +20,7 @@ struct Args {
     characters: PathBuf,
     pack: Option<PathBuf>,
     map_keys: Option<PathBuf>,
+    exits: Option<PathBuf>,
     start: (u32, i32),
 }
 
@@ -28,6 +31,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         characters: PathBuf::new(),
         pack: None,
         map_keys: None,
+        exits: None,
         start: game_server::DEFAULT_START,
     };
     let mut has_characters = false;
@@ -42,6 +46,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--pack" => args.pack = Some(value()?.into()),
             "--map-keys" => args.map_keys = Some(value()?.into()),
+            "--exits" => args.exits = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
@@ -67,7 +72,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let index = match maps::load(args.pack.as_deref(), args.map_keys.as_deref(), args.start) {
+    let index = match maps::load_with_exits(
+        args.pack.as_deref(),
+        args.map_keys.as_deref(),
+        args.exits.as_deref(),
+        args.start,
+    ) {
         Ok(index) => index,
         Err(message) => {
             eprintln!("game-server: {message}");

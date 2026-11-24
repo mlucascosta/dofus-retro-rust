@@ -1,9 +1,12 @@
-//! Map index of the game server: the date and the key of each map the client may enter.
+//! Map index of the game server: the date and the key of each map the client may enter, and the exits between maps.
 //!
 //! The data pack (`--pack DIR`) has the maps in `DIR/mapas/<map>_<date>.txt`: the date is the part of the name after
 //! the underscore. The pack has no key (the key is not in the file; the server sends it in `GDM`). The key comes from
 //! `--map-keys FILE` (outside the repository, one `map:key` per line). A map without a key in that file is sent with an
 //! empty key: a client that reads the pack already decrypted does not use it.
+//!
+//! The pack has no exits (no border cells, no neighbours, no coordinates of the maps). They come from `--exits FILE`
+//! (outside the repository, one `map:cell>map:cell [top|bottom|left|right]` per line; see `parse_exits`).
 
 //! The grid of a map (for movement, S4) is read from its file when a character enters it; tests give it in memory.
 
@@ -25,8 +28,43 @@ pub struct MapEntry {
     grid: Option<Grid>,
 }
 
+/// Side of a map where an exit leads, as the exits file gives it (the pack has no coordinates to work it out).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    fn parse(word: &str) -> Option<Side> {
+        match word {
+            "top" => Some(Side::Top),
+            "bottom" => Some(Side::Bottom),
+            "left" => Some(Side::Left),
+            "right" => Some(Side::Right),
+            _ => None,
+        }
+    }
+}
+
+/// Where an exit leads: the map and the arrival cell on it. The exit itself is the cell of the origin map it is keyed by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exit {
+    pub map: u32,
+    pub cell: i32,
+    pub side: Option<Side>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MapIndex(BTreeMap<u32, MapEntry>);
+pub struct MapIndex {
+    maps: BTreeMap<u32, MapEntry>,
+    /// Exit cells: (map, cell) of the cell the walk ends on → where it leads.
+    exits: BTreeMap<(u32, i32), Exit>,
+    /// Exits given to `with_exits` that were left out because the arrival cell is not walkable on its map.
+    discarded_exits: usize,
+}
 
 impl MapIndex {
     /// Reads the file names of `pack/mapas`. Two files for one map are refused (the date would be ambiguous).
@@ -42,32 +80,82 @@ impl MapIndex {
                 return Err(format!("map {id} has more than one file in {}", dir.display()));
             }
         }
-        Ok(MapIndex(out))
+        Ok(MapIndex { maps: out, exits: BTreeMap::new(), discarded_exits: 0 })
     }
 
     /// Index of the given (map, date, key) entries, for tests.
     #[cfg(test)]
     pub fn with(entries: &[(u32, &str, &str)]) -> Self {
         let entry = |d: &str, k: &str| MapEntry { date: d.into(), key: k.into(), file: None, grid: None };
-        MapIndex(entries.iter().map(|(m, d, k)| (*m, entry(d, k))).collect())
+        MapIndex {
+            maps: entries.iter().map(|(m, d, k)| (*m, entry(d, k))).collect(),
+            exits: BTreeMap::new(),
+            discarded_exits: 0,
+        }
     }
 
     /// Gives a map of the index its grid in memory, for tests.
     #[cfg(test)]
     pub fn set_grid(&mut self, map: u32, grid: Grid) {
-        if let Some(entry) = self.0.get_mut(&map) {
+        if let Some(entry) = self.maps.get_mut(&map) {
             entry.grid = Some(grid);
         }
     }
 
+    /// Gives the index its exits. Every exit must start on a map of the index and lead to one: a map outside the pack
+    /// is refused (nothing would be sent for it). An exit whose arrival cell is not walkable on the map it leads to
+    /// (or whose map has no readable grid) is left out and counted (`discarded_exits`): the server still starts.
+    pub fn with_exits(mut self, exits: BTreeMap<(u32, i32), Exit>) -> Result<Self, String> {
+        let mut kept = BTreeMap::new();
+        let mut discarded = 0;
+        for ((map, cell), exit) in exits {
+            if !self.maps.contains_key(&map) {
+                return Err(format!("exit at map {map} cell {cell}: map is not in the pack"));
+            }
+            if !self.maps.contains_key(&exit.map) {
+                return Err(format!(
+                    "exit at map {map} cell {cell} leads to map {}, which is not in the pack",
+                    exit.map
+                ));
+            }
+            if self.grid(exit.map).is_some_and(|grid| grid.walkable(exit.cell, false)) {
+                kept.insert((map, cell), exit);
+            } else {
+                discarded += 1;
+            }
+        }
+        self.exits = kept;
+        self.discarded_exits = discarded;
+        Ok(self)
+    }
+
+    /// Exits left out by `with_exits` because their arrival cell is not walkable on the destination map.
+    pub fn discarded_exits(&self) -> usize {
+        self.discarded_exits
+    }
+
     pub fn get(&self, map: u32) -> Option<&MapEntry> {
-        self.0.get(&map)
+        self.maps.get(&map)
+    }
+
+    /// The exit of the cell `cell` of `map`, if the cell is an exit.
+    pub fn exit(&self, map: u32, cell: i32) -> Option<Exit> {
+        self.exits.get(&(map, cell)).copied()
+    }
+
+    /// The map on the given side of `map`, from its exits (the first exit with that side).
+    pub fn neighbour(&self, map: u32, side: Side) -> Option<u32> {
+        self.exits
+            .range((map, i32::MIN)..=(map, i32::MAX))
+            .map(|(_, exit)| exit)
+            .find(|exit| exit.side == Some(side))
+            .map(|exit| exit.map)
     }
 
     /// Grid of the map for movement: from memory, or read from its pack file. None when the map is not in the index or
     /// its file cannot be read (then the character cannot walk there).
     pub fn grid(&self, map: u32) -> Option<Grid> {
-        let entry = self.0.get(&map)?;
+        let entry = self.maps.get(&map)?;
         if let Some(grid) = &entry.grid {
             return Some(grid.clone());
         }
@@ -77,11 +165,11 @@ impl MapIndex {
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.maps.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.maps.is_empty()
     }
 }
 
@@ -113,6 +201,46 @@ pub fn parse_keys(text: &str) -> Result<HashMap<u32, String>, String> {
     Ok(out)
 }
 
+/// Exits file: `map:cell>map:cell [top|bottom|left|right]` per line. The first pair is the exit cell of the origin
+/// map, the second the map it leads to and the arrival cell there; the word after them, when there is one, is the side
+/// of the origin map the exit is on. Empty lines and lines starting with `#` are skipped. Two exits on one cell are
+/// refused. Nothing checks the cells against the grid here (that needs the pack; see `MapIndex::with_exits`).
+pub fn parse_exits(text: &str) -> Result<BTreeMap<(u32, i32), Exit>, String> {
+    let mut out = BTreeMap::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |msg: &str| format!("exits line {}: {msg}", number + 1);
+        let mut words = line.split_whitespace();
+        let pair = words.next().ok_or_else(|| at("expected map:cell>map:cell"))?;
+        let side = words.next();
+        if words.next().is_some() {
+            return Err(at("too many fields"));
+        }
+        let (from, to) = pair.split_once('>').ok_or_else(|| at("expected map:cell>map:cell"))?;
+        let origin = place(from).map_err(|m| at(&m))?;
+        let (map, cell) = place(to).map_err(|m| at(&m))?;
+        let side = match side {
+            Some(word) => Some(Side::parse(word).ok_or_else(|| at("side is top, bottom, left or right"))?),
+            None => None,
+        };
+        if out.insert(origin, Exit { map, cell, side }).is_some() {
+            return Err(at("this cell already has an exit"));
+        }
+    }
+    Ok(out)
+}
+
+/// `map:cell` of the exits file: two numbers, the cell not negative.
+fn place(text: &str) -> Result<(u32, i32), String> {
+    let (map, cell) = text.split_once(':').ok_or("expected map:cell")?;
+    let map: u32 = map.trim().parse().map_err(|_| "map is not a number".to_owned())?;
+    let cell: i32 = cell.trim().parse().ok().filter(|c| *c >= 0).ok_or("cell is not a number")?;
+    Ok((map, cell))
+}
+
 /// `map:cell`, as `--start` takes it.
 pub fn parse_start(text: &str) -> Result<(u32, i32), String> {
     let (map, cell) = text.split_once(':').ok_or("--start expects MAP:CELL")?;
@@ -123,7 +251,22 @@ pub fn parse_start(text: &str) -> Result<(u32, i32), String> {
 
 /// Loads the index for the binaries. With a pack, the start map must be in it.
 pub fn load(pack: Option<&Path>, keys: Option<&Path>, start: (u32, i32)) -> Result<MapIndex, String> {
-    let Some(pack) = pack else { return Ok(MapIndex::default()) };
+    load_with_exits(pack, keys, None, start)
+}
+
+/// Like [`load`], with the exits file too. Exits need a pack: without one, the file is refused.
+pub fn load_with_exits(
+    pack: Option<&Path>,
+    keys: Option<&Path>,
+    exits: Option<&Path>,
+    start: (u32, i32),
+) -> Result<MapIndex, String> {
+    let Some(pack) = pack else {
+        if exits.is_some() {
+            return Err("--exits needs --pack".into());
+        }
+        return Ok(MapIndex::default());
+    };
     let keys = match keys {
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -131,7 +274,17 @@ pub fn load(pack: Option<&Path>, keys: Option<&Path>, start: (u32, i32)) -> Resu
         }
         None => HashMap::new(),
     };
-    let index = MapIndex::from_pack(pack, &keys)?;
+    let mut index = MapIndex::from_pack(pack, &keys)?;
+    if let Some(path) = exits {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        index = index.with_exits(parse_exits(&text)?)?;
+        if index.discarded_exits() > 0 {
+            eprintln!(
+                "maps: {} exit(s) discarded: the arrival cell is not walkable on its map (or the map has no grid)",
+                index.discarded_exits()
+            );
+        }
+    }
     if index.get(start.0).is_none() {
         return Err(format!("start map {} is not in the pack", start.0));
     }
@@ -141,6 +294,7 @@ pub fn load(pack: Option<&Path>, keys: Option<&Path>, start: (u32, i32)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use retro_game::grid::GridCell;
 
     #[test]
     fn names_give_map_and_date() {
@@ -160,6 +314,72 @@ mod tests {
         assert_eq!(parse_start("10295:300"), Ok((10295, 300)));
         assert!(parse_start("10295").is_err());
         assert!(parse_start("10295:-1").is_err());
+    }
+
+    #[test]
+    fn exits_are_read_with_their_optional_side() {
+        let e =
+            parse_exits("# saidas\n1001:247>1002:232 right\n\n1002:232>1001:260 left\n1002:260>1003:232\n").unwrap();
+        assert_eq!(e[&(1001, 247)], Exit { map: 1002, cell: 232, side: Some(Side::Right) });
+        assert_eq!(e[&(1002, 232)].side, Some(Side::Left));
+        assert_eq!(e[&(1002, 260)], Exit { map: 1003, cell: 232, side: None });
+    }
+
+    #[test]
+    fn bad_exit_lines_are_refused_with_their_number() {
+        assert!(parse_exits("1001:247 1002:232").unwrap_err().contains("line 1"));
+        assert!(parse_exits("1001:247>1002").is_err());
+        assert!(parse_exits("1001:-1>1002:3").is_err());
+        assert!(parse_exits("1001:1>1002:3 up").is_err());
+        assert!(parse_exits("1001:1>1002:3 right extra").is_err());
+        assert!(parse_exits("1001:1>1002:3\n1001:1>1003:4").unwrap_err().contains("line 2"));
+    }
+
+    /// A grid of one row: cell `i` is walkable when `walk[i]` is true.
+    fn grid_walkable(walk: &[bool]) -> Grid {
+        let cells = walk
+            .iter()
+            .map(|w| GridCell {
+                active: true,
+                movement: if *w { 2 } else { 0 },
+                free_sight: true,
+                height: 0,
+                interactive: false,
+            })
+            .collect();
+        Grid { width: walk.len() as i32, height: 1, cells }
+    }
+
+    #[test]
+    fn exits_to_a_cell_not_walkable_are_left_out_and_counted() {
+        let mut index = MapIndex::with(&[(1001, "d", ""), (1002, "d", ""), (1003, "d", "")]);
+        index.set_grid(1002, grid_walkable(&[true, false]));
+        // 1003 has no grid: its exit is left out too
+        let exits = parse_exits("1001:5>1002:0 right\n1001:6>1002:1 left\n1001:7>1002:9 top\n1001:8>1003:0\n").unwrap();
+        let index = index.with_exits(exits).unwrap();
+        assert_eq!(index.discarded_exits(), 3);
+        assert_eq!(index.exit(1001, 5), Some(Exit { map: 1002, cell: 0, side: Some(Side::Right) }));
+        assert_eq!(index.exit(1001, 6), None);
+        assert_eq!(index.exit(1001, 7), None);
+        assert_eq!(index.exit(1001, 8), None);
+        assert_eq!(index.neighbour(1001, Side::Top), None);
+    }
+
+    #[test]
+    fn exits_lead_only_to_maps_of_the_pack() {
+        let mut index = MapIndex::with(&[(1001, "d", ""), (1002, "d", "")]);
+        index.set_grid(1001, grid_walkable(&[true; 8]));
+        index.set_grid(1002, grid_walkable(&[true; 8]));
+        let exits = parse_exits("1001:5>1002:6 right\n1002:6>1001:5 left\n").unwrap();
+        let index = index.with_exits(exits).unwrap();
+        assert_eq!(index.exit(1001, 5), Some(Exit { map: 1002, cell: 6, side: Some(Side::Right) }));
+        assert_eq!(index.exit(1001, 6), None);
+        assert_eq!(index.neighbour(1001, Side::Right), Some(1002));
+        assert_eq!(index.neighbour(1001, Side::Top), None);
+        let outside = parse_exits("1001:5>1009:6").unwrap();
+        assert!(index.clone().with_exits(outside).unwrap_err().contains("1009"));
+        let from_outside = parse_exits("1009:5>1001:6").unwrap();
+        assert!(index.with_exits(from_outside).unwrap_err().contains("1009"));
     }
 
     #[test]

@@ -77,8 +77,24 @@ impl Presence {
         self.links.values().any(|l| l.on_map.as_ref().is_some_and(|on| on.character == character))
     }
 
-    /// The character of `conn` leaves its map, if it is on one: the others there are told (`GM|-<id>`).
-    fn leave(&mut self, conn: ConnId) {
+    /// The connection and the character of the one in the game with this name (names do not differ in case).
+    pub fn find_playing(&self, name: &str) -> Option<(ConnId, CharacterId, String)> {
+        self.links.iter().find_map(|(id, l)| {
+            let on = l.on_map.as_ref()?;
+            on.actor.name().eq_ignore_ascii_case(name).then(|| (*id, on.character, on.actor.name().to_owned()))
+        })
+    }
+
+    /// Sends `message` to one open connection (a private message reaches the one it is for and no other).
+    pub fn send_to(&self, conn: ConnId, message: ServerMessage) {
+        if let Some(link) = self.links.get(&conn) {
+            let _ = link.outbox.send(message);
+        }
+    }
+
+    /// The character of `conn` leaves its map, if it is on one: the others there are told (`GM|-<id>`). Used by a map
+    /// change before the character enters the new map with `enter`.
+    pub fn leave(&mut self, conn: ConnId) {
         let Some(on) = self.links.get_mut(&conn).and_then(|l| l.on_map.take()) else {
             return;
         };
@@ -183,6 +199,23 @@ mod tests {
         p.set_place(1, CellId(250), 3);
         let others = p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
         assert_eq!((others[0].cell(), others[0].direction()), (Some(CellId(250)), Some(3)));
+    }
+
+    #[test]
+    fn a_name_finds_the_one_in_the_game_and_a_private_message_reaches_only_it() {
+        let mut p = Presence::default();
+        let first = open(&mut p, 1);
+        let second = open(&mut p, 2);
+        let _far = open(&mut p, 3);
+        assert!(p.find_playing("Arco").is_none(), "nobody is in the game yet");
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
+        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Caio"));
+        let found = p.find_playing("arco").expect("Arco is found whatever the case");
+        assert_eq!(found, (1, CharacterId(1), "Arco".to_owned()));
+        let message = ServerMessage::WhisperRefused("x".into());
+        p.send_to(1, message.clone());
+        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![message]);
+        assert_eq!(second.try_iter().count(), 0);
     }
 
     #[test]
