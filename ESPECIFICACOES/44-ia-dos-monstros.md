@@ -722,7 +722,7 @@ onde lança": a parada é só o PM (e o que o caminho permitir: ver pendências)
   hash (ver pendências): não há regra a copiar; nossa escolha continua determinística e fica marcada.
 
 **Pendências desta seção (não portadas ou escolhas sem leitura):**
-1. **Tipo do feitiço (bloqueia a IA 1).** A referência separa os feitiços pelo tipo: 0 ataque, 1 buff de aliado,
+1. **Tipo do feitiço (resolvida na volta 1 da rodada: §28, `feiticos-tipos.txt`).** A referência separa os feitiços pelo tipo: 0 ataque, 1 buff de aliado,
    2 buff de inimigo, 3 cura, 4 teletransporte, 5 armadilha; invocação é o efeito 181. Nosso `feiticos.txt` não traz o
    tipo. Sem ele, a IA 1 não separa as listas. Deduzir o tipo pelos efeitos (como a volta 2 de 25/11 fez) está fora
    pela regra do autor. Caminho: um campo ou arquivo opcional de tipo gerado pelo dono dos dados, do jeito que o campo
@@ -759,12 +759,164 @@ Não entra nesta volta: a montagem das listas da IA (volta 2), a ordem dos feiti
 a escolha da IA. Nenhuma regra de jogo nova: o arquivo só leva para o programa um dado que o gerador já lê da tabela
 `sorts` da referência.
 
+## 29. A IA 1 nova, pelas listas por tipo (volta 2 da rodada de 25/11, tarde)
+
+Base: §27 (passos, fases, repetição, listas) e §28 (tipos). Nada além do que a §27 lê; onde a §27 pede, o que segue é
+a nossa escolha, marcada.
+
+**Listas por tipo.** Buff = feitiços do monstro de tipo 1; ataque = tipo 0. Um feitiço sem linha em `feiticos-tipos.txt`
+não entra em lista nenhuma. A ordem dos feitiços é a do monstro (`f.spells`, a nossa; pendência 2 da §27).
+
+**Candidatos.** Buff: os lutadores vivos do time do monstro (ele incluso). Ataque: todos os vivos, na ordem da lista de
+lutadores, aliados e inimigos juntos (pendência 3: o empate segue essa lista). Em ambos: ordem estável pelo caminho
+mais curto a partir do monstro (o próprio monstro é 0; sem caminho, 999). O caminho é o da luta (`find_path`, com os
+outros lutadores como obstáculos e a célula do candidato livre).
+
+**Lista de buff.** Alta: para cada candidato e cada feitiço de tipo 1, se o alcance (`reach_ok`) e a regra de lançar
+(`monster_may_launch`, que inclui PA, espera e limites) passam na célula do candidato, entra um item de lançar. Alcance
+0 sobre o próprio monstro entra no início da lista. Baixa (só se a alta está vazia): para cada candidato e feitiço que a
+regra de lançar aceita e para o qual há caminho até o candidato com PA e PM, entra um item de andar. A lista de buff
+não põe um buff em quem já o tem (escolha nossa, choice e abaixo): a `BuffFighterMind` da referência não filtra, e a
+regra que o faria (`canCastSpell1`) não foi lida. Se ela não recusar, o filtro sai.
+
+**Lista de ataque (só alta).** Para cada candidato (pulado se é do time do monstro e o sinal `friend` está ligado),
+para cada feitiço de tipo 0 com a distância de mapa até ele igual a 1 e com alcance e regra de lançar: entra um item.
+
+**Passos.** Fase e contagem começam em 0 e 4 (o `IAHandler` dá 4 à IA 1). Cada passo: se ainda há alvo guardado, tenta
+repetir o mesmo lançamento na mesma célula; aceito, o passo não gasta fase nem contagem e a repetição continua; recusado,
+o alvo é esquecido e o passo segue normal. Depois roda a fase:
+- fase 0: ociosa;
+- fase 1 (buff, só com PA): o primeiro item da lista. Lançou, guarda alvo e feitiço, contagem 4, fase 0. Andou, o mesmo
+  sem guardar alvo. Sem item, a fase vai a 2;
+- fase 2 (ataque, só com PA): o primeiro item da lista de alta. Lançou: sinal `friend` ligado se a célula estava vazia
+  ou era do time; guarda alvo e feitiço; contagem 3, fase 1. Sem item, a fase vai a 3;
+- fase 3 (andar): anda até o inimigo vivo mais próximo (`nearest_foe`), até ficar ao lado dele ou gastar o PM. Não
+  grava fase nova. Depois, os passos restantes não fazem nada.
+Cada passo soma 1 à fase e tira 1 da contagem; a contagem chega a zero: o turno termina.
+
+**Nossas escolhas e tope.** (a) O `friend` vale só o turno, o alvo guardado também (pendência 6 da §27: a referência
+pode manter o estado de um turno para o outro; sem a leitura, não guardamos). (b) Repetição de feitiço de custo 0 não
+é feita (sem isso o laço seria infinito). (c) Como os buffs não filtram e feitiços de custo 0 não gastam PA, um turno
+tem um tope de 64 passos; é guarda técnica nossa, não regra de jogo, e fica na pendência. (d) O lançamento de um
+item usa a mesma função dos outros caminhos (`launch_at`, extraída de `cast_without_moving`): PA, falha, crítico, o
+efeito pela regra de alvos (`apply_spell`), a espera.
+(e) Um buff não é posto de novo em quem já o carrega, nem na lista nem na repetição (`carries_at`). Pendência: conferir
+`canCastSpell1` na referência; se ela não recusa, o filtro sai e os testes `ia_1_buffs_itself...` mudam.
+
+**Fora da IA 1 nova:** o lançamento de dano a distância (`monster_spell`, o andar até o alcance do feitiço de dano do
+grau) não é da IA 1 pela §27: a IA 1 só ataque adjacente e andar até o inimigo. As IAs 2 e 3 e o Lapino ficam como
+estão (`is_buff_level` continua neles). Testes de luta que afirmavam essas escolhas nossas de IA 1 são adaptados e
+dizem isso no commit.
+
+## 30. Limpeza das escolhas nossas da IA 1 (rodada de 25/11, volta 1 da rodada 2)
+
+Regra do autor: só regra do Dofus de referência; o que a referência não faz sai. Esta volta revisa as escolhas (a) a
+(e) da §29 e lê de novo  (uma vez).
+
+- **(e) Buff em quem já o carrega: sai.** `BuffFighterMind` não filtra: a lista de alta põe o feitiço em todo candidato
+  que passa em `canCastSpell1`, sem checar buff já presente. Não lemos `canCastSpell1`, então não sabemos se ela recusa;
+  pelo que lemos, a referência não recusa. Saiu o filtro na lista e na repetição (`carries_at` removida). Efeito: um buff
+  de alcance 0 se repete enquanto o PA paga (6 PA com buff de 2 PA: 3 buffs no próprio monstro). Testes adaptados:
+  `ia_1_buffs_itself_before_it_acts_and_repeats_the_buff_while_the_ap_pays`, `ia_1_buffs_an_ally_in_range...` (3 buffs
+  no aliado), `ia_1_buffs_itself_first_and_repeats_the_buff_while_the_ap_pays` (sem ataque: o PA acaba nos buffs).
+- **Repetição de feitiço de custo 0: o guarda de PA saiu.** Pedido do autor: depender do orçamento de passos. Lendo a
+  §27, a repetição **não gasta contagem** na referência: a contagem só cai nas fases. Logo, para um feitiço de custo 0
+  sem outro limite, os 4 passos não terminam o turno; a referência repetiria sem fim. Só o tope de 64 para. Esta é a
+  divergência que o autor precisa ver: a volta ficou com o tope como único freio, e o teste
+  `ia_1_repeats_a_zero_ap_buff_until_the_loop_guard_stops_it` afirma 63 lançamentos (o primeiro passo é a fase 0,
+  ociosa). Pendência: ler na referência o limite de lançamentos por turno (`canCastSpell1`/`canLaunchSpell`) para ver
+  se algum limite real para esse caso.
+- **Tope de 64 passos: fica, como guarda de laço.** Conta todas as iterações, repetições incluídas. Não é regra do jogo.
+  Os 4 passos **não** batem o tope nos casos de repetição (ver acima), então o tope só é uma guarda, não o orçamento.
+- **Sinal `friend` e alvo guardado só no turno: a conferir.** Procuramos `IAHandler.select` sem achar a janela em
+  `fight/ (busca no CI não alcança o ref `original`). Mantido o comportamento atual; marcado "a conferir",
+  não "nosso como regra".
+
+Testes: 589 passam (588 + 1 novo). Nada de Ankama ou the reference no repositório.
+
+## 31. A IA 2 da referência (volta 2 da rodada 2, só leitura: código na próxima rodada)
+
+Lido nesta volta, cada arquivo uma vez: `type/ (184 linhas), `util/newia/ (107),
+ (64),  (86),  (60, já lido na volta 1) e
+ (140). Código não foi escrito: faltam leituras (lista no fim desta seção).
+
+**Passo (`AbstractEasyIA.apply`).** Roda `run()`, depois soma 1 à fase, depois agenda a queda da contagem com a espera
+`time`. Igual à IA 1 (§27). Repetir uma ação (`setNextParams(flag-1, count+1)`) desfaz o passo: fase e contagem ficam
+como estavam. A parada por PA e PM zerados (`stop`, 1000 ms) segue sem porte (pendência 7 da §27).
+
+**Listas por tipo (`getListSpellOf`).** Não são por efeito: ataque = tipo 0; buff de aliado (`FRIEND-BUFF`) = tipo 1;
+buff de inimigo (`ENEMY-BUFF`) = tipo 2; cura = tipo 3; teletransporte (`TP`) = tipo 4; armadilha (`TRAP`) = tipo 5;
+invocação = o feitiço que tem o efeito 181. A lista de tipo vem do `feiticos-tipos.txt` (§28); a invocação ainda pede
+o efeito 181 do próprio feitiço, que o nosso dado já traz.
+
+**Fases de `IA2.run` (a fase 0 é ociosa: é o primeiro passo; a contagem inicial é 7).** Fase 1 é o primeiro passo com
+ação; a de número 7 não tem `case`, então o passo não faz nada.
+
+| Fase | Ação | Só com | Lista | Depois (fase, contagem) |
+|---|---|---|---|---|
+| 1 | invocação (`InvocationFighterMind`) | PA > 0 | alta; se vazia, baixa | (0, 7) se agiu |
+| 2 | buff (`BuffFighterMind`) | PA > 0 | alta; se vazia, baixa | (1, 6); guarda o alvo se foi ataque |
+| 3 | ataque (`AttackFighterMind`) | PA > 0 | **só alta** | (2, 5); guarda o alvo |
+| 4 | cura (`HealFighterMind`) | PA > 0 | alta; se vazia, baixa | (3, 4); guarda o alvo se foi ataque |
+| 5 | ataque (`AttackFighterMind`) | PA > 0 **ou** PM > 0 | alta; se vazia, baixa | (4, 3); guarda o alvo |
+| 6 | inimigo (abaixo) | nada | — | (5, 2) só se ainda há PM depois de andar |
+
+Diferenças para a IA 1 (§27): a IA 2 tem fases de invocação, cura e a fase 6 (inimigo); a fase de ataque 3 não usa lista
+baixa; a fase 5 usa lista baixa quando PA é zero e PM não; e a contagem é reposta com um valor por fase (7, 6, 5, 4, 3, 2),
+não com 4 e 3. Quem não tem PA nem PM na fase 1 a 5 não faz nada, e a contagem anda igual.
+
+**Repetição (`last`).** Guardada por ataque, buff, cura e ataque (fases 2 a 5), nunca pela invocação nem pela fase 6.
+No passo seguinte, se há alvo guardado com célula, a referência tenta `tryCastSpell` de novo na mesma célula. Aceito:
+o alvo continua guardado, fase e contagem não mudam. Recusado: o alvo é esquecido e este passo não faz mais nada (fase e
+contagem também não mudam; a fase certa roda no passo seguinte). Ou seja, como na IA 1, a repetição não gasta contagem;
+um feitiço de custo 0 sem outro limite repetiria sem fim na referência. O guarda de §30 (tope de passos) é nosso.
+
+**Fase 6 (inimigo).** Alvo: o inimigo vivo mais próximo (`getNearestEnnemy(..., true)`). Nesta ordem, parando na
+primeira que age:
+1. `tryEnemyBuff`: para cada inimigo de `fight.getFighters(3)` (ver pendências) e cada feitiço de buff de inimigo (tipo
+   2): se o feitiço tem o efeito 132, pula o inimigo quando ele tem mais de 2 buffs de aliados do monstro ou no máximo 1
+   buff de inimigo (conta `getFightBuff()` pelo time de quem lançou). Senão, anda até o alcance do feitiço (`moveToAttack`
+   com o feitiço): se andou, grava (2, 3). Senão, tenta lançar nele (`tryCastSpell`): se lançou, grava (0, 5).
+2. `tryTrap`: sem armadilhas (tipo 5), não faz nada. Escolhe uma célula livre ao redor do alvo, fora das células ao redor
+   do lançador e fora da célula do alvo. A referência escolhe a célula por sorteio (`Formulas.getRandomValue`); nós
+   escolheríamos de forma determinística, marcado como nosso. Lança a armadilha nela: se lançou, grava (2, 2).
+3. Anda até o alvo (`moveToAttack` sem feitiço) com PM > 0; andou e ainda há PM: grava (5, 2).
+
+**Mapa para o nosso código (para a próxima rodada).** A cadeia atual de `monster_turn` (`summon_step`, `monster_buff`,
+`cast_without_moving`, `monster_heal`, `monster_spell` e o passo de andar até o alcance) é nossa, não da referência:
+sai inteira quando a IA 2 nova entrar. A IA 3 (§10) usa a mesma cadeia e a fase 6 da IA 3 vem depois (§14, §20). O
+`ia1_turn` (volta 3 da rodada anterior) serve de modelo: fase, contagem, alvo guardado e repetição são os mesmos.
+
+**Pendências (não lidas ou sem regra definida; nada disso foi inventado).**
+1. `fight.getFighters(3)`: que lutadores entram (vivos? invocações? ordem?). Não lido.
+2. Efeito 132 (o que é e por que o feitiço o carrega). Não lido: a regra da fase 6 depende dele.
+3. `getFightBuff()` e o time de quem lançou o buff (nosso `Buff` tem `caster`? conferir).
+4. `PathFinding.getAvailableCellArround` e `Function.getMaxCellForTP` ( 720-1399, pendência 3 de §27):
+   a invocação (fase 1) e o teletransporte do ataque (`AttackFighterMind`, efeito 4) dependem deles.
+5. `PathFinding.casesAreInSameLine` (linha de visão do ataque com efeito 6, fase 3 e 5): conferir se é o nosso `sight_between`.
+6. `AttackFighterMind`: o ataque de feitiço de alcance 0 só se a distância é 1 e `canCastSpell1` passa (nosso
+   `ia1_attack_items` já faz isso); o caso especial de invocações contra invocações (modelo 676) ainda não confere
+   com nada nosso.
+7. `tryCastSpell` (retorno 0 é sucesso?) e `canCastSpell1` com célula vazia (fase 2 e 5): conferir com a nossa regra de lançar.
+8. `Formulas.getRandomValue` da armadilha: escolha nossa quando o código entrar.
+9. Esperas (`time` 1250 e outras): não portadas; a ordem vem das mensagens de ação.
+
+Nenhuma regra de jogo inventada nesta volta: só leitura e mapa. Testes: 589, sem mudança de código.
+
 ## Para a próxima rodada
 
-- Rodada de 25/11 (IA 1 da referência), volta 1 feita: leitura e §27. Volta 2 (reescrever a IA 1) está **bloqueada**
-  pela pendência 1 da §27 (tipo do feitiço no nosso dado). Próximo passo: pedir ao dono dos dados um campo opcional de
-  tipo; enquanto ele não existe, a IA 1 atual fica como reserva (nada muda para o jogo). Depois: fases 1 a 3 da §27
-  com testes de luta, e a revisão da tabela no fim desta seção.
+- Rodada de 25/11 (IA 1 da referência): volta 1 (leitura, §27), volta 2 (leitura do tipo, §28: `feiticos-tipos.txt`) e
+  volta 3 (IA 1 nova pelas listas por tipo e pelas 4 fases, §29, com testes de luta) feitas. Parou aqui por contexto.
+- Rodada 2, volta 2: IA 2 lida e especificada (§31), sem código. Próximo passo: ler as pendências 1 a 5 de §31, depois codar `ia2_turn`.
+- Próximo passo (volta 4 da rodada): IA 2 e IA 3 pela mesma regra. Ler, uma vez cada, `type/, `type/,
+  `util/newia/, ,  (7 passos cada, §6, §8, §9, §10
+  deste documento dizem a cadeia atual). Trocar `chain` em `monster_turn` por `ia1_turn` análogo (`fight.rs`, ver
+  `ia1_turn` e `launch_at`), com os testes de luta de §29 adaptados. O Lapino (§18) depois, com o tipo 1 e 3.
+- Pendências novas da volta 2 e 3 (§29, escolhas (a) a (e); (c) e (e) revistas na §30): `friend` e alvo guardado só no turno (confirmar o
+  `IAHandler`); repetição de feitiço de custo 0 não feita; tope de 64 passos; buff não posto em quem já o carrega
+  (conferir `canCastSpell1` na referência).
+- Revisão da tabela no fim desta seção: a linha "Ações por turno" vale para a IA 1 agora (4 passos reais, §29); o resto
+  da tabela segue.
 - Estado anterior: volta 28 reverteu o Chafer (513b661) e descartou a colheita inventada (volta 27). Testes: 528.
 - Pendências, na ordem (todas com caminho de arquivo e linhas acima):
   1.  1217-1257 (`getNearestFriend`, `getNearestEnnemy`): ler antes de qualquer Chafer.

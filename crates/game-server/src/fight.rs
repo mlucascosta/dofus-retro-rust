@@ -60,6 +60,20 @@ pub const LAPINO_IA: u8 = 102;
 /// The steps of a Lapino turn: 4, the count `IAHandler.select` gives it (AI 102).
 const LAPINO_STEPS: u8 = 4;
 
+/// The most loop iterations one turn of IA 1 takes. A loop guard of ours, not a rule of the game (spec 44 §29, choice c).
+/// The reference ends a turn by its count and the AP, but a repetition of a cast does not spend a count there: a spell
+/// that costs no AP and has no other limit repeats without end in the reference, and only this guard stops it. Until
+/// that is read (spec 44, pending), this cap is the only stop for such a spell.
+const IA1_STEP_CAP: u32 = 64;
+
+/// One item of a list of IA 1 (spec 44 §29): a cast of a spell on a fighter, or the walk that brings the monster to a
+/// cast of its spell on that fighter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ia1Item {
+    Cast { goal: i64, spell: u32, level: u8 },
+    Walk { goal: i64, spell: u32, level: u8 },
+}
+
 /// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
 /// (`Hero::prospecting`). It multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when
 /// its ceil is at most it.
@@ -2127,9 +2141,8 @@ impl Fight {
         }
     }
 
-    /// A damage spell cast from where the monster stands, without walking. `ranged` false (IA 1): only the adjacent
-    /// foes. `ranged` true (IA 2, `AttackFighterMind` high priority): any foe the spell reaches, the nearest first, ties
-    /// by id (ours: the reference orders by path length).
+    /// A damage spell cast from where the monster stands, without walking, on the fighters the spell reaches, the nearest
+    /// first, ties by id (ours: the reference orders by path length). Used by IA 2 and IA 3 (`AttackFighterMind`, spec 44 §8).
     fn cast_without_moving(
         &mut self,
         grid: &Grid,
@@ -2137,14 +2150,13 @@ impl Fight {
         id: i64,
         n: u32,
         out: &mut Vec<ServerMessage>,
-        ranged: bool,
     ) -> bool {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
         let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
         let mut foes: Vec<(i32, i64, i32)> = self
             .fighters
             .iter()
-            .filter(|f| f.team != team && f.life > 0 && (ranged || adjacent(grid, my_cell, f.cell)))
+            .filter(|f| f.team != team && f.life > 0)
             .map(|f| (grid.distance(my_cell, f.cell), f.id, f.cell))
             .collect();
         foes.sort();
@@ -2154,56 +2166,301 @@ impl Fight {
                 if l.damage().is_none() {
                     continue;
                 }
-                let in_reach =
-                    self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell));
-                if !in_reach || l.ap > ap {
+                if !self.may_cast_at(grid, id, spell, l, cell) || l.ap > ap {
                     continue;
                 }
-                if let Some(f) = self.fighter_mut(id) {
-                    f.ap -= l.ap;
-                }
-                let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-                // the failure and the critical of the level (spec 43, volta 5), as the character's cast
-                if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
-                    out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
-                    out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
-                    return true;
-                }
-                let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
-                let critical_level;
-                let shown = if critical {
-                    critical_level = l.critical_level();
-                    &critical_level
-                } else {
-                    l
-                };
-                let effect_messages = self.apply_spell(grid, id, cell, spell, shown, seed, n);
-                self.record_monster_cast(id, spell, cell, l.cooldown);
-                let cast = |critical: bool| FightAction::SpellCast {
-                    caster: id,
-                    spell,
-                    cell: CellId(cell as u16),
-                    animation: l.outcome.sprite,
-                    level,
-                    critical,
-                    infos: l.outcome.sprite_infos.clone(),
-                };
-                out.push(game(Some(n), cast(false)));
-                if critical {
-                    out.push(game(Some(n), cast(true)));
-                }
-                out.extend(effect_messages);
-                out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                self.launch_at(grid, id, spell, level, l, cell, n, out);
                 return true;
             }
         }
         false
     }
 
-    /// IA 1, first decision of a monster's turn (spec 44 §2): a buff on an ally that it can pay and that is not on it
-    /// yet, itself first, then the allies by distance. Ours: a buff is a spell of the grade whose effects are not
-    /// damage, heal or summon and that has a duration; it needs no line of sight, and its range is the spell's (a range
-    /// that holds 0 is the monster itself).
+    /// The rules of a launch of monster `id` at `cell` (spec 43, volta 4 and the reach): its range and line of sight from
+    /// where it stands, and the AP, wait and limits of `monster_may_launch`.
+    fn may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &spells::SpellLevel, cell: i32) -> bool {
+        let my_cell = self.cell_of(id);
+        self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell))
+    }
+
+    /// Casts the level `l` (`level` of `spell`) of monster `id` at `cell`, the rules already checked by the caller: the
+    /// AP, the failure (`GA302`) or the cast with its critical, the effects (`apply_spell`) and the record of the launch
+    /// (spec 43, volta 5; spec 44 §29).
+    #[allow(clippy::too_many_arguments)] // the cast needs the grid, the caster, the spell, its level and cell, and the output
+    fn launch_at(
+        &mut self,
+        grid: &Grid,
+        id: i64,
+        spell: u32,
+        level: u8,
+        l: &spells::SpellLevel,
+        cell: i32,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) {
+        if let Some(f) = self.fighter_mut(id) {
+            f.ap -= l.ap;
+        }
+        let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+        // the failure and the critical of the level (spec 43, volta 5), as the character's cast
+        if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
+            out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
+            out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+            return;
+        }
+        let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
+        let critical_level;
+        let shown = if critical {
+            critical_level = l.critical_level();
+            &critical_level
+        } else {
+            l
+        };
+        let effect_messages = self.apply_spell(grid, id, cell, spell, shown, seed, n);
+        self.record_monster_cast(id, spell, cell, l.cooldown);
+        let cast = |critical: bool| FightAction::SpellCast {
+            caster: id,
+            spell,
+            cell: CellId(cell as u16),
+            animation: l.outcome.sprite,
+            level,
+            critical,
+            infos: l.outcome.sprite_infos.clone(),
+        };
+        out.push(game(Some(n), cast(false)));
+        if critical {
+            out.push(game(Some(n), cast(true)));
+        }
+        out.extend(effect_messages);
+        out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+    }
+
+    /// The spells of monster `id` of the type `kind` in the table (spec 44 §28), in the monster's own order.
+    fn ia1_spells(&self, table: &SpellTable, id: i64, kind: u8) -> Vec<(u32, u8)> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        me.spells
+            .iter()
+            .copied()
+            .filter(|&(spell, level)| table.level(spell, level).is_some() && table.spell_type(spell) == Some(kind))
+            .collect()
+    }
+
+    /// The living fighters IA 1 looks at, shortest path first (spec 44 §29): with `allies_only`, the fighters of the
+    /// monster's team (itself included); else all of them. The path is from the monster and avoids the other fighters;
+    /// no path counts 999, and the monster itself counts 0. Ties keep the fight's list order.
+    fn ia1_ranked(&self, grid: &Grid, id: i64, allies_only: bool) -> Vec<i64> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let team = me.team;
+        let mut ranked: Vec<(i32, i64)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.life > 0 && (!allies_only || f.team == team))
+            .map(|f| (self.path_length(grid, id, f.id), f.id))
+            .collect();
+        ranked.sort_by_key(|&(d, _)| d);
+        ranked.into_iter().map(|(_, goal)| goal).collect()
+    }
+
+    /// The length of the shortest path from monster `id` to fighter `goal`: 0 for itself, 999 when there is no path.
+    fn path_length(&self, grid: &Grid, id: i64, goal: i64) -> i32 {
+        let (from, target) = (self.cell_of(id), self.cell_of(goal));
+        if from == target {
+            return 0;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        find_path(grid, from, target, &options).map_or(999, |p| p.len() as i32)
+    }
+
+    /// The buff list of IA 1 (spec 44 §29): the high-priority casts on the allies (itself included, in path order), and
+    /// when there are none, the low-priority walks towards a buff the monster can cast on an ally and then the cast.
+    fn ia1_buff_items(&self, grid: &Grid, table: &SpellTable, id: i64) -> Vec<Ia1Item> {
+        let Some(my_cell) = self.fighters.iter().find(|f| f.id == id).map(|f| f.cell) else { return Vec::new() };
+        let spells = self.ia1_spells(table, id, 1);
+        let ranked = self.ia1_ranked(grid, id, true);
+        let mut high = Vec::new();
+        for &goal in &ranked {
+            let cell = self.cell_of(goal);
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell)) {
+                    let item = Ia1Item::Cast { goal, spell, level };
+                    // a buff of range 0 on the monster itself goes first (the reference adds it to the front)
+                    if goal == id && l.max_range == 0 {
+                        high.insert(0, item);
+                    } else {
+                        high.push(item);
+                    }
+                }
+            }
+        }
+        if !high.is_empty() {
+            return high;
+        }
+        let mut low = Vec::new();
+        for &goal in &ranked {
+            let cell = self.cell_of(goal);
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if self.monster_may_launch(id, spell, l, Some(cell)) && self.cast_path(grid, l, id, goal).is_some() {
+                    low.push(Ia1Item::Walk { goal, spell, level });
+                    low.push(Ia1Item::Cast { goal, spell, level });
+                }
+            }
+        }
+        low
+    }
+
+    /// The attack list of IA 1 (spec 44 §29, high priority only): on each fighter next to the monster, in path order, the
+    /// attack spells of type 0 that reach it. A fighter of the monster's team is skipped when `friend` is on.
+    fn ia1_attack_items(&self, grid: &Grid, table: &SpellTable, id: i64, friend: bool) -> Vec<Ia1Item> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let (team, my_cell) = (me.team, me.cell);
+        let spells = self.ia1_spells(table, id, 0);
+        let mut items = Vec::new();
+        for goal in self.ia1_ranked(grid, id, false) {
+            let Some(f) = self.fighters.iter().find(|f| f.id == goal) else { continue };
+            if (friend && f.team == team) || grid.distance(my_cell, f.cell) != 1 {
+                continue;
+            }
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if self.may_cast_at(grid, id, spell, l, f.cell) {
+                    items.push(Ia1Item::Cast { goal, spell, level });
+                }
+            }
+        }
+        items
+    }
+
+    /// The path a walk of monster `id` towards `goal` takes to bring `l` into reach (`moveToAttack` with the walk, spec 44
+    /// §17). None when it has no MP, cannot pay `l`, already reaches `goal` from its cell, stands next to it, or has no path.
+    fn cast_path(&self, grid: &Grid, l: &spells::SpellLevel, id: i64, goal: i64) -> Option<Vec<i32>> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (from, mp, ap) = (me.cell, me.mp, me.ap);
+        let target = self.cell_of(goal);
+        if mp <= 0 || l.ap > ap || self.reach_ok(grid, id, from, target, l) || grid.distance(from, target) == 1 {
+            return None;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        find_path(grid, from, target, &options)
+    }
+
+    /// Runs one item of an IA 1 list (spec 44 §29). True when it did its job: a launch that the rules accept, or a walk.
+    fn ia1_do(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        item: Ia1Item,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        match item {
+            Ia1Item::Cast { goal, spell, level } => {
+                let Some(l) = table.level(spell, level) else { return false };
+                let cell = self.cell_of(goal);
+                if !self.may_cast_at(grid, id, spell, l, cell) {
+                    return false;
+                }
+                self.launch_at(grid, id, spell, level, l, cell, n, out);
+                true
+            }
+            Ia1Item::Walk { goal, spell, level } => {
+                let Some(l) = table.level(spell, level) else { return false };
+                self.move_to_cast(grid, l, id, goal, n, out)
+            }
+        }
+    }
+
+    /// Repeats the last cast of IA 1 on the same cell (spec 44 §27, "lançamento repetido"). True when the rules accept it,
+    /// and then it is cast. A spell of 0 AP is never repeated: nothing would stop the repeat (spec 44 §29, choice b).
+    fn ia1_repeat(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        saved: (u32, u8, i32),
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let (spell, level, cell) = saved;
+        let Some(l) = table.level(spell, level) else { return false };
+        if !self.may_cast_at(grid, id, spell, l, cell) {
+            return false;
+        }
+        self.launch_at(grid, id, spell, level, l, cell, n, out);
+        true
+    }
+
+    /// The turn of IA 1 (spec 44 §27 and §29): the four phases of the reference, in steps. A step first repeats the saved
+    /// cast when the rules accept it (it spends no step); else it runs the phase: 1 buff, 2 attack next to the monster,
+    /// 3 walk to the nearest foe. The count is 4 at the start, reset by a cast or a walk (4 after a buff, 3 after an
+    /// attack) and taken one by one; the turn ends at zero. Ours: the state lasts this turn only (spec 44 §27, pendência 6),
+    /// and the loop guard [`IA1_STEP_CAP`] counts every iteration, repetitions included (spec 44 §29, choice c).
+    fn ia1_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let mut flag: u8 = 0;
+        let mut count: u8 = 4;
+        let mut friend = false;
+        let mut saved: Option<(u32, u8, i32)> = None;
+        let mut steps = 0;
+        while count > 0 && steps < IA1_STEP_CAP {
+            steps += 1;
+            if let Some(last) = saved {
+                if self.ia1_repeat(grid, table, id, last, n, out) {
+                    continue;
+                }
+                saved = None;
+            }
+            let ap = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ap);
+            let my_team = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.team);
+            // the phase the step leaves in the state, and the count it leaves
+            let (mut next, mut next_count) = (flag, count);
+            match flag {
+                1 if ap > 0 => {
+                    if let Some(&item) = self.ia1_buff_items(grid, table, id).first() {
+                        if self.ia1_do(grid, table, id, item, n, out) {
+                            if let Ia1Item::Cast { goal, spell, level } = item {
+                                saved = Some((spell, level, self.cell_of(goal)));
+                            }
+                            next = 0;
+                            next_count = 4;
+                        }
+                    }
+                }
+                2 if ap > 0 => {
+                    if let Some(&item) = self.ia1_attack_items(grid, table, id, friend).first() {
+                        if self.ia1_do(grid, table, id, item, n, out) {
+                            if let Ia1Item::Cast { goal, spell, level } = item {
+                                let cell = self.cell_of(goal);
+                                let empty_or_friend = self
+                                    .fighters
+                                    .iter()
+                                    .find(|f| f.life > 0 && f.cell == cell)
+                                    .is_none_or(|f| f.team == my_team);
+                                friend |= empty_or_friend;
+                                saved = Some((spell, level, cell));
+                            }
+                            next = 1;
+                            next_count = 3;
+                        }
+                    }
+                }
+                3 => {
+                    if let Some(foe) = self.nearest_foe(grid, id) {
+                        self.move_near(grid, id, foe, n, out);
+                    }
+                }
+                _ => {}
+            }
+            flag = next.wrapping_add(1);
+            count = next_count - 1;
+        }
+    }
+
+    /// IA 2 and IA 3, first decision of a monster's turn (spec 44 §2, now used only by them): a buff on an ally that it can
+    /// pay and that is not on it yet, itself first, then the allies by distance. Ours: a buff is a spell of the grade whose
+    /// effects are not damage, heal or summon and that has a duration; it needs no line of sight, and its range is the
+    /// spell's (a range that holds 0 is the monster itself). IA 1 uses the buff type instead (spec 44 §29).
     fn monster_buff(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return };
         let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
@@ -2276,11 +2533,7 @@ impl Fight {
         let ia = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ia);
         // IA 2 and IA 3 share the chain of phases (spec 44 §10); IA 3's move-away phase is not ported.
         let chain = ia == 2 || ia == 3;
-        let me = if ia == 1 || chain {
-            self.nearest_foe(grid, id).unwrap_or_else(|| self.foe_of(id))
-        } else {
-            self.foe_of(id)
-        };
+        let me = if chain { self.nearest_foe(grid, id).unwrap_or_else(|| self.foe_of(id)) } else { self.foe_of(id) };
         out.push(ServerMessage::ActionStarted(id));
         // a monster whose AI is not one of the ported ones plays the reference's blank AI: it does nothing and its turn
         // ends (`IAHandler.select` gives `Blank` to the AI numbers it does not know; `Blank.apply` ends the turn)
@@ -2295,14 +2548,18 @@ impl Fight {
             out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
             return;
         }
+        if ia == 1 {
+            self.ia1_turn(grid, table, id, n, out);
+            out.push(self.states());
+            out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
+            return;
+        }
         let target = self.cell_of(me);
         if chain {
             self.summon_step(grid, table, id, n, out);
-        }
-        if ia == 1 || chain {
             self.monster_buff(grid, table, id, n, out);
         }
-        let mut done = (ia == 1 || chain) && self.cast_without_moving(grid, table, id, n, out, chain);
+        let mut done = chain && self.cast_without_moving(grid, table, id, n, out);
         if !done && chain {
             done = self.monster_heal(grid, table, id, n, out);
         }
@@ -2531,16 +2788,11 @@ impl Fight {
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) -> bool {
+        let Some(path) = self.cast_path(grid, l, id, goal) else { return false };
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
-        let (from, mp, ap) = (me.cell, me.mp, me.ap);
+        let (mp, ap) = (me.mp as usize, me.ap);
         let target = self.cell_of(goal);
         let reaches = |c: i32| l.ap <= ap && self.reach_ok(grid, id, c, target, l);
-        if mp <= 0 || l.ap > ap || reaches(from) || grid.distance(from, target) == 1 {
-            return false;
-        }
-        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
-        let Some(path) = find_path(grid, from, target, &options) else { return false };
-        let mp = mp as usize;
         // The reference stops on the first cell where the spell reaches, inside the MP; else on the last cell the MP covers.
         let mut last = path.len().min(mp);
         if let Some(i) = path.iter().take(mp).position(|&c| reaches(c)) {
@@ -2553,7 +2805,6 @@ impl Fight {
     /// (`moveNearIfPossible`, spec 44 §20). Nothing happens when it already stands next to `goal`, has no MP, or has no
     /// path. The reference also computes a cell around the goal, but never uses it, so it is not ported. Ours: the
     /// other living fighters are obstacles and the goal's own cell stays free for the path.
-    #[allow(dead_code)] // no caller yet: the Blocker, its only user, waits for clones; the tests use it now
     fn move_near(&mut self, grid: &Grid, id: i64, goal: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
         let (from, mp) = (me.cell, me.mp);
@@ -2872,10 +3123,12 @@ mod tests {
         let mut members = members();
         for m in &mut members {
             m.2.spells = vec![(7, 1)];
+            // the AP of one spell: a repeat would cast again (spec 44 §29), and these tests want one cast
+            m.2.ap = 3;
         }
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
         fight.set_ready(1, true);
-        (g, fight, SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap())
+        (g, fight, SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap().with_types("7:0\n").unwrap())
     }
 
     /// A started fight of the character (id 1, cell 200) against two monsters, its turn first.
@@ -2988,6 +3241,8 @@ mod tests {
     /// `critical` (1 always fires); its critical effect is 10 of damage against the normal 4.
     fn monster_table(failure: u32, critical: u32) -> SpellTable {
         SpellTable::parse("7:1:3:1:1:0:100,4,4\n")
+            .unwrap()
+            .with_types("7:0\n")
             .unwrap()
             .with_criticals(&format!("7:1:{critical}:{failure}:0:0:-:-:100,10,10\n"))
             .unwrap()
@@ -3589,7 +3844,7 @@ mod tests {
         let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
         f.ia = ia;
         f.spells = vec![(9, 1)];
-        SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n").unwrap()
+        SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n").unwrap().with_types("9:1\n").unwrap()
     }
 
     #[test]
@@ -3606,7 +3861,20 @@ mod tests {
     }
 
     #[test]
-    fn ia_1_buffs_itself_before_it_acts_and_does_not_buff_twice() {
+    fn ia_1_repeats_a_zero_ap_buff_until_the_loop_guard_stops_it() {
+        // Ours: the reference repeats a cast without spending a count, so a spell that costs no AP and has no other
+        // limit repeats; only the loop guard IA1_STEP_CAP ends the turn (spec 44 §29, choice c).
+        let (g, mut fight) = started();
+        buffing_monster(&mut fight, 1);
+        let table = SpellTable::parse("9:1:0:0:0:0:118,5,5,3,100,0d0+0\n").unwrap().with_types("9:1\n").unwrap();
+        let out = fight.pass(1, &g, &table);
+        let casts = format!("{out:?}").matches("kind: 300").count();
+        // the first step is the idle phase 0 (spec 44 §27), so the cast comes on step 2 and each later step repeats it
+        assert_eq!(casts, super::IA1_STEP_CAP as usize - 1, "one cast per step after the idle one, up to the guard");
+    }
+
+    #[test]
+    fn ia_1_buffs_itself_before_it_acts_and_repeats_the_buff_while_the_ap_pays() {
         let (g, mut fight) = started();
         let table = buffing_monster(&mut fight, 1);
         let out = fight.pass(1, &g, &table);
@@ -3614,20 +3882,20 @@ mod tests {
         assert!(text.contains("kind: 300, fields: [\"-2000\""), "the monster casts its buff (GA300): {text}");
         assert!(text.contains("kind: 118"), "the buff effect is applied");
         assert!(text.contains("\"-2000,-2\""), "2 AP paid");
+        // the reference does not filter a buff the fighter carries (spec 44 §29, choice e, removed): the buff is cast
+        // again while the AP pays, 6 AP at 2 each
         let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
-        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 1);
-        assert_eq!(monster.ap, 4, "2 of the 6 AP went on the buff");
-        // the next turn of the monster: the buff is on it, so it is not cast again
-        let again = fight.pass(1, &g, &table);
-        assert!(!format!("{again:?}").contains("kind: 300"), "no second cast");
-        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
-        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 1);
+        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 3);
+        assert_eq!(monster.ap, 0);
     }
 
     #[test]
     fn ia_1_buffs_an_ally_in_range_when_it_has_no_buff_on_itself() {
         let (g, mut fight) = started();
-        let table = SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n10:1:2:1:3:0:118,5,5,3,100,0d0+0\n").unwrap();
+        let table = SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n10:1:2:1:3:0:118,5,5,3,100,0d0+0\n")
+            .unwrap()
+            .with_types("9:1\n10:1\n")
+            .unwrap();
         let near = next_to(&g, fight.cell_of(MONSTER));
         set_cell(&mut fight, FIRST_MONSTER_ID - 1, near);
         let buyer = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
@@ -3636,15 +3904,34 @@ mod tests {
         let out = fight.pass(1, &g, &table);
         assert!(format!("{out:?}").contains("kind: 300"), "the buyer casts");
         let ally = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap();
-        assert_eq!(ally.buffs.iter().filter(|b| b.spell == 10).count(), 1, "the ally got the buff");
+        // no filter for a buff already carried (spec 44 §29, choice e, removed): the buyer repeats it while its AP pays
+        assert_eq!(
+            ally.buffs.iter().filter(|b| b.spell == 10).count(),
+            3,
+            "the ally got the buff 3 times: 6 AP at 2 each"
+        );
         let buyer = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
         assert!(buyer.buffs.iter().all(|b| b.spell != 10), "not on itself");
     }
 
     #[test]
+    fn ia_1_repeats_its_attack_on_the_same_cell_while_the_ap_pays() {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap().with_types("11:0\n").unwrap();
+        let hero_cell = fight.cell_of(1);
+        set_cell(&mut fight, MONSTER, next_to(&g, hero_cell));
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.ia = 1;
+        monster.spells = vec![(11, 1)];
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 0, "three casts of 2 AP from 6");
+        assert_eq!(life_of(&fight, 1), 50 - 3 * 4, "each cast hits for 4 (the character had 50)");
+    }
+
+    #[test]
     fn ia_1_hits_an_adjacent_enemy_without_walking() {
         let (g, mut fight) = started();
-        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap();
+        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap().with_types("11:0\n").unwrap();
         let hero_cell = fight.cell_of(1);
         let near = next_to(&g, hero_cell);
         set_cell(&mut fight, MONSTER, near);
@@ -3655,13 +3942,13 @@ mod tests {
         let text = format!("{out:?}");
         assert!(text.contains("kind: 300"), "the monster casts on the hero from where it stands");
         assert!(!text.contains("Movement { action: 1, actor: -2000"), "no walk before the cast");
-        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 4, "2 AP paid");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 0, "the repeats spend the 6 AP");
     }
 
     #[test]
     fn ia_1_goes_for_the_nearest_enemy_not_for_the_character() {
         let (g, mut fight) = started();
-        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap();
+        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap().with_types("11:0\n").unwrap();
         // the second monster is out of the fight, so only the character and our summon can be hit
         fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().life = 0;
         let summon_cell = next_to(&g, fight.cell_of(MONSTER));
@@ -3688,6 +3975,109 @@ mod tests {
         fight.pass(1, &g, &table);
         assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().life, hero_life, "the character is not hit");
         assert!(fight.fighters.iter().find(|f| f.id == summon).unwrap().life < 30, "the nearest enemy is hit");
+    }
+
+    /// A table with the attack `11` (type 0, reach 1, 2 AP, 4 damage) and the buff `9` (type 1, range 0, 2 AP).
+    fn ia_1_table() -> SpellTable {
+        SpellTable::parse(
+            "9:1:2:0:0:0:118,5,5,3,100,0d0+0\n\
+             11:1:2:1:1:0:100,4,4,0,100,0d0+0\n",
+        )
+        .unwrap()
+        .with_types("9:1\n11:0\n")
+        .unwrap()
+    }
+
+    /// Puts the monster `MONSTER` to play with the spells `spells` as IA 1.
+    fn ia_1_monster(fight: &mut Fight, spells: Vec<(u32, u8)>) {
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.ia = 1;
+        monster.spells = spells;
+    }
+
+    #[test]
+    fn ia_1_buffs_itself_first_and_repeats_the_buff_while_the_ap_pays() {
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let hero_cell = fight.cell_of(1);
+        set_cell(&mut fight, MONSTER, next_to(&g, hero_cell));
+        // the other monster is out of the fight: a buff would send the monster walking to it (the low list, spec 44 §29)
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().life = 0;
+        ia_1_monster(&mut fight, vec![(9, 1), (11, 1)]);
+        let out = fight.pass(1, &g, &table);
+        let text = format!("{out:?}");
+        assert!(text.contains("fields: [\"-2000\", \"9,"), "the buff is cast");
+        assert!(!text.contains("fields: [\"-2000\", \"11,"), "the buff repeats while the AP pays: no attack");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 3, "6 AP at 2 each");
+        assert_eq!(monster.ap, 0);
+        assert_eq!(life_of(&fight, 1), 50, "no attack reached");
+    }
+
+    #[test]
+    fn ia_1_puts_the_fighter_in_path_order_with_itself_first() {
+        let (g, mut fight) = started();
+        let hero_cell = fight.cell_of(1);
+        let ally = FIRST_MONSTER_ID - 1;
+        // the monster two cells from the character: its path to the character is 2, to the ally beside it 1
+        let monster_cell = cells().into_iter().find(|&c| g.distance(c, hero_cell) == 2).unwrap();
+        set_cell(&mut fight, MONSTER, monster_cell);
+        let beside =
+            cells().into_iter().find(|&c| adjacent(&g, c, monster_cell) && g.distance(c, hero_cell) >= 2).unwrap();
+        set_cell(&mut fight, ally, beside);
+        let order = fight.ia1_ranked(&g, MONSTER, false);
+        assert_eq!(order[0], MONSTER, "the monster itself is at path 0");
+        let at = |id| order.iter().position(|&x| x == id).unwrap();
+        assert!(at(ally) < at(1), "the ally beside the monster (path 1) comes before the character (longer path)");
+    }
+
+    #[test]
+    fn ia_1_hits_a_friend_next_to_it_when_the_friend_flag_is_off() {
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let ally = FIRST_MONSTER_ID - 1;
+        let monster_cell = cells().into_iter().find(|&c| g.distance(c, fight.cell_of(1)) >= 4).unwrap();
+        set_cell(&mut fight, MONSTER, monster_cell);
+        let beside = next_to(&g, monster_cell);
+        set_cell(&mut fight, ally, beside);
+        let before = life_of(&fight, ally);
+        ia_1_monster(&mut fight, vec![(11, 1)]);
+        fight.pass(1, &g, &table);
+        assert!(life_of(&fight, ally) < before, "the friend next to it is the first in reach and it hits it");
+    }
+
+    #[test]
+    fn ia_1_with_no_attack_in_reach_walks_on_its_last_step_and_does_not_cast_after() {
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let hero_cell = fight.cell_of(1);
+        let far = cells()
+            .into_iter()
+            .find(|&c| g.distance(c, hero_cell) == 4 && fight.fighters.iter().all(|f| f.cell != c))
+            .unwrap();
+        set_cell(&mut fight, MONSTER, far);
+        ia_1_monster(&mut fight, vec![(11, 1)]);
+        let out = fight.pass(1, &g, &table);
+        assert!(!format!("{out:?}").contains("kind: 300"), "no cast: the attack phase came before the walk");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(g.distance(monster.cell, hero_cell) < 4, "it walked towards the nearest foe");
+        assert_eq!(monster.ap, 6, "no AP spent");
+    }
+
+    #[test]
+    fn ia_1_with_nothing_to_cast_walks_on_the_fourth_step_of_its_turn() {
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let hero_cell = fight.cell_of(1);
+        let far = cells()
+            .into_iter()
+            .find(|&c| g.distance(c, hero_cell) == 4 && fight.fighters.iter().all(|f| f.cell != c))
+            .unwrap();
+        set_cell(&mut fight, MONSTER, far);
+        ia_1_monster(&mut fight, Vec::new());
+        fight.pass(1, &g, &table);
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(monster.mp < 3, "the walk of the fourth step spent MP");
     }
 
     #[test]
@@ -3873,6 +4263,8 @@ mod tests {
         let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n").unwrap();
         let mut members = members();
         members[0].2.spells = vec![(7, 1)];
+        // ranged casts walk into reach only in IA 2 and IA 3 (spec 44 §29): IA 1 only hits next to it
+        members[0].2.ia = 2;
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
         fight.set_ready(1, true);
         let far: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) == 6).collect();
@@ -3894,6 +4286,8 @@ mod tests {
         let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n").unwrap();
         let mut members = members();
         members[0].2.spells = vec![(7, 1)];
+        // ranged casts walk into reach only in IA 2 and IA 3 (spec 44 §29): IA 1 only hits next to it
+        members[0].2.ia = 2;
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
         fight.set_ready(1, true);
         let near: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) == 1).collect();
@@ -4204,7 +4598,7 @@ mod tests {
     #[test]
     fn a_summon_plays_like_a_monster_against_the_other_team() {
         // the summon is next to the monster: it hits it with its spell for 5 at its turn, the character does not move
-        let table = SpellTable::parse("7:1:3:1:1:0:100,5,5\n").unwrap();
+        let table = SpellTable::parse("7:1:3:1:1:0:100,5,5\n").unwrap().with_types("7:0\n").unwrap();
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
@@ -4212,6 +4606,7 @@ mod tests {
         let s = cells().into_iter().find(|&c| c != 200 && c != c1 && adjacent(&g, c, c1)).unwrap();
         let mut sheet = members()[0].2.clone();
         sheet.spells = vec![(7, 1)];
+        sheet.ap = 3; // the AP of one spell: a repeat would cast again (spec 44 §29)
         let id = fight.summon(1, &sheet, s).unwrap();
         let out = fight.pass(1, &g, &table);
         assert_eq!(life_of(&fight, MONSTER), 45);
