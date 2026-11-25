@@ -49,6 +49,18 @@ pub enum FightAction {
     SpellCast { caster: i64, spell: u32, cell: CellId, animation: u32, level: u8, critical: bool },
     /// `GA;100;<source>;<target>,<delta>`: life change (negative = damage).
     Life { source: i64, target: i64, delta: i64 },
+    /// `GA;108;<source>;<target>,<amount>`: life given by a heal spell (the amount is written without a sign, as the
+    /// reference does).
+    Heal { source: i64, target: i64, amount: i64 },
+    /// `GA;<kind>;<actor>;<target>,<delta>[,<turns>]`: points of AP (kinds 101 lost, 111 given) or MP (127 lost, 128
+    /// given) that a spell takes or gives. A negative delta is written with `-`, a positive one with `+`.
+    Points { kind: i32, actor: i64, target: i64, delta: i64, turns: Option<i64> },
+    /// `GA;<kind>;<actor>;<target>,<points>`: points that a spell did not take because the target dodged them (308 for
+    /// AP, 309 for MP). Not a change of the target.
+    Dodged { kind: i32, actor: i64, target: i64, points: i64 },
+    /// `GA;<kind>;<actor>;<target>,<cell>`: a fighter goes to another cell. 4: the caster teleports itself (actor and
+    /// target are the caster). 5: a push (the actor is the target) or a pull (the actor is the caster), both sent as 5.
+    Displace { kind: i32, actor: i64, target: i64, cell: CellId },
     /// `GA;102;<fighter>;<fighter>,<delta>`: AP change.
     Ap { target: i64, delta: i64 },
     /// `GA;129;<fighter>;<fighter>,<delta>`: MP change.
@@ -69,6 +81,29 @@ impl FightAction {
                 animation: parts.get(2).and_then(|x| x.parse().ok()).unwrap_or(0),
                 level: parts.get(3)?.parse().ok()?,
                 critical: kind == 301,
+            }),
+            101 | 111 | 127 | 128 => {
+                let target: i64 = parts.first()?.parse().ok()?;
+                let delta: i64 = parts.get(1)?.trim_start_matches('+').parse().ok()?;
+                let turns = parts.get(2).and_then(|t| t.parse().ok());
+                Some(FightAction::Points { kind, actor: source, target, delta, turns })
+            }
+            308 | 309 => Some(FightAction::Dodged {
+                kind,
+                actor: source,
+                target: parts.first()?.parse().ok()?,
+                points: parts.get(1)?.parse().ok()?,
+            }),
+            4 | 5 => Some(FightAction::Displace {
+                kind,
+                actor: source,
+                target: parts.first()?.parse().ok()?,
+                cell: CellId(parts.get(1)?.parse().ok()?),
+            }),
+            108 => Some(FightAction::Heal {
+                source,
+                target: parts.first()?.parse().ok()?,
+                amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
             }),
             100 | 102 | 129 => {
                 let target: i64 = parts.first()?.parse().ok()?;
@@ -93,6 +128,19 @@ impl FightAction {
             ),
             FightAction::Life { source, target, delta } => {
                 (100, vec![source.to_string(), format!("{target},{}", signed(*delta))])
+            }
+            FightAction::Heal { source, target, amount } => {
+                (108, vec![source.to_string(), format!("{target},{amount}")])
+            }
+            FightAction::Points { kind, actor, target, delta, turns } => {
+                let turns = turns.map(|t| format!(",{t}")).unwrap_or_default();
+                (*kind, vec![actor.to_string(), format!("{target},{}{turns}", signed(*delta))])
+            }
+            FightAction::Displace { kind, actor, target, cell } => {
+                (*kind, vec![actor.to_string(), format!("{target},{}", cell.0)])
+            }
+            FightAction::Dodged { kind, actor, target, points } => {
+                (*kind, vec![actor.to_string(), format!("{target},{points}")])
             }
             FightAction::Ap { target, delta } => {
                 (102, vec![target.to_string(), format!("{target},{}", signed(*delta))])
@@ -303,4 +351,41 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
         });
     }
     Ok(FightEnd { duration_ms, me, kind, entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn life_heal_and_ap_actions_round_trip_through_write_and_read() {
+        let cases = [
+            FightAction::Life { source: 1, target: -2000, delta: -10 },
+            FightAction::Life { source: -2000, target: 1, delta: 4 },
+            FightAction::Heal { source: 1, target: 1, amount: 6 },
+            FightAction::Points { kind: 101, actor: 1, target: -2000, delta: -2, turns: None },
+            FightAction::Points { kind: 111, actor: 1, target: 1, delta: 3, turns: Some(0) },
+            FightAction::Points { kind: 127, actor: 1, target: -2000, delta: -1, turns: Some(1) },
+            FightAction::Points { kind: 128, actor: 1, target: 1, delta: 1, turns: None },
+            FightAction::Displace { kind: 5, actor: -2000, target: -2000, cell: CellId(241) },
+            FightAction::Displace { kind: 5, actor: 1, target: -2000, cell: CellId(200) },
+            FightAction::Displace { kind: 4, actor: 1, target: 1, cell: CellId(199) },
+            FightAction::Dodged { kind: 308, actor: 1, target: -2000, points: 2 },
+            FightAction::Dodged { kind: 309, actor: 1, target: -2000, points: 1 },
+            FightAction::Ap { target: 1, delta: -3 },
+            FightAction::Mp { target: 1, delta: -2 },
+        ];
+        for action in cases {
+            let (kind, text) = action.write();
+            assert_eq!(FightAction::read(kind, &text), Some(action.clone()), "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn a_heal_is_written_as_a_108_action_without_a_plus_sign() {
+        let (kind, text) = FightAction::Heal { source: 1, target: 1, amount: 6 }.write();
+        assert_eq!((kind, text), (108, vec!["1".to_owned(), "1,6".to_owned()]));
+        let read = FightAction::read(108, &["1".to_owned(), "1,+6".to_owned()]);
+        assert_eq!(read, Some(FightAction::Heal { source: 1, target: 1, amount: 6 }));
+    }
 }

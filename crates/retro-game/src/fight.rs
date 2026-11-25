@@ -245,6 +245,24 @@ impl FightState {
                         }
                     }
                 }
+                Some(FightAction::Points { kind, target, delta, .. }) => {
+                    if let Some(f) = self.fighters.get_mut(&target) {
+                        if matches!(kind, 127 | 128) {
+                            f.mp = (f.mp + delta).max(0);
+                        } else {
+                            f.ap = (f.ap + delta).max(0);
+                        }
+                    }
+                }
+                Some(FightAction::Displace { target, cell, .. }) => {
+                    self.put(target, i32::from(cell.0));
+                }
+                Some(FightAction::Dodged { .. }) => {}
+                Some(FightAction::Heal { target, amount, .. }) => {
+                    if let Some(f) = self.fighters.get_mut(&target) {
+                        f.life = (f.life + amount).min(f.max_life);
+                    }
+                }
                 Some(FightAction::Ap { target, delta }) => {
                     if let Some(f) = self.fighters.get_mut(&target) {
                         f.ap = (f.ap + delta).max(0);

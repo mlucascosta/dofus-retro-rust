@@ -109,7 +109,7 @@ pub mod effect {
 
 /// What worn items add to the sheet. The traits are in the order of the `As` groups: strength, vitality, wisdom,
 /// chance, agility, intelligence. The range is read but no sheet field carries it yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Bonus {
     pub life: i64,
     pub ap: i64,
@@ -118,6 +118,8 @@ pub struct Bonus {
     pub prospecting: i64,
     pub range: i64,
     pub traits: [i64; 6],
+    /// Every effect of the worn objects by id, for the fight formulas (`formulas::FightStats`).
+    pub stats: crate::formulas::FightStats,
 }
 
 impl Bonus {
@@ -125,7 +127,7 @@ impl Bonus {
     /// is the fourth field when it is not zero (a value already fixed), else the second one (the minimum of a roll).
     /// Effects that are not characteristics, and entries that do not read, add nothing.
     pub fn of_effects(text: &str) -> Self {
-        let mut bonus = Bonus::default();
+        let mut bonus = Bonus { stats: crate::formulas::FightStats::of_effects(text), ..Bonus::default() };
         for entry in text.split(',').filter(|e| !e.is_empty()) {
             let fields: Vec<&str> = entry.split('#').collect();
             let Some(id) = fields.first().and_then(|x| u32::from_str_radix(x, 16).ok()) else { continue };
@@ -173,6 +175,7 @@ impl std::ops::AddAssign for Bonus {
         for (mine, theirs) in self.traits.iter_mut().zip(other.traits) {
             *mine += theirs;
         }
+        self.stats += &other.stats;
     }
 }
 

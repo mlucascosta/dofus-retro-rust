@@ -16,6 +16,20 @@ use std::path::Path;
 
 /// Direct damage effects: neutral (100) and water, earth, air, fire (96 to 99).
 pub const DAMAGE_EFFECTS: [u32; 5] = [96, 97, 98, 99, 100];
+/// Life steal effects, in the order of [`DAMAGE_EFFECTS`] (91 water, 92 earth, 93 air, 94 fire, 95 neutral): the target
+/// loses the damage and the caster heals half of it.
+pub const STEAL_EFFECTS: [u32; 5] = [91, 92, 93, 94, 95];
+/// Heal effect: gives life to an ally of the caster (or to the caster) in range.
+pub const HEAL_EFFECT: u32 = 108;
+/// AP removal from an enemy (101), AP steal (84) and MP steal (77): the points the dodges do not keep (see fight.rs).
+pub const AP_REMOVAL: u32 = 101;
+pub const AP_STEAL: u32 = 84;
+pub const MP_STEAL: u32 = 77;
+/// Teleport of the caster to the spell's cell (4), push of the target away from the caster (5, the distance is the first
+/// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the reference).
+pub const TELEPORT_EFFECT: u32 = 4;
+pub const PUSH_EFFECT: u32 = 5;
+pub const PULL_EFFECT: u32 = 6;
 
 /// One effect of a spell level: its id and the two values of its range (the reference server's first two values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

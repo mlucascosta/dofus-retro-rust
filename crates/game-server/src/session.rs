@@ -1608,6 +1608,7 @@ fn hero_of(c: &Character, worn: &Bonus) -> Hero {
         ap,
         mp: START_MP + worn.mp,
         prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
+        stats: worn.stats.clone(),
     }
 }
 
@@ -2907,7 +2908,14 @@ mod tests {
         let none = Bonus::default();
         assert_eq!(
             hero_of(&c, &none),
-            Hero { life: 70, max_life: 70, ap: 6, mp: 3, prospecting: 100 },
+            Hero {
+                life: 70,
+                max_life: 70,
+                ap: 6,
+                mp: 3,
+                prospecting: 100,
+                stats: crate::formulas::FightStats::default()
+            },
             "level 5: 50 plus 5 per level above 1"
         );
         c.life = Some(20);
@@ -2916,7 +2924,14 @@ mod tests {
         c.life = None;
         assert_eq!(
             hero_of(&c, &none),
-            Hero { life: 545, max_life: 545, ap: 7, mp: 3, prospecting: 100 },
+            Hero {
+                life: 545,
+                max_life: 545,
+                ap: 7,
+                mp: 3,
+                prospecting: 100,
+                stats: crate::formulas::FightStats::default()
+            },
             "level 100: one more AP"
         );
     }

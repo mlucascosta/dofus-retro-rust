@@ -14,14 +14,16 @@
 //! cells; with `--spells` it takes the cost, range and damage of its level (spec 41 §4l); a monster hits for 5 life, costs no AP and moves with its MP; a fighter at 0 life
 //! is dead (`GTM ;1`, the reference action 103 was not found, so it is not sent).
 
+use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::Sheet;
 use crate::spells::{self, Effect, SpellTable, Starting};
-use retro_game::grid::Grid;
+use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::ServerMessage;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 /// Cells a team may be placed on, besides the one it starts from (our rule).
@@ -35,7 +37,7 @@ pub const KIND_MONSTERS: i32 = 4;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
 pub const FIRST_MONSTER_ID: i64 = -2000;
 /// The character's sheet for a fight: life now and at most, AP and MP of a turn (see `session`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hero {
     pub life: i64,
     pub max_life: i64,
@@ -43,6 +45,8 @@ pub struct Hero {
     pub mp: i64,
     /// Prospection: the base (`PROSPECTION`) plus what the worn objects give.
     pub prospecting: i64,
+    /// Characteristics, damage and resistances by effect id (what the worn objects give; see `formulas`).
+    pub stats: FightStats,
 }
 /// AP cost of a spell (our value).
 pub const SPELL_AP: i64 = 3;
@@ -75,6 +79,8 @@ pub struct Fighter {
     pub max_mp: i64,
     pub cell: i32,
     pub spells: Vec<(u32, u8)>,
+    /// Characteristics, damage and resistances by effect id, read by the formulas (`formulas::damage`).
+    pub stats: FightStats,
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -165,6 +171,17 @@ fn adjacent(grid: &Grid, a: i32, b: i32) -> bool {
     (0..8u8).any(|d| grid.neighbor(a, d, true) == b)
 }
 
+/// Whether a spell effect takes something from an enemy: life (the direct damage 96 to 100 and the life steal 91 to 95),
+/// AP (removal 101, steal 84), MP (steal 77), or moves it (push 5, pull 6).
+fn hits_enemy(effect: u32) -> bool {
+    spells::DAMAGE_EFFECTS.contains(&effect)
+        || spells::STEAL_EFFECTS.contains(&effect)
+        || matches!(
+            effect,
+            spells::AP_REMOVAL | spells::AP_STEAL | spells::MP_STEAL | spells::PUSH_EFFECT | spells::PULL_EFFECT
+        )
+}
+
 /// `GA<n>;<kind>;...` for a fight action.
 fn game(action: Option<u32>, fight_action: FightAction) -> ServerMessage {
     let (kind, fields) = fight_action.write();
@@ -209,6 +226,7 @@ impl Fight {
             max_mp: hero.mp,
             cell,
             spells: Vec::new(),
+            stats: hero.stats.clone(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -222,6 +240,7 @@ impl Fight {
                 max_mp: sheet.mp,
                 cell: team1[i],
                 spells: sheet.spells.clone(),
+                stats: FightStats::of_monster_resistances(&sheet.resistances),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -274,6 +293,7 @@ impl Fight {
             max_mp: stats.mp,
             cell,
             spells: Vec::new(),
+            stats: stats.stats.clone(),
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -585,11 +605,12 @@ impl Fight {
         out
     }
 
-    /// `GA300<spell>;<cell>` of the character in its turn: the cell must hold a living monster, the spell must be one the
-    /// character knows (`known`, its starting spells) with a level in `table`, the distance must be in its range and
-    /// the character must have its AP. Costs the AP; its first direct damage effect takes life, drawn between the
-    /// minimum and the maximum (see `spells::draw`). With an empty `table` (no spell folder), our values apply:
-    /// [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`], [`SPELL_DAMAGE`] life, and the spell is not checked.
+    /// `GA300<spell>;<cell>` of the character in its turn: the cell must hold a living fighter the spell can reach (an
+    /// enemy for damage and life steal, an ally or the character itself for a heal), the spell must be one the character
+    /// knows (`known`, its starting spells) with a level in `table`, the distance must be in its range and the character
+    /// must have its AP. Costs the AP, then applies the effects of the level in their order (see `apply_effect`). With an
+    /// empty `table` (no spell folder), our values apply: [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`],
+    /// [`SPELL_DAMAGE`] life, and the spell is not checked. A spell that mixes a heal with a hit is refused (our rule).
     pub fn cast(
         &mut self,
         hero: i64,
@@ -605,17 +626,30 @@ impl Fight {
         let me = hero;
         let my_cell = self.cell_of(me);
         let my_ap = self.fighters.iter().find(|f| f.id == me).map_or(0, |f| f.ap);
-        let target = self.fighters.iter().find(|f| f.team == 1 && f.life > 0 && f.cell == cell).map(|f| f.id);
-        let distance = grid.distance(my_cell, cell);
-        let Some(target) = target else { return refused() };
-        let (level, cost, range, damage) = if table.is_empty() {
+        let (level, cost, range, effects) = if table.is_empty() {
             let fixed = Effect { id: spells::DAMAGE_EFFECTS[4], min: SPELL_DAMAGE, max: SPELL_DAMAGE };
-            (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, Some(fixed))
+            (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, vec![fixed])
         } else {
             let Some(start) = known.iter().find(|k| k.spell == spell) else { return refused() };
             let Some(l) = table.level(spell, start.level) else { return refused() };
-            (start.level, l.ap, l.min_range..=l.max_range, l.damage())
+            (start.level, l.ap, l.min_range..=l.max_range, l.effects.clone())
         };
+        let heals = effects.iter().any(|e| e.id == spells::HEAL_EFFECT);
+        let hurts = effects.iter().any(|e| hits_enemy(e.id));
+        let teleports = effects.iter().any(|e| e.id == spells::TELEPORT_EFFECT);
+        // a teleport moves the caster alone, so it is not mixed with a heal or a hit (our rule)
+        if (heals && hurts) || (teleports && (heals || hurts)) {
+            return refused();
+        }
+        let my_team = if heals { 0 } else { 1 };
+        // a teleport needs no fighter on the cell: the caster is the target
+        let target = if teleports {
+            Some(me)
+        } else {
+            self.fighters.iter().find(|f| f.team == my_team && f.life > 0 && f.cell == cell).map(|f| f.id)
+        };
+        let distance = grid.distance(my_cell, cell);
+        let Some(target) = target else { return refused() };
         if my_ap < cost || !range.contains(&distance) {
             return refused();
         }
@@ -623,9 +657,10 @@ impl Fight {
             f.ap -= cost;
         }
         let n = self.next_action();
-        let dealt = damage.map(|e| spells::draw(e, (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n)));
-        if let (Some(v), Some(f)) = (dealt, self.fighter_mut(target)) {
-            f.life -= v;
+        let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+        let mut effect_messages = Vec::new();
+        for e in &effects {
+            effect_messages.extend(self.apply_effect(grid, me, target, cell, e, seed, n));
         }
         let cast = FightAction::SpellCast {
             caster: me,
@@ -636,13 +671,248 @@ impl Fight {
             critical: false,
         };
         let mut out = vec![ServerMessage::ActionStarted(me), game(Some(n), cast)];
-        if let Some(v) = dealt {
-            out.push(game(Some(n), FightAction::Life { source: me, target, delta: -v }));
-        }
+        out.extend(effect_messages);
         out.push(game(Some(n), FightAction::Ap { target: me, delta: -cost }));
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id: me });
         out
+    }
+
+    /// One effect of a spell cast by `caster` on `target`, with the messages it sends (in the reference's order). The
+    /// damage effects (96 to 100) take life; the life steal effects (91 to 95) take life and give the caster half of what
+    /// was taken, up to its maximum life (the damage is cut at the life the target had, the heal comes after it); the heal
+    /// (108) gives the target life up to its maximum. Other effects are not applied yet (spec 43), so they send nothing.
+    // seven arguments with the receiver: the grid, the caster, its target, the spell's cell, the effect, the seed of the
+    // draws and the number of the action; a struct would only rename them
+    #[allow(clippy::too_many_arguments)]
+    fn apply_effect(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        target: i64,
+        cell: i32,
+        e: &Effect,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let roll = spells::draw(*e, seed);
+        match e.id {
+            96..=100 => {
+                let v = self.hit(caster, target, e.id, roll);
+                vec![game(Some(n), FightAction::Life { source: caster, target, delta: -v })]
+            }
+            91..=95 => {
+                let life = self.fighters.iter().find(|f| f.id == target).map_or(0, |f| f.life).max(0);
+                let v = self.hit(caster, target, e.id, roll).min(life);
+                let heal = self.heal_target(caster, v / 2);
+                vec![
+                    game(Some(n), FightAction::Life { source: caster, target, delta: -v }),
+                    game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }),
+                ]
+            }
+            spells::TELEPORT_EFFECT => self.teleport(grid, caster, cell, n),
+            spells::PUSH_EFFECT => self.displace_target(grid, caster, target, e.min, false, n),
+            spells::PULL_EFFECT => self.displace_target(grid, caster, target, e.min, true, n),
+            spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false),
+            spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false),
+            spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true),
+            spells::HEAL_EFFECT => {
+                let stats = self.fighters.iter().find(|f| f.id == caster).map(|f| f.stats.clone()).unwrap_or_default();
+                let healed = self.heal_target(target, formulas::heal(roll, &stats));
+                vec![game(Some(n), FightAction::Heal { source: caster, target, amount: healed })]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Teleport (4) of the caster to `cell`, when the cell is walkable in the fight and no living fighter holds it (the
+    /// reference does nothing else when it is not: the AP is still spent). Sends `GA;4`.
+    fn teleport(&mut self, grid: &Grid, caster: i64, cell: i32, n: u32) -> Vec<ServerMessage> {
+        let free = grid.walkable(cell, true) && !self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
+        if !free {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(caster) {
+            f.cell = cell;
+        }
+        vec![game(Some(n), FightAction::Displace { kind: 4, actor: caster, target: caster, cell: CellId(cell as u16) })]
+    }
+
+    /// The diagonal direction of the fight grid that points from `from` towards `to`: the one whose step best follows
+    /// the vector between them. Ours; the reference's direction between two cells is not read yet (spec 43, doubts).
+    fn diagonal_towards(grid: &Grid, from: i32, to: i32) -> Option<u8> {
+        let (fx, fy) = grid.center(from);
+        let (tx, ty) = grid.center(to);
+        let (vx, vy) = (tx - fx, ty - fy);
+        let score = |d: u8| {
+            let (x, y) = grid.center(grid.neighbor(from, d, true));
+            (x - fx) * vx + (y - fy) * vy
+        };
+        [1u8, 3, 5, 7]
+            .into_iter()
+            .filter(|&d| grid.neighbor(from, d, true) >= 0)
+            .max_by(|&a, &b| score(a).partial_cmp(&score(b)).unwrap_or(Ordering::Equal))
+    }
+
+    /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
+    /// is not walkable in the fight or that a living fighter holds (the reference's `newCaseAfterPush`, without traps).
+    fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {
+        let mut at = start;
+        for _ in 0..steps.max(0) {
+            let next = grid.neighbor(at, dir, true);
+            if next < 0 || !grid.walkable(next, true) || self.fighters.iter().any(|f| f.life > 0 && f.cell == next) {
+                break;
+            }
+            at = next;
+        }
+        at
+    }
+
+    /// Push (5) or pull (6) of `target`, `steps` cells: away from the caster, or towards it when `pull`. The target moves
+    /// to the cell it reaches (no message when it cannot move). The message is `GA;5` from the target (push) or from the
+    /// caster (pull), as the reference sends it. The origin is the caster's cell (the target stands on the spell's cell).
+    fn displace_target(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        target: i64,
+        steps: i64,
+        pull: bool,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let origin = self.cell_of(caster);
+        let from = self.cell_of(target);
+        let Some(mut dir) = Self::diagonal_towards(grid, origin, from) else { return Vec::new() };
+        if pull {
+            dir = grid::opposite(dir);
+        }
+        let to = self.slide(grid, from, dir, steps);
+        if to == from {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            f.cell = to;
+        }
+        let actor = if pull { caster } else { target };
+        vec![game(Some(n), FightAction::Displace { kind: 5, actor, target, cell: CellId(to as u16) })]
+    }
+
+    /// Points of AP (or MP when `mp`) that `target` keeps against `value` points of a spell of `caster`: the reference's
+    /// `getPointsLost` (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The
+    /// target never loses more than it has.
+    fn points_taken(&self, caster: i64, target: i64, value: i64, mp: bool, seed: u64) -> i64 {
+        let (Some(c), Some(t)) =
+            (self.fighters.iter().find(|f| f.id == caster), self.fighters.iter().find(|f| f.id == target))
+        else {
+            return 0;
+        };
+        let (dodge, left, max) =
+            if mp { (formulas::id::DODGE_MP, t.mp, t.max_mp) } else { (formulas::id::DODGE_AP, t.ap, t.max_ap) };
+        let mut index = 0;
+        let lost = formulas::points_lost(value, left, max, c.stats.get(dodge), t.stats.get(dodge), || {
+            index += 1;
+            (roll(seed, index) % 101) as i64
+        });
+        lost.clamp(0, left.max(0))
+    }
+
+    /// Sets the AP (or MP) of the fighter `id` down by `amount` (never below 0).
+    fn take_points(&mut self, id: i64, mp: bool, amount: i64) {
+        if let Some(f) = self.fighter_mut(id) {
+            if mp {
+                f.mp = (f.mp - amount).max(0);
+            } else {
+                f.ap = (f.ap - amount).max(0);
+            }
+        }
+    }
+
+    /// Gives `amount` AP (or MP when `mp`) to the fighter `id`.
+    fn give_points(&mut self, id: i64, mp: bool, amount: i64) {
+        if let Some(f) = self.fighter_mut(id) {
+            if mp {
+                f.mp += amount;
+            } else {
+                f.ap += amount;
+            }
+        }
+    }
+
+    /// AP removal (101) of a spell: `target` loses the points the draw gives that its dodge does not keep. The points
+    /// lost are sent as the target's own action (`GA;101`), and the points that were dodged as `GA;308` (the caster's).
+    fn remove_points(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        seed: u64,
+        n: u32,
+        mp: bool,
+    ) -> Vec<ServerMessage> {
+        let lost = self.points_taken(caster, target, value, mp, seed);
+        let mut out = Vec::new();
+        if value > lost {
+            out.push(game(Some(n), FightAction::Dodged { kind: 308, actor: caster, target, points: value - lost }));
+        }
+        if lost > 0 {
+            self.take_points(target, mp, lost);
+            out.push(game(
+                Some(n),
+                FightAction::Points { kind: 101, actor: target, target, delta: -lost, turns: None },
+            ));
+        }
+        out
+    }
+
+    /// AP steal (84) and MP steal (77) of a spell: the target loses the points as in [`Fight::remove_points`] (`GA;101`
+    /// or `GA;127`, sent as the caster's action with a duration of 1, ours: the table has no duration), and the caster
+    /// gets the same points (`GA;111` or `GA;128`, ours: the reference sends no message for this gain). The dodged
+    /// points are `GA;308` (AP) or `GA;309` (MP) from the caster.
+    fn steal_points(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        seed: u64,
+        n: u32,
+        mp: bool,
+    ) -> Vec<ServerMessage> {
+        let lost = self.points_taken(caster, target, value, mp, seed);
+        let mut out = Vec::new();
+        let dodged_kind = if mp { 309 } else { 308 };
+        if value > lost {
+            out.push(game(
+                Some(n),
+                FightAction::Dodged { kind: dodged_kind, actor: caster, target, points: value - lost },
+            ));
+        }
+        if lost > 0 {
+            let (loss_kind, gain_kind) = if mp { (127, 128) } else { (101, 111) };
+            self.take_points(target, mp, lost);
+            out.push(game(
+                Some(n),
+                FightAction::Points { kind: loss_kind, actor: caster, target, delta: -lost, turns: Some(1) },
+            ));
+            self.give_points(caster, mp, lost);
+            out.push(game(
+                Some(n),
+                FightAction::Points { kind: gain_kind, actor: caster, target: caster, delta: lost, turns: None },
+            ));
+        }
+        out
+    }
+
+    /// Gives `amount` life to the fighter `id`, up to its maximum life, and returns what it got (0 when less than 1 is
+    /// due: the reference sends no heal below 1). Used by the heal spell (108).
+    fn heal_target(&mut self, id: i64, amount: i64) -> i64 {
+        let Some(f) = self.fighter_mut(id) else { return 0 };
+        let missing = (f.max_life - f.life).max(0);
+        let healed = amount.min(missing);
+        if healed < 1 {
+            return 0;
+        }
+        f.life += healed;
+        healed
     }
 
     /// Plays the turns after the one that just ended: the next living fighter gets its AP and MP back and its turn starts;
@@ -672,6 +942,32 @@ impl Fight {
             }
             out.push(ServerMessage::TurnFinished(id));
         }
+    }
+
+    /// Applies a direct damage `roll` of effect `effect` from `caster` to `target` through `formulas::damage` (the
+    /// caster's characteristics and damage, the target's resistances; characters are team 0) and returns the life
+    /// taken. A character hit also loses a tenth of the damage from its maximum life (`formulas::erosion`).
+    fn hit(&mut self, caster: i64, target: i64, effect: u32, roll: i64) -> i64 {
+        let element =
+            Element::of_damage_effect(effect).or_else(|| Element::of_steal_effect(effect)).unwrap_or(Element::Neutral);
+        let Some(from) = self.fighters.iter().find(|f| f.id == caster) else { return 0 };
+        let Some(to) = self.fighters.iter().find(|f| f.id == target) else { return 0 };
+        let to_character = to.team == 0;
+        let v = formulas::damage(
+            roll,
+            element,
+            &from.stats,
+            from.team == 0,
+            &Target { stats: &to.stats, is_character: to_character },
+        );
+        if let Some(f) = self.fighter_mut(target) {
+            f.life -= v;
+            if to_character {
+                f.max_life -= formulas::erosion(v);
+                f.life = f.life.min(f.max_life);
+            }
+        }
+        v
     }
 
     /// The spell a monster of the fight plays: the first spell of its grade that deals direct damage, that the table
@@ -707,10 +1003,8 @@ impl Fight {
                 if let Some(f) = self.fighter_mut(id) {
                     f.ap -= s.ap;
                 }
-                let v = spells::draw(s.damage, (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
-                if let Some(f) = self.fighter_mut(me) {
-                    f.life -= v;
-                }
+                let roll = spells::draw(s.damage, (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
+                let v = self.hit(id, me, s.damage.id, roll);
                 let cast_action = FightAction::SpellCast {
                     caster: id,
                     spell: s.spell,
@@ -962,7 +1256,7 @@ mod tests {
 
     /// The character of the tests: 50 life, 6 AP and 3 MP.
     fn hero() -> Hero {
-        Hero { life: 50, max_life: 50, ap: 6, mp: 3, prospecting: 100 }
+        Hero { life: 50, max_life: 50, ap: 6, mp: 3, prospecting: 100, stats: FightStats::default() }
     }
 
     /// A started fight of the character (id 1, cell 200) against two monsters, its turn first.
@@ -1311,7 +1605,7 @@ mod tests {
 
     #[test]
     fn the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn() {
-        let worn = Hero { life: 50, max_life: 50, ap: 9, mp: 5, prospecting: 100 };
+        let worn = Hero { life: 50, max_life: 50, ap: 9, mp: 5, prospecting: 100, stats: FightStats::default() };
         let fight = Fight::new(&grid(), 1, 200, 150, worn, &members(), &cells()).unwrap();
         let me = fight.fighters.iter().find(|f| f.id == 1).unwrap();
         assert_eq!((me.max_ap, me.max_mp), (9, 5), "the turn starts with the sheet's AP and MP");
@@ -1343,5 +1637,249 @@ mod tests {
         assert!(fight.gain(1, 1).xp < near, "a far level in the group shares less");
         set_life(&mut fight, 1, 0);
         assert_eq!(fight.gain(1, 1), Gain::default());
+    }
+
+    #[test]
+    fn a_life_steal_takes_the_damage_and_gives_the_caster_half_of_it() {
+        // steal of 10 water: the monster loses 10, the character (missing 20 of 50) gets 5 back
+        let table = SpellTable::parse("7:1:2:1:1:0:91,10,10\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        set_life(&mut fight, 1, 30);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 40);
+        assert_eq!(life_of(&fight, 1), 35);
+        // the damage is sent first, then the heal, as an action of the target (the reference's order)
+        let hit = game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 });
+        let heal = game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: 5 });
+        let at = out.iter().position(|m| *m == hit).expect("the damage is sent");
+        assert_eq!(out[at + 1], heal);
+    }
+
+    #[test]
+    fn a_life_steal_is_cut_at_the_life_the_target_had_and_heals_no_more_than_the_missing_life() {
+        let table = SpellTable::parse("7:1:2:1:1:0:95,10,10\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        // the monster has 3 life: the damage shown is 3 and the character heals half of that
+        set_life(&mut fight, MONSTER, 3);
+        set_life(&mut fight, 1, 49);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert!(out.contains(&game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -3 })));
+        assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: 1 })));
+        assert_eq!(life_of(&fight, 1), 50);
+
+        // a fresh fight: the character misses 1 life, so a steal of 10 with the monster at 50 heals only that 1
+        let (g, mut fight) = started();
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        set_life(&mut fight, 1, 49);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert!(out
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameAction { kind: 100, fields, .. } if fields[1] == "1,+1")));
+        assert_eq!(life_of(&fight, 1), 50);
+        assert_eq!(life_of(&fight, MONSTER), 40);
+    }
+
+    #[test]
+    fn a_heal_gives_an_ally_or_the_character_life_up_to_its_maximum() {
+        // heal of 6 at a distance of 0 (the character's own cell), no intelligence: 6 life
+        let table = SpellTable::parse("7:1:2:0:1:0:108,6,6\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        set_life(&mut fight, 1, 30);
+        let out = fight.cast(1, &g, 7, 200, &table, &known);
+        assert_eq!(life_of(&fight, 1), 36);
+        assert!(out.contains(&game(Some(1), FightAction::Heal { source: 1, target: 1, amount: 6 })));
+        // a fresh fight with 2 missing: the heal is cut at the maximum
+        let (g, mut fight) = started();
+        set_life(&mut fight, 1, 48);
+        let out = fight.cast(1, &g, 7, 200, &table, &known);
+        assert_eq!(life_of(&fight, 1), 50);
+        assert!(out.contains(&game(Some(1), FightAction::Heal { source: 1, target: 1, amount: 2 })));
+        let (g, mut fight) = started();
+        // a heal does not reach a monster: its cell is refused
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let refused_out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(refused_out, refused());
+    }
+
+    #[test]
+    fn a_spell_that_mixes_a_heal_with_a_hit_is_refused() {
+        let table = SpellTable::parse("7:1:2:0:1:0:108,6,6|96,4,4\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        set_life(&mut fight, 1, 30);
+        assert_eq!(fight.cast(1, &g, 7, 200, &table, &known), refused());
+        assert_eq!(life_of(&fight, 1), 30);
+        assert_eq!(fight.fighters[0].ap, 6);
+    }
+
+    /// The AP the fighter `id` has (the test reads it from the fight).
+    fn ap_of(fight: &Fight, id: i64) -> i64 {
+        fight.fighters.iter().find(|f| f.id == id).unwrap().ap
+    }
+
+    fn mp_of(fight: &Fight, id: i64) -> i64 {
+        fight.fighters.iter().find(|f| f.id == id).unwrap().mp
+    }
+
+    #[test]
+    fn an_ap_steal_moves_the_points_the_target_loses_to_the_character() {
+        // steal of 3 AP: whatever the draw takes from the monster (6 AP), the character gets back in its turn, so the
+        // AP of both add up to what they had minus the 2 AP of the spell
+        let table = SpellTable::parse("7:1:2:1:1:0:84,3,3\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        let lost = 6 - ap_of(&fight, MONSTER);
+        assert!((0..=3).contains(&lost), "the monster loses at most the 3 points of the spell");
+        assert_eq!(ap_of(&fight, 1) + ap_of(&fight, MONSTER), 6 + 6 - 2);
+        assert_eq!(ap_of(&fight, 1), 6 - 2 + lost);
+        if lost > 0 {
+            let loss = game(
+                Some(1),
+                FightAction::Points { kind: 101, actor: 1, target: MONSTER, delta: -lost, turns: Some(1) },
+            );
+            let gain = game(Some(1), FightAction::Points { kind: 111, actor: 1, target: 1, delta: lost, turns: None });
+            assert!(out.contains(&loss) && out.contains(&gain));
+        }
+    }
+
+    #[test]
+    fn a_target_with_no_ap_loses_none_and_the_spell_says_what_was_dodged() {
+        let table = SpellTable::parse("7:1:2:1:1:0:84,3,3\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ap = 0;
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(ap_of(&fight, MONSTER), 0);
+        assert_eq!(ap_of(&fight, 1), 6 - 2);
+        assert!(out.contains(&game(Some(1), FightAction::Dodged { kind: 308, actor: 1, target: MONSTER, points: 3 })));
+    }
+
+    #[test]
+    fn an_mp_steal_moves_the_points_the_target_loses_to_the_character() {
+        let table = SpellTable::parse("7:1:2:1:1:0:77,2,2\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        let lost = 3 - mp_of(&fight, MONSTER);
+        assert!((0..=2).contains(&lost));
+        assert_eq!(mp_of(&fight, 1) + mp_of(&fight, MONSTER), 3 + 3);
+        assert_eq!(mp_of(&fight, 1), 3 + lost);
+        assert_eq!(ap_of(&fight, 1), 6 - 2, "an MP steal costs AP only once");
+        if lost > 0 {
+            let loss = game(
+                Some(1),
+                FightAction::Points { kind: 127, actor: 1, target: MONSTER, delta: -lost, turns: Some(1) },
+            );
+            assert!(out.contains(&loss));
+        }
+    }
+
+    #[test]
+    fn an_ap_removal_takes_points_from_the_target_only_and_the_character_keeps_its_ap() {
+        let table = SpellTable::parse("7:1:2:1:1:0:101,2,2\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        let lost = 6 - ap_of(&fight, MONSTER);
+        assert!((0..=2).contains(&lost));
+        assert_eq!(ap_of(&fight, 1), 6 - 2);
+        if lost > 0 {
+            assert!(out.contains(&game(
+                Some(1),
+                FightAction::Points { kind: 101, actor: MONSTER, target: MONSTER, delta: -lost, turns: None }
+            )));
+        }
+    }
+
+    /// The cell next to `from` in the direction `d` of the fight grid (the test grid has no walls).
+    fn step(g: &Grid, from: i32, d: u8) -> i32 {
+        g.neighbor(from, d, true)
+    }
+
+    #[test]
+    fn a_push_moves_the_target_one_cell_away_from_the_caster() {
+        // the caster is on 200 and the monster on the cell next to it (direction 1): the push takes it one more cell
+        let table = SpellTable::parse("7:1:2:1:1:0:5,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let far = step(&g, c1, 1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(fight.cell_of(MONSTER), far);
+        assert!(out.contains(&game(
+            Some(1),
+            FightAction::Displace { kind: 5, actor: MONSTER, target: MONSTER, cell: CellId(far as u16) }
+        )));
+    }
+
+    #[test]
+    fn a_push_into_a_fighter_or_a_wall_does_not_move_the_target_and_sends_nothing() {
+        let table = SpellTable::parse("7:1:2:1:1:0:5,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        // the other monster stands on the cell behind: nothing moves
+        set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(fight.cell_of(MONSTER), c1);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
+    }
+
+    #[test]
+    fn a_pull_moves_the_target_one_cell_towards_the_caster() {
+        // the monster is two cells away (on the cell 2 steps from 200): the pull brings it next to the caster
+        let table = SpellTable::parse("7:1:2:1:2:0:6,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let near = next_to(&g, 200);
+        let c2 = step(&g, near, 1);
+        set_cell(&mut fight, MONSTER, c2);
+        let out = fight.cast(1, &g, 7, c2, &table, &known);
+        assert_eq!(fight.cell_of(MONSTER), near);
+        assert!(out.contains(&game(
+            Some(1),
+            FightAction::Displace { kind: 5, actor: 1, target: MONSTER, cell: CellId(near as u16) }
+        )));
+    }
+
+    #[test]
+    fn a_teleport_moves_the_caster_to_the_cell_and_a_mix_with_a_hit_is_refused() {
+        let table = SpellTable::parse("7:1:2:1:3:0:4,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let near = next_to(&g, 200);
+        let c2 = step(&g, near, 1);
+        // a teleport needs no fighter on the cell: it goes to the empty cell 2 steps away
+        let out = fight.cast(1, &g, 7, c2, &table, &known);
+        assert_eq!(fight.cell_of(1), c2);
+        assert_eq!(ap_of(&fight, 1), 6 - 2);
+        assert!(out
+            .contains(&game(Some(1), FightAction::Displace { kind: 4, actor: 1, target: 1, cell: CellId(c2 as u16) })));
+
+        let mixed = SpellTable::parse("7:1:2:1:3:0:4,1,1|96,1,1\n").unwrap();
+        let (g, mut fight) = started();
+        assert_eq!(fight.cast(1, &g, 7, c2, &mixed, &known), refused());
+        assert_eq!(fight.cell_of(1), 200);
     }
 }

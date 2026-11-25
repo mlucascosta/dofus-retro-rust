@@ -11,6 +11,7 @@ pub mod dialogs;
 pub mod experience;
 pub mod fight;
 pub mod fights;
+pub mod formulas;
 pub mod inventories;
 pub mod items;
 pub mod maps;
