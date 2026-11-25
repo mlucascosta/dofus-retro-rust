@@ -1294,8 +1294,66 @@ Veja a §43 (`43-efeitos-de-feitico.md`, seção "Armadilhas e glifos") para a c
 4. Conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`.
 5. Achar o disparo da armadilha na movimentação de  (`onTrapped` é chamado de algum lugar) e o  restante.
 
+## 43. `getNearestCellAroundGA` portada (rodada 6, volta 1)
+
+Localização confirmada: `servidor-java/game/org/the reference/locos/common/, assinatura na linha 962, corpo até a linha 980. Lida por janelas nesta volta: 938-995, 1-240, 240-380, 380-472, 472-600, 600-720, 720-860, 860-900, 901-1030, 1030-1112, 1112-1399 (parcial; ver pendências).
+
+Corpo, em palavras nossas: começa com `dist = 1000` e `cellID = startCell`; `forbidens` nulo vira lista vazia. Percorre as oito direções `a` a `h`, nessa ordem, com `GetCaseIDFromDirection(startCell, d, map, true)`. Uma casa `c` só vale se: existe; `dis < dist`, onde `dis` é a distância de `endCell` até `c`; é andável em luta; não tem lutador; e não está em `forbidens`. Quando vale, guarda `dist` e `cellID`. No fim devolve -1 se `cellID == startCell`, senão `cellID`. Não há sorteio: empate fica com a primeira direção da ordem a-h, porque a comparação é estrita.
+
+Tradução nossa: `Fight::nearest_cell_around_ga` em `fight.rs`, com a grade passada por parâmetro (como `nearest_foe`). Usa `Grid::neighbor(c, d, true)` com `d` = índice da letra (a=0 ... h=7), que já devolve -1 para as direções pares em luta (as letras a, c, e, g), e `Grid::walkable(c, true)`. Forbidens vira fatia de ids de casa.
+
+Diferença deliberada: a referência tira o morto da casa; nós guardamos o lutador com `life` zero na lista, então a casa só conta como ocupada com vida acima de zero. Igual ao que `nearest_foe` já faz.
+
+Pendências desta seção:
+1. `getEnemyFighterArround` (chamado na linha ~225 de , dentro da função que confere cada passo do caminho em luta, com a chamada `getEnemyFighterArround(lastPos, map, fight, true)`; §23 diz que o Chafer também usa): não localizada. A busca por texto do CI não indexa esse ref. Ficaram trechos sem leitura (512-540, 916-938, 1045-1100, 1192-1200). Enquanto não achar, nada é portado dele. A nota "primeiro inimigo vivo ao redor, por id" da linha 500 não corresponde a nenhuma função Rust que encontramos (`nearest_foe` ordena por distância); a nota fica como está até a leitura.
+2. Nenhum caller do `nearest_cell_around_ga` existe ainda (`moveautourIfPossible` do Chafer, §21/§25), então ele entra com `#[allow(dead_code)]` e testes de luta.
+
+## 44. `getNearestFriend` (aliado mais próximo, com regra de invocação) (rodada 6, volta 2)
+
+Lido em `servidor-java/game/org/the reference/locos/fight/ia/util/, linhas 1217-1236 (uma janela de 42 linhas). A regra:
+- conta o `f` se: não está morto; `f` não é invocação, ou quem pede é invocação; `f` não está oculto; `f` não é quem pede; e `f` tem o mesmo `getTeam()` de quem pede;
+- a distância é a de `PathFinding.getDistanceBetween`; o primeiro de menor distância vence (comparação estrita, `d < dist`), então o empate fica com quem vem antes na lista `fight.getFighters(3)`.
+
+Diferença para `getNearestFriendNoInvok` (§13, nosso `nearest_friend_no_summon`): aquele sempre exclui invocação; este só exclui invocação quando quem pede não é invocação. Por isso o nosso `nearest_friend_no_summon` fica como está (é o certo para o Lapino) e a regra nova entra em outra função.
+
+Tradução nossa: `Fight::nearest_friend` em `fight.rs`, com `summoner.is_some()` como "é invocação", `life > 0` como "não está morto", `team` como `getTeam()`. Não há lutador oculto no nosso jogo, então essa condição não entra. Empate: a referência usa a ordem de `getFighters(3)`; a nossa ordem é a do vetor `fighters`, e não sabemos se as duas batem. Por isso o empate mantém o primeiro do vetor, e a nota fica pendente (abaixo).
+
+Pendências:
+1. A ordem de `fight.getFighters(3)` contra a do nosso vetor `fighters`: só afeta empate. Não confirmado.
+2. Nenhum caller ainda: o Chafer (IA 100) entra depois, com `#[allow(dead_code)]`.
+
+## 45. Chafer (IA 100): lido inteiro, sem código (rodada 6, volta 3)
+
+Lido: `servidor-java/game/org/the reference/locos/fight/ia/type/invocations/, linhas 1-118 em três janelas. O código não entra nesta volta porque os pedaços que ele chama não existem no nosso lado. A ordem da lógica, na referência:
+
+- Construtor: se o template do mob é 1108, `flag = -1`; senão `flag = 0`.
+- `apply()`, só se `!stop`, `canPlay()` e `count > 0`. `friend` = `getNearestFriend` (§44); `enemy` = `getNearestEnnemy(..., true)`. Se não há alvo: com `friend` não nulo e `Formulas.getRandomValue(1, 3) == 1` (uma chance em três), o alvo é `friend`; senão é `enemy`.
+- Sem alvo: `moveFarIfPossible` dá o tempo.
+- Com alvo, pela `flag`:
+  - `-1`: `getBuffSpell(fight, fighter, fighter)`; se há magia, `canLaunchSpell` na própria casa e `tryCastSpell` devolve 0, tempo 1500.
+  - `0`: guarda a casa. Se `getEnemyFighterArround(casa, map, fight, true)` acha inimigo, `moveautourIfPossible` e tempo 1500. Senão, se `moveNearIfPossible` anda, tempo 1500. Senão, se não saiu da casa, tempo 0 e, se `friend` existe e `getDistanceBetweenTwoCase(casa, friend)` passa de 1, o alvo vira `enemy`, `count = 4` e `flag = -1`.
+  - `1`, `2`, `3`: `getBestSpellForTargetDopeul` com a lista das magias do mob. Se a magia existe e `tryCastSpell` devolve 0: se `getMaxLaunchByTarget() == 1`, lista `getEnemyFighterArround(casa, map, fight, false)`, tira o alvo da lista se estiver nela, e sorteia um dos restantes como alvo (uniforme); se a lista está vazia, o alvo vira `friend` quando era `enemy`, senão `enemy`. Depois `count = 4`, `flag = -1`. Se o limite por alvo não é 1: `count = 4`, `flag = -1`, alvo nulo, tempo 1000. Se a magia não sai e `moveNearIfPossible` anda, tempo 2000; senão `stop = true`, tempo 1000.
+- Depois do `switch`: `flag++`. Com PA e PM zerados, `stop = true`, tempo 1000. Por fim `addNext(decrementCount, time)`.
+
+Dois pontos para o porte, com a regra de não inventar:
+1. Estado morto: depois da fase 3, `flag` passa de 3 e chega a 4. Nenhum `case` pega 4, então a IA só faz `flag++` e desconta `count` a cada turno. Esse caminho também sai quando `moveNearIfPossible` anda (fase 1-3 sem cast), porque nesse ramo `flag` não volta a -1. Vale copiar assim, com nota.
+2. Na fase 0 a comparação de distância usa `getDistanceBetweenTwoCase`, não `getDistanceBetween` (§44 usa o segundo). Não confirmamos se os dois dão o mesmo número para casas vizinhas; copiar o que está lido.
+
+Bloqueios (cada um sem código hoje):
+- `getEnemyFighterArround(casa, map, fight, bool)`: não localizado (§43, pendência 1). Aparece nas fases 0 e 1-3, nas duas formas (`true` e `false`).
+- `moveautourIfPossible` (depende do item anterior e de `getNearestCellAroundGA`, já portada em §43).
+- `moveFarIfPossible`: não portado.
+- `getBestSpellForTargetDopeul` (§39): não portado.
+- `getBuffSpell` ( 894-922): lido só em parte.
+- `getMaxLaunchByTarget`: nosso `per_target` (`spells.rs`, campo lido de `feiticos-alvos.txt`) é o candidato. Não confirmado que é o mesmo número da referência; o `fight.rs` já o usa como limite por alvo (linha ~949). Fica pendente confirmar o mapeamento.
+
+**Jet da cura (item 4, §42): não trocado, pendente pelo dado.** Nesta volta conferimos o que temos: `spells.rs` lê o sexto campo do efeito como `Dice` (`Dice::parse`, `draw` pela semente); `middle_jet` (fórmula de §38) existe. O dado gerado (`feiticos.txt`, com a linha de cada feitiço) não está neste repositório nem no disco desta sessão; o gerador é externo. Os testes de luta (`fight.rs` 3337, 3391, 4100, 4153, 4173, 4888) usam `108,10,10,0,100,0d0+0`, e só o teste de 4734 usa dado com jet (`1d1+5`). Ou seja, o `0d0+0` que temos vem de fixture. Trocar `heal_influence` para `100 × middle_jet` com o dado atual zera a influência de toda cura e, com ela, `best_heal` (que exige influência acima de zero). Por isso a troca fica pendente até conferir o jet real do efeito 108 no `feiticos.txt` gerado.
+
 ## Para a próxima rodada
 
+- Rodada 6, volta 3 (25/11, tarde): Chafer lido inteiro (§45), sem código; jet da cura pendente pelo dado (§45). Bloqueado por `getEnemyFighterArround`, `moveFarIfPossible`, `getBestSpellForTargetDopeul` e `getBuffSpell` (inteiro).
+- Rodada 6, volta 2 (25/11, tarde): `Fight::nearest_friend` (§44), a regra de invocação do `getNearestFriend`, com teste de luta. Nota de processo: o código desta volta foi escrito antes desta seção; a seção foi escrita antes do commit, mas não antes do código.
+- Rodada 6, volta 1 (25/11, tarde): `getNearestCellAroundGA` lida e portada (§43), com testes de luta. `getEnemyFighterArround` continua não localizado.
 - Rodada 5 (25/11, tarde), feito: volta 1, alcance 0 da IA 2 e da IA 3 pela casa do monstro (§41, 42832d7, 3 testes); volta 2, leitura do Chafer, do jet da cura e das armadilhas (§42 e §43, sem código). Testes: 604.
 - Próximos passos, na ordem: (1) achar `getEnemyFighterArround` e `getNearestCellAroundGA` em `common/ (janelas 720-1000 e 1030-1399); (2) achar `canCastSpell1` em  (fora das janelas de §41 e §42); (3) só então portar o Chafer (§39, §42); (4) conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`; (5) o disparo da armadilha em  (§43).
 
@@ -1349,3 +1407,10 @@ for achada, o comportamento fica de fora e o item vai para as pendências. Confe
 Pendências desta revisão: o gerador exportar os campos `c1..c5` e `i1..i4` (a leitura já existe); regra de célula do
 teletransporte e da invocação (181); bits de alvo não lidos; laço de ações das IAs 2 e 3. A escolha de magia e de célula
 do monstro continua nossa (a IA aplica a magia pela regra de alvos).
+
+Atualização da rodada 6 (25/11, tarde), nesta revisão:
+- Nenhuma escolha nossa foi desligada nesta rodada. `getNearestCellAroundGA` (§43) e `nearest_friend` (§44) são regras lidas da referência, sem sorteio novo.
+- A linha "1900 e 2836" (influência de cura) segue pendente, pelo dado gerado (§45).
+- A linha "primeiro inimigo vivo ao redor" (linha 500, `getEnemyFighterArround`) segue sem leitura: a função não foi localizada (§43, pendência 1).
+
+Busca de `getEnemyFighterArround` (rodada 6, volta 4, só leitura): o  (1399 linhas) foi lido quase inteiro por janelas (faltam só trechos de poucas linhas entre 1-1399, sem declaração nova). Nenhuma declaração tem esse nome, e a chamada da linha ~225 e a do Chafer usam a forma `PathFinding.getEnemyFighterArround(casa, map, fight, bool)`. A pasta `common/` do `original` tem só `ConditionParser`, `CryptManager`, `Formulas`, `PathFinding`, `SocketManager`;  é o próximo lugar a conferir. A busca por texto do CI não indexa este ref. Próximo passo: ler  por janelas procurando o nome; se não aparecer, a função pode ter sido perdida na original, e então fica registrada como ausente, sem porte.

@@ -1829,6 +1829,33 @@ impl Fight {
         foes.into_iter().map(|(_, foe)| foe).collect()
     }
 
+    /// The cell next to `start` nearest to `end` (`getNearestCellAroundGA`, spec 44 §43). It tries the eight directions
+    /// a to h in that order and keeps a strictly nearer cell that is walkable in fight, has no living fighter and is not
+    /// in `forbidden`; ties keep the first direction. Returns -1 when no neighbour beats `start`.
+    /// Ours: a dead fighter does not block the cell (the reference removes it from the cell).
+    #[allow(dead_code)] // the first caller is moveautourIfPossible (spec 44 §25); the tests use it now
+    fn nearest_cell_around_ga(&self, grid: &Grid, start: i32, end: i32, forbidden: &[i32]) -> i32 {
+        let mut best = 1000;
+        let mut cell_id = start;
+        for d in 0..8u8 {
+            let c = grid.neighbor(start, d, true);
+            if c < 0 {
+                continue;
+            }
+            let dis = grid.distance(end, c);
+            let occupied = self.fighters.iter().any(|f| f.cell == c && f.life > 0);
+            if dis < best && grid.walkable(c, true) && !occupied && !forbidden.contains(&c) {
+                best = dis;
+                cell_id = c;
+            }
+        }
+        if cell_id == start {
+            -1
+        } else {
+            cell_id
+        }
+    }
+
     /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (`getNearestFriendNoInvok`,
     /// spec 44 §13). Ours: a summon is a fighter with a summoner; ties go to the smaller id, as in `nearest_foe`.
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
@@ -1840,6 +1867,27 @@ impl Fight {
             .filter(|f| f.id != id && f.team == team && f.life > 0 && f.summoner.is_none())
             .min_by_key(|f| (grid.distance(cell, f.cell), f.id))
             .map(|f| f.id)
+    }
+
+    /// The living ally nearest to fighter `id` as `getNearestFriend` counts it (spec 44 §41): a summon counts only when
+    /// the fighter itself is a summon. Ours: the reference's hidden-fighter test is skipped, since our fights have no
+    /// hidden fighters; ties keep the first fighter of the list, as the reference's strict `<` does.
+    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §39, §41); the tests use it now
+    fn nearest_friend(&self, grid: &Grid, id: i64) -> Option<i64> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (team, cell, requester_is_summon) = (me.team, me.cell, me.summoner.is_some());
+        let mut best: Option<(i32, i64)> = None;
+        for f in self
+            .fighters
+            .iter()
+            .filter(|f| f.id != id && f.team == team && f.life > 0 && (f.summoner.is_none() || requester_is_summon))
+        {
+            let d = grid.distance(cell, f.cell);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, f.id));
+            }
+        }
+        best.map(|(_, friend)| friend)
     }
 
     /// Casts the heal `(spell, level, ap)` of fighter `id` on `target` at `cell`: the cast, its effects and the AP paid.
@@ -5403,6 +5451,60 @@ mod tests {
         set_cell(&mut fight, FIRST_MONSTER_ID, 300);
         set_cell(&mut fight, FIRST_MONSTER_ID - 1, next_to(&g, 300));
         assert_eq!(fight.nearest_friend_no_summon(&g, FIRST_MONSTER_ID), Some(FIRST_MONSTER_ID - 1));
+    }
+
+    #[test]
+    fn the_cell_around_nearest_to_the_end_is_the_free_neighbour_that_gets_closer() {
+        let (g, fight) = started();
+        let step = next_to(&g, 300);
+        let end = next_to(&g, step);
+        assert_eq!(fight.nearest_cell_around_ga(&g, 300, end, &[]), step);
+    }
+
+    #[test]
+    fn a_tie_keeps_the_first_direction_from_a_to_h() {
+        let (g, fight) = started();
+        assert_eq!(fight.nearest_cell_around_ga(&g, 300, 300, &[]), next_to(&g, 300));
+    }
+
+    #[test]
+    fn a_living_fighter_on_the_neighbour_blocks_it_and_a_dead_one_does_not() {
+        let (g, mut fight) = started();
+        let step = next_to(&g, 300);
+        let end = next_to(&g, step);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, step);
+        assert_ne!(fight.nearest_cell_around_ga(&g, 300, end, &[]), step);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        assert_eq!(fight.nearest_cell_around_ga(&g, 300, end, &[]), step);
+    }
+
+    #[test]
+    fn a_forbidden_cell_is_skipped_and_no_free_neighbour_gives_minus_one() {
+        let (g, fight) = started();
+        let step = next_to(&g, 300);
+        let end = next_to(&g, step);
+        assert_ne!(fight.nearest_cell_around_ga(&g, 300, end, &[step]), step);
+        let all: Vec<i32> = (0..8u8).map(|d| g.neighbor(300, d, true)).filter(|&c| c >= 0).collect();
+        assert_eq!(fight.nearest_cell_around_ga(&g, 300, end, &all), -1);
+    }
+
+    #[test]
+    fn a_summon_is_a_friend_only_for_a_summon_and_the_nearest_counts_whatever_it_is() {
+        let (g, mut fight) = started();
+        // A summon of the monsters' team, on the neighbour cell of the first monster: the nearest ally of all.
+        let mut summon = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID).unwrap().clone();
+        summon.id = FIRST_MONSTER_ID - 2;
+        summon.cell = next_to(&g, 300);
+        summon.summoner = Some(FIRST_MONSTER_ID);
+        fight.fighters.push(summon);
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        // A plain monster requester does not get its own summon as a friend; it gets the next living ally.
+        assert_ne!(fight.nearest_friend(&g, FIRST_MONSTER_ID), Some(FIRST_MONSTER_ID - 2));
+        // A summon requester does, because a summon counts as a friend for a summon.
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().summoner = Some(FIRST_MONSTER_ID);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, 300);
+        set_cell(&mut fight, FIRST_MONSTER_ID, 10);
+        assert_eq!(fight.nearest_friend(&g, FIRST_MONSTER_ID - 1), Some(FIRST_MONSTER_ID - 2));
     }
 
     #[test]
