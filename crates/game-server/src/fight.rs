@@ -2276,7 +2276,7 @@ impl Fight {
         match item {
             Ia1Item::Cast { goal, spell, level } => {
                 let Some(l) = table.level(spell, level) else { return false };
-                let cell = self.cell_of(goal);
+                let Some(cell) = self.attack_cell(grid, id, goal, spell, l) else { return false };
                 if !self.may_cast_at(grid, id, spell, l, cell) {
                     return false;
                 }
@@ -2324,12 +2324,30 @@ impl Fight {
             }
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
-                if self.may_cast_at(grid, id, spell, l, f.cell) {
+                if self
+                    .attack_cell(grid, id, goal, spell, l)
+                    .is_some_and(|cell| self.may_cast_at(grid, id, spell, l, cell))
+                {
                     items.push(Ia1Item::Cast { goal, spell, level });
                 }
             }
         }
         items
+    }
+
+    /// The cell an attack of monster `id` on `goal` is launched at (spec 44 §41, `AttackFighterMind.init`). A range-0
+    /// spell on a foe is launched from the monster's own cell, and only when the foe is next to it and the rules accept
+    /// the launch from there; otherwise there is no cell. Any other spell, and the monster itself, use the goal's cell.
+    fn attack_cell(&self, grid: &Grid, id: i64, goal: i64, spell: u32, l: &SpellLevel) -> Option<i32> {
+        let foe = self.cell_of(goal);
+        if goal == id || l.max_range != 0 {
+            return Some(foe);
+        }
+        let mine = self.cell_of(id);
+        let launchable = grid.distance(mine, foe) == 1
+            && self.reach_ok(grid, id, mine, mine, l)
+            && self.monster_may_launch(id, spell, l, Some(mine));
+        launchable.then_some(mine)
     }
 
     /// The heal list of IA 2 and IA 3 (spec 44 §35, phase 4). The candidates are the living fighters of the monster's team
@@ -5592,5 +5610,54 @@ mod tests {
         fight.pass(1, &g, &table);
         assert!(fight.fighters.iter().all(|f| f.summoner.is_none()), "no 182: no summon");
         assert_eq!(fight.summon_limit(1), 1, "a character has 1 as base");
+    }
+
+    /// The members of the range-0 tests: the two monsters are IA 2 with the spell 7 (an attack of range 0).
+    fn range_zero_fight() -> (Grid, Fight, SpellTable) {
+        let g = grid();
+        let mut members = members();
+        for m in &mut members {
+            m.2.spells = vec![(7, 1)];
+            m.2.ia = 2;
+        }
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(1, true);
+        let table = SpellTable::parse("7:1:3:0:0:0:100,4,4\n").unwrap().with_types("7:0\n").unwrap();
+        (g, fight, table)
+    }
+
+    #[test]
+    fn a_range_zero_attack_on_a_next_foe_is_launched_from_the_monster_cell() {
+        let (g, mut fight, table) = range_zero_fight();
+        let next = g.neighbor(200, 3, true);
+        set_cell(&mut fight, MONSTER, next);
+        set_mp_ap(&mut fight, MONSTER, 3, 6);
+        let level = table.level(7, 1).unwrap();
+        assert_eq!(fight.attack_cell(&g, MONSTER, 1, 7, level), Some(next), "from its own cell, not the foe's");
+        let items = fight.ia2_reach_items(&g, &table, MONSTER);
+        assert!(items.contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }));
+        let mut out = Vec::new();
+        assert!(fight.ia1_do(&g, &table, MONSTER, Ia1Item::Cast { goal: 1, spell: 7, level: 1 }, 1, &mut out));
+        assert!(!out.is_empty(), "the launch is sent");
+    }
+
+    #[test]
+    fn a_range_zero_attack_is_never_launched_at_a_foe_two_cells_away() {
+        let (g, mut fight, table) = range_zero_fight();
+        let far = free_cell_at(&g, &fight, 200, 2);
+        set_cell(&mut fight, MONSTER, far);
+        set_mp_ap(&mut fight, MONSTER, 3, 6);
+        let level = table.level(7, 1).unwrap();
+        assert_eq!(fight.attack_cell(&g, MONSTER, 1, 7, level), None);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }));
+    }
+
+    #[test]
+    fn a_range_zero_attack_without_ap_is_not_in_the_list() {
+        let (g, mut fight, table) = range_zero_fight();
+        let next = g.neighbor(200, 3, true);
+        set_cell(&mut fight, MONSTER, next);
+        set_mp_ap(&mut fight, MONSTER, 3, 0);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }));
     }
 }

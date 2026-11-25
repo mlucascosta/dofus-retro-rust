@@ -1148,8 +1148,159 @@ min e max), pendência.
 com qualquer jet; o meio de `2d6+1` é 7; jet ilegível vale 0. (b) Lapino com dois buffs: o primeiro na ordem (132, -2000
 no aliado) e o de maior influência (96 com `0d0+1`, -100): escolhe o segundo. (c) Os testes do Lapino de §34 seguem verdes.
 
+## 39. O Chafer (IA 100) e o Tonneau (IA 107) nesta rodada: bloqueados (rodada 4, volta 5, sem código)
+
+Nesta volta não houve leitura nova do Chafer: a §23 já diz o que a referência faz, e o que bloqueia o porte completo
+continua o mesmo. Para não repetir o erro da volta 23 (código que tinha regras sem fonte), nada foi portado.
+
+**Bloqueios, na ordem em que aparecem no passo do Chafer:**
+1. Fases 1 a 3: `getBestSpellForTargetDopeul` ( 1388-1444) não lido. Sem ele, a escolha do feitiço de
+   dano não tem fonte (o primeiro que cabe foi o erro da volta 23).
+2. Fase 0 com inimigo ao redor da casa: `moveautourIfPossible`, que depende de `getNearestCellAroundGA` (§22, não
+   localizado) e de `getEnemyFighterArround` (, não localizado nas janelas lidas).
+3. Fase -1 (modelo 1108) e o buff em si: `getBuffSpell` (894-922) não lido nesta rodada.
+4. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): não lidos; a regra de invocação do aliado fica aberta.
+5. `count` inicial e `getMaxLaunchByTarget` (campo do feitiço que o nosso `feiticos.txt` não traz).
+
+**O que já está fechado e pode ser usado quando o código vier:** o sorteio de 1 em 3 para o aliado (quando não há alvo,
+no começo do passo; senão o inimigo), `flag++` em todo passo com alvo, a regra "alvo vira inimigo" pelo aliado, e a
+parada com PA e PM zerados (§23).
+
+**Tonneau (IA 107).** Depende dos efeitos de invocação de , não lido nesta rodada; fica pendente (§24).
+
+**Para a próxima rodada:** ler  1388-1444 e 894-922 (uma janela cada) e `getNearestFriend`/`getNearestEnnemy`
+(1217-1257, uma janela); localizar `getEnemyFighterArround` e `getNearestCellAroundGA` em  (720-1399).
+
+## 40. Os "nossos" de `fight.rs` que são regra de jogo (rodada 4, volta 6)
+
+Lista dos comentários com "Ours" ou "ours" em `crates/game-server/src/fight.rs` (33 marcas), com a classe de cada uma.
+Nenhuma foi desligada nesta rodada: o comportamento atual é o que os testes de luta cobrem, e desligá-lo sem a fonte
+mudaria a IA inteira. Fica registrado como pendência; quem pegar a rodada decide cada item.
+
+| Linha (aprox.) | O que é | Classe | Estado |
+|---|---|---|---|
+| 1973 | IA 1, segunda decisão: aliados nunca são atingidos (modo `friend` não portado) | regra de jogo | pendente: §27 e §29 (friend) |
+| 1447 | estado "oculto" (não lido) | regra de jogo | pendente |
+| 1820 | ordem dos lutadores por id, não por vida (a referência é mapa) | ordem que muda a escolha | pendente |
+| 1833 | desempate do alvo mais próximo pelo menor id | ordem | pendente (§13) |
+| 1900 e 2836 | influência de cura pela média de min e max (a referência usa o jet, §42) | regra de jogo (`calculInfluenceHeal`) | pendente: `getMiddleJet` agora lido (§38), mas com o jet `0d0+0` da cura o meio vale 0; conferir o jet de 108 antes de trocar |
+| 2467 | estado da IA 1 vale só o turno | regra de jogo | pendente (§27, pendência 6) |
+| 2658 | filtros do buff do Lapino (PA, aliado sem o buff, alcance) | filtros nossos; o fallback da referência não lido | pendente (§38) |
+| 2700 | alcance sem linha de visão no Lapino | regra de jogo | pendente |
+| 1426 | `setCurPm` só para o lançador | regra de jogo | pendente |
+| 1503 e 1504 | duração de um efeito e mensagem de ganho | regra de jogo (duração) e mensagem | pendente |
+| 1279 | direção entre duas casas | geometria | pendente (dúvidas da spec 43) |
+| 2859 | ordem das checagens de entrada na luta | regra de jogo | pendente |
+| 143 | dados do buff de início de turno para a lista | formato | implementação |
+| 345, 687, 1597, 1656 | mensagens, formato de ficha e armaduras | implementação ou pendente | pendente para armaduras (265) |
+| 63, 2373, 2576, 3813 | tope de passos, laço, tempo zero | implementação | não é regra |
+| 2751, 2727 | diagonais, borda, casa do andar | geometria e implementação | pendente junto com §43 |
+| 2040, 1978 | casa da invocação: sorteio semeado | implementação do sorteio (§37) | feito nesta rodada |
+| 2338 | desempate de candidatos da cura | ordem | pendente (ordem do conjunto da referência) |
+| 9, 1924 | tabela de valores e melhor cura | implementação e escolha de cura | pendente (cura da §35 e §15) |
+
+**Um erro de regra a corrigir antes de tudo (achado ao ler o `AttackFighterMind`, §36).** O alcance 0 (`maxPO == 0`) dos
+ataques da IA 2 e da IA 3 não é lançado a partir da casa do monstro, como a referência faz; nosso `may_cast_at` testa a
+casa do inimigo com alcance 0 até 0, que nunca passa a distância 1. Corrigido na rodada 5 (§41, 42832d7).
+
+## 41. Alcance 0 da IA 2 e da IA 3: lançar da própria casa (rodada 5, volta 1)
+
+**Leitura (uma vez, `util/newia/, 107 linhas).** No `init()`, para cada alvo inimigo e cada feitiço
+que não tem efeito 6 nem 4 (o ramo de linha e o de teletransporte não estão portados nesta volta), o bloco de alcance 0
+é este:
+
+1. se `getMaxPO() == 0`, a distância entre a casa do monstro e a casa do alvo é calculada;
+2. se essa distância é exatamente 1 **e** `canCastSpell1` passa com a casa do próprio monstro como alvo, entra na lista de
+   prioridade alta um ataque cuja casa é a do monstro, e o laço segue para o próximo feitiço (`continue`);
+3. se não, cai no teste comum: `canCastSpell1` na casa do alvo. Com alcance 0 isso só passa para o próprio monstro, então
+   um alvo a outra casa não entra por esse caminho.
+
+**Regra que fica (confirmada na leitura):** um feitiço de alcance 0 contra um inimigo só é lançado quando o inimigo está
+encostado no monstro, e o lançamento é feito a partir da casa do monstro. Não existe lançamento de alcance 0 contra um
+inimigo a distância 2 ou mais.
+
+**Nosso (antes desta volta):** `may_cast_at` testava a casa do alvo com o alcance 0, o que nunca passa para um inimigo
+encostado (distância 1). Por isso o feitiço de alcance 0 nunca era lançado contra inimigo.
+
+**Como fica no código:** uma função `attack_cell` decide a casa de lançamento de um item de ataque. Para alcance 0 contra
+um alvo que não é o próprio monstro: se a distância é 1 e a checagem de lançamento passa a partir da casa do monstro, a
+casa é a do monstro; senão, não há casa (o item não entra). Para os demais casos vale a casa do alvo, como antes. A lista
+de ataque da IA 2 e da IA 3 (`ia2_reach_items`) e a execução (`Ia1Item::Cast`) usam a mesma função, então o que entra na
+lista é o que é lançado.
+
+**Não muda:** a IA 1 não gera itens de alcance 0 contra inimigo (o alcance dela testa a casa do alvo), então a execução
+dela fica igual. Os buffs de alcance 0 em si mesmo não mudam.
+
+**Pendências desta volta:**
+- `canCastSpell1` e `canLaunchSpell` não foram localizados no  de referência. O `tryCastSpell` (
+  linha aproximada 2848) chama `canCastSpell1`, mas as janelas lidas (1380-1410, 1650-1710, 2200-2230, 2400-2403,
+  2560-2590, 2700-2730, 2770-2830, 2845-2900, 3300-3340, 3600, 3700-3740, 3900-3960, 4060-4090, 4200-4260,
+  5000-5003, 5600-5660) não têm sua definição. A busca de texto e a semântica do CI não alcançam o ref `original`.
+  A checagem de alcance 0 segue o que a leitura do `AttackFighterMind` mostra; a checagem de AP e de limite segue
+  `monster_may_launch`, como antes.
+- Feitiços com efeito 6 (linha) e 4 (teletransporte) continuam fora da lista da IA 2 e da IA 3 (§31, item 5).
+
+## 42. Chafer (IA 100), jet da cura e armadilhas: leitura da rodada 5, volta 2 (sem código)
+
+Leituras desta volta, uma janela cada (, , , , `traps/`).
+Nenhum código novo: as três partes que ainda faltam dependem de funções que não foram achadas.
+
+**Chafer, peças lidas.**
+- `getInfluence` ( 1350-1386), para feitiço de dano: efeitos 91 a 100 valem 500 x meio do jet; 101 vale
+  1000 x máximo do jet; 168 vale 1500 x máximo; 950 vale 2500; qualquer outro efeito vale o meio do jet (sem o peso
+  fixo). A soma é a influência do feitiço. Diferente do `calculInfluence` de buff (§38): aqui não há sinal por time e o
+  efeito 101 e o 168 usam o máximo.
+- `getBestSpellForTargetDopeul` (1388-1444): só feitiço de tipo 0 que passa `canCastSpell1` até a casa do alvo.
+  Escolhe a melhor combinação de até três feitiços de dano dentro dos PA. Ponto a notar: quando a combinação vence, a
+  referência guarda `ss = SS` (o primeiro feitiço do laço externo), não o da combinação. Copiar isso exatamente, com nota,
+  quando o código vier.
+- `getNearestFriend` (1217-1236): aliado vivo, sem oculto, diferente de quem pede; invocação entra só se quem pede é
+  invocação. Não é igual ao nosso `nearest_friend_no_summon` (que exclui invocação sempre): diferença a corrigir no
+  Chafer, não antes.
+- `getNearestEnnemy` (1238-1257): inimigo vivo, sem oculto, de outro `getTeam2()`; invocação entra com a flag. Distância
+  pelo caminho de `PathFinding.getDistanceBetween`, com desempate do primeiro da lista (estrito `<`).
+- `getBuffSpell` (894-922): para o colecionador, vê as magias da guilda; para o monstro, percorre as magias do mob e
+  escolhe o tipo 1 de maior influência (`calculInfluence`) que passa `canCastSpell1` a partir de si mesmo (alvo: `T`).
+  Estrito `>`, começa em -1500000 e não exige influência positiva. O colecionador e a guilda não são nosso caso ainda.
+
+**Chafer, ainda sem fonte.**
+1. `getMaxLaunchByTarget` (campo do feitiço): nosso dado não traz; sem ele a regra "outro inimigo ao redor" não tem como
+   rodar. Pendente.
+2. `getEnemyFighterArround` e `getNearestCellAroundGA` (, arquivo em `servidor-java/game/org/the reference/locos/common/`,
+   1399 linhas): a janela 1000-1030 é de `getPathWith...` (laço de caminho), não das duas funções. Achar com mais janelas
+   (720-1000 e 1030-1399). Pendente.
+3. `canCastSpell1`: a chamada existe em `tryCastSpell` ( 2848 em diante) e em , mas a definição
+   não foi achada nas janelas lidas de  (ver a lista de janelas na §41). Sem ela, as fases 1 a 3 usam a nossa
+   checagem (`reach_ok` e `monster_may_launch`) e isso fica como suposição marcada.
+
+**Jet da cura (item 4 da rodada 5): fórmula errada, troca adiada.**
+- A referência calcula a influência de cura com `100 * getMiddleJet(SE.getJet())` ( 1505-1517, dado de
+  `calculInfluenceHeal`). `SE.getJet()` é o sexto campo do `args` (`SpellEffect` construtor, linhas 1-51:
+  `value = args[0]`, `turns = args[3]`, `chance = args[4]`, `jet = args[5]`, padrão `"0d0+0"`).
+- Nosso `heal_influence` usa `(min + max) / 2`, que não é o jet. Está errado pela referência.
+- Não trocamos agora: pelo que está em §35 e §38, o jet dos feitiços de cura no nosso dado é `0d0+0`, e a troca
+  zeraria a influência de todas as curas, e com ela `best_heal` (que exige influência > 0). Antes, é preciso conferir no
+  dado gerado o jet do efeito 108 (o `args[5]`). Pendente, com esta nota.
+- `Dice::range` e `middle_jet` (fórmula `(1 + faces) / 2 * count + add`) batem com `getMiddleJet`. Efeito sem dado usa o
+  primeiro valor (`value`), como a referência; isso já é nosso.
+
+**Armadilhas e glifos (`fight/traps/`, lidos:  136 linhas inteiras;  até a linha 60).**
+Veja a §43 (`43-efeitos-de-feitico.md`, seção "Armadilhas e glifos") para a colocação, o disparo e a exibição.
+
+**Pendências desta volta, na ordem.**
+1. Achar `getEnemyFighterArround` e `getNearestCellAroundGA` em  (janelas 720-1000 e 1030-1399).
+2. Achar `canCastSpell1` e `canLaunchSpell` em  (janelas restantes).
+3. `getMaxLaunchByTarget`: onde fica no dado do feitiço.
+4. Conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`.
+5. Achar o disparo da armadilha na movimentação de  (`onTrapped` é chamado de algum lugar) e o  restante.
+
 ## Para a próxima rodada
 
+- Rodada 5 (25/11, tarde), feito: volta 1, alcance 0 da IA 2 e da IA 3 pela casa do monstro (§41, 42832d7, 3 testes); volta 2, leitura do Chafer, do jet da cura e das armadilhas (§42 e §43, sem código). Testes: 604.
+- Próximos passos, na ordem: (1) achar `getEnemyFighterArround` e `getNearestCellAroundGA` em `common/ (janelas 720-1000 e 1030-1399); (2) achar `canCastSpell1` em  (fora das janelas de §41 e §42); (3) só então portar o Chafer (§39, §42); (4) conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`; (5) o disparo da armadilha em  (§43).
+
+- Rodada 4 (25/11, tarde), feito: volta 1, cura da IA 2 e da IA 3 pela fase 4 (§35, 4bfe7e6); volta 2, o `AttackFighterMind` não tem `friend` (§36, d5ec6d2, só leitura); volta 3, casa da invocação sorteada entre as livres (§37, 0750969); volta 4, melhor buff do Lapino pela influência (§38, 18a4635); volta 5, Chafer e Tonneau seguem bloqueados (§39, b26e705); volta 6, classificação dos "nossos" de `fight.rs` (§40), nenhum desligado.
+- Próximos passos, na ordem: (1) corrigir o alcance 0 da IA 2 e da IA 3 (§36, item 4 e §40); (2) ler  1388-1444 e 894-922 e `getNearestFriend`/`getNearestEnnemy` (1217-1257) para o Chafer (§39); (3) localizar `getEnemyFighterArround` e `getNearestCellAroundGA` em ; (4) conferir o jet da cura (108) antes de trocar a influência de cura (§40); (5) o `friend` da IA 1 e a duração do estado (§27, §29, §40).
 - Rodada 3 (25/11), feito: volta 1, IA 2 pelas seis fases (§32, c9bf2ae); volta 2, IA 3 com a fase 6 de afastar-se (§33, 3c4a540);
   volta 3, Lapino pelas listas por tipo (§34, b6dfc2d); cadeia antiga removida (volta 2).
 - Pendências abertas da rodada 3, na ordem: (1) , uma leitura, para a fase 4 da IA 2 e da IA 3 (candidatos,

@@ -736,3 +736,31 @@ crítico; o que falta é a conferência com a referência dos casos citados acim
 Pendência 2 do resumo, fechada com teste: o efeito 115 do lançador (com buffs) tira da taxa de crítico do feitiço antes da
 conta com a agilidade. Com a taxa 10 e agilidade 0, a taxa do personagem é 12 sem bônus (cerca de 1 em 12), e com bônus 8
 a taxa vira 2 (metade dos lançamentos). O teste confere que o bônus aumenta os críticos em 200 lançamentos seguidos.
+
+## Armadilhas e glifos — leitura da rodada 5, volta 2 (sem código)
+
+Fonte: `fight/traps/ (136 linhas, lidas inteiras) e `fight/traps/ (até a linha 60). Nosso servidor
+ainda não tem armadilha nem glifo na luta (o tipo 5 de feitiço existe só como número em `spells.rs`).
+
+**Colocação.** `Trap(fight, caster, cell, size, spell, spellId)`: guarda o lançador, a casa, o `size` (quantas expansões
+a zona faz), o feitiço da armadilha (`SortStats`) e a cor, que vem de `Constant.getTrapsColor(spellId)`. A cor é tabela
+do servidor, não do jogo: fica pendente (nosso dado não a traz).
+
+**Exibição.** `refresh`/`appear`/`disappear` mandam o pacote de ação de luta `999` com `GDZ+`/`GDZ-` (cor e tamanho) e
+`GDC` (apagar), para o time do lançador. Armadilha escondida (`isUnHide`, `teamUnHide`) mostra só ao time que a revelou.
+`refresh(f)` manda ao jogador que entra na luta, com `GDZ+` e `GDC ... Haaaaaaaaz3005`. Os textos exatos dos pacotes
+ficam na implementação (são pacote, não regra).
+
+**Disparo (`onTrapped(target)`).** Só se o alvo está vivo: a armadilha sai da lista da luta e some (`disappear`);
+manda a ação `307` com `"<spell>,<cell>,0,1,1,<caster id>"` para o alvo (time 7). A zona cresce `size` vezes: a partir
+das casas já na lista, soma os vizinhos nas direções `b`, `d`, `f`, `h` (as direções que a referência usa; a
+correspondência com as nossas direções de célula é geometria, pendente junto com a dúvida de direção desta spec). Os lutadores nas
+casas da zona ficam marcados `trapped` (não disparam de novo) enquanto o feitiço da armadilha é aplicado com
+`applySpellEffectToFight` tendo como lançador um clone do lançador posto na casa da armadilha, e a casa-alvo é a da
+armadilha. No fim, `verifIfTeamAllDead`.
+
+**Glifo ().** Mesma forma, com `duration` (diminui com `decrementDuration`) e cor de `Constant.getGlyphColor`.
+`onTrapped` do glifo é diferente quando o feitiço é 1072 ou 1073 (não lido: o corpo da regra está depois da linha 60).
+
+**Não lido, pendente:** o ponto de  que chama `onTrapped` (na movimentação do lutador, depois do passo),
+a regra de quem pode colocar (tipo 5 e casa livre), e o restante de  (linhas 60-104).
