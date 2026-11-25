@@ -764,3 +764,46 @@ armadilha. No fim, `verifIfTeamAllDead`.
 
 **Não lido, pendente:** o ponto de  que chama `onTrapped` (na movimentação do lutador, depois do passo),
 a regra de quem pode colocar (tipo 5 e casa livre), e o restante de  (linhas 60-104).
+
+## R7-B1 — desfazer feitiço (132): o que a referência tira e o que já está portado (volta de 25/11, 15h40)
+
+Lido em `Fighter.addBuff` (linhas 380 a 540 de `fight/, 1049 linhas) e no ramo de `applyEffect_132`
+citado na seção 4e. Não relido nesta volta: `Fighter.debuff` completo.
+
+- Já portado na seção 4e: a ordem de tirada (293 fica; 52, 197 e 228 saem sem mensagem; 431, 433, 437, 441, 443, 1104 e
+  1105 ficam; os outros saem se desfazíveis), a mensagem de PA e PM quando o lançador é o alvo, e `GA;132;lançador;alvo`.
+- Confirmado nesta volta, em `addBuff`: o `debuff` de um buff vale `true` se o feitiço está na lista 1, 4 a 7, 14, 18, 20,
+  45, 89, 99, 115, 126, 127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443, 511, 513, 686, 701 e 704, ou se o
+  efeito é 606, 607, 608, 609, 611, 125 ou 114; vale `false` para o efeito 293. Fora disso vale o que o chamador passou.
+- Diferença do nosso lado (pendente): `Buff.debuffable` vale `true` para todo efeito que não seja 293, 101 ou 127; para
+  101 e 127 exige a lista de feitiços. A referência usa o argumento do chamador para os demais. Os chamadores que passam
+  `false` não foram conferidos (os de 177 a 179 passam `true`). Ficou pendente, sem mudar o código.
+- Pendente, não tocado: a volta que põe de volta os buffs que ficaram (`TimerWaiter`) e o escondido (`isHidden`).
+
+## R7-B2 — invocação 180 (clone do lançador personagem): o que falta (volta de 25/11, 15h45)
+
+Lido em `SpellEffect.applyEffect_180(Fight)` (perto das linhas 3680 a 3720 de `fight/spells/). Só age se a célula
+está livre e o lançador é um `PlayerFighter`. Cria um clone com `Fighter.NewClone(-id - 10000, fight, lançador)`, põe a
+vida no máximo (`fullPdv`), a equipe do lançador, a célula, a ordem de turnos logo depois do lançador, manda `GA;180`
+com a linha de ator `getGmPacket('+')` sem o prefixo, depois `GA;999` com a `GTL`, e chama `checkTraps`.
+
+- Não portado. Falta no nosso servidor: a linha de ator de um personagem (`GM|+`) e a criação de um lutador clone com a
+  ficha do personagem (atributos, vida, PA e PM). A invocação de monstro já existe (`Fight::summon`, `summon_messages`).
+- Pendência: o clone não conta no limite de invocações do lançador (a referência não chama `modNbrInvoc` no 180);
+  conferir a morte e a saída do clone junto com o lançador antes de portar.
+
+## R7-B3 — invocação crítica (181): o caminho já é o mesmo (volta de 25/11, 15h50)
+
+Lido em `SpellEffect.applyEffect_181` (linhas 3701 a 3760). A referência não tem ramo de crítico dentro do efeito: o
+crítico muda só a lista de efeitos do nível (`feiticos-criticos.txt`), e a mesma invocação é feita.
+
+- Nosso lado: a `Fight::cast` de personagem já troca o nível pelo nível crítico (`critical_level`) e passa pela
+  `apply_spell` e por `summon_effect`. Falta só um teste que prove que o 181 crítico invoca e o normal não invoca,
+  e que a invocação crítica aparece depois do `GA;300`/`GA;301`.
+- Teste a acrescentar (`fight.rs`): `a_critical_summon_spell_summons_only_on_a_critical_through_effect_181`.
+
+## Pendências desta rodada (R7-B)
+
+- Desfazível pelo argumento do chamador (R7-B1), sem conferir os chamadores que passam `false`.
+- Invocação 180 para personagem (R7-B2): falta a linha de ator e o clone do personagem.
+- Morte e saída do clone (R7-B2): não lidas.

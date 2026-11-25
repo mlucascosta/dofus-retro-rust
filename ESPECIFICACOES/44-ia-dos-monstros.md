@@ -1349,8 +1349,91 @@ Bloqueios (cada um sem código hoje):
 
 **Jet da cura (item 4, §42): não trocado, pendente pelo dado.** Nesta volta conferimos o que temos: `spells.rs` lê o sexto campo do efeito como `Dice` (`Dice::parse`, `draw` pela semente); `middle_jet` (fórmula de §38) existe. O dado gerado (`feiticos.txt`, com a linha de cada feitiço) não está neste repositório nem no disco desta sessão; o gerador é externo. Os testes de luta (`fight.rs` 3337, 3391, 4100, 4153, 4173, 4888) usam `108,10,10,0,100,0d0+0`, e só o teste de 4734 usa dado com jet (`1d1+5`). Ou seja, o `0d0+0` que temos vem de fixture. Trocar `heal_influence` para `100 × middle_jet` com o dado atual zera a influência de toda cura e, com ela, `best_heal` (que exige influência acima de zero). Por isso a troca fica pendente até conferir o jet real do efeito 108 no `feiticos.txt` gerado.
 
+## 46. `getInfluence`, `getBestSpellForTargetDopeul` e `getBuffSpell`: lidos (rodada 7, volta 1, sem código)
+
+Lidos nesta volta, uma janela cada:  1350-1387 (`getInfluence`), 1388-1444 (`getBestSpellForTargetDopeul`) e 894-923 (`getBuffSpell`). Não há mudança em Rust.
+
+**`getInfluence(fight, SS)`, tabela de dano (a conferir com  1350-1387).** Sem `fight`, devolve 0. Soma por efeito: ids 91 a 100 valem 500 vezes o jet médio; 101 vale 1000 vezes o jet máximo; 168 vale 1500 vezes o jet máximo; 950 vale 2500 fixo; qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de `calculInfluence` (§38, `effect_influence` em `fight.rs`). Não confundir as duas.
+
+**`getBestSpellForTargetDopeul(fight, F, T, launch, lista)`, feitiço de dano (1388-1444).**
+- Só considera feitiços do tipo 0 (dano). Sem `fight`, devolve nulo.
+- Um feitiço entra se `canCastSpell1(F, SS, casa do alvo, launch)` aceita e a influência não é zero.
+- O primeiro escolhido é o de maior influência. Depois, para cada um dos outros, o código tenta somar um segundo e um terceiro feitiço dentro dos PA do monstro (`getMob().getPa()`), e atualiza o máximo sem trocar o feitiço devolvido.
+- **Ponto de cópia (escrito como a referência faz):** o retorno é sempre o primeiro feitiço (`ss = SS`), mesmo quando a soma com um segundo ou terceiro vence. Os feitiços 2 e 3 só mudam o valor do máximo, não o que sai.
+- **Pormenor de PA:** `usedPA[1]` só recebe o custo do segundo feitiço quando a soma com ele vence. O terceiro é conferido com `PA - usedPA[0] - usedPA[1]`, então, se o segundo não venceu, ele é conferido com `usedPA[1] = 0`. Copiar assim.
+
+**`getBuffSpell(fight, F, T)`, buff de si ou de aliado (894-923).**
+- Ramo de coletor (`CollectorFighter`): percorre as magias da guilda. Fora do escopo, porque não temos coletor; fica na lista de deixados de fora.
+- Ramo de monstro: percorre `F.getMob().getSpells()`. Para cada magia do tipo 1, calcula `calculInfluence(SS, F, T)` (§38, `buff_influence`) e exige `canCastSpell1(F, SS, casa do alvo, -1)`. O corte é estrito (`infl < inf`), então empata fica o primeiro.
+- O valor inicial é -1500000, então uma magia de influência negativa ainda pode ser escolhida no ramo de monstro. Só o ramo de coletor exige influência acima de zero.
+
+**Bloqueios (sem código):**
+1. `canCastSpell1(fight, SS, célula, launch)`: é a função que decide se a magia pode ser lançada da casa dada. Não foi localizada em  (o índice cobre o arquivo inteiro). Próxima volta: procurar em  por amostragem, como pede o item 2 da fila.
+2. `Formulas.getMaxJet` e `Formulas.getMiddleJet` (usados pela `getInfluence`): temos `middle_jet` (§38). Falta confirmar o jet máximo na nossa `Dice` antes de portar a parte de `getMaxJet`.
+3. `getEnemyFighterArround`: continua não localizado.  inteiro está no índice (§12) e não o tem;  foi lido inteiro (§43). Falta  e `fight/traps/`.
+4. Coletor (ramo de `getBuffSpell`): deixado de fora, sem coletor no nosso jogo.
+
+**Decisão para a próxima volta:** portar `getInfluence` como função pura (tabela acima), com teste unitário dos cinco ramos, se o `Formulas.getMaxJet` puder ser confirmado no dado. `getBestSpellForTargetDopeul` e `getBuffSpell` ficam para depois de `canCastSpell1`.
+
+## 47. `canCastSpell1` ( 3013-3185): lido, sem código (rodada 7, volta 2)
+
+Localização: a busca em  (§12) não a achou. Varredura de  em janelas de 15 linhas, a cada 300 (6267 linhas no total), e depois a leitura da função em janelas de 60: a assinatura está na linha 3013. Assinatura: `canCastSpell1(Fighter caster, SortStats spell, GameCase cell, int targetCell)`. A função mora na classe `Fight`, não em `Function`, por isso o índice não a tinha.
+
+Ordem das checagens, em palavras nossas (o caminho do monstro; as ramificações de classe do jogador ficam de fora, ver abaixo):
+1. Sem luta corrente (`getFighterByGameOrder` nulo): falso.
+2. A célula de conjuração é `targetCell`, ou a própria casa do lançador se `targetCell <= -1`.
+3. Feitiço nulo: falso. Lutador da vez diferente do lançador: falso.
+4. Com célula: se o feitiço tem efeito 400 e há armadilha na célula, falso.
+5. Estados: falso se o feitiço tem estado inválido para o lançador, ou se não tem o estado necessário.
+6. Custo de PA: `getPACost()`. Se o PA atual é menor, falso.
+7. Célula nula: falso.
+8. Linha (`isLineLaunch`): falso se as duas casas não estão na mesma linha (`casesAreInSameLine`, `'z'`, 70).
+9. Visão: para o feitiço 67, checa a linha de visão a partir da casa vizinha na direção do alvo (`checkLoS`); senão, se `hasLDV` e não há `Formulas.checkLos` entre as casas, falso.
+10. Alcance: `dist = getDistanceBetween`; `maxAlc = getMaxPO`; `minAlc = getMinPO`. No ramo do monstro, se `isModifPO`, soma o efeito 117 do lançador ao máximo; se o máximo fica menor que o mínimo, o máximo vira mínimo + 1 (comparação com `<`). Depois, `maxAlc < minAlc` faz `maxAlc = minAlc`, que não pode mais disparar após a linha anterior. (O ramo de classe usa `<=` e fica de fora.) Se `dist` cai fora de `[minAlc, maxAlc]`, falso.
+11. Recarga: `LaunchedSpell.cooldownGood`; falso se não está boa.
+12. Limite por turno: `getMaxLaunchbyTurn`. Falso se `numLunch - getNbLaunch <= 0` e `numLunch > 0`.
+13. `checkKrakenState`: falso se não passa.
+14. Limite por alvo: `getMaxLaunchByTarget` (o `numLunchT`) contra `getNbLaunchTarget` na casa do primeiro lutador. Verdadeiro se `numLunchT - nb > 0` ou se `numLunchT <= 0`. Limite zero ou negativo quer dizer sem limite.
+
+**Ramos de classe do jogador (de fora):** `caster.getType() == 1` com `getObjectsClassSpell` (valores 281, 282, 285, 288, 289, 290, 291). Nossos monstros não têm objetos de classe, então este porte cobre só o monstro. Mensagens `Im` (1169 a 1175, 1229) são só para o jogador; o retorno booleano é o que o monstro usa.
+
+**Mapeamento para o nosso código (para a próxima volta):**
+- Alcance: `spell_range` (`fight.rs` 964) já faz o passo 10 com o efeito de alcance (`RANGE`). Igual à referência para o monstro, com a diferença do `<=` do ramo de classe, que não se aplica.
+- Linha e visão: `SpellLevel` tem `line_only` e `sight` (`spells.rs`). A função de linha da nossa grade não foi conferida ainda.
+- Recarga, limite por turno e por alvo: `launches` (`fight.rs` 1754) e os limites de `per_turn` e `per_target` (`fight.rs` 949, 1068). O `launches` é a conta de lançamentos desta luta.
+- Estados e checagem de krakens: não temos. Ficam de fora, e a lista de pendências registra isso.
+
+**Bloqueios para o porte de `getBestSpellForTargetDopeul` e `getBuffSpell` (§46):**
+1. `Formulas.getMaxJet`: ainda não lido. A busca de código do CI não indexa o ref `original` (devolveu vazio para `getMaxJet` e `getMiddleJet`), e o arquivo  não foi localizado por amostragem. Sem ele, `getInfluence` não sai inteiro (o ramo 101 e 168 usam o jet máximo).
+2. Estados (`hasInvalidState`, `hasNeededState`) e `checkKrakenState`: não temos. Ficam de fora do porte, listados.
+3. Linha de visão e `casesAreInSameLine`: conferir se a nossa grade tem a mesma regra antes de dizer que o passo 8 e 9 são iguais.
+
+## 48. `getInfluence` portada (rodada 7, volta 3)
+
+Fonte:  1350-1387 (lido na volta 1, §46). Falta lido e agora fechado: `Formulas.getMaxJet` e `getMiddleJet` em `servidor-java/game/org/the reference/locos/common/, linhas 71-143 (lidas nesta volta, por janelas de 60). Resultado:
+- `getMaxJet(jet)` = `des` vezes `faces`, mais `add`. Sem o caso especial de `0d0` (esse caso é só do `getRandomJet`).
+- `getMiddleJet(jet)` = `(1 + faces) / 2 * des + add`, igual ao nosso `middle_jet` (§38).
+
+Porte, em palavras nossas, `get_influence(effects)` em `fight.rs`, por efeito, soma:
+- ids 91 a 100: 500 vezes o jet médio;
+- id 101: 1000 vezes o jet máximo;
+- id 168: 1500 vezes o jet máximo;
+- id 950: 2500 fixo;
+- qualquer outro id: o jet médio.
+
+Efeito sem dado de jet (`dice` nulo) vale 0 em ambos os jets, como já vale em §38. Função pura, sem sorteio.
+
+**Fora deste porte:** `getInfluence` devolve 0 sem `fight` na referência. Aqui não há `fight` como argumento; a função recebe só os efeitos, então esse ramo não existe.
+
+**Não ligado ainda:** nenhum chamador. `getBestSpellForTargetDopeul` (§46) e `getBuffSpell` (§46) ainda estão bloqueados pelo lado de `canCastSpell1` (estados e krakens, §47). Por isso `get_influence` entra com `#[allow(dead_code)]` e testes unitários, como `nearest_cell_around_ga` em §43.
+
+**Testes:** cinco ramos (91 a 100, 101, 168, 950, padrão) mais um caso com efeito sem dado.
+
 ## Para a próxima rodada
 
+- Rodada 7, volta 3 (25/11, tarde): `getInfluence` portada (§48), com testes unitários. `getMaxJet` lido em  (§48). Ainda bloqueados: `getBestSpellForTargetDopeul` e `getBuffSpell`, pelo lado de estados e krakens em `canCastSpell1` (§47).
+- Rodada 7, volta 2 (25/11, tarde): `canCastSpell1` lido (§47), sem código. Falta `Formulas.getMaxJet` e conferir a linha de visão da nossa grade.
+- Rodada 7, volta 1 (25/11, tarde): `getInfluence`, `getBestSpellForTargetDopeul` e `getBuffSpell` lidos (§46), sem código. Bloqueados por `canCastSpell1` (, não localizado) e por `Formulas.getMaxJet`.
 - Rodada 6, volta 3 (25/11, tarde): Chafer lido inteiro (§45), sem código; jet da cura pendente pelo dado (§45). Bloqueado por `getEnemyFighterArround`, `moveFarIfPossible`, `getBestSpellForTargetDopeul` e `getBuffSpell` (inteiro).
 - Rodada 6, volta 2 (25/11, tarde): `Fight::nearest_friend` (§44), a regra de invocação do `getNearestFriend`, com teste de luta. Nota de processo: o código desta volta foi escrito antes desta seção; a seção foi escrita antes do commit, mas não antes do código.
 - Rodada 6, volta 1 (25/11, tarde): `getNearestCellAroundGA` lida e portada (§43), com testes de luta. `getEnemyFighterArround` continua não localizado.

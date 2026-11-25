@@ -2908,6 +2908,27 @@ fn heal_influence(effects: &[spells::Effect]) -> i64 {
     effects.iter().map(|e| 100 * (e.min + e.max) / 2).sum()
 }
 
+/// The maximum of a jet: `count` times `faces`, plus `add` (`Formulas.getMaxJet`, spec 44 §48). Zero without a jet.
+fn max_jet(e: &spells::Effect) -> i64 {
+    e.dice.as_ref().map_or(0, |d| d.count * d.faces + d.add)
+}
+
+/// `getInfluence` of the reference (spec 44 §46 and §48): the damage influence of a spell, summed over its effects. Not
+/// the table of `calculInfluence` (`effect_influence`). Only the effects' jets count; no fight is passed.
+#[allow(dead_code)] // no caller yet: `getBestSpellForTargetDopeul` waits on `canCastSpell1` (spec 44 §47)
+fn get_influence(effects: &[spells::Effect]) -> i64 {
+    effects
+        .iter()
+        .map(|e| match e.id {
+            91..=100 => 500 * middle_jet(e),
+            101 => 1000 * max_jet(e),
+            168 => 1500 * max_jet(e),
+            950 => 2500,
+            _ => middle_jet(e),
+        })
+        .sum()
+}
+
 /// Most fighters of a team, and most characters of a group that shares a fight (the reference caps the share at 8).
 pub const TEAM_MAX: usize = 8;
 
@@ -3359,6 +3380,23 @@ mod tests {
         let fixed = spells::Effect::new(265, 1, 1);
         assert_eq!(buff_influence(&[fixed], false), -1000, "265 falls through to 765");
         assert_eq!(buff_influence(&[spells::Effect::new(132, 1, 1)], false), 2000);
+    }
+
+    #[test]
+    fn get_influence_follows_the_reference_damage_table_by_jet() {
+        // spec 44 §48: 91 to 100 give 500 times the middle, 101 gives 1000 times the maximum, 168 gives 1500 times the
+        // maximum, 950 is fixed at 2500, anything else is the middle of its jet
+        let jet =
+            |id: u32, text: &str| spells::Effect { dice: spells::Dice::parse(text), ..spells::Effect::new(id, 1, 1) };
+        assert_eq!(max_jet(&jet(101, "2d6+1")), 13, "2 * 6 + 1");
+        assert_eq!(middle_jet(&jet(101, "2d6+1")), 7);
+        assert_eq!(get_influence(&[jet(95, "2d6+1")]), 500 * 7, "91 to 100: 500 times the middle");
+        assert_eq!(get_influence(&[jet(101, "2d6+1")]), 1000 * 13, "101: 1000 times the maximum");
+        assert_eq!(get_influence(&[jet(168, "2d6+1")]), 1500 * 13, "168: 1500 times the maximum");
+        assert_eq!(get_influence(&[spells::Effect::new(950, 1, 1)]), 2500, "950 is fixed");
+        assert_eq!(get_influence(&[jet(132, "2d6+1")]), 7, "any other id: the middle of the jet");
+        assert_eq!(get_influence(&[spells::Effect::new(132, 1, 1)]), 0, "no jet reads as 0");
+        assert_eq!(get_influence(&[jet(101, "2d6+1"), jet(132, "2d6+1")]), 1000 * 13 + 7, "the effects add up");
     }
 
     #[test]
@@ -4793,6 +4831,42 @@ mod tests {
             !out.iter().any(|m| m.write().starts_with("GA;181")),
             "no sheets and a taken cell, nothing summoned: {out:?}"
         );
+    }
+
+    #[test]
+    fn a_critical_summon_spell_summons_only_on_a_critical_through_effect_181() {
+        // the normal level has no summon; its critical level has effect 181 (spec 43, R7-B3)
+        let table = SpellTable::parse("9:1:1:0:30:0:100,4,4\n")
+            .unwrap()
+            .with_criticals("9:1:1:0:0:0:-:-:181,39:40,1:2\n")
+            .unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let sheet = members()[0].2.clone();
+        let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone()), ((40, 2), sheet)].into_iter().collect();
+        let (mut criticals, mut normals) = (0, 0);
+        let (g, fight) = started();
+        let mut fight = fight.with_summon_sheets(sheets);
+        for _ in 0..40 {
+            // one fight, the summon taken off after each cast, so that each cast draws its own seed
+            fight.fighters.retain(|f| f.summoner != Some(1));
+            fight.order.retain(|id| fight.fighters.iter().any(|f| f.id == *id));
+            fight.fighters[0].ap = 6;
+            let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+            let out = fight.cast(1, &g, 9, free, &table, &known);
+            let critical = out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. }));
+            let summoned = out.iter().any(|m| m.write().starts_with("GA;181;1;+"));
+            assert_eq!(summoned, critical, "a summon only on a critical: {out:?}");
+            if critical {
+                criticals += 1;
+                let pos = |kind: i32| {
+                    out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: k, .. } if *k == kind))
+                };
+                assert!(pos(300) < pos(301) && pos(301) < out.iter().position(|m| m.write().starts_with("GA;181;")));
+            } else {
+                normals += 1;
+            }
+        }
+        assert!(criticals > 0 && normals > 0, "{criticals} criticals and {normals} normal casts of 40");
     }
 
     #[test]
