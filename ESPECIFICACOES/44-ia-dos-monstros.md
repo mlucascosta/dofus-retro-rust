@@ -2192,6 +2192,62 @@ vai a -1, como na referência.
 **Não coberto ainda.** O caminho "anda em volta do inimigo" (`moveautourIfPossible`) só tem teste de unidade
 (`move_autour_*`), não de turno de clone. Pendência para uma próxima volta.
 
+## 83. Limites de lançamento (espera, por turno, por alvo) na referência do GitHub (agente p, volta 2)
+
+**Leitura.** O `canLaunchSpell` do clone de GitHub (commit 038dd96) está em `fight/. Ele confere,
+nesta ordem: estados (`hasInvalidState` e `hasNeededState`), PA (`getCurFighterPa() < PACost`), espera
+(`LaunchedSpell.cooldownGood`), limite por turno e, se há célula, limite por alvo, com o lutador da célula
+(`cell.getFirstFighter()`). Os monstros lançam por outra função, `canCastSpellMob` (), que tem as
+mesmas três conferências de limite e acrescenta linha, visão, alcance, o estado do Kraken (`checkKrakenState`) e a
+exigência de que o lançador seja o lutador da vez.
+
+**O que a referência faz com os registros.**
+- `LaunchedSpell.cooldownGood` (`fight/spells/): bloqueia se existe registro do feitiço com
+  espera acima de 0.
+- `getNbLaunch` (`:33`) conta os registros do feitiço do lançador, sem olhar o alvo. `getNbLaunchTarget` (`:41`) conta
+  os registros cujo alvo é o lutador da célula, e devolve 0 quando a célula não tem lutador. Assim, numa célula vazia o
+  limite por alvo não bloqueia.
+- O registro guarda o alvo como `cell.getFirstFighter()` no momento do lançamento ( e `:2751`), e a espera
+  do nível. Um lançamento com falha crítica (`isEc`, ) não grava registro.
+
+**Diferença para a §43.** A §43 diz que a contagem regressiva é feita no fim do turno do lutador, junto com
+`end_turn_buffs`. No clone de GitHub ela é feita no **início** do turno do próprio lançador: `Fight.startTurn()`
+() chama `current.refreshLaunchedSort()` (`:1839`), que faz `decrementCooldown` e tira os registros
+que chegam a 0 ou menos (). A diferença de tempo não muda nenhuma conferência, porque as três
+consultas só olham os registros do próprio lançador, e ele só age no próprio turno. Um registro de espera 1 bloqueia o
+resto do turno e some antes do turno seguinte, nos dois casos. Um registro de espera 2 bloqueia o turno seguinte, nos
+dois casos, e some no turno depois dele. Um registro de espera 0 conta no limite por turno até o fim do turno do
+lançador, nos dois casos.
+
+**Outras diferenças da §43, sem efeito no nosso porte.** O `canLaunchSpell` do GitHub tem a conferência de estados que
+a §43 não lista. O nosso lutador não tem modelo de estados (não há `haveState` no porte), então a conferência fica sem
+porte: é pendência. O Kraken (`checkKrakenState`, feitiços 1097 a 1099 e 1106) também fica pendente pelo mesmo motivo.
+A redução de espera de classe (objeto 286) vale só para jogadores (`LaunchedSpell` usa `getType() == 1`), então não entra
+na IA.
+
+**Nosso lado.** `Fight::monster_may_launch` (`fight.rs`) confere PA (`f.ap < l.ap`), espera (`on_cooldown`), por turno e
+por alvo, como o `canLaunchSpell`. Não há diferença de regra a corrigir: a comparação mostrou que os três limites
+batem com o GitHub. Nenhum código de limite muda nesta volta.
+
+## 84. Testes dos limites de lançamento do monstro (agente p, volta 2)
+
+**Feito.** Nenhum limite mudou de regra; a volta trava com testes o que a referência faz, visto pelas três conferências
+do lançador:
+- `a_monster_wait_of_one_blocks_its_turn_and_frees_it_at_the_next`: espera 1 bloqueia o turno em que lançou e fica livre
+  depois do fim do turno.
+- `a_monster_wait_of_two_blocks_the_next_turn_too_and_frees_it_after_it`: espera 2 bloqueia o turno seguinte e fica livre
+  só depois dele.
+- `a_monster_per_turn_limit_counts_the_casts_that_still_wait_across_turns`: com limite por turno 1 e espera 2, o lançamento
+  do turno anterior ainda conta no turno seguinte; só volta a valer depois.
+- `a_monster_cast_with_no_wait_counts_for_the_rest_of_its_turn_only`: espera 0 conta no limite por turno até o fim do
+  turno do próprio lançador, e depois some.
+
+**Pendências.**
+- Estados (`hasInvalidState`, `hasNeededState`) e o Kraken (`checkKrakenState`): sem modelo de estados no porte.
+- A checagem de limite por alvo com a célula ocupada por lutador morto: a referência usa `getFirstFighter()` e não
+  mostra se um morto sai da célula; o nosso porte exige lutador vivo. Não testado.
+- A invocação segue sem limite por alvo (pendência da §43, não mudou).
+
 ## Para a próxima rodada
 
 - Ponto de parada da rodada 7 (25/11, 15:50, por contexto): próximo passo, portar `canCastSpell1` (§47) com os ramos de monstro, sem estados nem krakens (que ficam listados), e com `Fight::launches`, `spell_range` e a linha de visão da nossa grade. Depois, `getBuffSpell` (§46) e `getBestSpellForTargetDopeul` (§46) sobre ele, com `get_influence` (§48). O Chafer segue bloqueado por `getEnemyFighterArround`, não localizado em  nem em , e só uma amostragem de  (21 janelas de 15 linhas, sem o nome) foi feita. Item 3 (armadilhas) não começou.

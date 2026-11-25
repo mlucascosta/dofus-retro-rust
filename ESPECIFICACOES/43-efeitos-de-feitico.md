@@ -1007,3 +1007,49 @@ Pendências desta seção:
 - Lutador que sai da casa (morte, saída da luta) deixa de entrar na lista: a referência tira a casa; nosso `gm_packet`
   filtra pela vida. A atualização (`GM|~`) de um lutador já na luta não é portada aqui.
 - Monstro de invocação nunca entra na lista do início: a invocação já manda a própria linha (`GA;181`).
+
+## R8-O3 — `GA;180` com a linha de ator do clone (volta de 25/11, 17h10)
+
+Lido na referência (GitHub, `038dd96`, `SpellEffect.applyEffect_180`, linha 3631, passos 10 e 11, já lidos em R7-J2):
+o clone manda `GA;180` com o id do lançador e o corpo `getGmPacket('+', true).substring(3)`, isto é, a linha `+` do
+clone sem `GM|`; depois manda `GA;999` com a `GTL`. A linha do clone é a do lançador (`CloneFighter` usa as partes do
+`summoner`, R7-J2), com a célula, o id e a equipe do clone, e a vida cheia (`fullPdv`).
+
+Nosso lado:
+- `Fight::clone_hero` (`crates/game-server/src/fight.rs`) cria o clone sem mensagem. Agora guarda a linha do lançador
+  também para o clone (`hero_lines`), para que a lista de lutadores (R8-O2) e a mensagem usem a mesma linha.
+- `Fight::clone_messages(caster, id)` monta `GA;180;<lançador>;<linha +>` e `GA;999;<lançador>;GTL|...` com a ordem de
+  turnos nova, como `summon_messages` faz para a invocação. Vazio quando `id` não é um clone da luta.
+- O efeito 180 em si (`spells.rs`) não chama isto: esse arquivo é de outro agente nesta rodada. Até ser ligado, o clone
+  continua sem mensagem na prática, como já estava. Pendência de ligação.
+
+Pendências desta seção:
+- Ligação do efeito 180 a `clone_messages` (em `spells.rs`, de outro agente).
+- Montaria do clone: não portada (o `Hero` não tem montaria; a linha sai sem ela).
+- Ordem da `GA;180` em relação ao `GA;999` do turno, e a chamada de `checkTraps` (não lida aqui).
+
+## R8-V1 — Efeitos 79, 606 a 611, 788 e 950: pendências de buff (área v, volta 1)
+
+Fonte: a referência no GitHub, commit 038dd96, `fight/spells/. Conferido nesta volta: o ramo de
+aplicação de cada efeito (`applyEffect_79` na linha 1197, `applyEffect_788` na 4386, `applyEffect_950` na 4392) e o
+bloco de disparo sobre buff (linhas 231 e 250 a 280). Nada foi portado: nenhum ramo novo entrou em `apply_effect`.
+
+**Regra que a referência segue, por efeito:**
+- 606, 607, 608, 609 e 611: no `switch` de aplicação estão comentados (linhas 779 a 784). O efeito de verdade é
+  um disparo: quando o alvo que carrega o buff é atingido, a referência soma uma característica ao alvo, com o
+  sorteio do dado guardado no buff e um pacote GA de tipo 7. Hoje o servidor em Rust não tem disparo de buff
+  ao receber dano; `apply_effect` e `add_buff` só aplicam. Pendente.
+- 79: `applyEffect_79` só põe o buff com os turnos da linha. O efeito (chance sobre o dano recebido) vem do bloco
+  de disparo (linha 231). Pendente pelo mesmo motivo: precisa do disparo ao receber dano.
+- 788: `applyEffect_788` põe o buff com o valor e os turnos. A referência trata o efeito como punição no
+  `switch` (linha 821, "Chatiment"); a regra exata do disparo não foi conferida nesta volta. Pendente.
+- 950: `applyEffect_950` lê o identificador do estado no terceiro argumento da linha e põe o estado. O servidor
+  em Rust não tem estados. Pendente, com a razão exata: falta o sistema de estados.
+
+**O que fica no pacote GIE (R8-N2):** os pacotes de 79, 606 a 611, 788 e 950 já estão montados e testados. Eles só
+saem em jogo quando o buff for portado.
+
+**Pendências desta área (volta 1):**
+1. Disparo de buff ao receber dano (para 79, 606 a 611 e 788): sistema ausente; fora desta área.
+2. Estados (para 950): sistema ausente.
+3. Nenhum código foi alterado nesta volta; por isso não há testes novos.

@@ -916,7 +916,32 @@ impl Fight {
         if at < self.current {
             self.current += 1;
         }
+        if let Some(line) = self.hero_lines.get(&caster).cloned() {
+            self.hero_lines.insert(id, line);
+        }
         Some(id)
+    }
+
+    /// The two messages of a character's clone (effect 180, spec 43 R8-O3): `GA;180` with the caster, then the clone's
+    /// `+` line (the character's line, `getGmPacket('+', true)` without `GM|`), then `GA;999` with the new turn order.
+    /// Empty when `id` is not a clone of this fight or has no line.
+    pub fn clone_messages(&self, caster: i64, id: i64) -> Vec<ServerMessage> {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id && f.clone) else {
+            return Vec::new();
+        };
+        let Some(hero) = self.hero_lines.get(&id) else {
+            return Vec::new();
+        };
+        let line = HeroLine { cell: f.cell, id, team: f.team, life: f.max_life, ..hero.clone() };
+        let turn_order = ServerMessage::TurnOrder(self.order.clone()).write();
+        vec![
+            ServerMessage::GameAction {
+                action: None,
+                kind: 180,
+                fields: vec![caster.to_string(), write_hero_line(&line, '+', false)],
+            },
+            ServerMessage::GameAction { action: None, kind: 999, fields: vec![caster.to_string(), turn_order] },
+        ]
     }
 
     /// The two messages of a summon (spec 43, group 4h), as `ServerMessage`s: `GA;181` with the summon's actor body (the
@@ -1564,8 +1589,12 @@ impl Fight {
         };
         let (dodge, left, max) =
             if mp { (formulas::id::DODGE_MP, t.mp, t.max_mp) } else { (formulas::id::DODGE_AP, t.ap, t.max_ap) };
+        // the reference reads both dodges with `getEffect` (wisdom and losses count): the caster's from its sheet
+        // without the fight buffs, the target's with them (`getTotalStatsLessBuff` and `getTotalStats`)
+        let caster_dodge = c.stats.effect(dodge);
+        let target_dodge = self.total_stats(target).effect(dodge);
         let mut index = 0;
-        let lost = formulas::points_lost(value, left, max, c.stats.get(dodge), t.stats.get(dodge), || {
+        let lost = formulas::points_lost(value, left, max, caster_dodge, target_dodge, || {
             index += 1;
             (roll(seed, index) % 101) as i64
         });
@@ -3144,7 +3173,7 @@ impl Fight {
         out.push(ServerMessage::ActionStarted(id));
         // a monster whose AI is not one of the ported ones plays the reference's blank AI: it does nothing and its turn
         // ends (`IAHandler.select` gives `Blank` to the AI numbers it does not know; `Blank.apply` ends the turn)
-        // a clone has no monster grade in the reference, so `IAHandler.select` gives it the `Blocker` whatever its AI
+        // a clone has no monster grade in the reference, so `IAHandler.select` gives it the `Blocker` whatever its IA
         // number (spec 44 §81)
         let clone = self.fighters.iter().any(|f| f.id == id && f.clone);
         match ia {
@@ -4515,6 +4544,52 @@ mod tests {
     }
 
     #[test]
+    fn a_monster_wait_of_one_blocks_its_turn_and_frees_it_at_the_next() {
+        // spec 44 §84: the wait of one blocks the rest of the caster's turn, and the turn's end forgets it
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:0:1:0\n");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 1);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(8), "the wait of one blocks spell 7 this turn");
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(7), "free at the next turn");
+    }
+
+    #[test]
+    fn a_monster_wait_of_two_blocks_the_next_turn_too_and_frees_it_after_it() {
+        // spec 44 §84: the wait of two blocks the caster's next turn and goes at the end of that turn
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:0:2:0\n");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 2);
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(8), "still waiting at the next turn");
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(7), "free after that turn");
+    }
+
+    #[test]
+    fn a_monster_per_turn_limit_counts_the_casts_that_still_wait_across_turns() {
+        // spec 44 §84: a cast with a wait of two still counts against the limit of one per turn in the next turn
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:1:0:2:0\n");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 2);
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(8), "one per turn, still counted");
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(7), "the cast is forgotten after its wait");
+    }
+
+    #[test]
+    fn a_monster_cast_with_no_wait_counts_for_the_rest_of_its_turn_only() {
+        // spec 44 §84: a wait of zero counts against the limit per turn until the end of the caster's turn
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:1:0:0:0\n");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 0);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(8), "counted for the rest of the turn");
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(first_launchable(&fight, &table, hero_cell), Some(7), "forgotten at the end of the turn");
+    }
+
+    #[test]
     fn a_monster_reaches_with_its_range_stat_when_the_level_allows_it() {
         let (g, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:0:0:1\n");
         let hero_cell = fight.cell_of(1);
@@ -5688,6 +5763,33 @@ mod tests {
     }
 
     #[test]
+    fn a_clone_sends_its_actor_line_and_the_new_turn_order() {
+        let (_g, mut fight) = started();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        fight.hero_lines.insert(
+            1,
+            HeroLine {
+                name: "Brisa".into(),
+                class: 3,
+                figure: 31,
+                size: 100,
+                level: 12,
+                life: 40,
+                ..HeroLine::default()
+            },
+        );
+        let id = fight.clone_hero(1, free).expect("cloned");
+        let sent = fight.clone_messages(1, id);
+        assert_eq!(sent.len(), 2);
+        let text = sent[0].write();
+        assert!(text.starts_with("GA;180;1;+"), "{text}");
+        assert!(text.contains(&format!("+{free};1;0;{id};Brisa;3;31^100;")), "{text}");
+        assert!(sent[1].write().starts_with("GA;999;1;GTL|"));
+        assert!(fight.clone_messages(1, 1).is_empty(), "a character is not a clone");
+        assert!(fight.clone_messages(1, id + 100).is_empty(), "no such clone");
+    }
+
+    #[test]
     fn a_clone_of_a_character_is_made_after_it_with_its_full_numbers_and_no_spell() {
         // effect 180 (spec 43 R7-J2): the clone copies the character, right after it in the order
         let (_g, mut fight) = started();
@@ -5868,6 +5970,37 @@ mod tests {
         let out = fight.cast(1, &g, 7, c1, &allies, &known);
         assert_ne!(out, refused());
         assert_eq!(life_of(&fight, MONSTER), 20);
+    }
+
+    #[test]
+    fn a_critical_rate_of_one_is_raised_to_two_on_a_cast() {
+        // the reference's spell path has no test below 2 before the bonus; the raise to 2 gives half of the casts
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        let table =
+            SpellTable::parse("7:1:3:1:3:0:100,4,4\n").unwrap().with_criticals("7:1:1:0:0:0:-:-:100,10,10\n").unwrap();
+        let mut criticals = 0;
+        for _ in 0..200 {
+            fight.fighters[0].ap = 6;
+            set_life(&mut fight, MONSTER, 50_000);
+            let out = cast_7(&mut fight, &g, &table, c1);
+            criticals += out.iter().filter(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. })).count();
+        }
+        assert!((60..=140).contains(&criticals), "{criticals} criticals of 200 casts at rate 1 (raised to 2)");
+    }
+
+    #[test]
+    fn the_target_dodge_with_wisdom_lowers_the_points_taken() {
+        // the target's AP dodge is 0 in its sheet and 40 of wisdom (10 of dodge through `getEffect`): the chance to
+        // lose a point is 5 percent, not the 50 of a raw dodge of 0 (`points_lost` reads both dodges with `getEffect`)
+        let (_g, mut fight) = started();
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats.add(124, 40);
+        let taken = (0..2000u64).filter(|s| fight.points_taken(1, MONSTER, 3, false, *s) > 0).count();
+        assert!(taken < 400, "{taken} of 2000 casts take a point with 10 of dodge (about 14 percent)");
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats.add(124, -40);
+        let plain = (0..2000u64).filter(|s| fight.points_taken(1, MONSTER, 3, false, *s) > 0).count();
+        assert!(plain > 1500, "{plain} of 2000 casts take a point with no dodge (about 87 percent)");
     }
 
     #[test]

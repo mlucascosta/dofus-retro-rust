@@ -324,3 +324,52 @@ As perdas e ganhos de PA e PM (101, 127, 111, 128) continuam no corpo padrão.
 3. Pacote de 788 com 125 (à parte): sai só quando o buff de 788 existir (ponto 1).
 4. O `GIE` de 91 a 100 com turnos usa o dado da linha (`min`, `máx`), não o sorteio: confere com a referência, mas não
    há teste contra o cliente.
+
+## R8-S — Quem chama as fórmulas em `fight.rs`: crítico, `points_lost` e cura (rodada 8, área s)
+
+Fonte: a referência no GitHub (clone local, commit 038dd96). Citação: :linha`. Esta seção só trata dos
+chamadores que estão na área `fight.rs` (sorteio de crítico e falha no lançamento, chamada de `points_lost`, aplicação
+da cura e `effect_value` da cura). Não tocamos nos limites de `may_cast_at`, em `gie_packet`, no `Hero` nem na IA.
+
+**1. Taxa de crítico: a ordem não muda no caminho do feitiço.** A fila pedia para portar a ordem "taxa menor que 2 antes
+de tirar a bônus de crítico (efeito 115)". Conferido: essa checagem existe só em `critStrikeCheck(int tauxCC)`
+( a `:772`), que é o caminho da arma (). O caminho do feitiço usa
+`critStrikeCheck(porcCC, sSort, fighter)` ( a `:786`), chamado em  e `:2732`, e não
+tem checagem de "menor que 2": só testa `porcCC == 0`, depois aplica `criticalStrikeModifier`. Para personagem, o
+modificador ( a `:87`) tira a bônus 115, tira o modificador da classe (efeito 287 do feitiço),
+divide por `ln(agilidade + 12)` com o fator 2,9901 e devolve no mínimo 2. Para monstro, o modificador é o padrão
+(): a taxa é a do feitiço.
+- Nosso `critical_hit` já faz essa ordem: testa 0 na taxa crua, tira a 115, divide pela agilidade e põe mínimo 2. Igual.
+  Nenhuma mudança de código. Teste novo: taxa 1 vira 2 (a referência dá 1 de 2 chances, o mínimo 2 vale).
+- Não portado (pendente): o modificador 287 da classe (`getValueOfClassObject`), que depende de dado de item por classe.
+- A pedido da fila, a checagem "menor que 2 antes" fica para quando houver caminho de arma; hoje não há ataque corpo a
+  corpo no `fight.rs` (ver item 3).
+
+**2. `points_lost`: a esquiva e o máximo.** A referência ( a `:1309`) lê:
+- a esquiva de quem lança com `getTotalStatsLessBuff().getEffect(...)`: só o base ( a `:485`), com a
+  sabedoria e as perdas que o `getEffect` aplica;
+- a esquiva do alvo com `getTotalStats().getEffect(...)`: base mais buffs.
+Nossa chamada passava `stats.get(dodge)` cru, sem sabedoria nem perdas. Corrigido: `effect(dodge)` nas duas, com o
+base do lançador e o total (base mais buffs) do alvo, como a referência.
+- O máximo de PA/PM de monstro é `getMob().getPa()`: nosso `max_ap` / `max_mp` do monstro é o mesmo número (a ficha).
+  Sem mudança para monstro.
+- Pendente: para personagem a referência lê `getTotalStatsLessBuff().getEffect(111)` (o PA base com o `getEffect`);
+  nós usamos `max_ap`, que vem da sessão (`hero.ap`). Não verificamos que os dois números são sempre iguais. Não há
+  campo de "é monstro" no `Fighter`; criar um só para isso fica para quem for dono da estrutura.
+- Pendente, divergência que não portamos nesta volta: a referência usa `target.getPa()` como os pontos atuais do alvo
+  (, com  a `:794`), que é o PA **total** (base mais buffs), não o PA que sobrou
+  no turno. O PA que sobra fica em `curFighterPa` do combate ( a `:794`). Nosso `points_taken` usa o
+  PA que sobrou. Mudar isso muda a chance de todo recuo de PA; fica para decisão do coordenador.
+
+**3. Cura sem dado e corpo a corpo.**
+- A referência ( em diante): se o `args` tem menos de 6 campos, a cura base é **1**; com o sexto
+  campo, é o sorteio desse campo. Nosso `HEAL_EFFECT` usa `effect.min` quando a linha não tem dado (`spells::draw`).
+  **Não portado nesta volta.** Testamos a regra: ela quebra pelo menos sete testes de cura que usam linhas `108,min,max` sem o sexto
+  campo. O dado de produção (o gerador `the table tool`, fora do repositório) não pudemos ler. Se a linha
+  de cura de produção não tiver o sexto campo, toda cura real cairia para 1. A ordem certa é: o gerador escreve o sexto
+  campo em cada linha 108 (o que a R8-Q já pede), e só então a regra entra. Pendente, bloqueado pelo dado.
+- Corpo a corpo: a referência não cura quando o ataque é corpo a corpo (`isCaC`, ). Nosso
+  `fight.rs` não tem caminho de ataque corpo a corpo: todo lançamento, inclusive o feitiço 7 de monstro, passa pelo
+  caminho do feitiço (`false` na referência). A regra não tem como disparar; não criamos o parâmetro.
+- Pendente (fora da fila): o feitiço 441 não cura (). A aplicação da cura não o conhece hoje;
+  fica para a volta que tratar dos ids de feitiço na cura.
