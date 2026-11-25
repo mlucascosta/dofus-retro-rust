@@ -102,16 +102,53 @@ impl Element {
     }
 }
 
+/// Loss of each percent resistance 210 to 214, and of each fixed one 240 to 244.
+const LOSSES_210: [u32; 5] = [215, 216, 217, 218, 219];
+const LOSSES_240: [u32; 5] = [245, 246, 247, 248, 249];
+
 /// A fighter's numbers by effect id (characteristics, damage, resistances, dodge). Missing ids are 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FightStats(BTreeMap<u32, i64>);
 
 impl FightStats {
+    /// The raw number kept under `effect` (no losses taken off; see [`FightStats::effect`]).
     pub fn get(&self, effect: u32) -> i64 {
         self.0.get(&effect).copied().unwrap_or(0)
     }
 
+    /// The number the reference reads for `effect` (`Stats.getEffect`): the raw one with its losses taken off and its
+    /// gains added (strength minus 157, intelligence minus 155, AP plus 120 minus 101 and 168, MP plus 78 minus 127
+    /// and 169, each resistance minus its loss...), and a quarter of the wisdom added to both dodges.
+    pub fn effect(&self, effect: u32) -> i64 {
+        let raw = self.get(effect);
+        let (plus, minus): (&[u32], &[u32]) = match effect {
+            111 => (&[120], &[101, 168]),
+            117 => (&[], &[116]),
+            118 => (&[], &[157]),
+            119 => (&[], &[154]),
+            121 => (&[], &[145]),
+            123 => (&[], &[152]),
+            124 => (&[], &[156]),
+            125 => (&[], &[153]),
+            126 => (&[], &[155]),
+            128 => (&[78], &[127, 169]),
+            158 => (&[], &[159]),
+            174 => (&[], &[175]),
+            176 => (&[], &[177]),
+            210..=214 => (&[], std::slice::from_ref(&LOSSES_210[(effect - 210) as usize])),
+            240..=244 => (&[], std::slice::from_ref(&LOSSES_240[(effect - 240) as usize])),
+            160 | 161 => {
+                let loss = if effect == 160 { 162 } else { 163 };
+                return raw - self.get(loss) + self.get(124) / 4;
+            }
+            _ => (&[], &[]),
+        };
+        raw + plus.iter().map(|&p| self.get(p)).sum::<i64>() - minus.iter().map(|&m| self.get(m)).sum::<i64>()
+    }
+
+    /// Adds `value` under `effect`, with the reference's one renaming: 112 (damage) is kept as 121.
     pub fn add(&mut self, effect: u32, value: i64) {
+        let effect = if effect == 112 { id::DAMAGE } else { effect };
         *self.0.entry(effect).or_insert(0) += value;
     }
 
@@ -167,33 +204,78 @@ pub struct Target<'a> {
 ///
 /// `caster_is_character` adds the target's resistances against characters (the reference's PvP ones; a monster has 0).
 pub fn damage(roll: i64, element: Element, caster: &FightStats, caster_is_character: bool, target: &Target) -> i64 {
-    let characteristic = caster.get(element.characteristic()).max(0) as f32;
-    let percent = caster.get(id::PERCENT_DAMAGE) as f32;
-    let mut fixed = caster.get(id::DAMAGE) as f32;
+    damage_with_armour(roll, element, caster, caster_is_character, target, 0)
+}
+
+/// [`damage`] with the target's `armour` for this hit (see [`armour`]), taken after the percent resistance and before
+/// the fixed one, as the reference orders them.
+pub fn damage_with_armour(
+    roll: i64,
+    element: Element,
+    caster: &FightStats,
+    caster_is_character: bool,
+    target: &Target,
+    armour: i64,
+) -> i64 {
+    let characteristic = caster.effect(element.characteristic()).max(0) as f32;
+    let percent = caster.effect(id::PERCENT_DAMAGE) as f32;
+    let mut fixed = caster.effect(id::DAMAGE) as f32;
     if element.is_physical() {
-        fixed += caster.get(id::PHYSICAL_DAMAGE) as f32;
+        fixed += caster.effect(id::PHYSICAL_DAMAGE) as f32;
     }
     let (rp, rf) = element.resistances();
-    let mut res_percent = target.stats.get(rp) as f32;
-    let mut res_fixed = target.stats.get(rf) as f32;
+    let mut res_percent = target.stats.effect(rp) as f32;
+    let mut res_fixed = target.stats.effect(rf) as f32;
     if caster_is_character {
         let (pp, pf) = element.player_resistances();
-        res_percent += target.stats.get(pp) as f32;
-        res_fixed += target.stats.get(pf) as f32;
+        res_percent += target.stats.effect(pp) as f32;
+        res_fixed += target.stats.effect(pf) as f32;
     }
     res_fixed +=
-        target.stats.get(if element.is_physical() { id::PHYSICAL_REDUCTION } else { id::MAGICAL_REDUCTION }) as f32;
+        target.stats.effect(if element.is_physical() { id::PHYSICAL_REDUCTION } else { id::MAGICAL_REDUCTION }) as f32;
     if target.is_character {
         res_percent = res_percent.min(50.0);
     }
     let mut num = roll as f32 * ((100.0 + characteristic + percent) / 100.0) + fixed;
     let reduction = (num / 100.0 * res_percent) as i32 as f32;
     num -= reduction;
+    num -= armour as f32;
     num -= res_fixed;
     if num < 1.0 {
         num = 0.0;
     }
     (num as i32).max(0) as i64
+}
+
+/// Who gives the characteristics of a damage armour buff (265) for a hit of `element`: the reference's elemental armours
+/// (spells 1/452 fire, 6/453 earth and neutral, 14/454 air, 18/451 water) count only against their element and with
+/// the characteristics of the fighter who cast them; any other armour counts against every element with the
+/// characteristics of the fighter who wears it (`Formulas.getArmorResist`). `None`: the armour does not count.
+pub fn armour_owner(spell: u32, element: Element) -> Option<ArmourOwner> {
+    let only = match spell {
+        1 | 452 => &[Element::Fire][..],
+        6 | 453 => &[Element::Earth, Element::Neutral][..],
+        14 | 454 => &[Element::Air][..],
+        18 | 451 => &[Element::Water][..],
+        _ => return Some(ArmourOwner::Wearer),
+    };
+    only.contains(&element).then_some(ArmourOwner::Caster)
+}
+
+/// See [`armour_owner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmourOwner {
+    Caster,
+    Wearer,
+}
+
+/// Damage one armour buff of `value` takes off a hit of `element`, with the characteristics `of` the fighter that
+/// [`armour_owner`] names: `value × (100 + intelligence / 2 + characteristic of the element / 2) / 100`, divisions
+/// rounded down. Both the 265 armours and the 105 reduction use it (the 105 always with the wearer).
+pub fn armour(value: i64, element: Element, of: &FightStats) -> i64 {
+    let intelligence = of.effect(id::INTELLIGENCE);
+    let characteristic = of.effect(element.characteristic());
+    value * (100 + intelligence / 2 + characteristic / 2) / 100
 }
 
 /// Maximum life a character loses for a hit it takes (the reference's erosion, `removePdvMax`): a tenth of the damage,
@@ -424,5 +506,51 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn losses_and_gains_count_in_the_effect() {
+        let s = FightStats::default()
+            .with(id::STRENGTH, 50)
+            .with(157, 20)
+            .with(111, 6)
+            .with(120, 2)
+            .with(101, 1)
+            .with(124, 40)
+            .with(id::DODGE_AP, 3)
+            .with(162, 1)
+            .with(212, 30)
+            .with(217, 10)
+            .with(112, 4);
+        assert_eq!(s.effect(id::STRENGTH), 30);
+        assert_eq!(s.effect(111), 7);
+        assert_eq!(s.effect(id::DODGE_AP), 3 - 1 + 10, "a quarter of the wisdom");
+        assert_eq!(s.effect(212), 20);
+        assert_eq!(s.effect(id::DAMAGE), 4, "112 is kept as 121");
+    }
+
+    #[test]
+    fn armour_rides_on_intelligence_and_the_element_and_is_taken_before_fixed_resistance() {
+        let wearer = FightStats::default().with(id::INTELLIGENCE, 100).with(id::STRENGTH, 40);
+        // 10 * (100 + 50 + 20) / 100 = 17 against earth; against fire the characteristic is intelligence: 10 * 2 = 20
+        assert_eq!(armour(10, Element::Earth, &wearer), 17);
+        assert_eq!(armour(10, Element::Fire, &wearer), 20);
+        let target = FightStats::default().with(242, 3).with(210, 50);
+        let none = FightStats::default();
+        let t = Target { stats: &target, is_character: false };
+        // 40 - trunc(40 * 0.5) = 20, minus 17 armour, minus 3 fixed = 0
+        assert_eq!(damage_with_armour(40, Element::Earth, &none, true, &t, 17), 0);
+        assert_eq!(damage_with_armour(40, Element::Earth, &none, true, &t, 5), 12);
+    }
+
+    #[test]
+    fn elemental_armours_count_only_against_their_element() {
+        assert_eq!(armour_owner(1, Element::Fire), Some(ArmourOwner::Caster));
+        assert_eq!(armour_owner(1, Element::Water), None);
+        assert_eq!(armour_owner(6, Element::Neutral), Some(ArmourOwner::Caster));
+        assert_eq!(armour_owner(453, Element::Earth), Some(ArmourOwner::Caster));
+        assert_eq!(armour_owner(18, Element::Water), Some(ArmourOwner::Caster));
+        assert_eq!(armour_owner(14, Element::Fire), None);
+        assert_eq!(armour_owner(999, Element::Air), Some(ArmourOwner::Wearer));
     }
 }

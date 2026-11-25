@@ -137,10 +137,55 @@ Lidos no the reference: `applyEffect_4`, `_5` e `_6` () e `PathFinding.newCaseAf
    Os números de duração e o `+` no ganho também são nossos.
 1. A cura do roubo (`GA;100` do alvo) sai com sinal `+` no nosso código; a referência manda o número sem sinal. O
    cliente aceita `+` pelo que conhecemos, mas não foi provado contra o cliente original.
-2. Na luta, o dano do roubo é cortado na vida do alvo, mas a erosão usa o dano já cortado ou o dano cheio? Escolhemos o
-   dano cheio, como o dano direto, por não ter visto o corte antes da erosão no trecho lido. A conferir.
+2. ~~A erosão usa o dano cortado ou o cheio?~~ Resolvida em 25/11: o cheio. A referência calcula a erosão dentro de
+   `calculFinalDommagee`, antes de cortar o dano na vida do alvo (`applyEffect_91` e `_98` lidos).
 3. Um feitiço que mistura roubo com cura é recusado nosso: a referência não foi lida para esse caso.
 4. O alvo da cura é um aliado na célula; a referência pode usar a área do feitiço (não lida nesta volta).
+
+## Grupo 4 — efeitos com duração e armaduras (25/11, revisão do autor da sessão)
+
+Lidos no the reference: `Fighter.addBuff`, `refreshEndTurnShield`, `refreshEndTurnBuff`, `getFightBuffStats`,
+`client/other/Stats.getEffect` e `addOneStat`, `SpellEffect.applyEffect_122` a `_126`, `_265`, `_266` a `_271`.
+A tabela de feitiços passa a trazer turnos, chance e dados de cada efeito (gerador do `the data tools`,
+commit `53ef4c1b`; formato `efeito,min,max,turnos,chance,dados`); o leitor aceita o formato antigo.
+
+- **Valor**: o sorteio dos dados do efeito (`XdY+Z`, como a referência; `nd0+0` dá de 0 a n). Sem dados na linha, o
+  sorteio uniforme entre mínimo e máximo de antes.
+- **Quais efeitos viram buff**: características, perdas de característica, dano, dano %, resistências e suas perdas,
+  esquivas, curas, e a armadura 265 (lista `STAT_BUFFS` do protocolo); a redução 105; os roubos de característica
+  266 a 271 (o alvo ganha a perda 152 a 157, o lançador ganha a característica 123, 125, 119, 126, 124, 118). Os ids
+  122 a 126 e 265 a 271 foram lidos; os outros da lista foram assumidos com o mesmo molde (a conferir um a um).
+- **Mensagem**: `GA;<efeito>;<lançador>;<portador>,<valor>,<turnos>`, com os turnos já contados como abaixo; a 105
+  não manda mensagem. O pacote de exibição dos buffs (`GIE`, `sendBuffPacket`) não é mandado ainda.
+- **Contagem de turnos** (`addBuff`): feitiço-escudo (1, 4, 5, 6, 7, 14, 18, 20) lançado em outro ganha 1 turno;
+  buff que o lançador põe em si ganha 1 turno (menos os efeitos 84 e 950, o feitiço 446, e os feitiços 114, 138 e 170,
+  que não ganham); buff de monstro com 0 turnos vira -1 e dura a luta inteira.
+- **Fim de turno** de um lutador: os buffs de feitiço-escudo que ele lançou, em qualquer lutador, perdem 1 turno; depois
+  os buffs dele que não são de escudo perdem 1 turno; sai o que chega a 0 ou cujo lançador morreu. Chamado ao passar o
+  turno do personagem e no fim do turno de cada monstro. A referência faz isso no fim do turno do dono (a conferir no
+  `Fight`, que não foi lido).
+- **Ficha com buffs**: a ficha base mais a soma dos buffs; cada número é lido como a referência lê
+  (`Stats.getEffect`): força menos 157, inteligência menos 155, sorte menos 152, agilidade menos 154, vitalidade menos
+  153, sabedoria menos 156, dano menos 145, alcance menos 116, PA mais 120 menos 101 e 168, PM mais 78 menos 127 e 169,
+  cada resistência menos a sua perda, e um quarto da sabedoria somado às duas esquivas; 112 é guardado como 121.
+- **Armadura** (`getArmorResist`): no dano, depois da resistência %, antes da fixa. Cada 265 conta pelo feitiço que a
+  pôs: 1/452 só contra fogo, 6/453 contra terra e neutro, 14/454 contra ar, 18/451 contra água, com as características
+  de quem lançou; qualquer outra conta contra tudo, com as do portador. Cada 105 conta contra tudo com as do portador.
+  `valor × (100 + inteligência/2 + característica do elemento/2) / 100`. Quando passa de 0, sai `GA;105;<quem bate>;
+  <alvo>,<armadura>` antes da mudança de vida.
+
+Fora: o buff de vitalidade (125) ainda não muda a vida (a referência soma à vida e à vida máxima); ganhos de PA/PM com
+duração (111, 128, 120, 78) e perdas com duração (101, 127, 168, 169) continuam imediatos; veneno (dano com turnos)
+continua imediato; retirada de buffs (`debuff`); chance do efeito (o campo é lido e guardado, não sorteado); o golpe
+corpo a corpo do monstro não passa pela armadura.
+
+## Grupo 5 — bloqueado
+
+**Grupo 5 (invocações 180, 181)**: bloqueado. Precisa do modelo de invocação no servidor Rust (um lutador novo com ficha
+própria, do dono, com turno e morte próprios). Hoje `Fight` só tem personagens e monstros de grupo, e o `Fighter` da
+referência é uma classe com várias subclasses (`MobFighter`, `SummonFighter`, `CloneFighter`, ...). Não lido nesta
+rodada além do `addBuff` acima.
+
 
 ## Testes
 

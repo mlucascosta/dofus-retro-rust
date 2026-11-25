@@ -42,6 +42,14 @@ impl FighterTurnState {
     }
 }
 
+/// Effects that a spell gives as a buff with a duration and that the reference announces as
+/// `GA;<effect>;<caster>;<target>,<value>,<turns>` (`Fighter.addBuff` with its message on): characteristics and their
+/// losses, damage, resistances and the damage armour (265).
+pub const STAT_BUFFS: &[i32] = &[
+    112, 118, 119, 121, 123, 124, 125, 126, 138, 142, 152, 153, 154, 155, 156, 157, 160, 161, 162, 163, 176, 177, 178,
+    210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 265,
+];
+
 /// Fight game actions with typed fields (the generic `GA` keeps them as text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FightAction {
@@ -65,6 +73,10 @@ pub enum FightAction {
     Ap { target: i64, delta: i64 },
     /// `GA;129;<fighter>;<fighter>,<delta>`: MP change.
     Mp { target: i64, delta: i64 },
+    /// `GA;<effect>;<caster>;<target>,<value>,<turns>`: a buff of one of [`STAT_BUFFS`] put on the target for `turns`.
+    Buff { effect: i32, caster: i64, target: i64, value: i64, turns: i64 },
+    /// `GA;105;<caster>;<target>,<amount>`: damage the target's armour took off a hit.
+    Armour { caster: i64, target: i64, amount: i64 },
 }
 
 impl FightAction {
@@ -104,6 +116,18 @@ impl FightAction {
                 source,
                 target: parts.first()?.parse().ok()?,
                 amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
+            }),
+            105 => Some(FightAction::Armour {
+                caster: source,
+                target: parts.first()?.parse().ok()?,
+                amount: parts.get(1)?.parse().ok()?,
+            }),
+            k if STAT_BUFFS.contains(&k) => Some(FightAction::Buff {
+                effect: k,
+                caster: source,
+                target: parts.first()?.parse().ok()?,
+                value: parts.get(1)?.parse().ok()?,
+                turns: parts.get(2)?.parse().ok()?,
             }),
             100 | 102 | 129 => {
                 let target: i64 = parts.first()?.parse().ok()?;
@@ -147,6 +171,12 @@ impl FightAction {
             }
             FightAction::Mp { target, delta } => {
                 (129, vec![target.to_string(), format!("{target},{}", signed(*delta))])
+            }
+            FightAction::Buff { effect, caster, target, value, turns } => {
+                (*effect, vec![caster.to_string(), format!("{target},{value},{turns}")])
+            }
+            FightAction::Armour { caster, target, amount } => {
+                (105, vec![caster.to_string(), format!("{target},{amount}")])
             }
         }
     }
@@ -387,5 +417,20 @@ mod tests {
         assert_eq!((kind, text), (108, vec!["1".to_owned(), "1,6".to_owned()]));
         let read = FightAction::read(108, &["1".to_owned(), "1,+6".to_owned()]);
         assert_eq!(read, Some(FightAction::Heal { source: 1, target: 1, amount: 6 }));
+    }
+
+    #[test]
+    fn buff_and_armour_actions_round_trip() {
+        for action in [
+            FightAction::Buff { effect: 126, caster: 1, target: 1, value: 40, turns: 4 },
+            FightAction::Buff { effect: 265, caster: 1, target: 2, value: 12, turns: 3 },
+            FightAction::Buff { effect: 157, caster: -2000, target: 1, value: 10, turns: 2 },
+            FightAction::Armour { caster: -2000, target: 1, amount: 7 },
+        ] {
+            let (kind, fields) = action.write();
+            assert_eq!(FightAction::read(kind, &fields), Some(action));
+        }
+        let (kind, fields) = FightAction::Buff { effect: 126, caster: 1, target: 2, value: 40, turns: 4 }.write();
+        assert_eq!((kind, fields.join(";")), (126, "1;2,40,4".to_string()));
     }
 }

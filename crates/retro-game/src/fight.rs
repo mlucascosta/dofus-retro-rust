@@ -257,7 +257,8 @@ impl FightState {
                 Some(FightAction::Displace { target, cell, .. }) => {
                     self.put(target, i32::from(cell.0));
                 }
-                Some(FightAction::Dodged { .. }) => {}
+                // buffs and armour do not change what this state keeps (life, AP, MP, cell); the sheet comes with `GTM`
+                Some(FightAction::Dodged { .. } | FightAction::Buff { .. } | FightAction::Armour { .. }) => {}
                 Some(FightAction::Heal { target, amount, .. }) => {
                     if let Some(f) = self.fighters.get_mut(&target) {
                         f.life = (f.life + amount).min(f.max_life);

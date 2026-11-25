@@ -19,7 +19,7 @@ use crate::monsters::Sheet;
 use crate::spells::{self, Effect, SpellTable, Starting};
 use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
-use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
+use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState, STAT_BUFFS};
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::ServerMessage;
@@ -81,6 +81,40 @@ pub struct Fighter {
     pub spells: Vec<(u32, u8)>,
     /// Characteristics, damage and resistances by effect id, read by the formulas (`formulas::damage`).
     pub stats: FightStats,
+    /// Effects with a duration put on this fighter (spec 43, group 4).
+    pub buffs: Vec<Buff>,
+}
+
+/// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
+/// [`Fight::add_buff`]; negative lasts the whole fight), who cast it and with which spell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Buff {
+    pub effect: u32,
+    pub value: i64,
+    pub turns: i32,
+    pub caster: i64,
+    pub spell: u32,
+}
+
+/// Spells whose buffs are counted down at the end of the caster's turn, not of the wearer's (the reference's shields:
+/// `refreshEndTurnShield`), and get one more turn when cast on someone else (`Fighter.addBuff`).
+const SHIELD_SPELLS: [u32; 8] = [1, 4, 5, 6, 7, 14, 18, 20];
+
+/// Damage reduction buff (105): taken off hits like an armour, without a message when put.
+const REDUCTION_BUFF: u32 = 105;
+/// Damage armour buff (265).
+const ARMOUR_BUFF: u32 = 265;
+
+/// Characteristic steals (266 to 271): the target gets the loss, the caster gets the characteristic, both as buffs
+/// (`SpellEffect.applyEffect_266` to `_271`): (steal, loss on the target, gain on the caster).
+const CHARACTERISTIC_STEALS: [(u32, u32, u32); 6] =
+    [(266, 152, 123), (267, 153, 125), (268, 154, 119), (269, 155, 126), (270, 156, 124), (271, 157, 118)];
+
+/// True for an effect this server applies as a buff with a duration (spec 43, group 4).
+fn is_buff(effect: u32) -> bool {
+    effect == REDUCTION_BUFF
+        || STAT_BUFFS.contains(&(effect as i32))
+        || CHARACTERISTIC_STEALS.iter().any(|(steal, _, _)| *steal == effect)
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -192,6 +226,16 @@ fn refused() -> Vec<ServerMessage> {
     vec![ServerMessage::ActionRefused]
 }
 
+/// `GA;105;<caster>;<target>,<armour>` when the target's armours took something off a hit (the reference sends it before
+/// the life change), nothing otherwise.
+fn armour_message(caster: i64, target: i64, armour: i64, n: u32) -> Vec<ServerMessage> {
+    if armour > 0 {
+        vec![game(Some(n), FightAction::Armour { caster, target, amount: armour })]
+    } else {
+        Vec::new()
+    }
+}
+
 impl Fight {
     /// The fight of the character `me` on `cell` against the group on `group_cell`, whose members are (monster, grade,
     /// level). `candidates` are the placement cells of the map. None when the group has no member or no cell is left.
@@ -227,6 +271,7 @@ impl Fight {
             cell,
             spells: Vec::new(),
             stats: hero.stats.clone(),
+            buffs: Vec::new(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -241,6 +286,7 @@ impl Fight {
                 cell: team1[i],
                 spells: sheet.spells.clone(),
                 stats: FightStats::of_monster_resistances(&sheet.resistances),
+                buffs: Vec::new(),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -294,6 +340,7 @@ impl Fight {
             cell,
             spells: Vec::new(),
             stats: stats.stats.clone(),
+            buffs: Vec::new(),
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -600,6 +647,7 @@ impl Fight {
         if !self.is_my_turn(hero) {
             return Vec::new();
         }
+        self.end_turn_buffs(hero);
         let mut out = vec![ServerMessage::TurnFinished(hero)];
         self.next_turn(grid, table, &mut out);
         out
@@ -627,7 +675,7 @@ impl Fight {
         let my_cell = self.cell_of(me);
         let my_ap = self.fighters.iter().find(|f| f.id == me).map_or(0, |f| f.ap);
         let (level, cost, range, effects) = if table.is_empty() {
-            let fixed = Effect { id: spells::DAMAGE_EFFECTS[4], min: SPELL_DAMAGE, max: SPELL_DAMAGE };
+            let fixed = Effect::new(spells::DAMAGE_EFFECTS[4], SPELL_DAMAGE, SPELL_DAMAGE);
             (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, vec![fixed])
         } else {
             let Some(start) = known.iter().find(|k| k.spell == spell) else { return refused() };
@@ -641,12 +689,22 @@ impl Fight {
         if (heals && hurts) || (teleports && (heals || hurts)) {
             return refused();
         }
-        let my_team = if heals { 0 } else { 1 };
+        // a hit takes an enemy, a heal an ally or the character; a spell of buffs only takes any living fighter (ours)
+        let team = if hurts {
+            Some(1)
+        } else if heals {
+            Some(0)
+        } else {
+            None
+        };
         // a teleport needs no fighter on the cell: the caster is the target
         let target = if teleports {
             Some(me)
         } else {
-            self.fighters.iter().find(|f| f.team == my_team && f.life > 0 && f.cell == cell).map(|f| f.id)
+            self.fighters
+                .iter()
+                .find(|f| team.is_none_or(|t| f.team == t) && f.life > 0 && f.cell == cell)
+                .map(|f| f.id)
         };
         let distance = grid.distance(my_cell, cell);
         let Some(target) = target else { return refused() };
@@ -660,7 +718,7 @@ impl Fight {
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
         let mut effect_messages = Vec::new();
         for e in &effects {
-            effect_messages.extend(self.apply_effect(grid, me, target, cell, e, seed, n));
+            effect_messages.extend(self.apply_effect(grid, me, target, cell, e, spell, seed, n));
         }
         let cast = FightAction::SpellCast {
             caster: me,
@@ -682,8 +740,8 @@ impl Fight {
     /// damage effects (96 to 100) take life; the life steal effects (91 to 95) take life and give the caster half of what
     /// was taken, up to its maximum life (the damage is cut at the life the target had, the heal comes after it); the heal
     /// (108) gives the target life up to its maximum. Other effects are not applied yet (spec 43), so they send nothing.
-    // seven arguments with the receiver: the grid, the caster, its target, the spell's cell, the effect, the seed of the
-    // draws and the number of the action; a struct would only rename them
+    // eight arguments with the receiver: the grid, the caster, its target, the spell's cell, the effect, the spell, the
+    // seed of the draws and the number of the action; a struct would only rename them
     #[allow(clippy::too_many_arguments)]
     fn apply_effect(
         &mut self,
@@ -692,24 +750,27 @@ impl Fight {
         target: i64,
         cell: i32,
         e: &Effect,
+        spell: u32,
         seed: u64,
         n: u32,
     ) -> Vec<ServerMessage> {
         let roll = spells::draw(*e, seed);
         match e.id {
             96..=100 => {
-                let v = self.hit(caster, target, e.id, roll);
-                vec![game(Some(n), FightAction::Life { source: caster, target, delta: -v })]
+                let (v, armour) = self.hit(caster, target, e.id, roll);
+                let mut out = armour_message(caster, target, armour, n);
+                out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
+                out
             }
             91..=95 => {
-                let life = self.fighters.iter().find(|f| f.id == target).map_or(0, |f| f.life).max(0);
-                let v = self.hit(caster, target, e.id, roll).min(life);
+                let (v, armour) = self.hit(caster, target, e.id, roll);
                 let heal = self.heal_target(caster, v / 2);
-                vec![
-                    game(Some(n), FightAction::Life { source: caster, target, delta: -v }),
-                    game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }),
-                ]
+                let mut out = armour_message(caster, target, armour, n);
+                out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
+                out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
+                out
             }
+            id if is_buff(id) => self.buff_effect(caster, target, e, roll, spell, n),
             spells::TELEPORT_EFFECT => self.teleport(grid, caster, cell, n),
             spells::PUSH_EFFECT => self.displace_target(grid, caster, target, e.min, false, n),
             spells::PULL_EFFECT => self.displace_target(grid, caster, target, e.min, true, n),
@@ -940,34 +1001,162 @@ impl Fight {
             if self.outcome().is_some() {
                 return;
             }
+            self.end_turn_buffs(id);
             out.push(ServerMessage::TurnFinished(id));
         }
     }
 
     /// Applies a direct damage `roll` of effect `effect` from `caster` to `target` through `formulas::damage` (the
     /// caster's characteristics and damage, the target's resistances; characters are team 0) and returns the life
-    /// taken. A character hit also loses a tenth of the damage from its maximum life (`formulas::erosion`).
-    fn hit(&mut self, caster: i64, target: i64, effect: u32, roll: i64) -> i64 {
+    /// taken, never more than the life the target had (the reference cuts it the same way). A character hit also loses a
+    /// tenth of the whole damage from its maximum life (`formulas::erosion`).
+    ///
+    /// Returns the life taken and the damage the target's armours took off (`GA;105` when above 0). Both fighters
+    /// count with their buffs ([`Fight::total_stats`]).
+    fn hit(&mut self, caster: i64, target: i64, effect: u32, roll: i64) -> (i64, i64) {
         let element =
             Element::of_damage_effect(effect).or_else(|| Element::of_steal_effect(effect)).unwrap_or(Element::Neutral);
-        let Some(from) = self.fighters.iter().find(|f| f.id == caster) else { return 0 };
-        let Some(to) = self.fighters.iter().find(|f| f.id == target) else { return 0 };
-        let to_character = to.team == 0;
-        let v = formulas::damage(
+        let Some(from) = self.fighters.iter().find(|f| f.id == caster) else { return (0, 0) };
+        let Some(to) = self.fighters.iter().find(|f| f.id == target) else { return (0, 0) };
+        let (from_team, to_character) = (from.team, to.team == 0);
+        let (from_stats, to_stats) = (self.total_stats(caster), self.total_stats(target));
+        let armour = self.armour_of(target, element, &to_stats);
+        let v = formulas::damage_with_armour(
             roll,
             element,
-            &from.stats,
-            from.team == 0,
-            &Target { stats: &to.stats, is_character: to_character },
+            &from_stats,
+            from_team == 0,
+            &Target { stats: &to_stats, is_character: to_character },
+            armour,
         );
-        if let Some(f) = self.fighter_mut(target) {
-            f.life -= v;
-            if to_character {
-                f.max_life -= formulas::erosion(v);
-                f.life = f.life.min(f.max_life);
+        // As the reference: the erosion is taken on the whole damage, then the damage is cut to the life left.
+        let Some(f) = self.fighter_mut(target) else { return (0, 0) };
+        if to_character {
+            f.max_life -= formulas::erosion(v);
+        }
+        let v = v.min(f.life.max(0));
+        f.life -= v;
+        f.life = f.life.min(f.max_life);
+        (v, armour)
+    }
+
+    /// The numbers of fighter `id` with its buffs added (the reference's `getTotalStats`: base plus `getFightBuffStats`).
+    pub fn total_stats(&self, id: i64) -> FightStats {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return FightStats::default() };
+        let mut stats = f.stats.clone();
+        for b in &f.buffs {
+            stats.add(b.effect, b.value);
+        }
+        stats
+    }
+
+    /// Damage the armours of `target` take off a hit of `element` (`Formulas.getArmorResist`): each 265 buff that counts
+    /// for the element (`formulas::armour_owner`), with the characteristics of its caster or of the wearer, and each 105
+    /// buff with the wearer's.
+    fn armour_of(&self, target: i64, element: Element, wearer: &FightStats) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == target) else { return 0 };
+        let mut total = 0;
+        for b in &f.buffs {
+            let owner = match b.effect {
+                ARMOUR_BUFF => formulas::armour_owner(b.spell, element),
+                REDUCTION_BUFF => Some(formulas::ArmourOwner::Wearer),
+                _ => None,
+            };
+            total += match owner {
+                Some(formulas::ArmourOwner::Caster) => formulas::armour(b.value, element, &self.total_stats(b.caster)),
+                Some(formulas::ArmourOwner::Wearer) => formulas::armour(b.value, element, wearer),
+                None => 0,
+            };
+        }
+        total
+    }
+
+    /// A buff effect of a spell (spec 43, group 4): the value is the effect's roll; a characteristic steal (266 to 271)
+    /// puts the loss on the target and the characteristic on the caster. Each buff is announced with
+    /// `GA;<effect>;<caster>;<holder>,<value>,<turns>`, but the 105 reduction, which the reference puts silently.
+    fn buff_effect(
+        &mut self,
+        caster: i64,
+        target: i64,
+        e: &Effect,
+        roll: i64,
+        spell: u32,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        let mut put = |fight: &mut Fight, holder: i64, effect: u32| {
+            let b = fight.add_buff(holder, caster, effect, roll, e.turns, spell);
+            if effect != REDUCTION_BUFF {
+                out.push(game(
+                    Some(n),
+                    FightAction::Buff {
+                        effect: effect as i32,
+                        caster,
+                        target: holder,
+                        value: b.value,
+                        turns: i64::from(b.turns),
+                    },
+                ));
+            }
+        };
+        if let Some(&(_, loss, gain)) = CHARACTERISTIC_STEALS.iter().find(|(steal, _, _)| *steal == e.id) {
+            put(self, target, loss);
+            put(self, caster, gain);
+        } else {
+            put(self, target, e.id);
+        }
+        out
+    }
+
+    /// Puts a buff on `holder` and returns it, with the reference's count of turns (`Fighter.addBuff`): a shield spell
+    /// cast on someone else gets one more turn; a buff the caster puts on itself gets one more turn too (it is counted
+    /// down at the end of the turn in which it was cast), but for the effects 84 and 950, the spell 446, and the spells
+    /// 114, 138 and 170; a monster's buff of 0 turns lasts the whole fight (-1).
+    pub fn add_buff(&mut self, holder: i64, caster: i64, effect: u32, value: i64, turns: i32, spell: u32) -> Buff {
+        let mut d = turns;
+        if SHIELD_SPELLS.contains(&spell) && holder != caster {
+            d += 1;
+        }
+        if holder == caster && effect != 84 && effect != 950 && spell != 446 {
+            d += 1;
+            if matches!(spell, 114 | 138 | 170) {
+                d -= 1;
             }
         }
-        v
+        let monster = self.fighters.iter().any(|f| f.id == holder && f.team == 1);
+        if monster && d == 0 {
+            d = -1;
+        }
+        let b = Buff { effect, value, turns: d, caster, spell };
+        if let Some(f) = self.fighter_mut(holder) {
+            f.buffs.push(b);
+        }
+        b
+    }
+
+    /// The end of the turn of fighter `id` for the buffs (`Fighter.refreshEndTurnBuff`): the shield buffs it cast, on
+    /// any fighter, lose a turn; then its own buffs that are not shields lose a turn; a buff that reaches 0 turns, or
+    /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
+    pub fn end_turn_buffs(&mut self, id: i64) {
+        for f in &mut self.fighters {
+            f.buffs.retain_mut(|b| {
+                if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
+                    b.turns -= 1;
+                    return b.turns != 0;
+                }
+                true
+            });
+        }
+        let dead: Vec<i64> = self.fighters.iter().filter(|f| f.life <= 0).map(|f| f.id).collect();
+        if let Some(f) = self.fighter_mut(id) {
+            f.buffs.retain_mut(|b| {
+                if SHIELD_SPELLS.contains(&b.spell) {
+                    return true;
+                }
+                b.turns -= 1;
+                b.turns != 0 && !dead.contains(&b.caster)
+            });
+        }
     }
 
     /// The spell a monster of the fight plays: the first spell of its grade that deals direct damage, that the table
@@ -1004,7 +1193,7 @@ impl Fight {
                     f.ap -= s.ap;
                 }
                 let roll = spells::draw(s.damage, (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
-                let v = self.hit(id, me, s.damage.id, roll);
+                let (v, armour) = self.hit(id, me, s.damage.id, roll);
                 let cast_action = FightAction::SpellCast {
                     caster: id,
                     spell: s.spell,
@@ -1014,6 +1203,7 @@ impl Fight {
                     critical: false,
                 };
                 out.push(game(Some(n), cast_action));
+                out.extend(armour_message(id, me, armour, n));
                 out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
                 out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
                 cast = true;
@@ -1660,6 +1850,19 @@ mod tests {
     }
 
     #[test]
+    fn direct_damage_is_cut_at_the_life_the_target_had() {
+        let table = SpellTable::parse("7:1:2:1:1:0:99,40,40\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 7);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 0, "never below 0");
+        assert!(out.contains(&game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -7 })));
+    }
+
+    #[test]
     fn a_life_steal_is_cut_at_the_life_the_target_had_and_heals_no_more_than_the_missing_life() {
         let table = SpellTable::parse("7:1:2:1:1:0:95,10,10\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
@@ -1881,5 +2084,120 @@ mod tests {
         let (g, mut fight) = started();
         assert_eq!(fight.cast(1, &g, 7, c2, &mixed, &known), refused());
         assert_eq!(fight.cell_of(1), 200);
+    }
+
+    #[test]
+    fn a_buff_on_oneself_is_announced_with_one_more_turn_and_raises_the_damage() {
+        // spell 8: intelligence +40 for 3 turns on the caster's own cell; spell 9: fire 10 on an enemy
+        let table = SpellTable::parse("8:1:2:0:0:0:126,40,40,3,0,0d0+40\n9:1:2:1:1:0:99,10,10\n").unwrap();
+        let known = [Starting { spell: 8, level: 1, place: 1 }, Starting { spell: 9, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        let out = fight.cast(1, &g, 8, 200, &table, &known);
+        let buff = FightAction::Buff { effect: 126, caster: 1, target: 1, value: 40, turns: 4 };
+        assert!(out.contains(&game(Some(1), buff)), "{out:?}");
+        assert_eq!(fight.total_stats(1).effect(formulas::id::INTELLIGENCE), 40);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 40);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 26, "10 * 1.4 = 14");
+    }
+
+    #[test]
+    fn a_buff_spell_takes_any_living_fighter_on_its_cell() {
+        let table = SpellTable::parse("8:1:2:1:1:0:157,10,10,2,0,0d0+10\n").unwrap();
+        let known = [Starting { spell: 8, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 8, c1, &table, &known);
+        // a loss of strength on a monster: no extra turn (not cast on oneself)
+        let buff = FightAction::Buff { effect: 157, caster: 1, target: MONSTER, value: 10, turns: 2 };
+        assert!(out.contains(&game(Some(1), buff)));
+        assert_eq!(fight.total_stats(MONSTER).effect(formulas::id::STRENGTH), -10);
+    }
+
+    #[test]
+    fn buffs_count_down_at_the_end_of_the_wearer_turn_and_go_at_zero() {
+        let (_, mut fight) = started();
+        fight.add_buff(1, 1, 126, 40, 2, 900); // on oneself: 3
+        fight.add_buff(MONSTER, 1, 157, 10, 2, 900); // on a monster: 2
+        fight.end_turn_buffs(1);
+        fight.end_turn_buffs(1);
+        assert_eq!(fight.fighters[0].buffs.len(), 1);
+        assert_eq!(fight.fighters[1].buffs[0].turns, 2, "the monster's buff waits for the monster's turns");
+        fight.end_turn_buffs(1);
+        assert!(fight.fighters[0].buffs.is_empty());
+        fight.end_turn_buffs(MONSTER);
+        fight.end_turn_buffs(MONSTER);
+        assert!(fight.fighters[1].buffs.is_empty());
+    }
+
+    #[test]
+    fn a_shield_counts_down_on_its_caster_turn_and_a_monster_buff_of_zero_turns_lasts() {
+        let (_, mut fight) = started();
+        // a shield spell (1) cast by the character on the monster: one more turn, counted at the character's turns
+        let b = fight.add_buff(MONSTER, 1, 265, 10, 1, 1);
+        assert_eq!(b.turns, 2);
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(fight.fighters[1].buffs.len(), 1, "the wearer's turn does not count it");
+        fight.end_turn_buffs(1);
+        fight.end_turn_buffs(1);
+        assert!(fight.fighters[1].buffs.is_empty());
+        // a monster's buff of 0 turns, cast by another: -1, never goes
+        let b = fight.add_buff(MONSTER, 1, 126, 5, 0, 900);
+        assert_eq!(b.turns, -1);
+        for _ in 0..5 {
+            fight.end_turn_buffs(MONSTER);
+        }
+        assert_eq!(fight.fighters[1].buffs.len(), 1);
+    }
+
+    #[test]
+    fn an_armour_takes_damage_off_and_is_announced_before_the_life() {
+        let table = SpellTable::parse("9:1:2:1:1:0:97,20,20\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 40);
+        // an armour of 10 that counts for every element, with the monster's own characteristics (none): 10
+        fight.add_buff(MONSTER, MONSTER, 265, 10, 2, 900);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 30);
+        let armour = game(Some(1), FightAction::Armour { caster: 1, target: MONSTER, amount: 10 });
+        let life = game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 });
+        let at = out.iter().position(|m| *m == armour).expect("the armour is announced");
+        assert_eq!(out[at + 1], life);
+        // a fire armour (spell 1) does not count against earth
+        let (g, mut fight) = started();
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 40);
+        fight.add_buff(MONSTER, MONSTER, 265, 10, 2, 1);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 20);
+    }
+
+    #[test]
+    fn a_characteristic_steal_gives_the_loss_to_the_target_and_the_gain_to_the_caster() {
+        let table = SpellTable::parse("8:1:2:1:1:0:271,15,15,2,0,0d0+15\n").unwrap();
+        let known = [Starting { spell: 8, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 8, c1, &table, &known);
+        assert_eq!(fight.total_stats(MONSTER).effect(formulas::id::STRENGTH), -15);
+        assert_eq!(fight.total_stats(1).effect(formulas::id::STRENGTH), 15);
+        let gain = FightAction::Buff { effect: 118, caster: 1, target: 1, value: 15, turns: 3 };
+        assert!(out.contains(&game(Some(1), gain)));
+    }
+
+    #[test]
+    fn passing_the_turn_counts_down_the_character_buffs() {
+        let (g, mut fight) = started();
+        let table = SpellTable::default();
+        fight.add_buff(1, 1, 126, 40, 1, 900); // 2 turns
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters[0].buffs[0].turns, 1);
     }
 }

@@ -2,14 +2,15 @@
 //! dump (`ferramentas/servidor/the table tool`, outside the repository) writes them in that folder:
 //!
 //! - `feiticos.txt`, one line per spell and level: `spell:level:AP:min-range:max-range:LOS(1/0):effects`, where
-//!   `effects` is `effect,min,max|...` (or `-`). The damage effects are [`DAMAGE_EFFECTS`]: neutral and the four
-//!   elements, direct damage. Other effects are read and kept, not applied yet.
+//!   `effects` is `effect,min,max|...` (or `-`), or `effect,min,max,turns,chance,dice|...` from the generator of 25/11
+//!   (the reference reads an effect as id;value;value2;value3;turns;chance;dice). The damage effects are
+//!   [`DAMAGE_EFFECTS`]: neutral and the four elements, direct damage.
 //! - `feiticos-classe.txt`, the starting spells of each class: `breed:spell:level:place`, the place on the bar (1 to 30,
 //!   the first ones in the class file are the first places). A character knows them when it enters the game.
 //!
 //! Lines starting with `#` and empty lines are skipped; any other line that does not read is refused with its number.
-//! The damage of a spell is drawn between its minimum and maximum with a seed that the caller gives (deterministic, so
-//! the tests and the fight agree; the drawing is ours, not the reference server's).
+//! The value of an effect is drawn with a seed that the caller gives (deterministic, so the tests and the fight agree):
+//! by its dice as the reference rolls them when the line has them, else evenly between its minimum and maximum (ours).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,12 +32,53 @@ pub const TELEPORT_EFFECT: u32 = 4;
 pub const PUSH_EFFECT: u32 = 5;
 pub const PULL_EFFECT: u32 = 6;
 
-/// One effect of a spell level: its id and the two values of its range (the reference server's first two values).
+/// One effect of a spell level: its id, the two values of its range (the reference server's first two values), how
+/// many turns it lasts (0: at once), its chance in percent (0: always) and its dice, when the table has them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     pub id: u32,
     pub min: i64,
     pub max: i64,
+    pub turns: i32,
+    pub chance: i32,
+    pub dice: Option<Dice>,
+}
+
+impl Effect {
+    /// An effect that acts at once, always, drawn between `min` and `max`.
+    pub fn new(id: u32, min: i64, max: i64) -> Effect {
+        Effect { id, min, max, turns: 0, chance: 0, dice: None }
+    }
+}
+
+/// Dice of an effect, `<count>d<faces>+<add>` as the reference writes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dice {
+    pub count: i64,
+    pub faces: i64,
+    pub add: i64,
+}
+
+impl Dice {
+    /// Reads `1d6+4`; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Dice> {
+        let (count, rest) = text.split_once('d')?;
+        let (faces, add) = rest.split_once('+')?;
+        Some(Dice { count: count.parse().ok()?, faces: faces.parse().ok()?, add: add.parse().ok()? })
+    }
+
+    /// True for `0d0+0`, the reference's "no dice".
+    pub fn is_none(&self) -> bool {
+        self.count == 0 && self.faces == 0 && self.add == 0
+    }
+
+    /// Lowest and highest value (`Formulas.getMinJet`/`getMaxJet`).
+    pub fn range(&self) -> (i64, i64) {
+        if self.faces == 0 && self.add == 0 {
+            return (0, self.count);
+        }
+        (self.count + self.add, self.count * self.faces + self.add)
+    }
 }
 
 /// One level of a spell: its AP cost, its range, whether it needs a line of sight, and its effects.
@@ -126,12 +168,23 @@ impl SpellTable {
             if f[6] != "-" {
                 for e in f[6].split('|') {
                     let p: Vec<&str> = e.split(',').collect();
-                    let [id, min, max] = p[..] else { return Err(at("effect is not id,min,max")) };
-                    effects.push(Effect {
-                        id: id.parse().map_err(|_| at("effect id is not a number"))?,
-                        min: min.parse().map_err(|_| at("effect minimum is not a number"))?,
-                        max: max.parse().map_err(|_| at("effect maximum is not a number"))?,
-                    });
+                    let (id, min, max, more) = match p[..] {
+                        [id, min, max] => (id, min, max, None),
+                        [id, min, max, turns, chance, dice] => (id, min, max, Some((turns, chance, dice))),
+                        _ => return Err(at("effect is not id,min,max or id,min,max,turns,chance,dice")),
+                    };
+                    let mut effect = Effect::new(
+                        id.parse().map_err(|_| at("effect id is not a number"))?,
+                        min.parse().map_err(|_| at("effect minimum is not a number"))?,
+                        max.parse().map_err(|_| at("effect maximum is not a number"))?,
+                    );
+                    if let Some((turns, chance, dice)) = more {
+                        effect.turns = turns.parse().map_err(|_| at("effect turns is not a number"))?;
+                        effect.chance = chance.parse().map_err(|_| at("effect chance is not a number"))?;
+                        let dice = Dice::parse(dice).ok_or_else(|| at("effect dice is not <n>d<faces>+<add>"))?;
+                        effect.dice = (!dice.is_none()).then_some(dice);
+                    }
+                    effects.push(effect);
                 }
             }
             table.levels.insert((spell, level), SpellLevel { ap, min_range, max_range, line_of_sight, effects });
@@ -186,19 +239,32 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
     })
 }
 
-/// The value of an effect drawn between its minimum and maximum with `seed` (deterministic: the same seed gives the
-/// same value). A minimum above the maximum gives the minimum.
+/// The value of an effect with `seed` (deterministic: the same seed gives the same value). With dice, as the reference
+/// rolls them (`Formulas.getRandomJet`): `<n>d0+0` is one value from 0 to n, anything else is n dice of 1 to faces plus
+/// the add. Without dice, evenly between the minimum and the maximum (ours); a minimum above the maximum gives the
+/// minimum.
 pub fn draw(effect: Effect, seed: u64) -> i64 {
-    if effect.max <= effect.min {
-        return effect.min;
+    if let Some(d) = effect.dice {
+        if d.faces == 0 && d.add == 0 {
+            return between(0, d.count, seed);
+        }
+        return (0..d.count).map(|i| between(1, d.faces, seed.wrapping_add(i as u64 + 1))).sum::<i64>() + d.add;
+    }
+    between(effect.min, effect.max, seed)
+}
+
+/// A value from `low` to `high` taken from `seed`; `low` when `high` is not above it.
+fn between(low: i64, high: i64, seed: u64) -> i64 {
+    if high <= low {
+        return low;
     }
     // splitmix64 finaliser: spreads the seed over the range
     let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
-    let span = (effect.max - effect.min + 1) as u64;
-    effect.min + (z % span) as i64
+    let span = (high - low + 1) as u64;
+    low + (z % span) as i64
 }
 
 #[cfg(test)]
@@ -216,7 +282,7 @@ mod tests {
         assert_eq!(t.len(), 3);
         let l = t.level(1, 2).unwrap();
         assert_eq!((l.ap, l.min_range, l.max_range, l.line_of_sight), (4, 1, 1, true));
-        assert_eq!(l.damage(), Some(Effect { id: 100, min: 3, max: 8 }));
+        assert_eq!(l.damage(), Some(Effect::new(100, 3, 8)));
         let none = t.level(2, 1).unwrap();
         assert!(!none.line_of_sight && none.effects.is_empty() && none.damage().is_none());
         assert!(t.level(1, 3).is_none());
@@ -239,17 +305,46 @@ mod tests {
 
     #[test]
     fn a_draw_stays_between_the_bounds_and_is_the_same_for_the_same_seed() {
-        let e = Effect { id: 100, min: 3, max: 8 };
+        let e = Effect::new(100, 3, 8);
         let values: Vec<i64> = (0..200).map(|s| draw(e, s)).collect();
         assert!(values.iter().all(|v| (3..=8).contains(v)));
         assert!(values.contains(&3) && values.contains(&8));
         assert_eq!(draw(e, 42), draw(e, 42));
-        assert_eq!(draw(Effect { id: 100, min: 5, max: 5 }, 9), 5);
+        assert_eq!(draw(Effect::new(100, 5, 5), 9), 5);
     }
 
     #[test]
     fn no_folder_gives_empty_tables() {
         let s = load(None).unwrap();
         assert!(s.table.is_empty() && s.classes.of(1).is_empty());
+    }
+
+    #[test]
+    fn effects_with_turns_chance_and_dice_are_read() {
+        let t = SpellTable::parse("3:2:4:1:5:1:99,6,10,0,0,1d5+5|138,20,-1,3,50,0d0+20|111,1,-1,1,0,0d0+0\n").unwrap();
+        let l = t.level(3, 2).unwrap();
+        assert_eq!(
+            l.effects[0],
+            Effect { turns: 0, chance: 0, dice: Some(Dice { count: 1, faces: 5, add: 5 }), ..Effect::new(99, 6, 10) }
+        );
+        assert_eq!((l.effects[1].turns, l.effects[1].chance), (3, 50));
+        assert_eq!(l.effects[2].dice, None, "0d0+0 is no dice");
+        assert!(SpellTable::parse("3:2:4:1:5:1:99,6,10,0,0\n").is_err(), "five fields are refused");
+        assert!(SpellTable::parse("3:2:4:1:5:1:99,6,10,0,0,xd5\n").is_err());
+    }
+
+    #[test]
+    fn dice_draw_stays_in_the_reference_range() {
+        let e = Effect { dice: Dice::parse("2d6+3"), ..Effect::new(97, 5, 15) };
+        let values: Vec<i64> = (0..500).map(|s| draw(e, s)).collect();
+        assert!(values.iter().all(|v| (5..=15).contains(v)));
+        assert!(values.contains(&5) && values.contains(&15), "both ends are reached");
+        // n d0 + 0 is one value from 0 to n
+        let z = Effect { dice: Dice::parse("3d0+0"), ..Effect::new(100, 0, 0) };
+        let values: Vec<i64> = (0..200).map(|s| draw(z, s)).collect();
+        assert!(values.iter().all(|v| (0..=3).contains(v)) && values.contains(&0) && values.contains(&3));
+        assert_eq!(Dice::parse("2d6+3").unwrap().range(), (5, 15));
+        assert_eq!(Dice::parse("3d0+0").unwrap().range(), (0, 3));
+        assert_eq!(Dice::parse("1d6"), None);
     }
 }
