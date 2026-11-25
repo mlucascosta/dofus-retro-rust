@@ -20,11 +20,10 @@ use crate::spells::{self, Effect, SpellLevel, SpellTable, Starting};
 use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
 use retro_game::sight::{self, ZoneShape};
-use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState, STAT_BUFFS};
+use retro_protocol::fight::{BuffPacket, FightAction, FightJoin, FightPlaces, FighterTurnState, STAT_BUFFS};
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::ServerMessage;
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 /// Cells a team may be placed on, besides the one it starts from (our rule).
@@ -348,6 +347,44 @@ fn passes(te: u32, caster: &Fighter, f: &Fighter) -> bool {
 fn game(action: Option<u32>, fight_action: FightAction) -> ServerMessage {
     let (kind, fields) = fight_action.write();
     ServerMessage::GameAction { action, kind, fields }
+}
+
+/// The turns a `GIE` packet announces for a buff stored with `stored` turns (`Fighter.addBuff`, after the buff is
+/// stored: the reference takes one turn off for a spell of the list 1, 4, 5, 6, 7, 14, 18, 20 cast on someone else,
+/// and then, unless the effect is 950 or the spell 446, for a spell 101, 114 or 170 one turn off when it is not 0, and
+/// for any other spell one turn off when the caster is the holder). Specification: `42-formulas.md`, R7-G1.
+fn local_buff_turns(stored: i32, holder: i64, caster: i64, effect: u32, spell: u32) -> i32 {
+    let mut turns = stored;
+    if holder != caster && SHIELD_SPELLS.contains(&spell) {
+        turns -= 1;
+    }
+    if effect != 950 && spell != 446 {
+        if matches!(spell, 101 | 114 | 170) {
+            if turns != 0 {
+                turns -= 1;
+            }
+        } else if holder == caster {
+            turns -= 1;
+        }
+    }
+    turns
+}
+
+/// The `GIE` packet of a plain buff (`Fight.sendBuffPacket`, the body of the default case): its value; the effect 106
+/// has `-1;value;10`. Specification: `42-formulas.md`, R7-G1.
+fn gie_packet(b: &Buff, holder: i64, caster: i64, effect: u32, spell: u32) -> BuffPacket {
+    let fields = if effect == 106 {
+        vec!["-1".to_owned(), b.value.to_string(), "10".to_owned(), String::new()]
+    } else {
+        vec![b.value.to_string(), String::new(), String::new(), String::new()]
+    };
+    BuffPacket {
+        effect: effect as i32,
+        target: holder,
+        fields,
+        duration: i64::from(local_buff_turns(b.turns, holder, caster, effect, spell)),
+        spell,
+    }
 }
 
 fn refused() -> Vec<ServerMessage> {
@@ -1262,8 +1299,8 @@ impl Fight {
             spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
             spells::UNBEWITCH => self.unbewitch(caster, target, n),
-            spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false),
-            spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true),
+            spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false, e.turns, spell),
+            spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::HEAL_EFFECT => {
                 let stats = self.fighters.iter().find(|f| f.id == caster).map(|f| f.stats.clone()).unwrap_or_default();
                 let healed = self.heal_target(target, formulas::heal(roll, &stats));
@@ -1322,22 +1359,6 @@ impl Fight {
         vec![game(Some(n), FightAction::Displace { kind: 4, actor: caster, target: caster, cell: CellId(cell as u16) })]
     }
 
-    /// The diagonal direction of the fight grid that points from `from` towards `to`: the one whose step best follows
-    /// the vector between them. Ours; the reference's direction between two cells is not read yet (spec 43, doubts).
-    fn diagonal_towards(grid: &Grid, from: i32, to: i32) -> Option<u8> {
-        let (fx, fy) = grid.center(from);
-        let (tx, ty) = grid.center(to);
-        let (vx, vy) = (tx - fx, ty - fy);
-        let score = |d: u8| {
-            let (x, y) = grid.center(grid.neighbor(from, d, true));
-            (x - fx) * vx + (y - fy) * vy
-        };
-        [1u8, 3, 5, 7]
-            .into_iter()
-            .filter(|&d| grid.neighbor(from, d, true) >= 0)
-            .max_by(|&a, &b| score(a).partial_cmp(&score(b)).unwrap_or(Ordering::Equal))
-    }
-
     /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
     /// is not walkable in the fight or that a living fighter holds (the reference's `newCaseAfterPush`, without traps).
     fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {
@@ -1366,7 +1387,8 @@ impl Fight {
     ) -> Vec<ServerMessage> {
         let origin = self.cell_of(caster);
         let from = self.cell_of(target);
-        let Some(mut dir) = Self::diagonal_towards(grid, origin, from) else { return Vec::new() };
+        // the reference's `getDirBetweenTwoCase` (spec 44 §66): no straight line from the origin, no direction, no move
+        let Some(mut dir) = sight::straight_direction(grid, origin, from) else { return Vec::new() };
         if pull {
             dir = grid::opposite(dir);
         }
@@ -1546,10 +1568,14 @@ impl Fight {
         out
     }
 
-    /// AP steal (84) and MP steal (77) of a spell: the target loses the points as in [`Fight::remove_points`] (`GA;101`
-    /// or `GA;127`, sent as the caster's action with a duration of 1, ours: the table has no duration), and the caster
-    /// gets the same points (`GA;111` or `GA;128`, ours: the reference sends no message for this gain). The dodged
-    /// points are `GA;308` (AP) or `GA;309` (MP) from the caster.
+    /// AP steal (84) and MP steal (77) of a spell (`SpellEffect.applyEffect_84` and `_77`, one target at a time). The
+    /// target gets a buff of the points it loses (101 or 127) for `turns` turns (1 when the spell gives 0), announced
+    /// with `GIE` and then `GA;101` or `GA;127` with the spell's own turns; the points leave it at its next turn. The
+    /// caster gets the points as a buff (111 or 128: 0 turns for an AP steal, the spell's turns for an MP steal),
+    /// announced as `GA` with the turns it stores and then `GIE`, and its own AP or MP goes up at once when it is the
+    /// fighter whose turn it is. The dodged points are `GA;308` (AP) or `GA;309` (MP). Specification:
+    /// `ESPECIFICACOES/42-formulas.md`, R7-G2.
+    #[allow(clippy::too_many_arguments)]
     fn steal_points(
         &mut self,
         caster: i64,
@@ -1558,6 +1584,8 @@ impl Fight {
         seed: u64,
         n: u32,
         mp: bool,
+        turns: i32,
+        spell: u32,
     ) -> Vec<ServerMessage> {
         let lost = self.points_taken(caster, target, value, mp, seed);
         let mut out = Vec::new();
@@ -1570,16 +1598,35 @@ impl Fight {
         }
         if lost > 0 {
             let (loss_kind, gain_kind) = if mp { (127, 128) } else { (101, 111) };
-            self.take_points(target, mp, lost);
+            let loss_turns = if turns == 0 { 1 } else { turns };
+            let loss = self.add_buff(target, caster, loss_kind, lost, loss_turns, spell);
+            out.push(ServerMessage::FightBuff(gie_packet(&loss, target, caster, loss_kind, spell)));
             out.push(game(
                 Some(n),
-                FightAction::Points { kind: loss_kind, actor: caster, target, delta: -lost, turns: Some(1) },
+                FightAction::Points {
+                    kind: loss_kind as i32,
+                    actor: caster,
+                    target,
+                    delta: -lost,
+                    turns: Some(i64::from(turns)),
+                },
             ));
-            self.give_points(caster, mp, lost);
+            let gain_turns = if mp { turns } else { 0 };
+            let gain = self.add_buff(caster, caster, gain_kind, lost, gain_turns, spell);
             out.push(game(
                 Some(n),
-                FightAction::Points { kind: gain_kind, actor: caster, target: caster, delta: lost, turns: None },
+                FightAction::Buff {
+                    effect: gain_kind as i32,
+                    caster,
+                    target: caster,
+                    value: gain.value,
+                    turns: i64::from(gain.turns),
+                },
             ));
+            out.push(ServerMessage::FightBuff(gie_packet(&gain, caster, caster, gain_kind, spell)));
+            if self.is_active(caster) {
+                self.give_points(caster, mp, lost);
+            }
         }
         out
     }
@@ -1734,6 +1781,7 @@ impl Fight {
         n: u32,
     ) -> Vec<ServerMessage> {
         let mut out = Vec::new();
+        let plain = !CHARACTERISTIC_STEALS.iter().any(|(steal, _, _)| *steal == e.id);
         let mut put = |fight: &mut Fight, holder: i64, effect: u32| {
             let b = fight.add_buff(holder, caster, effect, roll, e.turns, spell);
             if effect != REDUCTION_BUFF {
@@ -1747,6 +1795,9 @@ impl Fight {
                         turns: i64::from(b.turns),
                     },
                 ));
+                if plain {
+                    out.push(ServerMessage::FightBuff(gie_packet(&b, holder, caster, effect, spell)));
+                }
             }
         };
         if let Some(&(_, loss, gain)) = CHARACTERISTIC_STEALS.iter().find(|(steal, _, _)| *steal == e.id) {
@@ -5318,25 +5369,32 @@ mod tests {
     }
 
     #[test]
-    fn an_ap_steal_moves_the_points_the_target_loses_to_the_character() {
-        // steal of 3 AP: whatever the draw takes from the monster (6 AP), the character gets back in its turn, so the
-        // AP of both add up to what they had minus the 2 AP of the spell
+    fn an_ap_steal_gives_the_target_a_buff_of_the_points_and_the_caster_its_points_now() {
+        // the reference: the target's loss is a buff of 101 (it leaves at the target's next turn), the caster gets the
+        // points at once (it is its turn) and a buff of 111 with 0 turns stored as 1
         let table = SpellTable::parse("7:1:2:1:1:0:84,3,3\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
         let out = fight.cast(1, &g, 7, c1, &table, &known);
-        let lost = 6 - ap_of(&fight, MONSTER);
-        assert!((0..=3).contains(&lost), "the monster loses at most the 3 points of the spell");
-        assert_eq!(ap_of(&fight, 1) + ap_of(&fight, MONSTER), 6 + 6 - 2);
+        let lost = mp_buffs_effect(&fight, MONSTER, 101).map_or(0, |b| b.1);
+        assert!((0..=3).contains(&lost), "the spell takes at most its 3 points");
+        assert_eq!(ap_of(&fight, MONSTER), 6, "the target keeps its AP until its next turn");
         assert_eq!(ap_of(&fight, 1), 6 - 2 + lost);
         if lost > 0 {
+            assert!(out.contains(&ServerMessage::FightBuff(BuffPacket {
+                effect: 101,
+                target: MONSTER,
+                fields: vec![lost.to_string(), "".into(), "".into(), "".into()],
+                duration: 1,
+                spell: 7,
+            })));
             let loss = game(
                 Some(1),
-                FightAction::Points { kind: 101, actor: 1, target: MONSTER, delta: -lost, turns: Some(1) },
+                FightAction::Points { kind: 101, actor: 1, target: MONSTER, delta: -lost, turns: Some(0) },
             );
-            let gain = game(Some(1), FightAction::Points { kind: 111, actor: 1, target: 1, delta: lost, turns: None });
+            let gain = game(Some(1), FightAction::Buff { effect: 111, caster: 1, target: 1, value: lost, turns: 1 });
             assert!(out.contains(&loss) && out.contains(&gain));
         }
     }
@@ -5356,25 +5414,74 @@ mod tests {
     }
 
     #[test]
-    fn an_mp_steal_moves_the_points_the_target_loses_to_the_character() {
+    fn an_mp_steal_gives_the_target_a_buff_of_127_and_the_caster_a_buff_of_128_with_the_spell_turns() {
         let table = SpellTable::parse("7:1:2:1:1:0:77,2,2\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
         let out = fight.cast(1, &g, 7, c1, &table, &known);
-        let lost = 3 - mp_of(&fight, MONSTER);
+        let lost = mp_buffs_effect(&fight, MONSTER, 127).map_or(0, |b| b.1);
         assert!((0..=2).contains(&lost));
-        assert_eq!(mp_of(&fight, 1) + mp_of(&fight, MONSTER), 3 + 3);
+        assert_eq!(mp_of(&fight, MONSTER), 3, "the target keeps its MP until its next turn");
         assert_eq!(mp_of(&fight, 1), 3 + lost);
         assert_eq!(ap_of(&fight, 1), 6 - 2, "an MP steal costs AP only once");
         if lost > 0 {
             let loss = game(
                 Some(1),
-                FightAction::Points { kind: 127, actor: 1, target: MONSTER, delta: -lost, turns: Some(1) },
+                FightAction::Points { kind: 127, actor: 1, target: MONSTER, delta: -lost, turns: Some(0) },
             );
-            assert!(out.contains(&loss));
+            let gain = game(Some(1), FightAction::Buff { effect: 128, caster: 1, target: 1, value: lost, turns: 1 });
+            assert!(out.contains(&loss) && out.contains(&gain));
         }
+    }
+
+    #[test]
+    fn a_steal_that_takes_points_writes_the_reference_messages_for_both_fighters() {
+        let (_g, mut fight) = started();
+        for mp in [false, true] {
+            let seed =
+                (0..500u64).find(|s| fight.points_taken(1, MONSTER, 3, mp, *s) > 0).expect("a seed that takes points");
+            let lost = fight.points_taken(1, MONSTER, 3, mp, seed);
+            let (loss_kind, gain_kind) = if mp { (127, 128) } else { (101, 111) };
+            let before_caster = if mp { mp_of(&fight, 1) } else { ap_of(&fight, 1) };
+            let before_target = if mp { mp_of(&fight, MONSTER) } else { ap_of(&fight, MONSTER) };
+            let out = fight.steal_points(1, MONSTER, 3, seed, 1, mp, 2, 7);
+            assert_eq!(
+                if mp { mp_of(&fight, MONSTER) } else { ap_of(&fight, MONSTER) },
+                before_target,
+                "no points leave the target now"
+            );
+            // the spell 7 is one of the spells of the list 1, 4, 5, 6, 7, 14, 18, 20: cast on someone else, the buff
+            // gets one turn more when stored (`addBuff`), and the GIE announces one turn less
+            assert!(mp_buffs_effect(&fight, MONSTER, loss_kind).is_some_and(|b| b.1 == lost && b.2 == 3));
+            assert!(out.contains(&ServerMessage::FightBuff(BuffPacket {
+                effect: loss_kind as i32,
+                target: MONSTER,
+                fields: vec![lost.to_string(), "".into(), "".into(), "".into()],
+                duration: 2,
+                spell: 7,
+            })));
+            assert!(out.contains(&game(
+                Some(1),
+                FightAction::Points { kind: loss_kind as i32, actor: 1, target: MONSTER, delta: -lost, turns: Some(2) },
+            )));
+            // the caster's buff stores the spell's turns (2) plus one for itself on an MP steal, and 0 plus one on an AP steal
+            let stored = if mp { 3 } else { 1 };
+            assert!(out.contains(&game(
+                Some(1),
+                FightAction::Buff { effect: gain_kind, caster: 1, target: 1, value: lost, turns: stored },
+            )));
+            if fight.is_active(1) {
+                let after = if mp { mp_of(&fight, 1) } else { ap_of(&fight, 1) };
+                assert_eq!(after, before_caster + lost, "the caster gets its points now when it is its turn");
+            }
+        }
+    }
+
+    /// The (effect, value, turns) of the first buff of `effect` on fighter `id`.
+    fn mp_buffs_effect(fight: &Fight, id: i64, effect: u32) -> Option<(u32, i64, i32)> {
+        mp_buffs(fight, id).into_iter().find(|b| b.0 == effect)
     }
 
     fn mp_buffs(fight: &Fight, id: i64) -> Vec<(u32, i64, i32)> {
@@ -5473,6 +5580,16 @@ mod tests {
     }
 
     #[test]
+    fn an_mp_gain_on_an_ally_is_only_a_buff_and_does_not_raise_its_mp_at_once() {
+        // spec 44 §67: the reference raises the MP of the turn only when the target is the caster
+        let (_g, mut fight) = started();
+        let before = mp_of(&fight, MONSTER);
+        fight.gain_mp(1, MONSTER, 2, 3, 7, 1);
+        assert_eq!(mp_of(&fight, MONSTER), before, "the ally's MP went up at once");
+        assert!(mp_buffs(&fight, MONSTER).iter().any(|b| b.0 == 128 && b.1 == 2), "the ally got no MP buff");
+    }
+
+    #[test]
     fn the_buffs_of_the_points_add_to_the_sheet_at_the_turn_start() {
         let (_g, mut fight) = started();
         fight.add_buff(MONSTER, 1, 127, 2, 2, 900);
@@ -5516,6 +5633,19 @@ mod tests {
         set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
         let out = fight.cast(1, &g, 7, c1, &table, &known);
         assert_eq!(fight.cell_of(MONSTER), c1);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
+    }
+
+    #[test]
+    fn a_push_toward_a_cell_off_the_diagonal_lines_does_not_move_the_target() {
+        // spec 44 §66: a push toward a cell off the caster's diagonal lines has no direction in the reference
+        let table = SpellTable::parse("7:1:2:1:2:0:5,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let off = step(&g, step(&g, 200, 1), 3);
+        set_cell(&mut fight, MONSTER, off);
+        let out = fight.cast(1, &g, 7, off, &table, &known);
+        assert_eq!(fight.cell_of(MONSTER), off, "an off-line target was pushed");
         assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
     }
 
@@ -5791,6 +5921,51 @@ mod tests {
         assert_eq!(fight.total_stats(1).effect(formulas::id::STRENGTH), 15);
         let gain = FightAction::Buff { effect: 118, caster: 1, target: 1, value: 15, turns: 3 };
         assert!(out.contains(&game(Some(1), gain)));
+    }
+
+    #[test]
+    fn the_gie_duration_is_the_stored_turns_after_the_local_changes_of_add_buff() {
+        assert_eq!(local_buff_turns(3, 1, 1, 126, 900), 2, "a buff on oneself loses one turn in the GIE");
+        assert_eq!(local_buff_turns(3, 1, 2, 126, 900), 3, "a buff on another fighter keeps its turns");
+        assert_eq!(local_buff_turns(2, 1, 2, 126, 1), 1, "a shield spell cast on someone else loses one turn");
+        assert_eq!(local_buff_turns(2, 1, 1, 950, 900), 2, "effect 950 has no local change");
+        assert_eq!(local_buff_turns(2, 1, 1, 126, 446), 2, "spell 446 has no local change");
+        assert_eq!(local_buff_turns(2, 1, 1, 101, 101), 1, "spell 101 takes one turn off when not 0");
+        assert_eq!(local_buff_turns(0, 1, 1, 101, 101), 0, "spell 101 keeps 0");
+    }
+
+    #[test]
+    fn a_plain_buff_on_oneself_announces_a_gie_with_the_turns_left_after_the_local_change() {
+        let (_g, mut fight) = started();
+        let e = spells::Effect { turns: 2, ..spells::Effect::new(126, 40, 40) };
+        let out = fight.buff_effect(1, 1, &e, 40, 900, 7);
+        assert!(
+            out.contains(&game(Some(7), FightAction::Buff { effect: 126, caster: 1, target: 1, value: 40, turns: 3 }))
+        );
+        let gie = BuffPacket {
+            effect: 126,
+            target: 1,
+            fields: vec!["40".into(), "".into(), "".into(), "".into()],
+            duration: 2,
+            spell: 900,
+        };
+        assert!(out.contains(&ServerMessage::FightBuff(gie)));
+    }
+
+    #[test]
+    fn a_buff_of_a_shield_cast_on_a_monster_announces_one_turn_less_than_it_lasts() {
+        let (_g, mut fight) = started();
+        let e = spells::Effect { turns: 2, ..spells::Effect::new(117, 2, 2) };
+        let out = fight.buff_effect(1, MONSTER, &e, 2, 1, 7);
+        let gie = BuffPacket {
+            effect: 117,
+            target: MONSTER,
+            fields: vec!["2".into(), "".into(), "".into(), "".into()],
+            duration: 2,
+            spell: 1,
+        };
+        assert!(out.contains(&ServerMessage::FightBuff(gie)));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs[0].turns, 3);
     }
 
     #[test]

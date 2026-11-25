@@ -191,6 +191,56 @@ impl FightAction {
     }
 }
 
+/// `GIE<effect>;<target>;<fields>;<duration>;<spell>`: a buff that a spell put on a fighter, as the reference's
+/// `Fight.sendBuffPacket` writes it. Each field is followed by `;` (an empty field is `;;`), so the body
+/// `value;;;;` of a plain buff is four fields. The duration is the one left after the local changes of the reference's
+/// `addBuff`. Specification: `ESPECIFICACOES/42-formulas.md`, R7-G1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuffPacket {
+    /// The effect of the buff (101, 117, ...).
+    pub effect: i32,
+    /// The fighter that holds the buff.
+    pub target: i64,
+    /// The fields between the target and the duration, without their `;` separators.
+    pub fields: Vec<String>,
+    /// The duration the packet announces.
+    pub duration: i64,
+    /// The spell that put the buff.
+    pub spell: u32,
+}
+
+impl BuffPacket {
+    /// The packet text, as the client reads it.
+    pub fn write(&self) -> String {
+        let mut text = format!("GIE{};{};", self.effect, self.target);
+        for field in &self.fields {
+            text.push_str(field);
+            text.push(';');
+        }
+        text.push_str(&format!("{};{}", self.duration, self.spell));
+        text
+    }
+
+    /// Reads a `GIE` packet (the inverse of [`BuffPacket::write`]).
+    pub fn read(text: &str) -> Result<Self, ProtocolError> {
+        let malformed = |why: &str| ProtocolError::malformed(text, why.to_owned());
+        let body = text.strip_prefix("GIE").ok_or_else(|| malformed("no GIE prefix"))?;
+        let parts: Vec<&str> = body.split(';').collect();
+        if parts.len() < 4 {
+            return Err(malformed("too few fields"));
+        }
+        let (head, tail) = parts.split_at(parts.len() - 2);
+        let (effect, target) = (&head[0], &head[1]);
+        Ok(BuffPacket {
+            effect: num(text, effect, "effect")?,
+            target: num(text, target, "target")?,
+            fields: head[2..].iter().map(|f| (*f).to_owned()).collect(),
+            duration: num(text, tail[0], "duration")?,
+            spell: num(text, tail[1], "spell")?,
+        })
+    }
+}
+
 fn num<T: std::str::FromStr>(text: &str, field: &str, name: &str) -> Result<T, ProtocolError> {
     field.parse().map_err(|_| ProtocolError::malformed(text, format!("{name} is not a number: {field:?}")))
 }
@@ -548,6 +598,42 @@ mod tests {
         assert_eq!((kind, text), (108, vec!["1".to_owned(), "1,6".to_owned()]));
         let read = FightAction::read(108, &["1".to_owned(), "1,+6".to_owned()]);
         assert_eq!(read, Some(FightAction::Heal { source: 1, target: 1, amount: 6 }));
+    }
+
+    #[test]
+    fn a_gie_buff_packet_round_trips_with_its_fields() {
+        let plain = BuffPacket {
+            effect: 101,
+            target: 2,
+            fields: vec!["1".into(), "".into(), "".into(), "".into()],
+            duration: 1,
+            spell: 249,
+        };
+        assert_eq!(plain.write(), "GIE101;2;1;;;;1;249");
+        assert_eq!(BuffPacket::read(&plain.write()), Ok(plain));
+        let jet = BuffPacket {
+            effect: 108,
+            target: -2000,
+            fields: vec!["3".into(), "9".into(), "9".into(), "".into()],
+            duration: 0,
+            spell: 1,
+        };
+        assert_eq!(jet.write(), "GIE108;-2000;3;9;9;;0;1");
+        assert_eq!(BuffPacket::read(&jet.write()), Ok(jet));
+        let negative = BuffPacket {
+            effect: 106,
+            target: 1,
+            fields: vec!["-1".into(), "5".into(), "10".into(), "".into()],
+            duration: -2,
+            spell: 900,
+        };
+        assert_eq!(BuffPacket::read(&negative.write()), Ok(negative));
+    }
+
+    #[test]
+    fn a_gie_packet_that_is_not_a_gie_is_refused() {
+        assert!(BuffPacket::read("GA;101;1;1,2,3").is_err());
+        assert!(BuffPacket::read("GIE101;2;1").is_err());
     }
 
     #[test]

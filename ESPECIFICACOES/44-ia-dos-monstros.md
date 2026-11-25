@@ -1747,6 +1747,11 @@ escolha.
   referência acima.
 - O "aliado já carrega o buff" sai da escolha. A referência não o confere no Lapino nem em `getBestBuffSpell`.
 
+**Conferido no GitHub (commit 038dd96, a referência agora).**  (`fight/ia/type/invocations/`, 80 linhas) tem
+a mesma máquina de estados e a mesma chamada `canLaunchSpell(fighter, spell, cell do aliado)` antes de
+`moveToAttack`. `Function.getBestBuffSpell` também começa em -1500000 e não filtra PA, alcance nem buff. Nada do GitHub
+difere do que foi portado aqui.
+
 **Pendências (não portadas).**
 1. `canLaunchSpell` (o nome e o corpo completos) não foi lido por inteiro. Nosso teste continua sendo a PA e o
    alcance. A referência também confere cooldown e limite de lançamentos por turno e por alvo (trecho de
@@ -1816,6 +1821,95 @@ Voltas desta rodada: volta 1 (§50, código e testes, commit `ff43e28` em main);
 pendências de armadilha, sem código). A fila foi feita até o ponto em que cada item tem bloqueio fechado e registrado.
 Parada por bloqueio, não por tempo: a próxima volta de código depende de `getEnemyFighterArround` (§51) ou dos pontos de
 §52 que estão em aberto. Os dois itens da fila que dependiam deles (Chafer e armadilhas) não têm porte possível hoje.
+
+## 66. Direção entre duas casas e borda: a referência é o the reference do GitHub (rodada i, volta 2)
+
+**Referência nova.** Pelo aviso do coordenador, a referência passa a ser o the reference aberto (GitHub, commit 038dd96,
+clone local ``, só leitura). Onde ele difere da original do CI, vale o GitHub. Os
+números de linha abaixo são do GitHub, salvo quando dito o contrário.
+
+**Lido nesta volta.**
+- `common/ (GitHub): `GetCaseIDFromDirection` (214-241), `getDirBetweenTwoCase` (684-703),
+  `getOpositeDirection` (390 em diante), `newCaseAfterPush` nas duas variantes (292-330 e 334-365), `casesAreInSameLine`
+  (565-582), `getDirEntreDosCeldas` (1122-1135).
+- `area/map/ (GitHub): `isEdgeCell`, `getOrthY`, `getOrthXFromY`, `isEdgeCellOrth`.
+- original (CI) das linhas 1100-1340 de , para a mesma função `getDirEntreDosCeldas` e
+  para `getCellArroundByDir`, conferidas contra o GitHub.
+
+**Regra da referência: letras e deslocamentos.** `GetCaseIDFromDirection` manda, em luta, as letras `a` a `h` para
+`+1`, `+w`, `+2w-1`, `+w-1`, `-1`, `-w`, `-(2w-1)`, `-w+1`. Em luta, `a`, `c`, `e` e `g` (as retas) dão -1. Isso é a
+mesma tabela de `Grid::neighbor` com os índices 0 a 7. Conferido com as coordenadas de `Grid::x` e `Grid::y`: `b`, `d`,
+`f`, `h` são as diagonais de índice 1, 3, 5 e 7 nosso.
+
+**Regra da referência: `getDirBetweenTwoCase(c1, c2)`.** Em luta, tenta `b`, `d`, `f`, `h`, nessa ordem; em cada uma
+anda até 65 casas a partir de `c1` e devolve a primeira direção cuja reta passa por `c2`. Se nenhuma reta passa por
+`c2`, devolve 0. Ou seja: é a reta diagonal que contém o alvo, não "a diagonal mais próxima". Fora dessas retas não há
+direção.
+
+**Regra da referência: empurrão (`newCaseAfterPush`, variante de 5 argumentos).** A direção é
+`getDirBetweenTwoCase(origem, alvo)`; no puxão a direção é a oposta. Com direção 0, `GetCaseIDFromDirection(casa, 0)`
+dá -1, que não é andável, então o alvo não anda e a função devolve um valor negativo. O alvo fora de uma reta
+diagonal, portanto, não é empurrado.
+
+**Borda.** `isEdgeCell` (GitHub) calcula `y = (c % t) % w - c / t` (com `t = 2w-1`), `x = (c + y(w-1)) / w`, e
+testa `x-y == 0`, `x+y == 2(w-1)`, `x-y == 2(h-1)` e `x+y == 0`. Nosso `Grid::on_edge` faz a mesma conta, com o mesmo
+`y`. Conferido: a borda é a mesma. Nada a mudar na borda.
+
+**Nosso, antes desta volta.** `diagonal_towards` (`fight.rs`) pegava a diagonal cujo passo mais segue o vetor entre
+origem e alvo, e sempre devolvia uma. Assim empurrava (e puxava) um alvo que não está numa reta diagonal da origem,
+que a referência não move. Esta é a dúvida 1 da §43, agora respondida pelo GitHub.
+
+**O que muda nesta volta.**
+- `Fight::displace_target` (empurrão e puxão, efeitos 5 e 6) usa `sight::straight_direction` (crate `retro-game`), que
+  é a mesma regra de `getDirBetweenTwoCase` para a luta: as diagonais `1, 3, 5, 7` nessa ordem, 65 passos. Sem reta,
+  nada se move e nada é mandado.
+- `diagonal_towards` sai (só tinha esse chamador).
+
+**Fora desta volta (pendências).**
+1. `getDirEntreDosCeldas` (GitHub 1122-1135) é outra função: dá sempre uma das quatro letras pelo maior eixo entre as
+   coordenadas. Não tem chamador no empurrão. Não foi portada; onde a referência a usa (não localizado nesta volta) fica
+   por ler.
+2. `casesAreInSameLine(map, c1, c2, max)` (GitHub 565-580) usa `getDirBetweenTwoCase` e anda até `max` casas. O nosso
+   equivalente é `sight::straight_direction` mais a distância; a comparação de `max` não foi conferida nesta volta.
+3. Vizinhança de `Function` que chama `getDirBetweenTwoCase` (GitHub  200, 479, 1001, 1092, 1700, 1730)
+   usa a mesma regra; nenhum deles está portado, então nada muda neles.
+
+**Testes.**
+- Unitários (`sight.rs`, crate `retro-game`): `straight_direction` acha cada uma das quatro diagonais a três casas;
+  uma casa fora das retas (dois passos em diagonais diferentes) dá nenhuma direção; a mesma casa dá nenhuma.
+- De luta: a empurrão de um alvo fora da reta da origem não move o alvo e não manda `GA;5`. Os testes de empurrão e
+  puxão já existentes (diagonal) seguem verdes.
+
+## 67. Ganho de PM "no turno" só para o lançador (rodada i, volta 3)
+
+**Lido nesta volta (GitHub, commit 038dd96, a referência agora).** `fight/ `setCurPm` (816-818, soma
+ao `curFighterPm` da luta) e `canPlay` (164-166, um campo `canPlay`, ligado em  1860 e 1951). Em
+`fight/spells/: 1178-1185 (ganho de PM do próprio lançador), 3130-3150 (efeito 115 e o ganho de
+PM dos demais efeitos de PM) e 4590-4602 (efeito 233, dentro de um `switch` de efeitos especiais).
+
+**Regra da referência.**
+- Ganho de PM com buff (efeitos 115, 128 e o total do lançador em 1178-1185): só sobe o PM do turno se
+  `target == caster` e `canPlay()`. Quem não é o lançador só recebe o buff, e o PM sobe no próximo turno.
+- Efeito 233 (`switch` de efeitos especiais, 4590-4602): adiciona o buff de 128 ao alvo e chama
+  `setCurPm(1)` no alvo **sem** a checagem de `canPlay` e sem `target == caster`. Isso é uma exceção da regra
+  acima, na referência. Não está portado (não há ramo 233 em `fight.rs`).
+
+**Nosso.** `Fight::gain_mp` (`fight.rs`, 1496) sobe o PM do lançador no ato se `target == caster` e
+`is_active(caster)`. Nosso `is_active` é "é a vez dele na ordem", e a referência usa o campo `canPlay`; para o
+lançador que lança na sua vez, os dois dão o mesmo. A morte do lançador no meio do turno não aparece no teste de
+`is_active` (nosso); ele não lança morto, então o caso não ocorre pelo fluxo. Conclusão: o marcador "só para o
+lançador" é a regra da referência para 128 e 115, e o nosso já a segue. Nada muda no código de produção.
+
+**Pendências.**
+1. Efeito 233: fica fora (não portado). Quando for portado, a exceção (sem checagem de `canPlay` nem de `caster`)
+   precisa entrar com o teste próprio.
+2. `canPlay` da referência é um campo (ligado no início e desligado no fim da vez, em `Fight` 1860 e 1951); o nosso é a
+   ordem da luta. Não há caso conhecido em que difiram para o lançador; não foi conferido o fim de vez de quem
+   morre.
+
+**Testes.**
+- `an_mp_gain_on_oneself_is_a_buff_and_raises_the_mp_of_the_turn_at_once` (já existia, segue verde).
+- Novo: o ganho de PM dado a um aliado (`target != caster`) não sobe o PM do aliado no ato; ele só ganha o buff.
 
 ## Para a próxima rodada
 

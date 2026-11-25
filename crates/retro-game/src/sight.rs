@@ -177,3 +177,35 @@ pub fn zone(grid: &Grid, target: i32, origin: i32, shape: ZoneShape, size: u32) 
     }
     list
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grid::GridCell;
+
+    fn grid() -> Grid {
+        Grid { width: 15, height: 17, cells: vec![GridCell { active: true, movement: 2, ..Default::default() }; 510] }
+    }
+
+    fn along(g: &Grid, from: i32, d: u8, steps: u32) -> i32 {
+        (0..steps).fold(from, |c, _| g.neighbor(c, d, true))
+    }
+
+    #[test]
+    fn a_cell_on_a_diagonal_line_gives_that_diagonal() {
+        // spec 44 §66: getDirBetweenTwoCase tries b, d, f, h (indices 1, 3, 5, 7) and walks each line
+        let g = grid();
+        for d in [1u8, 3, 5, 7] {
+            assert_eq!(straight_direction(&g, 200, along(&g, 200, d, 3)), Some(d));
+        }
+    }
+
+    #[test]
+    fn a_cell_off_the_diagonal_lines_has_no_direction() {
+        // two steps on two different diagonals leave every diagonal line of the origin
+        let g = grid();
+        let off = g.neighbor(g.neighbor(200, 1, true), 3, true);
+        assert_eq!(straight_direction(&g, 200, off), None);
+        assert_eq!(straight_direction(&g, 200, 200), None, "the origin itself has no direction");
+    }
+}

@@ -151,6 +151,8 @@ pub enum ServerMessage {
     },
     /// `GA;0`: the action request was refused.
     ActionRefused,
+    /// A buff put on a fighter (`GIE`), written by [`crate::fight::BuffPacket`].
+    FightBuff(crate::fight::BuffPacket),
     /// Other game actions (`GA<action>;<kind>;<fields...>`), as they came.
     GameAction {
         action: Option<u32>,
@@ -1082,6 +1084,7 @@ impl ServerMessage {
             M::MapComplete => "GDK".to_owned(),
             M::Movement { action, actor, path } => format!("GA{action};1;{actor};{path}"),
             M::ActionRefused => "GA;0".to_owned(),
+            M::FightBuff(packet) => packet.write(),
             M::GameAction { action, kind, fields } => {
                 let mut s = format!("GA{};{kind}", action.map(|a| a.to_string()).unwrap_or_default());
                 for c in fields {

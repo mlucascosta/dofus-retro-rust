@@ -97,3 +97,94 @@ montado depende do dado da montaria, que não existe aqui.
 3. Caminho de reinício (750 ms, `turn - 1`): não portado; a referência usa a variável de fora, a conferir.
 4. Montaria: sem dado de montaria no servidor; depende de uma tabela de montarias (fora desta área).
 5. Marca do roubo de PA e PM (`steal_points`): ler o código de roubo (efeitos 84 e 77) na referência.
+
+## R7-G1 — Pacote GIE dos buffs (`Fight.sendBuffPacket`) e duração enviada (rodada 7, área g, volta 1)
+
+Fonte: a partir desta volta a referência é o the reference no GitHub (clone local, commit 038dd96). Conferido ali: `sendBuffPacket`
+fica em  linha 3617 (a numeração do `original` era outra); o corpo por efeito e a regra de duração
+(`Fighter.addBuff`, descontos antes e depois de guardar) são iguais aos do `original`. Nenhuma diferença que
+mudasse o port.
+
+Leitura da referência (`original`, só leitura). `Fight.sendBuffPacket(target, effect, receivers, reconnectedPlayer,
+clientDuration)` fica em  nas linhas 3962 a 4068 (achado depois de mapear a classe por janelas; a busca por
+nome no CI não retornou nada). `Fighter.addBuff` (, linhas 466 a 645) é quem o chama com `sendGIE`.
+
+**1. Formato.** `GIE<efeito>;<alvo>;<corpo>;<duração>;<feitiço>`. O corpo é uma lista de campos, cada um seguido de `;`.
+- Efeito 79: `valor;máx;chance;;`.
+- Efeitos 91 a 100, 107, 114, 165, 781, 782: se o máximo do argumento for `-1` ou o feitiço for 82 ou 94,
+  `valor;;;;`; senão `valor;máx;;;`.
+- Efeito 106: `-1;valor;10;;`.
+- Efeitos 108, 606, 607, 608, 609, 611: `mín;máx;máx;;` (sorteio do jato no argumento 5).
+- Efeito 788 com argumento `125`: além do pacote, sai à parte `GIE108;<alvo>;<arg1>;;;;<turnos-1>;<feitiço>` para os
+  receptores; o pacote principal segue com `;<arg1>;<arg2>;;`.
+- Efeito 950: `valor;;valor;;`.
+- Demais efeitos: `valor;;;;`.
+- A duração é a variável local do método (`clientDuration`, que `addBuff` passa), não a guardada; o valor -999 do
+  parâmetro, que manda usar o turno guardado, não é usado no nosso caminho.
+
+**2. Duração que o GIE leva (regra de `addBuff`).** O buff guarda `S` (já com os acréscimos de quem lança em si, do
+escudo em outro lutador e do bônus de monstro de 0 para -1). Depois de guardar, `addBuff` faz dois descontos locais,
+e o GIE leva o resultado `G`:
+- se o alvo não é quem lançou e o feitiço está na lista 1, 4, 5, 6, 7, 14, 18, 20: `G = S - 1`;
+- se o efeito não é 950 e o feitiço não é 446: se o feitiço é 101, 114 ou 170, `G` desconta 1 quando `G` não é 0;
+  senão, desconta 1 quando quem lança é o próprio alvo (ou o alvo está preso, ainda não portado).
+Ou seja: o buff conta pelo `S`; o pacote mostra `G`. Para os efeitos 84 e 950 e o feitiço 446 o descontos são outros,
+ver a regra acima.
+
+**3. O que portamos nesta volta.** `Fight::add_buff` continua igual (sem mensagem). Passa a existir a função que monta a
+duração do GIE a partir de `S` (`local_buff_turns`), e o pacote `GIE` com o corpo "valor;;;;" (efeito padrão) e, para
+o efeito 106, "-1;valor;10;;". O `buff_effect` (o caminho dos buffs de atributo, que na referência é `addBuff(..., true,
+true)`, ver  linha 3251 e 214 a 220) manda o GIE depois do `GA` do próprio buff, como a referência.
+
+**Pendências (área g, volta 1):**
+1. Corpos que dependem dos argumentos do feitiço (79, 91 a 165, 108, 606 a 611, 788, 950): não portados; o nosso
+   `Effect` não guarda a lista de argumentos. Ficam sem GIE até termos o dado.
+2. Efeito 788 com argumento 125 (pacote à parte `GIE108`): não portado.
+3. Ramo de reconexão (efeitos 149 e 150, `GA` ao jogador que volta): não portado.
+4. Caminho de reinício (750 ms depois, com `turn - 1`,  linhas 650 a 665): não portado; a referência usa
+   a variável `effect` de fora do método, provavelmente um erro dela. Não copiamos.
+5. Lutador preso (`isTrapped`) no desconto de `addBuff`: não temos o estado; o cálculo assume que não está preso.
+6. Efeitos que a referência põe com `sendGIE` falso (por exemplo, o `addBuff` de  linha 2801,
+   `(..., false, true)`, e os ramos 84 e 77 com `sendGA false`): tratados caso a caso nas próximas voltas.
+7. Os pares de roubo de característica (`CHARACTERISTIC_STEALS`) ainda não foram lidos na referência; não mandamos GIE
+   neles.
+
+## R7-G2 — Roubo de PA (84) e de PM (77): duração e mensagens (rodada 7, área g, volta 2)
+
+Fonte: the reference no GitHub (clone local, commit 038dd96), , `applyEffect_77` linha 1164 e `applyEffect_84`
+linha 1291. Conferido: mesmas chamadas de `addBuff` (101/127 com `turns == 0 ? 1 : turns`, sem GA; 111 com 0 e 128 com
+`turns` para quem lança) e mesmas mensagens GA 308/309, 101/127 (turno cru) e 111/128. As constantes ():
+101, 111, 127, 128. Única diferença de forma: a referência checa `canPlay()` e nós usamos `is_active` (já na lista).
+
+Leitura da referência (`original`, só leitura): `SpellEffect.applyEffect_84` (, linhas 1333 a 1364)
+e `applyEffect_77` (linhas 1203 a 1229). São o mesmo desenho, com PA (84) ou PM (77) no lugar uns dos outros.
+
+**1. Por alvo** (com `value` = sorteio do jato, `pointsLost` = `getPointsLost` sobre o valor):
+- Se `pointsLost < value`: sai `GA;308` (84) ou `GA;309` (77) de quem lança, com `value - pointsLost`, para o alvo.
+- Se `pointsLost >= 1`: o alvo recebe `addBuff(101 ou 127, pointsLost, turns == 0 ? 1 : turns, ..., sendGA = false,
+  sendGIE = true)`. Ou seja: o buff de perda dura `turns`, ou 1 quando `turns` é 0; não sai `GA` do `addBuff`, sai só o
+  pacote `GIE` (ver R7-G1). Depois sai `GA;101` (ou `GA;127`) de quem lança, com `-pointsLost` e o `turns` **cru** do
+  feitiço (pode ser 0). O total soma `pointsLost`.
+- A perda não mexe no PA/PM do alvo na hora: `addBuff` não chama `setCurPa` nem `setCurPm`. O ponto sai pelo buff.
+
+**2. Depois do laço** (uma vez, com o total de todos os alvos): se o total não é 0, quem lança recebe
+`addBuff(111 ou 128, total, turnos, true, feitiço, ..., sendGA = true, sendGIE = true)`:
+- para o roubo de PA (84) o turno guardado é `0` (a referência escreve 0); para o de PM (77) é o `this.turns` do feitiço;
+- sai `GA;111` (ou `GA;128`) com o valor e o turno **guardado** (`caster,total,S`) e depois o `GIE`;
+- e, só se quem lança pode jogar (`canPlay`), sobe o PA (`setCurPa`) ou PM (`setCurPm`) na hora.
+
+**3. O que a nossa versão fazia e o que muda.** `Fight::steal_points` tirava o ponto do alvo na hora, mandava `GA;101`
+ou `GA;127` com duração 1 (inventada: a tabela não tem a duração), não punha buff nenhum no alvo, e dava o ganho a quem
+lança com `GA;111`/`GA;128` sem valor de turno. A volta troca isso pelo que a referência manda:
+- alvo: buff 101/127 com `turns` (1 se 0), `GIE` no lugar de `GA`, mensagem `GA;101/127` com o `turns` cru do feitiço;
+- o ponto não sai do alvo na hora (ele sai pelo buff, como na referência);
+- quem lança: buff 111/128 com o turno guardado (84: `0` pela regra do `addBuff`, que dá 1 para quem lança em si; 77:
+  `turns` mais o acréscimo de quem lança em si), mensagem `GA` com `valor,turno guardado`, e `GIE`; o PA/PM sobe na hora
+  só quando o lutador é o da vez (`is_active`), como o `canPlay` da referência e como `gain_mp` já faz.
+
+**Pendências (área g, volta 2):**
+1. Vários alvos: a referência dá um ganho só, com o total. Nosso `apply_effect` chama `steal_points` uma vez por alvo,
+   então cada alvo gera o seu `GA`/`GIE` de ganho. Não corrigido aqui (o laço é de quem chama, fora da área).
+2. O `setCurPa`/`setCurPm` do alvo não entra: a referência não mexe no ponto do alvo na hora (ver 1).
+3. `pointsLost` usa `getPointsLost('a', ...)` com o mesmo caractere para PA e PM na referência; portamos o cálculo que já
+   existia (`formulas::points_lost`), sem trocar o critério. Se a referência usa outra letra para PM, fica para conferir.
