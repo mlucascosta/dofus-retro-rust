@@ -261,6 +261,9 @@ const FAILURE_SALT: u64 = 0xFA11_0000_0000_0001;
 /// The salt of the critical draw of a cast (spec 43), apart from the failure's and the effects' draws.
 const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 
+/// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
+const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
+
 /// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
 fn one_in(seed: u64, rate: i64) -> bool {
     rate > 0 && (roll(seed, 0) % rate as u64) + 1 == rate as u64
@@ -1972,46 +1975,15 @@ impl Fight {
     /// The summon of IA 2 and IA 3 (`InvocationFighterMind`, spec 44 §9 and §32, phase 1): while it has room for another
     /// summon, it summons with its first summon spell that can be cast on a free cell. The cell is next to the monster
     /// when the spell reaches one cell only, else next to a foe, the foes by path length. True when it acted (a summon, or
-    /// a failure that spent the AP). Ours: the cell is the first free one in a fixed order (the reference draws it), and
+    /// a failure that spent the AP). Ours: the cell is drawn among the free ones (spec 44 §37, `summon_items`), and
     /// the room is `summon_limit`, our rule.
     fn summon_step(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
-        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
-        let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
         let alive = self.fighters.iter().filter(|f| f.summoner == Some(id) && f.life > 0).count() as i64;
         if alive >= self.summon_limit(id) {
             return false;
         }
-        // the foes by the length of their path from the monster (spec 44 §9), ties by cell
-        let mut foes: Vec<(i32, i32)> = self
-            .fighters
-            .iter()
-            .filter(|f| f.team != team && f.life > 0)
-            .map(|f| (self.path_length(grid, id, f.id), f.cell))
-            .collect();
-        foes.sort();
-        let occupied = self.occupied(id, id);
-        for &(spell, level) in &spells {
+        for (spell, level, cell) in self.summon_items(grid, table, id, n) {
             let Some(l) = table.level(spell, level) else { continue };
-            if !l.effects.iter().any(|e| e.id == spells::SUMMON_EFFECT) {
-                continue;
-            }
-            if l.ap > ap {
-                continue;
-            }
-            let anchors: Vec<i32> =
-                if l.max_range <= 1 { vec![my_cell] } else { foes.iter().map(|&(_, c)| c).collect() };
-            let mut cell = None;
-            'search: for anchor in anchors {
-                for d in 0..8u8 {
-                    let c = grid.neighbor(anchor, d, true);
-                    let reach = (l.min_range..=l.max_range).contains(&grid.distance(my_cell, c));
-                    if c >= 0 && c != my_cell && grid.walkable(c, true) && !occupied.contains(&c) && reach {
-                        cell = Some(c);
-                        break 'search;
-                    }
-                }
-            }
-            let Some(cell) = cell else { continue };
             let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
             // the failure (spec 43, volta 8): nothing is summoned and nothing recorded; the AP are spent
             if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
@@ -2060,6 +2032,58 @@ impl Fight {
             return true;
         }
         false
+    }
+
+    /// The summon list of IA 2 and IA 3 (spec 44 §9 and §37, `InvocationFighterMind`): for each foe in path order, each
+    /// spell with effect 181 that the rules accept from the monster's cell towards the foe. The summon cell is drawn among
+    /// the free cells next to the anchor (the monster for a reach of 1 or less, else the foe), and the drawn cell must pass
+    /// the reach and the AP; a spell of reach 1 or less goes to the front. Ours: the draw is a seeded pick (same odds as
+    /// the reference's random order of the directions, spec 44 §22).
+    fn summon_items(&self, grid: &Grid, table: &SpellTable, id: i64, n: u32) -> Vec<(u32, u8, i32)> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let (team, my_cell, spells) = (me.team, me.cell, me.spells.clone());
+        let mut foes: Vec<(i32, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team != team && f.life > 0)
+            .map(|f| (self.path_length(grid, id, f.id), f.cell))
+            .collect();
+        foes.sort();
+        let occupied = self.occupied(id, id);
+        let mut items = Vec::new();
+        for &(_, foe) in &foes {
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if !l.effects.iter().any(|e| e.id == spells::SUMMON_EFFECT)
+                    || !self.monster_may_launch(id, spell, l, Some(foe))
+                    || !self.reach_ok(grid, id, my_cell, foe, l)
+                {
+                    continue;
+                }
+                let anchor = if l.max_range <= 1 { my_cell } else { foe };
+                let free: Vec<i64> = (0..8u8)
+                    .map(|d| grid.neighbor(anchor, d, true))
+                    .filter(|&c| c >= 0 && c != my_cell && grid.walkable(c, true) && !occupied.contains(&c))
+                    .map(i64::from)
+                    .collect();
+                let seed = (u64::from(spell) << 32)
+                    ^ ((anchor as u64) << 16)
+                    ^ ((foe as u64) << 40)
+                    ^ u64::from(n)
+                    ^ SUMMON_CELL_SALT;
+                let Some(cell) = spells::pick(&free, seed) else { continue };
+                let cell = cell as i32;
+                if !self.may_cast_at(grid, id, spell, l, cell) {
+                    continue;
+                }
+                if l.max_range <= 1 {
+                    items.insert(0, (spell, level, cell));
+                } else {
+                    items.push((spell, level, cell));
+                }
+            }
+        }
+        items
     }
 
     /// The rules of a launch of monster `id` at `cell` (spec 43, volta 4 and the reach): its range and line of sight from
@@ -2308,9 +2332,42 @@ impl Fight {
         items
     }
 
+    /// The heal list of IA 2 and IA 3 (spec 44 §35, phase 4). The candidates are the living fighters of the monster's team
+    /// hurt below their maximum, itself included, in path order. High priority: the heal spells of type 3 that the rules
+    /// accept from the monster's cell; a range-0 heal on the monster itself goes first. When that list is empty, the low
+    /// one: a walk and then the cast for each candidate and heal spell that a walk brings into reach. Ours: the ties of
+    /// the path order go by id, as in `ia1_ranked`.
+    fn ia2_heal_items(&self, grid: &Grid, table: &SpellTable, id: i64) -> Vec<Ia1Item> {
+        let spells = self.ia1_spells(table, id, 3);
+        let hurt: Vec<i64> = self
+            .ia1_ranked(grid, id, true)
+            .into_iter()
+            .filter(|&g| self.fighters.iter().any(|f| f.id == g && f.life < f.max_life))
+            .collect();
+        let mut high = Vec::new();
+        for &goal in &hurt {
+            let cell = self.cell_of(goal);
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if self.may_cast_at(grid, id, spell, l, cell) {
+                    let item = Ia1Item::Cast { goal, spell, level };
+                    if goal == id && l.max_range == 0 {
+                        high.insert(0, item);
+                    } else {
+                        high.push(item);
+                    }
+                }
+            }
+        }
+        if !high.is_empty() {
+            return high;
+        }
+        self.walk_cast_items(grid, table, id, &hurt, 3)
+    }
+
     /// The turn of IA 2 and IA 3 (spec 44 §31, §32 and §33): six phases in steps, starting at phase 0 with a count of 7.
     /// Phase 1 summons,
-    /// 2 buffs, 3 attacks without walking, 4 heals (out: spec 44 §32), 5 attacks (walking when it must), 6 walks to the
+    /// 2 buffs, 3 attacks without walking, 4 heals (spec 44 §35), 5 attacks (walking when it must), 6 walks to the
     /// nearest foe (IA 2) or away from the foes (`retreat`, IA 3, spec 44 §33). A phase that acts is run again on the next step (its step leaves phase k-1 and count 8-k); one that
     /// does not act hands over to the next phase. A saved cast of phases 2 to 5 is repeated first when the rules accept
     /// it, and that repeat spends no step; a refused repeat forgets the target and the step ends. Ours: the loop guard
@@ -2372,6 +2429,15 @@ impl Fight {
                             }
                             next = flag - 1;
                             next_count = 8 - flag;
+                        }
+                    }
+                }
+                4 if ap > 0 => {
+                    // a heal saves no target: only the attacks and the buffs are repeated (spec 44 §31 and §35)
+                    if let Some(&item) = self.ia2_heal_items(grid, table, id).first() {
+                        if self.ia1_do(grid, table, id, item, n, out) {
+                            next = 3;
+                            next_count = 4;
                         }
                     }
                 }
@@ -2586,8 +2652,10 @@ impl Fight {
         reset
     }
 
-    /// The buff the Lapino `id` gives its ally `friend` (ours, spec 44 §18): the first buff level in its spell order that
-    /// its AP pays and that the ally does not carry yet. Ours: no `calculInfluence`, so not the best one.
+    /// The buff the Lapino `id` gives its ally `friend` (spec 44 §18 and §38): among the buff levels of its spells that pass
+    /// the filters (ours: its AP pays, the ally does not carry it yet, and the rules accept the cast on the ally), the one
+    /// of the highest influence (`getBestBuffSpell`: it starts at -1500000 and the first of the best wins).
+    /// Ours: the filters, and the spell order of the monster (the reference's map order is not read).
     fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let carried: Vec<u32> = self
@@ -2595,15 +2663,26 @@ impl Fight {
             .iter()
             .find(|f| f.id == friend)
             .map_or_else(Vec::new, |f| f.buffs.iter().map(|b| b.spell).collect());
-        me.spells.iter().copied().find(|&(spell, level)| {
-            table.level(spell, level).is_some_and(|l| {
-                // the buffs of an ally are the spells of type 1 (spec 44 §28 and §34)
-                table.spell_type(spell) == Some(1)
-                    && l.ap <= me.ap
-                    && !carried.contains(&spell)
-                    && self.monster_may_launch(id, spell, l, Some(self.cell_of(friend)))
-            })
-        })
+        let same_team = self.fighters.iter().find(|f| f.id == friend).is_some_and(|f| f.team == me.team);
+        let mut influence = -1_500_000;
+        let mut best = None;
+        for &(spell, level) in &me.spells {
+            let Some(l) = table.level(spell, level) else { continue };
+            // the buffs of an ally are the spells of type 1 (spec 44 §28 and §34)
+            if table.spell_type(spell) != Some(1)
+                || l.ap > me.ap
+                || carried.contains(&spell)
+                || !self.monster_may_launch(id, spell, l, Some(self.cell_of(friend)))
+            {
+                continue;
+            }
+            let i = buff_influence(&l.effects, same_team);
+            if influence < i {
+                influence = i;
+                best = Some((spell, level));
+            }
+        }
+        best
     }
 
     /// Whether fighter `id` can cast `l` at `cell` from where it stands: its AP pays and the distance is in the range
@@ -2711,6 +2790,46 @@ impl Fight {
         let Some(path) = find_path(grid, start, dest, &options) else { return Vec::new() };
         path.into_iter().take(mp).collect()
     }
+}
+
+/// The middle value of a jet, `Formulas.getMiddleJet` (spec 44 §38): `(1 + faces) / 2 * count + add`. Zero when the jet
+/// does not read (the reference's `catch`). Ours: the jet is the dice of the effect in `feiticos.txt`.
+fn middle_jet(e: &spells::Effect) -> i64 {
+    e.dice.as_ref().map_or(0, |d| (1 + d.faces) / 2 * d.count + d.add)
+}
+
+/// The influence of one effect for `calculInfluence` (spec 44 §38, the reference's table). Effect 265 falls through to
+/// 765 in the reference, so it is -1000 as 765 is.
+fn effect_influence(e: &spells::Effect) -> i64 {
+    let mid = middle_jet(e);
+    match e.id {
+        5 => 500 * mid,
+        77 | 84 => 1500 * mid,
+        89 => 200 * mid,
+        91..=95 => 150 * mid,
+        96..=100 => 100 * mid,
+        101 => 1000 * mid,
+        106 => -900,
+        111 => -1000 * mid,
+        121 => -100 * mid,
+        127 => 1000 * mid,
+        128 => -1000 * mid,
+        131 => 300 * mid,
+        132 => 2000,
+        138 => -50 * mid,
+        150 => -2000,
+        168 | 169 => 1000 * mid,
+        210..=214 => -300 * mid,
+        215..=219 => 300 * mid,
+        265 | 765 | 786 => -1000,
+        _ => 0,
+    }
+}
+
+/// `calculInfluence` (spec 44 §38): the sum of the effects' influence, taken away when the caster and the target share a
+/// team and added otherwise.
+fn buff_influence(effects: &[spells::Effect], same_team: bool) -> i64 {
+    effects.iter().map(|e| if same_team { -effect_influence(e) } else { effect_influence(e) }).sum()
 }
 
 /// The influence of a spell as a heal (`calculInfluenceHeal`, spec 44 §15): 100 per middle value of each effect, and
@@ -3160,6 +3279,37 @@ mod tests {
         let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
         f.ia = LAPINO_IA;
         f.spells = vec![(40, 1), (41, 1)];
+    }
+
+    #[test]
+    fn the_influence_of_a_buff_follows_the_reference_table_and_the_middle_jet() {
+        // spec 44 §38: 96 gives 100 times the middle of its jet, taken away for the caster's own team
+        let dice = |text: &str| spells::Effect { dice: spells::Dice::parse(text), ..spells::Effect::new(96, 1, 1) };
+        assert_eq!(middle_jet(&dice("2d6+1")), 7, "(1 + 6) / 2 * 2 + 1");
+        assert_eq!(middle_jet(&dice("0d0+1")), 1);
+        assert_eq!(middle_jet(&spells::Effect::new(96, 1, 1)), 0, "no jet reads as 0");
+        assert_eq!(buff_influence(&[dice("0d0+1")], false), 100);
+        assert_eq!(buff_influence(&[dice("0d0+1")], true), -100);
+        let fixed = spells::Effect::new(265, 1, 1);
+        assert_eq!(buff_influence(&[fixed], false), -1000, "265 falls through to 765");
+        assert_eq!(buff_influence(&[spells::Effect::new(132, 1, 1)], false), 2000);
+    }
+
+    #[test]
+    fn the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff() {
+        // spec 44 §38: 40 (effect 132, -2000 to an ally) comes first, 41 (effect 96 with jet 0d0+1, -100) is the best
+        let table = SpellTable::parse("40:1:2:1:2:0:132,1,1,0,100,0d0+0\n41:1:2:1:2:0:96,1,1,0,100,0d0+1\n")
+            .unwrap()
+            .with_types("40:1\n41:1\n")
+            .unwrap();
+        let (_, mut fight) = started();
+        let ally = FIRST_MONSTER_ID - 1;
+        set_cell(&mut fight, ally, cells().into_iter().find(|&c| c != 200).unwrap());
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.ia = LAPINO_IA;
+        f.spells = vec![(40, 1), (41, 1)];
+        f.ap = 6;
+        assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((41, 1)));
     }
 
     #[test]
@@ -3879,8 +4029,8 @@ mod tests {
     }
 
     #[test]
-    fn ia_2_and_ia_3_leave_the_heal_out_until_its_phase_is_read() {
-        // spec 44 §32 and §33, phase 4: the heal is out for both (its candidates were not kept), so neither heals
+    fn ia_2_and_ia_3_heal_a_hurt_ally_in_phase_4() {
+        // spec 44 §35 (phase 4, the reference's HealFighterMind): the ally next to the monster is healed by 10
         let table = SpellTable::parse("12:1:2:1:3:0:108,10,10,0,100,0d0+0\n").unwrap().with_types("12:3\n").unwrap();
         let run = |ia: u8| {
             let (g, mut fight) = started();
@@ -3888,15 +4038,65 @@ mod tests {
             let near = next_to(&g, fight.cell_of(MONSTER));
             set_cell(&mut fight, ally, near);
             set_life(&mut fight, ally, 20);
-            let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-            monster.ia = ia;
-            monster.spells = vec![(12, 1)];
+            ia_2_monster(&mut fight, vec![(12, 1)], 6, 3);
+            fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = ia;
             fight.pass(1, &g, &table);
             fight.fighters.iter().find(|f| f.id == ally).unwrap().life
         };
-        assert_eq!(run(2), 20, "IA 2 does not heal: phase 4 is out (spec 44 §32)");
-        assert_eq!(run(3), 20, "IA 3 does not heal either: phase 4 is out (spec 44 §33)");
+        assert_eq!(
+            run(2),
+            50,
+            "IA 2 heals the hurt ally in phase 4 each time the AP pays: 6 AP, 3 heals (spec 44 §35)"
+        );
+        assert_eq!(run(3), 50, "IA 3 heals too (spec 44 §35)");
         assert_eq!(run(1), 20, "IA 1 does not heal");
+    }
+
+    #[test]
+    fn a_monster_heals_itself_and_never_goes_above_its_maximum() {
+        // spec 44 §35: the monster is its own candidate (path 0); a heal stops at the maximum life
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        set_life(&mut fight, MONSTER, 55);
+        ia_2_monster(&mut fight, vec![(9, 1)], 6, 3);
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().life, 60, "capped at max_life");
+    }
+
+    #[test]
+    fn a_full_life_monster_is_no_candidate_and_the_hurt_ally_gets_the_heal() {
+        // spec 44 §35: only the fighters below their maximum are candidates
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        let ally = FIRST_MONSTER_ID - 1;
+        let near = next_to(&g, fight.cell_of(MONSTER));
+        set_cell(&mut fight, ally, near);
+        for f in fight.fighters.iter_mut().filter(|f| f.team == 1 && f.id != MONSTER) {
+            f.max_life = 60;
+        }
+        set_life(&mut fight, ally, 20);
+        ia_2_monster(&mut fight, vec![(9, 1)], 6, 3);
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == ally).unwrap().life, 50, "3 heals of 10 with 6 AP");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().life, 60);
+    }
+
+    #[test]
+    fn a_hurt_ally_out_of_reach_is_healed_after_a_walk_in_phase_4() {
+        // spec 44 §35, low list: the monster walks into reach of the ally and then casts the heal of range 0 to 1
+        let table = SpellTable::parse("12:1:2:0:1:0:108,10,10,0,100,0d0+0\n").unwrap().with_types("12:3\n").unwrap();
+        let (g, mut fight) = started();
+        let ally = FIRST_MONSTER_ID - 1;
+        let far = cells().into_iter().find(|&c| g.distance(fight.cell_of(MONSTER), c) == 5).unwrap();
+        set_cell(&mut fight, ally, far);
+        set_life(&mut fight, ally, 20);
+        ia_2_monster(&mut fight, vec![(12, 1)], 6, 6);
+        fight.pass(1, &g, &table);
+        assert_eq!(
+            fight.fighters.iter().find(|f| f.id == ally).unwrap().life,
+            50,
+            "walk, then 3 heals with the AP left"
+        );
     }
 
     #[test]
@@ -4067,6 +4267,34 @@ mod tests {
         assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 302, .. })), "GA;302");
         assert!(fight.fighters.iter().all(|f| f.summoner != Some(MONSTER)), "no summon");
         assert!(fight.launches(MONSTER, 9).is_empty(), "no launch record");
+    }
+
+    #[test]
+    fn the_summon_cell_is_drawn_among_the_free_cells_in_reach_and_nothing_else_comes_out() {
+        // spec 44 §37: the summon reaches 4 to 5 cells, the hero stands 4 from the monster, and the anchor is the hero
+        let (g, mut fight) = started();
+        let _ = summoning_monster(&mut fight, 2);
+        let table = SpellTable::parse("9:1:1:4:5:0:181,39:40,1:2\n").unwrap();
+        let stand = cells().into_iter().find(|&c| g.distance(200, c) == 4).unwrap();
+        set_cell(&mut fight, MONSTER, stand);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ap = 6;
+        let ally = FIRST_MONSTER_ID - 1;
+        set_cell(&mut fight, ally, cells().into_iter().find(|&c| g.distance(200, c) == 9).unwrap());
+        let free: Vec<i32> = (0..8)
+            .map(|d| g.neighbor(200, d, true))
+            .filter(|&c| c >= 0 && c != stand && g.walkable(c, true) && c != fight.cell_of(ally))
+            .collect();
+        let valid: std::collections::BTreeSet<i32> =
+            free.iter().copied().filter(|&c| (4..=5).contains(&g.distance(stand, c))).collect();
+        let invalid = free.len() - valid.len();
+        assert!(!valid.is_empty() && invalid > 0, "the test needs both kinds of free cells");
+        let mut seen = std::collections::BTreeSet::new();
+        for n in 0..300 {
+            for (_, _, cell) in fight.summon_items(&g, &table, MONSTER, n) {
+                seen.insert(cell);
+            }
+        }
+        assert_eq!(seen, valid, "every valid free cell can come out and no other one does (spec 44 §37)");
     }
 
     #[test]

@@ -1022,6 +1022,132 @@ Lapino cobre o lugar dele.
 com feitiço de tipo 3 e não com um de efeito 108 sem tipo. Testes de cura do `HealIfPossible` ganham o tipo 3 na tabela
 (o palpite antigo saiu). Testes da luta do Lapino recebem os tipos na tabela.
 
+## 35. A fase 4 (cura) da IA 2 e da IA 3 pelo `HealFighterMind` (rodada 4, volta 1)
+
+Leitura desta volta, uma vez cada: `util/newia/ (64 linhas) e `util/newia/ (64 linhas,
+para `getFriends`). Fecha a pendência 1 da §32 e a fase 4 que a §33 deixou fora.
+
+**Quem é candidato.** `getFriends()`: os lutadores do time do monstro, vivos e não ocultos, e o próprio monstro entra
+(ele está no time). Só entra quem está abaixo do máximo de vida (`pdv * 100 / pdvMax < 100`, com divisão inteira).
+
+**Ordem dos candidatos.** A referência ordena por tamanho do caminho mais curto (A*) do monstro até o candidato; o
+próprio monstro tem caminho de tamanho zero e vem primeiro. Empate: a ordem do conjunto da referência, que não é
+determinística; nós usamos a ordem da nossa lista de lutadores (por id), marcado como escolha nossa.
+
+**Feitiços.** Os de tipo 3 (cura, §28 e §34), na ordem do monstro.
+
+**Lista alta (com PA > 0).** Para cada candidato, na ordem, cada feitiço de cura que o monstro pode lançar nele agora
+(`canCastSpell1` = alcance, PA e a regra de lançar de §17). Feitiço de alcance 0 lançado no próprio monstro vai para o
+início da lista (`addFirst` da referência); os demais vão para o fim.
+
+**Lista baixa (só se a alta estiver vazia).** Para cada candidato, na ordem, cada feitiço de cura que a regra de lançar
+aceita na casa do candidato e que um andar leva ao alcance: o andar e depois o lançamento (`moveToAttack` sem a conta de
+§17). É a mesma montagem da fase 5 (§32), com o tipo 3 no lugar do tipo 0.
+
+**Efeito na fase.** A fase 4 age com PA > 0. Se age, grava (3, 4) (fase 3, contagem 4). Não grava alvo: a referência
+guarda o alvo só para ataque e buff (§31, repetição). Se não age, a fase avança, como nas outras.
+
+**Nossas escolhas (marcadas).** Desempate de candidatos (ordem por id). A regra de "oculto" não existe no nosso lutador:
+todo lutador vivo conta como visível até termos o campo (pendência). O buff da cura depois do andar fica como na fase 5.
+
+**Repetição (achado ao testar).** Como a fase 1 (invocação), a cura repete enquanto o aliado estiver ferido e a PA pagar:
+o passo que cura grava (3, 4), e a fase 4 roda de novo no passo seguinte. Com 6 PA e feitiço de 2 PA, são três curas.
+Isso segue a estrutura da referência (a lista é refeita a cada passo); não é uma escolha nossa.
+
+**Testes (fight-level).** (a) IA 2 e IA 3 curam o aliado ferido ao alcance até a PA acabar (20 para 50); (b) o monstro
+ferido se cura e a vida nunca passa do máximo (55 para 60); (c) aliado cheio não é candidato e o ferido recebe a cura,
+o monstro cheio não muda; (d) aliado ferido a 5 casas com 6 PM: anda e cura no mesmo turno. (e) Os testes da §33 que
+afirmavam "sem cura" foram adaptados (dito no commit).
+
+## 36. O sinal `friend` no `AttackFighterMind` da IA 2 e da IA 3 (rodada 4, volta 2: só leitura)
+
+Leitura desta volta, uma vez: `util/newia/ (107 linhas). Fecha o item 2 da lista da rodada 4.
+
+**Resultado: o `AttackFighterMind` não tem sinal `friend`.** O construtor monta os alvos com `getEnemies(true)` (inimigos
+vivos, ocultos incluídos) e, só para o monstro de modelo 676, com `getInvocations()` (invocações inimigas). Não há
+aliado como alvo, então a IA 2 e a IA 3 já atacam só inimigos, como em `ia2_reach_items`. Nenhuma mudança de código.
+
+**Diferenças que a leitura mostra (e que ficam como pendência, não mudam nesta volta):**
+1. Ordem dos alvos: o caminho mais curto somado a `getPm()` quando o alvo está oculto. Nosso `path_length` não soma nada.
+   Para a IA 2 e a IA 3 o oculto não existe no nosso lutador (pendência de §35); fica para quando o campo existir.
+2. Alvo oculto: `getEnemies(true)` inclui ocultos; nosso `ia1_ranked` não sabe o que é oculto, então conta todos.
+3. Modelo 676 (invocação contra invocação): a referência troca a lista de alvos. Nosso `ia2_reach_items` ainda não
+   tem essa troca (já era pendência de §31, item 6). Precisa do modelo do monstro no nosso dado.
+4. Feitiço de alcance 0 (`maxPO == 0`): a referência só o lança com distância 1 e a partir da própria casa
+   (`canCastSpell1` na casa do monstro). Nosso `may_cast_at` testa a casa do alvo com o alcance 0 até 0, que nunca passa
+   para um inimigo a distância 1. Isso é uma diferença de regra de alcance: fica como pendência para a volta de
+   feitiço de alcance 0 (não feita aqui).
+5. Feitiços com efeito 6 (linha) e 4 (teletransporte) não estão portados nos alvos da IA 2 e 3 (§31, item 5).
+
+**O `friend` que existe no nosso código é o da IA 1** (`ia1_turn`, §29). A leitura da §27 diz que ele é permanente na
+luta; a §29 registrou que o nosso é por turno e marcou "a conferir". Não lido de novo nesta volta. Fica como pendência
+(ver a lista de "Para a próxima rodada"); a regra não é inventada por nós, mas a duração (turno ou luta) ainda não foi
+confirmada, e a regra do autor manda deixar a parte incerta de fora quando não há confirmação.
+
+## 37. A casa da invocação é sorteada entre as livres (rodada 4, volta 3)
+
+Base: `util/newia/ (86 linhas, lido nesta volta, uma vez), §9 (a regra da invocação) e §22
+(`PathFinding.getAvailableCellArround` sorteia a ordem das direções e devolve a primeira casa livre e andável em luta).
+
+**O que a referência faz.** Para cada inimigo, em ordem de caminho, e cada feitiço de invocação que `canLaunchSpell`
+aceita no alvo:
+- a casa de ancoragem é a casa do monstro, se o alcance máximo do feitiço é 1 ou menos; senão, a casa do inimigo;
+- a casa da invocação é a primeira livre e andável ao redor da ancoragem, em ordem sorteada. Na prática, cada casa livre
+  tem a mesma chance: é um sorteio uniforme entre as casas livres ao redor da ancoragem;
+- a casa sorteada ainda passa por `canCastSpell1` (alcance e PA a partir do monstro). Se não passa, esse par
+  inimigo-feitiço não dá item, e a lista segue para o próximo par.
+- os itens de alcance 1 ou menos entram no começo da lista (`addFirst`); os demais no fim. O primeiro item é o que roda.
+
+**O que muda em nosso código.** Hoje `summon_step` escolhe a primeira casa válida numa ordem fixa das 8 direções. Passa a:
+1. montar a lista de itens na ordem da referência (`summon_items`): inimigo em ordem de caminho, feitiço de efeito 181
+   que `monster_may_launch` e o alcance aceitam na casa do inimigo, ancoragem como acima;
+2. sortear a casa entre as livres ao redor da ancoragem com um sorteio semeado (`spells::pick`, uma escolha uniforme,
+   a semente é detalhe de implementação, marcado como nosso) e exigir `may_cast_at` na casa sorteada;
+3. usar o primeiro item válido; um item sem efeito de invocação (falha ou crítico sem o 181) segue o laço como antes.
+
+**Livre** quer dizer: dentro da grade de luta e andável, sem lutador vivo, e diferente da casa do próprio monstro.
+
+**Nossas escolhas (marcadas).** A semente do sorteio (é o único ponto em que a referência sorteia com o aleatório dela;
+o resultado com a mesma semente é fixo). A ordem dos inimigos com caminho igual segue a ordem por casa, como antes.
+
+**Testes.** (a) Com um feitiço de alcance 2 a 3 e um herói a distância 4 do monstro, as casas que saem em 300 turnos
+(números de turno diferentes) são exatamente as livres ao redor do herói que estão no alcance; nenhuma fora do alcance
+sai, e todas as válidas saem. (b) Uma casa ocupada nunca sai. (c) Os testes de invocação existentes continuam verdes.
+
+## 38. O melhor buff do Lapino pela influência (rodada 4, volta 4)
+
+Lidos nesta volta:  `getBestBuffSpell` (1866-1892), `calculInfluence` inteiro (1519-1650, em três janelas)
+e  `getMiddleJet` (linhas 125-150, uma janela). Não foi achada outra forma de `getMiddleJet`.
+
+**`getBestBuffSpell`.** Começa com influência -1500000. Percorre os feitiços do monstro (ordem do mapa da referência,
+não lida: nossa ordem é a da lista de feitiços do monstro, marcado). Para cada um, calcula `calculInfluence`; guarda o
+feitiço se a influência atual é menor que a dele (estrito: vence o primeiro de maior influência) **e** é de tipo 1.
+
+**`calculInfluence(ss, C, T)`.** Soma sobre os efeitos do feitiço. O valor `inf` de cada efeito é:
+- 5: 500 x meio; 77 e 84: 1500 x meio; 89: 200 x meio; 91 a 95: 150 x meio; 96 a 100: 100 x meio; 101: 1000 x meio;
+- 106: -900; 111: -1000 x meio; 121: -100 x meio; 127: 1000 x meio; 128: -1000 x meio; 131: 300 x meio; 132: 2000;
+- 138: -50 x meio; 150: -2000; 168 e 169: 1000 x meio; 210 a 214: -300 x meio; 215 a 219: 300 x meio;
+- 265: cai no `case 765` sem `break` (a linha 265 calcula -250 x meio, mas o 765 põe -1000 em seguida): vale **-1000**;
+- 765: -1000; 786: -1000; qualquer outro efeito: 0.
+Depois, se `C` e `T` são do mesmo time, subtrai `inf`; senão soma. O total é a influência.
+
+**`getMiddleJet(jet)`.** Com o jet `<des>d<faces>+<add>`: `(1 + faces) / 2 * des + add` (divisão inteira antes do
+produto). Se o jet não lê, vale 0 (a referência cai no `catch` e devolve 0). Nosso `Dice` tem `count`, `faces` e `add`.
+
+**Suposição marcada.** Usamos o campo de jet do `feiticos.txt` (o sexto campo do efeito, ex.: `0d0+0`) como o
+`getJet()` da referência. Com `0d0+0` o meio vale 0: a influência fica 0 para o efeito, e o empate deixa o primeiro
+tipo 1 (como antes). Essa suposição não foi conferida no carregamento de `SpellEffect`; fica como pendência.
+
+**O que muda no Lapino (fase 0, §18 e §34).** A escolha entre os buffs de tipo 1 que passam os nossos filtros (PA paga,
+aliado ainda não carrega o feitiço, alcance e regra de lançar) passa a ser a de maior influência, pela regra de
+`getBestBuffSpell` acima. Os filtros continuam nossos (a referência escolhe entre todos os tipo 1 e depois tenta
+lançar; o caminho de fallback não foi lido). A cura da §15 não muda: `calculInfluenceHeal` ainda é nosso (média de
+min e max), pendência.
+
+**Testes.** (a) Unitários: 96 com jet `0d0+1` (meio 1) vale 100 para aliado e -100 para o próprio time; 265 vale -1000
+com qualquer jet; o meio de `2d6+1` é 7; jet ilegível vale 0. (b) Lapino com dois buffs: o primeiro na ordem (132, -2000
+no aliado) e o de maior influência (96 com `0d0+1`, -100): escolhe o segundo. (c) Os testes do Lapino de §34 seguem verdes.
+
 ## Para a próxima rodada
 
 - Rodada 3 (25/11), feito: volta 1, IA 2 pelas seis fases (§32, c9bf2ae); volta 2, IA 3 com a fase 6 de afastar-se (§33, 3c4a540);
