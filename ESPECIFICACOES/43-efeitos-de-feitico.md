@@ -664,3 +664,55 @@ Regra da referência, depois da falha e antes dos efeitos:
 
 Nossa implementação: o sorteio do crítico tem outra semente que o da falha. O bônus 115 e a agilidade vêm de
 `total_stats` (com buffs). A conta é `formulas::critical_rate`. Os monstros continuam sem crítico.
+
+## Recusa com mensagem — volta 4 de 25/11, tarde (`Im` e `GA;102 … -0`)
+
+Regra da referência: quando a checagem recusa o lançamento e há mensagem `Im` (PA, célula, linha, visão, alcance), a
+referência manda a mensagem e depois `GA;102;<lançador>;<lançador>,-0` (sem nada mais). Isso troca o `GA;0`
+(`ActionRefused`) que mandávamos depois da mensagem. As recusas sem mensagem (turno, espera, limite, feitiço que não
+se conhece) continuam como antes, com `GA;0`: a referência não dá a linha `GA;102` para elas, e a regra não manda mudar.
+
+Nossa implementação: `refusal(caster, info)` manda `Im` e a linha `GA;102 … -0` (sem número de ação, como na recusa).
+Os testes que esperavam `ActionRefused` depois de um `Im` passam a esperar a linha nova (dizemos isso no commit).
+
+## Críticos, falha e recusa — resumo (25/11, tarde, voltas 1 a 4)
+
+O que a `Fight::cast` do personagem faz agora, depois da checagem e de tirar os PA (referência: `Fight.tryCastSpell`):
+
+- **Falha** (volta 2): sorteio de 1 a `failure_rate` que dá a própria taxa (0: não falha). Manda `GA;302;<lançador>;<feitiço>`,
+  nenhum efeito, nenhum lançamento gravado; depois `GA;102` do PA; com `failure_ends_turn` = 1, o turno termina.
+- **Crítico** (volta 3): taxa `critical_rate` − efeito 115, depois `trunc(taxa × 2,9901 / ln(agilidade + 12))` com
+  agilidade = efeito 119 (negativa como 0), mínimo 2; sorteio de 1 a essa taxa. Manda `GA;300` (com sprite e informações) e
+  `GA;301` com o mesmo texto; aplica os efeitos críticos com as máscaras de alvo críticas e a área `(normais + num) × 2`.
+- **Recusa com `Im`** (volta 4): `Im` e depois `GA;102;<lançador>;<lançador>,-0`, no lugar de `GA;0`. As recusas sem
+  mensagem seguem com `GA;0`.
+- **Leitor** (volta 1): `feiticos-criticos.txt`, nove campos, `splitn(9)`, opcional.
+
+Pendências (não conferidas na referência, por isso não inventadas):
+
+1. a falha e o crítico **dos monstros** nos caminhos de cura, buff e invocação (`cast_heal`, `monster_buff`, `summon_step`):
+   a referência usa o mesmo `tryCastSpell`, e estes ainda não sorteiam (o dano já sorteia, volta 5);
+2. o bônus 115 e a agilidade só têm teste pela fórmula (`formulas::critical_rate`), não pela luta com buffs de 115;
+3. o formato real de `feiticos-criticos.txt` (o gerador da ferramentas externas) ainda não foi lido de um arquivo real;
+4. a semente dos sorteios (sal da falha e do crítico) é detalhe nosso, não a ordem de sorteio da referência.
+
+## Falha e crítico do monstro, no feitiço de dano — volta 5 de 25/11, tarde
+
+Pendência 1 do resumo, em parte: o feitiço de dano que a IA (`monster_turn`) escolhe passa pela mesma regra da referência.
+
+- **Falha**: o sorteio de 1 a `failure_rate` vale também para o monstro. Na falha manda `GA;302;<monstro>;<feitiço>` e
+  não aplica o dano nem grava o lançamento. Os PA do monstro saem como antes (`GA;102`). Não há fim de turno extra: a
+  ação do monstro já acaba ali.
+- **Crítico**: a taxa do monstro é `critical_rate` sem as contas do personagem (a referência não as aplica a ele). Sorteio
+  de 1 a essa taxa. No crítico manda `GA;300` e `GA;301` com o sprite e as informações do nível. Nos dois caminhos de
+  dano do monstro (`cast_without_moving`, que aplica o nível inteiro com `apply_spell`, e o golpe de `monster_turn`, que
+  só tira o dano), o crítico usa os efeitos críticos; no golpe, sem efeito crítico de dano, o crítico só manda as
+  mensagens e não tira vida (`SpellLevel::critical_level().damage()`).
+- Os outros caminhos do monstro (cura, buff, invocação, `cast_heal`) continuam sem sorteio: pendência.
+
+## Falha e crítico do monstro na cura — volta 6 de 25/11, tarde
+
+Pendência 1 do resumo, em parte: o caminho de cura do monstro (`cast_heal`, usado por `monster_heal` e pela cura da
+IA 1 e 2) passa pela mesma regra do lançamento do monstro (volta 5): a falha manda `GA;302` e não cura, sem gravar o
+lançamento; o crítico manda `GA;300` e `GA;301` e aplica os efeitos críticos. Ainda sem sorteio: buff (`monster_buff`) e
+invocação (`summon_step`).

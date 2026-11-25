@@ -325,15 +325,15 @@ fn sight_between(grid: &Grid, from: i32, to: i32, blockers: &[i32]) -> bool {
         && sight::middle_cells(grid, from, to).into_iter().all(|c| !blockers.contains(&c))
 }
 
-/// A refused action, with its `Im` message when the reference gives one (`code`, and the params after `;`).
-fn refusal(info: Option<(&str, String)>) -> Vec<ServerMessage> {
-    let mut out = Vec::new();
-    if let Some((code, params)) = info {
-        let params = (!params.is_empty()).then_some(params);
-        out.push(ServerMessage::Info { code: code.to_owned(), params });
-    }
-    out.push(ServerMessage::ActionRefused);
-    out
+/// A refused action. With its `Im` message (`code`, and the params after `;`), the reference then sends the caster's
+/// `GA;102` with `-0` AP instead of `GA;0` (spec 43, volta 4). Without a message, `GA;0`.
+fn refusal(caster: i64, info: Option<(&str, String)>) -> Vec<ServerMessage> {
+    let Some((code, params)) = info else { return refused() };
+    let params = (!params.is_empty()).then_some(params);
+    vec![
+        ServerMessage::Info { code: code.to_owned(), params },
+        ServerMessage::GameAction { action: None, kind: 102, fields: vec![caster.to_string(), format!("{caster},-0")] },
+    ]
 }
 
 /// The spell 67: it needs a line of sight from the caster's neighbour cell in the direction of the target.
@@ -1042,30 +1042,30 @@ impl Fight {
         };
         // the checks of the reference's `canCastSpell1`, in its order (spec 43, launch rules)
         if my_ap < cost {
-            return refusal(Some(("1170", format!("{my_ap}~{cost}"))));
+            return refusal(me, Some(("1170", format!("{my_ap}~{cost}"))));
         }
         if grid.cell(cell).is_none() {
-            return refusal(Some(("1172", String::new())));
+            return refusal(me, Some(("1172", String::new())));
         }
         let straight = sight::straight_direction(grid, my_cell, cell);
         if spell_level.line_only && straight.is_none() {
-            return refusal(Some(("1173", String::new())));
+            return refusal(me, Some(("1173", String::new())));
         }
         if spell == SPELL_OF_THE_NEIGHBOUR_SIGHT {
             if let Some(d) = straight {
                 let neighbour = grid.neighbor(my_cell, d, true);
                 if !sight::line_of_sight(grid, neighbour, cell) {
-                    return refusal(Some(("1174", String::new())));
+                    return refusal(me, Some(("1174", String::new())));
                 }
             }
         }
         if spell_level.line_of_sight && !self.sight_clear(grid, me, cell) {
-            return refusal(Some(("1174", String::new())));
+            return refusal(me, Some(("1174", String::new())));
         }
         let distance = grid.distance(my_cell, cell);
         let (min, max) = self.spell_range(me, &spell_level);
         if !(min..=max).contains(&distance) {
-            return refusal(Some(("1171", format!("{min}~{max}~{distance}"))));
+            return refusal(me, Some(("1171", format!("{min}~{max}~{distance}"))));
         }
         if self.on_cooldown(me, spell) {
             return refused();
@@ -1831,6 +1831,8 @@ impl Fight {
                 damage,
                 cooldown: l.cooldown,
                 needs_sight: l.line_of_sight,
+                outcome: l.outcome.clone(),
+                critical_damage: l.critical_level().damage(),
             })
         })
     }
@@ -1900,7 +1902,7 @@ impl Fight {
                 if !self.monster_may_launch(id, spell, l, Some(cell)) {
                     continue;
                 }
-                self.cast_heal(grid, id, ally, cell, (spell, level, l.ap), &l.effects, l.cooldown, n, out);
+                self.cast_heal(grid, id, ally, cell, (spell, level), l, n, out);
                 return true;
             }
         }
@@ -1916,33 +1918,48 @@ impl Fight {
         id: i64,
         target: i64,
         cell: i32,
-        (spell, level, ap): (u32, u8, i64),
-        effects: &[spells::Effect],
-        cooldown: u32,
+        (spell, level): (u32, u8),
+        l: &SpellLevel,
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) {
+        let ap = l.ap;
         if let Some(f) = self.fighter_mut(id) {
             f.ap -= ap;
         }
-        out.push(game(
-            Some(n),
-            FightAction::SpellCast {
-                caster: id,
-                spell,
-                cell: CellId(cell as u16),
-                animation: 0,
-                level,
-                critical: false,
-                infos: String::new(),
-            },
-        ));
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        for e in effects {
+        // the failure and the critical of the level (spec 43, volta 6), as the monster's damage cast
+        if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
+            out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
+            out.push(game(Some(n), FightAction::Ap { target: id, delta: -ap }));
+            return;
+        }
+        let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
+        let critical_level;
+        let shown = if critical {
+            critical_level = l.critical_level();
+            &critical_level
+        } else {
+            l
+        };
+        let cast = |critical: bool| FightAction::SpellCast {
+            caster: id,
+            spell,
+            cell: CellId(cell as u16),
+            animation: l.outcome.sprite,
+            level,
+            critical,
+            infos: l.outcome.sprite_infos.clone(),
+        };
+        out.push(game(Some(n), cast(false)));
+        if critical {
+            out.push(game(Some(n), cast(true)));
+        }
+        for e in &shown.effects {
             out.extend(self.apply_effect(grid, id, target, cell, e, spell, seed, n));
         }
         out.push(game(Some(n), FightAction::Ap { target: id, delta: -ap }));
-        self.record_monster_cast(id, spell, cell, cooldown);
+        self.record_monster_cast(id, spell, cell, l.cooldown);
     }
 
     /// The best heal spell of fighter `me` for a target at `cell`: a spell whose effects are all heals (effect 108, the
@@ -2013,7 +2030,7 @@ impl Fight {
             chosen
         };
         let Some(l) = table.level(heal.0, heal.1) else { return false };
-        self.cast_heal(grid, id, target, cell, (heal.0, heal.1, l.ap), &l.effects, l.cooldown, n, out);
+        self.cast_heal(grid, id, target, cell, (heal.0, heal.1), l, n, out);
         true
     }
 
@@ -2122,20 +2139,35 @@ impl Fight {
                     f.ap -= l.ap;
                 }
                 let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-                let effect_messages = self.apply_spell(grid, id, cell, spell, l, seed, n);
+                // the failure and the critical of the level (spec 43, volta 5), as the character's cast
+                if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
+                    out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
+                    out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                    return true;
+                }
+                let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
+                let critical_level;
+                let shown = if critical {
+                    critical_level = l.critical_level();
+                    &critical_level
+                } else {
+                    l
+                };
+                let effect_messages = self.apply_spell(grid, id, cell, spell, shown, seed, n);
                 self.record_monster_cast(id, spell, cell, l.cooldown);
-                out.push(game(
-                    Some(n),
-                    FightAction::SpellCast {
-                        caster: id,
-                        spell,
-                        cell: CellId(cell as u16),
-                        animation: 0,
-                        level,
-                        critical: false,
-                        infos: String::new(),
-                    },
-                ));
+                let cast = |critical: bool| FightAction::SpellCast {
+                    caster: id,
+                    spell,
+                    cell: CellId(cell as u16),
+                    animation: l.outcome.sprite,
+                    level,
+                    critical,
+                    infos: l.outcome.sprite_infos.clone(),
+                };
+                out.push(game(Some(n), cast(false)));
+                if critical {
+                    out.push(game(Some(n), cast(true)));
+                }
                 out.extend(effect_messages);
                 out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
                 return true;
@@ -2258,25 +2290,36 @@ impl Fight {
                     if let Some(f) = self.fighter_mut(id) {
                         f.ap -= s.ap;
                     }
-                    let roll = spells::draw(
-                        s.damage.clone(),
-                        (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n),
-                    );
-                    let (v, armour) = self.hit(id, me, s.damage.id, roll);
-                    let cast_action = FightAction::SpellCast {
-                        caster: id,
-                        spell: s.spell,
-                        cell: CellId(target as u16),
-                        animation: 0,
-                        level: s.level,
-                        critical: false,
-                        infos: String::new(),
-                    };
-                    out.push(game(Some(n), cast_action));
-                    out.extend(armour_message(id, me, armour, n));
-                    out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
-                    out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
-                    self.record_monster_cast(id, s.spell, target, s.cooldown);
+                    let seed = (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n);
+                    // the failure (spec 43, volta 5): nothing applies and nothing is recorded; the AP are spent
+                    if one_in(seed ^ FAILURE_SALT, i64::from(s.outcome.failure_rate)) {
+                        out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell: s.spell }));
+                        out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
+                    } else {
+                        // a monster's critical rate is the spell's own (no caster's bonus or agility, spec 43)
+                        let critical = one_in(seed ^ CRITICAL_SALT, i64::from(s.outcome.critical_rate));
+                        let damage = if critical { s.critical_damage.clone() } else { Some(s.damage.clone()) };
+                        let cast = |critical: bool| FightAction::SpellCast {
+                            caster: id,
+                            spell: s.spell,
+                            cell: CellId(target as u16),
+                            animation: s.outcome.sprite,
+                            level: s.level,
+                            critical,
+                            infos: s.outcome.sprite_infos.clone(),
+                        };
+                        out.push(game(Some(n), cast(false)));
+                        if critical {
+                            out.push(game(Some(n), cast(true)));
+                        }
+                        if let Some(damage) = damage {
+                            let (v, armour) = self.hit(id, me, damage.id, spells::draw(damage.clone(), seed));
+                            out.extend(armour_message(id, me, armour, n));
+                            out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
+                        }
+                        out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
+                        self.record_monster_cast(id, s.spell, target, s.cooldown);
+                    }
                 }
             } else if !adjacent(grid, self.cell_of(id), target) {
                 // no damage spell: the AI still walks towards its foe (IA 1 phase "move to the nearest", spec 44)
@@ -2367,17 +2410,7 @@ impl Fight {
                             reset = Some(4);
                             flag = -1;
                         } else if self.reaches_from(grid, id, friend_cell, l) {
-                            self.cast_heal(
-                                grid,
-                                id,
-                                friend,
-                                friend_cell,
-                                (spell, level, l.ap),
-                                &l.effects,
-                                l.cooldown,
-                                n,
-                                out,
-                            );
+                            self.cast_heal(grid, id, friend, friend_cell, (spell, level), l, n, out);
                         }
                     }
                 }
@@ -2388,17 +2421,7 @@ impl Fight {
                 if let (Some(heal), Some(hl)) = (heal, heal.and_then(|(s, l)| table.level(s, l))) {
                     if hl.max_range == 0 {
                         let my_cell = self.cell_of(id);
-                        self.cast_heal(
-                            grid,
-                            id,
-                            id,
-                            my_cell,
-                            (heal.0, heal.1, hl.ap),
-                            &hl.effects,
-                            hl.cooldown,
-                            n,
-                            out,
-                        );
+                        self.cast_heal(grid, id, id, my_cell, (heal.0, heal.1), hl, n, out);
                         reset = Some(4);
                         flag = 0;
                     } else if self.move_to_cast(grid, hl, id, friend, n, out)
@@ -2623,6 +2646,10 @@ struct Chosen {
     cooldown: u32,
     /// The level needs a line of sight to its target.
     needs_sight: bool,
+    /// The failure and critical fields of the level (spec 43, volta 5).
+    outcome: spells::Outcome,
+    /// The direct damage effect of the critical effects, when the level has one.
+    critical_damage: Option<Effect>,
 }
 
 /// Most fighters of a team, and most characters of a group that shares a fight (the reference caps the share at 8).
@@ -2833,6 +2860,11 @@ mod tests {
         fight.fighters.iter_mut().find(|f| f.id == id).unwrap().life = life;
     }
 
+    /// The `GA;102` of a refused cast with a message (spec 43, volta 4): the caster's AP change of `-0`.
+    fn zero_ap(caster: i64) -> ServerMessage {
+        ServerMessage::GameAction { action: None, kind: 102, fields: vec![caster.to_string(), format!("{caster},-0")] }
+    }
+
     fn life_of(fight: &Fight, id: i64) -> i64 {
         fight.fighters.iter().find(|f| f.id == id).unwrap().life
     }
@@ -2911,6 +2943,40 @@ mod tests {
         let path = compress(&g, 200, &[c1], true).unwrap();
         assert_eq!(fight.walk(1, &g, &path), vec![ServerMessage::ActionRefused]);
         assert_eq!(fight.cell_of(1), 200);
+    }
+
+    /// The melee spell 7 of [`started_with_a_melee_spell`] with a failure rate of `failure` and a critical rate of
+    /// `critical` (1 always fires); its critical effect is 10 of damage against the normal 4.
+    fn monster_table(failure: u32, critical: u32) -> SpellTable {
+        SpellTable::parse("7:1:3:1:1:0:100,4,4\n")
+            .unwrap()
+            .with_criticals(&format!("7:1:{critical}:{failure}:0:0:-:-:100,10,10\n"))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_monster_failure_sends_302_and_applies_nothing() {
+        let (g, mut fight, _) = started_with_a_melee_spell();
+        let c3 = g.neighbor(200, 3, true);
+        set_cell(&mut fight, MONSTER, c3);
+        fight.fighters[0].mp = 0;
+        fight.fighters[0].ap = 1;
+        let out = fight.pass(1, &g, &monster_table(1, 0));
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 302, .. })), "GA;302");
+        assert_eq!(life_of(&fight, 1), 50, "the failure hits nobody");
+        assert!(fight.launches(MONSTER, 7).is_empty(), "no launch record");
+    }
+
+    #[test]
+    fn a_monster_critical_sends_300_and_301_and_hits_with_the_critical_damage() {
+        let (g, mut fight, _) = started_with_a_melee_spell();
+        let c3 = g.neighbor(200, 3, true);
+        set_cell(&mut fight, MONSTER, c3);
+        fight.fighters[0].mp = 0;
+        fight.fighters[0].ap = 1;
+        let out = fight.pass(1, &g, &monster_table(0, 1));
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. })), "GA;301");
+        assert_eq!(life_of(&fight, 1), 40, "the critical damage of 10");
     }
 
     #[test]
@@ -3144,6 +3210,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_cast_with_a_message_ends_with_the_zero_ap_line_on_the_wire() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        fight.fighters[0].ap = 2;
+        let out = cast_7(&mut fight, &g, &launch_table((1, 3), 0, "0:0:0:0:0"), c1);
+        let wire: Vec<String> = out.iter().map(|m| m.write()).collect();
+        assert_eq!(wire, vec!["Im1170;2~3".to_string(), "GA;102;1;1,-0".to_string()]);
+    }
+
+    #[test]
     fn a_failure_draw_is_one_in_the_rate_and_never_with_a_rate_of_zero() {
         assert!(!one_in(7, 0));
         assert!(one_in(7, 1), "a rate of 1 always fails");
@@ -3200,7 +3276,7 @@ mod tests {
         fight.fighters[0].ap = 2;
         assert_eq!(
             cast_7(&mut fight, &g, &table, c1),
-            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused]
+            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, zero_ap(1)]
         );
     }
 
@@ -3210,7 +3286,7 @@ mod tests {
         let table = launch_table((1, 3), 0, "0:0:0:0:0");
         assert_eq!(
             cast_7(&mut fight, &g, &table, 100_000),
-            vec![ServerMessage::Info { code: "1172".into(), params: None }, ServerMessage::ActionRefused]
+            vec![ServerMessage::Info { code: "1172".into(), params: None }, zero_ap(1)]
         );
     }
 
@@ -3223,7 +3299,7 @@ mod tests {
         assert!(sight::straight_direction(&g, me, off).is_none(), "the test cell must be off the diagonals");
         assert_eq!(
             cast_7(&mut fight, &g, &table, off),
-            vec![ServerMessage::Info { code: "1173".into(), params: None }, ServerMessage::ActionRefused]
+            vec![ServerMessage::Info { code: "1173".into(), params: None }, zero_ap(1)]
         );
         let on = along(&g, me, 1, 2);
         assert!(!cast_7(&mut fight, &g, &table, on).contains(&ServerMessage::ActionRefused));
@@ -3244,7 +3320,7 @@ mod tests {
         };
         assert_eq!(
             cast_67(&mut fight, &g),
-            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused]
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, zero_ap(1)]
         );
         // the same cast with another spell is not checked for the neighbour: its own sight rule is off
         let plain = launch_table((1, 3), 0, "0:0:0:0:0");
@@ -3263,13 +3339,13 @@ mod tests {
         g.cells[middle as usize].free_sight = false;
         assert_eq!(
             cast_7(&mut fight, &g, &table, target),
-            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused]
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, zero_ap(1)]
         );
         g.cells[middle as usize].free_sight = true;
         set_cell(&mut fight, MONSTER, middle);
         assert_eq!(
             cast_7(&mut fight, &g, &table, target),
-            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused],
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, zero_ap(1)],
             "a fighter in between blocks too"
         );
     }
@@ -3282,10 +3358,7 @@ mod tests {
         let table = launch_table((2, 3), 0, "0:0:0:0:0");
         assert_eq!(
             cast_7(&mut fight, &g, &table, near),
-            vec![
-                ServerMessage::Info { code: "1171".into(), params: Some("2~3~1".into()) },
-                ServerMessage::ActionRefused
-            ]
+            vec![ServerMessage::Info { code: "1171".into(), params: Some("2~3~1".into()) }, zero_ap(1)]
         );
     }
 
@@ -3298,10 +3371,7 @@ mod tests {
         let plain = launch_table((1, 1), 0, "0:0:0:0:0");
         assert_eq!(
             cast_7(&mut fight, &g, &plain, far),
-            vec![
-                ServerMessage::Info { code: "1171".into(), params: Some("1~1~3".into()) },
-                ServerMessage::ActionRefused
-            ],
+            vec![ServerMessage::Info { code: "1171".into(), params: Some("1~1~3".into()) }, zero_ap(1)],
             "without modifiable_range the stat is not read"
         );
         let modifiable = launch_table((1, 1), 0, "0:0:0:0:1");
@@ -3424,7 +3494,7 @@ mod tests {
         fight.fighters[0].ap = 2;
         assert_eq!(
             fight.cast(1, &g, 7, c1, &SpellTable::default(), &[]),
-            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused],
+            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, zero_ap(1)],
             "not enough AP"
         );
         assert_eq!(life_of(&fight, MONSTER), 50);
@@ -3677,15 +3747,12 @@ mod tests {
         assert!(g.distance(200, far) > 1, "the cell must be out of range");
         set_cell(&mut fight, MONSTER, far);
         let distance = g.distance(200, far);
-        let out_of_range = vec![
-            ServerMessage::Info { code: "1171".into(), params: Some(format!("1~1~{distance}")) },
-            ServerMessage::ActionRefused,
-        ];
+        let out_of_range =
+            vec![ServerMessage::Info { code: "1171".into(), params: Some(format!("1~1~{distance}")) }, zero_ap(1)];
         assert_eq!(fight.cast(1, &g, 7, far, &table, &known), out_of_range, "out of range");
         set_cell(&mut fight, MONSTER, c1);
         fight.fighters[0].ap = 2;
-        let no_ap =
-            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused];
+        let no_ap = vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, zero_ap(1)];
         assert_eq!(fight.cast(1, &g, 7, c1, &table, &known), no_ap, "not enough AP");
         assert_eq!(life_of(&fight, MONSTER), 50);
     }
@@ -4835,6 +4902,18 @@ mod tests {
         assert_eq!(life_of(&fight, FIRST_MONSTER_ID - 7), 22, "the lowest share is healed by 10");
         assert_eq!(life_of(&fight, FIRST_MONSTER_ID - 1), 30, "the other ally is left alone");
         assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 4, "2 AP paid");
+    }
+
+    #[test]
+    fn a_monster_heal_that_fails_sends_302_and_heals_nothing() {
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        let table = table.with_criticals("9:1:0:1:0:0:-:-:-\n").unwrap();
+        set_life(&mut fight, MONSTER, 50);
+        let mut out = Vec::new();
+        assert!(fight.heal_if_possible(&g, &table, MONSTER, true, 95, 1, &mut out));
+        assert_eq!(life_of(&fight, MONSTER), 50, "the failure heals nobody");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 302, .. })), "GA;302");
     }
 
     #[test]
