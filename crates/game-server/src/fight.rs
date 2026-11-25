@@ -16,9 +16,10 @@
 
 use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::Sheet;
-use crate::spells::{self, Effect, SpellTable, Starting};
+use crate::spells::{self, Effect, SpellLevel, SpellTable, Starting};
 use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
+use retro_game::sight::{self, ZoneShape};
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState, STAT_BUFFS};
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
@@ -268,13 +269,21 @@ fn adjacent(grid: &Grid, a: i32, b: i32) -> bool {
 
 /// Whether a spell effect takes something from an enemy: life (the direct damage 96 to 100 and the life steal 91 to 95),
 /// AP (removal 101, steal 84), MP (steal 77), or moves it (push 5, pull 6).
-fn hits_enemy(effect: u32) -> bool {
-    spells::DAMAGE_EFFECTS.contains(&effect)
-        || spells::STEAL_EFFECTS.contains(&effect)
-        || matches!(
-            effect,
-            spells::AP_REMOVAL | spells::AP_STEAL | spells::MP_STEAL | spells::PUSH_EFFECT | spells::PULL_EFFECT
-        )
+/// Whether fighter `f` passes the target number `te` of an effect that `caster` casts (`applySpellEffectToFight`): every
+/// bit set must hold. Bit 0: not an ally; 1: not the caster; 2: an ally; 3: a summon; 4: not a summon; 5: the caster;
+/// 6: an ally and not the caster; 10: nobody. The other bits are not read yet (spec 44, pending).
+fn passes(te: u32, caster: &Fighter, f: &Fighter) -> bool {
+    let ally = f.team == caster.team;
+    let itself = f.id == caster.id;
+    let summon = f.summoner.is_some();
+    (te & 1 == 0 || !ally)
+        && (te & 2 == 0 || !itself)
+        && (te & 4 == 0 || ally)
+        && (te & 8 == 0 || summon)
+        && (te & 16 == 0 || !summon)
+        && (te & 32 == 0 || itself)
+        && (te & 64 == 0 || (ally && !itself))
+        && (te & 1024) == 0
 }
 
 /// `GA<n>;<kind>;...` for a fight action.
@@ -349,7 +358,7 @@ impl Fight {
                 max_mp: sheet.mp,
                 cell: team1[i],
                 spells: sheet.spells.clone(),
-                stats: FightStats::of_monster_resistances(&sheet.resistances),
+                stats: FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers),
                 buffs: Vec::new(),
                 summoner: None,
                 ia: sheet.ia,
@@ -619,7 +628,7 @@ impl Fight {
             max_mp: sheet.mp,
             cell,
             spells: sheet.spells.clone(),
-            stats: FightStats::of_monster_resistances(&sheet.resistances),
+            stats: FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers),
             buffs: Vec::new(),
             summoner: Some(owner),
             ia: sheet.ia,
@@ -863,12 +872,11 @@ impl Fight {
         out
     }
 
-    /// `GA300<spell>;<cell>` of the character in its turn: the cell must hold a living fighter the spell can reach (an
-    /// enemy for damage and life steal, an ally or the character itself for a heal), the spell must be one the character
-    /// knows (`known`, its starting spells) with a level in `table`, the distance must be in its range and the character
-    /// must have its AP. Costs the AP, then applies the effects of the level in their order (see `apply_effect`). With an
-    /// empty `table` (no spell folder), our values apply: [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`],
-    /// [`SPELL_DAMAGE`] life, and the spell is not checked. A spell that mixes a heal with a hit is refused (our rule).
+    /// `GA300<spell>;<cell>` of the character in its turn: the cell must be a cell of the map at a distance the spell
+    /// reaches. Any cell will do, empty or not: the effects choose whom they hit ([`Fight::apply_spell`]). The spell must be
+    /// one the character knows (`known`, its starting spells) with a level in `table`, and the character must have its AP.
+    /// Costs the AP, then applies the effects of the level in their order. With an empty `table` (no spell folder), our
+    /// values apply: [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`], [`SPELL_DAMAGE`] life, and the spell is not checked.
     pub fn cast(
         &mut self,
         hero: i64,
@@ -884,43 +892,25 @@ impl Fight {
         let me = hero;
         let my_cell = self.cell_of(me);
         let my_ap = self.fighters.iter().find(|f| f.id == me).map_or(0, |f| f.ap);
-        let (level, cost, range, effects) = if table.is_empty() {
+        let (level, cost, range, spell_level) = if table.is_empty() {
             let fixed = Effect::new(spells::DAMAGE_EFFECTS[4], SPELL_DAMAGE, SPELL_DAMAGE);
-            (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, vec![fixed])
+            let fallback = SpellLevel {
+                ap: SPELL_AP,
+                min_range: 1,
+                max_range: SPELL_RANGE,
+                line_of_sight: false,
+                effects: vec![fixed],
+                area: String::new(),
+                targets: Vec::new(),
+            };
+            (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, fallback)
         } else {
             let Some(start) = known.iter().find(|k| k.spell == spell) else { return refused() };
             let Some(l) = table.level(spell, start.level) else { return refused() };
-            (start.level, l.ap, l.min_range..=l.max_range, l.effects.clone())
-        };
-        let heals = effects.iter().any(|e| e.id == spells::HEAL_EFFECT);
-        let hurts = effects.iter().any(|e| hits_enemy(e.id));
-        let teleports = effects.iter().any(|e| e.id == spells::TELEPORT_EFFECT);
-        let summons = effects.iter().any(|e| e.id == spells::SUMMON_EFFECT);
-        // a teleport moves the caster alone, so it is not mixed with a heal or a hit (our rule); a summon takes an empty
-        // cell and is not mixed with anything else either (our rule)
-        if (heals && hurts) || (teleports && (heals || hurts)) || (summons && (heals || hurts || teleports)) {
-            return refused();
-        }
-        // a hit takes an enemy, a heal an ally or the character; a spell of buffs only takes any living fighter (ours)
-        let team = if hurts {
-            Some(1)
-        } else if heals {
-            Some(0)
-        } else {
-            None
-        };
-        // a teleport and a summon need no fighter on the cell: the caster is the target (a summon checks its cell itself)
-        let target = if teleports || summons {
-            Some(me)
-        } else {
-            self.fighters
-                .iter()
-                .find(|f| team.is_none_or(|t| f.team == t) && f.life > 0 && f.cell == cell)
-                .map(|f| f.id)
+            (start.level, l.ap, l.min_range..=l.max_range, l.clone())
         };
         let distance = grid.distance(my_cell, cell);
-        let Some(target) = target else { return refused() };
-        if my_ap < cost || !range.contains(&distance) {
+        if grid.cell(cell).is_none() || my_ap < cost || !range.contains(&distance) {
             return refused();
         }
         if let Some(f) = self.fighter_mut(me) {
@@ -928,14 +918,7 @@ impl Fight {
         }
         let n = self.next_action();
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        let mut effect_messages = Vec::new();
-        // one draw of 0 to 99 for the whole cast decides the effects with a chance (`spells::chance_bands`, ours: the
-        // reference's draw for spell 101 and 574 is not read)
-        let jet = (roll(seed, 0) % 100) as i64;
-        let applies = spells::chance_bands(&effects, jet);
-        for (e, _) in effects.iter().zip(applies).filter(|(_, applies)| *applies) {
-            effect_messages.extend(self.apply_effect(grid, me, target, cell, e, spell, seed, n));
-        }
+        let effect_messages = self.apply_spell(grid, me, cell, spell, &spell_level, seed, n);
         let cast = FightAction::SpellCast {
             caster: me,
             spell,
@@ -950,6 +933,57 @@ impl Fight {
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id: me });
         out
+    }
+
+    /// The effects of a level cast by `caster` on `cell` (spec 43, the reference's `applySpellEffectToFight`). One draw of
+    /// 0 to 99 decides the effects with a chance (`spells::chance_bands`). Each effect that applies hits the fighters
+    /// [`Fight::effect_targets`] gives for its zone and its target number, one after the other, each with its own seed
+    /// (the first one is the cast's seed). The summon (181) and the teleport act once, on the caster and the cell, as
+    /// before: their cell rule is pending (spec 44).
+    #[allow(clippy::too_many_arguments)]
+    fn apply_spell(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        cell: i32,
+        spell: u32,
+        level: &SpellLevel,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let jet = (roll(seed, 0) % 100) as i64;
+        let applies = spells::chance_bands(&level.effects, jet);
+        let mut out = Vec::new();
+        for (num, (e, applies)) in level.effects.iter().zip(applies).enumerate() {
+            if !applies {
+                continue;
+            }
+            let targets = if e.id == 181 || e.id == spells::TELEPORT_EFFECT {
+                vec![caster]
+            } else {
+                self.effect_targets(grid, caster, cell, level.zone(num), level.target(num))
+            };
+            for (k, target) in targets.into_iter().enumerate() {
+                out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed.wrapping_add(k as u64), n));
+            }
+        }
+        out
+    }
+
+    /// The living fighters an effect hits (`applySpellEffectToFight`): those standing on the cells of its zone around
+    /// `cell`, the zone cast from the caster's cell, that pass its target number `te`. Bit 5 (the caster) adds the caster's
+    /// cell to the zone when it is not there. In fighter order; empty when `caster` is not a fighter.
+    fn effect_targets(&self, grid: &Grid, caster: i64, cell: i32, zone: (ZoneShape, u32), te: u32) -> Vec<i64> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == caster) else { return Vec::new() };
+        let mut cells = sight::zone(grid, cell, me.cell, zone.0, zone.1);
+        if te & 32 != 0 && !cells.contains(&me.cell) {
+            cells.push(me.cell);
+        }
+        self.fighters
+            .iter()
+            .filter(|f| f.life > 0 && cells.contains(&f.cell) && passes(te, me, f))
+            .map(|f| f.id)
+            .collect()
     }
 
     /// One effect of a spell cast by `caster` on `target`, with the messages it sends (in the reference's order). The
@@ -1822,10 +1856,12 @@ impl Fight {
             .map(|f| (grid.distance(my_cell, f.cell), f.id, f.cell))
             .collect();
         foes.sort();
-        for (_, foe, cell) in foes {
+        for (_, _, cell) in foes {
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
-                let Some(damage) = l.damage() else { continue };
+                if l.damage().is_none() {
+                    continue;
+                }
                 let in_reach = (l.min_range..=l.max_range).contains(&grid.distance(my_cell, cell));
                 if !in_reach || l.ap > ap {
                     continue;
@@ -1833,8 +1869,8 @@ impl Fight {
                 if let Some(f) = self.fighter_mut(id) {
                     f.ap -= l.ap;
                 }
-                let roll = spells::draw(damage.clone(), (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n));
-                let (v, armour) = self.hit(id, foe, damage.id, roll);
+                let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+                let effect_messages = self.apply_spell(grid, id, cell, spell, l, seed, n);
                 out.push(game(
                     Some(n),
                     FightAction::SpellCast {
@@ -1846,8 +1882,7 @@ impl Fight {
                         critical: false,
                     },
                 ));
-                out.extend(armour_message(id, foe, armour, n));
-                out.push(game(Some(n), FightAction::Life { source: id, target: foe, delta: -v }));
+                out.extend(effect_messages);
                 out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
                 return true;
             }
@@ -2455,6 +2490,8 @@ mod tests {
             mp: 3,
             initiative,
             resistances: [0; 7],
+            characteristics: None,
+            numbers: None,
             spells: Vec::new(),
             reward: Default::default(),
             drops: Vec::new(),
@@ -2736,14 +2773,14 @@ mod tests {
     }
 
     #[test]
-    fn a_spell_is_refused_without_a_monster_on_the_cell_or_without_ap() {
+    fn a_spell_needs_a_cell_of_the_map_in_range_and_the_ap_not_a_fighter_on_it() {
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
-        assert_eq!(
-            fight.cast(1, &g, 7, c1, &SpellTable::default(), &[]),
-            vec![ServerMessage::ActionRefused],
-            "no monster there"
-        );
+        // an empty cell in range is a valid target (the effects choose whom they hit): the AP is spent
+        assert_ne!(fight.cast(1, &g, 7, c1, &SpellTable::default(), &[]), vec![ServerMessage::ActionRefused]);
+        assert_eq!(fight.fighters[0].ap, 6 - SPELL_AP);
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
         fight.fighters[0].ap = 2;
         assert_eq!(
@@ -2848,6 +2885,8 @@ mod tests {
             mp: 3,
             initiative: 1,
             resistances: [0; 7],
+            characteristics: None,
+            numbers: None,
             spells: Vec::new(),
             reward: Default::default(),
             drops: Vec::new(),
@@ -3444,23 +3483,73 @@ mod tests {
         let out = fight.cast(1, &g, 7, 200, &table, &known);
         assert_eq!(life_of(&fight, 1), 50);
         assert!(out.contains(&game(Some(1), FightAction::Heal { source: 1, target: 1, amount: 2 })));
+        // a heal aimed at an ally (target 4) on a cell with a monster: the monster is not healed, the cast still goes
+        let allies = table.clone().with_targets("7:1:-:4\n").unwrap();
         let (g, mut fight) = started();
-        // a heal does not reach a monster: its cell is refused
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
-        let refused_out = fight.cast(1, &g, 7, c1, &table, &known);
-        assert_eq!(refused_out, refused());
+        set_life(&mut fight, MONSTER, 20);
+        let out = fight.cast(1, &g, 7, c1, &allies, &known);
+        assert_ne!(out, refused());
+        assert_eq!(life_of(&fight, MONSTER), 20);
     }
 
     #[test]
-    fn a_spell_that_mixes_a_heal_with_a_hit_is_refused() {
-        let table = SpellTable::parse("7:1:2:0:1:0:108,6,6|96,4,4\n").unwrap();
+    fn a_damage_and_a_heal_in_one_cast_hit_the_enemy_and_heal_the_caster() {
+        // damage 4 on the enemy (target 1, enemies) and heal 6 on the caster (target 32, the caster); both one cell
+        let table = SpellTable::parse("7:1:2:1:1:0:96,4,4|108,6,6\n").unwrap().with_targets("7:1:-:1,32\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
         set_life(&mut fight, 1, 30);
-        assert_eq!(fight.cast(1, &g, 7, 200, &table, &known), refused());
-        assert_eq!(life_of(&fight, 1), 30);
-        assert_eq!(fight.fighters[0].ap, 6);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 7, c1, &table, &known);
+        assert!(life_of(&fight, MONSTER) < 50, "the enemy is hit");
+        assert_eq!(life_of(&fight, 1), 36, "the caster is healed in the same cast");
+    }
+
+    #[test]
+    fn an_area_effect_hits_every_enemy_of_its_zone() {
+        // a hit of 4 on a circle of radius 1 around the cell of the first monster (target 1, enemies only)
+        let table = SpellTable::parse("7:1:2:1:2:0:96,4,4\n").unwrap().with_targets("7:1:Cb:1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let second = [1u8, 3, 5, 7]
+            .into_iter()
+            .map(|d| step(&g, c1, d))
+            .find(|&c| c != 200 && c != c1 && g.cell(c).is_some())
+            .unwrap();
+        set_cell(&mut fight, MONSTER - 1, second);
+        fight.cast(1, &g, 7, c1, &table, &known);
+        assert!(
+            life_of(&fight, MONSTER) < 50 && life_of(&fight, MONSTER - 1) < 60,
+            "both monsters of the zone are hit"
+        );
+        assert_eq!(life_of(&fight, 1), 50, "the caster is not an enemy of itself");
+    }
+
+    #[test]
+    fn target_zero_hits_an_ally_standing_in_the_area() {
+        // a hit of 4 on a circle of radius 1 around a cell two steps from the caster, with no target number: the
+        // summon of the caster (an ally) and the monster in the zone are both hit
+        let table = SpellTable::parse("7:1:2:1:2:0:96,4,4\n").unwrap().with_targets("7:1:Cb:0\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let target = step(&g, next_to(&g, 200), 1);
+        let around: Vec<i32> = [1u8, 3, 5, 7]
+            .into_iter()
+            .map(|d| step(&g, target, d))
+            .filter(|&c| c != 200 && g.cell(c).is_some())
+            .collect();
+        let (ally_cell, enemy_cell) = (around[0], around[1]);
+        set_cell(&mut fight, MONSTER, enemy_cell);
+        let sheet = members()[0].2.clone();
+        let summon = fight.summon(1, &sheet, ally_cell).unwrap();
+        fight.cast(1, &g, 7, target, &table, &known);
+        assert!(life_of(&fight, summon) < 50, "the ally in the area is hit");
+        assert!(life_of(&fight, MONSTER) < 50, "and so is the enemy");
     }
 
     /// The AP the fighter `id` has (the test reads it from the fight).
@@ -3692,7 +3781,7 @@ mod tests {
     }
 
     #[test]
-    fn a_teleport_moves_the_caster_to_the_cell_and_a_mix_with_a_hit_is_refused() {
+    fn a_teleport_moves_the_caster_to_the_cell_and_a_mix_with_a_hit_is_not_refused() {
         let table = SpellTable::parse("7:1:2:1:3:0:4,1,1\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
@@ -3705,10 +3794,12 @@ mod tests {
         assert!(out
             .contains(&game(Some(1), FightAction::Displace { kind: 4, actor: 1, target: 1, cell: CellId(c2 as u16) })));
 
+        // a teleport mixed with a hit is not refused (the reference has no such rule): the caster moves, the hit lands on
+        // the cell (target 0: nobody there, so nothing is hit)
         let mixed = SpellTable::parse("7:1:2:1:3:0:4,1,1|96,1,1\n").unwrap();
         let (g, mut fight) = started();
-        assert_eq!(fight.cast(1, &g, 7, c2, &mixed, &known), refused());
-        assert_eq!(fight.cell_of(1), 200);
+        assert_ne!(fight.cast(1, &g, 7, c2, &mixed, &known), refused());
+        assert_eq!(fight.cell_of(1), c2);
     }
 
     #[test]

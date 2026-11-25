@@ -13,6 +13,7 @@
 //! by its dice as the reference rolls them when the line has them; an effect without dice has its first value, as the
 //! reference's effects that do not roll (`SpellEffect.value`).
 
+use retro_game::sight::{self, ZoneShape};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -104,9 +105,24 @@ pub struct SpellLevel {
     pub max_range: i32,
     pub line_of_sight: bool,
     pub effects: Vec<Effect>,
+    /// The area of the effects, two characters per effect (shape letter and size, as `retro_game::sight::read_zone`);
+    /// empty when `feiticos-alvos.txt` does not give it.
+    pub area: String,
+    /// The target number of each effect (the bits of the reference's `effectTarget`); empty when not given.
+    pub targets: Vec<u32>,
 }
 
 impl SpellLevel {
+    /// The zone of effect `num`: shape and size. Without the area of the level, one cell (the target only).
+    pub fn zone(&self, num: usize) -> (ZoneShape, u32) {
+        sight::read_zone(&self.area, num * 2).unwrap_or((ZoneShape::TargetOnly('P'), 0))
+    }
+
+    /// The target number of effect `num`; 0 when not given (every fighter of the area).
+    pub fn target(&self, num: usize) -> u32 {
+        self.targets.get(num).copied().unwrap_or(0)
+    }
+
     /// The first direct damage effect of the level, if it has one.
     pub fn damage(&self) -> Option<Effect> {
         self.effects.iter().find(|e| DAMAGE_EFFECTS.contains(&e.id)).cloned()
@@ -205,9 +221,55 @@ impl SpellTable {
                     effects.push(effect);
                 }
             }
-            table.levels.insert((spell, level), SpellLevel { ap, min_range, max_range, line_of_sight, effects });
+            let area = String::new();
+            let targets = Vec::new();
+            table
+                .levels
+                .insert((spell, level), SpellLevel { ap, min_range, max_range, line_of_sight, effects, area, targets });
         }
         Ok(table)
+    }
+
+    /// Reads the text of `feiticos-alvos.txt` (optional): `spell:level:area:targets` for a level of the table. `area` has
+    /// two characters per effect (`-` for none); `targets` has one number per effect, separated by `,` (`-` for none; a
+    /// missing number is 0). A level the table does not have, an area of the wrong size or more targets than effects
+    /// are refused with the number of the line.
+    pub fn with_targets(mut self, text: &str) -> Result<SpellTable, String> {
+        for (number, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |what: &str| format!("feiticos-alvos.txt line {}: {what}", number + 1);
+            let f: Vec<&str> = line.split(':').collect();
+            let [spell, level, area, targets] = f[..] else {
+                return Err(at("expected 4 fields"));
+            };
+            let spell: u32 = spell.parse().map_err(|_| at("spell is not a number"))?;
+            let level: u8 = level.parse().map_err(|_| at("level is not a number"))?;
+            let Some(entry) = self.levels.get_mut(&(spell, level)) else {
+                return Err(at("no such level in feiticos.txt"));
+            };
+            let effects = entry.effects.len();
+            let area = if area == "-" { String::new() } else { area.to_string() };
+            if !area.is_empty() && area.chars().count() != 2 * effects {
+                return Err(at("area is not two characters per effect"));
+            }
+            let targets: Vec<u32> = if targets == "-" {
+                Vec::new()
+            } else {
+                targets
+                    .split(',')
+                    .map(|t| t.parse().map_err(|_| at("target is not a number")))
+                    .collect::<Result<_, _>>()?
+            };
+            if targets.len() > effects {
+                return Err(at("more targets than effects"));
+            }
+            entry.area = area;
+            entry.targets = targets;
+        }
+        Ok(self)
     }
 }
 
@@ -251,10 +313,11 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
         let path = dir.join(name);
         std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
     };
-    Ok(Spells {
-        table: SpellTable::parse(&read("feiticos.txt")?)?,
-        classes: ClassSpells::parse(&read("feiticos-classe.txt")?)?,
-    })
+    let mut table = SpellTable::parse(&read("feiticos.txt")?)?;
+    if dir.join("feiticos-alvos.txt").exists() {
+        table = table.with_targets(&read("feiticos-alvos.txt")?)?;
+    }
+    Ok(Spells { table, classes: ClassSpells::parse(&read("feiticos-classe.txt")?)? })
 }
 
 /// The values of one argument of an effect: a number, or several separated by `:` (effect 181 gives the monster ids and
@@ -323,6 +386,46 @@ fn between(low: i64, high: i64, seed: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ALVOS: &str = "# area and targets\n1:2:CcXb:1,32\n2:1:-:-\n";
+
+    #[test]
+    fn the_targets_file_gives_the_zone_and_the_target_number_of_each_effect() {
+        let t = SpellTable::parse(TABLE).unwrap().with_targets(ALVOS).unwrap();
+        let l = t.level(1, 2).unwrap();
+        assert_eq!(l.zone(0), (ZoneShape::Circle, 2));
+        assert_eq!(l.zone(1), (ZoneShape::Cross, 1));
+        assert_eq!((l.target(0), l.target(1)), (1, 32));
+        // the size is the 64-symbol alphabet index: `c` is 2, `b` is 1
+        // a level with no area in the file (or with `-`) hits the target cell only, with target 0
+        let none = t.level(1, 1).unwrap();
+        assert_eq!((none.zone(0), none.target(0)), ((ZoneShape::TargetOnly('P'), 0), 0));
+        let dash = t.level(2, 1).unwrap();
+        assert_eq!((dash.zone(0), dash.target(0)), ((ZoneShape::TargetOnly('P'), 0), 0));
+    }
+
+    #[test]
+    fn a_bad_targets_line_is_refused_with_its_number() {
+        let base = SpellTable::parse(TABLE).unwrap();
+        for bad in ["1:2:Cc:1,32\n", "1:2:CcXb:1,32,4\n", "9:1:-:-\n", "1:2:CcXb:x\n", "1:2:CcXb\n"] {
+            let err = base.clone().with_targets(bad).unwrap_err();
+            assert!(err.starts_with("feiticos-alvos.txt line 1:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn the_loader_reads_the_targets_file_only_when_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("spells-targets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("feiticos.txt"), TABLE).unwrap();
+        std::fs::write(dir.join("feiticos-classe.txt"), "").unwrap();
+        let without = load(Some(&dir)).unwrap();
+        assert_eq!(without.table.level(1, 2).unwrap().target(0), 0);
+        std::fs::write(dir.join("feiticos-alvos.txt"), ALVOS).unwrap();
+        let with = load(Some(&dir)).unwrap();
+        assert_eq!(with.table.level(1, 2).unwrap().target(1), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const TABLE: &str = "# comment\n\
         1:1:4:1:1:1:100,2,6\n\

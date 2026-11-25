@@ -110,6 +110,10 @@ pub struct Sheet {
     pub mp: i64,
     pub initiative: i64,
     pub resistances: [i64; 7],
+    /// The optional characteristics `c1..c5` of the sheet (strength, wisdom, intelligence, chance, agility), when given.
+    pub characteristics: Option<[i64; 5]>,
+    /// The optional damage numbers `i1..i4` of the sheet (damage, percent damage, heals, summons), when given.
+    pub numbers: Option<[i64; 4]>,
     pub spells: Vec<(u32, u8)>,
     pub reward: Reward,
     /// The drops of this grade (`drops.txt`); empty when the file has none for it.
@@ -347,7 +351,8 @@ impl Table {
         Ok(self)
     }
 
-    /// Reads the sheets of `monstros-fichas.txt`: `monster:grade:level:life:AP:MP:initiative:r1,...,r7:spell@level,...`.
+    /// Reads the sheets of `monstros-fichas.txt`: `monster:grade:level:life:AP:MP:initiative:r1,...,r7:spell@level,...`,
+    /// optionally followed by `:c1,...,c5:i1,...,i4` (characteristics and damage numbers, see [`Sheet`]).
     /// Empty lines and lines starting with `#` are skipped; a bad line is refused with its number.
     pub fn with_sheets(mut self, text: &str) -> Result<Table, String> {
         for (number_of, line) in text.lines().enumerate() {
@@ -357,8 +362,25 @@ impl Table {
             }
             let at = |msg: &str| format!("monstros-fichas line {}: {msg}", number_of + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            let [monster, grade, level, life, ap, mp, initiative, res, spells] = fields[..] else {
+            let (fields, extra) = match fields.len() {
+                9 => (&fields[..], None),
+                11 => (&fields[..9], Some((fields[9], fields[10]))),
+                _ => return Err(at("needs 9 fields, or 11 with the characteristics and the numbers")),
+            };
+            let [monster, grade, level, life, ap, mp, initiative, res, spells] = fields else {
                 return Err(at("needs 9 fields"));
+            };
+            let (characteristics, numbers) = match extra {
+                None => (None, None),
+                Some((c, i)) => {
+                    let c: Vec<i64> =
+                        c.split(',').map(|v| number(v, "characteristic", at)).collect::<Result<_, _>>()?;
+                    let i: Vec<i64> = i.split(',').map(|v| number(v, "number", at)).collect::<Result<_, _>>()?;
+                    let (Ok(c), Ok(i)) = (<[i64; 5]>::try_from(c), <[i64; 4]>::try_from(i)) else {
+                        return Err(at("needs 5 characteristics and 4 numbers"));
+                    };
+                    (Some(c), Some(i))
+                }
             };
             let monster: u32 = number(monster, "monster", at)?;
             let grade: u8 = number(grade, "grade", at)?;
@@ -387,6 +409,8 @@ impl Table {
                 mp: number(mp, "MP", at)?,
                 initiative: number(initiative, "initiative", at)?,
                 resistances: [r1, r2, r3, r4, r5, r6, r7],
+                characteristics,
+                numbers,
                 spells: list,
                 reward: Reward::default(),
                 drops: Vec::new(),
@@ -738,6 +762,48 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_with_characteristics_and_numbers_puts_them_in_the_grade_stats() {
+        use crate::formulas::FightStats;
+        let line = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:7@2:10,20,30,40,50:1,2,3,4\n";
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(line).unwrap();
+        let sheet = &table.sheets[&(9001, 1)];
+        assert_eq!(sheet.characteristics, Some([10, 20, 30, 40, 50]));
+        assert_eq!(sheet.numbers, Some([1, 2, 3, 4]));
+        let stats = FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers);
+        // strength 118, intelligence 126, chance 123, agility 119; damage 121, percent 138, heals 178, summons 182
+        assert_eq!([stats.get(118), stats.get(126), stats.get(123), stats.get(119)], [10, 30, 40, 50]);
+        assert_eq!([stats.get(121), stats.get(138), stats.get(178), stats.get(182)], [1, 2, 3, 4]);
+        // wisdom 124 is overwritten by the AP dodge (sixth resistance, 6) times 3, whatever the characteristic says
+        assert_eq!(stats.get(124), 18);
+        assert_eq!(stats.get(160), 6);
+    }
+
+    #[test]
+    fn a_sheet_without_the_two_fields_has_no_characteristics_but_keeps_the_wisdom_rule() {
+        use crate::formulas::FightStats;
+        let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
+        let sheet = &table.sheets[&(9001, 1)];
+        assert_eq!((sheet.characteristics, sheet.numbers), (None, None));
+        let stats = FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers);
+        assert_eq!([stats.get(118), stats.get(121), stats.get(178), stats.get(182)], [0, 0, 0, 0]);
+        assert_eq!(stats.get(124), 18);
+    }
+
+    #[test]
+    fn bad_characteristics_and_numbers_are_refused_with_their_line() {
+        let base = Table::parse(TEMPLATES, MAPS).unwrap();
+        for bad in [
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6,7::10,20,30,40:1,2,3,4\n",
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6,7::10,20,30,40,50:1,2,3\n",
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6,7::10,20,30,40,50\n",
+            "9001:1:3:50:6:3:10:1,2,3,4,5,6,7::10,20,30,40,50:1,2,3,x\n",
+        ] {
+            let err = base.clone().with_sheets(bad).unwrap_err();
+            assert!(err.starts_with("monstros-fichas line 1:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
     fn drops_go_to_the_grades_with_a_chance_and_bad_lines_are_refused() {
         // invented monster 9001 with grades 1 and 2 (no sheet for grade 3)
         let sheet = |grade: u8| (9001u32, grade);
@@ -754,6 +820,8 @@ mod tests {
                     mp: 3,
                     initiative: 1,
                     resistances: [0; 7],
+                    characteristics: None,
+                    numbers: None,
                     spells: Vec::new(),
                     reward: Reward::default(),
                     drops: Vec::new(),

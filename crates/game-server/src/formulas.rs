@@ -171,6 +171,26 @@ impl FightStats {
         s
     }
 
+    /// The numbers of a monster grade (`MonsterGrade`): the seven resistances as in [`FightStats::of_monster_resistances`],
+    /// then the optional characteristics `c1..c5` (strength, wisdom, intelligence, chance, agility) and damage numbers
+    /// `i1..i4` (damage, percent damage, heals, summons) when the sheet has them. Wisdom is then overwritten by the
+    /// sixth resistance (the AP dodge) times 3, as the reference does for a grade with more than five resistances.
+    pub fn of_monster_grade(r: &[i64; 7], characteristics: Option<[i64; 5]>, numbers: Option<[i64; 4]>) -> Self {
+        let mut s = FightStats::of_monster_resistances(r);
+        if let Some(c) = characteristics {
+            for (effect, value) in [118, 124, 126, 123, 119].into_iter().zip(c) {
+                s.add(effect, value);
+            }
+        }
+        if let Some(i) = numbers {
+            for (effect, value) in [121, 138, 178, 182].into_iter().zip(i) {
+                s.add(effect, value);
+            }
+        }
+        s.0.insert(124, r[5] * 3);
+        s
+    }
+
     /// The effects of an object effects text (`id#a#b#c#d` separated by `,`, numbers in hexadecimal), with the value
     /// rule of `items::Bonus::of_effects`: the fourth field when not zero, else the second.
     pub fn of_effects(text: &str) -> Self {

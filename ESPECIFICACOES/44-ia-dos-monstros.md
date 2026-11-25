@@ -678,14 +678,15 @@ for achada, o comportamento fica de fora e o item vai para as pendências. Confe
 | Regra | Referência | Agora |
 |---|---|---|
 | Invocação morre com quem a invocou | regra do jogo confirmada pelo autor: as invocações morrem com o invocador; o invocador não morre com elas | igual; marca de "nosso" retirada |
-| Limite de invocações | personagem: efeito 182 com base 1 (valores de base de `Stats`); monstro: o 182 do grau, quarto número de `statsInfos` (`MonsterGrade`) | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta, e sem ele 0 (não invoca) até o gerador exportar `statsInfos` |
+| Limite de invocações | personagem: efeito 182 com base 1 (valores de base de `Stats`); monstro: o 182 do grau, quarto número de `statsInfos` (`MonsterGrade`) | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta (`i4`, lido de `monstros-fichas.txt` com os campos opcionais da volta 1 de 25/11 tarde), e sem ele 0 (não invoca) |
 | Ações por turno | `IAHandler.select`: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; o laço de 7 das IAs 2 e 3 ainda não é repetido (uma passada por turno) — pendente |
 | Monstro sem IA portada | `IAHandler.select` dá `Blank` aos números que não conhece; `Blank.apply` encerra o turno | o monstro não faz nada no turno (o comportamento de reserva saiu) |
 | Golpe sem feitiço | não existe: monstro só fere com feitiço | o golpe fixo de 5 saiu |
 | Inimigo mais próximo | `getNearestEnnemy(..., true)` na IA 1: invocações contam; percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times na referência não foi conferida) |
 | Efeito sem dados | a referência usa o primeiro valor do efeito (`SpellEffect.value`) e não sorteia | igual (o sorteio uniforme saiu) |
-| Cura e dano no mesmo feitiço | cada efeito atinge os lutadores da sua área (`porteeType`, duas letras por efeito) filtrados pela máscara `effectTarget` do feitiço (bits: 1 não aliados, 2 não o lançador, 4 só aliados, 8 só invocações, 16 não invocações, 32 só o lançador e soma o lançador, 64 aliados menos o lançador, 1024 ninguém) — `Spell.SortStats.applySpellEffectToFight` | pendente: o gerador precisa exportar `porteeType` e `effectTarget`; a escolha de alvo nossa e a recusa de mistura ainda estão no código até lá |
+| Cura e dano no mesmo feitiço | cada efeito atinge os lutadores da sua área (`porteeType`, duas letras por efeito) filtrados pela máscara `effectTarget` do feitiço (bits: 1 não aliados, 2 não o lançador, 4 só aliados, 8 só invocações, 16 não invocações, 32 só o lançador e soma o lançador, 64 aliados menos o lançador, 1024 ninguém) — `Spell.SortStats.applySpellEffectToFight` | igual, por `Fight::apply_spell` e `Fight::effect_targets` (voltas 2 e 3 de 25/11 tarde), com `feiticos-alvos.txt` opcional; as recusas nossas saíram. Pendente: o teletransporte e a invocação (181) ainda atuam uma vez, sobre o lançador e a célula; a regra de célula deles não foi conferida; bits de `TE` além de 0, 1, 2, 3, 4, 5, 6 e 10 não são lidos |
 | Entrar em luta em andamento | só no posicionamento (comportamento conhecido do Dofus) | igual; o trecho do  não foi achado |
 
-Pendências desta revisão: gerador exportar `statsInfos`, `porteeType` e `effectTarget`; alvos por área e máscara; laço
-de ações das IAs 2 e 3.
+Pendências desta revisão: o gerador exportar os campos `c1..c5` e `i1..i4` (a leitura já existe); regra de célula do
+teletransporte e da invocação (181); bits de alvo não lidos; laço de ações das IAs 2 e 3. A escolha de magia e de célula
+do monstro continua nossa (a IA aplica a magia pela regra de alvos).

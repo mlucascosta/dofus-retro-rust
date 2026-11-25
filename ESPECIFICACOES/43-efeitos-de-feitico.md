@@ -417,3 +417,69 @@ rodada além do `addBuff` acima.
   - `a_life_steal_is_cut_at_the_life_the_target_had_and_heals_no_more_than_the_missing_life`;
   - `a_heal_gives_an_ally_or_the_character_life_up_to_its_maximum`;
   - `a_spell_that_mixes_a_heal_with_a_hit_is_refused`.
+
+## Volta 1 de 25/11, tarde — características e números da ficha de monstro
+
+Fonte: a referência (`MonsterGrade`). A ficha de monstro (`monstros-fichas.txt`) pode trazer dois campos a mais depois
+das magias: `c1,...,c5` e `i1,...,i4`. A ficha de 9 campos continua válida (sem características). A linha com 11 campos
+tem de ter exatamente 5 características e 4 números; senão é recusada com o número da linha.
+
+Ligação às estatísticas do grau (`FightStats::of_monster_grade`):
+
+- c1→118 (força), c2→124 (sabedoria), c3→126 (inteligência), c4→123 (sorte), c5→119 (agilidade);
+- i1→121 (dano), i2→138 (dano em percentagem), i3→178 (curas), i4→182 (invocações);
+- depois, como a referência faz para um grau com mais de cinco resistências (as nossas têm sete), a sabedoria 124 é
+  substituída por (sexta resistência, a esquiva de PA) × 3. Lemos isso como regra do grau, valendo também para a ficha de
+  9 campos (sem características); é a leitura adotada aqui e fica registrada.
+
+O limite de invocações de monstro (182) passa a vir do quarto número `i4`. Testes em `monsters.rs`: a ficha com os dois
+campos, a ficha sem eles e as linhas ruins.
+
+## Volta 2 de 25/11, tarde — alvos por área (`feiticos-alvos.txt`)
+
+Fonte: `Spell.SortStats.applySpellEffectToFight` da referência. Cada nível de feitiço pode ter uma linha em
+`feiticos-alvos.txt`: `feitico:nivel:area:alvos`.
+
+- `area`: duas letras por efeito, na ordem dos efeitos (a forma e o tamanho da zona, lidos por `sight::read_zone`);
+  `-` quando não há área. Um efeito sem área, ou sem a linha do nível, atinge só a célula alvo (forma `P`).
+- `alvos`: um número por efeito, separado por `,` (o número de alvo do efeito, `TE`); `-` quando não há. Um número que
+  falta vale 0.
+
+Recusados com o número da linha: nível que não está em `feiticos.txt`, área com tamanho diferente de duas letras por
+efeito, mais alvos do que efeitos, número que não é número. O arquivo é opcional: sem ele, cada efeito tem a área de uma
+célula e `TE` 0. O carregador (`spells::load`) lê o arquivo só quando ele existe.
+
+Ainda não ligado à lançada: `SpellLevel::zone(num)` e `SpellLevel::target(num)` são a leitura; a escolha dos alvos em
+`Fight::cast` vem na volta 3. Testes em `spells.rs`: leitura com área e alvos, nível sem área, linhas ruins e o carregador
+com e sem o arquivo.
+
+## Volta 3 de 25/11, tarde — o lançamento escolhe alvos pela área e pelo número de alvo
+
+Fonte: `Spell.SortStats.applySpellEffectToFight` da referência. Para o efeito de número `num` (na ordem do nível):
+
+- as células são a área do efeito em volta da célula escolhida (`sight::zone`, a forma e o tamanho de `num*2`), com o
+  lançador como origem da direção; o bit 5 do número de alvo (`TE`) põe a célula do lançador entre as células;
+- atinge o lutador vivo que está numa dessas células e passa em todos os bits ligados de `TE`: 1 não aliado; 2 não o
+  lançador; 4 aliado; 8 invocação; 16 não invocação; 32 o lançador; 64 aliado e não o lançador; 1024 ninguém. `TE` 0
+  atinge todos da área, aliados e o lançador incluídos;
+- a lista de cada efeito é aplicada na ordem dos lutadores da luta; lista vazia, nada. Cada alvo recebe a semente do
+  lançamento, e os seguintes uma semente deslocada pelo seu número (o primeiro fica igual ao de antes).
+
+Mudanças no código (`fight.rs`):
+
+- `Fight::cast`: a célula precisa existir no mapa e estar no alcance; não precisa haver lutador nela. Saíram as recusas
+  "a magia de dano só vai num inimigo", "a cura só vai num aliado", "magia de benefício só num vivo", "cura com dano", "teletransporte
+  misturado" e "invocação misturada" (não estão na referência). Os checks de PA e de alcance ficam.
+- `Fight::apply_spell` (novo): sorteio de chance uma vez, depois o laço dos efeitos com `effect_targets`.
+- `Fight::effect_targets` e a função `passes` (os bits de `TE`).
+- o teletransporte e a invocação (181) continuam atuando uma vez, sobre o lançador e a célula, como antes: a regra de
+  célula deles não foi conferida na referência e fica nas pendências.
+- a IA do monstro (`cast_without_moving`) escolhe a mesma magia e a mesma célula de antes (o inimigo mais perto) e
+  aplica a magia pela mesma regra; a escolha da IA continua nossa até a referência ser conferida.
+
+Testes em `fight.rs`:
+- `a_damage_and_a_heal_in_one_cast_hit_the_enemy_and_heal_the_caster` (dano com alvo 1 e cura com alvo 32 num lançamento);
+- `an_area_effect_hits_every_enemy_of_its_zone` (duas vítimas na área);
+- `target_zero_hits_an_ally_standing_in_the_area` (alvo 0 atinge a invocação aliada e o inimigo na área);
+- os testes com regra inventada foram adaptados (dizem isso no nome): uma célula vazia no alcance já é alvo válido;
+  a cura num monstro com alvo 4 não o cura; a mistura de teletransporte com dano não é recusada.
