@@ -10,7 +10,8 @@
 //!
 //! Lines starting with `#` and empty lines are skipped; any other line that does not read is refused with its number.
 //! The value of an effect is drawn with a seed that the caller gives (deterministic, so the tests and the fight agree):
-//! by its dice as the reference rolls them when the line has them, else evenly between its minimum and maximum (ours).
+//! by its dice as the reference rolls them when the line has them; an effect without dice has its first value, as the
+//! reference's effects that do not roll (`SpellEffect.value`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -273,8 +274,7 @@ pub fn pick(options: &[i64], seed: u64) -> Option<i64> {
 
 /// The value of an effect with `seed` (deterministic: the same seed gives the same value). With dice, as the reference
 /// rolls them (`Formulas.getRandomJet`): `<n>d0+0` is one value from 0 to n, anything else is n dice of 1 to faces plus
-/// the add. Without dice, evenly between the minimum and the maximum (ours); a minimum above the maximum gives the
-/// minimum.
+/// the add. Without dice, the effect's first value (the reference's `value`), not rolled.
 pub fn draw(effect: Effect, seed: u64) -> i64 {
     if let Some(d) = effect.dice {
         if d.faces == 0 && d.add == 0 {
@@ -282,7 +282,7 @@ pub fn draw(effect: Effect, seed: u64) -> i64 {
         }
         return (0..d.count).map(|i| between(1, d.faces, seed.wrapping_add(i as u64 + 1))).sum::<i64>() + d.add;
     }
-    between(effect.min, effect.max, seed)
+    effect.min
 }
 
 /// Which effects of a cast apply, by their chance (`SortStats.applySpellEffectToFight`, the reference's). One draw
@@ -371,12 +371,10 @@ mod tests {
     }
 
     #[test]
-    fn a_draw_stays_between_the_bounds_and_is_the_same_for_the_same_seed() {
+    fn an_effect_without_dice_has_its_first_value() {
+        // the reference does not roll an effect without dice: it uses its value (the first number)
         let e = Effect::new(100, 3, 8);
-        let values: Vec<i64> = (0..200).map(|s| draw(e.clone(), s)).collect();
-        assert!(values.iter().all(|v| (3..=8).contains(v)));
-        assert!(values.contains(&3) && values.contains(&8));
-        assert_eq!(draw(e.clone(), 42), draw(e.clone(), 42));
+        assert!((0..50).all(|s| draw(e.clone(), s) == 3));
         assert_eq!(draw(Effect::new(100, 5, 5), 9), 5);
     }
 

@@ -581,22 +581,111 @@ esse ref; a localização foi por janelas. Lidas nesta volta: 1-120, 380-720 (e 
 - **Não localizado ainda:** `getNearestCellAroundGA`. Falta ler as linhas 120-380 e 720-1399, por janelas de 120,
   sem repetir as já lidas.
 
+## 23. O Chafer (IA 100, volta 23): lido de novo na volta 28; código revertido
+
+O código portado na volta 23 (commit 513b661) foi revertido na volta 28, porque tinha regras que não saíram da
+referência. Lido nesta volta: `fight/ia/type/invocations/ inteiro (118 linhas, uma janela), em
+`servidor-java/game/org/the reference/locos/fight/ia/type/invocations/.
+
+**O que a referência faz (lido, por passo de `apply`):**
+- Chamado a cada passo: `friend` = `getNearestFriend`, `enemy` = `getNearestEnnemy(..., true)`.
+- Se não há alvo: sorteia `Formulas.getRandomValue(1, 3) == 1` → o aliado (`friend`, só se existe); senão o inimigo
+  (`enemy`). **Essa é a probabilidade: 1 em 3 para o aliado, 2 em 3 para o inimigo.** O sorteio é feito só quando o
+  alvo é nulo, no começo do passo.
+- Sem alvo depois do sorteio: `moveFarIfPossible` (ver §14).
+- Fase -1 (começa nela se o modelo do monstro é 1108): buff em si (`getBuffSpell`), 1500 ms.
+- Fase 0: se `getEnemyFighterArround` acha inimigo ao redor da casa do Chafer, `moveautourIfPossible` (1500 ms); senão
+  `moveNearIfPossible` (1500 ms); se não andou e a casa não mudou, e o aliado (`friend`) está a mais de 1 casa de
+  distância, o alvo vira `enemy`, `count = 4`, `flag = -1`.
+- Fases 1, 2 e 3: `getBestSpellForTargetDopeul`. Se lança: se `getMaxLaunchByTarget() == 1`, escolhe outro inimigo ao
+  redor, aleatório; senão `count = 4`, `flag = -1`, alvo nulo, 1000 ms. Se não lança: `moveNearIfPossible` (2000 ms);
+  se não andou, `stop = true`.
+- Depois do `switch`: `flag++` em todo passo com alvo (inclusive andar). Não há caso 4: com a fase 4 o `switch` não
+  faz nada.
+- Com PA e PM zerados: `stop = true`.
+
+**O que ficou sem código (bloqueado, com o motivo):**
+1. `getBestSpellForTargetDopeul` ( 1388-1444): não lido. Sem ele, as fases 1 a 3 não têm escolha de feitiço.
+2. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): não lidos. Usamos `nearest_friend_no_summon` (regra do
+   Lapino) e `nearest_foe`, mas não sabemos se a referência exclui invocações do aliado.
+3. `getBuffSpell` (894-922) e o modelo 1108: sem a fase -1.
+4. `moveautourIfPossible`: depende de `getNearestCellAroundGA` (§25) e de `getEnemyFighterArround` (,
+   não localizado nas janelas 1-380).
+5. `count` inicial: o valor vem do construtor (`byte count`), não lido. O 4 que usamos no Lapino também não é lido.
+6. `getMaxLaunchByTarget`: vem do feitiço; o nosso `feiticos.txt` não traz o campo (nota de campo).
+
+**Erros do código revertido (para não repetir):** o alvo da fase 0 virou o inimigo de menor PDV (a referência diz o
+inimigo mais próximo); a condição de virar foi sobre o alvo (a referência fala do aliado); a fase voltava a 0 depois
+da 3 (a referência não tem fase 4, fica parada); andar não contava como passo; o feitiço era o primeiro que cabia
+(a referência escolhe por `getBestSpellForTargetDopeul`).
+
+**Lido e certo (pode ser reaproveitado):** o sorteio de 1 em 3 e o momento dele; a regra "alvo vira inimigo" (o
+condicional é no aliado); `flag++` em todo passo com alvo; a parada com PA e PM zerados.
+
+## 24. O Tonneau (IA 107, volta 24): lido, bloqueado, sem código
+
+Fonte: `fight/ia/type/invocations/ (63 linhas, uma janela, lida na volta 24). Caminho completo:
+`servidor-java/game/org/the reference/locos/fight/ia/type/invocations/.
+
+**Regra da referência, por passo (`apply`):**
+- Só age se não está parado (`stop`), pode jogar (`canPlay`) e tem contagem (`count > 0`); senão para de vez.
+- Se está segurado por alguém (`getHoldedBy`): lança o feitiço 1675 em si mesmo; se lança, 2500 ms.
+- Senão: pega os lutadores em linha (`getFightersInline`) de outro time ou com o estado 1, que não estão ao lado
+  (`isNextTo`), estão na mesma linha reta (`casesAreInSameLine`, distância 666) e que o lançador pode atingir com o
+  1674 (`canCastSpell1`). Tira os que já estão na lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e
+  o guarda na lista. Depois decrementa a contagem.
+
+**Bloqueado:** o efeito "segurar" não existe no nosso servidor (sem estado 1, sem `holdedBy`); os feitiços 1674 e 1675
+não estão nos dados (`grep` em `crates/` e nos `.txt` não acha); `casesAreInSameLine` e `getDirBetweenTwoCase` não
+foram lidos. Não portado.
+
+## 25. Pendências de busca (volta 26, sem código)
+
+- `getNearestCellAroundGA`: lidas as janelas 240-380 de `common/ (caminho
+  `servidor-java/game/org/the reference/locos/common/). Não está lá. Lidas também antes (1-120, 120-240,
+  380-720 na volta 22). Falta 720-1399. Sem código.
+- `getEnemyFighterArround` (usado pelo Chafer, fase 0): não localizado nas janelas lidas.
+- `moveautourIfPossible` (§21): não portado; depende das duas buscas acima.
+- Fase 6 da IA 3 (`far_from_foes` para a IA 3): tentada na volta 25 e revertida. O teste não isolou a fase: pelo nosso
+  `monster_turn`, a IA 3 já anda até o alcance ou até o lado do alvo antes, e a comparação com a IA 2 deu o mesmo
+  resultado. Sem a leitura da ordem exata das fases 4 e 5 do  (`type/), a fase 6 fica pendente.
+
+## 26. Colheita (S13): bloqueada na volta 27
+
+Lido: `job/ (100 linhas, inteiro), `job/ (120 de 3324 linhas, só o construtor e os getters),
+`ESPECIFICACOES/28-colheita.md` (cliente). Não localizado: o caminho do servidor que trata `GA500` em objeto interativo
+e o que ele envia (`GA0;501`, `GKK0`, `OAKO`, `IQ`). Uma busca por texto no CI não acha no ref `original`.
+Foi escrito um servidor de colheita com habilidade 6, trigo 100 e quantidade 2; **foi descartado** por ser regra
+inventada. Nada no repositório.
+
 ## Para a próxima rodada
 
-- Volta 20 (seção 20): `moveNearIfPossible` portado como `Fight::move_near`, com 3 testes de luta; 527 testes.
-  Dúvida aberta: se `AStarPathFinding` já para ao lado do alvo (o corte ao lado é redundante ou não).
-- Volta 21 (seção 21): `getLowHpEnnemyList` portado como `Fight::foes_low_life_first` (1 teste, 528 testes);
-  `moveautourIfPossible` lido e especificado, não portado.
-- Volta 22 (seção 22): só localização. `getNearestCellAroundGA` ainda não achado em `common/
-  (lidas 1-120, 380-720); sem código novo, testes em 528.
-- Próximo passo (volta 23): ler `common/ linhas 120-380 e 720-1399 por janelas de 120 (sem repetir),
-  achar `getNearestCellAroundGA` e anotar na seção 23. Só depois portar `moveautourIfPossible` como
-  `Fight::move_around`, devolvendo os passos andados; a pontuação `passos x 500` fica fora até haver chamador.
-- Depois: `getNearestFriend`/`getNearestEnnemy` (1217-1257) só se a seção 22 precisar, e a fase 0 do Chafer.
-- Dúvida nova (seção 21): o `HashMap` de `getLowHpEnnemyList` faz o consumidor perder a ordem por PDV; quem portar o
-  Chafer deve decidir se a ordem do mapa importa para ele.
-- Dúvidas abertas do Lapino (seção 18): contagem de 4 por turno (nosso); a ordem do buff; `canLaunchSpell`; `canCastSpell1`
-  sem linha de visão; passo de afastamento (`minPO`) e linha de lançamento (§17).
-- Outras dúvidas: `case 265` sem `break` em `calculInfluence`; o limite de invocações (seção 9); de onde vem o campo `ia`
-  das IAs de invocação (seção 11).
-- Pontos de parada anteriores: volta 15 (§15), 16 (§16), 17 (§17), 18 (§18).
+- Estado: volta 28 reverteu o Chafer (513b661) e descartou a colheita inventada (volta 27). Testes: 528.
+- Pendências, na ordem (todas com caminho de arquivo e linhas acima):
+  1.  1217-1257 (`getNearestFriend`, `getNearestEnnemy`): ler antes de qualquer Chafer.
+  2.  1388-1444 (`getBestSpellForTargetDopeul`) e 894-922 (`getBuffSpell`).
+  3. `common/ 720-1399 (`getNearestCellAroundGA`, `getEnemyFighterArround`).
+  4. `type/ fases 4 e 5 (para a fase 6).
+  5. Colheita: achar no `original` o tratamento de `GA500` (procurar em `servidor-java/game/org/the reference/locos/`
+     os arquivos com "interactive"/"job" fora de `job/`).
+- Lapino (§18): `count` 4 e `stop` por turno também não lidos; ver §24 da volta 23 e a seção 18.
+
+## Revisão das regras inventadas (25/11/2026, tarde)
+
+Regra do autor a partir de hoje: só as regras do Dofus (a referência, the reference); nada inventado. Quando a referência não
+for achada, o comportamento fica de fora e o item vai para as pendências. Conferido nesta revisão:
+
+| Regra | Referência | Agora |
+|---|---|---|
+| Invocação morre com quem a invocou | regra do jogo confirmada pelo autor: as invocações morrem com o invocador; o invocador não morre com elas | igual; marca de "nosso" retirada |
+| Limite de invocações | personagem: efeito 182 com base 1 (valores de base de `Stats`); monstro: o 182 do grau, quarto número de `statsInfos` (`MonsterGrade`) | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta, e sem ele 0 (não invoca) até o gerador exportar `statsInfos` |
+| Ações por turno | `IAHandler.select`: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; o laço de 7 das IAs 2 e 3 ainda não é repetido (uma passada por turno) — pendente |
+| Monstro sem IA portada | `IAHandler.select` dá `Blank` aos números que não conhece; `Blank.apply` encerra o turno | o monstro não faz nada no turno (o comportamento de reserva saiu) |
+| Golpe sem feitiço | não existe: monstro só fere com feitiço | o golpe fixo de 5 saiu |
+| Inimigo mais próximo | `getNearestEnnemy(..., true)` na IA 1: invocações contam; percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times na referência não foi conferida) |
+| Efeito sem dados | a referência usa o primeiro valor do efeito (`SpellEffect.value`) e não sorteia | igual (o sorteio uniforme saiu) |
+| Cura e dano no mesmo feitiço | cada efeito atinge os lutadores da sua área (`porteeType`, duas letras por efeito) filtrados pela máscara `effectTarget` do feitiço (bits: 1 não aliados, 2 não o lançador, 4 só aliados, 8 só invocações, 16 não invocações, 32 só o lançador e soma o lançador, 64 aliados menos o lançador, 1024 ninguém) — `Spell.SortStats.applySpellEffectToFight` | pendente: o gerador precisa exportar `porteeType` e `effectTarget`; a escolha de alvo nossa e a recusa de mistura ainda estão no código até lá |
+| Entrar em luta em andamento | só no posicionamento (comportamento conhecido do Dofus) | igual; o trecho do  não foi achado |
+
+Pendências desta revisão: gerador exportar `statsInfos`, `porteeType` e `effectTarget`; alvos por área e máscara; laço
+de ações das IAs 2 e 3.

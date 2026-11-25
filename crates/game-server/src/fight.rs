@@ -54,11 +54,9 @@ pub const SPELL_AP: i64 = 3;
 pub const SPELL_DAMAGE: i64 = 10;
 /// Farthest cell distance a spell reaches (our value).
 pub const SPELL_RANGE: i32 = 6;
-/// Life taken by a monster hit (our value, fixed).
-pub const MONSTER_DAMAGE: i64 = 5;
 /// The AI number of the Lapino, the monster that buffs and heals its allies (spec 44 §18).
 pub const LAPINO_IA: u8 = 102;
-/// The steps of a Lapino turn (ours: the reference's count is set by its constructor, which we have not read).
+/// The steps of a Lapino turn: 4, the count `IAHandler.select` gives it (AI 102).
 const LAPINO_STEPS: u8 = 4;
 
 /// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
@@ -88,7 +86,7 @@ pub struct Fighter {
     /// Effects with a duration put on this fighter (spec 43, group 4).
     pub buffs: Vec<Buff>,
     /// The fighter that summoned this one (`SummonFighter`), None for a character or a monster of the group. A summon
-    /// does not count for the end of the fight and dies with its summoner (ours, see [`Fight::summon`]).
+    /// does not count for the end of the fight and dies with its summoner (see [`Fight::summon`]).
     pub summoner: Option<i64>,
     /// The AI number of the monster (spec 44); `0` for the character and for a monster whose AI is not ported.
     pub ia: u8,
@@ -542,7 +540,8 @@ impl Fight {
         self.fighters.iter().find(|f| f.team == 1 && f.life > 0).map_or_else(|| self.target(), |f| f.id)
     }
 
-    /// Kills the summons of `owner` (ours: a summon dies with its summoner, without a turn of its own).
+    /// Kills the summons of `owner`: a summon dies with its summoner, without a turn of its own; the summoner does not die
+    /// with its summons (rule of the game, confirmed by the author on 25/11).
     fn kill_summons(&mut self, owner: i64) {
         for f in self.fighters.iter_mut().filter(|f| f.summoner == Some(owner)) {
             f.life = 0;
@@ -555,15 +554,14 @@ impl Fight {
         self
     }
 
-    /// How many summons `owner` may have alive: 1 (ours, the base of a character) plus the value of its buffs of effect
-    /// 182 (the summon count; nothing gives those buffs yet).
+    /// How many summons `owner` may have alive: its effect 182 with its buffs of 182. A character has 1 as base (`Stats`
+    /// base values); a monster has the 182 of its grade (the fourth number of `statsInfos` in `MonsterGrade`), which
+    /// comes in its fight numbers when the table has it; without it, 0: the monster does not summon (spec 44, pending
+    /// the generator).
     fn summon_limit(&self, owner: i64) -> i64 {
-        let extra: i64 = self
-            .fighters
-            .iter()
-            .find(|f| f.id == owner)
-            .map_or(0, |f| f.buffs.iter().filter(|b| b.effect == 182).map(|b| b.value).sum());
-        1 + extra
+        let Some(f) = self.fighters.iter().find(|f| f.id == owner) else { return 0 };
+        let base = if self.heroes.contains(&owner) { 1 } else { f.stats.get(182) };
+        base + f.buffs.iter().filter(|b| b.effect == 182).map(|b| b.value).sum::<i64>()
     }
 
     /// Effect 181, a summon (spec 43, group 4h): on a cell with no living fighter, while the caster has fewer summons
@@ -1562,16 +1560,20 @@ impl Fight {
         })
     }
 
-    /// The living enemy nearest to monster `id` (ours: the grid distance, then the smaller id). IA 1 walks towards it and
-    /// attacks it (spec 44 §2, phase 3: the reference walks to the nearest enemy, not to the character only).
+    /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it (`getNearestEnnemy(..., true)`):
+    /// the reference walks the fighters of the fight in order and keeps one only when it is strictly nearer, so on a tie
+    /// the first one in the fight's list wins. IA 1 walks towards it and attacks it (spec 44 §2, phase 3).
     fn nearest_foe(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell) = (me.team, me.cell);
-        self.fighters
-            .iter()
-            .filter(|f| f.team != team && f.life > 0)
-            .min_by_key(|f| (grid.distance(cell, f.cell), f.id))
-            .map(|f| f.id)
+        let mut best: Option<(i32, i64)> = None;
+        for f in self.fighters.iter().filter(|f| f.team != team && f.life > 0) {
+            let d = grid.distance(cell, f.cell);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, f.id));
+            }
+        }
+        best.map(|(_, foe)| foe)
     }
 
     /// The living foes of fighter `id`, the lowest life first, ties to the smaller id (`getLowHpEnnemyList`, spec 44 §21).
@@ -1901,10 +1903,10 @@ impl Fight {
         out.push(game(Some(n), FightAction::Ap { target: id, delta: -cost }));
     }
 
-    /// The turn of monster `id`. A monster with a damage spell walks into the spell's range with its MP and casts it
-    /// when it has the AP (`GA300`-like action from the monster, `GA<n>;<spell>`). A monster without one, or that could not
-    /// cast this turn, walks next to the character and hits it for [`MONSTER_DAMAGE`] (our reserve). Then the states and
-    /// the end of the action sequence.
+    /// The turn of monster `id`, by its AI (spec 44): IA 1, 2 and 3 run their phases and then walk into the range of
+    /// their damage spell and cast it when they have the AP (`GA300`-like action from the monster, `GA<n>;<spell>`); the
+    /// Lapino runs its own; any other AI number is the reference's blank AI, which does nothing. A monster only hurts
+    /// with its spells. Then the states and the end of the action sequence.
     fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
         let ia = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ia);
@@ -1916,6 +1918,13 @@ impl Fight {
             self.foe_of(id)
         };
         out.push(ServerMessage::ActionStarted(id));
+        // a monster whose AI is not one of the ported ones plays the reference's blank AI: it does nothing and its turn
+        // ends (`IAHandler.select` gives `Blank` to the AI numbers it does not know; `Blank.apply` ends the turn)
+        if !(ia == 1 || chain || ia == LAPINO_IA) {
+            out.push(self.states());
+            out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
+            return;
+        }
         if ia == LAPINO_IA {
             self.lapino_turn(grid, table, id, n, out);
             out.push(self.states());
@@ -1935,7 +1944,6 @@ impl Fight {
         }
         if !done {
             let spell = self.monster_spell(table, id);
-            let mut cast = false;
             if let Some(s) = &spell {
                 let in_range = |c: i32| s.range.contains(&grid.distance(c, target));
                 let too_close = |c: i32| grid.distance(c, target) < *s.range.start();
@@ -1968,16 +1976,10 @@ impl Fight {
                     out.extend(armour_message(id, me, armour, n));
                     out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
                     out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
-                    cast = true;
                 }
             } else if !adjacent(grid, self.cell_of(id), target) {
+                // no damage spell: the AI still walks towards its foe (IA 1 phase "move to the nearest", spec 44)
                 self.walk_monster(grid, id, n, out, |c| adjacent(grid, c, target));
-            }
-            if !cast && adjacent(grid, self.cell_of(id), target) {
-                if let Some(f) = self.fighter_mut(me) {
-                    f.life -= MONSTER_DAMAGE;
-                }
-                out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -MONSTER_DAMAGE }));
             }
         }
         out.push(self.states());
@@ -2456,7 +2458,7 @@ mod tests {
             spells: Vec::new(),
             reward: Default::default(),
             drops: Vec::new(),
-            ia: 0,
+            ia: 1,
         };
         vec![(9001, 1, sheet(3, 50, 10)), (9002, 1, sheet(4, 60, 5))]
     }
@@ -2464,6 +2466,18 @@ mod tests {
     /// The character of the tests: 50 life, 6 AP and 3 MP.
     fn hero() -> Hero {
         Hero { life: 50, max_life: 50, ap: 6, mp: 3, prospecting: 100, stats: FightStats::default() }
+    }
+
+    /// A started fight whose monsters know spell 7, a melee spell of 4 neutral damage for 3 AP, and its table.
+    fn started_with_a_melee_spell() -> (Grid, Fight, SpellTable) {
+        let g = grid();
+        let mut members = members();
+        for m in &mut members {
+            m.2.spells = vec![(7, 1)];
+        }
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(1, true);
+        (g, fight, SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap())
     }
 
     /// A started fight of the character (id 1, cell 200) against two monsters, its turn first.
@@ -2569,15 +2583,15 @@ mod tests {
 
     #[test]
     fn a_monster_next_to_the_character_hits_it_and_the_turn_comes_back_restored() {
-        let (g, mut fight) = started();
+        let (g, mut fight, table) = started_with_a_melee_spell();
         let c3 = g.neighbor(200, 3, true);
         set_cell(&mut fight, MONSTER, c3);
         fight.fighters[0].mp = 0;
         fight.fighters[0].ap = 1;
-        let out = fight.pass(1, &g, &SpellTable::parse("").unwrap());
+        let out = fight.pass(1, &g, &table);
         assert_eq!(out[0], ServerMessage::TurnFinished(1));
-        assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -5 })));
-        assert_eq!(life_of(&fight, 1), 45);
+        assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -4 })));
+        assert_eq!(life_of(&fight, 1), 46);
         assert_eq!(fight.fighters[0].ap, 6, "AP is back at the start of the turn");
         assert_eq!(fight.fighters[0].mp, 3, "MP is back at the start of the turn");
         assert_eq!(out.last(), Some(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }));
@@ -2902,6 +2916,8 @@ mod tests {
         let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
         f.ia = ia;
         f.spells = vec![(9, 1)];
+        // a grade that may have one summon (its effect 182, from `statsInfos`)
+        f.stats.add(182, 1);
         let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
         fight.summon_sheets = sheets;
         table
@@ -2990,12 +3006,12 @@ mod tests {
 
     #[test]
     fn the_character_dies_under_the_hits_and_the_monsters_win() {
-        let (g, mut fight) = started();
+        let (g, mut fight, table) = started_with_a_melee_spell();
         let c3 = g.neighbor(200, 3, true);
         set_cell(&mut fight, MONSTER, c3);
-        set_life(&mut fight, 1, 5);
-        let out = fight.pass(1, &g, &SpellTable::parse("").unwrap());
-        assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -5 })));
+        set_life(&mut fight, 1, 4);
+        let out = fight.pass(1, &g, &table);
+        assert!(out.contains(&game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: -4 })));
         assert_eq!(fight.outcome(), Some(1));
         assert!(matches!(fight.states(), ServerMessage::FighterStates(v) if v.contains(&FighterTurnState::Dead(1))));
         assert!(
@@ -3046,7 +3062,8 @@ mod tests {
     }
 
     #[test]
-    fn a_monster_without_a_damage_spell_hits_by_melee_for_five() {
+    fn a_monster_without_a_damage_spell_does_not_hurt() {
+        // the reference has no hit without a spell
         let g = grid();
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
         fight.set_ready(1, true);
@@ -3054,7 +3071,27 @@ mod tests {
         set_cell(&mut fight, MONSTER, next);
         set_cell(&mut fight, MONSTER - 1, cells().into_iter().find(|&c| g.distance(200, c) >= 8).unwrap());
         fight.pass(1, &g, &SpellTable::parse("").unwrap());
-        assert_eq!(life_of(&fight, 1), 45);
+        assert_eq!(life_of(&fight, 1), 50);
+    }
+
+    #[test]
+    fn a_monster_of_an_ai_not_ported_does_nothing_in_its_turn() {
+        // the reference's blank AI: the turn ends at once, even with a spell that reaches
+        let g = grid();
+        let table = SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap();
+        let mut members = members();
+        for m in &mut members {
+            m.2.ia = 0;
+            m.2.spells = vec![(7, 1)];
+        }
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(1, true);
+        set_cell(&mut fight, MONSTER, next_to(&g, 200));
+        let before = fight.cell_of(MONSTER - 1);
+        let out = fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, 1), 50);
+        assert_eq!(fight.cell_of(MONSTER - 1), before, "no walk either");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id == MONSTER)));
     }
 
     #[test]
@@ -3319,14 +3356,15 @@ mod tests {
 
     #[test]
     fn a_summon_plays_like_a_monster_against_the_other_team() {
-        // the summon is next to the monster: it hits it by melee for 5 at its turn, the character does not move
-        let table = SpellTable::default();
+        // the summon is next to the monster: it hits it with its spell for 5 at its turn, the character does not move
+        let table = SpellTable::parse("7:1:3:1:1:0:100,5,5\n").unwrap();
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
         set_life(&mut fight, MONSTER, 50);
         let s = cells().into_iter().find(|&c| c != 200 && c != c1 && adjacent(&g, c, c1)).unwrap();
-        let sheet = members()[0].2.clone();
+        let mut sheet = members()[0].2.clone();
+        sheet.spells = vec![(7, 1)];
         let id = fight.summon(1, &sheet, s).unwrap();
         let out = fight.pass(1, &g, &table);
         assert_eq!(life_of(&fight, MONSTER), 45);
@@ -4045,5 +4083,15 @@ mod tests {
         fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells.clear();
         assert!(!fight.heal_if_possible(&g, &table, MONSTER, false, 95, 1, &mut out));
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_monster_without_a_summon_count_does_not_summon() {
+        let (g, mut fight) = started();
+        let table = summoning_monster(&mut fight, 2);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats = FightStats::default();
+        fight.pass(1, &g, &table);
+        assert!(fight.fighters.iter().all(|f| f.summoner.is_none()), "no 182: no summon");
+        assert_eq!(fight.summon_limit(1), 1, "a character has 1 as base");
     }
 }
