@@ -293,6 +293,75 @@ rodada além do `addBuff` acima.
 - **Testes**: `a_poison_does_nothing_at_the_cast_and_takes_life_at_each_turn_of_the_holder`,
   `a_poison_that_kills_the_holder_ends_its_turn_before_it_plays`, `a_heal_over_time_heals_at_each_turn_of_the_character_and_not_at_the_cast`.
 
+## Grupo 4g — invocações (partes a e b), volta de 25/11, tarde
+
+- **O que é**: um lutador criado no meio da luta por um lutador (`SummonFighter`, lido de `fight/:
+  guarda o invocador, tem a ficha de um monstro e, se o invocador é personagem, sobe as características 118, 119,
+  123, 124, 125 e 126 pelo nível dele sobre 100). Ainda não ligamos o bônus de nível (ver dúvidas).
+- **Regras nossas que hoje valem**:
+  - `Fight::summon(owner, sheet, cell)` põe o lutador na mesma equipe do invocador, com id abaixo dos ids de monstro
+    (menor id da luta menos 1), na ordem de turnos logo depois do invocador, e devolve o id. Célula ocupada por
+    lutador vivo: recusa (None).
+  - Ele joga como um monstro (`monster_turn`), contra o primeiro lutador vivo da outra equipe (`foe_of`). Um monstro
+    do grupo continua jogando contra o primeiro personagem vivo.
+  - Não conta para o fim da luta: `outcome` só olha os lutadores sem invocador. Por isso um personagem morto perde a
+    luta mesmo com a invocação viva.
+  - Morte: quando o lutador morre (dano, roubo de vida), as invocações dele morrem na hora, sem turno próprio
+    (`kill_summons`). Sem XP nem drop (ficam fora de `foes`).
+  - Dano e erosão: a invocação não é personagem, então não perde vida máxima pela erosão.
+- **Não feito (volta seguinte)**: a mensagem para o cliente (`GM|+` da invocação e a nova ordem de turnos) — `summon`
+  ainda não manda nada; quem chamar precisa mandar essas mensagens. A invocação 181 (grau do monstro) e 180 (clone do
+  lançador) pedem essa mensagem.
+- **Dúvidas**: o bônus de nível da ficha (`getBaseStats`, invocador personagem) não está ligado; se o the reference manda o
+  lutador novo no `GM|+` com a ficha já boa, a ordem exata das mensagens; se os monstros do grupo atacam as invocações
+  (aqui não: só atacam personagens, por ser a regra atual de `target`).
+- **Testes**: `a_summon_takes_the_turn_after_its_summoner_on_a_free_cell_and_a_taken_cell_is_refused`,
+  `a_summon_plays_like_a_monster_against_the_other_team`, `a_summon_dies_with_its_summoner`.
+
+## Grupo 4h — mensagens da invocação (volta de 25/11, noite)
+
+- **O que é**: quando `Fight::summon` põe a invocação na luta, o cliente precisa saber dela: as duas mensagens que
+  o servidor manda para a luta, na ordem.
+- **Regras e mensagens**:
+  1. `GA;181;<lançador>;<corpo>`: o corpo é a linha de ator de um lutador-monstro, sem o prefixo `GM|`. Lido de
+     `MobFighter.getGMPacketParts` e `Fighter.getGmPacket`: `+<célula>;1;0;<id>;<monstro>;-2;<figura>^<tamanho>;<grau>;`
+     `<cor1>;<cor2>;<cor3>;0,0,0,0;<vida máxima>;<PA>;<PM>;<equipe>`. Ou seja, o corpo sai do `Look` do grau (o monstro,
+     o grau, figura, tamanho e cores de `monstros.txt`) e das características do lutador já criado.
+  2. `GA;999;<lançador>;GTL|<ordem de turnos>`: a nova ordem, com a invocação logo depois do lançador.
+- **Nosso**: o formato é o que o the reference monta (ver acima), mas não foi conferido com o cliente do jogo; a ordem das
+  duas mensagens também é a que a dúvida abaixo põe em aberto. Não há uma linha de ator de lutador já escrita no
+  servidor (`GIC` só manda a célula), então esta é a primeira.
+- **Feito**: `Sheet` ganhou `look` (`monsters::Look`, lido do modelo do grau em `with_sheets`); `Fight::summon_messages`
+  monta as duas mensagens; teste `a_summon_sends_its_actor_line_and_the_new_turn_order` (escreve as duas com `write`).
+- **Não feito**: ainda ninguém chama `summon_messages` (a volta seguinte, efeito 181, chama); o bônus de nível
+  (`getBaseStats`) não entra nas características da linha.
+- **Dúvidas**: se a linha de ator de invocação do the reference leva a equipe no fim (aqui leva); se o cliente aceita `GA;181`
+  sem a mensagem `GM|` antes.
+
+## Grupo 4i — efeito 181 (invocação de monstro), volta de 25/11, noite
+
+- **O que é**: o efeito 181 do feitiço põe uma invocação do lançador (`SpellEffect.applyEffect_181`, lido antes).
+- **Regras (lidas)**: age só se a célula alvo não tem lutador e se as invocações vivas do lançador são menos que o
+  limite (efeito 182; personagem: base 1).
+- **Argumentos**: o primeiro é o id do monstro, ou vários separados por `:` (sorteia um); o segundo é o grau, ou vários
+  (sorteia um). Grau que o monstro não tem: um grau qualquer do monstro sorteado. Sem monstro: nada.
+- **Nosso**:
+  - `feiticos.txt` agora aceita lista com `:` nos dois primeiros argumentos (`Effect::min_list`/`max_list`; `min`/`max`
+    continuam o primeiro valor). A linha é dividida só nos seis primeiros `:`, porque o último campo (efeitos) pode ter
+    listas. `Effect` deixou de ser `Copy` (tem vetores); sem mudança de regra.
+  - O alvo de feitiço de invocação é o próprio lançador (a célula é o que importa); não se mistura com cura, dano nem
+    teleporte (regra nossa).
+  - O limite: 1 + soma dos valores dos buffs de efeito 182; nada dá esses buffs ainda. Ou seja, sem 182 o limite é 1.
+  - `Fight::with_summon_sheets` recebe as fichas de todos os graus do `monstros.txt` (`Monsters::sheets`, cópia por luta;
+    custo nosso). Luta sem fichas: o efeito 181 não faz nada.
+  - Sorteio com a semente do feitiço (`spells::pick`), como o dano.
+- **Feito**: `Fight::summon_effect` (efeito 181 em `apply_effect`), `Fight::summon_limit`, `Fight::summon_messages`
+  (grupo 4h), `spells::pick`, `SUMMON_EFFECT`. Mensagens `GA;181` e `GA;999` saem por `summon_messages`.
+- **Testes**: `an_effect_argument_may_be_a_colon_list...` (leitura), `a_summon_spell_adds_one_summon_on_a_free_cell_up_to_the_limit`
+  (pela `Fight::cast`: uma invocação, o limite, célula ocupada, sem fichas), `a_summon_sends_its_actor_line_and_the_new_turn_order`.
+- **Dúvidas**: se a Java põe o alvo na célula e não no lançador (aqui é o lançador, a célula vai à parte); se o
+  limite de personagem é 1 mesmo sem o 182 (é nosso); a semente do sorteio de grau não é a do the reference.
+
 ## Pendências desta rodada (25/11, voltas 4 a 9 da fila)
 
 - **Veneno (volta 4), feito na volta de 25/11 tarde (grupo 4f)**; o texto abaixo é o histórico da busca:: o `applyBeginingBuff` (buffs que agem no início do turno, `Fighter.applyBeginningTurnBuff`)
@@ -315,8 +384,12 @@ rodada além do `addBuff` acima.
     `critStrikeCheck` e `getPa`/`getPm` nas linhas 801 a 920, já vistas). Nosso lado: `fight.rs` precisa de um ponto
     onde o início de turno aplique os buffs da lista (depois de PA e PM definidos, perto de `next_turn`).
 - **GIE (volta 7), não feito**: `Fight.sendBuffPacket` não foi achado nas faixas lidas de  (6267 linhas).
-- **Invocações 180 e 181 (volta 8), não feitas**: o lutador criado no meio da luta é trabalho grande (um tipo novo na
+- **Invocações 180 e 181 (volta 8), parte a e b feitas (grupo 4g); mensagem e 180/181 não feitas**: o lutador criado no meio da luta é trabalho grande (um tipo novo na
   luta, turno e morte próprios, saída com o invocador); não começado nesta rodada.
+- **Para a próxima rodada (25/11, fim da tarde)**: (1) mensagem `GM|+` da invocação e nova ordem de turnos, ligada a
+  `Fight::summon` (ver `session.rs` e `retro-protocol/src/map.rs`, `ActorChange`); (2) efeito 181 (ler
+  `SpellEffect.applyEffect_181`, entre as linhas 3700 e 3900 de `fight/spells/) e 180; (3) a morte
+  das invocações foi feita como regra nossa, sem ler `Fight.onFighterDie` no the reference: conferir.
 - **IA dos monstros (volta 9), não feita**: depende de ler `fight/ia/` inteiro; não começado.
 
 ## Testes

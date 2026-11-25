@@ -83,11 +83,14 @@ pub struct Fighter {
     pub stats: FightStats,
     /// Effects with a duration put on this fighter (spec 43, group 4).
     pub buffs: Vec<Buff>,
+    /// The fighter that summoned this one (`SummonFighter`), None for a character or a monster of the group. A summon
+    /// does not count for the end of the fight and dies with its summoner (ours, see [`Fight::summon`]).
+    pub summoner: Option<i64>,
 }
 
 /// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
 /// [`Fight::add_buff`]; negative lasts the whole fight), who cast it and with which spell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Buff {
     pub effect: u32,
     pub value: i64,
@@ -158,6 +161,9 @@ pub struct Fight {
     /// The characters fighting, team 0, in the order they joined (each action names its character; `Fight::join_hero`).
     pub heroes: Vec<i64>,
     pub fighters: Vec<Fighter>,
+    /// The sheets a summon (effect 181) may take, by (monster, grade); empty unless the fight was given them with
+    /// `with_summon_sheets`, so a summon effect does nothing in a fight without them.
+    pub summon_sheets: BTreeMap<(u32, u8), Sheet>,
     pub places: [Vec<i32>; 2],
     pub started: bool,
     /// Turn order: fighter ids.
@@ -306,6 +312,7 @@ impl Fight {
             spells: Vec::new(),
             stats: hero.stats.clone(),
             buffs: Vec::new(),
+            summoner: None,
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -321,6 +328,7 @@ impl Fight {
                 spells: sheet.spells.clone(),
                 stats: FightStats::of_monster_resistances(&sheet.resistances),
                 buffs: Vec::new(),
+                summoner: None,
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -336,6 +344,7 @@ impl Fight {
         Some(Fight {
             heroes: vec![me],
             fighters,
+            summon_sheets: BTreeMap::new(),
             places: [team0, team1],
             started: false,
             order,
@@ -375,6 +384,7 @@ impl Fight {
             spells: Vec::new(),
             stats: stats.stats.clone(),
             buffs: Vec::new(),
+            summoner: None,
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -493,6 +503,140 @@ impl Fight {
     }
 
     /// The hero the monsters strike: the first one alive (the first one of the team when none is).
+    /// The fighter a monster or a summon of the fight plays against: a monster of the group plays against the first
+    /// living character (`target`); a summon plays against the first living fighter of the other team.
+    fn foe_of(&self, id: i64) -> i64 {
+        let team = self.fighters.iter().find(|f| f.id == id).map_or(1, |f| f.team);
+        if team == 1 {
+            return self.target();
+        }
+        self.fighters.iter().find(|f| f.team == 1 && f.life > 0).map_or_else(|| self.target(), |f| f.id)
+    }
+
+    /// Kills the summons of `owner` (ours: a summon dies with its summoner, without a turn of its own).
+    fn kill_summons(&mut self, owner: i64) {
+        for f in self.fighters.iter_mut().filter(|f| f.summoner == Some(owner)) {
+            f.life = 0;
+        }
+    }
+
+    /// Gives the fight the sheets its summons may take (the monsters' sheets of the table).
+    pub fn with_summon_sheets(mut self, sheets: BTreeMap<(u32, u8), Sheet>) -> Fight {
+        self.summon_sheets = sheets;
+        self
+    }
+
+    /// How many summons `owner` may have alive: 1 (ours, the base of a character) plus the value of its buffs of effect
+    /// 182 (the summon count; nothing gives those buffs yet).
+    fn summon_limit(&self, owner: i64) -> i64 {
+        let extra: i64 = self
+            .fighters
+            .iter()
+            .find(|f| f.id == owner)
+            .map_or(0, |f| f.buffs.iter().filter(|b| b.effect == 182).map(|b| b.value).sum());
+        1 + extra
+    }
+
+    /// Effect 181, a summon (spec 43, group 4h): on a cell with no living fighter, while the caster has fewer summons
+    /// alive than its limit, a monster drawn from the first argument (a `:` list or one value) at a grade drawn from the
+    /// second; a grade the monster has no sheet for is replaced by one of its grades, drawn. No monster: nothing.
+    fn summon_effect(&mut self, caster: i64, e: &Effect, cell: i32, seed: u64) -> Vec<ServerMessage> {
+        let occupied = self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
+        let alive = self.fighters.iter().filter(|f| f.summoner == Some(caster) && f.life > 0).count() as i64;
+        if occupied || alive >= self.summon_limit(caster) {
+            return Vec::new();
+        }
+        let monsters = if e.min_list.is_empty() { vec![e.min] } else { e.min_list.clone() };
+        let grades = if e.max_list.is_empty() { vec![e.max] } else { e.max_list.clone() };
+        let Some(monster) = spells::pick(&monsters, seed).and_then(|m| u32::try_from(m).ok()) else {
+            return Vec::new();
+        };
+        let drawn = spells::pick(&grades, seed.rotate_left(17)).and_then(|g| u8::try_from(g).ok());
+        let grade = match drawn.filter(|g| self.summon_sheets.contains_key(&(monster, *g))) {
+            Some(grade) => grade,
+            None => {
+                let own: Vec<i64> =
+                    self.summon_sheets.keys().filter(|k| k.0 == monster).map(|k| i64::from(k.1)).collect();
+                match spells::pick(&own, seed).and_then(|g| u8::try_from(g).ok()) {
+                    Some(grade) => grade,
+                    None => return Vec::new(),
+                }
+            }
+        };
+        let Some(sheet) = self.summon_sheets.get(&(monster, grade)).cloned() else {
+            return Vec::new();
+        };
+        match self.summon(caster, &sheet, cell) {
+            Some(id) => self.summon_messages(caster, id, &sheet),
+            None => Vec::new(),
+        }
+    }
+
+    /// Adds a summon of `owner` built from `sheet` on `cell` (`SummonFighter`, spec 43 group 4g): same team as its
+    /// summoner, its id below the monsters' ids, right after its summoner in the turn order, played like a monster
+    /// (`monster_turn`) against the other team. Returns its id, or None when the cell is taken or the owner is unknown.
+    pub fn summon(&mut self, owner: i64, sheet: &Sheet, cell: i32) -> Option<i64> {
+        let team = self.fighters.iter().find(|f| f.id == owner)?.team;
+        if self.fighters.iter().any(|f| f.life > 0 && f.cell == cell) {
+            return None;
+        }
+        let id = self.fighters.iter().map(|f| f.id).min().unwrap_or(FIRST_MONSTER_ID).min(FIRST_MONSTER_ID) - 1;
+        self.fighters.push(Fighter {
+            id,
+            team,
+            life: sheet.life,
+            max_life: sheet.life,
+            ap: sheet.ap,
+            max_ap: sheet.ap,
+            mp: sheet.mp,
+            max_mp: sheet.mp,
+            cell,
+            spells: sheet.spells.clone(),
+            stats: FightStats::of_monster_resistances(&sheet.resistances),
+            buffs: Vec::new(),
+            summoner: Some(owner),
+        });
+        let at = self.order.iter().position(|&o| o == owner)?;
+        self.order.insert(at + 1, id);
+        if at < self.current {
+            self.current += 1;
+        }
+        Some(id)
+    }
+
+    /// The two messages of a summon (spec 43, group 4h), as `ServerMessage`s: `GA;181` with the summon's actor body (the
+    /// fight's `+` line of a monster summon, `MobFighter.getGMPacketParts`, without `GM|`: cell, 1, 0, id, monster, -2,
+    /// figure^size, grade, colors, `0,0,0,0`, life, PA, PM, team), then `GA;999` with the new turn order. Both carry the
+    /// summoner. Empty when `id` is not a fighter of this fight. The layout is ours, not checked against the client.
+    pub fn summon_messages(&self, owner: i64, id: i64, sheet: &Sheet) -> Vec<ServerMessage> {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else {
+            return Vec::new();
+        };
+        let look = &sheet.look;
+        let body = [
+            format!("+{}", f.cell),
+            "1".to_owned(),
+            "0".to_owned(),
+            f.id.to_string(),
+            look.monster.to_string(),
+            "-2".to_owned(),
+            format!("{}^{}", look.figure, look.size),
+            look.grade.to_string(),
+            look.colors.join(";"),
+            "0,0,0,0".to_owned(),
+            f.max_life.to_string(),
+            f.max_ap.to_string(),
+            f.max_mp.to_string(),
+            f.team.to_string(),
+        ]
+        .join(";");
+        let turn_order = ServerMessage::TurnOrder(self.order.clone()).write();
+        vec![
+            ServerMessage::GameAction { action: None, kind: 181, fields: vec![owner.to_string(), body] },
+            ServerMessage::GameAction { action: None, kind: 999, fields: vec![owner.to_string(), turn_order] },
+        ]
+    }
+
     fn target(&self) -> i64 {
         self.heroes.iter().copied().find(|&h| self.alive(h)).unwrap_or(self.heroes[0])
     }
@@ -504,7 +648,7 @@ impl Fight {
 
     /// The team that won (0 the character's, 1 the monsters'), None while both teams have a fighter alive.
     pub fn outcome(&self) -> Option<u8> {
-        let alive = |team: u8| self.fighters.iter().any(|f| f.team == team && f.life > 0);
+        let alive = |team: u8| self.fighters.iter().any(|f| f.team == team && f.life > 0 && f.summoner.is_none());
         if !alive(0) {
             Some(1)
         } else if !alive(1) {
@@ -722,8 +866,10 @@ impl Fight {
         let heals = effects.iter().any(|e| e.id == spells::HEAL_EFFECT);
         let hurts = effects.iter().any(|e| hits_enemy(e.id));
         let teleports = effects.iter().any(|e| e.id == spells::TELEPORT_EFFECT);
-        // a teleport moves the caster alone, so it is not mixed with a heal or a hit (our rule)
-        if (heals && hurts) || (teleports && (heals || hurts)) {
+        let summons = effects.iter().any(|e| e.id == spells::SUMMON_EFFECT);
+        // a teleport moves the caster alone, so it is not mixed with a heal or a hit (our rule); a summon takes an empty
+        // cell and is not mixed with anything else either (our rule)
+        if (heals && hurts) || (teleports && (heals || hurts)) || (summons && (heals || hurts || teleports)) {
             return refused();
         }
         // a hit takes an enemy, a heal an ally or the character; a spell of buffs only takes any living fighter (ours)
@@ -734,8 +880,8 @@ impl Fight {
         } else {
             None
         };
-        // a teleport needs no fighter on the cell: the caster is the target
-        let target = if teleports {
+        // a teleport and a summon need no fighter on the cell: the caster is the target (a summon checks its cell itself)
+        let target = if teleports || summons {
             Some(me)
         } else {
             self.fighters
@@ -795,10 +941,11 @@ impl Fight {
         seed: u64,
         n: u32,
     ) -> Vec<ServerMessage> {
-        let roll = spells::draw(*e, seed);
+        let roll = spells::draw(e.clone(), seed);
         match e.id {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
+            181 => self.summon_effect(caster, e, cell, seed),
             96..=100 => {
                 let (v, armour) = self.hit(caster, target, e.id, roll);
                 let mut out = armour_message(caster, target, armour, n);
@@ -838,7 +985,7 @@ impl Fight {
     fn put_over_time(&mut self, caster: i64, target: i64, e: &Effect, roll: i64, spell: u32) -> Vec<ServerMessage> {
         self.add_buff(target, caster, e.id, roll, e.turns, spell);
         if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
-            last.over_time = Some(*e);
+            last.over_time = Some(e.clone());
         }
         Vec::new()
     }
@@ -852,7 +999,7 @@ impl Fight {
                 .fighters
                 .iter()
                 .find(|f| f.id == id)
-                .map(|f| f.buffs.iter().filter(|b| b.effect == effect && b.over_time.is_some()).copied().collect())
+                .map(|f| f.buffs.iter().filter(|b| b.effect == effect && b.over_time.is_some()).cloned().collect())
                 .unwrap_or_default();
             for b in held {
                 let Some(e) = b.over_time else { continue };
@@ -1207,7 +1354,8 @@ impl Fight {
             Element::of_damage_effect(effect).or_else(|| Element::of_steal_effect(effect)).unwrap_or(Element::Neutral);
         let Some(from) = self.fighters.iter().find(|f| f.id == caster) else { return (0, 0) };
         let Some(to) = self.fighters.iter().find(|f| f.id == target) else { return (0, 0) };
-        let (from_team, to_character) = (from.team, to.team == 0);
+        let (from_team, to_character) =
+            (if from.summoner.is_some() { 1 } else { from.team }, to.team == 0 && to.summoner.is_none());
         let (from_stats, to_stats) = (self.total_stats(caster), self.total_stats(target));
         let armour = self.armour_of(target, element, &to_stats);
         let v = formulas::damage_with_armour(
@@ -1226,6 +1374,9 @@ impl Fight {
         let v = v.min(f.life.max(0));
         f.life -= v;
         f.life = f.life.min(f.max_life);
+        if f.life <= 0 {
+            self.kill_summons(target);
+        }
         (v, armour)
     }
 
@@ -1335,7 +1486,7 @@ impl Fight {
         let debuffable = effect != 293 && (!matches!(effect, 101 | 127) || DEBUFF_SPELLS.contains(&spell));
         let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None };
         if let Some(f) = self.fighter_mut(holder) {
-            f.buffs.push(b);
+            f.buffs.push(b.clone());
             if effect == VITALITY_BUFF {
                 f.life += value;
                 f.max_life += value;
@@ -1386,7 +1537,7 @@ impl Fight {
     /// the end of the action sequence.
     fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
-        let me = self.target();
+        let me = self.foe_of(id);
         out.push(ServerMessage::ActionStarted(id));
         let target = self.cell_of(me);
         let spell = self.monster_spell(table, id);
@@ -1402,7 +1553,8 @@ impl Fight {
                 if let Some(f) = self.fighter_mut(id) {
                     f.ap -= s.ap;
                 }
-                let roll = spells::draw(s.damage, (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
+                let roll =
+                    spells::draw(s.damage.clone(), (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
                 let (v, armour) = self.hit(id, me, s.damage.id, roll);
                 let cast_action = FightAction::SpellCast {
                     caster: id,
@@ -1620,6 +1772,7 @@ mod group_rules_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::monsters::Look;
     /// The character of the end-of-fight tests: level 4, 100 experience at its level start, 500 at the next one.
     fn who() -> Who {
         Who { name: "Prova".into(), figure: 21, level: 4, xp_min: 100, xp: 250, xp_max: 500 }
@@ -1641,6 +1794,7 @@ mod tests {
     /// neither with spells.
     fn members() -> Vec<(u32, u8, Sheet)> {
         let sheet = |level, life, initiative| Sheet {
+            look: Look::default(),
             level,
             life,
             ap: 6,
@@ -2109,6 +2263,104 @@ mod tests {
         assert_eq!(life_of(&fight, 1), 30, "nothing at the cast");
         fight.pass(1, &g, &table);
         assert_eq!(life_of(&fight, 1), 36, "healed at the start of the next turn");
+    }
+
+    #[test]
+    fn a_summon_sends_its_actor_line_and_the_new_turn_order() {
+        let (_g, mut fight) = started();
+        let mut sheet = members()[0].2.clone();
+        sheet.look = Look {
+            monster: 39,
+            grade: 2,
+            figure: 1044,
+            size: 100,
+            colors: ["ff0000".into(), "00ff00".into(), "0000ff".into()],
+        };
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let id = fight.summon(1, &sheet, free).expect("summoned");
+        let body = format!(
+            "+{free};1;0;{id};39;-2;1044^100;2;ff0000;00ff00;0000ff;0,0,0,0;{};{};{};0",
+            sheet.life, sheet.ap, sheet.mp
+        );
+        let order: Vec<String> = fight.order.iter().map(i64::to_string).collect();
+        let sent = fight.summon_messages(1, id, &sheet);
+        assert_eq!(sent[0].write(), format!("GA;181;1;{body}"));
+        assert_eq!(sent[1].write(), format!("GA;999;1;GTL|{}", order.join("|")));
+        assert!(fight.summon_messages(1, id + 100, &sheet).is_empty(), "no such fighter, nothing sent");
+    }
+
+    #[test]
+    fn a_summon_spell_adds_one_summon_on_a_free_cell_up_to_the_limit() {
+        // effect 181: a monster of 39 or 40 at grade 1 or 2 (drawn), range 0 to 30, one AP
+        let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let sheet = members()[0].2.clone();
+        let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone()), ((40, 2), sheet)].into_iter().collect();
+        let (g, fight) = started();
+        let mut fight = fight.with_summon_sheets(sheets);
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let out = fight.cast(1, &g, 9, free, &table, &known);
+        assert!(out.iter().any(|m| m.write().starts_with("GA;181;1;+")), "{out:?}");
+        let summons: Vec<&Fighter> = fight.fighters.iter().filter(|f| f.summoner == Some(1)).collect();
+        assert_eq!(summons.len(), 1, "one summon");
+        assert_eq!((summons[0].cell, summons[0].team), (free, 0));
+        // the limit of the character is one summon alive: the second is not made
+        let other = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let out = fight.cast(1, &g, 9, other, &table, &known);
+        assert!(!out.iter().any(|m| m.write().starts_with("GA;181")), "{out:?}");
+        assert_eq!(fight.fighters.iter().filter(|f| f.summoner == Some(1)).count(), 1);
+        // a cell with a fighter on it is refused
+        let (g, fight) = started();
+        let mut fight = fight.with_summon_sheets(BTreeMap::new());
+        let out = fight.cast(1, &g, 9, 200, &table, &known);
+        assert!(
+            !out.iter().any(|m| m.write().starts_with("GA;181")),
+            "no sheets and a taken cell, nothing summoned: {out:?}"
+        );
+    }
+
+    #[test]
+    fn a_summon_takes_the_turn_after_its_summoner_on_a_free_cell_and_a_taken_cell_is_refused() {
+        let (_g, mut fight) = started();
+        let sheet = members()[0].2.clone();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        assert_eq!(fight.summon(1, &sheet, 200), None, "the character's own cell is taken");
+        let id = fight.summon(1, &sheet, free).expect("summoned");
+        assert!(id < FIRST_MONSTER_ID, "its id is below the monsters' ids");
+        assert_eq!(fight.order[1], id, "right after its summoner");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == id).map(|f| (f.team, f.summoner)), Some((0, Some(1))));
+    }
+
+    #[test]
+    fn a_summon_plays_like_a_monster_against_the_other_team() {
+        // the summon is next to the monster: it hits it by melee for 5 at its turn, the character does not move
+        let table = SpellTable::default();
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        let s = cells().into_iter().find(|&c| c != 200 && c != c1 && adjacent(&g, c, c1)).unwrap();
+        let sheet = members()[0].2.clone();
+        let id = fight.summon(1, &sheet, s).unwrap();
+        let out = fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, MONSTER), 45);
+        assert!(
+            out.iter().any(|m| matches!(m, ServerMessage::ActionStarted(a) if *a == id)),
+            "the summon plays its turn"
+        );
+    }
+
+    #[test]
+    fn a_summon_dies_with_its_summoner() {
+        let (_, mut fight) = started();
+        let sheet = members()[0].2.clone();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let id = fight.summon(1, &sheet, free).unwrap();
+        set_life(&mut fight, 1, 3);
+        fight.hit(MONSTER, 1, 96, 50);
+        assert_eq!(life_of(&fight, 1), 0);
+        assert_eq!(life_of(&fight, id), 0, "the summon dies with its summoner");
+        assert_eq!(fight.outcome(), Some(1), "the fight is lost");
     }
 
     #[test]

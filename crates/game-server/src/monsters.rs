@@ -54,6 +54,17 @@ pub fn group_id(k: usize) -> i64 {
     GROUP_ID - k as i64
 }
 
+/// How a monster grade looks in a fight line (`MobFighter.getGMPacketParts`): its monster id, its grade, the figure and
+/// size of its sprite, and its three colors. Empty (the default) for a sheet made by hand, in tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    pub monster: u32,
+    pub grade: u8,
+    pub figure: u32,
+    pub size: u32,
+    pub colors: [String; 3],
+}
+
 /// One monster grade of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
@@ -87,6 +98,8 @@ pub struct DropRule {
 /// (kept, not used yet), the spells of the grade as (spell, level), and what it gives when beaten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
+    /// How the grade looks in a fight line (a summon's line uses it).
+    pub look: Look,
     pub level: u32,
     pub life: i64,
     pub ap: i64,
@@ -349,7 +362,13 @@ impl Table {
                 };
                 list.push((number(spell, "spell", at)?, number(spell_level, "spell level", at)?));
             }
+            let Some(template) = self.templates.get(&(monster, grade)) else {
+                return Err(at("no template in monstros.txt"));
+            };
+            let look =
+                Look { monster, grade, figure: template.figure, size: template.size, colors: template.colors.clone() };
             let sheet = Sheet {
+                look,
                 level: number(level, "level", at)?,
                 life: number(life, "life", at)?,
                 ap: number(ap, "AP", at)?,
@@ -360,9 +379,6 @@ impl Table {
                 reward: Reward::default(),
                 drops: Vec::new(),
             };
-            if !self.templates.contains_key(&(monster, grade)) {
-                return Err(at("no template in monstros.txt"));
-            }
             self.sheets.insert((monster, grade), sheet);
         }
         Ok(self)
@@ -491,6 +507,11 @@ impl Monsters {
     }
 
     /// How many groups `map` is given (none for a map without one).
+    /// The sheets of every grade of the table, for the summons of a fight (effect 181).
+    pub fn sheets(&self) -> BTreeMap<(u32, u8), Sheet> {
+        self.table.sheets.clone()
+    }
+
     pub fn count(&self, map: u32) -> usize {
         self.by_map.get(&map).copied().unwrap_or(0)
     }
@@ -703,6 +724,7 @@ mod tests {
             table.sheets.insert(
                 (m, g),
                 Sheet {
+                    look: Look::default(),
                     level: 3,
                     life: 10,
                     ap: 6,

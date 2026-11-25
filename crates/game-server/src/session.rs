@@ -599,7 +599,9 @@ impl Session {
         let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories))) else {
             return Reply::default();
         };
-        let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates) else {
+        let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates)
+            .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+        else {
             return nothing;
         };
         let messages = vec![

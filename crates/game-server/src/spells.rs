@@ -35,16 +35,24 @@ pub const UNBEWITCH: u32 = 132;
 /// Teleport of the caster to the spell's cell (4), push of the target away from the caster (5, the distance is the first
 /// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the reference).
 pub const TELEPORT_EFFECT: u32 = 4;
+/// Summon effect: a monster of the caster's side on an empty cell (181, spec 43 group 4h); the cell is its target.
+pub const SUMMON_EFFECT: u32 = 181;
 pub const PUSH_EFFECT: u32 = 5;
 pub const PULL_EFFECT: u32 = 6;
 
 /// One effect of a spell level: its id, the two values of its range (the reference server's first two values), how
 /// many turns it lasts (0: at once), its chance in percent (0: always) and its dice, when the table has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
     pub id: u32,
     pub min: i64,
     pub max: i64,
+    /// The values of the first argument when the line gives a `:` list (effect 181: the monster ids); empty otherwise.
+    /// `min` is then the first of them.
+    pub min_list: Vec<i64>,
+    /// The values of the second argument when the line gives a `:` list (effect 181: the grades); empty otherwise.
+    /// `max` is then the first of them.
+    pub max_list: Vec<i64>,
     pub turns: i32,
     pub chance: i32,
     pub dice: Option<Dice>,
@@ -53,7 +61,7 @@ pub struct Effect {
 impl Effect {
     /// An effect that acts at once, always, drawn between `min` and `max`.
     pub fn new(id: u32, min: i64, max: i64) -> Effect {
-        Effect { id, min, max, turns: 0, chance: 0, dice: None }
+        Effect { id, min, max, min_list: Vec::new(), max_list: Vec::new(), turns: 0, chance: 0, dice: None }
     }
 }
 
@@ -100,7 +108,7 @@ pub struct SpellLevel {
 impl SpellLevel {
     /// The first direct damage effect of the level, if it has one.
     pub fn damage(&self) -> Option<Effect> {
-        self.effects.iter().copied().find(|e| DAMAGE_EFFECTS.contains(&e.id))
+        self.effects.iter().find(|e| DAMAGE_EFFECTS.contains(&e.id)).cloned()
     }
 }
 
@@ -153,7 +161,8 @@ impl SpellTable {
                 continue;
             }
             let at = |what: &str| format!("feiticos.txt line {}: {what}", number + 1);
-            let f: Vec<&str> = line.split(':').collect();
+            // The effects come last and may hold `:` lists (effect 181), so only the first six colons split the line.
+            let f: Vec<&str> = line.splitn(7, ':').collect();
             if f.len() != 7 {
                 return Err(at("expected 7 fields"));
             }
@@ -179,11 +188,13 @@ impl SpellTable {
                         [id, min, max, turns, chance, dice] => (id, min, max, Some((turns, chance, dice))),
                         _ => return Err(at("effect is not id,min,max or id,min,max,turns,chance,dice")),
                     };
-                    let mut effect = Effect::new(
-                        id.parse().map_err(|_| at("effect id is not a number"))?,
-                        min.parse().map_err(|_| at("effect minimum is not a number"))?,
-                        max.parse().map_err(|_| at("effect maximum is not a number"))?,
-                    );
+                    let (min_list, max_list) = (list(min, at, "minimum")?, list(max, at, "maximum")?);
+                    let mut effect =
+                        Effect::new(id.parse().map_err(|_| at("effect id is not a number"))?, min_list[0], max_list[0]);
+                    if min_list.len() > 1 || max_list.len() > 1 {
+                        effect.min_list = min_list;
+                        effect.max_list = max_list;
+                    }
                     if let Some((turns, chance, dice)) = more {
                         effect.turns = turns.parse().map_err(|_| at("effect turns is not a number"))?;
                         effect.chance = chance.parse().map_err(|_| at("effect chance is not a number"))?;
@@ -243,6 +254,21 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
         table: SpellTable::parse(&read("feiticos.txt")?)?,
         classes: ClassSpells::parse(&read("feiticos-classe.txt")?)?,
     })
+}
+
+/// The values of one argument of an effect: a number, or several separated by `:` (effect 181 gives the monster ids and
+/// the grades that way). Never empty; a bad number is refused with `at`.
+fn list(text: &str, at: impl Fn(&str) -> String, what: &str) -> Result<Vec<i64>, String> {
+    text.split(':').map(|v| v.parse().map_err(|_| at(&format!("effect {what} is not a number")))).collect()
+}
+
+/// One of `options` drawn with `seed` (the same way as `draw`), None when there are none.
+pub fn pick(options: &[i64], seed: u64) -> Option<i64> {
+    if options.is_empty() {
+        return None;
+    }
+    let index = between(0, options.len() as i64 - 1, seed);
+    options.get(index as usize).copied()
 }
 
 /// The value of an effect with `seed` (deterministic: the same seed gives the same value). With dice, as the reference
@@ -331,12 +357,26 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_argument_may_be_a_colon_list_and_the_first_value_is_kept_as_min_or_max() {
+        let table = SpellTable::parse("1:1:4:1:1:1:181,31:34,2:3\n").expect("a list reads");
+        let effect = &table.level(1, 1).expect("the level").effects[0];
+        assert_eq!((effect.min, effect.max), (31, 2));
+        assert_eq!((effect.min_list.as_slice(), effect.max_list.as_slice()), (&[31, 34][..], &[2, 3][..]));
+        assert!(pick(&effect.min_list, 5).is_some_and(|v| v == 31 || v == 34));
+        assert_eq!(pick(&[], 5), None);
+        let plain = SpellTable::parse("1:1:4:1:1:1:96,5,9\n").expect("plain reads");
+        let plain = &plain.level(1, 1).expect("the level").effects[0];
+        assert!(plain.min_list.is_empty() && plain.max_list.is_empty());
+        assert!(SpellTable::parse("1:1:4:1:1:1:181,3:x,2\n").is_err(), "a bad number in a list is refused");
+    }
+
+    #[test]
     fn a_draw_stays_between_the_bounds_and_is_the_same_for_the_same_seed() {
         let e = Effect::new(100, 3, 8);
-        let values: Vec<i64> = (0..200).map(|s| draw(e, s)).collect();
+        let values: Vec<i64> = (0..200).map(|s| draw(e.clone(), s)).collect();
         assert!(values.iter().all(|v| (3..=8).contains(v)));
         assert!(values.contains(&3) && values.contains(&8));
-        assert_eq!(draw(e, 42), draw(e, 42));
+        assert_eq!(draw(e.clone(), 42), draw(e.clone(), 42));
         assert_eq!(draw(Effect::new(100, 5, 5), 9), 5);
     }
 
@@ -378,12 +418,12 @@ mod tests {
     #[test]
     fn dice_draw_stays_in_the_reference_range() {
         let e = Effect { dice: Dice::parse("2d6+3"), ..Effect::new(97, 5, 15) };
-        let values: Vec<i64> = (0..500).map(|s| draw(e, s)).collect();
+        let values: Vec<i64> = (0..500).map(|s| draw(e.clone(), s)).collect();
         assert!(values.iter().all(|v| (5..=15).contains(v)));
         assert!(values.contains(&5) && values.contains(&15), "both ends are reached");
         // n d0 + 0 is one value from 0 to n
         let z = Effect { dice: Dice::parse("3d0+0"), ..Effect::new(100, 0, 0) };
-        let values: Vec<i64> = (0..200).map(|s| draw(z, s)).collect();
+        let values: Vec<i64> = (0..200).map(|s| draw(z.clone(), s)).collect();
         assert!(values.iter().all(|v| (0..=3).contains(v)) && values.contains(&0) && values.contains(&3));
         assert_eq!(Dice::parse("2d6+3").unwrap().range(), (5, 15));
         assert_eq!(Dice::parse("3d0+0").unwrap().range(), (0, 3));
