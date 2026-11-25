@@ -110,6 +110,18 @@ pub struct SpellLevel {
     pub area: String,
     /// The target number of each effect (the bits of the reference's `effectTarget`); empty when not given.
     pub targets: Vec<u32>,
+    /// `line` of `feiticos-alvos.txt`: the spell only casts in one of the four diagonal directions.
+    pub line_only: bool,
+    /// `empty` of `feiticos-alvos.txt`: the spell needs an empty cell (kept, not checked when casting).
+    pub needs_empty: bool,
+    /// Most casts of the spell per turn of the caster; 0 means no limit.
+    pub per_turn: u32,
+    /// Most casts on the same target per turn of the caster; 0 means no limit.
+    pub per_target: u32,
+    /// Turns before the spell can be cast again after a cast; 0 means no wait.
+    pub cooldown: u32,
+    /// `modifiable_range` of `feiticos-alvos.txt`: the caster's range (effect 117) adds to the maximum range.
+    pub modifiable_range: bool,
 }
 
 impl SpellLevel {
@@ -223,9 +235,24 @@ impl SpellTable {
             }
             let area = String::new();
             let targets = Vec::new();
-            table
-                .levels
-                .insert((spell, level), SpellLevel { ap, min_range, max_range, line_of_sight, effects, area, targets });
+            table.levels.insert(
+                (spell, level),
+                SpellLevel {
+                    ap,
+                    min_range,
+                    max_range,
+                    line_of_sight,
+                    effects,
+                    area,
+                    targets,
+                    line_only: false,
+                    needs_empty: false,
+                    per_turn: 0,
+                    per_target: 0,
+                    cooldown: 0,
+                    modifiable_range: false,
+                },
+            );
         }
         Ok(table)
     }
@@ -242,9 +269,10 @@ impl SpellTable {
             }
             let at = |what: &str| format!("feiticos-alvos.txt line {}: {what}", number + 1);
             let f: Vec<&str> = line.split(':').collect();
-            let [spell, level, area, targets] = f[..] else {
-                return Err(at("expected 4 fields"));
-            };
+            if f.len() != 4 && f.len() != 10 {
+                return Err(at("expected 4 or 10 fields"));
+            }
+            let [spell, level, area, targets] = [f[0], f[1], f[2], f[3]];
             let spell: u32 = spell.parse().map_err(|_| at("spell is not a number"))?;
             let level: u8 = level.parse().map_err(|_| at("level is not a number"))?;
             let Some(entry) = self.levels.get_mut(&(spell, level)) else {
@@ -266,8 +294,33 @@ impl SpellTable {
             if targets.len() > effects {
                 return Err(at("more targets than effects"));
             }
+            let flag = |value: &str| match value {
+                "1" => Ok(true),
+                "0" => Ok(false),
+                _ => Err(at("flag is not 1 or 0")),
+            };
+            let count =
+                |value: &str, what: &str| value.parse::<u32>().map_err(|_| at(&format!("{what} is not a number")));
+            let (line_only, needs_empty, per_turn, per_target, cooldown, modifiable_range) = if f.len() == 10 {
+                (
+                    flag(f[4])?,
+                    flag(f[5])?,
+                    count(f[6], "per turn")?,
+                    count(f[7], "per target")?,
+                    count(f[8], "cooldown")?,
+                    flag(f[9])?,
+                )
+            } else {
+                (false, false, 0, 0, 0, false)
+            };
             entry.area = area;
             entry.targets = targets;
+            entry.line_only = line_only;
+            entry.needs_empty = needs_empty;
+            entry.per_turn = per_turn;
+            entry.per_target = per_target;
+            entry.cooldown = cooldown;
+            entry.modifiable_range = modifiable_range;
         }
         Ok(self)
     }
@@ -408,6 +461,33 @@ mod tests {
     fn a_bad_targets_line_is_refused_with_its_number() {
         let base = SpellTable::parse(TABLE).unwrap();
         for bad in ["1:2:Cc:1,32\n", "1:2:CcXb:1,32,4\n", "9:1:-:-\n", "1:2:CcXb:x\n", "1:2:CcXb\n"] {
+            let err = base.clone().with_targets(bad).unwrap_err();
+            assert!(err.starts_with("feiticos-alvos.txt line 1:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn a_ten_field_targets_line_reads_the_launch_limits() {
+        let t = SpellTable::parse(TABLE).unwrap().with_targets("1:2:CcXb:1,32:1:0:2:1:3:1\n").unwrap();
+        let l = t.level(1, 2).unwrap();
+        assert!(l.line_only && !l.needs_empty && l.modifiable_range);
+        assert_eq!((l.per_turn, l.per_target, l.cooldown), (2, 1, 3));
+        // a four-field line keeps the limits at zero and the flags off
+        let old = SpellTable::parse(TABLE).unwrap().with_targets("1:2:CcXb:1,32\n").unwrap();
+        let l = old.level(1, 2).unwrap();
+        assert!(!l.line_only && !l.needs_empty && !l.modifiable_range);
+        assert_eq!((l.per_turn, l.per_target, l.cooldown), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_bad_launch_field_is_refused_with_its_line_number() {
+        let base = SpellTable::parse(TABLE).unwrap();
+        for bad in [
+            "1:2:Cc:1,32:2:0:0:0:0:0\n",
+            "1:2:Cc:1,32:1:0:-1:0:0:0\n",
+            "1:2:Cc:1,32:1:0:0:0:0\n",
+            "1:2:Cc:1,32:1:0:0:0:0:x\n",
+        ] {
             let err = base.clone().with_targets(bad).unwrap_err();
             assert!(err.starts_with("feiticos-alvos.txt line 1:"), "{bad:?} gave {err}");
         }

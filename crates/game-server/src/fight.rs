@@ -93,6 +93,17 @@ pub struct Fighter {
     pub ia: u8,
     /// The state the AI keeps from one turn to the next (spec 44 §18); the default for the others.
     pub ia_state: IaState,
+    /// The casts of this fighter that still count for the limits of its spells (spec 43, launch rules).
+    pub launched: Vec<Launch>,
+}
+
+/// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
+/// cell) and the turns left before the spell can be cast again (`Fighter.refreshLaunchedSort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Launch {
+    pub spell: u32,
+    pub target: Option<i64>,
+    pub cooldown: i32,
 }
 
 /// The state a monster's AI keeps between its turns: the reference's `flag` and `stop` (Lapino, spec 44 §18).
@@ -296,6 +307,27 @@ fn refused() -> Vec<ServerMessage> {
     vec![ServerMessage::ActionRefused]
 }
 
+/// Whether the sight from `from` to `to` is clear: the line of sight of `retro_game::sight` and no cell in between in
+/// `blockers`.
+fn sight_between(grid: &Grid, from: i32, to: i32, blockers: &[i32]) -> bool {
+    sight::line_of_sight(grid, from, to)
+        && sight::middle_cells(grid, from, to).into_iter().all(|c| !blockers.contains(&c))
+}
+
+/// A refused action, with its `Im` message when the reference gives one (`code`, and the params after `;`).
+fn refusal(info: Option<(&str, String)>) -> Vec<ServerMessage> {
+    let mut out = Vec::new();
+    if let Some((code, params)) = info {
+        let params = (!params.is_empty()).then_some(params);
+        out.push(ServerMessage::Info { code: code.to_owned(), params });
+    }
+    out.push(ServerMessage::ActionRefused);
+    out
+}
+
+/// The spell 67: it needs a line of sight from the caster's neighbour cell in the direction of the target.
+const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
+
 /// `GA;105;<caster>;<target>,<armour>` when the target's armours took something off a hit (the reference sends it before
 /// the life change), nothing otherwise.
 fn armour_message(caster: i64, target: i64, armour: i64, n: u32) -> Vec<ServerMessage> {
@@ -345,6 +377,7 @@ impl Fight {
             summoner: None,
             ia: 0,
             ia_state: IaState::default(),
+            launched: Vec::new(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -363,6 +396,7 @@ impl Fight {
                 summoner: None,
                 ia: sheet.ia,
                 ia_state: IaState::default(),
+                launched: Vec::new(),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -421,6 +455,7 @@ impl Fight {
             summoner: None,
             ia: 0,
             ia_state: IaState::default(),
+            launched: Vec::new(),
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -633,6 +668,7 @@ impl Fight {
             summoner: Some(owner),
             ia: sheet.ia,
             ia_state: IaState::default(),
+            launched: Vec::new(),
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -877,6 +913,68 @@ impl Fight {
     /// one the character knows (`known`, its starting spells) with a level in `table`, and the character must have its AP.
     /// Costs the AP, then applies the effects of the level in their order. With an empty `table` (no spell folder), our
     /// values apply: [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`], [`SPELL_DAMAGE`] life, and the spell is not checked.
+    /// The sight from `caster` to `cell` (spec 43, launch rules): the line of sight of `retro_game::sight`, and no living
+    /// fighter on a cell in between (`Formulas.checkLos`; the caster's and the target's cells do not count).
+    fn sight_clear(&self, grid: &Grid, caster: i64, cell: i32) -> bool {
+        self.sight_clear_from(grid, caster, self.cell_of(caster), cell)
+    }
+
+    /// The same sight, from `from` (where the caster stands or will stand); the caster itself does not block it.
+    fn sight_clear_from(&self, grid: &Grid, caster: i64, from: i32, cell: i32) -> bool {
+        let blockers: Vec<i32> =
+            self.fighters.iter().filter(|f| f.life > 0 && f.id != caster).map(|f| f.cell).collect();
+        sight_between(grid, from, cell, &blockers)
+    }
+
+    /// Whether `caster` standing on `from` reaches `cell` with `l` (spec 43, volta 3 rules): the distance is in its range
+    /// and, when the level needs sight, the sight is clear.
+    fn reach_ok(&self, grid: &Grid, caster: i64, from: i32, cell: i32, l: &SpellLevel) -> bool {
+        let (min, max) = self.spell_range(caster, l);
+        (min..=max).contains(&grid.distance(from, cell))
+            && (!l.line_of_sight || self.sight_clear_from(grid, caster, from, cell))
+    }
+
+    /// Whether monster `caster` may launch the level `l` now, at `cell` (or at no cell): AP, wait, per turn and per target
+    /// (`Fight.canLaunchSpell`, spec 43, volta 4). The per-target count needs the fighter on `cell`.
+    fn monster_may_launch(&self, caster: i64, spell: u32, l: &SpellLevel, cell: Option<i32>) -> bool {
+        let Some(f) = self.fighters.iter().find(|f| f.id == caster) else { return false };
+        if f.ap < l.ap || self.on_cooldown(caster, spell) {
+            return false;
+        }
+        let casts = self.launches(caster, spell);
+        if l.per_turn > 0 && casts.len() >= l.per_turn as usize {
+            return false;
+        }
+        let target = cell.and_then(|c| self.fighters.iter().find(|f| f.life > 0 && f.cell == c));
+        match target {
+            Some(t) if l.per_target > 0 => {
+                casts.iter().filter(|c| c.target == Some(t.id)).count() < l.per_target as usize
+            }
+            _ => true,
+        }
+    }
+
+    /// Records a cast of a monster at `cell` (the fighter there, if any) with the wait of its level.
+    fn record_monster_cast(&mut self, caster: i64, spell: u32, cell: i32, cooldown: u32) {
+        let target = self.fighters.iter().find(|f| f.life > 0 && f.cell == cell).map(|f| f.id);
+        self.record_launch(caster, spell, target, cooldown);
+    }
+
+    /// The range of a level for `caster` (spec 43, launch rules): the maximum gets the caster's range stat (117, with its
+    /// buffs) when the level's `modifiable_range` is on; it is never below the minimum.
+    fn spell_range(&self, caster: i64, level: &SpellLevel) -> (i32, i32) {
+        let min = level.min_range;
+        let mut max = i64::from(level.max_range);
+        if level.modifiable_range {
+            max += self.total_stats(caster).effect(crate::items::effect::RANGE);
+            if max < i64::from(min) {
+                max = i64::from(min) + 1;
+            }
+        }
+        let max = i32::try_from(max).unwrap_or(i32::MAX);
+        (min, max.max(min))
+    }
+
     pub fn cast(
         &mut self,
         hero: i64,
@@ -892,7 +990,7 @@ impl Fight {
         let me = hero;
         let my_cell = self.cell_of(me);
         let my_ap = self.fighters.iter().find(|f| f.id == me).map_or(0, |f| f.ap);
-        let (level, cost, range, spell_level) = if table.is_empty() {
+        let (level, cost, spell_level) = if table.is_empty() {
             let fixed = Effect::new(spells::DAMAGE_EFFECTS[4], SPELL_DAMAGE, SPELL_DAMAGE);
             let fallback = SpellLevel {
                 ap: SPELL_AP,
@@ -902,20 +1000,64 @@ impl Fight {
                 effects: vec![fixed],
                 area: String::new(),
                 targets: Vec::new(),
+                line_only: false,
+                needs_empty: false,
+                per_turn: 0,
+                per_target: 0,
+                cooldown: 0,
+                modifiable_range: false,
             };
-            (SPELL_LEVEL, SPELL_AP, 1..=SPELL_RANGE, fallback)
+            (SPELL_LEVEL, SPELL_AP, fallback)
         } else {
             let Some(start) = known.iter().find(|k| k.spell == spell) else { return refused() };
             let Some(l) = table.level(spell, start.level) else { return refused() };
-            (start.level, l.ap, l.min_range..=l.max_range, l.clone())
+            (start.level, l.ap, l.clone())
         };
+        // the checks of the reference's `canCastSpell1`, in its order (spec 43, launch rules)
+        if my_ap < cost {
+            return refusal(Some(("1170", format!("{my_ap}~{cost}"))));
+        }
+        if grid.cell(cell).is_none() {
+            return refusal(Some(("1172", String::new())));
+        }
+        let straight = sight::straight_direction(grid, my_cell, cell);
+        if spell_level.line_only && straight.is_none() {
+            return refusal(Some(("1173", String::new())));
+        }
+        if spell == SPELL_OF_THE_NEIGHBOUR_SIGHT {
+            if let Some(d) = straight {
+                let neighbour = grid.neighbor(my_cell, d, true);
+                if !sight::line_of_sight(grid, neighbour, cell) {
+                    return refusal(Some(("1174", String::new())));
+                }
+            }
+        }
+        if spell_level.line_of_sight && !self.sight_clear(grid, me, cell) {
+            return refusal(Some(("1174", String::new())));
+        }
         let distance = grid.distance(my_cell, cell);
-        if grid.cell(cell).is_none() || my_ap < cost || !range.contains(&distance) {
+        let (min, max) = self.spell_range(me, &spell_level);
+        if !(min..=max).contains(&distance) {
+            return refusal(Some(("1171", format!("{min}~{max}~{distance}"))));
+        }
+        if self.on_cooldown(me, spell) {
             return refused();
+        }
+        let casts = self.launches(me, spell);
+        if spell_level.per_turn > 0 && casts.len() >= spell_level.per_turn as usize {
+            return refused();
+        }
+        let target = self.fighters.iter().find(|f| f.life > 0 && f.cell == cell).map(|f| f.id);
+        if let Some(t) = target {
+            let on_target = casts.iter().filter(|l| l.target == Some(t)).count();
+            if spell_level.per_target > 0 && on_target >= spell_level.per_target as usize {
+                return refused();
+            }
         }
         if let Some(f) = self.fighter_mut(me) {
             f.ap -= cost;
         }
+        self.record_launch(me, spell, target, spell_level.cooldown);
         let n = self.next_action();
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
         let effect_messages = self.apply_spell(grid, me, cell, spell, &spell_level, seed, n);
@@ -1558,10 +1700,43 @@ impl Fight {
         b
     }
 
+    /// Records a cast of `spell` by `caster` on `target` (a fighter, or none for an empty cell) that waits `cooldown`
+    /// turns before the spell can be cast again.
+    pub fn record_launch(&mut self, caster: i64, spell: u32, target: Option<i64>, cooldown: u32) {
+        if let Some(f) = self.fighter_mut(caster) {
+            f.launched.push(Launch { spell, target, cooldown: i32::try_from(cooldown).unwrap_or(i32::MAX) });
+        }
+    }
+
+    /// The casts of `spell` by `caster` that count for its limits now.
+    pub fn launches(&self, caster: i64, spell: u32) -> Vec<Launch> {
+        self.fighters
+            .iter()
+            .find(|f| f.id == caster)
+            .map_or_else(Vec::new, |f| f.launched.iter().filter(|l| l.spell == spell).copied().collect())
+    }
+
+    /// Whether `caster` has a cast of `spell` whose wait is not over yet.
+    pub fn on_cooldown(&self, caster: i64, spell: u32) -> bool {
+        self.launches(caster, spell).iter().any(|l| l.cooldown > 0)
+    }
+
+    /// The turn of `id` ends: its casts lose one turn of wait and those that reach zero or less are forgotten
+    /// (`Fighter.refreshLaunchedSort`).
+    fn count_down_launches(&mut self, id: i64) {
+        if let Some(f) = self.fighter_mut(id) {
+            f.launched.retain_mut(|l| {
+                l.cooldown -= 1;
+                l.cooldown > 0
+            });
+        }
+    }
+
     /// The end of the turn of fighter `id` for the buffs (`Fighter.refreshEndTurnBuff`): the shield buffs it cast, on
     /// any fighter, lose a turn; then its own buffs that are not shields lose a turn; a buff that reaches 0 turns, or
     /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
     pub fn end_turn_buffs(&mut self, id: i64) {
+        self.count_down_launches(id);
         for f in &mut self.fighters {
             drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
@@ -1585,12 +1760,24 @@ impl Fight {
 
     /// The spell a monster of the fight plays: the first spell of its grade that deals direct damage, that the table
     /// knows and that its AP can pay (the AP of its turn is full). None for a monster without one (it hits by melee).
-    fn monster_spell(&self, table: &SpellTable, id: i64) -> Option<Chosen> {
+    fn monster_spell(&self, table: &SpellTable, id: i64, target: i32) -> Option<Chosen> {
         let f = self.fighters.iter().find(|f| f.id == id)?;
         f.spells.iter().find_map(|&(spell, level)| {
             let l = table.level(spell, level)?;
             let damage = l.damage()?;
-            (l.ap <= f.ap).then_some(Chosen { spell, level, ap: l.ap, range: l.min_range..=l.max_range, damage })
+            if !self.monster_may_launch(id, spell, l, Some(target)) {
+                return None;
+            }
+            let (min, max) = self.spell_range(id, l);
+            Some(Chosen {
+                spell,
+                level,
+                ap: l.ap,
+                range: min..=max,
+                damage,
+                cooldown: l.cooldown,
+                needs_sight: l.line_of_sight,
+            })
         })
     }
 
@@ -1649,14 +1836,17 @@ impl Fight {
             .map(|f| (f.id, f.cell, grid.distance(my_cell, f.cell)))
             .collect();
         allies.sort_by_key(|&(ally, _, d)| (d, ally));
-        for (ally, cell, distance) in allies {
+        for (ally, cell, _) in allies {
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
                 let heals = l.effects.iter().any(|e| e.id == spells::HEAL_EFFECT);
-                if !heals || l.ap > ap || !(l.min_range..=l.max_range).contains(&distance) {
+                if !heals || l.ap > ap || !self.reach_ok(grid, id, my_cell, cell, l) {
                     continue;
                 }
-                self.cast_heal(grid, id, ally, cell, (spell, level, l.ap), &l.effects, n, out);
+                if !self.monster_may_launch(id, spell, l, Some(cell)) {
+                    continue;
+                }
+                self.cast_heal(grid, id, ally, cell, (spell, level, l.ap), &l.effects, l.cooldown, n, out);
                 return true;
             }
         }
@@ -1674,6 +1864,7 @@ impl Fight {
         cell: i32,
         (spell, level, ap): (u32, u8, i64),
         effects: &[spells::Effect],
+        cooldown: u32,
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) {
@@ -1696,17 +1887,20 @@ impl Fight {
             out.extend(self.apply_effect(grid, id, target, cell, e, spell, seed, n));
         }
         out.push(game(Some(n), FightAction::Ap { target: id, delta: -ap }));
+        self.record_monster_cast(id, spell, cell, cooldown);
     }
 
     /// The best heal spell of fighter `me` for a target at `cell`: a spell whose effects are all heals (effect 108, the
     /// reference's `calculInfluenceHeal`), that its AP pays and whose range holds the distance. Its influence is 100 per
     /// middle value of the heal (ours: the mean of min and max). The first of the best ones wins, as in the reference.
     fn best_heal(&self, grid: &Grid, table: &SpellTable, me: &Fighter, cell: i32) -> Option<(u32, u8)> {
-        let distance = grid.distance(me.cell, cell);
         let mut best: Option<((u32, u8), i64)> = None;
         for &(spell, level) in &me.spells {
             let Some(l) = table.level(spell, level) else { continue };
-            if l.ap > me.ap || !(l.min_range..=l.max_range).contains(&distance) {
+            if l.ap > me.ap
+                || !self.reach_ok(grid, me.id, me.cell, cell, l)
+                || !self.monster_may_launch(me.id, spell, l, Some(cell))
+            {
                 continue;
             }
             let influence = heal_influence(&l.effects);
@@ -1764,7 +1958,7 @@ impl Fight {
             chosen
         };
         let Some(l) = table.level(heal.0, heal.1) else { return false };
-        self.cast_heal(grid, id, target, cell, (heal.0, heal.1, l.ap), &l.effects, n, out);
+        self.cast_heal(grid, id, target, cell, (heal.0, heal.1, l.ap), &l.effects, l.cooldown, n, out);
         true
     }
 
@@ -1815,6 +2009,7 @@ impl Fight {
             if summoned.is_empty() {
                 continue;
             }
+            self.record_launch(id, spell, None, l.cooldown);
             if let Some(f) = self.fighter_mut(id) {
                 f.ap -= l.ap;
             }
@@ -1862,7 +2057,8 @@ impl Fight {
                 if l.damage().is_none() {
                     continue;
                 }
-                let in_reach = (l.min_range..=l.max_range).contains(&grid.distance(my_cell, cell));
+                let in_reach =
+                    self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell));
                 if !in_reach || l.ap > ap {
                     continue;
                 }
@@ -1871,6 +2067,7 @@ impl Fight {
                 }
                 let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
                 let effect_messages = self.apply_spell(grid, id, cell, spell, l, seed, n);
+                self.record_monster_cast(id, spell, cell, l.cooldown);
                 out.push(game(
                     Some(n),
                     FightAction::SpellCast {
@@ -1905,12 +2102,13 @@ impl Fight {
             .collect();
         allies.sort_by_key(|&(ally, _, d)| (d, ally));
         let mut picked = None;
-        'search: for &(ally, ally_cell, distance) in &allies {
+        'search: for &(ally, ally_cell, _) in &allies {
             let on_it = self.fighters.iter().find(|f| f.id == ally).map(|f| f.buffs.clone()).unwrap_or_default();
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
-                let in_range = (l.min_range..=l.max_range).contains(&distance);
-                if is_buff_level(l) && in_range && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
+                let in_range = self.reach_ok(grid, id, my_cell, ally_cell, l);
+                let may = self.monster_may_launch(id, spell, l, Some(ally_cell));
+                if is_buff_level(l) && in_range && may && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
                     picked = Some((ally, ally_cell, spell, level, l.ap, l.effects.clone()));
                     break 'search;
                 }
@@ -1920,6 +2118,8 @@ impl Fight {
         if let Some(f) = self.fighter_mut(id) {
             f.ap -= cost;
         }
+        let cooldown = table.level(spell, level).map_or(0, |l| l.cooldown);
+        self.record_monster_cast(id, spell, cell, cooldown);
         out.push(game(
             Some(n),
             FightAction::SpellCast {
@@ -1978,9 +2178,14 @@ impl Fight {
             done = self.monster_heal(grid, table, id, n, out);
         }
         if !done {
-            let spell = self.monster_spell(table, id);
+            let spell = self.monster_spell(table, id, target);
             if let Some(s) = &spell {
-                let in_range = |c: i32| s.range.contains(&grid.distance(c, target));
+                let blockers: Vec<i32> =
+                    self.fighters.iter().filter(|f| f.life > 0 && f.id != id).map(|f| f.cell).collect();
+                let in_range = |c: i32| {
+                    s.range.contains(&grid.distance(c, target))
+                        && (!s.needs_sight || sight_between(grid, c, target, &blockers))
+                };
                 let too_close = |c: i32| grid.distance(c, target) < *s.range.start();
                 if too_close(self.cell_of(id)) {
                     let steps = self.retreat(grid, id, target, |c| !too_close(c));
@@ -1990,7 +2195,8 @@ impl Fight {
                 }
                 let distance = grid.distance(self.cell_of(id), target);
                 let ap = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ap);
-                if s.range.contains(&distance) && ap >= s.ap {
+                let sighted = !s.needs_sight || sight_between(grid, self.cell_of(id), target, &blockers);
+                if s.range.contains(&distance) && ap >= s.ap && sighted {
                     if let Some(f) = self.fighter_mut(id) {
                         f.ap -= s.ap;
                     }
@@ -2011,6 +2217,7 @@ impl Fight {
                     out.extend(armour_message(id, me, armour, n));
                     out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
                     out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
+                    self.record_monster_cast(id, s.spell, target, s.cooldown);
                 }
             } else if !adjacent(grid, self.cell_of(id), target) {
                 // no damage spell: the AI still walks towards its foe (IA 1 phase "move to the nearest", spec 44)
@@ -2101,7 +2308,17 @@ impl Fight {
                             reset = Some(4);
                             flag = -1;
                         } else if self.reaches_from(grid, id, friend_cell, l) {
-                            self.cast_heal(grid, id, friend, friend_cell, (spell, level, l.ap), &l.effects, n, out);
+                            self.cast_heal(
+                                grid,
+                                id,
+                                friend,
+                                friend_cell,
+                                (spell, level, l.ap),
+                                &l.effects,
+                                l.cooldown,
+                                n,
+                                out,
+                            );
                         }
                     }
                 }
@@ -2112,7 +2329,17 @@ impl Fight {
                 if let (Some(heal), Some(hl)) = (heal, heal.and_then(|(s, l)| table.level(s, l))) {
                     if hl.max_range == 0 {
                         let my_cell = self.cell_of(id);
-                        self.cast_heal(grid, id, id, my_cell, (heal.0, heal.1, hl.ap), &hl.effects, n, out);
+                        self.cast_heal(
+                            grid,
+                            id,
+                            id,
+                            my_cell,
+                            (heal.0, heal.1, hl.ap),
+                            &hl.effects,
+                            hl.cooldown,
+                            n,
+                            out,
+                        );
                         reset = Some(4);
                         flag = 0;
                     } else if self.move_to_cast(grid, hl, id, friend, n, out)
@@ -2150,7 +2377,12 @@ impl Fight {
             .find(|f| f.id == friend)
             .map_or_else(Vec::new, |f| f.buffs.iter().map(|b| b.spell).collect());
         me.spells.iter().copied().find(|&(spell, level)| {
-            table.level(spell, level).is_some_and(|l| is_buff_level(l) && l.ap <= me.ap && !carried.contains(&spell))
+            table.level(spell, level).is_some_and(|l| {
+                is_buff_level(l)
+                    && l.ap <= me.ap
+                    && !carried.contains(&spell)
+                    && self.monster_may_launch(id, spell, l, Some(self.cell_of(friend)))
+            })
         })
     }
 
@@ -2160,7 +2392,7 @@ impl Fight {
         self.fighters
             .iter()
             .find(|f| f.id == id)
-            .is_some_and(|me| me.ap >= l.ap && (l.min_range..=l.max_range).contains(&grid.distance(me.cell, cell)))
+            .is_some_and(|me| me.ap >= l.ap && self.reach_ok(grid, id, me.cell, cell, l))
     }
 
     /// Walks monster `id` towards fighter `goal` until its spell `spell` reaches the goal (`moveToAttack` with
@@ -2181,7 +2413,7 @@ impl Fight {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
         let (from, mp, ap) = (me.cell, me.mp, me.ap);
         let target = self.cell_of(goal);
-        let reaches = |c: i32| l.ap <= ap && (l.min_range..=l.max_range).contains(&grid.distance(c, target));
+        let reaches = |c: i32| l.ap <= ap && self.reach_ok(grid, id, c, target, l);
         if mp <= 0 || l.ap > ap || reaches(from) || grid.distance(from, target) == 1 {
             return false;
         }
@@ -2328,6 +2560,10 @@ struct Chosen {
     ap: i64,
     range: std::ops::RangeInclusive<i32>,
     damage: Effect,
+    /// The wait of the level, recorded with the cast.
+    cooldown: u32,
+    /// The level needs a line of sight to its target.
+    needs_sight: bool,
 }
 
 /// Most fighters of a team, and most characters of a group that shares a fight (the reference caps the share at 8).
@@ -2754,6 +2990,234 @@ mod tests {
         assert!(g.distance(after, hero_cell) > g.distance(near, hero_cell));
     }
 
+    /// The cell `steps` cells away from `from` in the diagonal direction `d` (the test grid has no walls).
+    fn along(g: &Grid, from: i32, d: u8, steps: u32) -> i32 {
+        (0..steps).fold(from, |c, _| g.neighbor(c, d, true))
+    }
+
+    /// The table of a spell 7 (AP 3) with the range `min..max`, the line of sight flag and the launch fields.
+    fn launch_table(range: (i32, i32), sight: u8, launch: &str) -> SpellTable {
+        let base = format!("7:1:3:{}:{}:{sight}:-\n", range.0, range.1);
+        // `launch` is line:per_turn:per_target:cooldown:modifiable_range
+        let f: Vec<&str> = launch.split(':').collect();
+        let targets = format!("7:1:-:-:{}:0:{}:{}:{}:{}\n", f[0], f[1], f[2], f[3], f[4]);
+        SpellTable::parse(&base).unwrap().with_targets(&targets).unwrap()
+    }
+
+    /// The test fight with the sight of every cell open (the test grid blocks it).
+    fn open_sight() -> (Grid, Fight) {
+        let (mut g, fight) = started();
+        for c in &mut g.cells {
+            c.free_sight = true;
+        }
+        (g, fight)
+    }
+
+    fn cast_7(fight: &mut Fight, g: &Grid, table: &SpellTable, cell: i32) -> Vec<ServerMessage> {
+        fight.cast(1, g, 7, cell, table, &[Starting { spell: 7, level: 1, place: 1 }])
+    }
+
+    #[test]
+    fn a_cast_short_of_ap_is_refused_with_the_ap_left_and_the_cost() {
+        let (g, mut fight) = started();
+        let table = launch_table((1, 3), 0, "0:0:0:0:0");
+        let c1 = next_to(&g, fight.cell_of(1));
+        fight.fighters[0].ap = 2;
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, c1),
+            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused]
+        );
+    }
+
+    #[test]
+    fn a_cell_off_the_map_is_refused_with_its_message() {
+        let (g, mut fight) = started();
+        let table = launch_table((1, 3), 0, "0:0:0:0:0");
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, 100_000),
+            vec![ServerMessage::Info { code: "1172".into(), params: None }, ServerMessage::ActionRefused]
+        );
+    }
+
+    #[test]
+    fn a_line_spell_needs_a_diagonal_and_is_refused_with_1173_off_it() {
+        let (g, mut fight) = started();
+        let table = launch_table((1, 3), 0, "1:0:0:0:0");
+        let me = fight.cell_of(1);
+        let off = g.neighbor(g.neighbor(me, 1, true), 3, true);
+        assert!(sight::straight_direction(&g, me, off).is_none(), "the test cell must be off the diagonals");
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, off),
+            vec![ServerMessage::Info { code: "1173".into(), params: None }, ServerMessage::ActionRefused]
+        );
+        let on = along(&g, me, 1, 2);
+        assert!(!cast_7(&mut fight, &g, &table, on).contains(&ServerMessage::ActionRefused));
+    }
+
+    #[test]
+    fn spell_67_needs_the_sight_from_the_neighbour_cell_and_is_refused_with_1174() {
+        let (g, mut fight) = started();
+        let mut g = g;
+        let me = fight.cell_of(1);
+        let target = along(&g, me, 1, 3);
+        // the sight from the neighbour (one cell away) to the target passes the cell two away: it blocks
+        let blocked = along(&g, me, 1, 2);
+        g.cells[blocked as usize].free_sight = false;
+        let table_67 = SpellTable::parse("67:1:3:1:3:0:-\n").unwrap();
+        let cast_67 = |fight: &mut Fight, g: &Grid| {
+            fight.cast(1, g, 67, target, &table_67, &[Starting { spell: 67, level: 1, place: 1 }])
+        };
+        assert_eq!(
+            cast_67(&mut fight, &g),
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused]
+        );
+        // the same cast with another spell is not checked for the neighbour: its own sight rule is off
+        let plain = launch_table((1, 3), 0, "0:0:0:0:0");
+        assert!(!cast_7(&mut fight, &g, &plain, target).contains(&ServerMessage::ActionRefused));
+    }
+
+    #[test]
+    fn a_spell_that_needs_sight_is_refused_by_a_wall_or_a_fighter_in_between() {
+        let (mut g, mut fight) = open_sight();
+        let me = fight.cell_of(1);
+        let target = along(&g, me, 1, 2);
+        let middle = along(&g, me, 1, 1);
+        let table = launch_table((1, 3), 1, "0:0:0:0:0");
+        assert!(!cast_7(&mut fight, &g, &table, target).contains(&ServerMessage::ActionRefused), "clear sight");
+        fight.fighters[0].ap = 6;
+        g.cells[middle as usize].free_sight = false;
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, target),
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused]
+        );
+        g.cells[middle as usize].free_sight = true;
+        set_cell(&mut fight, MONSTER, middle);
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, target),
+            vec![ServerMessage::Info { code: "1174".into(), params: None }, ServerMessage::ActionRefused],
+            "a fighter in between blocks too"
+        );
+    }
+
+    #[test]
+    fn a_cast_out_of_the_range_is_refused_with_the_range_and_the_distance() {
+        let (g, mut fight) = started();
+        let me = fight.cell_of(1);
+        let near = next_to(&g, me);
+        let table = launch_table((2, 3), 0, "0:0:0:0:0");
+        assert_eq!(
+            cast_7(&mut fight, &g, &table, near),
+            vec![
+                ServerMessage::Info { code: "1171".into(), params: Some("2~3~1".into()) },
+                ServerMessage::ActionRefused
+            ]
+        );
+    }
+
+    #[test]
+    fn the_caster_range_stat_adds_to_the_maximum_only_when_the_level_allows_it() {
+        let (g, mut fight) = started();
+        let me = fight.cell_of(1);
+        fight.add_buff(1, 1, 117, 2, 2, 900);
+        let far = along(&g, me, 1, 3);
+        let plain = launch_table((1, 1), 0, "0:0:0:0:0");
+        assert_eq!(
+            cast_7(&mut fight, &g, &plain, far),
+            vec![
+                ServerMessage::Info { code: "1171".into(), params: Some("1~1~3".into()) },
+                ServerMessage::ActionRefused
+            ],
+            "without modifiable_range the stat is not read"
+        );
+        let modifiable = launch_table((1, 1), 0, "0:0:0:0:1");
+        assert!(!cast_7(&mut fight, &g, &modifiable, far).contains(&ServerMessage::ActionRefused), "1 + 2 = 3");
+    }
+
+    #[test]
+    fn a_spell_waits_for_its_cooldown_and_the_count_down_frees_it() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        let table = launch_table((1, 3), 0, "0:0:0:2:0");
+        assert!(!cast_7(&mut fight, &g, &table, c1).contains(&ServerMessage::ActionRefused));
+        assert_eq!(cast_7(&mut fight, &g, &table, c1), vec![ServerMessage::ActionRefused], "wait of two");
+        fight.end_turn_buffs(1);
+        assert_eq!(cast_7(&mut fight, &g, &table, c1), vec![ServerMessage::ActionRefused], "still one turn to wait");
+        fight.end_turn_buffs(1);
+        assert!(!cast_7(&mut fight, &g, &table, c1).contains(&ServerMessage::ActionRefused));
+    }
+
+    #[test]
+    fn a_spell_stops_at_its_limit_per_turn_and_per_target() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        let far = along(&g, fight.cell_of(1), 3, 1);
+        fight.fighters[0].ap = 9;
+        let table = launch_table((1, 3), 0, "0:2:0:0:0");
+        assert!(!cast_7(&mut fight, &g, &table, c1).contains(&ServerMessage::ActionRefused));
+        assert!(!cast_7(&mut fight, &g, &table, far).contains(&ServerMessage::ActionRefused));
+        assert_eq!(cast_7(&mut fight, &g, &table, c1), vec![ServerMessage::ActionRefused], "two per turn");
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        let far = along(&g, fight.cell_of(1), 3, 1);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].ap = 9;
+        let table = launch_table((1, 3), 0, "0:0:1:0:0");
+        assert!(!cast_7(&mut fight, &g, &table, c1).contains(&ServerMessage::ActionRefused));
+        assert_eq!(cast_7(&mut fight, &g, &table, c1), vec![ServerMessage::ActionRefused], "one per target");
+        assert!(!cast_7(&mut fight, &g, &table, far).contains(&ServerMessage::ActionRefused), "another target");
+    }
+
+    /// The monster of the test fight with the damage spells 7 and 8 (AP 2) and the table of their launch fields.
+    fn monster_with_two_spells(launch: &str) -> (Grid, Fight, SpellTable) {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("7:1:2:1:1:0:100,4,4\n8:1:2:1:1:0:100,3,3\n").unwrap();
+        let table = table.with_targets(launch).unwrap();
+        let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        m.spells = vec![(7, 1), (8, 1)];
+        m.ap = 6;
+        (g, fight, table)
+    }
+
+    #[test]
+    fn a_monster_skips_a_spell_on_its_wait_and_takes_the_next_one() {
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:0:2:0\n");
+        let hero_cell = fight.cell_of(1);
+        assert_eq!(fight.monster_spell(&table, MONSTER, hero_cell).map(|c| c.spell), Some(7));
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 2);
+        assert_eq!(fight.monster_spell(&table, MONSTER, hero_cell).map(|c| c.spell), Some(8));
+    }
+
+    #[test]
+    fn a_monster_respects_the_limit_per_turn_and_per_target() {
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:1:0:0:0\n8:1:-:-:0:0:0:1:0:0\n");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 0);
+        assert_eq!(fight.monster_spell(&table, MONSTER, hero_cell).map(|c| c.spell), Some(8), "one per turn");
+        let (g, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:1:0:0\n");
+        let other = g.neighbor(hero_cell, 1, true);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 0);
+        assert_eq!(fight.monster_spell(&table, MONSTER, hero_cell).map(|c| c.spell), Some(8), "one per target");
+        assert_eq!(fight.monster_spell(&table, MONSTER, other).map(|c| c.spell), Some(7), "another cell is fine");
+    }
+
+    #[test]
+    fn a_monster_reaches_with_its_range_stat_when_the_level_allows_it() {
+        let (_, mut fight, table) = monster_with_two_spells("7:1:-:-:0:0:0:0:0:1\n");
+        let hero_cell = fight.cell_of(1);
+        let range = |fight: &Fight| fight.monster_spell(&table, MONSTER, hero_cell).map(|c| c.range);
+        assert_eq!(range(&fight), Some(1..=1), "the level's range without the stat");
+        fight.add_buff(MONSTER, MONSTER, 117, 2, 2, 900);
+        assert_eq!(range(&fight), Some(1..=3), "the range stat of 2 adds to the maximum");
+    }
+
+    #[test]
+    fn a_monster_cast_is_recorded_against_the_fighter_on_the_cell() {
+        let (_, mut fight, _) = monster_with_two_spells("");
+        let hero_cell = fight.cell_of(1);
+        fight.record_monster_cast(MONSTER, 7, hero_cell, 3);
+        assert_eq!(fight.launches(MONSTER, 7), vec![Launch { spell: 7, target: Some(1), cooldown: 3 }]);
+    }
+
     #[test]
     fn a_spell_costs_ap_hits_a_monster_and_a_fight_without_monsters_is_won() {
         let (g, mut fight) = started();
@@ -2785,7 +3249,7 @@ mod tests {
         fight.fighters[0].ap = 2;
         assert_eq!(
             fight.cast(1, &g, 7, c1, &SpellTable::default(), &[]),
-            vec![ServerMessage::ActionRefused],
+            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused],
             "not enough AP"
         );
         assert_eq!(life_of(&fight, MONSTER), 50);
@@ -3036,10 +3500,17 @@ mod tests {
         let far = g.neighbor(g.neighbor(200, 3, true), 3, true);
         assert!(g.distance(200, far) > 1, "the cell must be out of range");
         set_cell(&mut fight, MONSTER, far);
-        assert_eq!(fight.cast(1, &g, 7, far, &table, &known), vec![ServerMessage::ActionRefused], "out of range");
+        let distance = g.distance(200, far);
+        let out_of_range = vec![
+            ServerMessage::Info { code: "1171".into(), params: Some(format!("1~1~{distance}")) },
+            ServerMessage::ActionRefused,
+        ];
+        assert_eq!(fight.cast(1, &g, 7, far, &table, &known), out_of_range, "out of range");
         set_cell(&mut fight, MONSTER, c1);
         fight.fighters[0].ap = 2;
-        assert_eq!(fight.cast(1, &g, 7, c1, &table, &known), vec![ServerMessage::ActionRefused], "not enough AP");
+        let no_ap =
+            vec![ServerMessage::Info { code: "1170".into(), params: Some("2~3".into()) }, ServerMessage::ActionRefused];
+        assert_eq!(fight.cast(1, &g, 7, c1, &table, &known), no_ap, "not enough AP");
         assert_eq!(life_of(&fight, MONSTER), 50);
     }
 
@@ -3831,6 +4302,53 @@ mod tests {
         let buff = FightAction::Buff { effect: 157, caster: 1, target: MONSTER, value: 10, turns: 2 };
         assert!(out.contains(&game(Some(1), buff)));
         assert_eq!(fight.total_stats(MONSTER).effect(formulas::id::STRENGTH), -10);
+    }
+
+    #[test]
+    fn a_cast_records_its_target_and_its_wait() {
+        let (_, mut fight) = started();
+        fight.record_launch(1, 7, Some(MONSTER), 2);
+        fight.record_launch(1, 7, None, 0);
+        assert_eq!(
+            fight.launches(1, 7),
+            vec![
+                Launch { spell: 7, target: Some(MONSTER), cooldown: 2 },
+                Launch { spell: 7, target: None, cooldown: 0 },
+            ]
+        );
+        assert!(fight.launches(1, 8).is_empty() && fight.launches(MONSTER, 7).is_empty());
+        assert!(fight.on_cooldown(1, 7) && !fight.on_cooldown(1, 8));
+    }
+
+    #[test]
+    fn a_wait_of_two_blocks_the_next_turn_and_goes_at_the_end_of_it() {
+        let (_, mut fight) = started();
+        fight.record_launch(1, 7, Some(MONSTER), 2);
+        fight.end_turn_buffs(1);
+        assert_eq!(fight.launches(1, 7)[0].cooldown, 1);
+        assert!(fight.on_cooldown(1, 7), "still waiting at the caster's next turn");
+        fight.end_turn_buffs(1);
+        assert!(fight.launches(1, 7).is_empty() && !fight.on_cooldown(1, 7));
+    }
+
+    #[test]
+    fn a_wait_of_zero_is_forgotten_at_the_end_of_the_casters_turn() {
+        let (_, mut fight) = started();
+        fight.record_launch(1, 7, None, 0);
+        assert!(!fight.on_cooldown(1, 7), "no wait, so it can be cast again in the same turn");
+        assert_eq!(fight.launches(1, 7).len(), 1, "the per-turn count still sees it this turn");
+        fight.end_turn_buffs(1);
+        assert!(fight.launches(1, 7).is_empty());
+    }
+
+    #[test]
+    fn the_count_down_touches_only_the_turn_owner_records() {
+        let (_, mut fight) = started();
+        fight.record_launch(1, 7, None, 1);
+        fight.record_launch(MONSTER, 9, None, 3);
+        fight.end_turn_buffs(MONSTER);
+        assert_eq!(fight.launches(MONSTER, 9)[0].cooldown, 2);
+        assert_eq!(fight.launches(1, 7)[0].cooldown, 1);
     }
 
     #[test]

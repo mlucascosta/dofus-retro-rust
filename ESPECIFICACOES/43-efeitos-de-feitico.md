@@ -483,3 +483,111 @@ Testes em `fight.rs`:
 - `target_zero_hits_an_ally_standing_in_the_area` (alvo 0 atinge a invocação aliada e o inimigo na área);
 - os testes com regra inventada foram adaptados (dizem isso no nome): uma célula vazia no alcance já é alvo válido;
   a cura num monstro com alvo 4 não o cura; a mistura de teletransporte com dano não é recusada.
+
+## Regras de lançamento — volta 1 de 25/11, noite (leitor dos campos novos)
+
+Fonte: a referência (`Fight.canCastSpell1`, `Fight.canLaunchSpell`, `Fighter.refreshLaunchedSort`) e o gerador da sala
+suja, que passa a escrever a linha de `feiticos-alvos.txt` com dez campos:
+`spell:level:area:targets:line:empty:per_turn:per_target:cooldown:modifiable_range`.
+
+Campos novos de cada nível (`SpellLevel`):
+
+- `line_only` (`line`): 1 = o feitiço só lança em linha reta;
+- `needs_empty` (`empty`): 1 = pede célula vazia; o valor é guardado, mas a checagem de lançamento não o usa;
+- `per_turn`: vezes por turno que o lançador pode lançar o feitiço (0 = sem limite);
+- `per_target`: vezes por turno sobre o mesmo alvo (0 = sem limite);
+- `cooldown`: turnos até poder lançar de novo (0 = sem espera);
+- `modifiable_range` (`modifiable_range`): 1 = o alcance do lançador (efeito 117) soma ao alcance máximo.
+
+Regras de leitura:
+
+- uma linha tem 4 campos (formato antigo: `spell:level:area:targets`, os seis novos ficam 0/falso) ou 10 campos;
+  qualquer outro número é recusado com o número da linha;
+- os campos novos são números: `line`, `empty` e `modifiable_range` só aceitam 0 ou 1; `per_turn`, `per_target` e
+  `cooldown` aceitam inteiros não negativos;
+- um nível que não está em `feiticos.txt` continua recusado.
+
+Fora desta volta: a checagem de lançamento (volta 3) e a registro de lançamentos (volta 2).
+
+Testes (em `spells.rs`): um nível de 10 campos lê os seis valores; um de 4 campos fica com eles zerados; campo binário
+com outro valor, campo de 10 campos com número errado e número negativo são recusados com a linha.
+
+## Regras de lançamento — volta 2 de 25/11, noite (registro de lançamentos)
+
+Fonte: `Fighter.refreshLaunchedSort` e a lista de lançamentos de cada lutador da referência. Cada lançamento bem-sucedido
+de um lutador (personagem ou monstro) vira um registro com: o feitiço, o alvo (o lutador vivo na célula alvo, ou nenhum)
+e a espera do nível (`cooldown`).
+
+Regras deste volta:
+
+- `Fight::cast` grava o registro depois de pagar o PA e antes de aplicar os efeitos; a espera do registro é a do nível;
+- a contagem regressiva é feita uma vez por turno do lutador, no fim do turno, junto com `end_turn_buffs`: cada registro
+  do lutador perde 1, e os que chegam a 0 ou menos saem da lista. Assim um registro com espera 2 bloqueia o próximo turno
+  do lançador e some no fim dele; com espera 0 some no fim do próprio turno;
+- consultas (usadas pela checagem da volta 3 e pela IA da volta 4): quantos registros de um feitiço tem o lançador
+  (`per_turn`), quantos desses são no mesmo alvo (`per_target`), e se algum ainda tem espera acima de 0 (`cooldown`).
+
+Mudanças no código (`fight.rs`): campo `launched` em `Fighter` (lista de `Launch`), gravação em `Fight::cast`, contagem
+em `end_turn_buffs`, consultas `Fight::launches`, `Fight::on_cooldown`.
+
+Testes: um lançamento grava o alvo e a espera; a espera 2 bloqueia o próximo turno e sai no fim dele; espera 0 sai no fim
+do turno do lançador e não bloqueia; o alvo vazio grava nenhum; a contagem não mexe nos registros de outro lutador.
+
+## Regras de lançamento — volta 3 de 25/11, noite (checagem do personagem)
+
+Fonte: `Fight.canCastSpell1`, na ordem da referência. Ficam de fora os itens 2 (armadilhas) e 3 (estados), que não
+existem aqui. A ordem e o que cada recusa manda ao cliente:
+
+1. não é o turno do personagem: recusa sem mensagem;
+4. PA do turno menor que o custo: `Im1170;<PA do turno>~<custo>`;
+5. a célula alvo não existe no mapa: `Im1172`;
+6. feitiço com `line` 1 e alvo fora de uma das quatro diagonais a partir da célula do lançador (qualquer distância):
+   `Im1173`;
+7. feitiço 67: sem visão da célula vizinha do lançador, na direção do alvo, até o alvo: `Im1174`;
+8. feitiço que pede visão: a visão da célula do lançador até o alvo tem de passar, e nenhum lutador vivo pode estar numa
+   célula do meio (o de `Formulas.checkLos`; o lançador e o alvo não contam): `Im1174`;
+9. alcance: a distância da célula do lançador tem de ficar entre o mínimo e o máximo do nível. Máximo: o do nível; se
+   `modifiable_range` é 1, soma-se o efeito 117 do lançador (com os buffs) e, se ficar abaixo do mínimo, vira mínimo + 1;
+   por fim, abaixo do mínimo vira o mínimo. Fora do alcance: `Im1171;<mínimo>~<máximo>~<distância>`;
+10. o lançador tem um registro do feitiço com espera acima de 0: recusa sem mensagem;
+11. `per_turn` > 0 e o lançador já tem `per_turn` registros do feitiço: recusa sem mensagem;
+12. `per_target` > 0, há um lutador vivo na célula alvo e o lançador já tem `per_target` registros do feitiço nele:
+    recusa sem mensagem.
+
+Decisão desta volta: a recusa com `Im` manda a mensagem e, logo depois, a recusa de ação (`ActionRefused`) que as outras
+recusas já mandam, para o cliente destravar a ação; isso não foi conferido na referência e fica nas pendências.
+
+Pendência: o feitiço 67 usa a direção "do alvo" a partir do lançador. Só há direção quando o alvo está numa diagonal
+(`sight::straight_direction`); sem linha reta, esta volta não faz a checagem de 67 e a regra da direção fica pendente
+(não conferida na referência).
+
+Mudanças (`fight.rs`): `Fight::cast` passa a fazer estas checagens e a gravar o registro (volta 2) depois do PA. Antes,
+as recusas eram todas silenciosas e a de alcance não tinha a regra do máximo com o efeito 117. Recusas que a referência
+não tem saem (a regra de "um feitiço de dano só num inimigo" já tinha saído na volta 3 de 25/11).
+
+Testes: uma recusa por caso (turno, PA, célula, linha, 67, visão, alcance, espera, por turno, por alvo) e a mensagem de
+cada uma das quatro com `Im` (1170, 1171, 1172, 1173, 1174); um lançamento que passa grava o registro.
+
+## Regras de lançamento — volta 4 de 25/11, noite (checagem dos monstros)
+
+Fonte: `Fight.canLaunchSpell`, a versão curta: PA, espera, limite por turno e limite por alvo (no lutador da célula
+alvo). Ao escolher de onde lançar, vale também o alcance e a visão da volta 3 (com `modifiable_range` e o efeito 117 do
+lançador; visão de `line_of_sight` a partir da célula escolhida, com lutadores no meio bloqueando).
+
+Mudanças:
+
+- `Fight::monster_may_launch` (PA, espera, por turno, por alvo) e `Fight::reach_ok` (alcance e visão a partir de uma
+  célula) são usados por **todas** as escolhas de feitiço da IA: a do dano (`monster_spell` e a `monster_turn`), a
+  de curas (`monster_heal`, `best_heal`), a de buffs (`monster_buff`), a de invocações (`summon_step`), a de
+  `cast_without_moving` e a do Lapino (`lapino_buff`, `reaches_from`). Um feitiço que falha sai da escolha; a IA segue
+  com o próximo.
+- Todo lançamento de monstro grava o registro (volta 2): dano, cura, buff e invocação. O alvo do registro é o lutador
+  vivo na célula do lançamento, e a espera é a do nível do próprio monstro.
+- Pendência: a checagem de linha das diagonais (`line`, `Im1173`) não entra na IA, porque o `canLaunchSpell` que temos
+  para ler não a lista; um monstro pode escolher um feitiço de linha fora da diagonal. Ver se a referência a aplica
+  na escolha da célula.
+- Pendência: a invocação usa a própria célula do monstro como alvo do limite por alvo (a célula da invocação não está
+  na escolha); fica sem limite por alvo.
+
+Testes: uma escolha que falha pela espera não é lançada e a IA escolhe outro feitiço; o limite por turno de um monstro;
+o alcance de feitiço com `modifiable_range` na IA; um lançamento de monstro grava o registro.
