@@ -136,9 +136,89 @@ passa por uma casa de alcance; aqui o recuo simplesmente para quando não há vi
 **Testes:** `a_monster_too_close_for_its_spell_steps_back_and_then_casts_it` (fight-level: o monstro colado ao herói
 recua a distância 2 e lança; o herói perde só os 4 do feitiço, sem golpe corpo a corpo).
 
+## 8. A fase 3 da IA 2 é o ataque sem andar de qualquer alcance (`AttackFighterMind`, volta 8)
+
+Leitura de 25/11 de `util/newia/. A dúvida da seção 6 fica resolvida: a fase 3 **não** é só o
+ataque adjacente.
+
+- Alvos: os inimigos vivos, ordenados pelo tamanho do caminho até eles (menor primeiro).
+- Prioridade alta, para cada alvo e feitiço de dano: se o feitiço alcança o alvo **de onde o monstro está** (alcance do
+  feitiço, e a linha quando é o caso), ele entra como ação de alta prioridade. Não anda.
+- Prioridade baixa (só se não houve alta): andar até um lugar de onde o feitiço alcance e atacar. É a fase 5 da IA 2.
+- Os feitiços de teletransporte (efeito 4) e de linha (efeito 6) têm regras próprias; não os portamos.
+
+**O que muda para nós (volta 8):** na IA 2, o ataque sem andar passa a valer para qualquer inimigo ao alcance, não só
+para o adjacente, e vem **antes** da cura (fase 3 antes da fase 4), como na referência. A IA 1 continua só com
+adjacentes, porque a leitura dela (seção 2) é esta.
+
+**Nosso:** o alvo é o inimigo ao alcance mais próximo (distância de grade, depois o menor número), no lugar do caminho
+mais curto; o feitiço é o primeiro da lista do grau que cabe no alcance e no PA, como já era. A linha de visão continua
+de fora (nosso `Chosen` não tem o dado).
+
+**Nota:** a jogada sem andar a alcance já existia no caminho geral de `monster_turn` (depois da cura). A mudança é só de
+ordem para a IA 2 e de alcance para o ataque antes da cura.
+
+## 9. O passo de invocação (volta 9)
+
+- **IA 1 não invoca.** Lida de `type/ (25/11): as fases são buff (`BuffFighterMind`), ataque aleatório
+  (`RandomAttackFighterMind`) e andar até o mais próximo. Não há passo de invocação; por isso a IA 1 não ganha nada.
+- **IA 2 invoca primeiro** (`InvocationFighterMind`, antes do buff): só se o número de invocações vivas é menor que o
+  total da característica 182. Alvos: inimigos, pelo caminho mais curto. Feitiço de invocação que alcança uma casa
+  livre: se o alcance máximo é 1 ou menos, a casa é vizinha do próprio monstro; senão, vizinha do alvo.
+
+**O que é nosso:**
+- `Fight::summon_step` (IA 2): usa o primeiro feitiço do grau com efeito 181 que cabe no PA e tem casa livre; a casa é
+  vizinha do monstro (alcance até 1) ou vizinha do inimigo mais perto. O efeito 181 é o `summon_effect` que já existia;
+  o gasto de PA e a mensagem do lançamento só saem se a invocação saiu de fato.
+- Uma invocação por turno; depois a IA 2 segue com buff, ataque e cura no mesmo turno. A referência repete a fase 1
+  enquanto couber (o laço de passos não está portado).
+- O limite de invocações é o nosso `summon_limit` (um, mais o que os buffs de 182 somarem). **Dúvida:** a referência
+  compara com o total da característica 182 do monstro; não sabemos se o valor base de um monstro é zero (então nunca
+  invocaria sem buff) ou se o nosso um é o certo para o grau. Ficou o nosso, a confirmar.
+
+**Testes:** `ia_2_summons_next_to_the_nearest_foe_once_while_it_has_room_and_ia_1_does_not` (fight-level: a
+invocação aparece vizinha do herói, não surge segunda enquanto a primeira vive, e a IA 1 não invoca).
+
+**Ficou de fora:** os chefes e os feitiços de invocação de classe (`invoctantaIfPossible`, estados 35 a 38 com os
+monstros 424, 1091 e 1092): dependem de estado de luta que ainda não existe.
+
+## 10. A IA 3 (leitura de 25/11, volta 10)
+
+Lida de `type/: seis fases em laço, com a mesma ordem da IA 2 nas cinco primeiras:
+1. invocação (`InvocationFighterMind`); 2. buff; 3. ataque de alta prioridade, sem andar; 4. cura; 5. ataque (alta
+prioridade, senão andar e atacar). Até aqui, a IA 3 é a IA 2.
+6. **Sexta fase, não portada:** sem alvo ao alcance, a IA 3 tenta buff de inimigo e armadilha (não portados) e depois
+   afasta-se do inimigo mais próximo com `Function.moveFarIfPossible` (não localizado na leitura desta volta; o
+    tem 2035 linhas e as janelas lidas não o mostraram).
+
+**Nosso (volta 10):** a IA 3 usa a cadeia da IA 2 (invocação, buff, ataque sem andar, cura, andar até o alcance) e
+não tem a fase 6: quando não há o que atacar, ela se comporta como antes (anda até o alcance, como a IA 2). Isso é a
+diferença que fica de fora. Teste: `ia_2_and_ia_3_attack_a_foe_in_reach_before_they_heal_an_ally` e o teste de invocação
+cobrem a IA 3 nas mesmas decisões.
+
+## 11. As IAs de invocação (item 5, volta 11): bloqueado, lido em parte
+
+- **`Blocker` (clone):** lido. Ordem: achar o inimigo mais próximo; andar ao lado dele (`moveNearIfPossible`) ou andar
+  em volta (`moveautourIfPossible`); depois lançar o melhor feitiço de dano (`getBestSpellForTargetDopeul`) e repetir.
+  **Bloqueado:** (a) nossas lutas não têm clones (nenhum lutador de clone no modelo), então não há quem use a IA;
+  (b) `moveNearIfPossible` e `moveautourIfPossible` não foram localizados em .
+- **`Lapino` (IA 102):** lido. Ordem: achar o aliado mais próximo que não é invocação (`getNearestFriendNoInvok`);
+  sem aliado, anda para longe (`moveFarIfPossible`); com aliado, buff, depois cura (`HealIfPossible`, com o limite 95);
+  a classe base é `AbstractNeedSpell`. **Bloqueado:** `getNearestFriendNoInvok`, `HealIfPossible`, `moveFarIfPossible`
+  e `AbstractNeedSpell` não foram localizados.
+- **`Chafer` (IA 100) e `Tonneau` (IA 107):** não lidos nesta volta.
+- Os números 100, 102 e 107 vêm da tabela `monstros.txt`, que não está neste repositório (carregada de fora), então não
+  dá para contar aqui quais monstros as usam.
+- **Localização:** `moveFarIfPossible` (também usado na fase 6 da IA 3, seção 10) é o que destrava mais coisas. Não está
+  nas janelas 0-160, 160-240 (não lida), 1380-1420, 1500-1880, 1880-2035. Próximo passo: ler  nas
+  janelas 240-1380 e 1420-1500, de 80 em 80 linhas, procurando `moveFarIfPossible`, `moveNearIfPossible`,
+  `moveautourIfPossible`, `HealIfPossible` e `getNearestFriendNoInvok`.
+
 ## Para a próxima rodada
 
-- Ponto de parada (volta 7): recuo do alcance mínimo feito (`Fight::retreat`). Próximo passo: item 2 (`AttackFighterMind`,
-  confirmar a fase 3 da IA 2), depois a IA 1 e a IA 2 com o passo de invocação (`summon_effect`). Antes, decidir como
+- Ponto de parada (volta 11): item 5 bloqueado (seção 11): `Blocker` e `Lapino` lidos, faltam os auxiliares de 
+  (`moveFarIfPossible` e outros). Próximo passo: localizar os auxiliares (seção 11) e a fase 6 da IA 3 (seção 10).
+  Antes, volta 9: recuo do alcance mínimo (volta 7), fase 3 da IA 2 sem andar (volta 8) e a invocação da IA 2
+  (volta 9; a IA 1 não invoca). Próximo passo: item 4, a IA 3 (`type/). Dúvida aberta: o limite de invocações (seção 9). Antes, decidir como
   deduzir o tipo do feitiço ou pedir o campo ao gerador da ferramentas externas.
 

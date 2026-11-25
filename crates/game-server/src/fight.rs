@@ -1597,24 +1597,92 @@ impl Fight {
     /// IA 1, second decision of a monster's turn (spec 44 §2): a damage spell on an adjacent enemy, without walking.
     /// Ours: the enemies are taken by id, and the first one with a damage spell in reach that the AP pays is hit; the
     /// allies are never hit in this volta (the reference's friend mode is not ported yet). True when it cast.
-    fn adjacent_cast(
+    /// IA 2, first decision of a monster's turn (`InvocationFighterMind`, spec 44 §9): while it has room for another
+    /// summon, it summons with its first summon spell that can be cast on a free cell. The cell is next to the monster
+    /// when the spell reaches one cell only, else next to a foe, the nearest foe first. Ours: one summon per turn, and the
+    /// turn goes on with the buff and the attacks; the room is `summon_limit`, our rule.
+    fn summon_step(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return };
+        let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
+        let alive = self.fighters.iter().filter(|f| f.summoner == Some(id) && f.life > 0).count() as i64;
+        if alive >= self.summon_limit(id) {
+            return;
+        }
+        let mut foes: Vec<(i32, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team != team && f.life > 0)
+            .map(|f| (grid.distance(my_cell, f.cell), f.cell))
+            .collect();
+        foes.sort();
+        let occupied = self.occupied(id, id);
+        for &(spell, level) in &spells {
+            let Some(l) = table.level(spell, level) else { continue };
+            let Some(effect) = l.effects.iter().find(|e| e.id == spells::SUMMON_EFFECT).cloned() else { continue };
+            if l.ap > ap {
+                continue;
+            }
+            let anchors: Vec<i32> =
+                if l.max_range <= 1 { vec![my_cell] } else { foes.iter().map(|&(_, c)| c).collect() };
+            let mut cell = None;
+            'search: for anchor in anchors {
+                for d in 0..8u8 {
+                    let c = grid.neighbor(anchor, d, true);
+                    let reach = (l.min_range..=l.max_range).contains(&grid.distance(my_cell, c));
+                    if c >= 0 && c != my_cell && grid.walkable(c, true) && !occupied.contains(&c) && reach {
+                        cell = Some(c);
+                        break 'search;
+                    }
+                }
+            }
+            let Some(cell) = cell else { continue };
+            let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+            let summoned = self.summon_effect(id, &effect, cell, seed);
+            if summoned.is_empty() {
+                continue;
+            }
+            if let Some(f) = self.fighter_mut(id) {
+                f.ap -= l.ap;
+            }
+            out.push(game(
+                Some(n),
+                FightAction::SpellCast {
+                    caster: id,
+                    spell,
+                    cell: CellId(cell as u16),
+                    animation: 0,
+                    level,
+                    critical: false,
+                },
+            ));
+            out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+            out.extend(summoned);
+            return;
+        }
+    }
+
+    /// A damage spell cast from where the monster stands, without walking. `ranged` false (IA 1): only the adjacent
+    /// foes. `ranged` true (IA 2, `AttackFighterMind` high priority): any foe the spell reaches, the nearest first, ties
+    /// by id (ours: the reference orders by path length).
+    fn cast_without_moving(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
         id: i64,
         n: u32,
         out: &mut Vec<ServerMessage>,
+        ranged: bool,
     ) -> bool {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
         let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
-        let mut foes: Vec<(i64, i32)> = self
+        let mut foes: Vec<(i32, i64, i32)> = self
             .fighters
             .iter()
-            .filter(|f| f.team != team && f.life > 0 && adjacent(grid, my_cell, f.cell))
-            .map(|f| (f.id, f.cell))
+            .filter(|f| f.team != team && f.life > 0 && (ranged || adjacent(grid, my_cell, f.cell)))
+            .map(|f| (grid.distance(my_cell, f.cell), f.id, f.cell))
             .collect();
         foes.sort();
-        for (foe, cell) in foes {
+        for (_, foe, cell) in foes {
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
                 let Some(damage) = l.damage() else { continue };
@@ -1705,18 +1773,23 @@ impl Fight {
     fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
         let ia = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ia);
-        let me = if ia == 1 || ia == 2 {
+        // IA 2 and IA 3 share the chain of phases (spec 44 §10); IA 3's move-away phase is not ported.
+        let chain = ia == 2 || ia == 3;
+        let me = if ia == 1 || chain {
             self.nearest_foe(grid, id).unwrap_or_else(|| self.foe_of(id))
         } else {
             self.foe_of(id)
         };
         out.push(ServerMessage::ActionStarted(id));
         let target = self.cell_of(me);
-        if ia == 1 || ia == 2 {
+        if chain {
+            self.summon_step(grid, table, id, n, out);
+        }
+        if ia == 1 || chain {
             self.monster_buff(grid, table, id, n, out);
         }
-        let mut done = (ia == 1 || ia == 2) && self.adjacent_cast(grid, table, id, n, out);
-        if !done && ia == 2 {
+        let mut done = (ia == 1 || chain) && self.cast_without_moving(grid, table, id, n, out, chain);
+        if !done && chain {
             done = self.monster_heal(grid, table, id, n, out);
         }
         if !done {
@@ -2302,6 +2375,72 @@ mod tests {
         };
         assert_eq!(run(2), 30, "the hurt ally is healed by 10");
         assert_eq!(run(1), 20, "IA 1 does not heal");
+    }
+
+    #[test]
+    fn ia_2_and_ia_3_attack_a_foe_in_reach_before_they_heal_an_ally() {
+        for ia in [2u8, 3] {
+            // Spell 7 hits for 4 from 2 to 3 cells; spell 12 heals for 10 from 1 to 3 cells. Each costs 3 AP and the monster
+            // has 3: only one of them can be cast this turn.
+            let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n12:1:3:1:3:0:108,10,10\n").unwrap();
+            let (g, mut fight) = started();
+            let stand = cells().into_iter().find(|&c| g.distance(200, c) == 2).unwrap();
+            set_cell(&mut fight, MONSTER, stand);
+            // The other monster is the hurt ally: out of the character's reach and without MP, so it does nothing.
+            let ally = FIRST_MONSTER_ID - 1;
+            let beside = cells().into_iter().find(|&c| g.distance(stand, c) == 1 && g.distance(200, c) >= 2).unwrap();
+            set_cell(&mut fight, ally, beside);
+            set_life(&mut fight, ally, 20);
+            fight.fighters.iter_mut().find(|f| f.id == ally).unwrap().mp = 0;
+            let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+            monster.ia = ia;
+            monster.spells = vec![(7, 1), (12, 1)];
+            monster.ap = 3;
+            fight.pass(1, &g, &table);
+            assert_eq!(life_of(&fight, 1), 46, "the attack in reach is cast first, and only it hits");
+            assert_eq!(life_of(&fight, ally), 20, "the heal waits: the monster has AP for one spell");
+            assert_eq!(fight.cell_of(MONSTER), stand, "it cast without walking");
+        }
+    }
+
+    /// A monster of the test fight with the summon spell `9` (effect 181 of monster 39 or 40, grade 1 or 2, one AP,
+    /// reach 0 to 30) and the AI `ia`; the summon sheets are the test sheet.
+    fn summoning_monster(fight: &mut Fight, ia: u8) -> SpellTable {
+        let sheet = members()[0].2.clone();
+        let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone()), ((40, 2), sheet)].into_iter().collect();
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.ia = ia;
+        f.spells = vec![(9, 1)];
+        let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
+        fight.summon_sheets = sheets;
+        table
+    }
+
+    #[test]
+    fn ia_2_summons_next_to_the_nearest_foe_once_while_it_has_room_and_ia_1_does_not() {
+        let run = |ia: u8| {
+            let (g, mut fight) = started();
+            let table = summoning_monster(&mut fight, ia);
+            let stand = cells().into_iter().find(|&c| g.distance(200, c) == 4).unwrap();
+            set_cell(&mut fight, MONSTER, stand);
+            let ally = FIRST_MONSTER_ID - 1;
+            fight.fighters.iter_mut().find(|f| f.id == ally).unwrap().mp = 0;
+            set_cell(&mut fight, ally, cells().into_iter().find(|&c| g.distance(200, c) == 9).unwrap());
+            fight.pass(1, &g, &table);
+            let summons: Vec<(i64, i32)> =
+                fight.fighters.iter().filter(|f| f.summoner == Some(MONSTER)).map(|f| (f.id, f.cell)).collect();
+            (g, fight, table, summons)
+        };
+        let (g, mut fight, table, summons) = run(2);
+        assert_eq!(summons.len(), 1, "IA 2 summons one");
+        assert_eq!(g.distance(summons[0].1, 200), 1, "the summon stands next to the character, the nearest foe");
+        // with its summon alive, the next turn makes no second one
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters.iter().filter(|f| f.summoner == Some(MONSTER)).count(), 1, "room is full");
+        let (_, _, _, summons) = run(3);
+        assert_eq!(summons.len(), 1, "IA 3 summons as IA 2 does");
+        let (_, _, _, summons) = run(1);
+        assert!(summons.is_empty(), "IA 1 has no summon step");
     }
 
     #[test]
