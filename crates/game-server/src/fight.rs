@@ -1549,6 +1549,19 @@ impl Fight {
             .map(|f| f.id)
     }
 
+    /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (`getNearestFriendNoInvok`,
+    /// spec 44 §13). Ours: a summon is a fighter with a summoner; ties go to the smaller id, as in `nearest_foe`.
+    #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
+    fn nearest_friend_no_summon(&self, grid: &Grid, id: i64) -> Option<i64> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (team, cell) = (me.team, me.cell);
+        self.fighters
+            .iter()
+            .filter(|f| f.id != id && f.team == team && f.life > 0 && f.summoner.is_none())
+            .min_by_key(|f| (grid.distance(cell, f.cell), f.id))
+            .map(|f| f.id)
+    }
+
     /// IA 2, heal decision (spec 44 §6): a heal spell on the nearest living ally that is hurt, the monster itself
     /// included, when the spell's range holds the distance and the AP pays it. Ours: a heal is a spell with the heal
     /// effect (108); the ally's life must be below its maximum. True when it healed.
@@ -1569,29 +1582,116 @@ impl Fight {
                 if !heals || l.ap > ap || !(l.min_range..=l.max_range).contains(&distance) {
                     continue;
                 }
-                if let Some(f) = self.fighter_mut(id) {
-                    f.ap -= l.ap;
-                }
-                out.push(game(
-                    Some(n),
-                    FightAction::SpellCast {
-                        caster: id,
-                        spell,
-                        cell: CellId(cell as u16),
-                        animation: 0,
-                        level,
-                        critical: false,
-                    },
-                ));
-                let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-                for e in &l.effects {
-                    out.extend(self.apply_effect(grid, id, ally, cell, e, spell, seed, n));
-                }
-                out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                self.cast_heal(grid, id, ally, cell, (spell, level, l.ap), &l.effects, n, out);
                 return true;
             }
         }
         false
+    }
+
+    /// Casts the heal `(spell, level, ap)` of fighter `id` on `target` at `cell`: the cast, its effects and the AP paid.
+    /// Shared by the IA 2 heal and by `heal_if_possible` (spec 44 §15).
+    #[allow(clippy::too_many_arguments)]
+    fn cast_heal(
+        &mut self,
+        grid: &Grid,
+        id: i64,
+        target: i64,
+        cell: i32,
+        (spell, level, ap): (u32, u8, i64),
+        effects: &[spells::Effect],
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) {
+        if let Some(f) = self.fighter_mut(id) {
+            f.ap -= ap;
+        }
+        out.push(game(
+            Some(n),
+            FightAction::SpellCast {
+                caster: id,
+                spell,
+                cell: CellId(cell as u16),
+                animation: 0,
+                level,
+                critical: false,
+            },
+        ));
+        let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+        for e in effects {
+            out.extend(self.apply_effect(grid, id, target, cell, e, spell, seed, n));
+        }
+        out.push(game(Some(n), FightAction::Ap { target: id, delta: -ap }));
+    }
+
+    /// The best heal spell of fighter `me` for a target at `cell`: a spell whose effects are all heals (effect 108, the
+    /// reference's `calculInfluenceHeal`), that its AP pays and whose range holds the distance. Its influence is 100 per
+    /// middle value of the heal (ours: the mean of min and max). The first of the best ones wins, as in the reference.
+    fn best_heal(&self, grid: &Grid, table: &SpellTable, me: &Fighter, cell: i32) -> Option<(u32, u8)> {
+        let distance = grid.distance(me.cell, cell);
+        let mut best: Option<((u32, u8), i64)> = None;
+        for &(spell, level) in &me.spells {
+            let Some(l) = table.level(spell, level) else { continue };
+            if l.ap > me.ap || !(l.min_range..=l.max_range).contains(&distance) {
+                continue;
+            }
+            let influence = heal_influence(&l.effects);
+            if influence > 0 && best.is_none_or(|(_, b)| influence > b) {
+                best = Some(((spell, level), influence));
+            }
+        }
+        best.map(|(s, _)| s)
+    }
+
+    /// IA 2 and Lapino, the heal of `HealIfPossible` (spec 44 §15). With `auto_self`, the fighter heals itself when its
+    /// life share is under `limit` and under 95 percent. Otherwise it heals the living ally with the lowest share under
+    /// `limit` and under 95 that a heal spell reaches (the next one must be lower than the last one chosen, as in the
+    /// reference). Ours: the spell is the best one of `best_heal`. True when it healed (the reference returns 0 then).
+    #[allow(dead_code, clippy::too_many_arguments)] // the first caller is the Lapino IA (spec 44 §15); the tests use it now
+    fn heal_if_possible(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        auto_self: bool,
+        limit: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id).cloned() else { return false };
+        if me.life <= 0 || me.max_life <= 0 {
+            return false;
+        }
+        let share = |f: &Fighter| f.life * 100 / f.max_life;
+        let (target, cell, heal) = if auto_self {
+            let s = share(&me);
+            if s >= limit || s >= 95 {
+                return false;
+            }
+            let Some(heal) = self.best_heal(grid, table, &me, me.cell) else { return false };
+            (id, me.cell, heal)
+        } else {
+            let mut low = limit;
+            let mut chosen = None;
+            let mut allies: Vec<&Fighter> =
+                self.fighters.iter().filter(|f| f.team == me.team && f.id != id && f.life > 0).collect();
+            allies.sort_by_key(|f| f.id);
+            for ally in allies {
+                let s = share(ally);
+                if s >= low || s >= 95 {
+                    continue;
+                }
+                if let Some(heal) = self.best_heal(grid, table, &me, ally.cell) {
+                    low = s;
+                    chosen = Some((ally.id, ally.cell, heal));
+                }
+            }
+            let Some(chosen) = chosen else { return false };
+            chosen
+        };
+        let Some(l) = table.level(heal.0, heal.1) else { return false };
+        self.cast_heal(grid, id, target, cell, (heal.0, heal.1, l.ap), &l.effects, n, out);
+        true
     }
 
     /// IA 1, second decision of a monster's turn (spec 44 §2): a damage spell on an adjacent enemy, without walking.
@@ -1917,6 +2017,63 @@ impl Fight {
         }
         walk
     }
+
+    /// The cells the fighter `id` walks on its MP to get away from its foes (`moveFarIfPossible`, spec 44 §14). Each
+    /// step takes the diagonal neighbour that leaves the most of the ten nearest foes farther away than the fighter
+    /// stands now; no such neighbour, no step. The walk goes along the shortest path to the last cell chosen, cut at
+    /// the MP. Ours: the diagonals are the odd directions of `Grid::neighbor` in fight, and the border check is the
+    /// one `neighbor` makes from the cell the step starts on. Empty when there is nothing to walk.
+    #[allow(dead_code)] // the first callers are the IA 3 phase 6 and the Lapino (spec 44 §14); the tests use it now
+    fn far_from_foes(&self, grid: &Grid, id: i64) -> Vec<i32> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let (team, start, mp) = (me.team, me.cell, me.mp.max(0) as usize);
+        if mp == 0 {
+            return Vec::new();
+        }
+        let mut foes: Vec<(i32, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team != team && f.life > 0)
+            .map(|f| (grid.distance(start, f.cell), f.cell))
+            .collect();
+        foes.sort_unstable();
+        foes.truncate(10);
+        let occupied = self.occupied(id, id);
+        let mut dest = start;
+        let mut used = vec![start];
+        for _ in 0..=mp {
+            let depart = dest;
+            let mut best = 0;
+            for d in [1u8, 3, 5, 7] {
+                let c = grid.neighbor(depart, d, true);
+                if c < 0 || !grid.walkable(c, true) || occupied.contains(&c) || used.contains(&c) {
+                    continue;
+                }
+                let farther = foes.iter().filter(|&&(dist, cell)| grid.distance(c, cell) > dist).count();
+                if farther > best {
+                    best = farther;
+                    dest = c;
+                }
+            }
+            used.push(dest);
+        }
+        if dest == start || !grid.walkable(dest, true) {
+            return Vec::new();
+        }
+        let options = PathOptions { in_fight: true, occupied, max_steps: None };
+        let Some(path) = find_path(grid, start, dest, &options) else { return Vec::new() };
+        path.into_iter().take(mp).collect()
+    }
+}
+
+/// The influence of a spell as a heal (`calculInfluenceHeal`, spec 44 §15): 100 per middle value of each effect, and
+/// zero when the spell has any effect that is not a heal (the reference counts only pure heals). Ours: the mean of
+/// `min` and `max` is the middle value.
+fn heal_influence(effects: &[spells::Effect]) -> i64 {
+    if effects.is_empty() || effects.iter().any(|e| e.id != spells::HEAL_EFFECT) {
+        return 0;
+    }
+    effects.iter().map(|e| 100 * (e.min + e.max) / 2).sum()
 }
 
 /// A monster's spell chosen for its turn.
@@ -3356,5 +3513,143 @@ mod tests {
         fight.add_buff(1, 1, 126, 40, 1, 900); // 2 turns
         fight.pass(1, &g, &table);
         assert_eq!(fight.fighters[0].buffs[0].turns, 1);
+    }
+
+    #[test]
+    fn the_nearest_friend_that_is_no_summon_is_the_nearest_living_ally() {
+        let (g, mut fight) = started();
+        // A third monster of the monsters' team, cell far from the first; the second one is nearer.
+        let mut far = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID).unwrap().clone();
+        far.id = FIRST_MONSTER_ID - 7;
+        far.cell = 10;
+        fight.fighters.push(far);
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, next_to(&g, 300));
+        assert_eq!(fight.nearest_friend_no_summon(&g, FIRST_MONSTER_ID), Some(FIRST_MONSTER_ID - 1));
+    }
+
+    #[test]
+    fn a_summon_is_never_a_friend_for_this_ai() {
+        let (g, mut fight) = started();
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().summoner = Some(FIRST_MONSTER_ID);
+        assert_eq!(fight.nearest_friend_no_summon(&g, FIRST_MONSTER_ID), None);
+    }
+
+    #[test]
+    fn a_dead_ally_is_skipped_and_the_fighter_is_not_its_own_friend() {
+        let (g, mut fight) = started();
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        assert_eq!(fight.nearest_friend_no_summon(&g, FIRST_MONSTER_ID), None);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 60);
+        assert_eq!(fight.nearest_friend_no_summon(&g, FIRST_MONSTER_ID), Some(FIRST_MONSTER_ID - 1));
+    }
+
+    #[test]
+    fn the_character_has_no_friend_among_the_monsters_and_an_unknown_id_has_none() {
+        let (_g, fight) = started();
+        let g = grid();
+        assert_eq!(fight.nearest_friend_no_summon(&g, 1), None);
+        assert_eq!(fight.nearest_friend_no_summon(&g, 424242), None);
+    }
+
+    #[test]
+    fn a_monster_steps_away_from_its_foe_and_never_further_than_its_mp() {
+        let (g, mut fight) = started();
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, 1, next_to(&g, 300));
+        let before = g.distance(300, fight.cell_of(1));
+        let walk = fight.far_from_foes(&g, FIRST_MONSTER_ID);
+        assert!(!walk.is_empty() && walk.len() <= 3, "walk {walk:?}");
+        let last = *walk.last().unwrap();
+        assert!(g.distance(last, fight.cell_of(1)) > before);
+        assert!(!walk.contains(&fight.cell_of(1)));
+    }
+
+    #[test]
+    fn a_monster_without_foes_or_without_mp_does_not_walk() {
+        let (g, mut fight) = started();
+        // The character is the only foe of the second monster's team; with it dead there is none left.
+        set_life(&mut fight, 1, 0);
+        assert!(fight.far_from_foes(&g, FIRST_MONSTER_ID).is_empty());
+        set_life(&mut fight, 1, 50);
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().mp = 0;
+        assert!(fight.far_from_foes(&g, FIRST_MONSTER_ID).is_empty());
+    }
+
+    #[test]
+    fn the_walk_cells_are_walkable_and_free_of_the_other_fighters() {
+        let (g, mut fight) = started();
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, 1, next_to(&g, 300));
+        let walk = fight.far_from_foes(&g, FIRST_MONSTER_ID);
+        // Every cell on the walk is walkable and free of the other fighters.
+        for c in &walk {
+            assert!(g.walkable(*c, true));
+            assert!(fight.fighters.iter().all(|f| f.id == FIRST_MONSTER_ID || f.cell != *c));
+        }
+    }
+
+    /// The healer of the heal tests: monster `MONSTER` with a heal of 10 (2 AP, range 0 to 3), 60 life.
+    fn healing_monster(fight: &mut Fight) -> SpellTable {
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.spells = vec![(9, 1)];
+        f.life = 60;
+        f.max_life = 60;
+        SpellTable::parse("9:1:2:0:3:0:108,10,10,0,100,0d0+0\n").unwrap()
+    }
+
+    #[test]
+    fn the_heal_goes_to_the_hurt_ally_with_the_lowest_share_first() {
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        let mut low = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().clone();
+        low.id = FIRST_MONSTER_ID - 7;
+        fight.fighters.push(low);
+        for f in fight.fighters.iter_mut().filter(|f| f.team == 1 && f.id != MONSTER) {
+            f.max_life = 60;
+        }
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, g.neighbor(300, 5, true));
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 30); // half of its life
+        set_cell(&mut fight, FIRST_MONSTER_ID - 7, next_to(&g, 300));
+        set_life(&mut fight, FIRST_MONSTER_ID - 7, 12); // a fifth of its life
+        set_cell(&mut fight, MONSTER, 300);
+        let mut out = Vec::new();
+        assert!(fight.heal_if_possible(&g, &table, MONSTER, false, 95, 1, &mut out));
+        assert_eq!(life_of(&fight, FIRST_MONSTER_ID - 7), 22, "the lowest share is healed by 10");
+        assert_eq!(life_of(&fight, FIRST_MONSTER_ID - 1), 30, "the other ally is left alone");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 4, "2 AP paid");
+    }
+
+    #[test]
+    fn a_monster_heals_itself_only_under_the_limit_and_not_above_95_percent() {
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        set_life(&mut fight, MONSTER, 50);
+        let mut out = Vec::new();
+        assert!(fight.heal_if_possible(&g, &table, MONSTER, true, 95, 1, &mut out));
+        assert_eq!(life_of(&fight, MONSTER), 60, "healed, and capped at its maximum life");
+        set_life(&mut fight, MONSTER, 58); // 96 percent: over the 95 limit
+        assert!(!fight.heal_if_possible(&g, &table, MONSTER, true, 95, 1, &mut out));
+        assert_eq!(life_of(&fight, MONSTER), 58);
+    }
+
+    #[test]
+    fn an_ally_above_the_limit_or_a_monster_without_a_heal_spell_is_not_healed() {
+        let (g, mut fight) = started();
+        let table = healing_monster(&mut fight);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, next_to(&g, 300));
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 30);
+        for f in fight.fighters.iter_mut().filter(|f| f.id == FIRST_MONSTER_ID - 1) {
+            f.max_life = 60;
+        }
+        set_cell(&mut fight, MONSTER, 300);
+        let mut out = Vec::new();
+        // 30 of 60 is 50 percent: not under a limit of 40
+        assert!(!fight.heal_if_possible(&g, &table, MONSTER, false, 40, 1, &mut out));
+        assert_eq!(life_of(&fight, FIRST_MONSTER_ID - 1), 30);
+        // no heal spell at all
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells.clear();
+        assert!(!fight.heal_if_possible(&g, &table, MONSTER, false, 95, 1, &mut out));
+        assert!(out.is_empty());
     }
 }

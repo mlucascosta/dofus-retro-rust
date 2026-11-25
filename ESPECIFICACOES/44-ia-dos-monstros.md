@@ -214,10 +214,155 @@ cobrem a IA 3 nas mesmas decisões.
   janelas 240-1380 e 1420-1500, de 80 em 80 linhas, procurando `moveFarIfPossible`, `moveNearIfPossible`,
   `moveautourIfPossible`, `HealIfPossible` e `getNearestFriendNoInvok`.
 
+## 12. Índice de  (volta 12, só documentação)
+
+Mapa de `servidor-java/game/org/the reference/locos/fight/ia/util/ (2035 linhas, lido inteiro em janelas de
+120 linhas). Linhas contadas à mão e conferidas: o fim de cada janela bate com o conteúdo, e a última chave da classe cai
+na linha 2035. Nada aqui foi portado. Cada volta seguinte lê só as janelas indicadas.
+
+| Linhas | Método | O que faz (nosso resumo) |
+|---|---|---|
+| 24-29 | classe `Function`, `getInstance` | Singleton de acesso. |
+| 31-58 | `IfPossibleRasboulvulner` | Lança o feitiço 1039 no alvo se houver 14 PA; sem alvo devolve 666. |
+| 60-127 | `invoctantaIfPossible` | Invocação antiga: estados 35 a 38 escolhem o feitiço de invocação 1107 a 1110; acha célula perto do inimigo mais próximo. |
+| 129-137 | `hasMobInFight` | Diz se há monstro vivo de um template dado na luta. |
+| 139-159 | `tpIfPossibleRasboul` | Lança o feitiço 1041 no alvo. |
+| 161-169 | `findSpell` | Acha o feitiço do lutador pelo id. |
+| 171-265 | `moveNearIfPossible` | Anda pelo caminho até ficar ao lado do alvo, limitado aos PM. |
+| 267-294 | `getMaxCellForTP` | Escolhe a última célula livre do caminho até o alvo, dentro de uma distância. |
+| 296-351 | `attackBondIfPossible` | Lança feitiço com efeito 4 ou 6 e devolve a duração. |
+| 353-551 | `moveFarIfPossible` | Anda para a célula que mais afasta os inimigos (soma das distâncias, 10 rodadas), dentro dos PM; devolve passos x 500 ou 0. |
+| 553-597 | `testCotes` | Testa se a passagem entre duas células cruza a borda do mapa. |
+| 599-632 | `invocIfPossible` | Invoca com limite dado pelo efeito 182 e feitiço com efeito 181. |
+| 634-658 | `invocIfPossibleloin` | Igual à anterior, com lista de feitiços dada e aproximação ao inimigo. |
+| 660-688 | `getInvocSpell` | Feitiço do lutador com efeito 181 que pode ser lançado na célula. |
+| 690-718 | `getInvocSpellDopeul` | Igual à anterior, numa lista dada. |
+| 720-797 | `HealIfPossible` (4 args, devolve int) | Cura a si (se autoSoin) ou o aliado mais ferido abaixo do limite e abaixo de 95%; devolve duração ou 10. |
+| 799-874 | `HealIfPossible` (3 args, devolve boolean) | Versão booleana da cura, com limite de 100. |
+| 876-892 | `buffIfPossible` (3 args) | Lança o melhor buff no alvo. |
+| 894-922 | `getBuffSpell` | Escolhe o buff (tipo 1) de maior influência para o alvo. |
+| 924-940 | `buffIfPossible` (4 args) | Buff com lista de feitiços dada. |
+| 942-959 | `getBuffSpellDopeul` | Melhor buff numa lista dada. |
+| 961-991 | `getHealSpell` | Melhor cura por influência (efeito 108). |
+| 993-1090 | `moveautourIfPossible` | Anda em volta do alvo, até uma célula perto dele, dentro dos PM. |
+| 1092-1194 | `moveenfaceIfPossible` | Anda até ficar em linha com o alvo, numa distância dada. |
+| 1196-1215 | `getNearestFriendNoInvok` | Aliado vivo mais próximo que não é invocação. |
+| 1217-1236 | `getNearestFriend` | Aliado vivo mais próximo, sem oculto; invocação só se o próprio for invocação. |
+| 1238-1257 | `getNearestEnnemy` | Inimigo vivo mais próximo; invocação entra só com a flag. |
+| 1259-1295 | `getLowHpEnnemyList` | Inimigos vivos em ordem de PDV crescente. |
+| 1297-1348 | `attackIfPossible` | Ataque: feitiço de dano para o inimigo de menos vida, ou melhor zona; lança. |
+| 1350-1386 | `getInfluence` | Pontua um feitiço de dano pela soma dos efeitos (tabela de pesos). |
+| 1388-1444 | `getBestSpellForTargetDopeul` | Combina até três feitiços de dano dentro dos PA e escolhe o de maior influência. |
+| 1446-1503 | `getBestTargetZone` | Procura célula de lançamento com mais alvos na zona; devolve célula + 1000 x alvos. |
+| 1505-1517 | `calculInfluenceHeal` | Influência de cura (só efeito 108). |
+| 1519-1650 | `calculInfluence` | Pontua os efeitos de um feitiço (tabela grande); soma para o próprio lado, subtrai do outro. |
+| 1652-1654 | `moveToAttack` (4 args, alvo) | Atalho: chama o de 5 args com a célula do alvo. |
+| 1656-1777 | `moveToAttack` (5 args) | Anda até poder lançar o feitiço, ou até a linha do alvo; pode parar antes. |
+| 1779-1827 | `moveToCell` (privado) | Monta o caminho até a célula, valida com `isValidPath` e executa. |
+| 1829-1864 | `getCellToBeInTheSameLine` | Escolhe célula em linha com o alvo, dentro do PO máximo. |
+| 1866-1885 | `getBestBuffSpell` | Melhor buff por influência, sem lista. |
+| 1887-1905 | `getBestHealSpell` | Melhor cura por influência, sem lista. |
+| 1907-1919 | `getSpellByPo` | Feitiço de maior alcance que não passa de um PO dado. |
+| 1921-1949 | `getEnnemyWithDistance` | Inimigo dentro de uma faixa de distância; o mais perto. |
+| 1951-1953 | `tryCastSpell` (Fighter, id) | Lança o feitiço do id contra a célula do alvo. |
+| 1955-1962 | `tryCastSpell` (GameCase, id) | Lança o feitiço do id numa célula. |
+| 1964-1966 | `tryCastSpell` (IA, alvo, feitiço) | Lança e devolve se teve sucesso. |
+| 1968-1984 | `getCellsAround` | Células livres nas quatro diagonais. |
+| 1986-2024 | `getCellsAvailableAround` (4 args) | Células livres ao redor, com opção de dois anéis. |
+| 2026-2028 | `getCellsAvailableAround` (lutador) | Atalho a partir do lutador. |
+| 2030-2034 | `cellAvailable` (privado) | Célula sem lutador, andável e sem armadilha. |
+
+**Achados:**
+- `getNearestFriendNoInvok`, `HealIfPossible`, `moveFarIfPossible`, `moveNearIfPossible`, `moveautourIfPossible` e
+  `moveenfaceIfPossible` estão todos neste arquivo: a seção 11 estava certa em procurar aqui, e o bloqueio acaba.
+- `AbstractNeedSpell` não aparece em ; é preciso outro arquivo (a classe base do Lapino).
+- Dúvida: em `moveNearIfPossible` (171-265), o laço de fallback (`cellID2`) não atualiza `cellID`. Quem portar deve
+  decidir se copia o efeito real (nenhum) ou o que o código pretendia. Nosso: copiar o efeito real.
+- `calculInfluence` (1519-1650) tem um `case 265` sem `break`, caindo no `case 765`. Copiar exatamente, com nota.
+
+## 13. Helper `getNearestFriendNoInvok` (volta 13)
+
+Regra da referência (linhas 1196-1215, seção 12): entre os lutadores da luta, o aliado mais próximo do próprio lutador
+que esteja vivo, não seja ele mesmo e não seja invocação. A condição de invocação, lida, reduz-se a "não é invocação".
+Devolve nenhum se não há aliado.
+
+**Ordem:** percorre os lutadores; a distância é a da grade (`grid.distance`); o menor vence.
+
+**Nosso:** "invocação" é `summoner.is_some()` (o campo que a volta 9 já usa). Empate de distância vence o id menor, como em `nearest_foe` (nosso; a referência fica com o primeiro da lista).
+
+**Nada chama o helper ainda.** O teste de luta (`Fight::pass` isolando a decisão) vem com o Lapino (volta seguinte),
+que é o primeiro a usá-lo. Nesta volta, o teste é só do helper.
+
+**Dúvidas:** a referência compara o time pelo `team2`, que pode não ser o mesmo que o nosso `team`. Assumimos que são
+iguais para monstros e personagem (um lado da luta cada). Se o gerador da ferramentas externas mostrar o contrário, revisar.
+
+## 14. Helper `moveFarIfPossible` (volta 14, usado pela fase 6 da IA 3 e pelo Lapino sem aliado)
+
+Regra da referência (linhas 353-551, seção 12): o monstro anda para longe dos inimigos, um passo de cada vez, nunca
+mais que os PM. A cada passo, escolhe entre as quatro células vizinhas em diagonal (desvios +15, +14, -15, -14) a que
+deixa mais inimigos mais longe do que estão agora. Ao fim, anda pelo caminho até a célula escolhida, no máximo até
+os PM. Devolve o número de passos (x 500, valor que o chamador não usa como distância).
+
+**Ordem da referência:**
+1. Lista dos dez inimigos vivos mais próximos, por distância a partir do monstro, sem repetir célula (`cell[]`,
+   `dist[]`).
+2. Até PM + 1 passos: a partir da célula atual, testa as quatro vizinhas; conta quantos inimigos da lista ficam mais
+   longe da vizinha do que do monstro; escolhe a vizinha com mais inimigos afastados (estritamente mais que zero).
+   A célula escolhida entra em `caseUse`, e não se volta a ela.
+3. Destino inválido (fora de 15 a 463, igual à própria célula ou não andável) ou sem PM: nada.
+4. Caminho A* até o destino, cortado nos PM.
+
+**Nosso:**
+- Vizinhas: `grid.neighbor` com as direções ímpares (1, 3, 5, 7), que são as quatro diagonais do modo de luta (as
+  mesmas somas +15, +14, -15, -14). A checagem de borda, que a referência faz com `testCotes`, já está dentro de
+  `neighbor`, que devolve -1 na borda.
+- Checagem de borda a partir da célula em que o passo começa. A referência, depois de escolher uma vizinha, testa as
+  seguintes a partir da escolhida (não da de partida). Isso é um detalhe do código, não uma regra de jogo: não copiamos.
+- Ocupação: célula com lutador vivo (fora o próprio monstro) não serve; igual ao `retreat`.
+- Caminho: `find_path` com os obstáculos da luta; o monstro anda no máximo pelos PM.
+- A referência repete o destino duas vezes em `caseUse` quando não há melhora; nós não guardamos a repetição.
+- Sem inimigo, nada anda (a conta dá zero em todo passo).
+
+**Ainda sem chamada na luta.** O teste de luta (`Fight::pass`) vem com a fase 6 da IA 3 ou com o Lapino. Esta volta
+testa só o helper `Fight::far_from_foes`, que devolve as células a andar, e a luta não muda.
+
+**Dúvidas:** o número de passos da referência é PM + 1 (`i <= PM`); nós usamos PM (o corte do caminho cobre o resto).
+Se a fase 6 mostrar diferença, revisar.
+
+## 15. Helper `HealIfPossible` (volta 15, usado pelo Lapino)
+
+Nota de processo: nesta volta o código saiu antes da escrita desta seção (erro meu, corrigido aqui). A regra abaixo é
+a lida na seção 12 (linhas 720-797, forma com inteiro; a forma com booleano, 799-874, não é usada pelo Lapino).
+
+**Regra da referência:** com `autoSoin`, o lutador cura a si mesmo se a sua fração de vida (`pdv * 100 / pdvMax`) está
+abaixo do limite e abaixo de 95. Sem `autoSoin`, cura o aliado vivo de menor fração abaixo do limite e de 95, desde que
+um feitiço de cura alcance a célula dele; o limite passa a ser a fração desse aliado a cada escolha. Feitiço de cura é
+o que só tem efeito 108 (`calculInfluenceHeal`), com influência 100 por valor médio. Devolve 0 quando curou; diferente
+de 0 quando não (o Lapino testa `== 0`).
+
+**Nosso:**
+- `heal_if_possible` devolve `true` quando curou (o 0 da referência). Aliados em ordem de id, para o empate ficar
+  estável; a referência segue a ordem da lista.
+- Influência: média de `min` e `max` no lugar do valor médio do dado (`getMiddleJet`), que não temos ainda.
+- Alcance e PA: `best_heal` exige o PA e o alcance do feitiço, como `canCastSpell1`.
+- O corpo do lançamento saiu de `monster_heal` para `cast_heal`, sem mudar o comportamento (testes da IA 2 seguem verdes).
+
+**Ainda sem chamada na luta:** o Lapino é o primeiro chamador. Testes: `the_heal_goes_to_the_hurt_ally_with_the_lowest_share_first`,
+`a_monster_heals_itself_only_under_the_limit_and_not_above_95_percent`, `an_ally_above_the_limit_or_a_monster_without_a_heal_spell_is_not_healed`.
+
+**Dúvidas:** a referência pode curar com um feitiço que não alcança a célula escolhida se a checagem de alcance usar a
+célula errada; não verificado. Nosso: alcance da célula do aliado, como na leitura.
+
+**Decisão (volta 15):** `moveNearIfPossible` e `moveautourIfPossible` não serão portados enquanto só o `Blocker` os
+usa, e o `Blocker` continua bloqueado (sem clones na luta).
+
 ## Para a próxima rodada
 
-- Ponto de parada (volta 11): item 5 bloqueado (seção 11): `Blocker` e `Lapino` lidos, faltam os auxiliares de 
-  (`moveFarIfPossible` e outros). Próximo passo: localizar os auxiliares (seção 11) e a fase 6 da IA 3 (seção 10).
+- Ponto de parada (volta 15): `HealIfPossible` portado (seção 15) e `moveFarIfPossible` (seção 14); faltam Lapino (a luta), Chafer e Tonneau. Histórico, volta 13: `getNearestFriendNoInvok` portado (seção 13). Histórico, volta 12: índice de  feito (seção 12). Helpers localizados. Próximo passo: volta 13,
+  portar `getNearestFriendNoInvok` e `HealIfPossible` (janelas 1196-1215 e 720-797 e 799-874), com testes. Depois
+  `moveFarIfPossible` (353-551) e `moveNearIfPossible` / `moveautourIfPossible`.
+- Histórico, volta 11: item 5 bloqueado (seção 11): `Blocker` e `Lapino` lidos, faltam os auxiliares de 
+  (agora mapeados na seção 12). Próximo passo: localizar os auxiliares (seção 11) e a fase 6 da IA 3 (seção 10).
   Antes, volta 9: recuo do alcance mínimo (volta 7), fase 3 da IA 2 sem andar (volta 8) e a invocação da IA 2
   (volta 9; a IA 1 não invoca). Próximo passo: item 4, a IA 3 (`type/). Dúvida aberta: o limite de invocações (seção 9). Antes, decidir como
   deduzir o tipo do feitiço ou pedir o campo ao gerador da ferramentas externas.
