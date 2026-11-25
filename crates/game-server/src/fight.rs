@@ -56,6 +56,10 @@ pub const SPELL_DAMAGE: i64 = 10;
 pub const SPELL_RANGE: i32 = 6;
 /// Life taken by a monster hit (our value, fixed).
 pub const MONSTER_DAMAGE: i64 = 5;
+/// The AI number of the Lapino, the monster that buffs and heals its allies (spec 44 §18).
+pub const LAPINO_IA: u8 = 102;
+/// The steps of a Lapino turn (ours: the reference's count is set by its constructor, which we have not read).
+const LAPINO_STEPS: u8 = 4;
 
 /// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
 /// (`Hero::prospecting`). It multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when
@@ -88,6 +92,15 @@ pub struct Fighter {
     pub summoner: Option<i64>,
     /// The AI number of the monster (spec 44); `0` for the character and for a monster whose AI is not ported.
     pub ia: u8,
+    /// The state the AI keeps from one turn to the next (spec 44 §18); the default for the others.
+    pub ia_state: IaState,
+}
+
+/// The state a monster's AI keeps between its turns: the reference's `flag` and `stop` (Lapino, spec 44 §18).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IaState {
+    pub flag: i8,
+    pub stop: bool,
 }
 
 /// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
@@ -135,6 +148,14 @@ const CHARACTERISTIC_STEALS: [(u32, u32, u32); 6] =
     [(266, 152, 123), (267, 153, 125), (268, 154, 119), (269, 155, 126), (270, 156, 124), (271, 157, 118)];
 
 /// True for an effect this server applies as a buff with a duration (spec 43, group 4).
+/// Whether a spell level works as a buff for a monster: no damage, no heal, no summon, and an effect that lasts
+/// turns. Ours: the reference reads the type 1 from its spell table, which `feiticos.txt` does not carry.
+fn is_buff_level(l: &spells::SpellLevel) -> bool {
+    l.damage().is_none()
+        && l.effects.iter().all(|e| e.id != spells::HEAL_EFFECT && e.id != spells::SUMMON_EFFECT)
+        && l.effects.iter().any(|e| e.turns > 0)
+}
+
 fn is_buff(effect: u32) -> bool {
     effect == REDUCTION_BUFF
         || STAT_BUFFS.contains(&(effect as i32))
@@ -316,6 +337,7 @@ impl Fight {
             buffs: Vec::new(),
             summoner: None,
             ia: 0,
+            ia_state: IaState::default(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -333,6 +355,7 @@ impl Fight {
                 buffs: Vec::new(),
                 summoner: None,
                 ia: sheet.ia,
+                ia_state: IaState::default(),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -390,6 +413,7 @@ impl Fight {
             buffs: Vec::new(),
             summoner: None,
             ia: 0,
+            ia_state: IaState::default(),
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -601,6 +625,7 @@ impl Fight {
             buffs: Vec::new(),
             summoner: Some(owner),
             ia: sheet.ia,
+            ia_state: IaState::default(),
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -1834,11 +1859,8 @@ impl Fight {
             let on_it = self.fighters.iter().find(|f| f.id == ally).map(|f| f.buffs.clone()).unwrap_or_default();
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
-                let buff = l.damage().is_none()
-                    && l.effects.iter().all(|e| e.id != spells::HEAL_EFFECT && e.id != spells::SUMMON_EFFECT)
-                    && l.effects.iter().any(|e| e.turns > 0);
                 let in_range = (l.min_range..=l.max_range).contains(&distance);
-                if buff && in_range && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
+                if is_buff_level(l) && in_range && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
                     picked = Some((ally, ally_cell, spell, level, l.ap, l.effects.clone()));
                     break 'search;
                 }
@@ -1881,6 +1903,12 @@ impl Fight {
             self.foe_of(id)
         };
         out.push(ServerMessage::ActionStarted(id));
+        if ia == LAPINO_IA {
+            self.lapino_turn(grid, table, id, n, out);
+            out.push(self.states());
+            out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
+            return;
+        }
         let target = self.cell_of(me);
         if chain {
             self.summon_step(grid, table, id, n, out);
@@ -1959,10 +1987,10 @@ impl Fight {
 
     /// Walks the monster `id` along `steps` (cells next to each other, from where it stands): `GA<n>;1` and the MP spent.
     /// Nothing when there are no steps.
-    fn walk_steps(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>, steps: Vec<i32>) {
+    fn walk_steps(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>, steps: Vec<i32>) -> bool {
         let from = self.cell_of(id);
         let Some(path) = (!steps.is_empty()).then(|| compress(grid, from, &steps, true)).flatten() else {
-            return;
+            return false;
         };
         let spent = steps.len() as i64;
         let last = steps[steps.len() - 1];
@@ -1973,6 +2001,149 @@ impl Fight {
         let notice = MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
         out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
         out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
+        true
+    }
+
+    /// The state of the AI of fighter `id` (the default when it has none).
+    fn ia_state_of(&self, id: i64) -> IaState {
+        self.fighters.iter().find(|f| f.id == id).map_or_else(IaState::default, |f| f.ia_state)
+    }
+
+    /// The turn of the Lapino `id` (IA 102, spec 44 §18): up to [`LAPINO_STEPS`] steps of its state machine. A step that
+    /// acts sets the count again (3 or 4), as the reference's `count`. Its state stays on the fighter from turn to turn.
+    /// Ours: no time delays, and every turn starts with [`LAPINO_STEPS`].
+    fn lapino_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let mut count = LAPINO_STEPS;
+        while count > 0 && !self.ia_state_of(id).stop {
+            if let Some(reset) = self.lapino_step(grid, table, id, n, out) {
+                count = reset;
+            }
+            count -= 1;
+        }
+    }
+
+    /// One step of the Lapino `id` (`Lapino.apply`, spec 44 §18). Without a friend it walks away from its foes and keeps
+    /// its phase. With a friend it runs the phase: 0 buffs the friend, 1 and 2 heal, 3 walks away. Returns the count
+    /// the step sets, or `None` when it keeps the count.
+    fn lapino_step(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> Option<u8> {
+        let Some(friend) = self.nearest_friend_no_summon(grid, id) else {
+            let steps = self.far_from_foes(grid, id);
+            self.walk_steps(grid, id, n, out, steps);
+            return None;
+        };
+        let state = self.ia_state_of(id);
+        let friend_cell = self.cell_of(friend);
+        let mut flag = state.flag;
+        let mut stop = false;
+        let mut reset = None;
+        match flag {
+            0 => {
+                if let Some((spell, level)) = self.lapino_buff(table, id, friend) {
+                    if let Some(l) = table.level(spell, level) {
+                        if self.move_to_cast(grid, l, id, friend, n, out) {
+                            reset = Some(4);
+                            flag = -1;
+                        } else if self.reaches_from(grid, id, friend_cell, l) {
+                            self.cast_heal(grid, id, friend, friend_cell, (spell, level, l.ap), &l.effects, n, out);
+                        }
+                    }
+                }
+            }
+            1 | 2 => {
+                let me = self.fighters.iter().find(|f| f.id == id).cloned();
+                let heal = me.as_ref().and_then(|m| self.best_heal(grid, table, m, friend_cell));
+                if let (Some(heal), Some(hl)) = (heal, heal.and_then(|(s, l)| table.level(s, l))) {
+                    if hl.max_range == 0 {
+                        let my_cell = self.cell_of(id);
+                        self.cast_heal(grid, id, id, my_cell, (heal.0, heal.1, hl.ap), &hl.effects, n, out);
+                        reset = Some(4);
+                        flag = 0;
+                    } else if self.move_to_cast(grid, hl, id, friend, n, out)
+                        || self.heal_if_possible(grid, table, id, false, 95, n, out)
+                    {
+                        // Walked to heal, or healed the ally: the count is 3 and the phase goes back to 0.
+                        reset = Some(3);
+                        flag = 0;
+                    } else if self.heal_if_possible(grid, table, id, true, 95, n, out) {
+                        stop = true;
+                    }
+                }
+            }
+            3 => {
+                let steps = self.far_from_foes(grid, id);
+                self.walk_steps(grid, id, n, out, steps);
+            }
+            _ => {}
+        }
+        // The reference adds one to the phase after every step that has a friend (a buff that walked goes -1 to 0).
+        flag = flag.wrapping_add(1);
+        if let Some(f) = self.fighter_mut(id) {
+            f.ia_state = IaState { flag, stop: state.stop || stop };
+        }
+        reset
+    }
+
+    /// The buff the Lapino `id` gives its ally `friend` (ours, spec 44 §18): the first buff level in its spell order that
+    /// its AP pays and that the ally does not carry yet. Ours: no `calculInfluence`, so not the best one.
+    fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let carried: Vec<u32> = self
+            .fighters
+            .iter()
+            .find(|f| f.id == friend)
+            .map_or_else(Vec::new, |f| f.buffs.iter().map(|b| b.spell).collect());
+        me.spells.iter().copied().find(|&(spell, level)| {
+            table.level(spell, level).is_some_and(|l| is_buff_level(l) && l.ap <= me.ap && !carried.contains(&spell))
+        })
+    }
+
+    /// Whether fighter `id` can cast `l` at `cell` from where it stands: its AP pays and the distance is in the range
+    /// (ours: no line of sight, as in `best_heal`).
+    fn reaches_from(&self, grid: &Grid, id: i64, cell: i32, l: &spells::SpellLevel) -> bool {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .is_some_and(|me| me.ap >= l.ap && (l.min_range..=l.max_range).contains(&grid.distance(me.cell, cell)))
+    }
+
+    /// Walks monster `id` towards fighter `goal` until its spell `spell` reaches the goal (`moveToAttack` with
+    /// `doneMove`, spec 44 §17). Nothing when it has no MP, cannot pay the spell, already reaches the goal from its cell,
+    /// stands next to the goal, or has no way there. Otherwise it walks the shortest path, cut at the first cell where
+    /// the spell reaches or at its MP. Ours: the reach has no line of sight, and `canLaunchSpell` is the AP test.
+    /// Returns whether it walked.
+    #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §17); the tests use it now
+    fn move_to_cast(
+        &mut self,
+        grid: &Grid,
+        l: &spells::SpellLevel,
+        id: i64,
+        goal: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
+        let (from, mp, ap) = (me.cell, me.mp, me.ap);
+        let target = self.cell_of(goal);
+        let reaches = |c: i32| l.ap <= ap && (l.min_range..=l.max_range).contains(&grid.distance(c, target));
+        if mp <= 0 || l.ap > ap || reaches(from) || grid.distance(from, target) == 1 {
+            return false;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        let Some(path) = find_path(grid, from, target, &options) else { return false };
+        let mp = mp as usize;
+        // The reference stops on the first cell where the spell reaches, inside the MP; else on the last cell the MP covers.
+        let mut last = path.len().min(mp);
+        if let Some(i) = path.iter().take(mp).position(|&c| reaches(c)) {
+            last = i + 1;
+        }
+        self.walk_steps(grid, id, n, out, path[..last].to_vec())
     }
 
     /// The cells the monster `id` walks on its MP towards the character: the shortest path that avoids the other living
@@ -2387,6 +2558,114 @@ mod tests {
         assert!(out.iter().any(|m| matches!(m, ServerMessage::Movement { actor: MONSTER, .. })));
     }
 
+    /// A spell (id 30, level 1) that costs 2 AP and reaches cells 1 to 2 away.
+    fn reach_table() -> SpellTable {
+        SpellTable::parse("30:1:2:1:2:0:118,5,5,3,100,0d0+0\n").unwrap()
+    }
+
+    /// The first free walkable cell at distance `d` from `to`, not on a living fighter.
+    fn free_cell_at(g: &Grid, fight: &Fight, to: i32, d: i32) -> i32 {
+        let taken: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).collect();
+        (0..560).find(|&c| g.walkable(c, true) && !taken.contains(&c) && g.distance(c, to) == d).unwrap()
+    }
+
+    fn set_mp_ap(fight: &mut Fight, id: i64, mp: i64, ap: i64) {
+        let f = fight.fighters.iter_mut().find(|f| f.id == id).unwrap();
+        f.mp = mp;
+        f.ap = ap;
+    }
+
+    #[test]
+    fn a_monster_walks_until_its_spell_reaches_its_ally_and_stops_there() {
+        let (g, mut fight) = started();
+        let ally = MONSTER - 1;
+        let goal = fight.cell_of(ally);
+        let far = free_cell_at(&g, &fight, goal, 5);
+        set_cell(&mut fight, MONSTER, far);
+        set_mp_ap(&mut fight, MONSTER, 5, 6);
+        let mut out = Vec::new();
+        assert!(fight.move_to_cast(&g, reach_table().level(30, 1).unwrap(), MONSTER, ally, 1, &mut out));
+        assert_eq!(g.distance(fight.cell_of(MONSTER), goal), 2, "stops on the first cell where the spell reaches");
+        assert!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().mp < 5, "the walk spent no MP");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::Movement { actor: MONSTER, .. })));
+    }
+
+    #[test]
+    fn a_monster_already_in_reach_or_without_ap_does_not_walk() {
+        let (g, mut fight) = started();
+        let ally = MONSTER - 1;
+        let goal = fight.cell_of(ally);
+        let near = free_cell_at(&g, &fight, goal, 2);
+        set_cell(&mut fight, MONSTER, near);
+        set_mp_ap(&mut fight, MONSTER, 5, 6);
+        let mut out = Vec::new();
+        assert!(!fight.move_to_cast(&g, reach_table().level(30, 1).unwrap(), MONSTER, ally, 1, &mut out));
+        assert_eq!(fight.cell_of(MONSTER), near);
+        let far = free_cell_at(&g, &fight, goal, 5);
+        set_cell(&mut fight, MONSTER, far);
+        set_mp_ap(&mut fight, MONSTER, 5, 1);
+        assert!(!fight.move_to_cast(&g, reach_table().level(30, 1).unwrap(), MONSTER, ally, 1, &mut out));
+        assert_eq!(fight.cell_of(MONSTER), far);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn with_one_mp_a_monster_takes_one_step_towards_its_ally() {
+        let (g, mut fight) = started();
+        let ally = MONSTER - 1;
+        let goal = fight.cell_of(ally);
+        let far = free_cell_at(&g, &fight, goal, 5);
+        set_cell(&mut fight, MONSTER, far);
+        set_mp_ap(&mut fight, MONSTER, 1, 6);
+        let mut out = Vec::new();
+        assert!(fight.move_to_cast(&g, reach_table().level(30, 1).unwrap(), MONSTER, ally, 1, &mut out));
+        assert_eq!(g.distance(fight.cell_of(MONSTER), goal), 4);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().mp, 0);
+    }
+
+    /// The Lapino's spells: 40 is a buff of 3 turns, 41 a heal of 10, both cost 2 AP and reach cells 1 to 2 away.
+    fn lapino_table() -> SpellTable {
+        SpellTable::parse("40:1:2:1:2:0:118,5,5,3,100,0d0+0\n41:1:2:1:2:0:108,10,10,0,100,0d0+0\n").unwrap()
+    }
+
+    /// Makes the first monster a Lapino with its two spells.
+    fn make_lapino(fight: &mut Fight) {
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.ia = LAPINO_IA;
+        f.spells = vec![(40, 1), (41, 1)];
+    }
+
+    #[test]
+    fn a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn() {
+        let (g, mut fight) = started();
+        make_lapino(&mut fight);
+        let ally = MONSTER - 1;
+        let near = next_to(&g, fight.cell_of(ally));
+        set_cell(&mut fight, MONSTER, near);
+        set_mp_ap(&mut fight, MONSTER, 3, 6);
+        set_life(&mut fight, ally, 20);
+        fight.pass(1, &g, &lapino_table());
+        let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
+        assert!(a.buffs.iter().any(|b| b.spell == 40), "the ally got no buff");
+        assert!(a.life > 20, "the hurt ally was not healed");
+        assert!(a.life <= a.max_life, "the heal went over the maximum life");
+    }
+
+    #[test]
+    fn a_lapino_without_a_friend_walks_away_from_its_foes() {
+        let (g, mut fight) = started();
+        make_lapino(&mut fight);
+        set_life(&mut fight, MONSTER - 1, 0);
+        let hero_cell = fight.cell_of(1);
+        let near = next_to(&g, hero_cell);
+        set_cell(&mut fight, MONSTER, near);
+        set_mp_ap(&mut fight, MONSTER, 3, 6);
+        fight.pass(1, &g, &lapino_table());
+        let after = fight.cell_of(MONSTER);
+        assert!(after != near, "the Lapino stayed next to the character");
+        assert!(g.distance(after, hero_cell) > g.distance(near, hero_cell));
+    }
+
     #[test]
     fn a_spell_costs_ap_hits_a_monster_and_a_fight_without_monsters_is_won() {
         let (g, mut fight) = started();
@@ -2425,6 +2704,24 @@ mod tests {
     }
 
     /// A monster of the test fight with the spell `9` (a self buff: range 0, 2 AP, +5 for 3 turns) and the AI `ia`.
+    #[test]
+    fn a_buff_level_is_a_timed_effect_without_damage_heal_or_summon() {
+        let table = SpellTable::parse(
+            "20:1:2:0:0:0:118,5,5,3,100,0d0+0\n\
+             21:1:2:0:0:0:118,5,5,3,100,0d0+0|96,4,4,0,100,0d0+0\n\
+             22:1:2:0:0:0:108,10,10,0,100,0d0+0|118,5,5,3,100,0d0+0\n\
+             23:1:2:0:0:0:128,4,4,0,100,0d0+0\n\
+             24:1:2:0:0:0:181,9,9,0,100,0d0+0\n",
+        )
+        .unwrap();
+        let level = |spell| table.level(spell, 1).unwrap();
+        assert!(is_buff_level(level(20)), "a timed effect alone is a buff");
+        assert!(!is_buff_level(level(21)), "a buff with a damage effect is not");
+        assert!(!is_buff_level(level(22)), "a buff with a heal effect is not");
+        assert!(!is_buff_level(level(23)), "a spell without a timed effect is not a buff");
+        assert!(!is_buff_level(level(24)), "a summon is not a buff");
+    }
+
     fn buffing_monster(fight: &mut Fight, ia: u8) -> SpellTable {
         let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
         f.ia = ia;

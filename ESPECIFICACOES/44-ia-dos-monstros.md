@@ -356,14 +356,127 @@ célula errada; não verificado. Nosso: alcance da célula do aliado, como na le
 **Decisão (volta 15):** `moveNearIfPossible` e `moveautourIfPossible` não serão portados enquanto só o `Blocker` os
 usa, e o `Blocker` continua bloqueado (sem clones na luta).
 
+## 16. A classe base `AbstractNeedSpell` e o que o Lapino usa dela (volta 16)
+
+Lida nesta volta:  inteira (89 linhas),  inteira (71 linhas) e `getBestBuffSpell`
+(1866-1892).
+
+**Regra da referência:** a classe base monta cinco listas a partir dos feitiços do monstro:
+- `BUFF`: feitiços de tipo 1;
+- `GLYPH`: tipo 4;
+- `INVOCATION`: feitiços com efeito 181;
+- `CAC`: tipo 0, sem efeito 4 nem 6, com alcance máximo menor que 3;
+- `HIGHEST`: tipo 0, sem efeito 4 nem 6 (ou o 805), com alcance máximo maior que 1.
+
+O Lapino não usa as listas `GLYPH`, `INVOCATION`, `CAC` nem `HIGHEST`. Ele só depende de dois pontos da base: o
+construtor (que monta as listas, mas não é chamado pelo Lapino para decidir nada além de `buffs`) e o uso indireto
+de `getBestBuffSpell`, que filtra o tipo 1 e escolhe pela influência (`calculInfluence`, ainda não portado).
+`getBestBuffSpell` percorre os feitiços do monstro e guarda o de maior influência entre os de tipo 1.
+
+**Ordem do Lapino (volta 17, não nesta):** sem aliado não-invocação, anda para longe; com aliado, na fase 0, escolhe o
+melhor buff para o aliado e lança (ou anda até poder lançar); nas fases 1 e 2 tenta cura; na fase 3 anda para longe.
+
+**Nosso nesta volta:**
+- A tabela `feiticos.txt` não traz o tipo (já dito na seção 2). O tipo 1 é deduzido dos efeitos, como em
+  `Fight::monster_buff`: sem dano, sem cura, sem invocação e com algum efeito de duração.
+- Esse critério sai de `monster_buff` e vira uma função pura (`is_buff_level`), usada pelos dois. O comportamento não
+  muda; os testes da IA 1 continuam os mesmos.
+- A escolha do melhor buff (`calculInfluence`) continua não portada. Enquanto isso, o nosso fica com a primeira
+  regra de `monster_buff` (ordem de id e de feitiço), e não com a maior influência.
+- As listas `GLYPH`, `INVOCATION`, `CAC` e `HIGHEST` ficam fora: nenhuma IA portada as usa ainda. Quando `Chafer` ou
+  `Tonneau` as pedirem (volta 19 ou 20), porta-se a que faltar.
+
+**Dúvidas:**
+- A dedução "buff = sem dano, sem cura, sem invocação e com duração" pode pegar feitiços que a referência não tem como
+  tipo 1, e deixar de fora outros. Não verificado com os tipos reais: nosso, até a tabela trazer o tipo.
+- A referência ordena os buffs pela influência; sem ela, o Lapino pode lançar um buff diferente do que a referência
+  escolheria.
+
+## 17. O andar até poder lançar para um aliado (`moveToAttack`, 5 argumentos, volta 17)
+
+Lido nesta volta:  1651-1775 (o atalho de 4 argumentos, 1651-1653, e o de 5, 1656-1775). Só o caminho
+com `doneMove = true` (é o único que o Lapino chama) entra nesta volta.
+
+**Regra da referência:** o monstro anda até poder lançar o feitiço no alvo, se:
+1. tem PM;
+2. não pode lançar daqui (`canCastSpell1` falso), o feitiço pode ser lançado (`canLaunchSpell`), e o alvo não está
+   encostado nele;
+3. há caminho (A*) até a célula do alvo.
+
+Então anda pelo caminho, no máximo o PM do monstro e até a primeira célula de onde pode lançar (inclusive). Se nenhuma
+célula do caminho serve, anda o PM inteiro na direção do alvo. Devolve verdadeiro se andou. Se o PM acaba antes da
+célula de lançamento, a parada é a última célula alcançada.
+
+**Fora desta volta (nosso ou adiado):**
+- Passo de afastamento quando o alvo está perto demais (`dist < minPO`, com `minPO > 1`): não portado. Nenhum dos
+  feitiços de cura dos monstros portados tem alcance mínimo acima de 1; se tiver, a referência anda para longe antes.
+- Linha de lançamento (`isLineLaunch`, `getCellToBeInTheSameLine`): não portada. Ajustar a célula do alvo para ficar
+  na mesma linha.
+- `doneMove = false` (só dizer se pode andar até lançar, sem andar): não portado, sem chamador.
+
+**Nosso:**
+- `canCastSpell1` vira: AP do monstro cobre o custo e a distância está no alcance do nível. Sem linha de visão, como
+  `best_heal` (não temos a verificação de linha ainda).
+- `canLaunchSpell` não foi localizado no repositório de referência (a busca de texto do CI não achou; a busca global
+  está desligada). Nosso: o mesmo teste de AP. Dúvida aberta.
+- O caminho é o `find_path` da nossa grade, com a célula do aliado livre como destino, como `approach` faz com o herói.
+- A função devolve se andou; quem chama (o Lapino, volta 18) decide o que vem depois.
+
+**Teste:** a função é privada, então o teste de luta (`Fight`) a chama direto, como os testes de `approach`. Cenários:
+o monstro longe anda até o alcance e para na primeira célula de lançamento; já no alcance, não anda; sem PA, não anda;
+com PM 1, anda uma célula e para.
+
+## 18. O Lapino (IA 102, volta 18)
+
+Lido nesta volta:  inteiro (71 linhas, já lido na volta 16 e usado aqui). Nada novo da referência além do
+que está nas seções 15 a 17.
+
+**Regra da referência, por passo (`apply`):**
+- Se parado, sem vez ou sem contagem, para de vez (`stop`).
+- Sem aliado não-invocação: anda para longe (`moveFarIfPossible`). A fase NÃO avança.
+- Com aliado, pela fase (`flag`):
+  - **fase 0 (buff):** pega o melhor buff para o aliado. Se pode lançar daí, tenta andar até poder lançar; se andou,
+    `count = 4`, `flag = -1` (a fase 0 volta depois do passo). Se não andou, lança no aliado.
+  - **fases 1 e 2 (cura):** pega a melhor cura para o aliado. Sem cura, não faz nada. Se a cura tem alcance 0, cura a
+    si mesma (`count = 4`, `flag = 0`). Senão, anda até poder curar o aliado (`count = 3`, `flag = 0`). Senão, cura
+    a aliado de menor fração abaixo de 95 (`HealIfPossible`, falso; `count = 3`, `flag = 0`). Senão, cura a si
+    mesma abaixo de 95 e para de vez (`stop = true`).
+  - **fase 3:** anda para longe (`moveFarIfPossible`).
+- A fase soma 1 depois de cada passo com aliado (a fase 3 vai a 4 e não tem mais ação).
+- A contagem desce 1 depois de cada passo.
+
+**Nosso:**
+- Contagem de 4 por turno (a referência fixa o valor no construtor; não lido, seção 3: 3 ou 4). Dúvida.
+- Estado (`flag` e `stop`) fica no lutador, de um turno para o outro, como na referência. A contagem começa em 4 a cada
+  turno (nosso; a referência não repõe no turno, só no passo que age). Dúvida.
+- Melhor buff: o primeiro buff (regra de `is_buff_level`, §16) que o PA paga, sem buff igual já no aliado. Sem
+  `calculInfluence`, então não é o de maior influência. Dúvida.
+- `canLaunchSpell` = PA do feitiço (seção 17).
+- Cura: `best_heal` (volta 15, influência média), e `HealIfPossible` (volta 15).
+- Lançamento de buff no aliado: o corpo de `cast_heal` (que serve a qualquer feitiço de alvo, apesar do nome).
+- Tempos de espera (1000 a 2000 ms) fora.
+- O Lapino não ataca: é o único caminho do turno dele (não passa pelas fases 1 a 3 da IA 2).
+
+**Dúvidas:**
+- Se a contagem desce antes ou depois do próximo passo (aqui: depois do passo, como a leitura).
+- Se o Lapino começa com a contagem da referência ou com a do grau.
+- O buff escolhido pela influência pode ser outro.
+
+**Feito (volta 18):** `Fight::lapino_turn` (máquina de estados com `flag` e `stop` guardados no lutador, em
+`IaState`, e contagem de 4 por turno), ligada em `monster_turn` pelo número `LAPINO_IA` (102). Testes de luta:
+`a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` e
+`a_lapino_without_a_friend_walks_away_from_its_foes`. Testes: 524, todos verdes; clippy limpo.
+
 ## Para a próxima rodada
 
-- Ponto de parada (volta 15): `HealIfPossible` portado (seção 15) e `moveFarIfPossible` (seção 14); faltam Lapino (a luta), Chafer e Tonneau. Histórico, volta 13: `getNearestFriendNoInvok` portado (seção 13). Histórico, volta 12: índice de  feito (seção 12). Helpers localizados. Próximo passo: volta 13,
-  portar `getNearestFriendNoInvok` e `HealIfPossible` (janelas 1196-1215 e 720-797 e 799-874), com testes. Depois
-  `moveFarIfPossible` (353-551) e `moveNearIfPossible` / `moveautourIfPossible`.
-- Histórico, volta 11: item 5 bloqueado (seção 11): `Blocker` e `Lapino` lidos, faltam os auxiliares de 
-  (agora mapeados na seção 12). Próximo passo: localizar os auxiliares (seção 11) e a fase 6 da IA 3 (seção 10).
-  Antes, volta 9: recuo do alcance mínimo (volta 7), fase 3 da IA 2 sem andar (volta 8) e a invocação da IA 2
-  (volta 9; a IA 1 não invoca). Próximo passo: item 4, a IA 3 (`type/). Dúvida aberta: o limite de invocações (seção 9). Antes, decidir como
-  deduzir o tipo do feitiço ou pedir o campo ao gerador da ferramentas externas.
-
+- Volta 18 feita (seção 18): o Lapino, com dois testes de luta. Testes: 524, todos verdes.
+- Próximo passo (volta 19): `Chafer` (IA 100), ainda não lido: ler `fight/ia/type/invocations/ em janelas
+  de até 120 linhas e escrever a seção 19 antes do código. Depois, `Tonneau` (IA 107) na volta 20.
+- Dúvidas abertas do Lapino: a contagem (4 por turno, nosso); se a contagem desce antes ou depois do passo; o buff
+  pela ordem de feitiço (sem `calculInfluence`); `canLaunchSpell` (não localizado, é o teste de PA); `canCastSpell1`
+  sem linha de visão (§17); passo de afastamento (`minPO`) e linha de lançamento (§17).
+- Outras dúvidas: `moveNearIfPossible` (laço de fallback sem efeito, seção 12); `case 265` sem `break` em
+  `calculInfluence`; o limite de invocações (seção 9); de onde vem o campo `ia` para as IAs de invocação (seção 11).
+- `Blocker` segue bloqueado (sem clones na luta).
+- Fase 6 da IA 3 (seção 10): `moveFarIfPossible` pronto (§14); falta o buff de inimigo e a armadilha (não portados).
+- Pontos de parada anteriores: volta 15 (§15), volta 16 (§16), volta 17 (§17).
