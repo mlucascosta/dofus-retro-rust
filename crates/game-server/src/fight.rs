@@ -74,6 +74,24 @@ enum Ia1Item {
     Walk { goal: i64, spell: u32, level: u8 },
 }
 
+/// The order in which Java's `HashMap<Integer, _>` walks `keys` (inserted in the order given), as indexes into `keys`
+/// (spec 44 §56). The table starts at 16 buckets and doubles when the entries pass 75% of it; a bucket index is
+/// `hash & (buckets - 1)` with `hash = h ^ (h >>> 16)` and `h` the key as a Java `int`; inside a bucket the entries keep
+/// their insertion order. Ours: the trees of a crowded bucket (eight or more entries) are not reproduced.
+fn hash_bucket_order(keys: &[i64]) -> Vec<usize> {
+    let mut buckets = 16usize;
+    while keys.len() > buckets * 3 / 4 {
+        buckets *= 2;
+    }
+    let bucket = |key: i64| {
+        let h = key as i32 as u32;
+        ((h ^ (h >> 16)) as usize) & (buckets - 1)
+    };
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by_key(|&i| bucket(keys[i]));
+    order
+}
+
 /// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
 /// (`Hero::prospecting`). It multiplies the chance of the drops by `max(prospection, 100) / 100` and lets a drop come when
 /// its ceil is at most it.
@@ -1816,17 +1834,29 @@ impl Fight {
         best.map(|(_, foe)| foe)
     }
 
-    /// The living foes of fighter `id`, the lowest life first, ties to the smaller id (`getLowHpEnnemyList`, spec 44 §21).
-    /// Ours: the reference returns a hash map, whose order is by id and not by life, so its callers lose the life order;
-    /// we keep the order the name states. Our fights have no hidden fighters, so that filter is not needed.
+    /// The living foes of fighter `id` (`getLowHpEnnemyList`, spec 44 §21 and §56). The reference picks them by life,
+    /// lowest first, the first of the map wins a tie, and returns them in a `HashMap` keyed by id: its callers walk that
+    /// map, so they see the bucket order of Java's map, which [`hash_bucket_order`] reproduces. Our fights have no hidden
+    /// fighters, so that filter is not needed.
     #[allow(dead_code)] // the first caller is moveautourIfPossible (spec 44 §21, next volta); the tests use it now
     fn foes_low_life_first(&self, id: i64) -> Vec<i64> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
         let team = me.team;
-        let mut foes: Vec<(i64, i64)> =
-            self.fighters.iter().filter(|f| f.team != team && f.life > 0).map(|f| (f.life, f.id)).collect();
-        foes.sort_unstable();
-        foes.into_iter().map(|(_, foe)| foe).collect()
+        let foes: Vec<&Fighter> = self.fighters.iter().filter(|f| f.team != team && f.life > 0).collect();
+        let ids: Vec<i64> = foes.iter().map(|f| f.id).collect();
+        // the walk over the `ennemy` map, in its own order
+        let mut left: Vec<usize> = hash_bucket_order(&ids);
+        let mut picked: Vec<i64> = Vec::with_capacity(foes.len());
+        while !left.is_empty() {
+            let mut best = 0;
+            for (k, &i) in left.iter().enumerate() {
+                if foes[i].life < foes[left[best]].life {
+                    best = k;
+                }
+            }
+            picked.push(foes[left.remove(best)].id);
+        }
+        hash_bucket_order(&picked).into_iter().map(|k| picked[k]).collect()
     }
 
     /// The cell next to `start` nearest to `end` (`getNearestCellAroundGA`, spec 44 §43). It tries the eight directions
@@ -2017,9 +2047,6 @@ impl Fight {
         true
     }
 
-    /// IA 1, second decision of a monster's turn (spec 44 §2): a damage spell on an adjacent enemy, without walking.
-    /// Ours: the enemies are taken by id, and the first one with a damage spell in reach that the AP pays is hit; the
-    /// allies are never hit in this volta (the reference's friend mode is not ported yet). True when it cast.
     /// The summon of IA 2 and IA 3 (`InvocationFighterMind`, spec 44 §9 and §32, phase 1): while it has room for another
     /// summon, it summons with its first summon spell that can be cast on a free cell. The cell is next to the monster
     /// when the spell reaches one cell only, else next to a foe, the foes by path length. True when it acted (a summon, or
@@ -4099,6 +4126,40 @@ mod tests {
     }
 
     #[test]
+    fn ia_1_friend_flag_skips_allies_in_its_attack_list() {
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let ally = FIRST_MONSTER_ID - 1;
+        let neighbours = |c: i32| -> Vec<i32> {
+            (0..8u8).map(|d| g.neighbor(c, d, true)).filter(|&n| n >= 0 && g.distance(n, c) == 1).collect()
+        };
+        // a cell far from the character with two neighbours of its own: the ally on one, the character on the other
+        let monster_cell =
+            cells().into_iter().find(|&c| g.distance(c, fight.cell_of(1)) >= 4 && neighbours(c).len() >= 2).unwrap();
+        set_cell(&mut fight, MONSTER, monster_cell);
+        let free = neighbours(monster_cell);
+        set_cell(&mut fight, ally, free[0]);
+        set_cell(&mut fight, 1, free[1]);
+        ia_1_monster(&mut fight, vec![(11, 1)]);
+        let goals = |items: Vec<Ia1Item>| -> Vec<i64> {
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Ia1Item::Cast { goal, .. } => goal,
+                    Ia1Item::Walk { goal, .. } => goal,
+                })
+                .collect()
+        };
+        let open = goals(fight.ia1_attack_items(&g, &table, MONSTER, false));
+        assert!(
+            open.contains(&ally) && open.contains(&1),
+            "with the flag off the ally and the character are in the list"
+        );
+        let closed = goals(fight.ia1_attack_items(&g, &table, MONSTER, true));
+        assert_eq!(closed, vec![1], "with the flag on only the enemy stays in the list");
+    }
+
+    #[test]
     fn ia_1_with_no_attack_in_reach_walks_on_its_last_step_and_does_not_cast_after() {
         let (g, mut fight) = started();
         let table = ia_1_table();
@@ -5694,12 +5755,42 @@ mod tests {
         let (_g, mut fight) = started();
         set_life(&mut fight, 1, 50);
         let foes = fight.foes_low_life_first(FIRST_MONSTER_ID);
-        let lives: Vec<i64> = foes.iter().map(|id| fight.fighters.iter().find(|f| f.id == *id).unwrap().life).collect();
         assert!(foes.contains(&1), "the character is a foe of the monster");
         assert!(!foes.contains(&FIRST_MONSTER_ID));
-        assert!(lives.windows(2).all(|w| w[0] <= w[1]), "lives {lives:?}");
+        // the order of the list is the map order of the reference, checked in the test of section 56 below
         set_life(&mut fight, 1, 0);
         assert!(!fight.foes_low_life_first(FIRST_MONSTER_ID).contains(&1));
+    }
+
+    #[test]
+    fn java_map_order_walks_the_buckets_then_the_insertion_order() {
+        // -2000 is in bucket 15 and -2001 in bucket 0 of a 16-bucket table, whatever the insertion order
+        assert_eq!(hash_bucket_order(&[-2000, -2001]), vec![1, 0]);
+        assert_eq!(hash_bucket_order(&[-2001, -2000]), vec![0, 1]);
+        // 1 and 17 share bucket 1: the one inserted first is walked first
+        assert_eq!(hash_bucket_order(&[17, 1, 2]), vec![0, 1, 2]);
+        assert_eq!(hash_bucket_order(&[1, 17, 2]), vec![0, 1, 2]);
+        assert_eq!(hash_bucket_order(&[2, 17, 1]), vec![1, 2, 0]);
+        // 13 entries make a 32-bucket table: 0 then 16 (buckets 0 and 16), the rest after 12 by bucket
+        let keys = [16, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0];
+        let order = hash_bucket_order(&keys);
+        assert_eq!(order[0], 12, "key 0 is in bucket 0");
+        assert_eq!(order[12], 0, "key 16 is in bucket 16, the last");
+        assert!(hash_bucket_order(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_low_life_helper_picks_by_life_and_returns_the_map_order_of_the_reference() {
+        let (_g, mut fight) = started();
+        // the two monsters are the foes of the character: MONSTER (-2000) at 10 life, the ally (-2001) at 30
+        let ally = FIRST_MONSTER_ID - 1;
+        set_life(&mut fight, MONSTER, 10);
+        set_life(&mut fight, ally, 30);
+        // the walk picks -2000 first (less life), but the map hands out -2001 first (bucket 0 before bucket 15)
+        assert_eq!(fight.foes_low_life_first(1), vec![ally, MONSTER]);
+        // equal life: the first in the walk of the map wins the pick; the walk is by bucket too
+        set_life(&mut fight, ally, 10);
+        assert_eq!(fight.foes_low_life_first(1), vec![ally, MONSTER]);
     }
 
     /// The healer of the heal tests: monster `MONSTER` with a heal of 10 (2 AP, range 0 to 3), 60 life.

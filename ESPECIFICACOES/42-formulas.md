@@ -57,3 +57,43 @@ que dá a mesma faixa com outra distribuição. A tabela `feiticos.txt` ainda n�
 
 `formulas::tests` (17 casos sintéticos, um por regra acima). A luta usa as fórmulas em `Fight::hit` para o feitiço do
 personagem e o do monstro; os testes de luta anteriores continuam iguais, porque os monstros deles têm resistência 0.
+
+## R7-E1 — Pacote de buffs (GIE), montaria e marcas de duração (rodada 7, área e, volta 1)
+
+Leitura da referência (`original`, só leitura). Nesta volta não há código: o que a referência manda e o que
+falta ficam registrados para a próxima volta.
+
+**1. Onde o GIE nasce.** O pacote `GIE` não está em  (2225 linhas, lidas todas; a string `GIE`
+não aparece). Quem o monta é `Fight.sendBuffPacket`, chamado de dentro de `Fighter.addBuff` (,
+por volta das linhas 470 a 600) com a assinatura `addBuff(id, value, duration, debuff, spellId, args, caster, sendGA, sendGIE)`.
+- Quando `sendGA` é verdadeiro, sai antes `GA;7` com `effect.getTurn()`, o valor guardado.
+- Quando `sendGIE` é verdadeiro, sai `this.fight.sendBuffPacket(this, effect, this.fight.getFighters(7), null, duration)`,
+  para todos os lutadores (time 7), com `duration` na variável local depois dos descontos do próprio método.
+- Ou seja: o valor do GIE não é o valor guardado no buff. O guardado (`effect.setTurn(duration)`) é lido antes
+  dos dois blocos de desconto locais; o GIE leva o valor depois deles. Para um buff que o lançador põe em si mesmo
+  (fora dos efeitos 84 e 950 e do feitiço 446), o valor do GIE é um a menos que o guardado; para os feitiços 1, 4, 5,
+  6, 7, 14, 18 e 20 lançados em outro lutador, idem. O buff em si conta pelo guardado.
+- Caminho de reinício (, por volta das linhas 650 a 665): os buffs da lista são copiados, a lista é
+  esvaziada e, 750 ms depois (`TimerWaiter.addNext`), cada um volta por `addBuff(..., false, false)` e sai
+  `sendBuffPacket` com `duration = effect.getCaster() != this ? turn : turn - 1`. O `effect` ali é a variável do
+  método de fora (uso que parece um erro da referência): não portamos esse ramo; fica na pendência.
+
+**2. Montaria.** `Fighter.getMount()` devolve `Optional.empty()` na classe base (linha 150 de ); as
+subclasses (`PlayerFighter`, não lida) sobrescrevem. A cor da montaria vem de `getMountColors()` (nula na base).
+No nosso servidor não há dado de montaria: não há tabela de montarias nem estatísticas de montaria em `crates/`
+(só o desenho da montaria em `retro-game/src/render2d.rs` e `retro-data/src/sheet.rs`). Não portado: a entrada já
+montado depende do dado da montaria, que não existe aqui.
+
+**3. Marcas de `fight.rs`.** As linhas 1503 e 1504 do arquivo antigo (citadas na §40) estão hoje em `steal_points`
+(roubo de PA e de PM, efeitos 84 e 77). Esta volta não leu o código de roubo da referência; a marca segue aberta.
+
+**Pendências (lista desta área):**
+1. `Fight.sendBuffPacket`: o corpo não foi achado. Sondamos  (6267 linhas) nas janelas 3001-3150,
+   5001-5150, 6100-6267; nenhuma tem a função. Falta ler o arquivo por janelas até achar, e só então escrever o
+   formato (campos depois do lutador: valor, parâmetros, texto, turnos, feitiço; o teste de protocolo usa
+   `GIE101;2;1;;;;1;249` como exemplo do cliente, não confirmado pela referência).
+2. Regra do GIE: mandar o valor depois dos descontos locais (não o guardado), como acima. Nosso `add_buff`
+   (`fight.rs`, perto da linha 1718) devolve só o valor guardado e não manda GIE.
+3. Caminho de reinício (750 ms, `turn - 1`): não portado; a referência usa a variável de fora, a conferir.
+4. Montaria: sem dado de montaria no servidor; depende de uma tabela de montarias (fora desta área).
+5. Marca do roubo de PA e PM (`steal_points`): ler o código de roubo (efeitos 84 e 77) na referência.

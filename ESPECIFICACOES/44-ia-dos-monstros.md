@@ -253,7 +253,7 @@ na linha 2035. Nada aqui foi portado. Cada volta seguinte lê só as janelas ind
 | 1238-1257 | `getNearestEnnemy` | Inimigo vivo mais próximo; invocação entra só com a flag. |
 | 1259-1295 | `getLowHpEnnemyList` | Inimigos vivos em ordem de PDV crescente. |
 | 1297-1348 | `attackIfPossible` | Ataque: feitiço de dano para o inimigo de menos vida, ou melhor zona; lança. |
-| 1350-1386 | `getInfluence` | Pontua um feitiço de dano pela soma dos efeitos (tabela de pesos). |
+| 1350-1386 | `getInfluence` | Pontua um feitiço de dano pela soma dos efeitos (tabela de pesos). Portada como `get_influence` (§48, sem chamador ainda). |
 | 1388-1444 | `getBestSpellForTargetDopeul` | Combina até três feitiços de dano dentro dos PA e escolhe o de maior influência. |
 | 1446-1503 | `getBestTargetZone` | Procura célula de lançamento com mais alvos na zona; devolve célula + 1000 x alvos. |
 | 1505-1517 | `calculInfluenceHeal` | Influência de cura (só efeito 108). |
@@ -1428,9 +1428,83 @@ Efeito sem dado de jet (`dice` nulo) vale 0 em ambos os jets, como já vale em �
 **Não ligado ainda:** nenhum chamador. `getBestSpellForTargetDopeul` (§46) e `getBuffSpell` (§46) ainda estão bloqueados pelo lado de `canCastSpell1` (estados e krakens, §47). Por isso `get_influence` entra com `#[allow(dead_code)]` e testes unitários, como `nearest_cell_around_ga` em §43.
 
 **Testes:** cinco ramos (91 a 100, 101, 168, 950, padrão) mais um caso com efeito sem dado.
+## 55. Sinal `friend` da IA 1: o que a referência faz e quanto tempo dura (rodada c, volta 1)
+
+Leitura desta volta, cada arquivo uma vez: `type/ (74 linhas, já citado na §27),  (137 linhas),
+ (20 linhas) e `util/newia/ (72 linhas).
+
+**O que a referência faz com `friend`:**
+- `friend` é campo da própria IA 1, começa falso, e é o único sinal que a fase 2 guarda entre passos.
+- Na fase 2 a lista de ataque é montada de novo a cada passo com o valor atual de `friend`. Com ele ligado, o
+  `RandomAttackFighterMind` pula os lutadores do mesmo time do monstro, tanto na lista de alta quanto na de baixa.
+- Depois que um ataque é executado, `friend` liga se o alvo é nulo ou do mesmo time que o monstro. Na prática a lista
+  de ataque só tem lutadores, então o alvo nulo não entra, e `friend` liga quando o monstro acerta um aliado.
+- A repetição do alvo guardado (`last`) não olha `friend`: enquanto o lançamento é aceito, ele se repete no aliado.
+  O `run()` da IA 1 chama `tryCastSpell` antes de qualquer fase.
+
+**Quanto tempo dura.** `IAHandler.select` cria `new IA1(fight, fighter, 4)` a cada chamada, com fase 0 e contagem 4
+no construtor, e agenda `apply` com 250 ms (`addNext`). Logo `friend`, `last`, a fase e a contagem pertencem a um
+objeto só, e esse objeto vive uma vez por chamada de `select`. Concluímos que o estado dura o turno do monstro, e não a
+luta. Parcial: a chamada de `select` em  (uma por turno do monstro) não foi lida; o desenho acima é o que
+se vê no `IAHandler`. Fica como pendência 1 (§58).
+
+**O que já estava no nosso código.** `ia1_turn` guarda `friend` no turno (o mesmo que a referência), e
+`ia1_attack_items(…, friend)` pula os aliados com `friend` ligado, então a regra já estava portada. Havia um comentário
+órfão em `fight.rs` (antes de `summon_step`) dizendo que "os aliados nunca são atingidos (o modo friend não é portado)".
+Ele descrevia uma função que saiu com a IA 1 nova; foi retirado nesta volta, sem efeito no comportamento.
+
+**Diferença de detalhe, nossa e sem efeito hoje.** A referência testa o alvo nulo com o primeiro lutador da célula, vivo
+ou morto. Nós testamos só vivos. A lista de ataque nunca tem alvo morto, então o resultado é o mesmo.
+
+**Testes desta volta:** `ia_1_friend_flag_skips_allies_in_its_attack_list` (com `friend` falso a lista tem o aliado
+e o inimigo, com `friend` ligado só o inimigo; ambos a 1 casa do monstro). Nenhum teste existente mudou.
+
+## 56. Ordem dos inimigos por PDV na referência: a seleção é por vida, a saída é por id (rodada c, volta 2)
+
+Leitura desta volta:  1259-1298 (`getLowHpEnnemyList`, 40 linhas, uma janela). Fica a leitura de
+§21 e a dúvida que ela deixou (o retorno é um `HashMap`), agora decidida pelo código.
+
+**O que a função faz, passo a passo:**
+1. `ennemy` é um `HashMap<Integer, Fighter>` com os lutadores de `fight.getFighters(3)` que estão vivos, não estão
+   ocultos, são diferentes de quem pede e são de outro `getTeam2()`. Entram na ordem de `getFighters(3)`.
+2. Seleção: repete enquanto há inimigos no mapa `ennemy`. Em cada passo percorre o mapa na ordem dele e troca o
+   escolhido só quando acha PDV **estritamente** menor (`<`). Então, no empate de PDV, vale o primeiro que o mapa
+   percorre. O escolhido vai para `list` e sai de `ennemy`.
+3. Devolve `list`, um `HashMap<Integer, Fighter>` que recebeu os escolhidos **na ordem da seleção** (PDV crescente).
+
+**O que o consumidor vê.** A intenção do nome é o PDV crescente, mas o retorno é um `HashMap`. Quem percorre `list`
+(o laço de `moveautourIfPossible` e o de `moveNearIfPossible`, §21) recebe a ordem do próprio `HashMap`: por balde, e
+dentro de um balde pela ordem de entrada. O balde é `hash & (capacidade - 1)`, com `hash = h ^ (h >>> 16)` e `h` o
+id como `int` (`Integer.hashCode`). A capacidade começa em 16 e dobra quando o número de entradas passa de 75% dela
+(12 entradas cabem em 16; a 13ª leva a 32). Ids negativos (os monstros, `FIRST_MONSTER_ID = -2000`) entram no mesmo
+cálculo.
+
+Conta com o id -2000 (balde 15 numa capacidade 16) e -2001 (balde 0): o consumidor vê -2001 antes de -2000, mesmo que
+o de -2000 tenha PDV menor. Esta é a ordem observável da referência, e não a do PDV.
+
+**Nossa versão até aqui** (`Fight::foes_low_life_first`, marcado `dead_code`): ordena por (PDV, id). A intenção do nome
+está certa para a seleção, mas a saída não é a da referência; e o comentário dizia que a referência usa "ordem por id",
+o que só vale para o consumidor e não para a seleção.
+
+**Decisão desta volta (regra da referência, sem sorteio):** portar as duas partes. A seleção é por PDV, com o empate no
+primeiro do mapa `ennemy`. A saída segue a ordem de balde do `HashMap` de Java com a capacidade que a quantidade de
+entradas dá. A conta é determinística e não tem escolha nossa além de ler o mapa na ordem de entrada da nossa lista de
+lutadores (pendência 3 da §27: a ordem dos times na referência não foi conferida; fica).
+
+**Limites que ficam de fora desta volta:**
+- Árvores de balde do `HashMap` (um balde com 8 ou mais entradas e capacidade 64 ou mais) não são simuladas. Com as
+  nossas quantidades de lutadores não se chega lá; fica como pendência 2 (§58).
+- O filtro de oculto não entra (nossa luta não tem ocultos, §57).
+- Nenhum consumidor usa `foes_low_life_first` ainda: `moveautourIfPossible` não está portado. Então o efeito desta
+  volta é só o do teste.
+
+**Testes desta volta:** `hash_bucket_order` com os ids -2000 e -2001 (balde 15 e 0), com um caso de 13 entradas que leva a
+capacidade 32; e `foes_low_life_first` na luta de teste com os dois monstros, PDV 10 e 30: a seleção põe o de PDV 10
+primeiro, e a saída põe -2001 antes de -2000 (a ordem de balde).
 
 ## Para a próxima rodada
 
+- Ponto de parada da rodada 7 (25/11, 15:50, por contexto): próximo passo, portar `canCastSpell1` (§47) com os ramos de monstro, sem estados nem krakens (que ficam listados), e com `Fight::launches`, `spell_range` e a linha de visão da nossa grade. Depois, `getBuffSpell` (§46) e `getBestSpellForTargetDopeul` (§46) sobre ele, com `get_influence` (§48). O Chafer segue bloqueado por `getEnemyFighterArround`, não localizado em  nem em , e só uma amostragem de  (21 janelas de 15 linhas, sem o nome) foi feita. Item 3 (armadilhas) não começou.
 - Rodada 7, volta 3 (25/11, tarde): `getInfluence` portada (§48), com testes unitários. `getMaxJet` lido em  (§48). Ainda bloqueados: `getBestSpellForTargetDopeul` e `getBuffSpell`, pelo lado de estados e krakens em `canCastSpell1` (§47).
 - Rodada 7, volta 2 (25/11, tarde): `canCastSpell1` lido (§47), sem código. Falta `Formulas.getMaxJet` e conferir a linha de visão da nossa grade.
 - Rodada 7, volta 1 (25/11, tarde): `getInfluence`, `getBestSpellForTargetDopeul` e `getBuffSpell` lidos (§46), sem código. Bloqueados por `canCastSpell1` (, não localizado) e por `Formulas.getMaxJet`.
