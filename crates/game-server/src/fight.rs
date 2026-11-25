@@ -94,7 +94,23 @@ pub struct Buff {
     pub turns: i32,
     pub caster: i64,
     pub spell: u32,
+    /// Whether an unbewitch (132) takes it off (`Fighter.debuff`, `isDebuffabe`): false for the 101 and 127 losses put by
+    /// a spell that is not in [`DEBUFF_SPELLS`], and for the effect 293.
+    pub debuffable: bool,
+    /// The effect a damage, life steal or heal over time (91 to 100, 108) applies again at the start of the holder's
+    /// turn, with its dice (`SpellEffect.applyBeginingBuff`, ours for the list); None for the other buffs.
+    pub over_time: Option<Effect>,
 }
+
+/// The effects that act at the start of the holder's turn when they are buffs (the reference's `BEGIN_TURN_BUFF`, read
+/// from the open-source the reference, not found in the original : to be checked). In this order.
+const OVER_TIME_EFFECTS: [u32; 11] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 108];
+
+/// Spells whose buffs the reference counts as debuffable (`Fighter.addBuff`): their losses of AP or MP can be taken off.
+const DEBUFF_SPELLS: [u32; 31] = [
+    1, 4, 5, 6, 7, 14, 18, 20, 45, 89, 99, 115, 126, 127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443,
+    511, 513, 686, 701, 704,
+];
 
 /// Spells whose buffs are counted down at the end of the caster's turn, not of the wearer's (the reference's shields:
 /// `refreshEndTurnShield`), and get one more turn when cast on someone else (`Fighter.addBuff`).
@@ -781,6 +797,8 @@ impl Fight {
     ) -> Vec<ServerMessage> {
         let roll = spells::draw(*e, seed);
         match e.id {
+            // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
+            id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
             96..=100 => {
                 let (v, armour) = self.hit(caster, target, e.id, roll);
                 let mut out = armour_message(caster, target, armour, n);
@@ -802,6 +820,7 @@ impl Fight {
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
             spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
+            spells::UNBEWITCH => self.unbewitch(caster, target, n),
             spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false),
             spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true),
             spells::HEAL_EFFECT => {
@@ -810,6 +829,42 @@ impl Fight {
                 vec![game(Some(n), FightAction::Heal { source: caster, target, amount: healed })]
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Puts a damage, life steal or heal over time (`e.turns` > 0) on `target` as a buff of the effect, with the roll
+    /// of the cast as its value. Nothing is sent now (the reference's `addBuff` with no action): the effect is rolled
+    /// again at the start of each turn of the holder ([`Fight::begin_turn_effects`]).
+    fn put_over_time(&mut self, caster: i64, target: i64, e: &Effect, roll: i64, spell: u32) -> Vec<ServerMessage> {
+        self.add_buff(target, caster, e.id, roll, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.over_time = Some(*e);
+        }
+        Vec::new()
+    }
+
+    /// The over-time effects of fighter `id` at the start of its turn, in the order of [`OVER_TIME_EFFECTS`] and then of
+    /// its buffs. Each is applied once more as an immediate effect from its caster (the same path as a cast, so the armour
+    /// and the messages are the same). The loop stops when the holder dies, so a dead fighter does not play.
+    fn begin_turn_effects(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
+        for effect in OVER_TIME_EFFECTS {
+            let held: Vec<Buff> = self
+                .fighters
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| f.buffs.iter().filter(|b| b.effect == effect && b.over_time.is_some()).copied().collect())
+                .unwrap_or_default();
+            for b in held {
+                let Some(e) = b.over_time else { continue };
+                if !self.alive(id) {
+                    return;
+                }
+                let once = Effect { turns: 0, ..e };
+                let n = self.next_action();
+                let cell = self.cell_of(id);
+                let seed = (u64::from(b.spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+                out.extend(self.apply_effect(grid, b.caster, id, cell, &once, b.spell, seed, n));
+            }
         }
     }
 
@@ -991,6 +1046,65 @@ impl Fight {
         self.order.get(self.current) == Some(&id)
     }
 
+    /// Unbewitch (132) of the target (`SpellEffect.applyEffect_132` and `Fighter.debuff`): takes off the buffs that can be
+    /// taken off, except those of the spells 431, 433, 437, 441, 443, 1104 and 1105 (kept); the buffs of the spells 52, 197
+    /// and 228 go without a message. When the caster is the target, each taken-off gain or loss of AP or MP is announced
+    /// and undone (78 and 128: `GA;127` and the MP goes down; 111 and 120: `GA;101` and the AP goes down; 168: `GA;111` and
+    /// the AP goes up; 169: `GA;128` and the MP goes up). Then `GA;132`. Ours: the hidden state is not read.
+    fn unbewitch(&mut self, caster: i64, target: i64, n: u32) -> Vec<ServerMessage> {
+        let Some(f) = self.fighters.iter().find(|f| f.id == target) else { return Vec::new() };
+        let buffs = f.buffs.clone();
+        let mut out = Vec::new();
+        let mut kept = Vec::new();
+        let mut undo = Vec::new();
+        for b in buffs {
+            let gone = if b.effect == 293 {
+                false
+            } else {
+                match b.spell {
+                    52 | 197 | 228 => true,
+                    431 | 433 | 437 | 441 | 443 | 1104 | 1105 => false,
+                    _ => b.debuffable,
+                }
+            };
+            if !gone {
+                kept.push(b);
+            } else if caster == target && !matches!(b.spell, 52 | 197 | 228) {
+                undo.push(b);
+            }
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            f.buffs = kept;
+        }
+        for b in undo {
+            let v = b.value;
+            let message = match b.effect {
+                78 | 128 => {
+                    self.take_points(target, true, v);
+                    Some((127, -v))
+                }
+                111 | 120 => {
+                    self.take_points(target, false, v);
+                    Some((101, -v))
+                }
+                168 => {
+                    self.give_points(target, false, v);
+                    Some((111, v))
+                }
+                169 => {
+                    self.give_points(target, true, v);
+                    Some((128, v))
+                }
+                _ => None,
+            };
+            if let Some((kind, delta)) = message {
+                out.push(game(Some(n), FightAction::Points { kind, actor: target, target, delta, turns: None }));
+            }
+        }
+        out.push(game(Some(n), FightAction::Unbewitch { caster, target }));
+        out
+    }
+
     /// AP steal (84) and MP steal (77) of a spell: the target loses the points as in [`Fight::remove_points`] (`GA;101`
     /// or `GA;127`, sent as the caster's action with a duration of 1, ours: the table has no duration), and the caster
     /// gets the same points (`GA;111` or `GA;128`, ours: the reference sends no message for this gain). The dodged
@@ -1058,6 +1172,14 @@ impl Fight {
             if let Some(f) = self.fighter_mut(id) {
                 f.ap = (f.max_ap + ap).max(0);
                 f.mp = (f.max_mp + mp).max(0);
+            }
+            self.begin_turn_effects(grid, id, out);
+            if self.outcome().is_some() {
+                return;
+            }
+            // a fighter killed by an over-time effect does not play its turn
+            if !self.alive(id) {
+                continue;
             }
             out.push(self.states());
             out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
@@ -1210,7 +1332,8 @@ impl Fight {
         if monster && d == 0 {
             d = -1;
         }
-        let b = Buff { effect, value, turns: d, caster, spell };
+        let debuffable = effect != 293 && (!matches!(effect, 101 | 127) || DEBUFF_SPELLS.contains(&spell));
+        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b);
             if effect == VITALITY_BUFF {
@@ -1937,6 +2060,58 @@ mod tests {
     }
 
     #[test]
+    fn a_poison_does_nothing_at_the_cast_and_takes_life_at_each_turn_of_the_holder() {
+        // poison of 10 water for 2 turns: nothing at the cast, then 10 at each start of the monster's turn
+        let table = SpellTable::parse("7:1:2:1:1:0:96,10,10,2,0,1d1+9\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 50, "no damage at the cast");
+        assert!(!out.contains(&game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 })));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs.len(), 1);
+        fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, MONSTER), 40, "the first turn of the holder");
+        fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, MONSTER), 30, "the second turn of the holder");
+        // the poison has run its two turns: the third turn of the holder takes nothing more
+        fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, MONSTER), 30);
+        assert!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs.is_empty());
+    }
+
+    #[test]
+    fn a_poison_that_kills_the_holder_ends_its_turn_before_it_plays() {
+        let table = SpellTable::parse("7:1:2:1:1:0:96,10,10,2,0,1d1+9\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 6);
+        fight.cast(1, &g, 7, c1, &table, &known);
+        let out = fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, MONSTER), 0, "the poison takes the 6 life left");
+        assert!(
+            !out.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == MONSTER)),
+            "a dead fighter does not play"
+        );
+    }
+
+    #[test]
+    fn a_heal_over_time_heals_at_each_turn_of_the_character_and_not_at_the_cast() {
+        let table = SpellTable::parse("7:1:2:0:1:0:108,6,6,2,0,1d1+5\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        set_life(&mut fight, 1, 30);
+        fight.cast(1, &g, 7, 200, &table, &known);
+        assert_eq!(life_of(&fight, 1), 30, "nothing at the cast");
+        fight.pass(1, &g, &table);
+        assert_eq!(life_of(&fight, 1), 36, "healed at the start of the next turn");
+    }
+
+    #[test]
     fn direct_damage_is_cut_at_the_life_the_target_had() {
         let table = SpellTable::parse("7:1:2:1:1:0:99,40,40\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
@@ -2350,6 +2525,39 @@ mod tests {
         fight.add_buff(MONSTER, MONSTER, 265, 10, 2, 1);
         fight.cast(1, &g, 9, c1, &table, &known);
         assert_eq!(life_of(&fight, MONSTER), 20);
+    }
+
+    #[test]
+    fn an_unbewitch_takes_off_the_debuffable_buffs_and_keeps_the_others() {
+        let (_g, mut fight) = started();
+        fight.add_buff(MONSTER, 1, 126, 10, 3, 115);
+        fight.add_buff(MONSTER, 1, 126, 5, 3, 431);
+        fight.add_buff(MONSTER, 1, 126, 7, 3, 52);
+        fight.add_buff(MONSTER, 1, 127, 2, 3, 900);
+        let out = fight.unbewitch(1, MONSTER, 1);
+        let left: Vec<(u32, i64, u32)> = fight
+            .fighters
+            .iter()
+            .find(|f| f.id == MONSTER)
+            .unwrap()
+            .buffs
+            .iter()
+            .map(|b| (b.effect, b.value, b.spell))
+            .collect();
+        assert_eq!(left, vec![(126, 5, 431), (127, 2, 900)], "the 127 of another spell cannot be taken off");
+        assert_eq!(out, vec![game(Some(1), FightAction::Unbewitch { caster: 1, target: MONSTER })]);
+    }
+
+    #[test]
+    fn an_unbewitch_on_oneself_undoes_an_ap_loss_put_back_and_says_it() {
+        let (_g, mut fight) = started();
+        fight.add_buff(1, 1, 168, 2, 3, 900);
+        let out = fight.unbewitch(1, 1, 1);
+        assert_eq!(ap_of(&fight, 1), 6 + 2, "the 168 loss is taken off: the AP goes up by it");
+        assert!(
+            out.contains(&game(Some(1), FightAction::Points { kind: 111, actor: 1, target: 1, delta: 2, turns: None }))
+        );
+        assert!(fight.fighters[0].buffs.is_empty());
     }
 
     #[test]

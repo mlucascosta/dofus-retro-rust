@@ -226,6 +226,30 @@ Lidos no the reference: `Fighter.getPdvMax` (base máxima + buffs 125 - erosão)
 Dúvidas: (1) quando o buff acaba e a vida crua fica abaixo de zero, a referência não checa morte nesse momento; nós
 também não (a conferir); (2) a cura não tem limite pelo máximo com buff: a referência usa `getPdvMax`, o que cobre.
 
+## Grupo 4e — desfazer feitiço (132), volta 6 de 25/11
+
+Lido em `SpellEffect.applyEffect_132` e `Fighter.debuff`.
+
+- Para cada alvo: se está escondido, sai do esconderijo (não temos escondido: nosso, não tratado); depois `debuff`; por
+  fim `GA;132;<lançador>;<alvo>`, depois de tudo.
+- `debuff` percorre os buffs do alvo, nesta ordem de regra:
+  - buff 293 fica;
+  - buffs dos feitiços 52, 197 e 228 saem, sem mensagem;
+  - buffs dos feitiços 431, 433, 437, 441, 443, 1104 e 1105 ficam;
+  - os outros saem se são desfazíveis (`isDebuffabe`).
+- Com o lançador igual ao alvo, cada buff desfeito de PA ou PM é desfeito também na pontuação atual, com mensagem:
+  78 e 128 (ganho de PM): `GA;127` com `-valor` e a PM desce; 111 e 120 (ganho de PA): `GA;101` com `-valor` e a PA desce;
+  168 (perda de PA): `GA;111` com `valor` e a PA sobe; 169 (perda de PM): `GA;128` com `valor` e a PM sobe.
+- Desfazível: a referência põe `debuff = true` para os feitiços da sua lista (1, 4 a 7, 14, 18, 20, 45, 89, 99, 115, 126,
+  127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443, 511, 513, 686, 701, 704) e para os efeitos 606 a 611,
+  125 e 114. Os 101 e 127 postos por outro feitiço não saem. O 293 nunca sai. Nosso campo `Buff.debuffable` segue isso
+  (a lista de feitiços está em `DEBUFF_SPELLS`); os outros efeitos com `debuff = false` na chamada não foram conferidos.
+- Depois de tirar os buffs, a referência põe de volta os que ficaram (`TimerWaiter`, `addBuff` com envio desligado). Pela
+  conta do próprio `addBuff`, os turnos ficam os mesmos; por isso não refazemos (nosso). Não mandamos o `GIE` de volta.
+
+Dúvidas: (1) o escondido (`isHidden`) não existe no nosso servidor; (2) a referência usa a PM/PA atual sem o limite de
+zero (nós cortamos em zero).
+
 ## Grupo 4d — chance do efeito (volta 5 de 25/11)
 
 Lido em `SortStats.applySpellEffectToFight` (`fight/spells/).
@@ -247,6 +271,53 @@ própria, do dono, com turno e morte próprios). Hoje `Fight` só tem personagen
 referência é uma classe com várias subclasses (`MobFighter`, `SummonFighter`, `CloneFighter`, ...). Não lido nesta
 rodada além do `addBuff` acima.
 
+
+## Grupo 4f — veneno e cura ao longo do tempo (volta de 25/11, tarde)
+
+- **Regra**: um dano (96 a 100), roubo de vida (91 a 95) ou cura (108) com turnos maiores que zero não age na
+  lançada. Fica como buff do alvo, com o valor do sorteio da lançada e o efeito guardado para ser sorteado de novo.
+  Confirmado em `SpellEffect.applyEffect_96` (linhas 2116 a 2150 e 2151 a 2230 do ramo `else`): sem ação de jogo, só
+  `addBuff` com o efeito, 0 de valor e os turnos.
+- **No início de cada turno do alvo** (depois de PA e PM, antes de `TurnStarted`): para cada efeito da lista
+  `OVER_TIME_EFFECTS` (91 a 100 e 108, nessa ordem; a lista é a do the reference de código aberto, não achada no
+   original: a conferir), cada buff desse efeito é aplicado de novo como efeito imediato do
+  lançador, pelo mesmo caminho da lançada (`apply_effect` com 0 turnos). Sorteio com semente nova.
+- **Morte**: se o alvo morre, o turno dele não acontece (sem `TurnStarted` nem jogada de monstro) e a luta segue
+  com o próximo lutador vivo. Se a luta acaba, para.
+- **Fim do turno**: o buff conta os turnos com os outros (`end_turn_buffs`).
+- **Mensagens**: a lançada não manda nada; no turno, as mesmas mensagens do dano ou da cura direta.
+- **Nosso**: a ordem dentro do início de turno; não mandar `TurnFinished` para quem morreu antes de jogar; a
+  remoção pelo desfazer feitiço (132) tira o veneno, porque ele é desfazível (dúvida).
+- **Dúvidas**: se o the reference manda um pacote de buff na lançada (o nono argumento de `addBuff`), não confirmado;
+  a ordem exata do início de turno em relação ao pacote de estado (`states`).
+- **Testes**: `a_poison_does_nothing_at_the_cast_and_takes_life_at_each_turn_of_the_holder`,
+  `a_poison_that_kills_the_holder_ends_its_turn_before_it_plays`, `a_heal_over_time_heals_at_each_turn_of_the_character_and_not_at_the_cast`.
+
+## Pendências desta rodada (25/11, voltas 4 a 9 da fila)
+
+- **Veneno (volta 4), feito na volta de 25/11 tarde (grupo 4f)**; o texto abaixo é o histórico da busca:: o `applyBeginingBuff` (buffs que agem no início do turno, `Fighter.applyBeginningTurnBuff`)
+  e a lista `Constant.BEGIN_TURN_BUFF` (`kernel/, 4744 linhas) não foram encontrados nas faixas lidas de
+   (linhas 20 a 350, 1040 a 1100, 2580 a 2880, 3050 a 3490, 4100 a 4390, 4560 a 4808). Sabemos: o veneno
+  é o efeito 96 a 100 com turnos maiores que zero (`applyEffect_100`, ramo `else` que põe o buff com valor 0);
+  `isPoison` vale para os feitiços 66, 164, 71, 196, 219, 181 e 200. Falta ler o método e a lista.
+  - **Localizado (volta 4, 25/11 tarde)**: o disparo do início de turno está em , linhas 801 a 810
+    (`applyBeginningTurnBuff(Fight)`): percorre a lista `Constant.BEGIN_TURN_BUFF` na ordem da lista e, para cada
+    buff com esse id, chama `applyBeginingBuff(fight, this)`. A ordem é a da lista, não a dos buffs.
+  - **Localizado**: `SpellEffect.applyBeginingBuff(Fight, Fighter)` em , linhas 450 a 457. Guarda os
+    turnos, põe os turnos em -1 (assim o efeito age como direto, não como buff), chama
+    `applyToFight(fight, caster, [fighter], false)` e devolve os turnos. Ou seja, o veneno sai pelo caminho de dano
+    direto do próprio efeito (`applyEffect_100`), com o lançador original como causador.
+  - **Não achado ainda**: `Constant.BEGIN_TURN_BUFF`. Lidas e sem a lista:  linhas 1 a 420 (constantes
+    e `HUNTING_QUESTS`), 1000 a 1025, 2000 a 2025, 3000 a 3025, 4690 a 4744 (fim). Próximo passo: ler em janelas de 120
+    linhas as faixas 420 a 1000, 1025 a 2000, 2025 a 3000 e 3025 a 4690; ou procurar um `int[]` com ids de efeito perto
+    de funções `isPoison`/`isTypeWeapon`. Não copiar a lista; só os ids, e dizer no código que é lida do the reference.
+  - Também não lidos:  linhas 120 a 800 e 920 a 1049 (o `Fighter` tem `fightBuffs`, `getTotalStats`,
+    `critStrikeCheck` e `getPa`/`getPm` nas linhas 801 a 920, já vistas). Nosso lado: `fight.rs` precisa de um ponto
+    onde o início de turno aplique os buffs da lista (depois de PA e PM definidos, perto de `next_turn`).
+- **GIE (volta 7), não feito**: `Fight.sendBuffPacket` não foi achado nas faixas lidas de  (6267 linhas).
+- **Invocações 180 e 181 (volta 8), não feitas**: o lutador criado no meio da luta é trabalho grande (um tipo novo na
+  luta, turno e morte próprios, saída com o invocador); não começado nesta rodada.
+- **IA dos monstros (volta 9), não feita**: depende de ler `fight/ia/` inteiro; não começado.
 
 ## Testes
 

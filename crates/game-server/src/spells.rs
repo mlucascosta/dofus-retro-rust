@@ -30,6 +30,8 @@ pub const MP_STEAL: u32 = 77;
 pub const MP_REMOVAL: u32 = 127;
 /// MP gain (128): the target gets MP as a buff of the spell's turns (`SpellEffect.applyEffect_128`).
 pub const MP_GAIN: u32 = 128;
+/// Unbewitch (132): takes off the target's effects that can be taken off (`Fighter.debuff`).
+pub const UNBEWITCH: u32 = 132;
 /// Teleport of the caster to the spell's cell (4), push of the target away from the caster (5, the distance is the first
 /// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the reference).
 pub const TELEPORT_EFFECT: u32 = 4;

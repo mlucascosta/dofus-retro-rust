@@ -63,6 +63,8 @@ pub enum FightAction {
     /// `GA;<kind>;<actor>;<target>,<delta>[,<turns>]`: points of AP (kinds 101 lost, 111 given) or MP (127 lost, 128
     /// given) that a spell takes or gives. A negative delta is written with `-`, a positive one with `+`.
     Points { kind: i32, actor: i64, target: i64, delta: i64, turns: Option<i64> },
+    /// `GA;132;<caster>;<target>`: an unbewitch (132) of the target's effects (no value).
+    Unbewitch { caster: i64, target: i64 },
     /// `GA;<kind>;<actor>;<target>,<points>`: points that a spell did not take because the target dodged them (308 for
     /// AP, 309 for MP). Not a change of the target.
     Dodged { kind: i32, actor: i64, target: i64, points: i64 },
@@ -117,6 +119,7 @@ impl FightAction {
                 target: parts.first()?.parse().ok()?,
                 amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
             }),
+            132 => Some(FightAction::Unbewitch { caster: source, target: parts.first()?.parse().ok()? }),
             105 => Some(FightAction::Armour {
                 caster: source,
                 target: parts.first()?.parse().ok()?,
@@ -178,6 +181,7 @@ impl FightAction {
             FightAction::Armour { caster, target, amount } => {
                 (105, vec![caster.to_string(), format!("{target},{amount}")])
             }
+            FightAction::Unbewitch { caster, target } => (132, vec![caster.to_string(), target.to_string()]),
         }
     }
 }
@@ -426,6 +430,7 @@ mod tests {
             FightAction::Buff { effect: 265, caster: 1, target: 2, value: 12, turns: 3 },
             FightAction::Buff { effect: 157, caster: -2000, target: 1, value: 10, turns: 2 },
             FightAction::Armour { caster: -2000, target: 1, amount: 7 },
+            FightAction::Unbewitch { caster: 1, target: 2 },
         ] {
             let (kind, fields) = action.write();
             assert_eq!(FightAction::read(kind, &fields), Some(action));
