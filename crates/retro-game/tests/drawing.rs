@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 fn pack() -> &'static PathBuf {
     static P: OnceLock<PathBuf> = OnceLock::new();
     P.get_or_init(|| {
-        let p = std::env::temp_dir().join(format!("retro-jogo-desenho-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("retro-game-drawing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         synthetic::write_pack(&p).unwrap();
         p

@@ -101,7 +101,7 @@ fn placement_and_turns() {
 fn the_end_keeps_my_experience_and_kamas_from_the_server_text() {
     let join = FightJoin { state: 2, cancel_button: true, duel: false, spectator: false, time_ms: 0, kind: 4 };
     let mut f = FightState::new(join.clone(), 5);
-    f.apply(&S::FightEnded { duration_ms: Some(9), raw: "9|5|0|2;5;Arco;5;21;0;40;55;100;25;;;;12|".into() }, 2000);
+    f.apply(&S::FightEnded { duration_ms: Some(9), raw: "9|5|0|2;5;Bow;5;21;0;40;55;100;25;;;;12|".into() }, 2000);
     let mine = f.end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == 5)).expect("my line");
     assert_eq!((mine.xp_won, mine.xp, mine.xp_min, mine.xp_max, mine.kamas_won), (25, 55, 40, 100, 12));
     assert_eq!(retro_game::texts::fight_kamas_won(12), "Kamas +12");
@@ -310,10 +310,7 @@ fn the_challenge_column_opens_and_closes_on_its_button() {
 fn effect_texts_take_their_values() {
     use retro_game::texts::{effect_text, fighter_effect};
     let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        effect_text("PA perdidos para o alvo: #1{~1~2 a }#2", 101, &v(&["1", ""])),
-        "PA perdidos para o alvo: 1"
-    );
+    assert_eq!(effect_text("AP lost by the target: #1{~1~2 }#2", 101, &v(&["1", ""])), "AP lost by the target: 1");
     assert_eq!(effect_text("+#1{~1~2 a }#2 PA", 111, &v(&["1", "3"])), "+1 a 3 PA");
     assert_eq!(effect_text("Estado #3", 950, &v(&["8", "", "8"])), "Estado 8");
     assert_eq!(effect_text("", 999, &v(&[])), "Efeito 999");

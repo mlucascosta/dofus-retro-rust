@@ -164,7 +164,7 @@ fn servers_characters_and_deleting() {
         vec![Request::Send(C::DeleteCharacter { id: CharacterId(7), answer: String::new() })]
     );
     ui.message(&S::DeletionRefused, &mut game);
-    assert!(ui.notice.as_deref().unwrap().contains("não foi apagado"));
+    assert!(ui.notice.as_deref().unwrap().contains(retro_game::texts::DELETION_REFUSED));
     // back to the login closes the connection
     let back = l.widget(Role::Back).unwrap();
     assert_eq!(ui.event(Event::Click { x: back.x + 1.0, y: back.y + 1.0 }, &mut game), vec![Request::Disconnect]);
@@ -180,14 +180,14 @@ fn nickname_queue_and_refusals() {
     ui.message(&S::AccountRefused { reason: 'r', detail: String::new() }, &mut game);
     assert_eq!(ui.screen, Screen::Nickname);
     assert_eq!(ui.layout(Screen::Nickname).template.map(|t| t.0), Some("UI_ChooseNickName"));
-    for c in "Apelido".chars() {
+    for c in "Nick".chars() {
         ui.event(Event::Text(c), &mut game);
     }
-    assert_eq!(ui.event(Event::Confirm, &mut game), vec![Request::Send(C::ChooseNickname("Apelido".into()))]);
-    assert_eq!(C::ChooseNickname("Apelido".into()).write(), "Apelido");
+    assert_eq!(ui.event(Event::Confirm, &mut game), vec![Request::Send(C::ChooseNickname("Nick".into()))]);
+    assert_eq!(C::ChooseNickname("Nick".into()).write(), "Nick");
     ui.message(&S::AccountRefused { reason: 's', detail: String::new() }, &mut game);
     assert_eq!(ui.screen, Screen::Nickname);
-    assert!(ui.notice.as_deref().unwrap().starts_with("Apelido inválido"));
+    assert!(ui.notice.as_deref().unwrap().starts_with(retro_game::texts::NICKNAME_REFUSED));
     // queue: position above zero shows the queue screen with the text in its label
     ui.message(&S::Queue(vec!["3".into(), "10".into(), "0".into(), "1".into(), "-1".into()]), &mut game);
     assert_eq!((ui.screen, ui.queue), (Screen::Queue, Some((3, 10))));
@@ -297,7 +297,7 @@ fn server_card_draws_its_illustration_from_the_pack() {
     let mut art = synthetic::Screen::new(20, 20);
     art.rect(0, 0, 20, 20, [200, 30, 220, 255], None);
     let animations = [synthetic::AnimationBuilder::new("raiz", (0.0, 0.0), vec![art])];
-    synthetic::write_sheet(&p.join("ilustracoes/servers/601"), "sintetico/servidor", 12.0, false, &animations).unwrap();
+    synthetic::write_sheet(&p.join("ilustracoes/servers/601"), "synthetic/servidor", 12.0, false, &animations).unwrap();
     let mut game = GameState::new(1);
     let mut ui = Ui::new(Some(&mut rec));
     open_server_list(&mut ui, &mut game);

@@ -845,7 +845,7 @@ fn the_guild_window_lists_members_kicks_and_leaves() {
 
     // an invitation is asked in the reserve panel, not in the template
     assert!(retro_game::windows::from_pack_now(Kind::Guild, &game));
-    game.apply(&S::GuildInvited { inviter: 9, name: "Outro".into(), guild: "Outra".into() });
+    game.apply(&S::GuildInvited { inviter: 9, name: "Other".into(), guild: "Other".into() });
     assert!(!retro_game::windows::from_pack_now(Kind::Guild, &game));
     let _ = std::fs::remove_dir_all(root);
 }

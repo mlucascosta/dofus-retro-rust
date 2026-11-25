@@ -194,7 +194,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         .into_iter()
         .flatten()
         .collect();
-        game.apply(&S::GuildJoined { name: "Guardiões do Canteiro".into(), rest: "1|0|1|16777215|1".into() });
+        game.apply(&S::GuildJoined { name: "Flowerbed Guardians".into(), rest: "1|0|1|16777215|1".into() });
         game.apply(&S::GuildGeneral { valid: false, level: 4, experience: (5000, 6200, 9000) });
         game.apply(&S::GuildMembers(members));
         ui.toggle(crate::windows::Kind::Guild, &mut game);
@@ -249,15 +249,15 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::FriendList {
             enemy: false,
             entries: vec![
-                entry("amiga-do-norte", "?;Tainela;42;0;8;1;81"),
+                entry("north-friend", "?;Tainela;42;0;8;1;81"),
                 entry("ferreiro-velho", ""),
-                entry("vizinho", "?;Provador;?;-1;8;0;80"),
+                entry("neighbor", "?;Tester;?;-1;8;0;80"),
             ],
         });
-        game.apply(&S::FriendList { enemy: true, entries: vec![entry("ladrao-de-blocos", "")] });
+        game.apply(&S::FriendList { enemy: true, entries: vec![entry("block-thief", "")] });
         ui.toggle(crate::windows::Kind::Friends, &mut game);
         if let Some(w) = &mut ui.window {
-            w.input = "vizinho-novo".into();
+            w.input = "neighbor-new".into();
         }
         others.push(("amigos.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;

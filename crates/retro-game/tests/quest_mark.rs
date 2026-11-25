@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 fn pack() -> &'static PathBuf {
     static P: OnceLock<PathBuf> = OnceLock::new();
     P.get_or_init(|| {
-        let p = std::env::temp_dir().join(format!("retro-jogo-marca-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("retro-game-mark-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         synthetic::write_pack(&p).unwrap();
         p
@@ -114,7 +114,7 @@ fn the_extra_clip_message_turns_the_mark_on_and_off() {
 /// the top of the crop.
 #[test]
 fn the_mark_goes_over_the_visible_head_not_the_crop_top() {
-    let dir = std::env::temp_dir().join(format!("retro-jogo-marca-topo-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("retro-game-mark-top-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     synthetic::write_pack(&dir).unwrap();
     let empty = 11u32;
@@ -124,7 +124,7 @@ fn the_mark_goes_over_the_visible_head_not_the_crop_top() {
         .iter()
         .map(|d| AnimationBuilder::new(format!("static{d}"), (20.0, 66.0), vec![frame.clone()]))
         .collect();
-    synthetic::write_sheet(&dir.join("figuras/11"), "sintetico/npc", 12.0, true, &anims).unwrap();
+    synthetic::write_sheet(&dir.join("figuras/11"), "synthetic/npc", 12.0, true, &anims).unwrap();
 
     let mut rec = Resources::open(&dir, "pt").unwrap();
     let mut g = GameState::new(1);

@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 
 fn templates() -> BTreeMap<String, String> {
     [
-        ("INFOS_152", "Última entrada em %3/%2/%1 pelo endereço %6"),
-        ("INFOS_153", "Seu endereço atual é %1."),
-        ("ERROR_89", "Boas-vindas ao <b>mundo</b>!\nVolte sempre. "),
-        ("PVP_1", "Lado %1"),
-        ("INFOS_8", "Você ganhou %1 ponto{~ps} de experiência."),
+        ("INFOS_152", "Last login on %3/%2/%1 from address %6"),
+        ("INFOS_153", "Your current address is %1."),
+        ("ERROR_89", "Welcome to the <b>world</b>!\nCome back soon. "),
+        ("PVP_1", "Side %1"),
+        ("INFOS_8", "You gained %1 experience point{~ps}."),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -27,15 +27,15 @@ fn the_notice_code_picks_the_kind_and_the_number() {
     let t = templates();
     assert_eq!(
         server_notice(&t, "0152", Some("2026~11~23~12~07~127.0.0.1")),
-        "Última entrada em 23/11/2026 pelo endereço 127.0.0.1"
+        "Last login on 23/11/2026 from address 127.0.0.1"
     );
-    assert_eq!(server_notice(&t, "0153", Some("127.0.0.1")), "Seu endereço atual é 127.0.0.1.");
-    assert_eq!(server_notice(&t, "189", None), "Boas-vindas ao mundo! Volte sempre.");
-    assert_eq!(server_notice(&t, "21", Some("3")), "Lado 3");
+    assert_eq!(server_notice(&t, "0153", Some("127.0.0.1")), "Your current address is 127.0.0.1.");
+    assert_eq!(server_notice(&t, "189", None), "Welcome to the world! Come back soon.");
+    assert_eq!(server_notice(&t, "21", Some("3")), "Side 3");
     // the plural mark follows the number
-    assert_eq!(server_notice(&t, "08", Some("105")), "Você ganhou 105 pontos de experiência.");
-    assert_eq!(server_notice(&t, "08", Some("1")), "Você ganhou 1 ponto de experiência.");
-    assert_eq!(retro_game::texts::lang_marks("um{~sa}{~pb}{~fc}{~xd}", true), "umbd");
+    assert_eq!(server_notice(&t, "08", Some("105")), "You gained 105 experience points.");
+    assert_eq!(server_notice(&t, "08", Some("1")), "You gained 1 experience point.");
+    assert_eq!(retro_game::texts::lang_marks("one{~sa}{~pb}{~fc}{~xd}", true), "onebd");
     // no template, unknown kind or no number: the raw code stays, so nothing is lost
     assert_eq!(server_notice(&t, "0999", Some("x")), "0999 (x)");
     assert_eq!(server_notice(&t, "9001", None), "9001");
@@ -47,7 +47,7 @@ fn the_notice_goes_through_the_game_state() {
     let mut g = GameState::new(1);
     g.notice_texts = templates();
     g.apply(&S::Info { code: "0153".into(), params: Some("10.0.0.2".into()) });
-    assert_eq!(g.infos.last().map(String::as_str), Some("Seu endereço atual é 10.0.0.2."));
+    assert_eq!(g.infos.last().map(String::as_str), Some("Your current address is 10.0.0.2."));
 }
 
 #[test]
@@ -159,9 +159,9 @@ fn a_long_chat_line_breaks_inside_the_chat_box() {
          "tamanho": [200.0, 100.0], "parametros": {}, "cor": null, "arte": null}]});
     std::fs::write(folder.join("ChatWrap.json"), chat.to_string()).unwrap();
     let mut rec = Resources::open(&p, "pt").unwrap();
-    let newest = "uma frase bem comprida que nao cabe numa linha da caixa de chat ate o fim";
+    let newest = "a long sentence that does not fit on one line of the chat box until the end";
     let mut fills = Fills::default();
-    fills.set("_taChat", Fill::Lines { lines: vec!["primeira".to_owned(), newest.to_owned()], selected: None });
+    fills.set("_taChat", Fill::Lines { lines: vec!["first".to_owned(), newest.to_owned()], selected: None });
     let mut scene = Scene::new(742, 556, [0, 0, 0, 255]);
     draw(&mut scene, &mut rec, "ChatWrap", (0.0, 0.0), &fills, 0).expect("template");
     let labels: Vec<(f32, String)> = scene
@@ -178,7 +178,7 @@ fn a_long_chat_line_breaks_inside_the_chat_box() {
     // the rows put the newest line back together, and its end is the last row shown
     let joined = rows_of_newest.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
     assert_eq!(joined, newest);
-    assert!(labels.last().is_some_and(|(_, t)| t.ends_with("fim")), "{labels:?}");
+    assert!(labels.last().is_some_and(|(_, t)| t.ends_with("end")), "{labels:?}");
     let _ = std::fs::remove_dir_all(&p);
 }
 
@@ -188,10 +188,10 @@ fn a_new_level_is_kept_and_told() {
     assert_eq!(m, S::LevelUp(2));
     assert_eq!(m.write(), "AN2");
     let mut g = GameState::new(1);
-    g.notice_texts.insert("NEW_LEVEL".into(), "Você foi para o nível %1.\n\nGanha pontos.".into());
+    g.notice_texts.insert("NEW_LEVEL".into(), "You reached level %1.\n\nYou gain points.".into());
     g.apply(&m);
     assert_eq!(g.level, 2);
-    assert_eq!(g.infos.last().map(String::as_str), Some("Você foi para o nível 2. Ganha pontos."));
+    assert_eq!(g.infos.last().map(String::as_str), Some("You reached level 2. You gain points."));
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn a_new_level_opens_a_box_that_its_ok_button_closes() {
     use retro_game::scene::Scene;
     use retro_game::ui::{Event, Screen, Ui};
     let mut g = GameState::new(1);
-    g.notice_texts.insert("NEW_LEVEL".into(), "Você foi para o nível %1.\n\nGanha pontos.".into());
+    g.notice_texts.insert("NEW_LEVEL".into(), "You reached level %1.\n\nYou gain points.".into());
     assert!(draw_level_up(&mut Scene::new(742, 600, [0, 0, 0, 255]), &g).is_none(), "no box without a level");
     g.apply(&S::LevelUp(201));
     assert_eq!(g.level_up, Some(201));
@@ -219,8 +219,8 @@ fn a_new_level_opens_a_box_that_its_ok_button_closes() {
 #[test]
 fn the_admin_console_line_goes_as_typed() {
     use retro_protocol::ClientMessage as C;
-    let m = C::AdminCommand("LEVEL 200 Fulano".into());
-    assert_eq!(m.write(), "BALEVEL 200 Fulano");
+    let m = C::AdminCommand("LEVEL 200 Someone".into());
+    assert_eq!(m.write(), "BALEVEL 200 Someone");
     assert_eq!(
         C::read("BAITEM 1 1 jp", retro_protocol::client::ClientPhase::Normal).ok(),
         Some(C::AdminCommand("ITEM 1 1 jp".into()))
@@ -260,18 +260,15 @@ fn the_item_set_bonus_is_kept_by_set() {
 #[test]
 fn notices_name_the_items_and_quests_they_carry() {
     let mut g = GameState::new(1);
-    g.notice_texts.insert("INFOS_21".into(), "Você recebeu %1 '%2'.".into());
-    g.notice_texts.insert("INFOS_55".into(), "Missão atualizada : %1".into());
-    g.notice_names.insert("item:8535".into(), "Anel de Teste".into());
-    g.notice_names.insert("quest:180".into(), "Milícia Popular".into());
+    g.notice_texts.insert("INFOS_21".into(), "You received %1 '%2'.".into());
+    g.notice_texts.insert("INFOS_55".into(), "Quest updated: %1".into());
+    g.notice_names.insert("item:8535".into(), "Test Ring".into());
+    g.notice_names.insert("quest:180".into(), "Popular Militia".into());
     g.apply(&S::Info { code: "021".into(), params: Some("1~8535".into()) });
     g.apply(&S::Info { code: "055".into(), params: Some("180".into()) });
     // a number without a known name stays
     g.apply(&S::Info { code: "055".into(), params: Some("9999".into()) });
-    assert_eq!(
-        g.infos,
-        ["Você recebeu 1 'Anel de Teste'.", "Missão atualizada : Milícia Popular", "Missão atualizada : 9999"]
-    );
+    assert_eq!(g.infos, ["You received 1 'Test Ring'.", "Quest updated: Popular Militia", "Quest updated: 9999"]);
 }
 
 /// Life with four digits did not fit the counter of the bar: a label takes the largest smaller font that fits.

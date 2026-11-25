@@ -8,7 +8,7 @@ use retro_game::grid::Grid;
 use retro_game::synthetic;
 
 pub fn temp_folder(name: &str) -> std::path::PathBuf {
-    let p = std::env::temp_dir().join(format!("retro-jogo-{name}-{}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("retro-game-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
     p
 }

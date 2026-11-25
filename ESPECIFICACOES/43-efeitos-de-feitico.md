@@ -1053,3 +1053,75 @@ saem em jogo quando o buff for portado.
 1. Disparo de buff ao receber dano (para 79, 606 a 611 e 788): sistema ausente; fora desta área.
 2. Estados (para 950): sistema ausente.
 3. Nenhum código foi alterado nesta volta; por isso não há testes novos.
+## R8-W1 — efeito 180 ligado ao lançamento (volta de 25/11, 17h25 de Brasília)
+
+Lido na referência (GitHub, `038dd96`, só leitura): `SpellEffect.applyEffect_180` (linha 3631), passos 3 a 11, já
+descritos em R7-J2 e R8-O3. A ordem é: cria o clone; põe na casa; põe na ordem de turnos logo depois do lançador; manda
+`GA;180` com a linha do clone; manda `GA;999` com a `GTL`.
+
+Nosso lado, antes desta volta: `Fight::clone_hero` e `Fight::clone_messages` existiam e estavam testados, mas o despacho
+de efeitos (`Fight::apply_effect`) não chamava nenhum dos dois. Um feitiço com efeito 180 não criava clone na prática.
+
+Decisão desta volta: o despacho ganha o braço `180`, ao lado do `181`. Ele chama `clone_hero` no lançador e na casa
+alvo e, se o clone nasce, manda `clone_messages` (as duas mensagens). Se a casa está ocupada ou o lançador não é
+personagem, não sai nada. O braço é pequeno de propósito: outro agente acrescenta braços no mesmo despacho.
+O efeito 180 não recebe alvos de zona: como o 181, age uma vez, a partir do lançador e na casa do lançamento. A
+referência chama `applyEffect_180(fight)` sem alvos (, linha 686), e o nosso caminho de alvos passa
+a tratar 180 igual a 181.
+
+Teste: `casting_effect_180_on_a_character_makes_its_clone_and_sends_both_messages`, pelo caminho real de `Fight::cast`
+(feitiço 7 de nível 1 com o efeito `180,1,1`), conferindo o clone na casa, o `GA;180` e o `GA;999` na resposta.
+
+Pendências desta seção:
+- Montaria do clone (o `Hero` não tem montaria).
+- IA `Blocker` do clone (R7-J2).
+- Chamada de `checkTraps` depois do clone (não portada).
+
+## R8-W2 — ordem das mensagens de início e de entrada numa luta (volta de 25/11, 17h30 de Brasília)
+
+Pendente nesta rodada: a volta não foi iniciada por falta de tempo no limite de horário. A ordem de `GJK`, `GP`, `GM`
+e `GIC` no construtor (referência, ) ainda não foi conferida; nosso `start_fight` e `join_fight` (em
+`session.rs`) seguem a ordem atual até a próxima volta.
+
+## R8-X1 — Efeitos 606 a 611: colocação do buff e disparo ao receber dano (área x, volta 1)
+
+Fonte: a referência no GitHub, commit 038dd96. `fight/spells/, método `applyOnHitBuffs` (linha 79),
+que a referência chama em cada ponto de dano logo depois de calcular o dano final e antes de tirar a vida
+(linha 1262, sem teste sobre o valor do dano). Os ramos de 606 a 611 estão nas linhas 250 a 277; o `switch` de
+aplicação deixa esses efeitos de fora (linhas 779 a 784, comentados). O sorteio do dado segue `Formulas.getRandomJet`:
+com o lançador sob o efeito 781 o resultado é o mínimo do dado; com o alvo sob o efeito 782, o máximo; sem eles, sorteia.
+
+**Colocação (ao lançar).** Cada um dos efeitos 606, 607, 608, 609 e 611 da linha põe um buff no alvo com:
+- valor = primeiro valor da linha (o número da característica que será somada no disparo);
+- turnos = os turnos da linha;
+- o dado da linha (sexto campo) guardado no buff, para o disparo ler depois;
+- conjurador = o lançador do feitiço;
+- só o pacote GIE, sem GA: a referência põe o buff com a flag de envio GIE e sem GA.
+
+**Disparo (ao receber dano).** Para cada buff de 606, 607, 608, 609 ou 611 que o alvo carrega, na ordem em que estão:
+1. sorteia um valor com o dado guardado no buff (regra de `getRandomJet` acima);
+2. soma ao alvo a característica guardada no buff, com o valor sorteado, com turnos -1 (sem fim por contagem), tendo
+   como conjurador o atacante que causou o dano e como feitiço o do buff;
+3. envia o pacote GA de tipo 7: característica, id do atacante, e `alvo,valor sorteado,-1`.
+O disparo acontece mesmo quando o dano é zero, porque a referência não testa o valor antes de chamar o método.
+A referência faz o disparo antes de tirar a vida; o servidor em Rust segue a mesma ordem.
+
+**Flag de desfazível.** A flag `debuff` que a referência passa ao somar a característica é falsa, mas o próprio
+`Fighter.addBuff` põe o sinal verdadeiro para os feitiços da lista de desfazíveis e para os efeitos 606 a 609, 611,
+125 e 114, e falso para o 293 (, linhas 504 a 521). O buff somado segue essa regra, não o argumento.
+
+**Como o servidor em Rust fica.** O dano passa por `Fight::hit`, que é o ponto em que o alvo perde vida. O disparo
+é uma chamada separada, feita antes de `hit` nos ramos de dano de `apply_effect`, porque `hit` já calcula o dano
+final e a armadura. O buff guarda a linha do efeito num campo opcional (`on_hit`), que traz o dado.
+
+**Pendências desta seção:**
+1. A ordem entre o pacote GA de armadura (105) e o pacote GA 7 do disparo não foi conferida no envio da referência;
+   o servidor em Rust envia o disparo antes da mensagem de armadura.
+2. Só os ramos de dano 91 a 100 chamam `hit` hoje. Os outros pontos de dano da referência (linhas 1351, 1410 e 1469)
+   entram quando forem portados.
+
+**Testes desta volta:** duas de luta (`a_chatiment_put_on_a_fighter_adds_its_characteristic_when_the_fighter_takes_damage`:
+o 606 e o dano de 10 no mesmo lançamento, com a característica somada a 6, turnos -1, e o GA 7 antes da perda de vida;
+`the_roll_of_a_chatiment_is_the_maximum_with_782_on_the_target_and_the_minimum_with_781_on_the_caster`: o sorteio
+do dado com 782 no alvo e com 781 no lançador). Nenhum teste antigo foi alterado; só os literais de `Buff` ganharam o
+campo `on_hit`.

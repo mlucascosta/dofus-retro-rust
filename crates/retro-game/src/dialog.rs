@@ -346,7 +346,7 @@ pub fn draw_level_up(c: &mut Scene, game: &GameState) -> Option<Widget> {
         .notice_texts
         .get("NEW_LEVEL")
         .map(|t| texts::without_tags(&t.replace("%1", &level.to_string())))
-        .unwrap_or_else(|| format!("Nível {level}."));
+        .unwrap_or_else(|| format!("Level {level}."));
     let lines = wrap(&text, QUESTION_CHARS);
     let (button_w, button_h) = LEVEL_UP_BUTTON;
     let height = TITLE_HEIGHT + MARGIN + lines.len() as f32 * LINE + MARGIN + button_h + MARGIN;

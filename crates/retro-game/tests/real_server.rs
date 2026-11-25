@@ -104,7 +104,7 @@ fn path_sight_and_zone_match_server() {
                 continue;
             }
             let Some(cell) = find_path(&g, a, b, &PathOptions::default()) else { continue };
-            let path = compress(&g, a, &cell, false).expect("compressão");
+            let path = compress(&g, a, &cell, false).expect("compression");
             let ours = check(&g, a, &path, &HashSet::new());
             assert!(
                 matches!(ours, PathCheck::Accepted { steps, .. } if steps == cell.len()),

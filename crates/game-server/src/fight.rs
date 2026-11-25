@@ -199,6 +199,9 @@ pub struct Buff {
     /// The effect a damage, life steal or heal over time (91 to 100, 108) applies again at the start of the holder's
     /// turn, with its dice (`SpellEffect.applyBeginingBuff`, ours for the list); None for the other buffs.
     pub over_time: Option<Effect>,
+    /// The line of a buff that reacts when its holder takes damage (the effects 606 to 609 and 611): its dice are rolled
+    /// for the characteristic the buff holds (`SpellEffect.applyOnHitBuffs`). None for the other buffs.
+    pub on_hit: Option<Effect>,
 }
 
 /// The effects that act at the start of the holder's turn when they are buffs (the reference's `BEGIN_TURN_BUFF`, read
@@ -1400,7 +1403,8 @@ impl Fight {
             if !applies {
                 continue;
             }
-            let targets = if e.id == 181 || e.id == spells::TELEPORT_EFFECT {
+            // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
+            let targets = if e.id == 180 || e.id == 181 || e.id == spells::TELEPORT_EFFECT {
                 vec![caster]
             } else {
                 self.effect_targets(grid, caster, cell, level.zone(num), level.target(num))
@@ -1451,16 +1455,24 @@ impl Fight {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
             181 => self.summon_effect(caster, e, cell, seed),
+            // the clone of a character (spec 43 R7-J2, R8-O3): `clone_hero` makes it, then its two messages go out
+            180 => match self.clone_hero(caster, cell) {
+                Some(id) => self.clone_messages(caster, id),
+                None => Vec::new(),
+            },
+            606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
             96..=100 => {
+                let mut out = self.on_hit_buffs(caster, target, seed, n);
                 let (v, armour) = self.hit(caster, target, e.id, roll);
-                let mut out = armour_message(caster, target, armour, n);
+                out.extend(armour_message(caster, target, armour, n));
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
                 out
             }
             91..=95 => {
+                let mut out = self.on_hit_buffs(caster, target, seed, n);
                 let (v, armour) = self.hit(caster, target, e.id, roll);
                 let heal = self.heal_target(caster, v / 2);
-                let mut out = armour_message(caster, target, armour, n);
+                out.extend(armour_message(caster, target, armour, n));
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
                 out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
                 out
@@ -1494,6 +1506,62 @@ impl Fight {
         }
         // the reference's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// Puts a reacting buff of the effects 606 to 609 or 611 on `target`: it holds the first value of the line as the
+    /// characteristic to add, and the line keeps its dice for [`Fight::on_hit_buffs`]. Only the `GIE` packet is sent
+    /// (the reference's `addBuff` with `sendGA = false`).
+    fn put_on_hit(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, e.id, e.min, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.on_hit = Some(e.clone());
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// The reacting buffs of `target` when it takes damage from `caster` (`SpellEffect.applyOnHitBuffs`, the effects 606
+    /// to 609 and 611), in the order they were put. Each rolls its dice (`Formulas.getRandomJet`: the maximum when the
+    /// target has 782, the minimum when the caster has 781) and adds the characteristic it holds, with the roll as its
+    /// value and no turn count (-1), as the reference does. Its `GIE` packet comes first, then a `GA` of type 7. The
+    /// roll is taken before the life is, as the reference's hook runs before the damage is applied.
+    fn on_hit_buffs(&mut self, caster: i64, target: i64, seed: u64, n: u32) -> Vec<ServerMessage> {
+        let reacting: Vec<Buff> = self
+            .fighter_mut(target)
+            .map(|f| f.buffs.iter().filter(|b| b.on_hit.is_some()).cloned().collect())
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for (i, b) in reacting.iter().enumerate() {
+            let Some(line) = b.on_hit.as_ref() else { continue };
+            let jet = self.on_hit_jet(caster, target, line, roll(seed, 0x0606_0000 + i as u64));
+            let stat = b.value as u32;
+            let added = self.add_buff(target, caster, stat, jet, -1, b.spell);
+            // the reference's flag for the characteristic: listed effects and listed spells are debuffable, 293 never
+            let debuffable = stat != 293 && (DEBUFF_SPELLS.contains(&b.spell) || matches!(stat, 125 | 114 | 606..=611));
+            if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+                last.debuffable = debuffable;
+            }
+            out.push(ServerMessage::FightBuff(gie_packet(&added, target, caster, b.spell, None)));
+            out.push(game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: jet, turns: -1 }));
+        }
+        out
+    }
+
+    /// The roll of a reacting buff's dice (`Formulas.getRandomJet`): the maximum when `target` has the effect 782, the
+    /// minimum when `caster` has 781, otherwise a draw from `seed`; no dice gives 0.
+    fn on_hit_jet(&self, caster: i64, target: i64, line: &Effect, seed: u64) -> i64 {
+        let has = |id: i64, effect: u32| {
+            self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.buffs.iter().any(|b| b.effect == effect))
+        };
+        let (low, high) = jet_bounds(line.dice);
+        if has(target, 782) {
+            high
+        } else if has(caster, 781) {
+            low
+        } else if line.dice.is_some() {
+            spells::draw(line.clone(), seed)
+        } else {
+            0
+        }
     }
 
     /// The over-time effects of fighter `id` at the start of its turn, in the order of [`OVER_TIME_EFFECTS`] and then of
@@ -2014,7 +2082,7 @@ impl Fight {
             && (DEBUFF_SPELLS.contains(&spell)
                 || matches!(effect, 606 | 607 | 608 | 609 | 611 | 125 | 114)
                 || !matches!(effect, 101 | 127));
-        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None };
+        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None, on_hit: None };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b.clone());
             if effect == VITALITY_BUFF {
@@ -5859,6 +5927,33 @@ mod tests {
     }
 
     #[test]
+    fn casting_effect_180_on_a_character_makes_its_clone_and_sends_both_messages() {
+        // the real cast path (spec 43 R8-O3): spell 7 with effect 180 at level 1, cast by the character on an empty cell
+        let (g, mut fight) = started();
+        let me = fight.cell_of(1);
+        let target = along(&g, me, 1, 2);
+        fight.hero_lines.insert(
+            1,
+            HeroLine {
+                name: "Brisa".into(),
+                class: 3,
+                figure: 31,
+                size: 100,
+                level: 12,
+                life: 40,
+                ..HeroLine::default()
+            },
+        );
+        let table = SpellTable::parse("7:1:0:1:3:0:180,1,1\n").unwrap();
+        let out = fight.cast(1, &g, 7, target, &table, &[Starting { spell: 7, level: 1, place: 1 }]);
+        let clone = fight.fighters.iter().find(|f| f.clone).expect("a clone was made");
+        assert_eq!((clone.cell, clone.summoner), (target, Some(1)));
+        let texts: Vec<String> = out.iter().map(|m| m.write()).collect();
+        assert!(texts.iter().any(|t| t.starts_with(&format!("GA;180;1;+{target};"))), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("GA;999;1;GTL|")), "{texts:?}");
+    }
+
+    #[test]
     fn a_clone_does_not_count_in_the_limit_of_effect_181() {
         // the character may have one summon of 181; its clone does not take that place (no `modNbrInvoc` at 180).
         // The effect is given directly, so that the roll of a spell does not decide the test.
@@ -6672,8 +6767,16 @@ mod tests {
 
     #[test]
     fn the_gie_body_of_each_family_reads_the_raw_arguments_of_its_line() {
-        let buff =
-            |effect: u32| Buff { effect, value: 7, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        let buff = |effect: u32| Buff {
+            effect,
+            value: 7,
+            turns: 3,
+            caster: 1,
+            spell: 900,
+            debuffable: true,
+            over_time: None,
+            on_hit: None,
+        };
         // the body as the reference writes it: each field followed by its `;`
         let body = |b: &Buff, spell: u32, line: Option<&Effect>| -> String {
             gie_fields(b, spell, line).iter().map(|f| format!("{f};")).collect()
@@ -6698,8 +6801,57 @@ mod tests {
     }
 
     #[test]
+    fn a_chatiment_put_on_a_fighter_adds_its_characteristic_when_the_fighter_takes_damage() {
+        // the effect 606 (characteristic 118, dice 1d1+5) then a damage of 10 in one cast: the target takes the 10 and
+        // gets 118 at 6 for the rest of the fight, announced before its life is taken (the reference's order)
+        let table = SpellTable::parse("7:1:2:1:1:0:606,118,0,3,0,1d1+5|96,10,10\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 40);
+        let added = fight
+            .fighters
+            .iter()
+            .find(|f| f.id == MONSTER)
+            .unwrap()
+            .buffs
+            .iter()
+            .any(|b| b.effect == 118 && b.value == 6 && b.turns == -1 && b.caster == 1);
+        assert!(added, "the characteristic is added with the roll and no turn count");
+        let buff = game(Some(1), FightAction::Buff { effect: 118, caster: 1, target: MONSTER, value: 6, turns: -1 });
+        let hit = game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 });
+        let at = out.iter().position(|m| *m == buff).expect("the GA 7 is sent");
+        assert!(out.iter().position(|m| *m == hit).unwrap() > at, "the buff is announced before the damage");
+    }
+
+    #[test]
+    fn the_roll_of_a_chatiment_is_the_maximum_with_782_on_the_target_and_the_minimum_with_781_on_the_caster() {
+        let line = Effect { dice: spells::Dice::parse("2d6+3"), ..Effect::new(606, 118, 0) };
+        let (_, mut fight) = started();
+        let roll = fight.on_hit_jet(1, MONSTER, &line, 7);
+        assert!((5..=15).contains(&roll), "a draw of 2d6+3 is from 5 to 15");
+        fight.add_buff(MONSTER, 1, 782, 0, 1, 900);
+        assert_eq!(fight.on_hit_jet(1, MONSTER, &line, 7), 15, "782 on the target: the maximum");
+        let (_, mut fight) = started();
+        fight.add_buff(1, 1, 781, 0, 1, 900);
+        assert_eq!(fight.on_hit_jet(1, MONSTER, &line, 7), 5, "781 on the caster: the minimum");
+    }
+
+    #[test]
     fn the_788_with_125_sends_a_gie108_with_one_turn_less_and_only_then() {
-        let b = Buff { effect: 788, value: 0, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        let b = Buff {
+            effect: 788,
+            value: 0,
+            turns: 3,
+            caster: 1,
+            spell: 900,
+            debuffable: true,
+            over_time: None,
+            on_hit: None,
+        };
         let with = Effect { third: 9, ..Effect::new(788, 125, 4) };
         assert_eq!(
             gie_side_packet(&b, 5, 900, &with),
@@ -6717,7 +6869,16 @@ mod tests {
 
     #[test]
     fn a_gie_duration_keeps_the_local_change_and_a_damage_with_turns_announces_its_packet() {
-        let b = Buff { effect: 79, value: -1, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        let b = Buff {
+            effect: 79,
+            value: -1,
+            turns: 3,
+            caster: 1,
+            spell: 900,
+            debuffable: true,
+            over_time: None,
+            on_hit: None,
+        };
         let line = Effect { third: 30, ..Effect::new(79, 10, 20) };
         assert_eq!(gie_packet(&b, 1, 1, 900, Some(&line)).duration, 2, "on oneself: one turn less");
         assert_eq!(gie_packet(&b, 5, 1, 900, Some(&line)).duration, 3, "on another fighter: the stored turns");

@@ -88,8 +88,8 @@ fn a_font_atlas_gives_glyphs_and_widths() {
 #[test]
 fn lang_marks_in_fixed_labels() {
     use retro_game::texts::fixed_label;
-    assert_eq!(fixed_label("missão{~ps}"), "Missão");
-    assert_eq!(fixed_label("está morto{~fa}!"), "Está morto!");
+    assert_eq!(fixed_label("quest{~ps}"), "Quest");
+    assert_eq!(fixed_label("is dead{~fa}!"), "Is dead!");
     assert_eq!(fixed_label("Vila{~ps} e dia{~ss}"), "Vila e dias");
     assert_eq!(fixed_label("#1{~1d }#2{~2h }"), "#1d #2h ");
     assert_eq!(fixed_label("aberto {~p"), "Aberto {~p");

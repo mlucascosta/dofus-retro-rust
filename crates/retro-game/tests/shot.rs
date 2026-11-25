@@ -14,7 +14,7 @@ fn has_near(img: &Image, x: f32, y: f32, color: [u8; 3], r: i32) -> bool {
 
 #[test]
 fn map_and_fight_frames() {
-    let pack = std::env::temp_dir().join(format!("retro-jogo-quadros-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("retro-game-frames-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&pack);
     synthetic::write_pack(&pack).unwrap();
     let mut rec = Resources::open(&pack, "pt").unwrap();

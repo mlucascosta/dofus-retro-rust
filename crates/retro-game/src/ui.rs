@@ -105,7 +105,7 @@ pub enum Role {
     Enter,
     List,
     Create,
-    /// The "Registrar" band of the login (the account creation offer of the site).
+    /// The "Register" band of the login (the account creation offer of the site).
     Register,
     Name,
     Breeds,
@@ -409,9 +409,9 @@ pub struct Ui {
     pub queue: Option<(u32, u32)>,
     /// Character whose delete button was clicked once (the second click deletes).
     pub pending_delete: Option<CharacterId>,
-    /// The "Registrar" band was clicked (no site in the offline game: the intention is kept for a later decision).
+    /// The "Register" band was clicked (no site in the offline game: the intention is kept for a later decision).
     pub register_requested: bool,
-    /// "Criar um personagem" was pressed on the server list: the creation screen opens when the list arrives.
+    /// "Create a character" was pressed on the server list: the creation screen opens when the list arrives.
     pub create_after_select: bool,
     /// Last click on a server card: its index and the time in milliseconds (a second one soon after enters).
     last_server_click: Option<(usize, u64)>,
