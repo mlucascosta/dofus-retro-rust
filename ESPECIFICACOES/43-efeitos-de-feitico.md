@@ -807,3 +807,45 @@ crítico muda só a lista de efeitos do nível (`feiticos-criticos.txt`), e a me
 - Desfazível pelo argumento do chamador (R7-B1), sem conferir os chamadores que passam `false`.
 - Invocação 180 para personagem (R7-B2): falta a linha de ator e o clone do personagem.
 - Morte e saída do clone (R7-B2): não lidas.
+
+## R7-F1 — marca de desfazível no `addBuff` (volta de 25/11, 15h55)
+
+Lido em `Fighter.addBuff` (linhas 380 a 500 de `fight/) e nos chamadores de `addBuff` em
+`SpellEffect` (janelas por deslocamento de 60 linhas em `fight/spells/, 4808 linhas: 1500, 2100, 2400, 2600, 2750,
+2810, 2930, 3050, 3110, 3170, 3230, 3290, 3350, 3410, 3470, 3530, 3590, 3620, 3900; o resto não foi lido).
+
+- Regra da referência, na ordem: a lista de feitiços (1, 4 a 7, 14, 18, 20, 45, 89, 99, 115, 126, 127, 159, 167, 168,
+  171, 192, 197, 284, 431, 433, 437, 441, 443, 511, 513, 686, 701, 704) põe `debuff = true`; depois, os efeitos 606,
+  607, 608, 609, 611, 125 e 114 põem `true`; depois, o efeito 293 põe `false` (ganha sempre). Fora disso, vale o argumento
+  do chamador.
+- Chamadores que passam `false` que lemos: efeito 101 (perda de PA, `applyEffect_101`) e efeito 127 (perda de PM,
+  `applyEffect_127`). Os demais chamados lidos passam `true` (efeitos 98, 100, 106, 107, 112 a 115, 121 a 128, 130, 131,
+  138, 140, 142 a 144, 149 a 156, 160 a 163, 165, 168, 171, 176 a 179, 214 a 219). O 176 passa `true` no argumento de
+  desfazível (o `false` que aparece é o de envio da mensagem).
+- Nosso lado: `Buff.debuffable` já dá o mesmo resultado para todo chamador lido: `false` para o 293; `false` para o 101 e o
+  127 sem feitiço da lista; `true` no resto. A mudança desta volta é deixar a regra com a forma da referência (lista de
+  feitiços, efeitos 606 a 611, 125 e 114, e o `true` por padrão, exceto 101 e 127) e pôr testes que fixam cada caso.
+- Pendente: os chamadores de `SpellEffect` que não lemos (cerca de 60% do arquivo, sobretudo 1 a 97 e 181 a 4808 fora das
+  janelas acima). Se algum passar `false` que não seja 101 ou 127, nosso campo está errado para ele.
+- Pendente, outra diferença de `addBuff` (fora desta volta, que muda só a marca): a referência não põe o buff quando o
+  efeito é 1099 e o monstro é o modelo 423 (`return effect` antes do `add`). Não portado.
+- Pendente, outra diferença de `addBuff` (contagem de turnos): a referência soma o turno do lançador só quando o lançador
+  não está preso (`!this.isTrapped()`); o nosso soma sempre. Não portado.
+
+## R7-F2 — invocação 180 para personagem (clone): sem linha de ator em luta (volta de 25/11, 16h00)
+
+Conferido no nosso lado, sem porte:
+- `crates/retro-protocol/src/fight.rs` tem só os pacotes de entrada na luta (`FightJoin`, `FightPlaces`) e de fim
+  (`FightEnd`). Não há escritor de linha de ator de personagem em luta.
+- `crates/retro-protocol/src/server.rs` tem `ActorChange::write` (`GM|+`, `GM|-`) para o mapa, em `presence.rs`. Esse
+  formato é o do mapa, não o `getGmPacket('+')` de um lutador personagem da referência, e não serve de atalho.
+- `Fight::summon_messages` (`fight.rs`, perto da linha 688) escreve a linha `+` só para monstro (`MobFighter`).
+- Logo, a invocação 180 de personagem depende antes de uma linha de ator de personagem em luta, ainda não existe. Não
+  portado nesta rodada: a regra de criar o clone com a ficha do personagem não pode ser testada sem ela.
+
+Pendências (não lidas nesta volta):
+- Linha de ator de personagem em luta (`PlayerFighter.getGmPacket`): formato e campos.
+- Criação do clone com a ficha (`Fighter.NewClone(-id - 10000, ...)`, vida no máximo, PA e PM).
+- Morte e saída do clone (`onFighterDie`, `endTurn`): não lidas.
+- Contagem no limite de invocações: a referência não chama `modNbrInvoc` no 180 (lido em R7-B2); nosso `summon_limit` é
+  o mesmo para qualquer invocação, então o clone não deve entrar nele quando for portado. A conferir com o teste.

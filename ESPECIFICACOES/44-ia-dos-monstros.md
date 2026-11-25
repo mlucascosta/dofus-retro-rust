@@ -1458,6 +1458,116 @@ ou morto. Nós testamos só vivos. A lista de ataque nunca tem alvo morto, entã
 
 **Testes desta volta:** `ia_1_friend_flag_skips_allies_in_its_attack_list` (com `friend` falso a lista tem o aliado
 e o inimigo, com `friend` ligado só o inimigo; ambos a 1 casa do monstro). Nenhum teste existente mudou.
+## 60. Feitiço de linha (efeito 6) na fase 3 da IA 2 e da IA 3 (rodada 8, volta 1)
+
+**Leitura (`util/newia/, já lido na §41; uma vez mais só o ramo de linha).** Um feitiço entra na lista
+de ataque do monstro por dois filtros do construtor. O primeiro: se o feitiço tem exatamente um efeito 6, só entra quando o
+caminho do monstro até o inimigo tem mais passos que o PM atual (`getShortestPath().size() - 1 > getCurPm`), isto é, quando o
+inimigo está fora do alcance de andar. O segundo: o feitiço tem de passar em `canLaunchSpell` com a casa do inimigo (PA,
+espera, limite por turno e por alvo). No `init()`, o ramo de linha testa `casesAreInSameLine(mapa, casa do monstro, casa do
+inimigo, maxPO)`; se passa, a ação de ataque na casa do inimigo entra na lista de prioridade alta com `addFirst`, isto é, na
+frente das outras. O ramo de linha não chama `canCastSpell1`.
+
+**Nosso (antes desta volta):** `ia2_reach_items` só olhava o tipo 0 com `attack_cell`; um feitiço de linha nunca entrava na
+lista de ataque sem andar, nem na fase 3 da IA 2 e da IA 3.
+
+**Como fica:** para cada inimigo e cada feitiço do tipo 0 com exatamente um efeito 6:
+
+1. o caminho do monstro até o inimigo tem de ter mais passos que o PM atual (sem caminho, não entra: a referência daria
+   tamanho -1);
+2. a casa do inimigo está na mesma reta a partir da casa do monstro (`sight::straight_direction`, as quatro diagonais) e a
+   distância é de no máximo o alcance máximo do nível. Esta é a nossa leitura de `casesAreInSameLine`, que não foi lida na
+   referência (ver pendências);
+3. `monster_may_launch` na casa do inimigo, e `may_cast_at` na mesma casa (o alcance, a visão e a checagem de linha da §62).
+   Passando, a lista recebe o ataque na casa do inimigo. Como a execução (`ia1_do`) testa `may_cast_at` na mesma casa, o que
+   está na lista é o que é lançado.
+
+A posição na lista segue o `addFirst`: cada ataque de linha entra na frente dos já listados.
+
+**Não muda:** a IA 1 (lista de ataque da §29 e da §30) e o ataque de alcance 0 da §41. O feitiço de linha que não está
+na reta continua fora.
+
+**Pendências desta volta:**
+- `PathFinding.casesAreInSameLine` não foi localizada no `original`; a regra de reta usada é a nossa (as quatro diagonais
+  e o alcance máximo), não a da referência. Conferir quando o arquivo for achado.
+- O `addFirst` foi lido, mas a ordem entre os inimigos segue `ia1_ranked`, não a de `fightersCases` da referência (que
+  desempata de outra forma quando há caminhos iguais).
+
+## 61. Teletransporte (efeito 4) na fase 3 da IA 2 e da IA 3 (rodada 8, volta 2)
+
+**Leitura (mesmo arquivo).** Um feitiço com exatamente um efeito 4 entra no construtor sem outro teste de caminho além do
+`canLaunchSpell` com a casa do inimigo. No `init()`, o ramo de teletransporte só age quando o caminho do monstro até o
+inimigo tem mais passos que o PM atual. Nesse caso a casa de destino é `Function.getMaxCellForTP(fight, monstro, inimigo,
+maxPO)`, e a ação entra na lista de prioridade alta com `addLast` se `canLaunchSpell` passa com essa casa.
+
+`getMaxCellForTP` ( 267-294, lido nesta volta): sem a casa do inimigo encostada na do monstro (`isNextTo`
+falso), toma o caminho A* do monstro até o inimigo, percorre as casas do caminho enquanto o índice é menor que `dist`, e
+guarda a última casa sem lutador e diferente da casa do inimigo. Devolve essa casa, ou -1 quando não há caminho ou nenhuma
+casa livre (também -1 quando `dist` é menor que 1 ou a casa do inimigo está encostada). Como o caminho da referência inclui
+a casa do próprio monstro (que tem o monstro, e por isso não conta), a conta vale só para as casas do caminho que vêm
+depois da primeira, até a `dist`-ésima.
+
+**Nosso (antes desta volta):** o teletransporte não entrava na lista de ataque da IA 2 e da IA 3.
+
+**Como fica:** para cada inimigo e cada feitiço do tipo 0 com exatamente um efeito 4, com o caminho até o inimigo maior que o
+PM atual:
+
+1. `tp_cell` calcula a casa como a referência (`getMaxCellForTP`): as primeiras `maxPO - 1` casas do caminho (sem contar a
+   do monstro), a última livre e diferente da do inimigo; sem casa, o item não entra;
+2. `monster_may_launch` na casa, e `may_cast_at` na casa (o alcance e a visão da §62 também valem aqui: a casa está a no
+   máximo `maxPO` do monstro, mas o mínimo do alcance pode excluí-la; isto é nosso, para a lista e a execução baterem);
+3. o item é `Ia1Item::TeleportCast` com a casa. Ele entra na lista de ataque com `push` (`addLast`). A execução (`ia1_do`)
+   testa de novo `may_cast_at` e lança na casa guardada. A repetição da fase 3 guarda o feitiço e a casa, como o ataque comum.
+
+**Não muda:** o teletransporte da IA 1 (fora da lista da IA 2 e da IA 3 e fora da §29).
+
+**Pendências desta volta:**
+- O `AStarPathFinding` da referência trata os lutadores como obstáculos? Lemos só o uso (`getShortestPath`); nosso caminho usa
+  `occupied`, como o resto do módulo.
+- Se o teletransporte cabe quando a casa está fora do alcance mínimo: a referência não testa o alcance aqui; nós testamos, por
+  consistência com a execução. Pendente de conferir na referência.
+
+## 62. Feitiço 67 e a reta do feitiço (`Im1173`, `Im1174`), para a escolha do monstro (rodada 8, volta 3)
+
+**Leitura.** `Fight.canCastSpell1` (o lugar das checagens de lançamento na referência) não foi localizado no
+`original`, nem nesta volta (ver §41 e §43). O que temos da §43 é a ordem de recusa do personagem: reta (`Im1173`),
+feitiço 67 sem visão da casa vizinha do lançador (`Im1174`), visão (`Im1174`), alcance (`Im1171`). Essas checagens valem
+para o personagem em `Fight::cast`, mas a escolha do monstro (`may_cast_at`) não as tinha: um monstro podia escolher um
+feitiço de linha fora da reta, ou um feitiço 67 cuja visão a regra recusaria. Essa é a pendência 2 da §43 e a 1 da §43
+para o 67.
+
+**Como fica:** a checagem de reta e a do 67 viram uma única função (`direction_rules`), na mesma ordem. `Fight::cast` a usa
+para o personagem (mesmas mensagens `Im1173` e `Im1174`), e `may_cast_at` a usa para o monstro. A checagem do 67 só age
+quando o alvo está numa das quatro diagonais (`sight::straight_direction`), como antes: sem reta, a direção "do alvo" não
+está definida para nós, e não inventamos.
+
+**Pendências desta volta:**
+- Direção do 67 fora da reta: a referência usa a direção entre duas casas (provavelmente um `getDirBetweenTwoCase`), que
+  não foi achado. Sem ela, o 67 fora da reta não é checado nem para o personagem nem para o monstro.
+- `Im1174` só é checado quando a casa vizinha existe no mapa; a vizinha fora do mapa não é tratada à parte.
+
+## 63. Testes desta rodada (rodada 8)
+
+- `a_line_spell_on_a_foe_out_of_walking_reach_is_listed_and_launched_from_the_foe_cell`: monstro com o feitiço de efeito 6 a
+  duas casas do herói, em reta, com PM 0: o ataque está na lista e é lançado; gasta os PA.
+- `a_line_spell_is_not_listed_while_the_foe_is_within_walking_reach`: com PM 2 (o caminho tem 2 passos), não entra.
+- `a_line_spell_off_the_diagonals_is_not_listed`: casa fora das diagonais, não entra.
+- `a_teleport_is_listed_on_the_cell_next_to_the_foe_and_lands_there`: monstro a três casas, em reta; o teletransporte entra
+  com a casa encostada no herói (a última livre do caminho dentro do alcance) e leva o monstro até ela.
+- `a_teleport_is_not_listed_for_a_foe_next_to_the_monster`: sem casa de destino, sem teletransporte.
+- `a_monster_does_not_choose_a_line_only_spell_off_a_diagonal`: feitiço com `line` 1 fora da diagonal não é escolhido; na
+  diagonal, é (controle).
+- `a_monster_does_not_choose_spell_67_without_the_sight_from_its_neighbour`: com a visão livre, entra; com a casa vizinha
+  bloqueada na direção do herói, não entra (controle com a mesma casa livre).
+
+Os testes usam uma grade com a visão livre (`free_sight`), porque a grade padrão dos testes bloqueia visão em alguns
+pontos: um teste sem esse cuidado passaria por motivo errado.
+
+## 64. Estado ao fim desta rodada (rodada 8)
+
+Feito: §60 (linha, código e testes), §61 (teletransporte, código e testes), §62 (reta e 67 para o monstro, código e
+testes). Pendências: `casesAreInSameLine` e a direção do 67 fora da reta, não achadas no `original`; `canCastSpell1` e
+`canLaunchSpell` seguem não localizados (ver §41); a posição exata do `AStarPathFinding` da referência (§61).
 
 ## 56. Ordem dos inimigos por PDV na referência: a seleção é por vida, a saída é por id (rodada c, volta 2)
 
@@ -1501,6 +1611,86 @@ lutadores (pendência 3 da §27: a ordem dos times na referência não foi confe
 **Testes desta volta:** `hash_bucket_order` com os ids -2000 e -2001 (balde 15 e 0), com um caso de 13 entradas que leva a
 capacidade 32; e `foes_low_life_first` na luta de teste com os dois monstros, PDV 10 e 30: a seleção põe o de PDV 10
 primeiro, e a saída põe -2001 antes de -2000 (a ordem de balde).
+
+## 57. Estado "oculto" como alvo da IA: pendente (rodada c, volta 3, sem código)
+
+**Onde a referência testa o oculto (leitura de §27, §44 e §56).** `isHidden()` aparece em quatro filtros de alvo:
+- `BuffFighterMind`: candidatos do buff são os aliados vivos e não escondidos (§27);
+- `RandomAttackFighterMind`: candidatos do ataque são os aliados e os inimigos vivos e não escondidos (§27);
+- `getLowHpEnnemyList`: inimigos vivos, não escondidos, de outro time (§56);
+- `getNearestFriend` e `getNearestEnnemy` ( 1217-1257, §44): vivos e não escondidos.
+
+**Onde a referência põe o estado.** Não foi lido. O efeito que liga e desliga `isHidden` não foi localizado nas leituras
+desta rodada, e os filtros acima só mostram o uso.
+
+**O que temos.** Nossa luta não tem estado oculto: `grep` de "invisib" e "oculto" em `crates/retro-game` e no
+`crates/game-server/src/fight.rs` não acha nada, e o comentário de `fight.rs` perto da linha 1447 já diz que o estado
+oculto não é lido. Por isso os filtros de oculto que a referência faz não são portados: nenhum lutador nosso pode estar
+oculto, e o filtro vazio seria uma regra nossa, sem efeito.
+
+**Decisão desta volta.** Nada portado. Na regra do autor, o filtro só entra com o efeito que o põe (a fonte da
+mudança de estado). Pendente: ler o efeito que liga `isHidden` na referência (a busca por texto do CI não indexa
+este ref; a leitura é por arquivo), e só então decidir o estado e os filtros. A lista de alvos da IA 1 (§55, §29) e a
+ordem por PDV (§56) já estão prontas para o filtro: quando o estado existir, o filtro entra nos mesmos pontos.
+
+## 58. Pendências desta rodada (c)
+
+1. Sinal `friend` e alvo guardado: a chamada de `IAHandler.select` em  (uma por turno do monstro) não foi
+   lida. Hoje o estado dura o turno (§55); a conferência fecha a dúvida da pendência 6 de §27.
+2. Árvores do `HashMap` de Java (balde com 8 ou mais entradas, capacidade 64 ou mais): não simuladas em `hash_bucket_order`
+   (§56). Não chega com as nossas quantidades de lutadores hoje.
+3. Ordem dos times na referência para o empate de `getLowHpEnnemyList` e dos candidatos da IA 1 (§27, pendência 3): não
+   conferida; a nossa ordem é a da lista de lutadores.
+4. Estado oculto: o efeito que liga `isHidden` (§57).
+5. `moveautourIfPossible` (§21): ainda não portado; é o primeiro consumidor de `foes_low_life_first`, e a ordem
+   dele (§56) já está pronta.
+6. Filtro de `RandomAttackFighterMind` com alvo nulo: a referência testa o primeiro lutador da célula, vivo ou morto
+   (§55); nós testamos vivos. Sem efeito hoje.
+
+## 59. Fechamento da rodada c (25/11/2026)
+
+- Volta 1 (§55): sinal `friend` da IA 1 confirmado como já portado; comentário órfão retirado; teste novo. Commit ac495c8.
+- Volta 2 (§56): ordem dos inimigos por PDV: seleção por PDV e saída pela ordem de balde do `HashMap` da referência
+  (`hash_bucket_order`). Teste de `the_foes_come_lowest_life_first...` adaptado (ele afirmava a saída ordenada por PDV,
+  que a referência não dá). Commit 270039b.
+- Volta 3 (§57): estado oculto pendente; sem código.
+- Testes: 612 no `cargo test --workspace` depois do rebase da volta 1; 614 depois da volta 2 (dois testes novos:
+  `java_map_order_walks...` e `the_low_life_helper...`). Um teste de `retro-game/tests/character_windows.rs` (troca) falhou uma vez sob carga
+  e passou em três reexecuções seguidas; fora da nossa área, não mexido.
+
+## 50. `getBuffSpell` e `getBestSpellForTargetDopeul` portadas em cima de `get_influence` (rodada h, volta 1)
+
+Fonte:  894-923 (`getBuffSpell`) e 1388-1444 (`getBestSpellForTargetDopeul`), lidas de novo nesta volta. Os
+dois dependem de `canCastSpell1` (§47); no nosso código, a checagem equivalente é `may_cast_at` (alcance, linha de visão,
+PA, espera, limite por turno e por alvo), que já existe e não foi alterada aqui.
+
+**`getBuffSpell` (ramo de monstro, o único portado).** Percorre as magias do monstro na ordem da lista. Só entra magia do
+tipo 1 que pode ser lançada na casa do alvo agora. A influência é `calculInfluence` (`buff_influence`, com o sinal pelo
+time de quem lança e do alvo). A comparação é estrita e começa em -1 500 000: uma influência negativa ainda pode ser
+escolhida, e entre iguais fica a primeira. O ramo de coletor fica de fora (não temos coletor).
+
+**`getBestSpellForTargetDopeul` (ramo de dano).** Só tipo 0, que pode ser lançada na casa do alvo e tem `get_influence`
+diferente de zero. O laço externo e os dois internos são copiados como na referência, com as variáveis `Infl1`, `Infl2`
+e `usedPA` do mesmo jeito. Dois pontos copiados de propósito:
+1. O retorno é sempre o feitiço do laço externo que mexeu no máximo (`ss = SS`), mesmo quando o melhor é uma soma com
+   um segundo ou um terceiro. Com uma lista em que a soma de dois feitiços vence, o retorno pode ser o de menor
+   influência isolada. É um comportamento da referência, não um erro nosso a corrigir.
+2. Os PA usados ficam como na referência: `usedPA[1]` só recebe o custo do segundo quando a soma com ele vence.
+
+**Diferenças e suposições, anotadas.**
+- O PA do monstro na referência é `F.getMob().getPa()` (PA do modelo). Usamos `max_ap` do lutador (o PA do modelo na
+  criação). Não conferi se os dois valores são sempre iguais; é suposição.
+- `launch` da referência é a célula de conjuração (-1 quer dizer a própria casa). Nesta porte, o alvo é sempre dado pela
+  casa dele: a checagem de alcance e de linha usa a casa do alvo, como a referência faz com `T.getCell()`. Para o ramo
+  de buff, a referência também confere a casa do alvo com `-1`; a conjuração em si sai da casa do monstro. Igual no
+  alcance; a diferença fica só no que o `may_cast_at` vê como conjuração.
+- Nenhum chamador de produção ainda: o primeiro é o Chafer (§45), que está bloqueado por `getEnemyFighterArround` (§51).
+  Por isso as duas funções novas têm `#[allow(dead_code)]` com o motivo, e `get_influence` também, porque só é alcançada
+  por `getBestSpellForTargetDopeul`.
+
+**Testes planejados (nesta volta).** `get_influence` nos cinco ramos e no caso sem jet; `get_buff_spell` com a
+escolha pela maior influência, a escolha de uma influência negativa quando é a única, e a magia sem PA que é pulada;
+`best_spell_for_target` com um feitiço só, com a soma de dois, e a regra de retorno do laço externo (§50, ponto 1).
 
 ## Para a próxima rodada
 

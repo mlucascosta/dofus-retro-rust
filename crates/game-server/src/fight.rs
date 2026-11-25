@@ -70,8 +70,23 @@ const IA1_STEP_CAP: u32 = 64;
 /// cast of its spell on that fighter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ia1Item {
-    Cast { goal: i64, spell: u32, level: u8 },
-    Walk { goal: i64, spell: u32, level: u8 },
+    Cast {
+        goal: i64,
+        spell: u32,
+        level: u8,
+    },
+    Walk {
+        goal: i64,
+        spell: u32,
+        level: u8,
+    },
+    /// A teleport (effect 4) of the attack list of IA 2 and IA 3, on the cell `getMaxCellForTP` gives (spec 44 §61).
+    TeleportCast {
+        goal: i64,
+        spell: u32,
+        level: u8,
+        cell: i32,
+    },
 }
 
 /// The order in which Java's `HashMap<Integer, _>` walks `keys` (inserted in the order given), as indexes into `keys`
@@ -359,6 +374,29 @@ fn refusal(caster: i64, info: Option<(&str, String)>) -> Vec<ServerMessage> {
 
 /// The spell 67: it needs a line of sight from the caster's neighbour cell in the direction of the target.
 const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
+
+/// The effect of a spell that is cast in a straight line (spec 44 §60): a spell with exactly one of them is a line spell.
+const LINE_EFFECT: u32 = 6;
+
+/// The direction checks of a launch from `from` to `cell` (spec 43, volta 3; spec 44 §62), in the reference's order:
+/// the spell `line_only` needs a diagonal (`Im1173`), and the spell 67 needs the sight from the caster's neighbour cell in
+/// that direction (`Im1174`). Ours: a target off the four diagonals has no direction, so the spell 67 is not checked
+/// there (spec 44 §62, pending). Returns the message code of the refusal.
+fn direction_rules(grid: &Grid, from: i32, cell: i32, spell: u32, l: &SpellLevel) -> Result<(), &'static str> {
+    let straight = sight::straight_direction(grid, from, cell);
+    if l.line_only && straight.is_none() {
+        return Err("1173");
+    }
+    if spell == SPELL_OF_THE_NEIGHBOUR_SIGHT {
+        if let Some(d) = straight {
+            let neighbour = grid.neighbor(from, d, true);
+            if !sight::line_of_sight(grid, neighbour, cell) {
+                return Err("1174");
+            }
+        }
+    }
+    Ok(())
+}
 
 /// `GA;105;<caster>;<target>,<armour>` when the target's armours took something off a hit (the reference sends it before
 /// the life change), nothing otherwise.
@@ -1053,17 +1091,8 @@ impl Fight {
         if grid.cell(cell).is_none() {
             return refusal(me, Some(("1172", String::new())));
         }
-        let straight = sight::straight_direction(grid, my_cell, cell);
-        if spell_level.line_only && straight.is_none() {
-            return refusal(me, Some(("1173", String::new())));
-        }
-        if spell == SPELL_OF_THE_NEIGHBOUR_SIGHT {
-            if let Some(d) = straight {
-                let neighbour = grid.neighbor(my_cell, d, true);
-                if !sight::line_of_sight(grid, neighbour, cell) {
-                    return refusal(me, Some(("1174", String::new())));
-                }
-            }
+        if let Err(code) = direction_rules(grid, my_cell, cell, spell, &spell_level) {
+            return refusal(me, Some((code, String::new())));
         }
         if spell_level.line_of_sight && !self.sight_clear(grid, me, cell) {
             return refusal(me, Some(("1174", String::new())));
@@ -1748,7 +1777,12 @@ impl Fight {
         if monster && d == 0 {
             d = -1;
         }
-        let debuffable = effect != 293 && (!matches!(effect, 101 | 127) || DEBUFF_SPELLS.contains(&spell));
+        // `Fighter.addBuff`: a listed spell or the effects 606 to 609, 611, 125 and 114 make it debuffable; the effect 293
+        // never is (it wins last); the other effects take the caller's flag, which is false for the losses 101 and 127.
+        let debuffable = effect != 293
+            && (DEBUFF_SPELLS.contains(&spell)
+                || matches!(effect, 606 | 607 | 608 | 609 | 611 | 125 | 114)
+                || !matches!(effect, 101 | 127));
         let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b.clone());
@@ -2165,7 +2199,9 @@ impl Fight {
     /// where it stands, and the AP, wait and limits of `monster_may_launch`.
     fn may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &spells::SpellLevel, cell: i32) -> bool {
         let my_cell = self.cell_of(id);
-        self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell))
+        self.reach_ok(grid, id, my_cell, cell, l)
+            && direction_rules(grid, my_cell, cell, spell, l).is_ok()
+            && self.monster_may_launch(id, spell, l, Some(cell))
     }
 
     /// Casts the level `l` (`level` of `spell`) of monster `id` at `cell`, the rules already checked by the caller: the
@@ -2254,6 +2290,31 @@ impl Fight {
         }
         let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
         find_path(grid, from, target, &options).map_or(999, |p| p.len() as i32)
+    }
+
+    /// The steps of the shortest path from monster `id` to fighter `goal` (spec 44 §60 and §61): the number of cells after
+    /// the monster's own; None when there is no path.
+    fn path_steps(&self, grid: &Grid, id: i64, goal: i64) -> Option<usize> {
+        let (from, target) = (self.cell_of(id), self.cell_of(goal));
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        find_path(grid, from, target, &options).map(|p| p.len())
+    }
+
+    /// The cell a teleport of monster `id` on fighter `goal` lands on, with the reach `dist` of the spell (spec 44 §61,
+    /// `Function.getMaxCellForTP`). None when the foe is next to the monster, there is no path or no free cell. The
+    /// reference's path counts the monster's own cell first; the walk here starts after it, so its first `dist - 1`
+    /// cells are the ones it looks at. The last free one (no living fighter, not the foe's cell) is the landing cell.
+    fn tp_cell(&self, grid: &Grid, id: i64, goal: i64, dist: i32) -> Option<i32> {
+        let (from, target) = (self.cell_of(id), self.cell_of(goal));
+        if dist < 1 || grid.distance(from, target) == 1 {
+            return None;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        let path = find_path(grid, from, target, &options)?;
+        path.iter()
+            .take((dist - 1) as usize)
+            .copied()
+            .rfind(|&c| c != target && !self.fighters.iter().any(|f| f.life > 0 && f.cell == c))
     }
 
     /// The buff list of IA 1 (spec 44 §29): the high-priority casts on the allies (itself included, in path order), and
@@ -2362,6 +2423,14 @@ impl Fight {
                 let Some(l) = table.level(spell, level) else { return false };
                 self.move_to_cast(grid, l, id, goal, n, out)
             }
+            Ia1Item::TeleportCast { spell, level, cell, .. } => {
+                let Some(l) = table.level(spell, level) else { return false };
+                if !self.may_cast_at(grid, id, spell, l, cell) {
+                    return false;
+                }
+                self.launch_at(grid, id, spell, level, l, cell, n, out);
+                true
+            }
         }
     }
 
@@ -2389,7 +2458,7 @@ impl Fight {
     /// type 0 that the rules accept from the cell the monster stands on.
     fn ia2_reach_items(&self, grid: &Grid, table: &SpellTable, id: i64) -> Vec<Ia1Item> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
-        let team = me.team;
+        let (team, my_cell, mp) = (me.team, me.cell, me.mp);
         let spells = self.ia1_spells(table, id, 0);
         let mut items = Vec::new();
         for goal in self.ia1_ranked(grid, id, false) {
@@ -2397,8 +2466,30 @@ impl Fight {
             if f.team == team {
                 continue;
             }
+            let foe = f.cell;
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
+                let effects = |kind: u32| l.effects.iter().filter(|e| e.id == kind).count();
+                // a line spell and a teleport (spec 44 §60 and §61) only enter when the foe is out of walking reach
+                if effects(LINE_EFFECT) == 1 || effects(spells::TELEPORT_EFFECT) == 1 {
+                    let out_of_reach = self.path_steps(grid, id, goal).is_some_and(|steps| steps > mp as usize);
+                    if !out_of_reach {
+                        continue;
+                    }
+                    if effects(LINE_EFFECT) == 1 {
+                        let in_line = sight::straight_direction(grid, my_cell, foe).is_some()
+                            && grid.distance(my_cell, foe) <= l.max_range;
+                        if in_line && self.may_cast_at(grid, id, spell, l, foe) {
+                            // the reference puts a line attack at the front of the list (`addFirst`)
+                            items.insert(0, Ia1Item::Cast { goal, spell, level });
+                        }
+                    } else if let Some(cell) = self.tp_cell(grid, id, goal, l.max_range) {
+                        if self.may_cast_at(grid, id, spell, l, cell) {
+                            items.push(Ia1Item::TeleportCast { goal, spell, level, cell });
+                        }
+                    }
+                    continue;
+                }
                 if self
                     .attack_cell(grid, id, goal, spell, l)
                     .is_some_and(|cell| self.may_cast_at(grid, id, spell, l, cell))
@@ -2517,8 +2608,12 @@ impl Fight {
                     };
                     if let Some(&item) = items.first() {
                         if self.ia1_do(grid, table, id, item, n, out) {
-                            if let Ia1Item::Cast { goal, spell, level } = item {
-                                saved = Some((spell, level, self.cell_of(goal)));
+                            match item {
+                                Ia1Item::Cast { goal, spell, level } => {
+                                    saved = Some((spell, level, self.cell_of(goal)))
+                                }
+                                Ia1Item::TeleportCast { spell, level, cell, .. } => saved = Some((spell, level, cell)),
+                                Ia1Item::Walk { .. } => {}
                             }
                             next = flag - 1;
                             next_count = 8 - flag;
@@ -2778,6 +2873,89 @@ impl Fight {
         best
     }
 
+    /// `getBuffSpell`, the monster branch (spec 44 §50): the type 1 spell of `id` with the most influence on `target`, among
+    /// those that may be cast at the target's cell now. Strict `>` from -1 500 000: a negative influence can still be chosen,
+    /// and the first of equal ones wins. The collector branch is not ported.
+    #[allow(dead_code)] // first caller: the Chafer (spec 44 §45, §50); the tests use it now
+    fn get_buff_spell(&self, grid: &Grid, table: &SpellTable, id: i64, target: i64) -> Option<(u32, u8)> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let target_cell = self.cell_of(target);
+        let same_team = self.fighters.iter().find(|f| f.id == target).is_some_and(|f| f.team == me.team);
+        let mut influence = -1_500_000;
+        let mut best = None;
+        for &(spell, level) in &me.spells {
+            let Some(l) = table.level(spell, level) else { continue };
+            if table.spell_type(spell) != Some(1) {
+                continue;
+            }
+            let i = buff_influence(&l.effects, same_team);
+            if influence < i && self.may_cast_at(grid, id, spell, l, target_cell) {
+                influence = i;
+                best = Some((spell, level));
+            }
+        }
+        best
+    }
+
+    /// `getBestSpellForTargetDopeul`, the damage branch (spec 44 §50): the damage spell (type 0) of `id` to cast at `cell`
+    /// with the best influence, plus up to two more damage spells that fit in the monster's AP. Copies the reference's three
+    /// loops, including its quirk: the result is always the spell of the outer loop that set the best value, not the spell
+    /// of the combination. The AP is the fighter's `max_ap` (the reference uses the model's AP; spec 44 §50).
+    #[allow(dead_code)] // first caller: the Chafer (spec 44 §45, §50); the tests use it now
+    fn best_spell_for_target(
+        &self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        cell: i32,
+        list: &[(u32, u8)],
+    ) -> Option<(u32, u8)> {
+        let pa = self.fighters.iter().find(|f| f.id == id)?.max_ap;
+        // (spell, level, AP, influence) of each damage spell that may be cast there and has an influence
+        let usable: Vec<(u32, u8, i64, i64)> = list
+            .iter()
+            .filter_map(|&(spell, level)| {
+                let l = table.level(spell, level)?;
+                if table.spell_type(spell) != Some(0) || !self.may_cast_at(grid, id, spell, l, cell) {
+                    return None;
+                }
+                let influence = get_influence(&l.effects);
+                (influence != 0).then_some((spell, level, l.ap, influence))
+            })
+            .collect();
+        let mut best = 0;
+        let mut ss = None;
+        for &(spell, level, ap, infl) in &usable {
+            let mut infl1 = 0;
+            let mut infl2 = 0;
+            let mut used = [0_i64, 0];
+            if infl > best {
+                ss = Some((spell, level));
+                used[0] = ap;
+                infl1 = infl;
+                best = infl1;
+            }
+            for &(_, _, ap2, infl_2) in &usable {
+                if pa - used[0] < ap2 {
+                    continue;
+                }
+                if infl1 + infl_2 > best {
+                    ss = Some((spell, level));
+                    used[1] = ap2;
+                    infl2 = infl_2;
+                    best = infl1 + infl2;
+                }
+                for &(_, _, ap3, infl_3) in &usable {
+                    if pa - used[0] - used[1] >= ap3 && infl_3 + infl1 + infl2 > best {
+                        ss = Some((spell, level));
+                        best = infl_3 + infl1 + infl2;
+                    }
+                }
+            }
+        }
+        ss
+    }
+
     /// Whether fighter `id` can cast `l` at `cell` from where it stands: its AP pays and the distance is in the range
     /// (ours: no line of sight, as in `best_heal`).
     fn reaches_from(&self, grid: &Grid, id: i64, cell: i32, l: &spells::SpellLevel) -> bool {
@@ -2942,7 +3120,7 @@ fn max_jet(e: &spells::Effect) -> i64 {
 
 /// `getInfluence` of the reference (spec 44 §46 and §48): the damage influence of a spell, summed over its effects. Not
 /// the table of `calculInfluence` (`effect_influence`). Only the effects' jets count; no fight is passed.
-#[allow(dead_code)] // no caller yet: `getBestSpellForTargetDopeul` waits on `canCastSpell1` (spec 44 §47)
+#[allow(dead_code)] // reached only through `best_spell_for_target`, which waits for the Chafer (spec 44 §50)
 fn get_influence(effects: &[spells::Effect]) -> i64 {
     effects
         .iter()
@@ -4147,6 +4325,7 @@ mod tests {
                 .map(|item| match item {
                     Ia1Item::Cast { goal, .. } => goal,
                     Ia1Item::Walk { goal, .. } => goal,
+                    Ia1Item::TeleportCast { goal, .. } => goal,
                 })
                 .collect()
         };
@@ -5513,6 +5692,27 @@ mod tests {
     }
 
     #[test]
+    fn the_debuffable_flag_follows_the_reference_add_buff_rules() {
+        let (_g, mut fight) = started();
+        // a listed spell makes any effect debuffable
+        assert!(fight.add_buff(1, 1, 126, 5, 2, 115).debuffable);
+        // the losses 101 and 127 are debuffable only when a listed spell put them
+        assert!(!fight.add_buff(1, 1, 101, 5, 2, 900).debuffable);
+        assert!(fight.add_buff(1, 1, 101, 5, 2, 1).debuffable);
+        assert!(!fight.add_buff(1, 1, 127, 5, 2, 900).debuffable);
+        assert!(fight.add_buff(1, 1, 127, 5, 2, 127).debuffable);
+        // the effects 606, 607, 608, 609, 611, 125 and 114 are debuffable whatever the spell
+        for effect in [606, 607, 608, 609, 611, 125, 114] {
+            assert!(fight.add_buff(1, 1, effect, 5, 2, 900).debuffable, "effect {effect}");
+        }
+        // the effect 293 never is, not even with a listed spell
+        assert!(!fight.add_buff(1, 1, 293, 5, 2, 1).debuffable);
+        assert!(!fight.add_buff(1, 1, 293, 5, 2, 900).debuffable);
+        // any other effect takes the caller's flag, which the callers we read pass as true
+        assert!(fight.add_buff(1, 1, 126, 5, 2, 900).debuffable);
+    }
+
+    #[test]
     fn an_unbewitch_on_oneself_undoes_an_ap_loss_put_back_and_says_it() {
         let (_g, mut fight) = started();
         fight.add_buff(1, 1, 168, 2, 3, 900);
@@ -5926,5 +6126,169 @@ mod tests {
         set_cell(&mut fight, MONSTER, next);
         set_mp_ap(&mut fight, MONSTER, 3, 0);
         assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }));
+    }
+
+    /// A fight of the two IA 2 monsters with the spell `spell` (level 1, type 0) of the table `text`, the hero on 200.
+    fn spell_fight(spell: u32, text: &str, targets: Option<&str>) -> (Grid, Fight, SpellTable) {
+        let g = grid();
+        let mut members = members();
+        for m in &mut members {
+            m.2.spells = vec![(spell, 1)];
+            m.2.ia = 2;
+        }
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(1, true);
+        let mut table = SpellTable::parse(text).unwrap().with_types(&format!("{spell}:0\n")).unwrap();
+        if let Some(t) = targets {
+            table = table.with_targets(t).unwrap();
+        }
+        (g, fight, table)
+    }
+
+    #[test]
+    fn a_line_spell_on_a_foe_out_of_walking_reach_is_listed_and_launched_from_the_foe_cell() {
+        let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:6,1,1\n", None);
+        let two_away = along(&g, 200, 3, 2);
+        set_cell(&mut fight, MONSTER, two_away);
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+        let mut out = Vec::new();
+        let item = Ia1Item::Cast { goal: 1, spell: 8, level: 1 };
+        assert!(fight.ia1_do(&g, &table, MONSTER, item, 1, &mut out));
+        assert!(!out.is_empty(), "the launch is sent");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 3, "the AP is spent");
+    }
+
+    #[test]
+    fn a_line_spell_is_not_listed_while_the_foe_is_within_walking_reach() {
+        let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:6,1,1\n", None);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 2));
+        set_mp_ap(&mut fight, MONSTER, 2, 6);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+    }
+
+    #[test]
+    fn a_line_spell_off_the_diagonals_is_not_listed() {
+        let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:6,1,1\n", None);
+        let off = g.neighbor(along(&g, 200, 1, 2), 3, true);
+        assert!(sight::straight_direction(&g, off, 200).is_none(), "the test cell is off the diagonals");
+        set_cell(&mut fight, MONSTER, off);
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+    }
+
+    #[test]
+    fn a_teleport_is_listed_on_the_cell_next_to_the_foe_and_lands_there() {
+        let (g, mut fight, table) = spell_fight(9, "9:1:3:0:4:0:4,1,1\n", None);
+        let next_to_foe = along(&g, 200, 3, 1);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        let item = Ia1Item::TeleportCast { goal: 1, spell: 9, level: 1, cell: next_to_foe };
+        assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&item));
+        let mut out = Vec::new();
+        assert!(fight.ia1_do(&g, &table, MONSTER, item, 1, &mut out));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().cell, next_to_foe);
+    }
+
+    #[test]
+    fn a_teleport_is_not_listed_for_a_foe_next_to_the_monster() {
+        let (g, mut fight, table) = spell_fight(9, "9:1:3:0:4:0:4,1,1\n", None);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 1));
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).iter().any(|i| matches!(i, Ia1Item::TeleportCast { .. })));
+    }
+
+    #[test]
+    fn a_monster_does_not_choose_a_line_only_spell_off_a_diagonal() {
+        let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:-\n", Some("8:1:-:-:1:0:0:0:0:0\n"));
+        let off = g.neighbor(along(&g, 200, 1, 2), 3, true);
+        assert!(sight::straight_direction(&g, off, 200).is_none());
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        set_cell(&mut fight, MONSTER, off);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 2));
+        assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+    }
+
+    #[test]
+    fn a_monster_does_not_choose_spell_67_without_the_sight_from_its_neighbour() {
+        let (mut g, mut fight, table) = spell_fight(67, "67:1:3:1:3:0:-\n", None);
+        for c in &mut g.cells {
+            c.free_sight = true;
+        }
+        // the monster three cells away; its neighbour towards the hero is two cells away, and the cell next to the hero
+        // blocks the sight from there
+        let three_away = along(&g, 200, 3, 3);
+        let blocked = along(&g, 200, 3, 1);
+        set_cell(&mut fight, MONSTER, three_away);
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        let item = Ia1Item::Cast { goal: 1, spell: 67, level: 1 };
+        assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&item), "the sight is open: listed");
+        g.cells[blocked as usize].free_sight = false;
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&item), "the sight is blocked: not listed");
+    }
+
+    /// `get_influence` of the effects of one line of the table (spell 7, level 1).
+    fn influence_of(effects: &str) -> i64 {
+        let table = SpellTable::parse(&format!("7:1:3:1:1:0:{effects}\n")).unwrap();
+        get_influence(&table.level(7, 1).unwrap().effects)
+    }
+
+    #[test]
+    fn get_influence_counts_each_branch_of_the_reference() {
+        // the jet 2d5+1 has a middle of 7 ((1 + 5) / 2 * 2 + 1) and a maximum of 11 (2 * 5 + 1)
+        assert_eq!(influence_of("91,4,4,0,100,2d5+1"), 500 * 7, "91 to 100: 500 times the middle");
+        assert_eq!(influence_of("101,4,4,0,100,2d5+1"), 1000 * 11, "101: 1000 times the maximum");
+        assert_eq!(influence_of("168,4,4,0,100,2d5+1"), 1500 * 11, "168: 1500 times the maximum");
+        assert_eq!(influence_of("950,4,4,0,100,0d0+0"), 2500, "950: 2500 whatever the jet");
+        assert_eq!(influence_of("1,4,4,0,100,2d5+1"), 7, "any other id: the middle");
+        assert_eq!(influence_of("91,4,4,0,100,0d0+0"), 0, "a jet of 0d0+0 gives no influence");
+    }
+
+    #[test]
+    fn get_buff_spell_takes_the_most_influence_keeps_the_first_of_equals_and_takes_a_negative_alone() {
+        let (g, mut fight) = started();
+        // 132 is +2000 and 150 is -2000, both fixed; spell 11 needs 99 AP and can never be cast here
+        let table = SpellTable::parse(
+            "9:1:2:0:1:0:132,1,1,0,100,0d0+0\n10:1:2:0:1:0:150,1,1,0,100,0d0+0\n11:1:99:0:1:0:132,1,1,0,100,0d0+0\n12:1:2:0:1:0:132,1,1,0,100,0d0+0\n",
+        )
+        .unwrap()
+        .with_types("9:1\n10:1\n11:1\n12:1\n")
+        .unwrap();
+        let near = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, near);
+        let mut pick = |spells: Vec<(u32, u8)>| {
+            fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = spells;
+            let fight = &fight;
+            fight.get_buff_spell(&g, &table, MONSTER, 1)
+        };
+        assert_eq!(pick(vec![(10, 1), (9, 1)]), Some((9, 1)), "the +2000 beats the -2000");
+        assert_eq!(pick(vec![(9, 1), (12, 1)]), Some((9, 1)), "equal influences: the first in the list");
+        assert_eq!(
+            pick(vec![(11, 1), (10, 1)]),
+            Some((10, 1)),
+            "a spell with no AP is skipped, the -2000 is still chosen"
+        );
+        assert_eq!(pick(vec![(10, 1)]), Some((10, 1)), "a negative influence is chosen when it is the only one");
+    }
+
+    #[test]
+    fn best_spell_for_target_keeps_the_outer_spell_of_a_pair_as_the_reference_does() {
+        let (g, mut fight) = started();
+        // 91 gives 500 times the middle: "1d4+0" has a middle of 2 (1000, spell 8), "2d5+1" a middle of 7 (3500, spell 7)
+        let table = SpellTable::parse(
+            "7:1:3:0:1:0:91,4,4,0,100,2d5+1\n8:1:3:0:1:0:91,4,4,0,100,1d4+0\n9:1:3:0:1:0:91,4,4,0,100,0d0+0\n",
+        )
+        .unwrap()
+        .with_types("7:0\n8:0\n9:0\n")
+        .unwrap();
+        let near = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, near);
+        let hero_cell = fight.cell_of(1);
+        let best = |list: &[(u32, u8)]| fight.best_spell_for_target(&g, &table, MONSTER, hero_cell, list);
+        assert_eq!(best(&[(7, 1)]), Some((7, 1)), "one spell: that spell");
+        assert_eq!(best(&[(9, 1)]), None, "no influence: no spell");
+        // 8 then 7 is the best pair (1000 + 3500 in 6 AP), but the outer spell of the first pair that sets the maximum is 8
+        assert_eq!(best(&[(8, 1), (7, 1)]), Some((8, 1)), "the reference returns the outer spell of the pair");
     }
 }
