@@ -1574,6 +1574,19 @@ impl Fight {
             .map(|f| f.id)
     }
 
+    /// The living foes of fighter `id`, the lowest life first, ties to the smaller id (`getLowHpEnnemyList`, spec 44 §21).
+    /// Ours: the reference returns a hash map, whose order is by id and not by life, so its callers lose the life order;
+    /// we keep the order the name states. Our fights have no hidden fighters, so that filter is not needed.
+    #[allow(dead_code)] // the first caller is moveautourIfPossible (spec 44 §21, next volta); the tests use it now
+    fn foes_low_life_first(&self, id: i64) -> Vec<i64> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let team = me.team;
+        let mut foes: Vec<(i64, i64)> =
+            self.fighters.iter().filter(|f| f.team != team && f.life > 0).map(|f| (f.life, f.id)).collect();
+        foes.sort_unstable();
+        foes.into_iter().map(|(_, foe)| foe).collect()
+    }
+
     /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (`getNearestFriendNoInvok`,
     /// spec 44 §13). Ours: a summon is a fighter with a summoner; ties go to the smaller id, as in `nearest_foe`.
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
@@ -2144,6 +2157,30 @@ impl Fight {
             last = i + 1;
         }
         self.walk_steps(grid, id, n, out, path[..last].to_vec())
+    }
+
+    /// The fighter `id` walks on its MP along the shortest path to `goal` and stops on the first cell next to it
+    /// (`moveNearIfPossible`, spec 44 §20). Nothing happens when it already stands next to `goal`, has no MP, or has no
+    /// path. The reference also computes a cell around the goal, but never uses it, so it is not ported. Ours: the
+    /// other living fighters are obstacles and the goal's own cell stays free for the path.
+    #[allow(dead_code)] // no caller yet: the Blocker, its only user, waits for clones; the tests use it now
+    fn move_near(&mut self, grid: &Grid, id: i64, goal: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
+        let (from, mp) = (me.cell, me.mp);
+        let target = self.cell_of(goal);
+        if mp <= 0 || grid.distance(from, target) == 1 {
+            return false;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        let Some(path) = find_path(grid, from, target, &options) else { return false };
+        let mut steps = Vec::new();
+        for c in path.into_iter().take(mp as usize) {
+            steps.push(c);
+            if grid.distance(c, target) == 1 {
+                break;
+            }
+        }
+        self.walk_steps(grid, id, n, out, steps)
     }
 
     /// The cells the monster `id` walks on its MP towards the character: the shortest path that avoids the other living
@@ -3884,6 +3921,66 @@ mod tests {
             assert!(g.walkable(*c, true));
             assert!(fight.fighters.iter().all(|f| f.id == FIRST_MONSTER_ID || f.cell != *c));
         }
+    }
+
+    /// The first walkable cell at exactly `d` from `from`, in cell order.
+    fn cell_at(g: &Grid, from: i32, d: i32) -> i32 {
+        (0..510).find(|&c| g.walkable(c, true) && g.distance(c, from) == d).unwrap()
+    }
+
+    #[test]
+    fn a_monster_walks_towards_a_far_goal_and_spends_its_mp() {
+        let (g, mut fight) = started();
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, 1, cell_at(&g, 300, 6));
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().mp = 3;
+        let mut out = Vec::new();
+        assert!(fight.move_near(&g, FIRST_MONSTER_ID, 1, 1, &mut out));
+        let me = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID).unwrap();
+        assert_eq!(me.mp, 0);
+        assert!(g.distance(me.cell, fight.cell_of(1)) < 6);
+        assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn a_monster_stops_on_the_first_cell_next_to_a_reachable_goal() {
+        let (g, mut fight) = started();
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, 1, cell_at(&g, 300, 3));
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().mp = 10;
+        let mut out = Vec::new();
+        assert!(fight.move_near(&g, FIRST_MONSTER_ID, 1, 1, &mut out));
+        let me = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID).unwrap();
+        assert_eq!(g.distance(me.cell, fight.cell_of(1)), 1);
+        assert!(me.mp > 0, "it stopped next to the goal with MP to spare");
+    }
+
+    #[test]
+    fn a_monster_next_to_its_goal_or_without_mp_does_not_walk() {
+        let (g, mut fight) = started();
+        set_cell(&mut fight, FIRST_MONSTER_ID, 300);
+        set_cell(&mut fight, 1, next_to(&g, 300));
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().mp = 3;
+        let mut out = Vec::new();
+        assert!(!fight.move_near(&g, FIRST_MONSTER_ID, 1, 1, &mut out));
+        set_cell(&mut fight, 1, cell_at(&g, 300, 4));
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().mp = 0;
+        assert!(!fight.move_near(&g, FIRST_MONSTER_ID, 1, 1, &mut out));
+        assert_eq!(fight.cell_of(FIRST_MONSTER_ID), 300);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_foes_come_lowest_life_first_and_the_dead_and_the_allies_are_left_out() {
+        let (_g, mut fight) = started();
+        set_life(&mut fight, 1, 50);
+        let foes = fight.foes_low_life_first(FIRST_MONSTER_ID);
+        let lives: Vec<i64> = foes.iter().map(|id| fight.fighters.iter().find(|f| f.id == *id).unwrap().life).collect();
+        assert!(foes.contains(&1), "the character is a foe of the monster");
+        assert!(!foes.contains(&FIRST_MONSTER_ID));
+        assert!(lives.windows(2).all(|w| w[0] <= w[1]), "lives {lives:?}");
+        set_life(&mut fight, 1, 0);
+        assert!(!fight.foes_low_life_first(FIRST_MONSTER_ID).contains(&1));
     }
 
     /// The healer of the heal tests: monster `MONSTER` with a heal of 10 (2 AP, range 0 to 3), 60 life.

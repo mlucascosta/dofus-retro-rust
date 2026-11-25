@@ -467,16 +467,136 @@ que está nas seções 15 a 17.
 `a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` e
 `a_lapino_without_a_friend_walks_away_from_its_foes`. Testes: 524, todos verdes; clippy limpo.
 
+## 19. O Chafer (IA 100, volta 19): lido, sem código ainda
+
+Lido nesta volta:  inteiro (118 linhas, uma janela). Os auxiliares que ele usa estão no índice da seção 12
+(linhas citadas abaixo); não foram lidos nesta volta.
+
+**Correção de nota antiga:** as seções 11 e 15 dizem que `moveNearIfPossible`, `moveautourIfPossible` e
+`getNearestFriendNoInvok` "não foram localizados". O índice da seção 12 já os lista (171-265, 993-1090 e 1196-1215).
+O que falta é lê-los, e a seção 15 adiou o porte só porque o `Blocker` era o único que os usava.
+
+**Regra da referência, por passo (`apply`):**
+- Começa na fase -1 se o monstro é o modelo 1108; senão, na fase 0.
+- Sem alvo, sorteia (1 em 3) entre o aliado mais próximo e o inimigo mais próximo. Sem alvo nenhum, anda para longe.
+- **Fase -1 (buff em si):** o buff de tipo 1 de si mesmo (`getBuffSpell`, 894-922); se pode lançar e lança, 1500 ms.
+- **Fase 0 (aproximar):** se há inimigo ao redor da célula, anda em volta do alvo (`moveautourIfPossible`); senão anda
+  até ficar ao lado dele (`moveNearIfPossible`); se não andou e o aliado está a mais de 1, o alvo vira o inimigo,
+  `count = 4` e `flag = -1`.
+- **Fases 1, 2 e 3 (lançar):** o melhor feitiço para o alvo (`getBestSpellForTargetDopeul`, 1388-1444). Se lança:
+  - com limite de um lançamento por alvo: escolhe outro inimigo ao redor (aleatório), ou troca amigo e inimigo;
+    `count = 4`, `flag = -1`;
+  - sem limite: `count = 4`, `flag = -1`, alvo nulo, 1000 ms.
+  Se não lança: anda até ficar ao lado do alvo (2000 ms); se não pode, para de vez.
+- Ao fim de cada passo com alvo: `flag++`. Com PA e PM zerados, para de vez.
+
+**Nosso (a decidir na volta de código):**
+- O sorteio (`Formulas.getRandomValue`) não é reproduzível: nosso é determinístico (a regra vai ser escolhida quando
+  o código sair; candidato: o aliado se há um, senão o inimigo).
+- `canLaunchSpell` = PA (como no Lapino, §17).
+- `getBuffSpell` = a primeira buff de si que o PA paga (como `lapino_buff`, §18), sem `calculInfluence`.
+- `getEnemyFighterArround` (`PathFinding`, fora do índice): não lido. Nosso: primeiro inimigo vivo ao redor, por id.
+- Limite de lançamento por alvo (`getMaxLaunchByTarget`): o nosso `feiticos.txt` não traz esse campo. Dúvida: tratar
+  como sem limite.
+
+**O que bloqueia o código, em ordem:**
+1. `moveNearIfPossible` (171-265): ler na volta 20. Nota: o laço de fallback não atualiza `cellID` (seção 12).
+2. `moveautourIfPossible` (993-1090): ler depois.
+3. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): nosso tem `nearest_friend_no_summon` e `nearest_foe`;
+   falta a regra de invocação (`getNearestFriend`: invocação só se o próprio for invocação).
+4. `getBestSpellForTargetDopeul` (1388-1444): combina até três feitiços de dano dentro do PA; precisa de `calculInfluence`
+   para dano, que o `Blocker` também pede. Pode ficar para depois da fase 0.
+5. `PathFinding.getEnemyFighterArround`: fora do índice, ler quando for preciso.
+
+**Dúvidas:** o sorteio (1 em 3) e o limite de lançamento por alvo são os maiores pontos sem leitura de dados.
+
+## 20. `moveNearIfPossible` (volta 20): lido e especificado antes do código
+
+Fonte:  171-265 (uma janela de 96 linhas, lida nesta volta). Vale para qualquer lutador com PM que queira
+ficar ao lado de um alvo; o `Blocker` (clone) continua sem uso, porque não temos clones.
+
+**Regra, na ordem do código original:**
+1. Sem luta, sem F, sem T, ou com `F.getCurPm <= 0`: não anda (falso).
+2. Sem célula de F ou sem célula de T: não anda.
+3. Se F já está ao lado de T (`isNextTo`): não anda.
+4. Calcula `cellID` (a célula ao redor de T mais perto de F, `getNearestCellAround`). Se der -1, percorre os inimigos de
+   menor vida num laço procurando outra célula. **Esse laço não atualiza `cellID`**, e `cellID` não é usado depois: o
+   caminho é sempre até a célula de T. Efeito real desse passo: nenhum. **Nosso:** não portar o cálculo, porque ele não
+   muda nada; esta nota é o registro.
+5. Caminho mais curto de F até a célula de T (`AStarPathFinding`). **Nosso:** as outras criaturas vivas são obstáculos;
+   a célula de T fica livre para o próprio caminho (o mesmo critério de `move_to_cast`).
+6. Anda pelos primeiros `min(PM de F, tamanho do caminho)` passos e **para na primeira célula ao lado de T**. O original
+   não corta ao lado de T; ele corta só pelos PM. **Nosso:** o corte ao lado de T segue o nome e a descrição do índice
+   (§12, "até ficar ao lado do alvo"). Dúvida: se o `AStarPathFinding` já para ao lado do alvo, o corte é redundante e
+   o resultado é o mesmo.
+7. O movimento sai como em `walk_steps`: gasta um PM por passo, manda o caminho e o gasto de PM. Se a luta recusa o
+   movimento (o original devolve `onFighterMovement`), o resultado é falso e nada muda.
+
+**Dúvidas:** (a) o original acha a direção com `getDirBetweenTwoCase` e, se der 0, devolve falso antes de mover; nossos
+passos vêm de uma grade já validada, então o caso não aparece aqui; (b) `isNextTo` é a distância 1 (igual a `move_to_cast`).
+
+**Testes previstos (luta de `started()`):** anda até o PM e fica longe do alvo quando o alvo está longe; para ao lado do
+alvo quando ele está ao alcance; não anda quando já está ao lado ou sem PM; nenhuma casa do caminho é de outro lutador.
+
+## 21. `getLowHpEnnemyList` e `moveautourIfPossible` (volta 21): lidos, parte portada
+
+Fontes:  1259-1296 (`getLowHpEnnemyList`, na lista da seção 12) e 993-1091 (`moveautourIfPossible`, lido
+nesta volta, janela de 99 linhas). O `moveautourIfPossible` ainda não foi portado, porque depende de
+`getNearestCellAroundGA`, que não está no índice da seção 12 e ainda não foi lido (próxima volta).
+
+**`getLowHpEnnemyList` (regra):** os inimigos de F são os vivos, não ocultos, de outro time, que não são F. A função
+escolhe o de menor PDV a cada passo (comparação estrita, então o primeiro achado ganha o empate) e devolve tudo.
+**Dúvida que muda o resultado:** o retorno é um `HashMap<Integer, Fighter>`. Quem percorre esse mapa (o laço de
+fallback do `moveautourIfPossible` e o do `moveNearIfPossible`) vê a ordem do próprio mapa, que segue a chave (o id),
+e não o PDV. Ou seja, a intenção "menor PDV primeiro" se perde no consumidor. **Nosso:** portar a intenção do nome
+(PDV crescente; empate pelo menor id, para ser determinístico). Não reproduzimos a ordem de baldes do `HashMap` do Java.
+Nossa luta não tem ocultos, então esse filtro fica sem efeito (nosso).
+
+**`moveautourIfPossible` (o que já se sabe):**
+1. As mesmas guardas de `moveNearIfPossible` (§20), mas o resultado é um número: 0 quando não anda.
+2. `cellID` = `getNearestCellAroundGA` (célula ao redor de T), e aqui o `cellID` **é usado**: se der -1, o laço dos
+   inimigos de menor PDV troca `cellID` pela primeira célula ao redor deles que achar. Diferente do §20.
+3. Caminho mais curto de F até `cellID`; anda pelos primeiros `min(PM, tamanho)` passos, contando cada passo.
+4. Se a luta recusa o movimento, o resultado é 0; senão, é `passos x 500`. Nosso: a contagem de passos vai para o
+   chamador; o fator 500 é a pontuação do original e só entra quando houver chamador que a use.
+5. Diferença para §20: aqui o caminho vai até a célula escolhida ao redor de T, não para ao lado de T.
+
+**Pendente:** o significado exato de `getNearestCellAroundGA` (qual célula ao redor, e a regra de desempate), que decide
+o destino. Próxima volta: ler esse método antes de portar o `moveautourIfPossible`.
+
+## 22. Onde mora `getNearestCellAroundGA` (volta 22): só localização, sem código
+
+ importa `org.the reference.locos.common.PathFinding`, então os métodos de célula ficam em
+`servidor-java/game/org/the reference/locos/common/ (1399 linhas). A busca por texto do CI não indexa
+esse ref; a localização foi por janelas. Lidas nesta volta: 1-120, 380-720 (e 490-600, dentro dessa janela).
+
+- `isNextTo(map, a, b)`: vizinhas quando `b` é `a+14`, `a+15`, `a-14` ou `a-15` (id de casa, não distância). Confere com
+  a nossa `grid.distance == 1` na grade atual; a confirmar com o mapa real (nosso).
+- `getAvailableCellArround` (linha ~477, outro método, não o pedido): **sorteia a ordem das direções**
+  (`Formulas.shuffleCharArray`) e devolve a primeira casa livre, andável em luta e fora de `cellsUnavailable`; senão 0.
+  Isso é aleatório. Não diz como é a versão `GA`, que é a que `moveautourIfPossible` usa; o nome de `getNearestCellAround`
+  (sem GA) ainda não foi visto nas janelas lidas.
+- `getNearestligneGA` (linhas ~560-620): escolhe a casa que aproxima de `endCell` dentro de `distmin` de `startCell`,
+  evitando glifos (spell 476 é exceção). Não é o método pedido.
+- **Não localizado ainda:** `getNearestCellAroundGA`. Falta ler as linhas 120-380 e 720-1399, por janelas de 120,
+  sem repetir as já lidas.
+
 ## Para a próxima rodada
 
-- Volta 18 feita (seção 18): o Lapino, com dois testes de luta. Testes: 524, todos verdes.
-- Próximo passo (volta 19): `Chafer` (IA 100), ainda não lido: ler `fight/ia/type/invocations/ em janelas
-  de até 120 linhas e escrever a seção 19 antes do código. Depois, `Tonneau` (IA 107) na volta 20.
-- Dúvidas abertas do Lapino: a contagem (4 por turno, nosso); se a contagem desce antes ou depois do passo; o buff
-  pela ordem de feitiço (sem `calculInfluence`); `canLaunchSpell` (não localizado, é o teste de PA); `canCastSpell1`
-  sem linha de visão (§17); passo de afastamento (`minPO`) e linha de lançamento (§17).
-- Outras dúvidas: `moveNearIfPossible` (laço de fallback sem efeito, seção 12); `case 265` sem `break` em
-  `calculInfluence`; o limite de invocações (seção 9); de onde vem o campo `ia` para as IAs de invocação (seção 11).
-- `Blocker` segue bloqueado (sem clones na luta).
-- Fase 6 da IA 3 (seção 10): `moveFarIfPossible` pronto (§14); falta o buff de inimigo e a armadilha (não portados).
-- Pontos de parada anteriores: volta 15 (§15), volta 16 (§16), volta 17 (§17).
+- Volta 20 (seção 20): `moveNearIfPossible` portado como `Fight::move_near`, com 3 testes de luta; 527 testes.
+  Dúvida aberta: se `AStarPathFinding` já para ao lado do alvo (o corte ao lado é redundante ou não).
+- Volta 21 (seção 21): `getLowHpEnnemyList` portado como `Fight::foes_low_life_first` (1 teste, 528 testes);
+  `moveautourIfPossible` lido e especificado, não portado.
+- Volta 22 (seção 22): só localização. `getNearestCellAroundGA` ainda não achado em `common/
+  (lidas 1-120, 380-720); sem código novo, testes em 528.
+- Próximo passo (volta 23): ler `common/ linhas 120-380 e 720-1399 por janelas de 120 (sem repetir),
+  achar `getNearestCellAroundGA` e anotar na seção 23. Só depois portar `moveautourIfPossible` como
+  `Fight::move_around`, devolvendo os passos andados; a pontuação `passos x 500` fica fora até haver chamador.
+- Depois: `getNearestFriend`/`getNearestEnnemy` (1217-1257) só se a seção 22 precisar, e a fase 0 do Chafer.
+- Dúvida nova (seção 21): o `HashMap` de `getLowHpEnnemyList` faz o consumidor perder a ordem por PDV; quem portar o
+  Chafer deve decidir se a ordem do mapa importa para ele.
+- Dúvidas abertas do Lapino (seção 18): contagem de 4 por turno (nosso); a ordem do buff; `canLaunchSpell`; `canCastSpell1`
+  sem linha de visão; passo de afastamento (`minPO`) e linha de lançamento (§17).
+- Outras dúvidas: `case 265` sem `break` em `calculInfluence`; o limite de invocações (seção 9); de onde vem o campo `ia`
+  das IAs de invocação (seção 11).
+- Pontos de parada anteriores: volta 15 (§15), 16 (§16), 17 (§17), 18 (§18).
