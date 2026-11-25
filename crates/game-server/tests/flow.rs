@@ -13,7 +13,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
-const CHARACTERS: &str = "conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:255:-1:-1\noutra:Estranho:1:0:1:-1:-1:-1\n";
+const CHARACTERS: &str = "conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n";
 
 /// Starts the game server, then the login that offers it. Returns the login address, the game port and the store.
 fn start() -> (String, u16, SharedTickets) {
@@ -35,7 +35,7 @@ fn start_with(setup: impl FnOnce(&mut GameShared)) -> (String, u16, SharedTicket
     let address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::parse("conta:senha:Apelido\noutra:outra:Outro").unwrap(),
+        accounts: Accounts::parse("conta:password:Nick\noutra:outra:Other").unwrap(),
         servers: vec![ServerEntry::parse(&format!("601@127.0.0.1:{game_port}")).unwrap()],
     };
     let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
@@ -47,7 +47,7 @@ fn options(address: &str, name: &str) -> Options {
     Options {
         login: address.into(),
         account: "conta".into(),
-        password: "senha".into(),
+        password: "password".into(),
         name: name.into(),
         timeout: Duration::from_secs(5),
         ..Options::default()
@@ -65,15 +65,15 @@ fn ticket_answer(port: u16, ticket: &str) -> S {
 #[test]
 fn client_goes_from_login_to_the_character_choice() {
     let (address, game_port, _) = start();
-    let o = options(&address, "Brisa");
+    let o = options(&address, "Breeze");
     let entry = login(&o, &mut |_| {}).unwrap();
     assert_eq!((entry.host.as_str(), entry.port), ("127.0.0.1", game_port));
 
     let mut steps = Vec::new();
     let (list, selected) = choose_character(&o, &entry, &mut |text| steps.push(text)).unwrap();
     let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["Arco", "Brisa"], "only the characters of the account are listed");
-    assert_eq!((selected.name.as_str(), selected.level, selected.breed), ("Brisa", 1, 4));
+    assert_eq!(names, ["Bow", "Breeze"], "only the characters of the account are listed");
+    assert_eq!((selected.name.as_str(), selected.level, selected.breed), ("Breeze", 1, 4));
     assert_eq!(selected.id, list[1].id);
     assert_eq!(steps.len(), 2, "list and choice: {steps:?}");
 }
@@ -81,7 +81,7 @@ fn client_goes_from_login_to_the_character_choice() {
 #[test]
 fn another_account_character_cannot_be_chosen() {
     let (address, game_port, _) = start();
-    let o = options(&address, "Brisa");
+    let o = options(&address, "Breeze");
     let entry = login(&o, &mut |_| {}).unwrap();
     let mut game =
         Connection::connect(format!("127.0.0.1:{game_port}").parse().unwrap(), Duration::from_secs(5)).unwrap();
@@ -89,7 +89,7 @@ fn another_account_character_cannot_be_chosen() {
     game.wait_for("HG", wait, |m| matches!(m, S::GameHello)).unwrap();
     game.send(&[C::SendTicket(entry.ticket.clone())]).unwrap();
     game.wait_for("ATK/ATE", wait, |m| matches!(m, S::TicketAccepted(_))).unwrap();
-    // "Estranho" is the third line of the file, from another account
+    // "Stranger" is the third line of the file, from another account
     game.send(&[C::SelectCharacter(retro_protocol::ids::CharacterId(3))]).unwrap();
     let answer =
         game.wait_for("ASK/ASE", wait, |m| matches!(m, S::SelectedCharacter(_) | S::SelectionRefused)).unwrap();
@@ -105,7 +105,7 @@ fn invalid_ticket_is_refused() {
 #[test]
 fn used_ticket_is_refused_the_second_time() {
     let (address, game_port, store) = start();
-    let o = options(&address, "Brisa");
+    let o = options(&address, "Breeze");
     let entry: GameEntry = login(&o, &mut |_| {}).unwrap();
     choose_character(&o, &entry, &mut |_| {}).unwrap();
     assert_eq!(ticket_answer(game_port, &entry.ticket.0), S::TicketRefused);
@@ -134,10 +134,10 @@ fn client_enters_the_map_with_its_character_on_the_start_cell() {
         game.maps = index;
         game.start = (map, cell);
     });
-    let o = Options { pack: Some(pack.clone()), ..options(&address, "Brisa") };
+    let o = Options { pack: Some(pack.clone()), ..options(&address, "Breeze") };
     let mut out = Vec::new();
     let report = probe(&o, &mut out).unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
-    assert_eq!(report.character, Some(2), "Brisa is the second line");
+    assert_eq!(report.character, Some(2), "Breeze is the second line");
     assert_eq!(report.map, Some(map), "{}", String::from_utf8_lossy(&out));
     assert_eq!(report.maps, vec![map]);
     assert_eq!(report.final_cell, Some(cell));
@@ -166,7 +166,7 @@ fn walk_is_checked_by_the_server_and_the_end_is_kept_for_the_next_connection() {
     let walk = fast(Options {
         pack: Some(pack.clone()),
         targets: vec![StepTarget::Cell(target as u16)],
-        ..options(&address, "Brisa")
+        ..options(&address, "Breeze")
     });
     let mut out = Vec::new();
     let report = probe(&walk, &mut out).unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
@@ -182,13 +182,13 @@ fn walk_is_checked_by_the_server_and_the_end_is_kept_for_the_next_connection() {
     let bump = fast(Options {
         pack: Some(pack.clone()),
         targets: vec![StepTarget::Straight { direction: wall.0, cell: wall.1 as u16 }],
-        ..options(&address, "Brisa")
+        ..options(&address, "Breeze")
     });
     let report = probe(&bump, &mut Vec::new()).unwrap();
     assert_eq!(report.final_cell, Some(target), "the refused walk moved nothing");
 
     // a new connection finds the character where its last walk ended
-    let again = fast(Options { pack: Some(pack.clone()), ..options(&address, "Brisa") });
+    let again = fast(Options { pack: Some(pack.clone()), ..options(&address, "Breeze") });
     let report = probe(&again, &mut Vec::new()).unwrap();
     assert_eq!(report.final_cell, Some(target));
     let _ = std::fs::remove_dir_all(&pack);

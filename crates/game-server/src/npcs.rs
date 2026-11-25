@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn npcs_of_maps_outside_the_pack_are_left_out() {
         let mut npcs = Npcs::parse(TABLE).unwrap();
-        let index = MapIndex::with(&[(5002, "sintetico", "ab")]);
+        let index = MapIndex::with(&[(5002, "synthetic", "ab")]);
         assert_eq!(npcs.keep_maps_of(&index), 2);
         assert!(npcs.on(5001).is_empty());
         assert_eq!(npcs.on(5002).len(), 1);

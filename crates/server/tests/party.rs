@@ -1,6 +1,6 @@
 //! A group of players over real sockets (login and game in one process, as `server` runs them), with three accounts
-//! on the synthetic map: Arco (alfa) invites Brisa (bravo), who accepts; the group is made and both get it. Arco invites
-//! Caio (charlie), who refuses: Arco is told. The group channel reaches Brisa and not Caio. Brisa leaves: Arco is told
+//! on the synthetic map: Bow (alfa) invites Breeze (bravo), who accepts; the group is made and both get it. Bow invites
+//! Chris (charlie), who refuses: Bow is told. The group channel reaches Breeze and not Chris. Breeze leaves: Bow is told
 //! the group ended for them (two players only). Accounts, characters and the pack are synthetic (no id of the real game)
 //! and written in a temporary folder.
 
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 
 /// Starts the game server (with the bags of `inventories`) and the login that offers it, on free ports. Returns the
 /// login address.
@@ -100,7 +100,7 @@ fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, PathBuf, Inventories) {
     std::fs::write(
         &characters,
         format!(
-            "# characters of the group test\nalfa:Arco:2:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\nbravo:Brisa:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\ncharlie:Caio:3:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
+            "# characters of the group test\nalfa:Bow:2:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\nbravo:Breeze:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\ncharlie:Chris:3:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
         ),
     )
     .unwrap();
@@ -121,48 +121,48 @@ fn a_group_is_made_refused_chats_only_to_its_members_and_loses_one_on_leaving() 
     let login_address = start(&dir.join("accounts.txt"), &characters, inventories, (synth.plain.id, synth.input));
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
-    let arco = id_of(&list, "Arco");
-    enter(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
     let (mut bravo, list) = open_game(&login_address, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    enter(&mut bravo, brisa);
+    let breeze = id_of(&list, "Breeze");
+    enter(&mut bravo, breeze);
     let (mut charlie, list) = open_game(&login_address, "charlie");
-    let caio = id_of(&list, "Caio");
-    enter(&mut charlie, caio);
+    let chris = id_of(&list, "Chris");
+    enter(&mut charlie, chris);
 
     // alfa invites bravo; both get the invitation; bravo accepts: both get the group, alfa as leader, both members
-    alfa.send(&[C::PartyInvite("Brisa".into())]).unwrap();
+    alfa.send(&[C::PartyInvite("Breeze".into())]).unwrap();
     expect(&mut alfa, "PIK", |m| matches!(m, S::PartyInvited { .. }));
     expect(&mut bravo, "PIK", |m| matches!(m, S::PartyInvited { .. }));
     bravo.send(&[C::PartyAccept]).unwrap();
-    expect(&mut bravo, "PCK", |m| matches!(m, S::PartyCreated(l) if l.as_str() == "Arco"));
-    expect(&mut alfa, "PCK", |m| matches!(m, S::PartyCreated(l) if l.as_str() == "Arco"));
+    expect(&mut bravo, "PCK", |m| matches!(m, S::PartyCreated(l) if l.as_str() == "Bow"));
+    expect(&mut alfa, "PCK", |m| matches!(m, S::PartyCreated(l) if l.as_str() == "Bow"));
     let members = match expect(&mut alfa, "PM+", |m| matches!(m, S::PartyMembers { joined: true, .. })) {
         S::PartyMembers { members, .. } => members,
         other => unreachable!("{other:?}"),
     };
     let names: Vec<&str> = members.iter().map(|m| m.name()).collect();
-    assert_eq!(names, ["Arco", "Brisa"], "the members, the inviter first");
+    assert_eq!(names, ["Bow", "Breeze"], "the members, the inviter first");
     expect(&mut alfa, "PR", |m| matches!(m, S::PartyInviteClosed));
 
-    // a name that is not in the game is refused with n; alfa invites caio, caio refuses: alfa is told it is closed
+    // a name that is not in the game is refused with n; alfa invites chris, chris refuses: alfa is told it is closed
     alfa.send(&[C::PartyInvite("Ninguem".into())]).unwrap();
     expect(&mut alfa, "PIE n", |m| matches!(m, S::PartyInviteRefused(c) if c.as_str() == "n"));
-    alfa.send(&[C::PartyInvite("Caio".into())]).unwrap();
+    alfa.send(&[C::PartyInvite("Chris".into())]).unwrap();
     expect(&mut alfa, "PIK", |m| matches!(m, S::PartyInvited { .. }));
     expect(&mut charlie, "PIK", |m| matches!(m, S::PartyInvited { .. }));
     charlie.send(&[C::PartyRefuse]).unwrap();
     expect(&mut charlie, "PR", |m| matches!(m, S::PartyInviteClosed));
     expect(&mut alfa, "PR", |m| matches!(m, S::PartyInviteClosed));
 
-    // the group channel: bravo hears it and alfa gets its own line; caio's first chat is its own map line, so the
+    // the group channel: bravo hears it and alfa gets its own line; chris's first chat is its own map line, so the
     // group line never reached it
-    alfa.send(&[C::Speak { channel: '$', text: "grupo".into() }]).unwrap();
-    expect(&mut bravo, "cMK$", |m| matches!(m, S::Chat(c) if c.channel == "$" && c.text == "grupo"));
-    expect(&mut alfa, "cMK$", |m| matches!(m, S::Chat(c) if c.channel == "$" && c.text == "grupo"));
-    charlie.send(&[C::Speak { channel: '*', text: "mapa".into() }]).unwrap();
+    alfa.send(&[C::Speak { channel: '$', text: "group".into() }]).unwrap();
+    expect(&mut bravo, "cMK$", |m| matches!(m, S::Chat(c) if c.channel == "$" && c.text == "group"));
+    expect(&mut alfa, "cMK$", |m| matches!(m, S::Chat(c) if c.channel == "$" && c.text == "group"));
+    charlie.send(&[C::Speak { channel: '*', text: "map".into() }]).unwrap();
     match expect(&mut charlie, "cMK", |m| matches!(m, S::Chat(_))) {
-        S::Chat(c) => assert!(c.channel.is_empty() && c.text == "mapa", "caio hears only the map: {c:?}"),
+        S::Chat(c) => assert!(c.channel.is_empty() && c.text == "map", "chris hears only the map: {c:?}"),
         other => unreachable!("{other:?}"),
     }
 

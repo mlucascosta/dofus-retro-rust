@@ -1717,7 +1717,7 @@ mod tests {
         fn new(text: &str) -> Self {
             Realm {
                 characters: Characters::parse(text).unwrap(),
-                maps: MapIndex::with(&[(1001, "sintetico", "ab"), (1002, "sintetico", "")]),
+                maps: MapIndex::with(&[(1001, "synthetic", "ab"), (1002, "synthetic", "")]),
                 npcs: Npcs::default(),
                 monsters: Monsters::default(),
                 dialogs: Dialogs::default(),
@@ -1768,7 +1768,7 @@ mod tests {
         }
     }
 
-    /// A session of `conta` with Arco (character 1) in the game, after `GC1` and `GI`.
+    /// A session of `account` with Bow (character 1) in the game, after `GC1` and `GI`.
     fn enter(realm: &mut Realm) -> Session {
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
@@ -1779,13 +1779,13 @@ mod tests {
         s
     }
 
-    /// A realm whose only character (Arco, no place) starts on the first synthetic map, with that map's grid.
+    /// A realm whose only character (Bow, no place) starts on the first synthetic map, with that map's grid.
     fn walking() -> (Realm, Grid, i32) {
         let synth = synthetic::maps().remove(0);
         let grid = Grid::from_cells(synth.plain.width, synth.plain.height, &synth.plain.cells);
         let map = synth.plain.id;
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
-        realm.maps = MapIndex::with(&[(map, "sintetico", "ab")]);
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.maps = MapIndex::with(&[(map, "synthetic", "ab")]);
         realm.maps.set_grid(map, grid.clone());
         realm.start = (map, synth.input);
         (realm, grid, synth.input)
@@ -1815,7 +1815,7 @@ mod tests {
 
     #[test]
     fn nothing_is_answered_before_the_ticket() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         assert_eq!(realm.handle(&mut s, "AL"), Reply::default());
         assert_eq!(realm.handle(&mut s, "AS1"), Reply::default());
@@ -1823,7 +1823,7 @@ mod tests {
 
     #[test]
     fn game_is_created_with_the_map_then_the_character_is_an_actor() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:-1:-1:-1:1002:44\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1002:44\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
@@ -1833,10 +1833,10 @@ mod tests {
         assert_eq!(
             created,
             vec![
-                ServerMessage::GameCreated { state: 1, name: "Arco".into() },
+                ServerMessage::GameCreated { state: 1, name: "Bow".into() },
                 ServerMessage::MapData {
                     map: MapId(1001),
-                    data: MapDate("sintetico".into()),
+                    data: MapDate("synthetic".into()),
                     key: MapKey("ab".into())
                 },
             ]
@@ -1849,9 +1849,9 @@ mod tests {
         };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("one actor, got {changes:?}") };
         assert_eq!((actor.id(), actor.cell()), (Some(1), Some(CellId(200))));
-        // the figure is the class times ten plus the gender (Arco: class 2, male); the sheet has the start values
+        // the figure is the class times ten plus the gender (Bow: class 2, male); the sheet has the start values
         assert_eq!(actor.sprite().map(|s| s.sprite), Some(SpriteId(20)));
-        // Arco is level 5: 50 life plus 5 per level above 1
+        // Bow is level 5: 50 life plus 5 per level above 1
         assert_eq!(sheet, &Stats::minimal((70, 70), START_AP, START_MP, 0));
         // messages after entering get no answer and do not close the connection
         assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
@@ -1859,7 +1859,7 @@ mod tests {
 
     #[test]
     fn the_npcs_of_the_map_come_after_the_character_as_actors() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         // invented NPC lines: one on the map the character enters, one on the other map
         realm.npcs =
             Npcs::parse("1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n1002:10:0:7002:7102:100:0:-1:-1:-1:,,,,:-1\n")
@@ -1979,7 +1979,7 @@ mod tests {
     #[test]
     fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group() {
         let (mut realm, grid, from, group) = group_realm();
-        // a table where the win of this fight takes the character up a level (Arco is level 5, with 40 experience)
+        // a table where the win of this fight takes the character up a level (Bow is level 5, with 40 experience)
         realm.levels = Levels::parse("1:0\n2:10\n3:20\n4:30\n5:40\n6:50\n7:60\n8:70\n9:80\n10:90\n").unwrap();
         let map = realm.start.0;
         let (tx1, _rx1) = std::sync::mpsc::channel();
@@ -2068,7 +2068,7 @@ mod tests {
         assert!(won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{won:?}");
         assert!(matches!(won.last(), Some(ServerMessage::MapData { .. })), "{won:?}");
         assert!(s1.fight.is_none(), "the fight is over");
-        // the end (GE) carries Arco's line and the experience it won; then the level up (AN from 6) and the new sheet (As)
+        // the end (GE) carries Bow's line and the experience it won; then the level up (AN from 6) and the new sheet (As)
         let raw = won
             .iter()
             .find_map(|m| match m {
@@ -2077,7 +2077,7 @@ mod tests {
             })
             .expect("the end");
         let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
-        assert_eq!(end.entries[0].name, "Arco", "{raw}");
+        assert_eq!(end.entries[0].name, "Bow", "{raw}");
         assert!(end.entries[0].xp_won > 0 && end.entries[0].kamas_won >= 0, "{raw}");
         let at = |f: fn(&ServerMessage) -> bool| won.iter().position(f).expect("the message");
         let ge = at(|m| matches!(m, ServerMessage::FightEnded { .. }));
@@ -2086,11 +2086,11 @@ mod tests {
         assert!(ge < an && an < sheet, "{won:?}");
     }
 
-    /// The group realm with three characters of the account: Arco (1), Bela (2) and Caio (3), all at the start.
+    /// The group realm with three characters of the account: Bow (1), Belle (2) and Chris (3), all at the start.
     fn three_heroes() -> (Realm, Grid, i32, i32) {
         let (mut realm, grid, from, group) = group_realm();
         realm.characters =
-            Characters::parse("conta:Arco:2:0:5:-1:-1:-1\nconta:Bela:2:0:5:-1:-1:-1\nconta:Caio:2:0:5:-1:-1:-1\n")
+            Characters::parse("conta:Bow:2:0:5:-1:-1:-1\nconta:Belle:2:0:5:-1:-1:-1\nconta:Chris:2:0:5:-1:-1:-1\n")
                 .unwrap();
         (realm, grid, from, group)
     }
@@ -2230,9 +2230,9 @@ mod tests {
     const DIALOGS: &str = "N7001:9001\nN7003:9999\nQ9001:5:9101;9102;9103\nQ9002::9104\nQ9003::\n\
         R9101:P9002\nR9102:X\nR9103:F\nR9104:P9003\n";
 
-    /// The character Arco in the game on the synthetic map, with three NPCs on it (-1, -2, -3) and the dialogs above.
+    /// The character Bow in the game on the synthetic map, with three NPCs on it (-1, -2, -3) and the dialogs above.
     fn talking() -> (Realm, Session) {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         realm.npcs = Npcs::parse(
             "1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n\
              1001:251:2:7002:7102:100:0:-1:-1:-1:,,,,:-1\n\
@@ -2245,12 +2245,12 @@ mod tests {
     }
 
     /// The NPC -1 of `talking` is the model 7001, which sells 9101 (40 kamas), 9102 (100) and 9103 (no line in the item table: no price).
-    /// Arco has `kamas` kamas.
+    /// Bow has `kamas` kamas.
     fn shop_realm(kamas: u64) -> (Realm, Session) {
         let (mut realm, s) = talking();
         realm.shops = Shops::parse("7001:9101,9102,9103\n").unwrap();
         realm.items = ItemTable::parse("9101:10:1:1:40::\n9102:10:1:1:100::\n").unwrap();
-        let id = realm.characters.named("Arco").unwrap().id;
+        let id = realm.characters.named("Bow").unwrap().id;
         realm.characters.get_mut(id).unwrap().kamas = kamas;
         (realm, s)
     }
@@ -2293,7 +2293,7 @@ mod tests {
                 if v.len() == 1 && v[0].model == 9101 && v[0].quantity == 1 && v[0].position.is_none()),
             "{bought:?}"
         );
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 90);
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 90);
         assert_eq!(
             realm.handle(&mut s, "EB9102|1").messages,
             vec![ServerMessage::BuyRefused],
@@ -2302,8 +2302,8 @@ mod tests {
         assert_eq!(realm.handle(&mut s, "EB9102|2").messages, vec![ServerMessage::BuyRefused], "two cost 200");
         assert_eq!(realm.handle(&mut s, "EB9103|1").messages, vec![ServerMessage::BuyRefused], "no price");
         assert_eq!(realm.handle(&mut s, "EB9101|0").messages, vec![ServerMessage::BuyRefused], "no quantity");
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 90, "refusals take nothing");
-        assert_eq!(realm.inventories.of("Arco").len(), 1);
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 90, "refusals take nothing");
+        assert_eq!(realm.inventories.of("Bow").len(), 1);
     }
 
     #[test]
@@ -2311,14 +2311,14 @@ mod tests {
         let (mut realm, mut s) = shop_realm(39);
         realm.handle(&mut s, "ER0|-1");
         assert_eq!(realm.handle(&mut s, "EB9101|1").messages, vec![ServerMessage::BuyRefused]);
-        assert!(realm.inventories.of("Arco").is_empty());
+        assert!(realm.inventories.of("Bow").is_empty());
     }
 
     #[test]
     fn selling_gives_a_tenth_of_the_price_and_takes_the_object_out_of_the_bag() {
         let (mut realm, mut s) = shop_realm(0);
         realm.handle(&mut s, "ER0|-1");
-        let id = realm.inventories.give("Arco", 9101, 3, "");
+        let id = realm.inventories.give("Bow", 9101, 3, "");
         assert_eq!(
             realm
                 .handle(&mut s, &format!("ES{id}|2"))
@@ -2328,17 +2328,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 ServerMessage::ItemQuantity { id, quantity: 1 },
-                ServerMessage::Stats(match realm.characters.named("Arco") {
+                ServerMessage::Stats(match realm.characters.named("Bow") {
                     Some(c) => sheet(c, &Bonus::default()),
-                    None => panic!("Arco"),
+                    None => panic!("Bow"),
                 }),
                 ServerMessage::SellAccepted,
             ]
         );
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 8, "2 units at 40 / 10");
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 8, "2 units at 40 / 10");
         assert_eq!(realm.handle(&mut s, &format!("ES{id}|5")).messages.last(), Some(&ServerMessage::SellAccepted));
-        assert!(realm.inventories.of("Arco").is_empty(), "the last unit leaves the bag");
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 12, "1 unit more at 4");
+        assert!(realm.inventories.of("Bow").is_empty(), "the last unit leaves the bag");
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 12, "1 unit more at 4");
         assert_eq!(realm.handle(&mut s, &format!("ES{id}|1")).messages, vec![ServerMessage::SellRefused], "gone");
         assert_eq!(realm.handle(&mut s, "ES9999|1").messages, vec![ServerMessage::SellRefused], "not in the bag");
     }
@@ -2347,12 +2347,12 @@ mod tests {
     fn a_worn_object_and_a_quantity_of_none_are_not_sold() {
         let (mut realm, mut s) = shop_realm(0);
         realm.handle(&mut s, "ER0|-1");
-        let id = realm.inventories.give("Arco", 9101, 1, "");
-        realm.inventories.set_position("Arco", id, Some(1));
+        let id = realm.inventories.give("Bow", 9101, 1, "");
+        realm.inventories.set_position("Bow", id, Some(1));
         assert_eq!(realm.handle(&mut s, &format!("ES{id}|1")).messages, vec![ServerMessage::SellRefused], "worn");
-        realm.inventories.set_position("Arco", id, None);
+        realm.inventories.set_position("Bow", id, None);
         assert_eq!(realm.handle(&mut s, &format!("ES{id}|0")).messages, vec![ServerMessage::SellRefused], "none");
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 0);
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 0);
     }
 
     #[test]
@@ -2401,8 +2401,8 @@ mod tests {
 
     #[test]
     fn entering_the_game_sends_the_starting_spells_of_the_class_at_level_1_with_their_places() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
-        // invented spells: class 2 (Arco) starts with 9001 on place 1 and 9002 on place 2; class 3 has 9003
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        // invented spells: class 2 (Bow) starts with 9001 on place 1 and 9002 on place 2; class 3 has 9003
         let classes = crate::spells::ClassSpells::parse("2:9001:1:1\n2:9002:1:2\n3:9003:1:1\n").unwrap();
         realm.spells = crate::spells::Spells { table: crate::spells::SpellTable::default(), classes };
         let mut s = Session::new(SERVER);
@@ -2422,7 +2422,7 @@ mod tests {
         let male = Character {
             id: CharacterId(1),
             account: "conta".into(),
-            name: "Arco".into(),
+            name: "Bow".into(),
             breed: BreedId(9),
             gender: 0,
             level: 1,
@@ -2445,12 +2445,12 @@ mod tests {
 
     #[test]
     fn destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Novato:2:0:2:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Rookie:2:0:2:-1:-1:-1\n");
         realm.items = ItemTable::parse(&format!("{ITEMS}9005:16:1:2:10:6:{:x}#3#0#0#0\n", effect::STRENGTH)).unwrap();
-        let potion = realm.inventories.give("Arco", 9002, 5, "");
-        let hat = realm.inventories.give("Arco", 9001, 1, "");
-        let belt = realm.inventories.give("Arco", 9005, 1, &format!("{:x}#3#0#0#0", effect::STRENGTH));
-        let other = realm.inventories.give("Novato", 9002, 1, "");
+        let potion = realm.inventories.give("Bow", 9002, 5, "");
+        let hat = realm.inventories.give("Bow", 9001, 1, "");
+        let belt = realm.inventories.give("Bow", 9005, 1, &format!("{:x}#3#0#0#0", effect::STRENGTH));
+        let other = realm.inventories.give("Rookie", 9002, 1, "");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
@@ -2482,7 +2482,7 @@ mod tests {
         assert_eq!(
             said(&mut realm, &mut s, &format!("Od{other}|1")),
             vec![ServerMessage::ItemDestroyRefused],
-            "not Arco's"
+            "not Bow's"
         );
         assert_eq!(
             said(&mut realm, &mut s, &format!("Od{hat}|0")),
@@ -2490,12 +2490,12 @@ mod tests {
             "no quantity"
         );
         assert_eq!(said(&mut realm, &mut s, "Od999|1"), vec![ServerMessage::ItemDestroyRefused], "no such object");
-        assert_eq!(realm.inventories.of("Arco").len(), 2, "the hat and the belt stay");
+        assert_eq!(realm.inventories.of("Bow").len(), 2, "the hat and the belt stay");
     }
 
     #[test]
     fn worn_objects_change_the_sheet_and_the_new_sheet_follows_each_move() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let hat_model = 9004;
         realm.items = ItemTable::parse(&format!(
             "9004:16:1:2:10:6:{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#3#0#0#0\n",
@@ -2506,7 +2506,7 @@ mod tests {
         ))
         .unwrap();
         let hat = realm.inventories.give(
-            "Arco",
+            "Bow",
             hat_model,
             1,
             &format!(
@@ -2548,17 +2548,17 @@ mod tests {
 
     #[test]
     fn selection_lists_the_objects_and_wearing_follows_the_type_and_the_level() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Novato:2:0:2:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Rookie:2:0:2:-1:-1:-1\n");
         realm.items = ItemTable::parse(ITEMS).unwrap();
-        let hat = realm.inventories.give("Arco", 9001, 1, "1f#0#0#0");
-        let sword = realm.inventories.give("Arco", 9002, 1, "");
-        let novice_sword = realm.inventories.give("Novato", 9002, 1, "");
+        let hat = realm.inventories.give("Bow", 9001, 1, "1f#0#0#0");
+        let sword = realm.inventories.give("Bow", 9002, 1, "");
+        let novice_sword = realm.inventories.give("Rookie", 9002, 1, "");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ask = realm.handle(&mut s, "AS1").messages;
         let [ServerMessage::SelectedCharacter(chosen)] = &ask[..] else { panic!("expected ASK, got {ask:?}") };
-        assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Arco")));
+        assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Bow")));
         assert_eq!(chosen.inventory.matches(';').count(), 2);
 
         // The sheet that follows a move is checked in the next test; here only the item messages count.
@@ -2589,7 +2589,7 @@ mod tests {
             moved(&mut realm, &mut s, &format!("OM{sword}|1")),
             vec![ServerMessage::ItemMoved { id: sword, position: Some(1) }]
         );
-        let second_hat = realm.inventories.give("Arco", 9001, 1, "");
+        let second_hat = realm.inventories.give("Bow", 9001, 1, "");
         assert_eq!(
             moved(&mut realm, &mut s, &format!("OM{second_hat}|6")),
             vec![
@@ -2621,7 +2621,7 @@ mod tests {
 
     #[test]
     fn character_place_wins_over_the_start_place_and_a_map_outside_the_pack_gets_no_answer() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1:1002:44\nconta:Brisa:4:1:1:-1:-1:-1:9999:1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1:1002:44\nconta:Breeze:4:1:1:-1:-1:-1:9999:1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
@@ -2635,7 +2635,7 @@ mod tests {
     #[test]
     fn ticket_then_list_shows_only_the_accounts_characters() {
         let mut realm =
-            Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:255:-1:-1\noutra:Estranho:1:0:1:-1:-1:-1\n");
+            Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         assert_eq!(
@@ -2648,26 +2648,26 @@ mod tests {
             panic!("expected the list, got {list:?}");
         };
         let names: Vec<&str> = names.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["Arco", "Brisa"]);
+        assert_eq!(names, ["Bow", "Breeze"]);
     }
 
     #[test]
     fn choice_of_own_character_is_accepted_and_of_another_is_refused() {
         let mut realm =
-            Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:255:-1:-1\noutra:Estranho:1:0:1:-1:-1:-1\n");
+            Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ok = realm.handle(&mut s, "AS2").messages;
         let [ServerMessage::SelectedCharacter(sel)] = &ok[..] else { panic!("expected ASK, got {ok:?}") };
-        assert_eq!((sel.id, sel.name.as_str(), sel.breed, sel.level), (CharacterId(2), "Brisa", 4, 1));
+        assert_eq!((sel.id, sel.name.as_str(), sel.breed, sel.level), (CharacterId(2), "Breeze", 4, 1));
         assert_eq!(realm.handle(&mut s, "AS3").messages, vec![ServerMessage::SelectionRefused]);
         assert_eq!(realm.handle(&mut s, "AS99").messages, vec![ServerMessage::SelectionRefused]);
     }
 
     #[test]
     fn unknown_ticket_is_refused_and_closes() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let reply = realm.handle(&mut s, &format!("AT{}", "x".repeat(32)));
         assert_eq!(reply, Reply { messages: vec![ServerMessage::TicketRefused], close: true });
@@ -2676,7 +2676,7 @@ mod tests {
 
     #[test]
     fn used_ticket_is_refused() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let ticket = realm.ticket("conta", SERVER);
         let mut first = Session::new(SERVER);
         assert!(!realm.handle(&mut first, &format!("AT{ticket}")).close);
@@ -2687,7 +2687,7 @@ mod tests {
 
     #[test]
     fn ticket_of_another_server_is_refused_and_spent() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let ticket = realm.ticket("conta", ServerId(602));
         let mut s = Session::new(SERVER);
         assert!(realm.handle(&mut s, &format!("AT{ticket}")).close);
@@ -2696,7 +2696,7 @@ mod tests {
 
     #[test]
     fn second_ticket_on_the_same_connection_is_refused() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let first = realm.ticket("conta", SERVER);
         let second = realm.ticket("outra", SERVER);
         let mut s = Session::new(SERVER);
@@ -2719,29 +2719,29 @@ mod tests {
 
     #[test]
     fn creation_is_accepted_then_the_list_follows() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nouta:Breeze:4:1:1:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         assert!(realm.handle(&mut s, &create_line("Nome", 1)).messages.is_empty(), "nothing before the ticket");
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let reply = realm.handle(&mut s, &create_line("Nome", 1));
         let [ServerMessage::CreationAccepted, list] = &reply.messages[..] else { panic!("{reply:?}") };
-        assert_eq!(names(std::slice::from_ref(list)), ["Arco", "Nome"]);
+        assert_eq!(names(std::slice::from_ref(list)), ["Bow", "Nome"]);
         assert_eq!(realm.characters.get(CharacterId(3)).unwrap().account, "conta");
         // the new character is in the list the client asks for next
         let again = realm.handle(&mut s, "AL");
-        assert_eq!(names(&again.messages), ["Arco", "Nome"]);
+        assert_eq!(names(&again.messages), ["Bow", "Nome"]);
     }
 
     #[test]
     fn creation_refusals_are_answered_with_their_reason() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nouta:Breeze:4:1:1:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let refused = |reply: Reply| reply.messages;
         assert_eq!(
-            refused(realm.handle(&mut s, &create_line("brisa", 1))),
+            refused(realm.handle(&mut s, &create_line("breeze", 1))),
             [ServerMessage::CreationRefused(CreationRefusal::NameTaken)]
         );
         for breed in [0, 13] {
@@ -2767,7 +2767,7 @@ mod tests {
 
     #[test]
     fn creation_is_refused_once_a_character_is_chosen() {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
@@ -2782,7 +2782,7 @@ mod tests {
     #[test]
     fn deletion_removes_the_character_and_answers_with_the_list() {
         let mut realm = Realm::new(
-            "conta:Arco:2:0:5:-1:-1:-1\nouta:Brisa:4:1:1:-1:-1:-1\nconta:Dani:3:0:20:-1:-1:-1\nconta:Caio:1:0:1:-1:-1:-1\n",
+            "conta:Bow:2:0:5:-1:-1:-1\nouta:Breeze:4:1:1:-1:-1:-1\nconta:Dani:3:0:20:-1:-1:-1\nconta:Chris:1:0:1:-1:-1:-1\n",
         );
         realm.places.lock().unwrap().insert(CharacterId(2), (1002, 7));
         let mut s = Session::new(SERVER);
@@ -2794,9 +2794,9 @@ mod tests {
         assert_eq!(realm.handle(&mut s, "AD2|").messages, [ServerMessage::DeletionRefused]);
         assert_eq!(realm.handle(&mut s, "AD99|").messages, [ServerMessage::DeletionRefused]);
         assert_eq!(realm.handle(&mut s, "ADx|").messages, [ServerMessage::DeletionRefused]);
-        // Arco goes; the ids after it move back, and so does Brisa's stored place
+        // Bow goes; the ids after it move back, and so does Breeze's stored place
         let reply = realm.handle(&mut s, "AD1|");
-        assert_eq!(names(&reply.messages), ["Dani", "Caio"]);
+        assert_eq!(names(&reply.messages), ["Dani", "Chris"]);
         assert_eq!(realm.characters.get(CharacterId(2)).unwrap().name, "Dani");
         assert_eq!(realm.place_of(1), Some((1002, 7)));
         assert_eq!(realm.place_of(2), None);
@@ -2809,7 +2809,7 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
-        std::fs::write(&path, "# personagens\nconta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:-1:-1:-1\n").unwrap();
+        std::fs::write(&path, "# personagens\nconta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n").unwrap();
         let (mut realm, grid, from) = walking();
         let map = realm.start.0;
         realm.characters = Characters::from_file(&path).unwrap();
@@ -2821,7 +2821,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
-            format!("# personagens\nconta:Arco:2:0:5:-1:-1:-1:{map}:{target}\nconta:Brisa:4:1:1:-1:-1:-1\n")
+            format!("# personagens\nconta:Bow:2:0:5:-1:-1:-1:{map}:{target}\nconta:Breeze:4:1:1:-1:-1:-1\n")
         );
         // a new server reads the same file, and its character enters on the saved cell
         let reopened = Characters::from_file(&path).unwrap();
@@ -2872,7 +2872,7 @@ mod tests {
         let (mut realm, grid, from) = walking();
         let map = realm.start.0;
         let (_, target, _) = neighbours(&grid, from).into_iter().find(|n| n.2).unwrap();
-        let mut index = MapIndex::with(&[(map, "sintetico", "ab"), (1002, "outro", "cd")]);
+        let mut index = MapIndex::with(&[(map, "synthetic", "ab"), (1002, "other", "cd")]);
         index.set_grid(map, grid.clone());
         index.set_grid(1002, grid.clone());
         let exits = crate::maps::parse_exits(&format!("{map}:{target}>1002:40 right\n")).unwrap();
@@ -2883,7 +2883,7 @@ mod tests {
         let reply = realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
         assert_eq!(
             reply.messages,
-            vec![ServerMessage::MapData { map: MapId(1002), data: MapDate("outro".into()), key: MapKey("cd".into()) }]
+            vec![ServerMessage::MapData { map: MapId(1002), data: MapDate("other".into()), key: MapKey("cd".into()) }]
         );
         assert_eq!(realm.place_of(1), Some((1002, 40)));
         // the content request enters the character on the arrival cell
@@ -2917,7 +2917,7 @@ mod tests {
         let c = Character {
             id: CharacterId(7),
             account: "a".into(),
-            name: "Brisa".into(),
+            name: "Breeze".into(),
             breed: BreedId(3),
             gender: 1,
             level: 12,
@@ -2929,7 +2929,7 @@ mod tests {
         };
         let worn = Bonus::default();
         let line = hero_of(&c, &worn).line;
-        assert_eq!(line.name, "Brisa");
+        assert_eq!(line.name, "Breeze");
         assert_eq!(line.class, 3);
         assert_eq!(line.figure, 31, "the breed times ten plus the gender, as the map's figure");
         assert_eq!((line.size, line.sex, line.level), (100, 1, 12));
@@ -2961,7 +2961,7 @@ mod tests {
         let mut c = Character {
             id: CharacterId(1),
             account: "conta".into(),
-            name: "Arco".into(),
+            name: "Bow".into(),
             breed: BreedId(2),
             gender: 0,
             level: 5,
@@ -3004,28 +3004,28 @@ mod tests {
         );
     }
 
-    /// Arco (character 1, with `kamas` kamas) and Brisa (character 2) of one account, each one in the game on the start
+    /// Bow (character 1, with `kamas` kamas) and Breeze (character 2) of one account, each one in the game on the start
     /// map, on connections 1 and 2. Returns the messages each connection gets from the others.
     fn two_traders(
         kamas: u64,
     ) -> (Realm, Session, Session, std::sync::mpsc::Receiver<ServerMessage>, std::sync::mpsc::Receiver<ServerMessage>)
     {
-        let mut realm = Realm::new("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:2:0:5:-1:-1:-1\n");
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:2:0:5:-1:-1:-1\n");
         let (tx1, rx1) = std::sync::mpsc::channel();
         realm.presence.open(1, tx1);
         let (tx2, rx2) = std::sync::mpsc::channel();
         realm.presence.open(2, tx2);
         let a = trader(&mut realm, 1, 1);
         let b = trader(&mut realm, 2, 2);
-        let arco = realm.characters.named("Arco").unwrap().id;
-        realm.characters.get_mut(arco).unwrap().kamas = kamas;
-        // what the two of them heard when they entered (Brisa is told to Arco, and the reverse) is not part of a trade
+        let bow = realm.characters.named("Bow").unwrap().id;
+        realm.characters.get_mut(bow).unwrap().kamas = kamas;
+        // what the two of them heard when they entered (Breeze is told to Bow, and the reverse) is not part of a trade
         heard(&rx1);
         heard(&rx2);
         (realm, a, b, rx1, rx2)
     }
 
-    /// A linked session of `conta` with the character `character` in the game (after `GC1` and `GI`).
+    /// A linked session of `account` with the character `character` in the game (after `GC1` and `GI`).
     fn trader(realm: &mut Realm, conn: u64, character: i64) -> Session {
         let mut s = Session::linked(SERVER, conn);
         let ticket = realm.ticket("conta", SERVER);
@@ -3048,7 +3048,7 @@ mod tests {
     #[test]
     fn a_trade_swaps_objects_and_kamas_once_both_are_ready() {
         let (mut realm, mut a, mut b, rx_a, rx_b) = two_traders(500);
-        let object = realm.inventories.give("Arco", 9201, 3, "");
+        let object = realm.inventories.give("Bow", 9201, 3, "");
         let (rx_a, rx_b) = (rx_a, rx_b);
         invited(&mut realm, &mut a, &mut b);
         assert_eq!(heard(&rx_b), vec![ServerMessage::ExchangeAsked { from: 1, to: 2, kind: 1 }]);
@@ -3076,26 +3076,26 @@ mod tests {
             |m| matches!(m, ServerMessage::ItemsAdded(v) if v.len() == 1 && v[0].model == 9201 && v[0].quantity == 2)
         ));
         assert!(heard(&rx_a).contains(&ServerMessage::ItemQuantity { id: object, quantity: 1 }));
-        assert_eq!(realm.inventories.of("Arco").iter().find(|o| o.id == object).map(|o| o.quantity), Some(1));
-        let brisa = realm.inventories.of("Brisa");
-        assert_eq!(brisa.len(), 1);
-        assert_eq!((brisa[0].model, brisa[0].quantity, brisa[0].position), (9201, 2, None));
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 460);
-        assert_eq!(realm.characters.named("Brisa").unwrap().kamas, 40);
+        assert_eq!(realm.inventories.of("Bow").iter().find(|o| o.id == object).map(|o| o.quantity), Some(1));
+        let breeze = realm.inventories.of("Breeze");
+        assert_eq!(breeze.len(), 1);
+        assert_eq!((breeze[0].model, breeze[0].quantity, breeze[0].position), (9201, 2, None));
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 460);
+        assert_eq!(realm.characters.named("Breeze").unwrap().kamas, 40);
         assert!(!realm.presence.trades.busy(1) && !realm.presence.trades.busy(2), "the trade is over for both");
     }
 
     #[test]
     fn leaving_the_trade_ends_it_for_both_and_changes_nothing() {
         let (mut realm, mut a, mut b, rx_a, _rx_b) = two_traders(500);
-        let object = realm.inventories.give("Arco", 9201, 3, "");
+        let object = realm.inventories.give("Bow", 9201, 3, "");
         invited(&mut realm, &mut a, &mut b);
         realm.handle(&mut a, &format!("EMO+{object}|1"));
         heard(&rx_a);
         assert_eq!(realm.handle(&mut b, "EV").messages, vec![ServerMessage::ExchangeEnded(String::new())]);
         assert_eq!(heard(&rx_a), vec![ServerMessage::ExchangeEnded(String::new())]);
-        assert_eq!(realm.inventories.of("Arco")[0].quantity, 3);
-        assert!(realm.inventories.of("Brisa").is_empty());
+        assert_eq!(realm.inventories.of("Bow")[0].quantity, 3);
+        assert!(realm.inventories.of("Breeze").is_empty());
         assert_eq!(realm.handle(&mut a, "EK"), Reply::default(), "no trade, nothing answered");
     }
 
@@ -3125,8 +3125,8 @@ mod tests {
             vec![ServerMessage::TradeReady { ready: true, player: 2 }],
             "a is not ready any more: no swap"
         );
-        assert_eq!(realm.characters.named("Arco").unwrap().kamas, 500, "nothing moved");
-        assert_eq!(realm.characters.named("Brisa").unwrap().kamas, 0);
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 500, "nothing moved");
+        assert_eq!(realm.characters.named("Breeze").unwrap().kamas, 0);
     }
 
     #[test]
@@ -3146,8 +3146,8 @@ mod tests {
         let refused = vec![ServerMessage::ExchangeRefused("E".into())];
         assert_eq!(realm.handle(&mut a, "ER1|1").messages, refused, "not itself");
         assert_eq!(realm.handle(&mut a, "ER1|99").messages, refused, "nobody with that character");
-        let object = realm.inventories.give("Arco", 9201, 3, "");
-        let other = realm.inventories.give("Brisa", 9202, 1, "");
+        let object = realm.inventories.give("Bow", 9201, 3, "");
+        let other = realm.inventories.give("Breeze", 9202, 1, "");
         invited(&mut realm, &mut a, &mut b);
         assert_eq!(realm.handle(&mut b, "ER1|1").messages, refused, "busy: already in a trade");
         assert_eq!(realm.handle(&mut a, "ER1|2").messages, refused, "busy: already in a trade");
@@ -3156,9 +3156,9 @@ mod tests {
         assert_eq!(realm.handle(&mut a, &format!("EMO+{object}|0")).messages, vec![], "no quantity");
         assert_eq!(realm.handle(&mut a, "EMG501").messages, vec![], "more kamas than it has");
         assert_eq!(realm.handle(&mut a, "EMG-1").messages, vec![], "negative kamas");
-        realm.inventories.set_position("Arco", object, Some(1));
+        realm.inventories.set_position("Bow", object, Some(1));
         assert_eq!(realm.handle(&mut a, &format!("EMO+{object}|1")).messages, vec![], "worn object");
-        realm.inventories.set_position("Arco", object, None);
+        realm.inventories.set_position("Bow", object, None);
         realm.presence.leave(2);
         assert_eq!(realm.handle(&mut a, "EK"), Reply::default(), "leaving the map ended the trade");
         assert!(!realm.presence.trades.busy(1));

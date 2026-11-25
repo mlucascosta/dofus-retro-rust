@@ -7,6 +7,9 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 publish = false
+license = "MIT"
+repository = "https://github.com/mlucascosta/dofus-retro-rust"
+description = "A Dofus Retro 1.39.8 lab in Rust: client, login server and game server"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

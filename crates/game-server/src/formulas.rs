@@ -1,6 +1,6 @@
 //! Fight formulas (S6): damage, heal, tackle, dodge, spell point cost, erosion. Read from the reference server's
 //! formulas (the reference `common/, original in the store, branch `original`) and written here from the
-//! description in `ESPECIFICACOES/42-formulas.md`; not yet proved against the running `the server` (rig, ferramentas externas).
+//! description in `ESPECIFICACOES/42-formulas.md`; not yet proved against the running `the server` (rig, external tools).
 //!
 //! The reference computes damage in 32-bit floats and truncates toward zero where it casts to `int`; the functions keep
 //! that order of operations so that the same inputs give the same numbers.

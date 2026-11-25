@@ -590,7 +590,7 @@ mod tests {
 
     fn index() -> MapIndex {
         let mut index =
-            MapIndex::with(&[(5001, "sintetico", "ab"), (5002, "sintetico", "ab"), (5003, "sintetico", "")]);
+            MapIndex::with(&[(5001, "synthetic", "ab"), (5002, "synthetic", "ab"), (5003, "synthetic", "")]);
         index.set_grid(5001, grid());
         index.set_grid(5002, grid());
         index
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn a_map_outside_the_pack_or_without_grid_has_no_group() {
         let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
-        let index = MapIndex::with(&[(5002, "sintetico", "ab")]);
+        let index = MapIndex::with(&[(5002, "synthetic", "ab")]);
         assert!(Monsters::place(&table, &index, &Npcs::default()).is_empty());
     }
 

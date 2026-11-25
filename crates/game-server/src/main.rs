@@ -13,7 +13,7 @@
 //! `--start` is the place of a character whose line has none.
 //! `--items` gives the item models (outside the repository, see `items`; the generator writes `itens.txt`). The objects
 //! the characters carry are read from `inventarios.txt`, next to the characters file (see `inventories`).
-//! `--give PERSONAGEM:MODELO:QUANTIDADE` (repeatable) puts an object in the bag of a character when the server starts,
+//! `--give CHARACTER:MODEL:QUANTITY` (repeatable) puts an object in the bag of a character when the server starts,
 //! for tests only: the model must be in the `--items` table, and the object is written to the inventory file.
 
 use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared, Shops};

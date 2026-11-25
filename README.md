@@ -1,172 +1,98 @@
 # dofus-retro-rust
 
-Reescrita do Dofus Retro 1.39.8 em Rust: **o Dofus Retro completo**, como laboratório de estudo. 
+A Dofus Retro 1.39.8 lab in Rust: client, login server and game server, written from scratch as a study project.
 
-## Idioma (regra do autor, 19/11/2026)
+This repository contains only original Rust code, documentation and synthetic test data. It ships no game files:
+no art, maps, sounds, texts or data from Dofus. To see real art or play against real data, you need your own legal
+installation of the game client and your own data (see [Data pack](#data-pack)). See [NOTICE.md](NOTICE.md).
 
-- **Código em inglês**: crates, módulos, arquivos, tipos, funções, campos, variáveis, constantes, features, testes,
-  opções de linha de comando e todos os comentários, no padrão do ecossistema Rust. Mensagens de commit em inglês.
-- **Texto de jogador em português do Brasil**, num lugar só: `retro_game::texts` (o conversor, ferramenta do autor,
-  tem `converter::texts`). O cliente abre o idioma `pt` do pacote de dados.
-- **Documentos em português**: este README, `PORTE.md` e `ESPECIFICACOES/`. O glossário termo ↔ nome no código está
-  em `ESPECIFICACOES/00-glossario.md`.
+## Status
 
-## Regra das duas salas
+A work in progress. [PORTE.md](PORTE.md) lists every feature with its state and what is left; the
+specifications in [ESPECIFICACOES/](ESPECIFICACOES/) describe each format, message and game rule in plain words
+(in Brazilian Portuguese). The code follows the specifications, not the other way round.
 
-| | `the data tools` (ferramentas externas) | `dofus-retro-rust` (este repositório, este) |
-|---|---|---|
-| Contém | código da Ankama (cliente original) e do the reference (servidor) | só código e texto próprios |
-| Uso | ler, medir, sondar, escrever especificações | implementar a partir das especificações |
-| Pode entrar aqui? | — | **nada** de código, texto de jogo, mapa, imagem ou trecho original |
+## Crates
 
-- O Rust é escrito a partir de `ESPECIFICACOES/` (formatos, pacotes, regras, fluxos, em palavras próprias) e de
-  testes de comportamento contra o servidor e os arquivos reais. **Não** é tradução linha a linha.
-  e ActionScript 2 ofuscado não vira Rust idiomático.
-- Testes do repositório usam só dados sintéticos gerados no próprio teste. Testes contra arquivos reais ficam atrás
-  de variáveis de ambiente e passam sem fazer nada quando elas não existem.
-- Ao escrever uma especificação a partir do código original, descreva o comportamento; não cole código nem copie
-  nomes ofuscados.
+| Crate | What it is |
+|---|---|
+| `crates/retro-protocol` | Wire format in both directions, password cipher, typed ids, every client and server message |
+| `crates/retro-data` | Readers of the original client files and of every format of the data pack (PNG, frame sheets, sounds, map graphics, effects, layouts, documents, pack index) |
+| `crates/converter` | `retro-converter`: builds the data pack from your own client install (language, maps, documents, index, completeness table) |
+| `crates/retro-game` | Windowless core: grid, path and line of sight, scene contract, software compositor, animation, actors, sound choice, fight, UI drawn from the pack, game windows, player texts (`texts`), synthetic pack for tests |
+| `crates/headless-client` | Binary that logs in, lists, creates and picks characters, enters a map and walks; fake server for tests |
+| `crates/client` | The game with a window: light shell (winit + softbuffer) behind the `window` feature, sound (rodio) behind `sound` |
+| `crates/server-common` | Code shared by the servers |
+| `crates/login-server` | Login server: accounts, server list, queue |
+| `crates/game-server` | Game server: characters, maps, NPCs, shops, trades, parties, fights (spells, effects, formulas, monster AI), jobs |
+| `crates/server` | Both servers in one binary, with end-to-end tests |
+| `shells/bevy` | First step of a Bevy shell (outside the default workspace members) |
 
-## O que tem
+## Build and test
 
-| Pasta | O que é | Estado |
-|---|---|---|
-| `crates/retro-protocol` | quadros nos dois sentidos, cifra da senha, ids tipados, mensagens de entrada/personagem/mapa/movimento | feito, testado |
-| `crates/retro-data` | leitor de SWF, executor do código dos arquivos de dados, idioma, mapa (decifração e células) e os leitores de todos os formatos de destino: PNG, folha de quadros (`folha-2`), sons, gráficos de mapa (peças de cada célula), efeitos, leiautes de tela, documentos, índice do pacote | feito, testado |
-| `crates/converter` | `retro-converter`: idioma → JSON, mapas → texto claro, documentos e tutoriais → JSON, índice do pacote de dados (`pacote.json`, com família e falhas) e tabela de completude | pronto; a arte e o som são convertidos pelos conversores da ferramentas externas |
-| `crates/retro-game` | núcleo sem janela: grade, caminho e visão (iguais ao servidor), cena (contrato de desenho), compositor por software, animação com eventos, atores, som (escolha), luta, **interface desenhada pelo pacote** (moldes, arte do programa, estilos; tabela de papéis), efeitos de feitiço, janelas do jogo, reserva própria, textos de jogador (`texts`), pacote sintético para testes | feito, testado com pacote sintético |
-| `crates/headless-client` | binário que entra, lista, cria, escolhe, entra no mapa e anda (`--walk`); servidor falso para testes | feito; testado contra servidor falso |
-| `crates/client` | o jogo com janela: casca leve (winit + softbuffer) atrás da feature `window`, som (rodio) atrás de `sound` | compila aqui e para o Mac; na tela, só o autor |
-| `ESPECIFICACOES/` | glossário, protocolo, idioma, mapa, destino dos SWF, folha de quadros, pacote de dados, sons, gráficos de mapa, efeitos, interface e leiautes, mensagens de mapa, caminho e visão, cena e desenho, interface mínima, luta, interface do pacote, personagem, NPC, diálogo e loja, missões, trocas, banco, ofícios, amigos, grupo, emotes, mapa do mundo, guilda | |
-| `PORTE.md` | tudo o que falta, em ordem, com critério de pronto | |
-
-## Como rodar
+Requires Rust 1.85 or newer.
 
 ```sh
-cargo test --workspace                 # tudo, só com dados sintéticos
+cargo test --workspace                       # everything, with synthetic data only
+cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p headless-client -- --help
-
-# no Mac, com o canteiro ligado (~/DofusOffline/jogar.sh):
-# conta e senha: as da conta local do jogo offline (ver o LEIA-ME de ~/DofusOffline)
-cargo run --release -p headless-client -- --account <conta> --password <senha> --name Provador \
-    --client-dir "<pasta do cliente com data/maps>"
-
-# testes contra os arquivos reais (ignorados sem as variáveis):
-DOFUS_RETRO_CLIENTE="<pasta do cliente>" DOFUS_RETRO_SERVER_DATA="<server data>/scripts/data" \
-DOFUS_RETRO_IDIOMA="<pasta com versions_pt.txt e swf/>" \
-    cargo test --release -p retro-data --test real_files -- --nocapture
 ```
 
-## Jogar no Mac (primeira janela)
+Tests against real files or an external server are behind environment variables and do nothing when the
+variables are not set.
+
+## Play
 
 ```sh
-# sem pacote e sem servidor: mundo sintético (blocos próprios), para ver a janela, andar e ouvir os sons inventados
+# no data pack and no server: a synthetic world (own blocks and sounds) to see the window, walk and listen
 cargo run --release -p client --features window,sound -- --synthetic
 
-# com o pacote de dados e o the reference ligado (~/DofusOffline/jogar.sh):
-DOFUS_RETRO_DADOS=~/DofusDados cargo run --release -p client --features window,sound -- \
-    --account <conta> --password <senha> --client-dir "<pasta do cliente com data/maps>"
+# with your data pack and a running server
+DOFUS_RETRO_DADOS=~/DofusData cargo run --release -p client --features window,sound -- \
+    --account <account> --password <password> --client-dir "<client folder with data/maps>"
 ```
 
-O que deve aparecer: tela de entrada (conta e senha; Enter entra), lista de servidores, lista de personagens
-(criar: escolher classe, nome, Criar), e o mapa com as figuras animadas; clicar numa célula mostra o caminho e o
-personagem anda (corre a partir de 4 células); clicar numa borda com saída troca de mapa; a música do mapa toca;
-clicar na faixa do chat embaixo, digitar e Enter fala. `--headless 5 --capture quadro.png` roda sem janela.
+What you should see: the login screen, the server list, the character list (create: pick a class, a name, Create),
+then the map with animated figures. Clicking a cell shows the path and the character walks (runs from 4 cells);
+clicking an edge with an exit changes map; the map music plays; the chat strip at the bottom sends a message.
+`--headless 5 --capture frame.png` runs without a window.
 
-**Provado aqui** (Linux, sem janela, sem som): o fluxo inteiro contra o servidor falso e o pacote sintético (teste
-`client/tests/headless_window.rs`), caminho e visão iguais ao servidor em 150 mapas reais, desenho por
-invariantes, escolha de sons; compilação para `aarch64-apple-darwin` (job `mac-arm64` do CI).
-**Só o autor confere na tela**: arte real (posições, pintura das cores, direções das animações), moldes reais das
-telas, som de verdade, e o jogo contra o the reference. As regras ainda não conferidas estão marcadas "a conferir" no
-código e em `PORTE.md`.
+Frames without a window: `cargo run --release -p client -- --shot ~/frames --map <id> --fight` writes
+`screen-login.png`, `screen-characters.png`, `map-<id>.png`, `fight-<id>-placement.png` and `fight-<id>-turn.png`.
 
-## Ver com a arte do jogo (sem servidor)
+## Data pack
 
-O cliente grava quadros em PNG com o pacote de dados real, sem servidor e sem janela: um mapa com um personagem parado
-e, com `--fight`, dois quadros de luta (posicionamento, e um turno com o alcance de um feitiço mostrado).
+The Rust game opens no `.swf`. Everything visual and audible, and all game data, come from a folder built on your
+own machine from your own client install, outside any repository, given by `DOFUS_RETRO_DADOS`. See
+`ESPECIFICACOES/06-pacote-de-dados.md` for the pack and `ESPECIFICACOES/46-formato-de-dados.md` for the server
+tables.
 
 ```sh
-export DOFUS_RETRO_DADOS=~/DofusDados
-cargo run --release -p client -- --shot ~/quadros --map 6825 --fight   # 6825: o mapa de entrada usado na prova C6
-# opcionais: --cell <célula do personagem> --sprite <figura, padrão 80> --time <ms do relógio>
+cargo build --release -p converter           # binary target/release/retro-converter
+retro-converter lang <folder with versions_*.txt and swf/> <pack>
+retro-converter maps <client data/maps folder> <server data folder> <pack>
+retro-converter import-maps <folder with plain maps> <pack>
+retro-converter docs <client folder> <pack>
+retro-converter index <client folder> <pack> [pt]
+retro-converter completeness <pack>
 ```
 
-Grava `tela-entrada.png` e `tela-personagens.png` (telas de entrada **pela interface do pacote**: moldes, arte do
-programa e estilos), `mapa-<n>.png` (mapa com a barra de jogo do pacote), `luta-<n>-posicionamento.png` e
-`luta-<n>-turno.png` (alcance de um feitiço e um efeito de feitiço tocando no monstro). Sem os moldes no pacote, cada tela
-cai na reserva própria (painéis lisos, fonte embutida). O que conferir e as diferenças já conhecidas:
-`ESPECIFICACOES/16-interface-do-pacote.md`.
+## Languages
 
-Para a interface do pacote, o pacote precisa da arte do programa com as peças dos moldes, dos moldes completos e dos
-estilos — ferramentas novas da ferramentas externas (19/11/2026), em `the data tools/ferramentas/`:
+- Code, comments, tests, command-line options and commit messages: English.
+- Player-facing text: Brazilian Portuguese, in one place only, `retro_game::texts` (and `converter::texts` for the
+  converter). The client opens the `pt` language of the data pack.
+- Specifications and `PORTE.md`: Brazilian Portuguese. The term ↔ code-name glossary is
+  `ESPECIFICACOES/00-glossario.md`.
 
-```sh
-cd ~/the data tools/ferramentas
-python3 -I interface_completa.py interface_completa --cliente "<retroclient>" --pacote ~/DofusDados --ffdec <ffdec-cli.jar>
-java -Djava.awt.headless=true -Dapple.awt.UIElement=true -jar <ffdec.jar> -export script /tmp/scripts-loader "<retroclient>/loader.swf"
-python3 -I estilos.py /tmp/scripts-loader ~/DofusDados/interface/programa/loader/estilos.json
-# fontes do programa em atlas de glifos (texto com as fontes do jogo):
-java -Djava.awt.headless=true -Dapple.awt.UIElement=true -jar <ffdec.jar> -export font /tmp/fontes-loader "<retroclient>/loader.swf"
-python3 -I fontes.py /tmp/fontes-loader ~/DofusDados/interface/programa/loader/estilos.json ~/DofusDados/interface/programa/loader/fontes
-# conferir que os papéis acham componente nos moldes reais (só estrutura):
-cd ~/dofus-retro-rust && DOFUS_RETRO_DADOS=~/DofusDados cargo test -p retro-game --test real_templates -- --nocapture
-```
+## Two shells
 
-`interface_completa.py` precisa de `moldes_completos.py` (mesma pasta) e do motor de conversão (`conversao/`, ao lado ou
-em `the data tools/ferramentas/conversao`). Os ícones de feitiço vêm do perfil `feiticos`
-(`feiticos/icons/<n>`).
+The core (`retro-game`) knows nothing about windows; the scene is the only contract with whoever draws it
+(`ESPECIFICACOES/13-cena-e-desenho.md`). The light shell (`crates/client`) draws with the core's software
+compositor. The Bevy shell (`shells/bevy`, `ESPECIFICACOES/33-casca-bevy.md`) shows the core's frame as a
+full-screen sprite; it has no input or sound yet.
 
-O que o pacote precisa ter para um mapa e uma figura: o mapa claro (`mapas/<n>_<data>.txt`), as folhas de gráficos de
-mapa (`graficos-de-mapa/`), a folha da figura (`figuras/80`) e, para o rótulo e os feitiços, o idioma (`idioma/`). Com
-o conversor deste repositório saem o idioma, os mapas e o índice:
+## License
 
-```sh
-cargo build --release -p converter
-./target/release/retro-converter lang "<cliente>/data/lang" ~/DofusDados
-./target/release/retro-converter maps "<cliente>/data/maps" "<servidor>/scripts/data" ~/DofusDados
-./target/release/retro-converter index "<cliente>" ~/DofusDados pt
-```
-
-As folhas (gráficos de mapa e figuras) saem dos conversores por perfil da ferramentas externas (perfis `graficos` e `figuras`,
-`ESPECIFICACOES/04` e `PORTE.md`). **Na cópia da ferramentas externas que esta máquina vê, `gerar_pacote_de_dados.sh` não aceita
-subconjunto** (roda todas as etapas, cada uma pulando o que já existe), ainda chama `retro-conversor`/`-p conversor`
-(nomes antigos) e não tem as etapas por perfil; a pasta `ferramentas/conversao/` citada no `PORTE.md` não está nesta
-cópia. O comando exato de cada perfil está no README de lá; não foi conferido aqui.
-
-## Conversor (pacote de dados)
-
-```sh
-cargo build --release -p converter     # binário target/release/retro-converter
-retro-converter lang <pasta com versions_*.txt e swf/> <pacote>
-retro-converter maps <pasta data/maps> <scripts/data do servidor> <pacote>
-retro-converter import-maps <pasta com mapas claros> <pacote>
-retro-converter docs <pasta do cliente> <pacote>
-retro-converter index <pasta do cliente> <pacote> [pt]
-retro-converter completeness <pacote>
-```
-
-Os nomes antigos (`idioma`, `mapas`, `importar-mapas`, `documentos`, `indice`, `completude`) continuam aceitos. O
-roteiro `gerar_pacote_de_dados.sh` da ferramentas externas chama `target/release/retro-conversor` e `cargo build -p conversor`:
-precisa trocar para `retro-converter` e `-p converter` (ver `PORTE.md`).
-
-## Duas cascas
-
-O núcleo (`retro-game`) não sabe de janela; a **cena** é o único contrato com quem desenha
-(`ESPECIFICACOES/13-cena-e-desenho.md`).
-
-- **Casca leve** (`crates/client`, feito): winit + softbuffer, desenha com o compositor por software do núcleo.
-  Rodar: comandos acima. Verificado aqui: compila (Linux e Mac) e roda sem janela.
-- **Casca Bevy** (primeiro passo, `PORTE.md` C24, `ESPECIFICACOES/33-casca-bevy.md`): crate `shells/bevy`, fora dos
-  membros padrão do workspace (`cargo test` dele é separado). Mostra o quadro do núcleo como sprite em tela cheia; sem
-  entrada de mouse e teclado, sem quadro por frame e sem som ainda.
-- Decisão do autor: depois do porte, o gráfico vai para semi 3D (cenário 3D, câmera isométrica fixa, personagens com
-  cel shading), provavelmente numa casca Bevy.
-
-## Pacote de dados (arte, som e dados do jogo original)
-
-O jogo em Rust não abre nenhum `.swf`. Tudo o que é visual e sonoro, e todos os dados, vêm de uma pasta gerada no
-computador do autor (`retro-converter` e o roteiro `gerar_pacote_de_dados.sh` da ferramentas externas), **fora de qualquer
-repositório**, indicada por `DOFUS_RETRO_DADOS`. Ver `ESPECIFICACOES/06-pacote-de-dados.md`.
-
-Requer Rust 1.85 ou mais novo. Dependências externas: `flate2` (zlib, também para PNG), `serde_json` (formatos de
-destino), `font8x8` (texto da interface); só no `client`, atrás de features: `winit`, `softbuffer`, `rodio`.
+MIT, see [LICENSE](LICENSE). Dofus is a trademark of Ankama; this project is not affiliated with or endorsed by
+Ankama. See [NOTICE.md](NOTICE.md).

@@ -373,3 +373,37 @@ base do lançador e o total (base mais buffs) do alvo, como a referência.
   caminho do feitiço (`false` na referência). A regra não tem como disparar; não criamos o parâmetro.
 - Pendente (fora da fila): o feitiço 441 não cura (). A aplicação da cura não o conhece hoje;
   fica para a volta que tratar dos ids de feitiço na cura.
+
+## R8-Y — Chance de perder PA/PM: o total do alvo, não o que sobrou no turno (rodada 8, área y, volta 1)
+
+Fonte: a referência no GitHub (clone local, commit 038dd96). Citação: :linha`. Esta volta fecha o ponto
+que a R8-S deixou pendente no item 2 (divergência do `points_lost`).
+
+**1. Confirmação.** A referência ( a `:1309`, `getPointsLost`) calcula, a cada ponto, o valor
+`pts = target.getPa() - perdidos` (no caso de PM, `target.getPm()`, ). `getPa()` é
+`getTotalStats().getEffect(STATS_ADD_PA)` ( a `:794`), ou seja, base mais buffs. `getPm()` faz o
+mesmo com o efeito de PM ( a `:798`). O número não cai com o gasto de PA do turno: o total continua
+o mesmo. Nosso `points_taken` passava o que sobrava no turno (`t.ap` ou `t.mp`), e esse número cai a cada gasto.
+Divergência confirmada, para PA e para PM.
+
+**2. O que mudou.** Só o valor `pts` da conta. O total do alvo passa a ser:
+- PA: a ficha (`max_ap`, com os objetos) mais os buffs de PA, `buff_points(alvo, false)`;
+- PM: a ficha (`max_mp`) mais os buffs de PM, `buff_points(alvo, true)`.
+Esse é o mesmo número com que o turno começa, e acompanha buffs criados depois no turno.
+
+Não mudou:
+- o máximo (`ptsMax`), que continua sendo `max_ap` / `max_mp`;
+- o teto final do resultado, que continua sendo o que o alvo tem agora (`t.ap` / `t.mp`). Esse teto é nosso, não da
+  referência: ele só impede de tirar mais pontos do que o alvo tem no momento, o que `take_points` já faz com zero.
+
+**3. Testes.**
+- Novo: alvo com 1 PA no turno e 6 de total. A chance por ponto é a de alvo cheio (50 por cento, com as duas
+  esquivas em 1), e o código antigo dava cerca de 8 por cento, porque lia o 1 PA que sobrou. Este teste falha no código antigo.
+- Os testes existentes usam o alvo com o PA cheio, em que o total e o que sobra são iguais; por isso não mudam.
+  O que os testes afirmam sobre a esquiva com sabedoria continua valendo.
+
+**4. Pendente.**
+- A doc da função `formulas::points_lost` (em `formulas.rs`, fora da área desta volta) ainda diz que `left` é "os
+  pontos do alvo agora". O parâmetro agora recebe o total. Corrigir a doc fica para quem for dono de `formulas.rs`.
+- Continua pendente o `ptsMax` de personagem, que a R8-S deixou para o chamador: a referência lê
+  `getTotalStatsLessBuff().getEffect(111)`, e nós usamos `max_ap`. Não muda nesta volta.

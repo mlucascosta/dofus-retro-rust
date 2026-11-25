@@ -4,7 +4,7 @@
 //! Usage: `server --accounts FILE --characters FILE [--server 601] [--login-port 450] [--game-port 5555]
 //!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR]
 //!                [--spells DIR] [--start MAP:CELL] [--items FILE] [--shops FILE]
-//!                [--give PERSONAGEM:MODELO:QUANTIDADE]...`
+//!                [--give CHARACTER:MODEL:QUANTITY]...`
 //! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
 //! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--start`, `--items`, `--shops` and `--give` are the same as in
 //! `game-server`.

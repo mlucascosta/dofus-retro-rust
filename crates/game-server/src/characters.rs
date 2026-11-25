@@ -379,9 +379,9 @@ mod tests {
 
     #[test]
     fn lines_become_characters_with_ids_from_one() {
-        let c = Characters::parse("# comentario\nconta:Arco:2:0:5:-1:-1:-1\n\nconta:Brisa:4:1:1:255:-1:-1\n").unwrap();
+        let c = Characters::parse("# comentario\nconta:Bow:2:0:5:-1:-1:-1\n\nconta:Breeze:4:1:1:255:-1:-1\n").unwrap();
         assert_eq!(c.0.len(), 2);
-        assert_eq!(c.get(CharacterId(2)).unwrap().name, "Brisa");
+        assert_eq!(c.get(CharacterId(2)).unwrap().name, "Breeze");
         assert_eq!(c.get(CharacterId(1)).unwrap().colors, [Color::NONE; 3]);
         assert_eq!(c.get(CharacterId(2)).unwrap().colors[0], Color(Some(255)));
         assert_eq!(c.of_account("conta").count(), 2);
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn place_is_optional_and_comes_last() {
-        let c = Characters::parse("conta:Arco:2:0:5:-1:-1:-1\nconta:Brisa:4:1:1:-1:-1:-1:1001:300\n").unwrap();
+        let c = Characters::parse("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n").unwrap();
         assert_eq!(c.get(CharacterId(1)).unwrap().place, None);
         assert_eq!(c.get(CharacterId(2)).unwrap().place, Some((1001, 300)));
     }
@@ -398,14 +398,14 @@ mod tests {
     #[test]
     fn saved_places_keep_the_other_lines_and_their_order() {
         let path = std::env::temp_dir().join(format!("game-server-lugares-{}.txt", std::process::id()));
-        let text = "# topo\nconta:Arco:2:0:5:-1:-1:-1\n\nconta:Brisa:4:1:1:-1:-1:-1:1001:300\n";
+        let text = "# topo\nconta:Bow:2:0:5:-1:-1:-1\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n";
         std::fs::write(&path, text).unwrap();
         let characters = Characters::from_file(&path).unwrap();
         let stored: Places = Mutex::new(HashMap::from([(CharacterId(1), (1002, 45))]));
         characters.save_places(&stored).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# topo\nconta:Arco:2:0:5:-1:-1:-1:1002:45\n\nconta:Brisa:4:1:1:-1:-1:-1:1001:300\n"
+            "# topo\nconta:Bow:2:0:5:-1:-1:-1:1002:45\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n"
         );
         assert!(!path.with_extension("txt.tmp").exists());
         std::fs::remove_file(&path).unwrap();
@@ -416,14 +416,14 @@ mod tests {
     #[test]
     fn bad_lines_are_refused_with_the_line_number() {
         for bad in [
-            "conta:Arco:2:0:5:-1:-1",
-            "conta:Arco:x:0:5:-1:-1:-1",
-            "conta:Arco:2:2:5:-1:-1:-1",
-            "conta:Arco:2:0:0:-1:-1:-1",
-            "conta:Arco:2:0:5:zz:-1:-1",
-            "conta:Arco:2:0:5:-1:-1:-1\nconta:Arco:4:0:1:-1:-1:-1",
-            "conta:Arco:2:0:5:-1:-1:-1:1001",
-            "conta:Arco:2:0:5:-1:-1:-1:1001:-4",
+            "conta:Bow:2:0:5:-1:-1",
+            "conta:Bow:x:0:5:-1:-1:-1",
+            "conta:Bow:2:2:5:-1:-1:-1",
+            "conta:Bow:2:0:0:-1:-1:-1",
+            "conta:Bow:2:0:5:zz:-1:-1",
+            "conta:Bow:2:0:5:-1:-1:-1\nconta:Bow:4:0:1:-1:-1:-1",
+            "conta:Bow:2:0:5:-1:-1:-1:1001",
+            "conta:Bow:2:0:5:-1:-1:-1:1001:-4",
         ] {
             let err = Characters::parse(bad).unwrap_err();
             assert!(err.starts_with("line "), "{err}");
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_line_with_experience_is_read_and_an_old_line_gets_none() {
-        let c = Characters::parse("conta:Arco:2:0:5:1:2:-1:7:9:120:33:-1\nconta:Bolt:2:0:1:1:2:-1\n").unwrap();
+        let c = Characters::parse("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1\nconta:Bolt:2:0:1:1:2:-1\n").unwrap();
         let first = c.get(CharacterId(1)).unwrap();
         assert_eq!(
             (first.level, first.place, first.xp, first.kamas, first.life),
@@ -440,13 +440,13 @@ mod tests {
         );
         let second = c.get(CharacterId(2)).unwrap();
         assert_eq!((second.place, second.xp, second.kamas, second.life), (None, None, 0, None));
-        assert!(Characters::parse("conta:Arco:2:0:5:1:2:-1:7:9:120\n").is_err());
+        assert!(Characters::parse("conta:Bow:2:0:5:1:2:-1:7:9:120\n").is_err());
     }
 
     #[test]
     fn a_fight_saves_level_experience_kamas_and_life_and_old_lines_stay_readable() {
         let path = path_for("progress");
-        std::fs::write(&path, "# c\nconta:Arco:2:0:1:1:2:-1\nconta:Bolt:2:0:1:1:2:-1:4:5\n").unwrap();
+        std::fs::write(&path, "# c\nconta:Bow:2:0:1:1:2:-1\nconta:Bolt:2:0:1:1:2:-1:4:5\n").unwrap();
         let mut c = Characters::from_file(&path).unwrap();
         let levels = Levels::parse("1:0\n2:100\n3:600\n").unwrap();
         assert_eq!(c.progress(CharacterId(1), 40, 700, 25, &levels), Some((1, 3)));
@@ -454,16 +454,16 @@ mod tests {
         places.lock().unwrap().insert(CharacterId(1), (1001, 200));
         c.save_places(&places).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, "# c\nconta:Arco:2:0:3:1:2:-1:1001:200:700:25:40\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
+        assert_eq!(text, "# c\nconta:Bow:2:0:3:1:2:-1:1001:200:700:25:40\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
         let again = Characters::from_file(&path).unwrap();
-        let arco = again.get(CharacterId(1)).unwrap();
-        assert_eq!((arco.level, arco.xp, arco.kamas, arco.life), (3, Some(700), 25, Some(40)));
+        let bow = again.get(CharacterId(1)).unwrap();
+        assert_eq!((bow.level, bow.xp, bow.kamas, bow.life), (3, Some(700), 25, Some(40)));
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn experience_never_lowers_the_level_and_a_line_without_experience_starts_at_its_floor() {
-        let mut c = Characters::parse("conta:Arco:2:0:2:1:2:-1\n").unwrap();
+        let mut c = Characters::parse("conta:Bow:2:0:2:1:2:-1\n").unwrap();
         let levels = Levels::parse("1:0\n2:100\n3:600\n").unwrap();
         assert_eq!(c.progress(CharacterId(1), 50, 5, 0, &levels), Some((2, 2)));
         assert_eq!(c.get(CharacterId(1)).unwrap().xp, Some(105));
@@ -475,7 +475,7 @@ mod tests {
         std::env::temp_dir().join(format!("game-server-{tag}-{}.txt", std::process::id()))
     }
 
-    const ORIGINAL: &str = "# topo\nacct1:Arco:2:0:5:-1:-1:-1\n\nacct2:Brisa:4:1:1:255:-1:-1:1001:300\n";
+    const ORIGINAL: &str = "# topo\nacct1:Bow:2:0:5:-1:-1:-1\n\nacct2:Breeze:4:1:1:255:-1:-1:1001:300\n";
     const NO_COLORS: [Color; 3] = [Color::NONE; 3];
 
     #[test]
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn creation_refusals_name_taken_name_and_class_invalid_account_full() {
         let mut characters = Characters::parse(ORIGINAL).unwrap();
-        let taken = characters.create("acct3", "arco", BreedId(1), Gender::Male, NO_COLORS);
+        let taken = characters.create("acct3", "bow", BreedId(1), Gender::Male, NO_COLORS);
         assert_eq!(taken, Err(CreationRefusal::NameTaken));
         for breed in [0, 13] {
             let refused = characters.create("acct1", "Tester", BreedId(breed), Gender::Male, NO_COLORS);
@@ -525,8 +525,8 @@ mod tests {
         let mut characters = Characters::from_file(&path).unwrap();
         let places: Places = Mutex::new(HashMap::from([(CharacterId(2), (1002, 7))]));
         assert!(characters.delete("acct1", CharacterId(1), &places));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# topo\n\nacct2:Brisa:4:1:1:255:-1:-1:1001:300\n");
-        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Brisa");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# topo\n\nacct2:Breeze:4:1:1:255:-1:-1:1001:300\n");
+        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Breeze");
         assert_eq!(characters.get(CharacterId(2)), None);
         assert_eq!(places.lock().unwrap().get(&CharacterId(1)), Some(&(1002, 7)));
         assert_eq!(places.lock().unwrap().len(), 1);
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn deletion_refusals_unknown_other_account_and_level_twenty() {
-        let mut characters = Characters::parse("acct1:Arco:2:0:5:-1:-1:-1\nacct2:Brisa:4:1:20:-1:-1:-1\n").unwrap();
+        let mut characters = Characters::parse("acct1:Bow:2:0:5:-1:-1:-1\nacct2:Breeze:4:1:20:-1:-1:-1\n").unwrap();
         let places: Places = Mutex::new(HashMap::new());
         assert!(!characters.delete("acct1", CharacterId(9), &places));
         assert!(!characters.delete("acct1", CharacterId(2), &places));
@@ -543,6 +543,6 @@ mod tests {
         assert!(!characters.delete("acct2", CharacterId(1), &places));
         assert_eq!(characters.of_account("acct1").count(), 1);
         assert!(characters.delete("acct1", CharacterId(1), &places));
-        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Brisa");
+        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Breeze");
     }
 }

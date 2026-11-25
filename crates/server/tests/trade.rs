@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 /// Synthetic model of the object given to alfa's character (not a model of the real game).
 const MODEL: u32 = 9201;
 
@@ -102,13 +102,13 @@ fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, PathBuf, Inventories, u32
     std::fs::write(
         &characters,
         format!(
-            "# characters of the trade test\nalfa:Arco:2:0:5:-1:-1:-1:{map}:{cell}:0:500:-1\nbravo:Brisa:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
+            "# characters of the trade test\nalfa:Bow:2:0:5:-1:-1:-1:{map}:{cell}:0:500:-1\nbravo:Breeze:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
         ),
     )
     .unwrap();
     synthetic::write_pack(&dir.join("pack")).unwrap();
     let mut inventories = Inventories::load(&dir.join("inventarios.txt")).unwrap();
-    let object = inventories.give("Arco", MODEL, 3, "");
+    let object = inventories.give("Bow", MODEL, 3, "");
     inventories.save().unwrap();
     (dir, characters, inventories, object)
 }
@@ -125,14 +125,14 @@ fn two_players_trade_an_object_and_kamas_when_both_are_ready() {
     let login_address = start(&dir.join("accounts.txt"), &characters, inventories, (synth.plain.id, synth.input));
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
-    let arco = id_of(&list, "Arco");
-    enter(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
     let (mut bravo, list) = open_game(&login_address, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    enter(&mut bravo, brisa);
+    let breeze = id_of(&list, "Breeze");
+    enter(&mut bravo, breeze);
 
     // alfa invites bravo; bravo accepts; the trade opens for both
-    alfa.send(&[C::ExchangeRequest { kind: 1, target: brisa.0 }]).unwrap();
+    alfa.send(&[C::ExchangeRequest { kind: 1, target: breeze.0 }]).unwrap();
     expect(&mut bravo, "ERK", |m| matches!(m, S::ExchangeAsked { kind: 1, .. }));
     bravo.send(&[C::ExchangeAccept]).unwrap();
     expect(&mut alfa, "ECK", |m| matches!(m, S::ExchangeStarted { kind: 1, .. }));
@@ -154,8 +154,8 @@ fn two_players_trade_an_object_and_kamas_when_both_are_ready() {
     // the files: alfa keeps 1 object and 460 kamas, bravo has 2 objects and 40 kamas
     let text = std::fs::read_to_string(dir.join("inventarios.txt")).unwrap();
     let bags: Vec<&str> = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-    assert!(bags.iter().any(|l| l.starts_with(&format!("Arco:{object}:{MODEL}:1:"))), "alfa keeps 1: {bags:?}");
-    assert!(bags.iter().any(|l| l.starts_with("Brisa:") && l.contains(&format!(":{MODEL}:2:"))), "{bags:?}");
+    assert!(bags.iter().any(|l| l.starts_with(&format!("Bow:{object}:{MODEL}:1:"))), "alfa keeps 1: {bags:?}");
+    assert!(bags.iter().any(|l| l.starts_with("Breeze:") && l.contains(&format!(":{MODEL}:2:"))), "{bags:?}");
     let chars = std::fs::read_to_string(&characters).unwrap();
     assert!(chars.contains(":0:460:-1"), "alfa has 460 kamas: {chars}");
     assert!(chars.contains(":0:40:-1"), "bravo has 40 kamas: {chars}");
@@ -170,13 +170,13 @@ fn a_trade_cancelled_in_the_middle_changes_nothing() {
     let login_address = start(&dir.join("accounts.txt"), &characters, inventories, (synth.plain.id, synth.input));
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
-    let arco = id_of(&list, "Arco");
-    enter(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
     let (mut bravo, list) = open_game(&login_address, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    enter(&mut bravo, brisa);
+    let breeze = id_of(&list, "Breeze");
+    enter(&mut bravo, breeze);
 
-    alfa.send(&[C::ExchangeRequest { kind: 1, target: brisa.0 }]).unwrap();
+    alfa.send(&[C::ExchangeRequest { kind: 1, target: breeze.0 }]).unwrap();
     expect(&mut bravo, "ERK", |m| matches!(m, S::ExchangeAsked { kind: 1, .. }));
     bravo.send(&[C::ExchangeAccept]).unwrap();
     expect(&mut alfa, "ECK", |m| matches!(m, S::ExchangeStarted { kind: 1, .. }));

@@ -243,11 +243,11 @@ mod tests {
         let mut p = Presence::default();
         let first = open(&mut p, 1);
         let second = open(&mut p, 2);
-        assert!(p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco")).is_empty(), "alone on the map");
+        assert!(p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow")).is_empty(), "alone on the map");
         assert_eq!(first.try_iter().count(), 0, "nothing is sent to the one who enters");
-        let others = p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
-        assert_eq!(others, vec![actor(1, 200, "Arco")]);
-        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Brisa"))]);
+        let others = p.enter(2, 1001, CharacterId(2), actor(2, 201, "Breeze"));
+        assert_eq!(others, vec![actor(1, 200, "Bow")]);
+        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Breeze"))]);
         assert_eq!(second.try_iter().count(), 0);
     }
 
@@ -257,10 +257,10 @@ mod tests {
         let first = open(&mut p, 1);
         let second = open(&mut p, 2);
         let far = open(&mut p, 3);
-        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
-        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
-        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Caio"));
-        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Brisa"))]);
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow"));
+        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Breeze"));
+        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Chris"));
+        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Breeze"))]);
         assert_eq!(far.try_iter().count(), 0);
         p.close(2);
         assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![leave_message(2)]);
@@ -276,9 +276,9 @@ mod tests {
         let walker = open(&mut p, 1);
         let other = open(&mut p, 2);
         let far = open(&mut p, 3);
-        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
-        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
-        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Caio"));
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow"));
+        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Breeze"));
+        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Chris"));
         let _ = (other.try_iter().count(), walker.try_iter().count());
         let walk = ServerMessage::ActionRefused;
         p.send_to_others(1, walk.clone());
@@ -292,9 +292,9 @@ mod tests {
         let mut p = Presence::default();
         let _first = open(&mut p, 1);
         let _second = open(&mut p, 2);
-        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow"));
         p.set_place(1, CellId(250), 3);
-        let others = p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
+        let others = p.enter(2, 1001, CharacterId(2), actor(2, 201, "Breeze"));
         assert_eq!((others[0].cell(), others[0].direction()), (Some(CellId(250)), Some(3)));
     }
 
@@ -304,11 +304,11 @@ mod tests {
         let first = open(&mut p, 1);
         let second = open(&mut p, 2);
         let _far = open(&mut p, 3);
-        assert!(p.find_playing("Arco").is_none(), "nobody is in the game yet");
-        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
-        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Caio"));
-        let found = p.find_playing("arco").expect("Arco is found whatever the case");
-        assert_eq!(found, (1, CharacterId(1), "Arco".to_owned()));
+        assert!(p.find_playing("Bow").is_none(), "nobody is in the game yet");
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow"));
+        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Chris"));
+        let found = p.find_playing("bow").expect("Bow is found whatever the case");
+        assert_eq!(found, (1, CharacterId(1), "Bow".to_owned()));
         let message = ServerMessage::WhisperRefused("x".into());
         p.send_to(1, message.clone());
         assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![message]);
@@ -321,14 +321,14 @@ mod tests {
         let first = open(&mut p, 1);
         let second = open(&mut p, 2);
         let third = open(&mut p, 3);
-        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Arco"));
-        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Brisa"));
-        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Caio"));
+        p.enter(1, 1001, CharacterId(1), actor(1, 200, "Bow"));
+        p.enter(2, 1001, CharacterId(2), actor(2, 201, "Breeze"));
+        p.enter(3, 1002, CharacterId(3), actor(3, 50, "Chris"));
         let _ = first.try_iter().count();
-        let others = p.enter(2, 1002, CharacterId(2), actor(2, 201, "Brisa"));
-        assert_eq!(others, vec![actor(3, 50, "Caio")]);
+        let others = p.enter(2, 1002, CharacterId(2), actor(2, 201, "Breeze"));
+        assert_eq!(others, vec![actor(3, 50, "Chris")]);
         assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![leave_message(2)]);
-        assert_eq!(third.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Brisa"))]);
+        assert_eq!(third.try_iter().collect::<Vec<_>>(), vec![enter_message(&actor(2, 201, "Breeze"))]);
         assert_eq!(second.try_iter().count(), 0);
     }
 
@@ -337,8 +337,8 @@ mod tests {
         let mut p = Presence::default();
         let rx = open(&mut p, 1);
         let _ = open(&mut p, 2);
-        p.enter(1, 7, CharacterId(1), actor(1, 10, "Arco"));
-        p.enter(2, 7, CharacterId(2), actor(2, 11, "Bela"));
+        p.enter(1, 7, CharacterId(1), actor(1, 10, "Bow"));
+        p.enter(2, 7, CharacterId(2), actor(2, 11, "Belle"));
         p.take_group(Some(2), 7, -1000);
         assert!(p.group_hidden(7, -1000));
         let _: Vec<ServerMessage> = rx.try_iter().collect();

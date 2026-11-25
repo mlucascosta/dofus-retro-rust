@@ -1,6 +1,6 @@
-//! Chat over real sockets (login and game in one process, as `server` runs them). Arco and Brisa are on the first
-//! synthetic map, Caio on the second. Arco speaks on the map channel: Brisa hears it, Caio (on the other map) does not,
-//! and the speaker gets its own line back. Arco whispers Brisa: only Brisa gets it (`cMKF`), Arco gets the echo
+//! Chat over real sockets (login and game in one process, as `server` runs them). Bow and Breeze are on the first
+//! synthetic map, Chris on the second. Bow speaks on the map channel: Breeze hears it, Chris (on the other map) does not,
+//! and the speaker gets its own line back. Bow whispers Breeze: only Breeze gets it (`cMKF`), Bow gets the echo
 //! (`cMKT`); a whisper to a name that is not in the game is refused (`cMEf`). An empty text says nothing and a text
 //! longer than 200 characters is cut. Accounts, characters and the pack are synthetic, written in a temporary folder.
 
@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 /// The server the login offers (the client of the test asks for this one).
 const SERVER: ServerId = ServerId(601);
 
@@ -110,8 +110,8 @@ fn map_chat_reaches_the_map_and_whispers_reach_only_their_target() {
     std::fs::write(
         &characters,
         format!(
-            "# characters of the chat test\nalfa:Arco:2:0:5:-1:-1:-1\nbravo:Brisa:4:1:5:-1:-1:-1\n\
-             charlie:Caio:3:0:5:-1:-1:-1:{second}:{second_cell}\n"
+            "# characters of the chat test\nalfa:Bow:2:0:5:-1:-1:-1\nbravo:Breeze:4:1:5:-1:-1:-1\n\
+             charlie:Chris:3:0:5:-1:-1:-1:{second}:{second_cell}\n"
         ),
     )
     .unwrap();
@@ -119,31 +119,31 @@ fn map_chat_reaches_the_map_and_whispers_reach_only_their_target() {
     synthetic::write_pack(&pack).unwrap();
     let (login_address, game_port) = start(&accounts, &characters, &pack, (first, from));
 
-    // Arco and Brisa stand on the first map; Caio on the second
+    // Bow and Breeze stand on the first map; Chris on the second
     let (mut alfa, list) = open_game(&login_address, game_port, "alfa");
-    let arco = id_of(&list, "Arco");
-    assert_eq!(enter(&mut alfa, arco), first);
+    let bow = id_of(&list, "Bow");
+    assert_eq!(enter(&mut alfa, bow), first);
     let (mut bravo, list) = open_game(&login_address, game_port, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    assert_eq!(enter(&mut bravo, brisa), first);
+    let breeze = id_of(&list, "Breeze");
+    assert_eq!(enter(&mut bravo, breeze), first);
     let (mut charlie, list) = open_game(&login_address, game_port, "charlie");
-    let caio = id_of(&list, "Caio");
-    assert_eq!(enter(&mut charlie, caio), second);
+    let chris = id_of(&list, "Chris");
+    assert_eq!(enter(&mut charlie, chris), second);
 
     // 1. map chat: the speaker gets its line back and the one on the same map hears it
-    alfa.send(&[C::Speak { channel: '*', text: "Ola, mapa".into() }]).unwrap();
-    let own = alfa.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "Ola, mapa")).unwrap();
+    alfa.send(&[C::Speak { channel: '*', text: "Hello, map".into() }]).unwrap();
+    let own = alfa.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "Hello, map")).unwrap();
     assert_eq!(
         own,
         S::Chat(ChatMessage {
             channel: String::new(),
-            id: arco.0,
-            name: "Arco".into(),
-            text: "Ola, mapa".into(),
+            id: bow.0,
+            name: "Bow".into(),
+            text: "Hello, map".into(),
             extra: vec![]
         })
     );
-    bravo.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "Ola, mapa")).unwrap();
+    bravo.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "Hello, map")).unwrap();
 
     // 2. an empty text is said to nobody; a long text is cut to 200 characters
     alfa.send(&[C::Speak { channel: '*', text: "   ".into() }]).unwrap();
@@ -155,14 +155,14 @@ fn map_chat_reaches_the_map_and_whispers_reach_only_their_target() {
     );
 
     // 3. a whisper reaches its target only (cMKF) and the speaker gets the echo (cMKT)
-    alfa.send(&[C::Whisper { name: "Brisa".into(), text: "psiu".into() }]).unwrap();
+    alfa.send(&[C::Whisper { name: "Breeze".into(), text: "psiu".into() }]).unwrap();
     let echo = alfa.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "psiu")).unwrap();
     assert_eq!(
         echo,
         S::Chat(ChatMessage {
             channel: "T".into(),
-            id: brisa.0,
-            name: "Brisa".into(),
+            id: breeze.0,
+            name: "Breeze".into(),
             text: "psiu".into(),
             extra: vec![]
         })
@@ -170,19 +170,13 @@ fn map_chat_reaches_the_map_and_whispers_reach_only_their_target() {
     let got = bravo.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "psiu")).unwrap();
     assert_eq!(
         got,
-        S::Chat(ChatMessage {
-            channel: "F".into(),
-            id: arco.0,
-            name: "Arco".into(),
-            text: "psiu".into(),
-            extra: vec![]
-        })
+        S::Chat(ChatMessage { channel: "F".into(), id: bow.0, name: "Bow".into(), text: "psiu".into(), extra: vec![] })
     );
-    // Caio is read after the others: what it was sent by now is in its list, and nothing else reaches it
-    alfa.send(&[C::Whisper { name: "Caio".into(), text: "fim".into() }]).unwrap();
-    charlie.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "fim")).unwrap();
-    assert!(!heard(&charlie, "Ola, mapa"), "the map chat does not reach the other map");
-    assert!(!heard(&charlie, "psiu"), "the whisper to Brisa does not reach Caio");
+    // Chris is read after the others: what it was sent by now is in its list, and nothing else reaches it
+    alfa.send(&[C::Whisper { name: "Chris".into(), text: "end".into() }]).unwrap();
+    charlie.wait_for("cMK", TIMEOUT, |m| matches!(m, S::Chat(c) if c.text == "end")).unwrap();
+    assert!(!heard(&charlie, "Hello, map"), "the map chat does not reach the other map");
+    assert!(!heard(&charlie, "psiu"), "the whisper to Breeze does not reach Chris");
 
     // 4. a name that is not in the game is refused to the speaker
     alfa.send(&[C::Whisper { name: "Ninguem".into(), text: "oi".into() }]).unwrap();

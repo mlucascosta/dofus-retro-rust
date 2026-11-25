@@ -1,6 +1,6 @@
 //! A group fight over real sockets (login and game in one process, as `server` runs them). Two accounts on the synthetic
-//! map: Arco (alfa) walks onto a monster group of two weak monsters and starts the fight; Brisa (bravo) joins it with
-//! `GA903;<Arco>` while it is in placement. Both are ready, the fight starts, and the characters play in turns (cast on
+//! map: Bow (alfa) walks onto a monster group of two weak monsters and starts the fight; Breeze (bravo) joins it with
+//! `GA903;<Bow>` while it is in placement. Both are ready, the fight starts, and the characters play in turns (cast on
 //! a monster, then pass) until the group is beaten. Each one gets its end (`GE`) with an entry per character, goes back
 //! to the map, and the character file keeps the experience and kamas of each. A join after the start is refused (a
 //! second test). Accounts, characters, monsters, spells and levels are synthetic (no id of the real game) and written in
@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 /// Spell of the test: neutral damage (30 to 40) at any distance of the map, no line of sight, 2 AP.
 const SPELL: u32 = 9100;
 /// Turns given to the two characters before the test gives up.
@@ -113,7 +113,7 @@ fn setup(name: &str, map: u32, cell: i32) -> PathBuf {
     std::fs::write(
         dir.join("characters.txt"),
         format!(
-            "# characters of the group fight test\nalfa:Arco:2:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\nbravo:Brisa:2:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
+            "# characters of the group fight test\nalfa:Bow:2:0:5:-1:-1:-1:{map}:{cell}:0:0:-1\nbravo:Breeze:2:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
         ),
     )
     .unwrap();
@@ -143,13 +143,13 @@ fn walk_to(grid: &Grid, from: i32, to: i32) -> retro_protocol::path::MovePath {
     compress(grid, from, &cells, false).expect("the path compresses")
 }
 
-/// Arco walks onto the group and gets the join, the placement and the cells (the walk ends with `GKK1`). Returns the
+/// Bow walks onto the group and gets the join, the placement and the cells (the walk ends with `GKK1`). Returns the
 /// monsters' cells from the states of the start of the fight after Bravo joins and both are ready.
 fn fight_with_both(
     alfa: &mut Connection,
     bravo: &mut Connection,
-    arco: CharacterId,
-    brisa: CharacterId,
+    bow: CharacterId,
+    breeze: CharacterId,
     walk: retro_protocol::path::MovePath,
 ) -> Vec<i32> {
     alfa.send(&[C::RequestMove(walk)]).unwrap();
@@ -158,12 +158,12 @@ fn fight_with_both(
     expect(alfa, "GJK", |m| matches!(m, S::FightJoined(_)));
     expect(alfa, "GP", |m| matches!(m, S::FightPlaces(_)));
 
-    bravo.send(&[C::JoinFight(arco.0)]).unwrap();
+    bravo.send(&[C::JoinFight(bow.0)]).unwrap();
     expect(bravo, "GJK", |m| matches!(m, S::FightJoined(_)));
-    expect(alfa, "GIC of brisa", |m| matches!(m, S::FightCells(c) if c.iter().any(|(id, _)| *id == brisa.0)));
+    expect(alfa, "GIC of breeze", |m| matches!(m, S::FightCells(c) if c.iter().any(|(id, _)| *id == breeze.0)));
 
     alfa.send(&[C::Ready(true)]).unwrap();
-    expect(alfa, "GR", |m| matches!(m, S::FighterReady { ready: true, id } if *id == arco.0));
+    expect(alfa, "GR", |m| matches!(m, S::FighterReady { ready: true, id } if *id == bow.0));
     bravo.send(&[C::Ready(true)]).unwrap();
     expect(bravo, "GS", |m| matches!(m, S::FightStarted));
     expect(alfa, "GS", |m| matches!(m, S::FightStarted));
@@ -188,20 +188,20 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
     let (login_address, group, grid) = start(&dir, map, synth.input);
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
-    let arco = id_of(&list, "Arco");
-    enter(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
     let (mut bravo, list) = open_game(&login_address, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    enter(&mut bravo, brisa);
+    let breeze = id_of(&list, "Breeze");
+    enter(&mut bravo, breeze);
 
-    let monsters = fight_with_both(&mut alfa, &mut bravo, arco, brisa, walk_to(&grid, synth.input, group));
+    let monsters = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
     assert_eq!(monsters.len(), 2, "the two monsters of the group, with their cells: {monsters:?}");
 
     // turns: the one whose turn it is casts on the first monster not hit yet, then passes; the other waits for its turn
     let mut hit: Vec<i32> = Vec::new();
     let mut end: Option<(String, u8)> = None;
     'fight: for _ in 0..ROUNDS {
-        for (me, hero) in [(0u8, arco), (1, brisa)] {
+        for (me, hero) in [(0u8, bow), (1, breeze)] {
             let game = if me == 0 { &mut alfa } else { &mut bravo };
             let turn = game
                 .wait_for("TUR or GE", TIMEOUT, |m| {
@@ -247,16 +247,16 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
     let (raw_alfa, raw_bravo) = if first == 0 { (raw_of_first, raw_of_second) } else { (raw_of_second, raw_of_first) };
     let end_alfa = read_fight_end(&raw_alfa).expect("alfa's end reads back");
     let end_bravo = read_fight_end(&raw_bravo).expect("bravo's end reads back");
-    assert_eq!((end_alfa.me, end_bravo.me), (arco.0, brisa.0));
+    assert_eq!((end_alfa.me, end_bravo.me), (bow.0, breeze.0));
     for end in [&end_alfa, &end_bravo] {
         let names: Vec<&str> = end.entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["Arco", "Brisa"], "one entry per character: {end:?}");
+        assert_eq!(names, ["Bow", "Breeze"], "one entry per character: {end:?}");
     }
     let won = |name: &str| {
         let e = end_alfa.entries.iter().find(|e| e.name == name).expect("the entry");
         (e.xp_won, e.kamas_won)
     };
-    assert!(won("Arco").0 > 0 && won("Brisa").0 > 0, "the group's experience is shared: {end_alfa:?}");
+    assert!(won("Bow").0 > 0 && won("Breeze").0 > 0, "the group's experience is shared: {end_alfa:?}");
 
     // both go back to the map (MapData), then ask for its content
     for game in [&mut alfa, &mut bravo] {
@@ -267,7 +267,7 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
 
     // the character file keeps the experience and kamas of each (both started at zero)
     let text = std::fs::read_to_string(dir.join("characters.txt")).unwrap();
-    for (name, (xp, kamas)) in [("Arco", won("Arco")), ("Brisa", won("Brisa"))] {
+    for (name, (xp, kamas)) in [("Bow", won("Bow")), ("Breeze", won("Breeze"))] {
         let line = text.lines().find(|l| l.split(':').nth(1) == Some(name)).expect("the line");
         let fields: Vec<&str> = line.split(':').collect();
         assert_eq!(fields[10], xp.to_string(), "{name}'s experience in the file: {line}");
@@ -284,12 +284,12 @@ fn a_join_after_the_start_of_the_fight_is_refused() {
     let (login_address, group, grid) = start(&dir, map, synth.input);
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
-    let arco = id_of(&list, "Arco");
-    enter(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
     let (mut bravo, list) = open_game(&login_address, "bravo");
-    enter(&mut bravo, id_of(&list, "Brisa"));
+    enter(&mut bravo, id_of(&list, "Breeze"));
 
-    // Arco walks onto the group and is ready alone: the fight starts with one character
+    // Bow walks onto the group and is ready alone: the fight starts with one character
     alfa.send(&[C::RequestMove(walk_to(&grid, synth.input, group))]).unwrap();
     expect(&mut alfa, "GA Movement", |m| matches!(m, S::Movement { action: 1, .. }));
     alfa.send(&[C::ActionFinished(1)]).unwrap();
@@ -297,8 +297,8 @@ fn a_join_after_the_start_of_the_fight_is_refused() {
     alfa.send(&[C::Ready(true)]).unwrap();
     expect(&mut alfa, "GS", |m| matches!(m, S::FightStarted));
 
-    // Brisa, still on the map, asks to join the started fight: refused, and it stays on the map
-    bravo.send(&[C::JoinFight(arco.0)]).unwrap();
+    // Breeze, still on the map, asks to join the started fight: refused, and it stays on the map
+    bravo.send(&[C::JoinFight(bow.0)]).unwrap();
     expect(&mut bravo, "GA;0", |m| matches!(m, S::ActionRefused));
     let _ = std::fs::remove_dir_all(&dir);
 }

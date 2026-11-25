@@ -173,11 +173,11 @@ pub struct Give {
     pub quantity: u32,
 }
 
-/// `PERSONAGEM:MODELO:QUANTIDADE`. Only for tests of the server: the object goes to the bag when the server starts.
+/// `CHARACTER:MODEL:QUANTITY`. Only for tests of the server: the object goes to the bag when the server starts.
 pub fn parse_give(text: &str) -> Result<Give, String> {
     let f: Vec<&str> = text.split(':').collect();
     let [name, model, quantity] = f[..] else {
-        return Err(format!("--give {text}: PERSONAGEM:MODELO:QUANTIDADE expected"));
+        return Err(format!("--give {text}: CHARACTER:MODEL:QUANTITY expected"));
     };
     let model = model.parse().map_err(|_| format!("--give {text}: model is not a number"))?;
     let quantity: u32 = quantity.parse().map_err(|_| format!("--give {text}: quantity is not a number"))?;

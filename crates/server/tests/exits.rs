@@ -1,7 +1,7 @@
 //! Map change by an exit, over real sockets (login and game in one process, as `server` runs them). Two accounts are on
-//! the first synthetic map. Arco walks onto the exit cell and the client finishes the walk: its connection is answered
-//! with the map on the other side (`GDM`); Brisa, who stayed on the first map, is told Arco left (`GM|-`); Arco asks for
-//! the content and stands on the arrival cell. A new connection of alfa finds Arco on the second map. The pack and the
+//! the first synthetic map. Bow walks onto the exit cell and the client finishes the walk: its connection is answered
+//! with the map on the other side (`GDM`); Breeze, who stayed on the first map, is told Bow left (`GM|-`); Bow asks for
+//! the content and stands on the arrival cell. A new connection of alfa finds Bow on the second map. The pack and the
 //! exits are synthetic (made here, invented data) and written in a temporary folder.
 
 use game_server::{maps, Characters, Shared as GameShared};
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 const BREED: BreedId = BreedId(2);
 
 /// Starts the game server (with the exits file) and the login that offers it, on free ports.
@@ -144,7 +144,7 @@ fn walking_onto_an_exit_changes_the_map() {
     }
     std::fs::write(&exits, text).unwrap();
 
-    // the first map has one exit; Arco starts on a walkable cell next to it
+    // the first map has one exit; Bow starts on a walkable cell next to it
     let first = &maps_[0];
     assert_eq!(first.exits.len(), 1, "the first map has one exit");
     let (&exit_cell, &(to_map, arrival)) = first.exits.iter().next().unwrap();
@@ -163,27 +163,27 @@ fn walking_onto_an_exit_changes_the_map() {
 
     let (login_address, game_port) = start(&accounts, &characters, &pack, &exits, (first.plain.id, start_cell));
 
-    // 1. alfa creates Arco, which enters the first map on the start cell; bravo's Brisa enters there too
+    // 1. alfa creates Bow, which enters the first map on the start cell; bravo's Breeze enters there too
     let (mut arco_game, _) = open_game(&login_address, game_port, "alfa");
-    create(&mut arco_game, "Arco");
-    let arco = request_list(&mut arco_game)[0].id;
-    select(&mut arco_game, arco);
-    assert_eq!(enter_map(&mut arco_game, arco), (first.plain.id, Some(start_cell)));
+    create(&mut arco_game, "Bow");
+    let bow = request_list(&mut arco_game)[0].id;
+    select(&mut arco_game, bow);
+    assert_eq!(enter_map(&mut arco_game, bow), (first.plain.id, Some(start_cell)));
 
     let (mut brisa_game, list) = open_game(&login_address, game_port, "bravo");
     assert!(list.is_empty());
-    create(&mut brisa_game, "Brisa");
-    let brisa = request_list(&mut brisa_game)[0].id;
-    select(&mut brisa_game, brisa);
-    assert_eq!(enter_map(&mut brisa_game, brisa), (first.plain.id, Some(start_cell)));
-    assert_eq!(actor_cell(&brisa_game.seen, arco.0), Some(start_cell), "Brisa sees Arco on the first map");
+    create(&mut brisa_game, "Breeze");
+    let breeze = request_list(&mut brisa_game)[0].id;
+    select(&mut brisa_game, breeze);
+    assert_eq!(enter_map(&mut brisa_game, breeze), (first.plain.id, Some(start_cell)));
+    assert_eq!(actor_cell(&brisa_game.seen, bow.0), Some(start_cell), "Breeze sees Bow on the first map");
 
-    // 2. Arco walks onto the exit cell; the client finishes the walk
+    // 2. Bow walks onto the exit cell; the client finishes the walk
     let step = Step { direction: Direction::new(direction).unwrap(), cell: CellId(exit_cell as u16) };
     arco_game.send(&[C::RequestMove(MovePath(vec![step]))]).unwrap();
     let reply = arco_game
         .wait_for("GA", TIMEOUT, |m| match m {
-            S::Movement { actor, .. } => *actor == arco.0,
+            S::Movement { actor, .. } => *actor == bow.0,
             S::ActionRefused => true,
             _ => false,
         })
@@ -197,26 +197,26 @@ fn walking_onto_an_exit_changes_the_map() {
     let S::MapData { map, .. } = data else { unreachable!("{data:?}") };
     assert_eq!(map.0, to_map, "the exit leads to the map of the pack");
 
-    // 4. Brisa, on the first map, is told Arco left
+    // 4. Breeze, on the first map, is told Bow left
     let left = brisa_game
         .wait_for("GM|-", TIMEOUT, |m| {
-            matches!(m, S::MapActors(changes) if matches!(changes.as_slice(), [ActorChange::Leave(id)] if *id == arco.0))
+            matches!(m, S::MapActors(changes) if matches!(changes.as_slice(), [ActorChange::Leave(id)] if *id == bow.0))
         })
         .unwrap();
     assert!(matches!(left, S::MapActors(_)));
 
-    // 5. the content request enters Arco on the arrival cell of the second map
+    // 5. the content request enters Bow on the arrival cell of the second map
     arco_game.seen.clear();
     arco_game.send(&[C::RequestMapContent]).unwrap();
     arco_game.wait_for("GDK", TIMEOUT, |m| matches!(m, S::MapComplete)).unwrap();
-    assert_eq!(actor_cell(&arco_game.seen, arco.0), Some(arrival), "Arco stands on the arrival cell");
+    assert_eq!(actor_cell(&arco_game.seen, bow.0), Some(arrival), "Bow stands on the arrival cell");
     drop(arco_game);
 
-    // 6. a new connection of alfa finds Arco on the second map, on the arrival cell, and the file keeps that place
+    // 6. a new connection of alfa finds Bow on the second map, on the arrival cell, and the file keeps that place
     let (mut again, list) = open_game(&login_address, game_port, "alfa");
     assert_eq!(list.len(), 1);
-    select(&mut again, arco);
-    assert_eq!(enter_map(&mut again, arco), (to_map, Some(arrival)), "the reconnection enters the second map");
+    select(&mut again, bow);
+    assert_eq!(enter_map(&mut again, bow), (to_map, Some(arrival)), "the reconnection enters the second map");
     assert!(
         character_lines(&characters).iter().any(|l| l.ends_with(&format!(":{to_map}:{arrival}"))),
         "the arrival place is in the characters file: {:?}",

@@ -1655,18 +1655,23 @@ impl Fight {
         else {
             return 0;
         };
-        let (dodge, left, max) =
-            if mp { (formulas::id::DODGE_MP, t.mp, t.max_mp) } else { (formulas::id::DODGE_AP, t.ap, t.max_ap) };
+        // the chance reads the target's total points (base plus buffs: `getPa()` and `getPm()` in the reference), not
+        // the ones it has left this turn; the target never loses more than it has now
+        let (dodge, now, max, total) = if mp {
+            (formulas::id::DODGE_MP, t.mp, t.max_mp, t.max_mp + self.buff_points(target, true))
+        } else {
+            (formulas::id::DODGE_AP, t.ap, t.max_ap, t.max_ap + self.buff_points(target, false))
+        };
         // the reference reads both dodges with `getEffect` (wisdom and losses count): the caster's from its sheet
         // without the fight buffs, the target's with them (`getTotalStatsLessBuff` and `getTotalStats`)
         let caster_dodge = c.stats.effect(dodge);
         let target_dodge = self.total_stats(target).effect(dodge);
         let mut index = 0;
-        let lost = formulas::points_lost(value, left, max, caster_dodge, target_dodge, || {
+        let lost = formulas::points_lost(value, total, max, caster_dodge, target_dodge, || {
             index += 1;
             (roll(seed, index) % 101) as i64
         });
-        lost.clamp(0, left.max(0))
+        lost.clamp(0, now.max(0))
     }
 
     /// Sets the AP (or MP) of the fighter `id` down by `amount` (never below 0).
@@ -6096,6 +6101,22 @@ mod tests {
         fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats.add(124, -40);
         let plain = (0..2000u64).filter(|s| fight.points_taken(1, MONSTER, 3, false, *s) > 0).count();
         assert!(plain > 1500, "{plain} of 2000 casts take a point with no dodge (about 87 percent)");
+    }
+
+    #[test]
+    fn the_chance_to_lose_a_point_uses_the_total_points_not_the_ones_left() {
+        // the target has its full total of 6 AP and MP but 1 left this turn: the reference reads `getPa()` and
+        // `getPm()` (base plus buffs), so a point is lost about half the time with equal dodges (`pts / max` is 1)
+        for mp in [false, true] {
+            let (_g, mut fight) = started();
+            let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+            (m.max_ap, m.max_mp, m.ap, m.mp) = (6, 6, 1, 1);
+            let taken = (0..2000u64).filter(|s| fight.points_taken(1, MONSTER, 1, mp, *s) > 0).count();
+            assert!(
+                taken > 700,
+                "{taken} of 2000 casts take a point from 1 left of a total of 6 (about 1000 expected)"
+            );
+        }
     }
 
     #[test]

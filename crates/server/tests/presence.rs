@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const PASSWORD: &str = "senha";
+const PASSWORD: &str = "password";
 
 /// Starts the game server and the login that offers it, on free ports. Returns the login address and the game port.
 fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> (String, u16) {
@@ -133,7 +133,7 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
     std::fs::write(&accounts, format!("alfa:{PASSWORD}:Teste\nbravo:{PASSWORD}:Teste\n")).unwrap();
     std::fs::write(
         &characters,
-        "# characters of the presence test\nalfa:Arco:2:0:5:-1:-1:-1\nbravo:Brisa:4:1:5:-1:-1:-1\nalfa:Dani:3:0:5:-1:-1:-1\n",
+        "# characters of the presence test\nalfa:Bow:2:0:5:-1:-1:-1\nbravo:Breeze:4:1:5:-1:-1:-1\nalfa:Dani:3:0:5:-1:-1:-1\n",
     )
     .unwrap();
     let pack = dir.join("pack");
@@ -145,20 +145,20 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
 
     // 1. the first character of the first account is alone on the map
     let (mut alfa, list) = open_game(&login_address, game_port, "alfa");
-    let arco = id_of(&list, "Arco");
-    select(&mut alfa, arco);
-    let (entered_map, cell) = enter_map(&mut alfa, arco);
+    let bow = id_of(&list, "Bow");
+    select(&mut alfa, bow);
+    let (entered_map, cell) = enter_map(&mut alfa, bow);
     assert_eq!((entered_map, cell), (map, Some(from)));
-    assert_eq!(entered(&alfa.seen), vec![arco.0], "alone: only itself");
+    assert_eq!(entered(&alfa.seen), vec![bow.0], "alone: only itself");
 
     // 2. the second account enters the same map: it sees the first, and the first is told of it
     let (mut bravo, list) = open_game(&login_address, game_port, "bravo");
-    let brisa = id_of(&list, "Brisa");
-    select(&mut bravo, brisa);
-    let (_, cell) = enter_map(&mut bravo, brisa);
+    let breeze = id_of(&list, "Breeze");
+    select(&mut bravo, breeze);
+    let (_, cell) = enter_map(&mut bravo, breeze);
     assert_eq!(cell, Some(from));
-    assert_eq!(entered(&bravo.seen), vec![brisa.0, arco.0], "the newcomer, then the one already there");
-    alfa.wait_for("GM", TIMEOUT, |m| enters(m, brisa.0)).unwrap();
+    assert_eq!(entered(&bravo.seen), vec![breeze.0, bow.0], "the newcomer, then the one already there");
+    alfa.wait_for("GM", TIMEOUT, |m| enters(m, breeze.0)).unwrap();
 
     // 3. a walk of the second character reaches the first with the same action
     let grid = Grid::from_cells(synth.plain.width, synth.plain.height, &synth.plain.cells);
@@ -170,32 +170,32 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
     bravo.send(&[C::RequestMove(MovePath(vec![step]))]).unwrap();
     let own = bravo
         .wait_for("GA", TIMEOUT, |m| match m {
-            S::Movement { actor, .. } => *actor == brisa.0,
+            S::Movement { actor, .. } => *actor == breeze.0,
             S::ActionRefused => true,
             _ => false,
         })
         .unwrap();
     let S::Movement { action, .. } = own else { panic!("the walk was refused: {own:?}") };
-    let heard = alfa.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == brisa.0)).unwrap();
+    let heard = alfa.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == breeze.0)).unwrap();
     assert!(matches!(heard, S::Movement { action: a, .. } if a == action), "the first hears the same action");
     bravo.send(&[C::ActionFinished(action)]).unwrap();
 
     // 4. the second character leaves: the first is told
     drop(bravo);
-    alfa.wait_for("GM", TIMEOUT, |m| leaves(m, brisa.0)).unwrap();
+    alfa.wait_for("GM", TIMEOUT, |m| leaves(m, breeze.0)).unwrap();
 
     // 5. a character in the game cannot be deleted from another connection of its account
     let (mut other, list) = open_game(&login_address, game_port, "alfa");
-    other.send(&[C::DeleteCharacter { id: arco, answer: String::new() }]).unwrap();
+    other.send(&[C::DeleteCharacter { id: bow, answer: String::new() }]).unwrap();
     let refused = other.wait_for("ALK/ADE", TIMEOUT, |m| matches!(m, S::CharacterList { .. } | S::DeletionRefused));
-    assert_eq!(refused.unwrap(), S::DeletionRefused, "Arco is in the game on the first connection");
+    assert_eq!(refused.unwrap(), S::DeletionRefused, "Bow is in the game on the first connection");
     assert_eq!(list.len(), 2);
 
     // 6. once the first connection closes, the deletion goes through (the close is seen a moment later)
     drop(alfa);
     let names = (0..50)
         .find_map(|_| {
-            other.send(&[C::DeleteCharacter { id: arco, answer: String::new() }]).unwrap();
+            other.send(&[C::DeleteCharacter { id: bow, answer: String::new() }]).unwrap();
             match other.wait_for("ALK/ADE", TIMEOUT, |m| matches!(m, S::CharacterList { .. } | S::DeletionRefused)) {
                 Ok(S::CharacterList { characters, .. }) => Some(characters),
                 _ => {
@@ -204,7 +204,7 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
                 }
             }
         })
-        .expect("Arco is deleted once it has left");
+        .expect("Bow is deleted once it has left");
     let names: Vec<&str> = names.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Dani"], "the list of alfa after the deletion");
 
