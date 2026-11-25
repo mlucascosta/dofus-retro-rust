@@ -56,6 +56,12 @@ pub const SPELL_DAMAGE: i64 = 10;
 pub const SPELL_RANGE: i32 = 6;
 /// The AI number of the Lapino, the monster that buffs and heals its allies (spec 44 §18).
 pub const LAPINO_IA: u8 = 102;
+/// The IA number of the Chafer (spec 44 §77, ); its count per turn is [`CHAFER_COUNT`].
+pub const CHAFER_IA: u8 = 100;
+/// The count of the Chafer's turn: the reference builds it with 4 ().
+const CHAFER_COUNT: u8 = 4;
+/// The salt of the Chafer's draws (the friend or the foe as target, the pick among the foes), apart from the others.
+const CHAFER_SALT: u64 = 0xC4AF_E000_0000_0001;
 /// The steps of a Lapino turn: 4, the count `IAHandler.select` gives it (AI 102).
 const LAPINO_STEPS: u8 = 4;
 
@@ -160,6 +166,15 @@ pub struct Launch {
 pub struct IaState {
     pub flag: i8,
     pub stop: bool,
+}
+
+/// What the Chafer keeps through its turn: the reference's `flag`, `target` and `stop` (spec 44 §77). The reference builds
+/// a new Chafer each turn, so this state starts over each turn.
+#[derive(Debug, Clone, Copy)]
+struct ChaferState {
+    flag: i8,
+    target: Option<i64>,
+    stop: bool,
 }
 
 /// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
@@ -303,6 +318,24 @@ const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
 /// `f` and `h`, the only ones a fight walks on.
 fn is_next_to(grid: &Grid, a: i32, b: i32) -> bool {
     [1u8, 3, 5, 7].into_iter().any(|d| grid.neighbor(a, d, false) == b)
+}
+
+/// `PathFinding.getDistanceBetweenTwoCase` (spec 44 §77): the steps from `a` to `b` along one of the four diagonals `b`,
+/// `d`, `f` and `h`; 0 when `b` is on none of them (the reference's walk finds no direction and counts nothing).
+fn diagonal_steps(grid: &Grid, a: i32, b: i32) -> i32 {
+    for d in [1u8, 3, 5, 7] {
+        let mut c = a;
+        for k in 1..=64 {
+            c = grid.neighbor(c, d, false);
+            if c < 0 {
+                break;
+            }
+            if c == b {
+                return k;
+            }
+        }
+    }
+    0
 }
 
 /// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
@@ -2038,7 +2071,6 @@ impl Fight {
     /// The living ally nearest to fighter `id` as `getNearestFriend` counts it (spec 44 §41): a summon counts only when
     /// the fighter itself is a summon. Ours: the reference's hidden-fighter test is skipped, since our fights have no
     /// hidden fighters; ties keep the first fighter of the list, as the reference's strict `<` does.
-    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §39, §41); the tests use it now
     fn nearest_friend(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell, requester_is_summon) = (me.team, me.cell, me.summoner.is_some());
@@ -2059,7 +2091,6 @@ impl Fight {
     /// The living enemies of team `team` on the four diagonal neighbours of `cell` (`b`, `d`, `f`, `h`), in that order
     /// (`PathFinding.getEnemyFighterArround`, spec 44 §75). With `return_null`, None when there is none or when all four
     /// are foes, as the reference's flag does. Ours: one fighter per cell, and no hidden fighters.
-    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §77); the tests use it now
     fn enemy_fighter_around(&self, grid: &Grid, cell: i32, team: u8, return_null: bool) -> Option<Vec<i64>> {
         let foes: Vec<i64> = [1u8, 3, 5, 7]
             .into_iter()
@@ -2078,7 +2109,6 @@ impl Fight {
     /// to it that is nearest to the monster. Nothing when it stands next to the target, has no MP, or has no way there.
     /// When no such cell exists, it tries its foes by lowest life and takes the first cell found next to one of them. It
     /// walks the first MP steps of the path, without stopping at the target. Returns whether it walked.
-    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §77); the tests use it now
     fn move_autour(&mut self, grid: &Grid, id: i64, target: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
         let (Some(me), Some(t)) =
             (self.fighters.iter().find(|f| f.id == id), self.fighters.iter().find(|f| f.id == target))
@@ -2106,6 +2136,162 @@ impl Fight {
         let Some(path) = find_path(grid, from, goal, &options) else { return false };
         let steps: Vec<i32> = path.into_iter().take(mp as usize).collect();
         self.walk_steps(grid, id, n, out, steps)
+    }
+
+    /// The turn of the Chafer `id` (IA 100, spec 44 §77): its steps while the count lasts and it does not stop. The
+    /// reference builds a new Chafer each turn (), so its flag, target and count start over here.
+    fn chafer_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let mut state = ChaferState { flag: 0, target: None, stop: false };
+        let mut count = CHAFER_COUNT;
+        let mut step = 0u64;
+        while !state.stop && count > 0 && self.fighters.iter().any(|f| f.id == id && f.life > 0) {
+            step += 1;
+            if let Some(reset) = self.chafer_step(grid, table, id, n, step, &mut state, out) {
+                count = reset;
+            }
+            count -= 1;
+        }
+    }
+
+    /// One step of the Chafer `id` (`Chafer.apply`, spec 44 §77). Without a target it walks away from its foes and keeps
+    /// its flag. With one, it runs the phase of the flag, then `flag++`. Returns the count the step sets, or None.
+    /// `step` and `n` make the draws of the step: the same fight gives the same choices.
+    #[allow(clippy::too_many_arguments)]
+    fn chafer_step(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        step: u64,
+        state: &mut ChaferState,
+        out: &mut Vec<ServerMessage>,
+    ) -> Option<u8> {
+        let seed = CHAFER_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ step;
+        let friend = self.nearest_friend(grid, id);
+        let enemy = self.nearest_foe(grid, id);
+        // the friend is the target one time in three, when there is one; otherwise the nearest foe
+        if state.target.is_none() {
+            state.target = if friend.is_some() && one_in(seed, 3) { friend } else { enemy };
+        }
+        let mut reset = None;
+        match state.target {
+            None => {
+                let steps = self.far_from_foes(grid, id);
+                self.walk_steps(grid, id, n, out, steps);
+            }
+            Some(target) => {
+                reset = self.chafer_phase(grid, table, id, n, seed, target, (friend, enemy), state, out);
+                state.flag = state.flag.saturating_add(1);
+            }
+        }
+        if self.fighters.iter().any(|f| f.id == id && f.ap == 0 && f.mp == 0) {
+            state.stop = true;
+        }
+        reset
+    }
+
+    /// The phase `state.flag` of the Chafer `id` on its `target` (`Chafer.apply`, the `switch`, spec 44 §77). Returns the
+    /// count the phase sets (4 when it starts over), or None.
+    #[allow(clippy::too_many_arguments)]
+    fn chafer_phase(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        seed: u64,
+        target: i64,
+        (friend, enemy): (Option<i64>, Option<i64>),
+        state: &mut ChaferState,
+        out: &mut Vec<ServerMessage>,
+    ) -> Option<u8> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (team, my_cell, spells) = (me.team, me.cell, me.spells.clone());
+        match state.flag {
+            -1 => {
+                // the buff of itself (`getBuffSpell(F, F)`)
+                if let Some(spell) = self.get_buff_spell(grid, table, id, id) {
+                    self.try_cast_at(grid, table, id, my_cell, spell, n, out);
+                }
+                None
+            }
+            0 => {
+                // a foe next to it (one to three of them, `returnNull`): it walks round the target; else it walks to it
+                if self.enemy_fighter_around(grid, my_cell, team, true).is_some() {
+                    self.move_autour(grid, id, target, n, out);
+                } else if !self.move_near(grid, id, target, n, out) {
+                    // nothing moved, so the cell is still the one of the friend test
+                    if let Some(friend) = friend {
+                        if diagonal_steps(grid, my_cell, self.cell_of(friend)) > 1 {
+                            state.target = enemy;
+                            state.flag = -1;
+                            return Some(CHAFER_COUNT);
+                        }
+                    }
+                }
+                None
+            }
+            1..=3 => {
+                let target_cell = self.cell_of(target);
+                let best = self.best_spell_for_target(grid, table, id, target_cell, &spells);
+                let launched = match best {
+                    Some(spell) if self.try_cast_at(grid, table, id, target_cell, spell, n, out) => Some(spell),
+                    _ => None,
+                };
+                match launched {
+                    Some((spell, level)) => {
+                        let per_target = table.level(spell, level).map_or(0, |l| l.per_target);
+                        state.flag = -1;
+                        if per_target == 1 {
+                            // one launch per target: the next one goes to another foe round the Chafer, if there is one
+                            let mut foes = self.enemy_fighter_around(grid, my_cell, team, false).unwrap_or_default();
+                            foes.retain(|&f| f != target);
+                            state.target = if foes.is_empty() {
+                                if Some(target) == friend {
+                                    enemy
+                                } else {
+                                    friend
+                                }
+                            } else {
+                                Some(foes[(roll(seed, 1) % foes.len() as u64) as usize])
+                            };
+                        } else {
+                            state.target = None;
+                        }
+                        Some(CHAFER_COUNT)
+                    }
+                    None => {
+                        if !self.move_near(grid, id, target, n, out) {
+                            state.stop = true;
+                        }
+                        None
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `Function.tryCastSpell` for the monster `id` (spec 44 §77): casts `spell` (spell and level) at `cell` when the monster
+    /// may cast it there now (`may_cast_at`), and returns whether it cast. A failed cast is a cast, as the reference's 0.
+    #[allow(clippy::too_many_arguments)]
+    fn try_cast_at(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        cell: i32,
+        (spell, level): (u32, u8),
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let Some(l) = table.level(spell, level) else { return false };
+        if !self.may_cast_at(grid, id, spell, l, cell) {
+            return false;
+        }
+        self.launch_at(grid, id, spell, level, l, cell, n, out);
+        true
     }
 
     /// Casts the heal `(spell, level, ap)` of fighter `id` on `target` at `cell`: the cast, its effects and the AP paid.
@@ -2358,6 +2544,18 @@ impl Fight {
             && self.monster_may_launch(id, spell, l, Some(cell))
     }
 
+    /// The checks of a teleport of monster `id` to `cell` (spec 44 §70): the reach up to its maximum (the minimum is not
+    /// checked, as in the reference's `getMaxCellForTP`), the sight when the level needs it, the direction rules and the
+    /// launch rules. The landing cell comes from `tp_cell`, so it is within the reach already.
+    fn teleport_may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &SpellLevel, cell: i32) -> bool {
+        let my_cell = self.cell_of(id);
+        let (_, max) = self.spell_range(id, l);
+        grid.distance(my_cell, cell) <= max
+            && (!l.line_of_sight || self.sight_clear_from(grid, id, my_cell, cell))
+            && direction_rules(grid, my_cell, cell, spell, l).is_ok()
+            && self.monster_may_launch(id, spell, l, Some(cell))
+    }
+
     /// Casts the level `l` (`level` of `spell`) of monster `id` at `cell`, the rules already checked by the caller: the
     /// AP, the failure (`GA302`) or the cast with its critical, the effects (`apply_spell`) and the record of the launch
     /// (spec 43, volta 5; spec 44 §29).
@@ -2454,10 +2652,11 @@ impl Fight {
         find_path(grid, from, target, &options).map(|p| p.len())
     }
 
-    /// The cell a teleport of monster `id` on fighter `goal` lands on, with the reach `dist` of the spell (spec 44 §61,
-    /// `Function.getMaxCellForTP`). None when the foe is next to the monster, there is no path or no free cell. The
-    /// reference's path counts the monster's own cell first; the walk here starts after it, so its first `dist - 1`
-    /// cells are the ones it looks at. The last free one (no living fighter, not the foe's cell) is the landing cell.
+    /// The cell a teleport of monster `id` on fighter `goal` lands on, with the reach `dist` of the spell (spec 44 §61 and
+    /// §70, `Function.getMaxCellForTP` of the GitHub copy). None when the foe is next to the monster, there is no path or
+    /// no free cell. The path excludes the monster's own cell, so the first `dist` cells are the ones the reference
+    /// looks at. The last one without a fighter is the landing cell; a cell whose number equals the foe's fighter id is
+    /// skipped too, as the reference compares `T.getId() == temp.getId()`.
     fn tp_cell(&self, grid: &Grid, id: i64, goal: i64, dist: i32) -> Option<i32> {
         let (from, target) = (self.cell_of(id), self.cell_of(goal));
         if dist < 1 || grid.distance(from, target) == 1 {
@@ -2466,9 +2665,9 @@ impl Fight {
         let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
         let path = find_path(grid, from, target, &options)?;
         path.iter()
-            .take((dist - 1) as usize)
+            .take(dist as usize)
             .copied()
-            .rfind(|&c| c != target && !self.fighters.iter().any(|f| f.life > 0 && f.cell == c))
+            .rfind(|&c| i64::from(c) != goal && !self.fighters.iter().any(|f| f.life > 0 && f.cell == c))
     }
 
     /// The buff list of IA 1 (spec 44 §29): the high-priority casts on the allies (itself included, in path order), and
@@ -2579,7 +2778,7 @@ impl Fight {
             }
             Ia1Item::TeleportCast { spell, level, cell, .. } => {
                 let Some(l) = table.level(spell, level) else { return false };
-                if !self.may_cast_at(grid, id, spell, l, cell) {
+                if !self.teleport_may_cast_at(grid, id, spell, l, cell) {
                     return false;
                 }
                 self.launch_at(grid, id, spell, level, l, cell, n, out);
@@ -2626,7 +2825,9 @@ impl Fight {
                 let effects = |kind: u32| l.effects.iter().filter(|e| e.id == kind).count();
                 // a line spell and a teleport (spec 44 §60 and §61) only enter when the foe is out of walking reach
                 if effects(LINE_EFFECT) == 1 || effects(spells::TELEPORT_EFFECT) == 1 {
-                    let out_of_reach = self.path_steps(grid, id, goal).is_some_and(|steps| steps > mp as usize);
+                    // the reference compares the size of its path minus one with the PM (spec 44 §70)
+                    let out_of_reach =
+                        self.path_steps(grid, id, goal).is_some_and(|steps| steps.saturating_sub(1) > mp as usize);
                     if !out_of_reach {
                         continue;
                     }
@@ -2638,7 +2839,7 @@ impl Fight {
                             items.insert(0, Ia1Item::Cast { goal, spell, level });
                         }
                     } else if let Some(cell) = self.tp_cell(grid, id, goal, l.max_range) {
-                        if self.may_cast_at(grid, id, spell, l, cell) {
+                        if self.teleport_may_cast_at(grid, id, spell, l, cell) {
                             items.push(Ia1Item::TeleportCast { goal, spell, level, cell });
                         }
                     }
@@ -2883,6 +3084,7 @@ impl Fight {
             2 => self.phased_turn(grid, table, id, n, out, false),
             3 => self.phased_turn(grid, table, id, n, out, true),
             LAPINO_IA => self.lapino_turn(grid, table, id, n, out),
+            CHAFER_IA => self.chafer_turn(grid, table, id, n, out),
             _ => {}
         }
         out.push(self.states());
@@ -3022,7 +3224,6 @@ impl Fight {
     /// `getBuffSpell`, the monster branch (spec 44 §50): the type 1 spell of `id` with the most influence on `target`, among
     /// those that may be cast at the target's cell now. Strict `>` from -1 500 000: a negative influence can still be chosen,
     /// and the first of equal ones wins. The collector branch is not ported.
-    #[allow(dead_code)] // first caller: the Chafer (spec 44 §45, §50); the tests use it now
     fn get_buff_spell(&self, grid: &Grid, table: &SpellTable, id: i64, target: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let target_cell = self.cell_of(target);
@@ -3047,7 +3248,6 @@ impl Fight {
     /// with the best influence, plus up to two more damage spells that fit in the monster's AP. Copies the reference's three
     /// loops, including its quirk: the result is always the spell of the outer loop that set the best value, not the spell
     /// of the combination. The AP is the fighter's `max_ap` (the reference uses the model's AP; spec 44 §50).
-    #[allow(dead_code)] // first caller: the Chafer (spec 44 §45, §50); the tests use it now
     fn best_spell_for_target(
         &self,
         grid: &Grid,
@@ -3266,7 +3466,6 @@ fn max_jet(e: &spells::Effect) -> i64 {
 
 /// `getInfluence` of the reference (spec 44 §46 and §48): the damage influence of a spell, summed over its effects. Not
 /// the table of `calculInfluence` (`effect_influence`). Only the effects' jets count; no fight is passed.
-#[allow(dead_code)] // reached only through `best_spell_for_target`, which waits for the Chafer (spec 44 §50)
 fn get_influence(effects: &[spells::Effect]) -> i64 {
     effects
         .iter()
@@ -5368,8 +5567,17 @@ mod tests {
     fn a_clone_does_not_count_in_the_limit_of_effect_181() {
         // the character may have one summon of 181; its clone does not take that place (no `modNbrInvoc` at 180).
         // The effect is given directly, so that the roll of a spell does not decide the test.
-        let effect =
-            Effect { id: 181, min: 39, max: 1, min_list: vec![39], max_list: vec![1], turns: 0, chance: 0, dice: None };
+        let effect = Effect {
+            id: 181,
+            min: 39,
+            max: 1,
+            min_list: vec![39],
+            max_list: vec![1],
+            third: 0,
+            turns: 0,
+            chance: 0,
+            dice: None,
+        };
         let sheet = members()[0].2.clone();
         let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone())].into_iter().collect();
         let (_g, fight) = started();
@@ -6561,6 +6769,38 @@ mod tests {
     }
 
     #[test]
+    fn a_teleport_with_a_minimum_range_is_listed_on_its_landing_cell() {
+        // minimum range 3, maximum 4: the landing cell is two steps from the monster, under the minimum (spec 44 §70)
+        let (g, mut fight, table) = spell_fight(9, "9:1:3:3:4:0:4,1,1\n", None);
+        let next_to_foe = along(&g, 200, 3, 1);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        let item = Ia1Item::TeleportCast { goal: 1, spell: 9, level: 1, cell: next_to_foe };
+        assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&item));
+        let mut out = Vec::new();
+        assert!(fight.ia1_do(&g, &table, MONSTER, item, 1, &mut out));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().cell, next_to_foe);
+    }
+
+    #[test]
+    fn the_teleport_landing_is_the_last_free_cell_among_the_first_reach_cells() {
+        // the monster is three cells from the hero and the reach is two: the path's first two cells are the ones looked at,
+        // so the landing is the cell next to the hero, not the first cell (spec 44 §70, `getMaxCellForTP` with `a < dist`)
+        let (g, mut fight, _table) = spell_fight(9, "9:1:3:0:2:0:4,1,1\n", None);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+        assert_eq!(fight.tp_cell(&g, MONSTER, 1, 2), Some(along(&g, 200, 3, 1)));
+    }
+
+    #[test]
+    fn a_line_spell_is_not_listed_when_the_monster_can_walk_next_to_the_foe() {
+        // two cells from the hero, path of two steps and PM 1: the reference's `size() - 1` is 1, not above the PM (spec 44 §70)
+        let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:6,1,1\n", None);
+        set_cell(&mut fight, MONSTER, along(&g, 200, 3, 2));
+        set_mp_ap(&mut fight, MONSTER, 1, 6);
+        assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+    }
+
+    #[test]
     fn a_teleport_is_not_listed_for_a_foe_next_to_the_monster() {
         let (g, mut fight, table) = spell_fight(9, "9:1:3:0:4:0:4,1,1\n", None);
         set_cell(&mut fight, MONSTER, along(&g, 200, 3, 1));
@@ -6789,5 +7029,107 @@ mod tests {
         }
         assert!(!is_next_to(&g, c, c + 1), "a straight neighbour is not next to");
         assert!(!is_next_to(&g, c, g.neighbor(c, 1, false) + 1));
+    }
+
+    /// The launch table of the Chafer tests: spell 7, a damage spell of 3 AP at range 1 whose effect has a dice (so its
+    /// influence is not 0), with `per_target` launches per target.
+    fn chafer_table(per_target: u32) -> SpellTable {
+        SpellTable::parse("7:1:3:1:1:0:100,4,4,0,100,1d1+0\n")
+            .unwrap()
+            .with_types("7:0\n")
+            .unwrap()
+            .with_targets(&format!("7:1:-:-:0:0:0:{per_target}:0:0\n"))
+            .unwrap()
+    }
+
+    /// A started fight where `MONSTER` is a Chafer (IA 100) with spell 7 and `ap` AP, and the other monster is dead, so the
+    /// Chafer has no friend. The hero stays on its cell 200.
+    fn chafer_fight(per_target: u32, ap: i64) -> (Grid, Fight, SpellTable) {
+        let (g, mut fight) = started();
+        let table = chafer_table(per_target);
+        let ally = MONSTER - 1;
+        set_life(&mut fight, ally, 0);
+        let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        m.ia = CHAFER_IA;
+        m.spells = vec![(7, 1)];
+        m.max_ap = ap;
+        set_mp_ap(&mut fight, MONSTER, 3, ap);
+        (g, fight, table)
+    }
+
+    #[test]
+    fn a_chafer_next_to_its_foe_casts_on_it_and_its_turn_ends_with_its_ap() {
+        let (g, mut fight, table) = chafer_fight(0, 3);
+        let hero_cell = fight.cell_of(1);
+        set_cell(&mut fight, MONSTER, next_to(&g, hero_cell));
+        let dbg = fight.pass(1, &g, &table);
+        eprintln!("DBG {:?}", dbg);
+        eprintln!(
+            "DBGF {:?}",
+            fight
+                .fighters
+                .iter()
+                .map(|f| (f.id, f.team, f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+                .collect::<Vec<_>>()
+        );
+        let hero = fight.fighters.iter().find(|f| f.id == 1).unwrap();
+        assert!(hero.life < 50, "the Chafer did not hit its foe next to it");
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(m.ap, 0, "the one cast costs the 3 AP");
+        assert_eq!(m.cell, next_to(&g, hero_cell), "it stays where it is");
+    }
+
+    #[test]
+    fn a_chafer_walks_to_its_foe_on_its_mp_and_then_casts() {
+        // phase 0 walks two steps (3 away from the hero, 1 from it), then phase 1 casts
+        let (g, mut fight, table) = chafer_fight(0, 3);
+        let hero_cell = fight.cell_of(1);
+        set_cell(&mut fight, MONSTER, along(&g, hero_cell, 3, 3));
+        fight.pass(1, &g, &table);
+        let hero = fight.fighters.iter().find(|f| f.id == 1).unwrap();
+        assert!(hero.life < 50, "the Chafer did not reach and hit its foe");
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(is_next_to(&g, m.cell, hero_cell), "it did not walk next to the hero");
+        assert_eq!(m.mp, 1, "two of its three MP went to the walk");
+    }
+
+    #[test]
+    fn a_chafer_with_one_launch_per_target_goes_on_to_the_other_foe_round_it() {
+        // two foes next to the Chafer, 6 AP for two casts of 3: the first on one foe, then the other (spec 44 §77, per target 1)
+        let (g, mut fight, table) = chafer_fight(1, 6);
+        let chafer = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, chafer);
+        // the hero is on the opposite diagonal of the Chafer; the other foe goes on the next one
+        let other = g.neighbor(chafer, 3, false);
+        add_clone(&mut fight, 1, 300, other);
+        fight.pass(1, &g, &table);
+        let hit = |id: i64| fight.fighters.iter().find(|f| f.id == id).unwrap().life < 50;
+        assert!(hit(1) && hit(300), "both foes should be hit once: the target changes after a launch");
+    }
+
+    #[test]
+    fn a_chafer_without_the_one_launch_rule_hits_the_same_foe_again() {
+        // the same fight with no per-target limit: the second cast goes to the nearest foe again
+        let (g, mut fight, table) = chafer_fight(0, 6);
+        let chafer = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, chafer);
+        // the hero is on the opposite diagonal of the Chafer; the other foe goes on the next one
+        let other = g.neighbor(chafer, 3, false);
+        add_clone(&mut fight, 1, 300, other);
+        fight.pass(1, &g, &table);
+        assert!(fight.fighters.iter().find(|f| f.id == 1).unwrap().life < 50);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == 300).unwrap().life, 50);
+    }
+
+    #[test]
+    fn diagonal_steps_counts_the_steps_on_one_of_the_four_diagonals_and_is_0_off_them() {
+        let g = grid();
+        let a = 200;
+        assert_eq!(diagonal_steps(&g, a, a), 0);
+        assert_eq!(diagonal_steps(&g, a, along(&g, a, 3, 3)), 3);
+        assert_eq!(diagonal_steps(&g, a, along(&g, a, 7, 2)), 2);
+        // one step on b then one on d: a straight cell of the screen, on none of the four diagonals from `a`
+        let off = g.neighbor(g.neighbor(a, 1, true), 3, true);
+        assert_eq!(diagonal_steps(&g, a, off), 0, "not on a diagonal");
     }
 }

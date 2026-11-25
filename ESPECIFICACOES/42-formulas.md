@@ -188,3 +188,22 @@ lança com `GA;111`/`GA;128` sem valor de turno. A volta troca isso pelo que a r
 2. O `setCurPa`/`setCurPm` do alvo não entra: a referência não mexe no ponto do alvo na hora (ver 1).
 3. `pointsLost` usa `getPointsLost('a', ...)` com o mesmo caractere para PA e PM na referência; portamos o cálculo que já
    existia (`formulas::points_lost`), sem trocar o critério. Se a referência usa outra letra para PM, fica para conferir.
+
+## R8-N1 — Argumentos brutos do efeito (`Effect`): o terceiro valor (rodada 8, área n, volta 1)
+
+Fonte: a referência é o the reference no GitHub (clone local, commit 038dd96).  linhas 36 a 48: o construtor
+lê `args` como `valor;v2;v3;turnos;chance;dado` (valor é `args[0]`, turnos `args[3]`, chance `args[4]`, dado `args[5]`).
+`Fight.sendBuffPacket` ( linhas 3617 a 3700) lê ainda `args[1]` e `args[2]` por efeito.
+
+**1. O que faltava.** Nosso `Effect` guardava `min` (`args[0]`), `max` (`args[1]`), `turns`, `chance` e `dice`, mas não
+`args[2]` (o terceiro valor, aqui `v3`). A tabela que o gerador escreve (`effect,min,max,turns,chance,dice`, fora do
+repositório) não traz `v3`, então ele se perde antes de chegar ao servidor.
+
+**2. Decisão desta volta.** `Effect` ganha `third: i64` (o `v3`, `args[2]`, 0 quando a linha não o dá). O leitor aceita
+uma terceira forma de linha, de 7 campos: `effect,min,max,v3,turns,chance,dice`. As formas de 3 e de 6 campos continuam
+iguais, com `third = 0`. Nada muda de comportamento: nenhum efeito lê `third` ainda (vem na volta 2).
+
+**3. Pendências desta volta.**
+1. O gerador (`ferramentas/servidor/the table tool`, fora do repositório) precisa escrever o `v3` na forma de 7
+   campos. Até lá, as tabelas atuais têm `third = 0` e os efeitos que leem `v3` (79, 788, 950) saem com esse zero.
+2. Os argumentos `:` (efeito 181) continuam como estão: `min` e `max` guardam o primeiro valor de cada lista.

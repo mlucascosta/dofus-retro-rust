@@ -58,6 +58,9 @@ pub struct Effect {
     /// The values of the second argument when the line gives a `:` list (effect 181: the grades); empty otherwise.
     /// `max` is then the first of them.
     pub max_list: Vec<i64>,
+    /// The third value of the reference's arguments (`args[2]`, read by the packets of the effects 79, 788 and 950); 0
+    /// when the line does not give it.
+    pub third: i64,
     pub turns: i32,
     pub chance: i32,
     pub dice: Option<Dice>,
@@ -66,7 +69,7 @@ pub struct Effect {
 impl Effect {
     /// An effect that acts at once, always, drawn between `min` and `max`.
     pub fn new(id: u32, min: i64, max: i64) -> Effect {
-        Effect { id, min, max, min_list: Vec::new(), max_list: Vec::new(), turns: 0, chance: 0, dice: None }
+        Effect { id, min, max, min_list: Vec::new(), max_list: Vec::new(), third: 0, turns: 0, chance: 0, dice: None }
     }
 }
 
@@ -485,7 +488,8 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
     Ok(Spells { table, classes: ClassSpells::parse(&read("feiticos-classe.txt")?)? })
 }
 
-/// The effects of a level line (`-` for none): `effect,min,max` or `effect,min,max,turns,chance,dice`, separated by `|`.
+/// The effects of a level line (`-` for none): `effect,min,max`, `effect,min,max,turns,chance,dice` or
+/// `effect,min,max,third,turns,chance,dice`, separated by `|`.
 /// `at` gives the error text with the line number.
 fn parse_effects(text: &str, at: impl Fn(&str) -> String) -> Result<Vec<Effect>, String> {
     let mut effects = Vec::new();
@@ -496,8 +500,13 @@ fn parse_effects(text: &str, at: impl Fn(&str) -> String) -> Result<Vec<Effect>,
         let p: Vec<&str> = e.split(',').collect();
         let (id, min, max, more) = match p[..] {
             [id, min, max] => (id, min, max, None),
-            [id, min, max, turns, chance, dice] => (id, min, max, Some((turns, chance, dice))),
-            _ => return Err(at("effect is not id,min,max or id,min,max,turns,chance,dice")),
+            [id, min, max, turns, chance, dice] => (id, min, max, Some((None, turns, chance, dice))),
+            [id, min, max, third, turns, chance, dice] => (id, min, max, Some((Some(third), turns, chance, dice))),
+            _ => {
+                return Err(at(
+                    "effect is not id,min,max, id,min,max,turns,chance,dice or id,min,max,third,turns,chance,dice",
+                ))
+            }
         };
         let (min_list, max_list) = (list(min, &at, "minimum")?, list(max, &at, "maximum")?);
         let mut effect =
@@ -506,7 +515,10 @@ fn parse_effects(text: &str, at: impl Fn(&str) -> String) -> Result<Vec<Effect>,
             effect.min_list = min_list;
             effect.max_list = max_list;
         }
-        if let Some((turns, chance, dice)) = more {
+        if let Some((third, turns, chance, dice)) = more {
+            if let Some(third) = third {
+                effect.third = third.parse().map_err(|_| at("effect third value is not a number"))?;
+            }
             effect.turns = turns.parse().map_err(|_| at("effect turns is not a number"))?;
             effect.chance = chance.parse().map_err(|_| at("effect chance is not a number"))?;
             let dice = Dice::parse(dice).ok_or_else(|| at("effect dice is not <n>d<faces>+<add>"))?;
@@ -778,6 +790,20 @@ mod tests {
         assert_eq!(l.effects[2].dice, None, "0d0+0 is no dice");
         assert!(SpellTable::parse("3:2:4:1:5:1:99,6,10,0,0\n").is_err(), "five fields are refused");
         assert!(SpellTable::parse("3:2:4:1:5:1:99,6,10,0,0,xd5\n").is_err());
+    }
+
+    #[test]
+    fn the_third_value_is_read_from_a_seventh_field_and_is_zero_otherwise() {
+        let t = SpellTable::parse("3:2:4:1:5:1:79,6,10,7,0,0,1d5+5|950,1,2,4,0,0,0d0+0|99,6,10,0,0,1d5+5\n").unwrap();
+        let l = t.level(3, 2).unwrap();
+        assert_eq!(l.effects[0].third, 7, "the seventh form gives the third value");
+        assert_eq!((l.effects[0].turns, l.effects[0].chance), (0, 0), "the fields after it keep their places");
+        assert_eq!(l.effects[0].dice, Some(Dice { count: 1, faces: 5, add: 5 }));
+        assert_eq!(l.effects[1].third, 4);
+        assert_eq!(l.effects[2].third, 0, "a line of six fields has no third value");
+        assert_eq!(Effect::new(950, 1, 2).third, 0);
+        assert!(SpellTable::parse("3:2:4:1:5:1:79,6,10,x,0,0,1d5+5\n").is_err(), "a bad third value is refused");
+        assert!(SpellTable::parse("3:2:4:1:5:1:79,6,10,7,0,0\n").is_err(), "six fields are not the seventh form");
     }
 
     #[test]

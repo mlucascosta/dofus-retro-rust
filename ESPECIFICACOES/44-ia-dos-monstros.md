@@ -1962,6 +1962,190 @@ Fonte: `fight/ia/util/, lido inteiro nesta volta. Chamador: fase 0 do Chafer (§
 
 **Testes desta volta:** a casa de destino é a primeira que a busca acha; sem casa livre em volta de `T`, cai no inimigo de
 menor vida; anda só o PM; não anda quando está ao lado de `T`, sem PM ou sem caminho.
+## 70. Teletransporte sem o mínimo do alcance, e a casa da referência do GitHub (rodada k, volta 1)
+
+**Referência.** A partir desta volta a referência é a cópia aberta do the reference (commit 038dd96, Java em
+`src/org/the reference/locos/`), e onde ela difere da leitura do `original` vale a cópia aberta. Lidas: `Function.getMaxCellForTP`
+(`fight/ia/util/ 226-246), o construtor e o `init()` de `AttackFighterMind` (`fight/ia/util/newia/`), e o
+`AStarPathFinding.getPath`.
+
+**Diferenças encontradas e portadas.**
+1. O caminho do A* da referência **não inclui a casa do monstro** (`getPath` para antes do início). Por isso o laço
+   `for a < dist` olha as primeiras `dist` casas depois da do monstro. Nosso `tp_cell` olhava `dist - 1` (suposição da
+   leitura antiga, que contava a casa do monstro); agora olha `dist`.
+2. A condição de caminho: no construtor (feitiço de efeito 6) e no `init()` (teletransporte), a referência compara
+   `getShortestPath().size() - 1` com o PM. Nosso `path_steps` é o tamanho do caminho sem a casa inicial, por isso o
+   teste passa a ser `passos - 1 > PM`. Antes era `passos > PM`, uma casa a mais de alcance.
+3. Na escolha da casa, a referência pula a casa com lutador e a casa cujo número é igual ao id do lutador alvo
+   (`T.getId() == temp.getId()`, comparação que ela faz com id de lutador e de casa). Portamos as duas, como estão.
+
+**Como fica.** O mínimo do alcance sai da escolha e da execução do teletransporte. A função `teleport_may_cast_at` testa,
+na casa de destino: (a) a distância do monstro até a casa no máximo o alcance do nível (`spell_range`, lado máximo);
+(b) a visão da casa do monstro, só quando o nível pede visão; (c) `direction_rules` (reta e feitiço 67, §62);
+(d) `monster_may_launch` (PA, espera, por turno e por alvo; o `canLaunchSpell` da §60). Os itens (b) e (c) ficam porque
+são checagens de lançamento nossas (§47, passos 8 e 9; §43) que a referência não testa no ramo de teletransporte: pendência
+da §73. `ia2_reach_items` (ramo de teletransporte e de linha) e `ia1_do` (item `TeleportCast`) usam as regras novas.
+
+**Testes que mudaram.** Nenhum teste nosso afirmava a exclusão pelo mínimo nem a casa antiga de `dist - 1`; nenhum foi
+adaptado. Entram três testes novos (§72).
+
+## 71. Direção entre duas casas: `getDirBetweenTwoCase` (rodada k, volta 2)
+
+**Achado.** A função que o pedido procurava existe na cópia aberta: `PathFinding.getDirBetweenTwoCase(cell1, cell2, map,
+combat)` (`common/ 684). Com `combat = true`, testa as direções `b`, `d`, `f`, `h`, nessa ordem, andando
+até 65 passos em cada uma (`i <= 64`), e devolve a primeira que chega à segunda casa; 0 quando nenhuma chega.
+`Fight.canCastSpell1` ( 2849) usa essa direção para o feitiço 67, e `casesAreInSameLine(map, c1, c2, 'z', 70)`
+( 565 e 582, com `'z'` = as quatro diagonais) é a checagem de reta do feitiço de linha.
+
+**Equivalência com o nosso.** `sight::straight_direction` (crate `retro-game`) já faz essa busca: as direções 1, 3, 5, 7
+(= `b`, `d`, `f`, `h` da referência), na mesma ordem, até 65 passos. Por isso `direction_rules` já era o port de
+`getDirBetweenTwoCase` para casas na diagonal; nenhum código novo foi necessário nesta volta. O limite de 70 de
+`casesAreInSameLine` não muda o resultado: o mapa é menor que 70 passos em qualquer diagonal.
+
+**Pendência que sobra da §62.** Com a direção 0 (alvo fora das diagonais), a referência chama
+`checkLoS(map, GetCaseIDFromDirection(casterCell, 0), cell)`, isto é, com a casa -1 como vizinha. O resultado depende de
+como `getLoSBotheringIDCases` trata a casa -1 (aritmética de coordenadas com valor negativo, 300 passos). Não replicamos
+isso sem inventar, por isso o feitiço 67 fora da diagonal continua sem checagem (§73).
+
+## 72. Testes desta volta (rodada k, volta 1 e 2)
+
+- `a_teleport_with_a_minimum_range_is_listed_on_its_landing_cell`: mínimo 3, máximo 4, monstro a três casas com PM 0; a
+  casa de destino (a duas casas do monstro, abaixo do mínimo) entra na lista e é executada.
+- `the_teleport_landing_is_the_last_free_cell_among_the_first_reach_cells`: alcance 2, monstro a três casas; a casa de
+  destino é a encostada no herói (a última livre das duas primeiras do caminho), não a primeira.
+- `a_line_spell_is_not_listed_when_the_monster_can_walk_next_to_the_foe`: caminho de dois passos com PM 1; `passos - 1`
+  é 1, não acima do PM, e o feitiço de linha não entra (antes entrava).
+
+## 73. Pendências desta rodada (k)
+
+- Feitiço 67 com alvo fora das diagonais: depende de `checkLoS` com a casa -1 (§71). Fica sem checagem.
+- No ramo de teletransporte, a referência não testa visão nem direção (§70, item 'a' e 'b' das regras). Mantivemos as duas
+  como checagens nossas; decidir na próxima leitura de `Fight.canCastSpell1` ( 2774).
+- A referência chama `canLaunchSpell` mesmo quando `getMaxCellForTP` devolve -1 (casa nula). Nós não lançamos nesse caso
+  (o item não entra); a referência não está clara sobre o efeito.
+- Se o `getFirstFighter` da referência conta lutador morto, nosso `life > 0` diverge. Não conferido.
+- O `AStarPathFinding` da referência trata lutadores como obstáculos com `haveFighterOnThisCell(astar = true)`; o nosso
+  usa `occupied`. Não conferido nos detalhes.
+
+## 74. Estado ao fim da rodada k
+
+Feito: §70 (regra do teletransporte sem mínimo; casa e condição de caminho portadas da cópia aberta; código e testes).
+§71 lido: `getDirBetweenTwoCase` existe e é `straight_direction`, sem código novo. Pendências da §73.
+
+## 77. Chafer (IA 100) portado a partir do GitHub (agente l, volta 2)
+
+Fonte: `fight/ia/type/invocations/ (122 linhas) no commit 038dd96 do clone de GitHub, lido inteiro nesta volta.
+A ordem é a da §45. Este texto anota só o que mudou, o que a leitura do GitHub confirmou e o que os dois dizem diferente.
+
+**Estado por turno (diferença da §45, que não dizia).** `IAHandler.select` cria um `new Chafer(fight, fighter, 4)` a cada
+turno da criatura (). Então `flag`, `target` e `count` começam do zero em todo turno: `flag` 0 (ou -1 no
+template 1108), alvo nulo, contagem 4. Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o estado é
+local ao turno.
+
+**Ordem do porte (cada passo da referência, uma vez):**
+1. `friend` = `getNearestFriend` (§44, `nearest_friend`); `enemy` = `getNearestEnnemy(..., true)` (`nearest_foe`).
+2. Sem alvo: `friend` não nulo e um sorteio 1 em 3 dá 1 → alvo é `friend`; senão alvo é `enemy`. O sorteio só acontece se
+   `friend` existe (curto-circuito, como na referência).
+3. Sem alvo depois disso: `moveFarIfPossible` (`far_from_foes`) e nada mais. Não entra no `flag++` (a referência só soma
+   `flag` no ramo com alvo). O teste de PA e PM roda mesmo assim.
+4. Com alvo, pelo `flag`:
+   - `-1`: `getBuffSpell(F, F)` (`get_buff_spell`). Se achou, lança na própria casa.
+   - `0`: se `getEnemyFighterArround(casa, true)` acha inimigo (um a três, não quatro, §75), `moveautourIfPossible` (§76).
+     Senão `moveNearIfPossible`. Se não andou, e `friend` existe e a distância por diagonal até ele passa de 1, o alvo vira
+     `enemy`, a contagem vai a 4 e o `flag` a -1. Ver o ponto 3 abaixo sobre a distância.
+   - `1`, `2`, `3`: `getBestSpellForTargetDopeul` (`best_spell_for_target`, com a casa do alvo). Se achou e o lançamento
+     deu certo: se `getMaxLaunchByTarget() == 1`, lista os inimigos ao redor (`getEnemyFighterArround(casa, false)`), tira o
+     alvo atual da lista e sorteia um dos que sobram (uniforme); se a lista está vazia, o alvo vira `friend` quando o
+     alvo era `friend` vira `enemy`, e nos outros casos vira `friend` (ver o ponto 4). Contagem 4, `flag` -1, sem zerar o alvo. Se o limite não é
+     1: contagem 4, `flag` -1, alvo nulo. Se não achou ou não lançou: `moveNearIfPossible`; se andou, segue; senão para.
+5. `flag++` (só depois do ramo com alvo).
+6. PA e PM zerados: para.
+7. O laço `decrementCount` (§44, ): a contagem cai a cada passo, e a IA para quando ela chega a 0 ou
+   quando para.
+
+**Diferenças em relação à §45, anotadas:**
+1. O `flag` 4 (estado morto, §45 ponto 1) é só o efeito do `flag++` sem `case`; no porte o `flag` nunca passa de 4 num turno,
+   porque a contagem já acaba. Nenhuma correção.
+2. O `getEnemyFighterArround` da fase 0 é com `returnNull = true`: devolve nulo também com **quatro** inimigos ao redor.
+   Com quatro, a fase 0 não chama `moveautour`; cai em `moveNear`. A §45 não tinha esse caso.
+3. A distância da fase 0 é `PathFinding.getDistanceBetweenTwoCase`, não a de Manhattan (§44). Lido agora
+   ( depois de `getDistanceBetweenTwoCase`): anda pelas direções `b`, `d`, `f`, `h` e conta os passos até
+   chegar à outra casa; devolve **0** quando a outra casa não está numa dessas diagonais. Então a troca para `enemy` só
+   acontece quando o `friend` está numa diagonal da casa do Chafer, a mais de um passo. Ours: `diagonal_steps`, com os
+   mesmos vizinhos de `Grid::neighbor` (1, 3, 5, 7).
+4. Troca de alvo quando a lista está vazia: a referência faz `target == friend ? enemy : friend`. §45 dizia "senão enemy",
+   que dá o mesmo resultado para alvo igual a `friend` ou a `enemy`. Diferença só quando o alvo é um sorteado da lista
+   (nem `friend` nem `enemy`): a referência dá `friend`; §45 dava `enemy`. Porte: copia a expressão da referência.
+5. Caso `-1`: a referência usa `fight.canLaunchSpell` e `fight.tryCastSpell` (da luta, não da `Function`). A checagem
+   nossa é `may_cast_at` (alcance, linha, PA, espera, limites), a mesma que a IA 1 e o Lapino usam. Para a própria casa a
+   diferença é só a checagem de PA, que `may_cast_at` já faz.
+6. `moveautourIfPossible` na fase 0 não é lida no retorno: o tempo é 1500 mesmo se não andou. Ours: o retorno não muda o
+   fluxo.
+7. `flag++` é dentro do ramo com alvo; o teste de PA e PM é fora (e vale para o ramo sem alvo também).
+8. `getFightersInline`, `tryCastSpell`, `findSpell`: o caminho é o mesmo de §45 (a `Function.tryCastSpell` só acha a magia e
+   chama o da luta). Ours: `try_cast_at` chama `launch_at`, que já tem a falha (`GA302`) e o crítico.
+9. `if(fighters != null)` na fase 1-3 nunca é falso (com `returnNull = false` a referência nunca devolve nulo, §75). Sem
+   porte.
+
+**Não portado nesta volta (pendências):**
+- Template 1108 (`Chaferfu lanceiro`): a referência começa com `flag = -1`. O nosso `Fighter` não guarda o template da
+  criatura; o IA chega só pelo número. Pendente: guardar o template no lutador (fora da área desta volta: ator e invocação).
+- Sorteio "uniforme" da escolha entre os inimigos da lista: ours usa `roll(seed, k) % n`, um índice com viés mínimo em
+  listas pequenas. A referência usa `Formulas.random.nextInt`. Não é o mesmo número, mas a mesma distribuição de
+  escolha; fica anotado.
+- `getMaxLaunchByTarget` (ver §78).
+
+**Testes desta volta.** Quatro de luta: o Chafer ao lado do alvo lança sem andar e encerra com o PA gasto (fase 0 que não
+anda, depois fase 1 que lança); o Chafer a três casas anda dois passos com o PM e então lança; com limite de um lançamento
+por alvo ele passa para o outro inimigo ao redor (os dois são atingidos); sem o limite, o segundo lançamento volta para o
+inimigo mais perto (o outro não é atingido). Um teste de `diagonal_steps` (aligned, fora das diagonais, mesma casa). O
+caminho da fase 0 com quatro inimigos e o sorteio 1 em 3 do amigo não têm teste de luta: o sorteio é coberto só pelo
+código. O ajuste do porte à fixture: a tabela do Chafer leva dado de jet (`1d1+0`), senão a influência seria 0 e a fase
+1 não escolheria magia (a fixture antiga, sem dado, é de outros testes e não muda).
+
+## 78. `getMaxLaunchByTarget` e o `per_target` nosso (agente l, volta 2)
+
+- Referência:  devolve `maxLaunchbyByTarget`, que  lê de `stat[13]` (a 14ª coluna da linha
+  de estatísticas da magia), e que é o limite de lançamentos no mesmo alvo.
+- Nosso: `spells.rs:384-401`, campo `per_target`, lido do 8º campo da linha de alcance e alvo (a ordem é a mesma: por turno,
+  por alvo, espera). Zero quer dizer sem limite, igual à referência (`numLunchT <= 0`).
+- Mapeamento confirmado pelo significado: o campo nosso é o `MaxByTarget` da referência. **Não conferimos a coluna**: o
+  arquivo de dados gerado não está no repositório, então a posição no arquivo cru fica como suposição.
+- Uso do Chafer: só a comparação com 1 (§77, ponto 4 do passo 4). Os outros limites já são usados pelo `monster_may_launch`.
+
+## 79. Tonneau (IA 107): lido, sem código; pendências (agente l, volta 3)
+
+Fonte: `fight/ia/type/invocations/ (64 linhas) no commit 038dd96 do clone de GitHub, lido inteiro. Não foi
+portado: o que ele precisa não existe no nosso lado, e a regra manda deixar de fora o que não tem dado.
+
+**Ordem da referência.** Com o alvo carregado (`getHoldedBy` não nulo), lança o feitiço 1675 em si mesmo; se lançou, tempo
+2500. Sem carga: procura, com `getFightersInline(feitiço 1674)`, os lutadores de outro time (ou com o estado de alma) que
+não estão ao lado do barril, estão na mesma linha reta (`casesAreInSameLine`, distância 666) e que o `canCastSpell1` aceita
+com o 1674. Tira os que já estão na lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e o guarda na lista.
+A contagem cai a cada passo (quatro).
+
+**Bloqueios (um por item, cada um fechado por leitura):**
+1. Efeito "segurar" (carregar): não existe no nosso servidor. Não há `getHoldedBy`, nem o estado de carregamento. Sem ele,
+   o ramo com carga não tem o que testar.
+2. Feitiços 1674 e 1675: não estão nos dados do repositório (busca em `crates/` e nos `.txt` não acha).
+3. Estado de alma (`ETAT_SAOUL`): não temos estados (também pendente nas §47 e §52).
+4. `casesAreInSameLine` e `getDirBetweenTwoCase` (modo de combate): não lidos nesta volta; nossa linha de vista existe em
+   `retro-game/src/sight.rs`, mas a regra de linha reta do barril não foi conferida.
+
+**Porte futuro, quando 1 a 3 existirem:** a mesma forma do Chafer (§77): contagem 4 por turno, estado por turno.
+
+## 80. Fechamento da rodada (agente l, 25/11/2026)
+
+Voltas: volta 1 (§75, §76: `getEnemyFighterArround` achada e portada, `moveautourIfPossible` portada; commit 39a4f27 no
+main); volta 2 (§77, §78: Chafer a partir do GitHub, `get_buff_spell`, `best_spell_for_target` e `get_influence` ligadas,
+os `dead_code` tirados); volta 3 (§79: Tonneau pendente, sem código).
+
+Pendências abertas (todas com a sua seção):
+- Template 1108 (flag -1 no começo do Chafer): o lutador não guarda o template (§77).
+- Estados e krakens em `canCastSpell1` (§47), e estado de alma (§79).
+- Efeito "segurar" e feitiços 1674 e 1675 (§79).
+- Coluna do `per_target` no arquivo cru não conferida (§78).
+- Construtor da `AStarPathFinding` que troca o destino sem casa livre em volta (§76).
 
 ## Para a próxima rodada
 
