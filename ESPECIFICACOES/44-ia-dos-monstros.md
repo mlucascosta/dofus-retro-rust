@@ -903,8 +903,133 @@ sai inteira quando a IA 2 nova entrar. A IA 3 (§10) usa a mesma cadeia e a fase
 
 Nenhuma regra de jogo inventada nesta volta: só leitura e mapa. Testes: 589, sem mudança de código.
 
+## 32. A IA 2 nova, pelas seis fases da referência (rodada 3, volta 1)
+
+Base: §31 (fases, contagens, repetição, fase 6), §8 (ataque sem andar), §9 (invocação) e §29 (listas de buff e a
+repetição da IA 1). Nenhuma leitura nova da referência nesta volta: o que a §31 deixou em aberto fica de fora, como
+pendência. A IA 2 não usa mais a cadeia antiga (`summon_step`, `monster_buff`, `cast_without_moving`, `monster_heal`);
+a IA 3 continua nela até a sua volta (§33).
+
+**Passo.** Começa com fase 0 (ociosa) e contagem 7. Cada passo: se há alvo guardado com célula, tenta repetir o mesmo
+lançamento nessa célula (só nas fases 2 a 5). Aceito, o passo não gasta fase nem contagem. Recusado, o alvo é esquecido
+e o passo termina sem rodar fase (fase e contagem ficam como estavam). Senão roda a fase de número k:
+- se agiu, grava fase k-1 e contagem 8-k: depois da soma de 1 à fase e da queda de 1 na contagem, a fase k roda de novo
+  no passo seguinte (é o que a tabela da §31 diz);
+- se não agiu, a fase só avança.
+Depois do passo, a contagem cai 1; zero, o turno termina. A contagem não tem tope nas repetições: o tope de passos
+(`IA1_STEP_CAP`, 64) fica como guarda de laço, como na IA 1 (§30).
+
+**Fases (`ia2_turn`).**
+1. **Invocação.** Só com PA > 0. Uma invocação pelo passo de invocação (`summon_step`, agora devolve se agiu). Alvos:
+   inimigos vivos pelo caminho mais curto (§9; antes era distância de grade, corrigido nesta volta). Se agiu, grava (0, 7).
+2. **Buff.** Só com PA > 0. Lista de buff igual à da IA 1 (§29): alta, senão baixa. Se agiu, grava o alvo e o feitiço,
+   (1, 6).
+3. **Ataque sem andar (só alta).** Só com PA > 0. Alvos: inimigos vivos pelo caminho mais curto (§8). Para cada um, os
+   feitiços de tipo 0 que alcançam a célula de onde o monstro está e cabem no PA e na regra de lançar (`may_cast_at`).
+   Se agiu, grava o alvo e o feitiço, (2, 5).
+4. **Cura: fora.** Pendência (abaixo). Esta fase não age, e a fase avança.
+5. **Ataque (alta, senão baixa).** Com PA > 0 ou PM > 0. Alta: a mesma da fase 3. Sem alta, baixa: para cada inimigo e
+   feitiço de tipo 0, se a regra de lançar passa e há caminho até uma casa de onde o feitiço alcança, anda e lança
+   (`Walk` depois `Cast`, §8). Se agiu, grava o alvo e o feitiço, (4, 3).
+6. **Andar até o inimigo mais próximo.** Só com PM > 0. Alvo: o inimigo vivo mais próximo (`nearest_foe`, com
+   invocações). Anda até ficar ao lado dele ou gastar o PM (`move_near`). Se andou e ainda sobra PM, grava (5, 2): a
+   fase 6 roda de novo. Buff de inimigo e armadilha, que vêm antes do andar na referência, ficam de fora (pendência).
+
+**Nossas escolhas (marcadas).**
+- Casa da invocação: a referência escolhe uma casa livre ao acaso (§22 e §23 lidos: a ordem das direções é sorteada).
+  Nós escolhemos a primeira casa válida nessa ordem fixa. É escolha nossa, não regra do jogo.
+- Empate de alvos: a ordem da lista de lutadores (como na §29, pendência 3).
+- O sinal `friend` não entra na IA 2: a leitura de `AttackFighterMind` (§8) não o citou. Fica como pendência.
+- O teletransporte (efeito 4) e o ataque em linha (efeito 6) do ataque sem andar não são portados (§8).
+
+**Fora da IA 2 nesta volta (pendências, não inventadas).**
+1. Cura (fase 4): a §31 diz "lista alta, senão baixa, feitiço de tipo 3", mas os candidatos e a ordem do `HealFighterMind`
+   não ficaram anotados na leitura da volta 2. Sem eles, a fase 4 não age. Próxima leitura:  (uma vez).
+2. Buff de inimigo (efeito 132, fase 6, `tryEnemyBuff`): depende de `fight.getFighters(3)` e do efeito 132 (§31, pendências
+   1 e 2), não lidos.
+3. Armadilha (tipo 5, fase 6): sem armadilhas no nosso dado e a escolha da casa é sorteada na referência.
+4. Esperas (`time`) e o estado `stop`: não portados (§31, pendências 7 e 9).
+
+**Mudança de comportamento.** A IA 2 deixa de curar e de lançar o feitiço de dano sem andar pela cadeia antiga; passa a
+seguir as fases acima. O feitiço de cura antigo (efeito 108) não é mais escolhido pela IA 2: era escolha nossa (§6).
+
+**Testes.** Fight-level por fase: invocação (1 por vez, pelo caminho), buff, ataque sem andar antes da cura de quem
+quer que seja, ataque com andar, andar até o mais próximo com repetição da fase 6 enquanto sobra PM. Testes antigos de
+IA 2 que afirmavam a cura e a cadeia antiga são adaptados e dizem isso no commit.
+
+## 33. A IA 3 nova, pelas seis fases da referência (rodada 3, volta 2)
+
+Leitura desta volta: `type/ (171 linhas), uma vez. Ela confirma a §10 (fases 1 a 5 iguais às da IA 2) e fecha
+a pendência 4 da §25 (fases 4 e 5) e a fase 6, que a §10 deixava de fora.
+
+**Passo e repetição.** Igual à §32, com uma leitura a mais: a repetição (`last`) grava primeiro fase-1 e contagem+1
+(desfaz o passo) e só então tenta o lançamento. Aceito, o passo fica desfeito e o alvo continua guardado. Recusado,
+o alvo é esquecido e o passo termina sem rodar fase. A contagem começa em 7.
+
+**Fases 1 a 5.** Iguais às da IA 2 (§32): invocação (0, 7), buff (1, 6), ataque sem andar só com a alta (2, 5), cura
+(3, 4), ataque alta-ou-baixa com PA ou PM (4, 3). A gravação do alvo vale para todo lançamento: na referência a
+checagem é `instanceof AttackAction`, a classe da ação de lançar; andar (`MoveAction`) não grava. A cura segue fora,
+pela mesma pendência da §32 (candidatos e ordem do `HealFighterMind`).
+
+**Fase 6 (diferente da IA 2).** Alvo: o inimigo vivo mais próximo, com invocações (`getNearestEnnemy(..., true)`).
+- Com alvo: primeiro o buff de inimigo e a armadilha (`tryEnemyBuff`, `tryTrap`), que ficam fora (pendências 1 a 3 da §31
+  e a escolha da casa da armadilha, sorteada na referência). Se nenhum deles age e há PM, **anda para longe**
+  (`moveFarIfPossible`, §14: `far_from_foes`, um passo de cada vez, no máximo PM). Se andou e sobra PM, grava (5, 2).
+- Sem alvo: anda para longe, o que não faz nada, pois sem inimigo a conta da §14 dá zero.
+A espera de 1250 ms (e 1000 ms sem alvo) não é portada, como em toda a §31.
+
+**Diferença que importa:** a IA 2 da §32 vai até o inimigo mais próximo na fase 6; a IA 3 se afasta dele. Por isso a
+IA 3 reusa o mesmo laço da IA 2, com a fase 6 de recuo.
+
+**Nossas escolhas e fora (marcados).**
+- Fase 4 (cura) fora, como na IA 2. Pendência: ler  uma vez (uma rodada só para isso).
+- Buff de inimigo e armadilha fora (§31, pendências 1 a 3 e 8).
+- Esperas (1250, 1000 ms) não portadas.
+
+**Limpeza que a volta faz.** Com a IA 3 no laço novo, a cadeia antiga de `monster_turn` (`monster_buff`,
+`cast_without_moving`, `monster_heal`, `monster_spell`, o recuo e o andar da cadeia) não tem mais quem a chame, e sai.
+`summon_step` continua, pois é a fase 1 do laço novo. Os testes que afirmavam a cadeia antiga são adaptados e dizem isso
+no commit.
+
+**Testes.** Fight-level: a IA 3 ataca sem andar antes de qualquer outro passo; a fase 6 da IA 3 se afasta do inimigo
+(distância cresce) e a da IA 2 se aproxima. O teste de cura do commit anterior passa a afirmar que a IA 3 também não cura
+(a fase 4 está fora para as duas): é adaptação, dita no commit.
+
+## 34. O Lapino pelas listas por tipo (rodada 3, volta 3)
+
+Base: §18 (regra do Lapino, sem leitura nova), §15 (`HealIfPossible`, `calculInfluenceHeal`) e §28 (tipos).
+
+**O que muda.** A escolha dos feitiços do Lapino deixa de adivinhar pelo efeito e passa a seguir o tipo do dado:
+- **Buff do aliado** (fase 0): só feitiços de tipo 1 (buff de aliado), na ordem do monstro, o primeiro que o PA
+  paga e que o aliado ainda não carrega. Antes: `is_buff_level`, um palpite pelos efeitos (duração e nenhum dano,
+  cura ou invocação).
+- **Cura** (fases 1 e 2, `best_heal` e `HealIfPossible`): só feitiços de tipo 3 (cura). A ordem entre eles segue a
+  influência de §15 (`heal_influence`), e um feitiço cuja influência é zero (efeito que não é cura pura, pela regra da
+  referência de §15) continua fora. Antes: "todos os efeitos são cura (108)".
+
+**O que não muda.** Contagem de 4 por turno, `flag` e `stop` no lutador, a fuga da fase 3 (§18). Escolha de qual
+buff entre os de tipo 1 (o primeiro) continua nossa e marcada como dúvida de §18: a referência escolhe pelo melhor
+buff, que não lemos. A casa e o alcance são os de `monster_may_launch` e `reach_ok`.
+
+**Feitiço sem tipo.** Sem linha em `feiticos-tipos.txt`, o feitiço não entra em nenhuma lista do Lapino: o Lapino não o
+lança nem o cura com ele. Isso segue a regra da §28.
+
+**Limpeza.** `is_buff_level` perde o último uso de produção (o Lapino). Se não houver mais chamada, sai junto com o
+teste de classificação por efeito (`a_buff_level_is_a_timed_effect...`), que afirmava o palpite; o teste de tipo do
+Lapino cobre o lugar dele.
+
+**Testes.** Lapino com tipos: buffa o aliado com feitiço de tipo 1 e não com um de efeito parecido de outro tipo; cura
+com feitiço de tipo 3 e não com um de efeito 108 sem tipo. Testes de cura do `HealIfPossible` ganham o tipo 3 na tabela
+(o palpite antigo saiu). Testes da luta do Lapino recebem os tipos na tabela.
+
 ## Para a próxima rodada
 
+- Rodada 3 (25/11), feito: volta 1, IA 2 pelas seis fases (§32, c9bf2ae); volta 2, IA 3 com a fase 6 de afastar-se (§33, 3c4a540);
+  volta 3, Lapino pelas listas por tipo (§34, b6dfc2d); cadeia antiga removida (volta 2).
+- Pendências abertas da rodada 3, na ordem: (1) , uma leitura, para a fase 4 da IA 2 e da IA 3 (candidatos,
+  ordem e lista do tipo 3); (2) efeito 132 e `fight.getFighters(3)` para o buff de inimigo da fase 6 (§31, pendências 1 e 2); (3)
+  armadilha (tipo 5) e a casa sorteada da referência (nossa escolha por ora); (4) o `friend` do `AttackFighterMind` (§32); (5) os
+  Chafer e o Tonneau, que ainda não têm código.
 - Rodada de 25/11 (IA 1 da referência): volta 1 (leitura, §27), volta 2 (leitura do tipo, §28: `feiticos-tipos.txt`) e
   volta 3 (IA 1 nova pelas listas por tipo e pelas 4 fases, §29, com testes de luta) feitas. Parou aqui por contexto.
 - Rodada 2, volta 2: IA 2 lida e especificada (§31), sem código. Próximo passo: ler as pendências 1 a 5 de §31, depois codar `ia2_turn`.
@@ -936,7 +1061,7 @@ for achada, o comportamento fica de fora e o item vai para as pendências. Confe
 |---|---|---|
 | Invocação morre com quem a invocou | regra do jogo confirmada pelo autor: as invocações morrem com o invocador; o invocador não morre com elas | igual; marca de "nosso" retirada |
 | Limite de invocações | personagem: efeito 182 com base 1 (valores de base de `Stats`); monstro: o 182 do grau, quarto número de `statsInfos` (`MonsterGrade`) | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta (`i4`, lido de `monstros-fichas.txt` com os campos opcionais da volta 1 de 25/11 tarde), e sem ele 0 (não invoca) |
-| Ações por turno | `IAHandler.select`: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; o laço de 7 das IAs 2 e 3 ainda não é repetido (uma passada por turno) — pendente |
+| Ações por turno | `IAHandler.select`: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; IA 1 com 4 passos; IA 2 e IA 3 com 7 passos e o laço de seis fases (§32 e §33) |
 | Monstro sem IA portada | `IAHandler.select` dá `Blank` aos números que não conhece; `Blank.apply` encerra o turno | o monstro não faz nada no turno (o comportamento de reserva saiu) |
 | Golpe sem feitiço | não existe: monstro só fere com feitiço | o golpe fixo de 5 saiu |
 | Inimigo mais próximo | `getNearestEnnemy(..., true)` na IA 1: invocações contam; percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times na referência não foi conferida) |
