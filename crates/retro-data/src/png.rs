@@ -37,7 +37,7 @@ impl Image {
         }
     }
 
-    /// Crop (to take a frame out of a sheet page).
+    /// Crop (take a frame out of a sheet page).
     pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Image> {
         if x.checked_add(width)? > self.width || y.checked_add(height)? > self.height {
             return None;

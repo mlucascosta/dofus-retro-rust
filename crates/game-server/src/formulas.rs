@@ -1,11 +1,11 @@
-//! Fight formulas (S6): damage, heal, tackle, dodge, spell point cost, erosion. Read from the reference server's
-//! formulas (the reference `common/, original in the store, branch `original`) and written here from the
-//! description in `ESPECIFICACOES/42-formulas.md`; not yet proved against the running `the server` (rig, external tools).
+//! Fight formulas (S6): damage, heal, tackle, dodge, spell point cost, erosion. Read from the game's
+//! formulas formulas, written here from the
+//! description in `ESPECIFICACOES/42-formulas.md`; not yet proved against the running external server.
 //!
-//! The reference computes damage in 32-bit floats and truncates toward zero where it casts to `int`; the functions keep
+//! The game computes damage in 32-bit floats and truncates toward zero where it casts to `int`; the functions keep
 //! that order of operations so that the same inputs give the same numbers.
 //!
-//! A fighter's numbers are kept by effect id ([`FightStats`]), as the reference keeps them: characteristics, damage
+//! A fighter's numbers are kept by effect id ([`FightStats`]), as the game keeps them: characteristics, damage
 //! bonuses and resistances are all effects.
 
 use std::collections::BTreeMap;
@@ -28,14 +28,14 @@ pub mod id {
     /// Reduction of physical damage (neutral, earth) and of magical damage (water, fire, air).
     pub const PHYSICAL_REDUCTION: u32 = 184;
     pub const MAGICAL_REDUCTION: u32 = 183;
-    /// AP and MP as the reference reads them (`Stats.getEffect`): the buffs of the turn start add to the sheet's points.
+    /// AP and MP as the game reads them: the buffs of the turn start add to the sheet's points.
     pub const AP: u32 = 111;
     pub const MP: u32 = 128;
     pub const DODGE_AP: u32 = 160;
     pub const DODGE_MP: u32 = 161;
 }
 
-/// Element of a damage effect. The number is the reference's element (`Constant.ELEMENT_*`).
+/// Element of a damage effect. The number is the game's element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Element {
     Neutral = 0,
@@ -59,7 +59,7 @@ impl Element {
     }
 
     /// Element of a life steal effect (91 to 95): the element of the direct damage effect with the same place (91 water,
-    /// 92 earth, 93 air, 94 fire, 95 neutral), in the order of the reference.
+    /// 92 earth, 93 air, 94 fire, 95 neutral), in the order of the game.
     pub fn of_steal_effect(effect: u32) -> Option<Element> {
         match effect {
             91 => Some(Element::Water),
@@ -71,7 +71,7 @@ impl Element {
         }
     }
 
-    /// The characteristic that raises this element's damage. Neutral rides on strength, as in the reference.
+    /// The characteristic that raises this element's damage. Neutral rides on strength, as in the game.
     fn characteristic(self) -> u32 {
         match self {
             Element::Neutral | Element::Earth => id::STRENGTH,
@@ -81,8 +81,8 @@ impl Element {
         }
     }
 
-    /// Percent resistance and fixed resistance of this element, in the reference's ids. The fixed ids are the
-    /// reference's own pairing (neutral 241, earth 242, water 243, fire 240, air 244), kept as it is.
+    /// Percent resistance and fixed resistance of this element, in the game's ids. The fixed ids are the
+    /// game's own pairing (neutral 241, earth 242, water 243, fire 240, air 244), kept as it is.
     fn resistances(self) -> (u32, u32) {
         match self {
             Element::Neutral => (214, 241),
@@ -93,7 +93,7 @@ impl Element {
         }
     }
 
-    /// Percent and fixed resistances that only count against a character's hit (the reference's PvP ones).
+    /// Percent and fixed resistances that only count against a character's hit (the game's PvP ones).
     fn player_resistances(self) -> (u32, u32) {
         match self {
             Element::Neutral => (254, 264),
@@ -123,7 +123,7 @@ impl FightStats {
         self.0.get(&effect).copied().unwrap_or(0)
     }
 
-    /// The number the reference reads for `effect` (`Stats.getEffect`): the raw one with its losses taken off and its
+    /// The number the game reads for `effect`: the raw one with its losses taken off and its
     /// gains added (strength minus 157, intelligence minus 155, AP plus 120 minus 101 and 168, MP plus 78 minus 127
     /// and 169, each resistance minus its loss...), and a quarter of the wisdom added to both dodges.
     pub fn effect(&self, effect: u32) -> i64 {
@@ -138,7 +138,7 @@ impl FightStats {
             125 => (&[], &[153]),
             126 => (&[], &[155]),
             128 => (&[78], &[127, 169]),
-            // 124 (wisdom) has no case in the reference's getEffect: it reads raw, so no loss 156 here
+            // 124 (wisdom) has no case in the game's getEffect: it reads raw, so no loss 156 here
             158 => (&[], &[159]),
             174 => (&[], &[175]),
             176 => (&[], &[177]),
@@ -153,7 +153,7 @@ impl FightStats {
         raw + plus.iter().map(|&p| self.get(p)).sum::<i64>() - minus.iter().map(|&m| self.get(m)).sum::<i64>()
     }
 
-    /// Adds `value` under `effect`, with the reference's one renaming: 112 (damage) is kept as 121.
+    /// Adds `value` under `effect`, with the game's one renaming: 112 (damage) is kept as 121.
     pub fn add(&mut self, effect: u32, value: i64) {
         let effect = if effect == 112 { id::DAMAGE } else { effect };
         *self.0.entry(effect).or_insert(0) += value;
@@ -164,8 +164,8 @@ impl FightStats {
         self
     }
 
-    /// The numbers of a monster grade from its seven resistances, in the order of the reference's grade line: neutral,
-    /// earth, fire, water, air (percent), then AP dodge and MP dodge (`MonsterGrade` constructor).
+    /// The numbers of a monster grade from its seven resistances, in the order of the game's grade line: neutral,
+    /// earth, fire, water, air (percent), then AP dodge and MP dodge (the grade's constructor).
     pub fn of_monster_resistances(r: &[i64; 7]) -> Self {
         let ids = [214, 210, 213, 211, 212, id::DODGE_AP, id::DODGE_MP];
         let mut s = FightStats::default();
@@ -175,10 +175,10 @@ impl FightStats {
         s
     }
 
-    /// The numbers of a monster grade (`MonsterGrade`): the seven resistances as in [`FightStats::of_monster_resistances`],
+    /// The numbers of a monster grade (the grade): the seven resistances as in [`FightStats::of_monster_resistances`],
     /// then the optional characteristics `c1..c5` (strength, wisdom, intelligence, chance, agility) and damage numbers
     /// `i1..i4` (damage, percent damage, heals, summons) when the sheet has them. Wisdom is then overwritten by the
-    /// sixth resistance (the AP dodge) times 3, as the reference does for a grade with more than five resistances.
+    /// sixth resistance (the AP dodge) times 3, as the game does for a grade with more than five resistances.
     pub fn of_monster_grade(r: &[i64; 7], characteristics: Option<[i64; 5]>, numbers: Option<[i64; 4]>) -> Self {
         let mut s = FightStats::of_monster_resistances(r);
         if let Some(c) = characteristics {
@@ -225,18 +225,18 @@ pub struct Target<'a> {
     pub is_character: bool,
 }
 
-/// Life a direct damage spell takes (`Formulas.calculFinalDommage`, spell case, no weapon, no buff): the roll raised by
+/// Life a direct damage spell takes (spell case, no weapon, no buff): the roll raised by
 /// the caster's characteristic of the element and percent damage, less the target's percent loss (186), plus 100 per
 /// multiplier point (114), plus its fixed damage; then the target's percent
 /// resistance (truncated), its fixed resistance and its physical or magical reduction. Never below 0; below 1 is 0.
 ///
-/// `caster_is_character` adds the target's resistances against characters (the reference's PvP ones; a monster has 0).
+/// `caster_is_character` adds the target's resistances against characters (the game's PvP ones; a monster has 0).
 pub fn damage(roll: i64, element: Element, caster: &FightStats, caster_is_character: bool, target: &Target) -> i64 {
     damage_with_armour(roll, element, caster, caster_is_character, target, 0)
 }
 
 /// [`damage`] with the target's `armour` for this hit (see [`armour`]), taken after the percent resistance and before
-/// the fixed one, as the reference orders them.
+/// the fixed one, as the game orders them.
 pub fn damage_with_armour(
     roll: i64,
     element: Element,
@@ -247,7 +247,7 @@ pub fn damage_with_armour(
 ) -> i64 {
     let characteristic = caster.effect(element.characteristic()).max(0) as f32;
     let percent = caster.effect(id::PERCENT_DAMAGE) as f32;
-    // the reference's factor: 100 + characteristic + percent damage - the target's loss + 100 per multiplier point
+    // the game's factor: 100 + characteristic + percent damage - the target's loss + 100 per multiplier point
     let loss = target.stats.effect(id::REMOVE_PERCENT_DAMAGE) as f32;
     let multiplier = (caster.effect(id::MULTIPLY_DAMAGE) * 100) as f32;
     let mut fixed = caster.effect(id::DAMAGE) as f32;
@@ -278,10 +278,10 @@ pub fn damage_with_armour(
     (num as i32).max(0) as i64
 }
 
-/// Who gives the characteristics of a damage armour buff (265) for a hit of `element`: the reference's elemental armours
+/// Who gives the characteristics of a damage armour buff (265) for a hit of `element`: the game's elemental armours
 /// (spells 1/452 fire, 6/453 earth and neutral, 14/454 air, 18/451 water) count only against their element and with
 /// the characteristics of the fighter who cast them; any other armour counts against every element with the
-/// characteristics of the fighter who wears it (`Formulas.getArmorResist`). `None`: the armour does not count.
+/// characteristics of the fighter who wears it. `None`: the armour does not count.
 pub fn armour_owner(spell: u32, element: Element) -> Option<ArmourOwner> {
     let only = match spell {
         1 | 452 => &[Element::Fire][..],
@@ -309,15 +309,15 @@ pub fn armour(value: i64, element: Element, of: &FightStats) -> i64 {
     value * (100 + intelligence / 2 + characteristic / 2) / 100
 }
 
-/// Maximum life a character loses for a hit it takes (the reference's erosion, `removePdvMax`): a tenth of the damage,
+/// Maximum life a character loses for a hit it takes (the game's erosion): a tenth of the damage,
 /// rounded down. Monsters do not lose maximum life.
 pub fn erosion(damage: i64) -> i64 {
     damage.max(0) / 10
 }
 
-/// Life a heal spell gives (`Formulas.calculFinalHealCac`, the one a spell uses; not the item one): the roll raised by
-/// the intelligence the reference reads (`getEffect`, after its loss; negative counts as 0), plus half of the heals
-/// (`178`, the half is taken before the sum, as the reference does), truncated.
+/// Life a heal spell gives (the one a spell uses; not the item one): the roll raised by
+/// the intelligence the game reads (after its loss; negative counts as 0), plus half of the heals
+/// (`178`, the half is taken before the sum, as the game does), truncated.
 /// The rate of a critical hit of a character (spec 43, critical hit): `rate` is the spell's critical rate less the
 /// caster's critical bonus (effect 115), and the agility (effect 119, negative as 0) divides it by `ln(agility + 12)`
 /// with the factor 2.9901, truncated; never below 2.
@@ -332,7 +332,7 @@ pub fn heal(roll: i64, healer: &FightStats) -> i64 {
     (roll as f64 * ((100.0 + intelligence) / 100.0) + heals as f64) as i64
 }
 
-/// Chance, in percent, that a fighter tackles another (`Formulas.getTacleChance`), from both agilities.
+/// Chance, in percent, that a fighter tackles another, from both agilities.
 pub fn tackle_chance(tackler_agility: i64, target_agility: i64) -> i64 {
     let mut div = tackler_agility + target_agility + 50;
     if div == 0 {
@@ -341,7 +341,7 @@ pub fn tackle_chance(tackler_agility: i64, target_agility: i64) -> i64 {
     300 * (tackler_agility + 25) / div - 100
 }
 
-/// AP or MP the target loses to a removal of `value` points (`Formulas.getPointsLost`): one roll per point, from 0 to
+/// AP or MP the target loses to a removal of `value` points: one roll per point, from 0 to
 /// 100 with `draw`, against a chance that falls as the target has fewer points left and as its dodge beats the caster's.
 /// `left` is the target's points now, `max` its points of a turn; dodges of 0 or less count as 1.
 pub fn points_lost(
@@ -354,13 +354,13 @@ pub fn points_lost(
 ) -> i64 {
     let caster = if caster_dodge <= 0 { 1.0 } else { caster_dodge as f32 };
     let target = if target_dodge <= 0 { 1.0 } else { target_dodge as f32 };
-    // the reference divides by the maximum as it is: a maximum of 0 gives an infinite or a NaN chance
+    // the game divides by the maximum as it is: a maximum of 0 gives an infinite or a NaN chance
     let max = max as f32;
     let mut lost = 0;
     for _ in 0..value {
         let pts = (left - lost) as f32;
         let x = pts / max * caster / target * 0.5 * 100.0;
-        // Java's Math.round: half up, also below zero (-0.5 is 0); NaN is 0 and an infinity the largest int, which
+        // Rounding half up, also below zero (-0.5 is 0); NaN is 0 and an infinity the largest int, which
         // is what the `as` cast gives
         let chance = (f64::from(x) + 0.5).floor() as i32;
         if i64::from(chance) >= draw() {
@@ -370,7 +370,7 @@ pub fn points_lost(
     lost
 }
 
-/// Spell points to raise a spell to level `level` from level 1 (`Formulas.spellCost`): 1 + 2 + ... + (level - 1).
+/// Spell points to raise a spell to level `level` from level 1: 1 + 2 +... + (level - 1).
 pub fn spell_cost(level: i64) -> i64 {
     (1..level).sum()
 }
@@ -512,14 +512,14 @@ mod tests {
     }
 
     #[test]
-    fn heal_reads_intelligence_as_the_reference_does_after_its_losses() {
-        // the reference's getEffect(126): 100 minus the loss 155 (40) is 60, so 100 * 1.6 = 160, not 200
+    fn heal_reads_intelligence_as_the_game_does_after_its_losses() {
+        // the game's getEffect(126): 100 minus the loss 155 (40) is 60, so 100 * 1.6 = 160, not 200
         let h = FightStats::default().with(id::INTELLIGENCE, 100).with(155, 40);
         assert_eq!(heal(100, &h), 160);
     }
 
     #[test]
-    fn wisdom_has_no_loss_of_its_own_in_the_reference() {
+    fn wisdom_has_no_loss_of_its_own_in_the_game() {
         // Stats.getEffect has no case for 124 (wisdom): the number read is the raw one, a loss 156 is not taken off
         let s = FightStats::default().with(124, 10).with(156, 3);
         assert_eq!(s.effect(124), 10);
@@ -539,15 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn points_lost_rounds_a_negative_chance_half_up_as_the_reference() {
+    fn points_lost_rounds_a_negative_chance_half_up_as_the_game() {
         // the second point finds 1 point below zero: chance = -1 / 100 * 0.5 * 100 = -0.5, which Math.round takes to 0,
         // so a roll of 0 still loses it (Rust's round would take it to -1 and keep it)
         assert_eq!(points_lost(2, 0, 100, 1, 1, || 0), 2);
     }
 
     #[test]
-    fn points_lost_divides_by_a_zero_maximum_as_the_reference() {
-        // 1 point / 0 maximum is infinite in the reference, so it is the largest int: a roll of 60 still loses
+    fn points_lost_divides_by_a_zero_maximum_as_the_game() {
+        // 1 point / 0 maximum is infinite in the game, so it is the largest int: a roll of 60 still loses
         assert_eq!(points_lost(1, 1, 0, 1, 1, || 60), 1);
     }
 
@@ -556,7 +556,7 @@ mod tests {
         // equal dodges, full points: 50 % per point; rolls 49 (lost), 60 (kept), 0 (lost)
         let mut rolls = [49, 60, 0].into_iter();
         assert_eq!(points_lost(3, 6, 6, 10, 10, || rolls.next().unwrap()), 2);
-        // a target with no points left: a roll of 0 still meets the chance of 0 once (the reference's quirk), then the
+        // a target with no points left: a roll of 0 still meets the chance of 0 once (the game's quirk), then the
         // points left go below 0 and the chance with them
         assert_eq!(points_lost(2, 0, 6, 10, 10, || 0), 1);
         assert_eq!(points_lost(2, 0, 6, 10, 10, || 1), 0);

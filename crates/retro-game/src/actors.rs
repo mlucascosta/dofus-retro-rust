@@ -33,7 +33,7 @@ pub struct ActiveMove {
     /// Instant (ms) at which it reaches each cell; the first one is the start.
     pub times: Vec<u64>,
     pub running: bool,
-    /// Action number on the server (to report the end, when it is the player's own character).
+    /// Action number on the server (report the end, when it is the player's own character).
     pub action: u32,
 }
 

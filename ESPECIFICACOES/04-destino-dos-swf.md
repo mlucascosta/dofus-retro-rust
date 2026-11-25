@@ -23,7 +23,7 @@ repositório; o código que estava dentro dos SWF vira comportamento do motor, e
 
 Texto UTF-8 (só ASCII na prática), uma linha `campo = valor` por campo: `id`, `width`, `height` e, quando houver,
 `backgroundNum`, `ambianceId`, `musicId`, `bOutdoor`, `capabilities`; a última linha é `mapData = ` seguida das
-células em claro (10 símbolos cada, ver `03-mapa.md`). É exatamente o que a ferramenta de decifração da ferramentas externas
+células em claro (10 símbolos cada, ver `03-mapa.md`). É exatamente o que a ferramenta de decifração
 grava, então os dois caminhos se misturam sem conversão.
 
 ## Idioma em JSON
@@ -33,7 +33,7 @@ lista, texto, número, booleano ou nulo (indefinido vira nulo). Chaves numérica
 
 ## Código embutido que vira comportamento do motor
 
-Levantado por amostra dos nomes usados no código de cada família (sem copiar código):
+Resumo por família, sem copiar código:
 
 | Família | O que o código faz | Comportamento a especificar |
 |---|---|---|

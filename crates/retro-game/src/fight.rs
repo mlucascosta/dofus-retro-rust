@@ -399,7 +399,7 @@ impl FightState {
         Ok(C::CastSpell { spell, cell: CellId(u16::try_from(cell).map_err(|_| FightRefusal::OutOfRange)?) })
     }
 
-    /// Cells where the level can be cast now (to show the range).
+    /// Cells where the level can be cast now (show the range).
     pub fn castable(&self, grid: &Grid, level: &SpellLevel) -> Vec<i32> {
         (0..grid.count() as i32).filter(|&c| self.check_cast(grid, level, c).is_ok()).collect()
     }

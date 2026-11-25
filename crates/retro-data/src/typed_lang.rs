@@ -331,7 +331,7 @@ fn spell_effect(v: &AvmValue) -> Option<SpellEffect> {
 }
 
 /// One level of a spell (`l1` to `l6`): a list of 21 positions. Meanings deduced from the values and from the
-/// reference server's spell level fields (`02-idioma.md` §5).
+/// game's spell level fields (`02-idioma.md` §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpellLevel {
     /// 1 to 6.

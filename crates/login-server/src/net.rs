@@ -19,7 +19,7 @@ pub const KEY_LENGTH: usize = 32;
 /// Longest wait for the client's next bytes before the connection is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// What all connections share. The tickets are a store: the game server of the same process can take them out.
+/// What all connections share. The tickets sit in a store that the game server of the same process can take them out of.
 pub struct Shared {
     pub config: Config,
     pub tickets: SharedTickets,

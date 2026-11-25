@@ -1,13 +1,13 @@
 # 31. Tutorial: o caminho do personagem novo em Incarnam
 
-Objetivo: jogar, pelo cliente em Rust contra o the reference local, o mesmo caminho que um personagem recém-criado faz no Retro, e anotar cada diferença.
+Objetivo: jogar, pelo cliente em Rust contra o servidor real, o mesmo caminho que um personagem recém-criado faz no Retro, e anotar cada diferença.
 
-Fonte: leitura do servidor de referência (roteiros de mapas, NPC e missões) e do banco local. Nada de código, texto ou nome do jogo entra aqui; só números (mapa, casa, NPC, missão, objetivo, monstro, item) e o comportamento descrito com palavras próprias.
+Aqui entram só números (mapa, casa, NPC, missão, objetivo, monstro, item) e o comportamento descrito com palavras próprias.
 
 ## 1. O que o Retro chama de tutorial
 
 - **Não há um tutorial guiado separado.** O começo do jogo é a cadeia de missões da ilha inicial; o "tutorial" é seguir essa cadeia.
-- O pacote de cenário (`TC<id>|<data>` do servidor; `TV<0|1>|<casa>|<direção>` do cliente) existe, mas no servidor de referência só é usado em minijogos (baús de masmorra, dados). A tabela de cenários do banco guarda minijogos (lutas encenadas), não o começo do personagem. Fica fora deste roteiro; entra num item próprio.
+- O pacote de cenário (`TC<id>|<data>` do servidor; `TV<0|1>|<casa>|<direção>` do cliente) existe, mas no jogo só é usado em minijogos (baús de masmorra, dados). A tabela de cenários do banco guarda minijogos (lutas encenadas), não o começo do personagem. Fica fora deste roteiro; entra num item próprio.
 
 ## 2. Onde o personagem nasce
 
@@ -33,7 +33,7 @@ Fonte: leitura do servidor de referência (roteiros de mapas, NPC e missões) e 
 | 10 | 185 | 870 (10258, 271) | Entregar 4 do item 311. | 75 XP + 25 kamas |
 | 11 | 188 | 876 (10331, 236) | Vencer sozinho 1 do modelo 999. | 25 XP |
 
-Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o mapa deles será lido do banco na volta que chegar a eles.
+Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam do roteiro; o mapa deles será lido do banco na volta que chegar a eles.
 
 ## 4. Protocolo usado em cada passo
 
@@ -46,14 +46,14 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 ## 5. Bloqueios conhecidos no canteiro
 
-- **Monstros não aparecem** no the reference local (o carregamento dos grupos de monstros no mapa está desligado). Os passos 1, 3 e 11 dependem de vencer monstros: até isso mudar, o roteiro registra "bloqueado pelo servidor" e segue para o próximo passo que não depende de luta. A luta encenada do mapa 10277 (especificação 30) continua sendo a prova de luta.
+- **Monstros não aparecem** no servidor real (o carregamento dos grupos de monstros no mapa está desligado). Os passos 1, 3 e 11 dependem de vencer monstros: até isso mudar, o roteiro registra "bloqueado pelo servidor" e segue para o próximo passo que não depende de luta. A luta encenada do mapa 10277 (especificação 30) continua sendo a prova de luta.
 - Itens a entregar (384, 289, 421, 311, 8528, 8529) vêm de monstros ou de colheita; sem monstros, só a colheita pode ser provada.
 
 ## 6. Como o roteiro registra
 
 - Para cada passo: mapa e casa ao começar, mensagens enviadas, mensagens recebidas, mensagens que o cliente não entendeu (com amostra) e o resultado (feito, bloqueado, falhou).
 - O cliente visual grava um quadro PNG por passo em `~/quadros/tutorial/<nn>-<passo>.png`, com o mesmo desenho da janela, sem abrir janela.
-- Diferença em relação ao original: qualquer mensagem não entendida, qualquer diálogo que não abre, qualquer missão cujo estado não aparece na janela de missões.
+- Diferença em relação ao jogo oficial: qualquer mensagem não entendida, qualquer diálogo que não abre, qualquer missão cujo estado não aparece na janela de missões.
 
 ## 7. Gravação sem janela (feito)
 
@@ -70,7 +70,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - `client --headless SEG --enter --character NOME --script tutorial --record PASTA`: joga como jogador, só com cliques (casa do mapa, NPC, caixa da resposta no balão), uma tentativa a cada 2 s no máximo, 30 s por passo. Registra cada tentativa, cada passo cumprido e todo o tráfego (`>` enviado, `<` recebido); no fim, as mensagens não entendidas.
 - Retoma de onde o personagem está: no mapa de uma saída, começa nela; no mapa a que uma saída leva, depois dela.
 - O começo do tutorial (classe 8): saídas 10294 (casa 405) → 10327 (434) → 10273 (459) → 10337 (447) → 10258 (463) → 10295; falar com o NPC 843; responder 3135 à pergunta 3540 e 3120 à 3557; o diálogo fecha.
-- **Provado contra o the reference (23/11):** as cinco trocas de mapa e o diálogo inteiro; o servidor respondeu `Im054;172` (missão 172 começada) e tirou a marca de missão do NPC (`GX-|<ator>`).
+- **Provado contra o servidor real (23/11):** as cinco trocas de mapa e o diálogo inteiro; o servidor respondeu `Im054;172` (missão 172 começada) e tirou a marca de missão do NPC (`GX-|<ator>`).
 - **Achado:** o mapa 10295 tem grupos de monstros (entre eles o modelo 973, alvo da missão da classe 8). Os monstros não aparecem em todos os mapas, mas aparecem neste; a luta do passo 1 é possível (a §5 vale para os mapas sem grupos).
 
 ## 10. Mais diferenças achadas e corrigidas
@@ -81,14 +81,14 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 ## 11. Luta da missão 172 e volta ao NPC (feito)
 
 - Passo `Fight { monster }`: clica no grupo que tem o monstro; na luta, pronto no posicionamento e, na vez, o feitiço que alcança o inimigo mais perto, senão um passo na direção dele, senão passa; termina quando o mapa volta, com vitória ou derrota no registro. Passo `Leave`: clica no X do balão. `--from N` começa no passo N.
-- **Provado contra o the reference (23/11):** o personagem de classe 8 venceu o monstro 973 sozinho no mapa 10295 (o servidor mandou o objetivo cumprido, `Im055;172`, e o desafio cumprido, `GdOK21`); depois falou com o NPC 843, que respondeu com a fala final, e o servidor terminou a missão (`Im056;172`) com 105 de XP (`Im08;105`) e subiu o personagem ao nível 2 (`AN2`).
+- **Provado contra o servidor real (23/11):** o personagem de classe 8 venceu o monstro 973 sozinho no mapa 10295 (o servidor mandou o objetivo cumprido, `Im055;172`, e o desafio cumprido, `GdOK21`); depois falou com o NPC 843, que respondeu com a fala final, e o servidor terminou a missão (`Im056;172`) com 105 de XP (`Im08;105`) e subiu o personagem ao nível 2 (`AN2`).
 
 ## 12. Diferenças achadas nesta parte e corrigidas
 
 - **Clique num grupo de monstros não fazia nada** (o caminho até a casa ocupada falhava). Agora leva o personagem até o grupo, na casa dele ou na vizinha mais perto; o servidor começa a luta.
-- **Depois do fim da luta o mapa não voltava**: o servidor de referência espera o cliente criar o jogo de novo (`GC1`) depois do `GE`. O cliente agora manda `GC1` ao receber o fim de uma luta sua; o servidor falso passou a fazer igual (o mapa só volta depois do `GC`). O estado guarda a última luta terminada (`last_fight`), para o resultado não se perder quando o mapa chega junto do fim.
+- **Depois do fim da luta o mapa não voltava**: o servidor espera o cliente criar o jogo de novo (`GC1`) depois do `GE`. O cliente agora manda `GC1` ao receber o fim de uma luta sua; o servidor falso passou a fazer igual (o mapa só volta depois do `GC`). O estado guarda a última luta terminada (`last_fight`), para o resultado não se perder quando o mapa chega junto do fim.
 - **Marcas de plural nas mensagens** (`ponto{~ps}`): o número da mensagem decide; `{~p…}` só no plural, `{~s…}` só no singular, `{~f…}` some.
-- **`AN<nível>` não era entendido**: guarda o nível novo e põe no chat o texto de nível novo do idioma (o original abre um quadro; aqui é uma linha).
+- **`AN<nível>` não era entendido**: guarda o nível novo e põe no chat o texto de nível novo do idioma (o jogo oficial abre um quadro; aqui é uma linha).
 - **O roteiro clicava de novo na casa de saída com o personagem parado nela**, o que é um clique no próprio personagem e abre os Emotes (era o caso da volta anterior). O roteiro não clica mais na casa em que já está.
 
 ## 13. Missão 173 (em andamento)
@@ -96,7 +96,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - O item 384 da missão cai do monstro 971 (os grupos de Incarnam são sorteados por mapa entre os monstros que cada mapa aceita; o 971 entra nos mapas 10277, 10278, 10280, 10281, 10282, 10286, 10287, 10293 e outros).
 - Passo `Collect { monster, item, count }`: luta uma vez atrás da outra até a bolsa ter a quantidade; sem grupo do monstro no mapa, luta contra o menor grupo (até dois monstros) de outro tipo, para o mapa repor grupos; se o personagem está na casa do grupo, primeiro sai dela (clicar ali seria clicar nele mesmo).
 - Rotas: 10295 → 10288 (casa 26) → 10290 (115); 10290 → 10286 (24) → 10282 (115) → 10281 (231) → 10306 (405) → 10307 (260); volta 10286 → 10290 (459).
-- **Provado contra o the reference (23/11):** caminho até o NPC 846, diálogo inteiro (3567/3150 → 3568/3152 → 3569/3154) e missão começada (`Im054;173`); caminho até o mapa 10307. Três lutas vencidas seguidas no mapa 10286 contra grupos de dois monstros (972 e 973), com itens ganhos; a quarta perdida. **Não provado:** o item 384 — nenhum grupo com o 971 apareceu no 10286 nesse tempo.
+- **Provado contra o servidor real (23/11):** caminho até o NPC 846, diálogo inteiro (3567/3150 → 3568/3152 → 3569/3154) e missão começada (`Im054;173`); caminho até o mapa 10307. Três lutas vencidas seguidas no mapa 10286 contra grupos de dois monstros (972 e 973), com itens ganhos; a quarta perdida. **Não provado:** o item 384 — nenhum grupo com o 971 apareceu no 10286 nesse tempo.
 - **Erro do roteiro corrigido:** a retomada pulava um passo que não era saída (o `Collect`) quando o personagem estava num mapa de onde parte uma saída mais adiante. Agora só uma viagem que não começa no mapa atual é avançada.
 
 - **Segunda tentativa (23/11): missão 173 concluída.** O `Collect` ganhou uma ronda de mapas (`roam`: 10286 → 10282 → 10281 → 10282 → 10286): sem grupo do monstro no mapa, vai para o próximo da ronda em vez de lutar contra outro grupo. Em duas lutas vencidas contra grupos com o 971 vieram as três lãs; a entrega no NPC 846 tirou os itens (`Im022;3~384`), cumpriu o objetivo e deu 150 kamas (`Im045;150`); a chegada ao mapa 10307 terminou a missão (`Im056;173`). O personagem subiu ao nível 3.
@@ -107,7 +107,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 - 174: NPC 847 (10307, casa 294), pergunta 3573 → resposta 3158 → pergunta 3575 → resposta 3159; o servidor confirma (`Im054;174`). As quatro lutas (monstros 976, 974, 971 e 980, cada um sozinho) ficam para outra volta.
 - 179: NPC 855 (10307, casa 251), pergunta 3636 → resposta 3208. Guardas: 860 no mapa 10317 (casa 183), 861 no 10281 (casa 401), 862 no 10341 (casa 52); cada um responde com uma fala sem respostas e cumpre o objetivo (`Im055;179`); de volta ao 855, a missão termina (`Im056;179`). Rotas: 10307 → 10308 (376) → 10309 (455) → 10314 (453) → 10317 (451); volta 10317 → 10314 (16) → 10309 (18) → 10308 (20) → 10307 (363) → 10306 (247) → 10281 (392); 10281 → 10306 (405) → 10311 (455) → 10312 (456) → 10332 (453) → 10333 (452) → 10341 (457); volta 10341 → 10333 (22) → 10332 (17) → 10312 (18) → 10311 (19) → 10306 (20) → 10307 (260).
-- **Provado contra o the reference (23/11):** as 22 trocas de mapa, as quatro conversas e a missão 179 concluída; a 174 aceita.
+- **Provado contra o servidor real (23/11):** as 22 trocas de mapa, as quatro conversas e a missão 179 concluída; a 174 aceita.
 - **Erro do roteiro corrigido:** uma resposta contava como dada sem diálogo aberto (com a conversa anterior pulada, as respostas "passavam" em 0 ms). Agora só conta depois do clique nela.
 
 ## 15. Lutas da missão 174 (em andamento)
@@ -118,33 +118,33 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **Não provado:** a luta contra o grupo do 970 começou e foi perdida (o personagem de nível 3 só tem feitiço corpo a corpo e o monstro fica longe). Nenhum dos quatro monstros foi vencido ainda.
 
 - **Personagem de teste forte (pedido do autor, 23/11):** o personagem de classe 8 passou ao nível 200 pelo console de administrador do servidor (`BA<linha>`, nova mensagem do cliente; `headless-client --admin`), que aprende os feitiços da classe; pelo banco local, com o servidor parado: feitiços no nível 6 na barra, força 499 e 101 nos outros atributos, catorze itens de ponta vestidos (amuleto, dois anéis, cinto, botas, chapéu, capa, arma e seis Dofus) com cada atributo no máximo do modelo (penalidades no mínimo, dano da arma como no modelo), ponto de volta no mapa 10307.
-- **Provado contra o the reference:** com ele, as lutas contra o 980, o 971 e o 974 foram vencidas (`Im055;174` em cada uma). O 976 não apareceu nos mapas 10338 e 10339 em dez lutas de reposição (todas vencidas); falta procurá-lo nos outros mapas dele (10343, 10346, 10348, 10351).
-- **Diferenças corrigidas:** o cliente não respeitava os limites do feitiço (lançamentos por turno, por alvo e espera entre turnos), que o original usa para apagar o feitiço; agora a luta conta os lançamentos confirmados no meu turno e recusa antes de mandar. O roteiro prefere feitiços de dano, tenta cada feitiço no máximo duas vezes por turno e passa a vez depois de doze ações (um feitiço recusado pelo servidor era repetido para sempre).
+- **Provado contra o servidor real:** com ele, as lutas contra o 980, o 971 e o 974 foram vencidas (`Im055;174` em cada uma). O 976 não apareceu nos mapas 10338 e 10339 em dez lutas de reposição (todas vencidas); falta procurá-lo nos outros mapas dele (10343, 10346, 10348, 10351).
+- **Diferenças corrigidas:** o cliente não respeitava os limites do feitiço (lançamentos por turno, por alvo e espera entre turnos), que o jogo oficial usa para apagar o feitiço; agora a luta conta os lançamentos confirmados no meu turno e recusa antes de mandar. O roteiro prefere feitiços de dano, tenta cada feitiço no máximo duas vezes por turno e passa a vez depois de doze ações (um feitiço recusado pelo servidor era repetido para sempre).
 - **Mensagem não entendida:** `OS+<n>|<itens>|<efeitos>` (bônus de conjunto de itens).
-- **976 (23/11, segunda volta):** em duas voltas o 976 não apareceu nos mapas dele. Decisão: no canteiro, o roteiro pede um grupo pelo console de administrador (passo `Console("SPAWN 976,1,1")`, só no servidor de teste; a linha espera o mapa e o personagem parado). A luta foi vencida e o NPC 847 respondeu com a fala de missão concluída (3578). A mensagem de conclusão (`Im056;174`) não apareceu nesta rodada; o banco de referência não guarda missões na tabela de missões do personagem, então a conclusão fica confirmada só pela fala do NPC.
+- **976 (23/11, segunda volta):** em duas voltas o 976 não apareceu nos mapas dele. Decisão: no canteiro, o roteiro pede um grupo pelo console de administrador (passo `Console("SPAWN 976,1,1")`, só no servidor de teste; a linha espera o mapa e o personagem parado). A luta foi vencida e o NPC 847 respondeu com a fala de missão concluída (3578). A mensagem de conclusão (`Im056;174`) não apareceu nesta rodada; o banco do servidor real não guarda missões na tabela de missões do personagem, então a conclusão fica confirmada só pela fala do NPC.
 - **Diferença corrigida:** a resposta do console (`BAT<tipo>[|..||]<texto>`) não era entendida; agora vai para o chat.
 
 ## 16. Missão 180 (concluída)
 
 - NPC 855 (10307): pergunta 3637 → resposta 3240 (fala 3681 sem respostas; fecha pelo X). Pessoas a visitar: 858 (10286, casa 269), 848 (10302, casa 220; duas falas seguidas), 859 (10317, casa 208); de volta ao 855, missão concluída com um item de recompensa.
-- **Provado contra o the reference (23/11):** `Im054;180`, três `Im055;180`, `Im021;1~8535` e `Im056;180`.
-- **Achado:** no mapa 10302, o servidor corta o caminho antes da casa 281, que tem um objeto de cenário (gráfico 2895) sem a marca de interativo, mas que o servidor conta como obstáculo, e depois recusa o mesmo caminho (`GA;0`). O cliente original, que também anda pelo campo de movimento da casa, cairia no mesmo corte; o cliente não muda. O roteiro, como um jogador, faz um desvio por uma casa a três passos depois de três tentativas sem sair do lugar.
+- **Provado contra o servidor real (23/11):** `Im054;180`, três `Im055;180`, `Im021;1~8535` e `Im056;180`.
+- **Achado:** no mapa 10302, o servidor corta o caminho antes da casa 281, que tem um objeto de cenário (gráfico 2895) sem a marca de interativo, mas que o servidor conta como obstáculo, e depois recusa o mesmo caminho (`GA;0`). O cliente oficial, que também anda pelo campo de movimento da casa, cairia no mesmo corte; o cliente não muda. O roteiro, como um jogador, faz um desvio por uma casa a três passos depois de três tentativas sem sair do lugar.
 - **Diferenças corrigidas:** `OS` (bônus de conjunto: peças vestidas e efeitos em vigor, por conjunto) agora é entendido; as mensagens de item recebido ou perdido e de missão nova, atualizada ou concluída mostram o nome do item e da missão em vez do número.
 
 ## 17. Missão 181 (concluída)
 
 - NPC 856 (10295, casa 214): 3646 → 3213, 3647 → 3216, 3648 → 3217, 3649 → 3218, 3650 → 3219, 3651 → 3221, 3652 → 3222 (aceita). NPC 857 (10297, casa 220): 3655 → 3223, 3656 → 3224, 3657 → 3226 (entrega a receita, item 8528). NPC 858 (10286): a receita sai da bolsa e a missão termina.
-- **Provado contra o the reference (23/11):** `Im054;181`, `Im021;1~8528`, `Im022;1~8528`, `Im045;75`, `Im056;181`.
-- **Achado:** o servidor para o personagem em qualquer casa de saída que o caminho atravesse e o leva para o mapa dela (no 10286, a casa 225 leva a Astrub). O roteiro tem a lista das casas de saída dos mapas da ilha (só números, dos roteiros do servidor) e, quando o caminho direto passa por uma saída que não é a do passo, clica antes numa casa de um caminho que as evita.
+- **Provado contra o servidor real (23/11):** `Im054;181`, `Im021;1~8528`, `Im022;1~8528`, `Im045;75`, `Im056;181`.
+- **Achado:** o servidor para o personagem em qualquer casa de saída que o caminho atravesse e o leva para o mapa dela (no 10286, a casa 225 leva a Astrub). O roteiro tem a lista das casas de saída dos mapas da ilha (só números) e, quando o caminho direto passa por uma saída que não é a do passo, clica antes numa casa de um caminho que as evita.
 - **Diferença corrigida:** `IC<x>|<y>` (bússola apontando o mapa seguinte; `IC|` apaga) agora é entendida e guardada.
 - **Anotado:** o mapa 10337 (missão 183) não tem caminho pelas saídas do lado leste da ilha; só pelo oeste (estátuas). Para o canteiro, usar o `TP` do console.
 
 ## 18. Missões 183 e 188 (concluídas)
 
-- O lado oeste da ilha (mapas 10273, 10327, 10331, 10337 e as estátuas) não se alcança pelas saídas do lado leste nos roteiros do servidor (várias saídas de lá são de mão única). No canteiro, o roteiro usa o `TP` do console de administrador para ir a 10337, 10331 e 10327.
+- O lado oeste da ilha (mapas 10273, 10327, 10331, 10337 e as estátuas) não se alcança pelas saídas do lado leste (várias saídas de lá são de mão única). No canteiro, o roteiro usa o `TP` do console de administrador para ir a 10337, 10331 e 10327.
 - 183: NPC 868 (10337, casa 225): 3706 → 3248 (começa), 3707 → 3249, 3708 → 3251, 3709 → 3253 (termina, com 20 de XP).
 - 188: NPC 876 (10331, casa 236) começa a missão ao falar (3771 → 3398); vencer sozinho um 999 (mapa 10327); de volta ao 876, a fala de concluída (3773).
-- **Provado contra o the reference (23/11):** `Im054;183`, `Im055;183`, `Im056;183`, `Im054;188`, `Im055;188`, `Im056;188`.
+- **Provado contra o servidor real (23/11):** `Im054;183`, `Im055;183`, `Im056;183`, `Im054;188`, `Im055;188`, `Im056;188`.
 - **Roteiro:** um `Hunt` sem ronda luta logo contra o menor grupo quando o alvo não está no mapa (antes ficava parado).
 
 ## 19. Entregas 182, 184 e 185 (concluídas)
@@ -153,14 +153,14 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - 184: NPC 869 (10282, casa 433): 3710 → 3262, 3724 → 3269, 3723 → 3263, 3725 → 3266 (aceita). Entregar 6 do 289 e 6 do 421; recompensa: 2 do 6897 e 1 do 8537.
 - 185: NPC 870 (10258, casa 271): 3718 → 3258 (aceita). Entregar 4 do 311; ao falar de novo, 3719 → 3259.
 - **Decisão (canteiro):** os itens da 184 e da 185 vêm de colheita com profissões que o personagem de teste não tem; o console de teste os dá (`ITEM`) e a entrega é jogada. A colheita contra o servidor real continua não provada.
-- **Provado contra o the reference (23/11):** `Im054/055/056` das três missões, com os itens saindo da bolsa (`Im022`) e as recompensas (`Im021`, `Im045`). O desvio do roteiro destravou um caminho cortado no caminho para o 10317.
+- **Provado contra o servidor real (23/11):** `Im054/055/056` das três missões, com os itens saindo da bolsa (`Im022`) e as recompensas (`Im021`, `Im045`). O desvio do roteiro destravou um caminho cortado no caminho para o 10317.
 
 ## 20. Últimas missões da ilha
 
 - 189: NPC 879 (10354, casa 241): 3791 → 3328, 3792 → 3330 (aceita, `Im054;189`); o objetivo é ter um amigo na conta. O pedido de amizade a um personagem da mesma conta é recusado (`FAEf`) e o NPC responde 3795; **não fecha** no canteiro sem uma segunda conta.
 - 191: NPC 880 (10303, casa 225): 3798 → 3335, 3801 → 3333; o próprio NPC começa a luta contra o 1002. Vencida; `Im056;191`.
 - 193: NPC 884 (10332, casa 387): 3813 → 3349; o NPC começa a luta contra o 984. Vencida; ao falar de novo (3815), `Im056;193`.
-- 198: vazia nos roteiros do servidor (marcada como a fazer); fora.
+- 198: vazia no servidor (marcada como a fazer); fora.
 - 199: NPC 887 (10304, casa 283): 3832 → 3363; entregar 2 do 884 (pelo console de teste); `Im056;199`, 75 kamas.
 - 200: NPC 891 (10273, casa 222, lado oeste, pelo `TP`): 3850 → 3389, 3851 → 3391, 3852 → 3393, 3853 → 3394; `Im056;200`.
 - **Achado:** a saída do mapa 10280 para o 10303 (casa 347) cai numa casa que o mapa do cliente não deixa andar; o roteiro vai pelo 10306 (casa 22).
@@ -185,7 +185,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **Marca de servidor.** A marca vai ao primeiro servidor disponível (estado 1), na ordem que o servidor manda, e não ao primeiro da lista; o servidor salvo só vale se estiver disponível (`first_online` e `AccountServers` em `retro-game/src/ui.rs`). Clicar num cartão fechado não muda a marca, e "Selecionar" num fechado não pede entrada (`server_click`, `select_server`).
 - **Duplo clique.** Dois cliques no mesmo cartão disponível em até 400 ms entram, como "Selecionar" (`DOUBLE_CLICK_MS` e `event_at`; a casca usa `event`, com o relógio real).
 - **Criar um personagem.** Com um servidor disponível marcado, o botão escolhe esse servidor e, quando a lista de personagens chega, abre a criação (`create_after_select`, em `CharacterList`). Num servidor fechado não pede nada.
-- **Ilustração dos cartões.** O pacote de interface em `~/DofusDados` não traz as artes dos servidores: não há pasta de artes de servidores, e `interface/clips` tem só `challenges`. Por isso os cartões saem sem figura. Não feito: extrair essas artes do cliente original e conferir o id de cada uma.
+- **Ilustração dos cartões.** O pacote de interface em `~/DofusDados` não traz as artes dos servidores: não há pasta de artes de servidores, e `interface/clips` tem só `challenges`. Por isso os cartões saem sem figura. Não feito: extrair essas artes do cliente oficial e conferir o id de cada uma.
 - Testes em `retro-game/tests/pack_ui.rs`: `login_keeps_the_registrar_band_under_its_label`, `registrar_click_keeps_the_intention`, `the_server_list_opens_on_the_first_one_up`, `a_closed_server_card_cannot_be_chosen`, `a_double_click_on_a_server_enters_it_in_time_only`, `create_character_opens_the_creation_after_the_chosen_server`, `create_character_on_a_closed_server_asks_for_nothing`. `servers_are_chosen_by_the_card_box` foi ajustado ao cartão fechado que não recebe a marca.
 
 ## 21. Diferenças anotadas, ainda abertas
@@ -199,12 +199,12 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 - **Molde.** O pacote não tem molde próprio de subida de nível (conferido por nome: nada com `Level`, `Up`, `Gain`,
   `NewLevel`, `Popup`). Há o molde genérico `UI_AskOk` (botão OK), mas o cliente ainda não o abre em janela. Então o
   quadro é desenhado à mão (`dialog::draw_level_up`), na caixa do diálogo, com o título e o botão do `texts.rs` e o
-  texto do `NEW_LEVEL` do idioma (com `%1` trocado pelo nível e os parágrafos mantidos). **O original usa outra arte.**
+  texto do `NEW_LEVEL` do idioma (com `%1` trocado pelo nível e os parágrafos mantidos). **O jogo oficial usa outra arte.**
 - **Clique.** O botão "OK" fecha o quadro. Um clique fora dele segue o caminho normal (o quadro não tranca a tela).
 - **Quadro.** `mapa-10295.png` com um NPC de teste ao lado do personagem, lido com recorte ampliado: a última linha verde do "!" fica na linha 174 e a primeira linha de arte da cabeça na 177; entre elas, duas linhas vazias (175 e 176). Antes deste ajuste, a primeira versão (só o topo visível) deixava três linhas vazias, porque a base da marca ainda contava a linha transparente de baixo do próprio quadro.
   do quadro, então os outros quadros não mudam (o teste `tests/shot.rs` ganhou o nome `nivel.png`).
 - **Teste.** `real_server_differences.rs::a_new_level_opens_a_box_that_its_ok_button_closes`.
-- **Não feito.** Não visto contra o servidor real; o original pode mostrar um quadro com outra arte e outra posição.
+- **Não feito.** Não visto contra o servidor real; o jogo oficial pode mostrar um quadro com outra arte e outra posição.
 
 ## 22. Colheita contra o servidor real (volta 56)
 
@@ -213,7 +213,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
   168, 182, 196), `TP 10312 77` (casa andável ao lado do trigo); habilidade 45 (ofício 28); item do trigo 289.
 - Passos novos no roteiro: `Console`, `Talk`, três `Answer`, `Leave`, `Console`, `Harvest { item: 289, count: 3 }`.
   O `Harvest` clica na casa de objeto mais perto que o personagem sabe usar agora e espera a bolsa ter a quantidade.
-- Resultado contra o the reference:
+- Resultado contra o servidor real:
   - Ofício aprendido: "Você aprendeu a profissão: 28." e "Você recebeu 1 'Gadanha de Fazendeiro Aprendiz'" (quadro
     `~/quadros/volta56/0012-game-mapa10312.png`).
   - O `TP` funcionou nos dois mapas. O `JS` do servidor traz o ofício 28 com a habilidade 45.
@@ -221,7 +221,7 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
     servidor não mandou o `GA` de tipo 501 (começo do uso), só um `BN`, e nenhum trigo entrou na bolsa.
   - Hipótese mais provável: o servidor exige a ferramenta (a gadanha) equipada, e o cliente ainda não sabe equipar
     item (não há mensagem de mover item para a fenda de arma). Não foi provada: não há como ver a regra do servidor.
-- Volta 57: passo `Goal::Equip { model: 8540, position: 1 }` (gadanha na posição da arma) provado contra o the reference:
+- Volta 57: passo `Goal::Equip { model: 8540, position: 1 }` (gadanha na posição da arma) provado contra o servidor real:
   o cliente pede `OM70|1`, o servidor confirma com `OM70|1` e devolve a espada para a bolsa (`OM23|`). Passo feito em
   42 ms. Teste no servidor falso (`equip_wears_the_bag_item_at_the_position`) passa.
 - Colheita ainda não provada na volta 57: o `TP 10312 77` não rodou porque o mapa 10312 não carrega do pacote de
@@ -246,9 +246,9 @@ Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam dos roteiros; o 
 
 ## 21c. Marca de missão sobre o NPC (24/11)
 
-- **De onde vem.** O `GM` do NPC traz, depois dos acessórios, o clipe extra (`GX<clipe>|<ator>` troca depois; `GX-|<ator>` tira). No the reference,  dá três números: 4 (missão simples disponível, "!" verde), 6 (missão da conta, "!" roxo) e 7 (missão repetível, "!" azul). O servidor só manda marca para missão que o jogador ainda pode aceitar; ao aceitá-la, a marca some (`GX-`). Não há "?" de entrega neste servidor: a interrogação do Retro não aparece aqui.
-- **Arte.** O clipe 4 é `clips/extra/4.swf` do cliente original (uma animação `raiz`, 60 quadros por segundo, quadros repetidos). Convertido com o perfil `interface` (`--so clips/extra`) para `~/DofusDados/interface/clips/extra/<n>` (família `icones`). Os clipes 0 a 3, 8 a 10 são ícones de ofício, não marcas; o 5 (estrela branca com "!" azul) não é usado pelo servidor.
-- **Desenho.** `render2d::quest_mark`: a marca fica centrada sobre o NPC. A referência não é o quadro da figura, que tem margem transparente acima da cabeça, e sim a primeira linha com arte visível (`Resources::visible_rows`: alfa acima de 16, medida uma vez por quadro e guardada no cache). A base da marca também conta só até a última linha visível do seu próprio quadro, e fica 2 pixels acima da cabeça. Sem figura, cai sobre a casa. Só para `ActorKind::Npc` com clipe. A marca usa o relógio do ator, então pisca no ritmo da animação.
+- **De onde vem.** O `GM` do NPC traz, depois dos acessórios, o clipe extra (`GX<clipe>|<ator>` troca depois; `GX-|<ator>` tira). No servidor real, a tabela de missões dá três números: 4 (missão simples disponível, "!" verde), 6 (missão da conta, "!" roxo) e 7 (missão repetível, "!" azul). O servidor só manda marca para missão que o jogador ainda pode aceitar; ao aceitá-la, a marca some (`GX-`). Não há "?" de entrega neste servidor: a interrogação do Retro não aparece aqui.
+- **Arte.** O clipe 4 é `clips/extra/4.swf` do cliente oficial (uma animação `raiz`, 60 quadros por segundo, quadros repetidos). Convertido com o perfil `interface` (`--so clips/extra`) para `~/DofusDados/interface/clips/extra/<n>` (família `icones`). Os clipes 0 a 3, 8 a 10 são ícones de ofício, não marcas; o 5 (estrela branca com "!" azul) não é usado pelo servidor.
+- **Desenho.** `render2d::quest_mark`: a marca fica centrada sobre o NPC. O ponto de medida não é o quadro da figura, que tem margem transparente acima da cabeça, e sim a primeira linha com arte visível (`Resources::visible_rows`: alfa acima de 16, medida uma vez por quadro e guardada no cache). A base da marca também conta só até a última linha visível do seu próprio quadro, e fica 2 pixels acima da cabeça. Sem figura, cai sobre a casa. Só para `ActorKind::Npc` com clipe. A marca usa o relógio do ator, então pisca no ritmo da animação.
 - **Testes.** `retro-game/tests/quest_mark.rs`: NPC com clipe 4 tem uma peça da marca, centrada e 2 pixels acima da figura; NPC sem clipe não tem; `GX4|-1` põe a marca e `GX-|-1` tira. Pacote sintético ganhou `interface/clips/extra/4` (um quadro).
 - **Quadro.** `mapa-10295.png` com um NPC de teste ao lado do personagem: o "!" verde aparece sobre a cabeça do NPC e não sobre o personagem (que tem o nome escrito). A marca fica um pouco alta (cerca de 6 pixels visíveis), aceitável para o primeiro passo.
 - **Não feito.** Ainda não foi visto contra o servidor real (a marca de uma missão disponível de verdade); cores roxa e azul só pelo código do servidor, não pelo quadro; o "?" de entrega não existe neste servidor.

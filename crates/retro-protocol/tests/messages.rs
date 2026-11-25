@@ -174,7 +174,7 @@ fn game_client() {
 }
 
 #[test]
-fn messages_seen_on_the_reference_server() {
+fn messages_seen_on_the_game_server() {
     // the emote mask comes as a signed 32-bit number
     assert_eq!(server_back("eL-2147483648|0"), S::EmoteList { mask: 1 << 31, rest: "0".into() });
     assert_eq!(server_back("eL5|0"), S::EmoteList { mask: 5, rest: "0".into() });
@@ -189,7 +189,7 @@ fn messages_seen_on_the_reference_server() {
 }
 
 #[test]
-fn more_messages_seen_on_the_reference_server() {
+fn more_messages_seen_on_the_game_server() {
     assert_eq!(server_back("AR6bk"), S::AccountRights("6bk".into()));
     assert_eq!(server_back("FO+"), S::FriendNotices(true));
     assert_eq!(server_back("FO-"), S::FriendNotices(false));

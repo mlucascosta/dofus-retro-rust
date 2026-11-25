@@ -1,4 +1,4 @@
-//! Software compositor: turns a [`Scene`] into an RGBA image. It is the reference of the drawing contract; another
+//! Software compositor: turns a [`Scene`] into an RGBA image. It is the model of the drawing contract; another
 //! shell (graphics card, Bevy...) implements [`Painter`] with the same result.
 
 use crate::resources::PageSource;
@@ -17,7 +17,7 @@ pub enum PaintRule {
     /// The color replaces the point, keeping the transparency (like changing the color of a whole clip in the original
     /// program).
     Replace,
-    /// The color multiplies the point (the old external tools preview).
+    /// The color multiplies the point (the old decryption preview).
     Multiply,
 }
 

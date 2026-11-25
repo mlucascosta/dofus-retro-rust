@@ -20,7 +20,7 @@ Leitor: `retro_data::sheet::FrameSheet` (`folha-2`). O formato antigo (`folha.js
 | Campo | Tipo | Significado |
 |---|---|---|
 | `formato` | texto | `folha-2` |
-| `origem` | texto | arquivo do cliente de onde veio (referência) |
+| `origem` | texto | arquivo do cliente de onde veio |
 | `zoom` | inteiro | escala do desenho (o original é vetorial): 1 = pixels do cliente original |
 | `quadros_por_segundo` | número | ritmo do arquivo original |
 | `casas_de_cor` | objeto `"casa": peças` | casas de cor (1 a 5) usadas e quantas peças pintáveis cada uma tem |

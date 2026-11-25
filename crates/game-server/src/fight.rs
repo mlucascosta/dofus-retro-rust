@@ -6,13 +6,13 @@
 //! monster walks next to the character and hits it (`GA;100`), then its turn ends (`GTF`). A team with no fighter alive
 //! ends the fight (`GE`); the character goes back to its map.
 //!
-//! Values that are ours, not the reference server's (the pack has no fight places and the monster table has no life,
+//! Values that are ours, not the game's (the pack has no fight places and the monster table has no life,
 //! AP or MP): the placement cells are the nearest candidates to the character (team 0) and to the group (team 1), the
 //! character has 50 life, 6 AP and 3 MP, a monster has 20 life plus 10 per level of its grade, 6 AP and 3 MP, and the
 //! turn lasts 30 seconds, the placement 45 seconds. Our fight rules (spec 41 §4k): adjacency is the diagonal neighbour
-//! (the reference fight grid has only the diagonal steps); a spell without a spell folder costs 3 AP, hits for 10 life at a distance of 1 to 6
+//! (the game fight grid has only the diagonal steps); a spell without a spell folder costs 3 AP, hits for 10 life at a distance of 1 to 6
 //! cells; with `--spells` it takes the cost, range and damage of its level (spec 41 §4l); a monster hits for 5 life, costs no AP and moves with its MP; a fighter at 0 life
-//! is dead (`GTM ;1`, the reference action 103 was not found, so it is not sent).
+//! is dead (`GTM;1`, the game action 103 was not found, so it is not sent).
 
 use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::{Look, Sheet};
@@ -34,7 +34,7 @@ const PLACES_PER_TEAM: usize = 7;
 pub const PLACEMENT_MS: i64 = 45_000;
 /// Turn time shown to the client, in milliseconds (our value).
 pub const TURN_MS: i64 = 30_000;
-/// Fight kind of a fight against monsters on the reference server.
+/// Fight kind of a fight against monsters on the game.
 pub const KIND_MONSTERS: i32 = 4;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
 pub const FIRST_MONSTER_ID: i64 = -2000;
@@ -49,7 +49,7 @@ pub struct Hero {
     pub prospecting: i64,
     /// Characteristics, damage and resistances by effect id (what the worn objects give; see `formulas`).
     pub stats: FightStats,
-    /// The character's fighter line (`PlayerFighter.getGMPacketParts`) without its cell, id and team, which the fight
+    /// The character's fighter line without its cell, id and team, which the fight
     /// gives when the character joins (spec 43, R8-O1).
     pub line: HeroLine,
 }
@@ -61,20 +61,20 @@ pub const SPELL_DAMAGE: i64 = 10;
 pub const SPELL_RANGE: i32 = 6;
 /// The AI number of the Lapino, the monster that buffs and heals its allies (spec 44 §18).
 pub const LAPINO_IA: u8 = 102;
-/// The IA number of the Chafer (spec 44 §77, ); its count per turn is [`CHAFER_COUNT`].
+/// The IA number of the Chafer (spec 44 §77); its count per turn is [`CHAFER_COUNT`].
 pub const CHAFER_IA: u8 = 100;
-/// The count of the Chafer's turn: the reference builds it with 4 ().
+/// The count of the Chafer's turn: the game builds it with 4.
 const CHAFER_COUNT: u8 = 4;
 /// The salt of the Chafer's draws (the friend or the foe as target, the pick among the foes), apart from the others.
 const CHAFER_SALT: u64 = 0xC4AF_E000_0000_0001;
-/// The steps of a Lapino turn: 4, the count `IAHandler.select` gives it (AI 102).
+/// The steps of a Lapino turn: 4, the count the game gives it (AI 102).
 const LAPINO_STEPS: u8 = 4;
-/// The steps of a clone's turn: 4, the count `IAHandler.select` gives the `Blocker` (spec 44 §81).
+/// The steps of a clone's turn: 4, the count the game gives the `Blocker` (spec 44 §81).
 const BLOCKER_STEPS: u8 = 4;
 
 /// The most loop iterations one turn of IA 1 takes. A loop guard of ours, not a rule of the game (spec 44 §29, choice c).
-/// The reference ends a turn by its count and the AP, but a repetition of a cast does not spend a count there: a spell
-/// that costs no AP and has no other limit repeats without end in the reference, and only this guard stops it. Until
+/// The game ends a turn by its count and the AP, but a repetition of a cast does not spend a count there: a spell
+/// that costs no AP and has no other limit repeats without end in the game, and only this guard stops it. Until
 /// that is read (spec 44, pending), this cap is the only stop for such a spell.
 const IA1_STEP_CAP: u32 = 64;
 
@@ -92,7 +92,7 @@ enum Ia1Item {
         spell: u32,
         level: u8,
     },
-    /// A teleport (effect 4) of the attack list of IA 2 and IA 3, on the cell `getMaxCellForTP` gives (spec 44 §61).
+    /// A teleport (effect 4) of the attack list of IA 2 and IA 3, on the cell the game gives (spec 44 §61).
     TeleportCast {
         goal: i64,
         spell: u32,
@@ -101,9 +101,9 @@ enum Ia1Item {
     },
 }
 
-/// The order in which Java's `HashMap<Integer, _>` walks `keys` (inserted in the order given), as indexes into `keys`
+/// The order in which the game's hash map walks `keys` (inserted in the order given), as indexes into `keys`
 /// (spec 44 §56). The table starts at 16 buckets and doubles when the entries pass 75% of it; a bucket index is
-/// `hash & (buckets - 1)` with `hash = h ^ (h >>> 16)` and `h` the key as a Java `int`; inside a bucket the entries keep
+/// `hash & (buckets - 1)` with `hash = h ^ (h >>> 16)` and `h` the key as a 32-bit `int`; inside a bucket the entries keep
 /// their insertion order. Ours: the trees of a crowded bucket (eight or more entries) are not reproduced.
 fn hash_bucket_order(keys: &[i64]) -> Vec<usize> {
     let mut buckets = 16usize;
@@ -145,11 +145,11 @@ pub struct Fighter {
     pub stats: FightStats,
     /// Effects with a duration put on this fighter (spec 43, group 4).
     pub buffs: Vec<Buff>,
-    /// The fighter that summoned this one (`SummonFighter`), None for a character or a monster of the group. A summon
+    /// The fighter that summoned this one ), None for a character or a monster of the group. A summon
     /// does not count for the end of the fight and dies with its summoner (see [`Fight::summon`]).
     pub summoner: Option<i64>,
-    /// True for the clone of a character made by effect 180 (`CloneFighter`, spec 43 R7-J2). It is not a summon of the
-    /// limit of effect 181: the reference does not count it (no `modNbrInvoc` at 180).
+    /// True for the clone of a character made by effect 180 (spec 43 R7-J2). It is not a summon of the
+    /// limit of effect 181: the game does not count it (no at 180).
     pub clone: bool,
     /// The AI number of the monster (spec 44); `0` for the character and for a monster whose AI is not ported.
     pub ia: u8,
@@ -160,7 +160,7 @@ pub struct Fighter {
 }
 
 /// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
-/// cell) and the turns left before the spell can be cast again (`Fighter.refreshLaunchedSort`).
+/// cell) and the turns left before the spell can be cast again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Launch {
     pub spell: u32,
@@ -168,14 +168,14 @@ pub struct Launch {
     pub cooldown: i32,
 }
 
-/// The state a monster's AI keeps between its turns: the reference's `flag` and `stop` (Lapino, spec 44 §18).
+/// The state a monster's AI keeps between its turns: the game's `flag` and `stop` (Lapino, spec 44 §18).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IaState {
     pub flag: i8,
     pub stop: bool,
 }
 
-/// What the Chafer keeps through its turn: the reference's `flag`, `target` and `stop` (spec 44 §77). The reference builds
+/// What the Chafer keeps through its turn: the game's `flag`, `target` and `stop` (spec 44 §77). The game builds
 /// a new Chafer each turn, so this state starts over each turn.
 #[derive(Debug, Clone, Copy)]
 struct ChaferState {
@@ -184,7 +184,7 @@ struct ChaferState {
     stop: bool,
 }
 
-/// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
+/// An effect with a duration on a fighter: its id and value, the turns left (the game's count, see
 /// [`Fight::add_buff`]; negative lasts the whole fight), who cast it and with which spell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Buff {
@@ -193,41 +193,41 @@ pub struct Buff {
     pub turns: i32,
     pub caster: i64,
     pub spell: u32,
-    /// Whether an unbewitch (132) takes it off (`Fighter.debuff`, `isDebuffabe`): false for the 101 and 127 losses put by
+    /// Whether an unbewitch (132) takes it off: false for the 101 and 127 losses put by
     /// a spell that is not in [`DEBUFF_SPELLS`], and for the effect 293.
     pub debuffable: bool,
     /// The effect a damage, life steal or heal over time (91 to 100, 108) applies again at the start of the holder's
-    /// turn, with its dice (`SpellEffect.applyBeginingBuff`, ours for the list); None for the other buffs.
+    /// turn, with its dice (ours for the list); None for the other buffs.
     pub over_time: Option<Effect>,
     /// The line of a buff that reacts when its holder takes damage (the effects 606 to 609 and 611): its dice are rolled
-    /// for the characteristic the buff holds (`SpellEffect.applyOnHitBuffs`). None for the other buffs.
+    /// for the characteristic the buff holds. None for the other buffs.
     pub on_hit: Option<Effect>,
 }
 
-/// The effects that act at the start of the holder's turn when they are buffs (the reference's `BEGIN_TURN_BUFF`, read
-/// from the open-source the reference, not found in the original : to be checked). In this order.
+/// The effects that act at the start of the holder's turn when they are buffs (the game's list, read
+/// not yet confirmed against the game: to be checked. In this order.
 const OVER_TIME_EFFECTS: [u32; 11] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 108];
 
-/// Spells whose buffs the reference counts as debuffable (`Fighter.addBuff`): their losses of AP or MP can be taken off.
+/// Spells whose buffs the game counts as debuffable: their losses of AP or MP can be taken off.
 const DEBUFF_SPELLS: [u32; 31] = [
     1, 4, 5, 6, 7, 14, 18, 20, 45, 89, 99, 115, 126, 127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443,
     511, 513, 686, 701, 704,
 ];
 
-/// Spells whose buffs are counted down at the end of the caster's turn, not of the wearer's (the reference's shields:
-/// `refreshEndTurnShield`), and get one more turn when cast on someone else (`Fighter.addBuff`).
+/// Spells whose buffs are counted down at the end of the caster's turn, not of the wearer's (the game's shields:
+///), and get one more turn when cast on someone else.
 const SHIELD_SPELLS: [u32; 8] = [1, 4, 5, 6, 7, 14, 18, 20];
 
 /// Damage reduction buff (105): taken off hits like an armour, without a message when put.
 const REDUCTION_BUFF: u32 = 105;
 /// Damage armour buff (265).
 const ARMOUR_BUFF: u32 = 265;
-/// Vitality buff (125): while it lasts it adds to the life and to the maximum life (`Fighter.getPdv` and `getPdvMax`).
-/// The loss 153 does not touch the life in the reference: it only lowers the characteristic.
+/// Vitality buff (125): while it lasts it adds to the life and to the maximum life.
+/// The loss 153 does not touch the life in the game: it only lowers the characteristic.
 const VITALITY_BUFF: u32 = 125;
 
 /// Characteristic steals (266 to 271): the target gets the loss, the caster gets the characteristic, both as buffs
-/// (`SpellEffect.applyEffect_266` to `_271`): (steal, loss on the target, gain on the caster).
+/// (`_271`): (steal, loss on the target, gain on the caster).
 const CHARACTERISTIC_STEALS: [(u32, u32, u32); 6] =
     [(266, 152, 123), (267, 153, 125), (268, 154, 119), (269, 155, 126), (270, 156, 124), (271, 157, 118)];
 
@@ -238,7 +238,7 @@ fn is_buff(effect: u32) -> bool {
 }
 
 /// Keeps the buffs of `f` that `keep` accepts (it may count their turns down). A vitality buff that goes takes its value off
-/// the life and the maximum life again, as the reference reads them (`getPdv` is the raw life plus the buff).
+/// the life and the maximum life again, as the game reads them (is the raw life plus the buff).
 fn drop_buffs(f: &mut Fighter, mut keep: impl FnMut(&mut Buff) -> bool) {
     let mut vitality = 0;
     f.buffs.retain_mut(|b| {
@@ -262,7 +262,7 @@ pub struct Fight {
     /// The sheets a summon (effect 181) may take, by (monster, grade); empty unless the fight was given them with
     /// `with_summon_sheets`, so a summon effect does nothing in a fight without them.
     pub summon_sheets: BTreeMap<(u32, u8), Sheet>,
-    /// The fighter line of each character of the fight, by id (`Hero.line`; spec 43, R8-O2).
+    /// The fighter line of each character of the fight, by id (spec 43, R8-O2).
     pub hero_lines: BTreeMap<i64, HeroLine>,
     /// The look of each monster of the group, by id: what its fighter line is written from (spec 43, R8-O2).
     pub monster_looks: BTreeMap<i64, Look>,
@@ -328,14 +328,14 @@ const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 /// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
 const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
 
-/// `PathFinding.isNextTo` (spec 44 §76): the two cells are neighbours on one of the four diagonal directions `b`, `d`,
+/// (spec 44 §76): the two cells are neighbours on one of the four diagonal directions `b`, `d`,
 /// `f` and `h`, the only ones a fight walks on.
 fn is_next_to(grid: &Grid, a: i32, b: i32) -> bool {
     [1u8, 3, 5, 7].into_iter().any(|d| grid.neighbor(a, d, false) == b)
 }
 
-/// `PathFinding.getDistanceBetweenTwoCase` (spec 44 §77): the steps from `a` to `b` along one of the four diagonals `b`,
-/// `d`, `f` and `h`; 0 when `b` is on none of them (the reference's walk finds no direction and counts nothing).
+/// (spec 44 §77): the steps from `a` to `b` along one of the four diagonals `b`,
+/// `d`, `f` and `h`; 0 when `b` is on none of them (the game's walk finds no direction and counts nothing).
 fn diagonal_steps(grid: &Grid, a: i32, b: i32) -> i32 {
     for d in [1u8, 3, 5, 7] {
         let mut c = a;
@@ -382,7 +382,7 @@ fn nearest(grid: &Grid, from: i32, candidates: &[i32], n: usize) -> Vec<i32> {
 
 /// Whether a spell effect takes something from an enemy: life (the direct damage 96 to 100 and the life steal 91 to 95),
 /// AP (removal 101, steal 84), MP (steal 77), or moves it (push 5, pull 6).
-/// Whether fighter `f` passes the target number `te` of an effect that `caster` casts (`applySpellEffectToFight`): every
+/// Whether fighter `f` passes the target number `te` of an effect that `caster` casts: every
 /// bit set must hold. Bit 0: not an ally; 1: not the caster; 2: an ally; 3: a summon; 4: not a summon; 5: the caster;
 /// 6: an ally and not the caster; 10: nobody. The other bits are not read yet (spec 44, pending).
 fn passes(te: u32, caster: &Fighter, f: &Fighter) -> bool {
@@ -405,8 +405,8 @@ fn game(action: Option<u32>, fight_action: FightAction) -> ServerMessage {
     ServerMessage::GameAction { action, kind, fields }
 }
 
-/// The turns a `GIE` packet announces for a buff stored with `stored` turns (`Fighter.addBuff`, after the buff is
-/// stored: the reference takes one turn off for a spell of the list 1, 4, 5, 6, 7, 14, 18, 20 cast on someone else,
+/// The turns a `GIE` packet announces for a buff stored with `stored` turns (after the buff is
+/// stored: the game takes one turn off for a spell of the list 1, 4, 5, 6, 7, 14, 18, 20 cast on someone else,
 /// and then, unless the effect is 950 or the spell 446, for a spell 101, 114 or 170 one turn off when it is not 0, and
 /// for any other spell one turn off when the caster is the holder). Specification: `42-formulas.md`, R7-G1.
 fn local_buff_turns(stored: i32, holder: i64, caster: i64, effect: u32, spell: u32) -> i32 {
@@ -431,13 +431,13 @@ fn fields4(a: &str, b: &str, c: &str) -> [String; 4] {
     [a.to_owned(), b.to_owned(), c.to_owned(), String::new()]
 }
 
-/// The lowest and highest value of a dice as the reference's `Formulas.getMinJet` and `getMaxJet` give them, not the range
+/// The lowest and highest value of a dice as the game's and give them, not the range
 /// of a draw: `count + add` and `count * faces + add`. No dice gives `0;0`.
 fn jet_bounds(dice: Option<spells::Dice>) -> (i64, i64) {
     dice.map_or((0, 0), |d| (d.count + d.add, d.count * d.faces + d.add))
 }
 
-/// The fields of the `GIE` packet after the target (`Fight.sendBuffPacket`, its switch on the effect). `line` is the effect of
+/// The fields of the `GIE` packet after the target (its switch on the effect). `line` is the effect of
 /// the spell's line, whose raw arguments some packets read; None takes the drawn value of the buff (the losses and gains of
 /// AP and MP). Specification: `42-formulas.md`, R7-G1 and R8-N2.
 fn gie_fields(b: &Buff, spell: u32, line: Option<&Effect>) -> [String; 4] {
@@ -459,7 +459,7 @@ fn gie_fields(b: &Buff, spell: u32, line: Option<&Effect>) -> [String; 4] {
     }
 }
 
-/// The `GIE` packet of a buff (`Fight.sendBuffPacket`): the fields of [`gie_fields`] and the turns left after the local
+/// The `GIE` packet of a buff: the fields of [`gie_fields`] and the turns left after the local
 /// change of `local_buff_turns`. Specification: `42-formulas.md`, R7-G1 and R8-N2.
 fn gie_packet(b: &Buff, holder: i64, caster: i64, spell: u32, line: Option<&Effect>) -> BuffPacket {
     BuffPacket {
@@ -471,7 +471,7 @@ fn gie_packet(b: &Buff, holder: i64, caster: i64, spell: u32, line: Option<&Effe
     }
 }
 
-/// The `GIE108` that the effect 788 sends on its own when its first argument is 125 (`Fight.sendBuffPacket`): the value
+/// The `GIE108` that the effect 788 sends on its own when its first argument is 125: the value
 /// `max`, and the stored turns less one. None for the other lines.
 fn gie_side_packet(b: &Buff, holder: i64, spell: u32, line: &Effect) -> Option<BuffPacket> {
     (line.id == 788 && line.min == 125).then(|| BuffPacket {
@@ -494,7 +494,7 @@ fn sight_between(grid: &Grid, from: i32, to: i32, blockers: &[i32]) -> bool {
         && sight::middle_cells(grid, from, to).into_iter().all(|c| !blockers.contains(&c))
 }
 
-/// A refused action. With its `Im` message (`code`, and the params after `;`), the reference then sends the caster's
+/// A refused action. With its `Im` message (`code`, and the params after `;`), the game then sends the caster's
 /// `GA;102` with `-0` AP instead of `GA;0` (spec 43, volta 4). Without a message, `GA;0`.
 fn refusal(caster: i64, info: Option<(&str, String)>) -> Vec<ServerMessage> {
     let Some((code, params)) = info else { return refused() };
@@ -511,7 +511,7 @@ const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = spells::SPELL_OF_THE_NEIGHBOUR_SIGHT;
 /// The effect of a spell that is cast in a straight line (spec 44 §60): a spell with exactly one of them is a line spell.
 const LINE_EFFECT: u32 = 6;
 
-/// The direction checks of a launch from `from` to `cell` (spec 43, volta 3; spec 44 §62), in the reference's order:
+/// The direction checks of a launch from `from` to `cell` (spec 43, volta 3; spec 44 §62), in the game's order:
 /// the spell `line_only` needs a diagonal (`Im1173`), and the spell 67 needs the sight from the caster's neighbour cell in
 /// that direction (`Im1174`). Ours: a target off the four diagonals has no direction, so the spell 67 is not checked
 /// there (spec 44 §62, pending). Returns the message code of the refusal.
@@ -531,7 +531,7 @@ fn direction_rules(grid: &Grid, from: i32, cell: i32, spell: u32, l: &SpellLevel
     Ok(())
 }
 
-/// `GA;105;<caster>;<target>,<armour>` when the target's armours took something off a hit (the reference sends it before
+/// `GA;105;<caster>;<target>,<armour>` when the target's armours took something off a hit (the game sends it before
 /// the life change), nothing otherwise.
 fn armour_message(caster: i64, target: i64, armour: i64, n: u32) -> Vec<ServerMessage> {
     if armour > 0 {
@@ -802,7 +802,7 @@ impl Fight {
     }
 
     /// How many summons `owner` may have alive: its effect 182 with its buffs of 182. A character has 1 as base (`Stats`
-    /// base values); a monster has the 182 of its grade (the fourth number of `statsInfos` in `MonsterGrade`), which
+    /// base values); a monster has the 182 of its grade (the fourth number of the grade), which
     /// comes in its fight numbers when the table has it; without it, 0: the monster does not summon (spec 44, pending
     /// the generator).
     fn summon_limit(&self, owner: i64) -> i64 {
@@ -847,7 +847,7 @@ impl Fight {
         }
     }
 
-    /// Adds a summon of `owner` built from `sheet` on `cell` (`SummonFighter`, spec 43 group 4g): same team as its
+    /// Adds a summon of `owner` built from `sheet` on `cell` (spec 43 group 4g): same team as its
     /// summoner, its id below the monsters' ids, right after its summoner in the turn order, played like a monster
     /// (`monster_turn`) against the other team. Returns its id, or None when the cell is taken or the owner is unknown.
     pub fn summon(&mut self, owner: i64, sheet: &Sheet, cell: i32) -> Option<i64> {
@@ -883,7 +883,7 @@ impl Fight {
         Some(id)
     }
 
-    /// Effect 180, the clone of a character (spec 43 R7-J2, `SpellEffect.applyEffect_180`): on a cell with no living
+    /// Effect 180, the clone of a character (spec 43 R7-J2): on a cell with no living
     /// fighter, a copy of the character `caster` with its full life, its PA and PM, its characteristics and no spell,
     /// in its team, right after it in the turn order. It does not count in the limit of effect 181 and dies with its
     /// summoner. Returns its id, or None when the caster is not a character, the cell is taken or the caster is unknown.
@@ -926,7 +926,7 @@ impl Fight {
     }
 
     /// The two messages of a character's clone (effect 180, spec 43 R8-O3): `GA;180` with the caster, then the clone's
-    /// `+` line (the character's line, `getGmPacket('+', true)` without `GM|`), then `GA;999` with the new turn order.
+    /// `+` line (the character's line, without `GM|`), then `GA;999` with the new turn order.
     /// Empty when `id` is not a clone of this fight or has no line.
     pub fn clone_messages(&self, caster: i64, id: i64) -> Vec<ServerMessage> {
         let Some(f) = self.fighters.iter().find(|f| f.id == id && f.clone) else {
@@ -948,7 +948,7 @@ impl Fight {
     }
 
     /// The two messages of a summon (spec 43, group 4h), as `ServerMessage`s: `GA;181` with the summon's actor body (the
-    /// fight's `+` line of a monster summon, `MobFighter.getGMPacketParts`, without `GM|`: cell, 1, 0, id, monster, -2,
+    /// fight's `+` line of a monster summon, without `GM|`: cell, 1, 0, id, monster, -2,
     /// figure^size, grade, colors, `0,0,0,0`, life, PA, PM, team), then `GA;999` with the new turn order. Both carry the
     /// summoner. Empty when `id` is not a fighter of this fight. The layout is ours, not checked against the client.
     pub fn summon_messages(&self, owner: i64, id: i64, sheet: &Sheet) -> Vec<ServerMessage> {
@@ -963,8 +963,8 @@ impl Fight {
         ]
     }
 
-    /// `GM|+...|+...`: the `+` line of every fighter with life, in the order of their cells (the reference walks the
-    /// cells of the map, `GameMap.getFightersGMsPackets`). A character's line carries its cell, id, team and life now;
+    /// `GM|+...|+...`: the `+` line of every fighter with life, in the order of their cells (the game walks the
+    /// cells of the map). A character's line carries its cell, id, team and life now;
     /// a monster's is the summon's line (`monster_line`). Spec 43, R8-O2.
     pub fn gm_packet(&self) -> ServerMessage {
         let mut alive: Vec<&Fighter> = self.fighters.iter().filter(|f| f.life > 0).collect();
@@ -1001,12 +1001,12 @@ impl Fight {
         }
     }
 
-    /// What the character wins when its team beat the group, at `level` (zero otherwise). Our reading of the reference
-    /// share (`FormuleOfficiel.getXp`, read only): for one character alone, experience = (1 + wisdom/100) * (1 + 0.6) *
+    /// What the character wins when its team beat the group, at `level` (zero otherwise). Our reading of the game
+    /// share (read only): for one character alone, experience = (1 + wisdom/100) * (1 + 0.6) *
     /// group factor * the sum of the experience of the group, where wisdom = level / 2 (no wisdom stat yet), the group
     /// factor is 1 when the highest level is under three times the lowest and the inverse of the ratio otherwise (at
     /// most 1), and 0.6 is the share of a single winner. Kamas: one roll per monster in its range (a conferir: the
-    /// reference bonus is taken as 1).
+    /// game's bonus is taken as 1).
     pub fn gain(&self, hero: i64, level: u32) -> Gain {
         self.gains(&[(hero, level)]).pop().unwrap_or_default()
     }
@@ -1046,8 +1046,8 @@ impl Fight {
             .collect()
     }
 
-    /// The items the won fight gives, as (model, quantity) in model order. Our reading of the reference drop (`Fight.getGE`
-    /// and its roll, read only): each monster of the group rolls, for each of its drops, a chance of its grade times
+    /// The items the won fight gives, as (model, quantity) in model order. Our reading of the game drop
+    /// and its roll, read only: each monster of the group rolls, for each of its drops, a chance of its grade times
     /// `max(prospection, 100) / 100`, and the drop comes when the roll is under it (roll in thousandths of a percent, from
     /// the seed of the fight). Only the drops with action -1 or -2 are rolled (the others need a job or a condition); a
     /// drop whose ceil is over the prospection is not rolled; a drop with action -2 comes once per fight.
@@ -1086,7 +1086,7 @@ impl Fight {
         won.into_iter().collect()
     }
 
-    /// The end of the fight (`GE`, the reference layout read in `retro_protocol::fight::read_fight_end`): the header
+    /// The end of the fight (`GE`, the game layout read in `retro_protocol::fight::read_fight_end`): the header
     /// `<time>|<character>|0|`, then one entry for the character, `2;<id>;<name>;<level>;<figure>;<dead 1/0>;<xp min>;
     /// <xp>;<xp max>;<xp won>;;;<items>;<kamas won>|` (guild and mount experience are empty; the items are `model~quantity`
     /// separated by `,`). Time is our value: 1 s per action sequence. `who` is the character after the gain (its
@@ -1183,7 +1183,7 @@ impl Fight {
     /// Costs the AP, then applies the effects of the level in their order. With an empty `table` (no spell folder), our
     /// values apply: [`SPELL_AP`], a range of 1 to [`SPELL_RANGE`], [`SPELL_DAMAGE`] life, and the spell is not checked.
     /// The sight from `caster` to `cell` (spec 43, launch rules): the line of sight of `retro_game::sight`, and no living
-    /// fighter on a cell in between (`Formulas.checkLos`; the caster's and the target's cells do not count).
+    /// fighter on a cell in between (the caster's and the target's cells do not count).
     fn sight_clear(&self, grid: &Grid, caster: i64, cell: i32) -> bool {
         self.sight_clear_from(grid, caster, self.cell_of(caster), cell)
     }
@@ -1204,7 +1204,7 @@ impl Fight {
     }
 
     /// Whether monster `caster` may launch the level `l` now, at `cell` (or at no cell): AP, wait, per turn and per target
-    /// (`Fight.canLaunchSpell`, spec 43, volta 4). The per-target count needs the fighter on `cell`.
+    /// (spec 43, volta 4). The per-target count needs the fighter on `cell`.
     fn monster_may_launch(&self, caster: i64, spell: u32, l: &SpellLevel, cell: Option<i32>) -> bool {
         let Some(f) = self.fighters.iter().find(|f| f.id == caster) else { return false };
         if f.ap < l.ap || self.on_cooldown(caster, spell) {
@@ -1298,7 +1298,7 @@ impl Fight {
             let Some(l) = table.level(spell, start.level) else { return refused() };
             (start.level, l.ap, l.clone())
         };
-        // the checks of the reference's `canCastSpell1`, in its order (spec 43, launch rules)
+        // the checks of the game, in its order (spec 43, launch rules)
         if my_ap < cost {
             return refusal(me, Some(("1170", format!("{my_ap}~{cost}"))));
         }
@@ -1380,7 +1380,7 @@ impl Fight {
         out
     }
 
-    /// The effects of a level cast by `caster` on `cell` (spec 43, the reference's `applySpellEffectToFight`). One draw of
+    /// The effects of a level cast by `caster` on `cell` (spec 43, as the game does). One draw of
     /// 0 to 99 decides the effects with a chance (`spells::chance_bands`). Each effect that applies hits the fighters
     /// [`Fight::effect_targets`] gives for its zone and its target number, one after the other, each with its own seed
     /// (the first one is the cast's seed). The summon (181) and the teleport act once, on the caster and the cell, as
@@ -1416,7 +1416,7 @@ impl Fight {
         out
     }
 
-    /// The living fighters an effect hits (`applySpellEffectToFight`): those standing on the cells of its zone around
+    /// The living fighters an effect hits: those standing on the cells of its zone around
     /// `cell`, the zone cast from the caster's cell, that pass its target number `te`. Bit 5 (the caster) adds the caster's
     /// cell to the zone when it is not there. In fighter order; empty when `caster` is not a fighter.
     fn effect_targets(&self, grid: &Grid, caster: i64, cell: i32, zone: (ZoneShape, u32), te: u32) -> Vec<i64> {
@@ -1432,7 +1432,7 @@ impl Fight {
             .collect()
     }
 
-    /// One effect of a spell cast by `caster` on `target`, with the messages it sends (in the reference's order). The
+    /// One effect of a spell cast by `caster` on `target`, with the messages it sends (in the game's order). The
     /// damage effects (96 to 100) take life; the life steal effects (91 to 95) take life and give the caster half of what
     /// was taken, up to its maximum life (the damage is cut at the life the target had, the heal comes after it); the heal
     /// (108) gives the target life up to its maximum. Other effects are not applied yet (spec 43), so they send nothing.
@@ -1497,20 +1497,20 @@ impl Fight {
     }
 
     /// Puts a damage, life steal or heal over time (`e.turns` > 0) on `target` as a buff of the effect, with the roll
-    /// of the cast as its value. Only its `GIE` packet is sent now (the reference's `addBuff` with no `GA`): the effect is
+    /// of the cast as its value. Only its `GIE` packet is sent now (sent without a `GA`): the effect is
     /// rolled again at the start of each turn of the holder ([`Fight::begin_turn_effects`]).
     fn put_over_time(&mut self, caster: i64, target: i64, e: &Effect, roll: i64, spell: u32) -> Vec<ServerMessage> {
         let b = self.add_buff(target, caster, e.id, roll, e.turns, spell);
         if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
             last.over_time = Some(e.clone());
         }
-        // the reference's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
+        // the game's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
     /// Puts a reacting buff of the effects 606 to 609 or 611 on `target`: it holds the first value of the line as the
     /// characteristic to add, and the line keeps its dice for [`Fight::on_hit_buffs`]. Only the `GIE` packet is sent
-    /// (the reference's `addBuff` with `sendGA = false`).
+    /// (sent without a `GA`).
     fn put_on_hit(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
         let b = self.add_buff(target, caster, e.id, e.min, e.turns, spell);
         if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
@@ -1519,11 +1519,11 @@ impl Fight {
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
-    /// The reacting buffs of `target` when it takes damage from `caster` (`SpellEffect.applyOnHitBuffs`, the effects 606
-    /// to 609 and 611), in the order they were put. Each rolls its dice (`Formulas.getRandomJet`: the maximum when the
+    /// The reacting buffs of `target` when it takes damage from `caster` (the effects 606
+    /// to 609 and 611), in the order they were put. Each rolls its dice (the maximum when the
     /// target has 782, the minimum when the caster has 781) and adds the characteristic it holds, with the roll as its
-    /// value and no turn count (-1), as the reference does. Its `GIE` packet comes first, then a `GA` of type 7. The
-    /// roll is taken before the life is, as the reference's hook runs before the damage is applied.
+    /// value and no turn count (-1), as the game does. Its `GIE` packet comes first, then a `GA` of type 7. The
+    /// roll is taken before the life is, as the game's hook runs before the damage is applied.
     fn on_hit_buffs(&mut self, caster: i64, target: i64, seed: u64, n: u32) -> Vec<ServerMessage> {
         let reacting: Vec<Buff> = self
             .fighter_mut(target)
@@ -1535,7 +1535,7 @@ impl Fight {
             let jet = self.on_hit_jet(caster, target, line, roll(seed, 0x0606_0000 + i as u64));
             let stat = b.value as u32;
             let added = self.add_buff(target, caster, stat, jet, -1, b.spell);
-            // the reference's flag for the characteristic: listed effects and listed spells are debuffable, 293 never
+            // the game's flag for the characteristic: listed effects and listed spells are debuffable, 293 never
             let debuffable = stat != 293 && (DEBUFF_SPELLS.contains(&b.spell) || matches!(stat, 125 | 114 | 606..=611));
             if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
                 last.debuffable = debuffable;
@@ -1546,7 +1546,7 @@ impl Fight {
         out
     }
 
-    /// The roll of a reacting buff's dice (`Formulas.getRandomJet`): the maximum when `target` has the effect 782, the
+    /// The roll of a reacting buff's dice: the maximum when `target` has the effect 782, the
     /// minimum when `caster` has 781, otherwise a draw from `seed`; no dice gives 0.
     fn on_hit_jet(&self, caster: i64, target: i64, line: &Effect, seed: u64) -> i64 {
         let has = |id: i64, effect: u32| {
@@ -1590,7 +1590,7 @@ impl Fight {
     }
 
     /// Teleport (4) of the caster to `cell`, when the cell is walkable in the fight and no living fighter holds it (the
-    /// reference does nothing else when it is not: the AP is still spent). Sends `GA;4`.
+    /// game does nothing else when it is not: the AP is still spent). Sends `GA;4`.
     fn teleport(&mut self, grid: &Grid, caster: i64, cell: i32, n: u32) -> Vec<ServerMessage> {
         let free = grid.walkable(cell, true) && !self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
         if !free {
@@ -1603,7 +1603,7 @@ impl Fight {
     }
 
     /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
-    /// is not walkable in the fight or that a living fighter holds (the reference's `newCaseAfterPush`, without traps).
+    /// is not walkable in the fight or that a living fighter holds (as the game does, without traps).
     fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {
         let mut at = start;
         for _ in 0..steps.max(0) {
@@ -1618,7 +1618,7 @@ impl Fight {
 
     /// Push (5) or pull (6) of `target`, `steps` cells: away from the caster, or towards it when `pull`. The target moves
     /// to the cell it reaches (no message when it cannot move). The message is `GA;5` from the target (push) or from the
-    /// caster (pull), as the reference sends it. The origin is the caster's cell (the target stands on the spell's cell).
+    /// caster (pull), as the game sends it. The origin is the caster's cell (the target stands on the spell's cell).
     fn displace_target(
         &mut self,
         grid: &Grid,
@@ -1630,7 +1630,7 @@ impl Fight {
     ) -> Vec<ServerMessage> {
         let origin = self.cell_of(caster);
         let from = self.cell_of(target);
-        // the reference's `getDirBetweenTwoCase` (spec 44 §66): no straight line from the origin, no direction, no move
+        // the game's direction rule (spec 44 §66): no straight line from the origin, no direction, no move
         let Some(mut dir) = sight::straight_direction(grid, origin, from) else { return Vec::new() };
         if pull {
             dir = grid::opposite(dir);
@@ -1646,8 +1646,8 @@ impl Fight {
         vec![game(Some(n), FightAction::Displace { kind: 5, actor, target, cell: CellId(to as u16) })]
     }
 
-    /// Points of AP (or MP when `mp`) that `target` keeps against `value` points of a spell of `caster`: the reference's
-    /// `getPointsLost` (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The
+    /// Points of AP (or MP when `mp`) that `target` keeps against `value` points of a spell of `caster`: the game's
+    /// (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The
     /// target never loses more than it has.
     fn points_taken(&self, caster: i64, target: i64, value: i64, mp: bool, seed: u64) -> i64 {
         let (Some(c), Some(t)) =
@@ -1655,15 +1655,15 @@ impl Fight {
         else {
             return 0;
         };
-        // the chance reads the target's total points (base plus buffs: `getPa()` and `getPm()` in the reference), not
+        // the chance reads the target's total points (base plus buffs), not
         // the ones it has left this turn; the target never loses more than it has now
         let (dodge, now, max, total) = if mp {
             (formulas::id::DODGE_MP, t.mp, t.max_mp, t.max_mp + self.buff_points(target, true))
         } else {
             (formulas::id::DODGE_AP, t.ap, t.max_ap, t.max_ap + self.buff_points(target, false))
         };
-        // the reference reads both dodges with `getEffect` (wisdom and losses count): the caster's from its sheet
-        // without the fight buffs, the target's with them (`getTotalStatsLessBuff` and `getTotalStats`)
+        // the game reads both dodges with its stat rules (wisdom and losses count): the caster's from its sheet
+        // without the fight buffs, the target's with them
         let caster_dodge = c.stats.effect(dodge);
         let target_dodge = self.total_stats(target).effect(dodge);
         let mut index = 0;
@@ -1696,12 +1696,12 @@ impl Fight {
         }
     }
 
-    /// AP removal (101) and MP removal (127) of a spell (`SpellEffect.applyEffect_101` and `_127`): the target loses the
+    /// AP removal (101) and MP removal (127) of a spell (`_127`): the target loses the
     /// points the draw gives that its dodge does not keep, as a buff of `turns` turns (`Fight::add_buff`, no message when
     /// put). The dodged points are `GA;308` (AP) or `GA;309` (MP) from the caster. The loss is announced with `GA;101` or
     /// `GA;127` as the target's own action: always for AP, and for MP only when the buff lasts one turn or less (the
-    /// reference's condition). The reference takes the points off at once only for the AP of the fighter whose turn it is
-    /// (`curFighterPa`); the MP of 127 is not taken off at once, and the loss is read from the buff at the start of the
+    /// game's condition). The game takes the points off at once only for the AP of the fighter whose turn it is
+    /// The MP of 127 is not taken off at once, and the loss is read from the buff at the start of the
     /// next turn (`Fight::buff_points`).
     // Eight inputs, as `apply_effect` takes them: the buff needs the caster, the target, the draw, its seed, its spell,
     // its turns and the message number; a struct would only move them.
@@ -1742,9 +1742,9 @@ impl Fight {
         out
     }
 
-    /// MP gain (128) of a spell (`SpellEffect.applyEffect_128`, but not the repeated 115): the target gets the points as a
+    /// MP gain (128) of a spell (but not the repeated 115): the target gets the points as a
     /// buff of `turns` turns, announced as `GA;128` from the caster. The caster's own MP also goes up at once when it is
-    /// its turn (`setCurPm`, ours: the same rule for the caster only).
+    /// its turn (ours: the same rule for the caster only).
     fn gain_mp(&mut self, caster: i64, target: i64, value: i64, turns: i32, spell: u32, n: u32) -> Vec<ServerMessage> {
         let b = self.add_buff(target, caster, 128, value, turns, spell);
         if target == caster && self.is_active(caster) {
@@ -1761,7 +1761,7 @@ impl Fight {
         self.order.get(self.current) == Some(&id)
     }
 
-    /// Unbewitch (132) of the target (`SpellEffect.applyEffect_132` and `Fighter.debuff`): takes off the buffs that can be
+    /// Unbewitch (132) of the target: takes off the buffs that can be
     /// taken off, except those of the spells 431, 433, 437, 441, 443, 1104 and 1105 (kept); the buffs of the spells 52, 197
     /// and 228 go without a message. When the caster is the target, each taken-off gain or loss of AP or MP is announced
     /// and undone (78 and 128: `GA;127` and the MP goes down; 111 and 120: `GA;101` and the AP goes down; 168: `GA;111` and
@@ -1820,7 +1820,7 @@ impl Fight {
         out
     }
 
-    /// AP steal (84) and MP steal (77) of a spell (`SpellEffect.applyEffect_84` and `_77`, one target at a time). The
+    /// AP steal (84) and MP steal (77) of a spell (`_77`, one target at a time). The
     /// target gets a buff of the points it loses (101 or 127) for `turns` turns (1 when the spell gives 0), announced
     /// with `GIE` and then `GA;101` or `GA;127` with the spell's own turns; the points leave it at its next turn. The
     /// caster gets the points as a buff (111 or 128: 0 turns for an AP steal, the spell's turns for an MP steal),
@@ -1884,7 +1884,7 @@ impl Fight {
     }
 
     /// Gives `amount` life to the fighter `id`, up to its maximum life, and returns what it got (0 when less than 1 is
-    /// due: the reference sends no heal below 1). Used by the heal spell (108).
+    /// due: the game sends no heal below 1). Used by the heal spell (108).
     fn heal_target(&mut self, id: i64, amount: i64) -> i64 {
         let Some(f) = self.fighter_mut(id) else { return 0 };
         let missing = (f.max_life - f.life).max(0);
@@ -1937,7 +1937,7 @@ impl Fight {
 
     /// Applies a direct damage `roll` of effect `effect` from `caster` to `target` through `formulas::damage` (the
     /// caster's characteristics and damage, the target's resistances; characters are team 0) and returns the life
-    /// taken, never more than the life the target had (the reference cuts it the same way). A character hit also loses a
+    /// taken, never more than the life the target had (the game cuts it the same way). A character hit also loses a
     /// tenth of the whole damage from its maximum life (`formulas::erosion`).
     ///
     /// Returns the life taken and the damage the target's armours took off (`GA;105` when above 0). Both fighters
@@ -1959,7 +1959,7 @@ impl Fight {
             &Target { stats: &to_stats, is_character: to_character },
             armour,
         );
-        // As the reference: the erosion is taken on the whole damage, then the damage is cut to the life left.
+        // As the game: the erosion is taken on the whole damage, then the damage is cut to the life left.
         let Some(f) = self.fighter_mut(target) else { return (0, 0) };
         if to_character {
             f.max_life -= formulas::erosion(v);
@@ -1973,7 +1973,7 @@ impl Fight {
         (v, armour)
     }
 
-    /// The numbers of fighter `id` with its buffs added (the reference's `getTotalStats`: base plus `getFightBuffStats`).
+    /// The numbers of fighter `id` with its buffs added (the game's: base plus).
     pub fn total_stats(&self, id: i64) -> FightStats {
         let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return FightStats::default() };
         let mut stats = f.stats.clone();
@@ -1999,7 +1999,7 @@ impl Fight {
         }
     }
 
-    /// Damage the armours of `target` take off a hit of `element` (`Formulas.getArmorResist`): each 265 buff that counts
+    /// Damage the armours of `target` take off a hit of `element`: each 265 buff that counts
     /// for the element (`formulas::armour_owner`), with the characteristics of its caster or of the wearer, and each 105
     /// buff with the wearer's.
     fn armour_of(&self, target: i64, element: Element, wearer: &FightStats) -> i64 {
@@ -2022,7 +2022,7 @@ impl Fight {
 
     /// A buff effect of a spell (spec 43, group 4): the value is the effect's roll; a characteristic steal (266 to 271)
     /// puts the loss on the target and the characteristic on the caster. Each buff is announced with
-    /// `GA;<effect>;<caster>;<holder>,<value>,<turns>`, but the 105 reduction, which the reference puts silently.
+    /// `GA;<effect>;<caster>;<holder>,<value>,<turns>`, but the 105 reduction, which the game puts silently.
     fn buff_effect(
         &mut self,
         caster: i64,
@@ -2062,7 +2062,7 @@ impl Fight {
         out
     }
 
-    /// Puts a buff on `holder` and returns it, with the reference's count of turns (`Fighter.addBuff`): a shield spell
+    /// Puts a buff on `holder` and returns it, with the game's count of turns: a shield spell
     /// cast on someone else gets one more turn; a buff the caster puts on itself gets one more turn too (it is counted
     /// down at the end of the turn in which it was cast), but for the effects 84 and 950, the spell 446, and the spells
     /// 114, 138 and 170; a monster's buff of 0 turns lasts the whole fight (-1).
@@ -2081,7 +2081,7 @@ impl Fight {
         if monster && d == 0 {
             d = -1;
         }
-        // `Fighter.addBuff`: a listed spell or the effects 606 to 609, 611, 125 and 114 make it debuffable; the effect 293
+        //: a listed spell or the effects 606 to 609, 611, 125 and 114 make it debuffable; the effect 293
         // never is (it wins last); the other effects take the caller's flag, which is false for the losses 101 and 127.
         let debuffable = effect != 293
             && (DEBUFF_SPELLS.contains(&spell)
@@ -2120,7 +2120,7 @@ impl Fight {
     }
 
     /// The turn of `id` ends: its casts lose one turn of wait and those that reach zero or less are forgotten
-    /// (`Fighter.refreshLaunchedSort`).
+    ///.
     fn count_down_launches(&mut self, id: i64) {
         if let Some(f) = self.fighter_mut(id) {
             f.launched.retain_mut(|l| {
@@ -2130,7 +2130,7 @@ impl Fight {
         }
     }
 
-    /// The end of the turn of fighter `id` for the buffs (`Fighter.refreshEndTurnBuff`): the shield buffs it cast, on
+    /// The end of the turn of fighter `id` for the buffs: the shield buffs it cast, on
     /// any fighter, lose a turn; then its own buffs that are not shields lose a turn; a buff that reaches 0 turns, or
     /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
     pub fn end_turn_buffs(&mut self, id: i64) {
@@ -2156,8 +2156,8 @@ impl Fight {
         }
     }
 
-    /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it (`getNearestEnnemy(..., true)`):
-    /// the reference walks the fighters of the fight in order and keeps one only when it is strictly nearer, so on a tie
+    /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it:
+    /// the game walks the fighters of the fight in order and keeps one only when it is strictly nearer, so on a tie
     /// the first one in the fight's list wins. IA 1 walks towards it and attacks it (spec 44 §2, phase 3).
     fn nearest_foe(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
@@ -2172,9 +2172,9 @@ impl Fight {
         best.map(|(_, foe)| foe)
     }
 
-    /// The living foes of fighter `id` (`getLowHpEnnemyList`, spec 44 §21 and §56). The reference picks them by life,
-    /// lowest first, the first of the map wins a tie, and returns them in a `HashMap` keyed by id: its callers walk that
-    /// map, so they see the bucket order of Java's map, which [`hash_bucket_order`] reproduces. Our fights have no hidden
+    /// The living foes of fighter `id` (spec 44 §21 and §56). The game picks them by life,
+    /// lowest first, the first of the map wins a tie, and returns them in a hash map keyed by id: its callers walk that
+    /// map, so they see the bucket order of the game's map, which [`hash_bucket_order`] reproduces. Our fights have no hidden
     /// fighters, so that filter is not needed.
     fn foes_low_life_first(&self, id: i64) -> Vec<i64> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
@@ -2196,10 +2196,10 @@ impl Fight {
         hash_bucket_order(&picked).into_iter().map(|k| picked[k]).collect()
     }
 
-    /// The cell next to `start` nearest to `end` (`getNearestCellAroundGA`, spec 44 §43). It tries the eight directions
+    /// The cell next to `start` nearest to `end` (spec 44 §43). It tries the eight directions
     /// a to h in that order and keeps a strictly nearer cell that is walkable in fight, has no living fighter and is not
     /// in `forbidden`; ties keep the first direction. Returns -1 when no neighbour beats `start`.
-    /// Ours: a dead fighter does not block the cell (the reference removes it from the cell).
+    /// Ours: a dead fighter does not block the cell (the game removes it from the cell).
     fn nearest_cell_around_ga(&self, grid: &Grid, start: i32, end: i32, forbidden: &[i32]) -> i32 {
         let mut best = 1000;
         let mut cell_id = start;
@@ -2222,7 +2222,7 @@ impl Fight {
         }
     }
 
-    /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (`getNearestFriendNoInvok`,
+    /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (
     /// spec 44 §13). Ours: a summon is a fighter with a summoner; ties go to the smaller id, as in `nearest_foe`.
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
     fn nearest_friend_no_summon(&self, grid: &Grid, id: i64) -> Option<i64> {
@@ -2235,9 +2235,9 @@ impl Fight {
             .map(|f| f.id)
     }
 
-    /// The living ally nearest to fighter `id` as `getNearestFriend` counts it (spec 44 §41): a summon counts only when
-    /// the fighter itself is a summon. Ours: the reference's hidden-fighter test is skipped, since our fights have no
-    /// hidden fighters; ties keep the first fighter of the list, as the reference's strict `<` does.
+    /// The living ally nearest to fighter `id` as counts it (spec 44 §41): a summon counts only when
+    /// the fighter itself is a summon. Ours: the game's hidden-fighter test is skipped, since our fights have no
+    /// hidden fighters; ties keep the first fighter of the list, as the game's strict `<` does.
     fn nearest_friend(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell, requester_is_summon) = (me.team, me.cell, me.summoner.is_some());
@@ -2256,8 +2256,8 @@ impl Fight {
     }
 
     /// The living enemies of team `team` on the four diagonal neighbours of `cell` (`b`, `d`, `f`, `h`), in that order
-    /// (`PathFinding.getEnemyFighterArround`, spec 44 §75). With `return_null`, None when there is none or when all four
-    /// are foes, as the reference's flag does. Ours: one fighter per cell, and no hidden fighters.
+    /// (spec 44 §75). With `return_null`, None when there is none or when all four
+    /// are foes, as the game's flag does. Ours: one fighter per cell, and no hidden fighters.
     fn enemy_fighter_around(&self, grid: &Grid, cell: i32, team: u8, return_null: bool) -> Option<Vec<i64>> {
         let foes: Vec<i64> = [1u8, 3, 5, 7]
             .into_iter()
@@ -2272,7 +2272,7 @@ impl Fight {
         Some(foes)
     }
 
-    /// `moveautourIfPossible` (spec 44 §76): the monster `id` walks round its target `target`, towards the free cell next
+    /// (spec 44 §76): the monster `id` walks round its target `target`, towards the free cell next
     /// to it that is nearest to the monster. Nothing when it stands next to the target, has no MP, or has no way there.
     /// When no such cell exists, it tries its foes by lowest life and takes the first cell found next to one of them. It
     /// walks the first MP steps of the path, without stopping at the target. Returns whether it walked.
@@ -2306,7 +2306,7 @@ impl Fight {
     }
 
     /// The turn of the Chafer `id` (IA 100, spec 44 §77): its steps while the count lasts and it does not stop. The
-    /// reference builds a new Chafer each turn (), so its flag, target and count start over here.
+    /// The game builds a new Chafer each turn, so its flag, target and count start over here.
     fn chafer_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
         let mut state = ChaferState { flag: 0, target: None, stop: false };
         let mut count = CHAFER_COUNT;
@@ -2320,7 +2320,7 @@ impl Fight {
         }
     }
 
-    /// One step of the Chafer `id` (`Chafer.apply`, spec 44 §77). Without a target it walks away from its foes and keeps
+    /// One step of the Chafer `id` (spec 44 §77). Without a target it walks away from its foes and keeps
     /// its flag. With one, it runs the phase of the flag, then `flag++`. Returns the count the step sets, or None.
     /// `step` and `n` make the draws of the step: the same fight gives the same choices.
     #[allow(clippy::too_many_arguments)]
@@ -2358,7 +2358,7 @@ impl Fight {
         reset
     }
 
-    /// The phase `state.flag` of the Chafer `id` on its `target` (`Chafer.apply`, the `switch`, spec 44 §77). Returns the
+    /// The phase `state.flag` of the Chafer `id` on its `target` (the `switch`, spec 44 §77). Returns the
     /// count the phase sets (4 when it starts over), or None.
     #[allow(clippy::too_many_arguments)]
     fn chafer_phase(
@@ -2377,7 +2377,7 @@ impl Fight {
         let (team, my_cell, spells) = (me.team, me.cell, me.spells.clone());
         match state.flag {
             -1 => {
-                // the buff of itself (`getBuffSpell(F, F)`)
+                // the buff of itself
                 if let Some(spell) = self.get_buff_spell(grid, table, id, id) {
                     self.try_cast_at(grid, table, id, my_cell, spell, n, out);
                 }
@@ -2440,8 +2440,8 @@ impl Fight {
         }
     }
 
-    /// `Function.tryCastSpell` for the monster `id` (spec 44 §77): casts `spell` (spell and level) at `cell` when the monster
-    /// may cast it there now (`may_cast_at`), and returns whether it cast. A failed cast is a cast, as the reference's 0.
+    /// for the monster `id` (spec 44 §77): casts `spell` (spell and level) at `cell` when the monster
+    /// may cast it there now (`may_cast_at`), and returns whether it cast. A failed cast is a cast, as the game's 0.
     #[allow(clippy::too_many_arguments)]
     fn try_cast_at(
         &mut self,
@@ -2515,8 +2515,8 @@ impl Fight {
     }
 
     /// The best heal spell of fighter `me` for a target at `cell`: a spell of type 3 whose effects are all heals (effect
-    /// 108, the reference's `calculInfluenceHeal`), that its AP pays and whose range holds the distance. Its influence is 100 per
-    /// middle value of the heal (ours: the mean of min and max). The first of the best ones wins, as in the reference.
+    /// 108, the game's), that its AP pays and whose range holds the distance. Its influence is 100 per
+    /// middle value of the heal (ours: the mean of min and max). The first of the best ones wins, as in the game.
     fn best_heal(&self, grid: &Grid, table: &SpellTable, me: &Fighter, cell: i32) -> Option<(u32, u8)> {
         let mut best: Option<((u32, u8), i64)> = None;
         for &(spell, level) in &me.spells {
@@ -2537,10 +2537,10 @@ impl Fight {
         best.map(|(s, _)| s)
     }
 
-    /// IA 2 and Lapino, the heal of `HealIfPossible` (spec 44 §15). With `auto_self`, the fighter heals itself when its
+    /// IA 2 and Lapino, the heal rule (spec 44 §15). With `auto_self`, the fighter heals itself when its
     /// life share is under `limit` and under 95 percent. Otherwise it heals the living ally with the lowest share under
     /// `limit` and under 95 that a heal spell reaches (the next one must be lower than the last one chosen, as in the
-    /// reference). Ours: the spell is the best one of `best_heal`. True when it healed (the reference returns 0 then).
+    /// game). Ours: the spell is the best one of `best_heal`. True when it healed (the game returns 0 then).
     #[allow(dead_code, clippy::too_many_arguments)] // the first caller is the Lapino IA (spec 44 §15); the tests use it now
     fn heal_if_possible(
         &mut self,
@@ -2588,7 +2588,7 @@ impl Fight {
         true
     }
 
-    /// The summon of IA 2 and IA 3 (`InvocationFighterMind`, spec 44 §9 and §32, phase 1): while it has room for another
+    /// The summon of IA 2 and IA 3 (spec 44 §9 and §32, phase 1): while it has room for another
     /// summon, it summons with its first summon spell that can be cast on a free cell. The cell is next to the monster
     /// when the spell reaches one cell only, else next to a foe, the foes by path length. True when it acted (a summon, or
     /// a failure that spent the AP). Ours: the cell is drawn among the free ones (spec 44 §37, `summon_items`), and
@@ -2650,11 +2650,11 @@ impl Fight {
         false
     }
 
-    /// The summon list of IA 2 and IA 3 (spec 44 §9 and §37, `InvocationFighterMind`): for each foe in path order, each
+    /// The summon list of IA 2 and IA 3 (spec 44 §9 and §37): for each foe in path order, each
     /// spell with effect 181 that the rules accept from the monster's cell towards the foe. The summon cell is drawn among
     /// the free cells next to the anchor (the monster for a reach of 1 or less, else the foe), and the drawn cell must pass
     /// the reach and the AP; a spell of reach 1 or less goes to the front. Ours: the draw is a seeded pick (same odds as
-    /// the reference's random order of the directions, spec 44 §22).
+    /// the game's random order of the directions, spec 44 §22).
     fn summon_items(&self, grid: &Grid, table: &SpellTable, id: i64, n: u32) -> Vec<(u32, u8, i32)> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
         let (team, my_cell, spells) = (me.team, me.cell, me.spells.clone());
@@ -2712,7 +2712,7 @@ impl Fight {
     }
 
     /// The checks of a teleport of monster `id` to `cell` (spec 44 §70): the reach up to its maximum (the minimum is not
-    /// checked, as in the reference's `getMaxCellForTP`), the sight when the level needs it, the direction rules and the
+    /// checked, as in the game's), the sight when the level needs it, the direction rules and the
     /// launch rules. The landing cell comes from `tp_cell`, so it is within the reach already.
     fn teleport_may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &SpellLevel, cell: i32) -> bool {
         let my_cell = self.cell_of(id);
@@ -2820,10 +2820,10 @@ impl Fight {
     }
 
     /// The cell a teleport of monster `id` on fighter `goal` lands on, with the reach `dist` of the spell (spec 44 §61 and
-    /// §70, `Function.getMaxCellForTP` of the GitHub copy). None when the foe is next to the monster, there is no path or
-    /// no free cell. The path excludes the monster's own cell, so the first `dist` cells are the ones the reference
+    /// §70). None when the foe is next to the monster, there is no path or
+    /// no free cell. The path excludes the monster's own cell, so the first `dist` cells are the ones the game
     /// looks at. The last one without a fighter is the landing cell; a cell whose number equals the foe's fighter id is
-    /// skipped too, as the reference compares `T.getId() == temp.getId()`.
+    /// skipped too, as the game compares.
     fn tp_cell(&self, grid: &Grid, id: i64, goal: i64, dist: i32) -> Option<i32> {
         let (from, target) = (self.cell_of(id), self.cell_of(goal));
         if dist < 1 || grid.distance(from, target) == 1 {
@@ -2850,7 +2850,7 @@ impl Fight {
                 let Some(l) = table.level(spell, level) else { continue };
                 if self.reach_ok(grid, id, my_cell, cell, l) && self.monster_may_launch(id, spell, l, Some(cell)) {
                     let item = Ia1Item::Cast { goal, spell, level };
-                    // a buff of range 0 on the monster itself goes first (the reference adds it to the front)
+                    // a buff of range 0 on the monster itself goes first (the game adds it to the front)
                     if goal == id && l.max_range == 0 {
                         high.insert(0, item);
                     } else {
@@ -2906,7 +2906,7 @@ impl Fight {
         items
     }
 
-    /// The path a walk of monster `id` towards `goal` takes to bring `l` into reach (`moveToAttack` with the walk, spec 44
+    /// The path a walk of monster `id` towards `goal` takes to bring `l` into reach (with the walk, spec 44
     /// §17). None when it has no MP, cannot pay `l`, already reaches `goal` from its cell, stands next to it, or has no path.
     fn cast_path(&self, grid: &Grid, l: &spells::SpellLevel, id: i64, goal: i64) -> Option<Vec<i32>> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
@@ -2954,7 +2954,7 @@ impl Fight {
         }
     }
 
-    /// Repeats the last cast of IA 1 on the same cell (spec 44 §27, "lançamento repetido"). True when the rules accept it,
+    /// Repeats the last cast of IA 1 on the same cell (spec 44 §27, "repeated launch"). True when the rules accept it,
     /// and then it is cast. A spell of 0 AP is never repeated: nothing would stop the repeat (spec 44 §29, choice b).
     fn ia1_repeat(
         &mut self,
@@ -2992,7 +2992,7 @@ impl Fight {
                 let effects = |kind: u32| l.effects.iter().filter(|e| e.id == kind).count();
                 // a line spell and a teleport (spec 44 §60 and §61) only enter when the foe is out of walking reach
                 if effects(LINE_EFFECT) == 1 || effects(spells::TELEPORT_EFFECT) == 1 {
-                    // the reference compares the size of its path minus one with the PM (spec 44 §70)
+                    // the game compares the size of its path minus one with the PM (spec 44 §70)
                     let out_of_reach =
                         self.path_steps(grid, id, goal).is_some_and(|steps| steps.saturating_sub(1) > mp as usize);
                     if !out_of_reach {
@@ -3002,7 +3002,7 @@ impl Fight {
                         let in_line = sight::straight_direction(grid, my_cell, foe).is_some()
                             && grid.distance(my_cell, foe) <= l.max_range;
                         if in_line && self.may_cast_at(grid, id, spell, l, foe) {
-                            // the reference puts a line attack at the front of the list (`addFirst`)
+                            // the game puts a line attack at the front of the list
                             items.insert(0, Ia1Item::Cast { goal, spell, level });
                         }
                     } else if let Some(cell) = self.tp_cell(grid, id, goal, l.max_range) {
@@ -3023,7 +3023,7 @@ impl Fight {
         items
     }
 
-    /// The cell an attack of monster `id` on `goal` is launched at (spec 44 §41, `AttackFighterMind.init`). A range-0
+    /// The cell an attack of monster `id` on `goal` is launched at (spec 44 §41). A range-0
     /// spell on a foe is launched from the monster's own cell, and only when the foe is next to it and the rules accept
     /// the launch from there; otherwise there is no cell. Any other spell, and the monster itself, use the goal's cell.
     fn attack_cell(&self, grid: &Grid, id: i64, goal: i64, spell: u32, l: &SpellLevel) -> Option<i32> {
@@ -3171,7 +3171,7 @@ impl Fight {
         }
     }
 
-    /// The turn of IA 1 (spec 44 §27 and §29): the four phases of the reference, in steps. A step first repeats the saved
+    /// The turn of IA 1 (spec 44 §27 and §29): the four phases of the game, in steps. A step first repeats the saved
     /// cast when the rules accept it (it spends no step); else it runs the phase: 1 buff, 2 attack next to the monster,
     /// 3 walk to the nearest foe. The count is 4 at the start, reset by a cast or a walk (4 after a buff, 3 after an
     /// attack) and taken one by one; the turn ends at zero. Ours: the state lasts this turn only (spec 44 §27, pendência 6),
@@ -3238,15 +3238,15 @@ impl Fight {
 
     /// The turn of monster `id`, by its AI (spec 44): IA 1, 2 and 3 run their phases and then walk into the range of
     /// their damage spell and cast it when they have the AP (`GA300`-like action from the monster, `GA<n>;<spell>`); the
-    /// Lapino runs its own; any other AI number is the reference's blank AI, which does nothing. A monster only hurts
+    /// Lapino runs its own; any other AI number is the game's blank AI, which does nothing. A monster only hurts
     /// with its spells. Then the states and the end of the action sequence.
     fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
         let ia = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ia);
         out.push(ServerMessage::ActionStarted(id));
-        // a monster whose AI is not one of the ported ones plays the reference's blank AI: it does nothing and its turn
-        // ends (`IAHandler.select` gives `Blank` to the AI numbers it does not know; `Blank.apply` ends the turn)
-        // a clone has no monster grade in the reference, so `IAHandler.select` gives it the `Blocker` whatever its IA
+        // a monster whose AI is not one of the ported ones plays the game's blank AI: it does nothing and its turn
+        // ends (gives `Blank` to the AI numbers it does not know; ends the turn)
+        // a clone has no monster grade in the game, so gives it the `Blocker` whatever its IA
         // number (spec 44 §81)
         let clone = self.fighters.iter().any(|f| f.id == id && f.clone);
         match ia {
@@ -3287,8 +3287,8 @@ impl Fight {
     }
 
     /// The turn of a clone `id` (`Blocker`, spec 44 §81): it walks next to its nearest foe, or round it while it has the
-    /// move points (the count is 4 again each time it walks round), and never casts, as the reference's `getMob()` is
-    /// null for a clone. The phase starts at 0 each turn, as the reference builds a new IA each turn. Ours: no time delays.
+    /// move points (the count is 4 again each time it walks round), and never casts, as the game's is
+    /// null for a clone. The phase starts at 0 each turn, as the game builds a new IA each turn. Ours: no time delays.
     fn blocker_turn(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
         let mut count = BLOCKER_STEPS;
         let mut flag: i32 = 0;
@@ -3305,7 +3305,7 @@ impl Fight {
     }
 
     /// The turn of the Lapino `id` (IA 102, spec 44 §18): up to [`LAPINO_STEPS`] steps of its state machine. A step that
-    /// acts sets the count again (3 or 4), as the reference's `count`. Its state stays on the fighter from turn to turn.
+    /// acts sets the count again (3 or 4), as the game's `count`. Its state stays on the fighter from turn to turn.
     /// Ours: no time delays, and every turn starts with [`LAPINO_STEPS`].
     fn lapino_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
         let mut count = LAPINO_STEPS;
@@ -3317,7 +3317,7 @@ impl Fight {
         }
     }
 
-    /// One step of the Lapino `id` (`Lapino.apply`, spec 44 §18). Without a friend it walks away from its foes and keeps
+    /// One step of the Lapino `id` (spec 44 §18). Without a friend it walks away from its foes and keeps
     /// its phase. With a friend it runs the phase: 0 buffs the friend, 1 and 2 heal, 3 walks away. Returns the count
     /// the step sets, or `None` when it keeps the count.
     fn lapino_step(
@@ -3377,7 +3377,7 @@ impl Fight {
             }
             _ => {}
         }
-        // The reference adds one to the phase after every step that has a friend (a buff that walked goes -1 to 0).
+        // The game adds one to the phase after every step that has a friend (a buff that walked goes -1 to 0).
         flag = flag.wrapping_add(1);
         if let Some(f) = self.fighter_mut(id) {
             f.ia_state = IaState { flag, stop: state.stop || stop };
@@ -3386,10 +3386,10 @@ impl Fight {
     }
 
     /// The buff the Lapino `id` gives its ally `friend` (spec 44 §38 and §65): among the buff levels of its spells, the one
-    /// of the highest influence (`getBestBuffSpell`: it starts at -1500000 and the first of the best wins). No filter on
-    /// the AP, the reach or a buff the ally already carries: the reference does not check them here, and the step
+    /// of the highest influence (it starts at -1500000 and the first of the best wins). No filter on
+    /// the AP, the reach or a buff the ally already carries: the game does not check them here, and the step
     /// checks the cast after the choice, so a best buff that does not fit gives no cast and no other buff.
-    /// Ours: the spell order of the monster (the reference's map order is not read).
+    /// Ours: the spell order of the monster (the game's map order is not read).
     fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let same_team = self.fighters.iter().find(|f| f.id == friend).is_some_and(|f| f.team == me.team);
@@ -3410,7 +3410,7 @@ impl Fight {
         best
     }
 
-    /// `getBuffSpell`, the monster branch (spec 44 §50): the type 1 spell of `id` with the most influence on `target`, among
+    ///, the monster branch (spec 44 §50): the type 1 spell of `id` with the most influence on `target`, among
     /// those that may be cast at the target's cell now. Strict `>` from -1 500 000: a negative influence can still be chosen,
     /// and the first of equal ones wins. The collector branch is not ported.
     fn get_buff_spell(&self, grid: &Grid, table: &SpellTable, id: i64, target: i64) -> Option<(u32, u8)> {
@@ -3433,10 +3433,10 @@ impl Fight {
         best
     }
 
-    /// `getBestSpellForTargetDopeul`, the damage branch (spec 44 §50): the damage spell (type 0) of `id` to cast at `cell`
-    /// with the best influence, plus up to two more damage spells that fit in the monster's AP. Copies the reference's three
+    ///, the damage branch (spec 44 §50): the damage spell (type 0) of `id` to cast at `cell`
+    /// with the best influence, plus up to two more damage spells that fit in the monster's AP. Copies the game's three
     /// loops, including its quirk: the result is always the spell of the outer loop that set the best value, not the spell
-    /// of the combination. The AP is the fighter's `max_ap` (the reference uses the model's AP; spec 44 §50).
+    /// of the combination. The AP is the fighter's `max_ap` (the game uses the model's AP; spec 44 §50).
     fn best_spell_for_target(
         &self,
         grid: &Grid,
@@ -3500,10 +3500,10 @@ impl Fight {
             .is_some_and(|me| me.ap >= l.ap && self.reach_ok(grid, id, me.cell, cell, l))
     }
 
-    /// Walks monster `id` towards fighter `goal` until its spell `spell` reaches the goal (`moveToAttack` with
-    /// `doneMove`, spec 44 §17). Nothing when it has no MP, cannot pay the spell, already reaches the goal from its cell,
+    /// Walks monster `id` towards fighter `goal` until its spell `spell` reaches the goal (with
+    ///, spec 44 §17). Nothing when it has no MP, cannot pay the spell, already reaches the goal from its cell,
     /// stands next to the goal, or has no way there. Otherwise it walks the shortest path, cut at the first cell where
-    /// the spell reaches or at its MP. Ours: the reach has no line of sight, and `canLaunchSpell` is the AP test.
+    /// the spell reaches or at its MP. Ours: the reach has no line of sight, and is the AP test.
     /// Returns whether it walked.
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §17); the tests use it now
     fn move_to_cast(
@@ -3520,7 +3520,7 @@ impl Fight {
         let (mp, ap) = (me.mp as usize, me.ap);
         let target = self.cell_of(goal);
         let reaches = |c: i32| l.ap <= ap && self.reach_ok(grid, id, c, target, l);
-        // The reference stops on the first cell where the spell reaches, inside the MP; else on the last cell the MP covers.
+        // The game stops on the first cell where the spell reaches, inside the MP; else on the last cell the MP covers.
         let mut last = path.len().min(mp);
         if let Some(i) = path.iter().take(mp).position(|&c| reaches(c)) {
             last = i + 1;
@@ -3529,8 +3529,8 @@ impl Fight {
     }
 
     /// The fighter `id` walks on its MP along the shortest path to `goal` and stops on the first cell next to it
-    /// (`moveNearIfPossible`, spec 44 §20). Nothing happens when it already stands next to `goal`, has no MP, or has no
-    /// path. The reference also computes a cell around the goal, but never uses it, so it is not ported. Ours: the
+    /// (spec 44 §20). Nothing happens when it already stands next to `goal`, has no MP, or has no
+    /// path. The game also computes a cell around the goal, but never uses it, so it is not ported. Ours: the
     /// other living fighters are obstacles and the goal's own cell stays free for the path.
     fn move_near(&mut self, grid: &Grid, id: i64, goal: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
@@ -3551,7 +3551,7 @@ impl Fight {
         self.walk_steps(grid, id, n, out, steps)
     }
 
-    /// The cells the fighter `id` walks on its MP to get away from its foes (`moveFarIfPossible`, spec 44 §14). Each
+    /// The cells the fighter `id` walks on its MP to get away from its foes (spec 44 §14). Each
     /// step takes the diagonal neighbour that leaves the most of the ten nearest foes farther away than the fighter
     /// stands now; no such neighbour, no step. The walk goes along the shortest path to the last cell chosen, cut at
     /// the MP. Ours: the diagonals are the odd directions of `Grid::neighbor` in fight, and the border check is the
@@ -3598,14 +3598,14 @@ impl Fight {
     }
 }
 
-/// The middle value of a jet, `Formulas.getMiddleJet` (spec 44 §38): `(1 + faces) / 2 * count + add`. Zero when the jet
-/// does not read (the reference's `catch`). Ours: the jet is the dice of the effect in `feiticos.txt`.
+/// The middle value of a jet, (spec 44 §38): `(1 + faces) / 2 * count + add`. Zero when the jet
+/// does not read (the game's `catch`). Ours: the jet is the dice of the effect in `feiticos.txt`.
 fn middle_jet(e: &spells::Effect) -> i64 {
     e.dice.as_ref().map_or(0, |d| (1 + d.faces) / 2 * d.count + d.add)
 }
 
-/// The influence of one effect for `calculInfluence` (spec 44 §38, the reference's table). Effect 265 falls through to
-/// 765 in the reference, so it is -1000 as 765 is.
+/// The influence of one effect for (spec 44 §38, the game's table). Effect 265 falls through to
+/// 765 in the game, so it is -1000 as 765 is.
 fn effect_influence(e: &spells::Effect) -> i64 {
     let mid = middle_jet(e);
     match e.id {
@@ -3632,14 +3632,14 @@ fn effect_influence(e: &spells::Effect) -> i64 {
     }
 }
 
-/// `calculInfluence` (spec 44 §38): the sum of the effects' influence, taken away when the caster and the target share a
+/// (spec 44 §38): the sum of the effects' influence, taken away when the caster and the target share a
 /// team and added otherwise.
 fn buff_influence(effects: &[spells::Effect], same_team: bool) -> i64 {
     effects.iter().map(|e| if same_team { -effect_influence(e) } else { effect_influence(e) }).sum()
 }
 
-/// The influence of a spell as a heal (`calculInfluenceHeal`, spec 44 §15): 100 per middle value of each effect, and
-/// zero when the spell has any effect that is not a heal (the reference counts only pure heals). Ours: the mean of
+/// The influence of a spell as a heal (spec 44 §15): 100 per middle value of each effect, and
+/// zero when the spell has any effect that is not a heal (the game counts only pure heals). Ours: the mean of
 /// `min` and `max` is the middle value.
 fn heal_influence(effects: &[spells::Effect]) -> i64 {
     if effects.is_empty() || effects.iter().any(|e| e.id != spells::HEAL_EFFECT) {
@@ -3648,13 +3648,13 @@ fn heal_influence(effects: &[spells::Effect]) -> i64 {
     effects.iter().map(|e| 100 * (e.min + e.max) / 2).sum()
 }
 
-/// The maximum of a jet: `count` times `faces`, plus `add` (`Formulas.getMaxJet`, spec 44 §48). Zero without a jet.
+/// The maximum of a jet: `count` times `faces`, plus `add` (spec 44 §48). Zero without a jet.
 fn max_jet(e: &spells::Effect) -> i64 {
     e.dice.as_ref().map_or(0, |d| d.count * d.faces + d.add)
 }
 
-/// `getInfluence` of the reference (spec 44 §46 and §48): the damage influence of a spell, summed over its effects. Not
-/// the table of `calculInfluence` (`effect_influence`). Only the effects' jets count; no fight is passed.
+/// of the game (spec 44 §46 and §48): the damage influence of a spell, summed over its effects. Not
+/// the table of (`effect_influence`). Only the effects' jets count; no fight is passed.
 fn get_influence(effects: &[spells::Effect]) -> i64 {
     effects
         .iter()
@@ -3668,7 +3668,7 @@ fn get_influence(effects: &[spells::Effect]) -> i64 {
         .sum()
 }
 
-/// Most fighters of a team, and most characters of a group that shares a fight (the reference caps the share at 8).
+/// Most fighters of a team, and most characters of a group that shares a fight (the game caps the share at 8).
 pub const TEAM_MAX: usize = 8;
 
 /// Why a character cannot join a fight that is already on (`GA903`).
@@ -3711,9 +3711,9 @@ pub fn turn_order(heroes: &[(i64, i64)], monsters: &[(i64, i64)]) -> Vec<i64> {
 }
 
 /// Experience of each winner of a group fight, in the order of `winners` (their levels). A reading of
-/// `FormuleOfficiel.getXp` of the reference (read only, our own words): each winner gets
+/// of the game (read only, our own words): each winner gets
 /// `(1 + wisdom/100) * (1 + rapport) * group_factor * group_xp / n`, where wisdom = level / 2 (no wisdom stat yet), the
-/// bonus of the reference is 1 (our value), and `n` is the number of winners (at most `TEAM_MAX`). The rapport is 0.6 for
+/// bonus of the game is 1 (our value), and `n` is the number of winners (at most `TEAM_MAX`). The rapport is 0.6 for
 /// a single winner; otherwise the ratio of the levels of the losers to the levels of the winners: 1 when it is within
 /// 0.9 to 1.1, its inverse when it is above 1, at least 0.01. No losers' levels (or no winner level) gives nothing.
 /// `group_factor` is the same factor of `Fight::gain` (the monsters' level spread).
@@ -4116,7 +4116,7 @@ mod tests {
     }
 
     #[test]
-    fn the_influence_of_a_buff_follows_the_reference_table_and_the_middle_jet() {
+    fn the_influence_of_a_buff_follows_the_game_table_and_the_middle_jet() {
         // spec 44 §38: 96 gives 100 times the middle of its jet, taken away for the caster's own team
         let dice = |text: &str| spells::Effect { dice: spells::Dice::parse(text), ..spells::Effect::new(96, 1, 1) };
         assert_eq!(middle_jet(&dice("2d6+1")), 7, "(1 + 6) / 2 * 2 + 1");
@@ -4130,7 +4130,7 @@ mod tests {
     }
 
     #[test]
-    fn get_influence_follows_the_reference_damage_table_by_jet() {
+    fn get_influence_follows_the_game_damage_table_by_jet() {
         // spec 44 §48: 91 to 100 give 500 times the middle, 101 gives 1000 times the maximum, 168 gives 1500 times the
         // maximum, 950 is fixed at 2500, anything else is the middle of its jet
         let jet =
@@ -4166,7 +4166,7 @@ mod tests {
     #[test]
     fn the_lapino_does_not_fall_back_to_a_cheaper_buff_when_the_best_one_does_not_fit() {
         // spec 44 §65: 40 (effect 96, -100 to an ally of its team) is the best but costs 6 AP; 41 (effect 132) costs 2
-        // and would fit. The reference chooses 40 and then casts nothing this step.
+        // and would fit. The game chooses 40 and then casts nothing this step.
         let table = SpellTable::parse("40:1:6:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
             .unwrap()
             .with_types("40:1\n41:1\n")
@@ -4186,7 +4186,7 @@ mod tests {
 
     #[test]
     fn the_lapino_chooses_the_best_buff_even_when_the_ally_already_carries_it() {
-        // spec 44 §65: the reference does not check a buff the ally carries, so the choice is the same
+        // spec 44 §65: the game does not check a buff the ally carries, so the choice is the same
         let table = SpellTable::parse("40:1:2:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
             .unwrap()
             .with_types("40:1\n41:1\n")
@@ -4742,7 +4742,7 @@ mod tests {
 
     #[test]
     fn ia_1_repeats_a_zero_ap_buff_until_the_loop_guard_stops_it() {
-        // Ours: the reference repeats a cast without spending a count, so a spell that costs no AP and has no other
+        // Ours: the game repeats a cast without spending a count, so a spell that costs no AP and has no other
         // limit repeats; only the loop guard IA1_STEP_CAP ends the turn (spec 44 §29, choice c).
         let (g, mut fight) = started();
         buffing_monster(&mut fight, 1);
@@ -4762,7 +4762,7 @@ mod tests {
         assert!(text.contains("kind: 300, fields: [\"-2000\""), "the monster casts its buff (GA300): {text}");
         assert!(text.contains("kind: 118"), "the buff effect is applied");
         assert!(text.contains("\"-2000,-2\""), "2 AP paid");
-        // the reference does not filter a buff the fighter carries (spec 44 §29, choice e, removed): the buff is cast
+        // the game does not filter a buff the fighter carries (spec 44 §29, choice e, removed): the buff is cast
         // again while the AP pays, 6 AP at 2 each
         let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
         assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 3);
@@ -4997,7 +4997,7 @@ mod tests {
 
     #[test]
     fn ia_2_and_ia_3_heal_a_hurt_ally_in_phase_4() {
-        // spec 44 §35 (phase 4, the reference's HealFighterMind): the ally next to the monster is healed by 10
+        // spec 44 §35 (phase 4, the game's HealFighterMind): the ally next to the monster is healed by 10
         let table = SpellTable::parse("12:1:2:1:3:0:108,10,10,0,100,0d0+0\n").unwrap().with_types("12:3\n").unwrap();
         let run = |ia: u8| {
             let (g, mut fight) = started();
@@ -5214,7 +5214,7 @@ mod tests {
         let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
         f.ia = ia;
         f.spells = vec![(9, 1)];
-        // a grade that may have one summon (its effect 182, from `statsInfos`)
+        // a grade that may have one summon (its effect 182, from)
         f.stats.add(182, 1);
         let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
         fight.summon_sheets = sheets;
@@ -5391,7 +5391,7 @@ mod tests {
 
     #[test]
     fn a_monster_too_close_for_its_spell_does_not_step_back_yet() {
-        // spec 44 §32: the step back of the old chain is not in the reference's read, so IA 2 leaves it out
+        // spec 44 §32: the step back of the old chain is not in the game's read, so IA 2 leaves it out
         let g = grid();
         // Spell 7 has a minimum range of 2: from the character's neighbour the monster must step back first.
         let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n").unwrap().with_types("7:0\n").unwrap();
@@ -5417,7 +5417,7 @@ mod tests {
 
     #[test]
     fn a_monster_without_a_damage_spell_does_not_hurt() {
-        // the reference has no hit without a spell
+        // the game has no hit without a spell
         let g = grid();
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
         fight.set_ready(1, true);
@@ -5430,7 +5430,7 @@ mod tests {
 
     #[test]
     fn a_monster_of_an_ai_not_ported_does_nothing_in_its_turn() {
-        // the reference's blank AI: the turn ends at once, even with a spell that reaches
+        // the game's blank AI: the turn ends at once, even with a spell that reaches
         let g = grid();
         let table = SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap();
         let mut members = members();
@@ -5452,9 +5452,9 @@ mod tests {
     fn a_fight_is_found_by_its_id_from_another_connection() {
         let registry = std::sync::Mutex::new(crate::fights::Fights::default());
         let (_grid, fight) = started();
-        // the connection of the character creates the fight in the registry ...
+        // the connection of the character creates the fight in the registry...
         let id = registry.lock().unwrap().create(fight);
-        // ... and another connection finds it by its id
+        //... and another connection finds it by its id
         let found = registry.lock().unwrap().get(id).map(|f| (f.heroes.clone(), f.started));
         assert_eq!(found, Some((vec![1], true)));
         // the messages of the fight reach the character through its connection, by character id
@@ -5591,7 +5591,7 @@ mod tests {
         let out = fight.cast(1, &g, 7, c1, &table, &known);
         assert_eq!(life_of(&fight, MONSTER), 40);
         assert_eq!(life_of(&fight, 1), 35);
-        // the damage is sent first, then the heal, as an action of the target (the reference's order)
+        // the damage is sent first, then the heal, as an action of the target (the game's order)
         let hit = game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 });
         let heal = game(Some(1), FightAction::Life { source: MONSTER, target: 1, delta: 5 });
         let at = out.iter().position(|m| *m == hit).expect("the damage is sent");
@@ -5960,7 +5960,7 @@ mod tests {
 
     #[test]
     fn a_clone_does_not_count_in_the_limit_of_effect_181() {
-        // the character may have one summon of 181; its clone does not take that place (no `modNbrInvoc` at 180).
+        // the character may have one summon of 181; its clone does not take that place (no at 180).
         // The effect is given directly, so that the roll of a spell does not decide the test.
         let effect = Effect {
             id: 181,
@@ -6074,7 +6074,7 @@ mod tests {
 
     #[test]
     fn a_critical_rate_of_one_is_raised_to_two_on_a_cast() {
-        // the reference's spell path has no test below 2 before the bonus; the raise to 2 gives half of the casts
+        // the game's spell path has no test below 2 before the bonus; the raise to 2 gives half of the casts
         let (g, mut fight) = started();
         let c1 = next_to(&g, fight.cell_of(1));
         set_cell(&mut fight, MONSTER, c1);
@@ -6092,8 +6092,8 @@ mod tests {
 
     #[test]
     fn the_target_dodge_with_wisdom_lowers_the_points_taken() {
-        // the target's AP dodge is 0 in its sheet and 40 of wisdom (10 of dodge through `getEffect`): the chance to
-        // lose a point is 5 percent, not the 50 of a raw dodge of 0 (`points_lost` reads both dodges with `getEffect`)
+        // the target's AP dodge is 0 in its sheet and 40 of wisdom (10 of dodge through): the chance to
+        // lose a point is 5 percent, not the 50 of a raw dodge of 0 (`points_lost` reads both dodges with)
         let (_g, mut fight) = started();
         fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats.add(124, 40);
         let taken = (0..2000u64).filter(|s| fight.points_taken(1, MONSTER, 3, false, *s) > 0).count();
@@ -6105,8 +6105,8 @@ mod tests {
 
     #[test]
     fn the_chance_to_lose_a_point_uses_the_total_points_not_the_ones_left() {
-        // the target has its full total of 6 AP and MP but 1 left this turn: the reference reads `getPa()` and
-        // `getPm()` (base plus buffs), so a point is lost about half the time with equal dodges (`pts / max` is 1)
+        // the target has its full total of 6 AP and MP but 1 left this turn: the game reads and
+        // (base plus buffs), so a point is lost about half the time with equal dodges (`pts / max` is 1)
         for mp in [false, true] {
             let (_g, mut fight) = started();
             let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
@@ -6188,7 +6188,7 @@ mod tests {
 
     #[test]
     fn an_ap_steal_gives_the_target_a_buff_of_the_points_and_the_caster_its_points_now() {
-        // the reference: the target's loss is a buff of 101 (it leaves at the target's next turn), the caster gets the
+        // the game: the target's loss is a buff of 101 (it leaves at the target's next turn), the caster gets the
         // points at once (it is its turn) and a buff of 111 with 0 turns stored as 1
         let table = SpellTable::parse("7:1:2:1:1:0:84,3,3\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
@@ -6255,7 +6255,7 @@ mod tests {
     }
 
     #[test]
-    fn a_steal_that_takes_points_writes_the_reference_messages_for_both_fighters() {
+    fn a_steal_that_takes_points_writes_the_game_messages_for_both_fighters() {
         let (_g, mut fight) = started();
         for mp in [false, true] {
             let seed =
@@ -6271,7 +6271,7 @@ mod tests {
                 "no points leave the target now"
             );
             // the spell 7 is one of the spells of the list 1, 4, 5, 6, 7, 14, 18, 20: cast on someone else, the buff
-            // gets one turn more when stored (`addBuff`), and the GIE announces one turn less
+            // gets one turn more when stored, and the GIE announces one turn less
             assert!(mp_buffs_effect(&fight, MONSTER, loss_kind).is_some_and(|b| b.1 == lost && b.2 == 3));
             assert!(out.contains(&ServerMessage::FightBuff(BuffPacket {
                 effect: loss_kind as i32,
@@ -6318,7 +6318,7 @@ mod tests {
         let buffs = mp_buffs(&fight, MONSTER);
         let taken = buffs.first().map_or(0, |b| b.1);
         assert!((0..=2).contains(&taken));
-        assert_eq!(mp_of(&fight, MONSTER), 3, "the MP of the reference is not taken at once by 127");
+        assert_eq!(mp_of(&fight, MONSTER), 3, "the MP of the game is not taken at once by 127");
         if taken > 0 {
             assert_eq!(buffs, vec![(127, taken, 1)]);
             assert_eq!(fight.buff_points(MONSTER, true), -taken);
@@ -6375,7 +6375,7 @@ mod tests {
         assert_eq!(ap_of(&fight, 1), 6 - 2);
         if lost > 0 {
             assert_eq!(buffs[0].effect, 101);
-            assert_eq!(buffs[0].turns, -1, "a 0-turn loss of a monster lasts the fight (the reference)");
+            assert_eq!(buffs[0].turns, -1, "a 0-turn loss of a monster lasts the fight (the game)");
             assert!(out.contains(&game(
                 Some(1),
                 FightAction::Points { kind: 101, actor: MONSTER, target: MONSTER, delta: -lost, turns: None }
@@ -6399,7 +6399,7 @@ mod tests {
 
     #[test]
     fn an_mp_gain_on_an_ally_is_only_a_buff_and_does_not_raise_its_mp_at_once() {
-        // spec 44 §67: the reference raises the MP of the turn only when the target is the caster
+        // spec 44 §67: the game raises the MP of the turn only when the target is the caster
         let (_g, mut fight) = started();
         let before = mp_of(&fight, MONSTER);
         fight.gain_mp(1, MONSTER, 2, 3, 7, 1);
@@ -6456,7 +6456,7 @@ mod tests {
 
     #[test]
     fn a_push_toward_a_cell_off_the_diagonal_lines_does_not_move_the_target() {
-        // spec 44 §66: a push toward a cell off the caster's diagonal lines has no direction in the reference
+        // spec 44 §66: a push toward a cell off the caster's diagonal lines has no direction in the game
         let table = SpellTable::parse("7:1:2:1:2:0:5,1,1\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
@@ -6498,7 +6498,7 @@ mod tests {
         assert!(out
             .contains(&game(Some(1), FightAction::Displace { kind: 4, actor: 1, target: 1, cell: CellId(c2 as u16) })));
 
-        // a teleport mixed with a hit is not refused (the reference has no such rule): the caster moves, the hit lands on
+        // a teleport mixed with a hit is not refused (the game has no such rule): the caster moves, the hit lands on
         // the cell (target 0: nobody there, so nothing is hit)
         let mixed = SpellTable::parse("7:1:2:1:3:0:4,1,1|96,1,1\n").unwrap();
         let (g, mut fight) = started();
@@ -6667,7 +6667,7 @@ mod tests {
     }
 
     #[test]
-    fn the_debuffable_flag_follows_the_reference_add_buff_rules() {
+    fn the_debuffable_flag_follows_the_game_add_buff_rules() {
         let (_g, mut fight) = started();
         // a listed spell makes any effect debuffable
         assert!(fight.add_buff(1, 1, 126, 5, 2, 115).debuffable);
@@ -6798,7 +6798,7 @@ mod tests {
             over_time: None,
             on_hit: None,
         };
-        // the body as the reference writes it: each field followed by its `;`
+        // the body as the game writes it: each field followed by its `;`
         let body = |b: &Buff, spell: u32, line: Option<&Effect>| -> String {
             gie_fields(b, spell, line).iter().map(|f| format!("{f};")).collect()
         };
@@ -6824,7 +6824,7 @@ mod tests {
     #[test]
     fn a_chatiment_put_on_a_fighter_adds_its_characteristic_when_the_fighter_takes_damage() {
         // the effect 606 (characteristic 118, dice 1d1+5) then a damage of 10 in one cast: the target takes the 10 and
-        // gets 118 at 6 for the rest of the fight, announced before its life is taken (the reference's order)
+        // gets 118 at 6 for the rest of the fight, announced before its life is taken (the game's order)
         let table = SpellTable::parse("7:1:2:1:1:0:606,118,0,3,0,1d1+5|96,10,10\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
         let (g, mut fight) = started();
@@ -7109,13 +7109,13 @@ mod tests {
         let foes = fight.foes_low_life_first(FIRST_MONSTER_ID);
         assert!(foes.contains(&1), "the character is a foe of the monster");
         assert!(!foes.contains(&FIRST_MONSTER_ID));
-        // the order of the list is the map order of the reference, checked in the test of section 56 below
+        // the order of the list is the map order of the game, checked in the test of section 56 below
         set_life(&mut fight, 1, 0);
         assert!(!fight.foes_low_life_first(FIRST_MONSTER_ID).contains(&1));
     }
 
     #[test]
-    fn java_map_order_walks_the_buckets_then_the_insertion_order() {
+    fn hash_bucket_order_walks_the_buckets_then_the_insertion_order() {
         // -2000 is in bucket 15 and -2001 in bucket 0 of a 16-bucket table, whatever the insertion order
         assert_eq!(hash_bucket_order(&[-2000, -2001]), vec![1, 0]);
         assert_eq!(hash_bucket_order(&[-2001, -2000]), vec![0, 1]);
@@ -7132,7 +7132,7 @@ mod tests {
     }
 
     #[test]
-    fn the_low_life_helper_picks_by_life_and_returns_the_map_order_of_the_reference() {
+    fn the_low_life_helper_picks_by_life_and_returns_the_map_order_of_the_game() {
         let (_g, mut fight) = started();
         // the two monsters are the foes of the character: MONSTER (-2000) at 10 life, the ally (-2001) at 30
         let ally = FIRST_MONSTER_ID - 1;
@@ -7359,7 +7359,7 @@ mod tests {
     #[test]
     fn the_teleport_landing_is_the_last_free_cell_among_the_first_reach_cells() {
         // the monster is three cells from the hero and the reach is two: the path's first two cells are the ones looked at,
-        // so the landing is the cell next to the hero, not the first cell (spec 44 §70, `getMaxCellForTP` with `a < dist`)
+        // so the landing is the cell next to the hero, not the first cell (spec 44 §70, with `a < dist`)
         let (g, mut fight, _table) = spell_fight(9, "9:1:3:0:2:0:4,1,1\n", None);
         set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
         assert_eq!(fight.tp_cell(&g, MONSTER, 1, 2), Some(along(&g, 200, 3, 1)));
@@ -7367,7 +7367,7 @@ mod tests {
 
     #[test]
     fn a_line_spell_is_not_listed_when_the_monster_can_walk_next_to_the_foe() {
-        // two cells from the hero, path of two steps and PM 1: the reference's `size() - 1` is 1, not above the PM (spec 44 §70)
+        // two cells from the hero, path of two steps and PM 1: the game's is 1, not above the PM (spec 44 §70)
         let (g, mut fight, table) = spell_fight(8, "8:1:3:1:3:0:6,1,1\n", None);
         set_cell(&mut fight, MONSTER, along(&g, 200, 3, 2));
         set_mp_ap(&mut fight, MONSTER, 1, 6);
@@ -7419,7 +7419,7 @@ mod tests {
     }
 
     #[test]
-    fn get_influence_counts_each_branch_of_the_reference() {
+    fn get_influence_counts_each_branch_of_the_game() {
         // the jet 2d5+1 has a middle of 7 ((1 + 5) / 2 * 2 + 1) and a maximum of 11 (2 * 5 + 1)
         assert_eq!(influence_of("91,4,4,0,100,2d5+1"), 500 * 7, "91 to 100: 500 times the middle");
         assert_eq!(influence_of("101,4,4,0,100,2d5+1"), 1000 * 11, "101: 1000 times the maximum");
@@ -7457,7 +7457,7 @@ mod tests {
     }
 
     #[test]
-    fn best_spell_for_target_keeps_the_outer_spell_of_a_pair_as_the_reference_does() {
+    fn best_spell_for_target_keeps_the_outer_spell_of_a_pair_as_the_game_does() {
         let (g, mut fight) = started();
         // 91 gives 500 times the middle: "1d4+0" has a middle of 2 (1000, spell 8), "2d5+1" a middle of 7 (3500, spell 7)
         let table = SpellTable::parse(
@@ -7473,7 +7473,7 @@ mod tests {
         assert_eq!(best(&[(7, 1)]), Some((7, 1)), "one spell: that spell");
         assert_eq!(best(&[(9, 1)]), None, "no influence: no spell");
         // 8 then 7 is the best pair (1000 + 3500 in 6 AP), but the outer spell of the first pair that sets the maximum is 8
-        assert_eq!(best(&[(8, 1), (7, 1)]), Some((8, 1)), "the reference returns the outer spell of the pair");
+        assert_eq!(best(&[(8, 1), (7, 1)]), Some((8, 1)), "the game returns the outer spell of the pair");
     }
 
     #[test]
@@ -7708,7 +7708,7 @@ mod tests {
     }
 }
 
-/// A monster's fighter line, `MobFighter.getGMPacketParts` without `GM|`: cell, 1, 0, id, monster, -2, figure^size,
+/// A monster's fighter line, without `GM|`: cell, 1, 0, id, monster, -2, figure^size,
 /// grade, colours, `0,0,0,0`, life, PA, PM, team (the layout is ours, not checked against the client).
 fn monster_line(f: &Fighter, look: &Look) -> String {
     [

@@ -1,7 +1,7 @@
 # 29 — Criação na bancada (ofícios, terceira parte)
 
 Fazer um item numa bancada com uma habilidade de criação: abrir, pôr ingredientes, pedir, receber. Escrito a partir
-do comportamento do servidor de referência e dos dados do idioma. Mensagens em `retro-protocol`
+do comportamento do servidor real e dos dados do idioma. Mensagens em `retro-protocol`
 (`inventory::CraftResult`, `EXCHANGE_CRAFT`), estado em `retro_game::state` (`craft`), painel em
 `retro_game::character` (`craft_rows`, `recipe_for`), receitas em `retro_data::typed_lang` (`recipes`,
 `Skill::craftable`).

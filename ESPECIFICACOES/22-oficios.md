@@ -1,7 +1,7 @@
 # 22 — Ofícios (C20, sexta parte)
 
 Os ofícios do personagem: quais tem, em que nível, e o que cada um sabe fazer. Escrito a partir do comportamento do
-servidor de referência e dos idiomas `jobs`, `skills` e `crafts`. Mensagens em `retro-protocol` (`inventory`:
+servidor real e dos idiomas `jobs`, `skills` e `crafts`. Mensagens em `retro-protocol` (`inventory`:
 `JobSkills`, `JobSkill`, `JobProgress`), estado em `retro_game::state` (`jobs`), painel em `retro_game::character`.
 
 ## 1. Mensagens
@@ -41,4 +41,4 @@ tem e a chance.
 - A tela de criação com os espaços de ingrediente e a receita (`crafts`), e as trocas de ateliê.
 - Os ofícios nos espaços da janela de atributos, com os ícones, e o painel do ofício pelo molde.
 - Esquecer ofício (`JR`), opções de ateliê (`JO`), livro de artesãos.
-- Provado contra o servidor falso (um ofício com duas habilidades); contra o the reference, não.
+- Provado contra o servidor falso (um ofício com duas habilidades); contra o servidor real, não.

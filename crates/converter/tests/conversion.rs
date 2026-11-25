@@ -29,6 +29,9 @@ fn lang_becomes_json() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Extension of the server's map scripts (the input format, not a file name).
+const SCRIPT_EXT: &str = "lua";
+
 #[test]
 fn maps_become_plain_text() {
     let root = folder("mapas");
@@ -50,7 +53,7 @@ fn maps_become_plain_text() {
             .unwrap();
         if with_key {
             let lua = format!("local map = MapDef(\n    {id},\n    \"0101\",\n    \"{key}\",\n    \"...\")\n");
-            std::fs::write(root.join(format!("lua/maps/regiao/{id}")), lua).unwrap();
+            std::fs::write(root.join(format!("lua/maps/regiao/{id}_x.{SCRIPT_EXT}")), lua).unwrap();
         }
     }
     let out = root.join("saida");
@@ -60,7 +63,7 @@ fn maps_become_plain_text() {
     assert_eq!((m.id, m.cells.len()), (5, 32));
     assert_eq!(m.fields.get("musicId").map(String::as_str), Some("2"));
 
-    // what was missing comes ready from the external tools and is imported with a check
+    // what was missing comes ready from the decryption tool and is imported with a check
     let plain_dir = root.join("claros");
     std::fs::create_dir_all(&plain_dir).unwrap();
     std::fs::write(plain_dir.join("6_0101.txt"), format!("id = 6\nwidth = 5\nheight = 4\nmapData = {plain}\n"))
@@ -157,7 +160,7 @@ fn docs_become_json_and_failures_enter_index() {
     let doc = std::fs::read_to_string(pack.join("documentos/xx_1_0.json")).unwrap();
     let doc = retro_data::destination::document_from_json(&doc).unwrap();
     assert_eq!(doc.variables["title"].as_text(), Some("Carta inventada"));
-    // the external tools converter recorded a failure for the item
+    // the decryption converter recorded a failure for the item
     std::fs::create_dir_all(pack.join("_conversao")).unwrap();
     std::fs::write(
         pack.join("_conversao/itens.jsonl"),

@@ -3,7 +3,7 @@
 Tudo o que é visual e sonoro do Dofus Retro (figuras, animações, ilustrações, itens, feitiços, chão e objetos de
 mapa, interface, músicas e efeitos) e todos os dados (idioma, mapas, documentos) chegam ao jogo em Rust por uma pasta:
 o **pacote de dados**. Ele é gerado no computador do autor, a partir dos arquivos do jogo que ele tem
-(`ferramentas/gerar_pacote_de_dados.sh` da ferramentas externas), e **nunca entra em repositório**. O jogo acha o pacote pela
+(por uma ferramenta de geração fora deste repositório), e **nunca entra em repositório**. O jogo acha o pacote pela
 variável de ambiente `DOFUS_RETRO_DADOS`.
 
 ## Pastas

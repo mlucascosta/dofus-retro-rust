@@ -20,7 +20,7 @@ use std::collections::HashMap;
 /// What the game puts in a component (by path).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fill {
-    /// Not drawn (and not clickable).
+    /// Not drawn (not clickable).
     Hidden,
     /// The component is moved by this offset (in scene pixels) from where the template puts it.
     Shift(f32, f32),
@@ -42,7 +42,7 @@ pub enum Fill {
     /// Cells of an item grid, in reading order: the pieces of each one (its icon), the text at its bottom right
     /// (a quantity) and whether it is the picked one.
     Cells(Vec<Cell>),
-    /// Rows of a list or grid drawn by its row template (`cellRenderer`): one set of fills per row, by the paths
+    /// Rows of a list or grid drawn by its row template: one set of fills per row, by the paths
     /// inside the row template.
     Rows(Vec<Fills>),
     /// Pieces drawn with their origin on the component origin (content of a loader: a sprite standing on it).
@@ -246,7 +246,7 @@ pub fn gauge_piece(p: &mut crate::scene::Piece, base: f32, g: f32) {
     p.scale.1 *= g;
 }
 
-/// What a label style name says (`BrownLeftMediumBoldLabel`): the style names of the program are regular, so a style
+/// What a label style name says: the style names are regular, so a style
 /// missing from the table is read from its own name.
 struct NamedStyle {
     color: u32,

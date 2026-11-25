@@ -4,7 +4,7 @@ Regra do autor (19/11/2026): textos de jogador e documentos em português do Bra
 arquivos, tipos, funções, campos, variáveis, constantes, features, testes, opções de linha de comando e comentários)
 em inglês, no padrão do ecossistema. As especificações continuam em português e citam os nomes do código em inglês.
 Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do pacote de dados (`folha-2`, `sons-1`,
-`quadros`, `casas_de_cor`...) **não** mudaram: são contrato com os conversores da ferramentas externas (ver `PORTE.md`).
+`quadros`, `casas_de_cor`...) **não** mudaram: são contrato com os conversores (ver `PORTE.md`).
 
 ## Crates e binários
 
@@ -27,7 +27,7 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | âncora | anchor |
 | animação | animation (`Animation`, `SheetAnimation`, `Animator`) |
 | área, subárea, superárea | area, subarea, superarea |
-| rig (ferramentas externas) | harness |
+| rig (medição contra o servidor real) | comparison rig |
 | ator, ator no mapa | actor (`Actor`, `MapActor`) |
 | atributos (`As`) | stats (`Stats`, `Stat`) |
 | bilhete | ticket (`Ticket`) |
@@ -94,7 +94,6 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | recursos (pacote aberto) | resources (`Resources`) |
 | regra de pintura | paint rule (`PAINT_RULE`) |
 | relatório (da prova) | report (`Report`) |
-| este repositório / ferramentas externas | this repository / external tools |
 | servidor falso | fake server (`FakeServer`) |
 | sexo | gender (`Gender`) |
 | som, índice de sons, trilha do mapa | sound, sound index (`SoundIndex`), map track (`map_track`) |
@@ -132,5 +131,5 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | `--tempo`, `--espera`, `--host-do-login` | `--timeout`, `--wait`, `--use-login-host` |
 | `retro-conversor idioma, mapas, importar-mapas, documentos, indice, completude` | `retro-converter lang, maps, import-maps, docs, index, completeness` (os nomes antigos ainda funcionam) |
 
-As variáveis de ambiente não mudaram: `DOFUS_RETRO_DADOS`, `DOFUS_RETRO_SERVER_DATA`, `DOFUS_RETRO_RIG`,
+Variáveis de ambiente: `DOFUS_RETRO_DADOS`, `DOFUS_RETRO_SERVER_DATA`, `DOFUS_RETRO_RIG`,
 `DOFUS_RETRO_CAPTURA`, `DOFUS_RETRO_CLIENTE`, `DOFUS_RETRO_IDIOMA`, `DOFUS_RETRO_QUADROS`.

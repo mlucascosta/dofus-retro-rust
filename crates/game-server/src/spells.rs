@@ -1,17 +1,17 @@
 //! Spell tables: the tables the game server reads from outside the repository (`--spells DIR`). The generator of the
-//! dump (`ferramentas/servidor/the table tool`, outside the repository) writes them in that folder:
+//! dump (written outside the repository) writes them in that folder:
 //!
 //! - `feiticos.txt`, one line per spell and level: `spell:level:AP:min-range:max-range:LOS(1/0):effects`, where
-//!   `effects` is `effect,min,max|...` (or `-`), or `effect,min,max,turns,chance,dice|...` from the generator of 25/11
-//!   (the reference reads an effect as id;value;value2;value3;turns;chance;dice). The damage effects are
+//!   `effects` is `effect,min,max|...` (or `-`), or `effect,min,max,turns,chance,dice|...` from the data tool of 25/11
+//!   (the game reads an effect as id;value;value2;value3;turns;chance;dice). The damage effects are
 //!   [`DAMAGE_EFFECTS`]: neutral and the four elements, direct damage.
 //! - `feiticos-classe.txt`, the starting spells of each class: `breed:spell:level:place`, the place on the bar (1 to 30,
 //!   the first ones in the class file are the first places). A character knows them when it enters the game.
 //!
 //! Lines starting with `#` and empty lines are skipped; any other line that does not read is refused with its number.
 //! The value of an effect is drawn with a seed that the caller gives (deterministic, so the tests and the fight agree):
-//! by its dice as the reference rolls them when the line has them; an effect without dice has its first value, as the
-//! reference's effects that do not roll (`SpellEffect.value`).
+//! by its dice as the game rolls them when the line has them; an effect without dice has its first value, as the
+//! game's effects that do not roll.
 
 use retro_game::sight::{self, ZoneShape};
 use std::collections::HashMap;
@@ -31,21 +31,21 @@ pub const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
 pub const AP_REMOVAL: u32 = 101;
 pub const AP_STEAL: u32 = 84;
 pub const MP_STEAL: u32 = 77;
-/// MP removal (127): the target loses MP as a buff of the spell's turns (`SpellEffect.applyEffect_127`).
+/// MP removal (127): the target loses MP as a buff of the spell's turns.
 pub const MP_REMOVAL: u32 = 127;
-/// MP gain (128): the target gets MP as a buff of the spell's turns (`SpellEffect.applyEffect_128`).
+/// MP gain (128): the target gets MP as a buff of the spell's turns.
 pub const MP_GAIN: u32 = 128;
-/// Unbewitch (132): takes off the target's effects that can be taken off (`Fighter.debuff`).
+/// Unbewitch (132): takes off the target's effects that can be taken off.
 pub const UNBEWITCH: u32 = 132;
 /// Teleport of the caster to the spell's cell (4), push of the target away from the caster (5, the distance is the first
-/// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the reference).
+/// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the game).
 pub const TELEPORT_EFFECT: u32 = 4;
 /// Summon effect: a monster of the caster's side on an empty cell (181, spec 43 group 4h); the cell is its target.
 pub const SUMMON_EFFECT: u32 = 181;
 pub const PUSH_EFFECT: u32 = 5;
 pub const PULL_EFFECT: u32 = 6;
 
-/// One effect of a spell level: its id, the two values of its range (the reference server's first two values), how
+/// One effect of a spell level: its id, the two values of its range (the game's first two values), how
 /// many turns it lasts (0: at once), its chance in percent (0: always) and its dice, when the table has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -58,7 +58,7 @@ pub struct Effect {
     /// The values of the second argument when the line gives a `:` list (effect 181: the grades); empty otherwise.
     /// `max` is then the first of them.
     pub max_list: Vec<i64>,
-    /// The third value of the reference's arguments (`args[2]`, read by the packets of the effects 79, 788 and 950); 0
+    /// The third value of the game's arguments (`args[2]`, read by the packets of the effects 79, 788 and 950); 0
     /// when the line does not give it.
     pub third: i64,
     pub turns: i32,
@@ -73,7 +73,7 @@ impl Effect {
     }
 }
 
-/// Dice of an effect, `<count>d<faces>+<add>` as the reference writes them.
+/// Dice of an effect, `<count>d<faces>+<add>` as the game writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dice {
     pub count: i64,
@@ -89,12 +89,12 @@ impl Dice {
         Some(Dice { count: count.parse().ok()?, faces: faces.parse().ok()?, add: add.parse().ok()? })
     }
 
-    /// True for `0d0+0`, the reference's "no dice".
+    /// True for `0d0+0`, the game's "no dice".
     pub fn is_none(&self) -> bool {
         self.count == 0 && self.faces == 0 && self.add == 0
     }
 
-    /// Lowest and highest value (`Formulas.getMinJet`/`getMaxJet`).
+    /// Lowest and highest value (/).
     pub fn range(&self) -> (i64, i64) {
         if self.faces == 0 && self.add == 0 {
             return (0, self.count);
@@ -114,7 +114,7 @@ pub struct SpellLevel {
     /// The area of the effects, two characters per effect (shape letter and size, as `retro_game::sight::read_zone`);
     /// empty when `feiticos-alvos.txt` does not give it.
     pub area: String,
-    /// The target number of each effect (the bits of the reference's `effectTarget`); empty when not given.
+    /// The target number of each effect (the bits of the game's); empty when not given.
     pub targets: Vec<u32>,
     /// `line` of `feiticos-alvos.txt`: the spell only casts in one of the four diagonal directions.
     pub line_only: bool,
@@ -134,7 +134,7 @@ pub struct SpellLevel {
 }
 
 /// How a cast of a level can turn out, from `feiticos-criticos.txt` (spec 43, critical and failure). The rates are
-/// the reference's `criticalHit` and `failure` chances: a draw from 1 to the rate that equals it. A failure sends
+/// the game's and `failure` chances: a draw from 1 to the rate that equals it. A failure sends
 /// `GA;302` and applies nothing; a critical applies the critical effects, with their own target masks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -544,9 +544,9 @@ pub fn pick(options: &[i64], seed: u64) -> Option<i64> {
     options.get(index as usize).copied()
 }
 
-/// The value of an effect with `seed` (deterministic: the same seed gives the same value). With dice, as the reference
-/// rolls them (`Formulas.getRandomJet`): `<n>d0+0` is one value from 0 to n, anything else is n dice of 1 to faces plus
-/// the add. Without dice, the effect's first value (the reference's `value`), not rolled.
+/// The value of an effect with `seed` (deterministic: the same seed gives the same value). With dice, as the game
+/// rolls them: `<n>d0+0` is one value from 0 to n, anything else is n dice of 1 to faces plus
+/// the add. Without dice, the effect's first value (the game's `value`), not rolled.
 pub fn draw(effect: Effect, seed: u64) -> i64 {
     if let Some(d) = effect.dice {
         if d.faces == 0 && d.add == 0 {
@@ -557,10 +557,10 @@ pub fn draw(effect: Effect, seed: u64) -> i64 {
     effect.min
 }
 
-/// Which effects of a cast apply, by their chance (`SortStats.applySpellEffectToFight`, the reference's). One draw
+/// Which effects of a cast apply, by their chance (the game's). One draw
 /// `jet` from 0 to 99 serves the whole cast. An effect with a chance of 0 or 100 always applies and takes no band. The
 /// others share the draw in bands, in the order of the effects: an effect applies when the draw is above the bands
-/// before it and below its own band's end (the reference's `jet <= curMin || jet >= chance + curMin` skips it). Every
+/// before it and below its own band's end (the game's `jet <= curMin || jet >= chance + curMin` skips it). Every
 /// effect with a chance moves the bands on, applied or not.
 pub fn chance_bands(effects: &[Effect], jet: i64) -> Vec<bool> {
     let mut low = 0;
@@ -751,7 +751,7 @@ mod tests {
 
     #[test]
     fn an_effect_without_dice_has_its_first_value() {
-        // the reference does not roll an effect without dice: it uses its value (the first number)
+        // the game does not roll an effect without dice: it uses its value (the first number)
         let e = Effect::new(100, 3, 8);
         assert!((0..50).all(|s| draw(e.clone(), s) == 3));
         assert_eq!(draw(Effect::new(100, 5, 5), 9), 5);
@@ -807,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn dice_draw_stays_in_the_reference_range() {
+    fn dice_draw_stays_in_the_game_range() {
         let e = Effect { dice: Dice::parse("2d6+3"), ..Effect::new(97, 5, 15) };
         let values: Vec<i64> = (0..500).map(|s| draw(e.clone(), s)).collect();
         assert!(values.iter().all(|v| (5..=15).contains(v)));

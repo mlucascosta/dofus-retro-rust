@@ -1,7 +1,7 @@
 # 08 — Gráficos de mapa: chão, objetos, fundos e como desenhar um mapa
 
 Leitor: `retro_data::map_graphics` (`map_pieces`, `MapGraphics`, `screen_corner`). Conversor: perfil
-`graficos` da ferramentas externas.
+`graficos` das ferramentas de conversão.
 
 ## Origem e destino
 
@@ -40,7 +40,7 @@ importa os doze).
 
 Leitura: `Cell::layers()`; montagem sintética: `Cell::with_layers`.
 
-## Regras de desenho (lidas do programa original)
+## Regras de desenho (do jogo)
 
 Para cada célula **ativa**, na posição de `screen_position` (`03-mapa.md`):
 

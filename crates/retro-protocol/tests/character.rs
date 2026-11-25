@@ -316,7 +316,7 @@ fn workbench_messages() {
 
 #[test]
 fn item_ids_are_hexadecimal_in_the_lists_and_decimal_in_the_move_message() {
-    // as the reference (`GAME_SEND_OBJET_MOVE_PACKET`, `movementObject`): the lists write the id in hexadecimal, the OM
+    // the lists write the id in hexadecimal, the OM
     // writes and reads it in decimal, both ways
     let hat = CarriedItem::read("1a~64~1~6~").unwrap();
     assert_eq!(hat.id, 26);

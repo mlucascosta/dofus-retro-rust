@@ -107,7 +107,7 @@ fn player() -> Box<dyn SoundPlayer> {
     Box::new(SilentPlayer::default())
 }
 
-/// `--shot`: frames of a pack map (and fight) without server or window.
+/// `--shot`: frames of a pack map (fight) without server or window.
 fn shot(o: &Options, folder: &std::path::Path) -> ExitCode {
     let Some(pack) = &o.pack else {
         eprintln!("{}", texts::SHOT_NEEDS_PACK);

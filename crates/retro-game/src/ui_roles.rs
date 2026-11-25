@@ -400,7 +400,7 @@ pub const STATS_WINDOW: ScreenTemplate = ScreenTemplate {
     rows: None,
 };
 
-/// The spells window (`UI_Spells`): the list of spells, one row each (`SpellsItem`), and the spell points left. The
+/// The spells window : the list of spells, one row each, and the spell points left. The
 /// side viewers (spell details, raising in steps) and the type filter are not done and start hidden.
 pub const SPELLS_WINDOW: ScreenTemplate = ScreenTemplate {
     screen: Screen::Game,

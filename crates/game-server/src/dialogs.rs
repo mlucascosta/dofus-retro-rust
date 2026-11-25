@@ -1,5 +1,5 @@
 //! Dialogs with the NPCs: the table the game server reads from outside the repository (`--dialogs FILE`). The generator of
-//! the dump (`ferramentas/servidor/the table tool`, outside the repository) writes it. The table has ids only;
+//! the dump (written outside the repository) writes it. The table has ids only;
 //! the texts of the questions and of the answers are in the language pack of the client. One line per record:
 //!
 //! - `N<model>:<question>`: the first question of the NPC model (the model is the actor's name on the map);

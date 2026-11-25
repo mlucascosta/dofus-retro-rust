@@ -460,7 +460,7 @@ pub enum ServerMessage {
         on: bool,
         channels: String,
     },
-    /// The cross-domain policy text the server sends first on a connection (`<?xml ...`); nothing to do with it.
+    /// The cross-domain policy text the server sends first on a connection (`<?xml...`); nothing to do with it.
     Policy(String),
     /// `AR<rights>`: what the account may do (letters, as they came).
     AccountRights(String),
@@ -580,7 +580,7 @@ impl ServerMessage {
             Some(M::Turned { actor: actor.parse().ok()?, direction: direction.parse().ok().filter(|d| *d < 8)? })
         } else if let Some(r) = t.strip_prefix("eL") {
             let (mask, rest) = r.split_once('|').unwrap_or((r, ""));
-            // the reference server writes the mask as a signed 32-bit number (all emotes: -2147483648 and the like)
+            // the game writes the mask as a signed 32-bit number (all emotes: -2147483648 and the like)
             let mask = match mask.parse::<u64>() {
                 Ok(m) => m,
                 Err(_) => u64::from(mask.parse::<i32>().ok()? as u32),

@@ -12,7 +12,7 @@ winit + softbuffer. Vale junto com `13-cena-e-desenho.md`.
   `bevy_render`, `bevy_sprite`, `bevy_window`, `bevy_winit` (o mouse e o teclado vêm com o `bevy_winit`). Sem 3D, áudio,
   interface ou leitor de imagens: o quadro já vem em memória, em RGBA.
 - Pasta `shells/bevy/target` fora do git (`.gitignore`). Ela ocupa cerca de 2,8 GB depois de compilar.
-- Fora do `.CI-ci.yml`: o CI só conhece o workspace principal. Compilar a casca é manual, aqui.
+- Fora do CI do repositório: o CI só conhece o workspace principal. Compilar a casca é manual, aqui.
 
 ## 2. O que a casca faz agora
 
@@ -56,7 +56,7 @@ winit + softbuffer. Vale junto com `13-cena-e-desenho.md`.
 - Erro de roteiro diz a linha (`linha N: ...`) e sai antes de abrir o servidor.
 - Módulo `shells/bevy/src/play.rs` (testes com núcleo que só registra eventos: análise, clique chega em ponto do
   quadro, teclas e texto, `$CONTA` sem flag, `wait`, `shot` e `--every`).
-- Jogado em 23/11 contra o the reference local (mesmo Mac, conta de teste): tela de login (clique em OK), lista de
+- Jogado em 23/11 contra o servidor real local (mesmo Mac, conta de teste): tela de login (clique em OK), lista de
   servidores (601), personagens (Provador), mapa de Incarnam (Campos), clique numa casa do chão. Cada passo foi
   conferido pelo quadro gravado. Uma tentativa recusou o bilhete do jogo ("O jogo recusou o bilhete"); na seguinte
   passou, sem mudança de código.

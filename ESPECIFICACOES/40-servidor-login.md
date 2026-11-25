@@ -2,7 +2,7 @@
 
 Crate `crates/login-server`: biblioteca com a máquina de estados por conexão e um binário que escuta só em
 `127.0.0.1`. Escrito a partir do protocolo que o nosso cliente já fala (`01-protocolo.md` e `retro-protocol`).
-Não há código do servidor de referência aqui.
+Não há código do servidor real aqui.
 
 ## 1. O que faz
 

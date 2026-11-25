@@ -990,7 +990,7 @@ pub fn guild_count(members: usize, connected: usize) -> String {
     format!("{m}, {connected} conectado{}", if connected == 1 { "" } else { "s" })
 }
 
-/// A text of the server with its simple HTML tags (`<font ...>`, `<b>`) taken out.
+/// A text of the server with its simple HTML tags (`<font...>`, `<b>`) taken out.
 /// Notices whose params are numbers of things with a name: (lang key, param position from 0, what it names).
 /// Items received or lost, quests started, updated or done.
 pub const NAMED_PARAMS: [(&str, usize, &str); 5] = [

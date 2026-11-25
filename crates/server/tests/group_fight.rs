@@ -33,12 +33,12 @@ const ROUNDS: usize = 20;
 /// Starts the game server (the group, the spell and the levels of `dir`) and the login that offers it. Returns the login
 /// address, the cell of the group and the grid of the map.
 fn start(dir: &Path, map: u32, cell: i32) -> (String, i32, Grid) {
-    let store = new_shared_tickets();
+    let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let pack = dir.join("pack");
     let characters = dir.join("characters.txt");
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(&characters).unwrap(), store.clone());
+    let mut game = GameShared::new(ServerId(601), Characters::from_file(&characters).unwrap(), tickets.clone());
     game.maps = maps::load(Some(&pack), None, (map, cell)).unwrap();
     game.start = (map, cell);
     game.levels = Levels::load(Some(dir)).unwrap();
@@ -58,7 +58,7 @@ fn start(dir: &Path, map: u32, cell: i32) -> (String, i32, Grid) {
         accounts: Accounts::from_file(&dir.join("accounts.txt")).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
-    let login = Arc::new(LoginShared::with_tickets(config, store));
+    let login = Arc::new(LoginShared::with_tickets(config, tickets));
     std::thread::spawn(move || login_server::serve(login_listener, login));
     (login_address, group, grid)
 }

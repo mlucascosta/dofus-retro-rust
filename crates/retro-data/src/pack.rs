@@ -187,7 +187,7 @@ impl DataPack {
         self.resources.iter().filter(|r| r.state != State::Converted)
     }
 
-    /// Completeness per family: (family, total, converted, failures), in the order of [`FAMILIES`] (and any others).
+    /// Completeness per family: (family, total, converted, failures), in the order of [`FAMILIES`] (any others).
     pub fn completeness(&self) -> Vec<(String, usize, usize, usize)> {
         let mut order: Vec<String> = FAMILIES.iter().map(|s| (*s).to_owned()).collect();
         for r in &self.resources {

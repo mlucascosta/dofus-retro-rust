@@ -27,7 +27,7 @@ pub struct Invite {
 }
 
 /// Why an invitation or its acceptance is refused. `Unknown` is the code the protocol gives for a name that is not in
-/// the game (and for asking oneself); `Busy` for a player already in a group or invited; `Full` for a full group.
+/// the game (for asking oneself); `Busy` for a player already in a group or invited; `Full` for a full group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     Unknown,

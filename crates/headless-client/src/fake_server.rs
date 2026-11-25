@@ -1,5 +1,5 @@
 //! Fake login and game server with the synthetic world (`retro_game::synthetic`): three maps linked by exits, one
-//! NPC, a monster group that strolls around, movement checked by the same rule as the reference server
+//! NPC, a monster group that strolls around, movement checked by the same rule as the game
 //! (`retro_game::pathfinding::check`), map change on exit cells, chat and stats.
 //!
 //! Used by the integration tests (the real server does not run here) and by the window demo without a server.
@@ -1261,7 +1261,7 @@ fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, ms
                         duration_ms: Some(1000),
                         raw: format!("1000|{me}|0|2;{me};Arco;1;0;0;0;0;0;;;;0|"),
                     });
-                    // like the reference server, the map comes back only when the client creates the game again
+                    // like the game, the map comes back only when the client creates the game again
                     // (`GC`) after the end; the winner gets one loot item
                     s.fight = None;
                     s.sheet.gain(p, FIGHT_LOOT, 1);

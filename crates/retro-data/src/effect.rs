@@ -31,7 +31,7 @@ pub enum Input {
 pub struct Effect {
     pub behavior: Behavior,
     pub inputs: Vec<Input>,
-    /// Hints read from the code (`onEnterFrame`, `attachMovie`, `aleatorio`, `duplica_clipe`, `relogio`, `Math`...).
+    /// Hints read from the code (, `aleatorio`, `duplica_clipe`, `relogio`, `Math`...).
     pub hints: Vec<String>,
     /// Names of animations of the same sheet that the code creates at run time.
     pub created_clips: Vec<String>,

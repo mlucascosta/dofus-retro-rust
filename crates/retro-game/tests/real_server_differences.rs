@@ -1,4 +1,4 @@
-//! Differences found playing against the reference server (`31-tutorial.md`): the server notices become the lang
+//! Differences found playing against the game (`31-tutorial.md`): the server notices become the lang
 //! text, and the server list puts the servers that are up first.
 
 use retro_game::state::GameState;

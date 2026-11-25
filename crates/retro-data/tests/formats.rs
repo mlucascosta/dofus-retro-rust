@@ -355,7 +355,7 @@ fn effect_and_layout() {
 
 #[test]
 fn document_writes_fields_to_this() {
-    // this.titulo = "Carta"; this.paginas = new Array(); this.paginas[0] = "um"
+    // this.titulo = "Carta"; this.paginas = new Array; this.paginas[0] = "um"
     let mut c = Code::new();
     c.text("this").read_variable().text("titulo").text("Carta").write_member();
     c.text("this").read_variable().text("paginas").int(0).text("Array").new_object().write_member();

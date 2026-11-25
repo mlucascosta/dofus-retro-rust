@@ -1,7 +1,7 @@
 # 09 — Efeitos: feitiços, auras e cinemáticas
 
 Leitor: `retro_data::effect::Effect` (arquivo `efeito.json`, `formato: efeito-1`) junto com a folha da mesma pasta
-(`05-figura.md`). Conversor: perfil `feiticos` (e `interface`, para auras e cinemáticas) da ferramentas externas.
+(`05-figura.md`). Conversor: perfil `feiticos` (e `interface`, para auras e cinemáticas).
 
 ## Origem
 
@@ -12,7 +12,7 @@ Leitor: `retro_data::effect::Effect` (arquivo `efeito.json`, `formato: efeito-1`
 
 ## O que o código faz
 
-Classificação lida do código de cada arquivo (sem executar), em três tipos:
+Classificação pelo código de cada arquivo (sem executar), em três tipos:
 
 | `tipo` | Critério | O que o motor faz |
 |---|---|---|
@@ -26,7 +26,7 @@ tempo principal).
 
 Parâmetros numéricos de trajetória e de partículas (velocidades, quantidades, ângulos fixos) estão no código como
 contas, não como dados: não são extraídos. Para os efeitos `orientado` e `particulas`, o comportamento exato é
-reimplementado no motor a partir da leitura do código na ferramentas externas, um efeito de cada vez (`PORTE.md`).
+reimplementado no motor a partir do comportamento do jogo, um efeito de cada vez (`PORTE.md`).
 
 ## Classificação nos arquivos reais (815 arquivos de `clips/spells`)
 

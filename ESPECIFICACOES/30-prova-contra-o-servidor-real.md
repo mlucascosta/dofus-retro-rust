@@ -1,7 +1,7 @@
-# 30 — Prova contra o servidor de referência
+# 30 — Prova contra o servidor real
 
 O cliente sem janela (`headless-client`) faz pela rede o que o jogo faz e diz, passo a passo, o que passou. Contra o
-servidor falso ele roda nos testes; contra o servidor de referência, só no canteiro local (127.0.0.1), à mão.
+servidor falso ele roda nos testes; contra o servidor real, só no canteiro local (127.0.0.1), à mão.
 
 ## 1. O que a prova faz
 
@@ -10,7 +10,7 @@ servidor falso ele roda nos testes; contra o servidor de referência, só no can
 2. Jogo: entrada com o bilhete, lista de personagens, criação se o nome não existe, escolha, criação do jogo, mapa,
    conteúdo do mapa e, com a pasta do cliente, decifragem do arquivo do mapa com a chave recebida.
 3. Caminhada (`--walk`): pede o caminho, espera o aviso, avisa o fim da ação (`GKK`) e acompanha a troca de mapa. Um
-   passo cujo destino é a própria célula é pulado: o servidor de referência derruba a conexão com caminho vazio.
+   passo cujo destino é a própria célula é pulado: o servidor real derruba a conexão com caminho vazio.
 4. Luta (`--fight`): anda até um grupo de monstros do mapa, ou segue a luta que começou no caminho (uma célula com
    roteiro, um grupo agressivo); fica pronto (`GR1`) e, em cada turno seu, luta: enquanto tiver PA, lança o primeiro
    feitiço do personagem que alcança o inimigo vivo mais perto (alcance, linha e visão pelas regras do estado da luta
@@ -20,7 +20,7 @@ servidor falso ele roda nos testes; contra o servidor de referência, só no can
    ganhou (todos os inimigos mortos), quanta vida os inimigos perderam e com quanta ficou.
 5. No fim, as mensagens que o cliente não entendeu: as primeiras letras, quantas vieram e a primeira delas como veio.
 
-## 2. O que já passou contra o servidor de referência (23/11/2026)
+## 2. O que já passou contra o servidor real (23/11/2026)
 
 Tudo dos passos 1 a 4, inclusive duas lutas inteiras em Incarnam (mapa 10277): a luta começa ao andar de 324 para 317,
 o personagem de nível 1 passa 18 turnos e perde; o servidor o devolve ao ponto de partida (mapa 10294).
@@ -49,7 +49,7 @@ Depois, as que faltavam (todas conferidas numa luta inteira, sem nenhuma mensage
 
 - Mostrar na tela os efeitos sobre os lutadores e os desafios (hoje só guardados), e usar o lado das subáreas no mapa
   do mundo.
-- Contra o servidor de referência (23/11), com `--fight-time 900`: a luta acabou no 6º turno; o personagem de nível 1
+- Contra o servidor real (23/11), com `--fight-time 900`: a luta acabou no 6º turno; o personagem de nível 1
   lançou 5 feitiços, andou 2 vezes e tirou 30 de vida dos inimigos, mas morreu (0 de 48). Os feitiços acertam. Falta
   um personagem que ganhe (mais nível, ou escolher o alvo mais fraco).
 - Lutar de verdade (lançar feitiço, andar) em vez de só passar a vez.

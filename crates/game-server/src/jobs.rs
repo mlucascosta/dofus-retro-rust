@@ -1,4 +1,4 @@
-//! Jobs and gathering: the rules of harvesting a resource object, rolled as the reference does (spec 45). These are
+//! Jobs and gathering: the rules of harvesting a resource object, rolled as the game does (spec 45). These are
 //! pure functions: the caller gives the level, the minimum level of the skill and a seed for each draw. The session does
 //! not call them yet: it needs the table of gathering skills (minimum level, item, experience and respawn of each one),
 //! which the generated data does not carry (spec 45 §4).
@@ -13,13 +13,13 @@ pub const RESPAWN_MIN_MS: u64 = 6_000;
 pub const RESPAWN_MAX_MS: u64 = 10_000;
 
 /// Whether a character can use a skill that needs `min_level`. A job the character does not know (level 0) is refused,
-/// even when the skill needs nothing: the reference refuses it before it checks the level.
+/// even when the skill needs nothing: the game refuses it before it checks the level.
 pub fn meets_level(job_level: u32, min_level: u32) -> bool {
     job_level > 0 && job_level >= min_level
 }
 
 /// Milliseconds a gathering takes, or None when the level is not enough. The difference is `job_level - min_level`, and
-/// the reference does not clamp it: the subtraction saturates here only so a level above 100 cannot wrap around.
+/// the game does not clamp it: the subtraction saturates here only so a level above 100 cannot wrap around.
 pub fn gather_time_ms(job_level: u32, min_level: u32) -> Option<u64> {
     if !meets_level(job_level, min_level) {
         return None;

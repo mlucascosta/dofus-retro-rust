@@ -1,5 +1,5 @@
 //! C13 (map), C15 (painted sprites), C16 (mount and accessories), per-frame events and C21 (sound choice), with the
-//! synthetic pack. The reference images are generated here and checked through invariants (position, order,
+//! synthetic pack. The game images are generated here and checked through invariants (position, order,
 //! color): nothing binary is stored.
 
 use retro_data::png::Image;

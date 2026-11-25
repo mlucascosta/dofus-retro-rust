@@ -1,5 +1,5 @@
 //! Synthetic data pack: art, sound, maps, lang and layouts **made up here**, in the format of the real pack
-//! (`ESPECIFICACOES/06-pacote-de-dados.md`). Used by the tests (reference images checked through invariants), by the
+//! (`ESPECIFICACOES/06-pacote-de-dados.md`). Used by the tests (expected images checked through invariants), by the
 //! fake server and by the window demo without the author's pack.
 //!
 //! Nothing here comes from the original game: the avatar is made of blocks, so is the mount, the ground is a plain

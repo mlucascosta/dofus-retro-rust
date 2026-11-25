@@ -27,7 +27,7 @@ Ordem: camada, depois profundidade, depois ordem de entrada (o primeiro fica por
 mundo: objeto 2 da célula `c` usa a profundidade do mapa (`08`); o ator na célula `c` usa `c × 100 + 50` (na frente
 do objeto da própria célula, atrás das células seguintes).
 
-## 3. Como uma peça vira pixels (referência: compositor por software)
+## 3. Como uma peça vira pixels (compositor por software)
 
 Para cada pixel da cena dentro da caixa da peça, toma-se o **centro** do pixel, aplica-se a inversa de
 (escala/zoom, depois giro) em relação à origem, soma-se a âncora e lê-se o ponto da folha mais próximo (sem

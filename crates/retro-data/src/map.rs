@@ -60,7 +60,7 @@ impl MapFile {
     }
 
     /// Most common cell count for these dimensions (alternating rows of `width` and `width - 1`).
-    /// Some maps have another count; treat it as a reference, not a rule.
+    /// Some maps have another count; treat it as a note, not a rule.
     pub fn expected_cells(&self) -> u32 {
         self.width * self.height + self.width.saturating_sub(1) * self.height.saturating_sub(1)
     }
@@ -267,7 +267,7 @@ impl Cell {
         }
     }
 
-    /// Same cell with another rotation and flip (to build synthetic maps).
+    /// Same cell with another rotation and flip (build synthetic maps).
     pub fn with_layers(mut self, c: &CellLayers) -> Self {
         let d = &mut self.raw;
         d[1] = (d[1] & !0x30) | ((c.ground_rotation & 3) << 4);

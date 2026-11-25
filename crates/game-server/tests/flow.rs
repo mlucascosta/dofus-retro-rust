@@ -15,18 +15,18 @@ use std::time::Duration;
 
 const CHARACTERS: &str = "conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n";
 
-/// Starts the game server, then the login that offers it. Returns the login address, the game port and the store.
+/// Starts the game server, then the login that offers it. Returns the login address, the game port and the tickets.
 fn start() -> (String, u16, SharedTickets) {
     start_with(|_| {})
 }
 
 /// Same, with the game server set up by `setup` (maps, start place).
 fn start_with(setup: impl FnOnce(&mut GameShared)) -> (String, u16, SharedTickets) {
-    let store = new_shared_tickets();
+    let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let characters = Characters::parse(CHARACTERS).unwrap();
-    let mut shared = GameShared::new(ServerId(601), characters, store.clone());
+    let mut shared = GameShared::new(ServerId(601), characters, tickets.clone());
     setup(&mut shared);
     let game = Arc::new(shared);
     std::thread::spawn(move || game_server::serve(game_listener, game));
@@ -38,9 +38,9 @@ fn start_with(setup: impl FnOnce(&mut GameShared)) -> (String, u16, SharedTicket
         accounts: Accounts::parse("conta:password:Nick\noutra:outra:Other").unwrap(),
         servers: vec![ServerEntry::parse(&format!("601@127.0.0.1:{game_port}")).unwrap()],
     };
-    let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
+    let login = Arc::new(LoginShared::with_tickets(config, tickets.clone()));
     std::thread::spawn(move || login_server::serve(login_listener, login));
-    (address, game_port, store)
+    (address, game_port, tickets)
 }
 
 fn options(address: &str, name: &str) -> Options {
@@ -104,16 +104,16 @@ fn invalid_ticket_is_refused() {
 
 #[test]
 fn used_ticket_is_refused_the_second_time() {
-    let (address, game_port, store) = start();
+    let (address, game_port, tickets) = start();
     let o = options(&address, "Breeze");
     let entry: GameEntry = login(&o, &mut |_| {}).unwrap();
     choose_character(&o, &entry, &mut |_| {}).unwrap();
     assert_eq!(ticket_answer(game_port, &entry.ticket.0), S::TicketRefused);
-    assert_eq!(store.lock().unwrap().pending(), 0);
+    assert_eq!(tickets.lock().unwrap().pending(), 0);
 }
 
 #[test]
-fn ticket_of_a_login_that_is_not_this_store_is_refused() {
+fn ticket_from_a_store_of_another_process_is_refused() {
     // a ticket from another process (another store) is not known here
     let (_, game_port, _) = start();
     let other = new_shared_tickets();

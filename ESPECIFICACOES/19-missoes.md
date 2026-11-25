@@ -1,6 +1,6 @@
 # 19 — Missões (C20, terceira parte)
 
-O livro de missões do personagem. Escrito a partir do comportamento do servidor de referência e do idioma `quests`.
+O livro de missões do personagem. Escrito a partir do comportamento do servidor real e do idioma `quests`.
 Mensagens em `retro-protocol` (`inventory`: `QuestEntry`, `QuestStatus`), estado em `retro_game::state` (`quests`,
 `quest_status`), painel em `retro_game::character`.
 
@@ -58,4 +58,4 @@ Com o pacote real o livro é desenhado pelo molde `UI_Quests` (o painel de reser
 - (feito) A janela pelo molde `UI_Quests` (lista de missões, lista de etapas, objetivos, recompensas, botão de localizar).
 - Recompensas da etapa e nomes de itens, monstros e mapas nos objetivos.
 - Avisos de missão nova, etapa concluída e missão concluída (mensagens de informação `Im`).
-- Provado contra o servidor falso (duas missões, uma etapa com dois objetivos); contra o the reference, não.
+- Provado contra o servidor falso (duas missões, uma etapa com dois objetivos); contra o servidor real, não.

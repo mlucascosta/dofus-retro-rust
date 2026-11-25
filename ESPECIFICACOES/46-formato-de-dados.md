@@ -1,7 +1,7 @@
 # 46. Formato de dados do laboratório
 
 Este documento trata de um ponto que muda o projeto antes de ele ser público: o repositório não pode levar dado do jogo.
-Hoje o servidor lê tabelas de texto que um gerador externo (em Python, fora do repositório) escreve numa pasta de dados.
+Hoje o servidor lê tabelas de texto que um gerador externo, fora do repositório, escreve numa pasta de dados.
 A regra nova é: o laboratório define o próprio formato, documentado aqui; quem produz os arquivos é um importador em Rust
 que lê os dados do próprio usuário, e o repositório guarda só o formato, o validador e uma amostra sintética inventada.
 

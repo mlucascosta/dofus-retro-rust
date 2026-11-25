@@ -25,7 +25,7 @@ pub fn encrypt_password(password: &str, key: &str) -> Result<String, ProtocolErr
     Ok(out)
 }
 
-/// The inverse, for the server side (and for tests). Only exact for characters with code below 1024.
+/// The inverse, for the server side (for tests). Only exact for characters with code below 1024.
 pub fn decrypt_password(encrypted: &str, key: &str) -> Result<String, ProtocolError> {
     let body = encrypted
         .strip_prefix(PREFIX)

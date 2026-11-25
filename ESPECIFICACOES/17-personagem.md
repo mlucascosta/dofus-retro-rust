@@ -1,7 +1,6 @@
 # 17 — Personagem: atributos, feitiços e itens (C18)
 
-O que o personagem tem, como o servidor conta e como o jogador muda. Escrito a partir do comportamento do servidor de
-referência e das telas do programa original; as mensagens ficam em `retro-protocol` (`inventory`, `client`, `server`),
+O que o personagem tem, como o servidor conta e como o jogador muda. Escrito a partir do comportamento do servidor real e das telas do programa original; as mensagens ficam em `retro-protocol` (`inventory`, `client`, `server`),
 o estado em `retro_game::state` e as janelas em `retro_game::character` e `windows`.
 
 ## 1. Atributos
@@ -85,4 +84,4 @@ estão em `ui_roles::WINDOWS`; senão vale o painel de reserva (uma linha por en
   não rola; faltam destruir e largar pelo molde, os detalhes e efeitos do item, os filtros e a prévia do personagem.
 - A lista de feitiços não rola (cabem as primeiras linhas) e tirar um feitiço da barra não tem gesto.
 - Largar item no chão, alimentar, conjuntos, efeitos de item por extenso.
-- Tudo foi provado contra o servidor falso; contra o the reference, não.
+- Tudo foi provado contra o servidor falso; contra o servidor real, não.

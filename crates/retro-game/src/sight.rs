@@ -1,4 +1,4 @@
-//! Line of sight and spell zones (C12), with the reference server behavior. Specification:
+//! Line of sight and spell zones (C12), with the game behavior. Specification:
 //! `ESPECIFICACOES/12-caminho-e-visao.md`.
 
 use crate::grid::{opposite, Grid};

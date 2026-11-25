@@ -1,6 +1,6 @@
 # 18 — NPC, diálogo e loja (C20, primeiras partes)
 
-Como o jogador conversa com um NPC. Escrito a partir do comportamento do servidor de referência e da tela do programa
+Como o jogador conversa com um NPC. Escrito a partir do comportamento do servidor real e da tela do programa
 original. Mensagens em `retro-protocol` (`client`, `server`), estado em `retro_game::state` (`dialog`), balão e textos
 em `retro_game::dialog`.
 
@@ -56,7 +56,7 @@ as ações que ele oferece (`N.d.<número>.a`, nomes em `N.a`).
 - Uma oferta é `modelo;efeitos;moeda;preço;;`: o modelo do item, os efeitos com que ele vem, o item que serve de moeda
   (vazio = kamas) e o preço de um.
 - Comprar: o servidor confere o dinheiro e a carga; aceito, manda o item (`OAKO` ou `OQ`), a ficha nova (`As`) e `EBK`.
-- Vender: o servidor paga uma fração do preço do modelo (um décimo no servidor de referência), manda `OR` ou `OQ`,
+- Vender: o servidor paga uma fração do preço do modelo (um décimo no servidor real), manda `OR` ou `OQ`,
   `As`, `Ow` e `ESK`. O preço de venda não vem na mensagem.
 - `EL` também é usada por outras trocas (banco, baú, montaria) com listas de outro formato; só uma lista feita de
   ofertas é lida como loja.
@@ -88,4 +88,4 @@ efeito), efeitos e condições do item no visor, retrato do NPC, barra de carga,
 - Ações do menu ainda não feitas (trocar, mascotes, montaria) aparecem apagadas.
 - Missões, trocas entre jogadores, banco e ofícios: próximas partes do C20.
 - Provado contra o servidor falso (diálogo de duas falas; loja com duas ofertas, compra, recusa, venda); contra o
-  the reference, não.
+  servidor real, não.

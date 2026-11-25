@@ -54,7 +54,7 @@ pub fn value_from_json(v: &Value) -> AvmValue {
     }
 }
 
-/// Converted lang: a JSON object `{ "formato": "idioma-1", "variaveis": { ... } }`.
+/// Converted lang: a JSON object `{ "formato": "idioma-1", "variaveis": {... } }`.
 pub fn lang_to_json(a: &LangFile) -> String {
     let mut m = Map::new();
     m.insert("formato".into(), Value::from("idioma-1"));
@@ -86,7 +86,7 @@ fn variables_from_json(text: &str, format: &str) -> Result<LangFile, DataError> 
 // ---------------------------------------------------------------- plain map
 
 /// Converted map: `field = value` lines and, last, `mapData = <plain cells>`.
-/// It is the same text the external tools decryption tool writes into `mapas-decifrados/`.
+/// It is the same text the decryption tool writes into `mapas-decifrados/`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlainMap {
     pub id: u32,

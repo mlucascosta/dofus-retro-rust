@@ -1,7 +1,7 @@
 //! Diamond grid of the map: coordinates, neighbors, edges, distance, and the cell under a screen point.
 //! Specification: `ESPECIFICACOES/12-caminho-e-visao.md`.
 //!
-//! The math uses signed integers and division truncating toward zero, like the reference server, so that cells
+//! The math uses signed integers and division truncating toward zero, like the game, so that cells
 //! outside the grid (negative numbers) give the same results in the sight and zone rules.
 
 use retro_data::map::{screen_position, Cell};
@@ -12,7 +12,7 @@ pub const DIRECTIONS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// The four directions valid in a fight.
 pub const FIGHT_DIRECTIONS: [u8; 4] = [1, 3, 5, 7];
 
-/// Opposite direction (`a`↔`e`, `b`↔`f`, ...).
+/// Opposite direction (`a`↔`e`, `b`↔`f`,...).
 pub fn opposite(d: u8) -> u8 {
     (d + 4) % 8
 }
@@ -132,7 +132,7 @@ impl Grid {
         DIRECTIONS.into_iter().find(|&d| self.neighbor(a, d, in_fight) == b)
     }
 
-    /// Direction faced when looking from `a` to `b` (to turn the avatar): the one of the eight whose screen step best
+    /// Direction faced when looking from `a` to `b` (turn the avatar): the one of the eight whose screen step best
     /// aligns with the vector from `a` to `b`.
     pub fn facing(&self, a: i32, b: i32) -> u8 {
         let (ax, ay) = self.center(a);

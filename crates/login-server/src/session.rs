@@ -181,16 +181,16 @@ mod tests {
         }
     }
 
-    struct Harness {
+    struct Rig {
         session: Session,
         config: Config,
         tickets: TicketStore,
         rng: Random,
     }
 
-    impl Harness {
+    impl Rig {
         fn new() -> Self {
-            Harness {
+            Rig {
                 session: Session::new(KEY.into()),
                 config: config(),
                 tickets: TicketStore::default(),
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn right_password_is_accepted_with_the_server_list() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.login_with("conta", "password");
         let reply = h.say("Af");
         assert!(!reply.close);
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn server_list_then_choice_gives_address_and_ticket() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.login_with("conta", "password");
         h.say("Af");
         assert_eq!(
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn wrong_password_is_refused_on_queue_and_closes() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.login_with("conta", "wrong");
         assert_eq!(
             h.say("Af"),
@@ -266,14 +266,14 @@ mod tests {
 
     #[test]
     fn unknown_account_is_refused_like_a_wrong_password() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.login_with("other", "password");
         assert_eq!(h.say("Af").messages, vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }]);
     }
 
     #[test]
     fn other_version_is_refused_with_v() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.say("1.0.0");
         let enc = cipher::encrypt_password("password", KEY).unwrap();
         h.say("conta");
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn queue_before_password_is_refused() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.say(CLIENT_VERSION);
         h.say("conta");
         assert_eq!(h.say("Af").messages, vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }]);
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn choice_without_login_and_unknown_server_are_refused_with_r() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.say(CLIENT_VERSION);
         h.say("conta");
         assert_eq!(h.say("AX601").messages, vec![ServerMessage::ServerRefused("r".into())]);
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn unexpected_lines_get_no_answer() {
-        let mut h = Harness::new();
+        let mut h = Rig::new();
         h.login_with("conta", "password");
         h.say("Af");
         assert_eq!(h.say("ZZ"), Reply::default());

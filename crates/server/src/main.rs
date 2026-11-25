@@ -121,14 +121,14 @@ fn main() {
     let login_listener = bind(args.login_port);
     let game_listener = bind(args.game_port);
 
-    let store = new_shared_tickets();
+    let tickets = new_shared_tickets();
     let config = Config {
         version: CLIENT_VERSION.into(),
         accounts,
         servers: vec![ServerEntry { id: args.server, host: "127.0.0.1".into(), port: args.game_port }],
     };
-    let login = Arc::new(LoginShared::with_tickets(config, store.clone()));
-    let mut game = GameShared::new(args.server, characters, store);
+    let login = Arc::new(LoginShared::with_tickets(config, tickets.clone()));
+    let mut game = GameShared::new(args.server, characters, tickets);
     game.maps = index;
     game.npcs = npcs;
     game.dialogs = dialogs;

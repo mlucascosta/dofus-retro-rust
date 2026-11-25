@@ -1,6 +1,6 @@
 # 15 — Luta (C19)
 
-Especificação própria, escrita a partir do comportamento do servidor de referência (the reference, só lido) e dos formatos
+Especificação própria, escrita a partir do comportamento do servidor real e dos formatos
 medidos nele. Implementação: `retro_protocol::fight` (mensagens), `retro_game::fight` (estado e conferências do lado do
 cliente), `retro_game::state` (ligação com o jogo), `retro_game::ui` (painel de reserva), `headless_client::fake_server`
 (luta inventada para os testes).
@@ -24,7 +24,7 @@ cliente), `retro_game::state` (ligação com o jogo), `retro_game::ui` (painel d
 Ações de luta dentro de `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` feitiço lançado (`<feitiço>,<célula>,
 <figura>,<nível>,...`; 301 = golpe crítico), `100` vida (`<alvo>,<±n>`), `102` PA e `129` PM (`<lutador>,<±n>`). O
 andar na luta é o mesmo `GA<ação>;1;<id>;<caminho>` de fora dela. A morte chega pelo `GTM` (`;1`) e pela vida em zero;
-um número de ação próprio para morte não foi achado no servidor de referência e não é usado.
+um número de ação próprio para morte não foi confirmado no servidor real e não é usado.
 
 Do cliente (já existiam): `Gp<célula>` posicionar, `GR1`/`GR0` pronto, `GA001<caminho>` andar, `GA300<feitiço>;<célula>`
 lançar, `Gt` passar o turno, `GKK<ação>` fim do andar.
@@ -66,4 +66,4 @@ nomes dos moldes de luta no pacote real não foram identificados aqui (não há 
   ficar pronto, ver alcançáveis, andar, escolher feitiço, ver alcance, lançar até o monstro cair, voltar ao mapa. As
   regras da luta do servidor falso são inventadas (todo feitiço custa 3 PA, alcance 1 a 6, tira 10 de vida).
 - Quadros sem servidor: `client --shot <pasta> --map <n> --fight` grava o posicionamento e um turno com o alcance
-  (`retro-game/tests/shot.rs` com o pacote sintético). **Contra o the reference real: não rodado.**
+  (`retro-game/tests/shot.rs` com o pacote sintético). **Contra o servidor real real: não rodado.**

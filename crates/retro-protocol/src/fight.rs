@@ -1,6 +1,6 @@
 //! Fight messages (C19): join, placement, ready, start, turns, fighter states, action start and finish, end, and the
 //! typed reading of the fight game actions (`GA;300`, `GA;100`, `GA;102`, `GA;129`). Specification:
-//! `ESPECIFICACOES/15-luta.md`. Formats measured on the reference server (the reference), read only.
+//! `ESPECIFICACOES/15-luta.md`. Formats measured on the game, read only.
 
 use crate::error::ProtocolError;
 use crate::ids::CellId;
@@ -9,14 +9,14 @@ use crate::path::{decode_cell, encode_cell};
 /// `GJK<state>|<cancel>|<duel>|<spectator>|<time>|<kind>`: the character joined a fight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FightJoin {
-    /// Fight state (2 = placement, from the reference server).
+    /// Fight state (2 = placement, from the game).
     pub state: i32,
     pub cancel_button: bool,
     pub duel: bool,
     pub spectator: bool,
     /// Placement time in milliseconds (0 = no limit).
     pub time_ms: i64,
-    /// Fight kind number (meaning not checked: 0 challenge, 4 monsters on the reference server).
+    /// Fight kind number (meaning not checked: 0 challenge, 4 monsters on the game).
     pub kind: i32,
 }
 
@@ -42,8 +42,8 @@ impl FighterTurnState {
     }
 }
 
-/// Effects that a spell gives as a buff with a duration and that the reference announces as
-/// `GA;<effect>;<caster>;<target>,<value>,<turns>` (`Fighter.addBuff` with its message on): characteristics and their
+/// Effects that a spell gives as a buff with a duration and that the game announces as
+/// `GA;<effect>;<caster>;<target>,<value>,<turns>` (with its message on): characteristics and their
 /// losses, damage, resistances and the damage armour (265).
 pub const STAT_BUFFS: &[i32] = &[
     112, 118, 119, 121, 123, 124, 125, 126, 138, 142, 152, 153, 154, 155, 156, 157, 160, 161, 162, 163, 176, 177, 178,
@@ -55,12 +55,12 @@ pub const STAT_BUFFS: &[i32] = &[
 pub enum FightAction {
     /// `GA;300;<caster>;<spell>,<cell>,<sprite>,<level>,<sprite info>` (301: the same, critical hit).
     SpellCast { caster: i64, spell: u32, cell: CellId, animation: u32, level: u8, critical: bool, infos: String },
-    /// `GA;302;<caster>;<spell>`: the cast failed (the reference's failure of a spell): nothing applies.
+    /// `GA;302;<caster>;<spell>`: the cast failed (the game's failure of a spell): nothing applies.
     SpellFailed { caster: i64, spell: u32 },
     /// `GA;100;<source>;<target>,<delta>`: life change (negative = damage).
     Life { source: i64, target: i64, delta: i64 },
     /// `GA;108;<source>;<target>,<amount>`: life given by a heal spell (the amount is written without a sign, as the
-    /// reference does).
+    /// the game does).
     Heal { source: i64, target: i64, amount: i64 },
     /// `GA;<kind>;<actor>;<target>,<delta>[,<turns>]`: points of AP (kinds 101 lost, 111 given) or MP (127 lost, 128
     /// given) that a spell takes or gives. A negative delta is written with `-`, a positive one with `+`.
@@ -191,13 +191,13 @@ impl FightAction {
     }
 }
 
-/// `GIE<effect>;<target>;<fields>;<duration>;<spell>`: a buff that a spell put on a fighter, as the reference's
-/// `Fight.sendBuffPacket` writes it. Each field is followed by `;` (an empty field is `;;`), so the body
-/// `value;;;;` of a plain buff is four fields. The duration is the one left after the local changes of the reference's
-/// `addBuff`. Specification: `ESPECIFICACOES/42-formulas.md`, R7-G1.
+/// `GIE<effect>;<target>;<fields>;<duration>;<spell>`: a buff that a spell put on a fighter, as the game's
+/// writes it. Each field is followed by `;` (an empty field is `;;`), so the body
+/// `value;;;;` of a plain buff is four fields. The duration is the one left after the local changes of the game's
+///. Specification: `ESPECIFICACOES/42-formulas.md`, R7-G1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuffPacket {
-    /// The effect of the buff (101, 117, ...).
+    /// The effect of the buff (101, 117,...).
     pub effect: i32,
     /// The fighter that holds the buff.
     pub target: i64,
@@ -363,15 +363,15 @@ pub struct FightEnd {
     pub me: i64,
     /// Fight kind (the third field of the header; 0 in our fights).
     pub kind: i64,
-    /// One entry per fighter the reference server lists (the characters; monsters are not in the list).
+    /// One entry per fighter the game lists (the characters; monsters are not in the list).
     pub entries: Vec<FightEndEntry>,
 }
 
-/// One fighter of the end of a fight. Our reading of the reference entry (`Fight.getGE`, read only): a figure field is
+/// One fighter of the end of a fight. Our reading of the game entry (read only): a figure field is
 /// there only in the longer form; empty fields are zero or nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FightEndEntry {
-    /// Situation: 2 in the entries of a fight against monsters (the reference list is the same for winners and losers).
+    /// Situation: 2 in the entries of a fight against monsters (the game list is the same for winners and losers).
     pub situation: i64,
     pub id: i64,
     pub name: String,
@@ -385,11 +385,11 @@ pub struct FightEndEntry {
     pub xp_won: i64,
     /// Kamas won in the fight.
     pub kamas_won: i64,
-    /// Items won, as the reference writes them (empty in our fights).
+    /// Items won, as the game writes them (empty in our fights).
     pub items: String,
 }
 
-/// The items of a fight end entry (its `items` field): `model~quantity` separated by `,`, as the reference writes them.
+/// The items of a fight end entry (its `items` field): `model~quantity` separated by `,`, as the game writes them.
 /// A piece that does not read is left out, and an empty field is no item.
 pub fn read_items(text: &str) -> Vec<(u32, u32)> {
     text.split(',')
@@ -442,8 +442,8 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
     Ok(FightEnd { duration_ms, me, kind, entries })
 }
 
-/// The fighter line of a character in a fight: the reference's `PlayerFighter.getGMPacketParts` inside
-/// `Fighter.getGmPacket` (spec 43, R7-J1). Fields are in the order the reference writes them.
+/// The fighter line of a character in a fight: the game's inside
+/// (spec 43, R7-J1). Fields are in the order the game writes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeroLine {
     pub cell: i32,
@@ -462,10 +462,10 @@ pub struct HeroLine {
     pub dishonoured: bool,
     /// The three colours; `None` is written as `-1`.
     pub colors: [Option<u32>; 3],
-    /// The equipment text (`getGMStuffString`); not read yet, written as it is given.
+    /// The equipment text; not read yet, written as it is given.
     pub stuff: String,
     pub life: i64,
-    /// Characteristics by effect 111, 128, 214, 210, 213, 211, 212, 160, 161, in that order (the reference's order).
+    /// Characteristics by effect 111, 128, 214, 210, 213, 211, 212, 160, 161, in that order (the game's order).
     pub stats: [i64; 9],
     pub team: u8,
     /// The mount colours, already encoded, when the character rides a mount.
@@ -473,7 +473,7 @@ pub struct HeroLine {
 }
 
 /// `[GM|]<prefix><cell>;1;0;<id>;<name>;...;<team>[;<mount>]`: a character's fighter line, with the prefix `+` (added)
-/// or `~` (updated) and `GM|` only when `with_gm` is set (the reference's `Fighter.getGmPacket`).
+/// or `~` (updated) and `GM|` only when `with_gm` is set (the game's).
 pub fn write_hero_line(line: &HeroLine, prefix: char, with_gm: bool) -> String {
     let color = |c: &Option<u32>| c.map_or("-1".to_owned(), |v| format!("{v:x}"));
     let mut faction = vec![
@@ -684,13 +684,13 @@ mod tests {
     }
 
     #[test]
-    fn a_character_line_is_written_in_the_reference_order() {
+    fn a_character_line_is_written_in_the_game_order() {
         let text = write_hero_line(&sample_hero_line(), '+', true);
         assert_eq!(text, "GM|+300;1;0;42;Alfa;3;2^100;1;7;1,0,4,49,1;ff00;-1;1a2b;2c4,1d3;58;1;2;3;4;5;6;7;8;9;0");
     }
 
     #[test]
-    fn wings_and_dishonour_follow_the_reference_faction_rules() {
+    fn wings_and_dishonour_follow_the_game_faction_rules() {
         let mut hidden = sample_hero_line();
         hidden.show_wings = false;
         hidden.grade = 0;

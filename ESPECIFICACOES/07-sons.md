@@ -1,7 +1,7 @@
 # 07 — Sons: arquivos, índice e regra de música por mapa
 
 Leitor: `retro_data::sound` (`SoundIndex`, `mp3_frame`, `mp3_duration`, `map_track`).
-Conversor: perfil `sons` dos conversores da ferramentas externas (sem desenhista externo).
+Conversor: perfil `sons` dos conversores (sem desenhista externo).
 
 ## Origem
 
@@ -48,18 +48,18 @@ acha e nulo quando não.
 
 ## Que música e que ambiente tocam (regra)
 
-Lido do programa original (ferramentas externas):
+Regra do jogo:
 
 1. Ao terminar de carregar um mapa: se `ambianceId` do mapa > 0, começa o ambiente com esse número (`AUA`); se
    `musicId` > 0, começa a música com esse número, em laço. Mapa com 0 não troca o que já está tocando.
    (`retro_data::sound::map_track`.)
 2. Ao fim de uma luta, volta a música do mapa (`musicId`).
-3. Música de luta: o programa lê números de `AUMC` por nome (`FIGHT_<região>`); **qual nome usa em cada luta não foi
-   achado** (precisa do programa). Hipótese: pela superárea/área do mapa.
+3. Música de luta: o programa lê números de `AUMC` por nome (`FIGHT_<região>`); **qual nome usa em cada luta: regra ainda não
+   confirmada** (precisa do programa). Hipótese: pela superárea/área do mapa.
 
 Medido nos 9.460 mapas: 8.162 têm `musicId` > 0 (8.158 desses existem em `AUM`); 7.691 têm `ambianceId` > 0 (todos
 existem em `AUA`). A lista de músicas da subárea (`MA.sa[...].m`, idioma `maps`) tem sempre uma música; ela coincide
-com o `musicId` do mapa em só 2.054 dos 8.162 mapas com música. **Para que serve a lista da subárea não foi achado**
+com o `musicId` do mapa em só 2.054 dos 8.162 mapas com música. **Para que serve a lista da subárea: regra ainda não confirmada**
 (o carregamento do mapa usa só o `musicId`; precisa do programa).
 
 Ambiente: toca os sons de `fundo` em laço e, a cada intervalo sorteado entre `intervalo_min_s` e `intervalo_max_s`,

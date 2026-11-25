@@ -1,7 +1,7 @@
 # 28 — Colheita em objeto interativo (ofícios, segunda parte)
 
 Usar uma habilidade de ofício num objeto do mapa (árvore, cereal, minério, peixe): pedir, esperar, receber. Escrito a
-partir do comportamento do servidor de referência e dos dados do idioma. Mensagens em `retro-protocol` (`map::SkillUse`,
+partir do comportamento do servidor real e dos dados do idioma. Mensagens em `retro-protocol` (`map::SkillUse`,
 `map::object_state`), estado em `retro_game::state` (`object_skills`, `pending_skill`, `gathering`), tipo do idioma em
 `retro_data::typed_lang::InteractiveObjects`.
 
@@ -27,7 +27,7 @@ partir do comportamento do servidor de referência e dos dados do idioma. Mensag
 ## 3. Uso
 
 - O servidor trava o objeto (`GDF` quadro 2) e avisa o começo com uma ação de jogo do tipo 501:
-  `GA<ação>;501;<ator>;<casa>,<tempo em ms>[,<animação do ator>]`. No servidor de referência a ação vem com número 0.
+  `GA<ação>;501;<ator>;<casa>,<tempo em ms>[,<animação do ator>]`. No servidor real a ação vem com número 0.
 - O tempo-base é de 12 s e cai 0,1 s por nível de ofício acima do mínimo da habilidade.
 - Enquanto o tempo corre, o personagem não anda: cliques no mapa não fazem nada.
 - Acabado o tempo, o cliente manda `GKK<ação>`. É esse aviso que faz o servidor entregar.
@@ -39,7 +39,7 @@ partir do comportamento do servidor de referência e dos dados do idioma. Mensag
 - `JX`: a experiência do ofício; `JN` quando sobe de nível (já tratados em `22-oficios.md`).
 - O objeto passa por "em uso" (quadro 3) e fica "gasto" (quadro 4); depois de um tempo sorteado volta (quadro 5 e
   então pronto), para todos no mapa.
-- Quantidade no servidor de referência: de 1 a 2 + (níveis acima do mínimo ÷ 5), sorteada.
+- Quantidade no servidor real: de 1 a 2 + (níveis acima do mínimo ÷ 5), sorteada.
 
 ## 5. No cliente em Rust
 

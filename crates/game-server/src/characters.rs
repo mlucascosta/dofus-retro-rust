@@ -198,7 +198,7 @@ impl Characters {
         write_file(&source.path, &out)
     }
 
-    /// Adds a character of level 1 to `account` (and its line to the file, when there is one). Refusals: name used on
+    /// Adds a character of level 1 to `account` (its line to the file, when there is one). Refusals: name used on
     /// the server, in any account (`NameTaken`); name or class not valid, or an account without a name (`Failed`);
     /// `MAX_PER_ACCOUNT` characters already (`AccountFull`). Returns the new id (the last line).
     pub fn create(

@@ -1,9 +1,9 @@
 //! NPCs of the maps: the table the game server reads from outside the repository (`--npcs FILE`), one NPC per line:
 //! `map:cell:direction:model:figure:size:sex:color1:color2:color3:accessories:extraClip`. The generator of the dump
-//! (`ferramentas/servidor/the table tool`, outside the repository) writes it. Colors are hexadecimal, `-1`
+//! (written outside the repository) writes it. Colors are hexadecimal, `-1`
 //! for none; accessories are hexadecimal, comma separated, empty for none; `extraClip` is `-1` for none.
 //!
-//! An NPC on a map is an actor with a negative id (`-1`, `-2`, ... in file order on that map, as Retro does), so it never
+//! An NPC on a map is an actor with a negative id (`-1`, `-2`,... in file order on that map, as Retro does), so it never
 //! clashes with a character. The actor is built in the field order of an NPC `GM` item (see `retro_protocol::map::Actor`).
 //! Lines whose map is not in the pack are left out (`keep_maps_of`); a line that does not read is refused with its
 //! number, as the other tables do.

@@ -3,7 +3,7 @@
 //!
 //!   DOFUS_RETRO_CLIENTE  client folder (the one with data/maps)
 //!   DOFUS_RETRO_IDIOMA   folder with versions_<language>.txt and swf/ (default: <client>/data/lang)
-//!   DOFUS_RETRO_SERVER_DATA      server scripts/data folder (maps/ and notloaded/), to check the decryption
+//! DOFUS_RETRO_SERVER_DATA server scripts/data folder (maps/ and notloaded/), to check the decryption
 
 use retro_data::lang::{read_versions, LangFile};
 use retro_data::map::MapFile;
@@ -48,7 +48,7 @@ fn all_maps_open() {
     assert!(failures.is_empty(), "{:?}", &failures[..failures.len().min(10)]);
 }
 
-/// Reads the keys of MapDef(id, "data", "key", ...) in the Lua scripts, without regex.
+/// Reads the keys of MapDef(id, "data", "key",...) in the Lua scripts, without regex.
 fn lua_keys(root: &Path) -> HashMap<(u32, String), String> {
     let mut out = HashMap::new();
     let mut stack = vec![root.join("maps"), root.join("notloaded")];

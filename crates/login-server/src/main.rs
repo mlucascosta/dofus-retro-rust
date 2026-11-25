@@ -1,6 +1,6 @@
 //! Runs the login server on 127.0.0.1.
 //!
-//! Usage: `login-server --accounts FILE --game ID@HOST:PORT [--game ...] [--port 450] [--version 1.39.8]`
+//! Usage: `login-server --accounts FILE --game ID@HOST:PORT [--game...] [--port 450] [--version 1.39.8]`
 
 use login_server::{Accounts, Config, ServerEntry, Shared};
 use retro_protocol::CLIENT_VERSION;

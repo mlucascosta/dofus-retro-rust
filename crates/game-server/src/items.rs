@@ -1,5 +1,5 @@
-//! Item models (`itens.txt` in the data folder, outside the repository; the generator `the table tool` writes
-//! it from the the reference dump). One line per model: `model:type:level:weight:price:positions:effects`. `positions` lists
+//! Item models (`itens.txt` in the data folder, outside the repository; the data tool writes
+//! it from the game dump). One line per model: `model:type:level:weight:price:positions:effects`. `positions` lists
 //! the equipment positions the type can take, separated by `,` (empty: not equipment); `effects` is the base effect text
 //! as the dump has it. No name: that text belongs to the client's data pack.
 
@@ -91,7 +91,7 @@ impl ItemTable {
     }
 }
 
-/// Effect ids of the characteristics a worn item gives (the reference's `STATS_ADD_*`, read only).
+/// Effect ids of the characteristics a worn item gives (the game's `STATS_ADD_*`, read only).
 pub mod effect {
     pub const LIFE: u32 = 110;
     pub const AP: u32 = 111;

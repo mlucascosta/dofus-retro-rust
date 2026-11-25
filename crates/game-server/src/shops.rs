@@ -1,5 +1,5 @@
 //! Shops of the NPCs (`lojas.txt` in the data folder, outside the repository; the generator
-//! `the table tool` writes it from the the reference dump). One line per NPC model that sells:
+//! the data tool writes it from the game dump). One line per NPC model that sells:
 //! `npc model:item model,item model,...`. The price of an item is its price in the item table (`itens.txt`), not in this
 //! file. An NPC model with no line sells nothing.
 

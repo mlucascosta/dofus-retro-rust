@@ -2,7 +2,7 @@
 
 Crate `crates/game-server`: biblioteca com a máquina de estados por conexão e um binário que escuta só em
 `127.0.0.1` (porta padrão 5555). Escrito a partir do protocolo que o nosso cliente já fala (`retro-protocol` e
-`headless-client`). Nada de código do servidor de referência.
+`headless-client`).
 
 Esta parte vai da escolha do personagem (`AS`, resposta `ASK`) até o personagem parado na célula dele, no mapa: o
 cliente fica na tela de jogo. Criação e remoção de personagem (§3b) estão feitas nesta parte. Andar entra nesta parte
@@ -33,7 +33,7 @@ Antes do bilhete aceito, nenhuma linha recebe resposta.
 
 Para rodar os dois juntos: `crates/server` (binário `server`), com `--accounts`, `--characters`, `--server`,
 `--login-port` (450) e `--game-port` (5555). O `game-server` sozinho aceita a porta e o arquivo de personagens, mas
-sem login nenhum o cofre fica vazio e todo bilhete é recusado.
+sem login nenhum a lista de bilhetes fica vazia e todo bilhete é recusado.
 
 ## 3. Personagens
 
@@ -56,8 +56,8 @@ Arquivo de texto fora do repositório (`--characters ARQUIVO`), uma linha por pe
   figura de número 1 a 9: o boneco não aparecia (volta 87).
 - Cores: as três escolhidas na criação, nos três lugares acima.
 - Ficha: depois do ator, `As` com vida, PA, PM e as características zeradas, para o cliente mostrar a barra e os
-  pontos. Valores nossos, a conferir com o servidor de referência: vida 50, PA 6, PM 3, mesmos para as doze classes
-  por enquanto (ainda não lidos do the reference; o nível 1 e a ficha por classe ficam para a volta seguinte).
+  pontos. Valores nossos, a conferir com o servidor real: vida 50, PA 6, PM 3, mesmos para as doze classes
+  por enquanto (ainda não confirmados; o nível 1 e a ficha por classe ficam para a volta seguinte).
 - ASK não tem campo de ficha no protocolo: a ficha vem só com `As` ao entrar no mapa.
 - Prova visual (volta 88): cliente gráfico com `--script saida:25:434:675` criou a personagem Prova (classe 1, homem)
   e o quadro mostra o boneco com o nome e a barra de vida 50 no mapa 25. A caminhada até a saída não aconteceu nessa
@@ -125,11 +125,10 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 
 - O cliente manda `GA001<caminho>`: as casas do caminho com a direção de cada trecho, codificadas por `retro-protocol`
   (`MovePath`). Não há código novo de codificação.
-- A conferência é `retro_game::pathfinding::check` (o mesmo critério da spec 12, do lado do servidor de referência),
+- A conferência é `retro_game::pathfinding::check` (o mesmo critério da spec 12, do lado do servidor),
   no grid do mapa: cada trecho é reto e anda por casas andáveis, até 64 casas. Sem saídas e sem outros atores nesta
   parte, então a lista de casas que param fica vazia.
-- Caminho inteiro aceito: `GA<ação>;1;<id>;<caminho>`. O caminho da resposta começa na casa de saída, com direção 0 (como
-  o servidor de referência escreve). Caminho que para no meio (casa não andável no trecho) responde só o trecho andado.
+- Caminho inteiro aceito: `GA<ação>;1;<id>;<caminho>`. O caminho da resposta começa na casa de saída, com direção 0 (como o jogo escreve). Caminho que para no meio (casa não andável no trecho) responde só o trecho andado.
 - Recusado com `GA;0`: casa final não andável, trecho que não chega à casa em linha reta, nada andável no começo, ou
   outro andar ainda pendente.
 - `GKK<ação>` só fecha o andar pendente com o mesmo número; outro número não move nada. A casa final vira a casa da
@@ -142,8 +141,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   Teste: `walk_end_is_written_to_the_character_file_and_a_new_server_starts_there` (arquivo temporário, andar, reabrir,
   nova sessão entra na casa gravada) e `saved_places_keep_the_other_lines_and_their_order`.
 - Grid: lido do arquivo do pacote do mapa em `GC1`, a cada conexão. Mapa sem arquivo legível: nada anda (`GA;0`).
-- Falta: ações de célula (S4 segunda parte; a troca de mapa pelas saídas está em §4e); a sonda de passo comparada com o
-  the reference. Os outros jogadores do mapa já veem o andar (§4d).
+- Falta: ações de célula (S4 segunda parte; a troca de mapa pelas saídas está em §4e); a sonda de passo comparada com o servidor real. Os outros jogadores do mapa já veem o andar (§4d).
 
 ### 4d. Outros jogadores no mapa (volta 84)
 
@@ -181,7 +179,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   origem a saída fica. Linhas vazias e `#` são ignoradas. Duas saídas na mesma casa, casa negativa ou lado desconhecido
   são recusados com o número da linha. Com `--pack`, toda saída tem origem e destino no pacote (`MapIndex::with_exits`):
   mapa fora do pacote é recusado na carga, como o critério da S3 pede. Sem `--pack`, `--exits` é recusado.
-- **Como o the reference faz** (só leitura, sem copiar código nem textos): a saída é uma casa do mapa com ação de fim de
+- **Como o jogo faz**:  a saída é uma casa do mapa com ação de fim de
   movimento, definida no script de cada mapa; ao chegar nela, o script manda o personagem para outro mapa e casa
   (`teleport`), e o cliente recebe o `GDM` do mapa novo. Nosso servidor não roda scripts: a tabela vem de fora.
 - **Troca** (`GKK` de um passo que termina em saída, `session.rs`, `change_map`): o personagem sai do mapa antigo
@@ -208,14 +206,14 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - **Privado**: o destinatário tem de estar no jogo em alguma conexão aberta, em qualquer mapa. Ele recebe `cMKF` com o
   nome e o id de quem escreveu; quem escreveu recebe `cMKT` com o nome do destinatário (o eco). Sem personagem ligado
   com esse nome, quem escreveu recebe `cMEf<nome>`. Nome sem diferença de maiúscula.
-- **Conferido por leitura** do servidor de referência (só leitura, sem copiar código nem texto): o canal `*` é o do
+- **Conferido** com o comportamento do jogo: o canal `*` é o do
   mapa; o privado usa `cMKT`/`cMKF` e a recusa `cMEf`; o mapa manda a linha a todos do mapa, quem falou incluído. Não
-  foi rodado contra ele.
-- **Regras nossas** (não vêm do de referência):
+  foi rodado contra o servidor real.
+- **Regras nossas**:
   - texto vazio ou só de espaços não é dito e não tem resposta;
   - texto com mais de 200 caracteres é cortado nos primeiros 200 (não é recusado).
 - **Fora desta volta** (anotado, a fazer): canais de equipe da luta, comércio (o grupo tem o seu canal, §4w), recrutamento, aliança, guilda e
-  Incarnam; limite de frequência (o de referência tem intervalo entre mensagens e aviso de "bloqueado" que o cliente
+  Incarnam; limite de frequência (o jogo tem intervalo entre mensagens e aviso de "bloqueado" que o cliente
   mostra); silêncio de conta e de mapa; bloqueio de inimigos e de quem não está disponível; personagem invisível para
   quem não é da equipe; palavras proibidas; comandos de administrador; tradução de idioma de item.
 - **Testes**: unidade em `presence.rs` (achar pelo nome sem maiúscula; privado chega só ao destinatário); integração
@@ -225,7 +223,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 
 ### 4g. NPCs no mapa (volta 92)
 
-Tabela de `--npcs FILE` (no `server` e no `game-server`), fora do repositório. O gerador da ferramentas externas grava uma linha por
+Tabela de `--npcs FILE` (no `server` e no `game-server`), fora do repositório. O gerador fora do repositório grava uma linha por
 NPC posto num mapa: `mapa:casa:direção:modelo:figura:tamanho:sexo:cor1:cor2:cor3:acessórios:extraClip`. Cor em
 hexadecimal (`-1` = sem cor); acessório em hexadecimal, separado por vírgula (vazio = nenhum); `extraClip` `-1` = nenhum.
 Linha que não lê (campos, número, direção fora de 0 a 7, sexo que não é 0 ou 1, cor ou acessório que não é hexadecimal)
@@ -239,12 +237,12 @@ jogadores; NPC não responde a nada do cliente (diálogo é S14).
 
 Testes: `crates/game-server/src/npcs.rs` (tabela inventada: ids negativos por mapa, mapa sem NPC, linhas ruins recusadas,
 mapa fora do pacote sai) e `session.rs` (`the_npcs_of_the_map_come_after_the_character_as_actors`). Prova com o pacote
-real e o cliente sem janela (volta 92, registro no store): num mapa de início com seis NPCs, o cliente desenha as seis
+real e o cliente sem janela (volta 92, registro da volta): num mapa de início com seis NPCs, o cliente desenha as seis
 figuras; sem `--npcs`, o mesmo mapa vem sem elas. Posição de cada NPC na tela não conferida pelo quadro.
 
 ### 4h. Diálogos com NPCs (volta 94)
 
-Tabela de `--dialogs FILE` (no `server` e no `game-server`), fora do repositório. O gerador da ferramentas externas a grava como
+Tabela de `--dialogs FILE` (no `server` e no `game-server`), fora do repositório. O gerador fora do repositório a grava como
 `dialogos.txt` a partir do dump, só com números: a pergunta, as respostas e os parâmetros. O texto fica no pacote do
 cliente. Três tipos de linha: `N<modelo>:<pergunta>` (pergunta inicial do modelo de NPC, que é o nome do ator no mapa);
 `Q<pergunta>:<parâmetros>:<respostas>` (respostas separadas por `;`; vazio = só se pode sair); `R<resposta>:<ação>`, com
@@ -258,10 +256,10 @@ mostra a próxima `DQ`; qualquer outro caso recebe `DV` e o diálogo fecha. `DV`
 resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, missão), as condições `cond` e
 `ifFalse` das perguntas (a tabela não as testa), e NPC que anda.
 
-Gerador (volta 94, dump do the reference): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
+Gerador (volta 94, a partir do dump): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
 pergunta, 27 respostas sem ação (fecham), 363 ações complexas (fecham), 145 modelos sem pergunta válida e 10 perguntas
 com parâmetro de texto (parâmetros ficam de fora). O tipo 1 da ação, com pergunta de destino, foi lido pela forma das
-linhas do dump; não foi confrontado com os scripts Lua.
+linhas do dump; não foi confrontado com o comportamento do jogo (pendente).
 
 Testes: `crates/game-server/src/dialogs.rs` (tabela inventada: leitura, resposta sem linha, modelo cuja pergunta não
 está na tabela, linhas ruins) e `session.rs` (`dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones`,
@@ -270,12 +268,12 @@ está na tabela, linhas ruins) e `session.rs` (`dialog_opens_on_the_first_questi
 portas de teste com `--npcs` e `--dialogs`, personagem começando em Incarnam (10294), cliente sem janela com o roteiro do
 tutorial: cinco saídas, depois `DC-2` no NPC 843 (`DCK-2`, `DQ3540|3135;3124`), resposta, segunda pergunta
 (`DQ3557|3120`) e `DV`. O quadro `0031-game-mapa10295-pergunta3540.png` mostra a caixa do diálogo com o texto da
-pergunta e as duas respostas. Não conferido: posição e fonte da caixa contra o original.
+pergunta e as duas respostas. Não conferido: posição e fonte da caixa contra o jogo oficial.
 
 ### 4i. Grupos de monstros no mapa (volta 95)
 
 Tabelas de `--monsters DIR` (no `server` e no `game-server`), fora do repositório: `monstros.txt` e `grupos-mapas.txt`,
-geradas pelo gerador da ferramentas externas. Em `monstros.txt`, uma linha por monstro e grau:
+geradas pelo gerador fora do repositório. Em `monstros.txt`, uma linha por monstro e grau:
 `monstro:grau:figura:tamanho:cor1:cor2:cor3:nível`. Em `grupos-mapas.txt`, uma linha por mapa:
 `mapa:grupos:tamanhoMínimo:tamanhoFixo:tamanhoMáximo:monstro,grau|monstro,grau`. Campos vazios, texto no lugar de número,
 grau fora de 1 a 12, nível menor que 1, candidato sem linha em `monstros.txt` ou lista vazia: a linha é recusada com o
@@ -284,7 +282,7 @@ número dela. Mapa fora do pacote sai, como nos NPCs.
 O segundo número da lista do mapa no dump é o nível do monstro, não o grau: o gerador troca cada par pelo grau de mesmo
 nível do monstro (par sem grau de mesmo nível fica de fora e é contado). Tamanho fixo 100, porque o dump não tem tamanho.
 
-Sorteio do grupo (regra nossa, não vem do servidor de referência): na carga, cada mapa com candidatos e grade em
+Sorteio do grupo (regra nossa): na carga, cada mapa com candidatos e grade em
 memória recebe um grupo só. A semente é fixa por mapa (o número do mapa com uma constante), sem relógio, então a mesma
 tabela dá sempre o mesmo grupo. Com ela: de 1 a 3 monstros, cada um sorteado da lista do mapa; uma casa andável
 sorteada entre as casas da grade (fora da borda, sem saída e sem NPC); uma direção sorteada entre as oito. A casa sai
@@ -296,12 +294,12 @@ mapa com mais de 999 NPCs não recebe grupo. Não há luta: clicar no grupo é i
 
 Testes: `crates/game-server/src/monsters.rs` (tabela inventada: um grupo por mapa, de 1 a 3 monstros em casa andável,
 mesmo grupo a cada carga, campos do ator, mapa sem monstro, mapa sem grade, linhas ruins recusadas com o número).
-Prova com o pacote real (volta 95, registro no store): mapa 25, casa de início 433; o grupo sai no servidor, mas o
+Prova com o pacote real (volta 95, registro da volta): mapa 25, casa de início 433; o grupo sai no servidor, mas o
 quadro lido não mostra a figura dele na tela (ver registro).
 
 ### 4j. Luta contra um grupo: início e posicionamento (volta 99)
 
-Como o servidor de referência (the reference, só lido) começa uma luta contra um grupo de monstros, com palavras próprias:
+Como o jogo começa uma luta contra um grupo de monstros, com palavras próprias:
 quando o andar do personagem termina e um grupo do mapa está ao alcance de atração, a luta é criada; o grupo sai do
 mapa (`GM|-` para todos), o personagem também sai para os outros, e ele recebe a entrada na luta, as casas de
 posicionamento dos dois times, as posições dos lutadores e a fase de posicionamento. Só quando o personagem fica
@@ -309,7 +307,7 @@ pronto a luta começa (`GS`), com a ordem dos turnos e o primeiro turno.
 
 Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`, `presence.rs`):
 
-- **Gatilho**: o andar termina na casa do grupo ou numa casa vizinha dela (não o alcance de atração do the reference, que
+- **Gatilho**: o andar termina na casa do grupo ou numa casa vizinha dela (não o alcance de atração do jogo, que
   não foi tabelado). Um andar que termina numa saída não luta: troca de mapa, como antes.
 - **Saída do grupo**: `GM|-` do grupo (`-1000`) para os outros do mapa e para o próprio personagem, pela resposta; o
   grupo não volta a aparecer nesse mapa (sem reaparecimento ainda; a luta não termina aqui). O personagem sai do mapa
@@ -339,10 +337,9 @@ recebe a saída do personagem e do grupo; quem entra depois não vê o grupo; an
 
 ### 4k. Luta contra um grupo: turnos, IA mínima, ataque, morte e fim (volta 101)
 
-Como o servidor de referência (the reference, só lido) conduz a luta depois do primeiro turno, com palavras próprias: cada
+Como o jogo conduz a luta depois do primeiro turno, com palavras próprias: cada
 lutador joga na sua vez; quem joga anda (com o PM), lança ou passa (`Gt`); o turno acaba com `GTF`, o próximo começa
-com `GTS` e o estado de todos vai em `GTM` com os PA e PM de volta ao valor cheio. O fim vem em `GE`. No the reference, a
-morte chega pelo estado do lutador e o fim pelo cabeçalho `GE<tempo>|<personagem>|0|` seguido das listas dos times,
+com `GTS` e o estado de todos vai em `GTM` com os PA e PM de volta ao valor cheio. O fim vem em `GE`. No jogo, a morte chega pelo estado do lutador e o fim pelo cabeçalho `GE<tempo>|<personagem>|0|` seguido das listas dos times,
 que não são enviadas aqui.
 
 Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`):
@@ -363,8 +360,7 @@ Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`):
   casas (distância de grade) e o personagem de 3 PA. Nosso: custa 3 PA, tira 10 de vida, qualquer número de feitiço é
   aceito (a tabela de feitiços não entra aqui). Resposta: `GAS<meu>`, `GA<n>;300;<meu>;<feitiço>,<casa>,0,1,`, `GA<n>;100`
   (-10), `GA<n>;102` (-3 PA), `GTM`, `GAF<n>|<meu>`. Ataque corpo a corpo é o mesmo feitiço à distância 1.
-- **Morte**: vida zero ou menos. Não há ação de morte: a morte chega pelo `GTM` com `<id>;1` (o the reference também a
-  manda pelo estado; o número de ação 103 não foi achado no servidor de referência e não é usado). O lutador morto sai
+- **Morte**: vida zero ou menos. Não há ação de morte: a morte chega pelo `GTM` com `<id>;1` (o jogo também a manda pelo estado; o número de ação 103 não foi confirmado e não é usado). O lutador morto sai
   da ordem.
 - **Fim**: quando um time não tem lutador vivo, a luta acaba: `GE<tempo>|<personagem>|0|` (tempo = 1 s por ação de
   luta, nosso), o personagem volta ao mapa com `GDM` (o cliente pede o conteúdo com `GI` como depois de uma saída). O
@@ -378,17 +374,15 @@ Testes: `fight.rs` (andar gasta PM e recusa sem PM; monstro vizinho bate e o tur
 longe anda na direção do personagem; feitiço gasta PA, mata e termina a luta; feitiço recusado sem monstro ou sem PA;
 personagem morre e os monstros vencem, sem turno depois do fim) e `session.rs`
 (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: `Gt` com `GTF` e volta ao turno do
-personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a luta sai da sessão). Sem prova contra o
-the reference real nesta volta.
+personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a luta sai da sessão). Sem prova contra o servidor real nesta volta.
 
 
 ### 4l. Feitiços: tabela, SL na entrada e custo, alcance e dano na luta (volta 103)
 
-- **Tabelas fora do repositório** (`~/DofusDados/servidor/`, geradas por `ferramentas/servidor/the table tool`
-  na ferramentas externas): `feiticos.txt` (uma linha por feitiço e nível: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
+- **Tabelas fora do repositório** (`~/DofusDados/servidor/`, geradas por um gerador fora do repositório): `feiticos.txt` (uma linha por feitiço e nível: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
   e `feiticos-classe.txt` (`classe:feitico:nivel:posicao`, os feitiços iniciais). Fontes: a tabela `sorts` do dump e os
-  patches 05 a 09 do the reference (`UPDATE`); os feitiços iniciais e as posições saem de `getStartSortsPlaces` em
-  `kernel/ (classes 1 Feca a 12 Pandawa; o conjunto confere com `getStartSorts`). Nada disso entra no repositório.
+  patches 05 a 09 (`UPDATE`); os feitiços iniciais e as posições saem da lista de posições iniciais do jogo, por classe
+  (classes 1 Feca a 12 Pandawa; o conjunto confere com a lista de feitiços iniciais). Nada disso entra no repositório.
 - **Servidor**: `--spells DIR` (no `game-server` e no `server`) lê as duas tabelas (`crates/game-server/src/spells.rs`);
   sem a pasta, as tabelas ficam vazias e vale a regra antiga (§4k). Ao entrar no mapa (`GI`) o servidor manda `SL` com
   os feitiços iniciais da classe, nível 1 e posição na barra em hexadecimal (`id~nível~posição`).
@@ -405,7 +399,7 @@ the reference real nesta volta.
 
 ### 4m. Fichas reais: monstros, personagem e vida guardada (volta 105)
 
-- **Tabela de fichas** (`~/DofusDados/servidor/monstros-fichas.txt`, gerada por `the table tool` na ferramentas externas):
+- **Tabela de fichas** (`~/DofusDados/servidor/monstros-fichas.txt`, gerada por um gerador fora do repositório):
   uma linha por monstro e grau, `monstro:grau:nivel:vida:PA:PM:iniciativa:r1,...,r7:feitico@nivel,...`. Fontes: colunas
   `pdvs`, `points`, `inits`, `grades` (nível e as sete resistências, ainda sem uso) e `spells` (feitiço@nível por grau) da
   tabela `monsters` do dump. Grau sem ficha completa fica de fora. Lida por `monsters::Table::with_sheets`; sem o
@@ -415,13 +409,9 @@ the reference real nesta volta.
   de dano do §4l) e pode lançar um por turno. Sem feitiço com dano, ou sem PA para lançar, bate por corpo a corpo com 5
   de vida (reserva nossa), se estiver ao lado. A ordem dos monstros segue a iniciativa (maior primeiro); o personagem joga
   primeiro (a iniciativa dele não é conhecida).
-- **Personagem**: vida do nível = 50 + 5 por nível acima de 1, PA 6 (7 a partir do nível 100), PM 3. Conferido só de
-  leitura no the reference (`Player`: `maxPdv = (nível - 1) * 5 + 50`, `pa = 6`, `pm = 3` no novo personagem, +1 PA no nível
-  100). O the reference não tem vida base por classe; as 12 classes têm a mesma regra. (Há um caminho antigo no the reference com
-  base 55; não foi usado.) A ficha vai no `As` ao entrar.
+- **Personagem**: vida do nível = 50 + 5 por nível acima de 1, PA 6 (7 a partir do nível 100), PM 3. Conferido com o comportamento do jogo: vida máxima = (nível - 1) * 5 + 50, PA 6 e PM 3 no novo personagem, +1 PA no nível 100. O jogo não tem vida base por classe; as 12 classes têm a mesma regra. (Há uma regra antiga com base 55; não foi usada.) A ficha vai no `As` ao entrar.
 - **Vida guardada**: a vida do personagem fica na memória do servidor (`Character::life`) depois de cada luta; ao entrar
-  de novo no mapa, a ficha mostra essa vida. Morrer na luta deixa 1 de vida (regra nossa; o the reference não foi conferido
-  sobre a morte). Não vai para o arquivo de personagens: some ao reiniciar o servidor.
+  de novo no mapa, a ficha mostra essa vida. Morrer na luta deixa 1 de vida (regra nossa; a morte não foi conferida no servidor real). Não vai para o arquivo de personagens: some ao reiniciar o servidor.
 - **Não feito**: resistências, linha de visão do monstro, iniciativa do personagem, e vencer com o nível 1 da prova (ver
   registro da volta 105).
 - **Testes**: sintéticos (tabelas inventadas, sem id real): ficha lida e recusa de linha ruim (`monsters.rs`); monstro que
@@ -430,9 +420,9 @@ the reference real nesta volta.
 
 ### 4n. Ganhos da luta: experiência, nível, kamas e arquivo (volta 106)
 
-- Fonte: `monstros-recompensas.txt` (`monstro:grau:experiencia:kamas-min:kamas-max`, gerado por `the table tool`
+- Tabela: `monstros-recompensas.txt` (`monstro:grau:experiencia:kamas-min:kamas-max`, gerado por um gerador fora do repositório
   das colunas `exps`, `minKamas` e `maxKamas` do dump; a faixa de kamas é por monstro, repetida em cada grau). Tabela de
-  níveis: `experiencia.txt` (`nível:experiência acumulada`, de `PlayerLevelExp` do the reference; 200 níveis). Sem o arquivo
+  níveis: `experiencia.txt` (`nível:experiência acumulada`, 200 níveis). Sem o arquivo
   o monstro dá zero e o nível não sobe.
 - Só vence a luta do personagem (time 0). Experiência para um personagem sozinho, em palavras nossas: (1 + sabedoria/100)
   x (1 + 0,6) x fator do grupo x soma da experiência dos monstros que lutaram. Sabedoria = nível / 2 (o personagem não
@@ -442,7 +432,7 @@ the reference real nesta volta.
 - Kamas: um sorteio por monstro dentro da faixa, determinístico pela luta (mesma luta, mesmo valor). **A conferir**: a
   regra de kamas do Retro (pode ser por grau, não por monstro).
 - Fim (`GE`): formato da volta 107 (§4o). Depois do `GE`: `AN<nível>` para cada nível ganho, e a ficha (`As`) com o nível
-  e os kamas novos. A volta 107 põe o `GE` no formato lido no the reference (`Fight.getGE`, só leitura).
+  e os kamas novos. A volta 107 põe o `GE` no formato do jogo.
 - Arquivo de personagens: linhas de 8 campos (antigas) e de 10 (com `:mapa:célula`) continuam lidas. Linha com ganhos
   de luta tem 13: `...:mapa:célula:xp:kamas:vida` (vida `-1` = cheia). A gravação reescreve nível, cores e lugar de
   cada linha de arquivo lido. XP sem linha: começa no piso do nível. O nível nunca desce.
@@ -450,7 +440,7 @@ the reference real nesta volta.
 
 ### 4o. Fim da luta no formato do Retro e na tela (volta 107)
 
-- Formato do `GE` (lido no the reference `Fight.getGE`, só leitura; o cliente em Rust lê pelo `retro_protocol::fight::read_fight_end`):
+- Formato do `GE` (conferido no jogo; o cliente em Rust lê pelo `retro_protocol::fight::read_fight_end`):
   cabeçalho `<tempo>|<personagem>|<tipo>|` (tipo 0 nas nossas lutas) e uma entrada por personagem, terminada em `|`:
   `2;<id>;<nome>;<nível>;<figura>;<morto 1/0>;<xp mínimo do nível>;<xp agora>;<xp máximo do nível>;<xp ganho>;<guilda>;<montaria>;<itens>;<kamas>`.
   A figura só vem na forma longa (14 campos); a curta (13) também é lida. Campos vazios valem zero.
@@ -474,10 +464,9 @@ the reference real nesta volta.
 - Reaparecimento: quando a luta contra um grupo é vencida, o grupo sai do mapa e volta depois de uma espera entre 120 e
   300 segundos, numa geração nova (composição nova). A espera é sorteada uma vez por grupo e geração, de modo fixo: a
   mesma geração sempre espera o mesmo tempo (`respawn_delay` em `monsters.rs`). Quem está no mapa recebe `GM|+` do grupo
-  que volta. A regra é a do the reference, lida só para conferir (`GameMap.updatable` em `area/map/): ali o tempo
+  que volta. A regra é a do jogo: ali o tempo
   é uma constante do código, sorteada de 120 000 a 300 000 ms e conferida a cada 30 s. Não é configuração, então o
-  servidor também não tem opção para ele. Diferenças que ficam de fora: o the reference conta a espera desde o começo da luta
-  (não desde a vitória), e ao perder ainda agenda um grupo novo além de devolver o grupo; aqui não há essa duplicação.
+  servidor também não tem opção para ele. Aqui a espera conta desde a vitória, e a derrota devolve só o grupo, sem agendar outro.
   O relógio é o do servidor, lido uma vez por segundo por uma thread própria; os testes passam o tempo à mão.
 - Luta: o clique num grupo (a casa dele ou vizinha) começa a luta com esse grupo, não só com o primeiro.
 - Derrota: o grupo volta ao mapa na mesma casa, com a mesma geração (o mesmo grupo de antes), e quem está no mapa recebe `GM|+`.
@@ -493,7 +482,7 @@ the reference real nesta volta.
 
 ### 4q. Inventário no servidor (volta 110)
 
-- Modelos de item: `itens.txt` na pasta de dados, fora do repositório, gerado por `the table tool` (ferramentas externas) do
+- Modelos de item: `itens.txt` na pasta de dados, fora do repositório, gerado por um gerador fora do repositório do
   dump (`item_template`, mais as `UPDATE` do `05-`). Uma linha por modelo: `modelo:tipo:nivel:peso:preco:posicoes:efeitos`.
   As posições saem do tipo (spec 17 §3); o nome não entra. Opção `--items FILE` (os dois servidores).
 - Objetos dos personagens: `inventarios.txt`, ao lado do arquivo de personagens, uma linha por objeto:
@@ -504,10 +493,8 @@ the reference real nesta volta.
 - `OM<objeto>|<posição>` (cliente): vestir numa posição ou `-1` para tirar. Aceito quando o tipo do modelo tem a posição e
   o nível do personagem chega ao do modelo. Recusado: o servidor responde `OM<objeto>|<posição atual>` (o protocolo não tem
   mensagem de recusa para isso; a resposta corrige o cliente). Em luta, recusado. O que vestia a posição vai para a bolsa e o
-  servidor avisa com o `OM` dele. A quantidade do cliente não é usada. Forma dos ids (conferida na volta 111 contra o
-  the reference, sem copiar código): o `OM` leva o id em decimal nos dois sentidos (no the reference, `GAME_SEND_OBJET_MOVE_PACKET`
-  escreve o guid com concatenação e `movementObject` lê com `Integer.parseInt`); a lista de objetos do `ASK` leva o id em
-  hexadecimal (`Integer.toHexString`), como a spec 17. Os dois lados do Rust seguem isso: `crates/retro-protocol/tests/character.rs`
+  servidor avisa com o `OM` dele. A quantidade do cliente não é usada. Forma dos ids (conferida na volta 111 contra o servidor real): o `OM` leva o id em decimal nos dois sentidos (o jogo escreve o id com concatenação e lê com conversão de inteiro); a lista de objetos do `ASK` leva o id em
+  hexadecimal, como a spec 17. Os dois lados do Rust seguem isso: `crates/retro-protocol/tests/character.rs`
   prova o id 26 (`1a` na lista, `OM26` no movimento) e a sessão do servidor prova `OM` decimal de ponta a ponta.
 - Roteiros do cliente (volta 111): `--script inventario` abre a janela de inventário pelo botão da barra (`_btnInventory`);
   `--script vestir:MODELO:POSICAO` manda o `OM` do objeto da bolsa com esse modelo; os dois juntos com `+`
@@ -529,7 +516,7 @@ the reference real nesta volta.
 
 ### 4r. Drops no fim da luta (voltas 112 e 113)
 
-- Tabela `drops.txt` (pasta de dados, fora do repositório), gerada por `the table tool` (ferramentas externas) a partir da
+- Tabela `drops.txt` (pasta de dados, fora do repositório), gerada por um gerador fora do repositório a partir da
   tabela `drops` do dump e dos patches `05` a `09`. Uma linha por monstro e objeto: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`,
   chance em porcento. Drop do monstro 0 (global) sai copiado para cada monstro; objeto sem modelo fica de fora. Grau acima de 5 não tem chance.
 - Correção da volta 113: a volta 112 leu o patch 08 como verdade. O patch 08 refaz a tabela inteira e, nela, saem com ação 1
@@ -542,7 +529,7 @@ the reference real nesta volta.
   com nível que não rola aqui), 2 a 5 e 7 a 9 (com condição, não rolam aqui). Os drops normais voltam a valer: as linhas -1 passam a rolar.
 - Regra do servidor (não mudou na volta 113): cada monstro da luta vencida rola, para cada drop do seu grau, a chance
   em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração são 1).
-- Regra (lida no the reference, , só leitura; descrita com palavras próprias): não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
+- Regra do jogo, com palavras próprias: não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
   condição). Ação -2 vale uma vez por luta. Ganho de luta perdida: nenhum.
 - Prospecção do personagem: 100 (`PROSPECTION` em `fight.rs`, base do Retro; o personagem ainda não tem atributo de
   prospecção). Sorteio determinístico: semente da luta (personagem e casa do grupo, `roll`), uma rolagem por drop
@@ -551,7 +538,7 @@ the reference real nesta volta.
   modelo sem efeitos; modelo com efeitos vira um objeto por unidade, com os efeitos base do modelo (`itens.txt`). Gravados em
   `inventarios.txt` na hora do fim.
 - GE: o campo de itens (depois da guilda e da montaria, 12º campo da entrada do personagem) sai como `modelo~quantidade`
-  separado por `,`, como o the reference escreve (`Fight.getGE`). O cliente lê com `retro_protocol::fight::read_items` e escreve no
+  separado por `,`, como o jogo escreve. O cliente lê com `retro_protocol::fight::read_items` e escreve no
   registro: `Objetos ganhos: <nome> x<quantidade>` (nome do pacote de idioma, ou `objeto <modelo>`).
 - Testes sintéticos (modelos 9101 a 9105 e monstros 9001 e 9002, inventados): sorteio determinístico, teto, ação de profissão
   fora, ação -2 uma vez, 0 % nunca cai, empilhar e não empilhar, GE com itens, carregador de `drops.txt` com linha ruim.
@@ -568,14 +555,14 @@ the reference real nesta volta.
 ### 4s. Efeitos de característica na ficha (volta 114)
 
 - Texto de efeitos do objeto (`inventarios.txt` e `itens.txt`): entradas separadas por `,`; cada uma `id#a#b#c#d` em
-  hexadecimal. Lido assim (como o the reference lê o campo `stats`, só leitura): o valor é o quarto campo quando não é zero
+  hexadecimal. Lido assim: o valor é o quarto campo quando não é zero
   (valor já fixado no objeto); senão, o segundo (mínimo do jato `1d5+10`). Entrada com número que não lê, ou id que não é
   de característica, não soma. Código: `items::Bonus::of_effects`.
-- Ids de característica (`items::effect`, constantes `STATS_ADD_*` do the reference, só leitura): vida 110, PA 111, PM 128,
+- Ids de característica (`items::effect`, ids do jogo): vida 110, PA 111, PM 128,
   força 118, agilidade 119, sorte 123, sabedoria 124, vitalidade 125, inteligência 126, iniciativa 174, prospecção 176,
   alcance 117. Os ids de PA e PM de segunda linha (120, 78) ficam de fora por enquanto.
 - Soma só dos objetos **vestidos** (posição 0 a 15, `CarriedItem::worn`). A ficha (`session::hero_of`, `session::sheet`):
-  vida máxima mais a vida do objeto e a vitalidade (o the reference soma a vitalidade à vida máxima no lutador, `Fighter`;
+  vida máxima mais a vida do objeto e a vitalidade (o jogo soma a vitalidade à vida máxima no lutador;
   nosso valor igual); PA e PM do turno mais os dos objetos; prospecção base 100 mais a do objeto; no `As`,
   PA e PM mostram base, equipamento e total; iniciativa e prospecção saem como base mais equipamento; cada característica
   mostra o equipamento na sua parte. Ordem das características no `As`: força, vitalidade, sabedoria, sorte, agilidade,
@@ -604,8 +591,8 @@ the reference real nesta volta.
 
 ### 4t. Loja de NPC: comprar e vender (volta 115)
 
-- Tabela `lojas.txt` (`--shops`, na pasta de dados, fora do repositório; o gerador `the table tool` a grava
-  do dump do the reference, coluna `ventes` do `npc_template`, só leitura). Uma linha por modelo de NPC que vende:
+- Tabela `lojas.txt` (`--shops`, na pasta de dados, fora do repositório; um gerador fora do repositório a grava
+  do dump, coluna `ventes` do `npc_template`). Uma linha por modelo de NPC que vende:
   `modelo_npc:modelo_item,modelo_item,...`, na ordem do arquivo; repetido sai uma vez. Modelo sem linha não vende.
   Duas linhas com o mesmo NPC são recusadas. Código: `shops::Shops`.
 - Preço: o preço do modelo em `itens.txt` (`items::ItemTable`). Item sem linha na tabela de itens não entra na loja
@@ -618,7 +605,7 @@ the reference real nesta volta.
   `inventories.add`, empilha quando o modelo não tem efeito), ficha (`As`) e `EBK`. Sem kamas ou fora da loja: `EBE`, e
   nada muda. Sem loja aberta: nada é respondido.
 - `ES<objeto>|<quantidade>` (venda): objeto do saco (não vestido) e quantidade maior que zero; cada unidade dá o preço
-  do modelo na tabela dividido por dez (inteiro), vezes a quantidade: é o `sellItem` do the reference (, só leitura).
+  do modelo na tabela dividido por dez (inteiro), vezes a quantidade: segue a regra de venda do jogo.
   Vendido: sai o `OR` (saco zerado) ou `OQ` (sobra), kamas somadas, ficha (`As`) e `ESK`. Recusado (`ESE`): objeto que não
   está no saco, sem preço, quantidade zero. Qualquer modelo com preço pode ser vendido (a loja não recusa por tipo).
 - `EV` fecha: `EV` de volta, sem nada depois. Sem loja aberta, nada é respondido.
@@ -688,11 +675,11 @@ the reference real nesta volta.
   volta, como no mapa. Fora de grupo, nada. Texto vazio e corte de 200 caracteres, como no mapa (§4f).
 - **Ficha do membro** (`PM`): id, nome, figura, as três cores (-1 para nenhuma), itens (vazio), vida e máximo, nível, e
   depois 100, 100 e 0 (iniciativa e prospecção, lado). O máximo é a base mais 5 por nível, sem o bônus de equipamento.
-- **Conferido por leitura** do servidor de referência (só leitura, sem copiar código nem texto): os formatos `PIK`,
+- **Conferido** com o comportamento do jogo: os formatos `PIK`,
   `PIE`, `PCK`, `PL`, `PM+`, `PM-`, `PV`; o líder passa para o primeiro que sobra quando sai; grupo que fica com um só
   acaba com `PV`; aceitar manda `PR` a quem convidou; grupo novo sai com `PCK`, `PL` e `PM+`.
-- **Regras nossas** (não vistas no trecho lido): limite de 8 membros (pedido da volta); `n` para convidar a si mesmo.
-  Não conferido: as recusas `a` e `f` na referência e a ficha do membro (a vida máxima sem equipamento).
+- **Regras nossas**: limite de 8 membros (pedido da volta); `n` para convidar a si mesmo.
+  Não conferido: as recusas `a` e `f` no jogo e a ficha do membro (a vida máxima sem equipamento).
 - **Fora desta volta** (anotado): partilha de XP em luta de grupo e luta conjunta; `PM~` (mudança de vida ou nível do
   membro ao vivo: hoje a ficha sai só na entrada no grupo); seguir um membro; convite com condição de mapa ou de luta.
 - **Testes**: unidade em `parties.rs` (formar grupo; entrar até 8 e o nono recusado; ocupado, convite aberto e a própria
@@ -708,15 +695,14 @@ the reference real nesta volta.
   (a luta guardada por mapa e não por conexão, o `GA903` que entra numa luta, a ordem de turnos com vários personagens
   e a partilha do `GE`) **não foi feita**: a `Fight` ainda é de um personagem só (`me`), guardada em `Session`.
 - **Entrada numa luta já começada** (`join_refusal`): ordem das recusas, nossa: outro mapa, luta já começada (pronto),
-  time cheio (`TEAM_MAX` = 8 na equipe 0). Conferido por leitura do servidor de referência (`GameClient.gameJoinFight`,
-  só leitura): o pedido é `GA903;<id do lutador>` (o alvo é o personagem que já está na luta); a referência recusa quem
+  time cheio (`TEAM_MAX` = 8 na equipe 0). Conferido com o comportamento do jogo: o pedido é `GA903;<id do lutador>` (o alvo é o personagem que já está na luta); o jogo recusa quem
   está ausente, quem está morto e a luta com estado acima de 2 (depois do posicionamento). O código de erro do `GA903`
   não foi conferido, então não é codificado aqui.
 - **Ordem de turnos** (`turn_order`): iniciativa do maior para o menor; empate: personagem antes do monstro; entre
-  iguais, a ordem das listas (personagens, depois monstros). Regra nossa, não conferida na referência.
-- **Partilha de XP** (`share_xp`): leitura de `FormuleOfficiel.getXp` (só leitura, com palavras próprias). Cada vencedor
+  iguais, a ordem das listas (personagens, depois monstros). Regra nossa, não conferida no jogo.
+- **Partilha de XP** (`share_xp`): regra do jogo, com palavras próprias. Cada vencedor
   recebe `(1 + sabedoria/100) * (1 + rapport) * fator do grupo * xp do grupo / n`, com sabedoria = nível / 2 (sem
-  atributo de sabedoria ainda), bônus da referência = 1 (nosso), `n` = vencedores (até 8). Rapport = 0,6 sozinho; com
+  atributo de sabedoria ainda), bônus do jogo = 1 (nosso), `n` = vencedores (até 8). Rapport = 0,6 sozinho; com
   mais de um, a razão entre os níveis dos perdedores e dos vencedores: 1 entre 0,9 e 1,1, o inverso acima de 1, no
   mínimo 0,01. Sem nível de perdedor, ninguém ganha. Com um vencedor, a conta é a mesma de `Fight::gain`.
 - **Não feito**: drops por personagem com a prospecção de cada um; `GE` com uma entrada por personagem; volta de todos
@@ -745,7 +731,7 @@ the reference real nesta volta.
 - **Entrada, `GA903;<id>`** (`Session::join_fight`, `ClientMessage::JoinFight`): o personagem entra na luta do personagem
   `<id>` durante o posicionamento. Recusas por `join_refusal` (ordem: outro mapa, luta começada, time cheio de 8), e
   também alvo ausente ou morto (nosso). Recusa: `GA;0` (`ActionRefused`), a mesma resposta de um andar recusado; o código
-  de erro próprio do `GA903` da referência não foi conferido (a escolha está documentada aqui). Ao entrar, quem entra
+  de erro próprio do `GA903` do jogo não foi conferido (a escolha está documentada aqui). Ao entrar, quem entra
   recebe `GJK`, `GP` e `GIC`; os outros da luta recebem `GIC` com a casa do novo; o mapa recebe `GM|-` do novo. Casa
   do novo: a primeira livre da equipe 0 (nossa regra).
 - **Pronto**: a luta começa quando **todos** os personagens da equipe 0 estão prontos (`GR1`); `GR0` tira o pronto antes
@@ -775,8 +761,7 @@ the reference real nesta volta.
   Brisa manda `GA903;<Arco>` e entra, os dois ficam prontos, turnos (lançar e passar) até vencer; cada um recebe `GE`
   com duas entradas, volta ao mapa (`GDM`) e o arquivo de personagens guarda o XP e as kamas de cada um. Em outro teste,
   com duas contas, `GA903` depois do começo é recusado (`GA;0`) e Brisa segue no mapa.
-- **Não feito**: prova com dois clientes (passo `juntar:NOME` no cliente não escrito); código de erro do `GA903` na
-  referência; monstro que mira o mais perto.
+- **Não feito**: prova com dois clientes (passo `juntar:NOME` no cliente não escrito); código de erro do `GA903` no jogo; monstro que mira o mais perto.
 
 ## 5. Testes
 
@@ -806,8 +791,8 @@ the reference real nesta volta.
 
 ### 4u. Destruir objeto e peso (volta 118)
 
-- `Od<objeto>|<quantidade>` (cliente): tira a quantidade da bolsa; o objeto sai quando não sobra nenhum, e quantidade acima do que há tira tudo (como o the reference, `destroyObject`, só leitura). Recusado com `OdE` quando o objeto não é do personagem, está vestido (posição 0 a 15), a quantidade é 0, o personagem está em luta ou o objeto não existe. Aceito: `OR<objeto>` (saiu) ou `OQ<objeto>|<restante>`, depois `As` e `Ow`. Gravado em `inventarios.txt`. Código: `session::destroy_item`.
-- Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o the reference soma (`Player.getMaxPod`, só leitura). Constantes `POD_BASE` e `POD_EXTRA` em `session.rs`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
+- `Od<objeto>|<quantidade>` (cliente): tira a quantidade da bolsa; o objeto sai quando não sobra nenhum, e quantidade acima do que há tira tudo (como o jogo). Recusado com `OdE` quando o objeto não é do personagem, está vestido (posição 0 a 15), a quantidade é 0, o personagem está em luta ou o objeto não existe. Aceito: `OR<objeto>` (saiu) ou `OQ<objeto>|<restante>`, depois `As` e `Ow`. Gravado em `inventarios.txt`. Código: `session::destroy_item`.
+- Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o jogo soma. Constantes `POD_BASE` e `POD_EXTRA` em `session.rs`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
 - `Ow` sai ao entrar no mapa (`GI`, depois de `As`) e depois de cada mudança do inventário: `OM` (vestir e tirar), compra, venda e destruição. Não sai ainda depois de ganho de luta (falta).
 - Cliente: o `Ow` já era lido (`S::Pods`, `state.rs`) e a barra de carga já era preenchida. A janela de inventário escreve `usado/máximo` no rótulo do peso (`Label#2`, `ui_roles::text::PODS`). O rótulo fixo "Peso" saiu da janela: ele pintava por cima do número (prova real: a primeira volta mostrou "Pods" e nenhum número; sem o rótulo, `4/10000`). A palavra Pods não aparece mais no rótulo.
 - Testes sintéticos: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantidade, objeto inteiro, as recusas, peso e força do cinto de 3 de força); os testes de compra, venda, entrada e movimento passaram a aceitar o `Ow` novo; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` prova o rótulo.

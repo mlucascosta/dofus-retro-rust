@@ -46,7 +46,7 @@ pub fn convert_lang(folder: &Path, out: &Path) -> Result<Summary, DataError> {
     Ok(r)
 }
 
-/// Map keys in the server Lua scripts (`MapDef(id, "data", "key", ...)`), by (id, date).
+/// Map keys in the server Lua scripts (`MapDef(id, "data", "key",...)`), by (id, date).
 pub fn lua_keys(root: &Path) -> HashMap<(u32, String), String> {
     let mut out = HashMap::new();
     let mut stack = vec![root.join("maps"), root.join("notloaded")];
@@ -71,8 +71,8 @@ pub fn lua_keys(root: &Path) -> HashMap<(u32, String), String> {
 }
 
 /// Maps: decrypts each `<id>_<date>X.swf` with the server key and writes `<out>/mapas/<id>_<date>.txt`.
-/// Maps without a key (or with a wrong key) go to `missing`; for those, use the statistical recovery of the dirty
-/// room and bring the result in with [`import_plain_maps`].
+/// Maps without a key (or with a wrong key) go to `missing`; for those, use the statistical recovery of the decryption
+/// tool and bring the result in with [`import_plain_maps`].
 pub fn convert_maps(maps_dir: &Path, lua: &Path, out: &Path) -> Result<Summary, DataError> {
     let destination = out.join("mapas");
     std::fs::create_dir_all(&destination)?;
@@ -98,7 +98,7 @@ pub fn convert_maps(maps_dir: &Path, lua: &Path, out: &Path) -> Result<Summary, 
     Ok(r)
 }
 
-/// Brings in already-plain maps (for example from the external tools's `mapas-decifrados/`), checking each one.
+/// Brings in already-plain maps (for example from the decryption tool's `mapas-decifrados/`), checking each one.
 pub fn import_plain_maps(folder: &Path, out: &Path) -> Result<Summary, DataError> {
     let destination = out.join("mapas");
     std::fs::create_dir_all(&destination)?;
@@ -142,7 +142,7 @@ pub struct Destination {
 const ICONS: [&str; 8] = ["challenges", "jobs", "alignments", "smileys", "emotes", "gifts", "extra", "auras"];
 const PROGRAM: [&str; 4] = ["loader", "preloader", "modules/core", "modules/soma"];
 
-/// Destination of each client `.swf` (same rule as `destino_de` in the external tools converters). Lang and audio have
+/// Destination of each client `.swf` (same rule as `destino_de` in the decryption converters). Lang and audio have
 /// no per-file destination: they come in through the lang JSON files and the sound index.
 pub fn swf_destination(rel: &str) -> Option<Destination> {
     let without = rel.strip_suffix(".swf")?;

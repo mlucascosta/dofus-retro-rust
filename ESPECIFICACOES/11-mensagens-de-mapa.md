@@ -1,7 +1,7 @@
 # 11 — Mensagens do mapa e movimento (C6, C7)
 
 Implementação: `retro_protocol::map` e `retro_protocol::server` (tipos), `headless_client` (passos),
-`headless_client::fake_server` (mundo sintético). Fonte: comportamento do servidor de referência (the reference) e da
+`headless_client::fake_server` (mundo sintético). Fonte: comportamento do servidor real e da
 sonda de passo; nada copiado.
 
 ## Regra de leitura tolerante
@@ -61,7 +61,7 @@ Depois do índice 6, por tipo:
 - `cMK<canal>|<id>|<nome>|<texto>[|<extra>...]`: chat; canal vazio = mapa.
 - Cliente: `BM<canal>|<texto>|` (canal `*` = mapa).
 
-## Movimento e troca de mapa (o que o servidor de referência faz)
+## Movimento e troca de mapa (o que o servidor real faz)
 
 1. O cliente manda `GA001<caminho>`: só os trechos (direção + célula do fim de cada trecho reto), sem a célula de
    partida.
@@ -80,4 +80,4 @@ regra de conferência de `retro_game::pathfinding::check`.
 - Ida e volta de cada mensagem com amostras sintéticas (`retro-protocol/tests/map.rs`), campos a mais preservados.
 - Captura real: `DOFUS_RETRO_CAPTURA=<arquivo>` (uma mensagem por linha, como a sonda imprime) — **a rodar no Mac**.
 - C6: `headless-client --walk <célula>` anda 1001 → 1002 → 1001 no servidor falso (`tests/walk.rs`); no Mac,
-  contra o the reference: `--pack <pacote> --walk <célula de saída de 6825>`.
+  contra o servidor real: `--pack <pacote> --walk <célula de saída de 6825>`.

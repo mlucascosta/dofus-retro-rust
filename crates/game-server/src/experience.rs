@@ -1,5 +1,5 @@
 //! Experience of the characters: the total experience each level needs (`experiencia.txt`, made by
-//! `the table tool` from the reference table of the players). Without the file there are no levels to reach:
+//! the data tool from the game table of the players). Without the file there are no levels to reach:
 //! the level stays where it is.
 
 use std::path::Path;

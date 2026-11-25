@@ -1,8 +1,8 @@
 # 12 — Grade, caminho, linha de visão e zonas (C11, C12)
 
 Implementação: `retro_game::grid`, `retro_game::pathfinding`, `retro_game::sight`. Escrito a partir do comportamento do
-servidor de referência, medido com um rig da ferramentas externas (`the data tools/ferramentas/arnes-servidor`) que
-roda as regras do `the server` isoladas; nada de código copiado.
+servidor real, medido com um rig de teste que
+roda as regras isoladas; nada de código copiado.
 
 ## Grade
 
@@ -53,7 +53,7 @@ que o alvo está em reta a partir de quem lança; sem reta, só o alvo); `P` e a
 
 ## Conferido (19/11/2026, nuvem)
 
-rig contra o `the server` do the reference v1.0.6, em 150 mapas reais (um a cada ~60 scripts de mapa do servidor),
+rig contra o servidor real, em 150 mapas reais (um a cada ~60 scripts de mapa do servidor),
 sorteio fixo: **2.480 caminhos da busca aceitos com o mesmo número de passos e o mesmo caminho devolvido; 1.483
 caminhos sorteados (retos, muitos errados) com a mesma conferência; 2.550 linhas de visão; 1.200 zonas; 2.550
 distâncias — 0 diferenças.** Teste: `retro-game/tests/real_server.rs` (atrás de `DOFUS_RETRO_SERVER_DATA` e

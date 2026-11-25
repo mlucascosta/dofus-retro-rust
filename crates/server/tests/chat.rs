@@ -25,10 +25,10 @@ const SERVER: ServerId = ServerId(601);
 
 /// Starts the game server and the login that offers it, on free ports.
 fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> (String, u16) {
-    let store = new_shared_tickets();
+    let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
-    let mut game = GameShared::new(SERVER, Characters::from_file(characters).unwrap(), store.clone());
+    let mut game = GameShared::new(SERVER, Characters::from_file(characters).unwrap(), tickets.clone());
     game.maps = maps::load(Some(pack), None, start).unwrap();
     game.start = start;
     std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
@@ -40,7 +40,7 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> 
         accounts: Accounts::from_file(accounts).unwrap(),
         servers: vec![ServerEntry { id: SERVER, host: "127.0.0.1".into(), port: game_port }],
     };
-    let login = Arc::new(LoginShared::with_tickets(config, store));
+    let login = Arc::new(LoginShared::with_tickets(config, tickets));
     std::thread::spawn(move || login_server::serve(login_listener, login));
     (login_address, game_port)
 }

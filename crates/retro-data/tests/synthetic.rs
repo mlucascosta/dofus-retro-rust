@@ -35,7 +35,7 @@ fn invalid_swf() {
 
 #[test]
 fn code_with_constants_objects_and_lists() {
-    // T = new Object(); T[5] = {n: "Nome " + "cinco", l: [1, 2.5, true]}; T["x"] = null; V = 3
+    // T = new Object; T[5] = {n: "Nome " + "cinco", l: [1, 2.5, true]}; T["x"] = null; V = 3
     let mut c = Code::new();
     c.constants(&["T", "n", "l"]);
     c.push_value(&[L::Constant(0), L::Int(0), L::Text("Object".into())]).new_object().write_variable();

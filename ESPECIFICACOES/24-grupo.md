@@ -1,6 +1,6 @@
 # 24 — Grupo (mundo e social, segunda parte)
 
-Jogadores que andam e lutam juntos. Escrito a partir do comportamento do servidor de referência. Mensagens em
+Jogadores que andam e lutam juntos. Escrito a partir do comportamento do servidor real. Mensagens em
 `retro-protocol` (`inventory::PartyMember`), estado em `retro_game::state` (`party`, `party_invite`), painel em
 `retro_game::character` (`party_rows`).
 
@@ -41,4 +41,4 @@ Um membro é `id;nome;figura;cor;cor;cor;itens;vida,máximo;nível;iniciativa;pr
 - O original mostra o grupo como retratos na lateral da tela, não numa janela; aqui é o painel de reserva, que só
   reabre com um novo convite.
 - Seguir e localizar membros; conversa do grupo; a luta em grupo.
-- Provado contra o servidor falso (um vizinho que aceita na hora); com dois clientes contra o the reference, não.
+- Provado contra o servidor falso (um vizinho que aceita na hora); com dois clientes contra o servidor real, não.

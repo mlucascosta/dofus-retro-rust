@@ -51,7 +51,7 @@ pub struct Animator {
     pub offset: usize,
     /// Stopped on a frame (`parar` event).
     pub stopped_at: Option<usize>,
-    /// How many frames were visited since the start (to fire each event once per loop).
+    /// How many frames were visited since the start (fire each event once per loop).
     visited: u64,
     finished: bool,
 }

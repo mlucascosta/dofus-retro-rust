@@ -1,5 +1,5 @@
 //! Monster groups of the maps: the tables the game server reads from outside the repository (`--monsters DIR`, with
-//! `monstros.txt` and `grupos-mapas.txt`, written by `ferramentas/servidor/the table tool`).
+//! `monstros.txt` and `grupos-mapas.txt`, written by a tool outside the repository).
 //!
 //! - `monstros.txt`, one line per monster and grade: `monster:grade:figure:size:color1:color2:color3:level`, and an
 //!   optional ninth field `:ia` with the AI number of the grade (see `spec 44`). Without it the AI is `0`, which means
@@ -12,7 +12,7 @@
 //! The group of a map is generated once, when the server starts, from a fixed seed per map (no clock): 1 to 3 monsters
 //! drawn from the list of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
 //! group is an actor of kind `-3` (see `retro_protocol::map::ActorKind::MonsterGroup`) with id `-1000`, so it never
-//! clashes with an NPC (ids `-1`, `-2`, ...). A character that walks next to the group
+//! clashes with an NPC (ids `-1`, `-2`,...). A character that walks next to the group
 //! starts a fight with it (see `fight`); the group then leaves the map (`Presence::take_group`).
 
 use crate::maps::MapIndex;
@@ -33,7 +33,7 @@ const SEED: u64 = 0x4D4F_4E53;
 const MAX_GROUPS: usize = 50;
 /// Most monsters of one group, whatever the dump says.
 const MAX_MEMBERS: usize = 12;
-/// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The reference
+/// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The game
 /// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
 pub const RESPAWN_MIN_SECS: u64 = 120;
 /// Longest wait, in seconds (see `RESPAWN_MIN_SECS`).
@@ -56,7 +56,7 @@ pub fn group_id(k: usize) -> i64 {
     GROUP_ID - k as i64
 }
 
-/// How a monster grade looks in a fight line (`MobFighter.getGMPacketParts`): its monster id, its grade, the figure and
+/// How a monster grade looks in a fight line: its monster id, its grade, the figure and
 /// size of its sprite, and its three colors. Empty (the default) for a sheet made by hand, in tests.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Look {
@@ -87,7 +87,7 @@ pub struct Reward {
     pub kamas_max: u32,
 }
 
-/// One drop of a monster grade (`drops.txt`, from the drop table of the the reference dump): the item model, the action (-1
+/// One drop of a monster grade (`drops.txt`, from the drop table of the game dump): the item model, the action (-1
 /// always, -2 once per fight, the others need a job or a condition the server does not read yet), the prospection
 /// ceil (the drop needs a prospection at least this high) and the chance in thousandths of a percent (0.001 % is 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +272,7 @@ impl Table {
         };
         let mut table = Table::parse(&read("monstros.txt")?, &read("grupos-mapas.txt")?)?
             .with_sheets(&read("monstros-fichas.txt")?)?;
-        // The rewards are optional: without the file the monsters give nothing (and the fights say so).
+        // The rewards are optional: without the file the monsters give nothing (the fights say so).
         if let Ok(text) = read("monstros-recompensas.txt") {
             table = table.with_rewards(&text)?;
         }

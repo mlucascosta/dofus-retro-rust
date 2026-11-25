@@ -1,4 +1,4 @@
-//! Sounds: the `sons/sons.json` index (`sons-1` format), MP3 frame header parsing (to check and measure duration)
+//! Sounds: the `sons/sons.json` index (`sons-1` format), MP3 frame header parsing (check and measure duration)
 //! and the rule of which music and ambience play on a map. Specification: `ESPECIFICACOES/07-sons.md`.
 
 use crate::destination::PlainMap;

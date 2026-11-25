@@ -1,6 +1,6 @@
 # 25 — Emotes e direção (mundo e social, terceira parte)
 
-Os gestos do personagem e para onde ele olha. Escrito a partir do comportamento do servidor de referência, do idioma
+Os gestos do personagem e para onde ele olha. Escrito a partir do comportamento do servidor real, do idioma
 `emotes` e das animações das figuras. Mensagens em `retro-protocol`, estado em `retro_game::state` e
 `retro_game::actors`, painel em `retro_game::character`.
 
@@ -34,4 +34,4 @@ e "fazer". Antes de o servidor dizer quais o personagem conhece, o painel lista 
 
 - O original abre uma roda de emotes e de direções em volta do personagem, e tem atalhos de teclado; aqui é o painel.
 - O tempo de cada emote, os emotes sobre montaria, o som dos emotes.
-- Provado contra o servidor falso (que ecoa o pedido); contra o the reference, não.
+- Provado contra o servidor falso (que ecoa o pedido); contra o servidor real, não.

@@ -1,6 +1,6 @@
 # 20 — Troca entre jogadores (C20, quarta parte)
 
-Dois jogadores no mesmo mapa trocam itens e kamas. Escrito a partir do comportamento do servidor de referência.
+Dois jogadores no mesmo mapa trocam itens e kamas. Escrito a partir do comportamento do servidor real.
 Mensagens em `retro-protocol` (`inventory::TradeItem`, `client`, `server`), estado em `retro_game::state` (`trade`),
 painel em `retro_game::character` (`trade_rows`).
 
@@ -59,4 +59,4 @@ painel de reserva mostra a pergunta (o original usa uma caixa própria):
   filtros por tipo, quantas colunas têm as grades de troca (hoje quatro, como as outras grades).
 - Quantidade livre (hoje é uma unidade por clique e kamas de 10 em 10).
 - Outras ações do menu de jogador (grupo, amigo, desafio, mensagem privada).
-- Provado contra o servidor falso (um vizinho que aceita, oferece e confirma); contra o the reference com dois clientes, não.
+- Provado contra o servidor falso (um vizinho que aceita, oferece e confirma); contra o servidor real com dois clientes, não.

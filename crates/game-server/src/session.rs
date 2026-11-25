@@ -44,7 +44,7 @@ pub type Places = Mutex<HashMap<CharacterId, (u32, i32)>>;
 
 /// What the session reads from the server: the characters, the map index, the start place and the places.
 pub struct World<'a> {
-    /// Mutable: a creation or a deletion changes the list (and its file).
+    /// Mutable: a creation or a deletion changes the list (its file).
     pub characters: &'a mut Characters,
     pub maps: &'a MapIndex,
     /// NPCs of the maps: the actors a character gets when it enters its map.
@@ -540,7 +540,7 @@ impl Session {
         let action = self.next_action;
         self.next_action += 1;
         self.pending = Some((action, end, direction));
-        // the notice starts on the cell the character leaves, with direction 0 as the reference server writes it
+        // the notice starts on the cell the character leaves, with direction 0 as the game writes it
         let notice = MovePath::read(&format!("a{}{walked}", encode_cell(CellId(from as u16)))).unwrap_or_default();
         let movement = ServerMessage::Movement { action, actor: id.0, path: notice };
         if let Some(conn) = self.link {
@@ -674,7 +674,7 @@ impl Session {
     /// `GA903;<id>`: the character joins the fight of the character `target` during its placement (see
     /// `fight::join_refusal`: another map, a fight already started, a full team; a dead target is refused too). The joiner
     /// gets the join (`GJK`), the placement cells (`GP`) and the fighters' cells (`GIC`); the other characters of the fight
-    /// hear its cell, and its map hears it leave (`GM|-`). A refusal is `GA;0`, as for a refused walk (the reference's
+    /// hear its cell, and its map hears it leave (`GM|-`). A refusal is `GA;0`, as for a refused walk (the game's
     /// own refusal code is not checked yet).
     fn join_fight(&mut self, target: i64, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
@@ -1356,7 +1356,7 @@ impl Session {
 
     /// `PA`: accepts the invitation this session got. Made group: both get `PCK<leader>`, `PL<leader>` and the members
     /// (`PM+`). A newcomer to a group gets the same and the others get `PM+` with the newcomer only. The inviter gets
-    /// `PR` (the invitation is closed, as the reference server does). A group filled meanwhile: the inviter gets
+    /// `PR` (the invitation is closed, as the game does). A group filled meanwhile: the inviter gets
     /// `PIE f` and both get `PR`.
     fn party_accept(&mut self, world: &mut World) -> Reply {
         let Some(me) = self.party_me() else {
@@ -1453,7 +1453,7 @@ impl Session {
         Reply { messages: Self::party_deliver(me.conn, messages, world), close: false }
     }
 
-    /// `BM*|<text>|`: the map channel. Everyone on the map hears it, the speaker included (as the reference server does).
+    /// `BM*|<text>|`: the map channel. Everyone on the map hears it, the speaker included (as the game does).
     /// The other channels are not handled yet (spec 41 §4f) and get no answer.
     fn speak(&mut self, channel: char, text: &str, world: &mut World) -> Reply {
         if channel == '$' {
@@ -1587,7 +1587,7 @@ fn figure(c: &Character) -> SpriteId {
 }
 
 /// Life, action points and movement points of a level 1 character, the same for the twelve classes (read from the
-/// reference server, the reference `Player`: life 50 plus 5 per level above 1, 6 AP, 3 MP, and 1 more AP from level 100).
+/// game's character rules: life 50 plus 5 per level above 1, 6 AP, 3 MP, and 1 more AP from level 100).
 const START_LIFE: i64 = 50;
 const START_AP: i64 = 6;
 const START_MP: i64 = 3;
@@ -1605,7 +1605,7 @@ fn worn_bonus(c: &Character, inventories: &Inventories) -> Bonus {
 /// most, its AP, MP and prospection with what the worn objects give.
 fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     let level = i64::from(c.level.max(1));
-    // Vitality adds to the life at most, as the reference does (its fighter: base life plus the vitality stat).
+    // Vitality adds to the life at most, as the game does (its fighter: base life plus the vitality stat).
     let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1];
     let ap = base_ap(c) + worn.ap;
     let life = c.life.unwrap_or(max_life).min(max_life);
@@ -1620,7 +1620,7 @@ fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     }
 }
 
-/// The character's fighter line for a fight (`PlayerFighter.getGMPacketParts`, spec 43 R8-O1). The record keeps neither
+/// The character's fighter line for a fight (spec 43 R8-O1). The record keeps neither
 /// the alignment, the grade, the wings, the dishonour nor the equipment text, so those are written as `0`, no wings,
 /// no dishonour and an empty text; the characteristics are only what the worn objects give (the base is not kept).
 fn fighter_line(c: &Character, worn: &Bonus, level: i64, life: i64) -> HeroLine {
@@ -1660,7 +1660,7 @@ fn sheet(c: &Character, worn: &Bonus) -> Stats {
         .with_equipment(&worn.equipment())
 }
 
-/// Pods of the reference (`Player.getMaxPod` in the reference): 1000, 5 more per point of strength, and 9000 more on top.
+/// Pods of the game: 1000, 5 more per point of strength, and 9000 more on top.
 /// The base strength and the jobs are not kept by the server yet, so only the strength of the worn objects counts.
 const POD_BASE: i64 = 1000;
 const POD_EXTRA: i64 = 9000;
@@ -2476,7 +2476,7 @@ mod tests {
         );
         assert!(
             said(&mut realm, &mut s, &format!("OM{belt}|6")).contains(&ServerMessage::Pods { used: 4, max: 10015 }),
-            "the belt gives 3 strength: 5 pods each, on the 1000 and the 9000 of the reference"
+            "the belt gives 3 strength: 5 pods each, on the 1000 and the 9000 of the game"
         );
         assert_eq!(said(&mut realm, &mut s, &format!("Od{belt}|1")), vec![ServerMessage::ItemDestroyRefused], "worn");
         assert_eq!(

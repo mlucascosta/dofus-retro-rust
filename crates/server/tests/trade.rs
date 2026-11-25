@@ -26,11 +26,11 @@ const MODEL: u32 = 9201;
 /// Starts the game server (with the bags of `inventories`) and the login that offers it, on free ports. Returns the
 /// login address.
 fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u32, i32)) -> String {
-    let store = new_shared_tickets();
+    let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let pack = characters.with_file_name("pack");
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), store.clone());
+    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), tickets.clone());
     game.maps = maps::load(Some(&pack), None, start).unwrap();
     game.start = start;
     game.inventories = Mutex::new(inventories);
@@ -45,7 +45,7 @@ fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u
         accounts: Accounts::from_file(accounts).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
-    let login = Arc::new(LoginShared::with_tickets(config, store));
+    let login = Arc::new(LoginShared::with_tickets(config, tickets));
     std::thread::spawn(move || login_server::serve(login_listener, login));
     login_address
 }

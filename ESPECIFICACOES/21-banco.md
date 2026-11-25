@@ -1,7 +1,7 @@
 # 21 — Banco (C20, quinta parte)
 
 O cofre da conta: itens e kamas guardados fora do personagem, comuns a todos os personagens da conta. Escrito a partir
-do comportamento do servidor de referência. Mensagens em `retro-protocol`, estado em `retro_game::state` (`bank`),
+do comportamento do servidor real. Mensagens em `retro-protocol`, estado em `retro_game::state` (`bank`),
 painel em `retro_game::character` (`bank_rows`).
 
 ## 1. Mensagens
@@ -51,4 +51,4 @@ Com o pacote real o banco é desenhado pelo molde `UI_Storage` (o painel de rese
 - No molde: arrastar entre as grades, filtros por tipo (desenhados, sem efeito), campo para digitar kamas e
   quantidade.
 - Quantidade livre; baús de casa e de guilda (mesma família de mensagens, outros tipos de troca).
-- Provado contra o servidor falso (um banqueiro cujo diálogo abre o cofre); contra o the reference, não.
+- Provado contra o servidor falso (um banqueiro cujo diálogo abre o cofre); contra o servidor real, não.

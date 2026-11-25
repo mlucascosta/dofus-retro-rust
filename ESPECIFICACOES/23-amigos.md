@@ -1,6 +1,6 @@
 # 23 — Amigos e inimigos (mundo e social, primeira parte)
 
-As duas listas da conta. Escrito a partir do comportamento do servidor de referência. Mensagens em `retro-protocol`
+As duas listas da conta. Escrito a partir do comportamento do servidor real. Mensagens em `retro-protocol`
 (`inventory::FriendEntry`), estado em `retro_game::state` (`friends`, `enemies`), painel em `retro_game::character`
 (`friend_rows`).
 
@@ -62,4 +62,4 @@ do botão.
   as janelas.
 - Adicionar digitando o nome no painel de reserva (lá não há campo de texto; no molde há).
 - Aviso de amigo que conecta, cônjuge (`FS`), mensagem privada a partir da lista.
-- Provado contra o servidor falso; contra o the reference, não.
+- Provado contra o servidor falso; contra o servidor real, não.

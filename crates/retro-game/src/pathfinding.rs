@@ -173,7 +173,7 @@ pub enum PathCheck {
     Invalid,
 }
 
-/// Checks a requested path the way the reference server does outside fights (see the specification): each segment is
+/// Checks a requested path the way the game does outside fights (see the specification): each segment is
 /// walked straight, up to 64 steps; a middle cell that is not walkable stops on the previous one; a middle cell with
 /// an end-of-movement action (`stopped`: map exits, for example) stops on it.
 pub fn check(grid: &Grid, from: i32, path: &MovePath, stopped: &HashSet<i32>) -> PathCheck {

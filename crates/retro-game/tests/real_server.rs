@@ -1,9 +1,9 @@
-//! Path, sight and zones against the reference server, on real maps (C11, C12). Only runs with both variables:
+//! Path, sight and zones against the game, on real maps (C11, C12). Only runs with both variables:
 //!
 //! - `DOFUS_RETRO_SERVER_DATA`: server `scripts/data` folder (maps with keys);
-//! - `DOFUS_RETRO_RIG`: exchange folder with the external tools harness (`ferramentas/arnes-servidor`).
+//! - `DOFUS_RETRO_RIG`: exchange folder for the rig (`ferramentas/rig-servidor`).
 //!
-//! First pass: writes `perguntas.txt` and stops. The harness (Java, against `the server`) reads the queries and writes
+//! First pass: writes `perguntas.txt` and stops. The rig (against the external server) reads the queries and writes
 //! `respostas.txt`. Second pass: compares each reply with ours. Nothing from the maps stays in the repository.
 
 use retro_data::map::{decrypt, read_cells};
@@ -69,7 +69,8 @@ enum Query {
 
 #[test]
 fn path_sight_and_zone_match_server() {
-    let (Some(lua), Some(change)) = (std::env::var_os("DOFUS_RETRO_SERVER_DATA"), std::env::var_os("DOFUS_RETRO_RIG")) else {
+    let (Some(lua), Some(change)) = (std::env::var_os("DOFUS_RETRO_SERVER_DATA"), std::env::var_os("DOFUS_RETRO_RIG"))
+    else {
         eprintln!("DOFUS_RETRO_SERVER_DATA or DOFUS_RETRO_RIG not set: skipped");
         return;
     };
@@ -170,16 +171,15 @@ fn path_sight_and_zone_match_server() {
         std::fs::write(&file_p, &text).unwrap();
         let _ = std::fs::remove_file(&file_r);
         eprintln!(
-            "wrote {} queries to {}; run the harness and repeat the test:\n  java -cp <arnes>:<the server> Arnes {} {}",
+            "wrote {} queries to {}; run the rig and repeat the test (answers go to {})",
             queries.len(),
-            file_p.display(),
             file_p.display(),
             file_r.display()
         );
         return;
     }
     let replies: Vec<String> = std::fs::read_to_string(&file_r).unwrap().lines().map(str::to_owned).collect();
-    assert_eq!(replies.len(), queries.len(), "the harness answered a different number of lines");
+    assert_eq!(replies.len(), queries.len(), "the rig answered a different number of lines");
     let mut account = [0usize; 6];
     let mut errors = Vec::new();
     for (i, (p, r)) in queries.iter().zip(&replies).enumerate() {

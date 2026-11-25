@@ -1,4 +1,4 @@
-//! Fight messages (C19): parsing and writing with synthetic samples in the reference server format.
+//! Fight messages (C19): parsing and writing with synthetic samples in the game format.
 
 use retro_protocol::fight::{FightAction, FightJoin, FightPlaces, FighterTurnState};
 use retro_protocol::ids::CellId;

@@ -1,7 +1,6 @@
 # 27 — Guilda (mundo e social, quinta parte)
 
-A guilda do personagem: o que ela é, quem está nela, entrar e sair. Escrito a partir do comportamento do servidor de
-referência. Mensagens em `retro-protocol` (`inventory::GuildMember`), estado em `retro_game::state` (`guild`,
+A guilda do personagem: o que ela é, quem está nela, entrar e sair. Escrito a partir do comportamento do servidor real. Mensagens em `retro-protocol` (`inventory::GuildMember`), estado em `retro_game::state` (`guild`,
 `guild_invite`), painel em `retro_game::character` (`guild_rows`).
 
 ## 1. Mensagens
@@ -58,4 +57,4 @@ reserva (o original usa uma caixa própria).
 - Criar guilda (com o brasão), mudar cargo, direitos e parte da experiência de um membro, os nomes dos cargos.
 - Brasão desenhado, coletores, cercados e casas da guilda, conversa da guilda.
 - (feito, só a aba de membros) A janela pelo molde `UI_Guild`.
-- Provado contra o servidor falso (uma guilda de dois, um vizinho que aceita na hora); contra o the reference, não.
+- Provado contra o servidor falso (uma guilda de dois, um vizinho que aceita na hora); contra o servidor real, não.

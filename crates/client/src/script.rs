@@ -6,7 +6,7 @@ use crate::app::App;
 use retro_game::ui::Event;
 use retro_protocol::map::ActorKind;
 
-/// Exit cells of the starting island maps (map, cells), from the reference server's map scripts: the server
+/// Exit cells of the starting island maps (map, cells), from the game's map scripts: the server
 /// stops a walk on any of them and moves the character, so a walk must not cross one it is not going to.
 pub const ISLAND_EXITS: &[(u32, &[i32])] = &[
     (10251, &[210, 214, 322, 438]),

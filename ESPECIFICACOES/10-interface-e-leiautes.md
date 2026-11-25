@@ -40,9 +40,7 @@ recursivamente: 341 moldes, 3.619 componentes, 2.007 com parâmetros, 956 com tr
 `loader.swf` 1.39.8, 0,8 s). A folha do programa (`interface/programa/loader`) passa a ter também as peças paradas
 (`simbolo-<n>`) e as peles e ícones citados nos parâmetros, inclusive os `UI_*Icon` (509 alvos a mais).
 
-Ferramentas (ferramentas externas, novas em 19/11/2026, em `the data tools/ferramentas/`): `moldes_completos.py` (os
-moldes e a lista de arte), `interface_completa.py` (perfis `interface_completa` e `moldes_completos` por cima do motor
-de conversão, sem mudar os perfis existentes) e `estilos.py` (a tabela de estilos).
+Geração: os moldes, a lista de arte e a tabela de estilos saem das ferramentas de conversão, fora deste repositório (perfis `interface_completa` e `moldes_completos` por cima do motor de conversão, sem mudar os perfis existentes).
 
 ## Estilos (`estilos-1`)
 

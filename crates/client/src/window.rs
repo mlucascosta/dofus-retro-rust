@@ -22,7 +22,7 @@ struct Shell {
     error: Option<String>,
 }
 
-/// Where the frame lands in the window: scale and margin (to keep the aspect ratio).
+/// Where the frame lands in the window: scale and margin (keep the aspect ratio).
 fn attachment(l: u32, a: u32) -> (f64, f64, f64) {
     let e = (f64::from(l) / f64::from(WIDTH)).min(f64::from(a) / f64::from(HEIGHT)).max(0.01);
     let dx = (f64::from(l) - f64::from(WIDTH) * e) / 2.0;

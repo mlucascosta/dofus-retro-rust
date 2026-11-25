@@ -61,7 +61,7 @@ derruba a leitura. Campo opcional faltando vira valor neutro (texto vazio, zero,
 | Arquivo | Variável | Entrada | Campos usados |
 |---|---|---|---|
 | `maps` | `MA.m` | mapa do mundo | `x`, `y` (coordenadas, obrigatórias), `sa` (subárea, obrigatória) |
-| `maps` | `MA.sa` | subárea | `n` nome, `a` área, `m` lista de músicas (uso não achado) |
+| `maps` | `MA.sa` | subárea | `n` nome, `a` área, `m` lista de músicas (uso ainda não confirmado) |
 | `maps` | `MA.a`, `MA.sua` | área, superárea | `n` nome, `sua` superárea; a superárea é só o nome |
 | `audio` | `AUM`, `AUE` | música, efeito | `f` arquivo, `l` laço, `v` volume 0–100 (padrão 100), `o` deslocamento |
 | `audio` | `AUA` | ambiente | `bg` sons de fundo, `n` esporádicos, `mind`/`maxd` intervalo em segundos |
@@ -75,7 +75,7 @@ derruba a leitura. Campo opcional faltando vira valor neutro (texto vazio, zero,
 | `npc` | `N.d`, `N.a` | não jogável, ação | `n` nome, `a` ações oferecidas; ação: o nome. A aparência vem do servidor |
 
 **Nível de feitiço** (`SpellLevel`): lista de 21 posições. Significados deduzidos dos valores e dos campos de nível
-do servidor de referência; a posição 11 não foi decifrada (0 em 97 % dos níveis).
+do servidor real; a posição 11 não foi decifrada (0 em 97 % dos níveis).
 
 | Posição | Campo | Posição | Campo |
 |---|---|---|---|
@@ -103,5 +103,5 @@ raças, 20 super-raças, 1.191 não jogáveis e 8 ações. Perguntas e respostas
 
 - O pacote de dados pode ter `idioma/traducao_<língua>.json` (formato `traducao-1`): `{"itens": {"<id>": "<nome>"}, "tipos": {...}, "profissoes": {...}}`. Ao abrir o idioma, cada nome dali troca o do idioma oficial; números que o idioma não tem são ignorados. Arquivo ilegível é erro (melhor falhar que mostrar metade).
 - `monstros` também: os nomes de monstro mudam com o mesmo glossário dos itens, para o item e o monstro de onde ele cai terem o mesmo nome.
-- O arquivo fica só no pacote, nunca em repositório: os nomes são do jogo. Quem o gera é uma ferramenta da ferramentas externas (`ferramentas/traducao/gerar_traducao.py`).
+- O arquivo fica só no pacote, nunca em repositório: os nomes são do jogo. Quem o gera é uma ferramenta de tradução fora deste repositório.
 - Medição no idioma `pt` (23/11): profissões todas em português; dos 11.641 itens, os nomes já vêm em português, mas deixam em inglês os nomes próprios de criaturas e lugares (664 palavras; as mais comuns aparecem de 30 a 64 vezes). A primeira tradução troca 20 desses nomes por formas em português, decididas pelo sentido do nome original francês (420 itens mudam); a segunda, mais 10 (462 itens e 133 monstros). Concordância: quando o nome do glossário vira masculino e é o núcleo do nome (no começo), o adjetivo feminino logo depois passa ao masculino por uma tabela pequena ("Craquelador Polido"); em "Perna de X Conservada" o adjetivo concorda com "Perna" e não muda. Nomes de classe e palavras que já são portuguesas ficam.
