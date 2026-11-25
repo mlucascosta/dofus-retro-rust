@@ -310,6 +310,14 @@ pub fn erosion(damage: i64) -> i64 {
 /// Life a heal spell gives (`Formulas.calculFinalHealCac`, the one a spell uses; not the item one): the roll raised by
 /// intelligence (negative counts as 0), plus half of the heals (`178`, the half is taken before the sum, as the
 /// reference does), truncated.
+/// The rate of a critical hit of a character (spec 43, critical hit): `rate` is the spell's critical rate less the
+/// caster's critical bonus (effect 115), and the agility (effect 119, negative as 0) divides it by `ln(agility + 12)`
+/// with the factor 2.9901, truncated; never below 2.
+pub fn critical_rate(rate: i64, agility: i64) -> i64 {
+    let ln = ((agility.max(0) + 12) as f64).ln();
+    ((rate as f64 * 2.9901 / ln).trunc() as i64).max(2)
+}
+
 pub fn heal(roll: i64, healer: &FightStats) -> i64 {
     let intelligence = healer.get(id::INTELLIGENCE).max(0) as f64;
     let heals = healer.get(id::HEALS) / 2;
@@ -575,5 +583,14 @@ mod tests {
         assert_eq!(armour_owner(18, Element::Water), Some(ArmourOwner::Caster));
         assert_eq!(armour_owner(14, Element::Fire), None);
         assert_eq!(armour_owner(999, Element::Air), Some(ArmourOwner::Wearer));
+    }
+
+    #[test]
+    fn the_critical_rate_falls_with_agility_and_never_goes_below_two() {
+        assert_eq!(critical_rate(10, 0), 12, "trunc(10 * 2.9901 / ln 12)");
+        assert_eq!(critical_rate(10, -5), 12, "a negative agility counts as 0");
+        assert_eq!(critical_rate(30, 88), 19, "ln 100 is about 4.605");
+        assert_eq!(critical_rate(3, 100), 2, "trunc(1.9) is 1, raised to 2");
+        assert_eq!(critical_rate(-5, 0), 2, "a bonus above the rate still leaves 2");
     }
 }

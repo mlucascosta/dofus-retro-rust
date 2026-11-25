@@ -237,6 +237,8 @@ impl FightState {
                         self.last_cast_turn.insert(spell, self.my_turns);
                     }
                 }
+                // a failed cast applies nothing and is not a cast of the spell (spec 43)
+                Some(FightAction::SpellFailed { .. }) => {}
                 Some(FightAction::Life { target, delta, .. }) => {
                     if let Some(f) = self.fighters.get_mut(&target) {
                         f.life = (f.life + delta).max(0);

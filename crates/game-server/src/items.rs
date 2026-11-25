@@ -95,6 +95,7 @@ impl ItemTable {
 pub mod effect {
     pub const LIFE: u32 = 110;
     pub const AP: u32 = 111;
+    pub const CRITICAL: u32 = 115;
     pub const RANGE: u32 = 117;
     pub const STRENGTH: u32 = 118;
     pub const AGILITY: u32 = 119;

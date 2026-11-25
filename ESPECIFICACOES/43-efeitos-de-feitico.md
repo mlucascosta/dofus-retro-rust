@@ -591,3 +591,76 @@ Mudanças:
 
 Testes: uma escolha que falha pela espera não é lançada e a IA escolhe outro feitiço; o limite por turno de um monstro;
 o alcance de feitiço com `modifiable_range` na IA; um lançamento de monstro grava o registro.
+
+## Regras de lançamento — resumo (25/11, noite, voltas 1 a 5)
+
+O que a `Fight` faz hoje, para cada feitiço, com a referência como fonte (`Fight.canCastSpell1`, `Fight.canLaunchSpell`,
+`Fighter.refreshLaunchedSort`):
+
+- **Campos novos** (volta 1): `feiticos-alvos.txt` aceita a linha de 4 campos ou a de 10 (`line`, `empty`, `per_turn`,
+  `per_target`, `cooldown`, `modifiable_range`). `empty` é guardado e não é checado.
+- **Registro** (volta 2): cada lançamento de personagem ou monstro grava `(feitiço, alvo ou nenhum, espera)`. A espera
+  cai 1 no fim do turno do lançador; o que chega a 0 some.
+- **Checagem do personagem** (volta 3), na ordem da referência: turno; PA (`Im1170`); célula (`Im1172`); linha (`Im1173`);
+  feitiço 67 (`Im1174`); visão com lutadores no meio (`Im1174`); alcance com o efeito 117 quando `modifiable_range`
+  (`Im1171`); espera; limite por turno; limite por alvo. As recusas sem mensagem mandam só a recusa de ação.
+- **IA dos monstros** (volta 4): a checagem curta (PA, espera, por turno, por alvo) e o alcance e a visão da célula
+  escolhida, em todas as escolhas de feitiço (dano, cura, buff, invocação, Lapino, `move_to_cast`).
+
+Pendências desta rodada (não conferidas na referência, por isso não inventadas):
+
+1. o feitiço 67 só confere a visão quando o alvo está numa diagonal (`sight::straight_direction`); sem linha reta,
+   a direção "do alvo" não está definida para nós;
+2. a checagem de linha (`line`) não entra na escolha da IA: um monstro pode escolher um feitiço de linha fora da
+   diagonal; a referência talvez a aplique na escolha da célula;
+3. a invocação (181) não tem célula alvo para o limite por alvo, então só tem o limite por turno e a espera;
+4. a recusa com `Im` manda também `ActionRefused` (ver a decisão da volta 3);
+5. o formato de dez campos foi provado só pelos testes de leitura; um arquivo `feiticos-alvos.txt` real, escrito pelo
+   gerador da ferramentas externas, ainda não foi lido.
+
+## Críticos e falha — volta 1 de 25/11, tarde (leitor de `feiticos-criticos.txt`)
+
+Fonte: a tabela nova que o gerador da ferramentas externas escreve, ao lado de `feiticos.txt` (opcional). Uma linha por feitiço e
+nível, com nove campos separados por `:`: `spell:level:critical_rate:failure_rate:failure_ends_turn:sprite:sprite_infos:critical_targets:critical_effects`.
+
+- Divide-se só nos oito primeiros `:` (`splitn(9, ':')`), porque os efeitos críticos, no fim, podem ter `:` (listas do efeito 181).
+- `critical_rate` e `failure_rate`: números; 0 quer dizer que não há sorteio.
+- `failure_ends_turn`: 1 ou 0.
+- `sprite`: número; `sprite_infos`: texto (`-` quando não há).
+- `critical_targets`: uma máscara de alvo por efeito crítico, separadas por `,` (`-` quando não há).
+- `critical_effects`: o formato de efeitos de `feiticos.txt` (`-` quando não há).
+- Sem o arquivo: taxas 0, nenhum efeito crítico, sprite 0 e informações vazias. Um nível sem linha no arquivo tem esses valores.
+- A área de `feiticos-alvos.txt` passa a ter dois caracteres por efeito normal e mais dois por efeito crítico (o crítico `num`
+  na posição `(normais + num) × 2`). O arquivo de críticos é lido antes do de alvos, para essa conta.
+
+Ainda não ligado ao lançamento (voltas 2 a 4): a falha, o crítico e a mensagem de recusa.
+
+## Falha do feitiço — volta 2 de 25/11, tarde (`GA;302`)
+
+Regra da referência (`Fight.tryCastSpell`), depois da checagem e de tirar os PA:
+
+- sorteio de falha só quando a taxa de falha não é 0: sai a falha quando o sorteio de 1 a taxa dá a própria taxa;
+- na falha: manda `GA;302;<lançador>;<feitiço>` no lugar de `GA;300`; nenhum efeito é aplicado; não grava o lançamento
+  (nem a espera nem o limite contam); depois vem a mensagem de PA (`GA;102`);
+- se a flag `failure_ends_turn` é 1, o turno do lançador termina (a passagem de turno normal, `Fight::pass`).
+
+Nossa implementação: o sorteio usa a semente do lançamento com outro sal (o caminho dos sorteios é detalhe nosso); a
+recusa com `Im` não muda aqui (volta 4). Os monstros ficam para depois: a IA deles chama outros caminhos de lançamento
+(`cast_heal`, `cast_without_moving`, invocação), e cada um recebe a falha em sua própria volta.
+
+## Golpe crítico — volta 3 de 25/11, tarde (`GA;300`, `GA;301`, efeitos críticos)
+
+Regra da referência, depois da falha e antes dos efeitos:
+
+- **Taxa do personagem**: `rate' = critical_rate − efeito 115` (bônus crítico, com os buffs); depois
+  `rate' = trunc(rate' × 2,9901 / ln(agilidade + 12))`, com a agilidade = efeito 119 (negativa conta como 0); por fim
+  `rate' ≥ 2`. Sorteio de 1 a `rate'`: crítico quando dá `rate'`.
+- **Taxa do monstro**: `rate' = critical_rate`, sem as contas acima (a volta não liga o monstro; fica para depois).
+- **Mensagens**: `GA;300;<lançador>;<feitiço>,<célula>,<sprite>,<nível>,<informações>` e, no crítico, logo depois,
+  `GA;301` com o mesmo texto. O sprite e as informações vêm de `feiticos-criticos.txt` (0 e vazio quando não há).
+- **Efeitos**: no crítico, os efeitos críticos com as máscaras de alvo críticas; sem crítico, os normais. A área do
+  efeito crítico `num` está na posição `(normais + num) × 2` (`SpellLevel::critical_level`).
+- O lançamento (espera, limite) grava-se como antes; só a falha não grava.
+
+Nossa implementação: o sorteio do crítico tem outra semente que o da falha. O bônus 115 e a agilidade vêm de
+`total_stats` (com buffs). A conta é `formulas::critical_rate`. Os monstros continuam sem crítico.

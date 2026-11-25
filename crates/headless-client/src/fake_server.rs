@@ -1245,6 +1245,7 @@ fn fight_message(p: &mut Peer, s: &mut Session, w: &World, me: i64, map: u32, ms
                 animation: SPELL_ANIMATION,
                 level: 1,
                 critical: false,
+                infos: String::new(),
             };
             for a in [cast, FightAction::Ap { target: me, delta: -3 }] {
                 let (kind, fields) = a.write();

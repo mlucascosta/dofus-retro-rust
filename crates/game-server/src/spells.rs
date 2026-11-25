@@ -122,9 +122,46 @@ pub struct SpellLevel {
     pub cooldown: u32,
     /// `modifiable_range` of `feiticos-alvos.txt`: the caster's range (effect 117) adds to the maximum range.
     pub modifiable_range: bool,
+    /// The fields of `feiticos-criticos.txt` (critical and failure rates, sprite, critical effects); the defaults when the
+    /// file does not give the level.
+    pub outcome: Outcome,
+}
+
+/// How a cast of a level can turn out, from `feiticos-criticos.txt` (spec 43, critical and failure). The rates are
+/// the reference's `criticalHit` and `failure` chances: a draw from 1 to the rate that equals it. A failure sends
+/// `GA;302` and applies nothing; a critical applies the critical effects, with their own target masks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// Critical rate, before the caster's critical bonus (effect 115) and agility (characters only); 0: no critical.
+    pub critical_rate: u32,
+    /// Failure rate; 0: the cast never fails.
+    pub failure_rate: u32,
+    /// Whether a failure ends the caster's turn.
+    pub failure_ends_turn: bool,
+    /// The sprite of the cast (the `GA;300` animation field).
+    pub sprite: u32,
+    /// The text of the cast's infos (the `GA;300` last field); empty when none.
+    pub sprite_infos: String,
+    /// The target number of each critical effect (`-` in the file: none).
+    pub critical_targets: Vec<u32>,
+    /// The critical effects, applied instead of the normal ones on a critical.
+    pub critical_effects: Vec<Effect>,
 }
 
 impl SpellLevel {
+    /// The level a critical cast applies: the critical effects with their targets, and their part of the area (the
+    /// area of critical effect `num` is at `(normal effects + num) × 2`). The rest of the level is kept.
+    pub fn critical_level(&self) -> SpellLevel {
+        let normal = self.effects.len() * 2;
+        let area = self.area.chars().skip(normal).collect();
+        SpellLevel {
+            effects: self.outcome.critical_effects.clone(),
+            targets: self.outcome.critical_targets.clone(),
+            area,
+            ..self.clone()
+        }
+    }
+
     /// The zone of effect `num`: shape and size. Without the area of the level, one cell (the target only).
     pub fn zone(&self, num: usize) -> (ZoneShape, u32) {
         sight::read_zone(&self.area, num * 2).unwrap_or((ZoneShape::TargetOnly('P'), 0))
@@ -208,31 +245,7 @@ impl SpellTable {
                 "0" => false,
                 _ => return Err(at("line of sight is not 1 or 0")),
             };
-            let mut effects = Vec::new();
-            if f[6] != "-" {
-                for e in f[6].split('|') {
-                    let p: Vec<&str> = e.split(',').collect();
-                    let (id, min, max, more) = match p[..] {
-                        [id, min, max] => (id, min, max, None),
-                        [id, min, max, turns, chance, dice] => (id, min, max, Some((turns, chance, dice))),
-                        _ => return Err(at("effect is not id,min,max or id,min,max,turns,chance,dice")),
-                    };
-                    let (min_list, max_list) = (list(min, at, "minimum")?, list(max, at, "maximum")?);
-                    let mut effect =
-                        Effect::new(id.parse().map_err(|_| at("effect id is not a number"))?, min_list[0], max_list[0]);
-                    if min_list.len() > 1 || max_list.len() > 1 {
-                        effect.min_list = min_list;
-                        effect.max_list = max_list;
-                    }
-                    if let Some((turns, chance, dice)) = more {
-                        effect.turns = turns.parse().map_err(|_| at("effect turns is not a number"))?;
-                        effect.chance = chance.parse().map_err(|_| at("effect chance is not a number"))?;
-                        let dice = Dice::parse(dice).ok_or_else(|| at("effect dice is not <n>d<faces>+<add>"))?;
-                        effect.dice = (!dice.is_none()).then_some(dice);
-                    }
-                    effects.push(effect);
-                }
-            }
+            let effects = parse_effects(f[6], at)?;
             let area = String::new();
             let targets = Vec::new();
             table.levels.insert(
@@ -251,10 +264,62 @@ impl SpellTable {
                     per_target: 0,
                     cooldown: 0,
                     modifiable_range: false,
+                    outcome: Outcome::default(),
                 },
             );
         }
         Ok(table)
+    }
+
+    /// Reads the text of `feiticos-criticos.txt` (optional), one line per level: `spell:level:critical_rate:failure_rate:
+    /// failure_ends_turn:sprite:sprite_infos:critical_targets:critical_effects` (spec 43, critical and failure). Only the
+    /// first eight colons split the line, so the critical effects may hold `:` lists. A level the table does not have,
+    /// a flag that is not 1 or 0, more targets than critical effects or a bad effect are refused with the line number.
+    /// Call it before [`SpellTable::with_targets`], whose area counts the critical effects too.
+    pub fn with_criticals(mut self, text: &str) -> Result<SpellTable, String> {
+        for (number, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |what: &str| format!("feiticos-criticos.txt line {}: {what}", number + 1);
+            let f: Vec<&str> = line.splitn(9, ':').collect();
+            if f.len() != 9 {
+                return Err(at("expected 9 fields"));
+            }
+            let spell: u32 = f[0].parse().map_err(|_| at("spell is not a number"))?;
+            let level: u8 = f[1].parse().map_err(|_| at("level is not a number"))?;
+            let Some(entry) = self.levels.get_mut(&(spell, level)) else {
+                return Err(at("no such level in feiticos.txt"));
+            };
+            let count =
+                |value: &str, what: &str| value.parse::<u32>().map_err(|_| at(&format!("{what} is not a number")));
+            let flag = match f[4] {
+                "1" => true,
+                "0" => false,
+                _ => return Err(at("failure ends turn is not 1 or 0")),
+            };
+            let sprite_infos = if f[6] == "-" { String::new() } else { f[6].to_string() };
+            let critical_targets: Vec<u32> = if f[7] == "-" {
+                Vec::new()
+            } else {
+                f[7].split(',').map(|t| count(t, "critical target")).collect::<Result<_, _>>()?
+            };
+            let critical_effects = parse_effects(f[8], at)?;
+            if critical_targets.len() > critical_effects.len() {
+                return Err(at("more critical targets than critical effects"));
+            }
+            entry.outcome = Outcome {
+                critical_rate: count(f[2], "critical rate")?,
+                failure_rate: count(f[3], "failure rate")?,
+                failure_ends_turn: flag,
+                sprite: count(f[5], "sprite")?,
+                sprite_infos,
+                critical_targets,
+                critical_effects,
+            };
+        }
+        Ok(self)
     }
 
     /// Reads the text of `feiticos-alvos.txt` (optional): `spell:level:area:targets` for a level of the table. `area` has
@@ -280,8 +345,9 @@ impl SpellTable {
             };
             let effects = entry.effects.len();
             let area = if area == "-" { String::new() } else { area.to_string() };
-            if !area.is_empty() && area.chars().count() != 2 * effects {
-                return Err(at("area is not two characters per effect"));
+            let all = effects + entry.outcome.critical_effects.len();
+            if !area.is_empty() && area.chars().count() != 2 * all {
+                return Err(at("area is not two characters per effect, critical ones included"));
             }
             let targets: Vec<u32> = if targets == "-" {
                 Vec::new()
@@ -367,10 +433,45 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
         std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
     };
     let mut table = SpellTable::parse(&read("feiticos.txt")?)?;
+    if dir.join("feiticos-criticos.txt").exists() {
+        table = table.with_criticals(&read("feiticos-criticos.txt")?)?;
+    }
     if dir.join("feiticos-alvos.txt").exists() {
         table = table.with_targets(&read("feiticos-alvos.txt")?)?;
     }
     Ok(Spells { table, classes: ClassSpells::parse(&read("feiticos-classe.txt")?)? })
+}
+
+/// The effects of a level line (`-` for none): `effect,min,max` or `effect,min,max,turns,chance,dice`, separated by `|`.
+/// `at` gives the error text with the line number.
+fn parse_effects(text: &str, at: impl Fn(&str) -> String) -> Result<Vec<Effect>, String> {
+    let mut effects = Vec::new();
+    if text == "-" {
+        return Ok(effects);
+    }
+    for e in text.split('|') {
+        let p: Vec<&str> = e.split(',').collect();
+        let (id, min, max, more) = match p[..] {
+            [id, min, max] => (id, min, max, None),
+            [id, min, max, turns, chance, dice] => (id, min, max, Some((turns, chance, dice))),
+            _ => return Err(at("effect is not id,min,max or id,min,max,turns,chance,dice")),
+        };
+        let (min_list, max_list) = (list(min, &at, "minimum")?, list(max, &at, "maximum")?);
+        let mut effect =
+            Effect::new(id.parse().map_err(|_| at("effect id is not a number"))?, min_list[0], max_list[0]);
+        if min_list.len() > 1 || max_list.len() > 1 {
+            effect.min_list = min_list;
+            effect.max_list = max_list;
+        }
+        if let Some((turns, chance, dice)) = more {
+            effect.turns = turns.parse().map_err(|_| at("effect turns is not a number"))?;
+            effect.chance = chance.parse().map_err(|_| at("effect chance is not a number"))?;
+            let dice = Dice::parse(dice).ok_or_else(|| at("effect dice is not <n>d<faces>+<add>"))?;
+            effect.dice = (!dice.is_none()).then_some(dice);
+        }
+        effects.push(effect);
+    }
+    Ok(effects)
 }
 
 /// The values of one argument of an effect: a number, or several separated by `:` (effect 181 gives the monster ids and
@@ -609,5 +710,86 @@ mod tests {
         assert_eq!(Dice::parse("2d6+3").unwrap().range(), (5, 15));
         assert_eq!(Dice::parse("3d0+0").unwrap().range(), (0, 3));
         assert_eq!(Dice::parse("1d6"), None);
+    }
+
+    const CRITICALS: &str = "# spell:level:critical_rate:failure_rate:failure_ends_turn:sprite:sprite_infos:critical_targets:critical_effects\n\
+        1:2:10:4:1:77:two words:1,32:100,5,9|181,1:2,3\n";
+
+    #[test]
+    fn the_criticals_file_gives_the_rates_the_sprite_and_the_critical_effects() {
+        let t = SpellTable::parse(TABLE).unwrap().with_criticals(CRITICALS).unwrap();
+        let o = &t.level(1, 2).unwrap().outcome;
+        assert_eq!((o.critical_rate, o.failure_rate, o.failure_ends_turn), (10, 4, true));
+        assert_eq!((o.sprite, o.sprite_infos.as_str()), (77, "two words"));
+        assert_eq!(o.critical_targets, vec![1, 32]);
+        assert_eq!(o.critical_effects.len(), 2);
+        assert_eq!((o.critical_effects[0].id, o.critical_effects[0].min, o.critical_effects[0].max), (100, 5, 9));
+        // a colon list in the critical effects (effect 181) is kept, its first value as the minimum
+        assert_eq!(o.critical_effects[1].min_list, vec![1, 2]);
+        assert_eq!(o.critical_effects[1].max, 3);
+    }
+
+    #[test]
+    fn a_dash_gives_no_sprite_infos_no_targets_and_no_critical_effects() {
+        let t = SpellTable::parse(TABLE).unwrap().with_criticals("1:1:0:0:0:0:-:-:-\n").unwrap();
+        let o = &t.level(1, 1).unwrap().outcome;
+        assert_eq!(o, &Outcome::default());
+    }
+
+    #[test]
+    fn a_level_without_a_criticals_line_keeps_the_defaults() {
+        let t = SpellTable::parse(TABLE).unwrap().with_criticals(CRITICALS).unwrap();
+        assert_eq!(t.level(2, 1).unwrap().outcome, Outcome::default());
+    }
+
+    #[test]
+    fn a_bad_criticals_line_is_refused_with_its_number() {
+        let table = SpellTable::parse(TABLE).unwrap();
+        let bad = [
+            "1:2:10:4:1:77:x:1,32",
+            "1:2:10:4:2:77:x:-:-",
+            "1:2:x:4:1:77:x:-:-",
+            "9:1:10:4:1:77:x:-:-",
+            "1:2:10:4:1:77:x:1,2,3:100,5,9",
+            "1:2:10:4:1:77:x:1,2:100,5,9|bad",
+        ];
+        for line in bad {
+            let err = table.clone().with_criticals(&format!("# head\n{line}\n")).unwrap_err();
+            assert!(err.starts_with("feiticos-criticos.txt line 2:"), "{line:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn the_area_counts_the_critical_effects_after_the_normal_ones() {
+        let t = SpellTable::parse(TABLE).unwrap().with_criticals(CRITICALS).unwrap();
+        // level 2 has 2 normal effects and 2 critical ones: 8 area characters
+        assert!(t.clone().with_targets("1:2:CcXbCc-b:1,32\n").is_ok());
+        assert!(t.with_targets("1:2:CcXb:1,32\n").is_err());
+    }
+
+    #[test]
+    fn the_critical_level_takes_the_critical_effects_their_targets_and_area() {
+        let t =
+            SpellTable::parse(TABLE).unwrap().with_criticals(CRITICALS).unwrap().with_targets("1:2:CcXbCc-b:1,32\n");
+        let l = t.unwrap();
+        let level = l.level(1, 2).unwrap();
+        let crit = level.critical_level();
+        assert_eq!(crit.effects.iter().map(|e| e.id).collect::<Vec<_>>(), vec![100, 181]);
+        assert_eq!((crit.target(0), crit.target(1)), (1, 32));
+        // the critical effect 0 reads the area at (2 normal effects) × 2: `Cc`, a circle of size 2
+        assert_eq!(crit.zone(0), (ZoneShape::Circle, 2));
+        assert_eq!(crit.line_of_sight, level.line_of_sight);
+    }
+
+    #[test]
+    fn the_loader_reads_the_criticals_file_when_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("spells-criticals-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("feiticos.txt"), TABLE).unwrap();
+        std::fs::write(dir.join("feiticos-classe.txt"), "").unwrap();
+        assert_eq!(load(Some(&dir)).unwrap().table.level(1, 2).unwrap().outcome, Outcome::default());
+        std::fs::write(dir.join("feiticos-criticos.txt"), CRITICALS).unwrap();
+        assert_eq!(load(Some(&dir)).unwrap().table.level(1, 2).unwrap().outcome.critical_rate, 10);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

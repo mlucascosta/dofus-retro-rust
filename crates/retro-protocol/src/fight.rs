@@ -54,7 +54,9 @@ pub const STAT_BUFFS: &[i32] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FightAction {
     /// `GA;300;<caster>;<spell>,<cell>,<sprite>,<level>,<sprite info>` (301: the same, critical hit).
-    SpellCast { caster: i64, spell: u32, cell: CellId, animation: u32, level: u8, critical: bool },
+    SpellCast { caster: i64, spell: u32, cell: CellId, animation: u32, level: u8, critical: bool, infos: String },
+    /// `GA;302;<caster>;<spell>`: the cast failed (the reference's failure of a spell): nothing applies.
+    SpellFailed { caster: i64, spell: u32 },
     /// `GA;100;<source>;<target>,<delta>`: life change (negative = damage).
     Life { source: i64, target: i64, delta: i64 },
     /// `GA;108;<source>;<target>,<amount>`: life given by a heal spell (the amount is written without a sign, as the
@@ -95,7 +97,9 @@ impl FightAction {
                 animation: parts.get(2).and_then(|x| x.parse().ok()).unwrap_or(0),
                 level: parts.get(3)?.parse().ok()?,
                 critical: kind == 301,
+                infos: parts.get(4..).map(|rest| rest.join(",")).unwrap_or_default(),
             }),
+            302 => Some(FightAction::SpellFailed { caster: source, spell: parts.first()?.parse().ok()? }),
             101 | 111 | 127 | 128 => {
                 let target: i64 = parts.first()?.parse().ok()?;
                 let delta: i64 = parts.get(1)?.trim_start_matches('+').parse().ok()?;
@@ -149,10 +153,11 @@ impl FightAction {
     pub fn write(&self) -> (i32, Vec<String>) {
         let signed = |d: i64| if d >= 0 { format!("+{d}") } else { d.to_string() };
         match self {
-            FightAction::SpellCast { caster, spell, cell, animation, level, critical } => (
+            FightAction::SpellCast { caster, spell, cell, animation, level, critical, infos } => (
                 if *critical { 301 } else { 300 },
-                vec![caster.to_string(), format!("{spell},{},{animation},{level},", cell.0)],
+                vec![caster.to_string(), format!("{spell},{},{animation},{level},{infos}", cell.0)],
             ),
+            FightAction::SpellFailed { caster, spell } => (302, vec![caster.to_string(), spell.to_string()]),
             FightAction::Life { source, target, delta } => {
                 (100, vec![source.to_string(), format!("{target},{}", signed(*delta))])
             }

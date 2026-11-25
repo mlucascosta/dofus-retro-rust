@@ -96,10 +96,12 @@ fn fight_actions() {
             cell: CellId(229),
             animation: 0,
             level: 2,
-            critical: false
+            critical: false,
+            infos: String::new(),
         })
     );
     assert!(matches!(read("GA;301;5;3,229,0,2,"), Some(FightAction::SpellCast { critical: true, .. })));
+    assert_eq!(read("GA;302;5;3"), Some(FightAction::SpellFailed { caster: 5, spell: 3 }));
     assert!(matches!(read("GA;300;5;3,229,1104,2,"), Some(FightAction::SpellCast { animation: 1104, .. })));
     assert_eq!(read("GA;100;5;-2,-17"), Some(FightAction::Life { source: 5, target: -2, delta: -17 }));
     assert_eq!(read("GA;100;5;5,+8"), Some(FightAction::Life { source: 5, target: 5, delta: 8 }));
@@ -107,7 +109,15 @@ fn fight_actions() {
     assert_eq!(read("GA;129;5;5,-2"), Some(FightAction::Mp { target: 5, delta: -2 }));
     assert_eq!(read("GA;950;5;5,8,0"), None, "other actions stay generic");
     for a in [
-        FightAction::SpellCast { caster: 5, spell: 3, cell: CellId(229), animation: 7, level: 2, critical: false },
+        FightAction::SpellCast {
+            caster: 5,
+            spell: 3,
+            cell: CellId(229),
+            animation: 7,
+            level: 2,
+            critical: false,
+            infos: String::new(),
+        },
         FightAction::Life { source: 5, target: -2, delta: -17 },
         FightAction::Ap { target: 5, delta: -3 },
         FightAction::Mp { target: 5, delta: -2 },

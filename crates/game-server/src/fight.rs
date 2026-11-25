@@ -250,6 +250,17 @@ pub struct Ending {
     pub items: Vec<(u32, u32)>,
 }
 
+/// The salt of the failure draw of a cast (spec 43): the draw has its own seed, apart from the effects' draws.
+const FAILURE_SALT: u64 = 0xFA11_0000_0000_0001;
+
+/// The salt of the critical draw of a cast (spec 43), apart from the failure's and the effects' draws.
+const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
+
+/// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
+fn one_in(seed: u64, rate: i64) -> bool {
+    rate > 0 && (roll(seed, 0) % rate as u64) + 1 == rate as u64
+}
+
 /// One roll of splitmix64 for `seed` and `index`: the same fight always gives the same kamas.
 fn roll(seed: u64, index: u64) -> u64 {
     let mut z = seed.wrapping_add(index.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -975,6 +986,21 @@ impl Fight {
         (min, max.max(min))
     }
 
+    /// Whether a cast of a character is critical (spec 43): the spell's critical rate less the caster's critical bonus
+    /// (effect 115), then the agility's divisor ([`formulas::critical_rate`]), then one draw of 1 to that rate.
+    /// Monsters do not come here (their rate is the spell's, spec 43, volta 3).
+    fn critical_hit(&self, caster: i64, outcome: &spells::Outcome, seed: u64) -> bool {
+        if outcome.critical_rate == 0 {
+            return false;
+        }
+        let stats = self.total_stats(caster);
+        let rate = formulas::critical_rate(
+            i64::from(outcome.critical_rate) - stats.effect(crate::items::effect::CRITICAL),
+            stats.effect(crate::items::effect::AGILITY),
+        );
+        one_in(seed ^ CRITICAL_SALT, rate)
+    }
+
     pub fn cast(
         &mut self,
         hero: i64,
@@ -1006,6 +1032,7 @@ impl Fight {
                 per_target: 0,
                 cooldown: 0,
                 modifiable_range: false,
+                outcome: spells::Outcome::default(),
             };
             (SPELL_LEVEL, SPELL_AP, fallback)
         } else {
@@ -1057,19 +1084,46 @@ impl Fight {
         if let Some(f) = self.fighter_mut(me) {
             f.ap -= cost;
         }
-        self.record_launch(me, spell, target, spell_level.cooldown);
         let n = self.next_action();
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        let effect_messages = self.apply_spell(grid, me, cell, spell, &spell_level, seed, n);
-        let cast = FightAction::SpellCast {
+        // the failure (spec 43, critical and failure): nothing applies and nothing is recorded, the AP are still spent
+        if one_in(seed ^ FAILURE_SALT, i64::from(spell_level.outcome.failure_rate)) {
+            let mut out = vec![
+                ServerMessage::ActionStarted(me),
+                game(Some(n), FightAction::SpellFailed { caster: me, spell }),
+                game(Some(n), FightAction::Ap { target: me, delta: -cost }),
+                self.states(),
+                ServerMessage::ActionFinishedBy { n: i64::from(n), id: me },
+            ];
+            if spell_level.outcome.failure_ends_turn {
+                out.extend(self.pass(me, grid, table));
+            }
+            return out;
+        }
+        self.record_launch(me, spell, target, spell_level.cooldown);
+        let critical = self.critical_hit(me, &spell_level.outcome, seed);
+        // a critical applies the critical effects, with their targets and their part of the area
+        let critical_level;
+        let shown = if critical {
+            critical_level = spell_level.critical_level();
+            &critical_level
+        } else {
+            &spell_level
+        };
+        let effect_messages = self.apply_spell(grid, me, cell, spell, shown, seed, n);
+        let cast = |critical: bool| FightAction::SpellCast {
             caster: me,
             spell,
             cell: CellId(cell as u16),
-            animation: 0,
+            animation: spell_level.outcome.sprite,
             level,
-            critical: false,
+            critical,
+            infos: spell_level.outcome.sprite_infos.clone(),
         };
-        let mut out = vec![ServerMessage::ActionStarted(me), game(Some(n), cast)];
+        let mut out = vec![ServerMessage::ActionStarted(me), game(Some(n), cast(false))];
+        if critical {
+            out.push(game(Some(n), cast(true)));
+        }
         out.extend(effect_messages);
         out.push(game(Some(n), FightAction::Ap { target: me, delta: -cost }));
         out.push(self.states());
@@ -1880,6 +1934,7 @@ impl Fight {
                 animation: 0,
                 level,
                 critical: false,
+                infos: String::new(),
             },
         ));
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
@@ -2022,6 +2077,7 @@ impl Fight {
                     animation: 0,
                     level,
                     critical: false,
+                    infos: String::new(),
                 },
             ));
             out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
@@ -2077,6 +2133,7 @@ impl Fight {
                         animation: 0,
                         level,
                         critical: false,
+                        infos: String::new(),
                     },
                 ));
                 out.extend(effect_messages);
@@ -2129,6 +2186,7 @@ impl Fight {
                 animation: 0,
                 level,
                 critical: false,
+                infos: String::new(),
             },
         ));
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
@@ -2212,6 +2270,7 @@ impl Fight {
                         animation: 0,
                         level: s.level,
                         critical: false,
+                        infos: String::new(),
                     };
                     out.push(game(Some(n), cast_action));
                     out.extend(armour_message(id, me, armour, n));
@@ -3017,6 +3076,122 @@ mod tests {
         fight.cast(1, g, 7, cell, table, &[Starting { spell: 7, level: 1, place: 1 }])
     }
 
+    /// A damage spell (7, level 1, 4 life, range 1 to 3, no sight) with the failure of `rate` (1 always fails) and the
+    /// flag that ends the turn; its criticals are not given.
+    fn failing_table(rate: u32, ends_turn: u8) -> SpellTable {
+        SpellTable::parse("7:1:3:1:3:0:100,4,4\n")
+            .unwrap()
+            .with_criticals(&format!("7:1:0:{rate}:{ends_turn}:0:-:-:-\n"))
+            .unwrap()
+    }
+
+    /// The damage spell 7 with a critical rate of 1 (a character's rate is then 2: half of the casts), its critical
+    /// effect 100 of 10 against 4 for the normal one, and a sprite and infos on its level.
+    fn critical_table(sprite: u32, infos: &str) -> SpellTable {
+        SpellTable::parse("7:1:3:1:3:0:100,4,4\n")
+            .unwrap()
+            .with_criticals(&format!("7:1:1:0:0:{sprite}:{infos}:-:100,10,10\n"))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_critical_cast_sends_300_then_301_and_applies_the_critical_effects() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        let table = critical_table(0, "-");
+        let (mut criticals, mut normals) = (0, 0);
+        for _ in 0..40 {
+            fight.fighters[0].ap = 6;
+            set_life(&mut fight, MONSTER, 50);
+            let out = cast_7(&mut fight, &g, &table, c1);
+            let critical = out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. }));
+            let lost = 50 - life_of(&fight, MONSTER);
+            assert_eq!(lost, if critical { 10 } else { 4 }, "the critical effect replaces the normal one");
+            if critical {
+                criticals += 1;
+                assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300, .. })), "GA;300 first");
+            } else {
+                normals += 1;
+            }
+        }
+        assert!(criticals > 0 && normals > 0, "{criticals} criticals and {normals} normal casts of 40");
+    }
+
+    #[test]
+    fn a_cast_sends_the_sprite_and_the_infos_of_its_level() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].ap = 6;
+        let out = cast_7(&mut fight, &g, &critical_table(77, "two words"), c1);
+        let text = format!("7,{c1},77,1,two words");
+        assert!(out
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameAction { kind: 300, fields, .. } if fields[1] == text)));
+    }
+
+    #[test]
+    fn without_a_critical_rate_no_cast_is_critical() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        for _ in 0..20 {
+            fight.fighters[0].ap = 6;
+            let out = cast_7(&mut fight, &g, &launch_table((1, 3), 0, "0:0:0:0:0"), c1);
+            assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. })));
+        }
+    }
+
+    #[test]
+    fn a_failure_draw_is_one_in_the_rate_and_never_with_a_rate_of_zero() {
+        assert!(!one_in(7, 0));
+        assert!(one_in(7, 1), "a rate of 1 always fails");
+        let hits = (0..4000u64).filter(|&s| one_in(s.wrapping_mul(0x2545_F491), 4)).count();
+        assert!((800..1200).contains(&hits), "{hits} of 4000 with a rate of 4");
+    }
+
+    #[test]
+    fn a_failed_cast_sends_302_spends_the_ap_and_applies_nothing() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].ap = 6;
+        let out = cast_7(&mut fight, &g, &failing_table(1, 0), c1);
+        assert!(out.contains(&game(Some(1), FightAction::SpellFailed { caster: 1, spell: 7 })));
+        assert!(out.contains(&game(Some(1), FightAction::Ap { target: 1, delta: -3 })));
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300 | 301 | 100, .. })));
+        assert_eq!(life_of(&fight, MONSTER), 50, "no damage");
+        assert_eq!(fight.fighters[0].ap, 3, "the AP are spent");
+        assert!(fight.launches(1, 7).is_empty(), "a failure writes no launch record");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(_))), "the turn goes on");
+    }
+
+    #[test]
+    fn a_failure_that_ends_the_turn_passes_it_after_the_ap_message() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].ap = 6;
+        let out = cast_7(&mut fight, &g, &failing_table(1, 1), c1);
+        let failed = out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 302, .. })).unwrap();
+        let finished = out.iter().position(|m| *m == ServerMessage::TurnFinished(1)).unwrap();
+        assert!(failed < finished, "the failure comes before the end of the turn");
+        assert_eq!(life_of(&fight, MONSTER), 50);
+    }
+
+    #[test]
+    fn a_failure_rate_of_zero_never_fails_and_the_cast_applies() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, fight.cell_of(1));
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].ap = 6;
+        let out = cast_7(&mut fight, &g, &failing_table(0, 1), c1);
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300, .. })));
+        assert!(life_of(&fight, MONSTER) < 50, "the damage applies");
+        assert_eq!(fight.launches(1, 7).len(), 1, "a cast writes its launch record");
+    }
+
     #[test]
     fn a_cast_short_of_ap_is_refused_with_the_ap_left_and_the_cost() {
         let (g, mut fight) = started();
@@ -3483,6 +3658,7 @@ mod tests {
                 animation: 0,
                 level: 2,
                 critical: false,
+                infos: String::new(),
             }
         )));
         assert_eq!(life_of(&fight, MONSTER), 6);
