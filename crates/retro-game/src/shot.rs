@@ -22,8 +22,8 @@ pub const ME: i64 = 1;
 /// Monster id in the fight frames.
 pub const MONSTER: i64 = -1;
 /// Frames of the login screens drawn from the pack.
-pub const SCREEN_LOGIN: &str = "tela-entrada.png";
-pub const SCREEN_CHARACTERS: &str = "tela-personagens.png";
+pub const SCREEN_LOGIN: &str = "screen-login.png";
+pub const SCREEN_CHARACTERS: &str = "screen-characters.png";
 
 #[derive(Debug, Clone)]
 pub struct ShotOptions {
@@ -57,9 +57,9 @@ fn draw(ui: &Ui, game: &GameState, rec: &mut Resources) -> Image {
     CpuCompositor::default().draw(&scene, rec).clone()
 }
 
-/// The frames, named: `tela-entrada.png` and `tela-personagens.png` (login screens from the pack), `mapa-<id>.png` (map
-/// with the game bar), and with `fight`: `luta-<id>-posicionamento.png`, `luta-<id>-turno.png` (the turn one with a spell
-/// effect playing on the target), `luta-<id>-ficha.png` and, with challenges, `luta-<id>-desafio.png`.
+/// The frames, named: `screen-login.png` and `screen-characters.png` (login screens from the pack), `map-<id>.png` (map
+/// with the game bar), and with `fight`: `fight-<id>-placement.png`, `fight-<id>-turn.png` (the turn one with a spell
+/// effect playing on the target), `fight-<id>-sheet.png` and, with challenges, `fight-<id>-challenge.png`.
 pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image)>, String> {
     let plain = rec.map(o.map, None).ok_or_else(|| texts::map_not_in_pack(i64::from(o.map)))?;
     let grid = Grid::from_cells(plain.width, plain.height, &plain.cells);
@@ -119,10 +119,10 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         .collect();
     ui.queue = Some((3, 12));
     for (screen, file) in [
-        (Screen::Servers, "tela-servidores.png"),
-        (Screen::Creation, "tela-criacao.png"),
-        (Screen::Nickname, "tela-apelido.png"),
-        (Screen::Queue, "tela-fila.png"),
+        (Screen::Servers, "screen-servers.png"),
+        (Screen::Creation, "screen-creation.png"),
+        (Screen::Nickname, "screen-nickname.png"),
+        (Screen::Queue, "screen-queue.png"),
     ] {
         ui.screen = screen;
         others.push((file.to_owned(), draw(&ui, &game, rec)));
@@ -138,7 +138,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     game.stats = Some(sheet);
     game.level = 3;
     ui.toggle(crate::windows::Kind::Stats, &mut game);
-    others.push(("janela-atributos.png".to_owned(), draw(&ui, &game, rec)));
+    others.push(("window-attributes.png".to_owned(), draw(&ui, &game, rec)));
     // the spells window: the first spells of the lang, one of them already raised
     let known: Vec<u32> = rec.lang.spells.values().filter(|s| s.level(1).is_some()).map(|s| s.id).take(6).collect();
     game.spells = known
@@ -150,7 +150,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         s.groups[3] = "2".into();
     }
     ui.toggle(crate::windows::Kind::Spells, &mut game);
-    others.push(("janela-feiticos.png".to_owned(), draw(&ui, &game, rec)));
+    others.push(("window-spells.png".to_owned(), draw(&ui, &game, rec)));
     ui.window = None;
     game.spells.clear();
     // the inventory window: some items of the lang whose icon is in the pack, two of them worn
@@ -176,7 +176,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     }
     game.pods = Some((310, 1000));
     ui.toggle(crate::windows::Kind::Inventory, &mut game);
-    others.push(("janela-inventario.png".to_owned(), draw(&ui, &game, rec)));
+    others.push(("window-inventory.png".to_owned(), draw(&ui, &game, rec)));
     ui.window = None;
     game.items.clear();
     game.pods = None;
@@ -202,13 +202,13 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         if let Some(w) = &mut ui.window {
             w.selected = Some(1);
         }
-        others.push(("guilda.png".to_owned(), draw(&ui, &game, rec)));
+        others.push(("guild.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;
         game.guild = None;
     }
     // the world-map panel of the map of the frame
     ui.toggle(crate::windows::Kind::WorldMap, &mut game);
-    others.push(("mapa-do-mundo.png".to_owned(), draw(&ui, &game, rec)));
+    others.push(("world-map.png".to_owned(), draw(&ui, &game, rec)));
     ui.window = None;
     // the character sitting (the held pose of the "sit" emote), turned to the other side, with the emotes panel closed
     {
@@ -238,7 +238,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::PartyLeader(ME));
         game.apply(&S::PartyMembers { joined: true, members });
         ui.toggle(crate::windows::Kind::Party, &mut game);
-        others.push(("grupo.png".to_owned(), draw(&ui, &game, rec)));
+        others.push(("group.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;
         game.party = None;
     }
@@ -392,7 +392,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         if let Some(w) = &mut ui.window {
             w.selected = Some(1);
         }
-        others.push(("loja.png".to_owned(), draw(&ui, &game, rec)));
+        others.push(("shop.png".to_owned(), draw(&ui, &game, rec)));
         ui.message(&S::ExchangeEnded(String::new()), &mut game);
         game.apply(&S::ExchangeEnded(String::new()));
         // a trade with the same stand-in as the other player: kamas and one thing from each side, both still to confirm
@@ -419,7 +419,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         if let Some(w) = &mut ui.window {
             w.picked_item = Some(9001);
         }
-        others.push(("troca.png".to_owned(), draw(&ui, &game, rec)));
+        others.push(("trade.png".to_owned(), draw(&ui, &game, rec)));
         ui.message(&S::ExchangeEnded(String::new()), &mut game);
         game.apply(&S::ExchangeEnded(String::new()));
         // the bank: the same bag, and three things and some kamas kept
@@ -508,7 +508,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     ui.screen = Screen::Game;
     // the map frame shows a four-digit life in the game bar (the heart counter), the case that overflowed the heart
     game.stats = Some(retro_protocol::map::Stats::minimal((3311, 3311), 6, 3, 1200));
-    out.push((format!("mapa-{}.png", o.map), draw(&ui, &game, rec)));
+    out.push((format!("map-{}.png", o.map), draw(&ui, &game, rec)));
     game.stats = None;
     if !o.fight {
         out.extend(others);
@@ -541,7 +541,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     if let Some(x) = game.actors.get_mut(&ME) {
         x.cell = a;
     }
-    out.push((format!("luta-{}-posicionamento.png", o.map), draw(&ui, &game, rec)));
+    out.push((format!("fight-{}-placement.png", o.map), draw(&ui, &game, rec)));
 
     // a turn: my spell 1 selected, its range shown
     let (spell, level) =
@@ -593,7 +593,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     if let Some(id) = firsts.first() {
         game.apply(&S::ChallengeResult { challenge: *id, met: true });
     }
-    out.push((format!("luta-{}-turno.png", o.map), draw(&ui, &game, rec)));
+    out.push((format!("fight-{}-turn.png", o.map), draw(&ui, &game, rec)));
     // an effect whose drawing lives in nested clips (the first one of the pack with a single-frame root before the
     // conversion drew them over time), halfway through
     let nested = match o.effect {
@@ -614,7 +614,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     };
     game.effects.clear();
     game.effects.push(crate::effects::ActiveEffect::new(spell, nested, a, b, o.now_ms.saturating_sub(half_ms)));
-    out.push((format!("luta-{}-feitico.png", o.map), draw(&ui, &game, rec)));
+    out.push((format!("fight-{}-spell.png", o.map), draw(&ui, &game, rec)));
     // the card of the monster, the pointer on its portrait in the timeline, with two effects on it (AP lost for one
     // turn, and life restored for two)
     game.effects.clear();
@@ -626,15 +626,15 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     let n = game.fight.as_ref().map_or(0, |f| f.fighters.values().filter(|x| !x.dead).count());
     let (px, py) = crate::windows::timeline_place(1, n.max(2));
     ui.pointer = Some((px + 10.0, py + 10.0));
-    out.push((format!("luta-{}-ficha.png", o.map), draw(&ui, &game, rec)));
+    out.push((format!("fight-{}-sheet.png", o.map), draw(&ui, &game, rec)));
     // the card of the first challenge of the fight, the pointer on its icon (only when the fight has challenges)
     if game.fight.as_ref().is_some_and(|f| !f.challenges.is_empty()) {
         let (x, y) = crate::windows::challenge_place(0);
         ui.pointer = Some((x + 5.0, y + 5.0));
-        out.push((format!("luta-{}-desafio.png", o.map), draw(&ui, &game, rec)));
+        out.push((format!("fight-{}-challenge.png", o.map), draw(&ui, &game, rec)));
         // the column closed: only the button shows, and no card over the icon where it was
         ui.challenges_closed = true;
-        out.push((format!("luta-{}-desafios-fechados.png", o.map), draw(&ui, &game, rec)));
+        out.push((format!("fight-{}-challenges-closed.png", o.map), draw(&ui, &game, rec)));
         ui.challenges_closed = false;
     }
     ui.pointer = None;

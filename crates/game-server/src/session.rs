@@ -27,6 +27,7 @@ use crate::spells::Spells;
 use crate::trades::{Player, Trade};
 use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
+use retro_protocol::fight::HeroLine;
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
 use retro_protocol::inventory::{CarriedItem, PartyMember, ShopOffer, TradeItem, EXCHANGE_PLAYER};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
@@ -608,6 +609,7 @@ impl Session {
             ServerMessage::MapActors(vec![ActorChange::Leave(group.id)]),
             fight.join(),
             fight.places(),
+            fight.gm_packet(),
             fight.positions(),
         ];
         let conn = self.link;
@@ -699,9 +701,11 @@ impl Session {
         let Some(cell) = fight.join_hero(me.0, stats) else {
             return refused;
         };
-        let messages = vec![fight.join(), fight.places(), fight.positions()];
+        let gm = fight.gm_packet();
+        let messages = vec![fight.join(), fight.places(), gm.clone(), fight.positions()];
         let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != me.0).collect();
         for hero in others {
+            world.presence.send_to_character(hero, gm.clone());
             world.presence.send_to_character(hero, ServerMessage::FightCells(vec![(me.0, CellId(cell as u16))]));
         }
         if let Some(conn) = self.link {
@@ -1604,13 +1608,42 @@ fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     // Vitality adds to the life at most, as the reference does (its fighter: base life plus the vitality stat).
     let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1];
     let ap = base_ap(c) + worn.ap;
+    let life = c.life.unwrap_or(max_life).min(max_life);
     Hero {
-        life: c.life.unwrap_or(max_life).min(max_life),
+        life,
         max_life,
         ap,
         mp: START_MP + worn.mp,
         prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
         stats: worn.stats.clone(),
+        line: fighter_line(c, worn, level, life),
+    }
+}
+
+/// The character's fighter line for a fight (`PlayerFighter.getGMPacketParts`, spec 43 R8-O1). The record keeps neither
+/// the alignment, the grade, the wings, the dishonour nor the equipment text, so those are written as `0`, no wings,
+/// no dishonour and an empty text; the characteristics are only what the worn objects give (the base is not kept).
+fn fighter_line(c: &Character, worn: &Bonus, level: i64, life: i64) -> HeroLine {
+    let effects = [111, 128, 214, 210, 213, 211, 212, 160, 161];
+    HeroLine {
+        cell: 0,
+        id: 0,
+        name: c.name.clone(),
+        class: i32::from(c.breed.0),
+        figure: figure(c).0 as i32,
+        size: 100,
+        sex: i32::from(c.gender),
+        level: level as i32,
+        alignment: 0,
+        grade: 0,
+        show_wings: false,
+        dishonoured: false,
+        colors: c.colors.map(|color| color.0),
+        stuff: String::new(),
+        life,
+        stats: effects.map(|effect| worn.stats.get(effect)),
+        team: 0,
+        mount: None,
     }
 }
 
@@ -1961,12 +1994,14 @@ mod tests {
         let walk = realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages;
         assert!(matches!(walk[0], ServerMessage::Movement { action: 1, .. }), "{walk:?}");
         let fought = realm.handle(&mut s1, "GKK1").messages;
-        let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::FightCells(cells)] =
+        let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::MapActors(gm), ServerMessage::FightCells(cells)] =
             &fought[..]
         else {
-            panic!("join, places and cells after the group leaves, got {fought:?}")
+            panic!("join, places, the fighters' lines and cells after the group leaves, got {fought:?}")
         };
         assert_eq!(gone, &vec![ActorChange::Leave(GROUP_ID)]);
+        assert_eq!(gm.len(), cells.len(), "one `+` line for each fighter (spec 43, R8-O2)");
+        assert!(gm.iter().all(|a| matches!(a, ActorChange::Raw(s) if s.starts_with('+'))), "{gm:?}");
         assert_eq!((join.state, join.kind, join.time_ms), (2, 4, 45_000));
         assert_eq!(
             cells.len(),
@@ -2103,11 +2138,12 @@ mod tests {
 
         // the second character joins during the placement: its join, the places and the cells of the fight
         let joined = realm.handle(&mut s2, "GA903;1").messages;
-        let [ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::FightCells(cells)] =
+        let [ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::MapActors(gm), ServerMessage::FightCells(cells)] =
             &joined[..]
         else {
-            panic!("join, places and cells, got {joined:?}")
+            panic!("join, places, the fighters' lines and cells, got {joined:?}")
         };
+        assert_eq!(gm.len(), cells.len(), "the character and each monster, the joiner included");
         assert_eq!((join.state, join.kind), (2, 4));
         let mine = cells.iter().find(|(id, _)| *id == 2).expect("the second character has a cell").1 .0 as i32;
         assert!(join_places(&places.teams[0]).contains(&mine), "a cell of its team");
@@ -2877,6 +2913,34 @@ mod tests {
     }
 
     #[test]
+    fn the_hero_line_carries_the_record_and_leaves_the_unknown_parts_at_zero() {
+        let c = Character {
+            id: CharacterId(7),
+            account: "a".into(),
+            name: "Brisa".into(),
+            breed: BreedId(3),
+            gender: 1,
+            level: 12,
+            colors: [Color(Some(0xab)), Color(None), Color(Some(0x10))],
+            place: None,
+            life: Some(40),
+            xp: None,
+            kamas: 0,
+        };
+        let worn = Bonus::default();
+        let line = hero_of(&c, &worn).line;
+        assert_eq!(line.name, "Brisa");
+        assert_eq!(line.class, 3);
+        assert_eq!(line.figure, 31, "the breed times ten plus the gender, as the map's figure");
+        assert_eq!((line.size, line.sex, line.level), (100, 1, 12));
+        assert_eq!((line.alignment, line.grade, line.show_wings, line.dishonoured), (0, 0, false, false));
+        assert_eq!(line.colors, [Some(0xab), None, Some(0x10)]);
+        assert_eq!(line.life, 40, "the life left after the last fight");
+        assert_eq!(line.stuff, "");
+        assert_eq!(line.stats, [0; 9], "only the worn objects give characteristics");
+    }
+
+    #[test]
     fn a_second_walk_waits_for_the_first_and_an_unknown_action_moves_nothing() {
         let (mut realm, grid, from) = walking();
         let around = neighbours(&grid, from);
@@ -2916,7 +2980,8 @@ mod tests {
                 ap: 6,
                 mp: 3,
                 prospecting: 100,
-                stats: crate::formulas::FightStats::default()
+                stats: crate::formulas::FightStats::default(),
+                line: fighter_line(&c, &none, 5, 70),
             },
             "level 5: 50 plus 5 per level above 1"
         );
@@ -2932,7 +2997,8 @@ mod tests {
                 ap: 7,
                 mp: 3,
                 prospecting: 100,
-                stats: crate::formulas::FightStats::default()
+                stats: crate::formulas::FightStats::default(),
+                line: fighter_line(&c, &none, 100, 545),
             },
             "level 100: one more AP"
         );

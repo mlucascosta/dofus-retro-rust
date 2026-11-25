@@ -943,3 +943,67 @@ Pendências desta seção:
   ordem de turnos e cai no turno em branco da nossa IA (`monster_turn`, IA 0); isso é uma lacuna, não uma regra do
   jogo. Pendente de porte.
 - Montaria do clone: não portada (o `Hero` não tem montaria).
+
+## R8-O1 — `Hero` com os dados da linha de ator do personagem (volta de 25/11, 16h50 de Brasília)
+
+Lido na referência (GitHub, `038dd96`, só leitura): `PlayerFighter.getGMPacketParts` (as 19 partes, ver R7-J1 e a
+conferência pelo GitHub). O que a linha pede de cada personagem e de onde sai no nosso lado:
+
+- classe (parte 1): `Character.breed`;
+- aparência `gfx^tamanho` (parte 2): `session::figure(c)` (a figura de sprite do personagem na tela) e tamanho `100`,
+  o mesmo tamanho que a linha de ator do mapa já manda;
+- sexo (parte 3): `Character.gender`;
+- nível (parte 4): `Character.level`;
+- cores (partes 6 a 8): `Character.colors` (`Color(Option<u32>)`, `-1` quando não há cor);
+- características (partes 11 a 19): as nove por efeito. Hoje o `Hero` só tem o que os objetos vestidos dão (`worn`);
+  a base de características do personagem não é guardada pelo nosso servidor. Fica como estava (só o bônus dos objetos)
+  e o que falta fica na pendência abaixo;
+- vida atual (parte 10): `Hero.life`.
+
+O que o registro do personagem não tem, e portanto não sai nesta volta:
+- alinhamento e grau (partes 5): não guardados; saem como `0` (alinhamento e grau), sem asas;
+- asas e desonra (parte 5, quinta parte): não guardadas; sem asas e sem desonra, então a quinta parte não sai;
+- texto de equipamento (parte 9, `getGMStuffString`): formato ainda não lido na referência; sai vazio;
+- base de características (ver acima);
+- montaria: não guardada; sem montaria.
+
+Decisão desta volta: o `Hero` guarda a linha de ator do personagem já montada como `HeroLine` (sem célula, id nem
+equipe, que dependem da luta). `hero_of` a preenche a partir do registro do personagem. Os valores de alinhamento,
+grau, asas, desonra e equipamento são os padrões acima e não são uma regra do jogo: ficam como pendência.
+
+Pendências desta seção:
+- alinhamento, grau, asas e desonra do personagem (o registro não os guarda);
+- texto de equipamento (`getGMStuffString`, não lido);
+- base de características do personagem (só o bônus dos objetos chega à linha);
+- montaria (`Mount.getStringColor`, não lida).
+
+## R8-O2 — lista de lutadores (`GM`) na entrada e no início de uma luta (volta de 25/11, 16h58)
+
+Lido na referência (GitHub, `038dd96`, só leitura):
+- `SocketManager.GAME_SEND_MAP_FIGHT_GMS_PACKETS_TO_FIGHT` (`common/, linha 879): monta uma vez o
+  pacote de `GameMap.getFightersGMsPackets(fight)` e manda a cada lutador da luta que é personagem, online e não saiu.
+- `GameMap.getFightersGMsPackets` (`area/map/, linha 862): `GM` seguido, para cada casa do mapa em ordem,
+  de `|` e da linha `+` (`getGmPacket('+', false)`) de cada lutador da luta que está naquela casa. Por isso a lista sai
+  em ordem de casa, e cada item não leva `GM|` (o `GM` é um só, no começo).
+- Quem chama: os construtores de  (linhas 183, 259, 331, 404, 497, 593, 694) e a entrada de um personagem
+  numa luta já existente (linha 3504, ver R7-J1). Ou seja: a lista sai no início da luta e em cada entrada.
+
+Nosso lado:
+- O início (`session.rs`, `start_fight`, com `Fight::new`) manda `GJK`, `GP` e `GIC`; a entrada (`join_fight`) manda o
+  mesmo. Nenhuma das duas manda a lista de linhas `+`. Só a invocação (`GA;181`) manda a linha de um lutador.
+
+Decisão desta volta (porte):
+- `Fight` guarda a linha do personagem de cada herói (`hero_lines`, vinda de `Hero.line`, R8-O1) e o aspecto
+  (`Look`) de cada monstro do grupo (`monster_looks`, tirado da `Sheet` em `Fight::new`).
+- `Fight::gm_packet` monta a mensagem `GM|+...|+...` com a linha de cada lutador vivo, na ordem da casa. A linha de
+  personagem tem a célula, a equipe e a vida atual do lutador. A linha de monstro é a mesma da invocação (`GA;181`),
+  com a vida máxima como já faz a invocação (a referência usa a vida atual; no início da luta são iguais).
+- O início manda `GM` ao personagem que começou a luta; a entrada manda ao que entrou e, pelo canal de cada um, aos
+  outros personagens da luta. A ordem das mensagens (`GJK`, `GP`, `GM`, `GIC`) é nossa: a referência não é lida aqui
+  quanto à ordem de envio dentro do construtor.
+
+Pendências desta seção:
+- Ordem exata do `GM` em relação a `GJK`, `GP` e `GIC` no construtor e na entrada (não lida em detalhe).
+- Lutador que sai da casa (morte, saída da luta) deixa de entrar na lista: a referência tira a casa; nosso `gm_packet`
+  filtra pela vida. A atualização (`GM|~`) de um lutador já na luta não é portada aqui.
+- Monstro de invocação nunca entra na lista do início: a invocação já manda a própria linha (`GA;181`).

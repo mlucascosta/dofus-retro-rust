@@ -444,7 +444,7 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
 
 /// The fighter line of a character in a fight: the reference's `PlayerFighter.getGMPacketParts` inside
 /// `Fighter.getGmPacket` (spec 43, R7-J1). Fields are in the order the reference writes them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeroLine {
     pub cell: i32,
     pub id: i64,

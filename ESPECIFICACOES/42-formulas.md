@@ -191,7 +191,7 @@ lança com `GA;111`/`GA;128` sem valor de turno. A volta troca isso pelo que a r
 
 ## R8-N1 — Argumentos brutos do efeito (`Effect`): o terceiro valor (rodada 8, área n, volta 1)
 
-Fonte: a referência é o the reference no GitHub (clone local, commit 038dd96).  linhas 36 a 48: o construtor
+Fonte: a referência é o código aberto no GitHub (clone local, commit 038dd96).  linhas 36 a 48: o construtor
 lê `args` como `valor;v2;v3;turnos;chance;dado` (valor é `args[0]`, turnos `args[3]`, chance `args[4]`, dado `args[5]`).
 `Fight.sendBuffPacket` ( linhas 3617 a 3700) lê ainda `args[1]` e `args[2]` por efeito.
 
@@ -285,3 +285,42 @@ Corrigido na volta 2, com dois testes que falham na versão anterior.
 **Testes desta rodada (`formulas.rs`):** ver a lista no commit. Cada teste novo falha na versão anterior: o 124 (efeito
 do cru), a inteligência da cura com perda, o multiplicador 114 e a perda 186 no dano, o arredondamento negativo da
 `points_lost` e o divisor 0.
+
+## R8-N2 — Corpo do pacote GIE por família de efeito (rodada 8, área n, volta 2)
+
+Fonte: a referência no GitHub (clone local, commit 038dd96). `Fight.sendBuffPacket` em `fight/ linhas 3617 a 3700
+(o corpo por efeito é o do `switch`); `Formulas.getMinJet` e `getMaxJet` em `common/ linhas 69 a 97;
+`Fighter.addBuff` em `fight/ linhas 494 a 560, que põe `effect.setTurn(duration)` depois dos acréscimos (o
+turno guardado `S` é o que o pacote de 788 subtrai 1). O corpo que a volta 1 pôs em `Effect.third` vem daqui.
+
+**1. Corpo por família** (os campos depois do alvo; cada um seguido de `;`, o turno e o feitiço vêm depois):
+- 106: `-1;valor;10;;` com o valor sorteado do buff (já portado).
+- 79: `min;máx;terceiro;;`, com os três valores **brutos** da linha do efeito (`args[0..2]`), não o sorteio.
+- 91 a 100, 107, 114, 165, 781, 782: `min;;;;` se o máximo da linha é `-1` ou o feitiço é 82 ou 94; senão `min;máx;;;`
+  (brutos da linha).
+- 108, 606, 607, 608, 609, 611: `mín;máx;máx;;`, com `mín = quantidade + acréscimo` e
+  `máx = quantidade × faces + acréscimo` do dado da linha (`Formulas.getMinJet`/`getMaxJet`, não o intervalo do sorteio:
+  para `3d0+0` o pacote leva `3;0;0`). Sem dado: `0;0;0`.
+- 788: `;máx;terceiro;;` (o corpo começa com um `;` a mais, como na referência: `GIE788;alvo;;máx;terceiro;;turno;feitiço`).
+  Quando o primeiro valor da linha é 125, sai antes, para os jogadores, um pacote à parte `GIE108;alvo;máx;;;;(S-1);feitiço`.
+- 950: `terceiro;;terceiro;;` (brutos).
+- os demais: `valor;;;;` com o valor sorteado do buff (a volta anterior já fazia).
+
+A duração do pacote é a mesma de R7-G1 (`local_buff_turns`); a do pacote à parte de 788 é `S - 1`, com `S` o turno guardado.
+
+**2. Onde sai.** O pacote só sai quando há buff. Hoje, no nosso despacho:
+- os buffs de tempo (91 a 100 e 108 com turnos, `put_over_time`) mandam o `GIE` agora, sem `GA`, como o `addBuff(...,
+  sendGA = false, sendGIE = true)` da referência (conferido no 91,  linha 1739, e no 108; os demais
+  91 a 100 são cópias dele, não conferidos um a um);
+- os buffs de atributo e de roubo de característica seguem como estavam (valor sorteado).
+As perdas e ganhos de PA e PM (101, 127, 111, 128) continuam no corpo padrão.
+
+**3. Pendências (área n, volta 2).**
+1. Efeitos 79, 606 a 611, 788 e 950: o pacote está montado e testado, mas o nosso despacho ainda não põe buff para eles
+   (`apply_effect` não tem ramo; a referência põe em `applyEffect_79`, `_788` e `_950`). Ficam sem `GIE` em jogo até o
+   buff ser portado (fora desta área).
+2. O terceiro valor só chega com o gerador ligado (R8-N1, pendência 1): até lá, `terceiro` é 0 e os pacotes de 79, 788 e
+   950 saem com zero.
+3. Pacote de 788 com 125 (à parte): sai só quando o buff de 788 existir (ponto 1).
+4. O `GIE` de 91 a 100 com turnos usa o dado da linha (`min`, `máx`), não o sorteio: confere com a referência, mas não
+   há teste contra o cliente.

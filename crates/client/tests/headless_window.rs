@@ -158,13 +158,9 @@ fn shot_writes_frames_without_server() {
         .output()
         .unwrap();
     assert_eq!(r.status.code(), Some(0), "{}", String::from_utf8_lossy(&r.stderr));
-    for name in [
-        "tela-entrada.png",
-        "tela-personagens.png",
-        "mapa-1001.png",
-        "luta-1001-posicionamento.png",
-        "luta-1001-turno.png",
-    ] {
+    for name in
+        ["screen-login.png", "screen-characters.png", "map-1001.png", "fight-1001-placement.png", "fight-1001-turn.png"]
+    {
         let img = retro_data::png::read(&std::fs::read(out.join(name)).unwrap()).unwrap();
         assert_eq!((img.width, img.height), (742, 556), "{name}");
     }

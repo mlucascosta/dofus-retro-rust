@@ -15,12 +15,14 @@
 //! is dead (`GTM ;1`, the reference action 103 was not found, so it is not sent).
 
 use crate::formulas::{self, Element, FightStats, Target};
-use crate::monsters::Sheet;
+use crate::monsters::{Look, Sheet};
 use crate::spells::{self, Effect, SpellLevel, SpellTable, Starting};
 use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
 use retro_game::sight::{self, ZoneShape};
-use retro_protocol::fight::{BuffPacket, FightAction, FightJoin, FightPlaces, FighterTurnState, STAT_BUFFS};
+use retro_protocol::fight::{
+    write_hero_line, BuffPacket, FightAction, FightJoin, FightPlaces, FighterTurnState, HeroLine, STAT_BUFFS,
+};
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::ServerMessage;
@@ -47,6 +49,9 @@ pub struct Hero {
     pub prospecting: i64,
     /// Characteristics, damage and resistances by effect id (what the worn objects give; see `formulas`).
     pub stats: FightStats,
+    /// The character's fighter line (`PlayerFighter.getGMPacketParts`) without its cell, id and team, which the fight
+    /// gives when the character joins (spec 43, R8-O1).
+    pub line: HeroLine,
 }
 /// AP cost of a spell (our value).
 pub const SPELL_AP: i64 = 3;
@@ -254,6 +259,10 @@ pub struct Fight {
     /// The sheets a summon (effect 181) may take, by (monster, grade); empty unless the fight was given them with
     /// `with_summon_sheets`, so a summon effect does nothing in a fight without them.
     pub summon_sheets: BTreeMap<(u32, u8), Sheet>,
+    /// The fighter line of each character of the fight, by id (`Hero.line`; spec 43, R8-O2).
+    pub hero_lines: BTreeMap<i64, HeroLine>,
+    /// The look of each monster of the group, by id: what its fighter line is written from (spec 43, R8-O2).
+    pub monster_looks: BTreeMap<i64, Look>,
     pub places: [Vec<i32>; 2],
     pub started: bool,
     /// Turn order: fighter ids.
@@ -414,21 +423,61 @@ fn local_buff_turns(stored: i32, holder: i64, caster: i64, effect: u32, spell: u
     turns
 }
 
-/// The `GIE` packet of a plain buff (`Fight.sendBuffPacket`, the body of the default case): its value; the effect 106
-/// has `-1;value;10`. Specification: `42-formulas.md`, R7-G1.
-fn gie_packet(b: &Buff, holder: i64, caster: i64, effect: u32, spell: u32) -> BuffPacket {
-    let fields = if effect == 106 {
-        vec!["-1".to_owned(), b.value.to_string(), "10".to_owned(), String::new()]
-    } else {
-        vec![b.value.to_string(), String::new(), String::new(), String::new()]
-    };
+/// The four fields of a `GIE` body, each followed by its `;` (the last one is empty).
+fn fields4(a: &str, b: &str, c: &str) -> [String; 4] {
+    [a.to_owned(), b.to_owned(), c.to_owned(), String::new()]
+}
+
+/// The lowest and highest value of a dice as the reference's `Formulas.getMinJet` and `getMaxJet` give them, not the range
+/// of a draw: `count + add` and `count * faces + add`. No dice gives `0;0`.
+fn jet_bounds(dice: Option<spells::Dice>) -> (i64, i64) {
+    dice.map_or((0, 0), |d| (d.count + d.add, d.count * d.faces + d.add))
+}
+
+/// The fields of the `GIE` packet after the target (`Fight.sendBuffPacket`, its switch on the effect). `line` is the effect of
+/// the spell's line, whose raw arguments some packets read; None takes the drawn value of the buff (the losses and gains of
+/// AP and MP). Specification: `42-formulas.md`, R7-G1 and R8-N2.
+fn gie_fields(b: &Buff, spell: u32, line: Option<&Effect>) -> [String; 4] {
+    let Some(e) = line else { return fields4(&b.value.to_string(), "", "") };
+    match e.id {
+        106 => fields4("-1", &b.value.to_string(), "10"),
+        79 => fields4(&e.min.to_string(), &e.max.to_string(), &e.third.to_string()),
+        950 => fields4(&e.third.to_string(), "", &e.third.to_string()),
+        108 | 606..=609 | 611 => {
+            let (low, high) = jet_bounds(e.dice);
+            fields4(&low.to_string(), &high.to_string(), &high.to_string())
+        }
+        788 => fields4("", &e.max.to_string(), &e.third.to_string()),
+        91..=100 | 107 | 114 | 165 | 781 | 782 if e.max == -1 || matches!(spell, 82 | 94) => {
+            fields4(&e.min.to_string(), "", "")
+        }
+        91..=100 | 107 | 114 | 165 | 781 | 782 => fields4(&e.min.to_string(), &e.max.to_string(), ""),
+        _ => fields4(&b.value.to_string(), "", ""),
+    }
+}
+
+/// The `GIE` packet of a buff (`Fight.sendBuffPacket`): the fields of [`gie_fields`] and the turns left after the local
+/// change of `local_buff_turns`. Specification: `42-formulas.md`, R7-G1 and R8-N2.
+fn gie_packet(b: &Buff, holder: i64, caster: i64, spell: u32, line: Option<&Effect>) -> BuffPacket {
     BuffPacket {
-        effect: effect as i32,
+        effect: b.effect as i32,
         target: holder,
-        fields,
-        duration: i64::from(local_buff_turns(b.turns, holder, caster, effect, spell)),
+        fields: gie_fields(b, spell, line).to_vec(),
+        duration: i64::from(local_buff_turns(b.turns, holder, caster, b.effect, spell)),
         spell,
     }
+}
+
+/// The `GIE108` that the effect 788 sends on its own when its first argument is 125 (`Fight.sendBuffPacket`): the value
+/// `max`, and the stored turns less one. None for the other lines.
+fn gie_side_packet(b: &Buff, holder: i64, spell: u32, line: &Effect) -> Option<BuffPacket> {
+    (line.id == 788 && line.min == 125).then(|| BuffPacket {
+        effect: 108,
+        target: holder,
+        fields: fields4(&line.max.to_string(), "", "").to_vec(),
+        duration: i64::from(b.turns) - 1,
+        spell,
+    })
 }
 
 fn refused() -> Vec<ServerMessage> {
@@ -566,6 +615,13 @@ impl Fight {
             heroes: vec![me],
             fighters,
             summon_sheets: BTreeMap::new(),
+            hero_lines: BTreeMap::from([(me, hero.line.clone())]),
+            monster_looks: members
+                .iter()
+                .take(team1.len())
+                .enumerate()
+                .map(|(i, (_, _, sheet))| (FIRST_MONSTER_ID - i as i64, sheet.look.clone()))
+                .collect(),
             places: [team0, team1],
             started: false,
             order,
@@ -612,6 +668,7 @@ impl Fight {
             launched: Vec::new(),
         });
         self.prospects.push((hero, stats.prospecting));
+        self.hero_lines.insert(hero, stats.line.clone());
         Some(cell)
     }
 
@@ -870,29 +927,33 @@ impl Fight {
         let Some(f) = self.fighters.iter().find(|f| f.id == id) else {
             return Vec::new();
         };
-        let look = &sheet.look;
-        let body = [
-            format!("+{}", f.cell),
-            "1".to_owned(),
-            "0".to_owned(),
-            f.id.to_string(),
-            look.monster.to_string(),
-            "-2".to_owned(),
-            format!("{}^{}", look.figure, look.size),
-            look.grade.to_string(),
-            look.colors.join(";"),
-            "0,0,0,0".to_owned(),
-            f.max_life.to_string(),
-            f.max_ap.to_string(),
-            f.max_mp.to_string(),
-            f.team.to_string(),
-        ]
-        .join(";");
+        let body = monster_line(f, &sheet.look);
         let turn_order = ServerMessage::TurnOrder(self.order.clone()).write();
         vec![
             ServerMessage::GameAction { action: None, kind: 181, fields: vec![owner.to_string(), body] },
             ServerMessage::GameAction { action: None, kind: 999, fields: vec![owner.to_string(), turn_order] },
         ]
+    }
+
+    /// `GM|+...|+...`: the `+` line of every fighter with life, in the order of their cells (the reference walks the
+    /// cells of the map, `GameMap.getFightersGMsPackets`). A character's line carries its cell, id, team and life now;
+    /// a monster's is the summon's line (`monster_line`). Spec 43, R8-O2.
+    pub fn gm_packet(&self) -> ServerMessage {
+        let mut alive: Vec<&Fighter> = self.fighters.iter().filter(|f| f.life > 0).collect();
+        alive.sort_by_key(|f| f.cell);
+        let lines = alive
+            .into_iter()
+            .filter_map(|f| {
+                if let Some(hero) = self.hero_lines.get(&f.id) {
+                    let line = HeroLine { cell: f.cell, id: f.id, team: f.team, life: f.life, ..hero.clone() };
+                    Some(write_hero_line(&line, '+', false))
+                } else {
+                    self.monster_looks.get(&f.id).map(|look| monster_line(f, look))
+                }
+            })
+            .map(retro_protocol::map::ActorChange::Raw)
+            .collect();
+        ServerMessage::MapActors(lines)
     }
 
     /// True while the fighter `id` has life.
@@ -1399,14 +1460,15 @@ impl Fight {
     }
 
     /// Puts a damage, life steal or heal over time (`e.turns` > 0) on `target` as a buff of the effect, with the roll
-    /// of the cast as its value. Nothing is sent now (the reference's `addBuff` with no action): the effect is rolled
-    /// again at the start of each turn of the holder ([`Fight::begin_turn_effects`]).
+    /// of the cast as its value. Only its `GIE` packet is sent now (the reference's `addBuff` with no `GA`): the effect is
+    /// rolled again at the start of each turn of the holder ([`Fight::begin_turn_effects`]).
     fn put_over_time(&mut self, caster: i64, target: i64, e: &Effect, roll: i64, spell: u32) -> Vec<ServerMessage> {
-        self.add_buff(target, caster, e.id, roll, e.turns, spell);
+        let b = self.add_buff(target, caster, e.id, roll, e.turns, spell);
         if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
             last.over_time = Some(e.clone());
         }
-        Vec::new()
+        // the reference's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
     /// The over-time effects of fighter `id` at the start of its turn, in the order of [`OVER_TIME_EFFECTS`] and then of
@@ -1688,7 +1750,7 @@ impl Fight {
             let (loss_kind, gain_kind) = if mp { (127, 128) } else { (101, 111) };
             let loss_turns = if turns == 0 { 1 } else { turns };
             let loss = self.add_buff(target, caster, loss_kind, lost, loss_turns, spell);
-            out.push(ServerMessage::FightBuff(gie_packet(&loss, target, caster, loss_kind, spell)));
+            out.push(ServerMessage::FightBuff(gie_packet(&loss, target, caster, spell, None)));
             out.push(game(
                 Some(n),
                 FightAction::Points {
@@ -1711,7 +1773,7 @@ impl Fight {
                     turns: i64::from(gain.turns),
                 },
             ));
-            out.push(ServerMessage::FightBuff(gie_packet(&gain, caster, caster, gain_kind, spell)));
+            out.push(ServerMessage::FightBuff(gie_packet(&gain, caster, caster, spell, None)));
             if self.is_active(caster) {
                 self.give_points(caster, mp, lost);
             }
@@ -1884,7 +1946,8 @@ impl Fight {
                     },
                 ));
                 if plain {
-                    out.push(ServerMessage::FightBuff(gie_packet(&b, holder, caster, effect, spell)));
+                    out.extend(gie_side_packet(&b, holder, spell, e).map(ServerMessage::FightBuff));
+                    out.push(ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, Some(e))));
                 }
             }
         };
@@ -3675,7 +3738,15 @@ mod tests {
 
     /// The character of the tests: 50 life, 6 AP and 3 MP.
     fn hero() -> Hero {
-        Hero { life: 50, max_life: 50, ap: 6, mp: 3, prospecting: 100, stats: FightStats::default() }
+        Hero {
+            life: 50,
+            max_life: 50,
+            ap: 6,
+            mp: 3,
+            prospecting: 100,
+            stats: FightStats::default(),
+            line: HeroLine::default(),
+        }
     }
 
     /// A started fight whose monsters know spell 7, a melee spell of 4 neutral damage for 3 AP, and its table.
@@ -5317,7 +5388,15 @@ mod tests {
 
     #[test]
     fn the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn() {
-        let worn = Hero { life: 50, max_life: 50, ap: 9, mp: 5, prospecting: 100, stats: FightStats::default() };
+        let worn = Hero {
+            life: 50,
+            max_life: 50,
+            ap: 9,
+            mp: 5,
+            prospecting: 100,
+            stats: FightStats::default(),
+            line: HeroLine::default(),
+        };
         let fight = Fight::new(&grid(), 1, 200, 150, worn, &members(), &cells()).unwrap();
         let me = fight.fighters.iter().find(|f| f.id == 1).unwrap();
         assert_eq!((me.max_ap, me.max_mp), (9, 5), "the turn starts with the sheet's AP and MP");
@@ -5421,6 +5500,55 @@ mod tests {
         assert_eq!(life_of(&fight, 1), 30, "nothing at the cast");
         fight.pass(1, &g, &table);
         assert_eq!(life_of(&fight, 1), 36, "healed at the start of the next turn");
+    }
+
+    #[test]
+    fn the_gm_list_gives_every_fighter_its_plus_line_in_cell_order_and_a_joiner_is_in_it() {
+        let g = grid();
+        let mut foes = members();
+        foes[0].2.look =
+            Look { monster: 39, grade: 2, figure: 1044, size: 100, colors: ["ff0000".into(), "".into(), "".into()] };
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &foes, &cells()).unwrap();
+        let line = HeroLine {
+            name: "Brisa".into(),
+            class: 3,
+            figure: 31,
+            size: 100,
+            sex: 1,
+            level: 12,
+            colors: [None, None, None],
+            life: 50,
+            ..HeroLine::default()
+        };
+        let joiner = Hero { line: line.clone(), ..hero() };
+        // a character who joins during the placement: it gets a cell of team 0 and its line in the list
+        let before = fight.gm_packet().write();
+        assert_eq!(before.matches('|').count(), 3, "the first character and the two monsters");
+        let cell = fight.join_hero(2, joiner);
+        assert!(cell.is_some(), "a free cell of team 0 is left");
+        let text = fight.gm_packet().write();
+        assert!(text.starts_with("GM|+"), "one GM, then the lines with `+`: {text}");
+        let lines: Vec<&str> = text.trim_start_matches("GM|").split('|').collect();
+        assert_eq!(lines.len(), 4, "two characters and two monsters: {text}");
+        let cells: Vec<i32> =
+            lines.iter().map(|l| l.split(';').next().unwrap().trim_start_matches('+').parse().unwrap()).collect();
+        assert!(cells.windows(2).all(|w| w[0] <= w[1]), "in the order of the cells: {cells:?}");
+        assert!(
+            lines.iter().any(|l| l.contains(";1;0;1;Brisa;") || l.contains(";1;0;1;")),
+            "the first character: {text}"
+        );
+        assert!(
+            lines.iter().any(|l| l.starts_with(&format!("+{};1;0;2;Brisa;3;31^100;1;", cell.unwrap()))),
+            "the joiner's line with its cell and its class and figure: {text}"
+        );
+        assert!(lines.iter().any(|l| l.contains(";1044^100;2;ff0000;;;0,0,0,0;")), "the monster's look: {text}");
+        // a fighter with no life is not in the list
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().life = 0;
+        assert_eq!(
+            fight.gm_packet().write().matches('|').count(),
+            3,
+            "the dead monster leaves the list: three lines left"
+        );
     }
 
     #[test]
@@ -6410,6 +6538,72 @@ mod tests {
     }
 
     #[test]
+    fn the_gie_body_of_each_family_reads_the_raw_arguments_of_its_line() {
+        let buff =
+            |effect: u32| Buff { effect, value: 7, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        // the body as the reference writes it: each field followed by its `;`
+        let body = |b: &Buff, spell: u32, line: Option<&Effect>| -> String {
+            gie_fields(b, spell, line).iter().map(|f| format!("{f};")).collect()
+        };
+        let line = |id: u32, min: i64, max: i64, third: i64| Effect { third, ..Effect::new(id, min, max) };
+        assert_eq!(body(&buff(79), 900, Some(&line(79, 10, 20, 30))), "10;20;30;;", "79: value;max;chance");
+        assert_eq!(body(&buff(91), 900, Some(&line(91, 5, 9, 0))), "5;9;;;", "91: value;max");
+        assert_eq!(body(&buff(91), 900, Some(&line(91, 5, -1, 0))), "5;;;;", "a max of -1 leaves the max out");
+        assert_eq!(body(&buff(96), 82, Some(&line(96, 5, 9, 0))), "5;;;;", "spell 82 leaves the max out");
+        assert_eq!(body(&buff(107), 94, Some(&line(107, 5, 9, 0))), "5;;;;", "spell 94 leaves the max out");
+        assert_eq!(body(&buff(114), 900, Some(&line(114, 4, 6, 0))), "4;6;;;");
+        let dice = |text: &str| Effect { dice: spells::Dice::parse(text), ..Effect::new(108, 0, 0) };
+        assert_eq!(body(&buff(108), 900, Some(&dice("2d6+3"))), "5;15;15;;", "108: min, max, max");
+        assert_eq!(body(&buff(606), 900, Some(&dice("2d6+3"))), "5;15;15;;");
+        assert_eq!(body(&buff(611), 900, Some(&Effect::new(611, 0, 0))), "0;0;0;;", "no dice gives 0;0");
+        assert_eq!(body(&buff(608), 900, Some(&dice("3d0+0"))), "3;0;0;;", "getMinJet and getMaxJet, not the draw");
+        assert_eq!(body(&buff(950), 900, Some(&line(950, 1, 2, 7))), "7;;7;;", "950 writes its third value twice");
+        assert_eq!(body(&buff(788), 900, Some(&line(788, 125, 4, 9))), ";4;9;;", "788 starts with an empty field");
+        assert_eq!(body(&buff(106), 900, Some(&line(106, 2, 10, 0))), "-1;7;10;;", "106 keeps the drawn value");
+        assert_eq!(body(&buff(117), 900, Some(&line(117, 2, 2, 0))), "7;;;;", "the default takes the drawn value");
+        assert_eq!(body(&buff(101), 900, None), "7;;;;", "a loss of AP or MP has no line");
+    }
+
+    #[test]
+    fn the_788_with_125_sends_a_gie108_with_one_turn_less_and_only_then() {
+        let b = Buff { effect: 788, value: 0, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        let with = Effect { third: 9, ..Effect::new(788, 125, 4) };
+        assert_eq!(
+            gie_side_packet(&b, 5, 900, &with),
+            Some(BuffPacket {
+                effect: 108,
+                target: 5,
+                fields: vec!["4".into(), "".into(), "".into(), "".into()],
+                duration: 2,
+                spell: 900
+            })
+        );
+        assert_eq!(gie_side_packet(&b, 5, 900, &Effect::new(788, 12, 4)), None, "another first argument sends none");
+        assert_eq!(gie_side_packet(&b, 5, 900, &Effect::new(79, 125, 4)), None, "only the effect 788");
+    }
+
+    #[test]
+    fn a_gie_duration_keeps_the_local_change_and_a_damage_with_turns_announces_its_packet() {
+        let b = Buff { effect: 79, value: -1, turns: 3, caster: 1, spell: 900, debuffable: true, over_time: None };
+        let line = Effect { third: 30, ..Effect::new(79, 10, 20) };
+        assert_eq!(gie_packet(&b, 1, 1, 900, Some(&line)).duration, 2, "on oneself: one turn less");
+        assert_eq!(gie_packet(&b, 5, 1, 900, Some(&line)).duration, 3, "on another fighter: the stored turns");
+        let (_g, mut fight) = started();
+        let e = Effect { turns: 2, ..Effect::new(96, 3, 9) };
+        let out = fight.put_over_time(1, MONSTER, &e, 40, 900);
+        let gie = BuffPacket {
+            effect: 96,
+            target: MONSTER,
+            fields: vec!["3".into(), "9".into(), "".into(), "".into()],
+            duration: 2,
+            spell: 900,
+        };
+        assert_eq!(out, vec![ServerMessage::FightBuff(gie)], "the packet only, with the line's raw values");
+        let held = &fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs[0];
+        assert!(held.over_time.is_some(), "the buff still acts at the start of the holder's turn");
+    }
+
+    #[test]
     fn passing_the_turn_counts_down_the_character_buffs() {
         let (g, mut fight) = started();
         let table = SpellTable::default();
@@ -7197,4 +7391,26 @@ mod tests {
         let off = g.neighbor(g.neighbor(a, 1, true), 3, true);
         assert_eq!(diagonal_steps(&g, a, off), 0, "not on a diagonal");
     }
+}
+
+/// A monster's fighter line, `MobFighter.getGMPacketParts` without `GM|`: cell, 1, 0, id, monster, -2, figure^size,
+/// grade, colours, `0,0,0,0`, life, PA, PM, team (the layout is ours, not checked against the client).
+fn monster_line(f: &Fighter, look: &Look) -> String {
+    [
+        format!("+{}", f.cell),
+        "1".to_owned(),
+        "0".to_owned(),
+        f.id.to_string(),
+        look.monster.to_string(),
+        "-2".to_owned(),
+        format!("{}^{}", look.figure, look.size),
+        look.grade.to_string(),
+        look.colors.join(";"),
+        "0,0,0,0".to_owned(),
+        f.max_life.to_string(),
+        f.max_ap.to_string(),
+        f.max_mp.to_string(),
+        f.team.to_string(),
+    ]
+    .join(";")
 }
