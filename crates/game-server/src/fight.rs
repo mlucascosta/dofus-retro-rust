@@ -86,6 +86,8 @@ pub struct Fighter {
     /// The fighter that summoned this one (`SummonFighter`), None for a character or a monster of the group. A summon
     /// does not count for the end of the fight and dies with its summoner (ours, see [`Fight::summon`]).
     pub summoner: Option<i64>,
+    /// The AI number of the monster (spec 44); `0` for the character and for a monster whose AI is not ported.
+    pub ia: u8,
 }
 
 /// An effect with a duration on a fighter: its id and value, the turns left (the reference's count, see
@@ -313,6 +315,7 @@ impl Fight {
             stats: hero.stats.clone(),
             buffs: Vec::new(),
             summoner: None,
+            ia: 0,
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -329,6 +332,7 @@ impl Fight {
                 stats: FightStats::of_monster_resistances(&sheet.resistances),
                 buffs: Vec::new(),
                 summoner: None,
+                ia: sheet.ia,
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -385,6 +389,7 @@ impl Fight {
             stats: stats.stats.clone(),
             buffs: Vec::new(),
             summoner: None,
+            ia: 0,
         });
         self.prospects.push((hero, stats.prospecting));
         Some(cell)
@@ -595,6 +600,7 @@ impl Fight {
             stats: FightStats::of_monster_resistances(&sheet.resistances),
             buffs: Vec::new(),
             summoner: Some(owner),
+            ia: sheet.ia,
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -1531,6 +1537,57 @@ impl Fight {
         })
     }
 
+    /// IA 1, first decision of a monster's turn (spec 44 §2): a buff on an ally that it can pay and that is not on it
+    /// yet, itself first, then the allies by distance. Ours: a buff is a spell of the grade whose effects are not
+    /// damage, heal or summon and that has a duration; it needs no line of sight, and its range is the spell's (a range
+    /// that holds 0 is the monster itself).
+    fn monster_buff(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return };
+        let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
+        let mut allies: Vec<(i64, i32, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team == team && f.life > 0)
+            .map(|f| (f.id, f.cell, grid.distance(my_cell, f.cell)))
+            .collect();
+        allies.sort_by_key(|&(ally, _, d)| (d, ally));
+        let mut picked = None;
+        'search: for &(ally, ally_cell, distance) in &allies {
+            let on_it = self.fighters.iter().find(|f| f.id == ally).map(|f| f.buffs.clone()).unwrap_or_default();
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                let buff = l.damage().is_none()
+                    && l.effects.iter().all(|e| e.id != spells::HEAL_EFFECT && e.id != spells::SUMMON_EFFECT)
+                    && l.effects.iter().any(|e| e.turns > 0);
+                let in_range = (l.min_range..=l.max_range).contains(&distance);
+                if buff && in_range && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
+                    picked = Some((ally, ally_cell, spell, level, l.ap, l.effects.clone()));
+                    break 'search;
+                }
+            }
+        }
+        let Some((target, cell, spell, level, cost, effects)) = picked else { return };
+        if let Some(f) = self.fighter_mut(id) {
+            f.ap -= cost;
+        }
+        out.push(game(
+            Some(n),
+            FightAction::SpellCast {
+                caster: id,
+                spell,
+                cell: CellId(cell as u16),
+                animation: 0,
+                level,
+                critical: false,
+            },
+        ));
+        let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+        for e in &effects {
+            out.extend(self.apply_effect(grid, id, target, cell, e, spell, seed, n));
+        }
+        out.push(game(Some(n), FightAction::Ap { target: id, delta: -cost }));
+    }
+
     /// The turn of monster `id`. A monster with a damage spell walks into the spell's range with its MP and casts it
     /// when it has the AP (`GA300`-like action from the monster, `GA<n>;<spell>`). A monster without one, or that could not
     /// cast this turn, walks next to the character and hits it for [`MONSTER_DAMAGE`] (our reserve). Then the states and
@@ -1540,6 +1597,9 @@ impl Fight {
         let me = self.foe_of(id);
         out.push(ServerMessage::ActionStarted(id));
         let target = self.cell_of(me);
+        if self.fighters.iter().any(|f| f.id == id && f.ia == 1) {
+            self.monster_buff(grid, table, id, n, out);
+        }
         let spell = self.monster_spell(table, id);
         let mut cast = false;
         if let Some(s) = &spell {
@@ -1804,6 +1864,7 @@ mod tests {
             spells: Vec::new(),
             reward: Default::default(),
             drops: Vec::new(),
+            ia: 0,
         };
         vec![(9001, 1, sheet(3, 50, 10)), (9002, 1, sheet(4, 60, 5))]
     }
@@ -1977,6 +2038,60 @@ mod tests {
             "not enough AP"
         );
         assert_eq!(life_of(&fight, MONSTER), 50);
+    }
+
+    /// A monster of the test fight with the spell `9` (a self buff: range 0, 2 AP, +5 for 3 turns) and the AI `ia`.
+    fn buffing_monster(fight: &mut Fight, ia: u8) -> SpellTable {
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.ia = ia;
+        f.spells = vec![(9, 1)];
+        SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n").unwrap()
+    }
+
+    #[test]
+    fn ia_1_buffs_itself_before_it_acts_and_does_not_buff_twice() {
+        let (g, mut fight) = started();
+        let table = buffing_monster(&mut fight, 1);
+        let out = fight.pass(1, &g, &table);
+        let text = format!("{out:?}");
+        assert!(text.contains("kind: 300, fields: [\"-2000\""), "the monster casts its buff (GA300): {text}");
+        assert!(text.contains("kind: 118"), "the buff effect is applied");
+        assert!(text.contains("\"-2000,-2\""), "2 AP paid");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 1);
+        assert_eq!(monster.ap, 4, "2 of the 6 AP went on the buff");
+        // the next turn of the monster: the buff is on it, so it is not cast again
+        let again = fight.pass(1, &g, &table);
+        assert!(!format!("{again:?}").contains("kind: 300"), "no second cast");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(monster.buffs.iter().filter(|b| b.spell == 9).count(), 1);
+    }
+
+    #[test]
+    fn ia_1_buffs_an_ally_in_range_when_it_has_no_buff_on_itself() {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("9:1:2:0:0:0:118,5,5,3,100,0d0+0\n10:1:2:1:3:0:118,5,5,3,100,0d0+0\n").unwrap();
+        let near = next_to(&g, fight.cell_of(MONSTER));
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, near);
+        let buyer = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        buyer.ia = 1;
+        buyer.spells = vec![(10, 1)];
+        let out = fight.pass(1, &g, &table);
+        assert!(format!("{out:?}").contains("kind: 300"), "the buyer casts");
+        let ally = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap();
+        assert_eq!(ally.buffs.iter().filter(|b| b.spell == 10).count(), 1, "the ally got the buff");
+        let buyer = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(buyer.buffs.iter().all(|b| b.spell != 10), "not on itself");
+    }
+
+    #[test]
+    fn a_monster_whose_ai_is_not_ported_keeps_the_current_behaviour() {
+        let (g, mut fight) = started();
+        let table = buffing_monster(&mut fight, 0);
+        let out = fight.pass(1, &g, &table);
+        assert!(!format!("{out:?}").contains("kind: 300"), "no buff cast");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(monster.buffs.is_empty());
     }
 
     #[test]

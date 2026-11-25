@@ -392,6 +392,19 @@ rodada além do `addBuff` acima.
   das invocações foi feita como regra nossa, sem ler `Fight.onFighterDie` no the reference: conferir.
 - **IA dos monstros (volta 9), não feita**: depende de ler `fight/ia/` inteiro; não começado.
 
+## Para a próxima rodada (25/11, noite)
+
+- **Feito nesta noite**: mensagens da invocação (grupo 4h, `Fight::summon_messages`) e efeito 181 (grupo 4i,
+  `Fight::summon_effect`, pela `Fight::cast`, com `Fight::with_summon_sheets` e leitura de listas `:`).
+- **Não feito**: (a) efeito 180 (clone do lançador): exige a linha de ator de um personagem, que não existe no servidor
+  (a de monstro existe, em `summon_messages`); começar pelo caso de monstro, depois o de personagem com a ficha dele;
+  (b) efeito 182 (limite de invocações) ainda não dá buff, então o limite é 1 sempre; (c) IA dos monstros (S9), não
+  começada: ler `fight/ia/ em janelas de 80 linhas, portar só a ia 1 (aleatória) ou 2 (agressiva);
+  o `monster_turn` atual já tem o alcance e o feitiço de dano do grau.
+- **Pontos a conferir**: o formato da linha de ator de invocação (ver grupo 4h) contra o cliente; se a `GA;181`
+  precisa de `GM|` antes; a cópia de `monsters.sheets()` por luta (custo) deve virar `Arc` se pesar.
+- **Ponto de partida**: `Fight::summon_effect` e `Fight::summon_messages` em `crates/game-server/src/fight.rs`.
+
 ## Testes
 
 - `formulas::tests`: cura pela fórmula de feitiço (`heal_rides_on_intelligence_and_adds_half_the_heals`) e elemento

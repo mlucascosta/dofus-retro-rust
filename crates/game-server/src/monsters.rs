@@ -1,8 +1,10 @@
 //! Monster groups of the maps: the tables the game server reads from outside the repository (`--monsters DIR`, with
 //! `monstros.txt` and `grupos-mapas.txt`, written by `ferramentas/servidor/the table tool`).
 //!
-//! - `monstros.txt`, one line per monster and grade: `monster:grade:figure:size:color1:color2:color3:level`. Colors are
-//!   hexadecimal, `-1` for none. The size is the scale of the sprite in percent.
+//! - `monstros.txt`, one line per monster and grade: `monster:grade:figure:size:color1:color2:color3:level`, and an
+//!   optional ninth field `:ia` with the AI number of the grade (see `spec 44`). Without it the AI is `0`, which means
+//!   "not ported, keep the current behaviour". Colors are hexadecimal, `-1` for none. The size is the scale of the
+//!   sprite in percent.
 //! - `grupos-mapas.txt`, one line per map: `map:groups:minSize:fixedSize:maxSize:monster,grade|monster,grade`. The sizes
 //!   and the number of groups (`-1` when the dump has none) are kept for later; the server places one group only (see
 //!   [`Monsters::place`]).
@@ -72,6 +74,8 @@ pub struct Template {
     pub size: u32,
     pub colors: [String; 3],
     pub level: u32,
+    /// The AI number of the grade (`monstros.txt`, ninth field); `0` when the table has none.
+    pub ia: u8,
 }
 
 /// What a monster grade gives when it is beaten (`monstros-recompensas.txt`): its experience and the kamas range of its
@@ -110,6 +114,8 @@ pub struct Sheet {
     pub reward: Reward,
     /// The drops of this grade (`drops.txt`); empty when the file has none for it.
     pub drops: Vec<DropRule>,
+    /// The AI number of the grade (`monstros.txt`, ninth field); `0` is not ported, the current behaviour.
+    pub ia: u8,
 }
 
 /// The monsters a map may have: candidates as (monster, grade) pairs.
@@ -189,9 +195,15 @@ impl Table {
             }
             let at = |msg: &str| format!("monstros line {}: {msg}", number_of + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            let [monster, grade, figure, size, c1, c2, c3, level] = fields[..] else {
-                return Err(at("expected 8 fields"));
+            let (base, ia) = match fields.len() {
+                8 => (&fields[..], "0"),
+                9 => (&fields[..8], fields[8]),
+                _ => return Err(at("expected 8 or 9 fields")),
             };
+            let [monster, grade, figure, size, c1, c2, c3, level] = base else {
+                return Err(at("expected 8 or 9 fields"));
+            };
+            let ia: u8 = ia.parse().map_err(|_| at("ia is a number up to 255"))?;
             let monster: u32 = number(monster, "monster", at)?;
             let grade: u8 =
                 grade.parse().ok().filter(|g| (1..=12).contains(g)).ok_or_else(|| at("grade is 1 to 12"))?;
@@ -200,12 +212,12 @@ impl Table {
             if size == 0 {
                 return Err(at("size is not zero"));
             }
-            let colors = [c1, c2, c3].map(|c| Color::from_hex(c).map(|_| c.to_owned()));
+            let colors = [c1, c2, c3].map(|c| Color::from_hex(c).map(|_| c.to_string()));
             let [Some(c1), Some(c2), Some(c3)] = colors else {
                 return Err(at("color is not hexadecimal"));
             };
             let level: u32 = number(level, "level", at)?;
-            let template = Template { figure, size, colors: [c1, c2, c3], level };
+            let template = Template { figure, size, colors: [c1, c2, c3], level, ia };
             if table.templates.insert((monster, grade), template).is_some() {
                 return Err(at("monster and grade given twice"));
             }
@@ -378,6 +390,7 @@ impl Table {
                 spells: list,
                 reward: Reward::default(),
                 drops: Vec::new(),
+                ia: self.templates.get(&(monster, grade)).map_or(0, |t| t.ia),
             };
             self.sheets.insert((monster, grade), sheet);
         }
@@ -560,6 +573,16 @@ mod tests {
     }
 
     #[test]
+    fn the_ai_is_an_optional_ninth_field_and_zero_without_it() {
+        let text = "9001:1:7001:100:a1120a:-1:501c1c:3:1\n9001:2:7001:90:-1:-1:-1:5\n";
+        let table = Table::parse(text, "").unwrap();
+        assert_eq!(table.templates[&(9001, 1)].ia, 1);
+        assert_eq!(table.templates[&(9001, 2)].ia, 0, "no ninth field: not ported");
+        assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:x\n", "").is_err(), "ia is a number");
+        assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:1:2\n", "").is_err(), "ten fields");
+    }
+
+    #[test]
     fn a_map_gets_its_groups_on_distinct_walkable_cells_with_its_size_range() {
         let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let monsters = Monsters::place(&table, &index(), &Npcs::default());
@@ -734,6 +757,7 @@ mod tests {
                     spells: Vec::new(),
                     reward: Reward::default(),
                     drops: Vec::new(),
+                    ia: 0,
                 },
             );
         }
