@@ -1911,6 +1911,58 @@ lançador" é a regra da referência para 128 e 115, e o nosso já a segue. Nada
 - `an_mp_gain_on_oneself_is_a_buff_and_raises_the_mp_of_the_turn_at_once` (já existia, segue verde).
 - Novo: o ganho de PM dado a um aliado (`target != caster`) não sobe o PM do aliado no ato; ele só ganha o buff.
 
+## 75. `PathFinding.getEnemyFighterArround` portada, e a busca da §51 corrigida (agente l, volta 1)
+
+**Achado.** A função está em `common/ do clone de GitHub (commit 038dd96), entre as linhas que as leituras
+anteriores não cobriram. A §51 dizia que ela não existia no arquivo; isso estava errado. A pendência da §51 e da §43 fica
+fechada por esta volta.
+
+**O que a referência faz, em palavras nossas.** Olha só as quatro direções `b`, `d`, `f` e `h`, nessa ordem. Em cada uma
+pega o vizinho da casa; se o vizinho existe e tem um lutador (o primeiro da casa), guarda esse lutador quando ele é do
+mesmo combate, não está oculto e é de time diferente do lutador da vez (`fight.getFighterByGameOrder()`). Com `returnNull`
+verdadeiro, devolve nulo quando a lista está vazia ou quando tem quatro inimigos; sem a flag, devolve a lista (que pode ser
+vazia). Mapa nulo devolve lista vazia.
+
+**Mapeamento para o nosso código.** As direções `b`, `d`, `f`, `h` são os índices 1, 3, 5 e 7 de `Grid::neighbor`
+(`+w`, `+w-1`, `-w`, `-w+1`), a mesma aritmética de `GetCaseIDFromDirection`. A flag `fight` da chamada é `false`, mas só
+essas quatro letras são usadas, e elas não dependem dela. Ours: uma casa tem no máximo um lutador vivo; por isso o
+"primeiro lutador da casa" é o único lutador vivo naquela casa. Não há lutador oculto no nosso combate, então esse filtro
+não entra. O time é o do monstro que joga.
+
+**Porte.** `enemy_fighter_around(grid, cell, team, return_null) -> Option<Vec<i64>>` em `fight.rs`, com os testes da volta.
+A função é só de leitura, sem sorteio.
+
+**Pendências desta peça:** nenhuma no lado de dados. A ordem da lista (b, d, f, h) importa para a escolha aleatória da
+§77 (o alvo sorteado entre os inimigos restantes), e por isso fica fixa.
+
+## 76. `moveautourIfPossible` portada (agente l, volta 1)
+
+Fonte: `fight/ia/util/, lido inteiro nesta volta. Chamador: fase 0 do Chafer (§77).
+
+**Ordem da referência.**
+1. Sem `fight`, sem `F`, sem `T`, sem mapa ou sem casa: não faz nada. PM de `F` zero ou menos: não faz nada.
+2. Se `F` já está ao lado de `T` (`PathFinding.isNextTo`): não faz nada.
+3. Pede a casa livre ao lado de `T` mais perto de `F` (`getNearestCellAroundGA(mapa, casa de T, casa de F, null)`, §43).
+4. Se essa busca dá -1, percorre os inimigos de `F` pela lista de menor vida (`getLowHpEnnemyList`, §56) e usa a primeira
+   casa que a busca achar ao lado do inimigo. Fica a primeira que dá certo.
+5. Caminho mais curto de `F` até essa casa (`AStarPathFinding`). Sem caminho, ou caminho vazio, não faz nada.
+6. Anda pelos primeiros `PM de F` passos do caminho; nunca para antes do fim do PM, mesmo que chegue ao lado de `T`.
+7. Manda o movimento (`onFighterMovement`). Se o combate recusa, devolve 0. Senão devolve `passos * 500`, que é o tempo
+   de espera.
+
+**Pontos de cópia e diferenças.**
+- `isNextTo` da referência só olha os deslocamentos de ±(w-1) e ±w, ou seja, as quatro direções diagonais de tela. Ours:
+  `is_next_to` olha os vizinhos `1, 3, 5, 7` do `Grid`. Mesmo conjunto.
+- O tempo devolvido (`passos * 500`) não entra no porte: a IA nossa não tem atraso entre passos, como a IA 102 (§18). O
+  Chafer ignora o valor de qualquer modo (sempre põe 1500 depois da chamada). Ours devolve só se andou.
+- `AStarPathFinding`, lido agora: trata lutadores vivos como obstáculos nos passos (`haveFighterOnThisCell`), exceto a casa
+  de destino. Nosso `find_path` com `occupied` = todos os vivos, menos quem anda, dá o mesmo caminho. Pendência: o
+  construtor da referência troca a casa de destino quando ela não tem casa livre em volta (`getCellsAvailableAround`
+  vazio), e esse desvio não foi portado. Fica pendente: não medimos com que frequência a casa de destino cai nesse caso.
+
+**Testes desta volta:** a casa de destino é a primeira que a busca acha; sem casa livre em volta de `T`, cai no inimigo de
+menor vida; anda só o PM; não anda quando está ao lado de `T`, sem PM ou sem caminho.
+
 ## Para a próxima rodada
 
 - Ponto de parada da rodada 7 (25/11, 15:50, por contexto): próximo passo, portar `canCastSpell1` (§47) com os ramos de monstro, sem estados nem krakens (que ficam listados), e com `Fight::launches`, `spell_range` e a linha de visão da nossa grade. Depois, `getBuffSpell` (§46) e `getBestSpellForTargetDopeul` (§46) sobre ele, com `get_influence` (§48). O Chafer segue bloqueado por `getEnemyFighterArround`, não localizado em  nem em , e só uma amostragem de  (21 janelas de 15 linhas, sem o nome) foi feita. Item 3 (armadilhas) não começou.

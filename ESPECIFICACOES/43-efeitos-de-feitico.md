@@ -890,3 +890,56 @@ Pendências desta seção:
 - Onde a referência manda a linha de luta na entrada de um personagem (`GAME_SEND_MAP_FIGHT_GMS_PACKETS_TO_FIGHT`,
   chamada em  perto da linha 781): corpo não lido. Não mudamos o envio da entrada nesta volta.
 - Regra "nível + id" na quinta parte: copiada como está da referência (a soma é literal, não é erro nosso).
+
+## R7-J1 (conferência pelo GitHub, 25/11, 16h45)
+
+Depois da volta de R7-J1 a referência passou a ser o the reference aberto (GitHub, commit `038dd96`, lido em
+``). A linha de ator de personagem bate com a do original: mesma ordem das 19 partes,
+mesmas constantes (`STATS_ADD_PA` 111, `STATS_ADD_PM` 128, `STATS_ADD_RP_NEU` 214, `_TER` 210, `_FEU` 213, `_EAU` 211,
+`_AIR` 212, `_ADODGE` 160, `_MDODGE` 161), mesmo `getGmPacket`. Nada a corrigir no código da volta anterior.
+
+O que o GitHub acrescenta, e que o original não mostrava com clareza:
+- Na entrada numa luta, a referência manda a todos os lutadores o `GM` com a linha `+` de cada um
+  (`SocketManager.GAME_SEND_MAP_FIGHT_GMS_PACKETS_TO_FIGHT`, linha 879, com `GameMap.getFightersGMsPackets`). Quem chama
+  é  nas linhas 183, 259, 331, 404, 497, 593, 694 e 3504 (entrada, troca e início). Nosso servidor não
+  manda essa lista; fica como pendência (depende dos dados do personagem em `Hero`, ver R7-J1).
+
+## R7-J2 — efeito 180 (clone do lançador personagem) (volta de 25/11, 16h50)
+
+Lido no GitHub (`038dd96`):
+- `SpellEffect.applyEffect_180` (`fight/spells/, linha 3631). Ordem: (1) sai se a casa tem lutador;
+  (2) sai se o lançador não é `PlayerFighter`; (3) `id = fight.getNextLowerFighterGuid()`; (4) cria
+  `Fighter.NewClone(-id - 10000, fight, lançador)`; (5) `fullPdv()`; (6) equipe do lançador; (7) põe na casa; (8) ordem
+  de turnos logo depois do lançador (`indexOf(caster) + 1`); (9) `addFighterInTeam`; (10) `GA;180` com o id do lançador e
+  o corpo `getGmPacket('+', true).substring(3)`, isto é, a linha `+` sem `GM|`; (11) `GA;999` com a `GTL`; (12)
+  `checkTraps`. **Não chama `modNbrInvoc` e não confere o limite de invocações** (confirmado de novo).
+- `Fighter.NewClone` cria um `CloneFighter`: tipo 10, nível, vida máxima, características, gráfico, nome, equipe e
+  montaria vêm do lançador (`summoner`); `spellRankForID` é vazio (o clone não lança feitiço); `isInvocation` é verdade e
+  o invocador é o lançador.
+- Morte do lançador (`Fight.onFighterDie`, linha 3130): cada lutador vivo cujo invocador é o morto morre junto, na equipe
+  dele (`team0` ou `team1`); sem personagem (`getPlayer() == null`, o caso do clone) sai da ordem de turnos e dos mapas de
+  equipe; manda `GA;999`. Vale para o clone do mesmo jeito que para as invocações.
+- IA do clone: `Fighter.aiControlled()` é verdade e `CloneFighter` não muda isso, então o clone joga pela IA
+  ( linha 1918). `IAHandler.select` (linhas 22-24) dá ao clone a `Blocker(fight, clone, 4)`, sem monstro.
+  `Blocker` (`fight/ia/type/invocations/): anda até o inimigo mais perto (fase 0); se não chega, pode andar
+  em volta (`moveautourIfPossible`, com 4 passos); as fases 1 a 3 só lançam com `getMob() != null`, então o clone para.
+
+Diferenças do GitHub contra o que já estava no nosso lado: nenhuma no `applyEffect_180` nem no `CloneFighter`
+(a leitura do original batia). O que é novo é a IA `Blocker` do clone, que o original não mostrava com este nome.
+
+Nosso lado:
+- `Fight::summon` (`crates/game-server/src/fight.rs`) é o caminho das invocações de monstro (181, `SummonFighter`), com
+  o limite do `summon_limit`. O clone do personagem usa outro caminho: `Fight::clone_hero`, que não confere o limite e não
+  entra na contagem do 181 (o campo `clone` marca o lutador; a contagem de `summon_effect` o deixa de fora).
+- O clone tem a vida máxima do lançador, o PA e o PM máximos do lançador, as características do lançador (cópia) e nenhum
+  feitiço. O id segue o nosso esquema de invocações (um a menos que o menor id), não `-id - 10000` da referência, que é
+  um id interno.
+- Morte: `kill_summons` (já existente) mata o clone junto com o lançador, pela mesma regra de invocação.
+
+Pendências desta seção:
+- `GA;180` (a mensagem com a linha de ator do clone): não é enviada. Precisa da linha de ator de personagem com os dados
+  de `Hero` (classe, aparência, sexo, nível, alinhamento, grau, asas, desonra, cores, texto de equipamento), ver R7-J1.
+- IA `Blocker` do clone (movimento até o inimigo mais perto, 4 passos, sem lançar): não portada. Até lá o clone entra na
+  ordem de turnos e cai no turno em branco da nossa IA (`monster_turn`, IA 0); isso é uma lacuna, não uma regra do
+  jogo. Pendente de porte.
+- Montaria do clone: não portada (o `Hero` não tem montaria).

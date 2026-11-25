@@ -135,6 +135,9 @@ pub struct Fighter {
     /// The fighter that summoned this one (`SummonFighter`), None for a character or a monster of the group. A summon
     /// does not count for the end of the fight and dies with its summoner (see [`Fight::summon`]).
     pub summoner: Option<i64>,
+    /// True for the clone of a character made by effect 180 (`CloneFighter`, spec 43 R7-J2). It is not a summon of the
+    /// limit of effect 181: the reference does not count it (no `modNbrInvoc` at 180).
+    pub clone: bool,
     /// The AI number of the monster (spec 44); `0` for the character and for a monster whose AI is not ported.
     pub ia: u8,
     /// The state the AI keeps from one turn to the next (spec 44 §18); the default for the others.
@@ -295,6 +298,12 @@ const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 
 /// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
 const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
+
+/// `PathFinding.isNextTo` (spec 44 §76): the two cells are neighbours on one of the four diagonal directions `b`, `d`,
+/// `f` and `h`, the only ones a fight walks on.
+fn is_next_to(grid: &Grid, a: i32, b: i32) -> bool {
+    [1u8, 3, 5, 7].into_iter().any(|d| grid.neighbor(a, d, false) == b)
+}
 
 /// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
 fn one_in(seed: u64, rate: i64) -> bool {
@@ -482,6 +491,7 @@ impl Fight {
             stats: hero.stats.clone(),
             buffs: Vec::new(),
             summoner: None,
+            clone: false,
             ia: 0,
             ia_state: IaState::default(),
             launched: Vec::new(),
@@ -501,6 +511,7 @@ impl Fight {
                 stats: FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers),
                 buffs: Vec::new(),
                 summoner: None,
+                clone: false,
                 ia: sheet.ia,
                 ia_state: IaState::default(),
                 launched: Vec::new(),
@@ -560,6 +571,7 @@ impl Fight {
             stats: stats.stats.clone(),
             buffs: Vec::new(),
             summoner: None,
+            clone: false,
             ia: 0,
             ia_state: IaState::default(),
             launched: Vec::new(),
@@ -709,7 +721,8 @@ impl Fight {
     /// second; a grade the monster has no sheet for is replaced by one of its grades, drawn. No monster: nothing.
     fn summon_effect(&mut self, caster: i64, e: &Effect, cell: i32, seed: u64) -> Vec<ServerMessage> {
         let occupied = self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
-        let alive = self.fighters.iter().filter(|f| f.summoner == Some(caster) && f.life > 0).count() as i64;
+        let alive =
+            self.fighters.iter().filter(|f| f.summoner == Some(caster) && f.life > 0 && !f.clone).count() as i64;
         if occupied || alive >= self.summon_limit(caster) {
             return Vec::new();
         }
@@ -762,11 +775,51 @@ impl Fight {
             stats: FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers),
             buffs: Vec::new(),
             summoner: Some(owner),
+            clone: false,
             ia: sheet.ia,
             ia_state: IaState::default(),
             launched: Vec::new(),
         });
         let at = self.order.iter().position(|&o| o == owner)?;
+        self.order.insert(at + 1, id);
+        if at < self.current {
+            self.current += 1;
+        }
+        Some(id)
+    }
+
+    /// Effect 180, the clone of a character (spec 43 R7-J2, `SpellEffect.applyEffect_180`): on a cell with no living
+    /// fighter, a copy of the character `caster` with its full life, its PA and PM, its characteristics and no spell,
+    /// in its team, right after it in the turn order. It does not count in the limit of effect 181 and dies with its
+    /// summoner. Returns its id, or None when the caster is not a character, the cell is taken or the caster is unknown.
+    /// Its message (`GA;180`) waits for the character's fighter line (R7-J1).
+    pub fn clone_hero(&mut self, caster: i64, cell: i32) -> Option<i64> {
+        if !self.heroes.contains(&caster) || self.fighters.iter().any(|f| f.life > 0 && f.cell == cell) {
+            return None;
+        }
+        let me = self.fighters.iter().find(|f| f.id == caster)?;
+        let (team, max_life, max_ap, max_mp, stats) = (me.team, me.max_life, me.max_ap, me.max_mp, me.stats.clone());
+        let id = self.fighters.iter().map(|f| f.id).min().unwrap_or(FIRST_MONSTER_ID).min(FIRST_MONSTER_ID) - 1;
+        self.fighters.push(Fighter {
+            id,
+            team,
+            life: max_life,
+            max_life,
+            ap: max_ap,
+            max_ap,
+            mp: max_mp,
+            max_mp,
+            cell,
+            spells: Vec::new(),
+            stats,
+            buffs: Vec::new(),
+            summoner: Some(caster),
+            clone: true,
+            ia: 0,
+            ia_state: IaState::default(),
+            launched: Vec::new(),
+        });
+        let at = self.order.iter().position(|&o| o == caster)?;
         self.order.insert(at + 1, id);
         if at < self.current {
             self.current += 1;
@@ -1923,7 +1976,6 @@ impl Fight {
     /// lowest first, the first of the map wins a tie, and returns them in a `HashMap` keyed by id: its callers walk that
     /// map, so they see the bucket order of Java's map, which [`hash_bucket_order`] reproduces. Our fights have no hidden
     /// fighters, so that filter is not needed.
-    #[allow(dead_code)] // the first caller is moveautourIfPossible (spec 44 §21, next volta); the tests use it now
     fn foes_low_life_first(&self, id: i64) -> Vec<i64> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
         let team = me.team;
@@ -1948,7 +2000,6 @@ impl Fight {
     /// a to h in that order and keeps a strictly nearer cell that is walkable in fight, has no living fighter and is not
     /// in `forbidden`; ties keep the first direction. Returns -1 when no neighbour beats `start`.
     /// Ours: a dead fighter does not block the cell (the reference removes it from the cell).
-    #[allow(dead_code)] // the first caller is moveautourIfPossible (spec 44 §25); the tests use it now
     fn nearest_cell_around_ga(&self, grid: &Grid, start: i32, end: i32, forbidden: &[i32]) -> i32 {
         let mut best = 1000;
         let mut cell_id = start;
@@ -2003,6 +2054,58 @@ impl Fight {
             }
         }
         best.map(|(_, friend)| friend)
+    }
+
+    /// The living enemies of team `team` on the four diagonal neighbours of `cell` (`b`, `d`, `f`, `h`), in that order
+    /// (`PathFinding.getEnemyFighterArround`, spec 44 §75). With `return_null`, None when there is none or when all four
+    /// are foes, as the reference's flag does. Ours: one fighter per cell, and no hidden fighters.
+    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §77); the tests use it now
+    fn enemy_fighter_around(&self, grid: &Grid, cell: i32, team: u8, return_null: bool) -> Option<Vec<i64>> {
+        let foes: Vec<i64> = [1u8, 3, 5, 7]
+            .into_iter()
+            .filter_map(|d| {
+                let c = grid.neighbor(cell, d, false);
+                self.fighters.iter().find(|f| f.life > 0 && f.cell == c && f.team != team).map(|f| f.id)
+            })
+            .collect();
+        if return_null && (foes.is_empty() || foes.len() == 4) {
+            return None;
+        }
+        Some(foes)
+    }
+
+    /// `moveautourIfPossible` (spec 44 §76): the monster `id` walks round its target `target`, towards the free cell next
+    /// to it that is nearest to the monster. Nothing when it stands next to the target, has no MP, or has no way there.
+    /// When no such cell exists, it tries its foes by lowest life and takes the first cell found next to one of them. It
+    /// walks the first MP steps of the path, without stopping at the target. Returns whether it walked.
+    #[allow(dead_code)] // the first caller is the Chafer IA (spec 44 §77); the tests use it now
+    fn move_autour(&mut self, grid: &Grid, id: i64, target: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
+        let (Some(me), Some(t)) =
+            (self.fighters.iter().find(|f| f.id == id), self.fighters.iter().find(|f| f.id == target))
+        else {
+            return false;
+        };
+        let (from, mp, target_cell) = (me.cell, me.mp, t.cell);
+        if mp <= 0 || is_next_to(grid, from, target_cell) {
+            return false;
+        }
+        let mut goal = self.nearest_cell_around_ga(grid, target_cell, from, &[]);
+        if goal == -1 {
+            for foe in self.foes_low_life_first(id) {
+                let c = self.nearest_cell_around_ga(grid, self.cell_of(foe), from, &[]);
+                if c != -1 {
+                    goal = c;
+                    break;
+                }
+            }
+        }
+        if goal == -1 {
+            return false;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, -1), max_steps: None };
+        let Some(path) = find_path(grid, from, goal, &options) else { return false };
+        let steps: Vec<i32> = path.into_iter().take(mp as usize).collect();
+        self.walk_steps(grid, id, n, out, steps)
     }
 
     /// Casts the heal `(spell, level, ap)` of fighter `id` on `target` at `cell`: the cast, its effects and the AP paid.
@@ -5234,6 +5337,71 @@ mod tests {
     }
 
     #[test]
+    fn a_clone_of_a_character_is_made_after_it_with_its_full_numbers_and_no_spell() {
+        // effect 180 (spec 43 R7-J2): the clone copies the character, right after it in the order
+        let (_g, mut fight) = started();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        set_life(&mut fight, 1, 4);
+        let id = fight.clone_hero(1, free).expect("cloned");
+        let me = fight.fighters.iter().find(|f| f.id == 1).unwrap().clone();
+        let clone = fight.fighters.iter().find(|f| f.id == id).unwrap();
+        assert_eq!((clone.life, clone.max_life), (me.max_life, me.max_life), "full life");
+        assert_eq!((clone.ap, clone.mp), (me.max_ap, me.max_mp));
+        assert_eq!((clone.cell, clone.team, clone.summoner), (free, 0, Some(1)));
+        assert!(clone.clone && clone.spells.is_empty() && clone.ia == 0);
+        assert_eq!(clone.stats, me.stats, "the clone takes the characteristics of its character");
+        let at = fight.order.iter().position(|&o| o == 1).unwrap();
+        assert_eq!(fight.order.get(at + 1), Some(&id), "right after the character");
+    }
+
+    #[test]
+    fn a_clone_is_refused_for_a_monster_a_taken_cell_or_an_unknown_caster() {
+        let (_g, mut fight) = started();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        assert_eq!(fight.clone_hero(MONSTER, free), None, "only a character clones");
+        assert_eq!(fight.clone_hero(1, 200), None, "the cell of the character is taken");
+        assert_eq!(fight.clone_hero(777, free), None, "no such caster");
+        assert!(fight.fighters.iter().all(|f| !f.clone), "nothing was made");
+    }
+
+    #[test]
+    fn a_clone_does_not_count_in_the_limit_of_effect_181() {
+        // the character may have one summon of 181; its clone does not take that place (no `modNbrInvoc` at 180).
+        // The effect is given directly, so that the roll of a spell does not decide the test.
+        let effect =
+            Effect { id: 181, min: 39, max: 1, min_list: vec![39], max_list: vec![1], turns: 0, chance: 0, dice: None };
+        let sheet = members()[0].2.clone();
+        let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone())].into_iter().collect();
+        let (_g, fight) = started();
+        let mut fight = fight.with_summon_sheets(sheets);
+        let first = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        fight.clone_hero(1, first).expect("cloned");
+        let other = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let out = fight.summon_effect(1, &effect, other, 7);
+        assert!(out.iter().any(|m| m.write().starts_with("GA;181;1;+")), "the 181 summon is still allowed: {out:?}");
+        assert_eq!(fight.fighters.iter().filter(|f| f.summoner == Some(1) && !f.clone).count(), 1);
+        // and the limit of one still holds for summons, the clone aside
+        let out = fight.summon_effect(
+            1,
+            &effect,
+            cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap(),
+            9,
+        );
+        assert!(out.is_empty(), "the second summon is refused: {out:?}");
+    }
+
+    #[test]
+    fn a_clone_dies_with_its_character() {
+        let (_g, mut fight) = started();
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        let id = fight.clone_hero(1, free).unwrap();
+        set_life(&mut fight, 1, 3);
+        fight.hit(MONSTER, 1, 96, 50);
+        assert_eq!(life_of(&fight, id), 0, "the clone dies with its character");
+        assert_eq!(fight.outcome(), Some(1), "the fight is lost; the clone does not decide it");
+    }
+
+    #[test]
     fn direct_damage_is_cut_at_the_life_the_target_had() {
         let table = SpellTable::parse("7:1:2:1:1:0:99,40,40\n").unwrap();
         let known = [Starting { spell: 7, level: 1, place: 1 }];
@@ -6510,5 +6678,116 @@ mod tests {
             let item = Ia1Item::Cast { goal: 1, spell, level: 1 };
             assert_eq!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&item), listed, "spell {spell}");
         }
+    }
+
+    /// Puts a clone of fighter `from` on `cell` with a new id: the fight-level tests need more bodies than the fixture has.
+    fn add_clone(fight: &mut Fight, from: i64, id: i64, cell: i32) {
+        let mut f = fight.fighters.iter().find(|f| f.id == from).unwrap().clone();
+        f.id = id;
+        f.cell = cell;
+        fight.fighters.push(f);
+    }
+
+    #[test]
+    fn the_enemies_on_the_four_diagonals_come_in_order_and_null_when_none_or_four() {
+        // spec 44 §75: b, d, f, h in that order; allies, dead fighters and the others are not listed
+        let (g, mut fight) = started();
+        let centre = 200;
+        let (b, d, f, h) = (
+            g.neighbor(centre, 1, false),
+            g.neighbor(centre, 3, false),
+            g.neighbor(centre, 5, false),
+            g.neighbor(centre, 7, false),
+        );
+        let team = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().team;
+        let ally = MONSTER - 1;
+        assert_eq!(fight.fighters.iter().find(|f| f.id == ally).unwrap().team, team, "the test needs an ally");
+        set_cell(&mut fight, MONSTER, centre);
+        set_cell(&mut fight, 1, h);
+        set_cell(&mut fight, ally, f);
+        add_clone(&mut fight, 1, 400, 1); // a foe away from the centre: must not show up
+        assert_eq!(fight.enemy_fighter_around(&g, centre, team, false), Some(vec![1]));
+        assert_eq!(fight.enemy_fighter_around(&g, centre, team, true), Some(vec![1]));
+        set_life(&mut fight, 1, 0);
+        assert_eq!(fight.enemy_fighter_around(&g, centre, team, false), Some(vec![]));
+        assert_eq!(fight.enemy_fighter_around(&g, centre, team, true), None, "empty is null with the flag");
+        // four foes on the four diagonals: null with the flag, the four without it
+        set_life(&mut fight, 1, 50);
+        for (k, cell) in [b, d, f, h].into_iter().enumerate() {
+            add_clone(&mut fight, 1, 100 + k as i64, cell);
+            fight.fighters.last_mut().unwrap().team = 0;
+        }
+        let four = fight.enemy_fighter_around(&g, centre, team, false).unwrap();
+        assert_eq!(four.len(), 4, "the four foes are all listed");
+        assert_eq!(fight.enemy_fighter_around(&g, centre, team, true), None, "four foes is null with the flag");
+    }
+
+    #[test]
+    fn move_autour_walks_round_the_target_on_its_mp_and_not_when_next_to_it() {
+        let (g, mut fight) = started();
+        let hero_cell = fight.cell_of(1);
+        let away = along(&g, hero_cell, 3, 3);
+        set_cell(&mut fight, MONSTER, away);
+        set_mp_ap(&mut fight, MONSTER, 10, 6);
+        let mut out = Vec::new();
+        assert!(fight.move_autour(&g, MONSTER, 1, 1, &mut out), "the monster has a way round the hero");
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(is_next_to(&g, m.cell, hero_cell), "it stops next to the hero");
+        assert_eq!(m.mp, 8, "two steps spent, the walk to the nearest cell round the hero");
+
+        // with 1 MP it walks only one step and stays out of reach
+        set_cell(&mut fight, MONSTER, away);
+        set_mp_ap(&mut fight, MONSTER, 1, 6);
+        assert!(fight.move_autour(&g, MONSTER, 1, 2, &mut out));
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(m.mp, 0);
+        assert!(!is_next_to(&g, m.cell, hero_cell));
+        assert_eq!(g.distance(m.cell, hero_cell), 2, "one step from three away");
+
+        // no MP: nothing
+        set_cell(&mut fight, MONSTER, away);
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        assert!(!fight.move_autour(&g, MONSTER, 1, 3, &mut out));
+        assert_eq!(fight.cell_of(MONSTER), away);
+
+        // next to the target: nothing
+        let near = next_to(&g, hero_cell);
+        set_cell(&mut fight, MONSTER, near);
+        set_mp_ap(&mut fight, MONSTER, 5, 6);
+        assert!(!fight.move_autour(&g, MONSTER, 1, 4, &mut out));
+        assert_eq!(fight.cell_of(MONSTER), near);
+    }
+
+    #[test]
+    fn move_autour_falls_back_to_a_foe_when_no_free_cell_is_round_the_target() {
+        // the hero has its four diagonals taken by allies of the monster: the monster walks to the other foe instead
+        let (g, mut fight) = started();
+        let hero_cell = fight.cell_of(1);
+        let team = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().team;
+        for (k, d) in [1u8, 3, 5, 7].into_iter().enumerate() {
+            add_clone(&mut fight, MONSTER, 200 + k as i64, g.neighbor(hero_cell, d, false));
+        }
+        let other = g.neighbor(g.neighbor(hero_cell, 1, false), 1, false);
+        let other = g.neighbor(other, 3, false);
+        add_clone(&mut fight, 1, 300, other);
+        fight.fighters.last_mut().unwrap().team = if team == 0 { 1 } else { 0 };
+        let start = along(&g, hero_cell, 5, 3);
+        set_cell(&mut fight, MONSTER, start);
+        set_mp_ap(&mut fight, MONSTER, 10, 6);
+        let mut out = Vec::new();
+        assert!(fight.move_autour(&g, MONSTER, 1, 5, &mut out), "it walks to a cell round the other foe");
+        assert_ne!(fight.cell_of(MONSTER), start);
+        assert!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().mp < 10);
+    }
+
+    #[test]
+    fn next_to_is_true_only_on_the_four_diagonals() {
+        let g = grid();
+        let c = 200;
+        for d in [1u8, 3, 5, 7] {
+            assert!(is_next_to(&g, c, g.neighbor(c, d, false)), "direction {d}");
+        }
+        assert!(!is_next_to(&g, c, c + 1), "a straight neighbour is not next to");
+        assert!(!is_next_to(&g, c, g.neighbor(c, 1, false) + 1));
     }
 }

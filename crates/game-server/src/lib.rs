@@ -14,6 +14,7 @@ pub mod fights;
 pub mod formulas;
 pub mod inventories;
 pub mod items;
+pub mod jobs;
 pub mod maps;
 pub mod monsters;
 pub mod net;
