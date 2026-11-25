@@ -33,6 +33,11 @@ impl Fights {
         self.fights.get_mut(&id)
     }
 
+    /// The fight that character `hero` is in (a fight of several characters is found by any of them), None outside one.
+    pub fn find_by_hero(&self, hero: i64) -> Option<FightId> {
+        self.fights.iter().find(|(_, f)| f.heroes.contains(&hero)).map(|(id, _)| *id)
+    }
+
     /// Takes the fight `id` out of the registry (its end).
     pub fn remove(&mut self, id: FightId) -> Option<Fight> {
         self.fights.remove(&id)

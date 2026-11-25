@@ -13,7 +13,7 @@
 use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
-use crate::fight::{self, Fight, Hero, Who};
+use crate::fight::{self, Ending, Fight, Hero, Who};
 use crate::fights::{FightId, Fights};
 use crate::inventories::Inventories;
 use crate::items::{Bonus, ItemTable};
@@ -184,8 +184,6 @@ pub struct Session {
     shop: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
     fight: Option<FightId>,
-    /// Map and group id of the group of `fight`, to bring it back when the fight is lost.
-    fight_group: Option<(u32, i64)>,
 }
 
 impl Session {
@@ -203,7 +201,6 @@ impl Session {
             talk: None,
             shop: None,
             fight: None,
-            fight_group: None,
         }
     }
 
@@ -228,6 +225,14 @@ impl Session {
         let Some(account) = self.account.clone() else {
             return Reply::default();
         };
+        if self.fight.is_some_and(|id| world.fights.get(id).is_none()) {
+            // the fight ended on another connection of its group: this character is back on its map, where it stood
+            self.fight = None;
+            self.pending = None;
+            if let Some(me) = self.selected {
+                self.place = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&me).copied();
+            }
+        }
         match message {
             ClientMessage::RequestRegionalVersion => {
                 Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
@@ -267,6 +272,7 @@ impl Session {
             ClientMessage::Ready(ready) => self.ready(ready, world),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
+            ClientMessage::JoinFight(target) => self.join_fight(target, world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
@@ -593,7 +599,7 @@ impl Session {
         let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories))) else {
             return Reply::default();
         };
-        let Some(fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates) else {
+        let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates) else {
             return nothing;
         };
         let messages = vec![
@@ -607,7 +613,8 @@ impl Session {
             world.presence.leave(conn);
         }
         world.presence.take_group(conn, map, group.id);
-        self.fight_group = Some((map, group.id));
+        fight.map = map;
+        fight.group = Some(group.id);
         let fight_id = world.fights.create(fight);
         self.fight = Some(fight_id);
         if let Some(conn) = conn {
@@ -660,6 +667,49 @@ impl Session {
         self.after_fight(messages, world)
     }
 
+    /// `GA903;<id>`: the character joins the fight of the character `target` during its placement (see
+    /// `fight::join_refusal`: another map, a fight already started, a full team; a dead target is refused too). The joiner
+    /// gets the join (`GJK`), the placement cells (`GP`) and the fighters' cells (`GIC`); the other characters of the fight
+    /// hear its cell, and its map hears it leave (`GM|-`). A refusal is `GA;0`, as for a refused walk (the reference's
+    /// own refusal code is not checked yet).
+    fn join_fight(&mut self, target: i64, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        let (Some(me), Some((map, _)), None) = (self.selected, self.place, self.fight) else {
+            return refused;
+        };
+        if self.trading(world) {
+            return refused;
+        }
+        let Some(fight_id) = world.fights.find_by_hero(target) else {
+            return refused;
+        };
+        let Some(c) = world.characters.get(me) else {
+            return refused;
+        };
+        let stats = hero_of(c, &worn_bonus(c, world.inventories));
+        let Some(fight) = world.fights.get_mut(fight_id) else {
+            return refused;
+        };
+        let refusal = fight::join_refusal(fight.started, fight.heroes.len(), fight.map == map);
+        if refusal.is_some() || !fight.is_alive(target) || fight.heroes.contains(&me.0) {
+            return refused;
+        }
+        let Some(cell) = fight.join_hero(me.0, stats) else {
+            return refused;
+        };
+        let messages = vec![fight.join(), fight.places(), fight.positions()];
+        let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != me.0).collect();
+        for hero in others {
+            world.presence.send_to_character(hero, ServerMessage::FightCells(vec![(me.0, CellId(cell as u16))]));
+        }
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+            world.presence.join_fight(conn, me.0);
+        }
+        self.fight = Some(fight_id);
+        Reply { messages, close: false }
+    }
+
     /// The character of this session (the hero of its fight actions); -1 without one.
     fn hero(&self) -> i64 {
         self.selected.map_or(-1, |c| c.0)
@@ -679,9 +729,12 @@ impl Session {
         }
     }
 
-    /// After an action of a fight: when a team has no fighter alive, the fight ends (`GE`) and the character goes back to
-    /// its map (`GDM`; the client then asks for the content with `GI`, as after an exit). A won fight takes its group off
-    /// the map until it respawns; a lost one puts the same group back on the map.
+    /// After an action of a fight: when a team has no fighter alive, the fight ends. Every character of it gets its own
+    /// share of the win (experience by `Fight::gains`, kamas, its drops with its own prospection), its level-ups and its
+    /// entry of `GE` (the same message for all, its header names the one it is for), and goes back to its map where it
+    /// stood (`MapData`; the client then asks for the content with `GI`, as after an exit). A won fight takes its group
+    /// off the map until it respawns; a lost one puts the same group back on the map. The others hear it on their
+    /// connections (see `Presence::send_to_character`).
     fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
         self.tell_others(&messages, world);
         let finished = self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.outcome().is_some());
@@ -694,13 +747,58 @@ impl Session {
         let Some(fight) = world.fights.remove(fight_id) else {
             return Reply { messages, close: false };
         };
-        for hero in &fight.heroes {
-            world.presence.leave_fight(*hero);
+        let level_of = |world: &World, hero: i64| world.characters.get(CharacterId(hero)).map_or(1, |c| c.level);
+        let winners: Vec<(i64, u32)> = fight.heroes.iter().map(|&h| (h, level_of(world, h))).collect();
+        let gains = fight.gains(&winners);
+        let mut endings = Vec::new();
+        let mut after: Vec<(i64, Vec<ServerMessage>)> = Vec::new();
+        for (&hero, gain) in fight.heroes.iter().zip(gains) {
+            let me = CharacterId(hero);
+            // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
+            let mut won = Vec::new();
+            if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
+                for (model, quantity) in fight.items_for(hero) {
+                    let Some(effects) = world.items.get(model).map(|m| m.effects.clone()) else {
+                        continue;
+                    };
+                    world.inventories.add(&owner, model, quantity, &effects);
+                    won.push((model, quantity));
+                }
+            }
+            let progress =
+                world.characters.progress(me, fight.hero_life(hero).max(1), gain.xp, gain.kamas, world.levels);
+            // the entry shows the experience bar after the gain, at the level the character has now
+            let who = world.characters.get(me).map_or_else(
+                || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
+                |c| {
+                    let xp = c.xp.unwrap_or_else(|| world.levels.floor_xp(c.level));
+                    Who {
+                        name: c.name.clone(),
+                        figure: figure(c).0,
+                        level: c.level,
+                        xp_min: world.levels.floor_xp(c.level),
+                        xp,
+                        xp_max: world.levels.floor_xp(c.level + 1).max(xp),
+                    }
+                },
+            );
+            let mut own = Vec::new();
+            if let Some((before, after_level)) = progress {
+                own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
+                if let Some(c) = world.characters.get(me) {
+                    own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                }
+            }
+            after.push((hero, own));
+            endings.push(Ending { hero, gain, who, items: won });
         }
-        let me = CharacterId(fight.heroes[0]);
-        let level = world.characters.get(me).map_or(1, |c| c.level);
-        let gain = fight.gain(me.0, level);
-        if let Some((map, group)) = self.fight_group.take() {
+        if endings.iter().any(|e| !e.items.is_empty()) {
+            if let Err(message) = world.inventories.save() {
+                eprintln!("game-server: {message}");
+            }
+        }
+        if let Some(group) = fight.group {
+            let map = fight.map;
             if fight.outcome() == Some(0) {
                 let generation = world.presence.group_generation(map, group);
                 let delay = crate::monsters::respawn_delay(map, group, generation);
@@ -715,60 +813,41 @@ impl Session {
                 world.presence.group_lost(map, group, back.actor);
             }
         }
-        let progress = world.characters.progress(me, fight.hero_life(me.0).max(1), gain.xp, gain.kamas, world.levels);
-        // the end shows the experience bar after the gain, at the level the character has now
-        let who = world.characters.get(me).map_or_else(
-            || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
-            |c| {
-                let xp = c.xp.unwrap_or_else(|| world.levels.floor_xp(c.level));
-                Who {
-                    name: c.name.clone(),
-                    figure: figure(c).0,
-                    level: c.level,
-                    xp_min: world.levels.floor_xp(c.level),
-                    xp,
-                    xp_max: world.levels.floor_xp(c.level + 1).max(xp),
+        // every character goes back to its cell of the map (the place is kept in memory and in the file)
+        let map = fight.map;
+        {
+            let mut places = world.places.lock().unwrap_or_else(|p| p.into_inner());
+            for &hero in &fight.heroes {
+                places.insert(CharacterId(hero), (map, fight.cell_of(hero)));
+            }
+        }
+        if let Err(error) = world.characters.save_places(world.places) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
+        let map_data = world.maps.get(map).map(|entry| ServerMessage::MapData {
+            map: MapId(map),
+            data: MapDate(entry.date.clone()),
+            key: MapKey(entry.key.clone()),
+        });
+        let me = self.hero();
+        for (hero, own) in after {
+            let mut theirs = vec![fight.end_for(hero, &endings)];
+            theirs.extend(own);
+            theirs.extend(map_data.clone());
+            if hero == me {
+                messages.extend(theirs);
+            } else {
+                for message in theirs {
+                    world.presence.send_to_character(hero, message);
                 }
-            },
-        );
-        // the items of the fight go to the bag of the character, and the end lists them (`model~quantity`)
-        let mut won = Vec::new();
-        if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
-            for (model, quantity) in fight.items_won() {
-                let Some(effects) = world.items.get(model).map(|m| m.effects.clone()) else {
-                    continue;
-                };
-                world.inventories.add(&owner, model, quantity, &effects);
-                won.push((model, quantity));
             }
         }
-        if !won.is_empty() {
-            if let Err(message) = world.inventories.save() {
-                eprintln!("game-server: {message}");
-            }
+        for hero in &fight.heroes {
+            world.presence.leave_fight(*hero);
         }
-        messages.push(fight.end(me.0, gain, &who, &won));
-        if let Some((before, after)) = progress {
-            messages.extend((before + 1..=after).map(ServerMessage::LevelUp));
-            if let Some(c) = world.characters.get(me) {
-                messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
-            }
-        }
-        let cell = fight.cell_of(me.0);
-        self.pending = None;
-        if let (Some(id), Some((map, _))) = (self.selected, self.place) {
-            self.place = Some((map, cell));
-            world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, cell));
-            if let Err(error) = world.characters.save_places(world.places) {
-                eprintln!("game-server: the character file was not written: {error}");
-            }
-            if let Some(entry) = world.maps.get(map) {
-                messages.push(ServerMessage::MapData {
-                    map: MapId(map),
-                    data: MapDate(entry.date.clone()),
-                    key: MapKey(entry.key.clone()),
-                });
-            }
+        if let Some(me_id) = self.selected.filter(|id| fight.heroes.contains(&id.0)) {
+            self.pending = None;
+            self.place = Some((map, fight.cell_of(me_id.0)));
         }
         Reply { messages, close: false }
     }
@@ -1144,17 +1223,17 @@ impl Session {
             let c = world.characters.get(trade.players[i].character)?;
             next[i] = c.kamas - kamas[i] + kamas[1 - i];
         }
-        for i in 0..2 {
-            if let Some(c) = world.characters.get_mut(trade.players[i].character) {
-                c.kamas = next[i];
+        for (player, kamas) in trade.players.iter().zip(next) {
+            if let Some(c) = world.characters.get_mut(player.character) {
+                c.kamas = kamas;
             }
         }
-        for i in 0..2 {
-            if let Some(c) = world.characters.get(trade.players[i].character) {
-                messages[i].push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
-                messages[i].push(pods_of(c, world.items, world.inventories));
+        for (player, out) in trade.players.iter().zip(messages.iter_mut()) {
+            if let Some(c) = world.characters.get(player.character) {
+                out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                out.push(pods_of(c, world.items, world.inventories));
             }
-            messages[i].push(ServerMessage::ExchangeEnded(String::new()));
+            out.push(ServerMessage::ExchangeEnded(String::new()));
         }
         save_shop(world);
         Some(messages)
@@ -1967,6 +2046,109 @@ mod tests {
         let an = at(|m| matches!(m, ServerMessage::LevelUp(6)));
         let sheet = at(|m| matches!(m, ServerMessage::Stats(_)));
         assert!(ge < an && an < sheet, "{won:?}");
+    }
+
+    /// The group realm with three characters of the account: Arco (1), Bela (2) and Caio (3), all at the start.
+    fn three_heroes() -> (Realm, Grid, i32, i32) {
+        let (mut realm, grid, from, group) = group_realm();
+        realm.characters =
+            Characters::parse("conta:Arco:2:0:5:-1:-1:-1\nconta:Bela:2:0:5:-1:-1:-1\nconta:Caio:2:0:5:-1:-1:-1\n")
+                .unwrap();
+        (realm, grid, from, group)
+    }
+
+    /// Account and game of a linked connection with the character `id` of the account.
+    fn log_in_as(realm: &mut Realm, conn: u64, id: i64) -> Session {
+        let mut s = Session::linked(SERVER, conn);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, &format!("AS{id}"));
+        realm.handle(&mut s, "GC1");
+        s
+    }
+
+    fn ending_of(messages: &[ServerMessage]) -> retro_protocol::fight::FightEnd {
+        let raw = messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightEnded { raw, .. } => Some(raw.clone()),
+                _ => None,
+            })
+            .expect("a GE");
+        retro_protocol::fight::read_fight_end(&raw).expect("the end reads back")
+    }
+
+    #[test]
+    fn a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_ready() {
+        let (mut realm, grid, from, group) = three_heroes();
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, _rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let (tx3, rx3) = std::sync::mpsc::channel();
+        realm.presence.open(3, tx3);
+        let mut s1 = log_in_as(&mut realm, 1, 1);
+        realm.handle(&mut s1, "GI");
+        let mut s2 = log_in_as(&mut realm, 2, 2);
+        realm.handle(&mut s2, "GI");
+        let mut s3 = log_in_as(&mut realm, 3, 3);
+        realm.handle(&mut s3, "GI");
+
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut s1, "GKK1").messages;
+        assert!(fought.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{fought:?}");
+
+        // the second character joins during the placement: its join, the places and the cells of the fight
+        let joined = realm.handle(&mut s2, "GA903;1").messages;
+        let [ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::FightCells(cells)] =
+            &joined[..]
+        else {
+            panic!("join, places and cells, got {joined:?}")
+        };
+        assert_eq!((join.state, join.kind), (2, 4));
+        let mine = cells.iter().find(|(id, _)| *id == 2).expect("the second character has a cell").1 .0 as i32;
+        assert!(join_places(&places.teams[0]).contains(&mine), "a cell of its team");
+        assert_ne!(cells[0].1 .0 as i32, mine, "not the cell of the first character");
+        // the first character hears the new one; the map hears the second one leave
+        let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+        assert!(heard.contains(&ServerMessage::FightCells(vec![(2, CellId(mine as u16))])), "{heard:?}");
+        let heard3: Vec<ServerMessage> = rx3.try_iter().collect();
+        assert!(heard3.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(2)])), "{heard3:?}");
+        // a character already in a fight cannot be asked to join again
+        assert_eq!(realm.handle(&mut s2, "GA903;1").messages, vec![ServerMessage::ActionRefused]);
+
+        // ready: the first alone does not start the fight; the second one does
+        assert_eq!(realm.handle(&mut s1, "GR1").messages, vec![ServerMessage::FighterReady { ready: true, id: 1 }]);
+        let started = realm.handle(&mut s2, "GR1").messages;
+        assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 2 });
+        assert_eq!(started[2], ServerMessage::FightStarted);
+        let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
+        assert_eq!(order[..2], [1, 2], "the characters play in the order they joined");
+        assert!(started.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }));
+        assert!(rx1.try_iter().any(|m| m == ServerMessage::FightStarted));
+        // after the start a third character is refused
+        assert_eq!(realm.handle(&mut s3, "GA903;1").messages, vec![ServerMessage::ActionRefused]);
+
+        // the turns alternate: the second character cannot pass on the first one's turn
+        assert!(realm.handle(&mut s2, "Gt").messages.is_empty());
+        let passed = realm.handle(&mut s1, "Gt").messages;
+        assert!(passed.contains(&ServerMessage::TurnStarted { id: 2, time_ms: 30_000 }), "{passed:?}");
+
+        // the monsters fall: the second character's pass ends the fight for both
+        let id = realm.fights.find_by_hero(1).expect("the fight");
+        for f in realm.fights.get_mut(id).unwrap().fighters.iter_mut().filter(|f| f.team == 1) {
+            f.life = 0;
+        }
+        let ended = realm.handle(&mut s2, "Gt").messages;
+        let end = ending_of(&ended);
+        assert_eq!(end.me, 2, "the header names the one it is for");
+        assert_eq!(end.entries.iter().map(|e| e.id).collect::<Vec<_>>(), vec![1, 2], "one entry per character");
+        assert!(end.entries[0].xp_won > 0 && end.entries[0].xp_won == end.entries[1].xp_won, "{end:?}");
+        assert!(end.entries.iter().all(|e| e.kamas_won >= 10), "{end:?}");
+        assert_eq!(ending_of(&rx1.try_iter().collect::<Vec<_>>()).me, 1, "the first one hears its own end");
+        assert!(realm.place_of(1).is_some() && realm.place_of(2).is_some(), "both go back to the map");
+        assert!(s2.fight.is_none(), "the second session leaves the fight");
+        assert!(realm.fights.get(id).is_none());
     }
 
     #[test]

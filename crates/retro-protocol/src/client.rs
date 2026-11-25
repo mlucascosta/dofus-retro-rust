@@ -98,6 +98,8 @@ pub enum ClientMessage {
         spell: u32,
         cell: CellId,
     },
+    /// `GA903;<id>`: asks to join the fight of the character with this id (placement phase only).
+    JoinFight(i64),
     /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
     DialogStart(i64),
     /// `DR<question>|<answer>`: picks an answer of the question on screen.
@@ -385,6 +387,8 @@ impl ClientMessage {
         } else if let Some(r) = t.strip_prefix("GA300") {
             let (f, c) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA300 without cell"))?;
             M::CastSpell { spell: num(t, f, "spell")?, cell: num(t, c, "cell")? }
+        } else if let Some(r) = t.strip_prefix("GA903;") {
+            M::JoinFight(num(t, r, "fighter")?)
         } else if t == "ping" {
             M::Ping
         } else {
@@ -463,6 +467,7 @@ impl ClientMessage {
             M::DestroyItem { id, quantity } => format!("Od{id}|{quantity}"),
             M::UseItem(id) => format!("OU{id}"),
             M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
+            M::JoinFight(target) => format!("GA903;{target}"),
             M::Ping => "ping".to_owned(),
             M::Unknown(t) => t.clone(),
         }

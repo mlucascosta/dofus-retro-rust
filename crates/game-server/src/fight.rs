@@ -81,7 +81,7 @@ pub struct Fighter {
 /// the turns (`order` and `current`, the index of the fighter who plays).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fight {
-    /// The characters fighting, team 0 (one for now: every action names its character, see `Fight::new`).
+    /// The characters fighting, team 0, in the order they joined (each action names its character; `Fight::join_hero`).
     pub heroes: Vec<i64>,
     pub fighters: Vec<Fighter>,
     pub places: [Vec<i32>; 2],
@@ -97,8 +97,15 @@ pub struct Fight {
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
     drops: Vec<Vec<crate::monsters::DropRule>>,
     seed: u64,
-    /// Prospection of the character: it multiplies the chances and lets a drop come when its ceil is at most it.
-    prospecting: i64,
+    /// Prospection of each character of the fight (id, value): it multiplies its chances and lets a drop come when its
+    /// ceil is at most it.
+    prospects: Vec<(i64, i64)>,
+    /// Characters that said ready (`GR1`); the fight starts when every character of team 0 is ready.
+    ready: Vec<i64>,
+    /// Map of the fight and the monster group it is against (set by the session that starts it), None for a group
+    /// that is not on a map (tests). The group comes back on its map when the fight is lost.
+    pub map: u32,
+    pub group: Option<i64>,
 }
 
 /// The character as the end of a fight shows it: name, figure, level and its experience bar (`xp_min` where the level
@@ -118,6 +125,16 @@ pub struct Who {
 pub struct Gain {
     pub xp: u64,
     pub kamas: u64,
+}
+
+/// What one character gets at the end of a fight, for its own entry of `GE` (see `Fight::end_for`): its gain, its sheet
+/// after the fight and the items it won.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ending {
+    pub hero: i64,
+    pub gain: Gain,
+    pub who: Who,
+    pub items: Vec<(u32, u32)>,
 }
 
 /// One roll of splitmix64 for `seed` and `index`: the same fight always gives the same kamas.
@@ -228,8 +245,43 @@ impl Fight {
             foes,
             drops,
             seed,
-            prospecting: hero.prospecting,
+            prospects: vec![(me, hero.prospecting)],
+            ready: Vec::new(),
+            map: 0,
+            group: None,
         })
+    }
+
+    /// Adds the character `hero` to team 0 during the placement, on the first free cell of its team. It plays after the
+    /// characters already in the fight (they have the same initiative). None when the fight started, the character is
+    /// already in it, or no cell of the team is free.
+    pub fn join_hero(&mut self, hero: i64, stats: Hero) -> Option<i32> {
+        if self.started || self.heroes.contains(&hero) {
+            return None;
+        }
+        let cell = self.places[0].iter().copied().find(|&c| !self.fighters.iter().any(|f| f.cell == c))?;
+        let at = self.order.iter().take_while(|id| self.heroes.contains(id)).count();
+        self.order.insert(at, hero);
+        self.heroes.push(hero);
+        self.fighters.push(Fighter {
+            id: hero,
+            team: 0,
+            life: stats.life,
+            max_life: stats.max_life,
+            ap: stats.ap,
+            max_ap: stats.ap,
+            mp: stats.mp,
+            max_mp: stats.mp,
+            cell,
+            spells: Vec::new(),
+        });
+        self.prospects.push((hero, stats.prospecting));
+        Some(cell)
+    }
+
+    /// True while the fighter `id` has life.
+    pub fn is_alive(&self, id: i64) -> bool {
+        self.alive(id)
     }
 
     /// `GJK`: the character joined the fight, in the placement phase.
@@ -300,6 +352,14 @@ impl Fight {
         }
         let mut messages = vec![ServerMessage::FighterReady { ready, id: hero }];
         if !ready {
+            self.ready.retain(|&h| h != hero);
+            return messages;
+        }
+        if !self.ready.contains(&hero) {
+            self.ready.push(hero);
+        }
+        // several characters: the fight starts when the last of them is ready (our rule, spec 41 §4z)
+        if !self.heroes.iter().all(|h| self.ready.contains(h)) {
             return messages;
         }
         self.started = true;
@@ -357,27 +417,42 @@ impl Fight {
     /// most 1), and 0.6 is the share of a single winner. Kamas: one roll per monster in its range (a conferir: the
     /// reference bonus is taken as 1).
     pub fn gain(&self, hero: i64, level: u32) -> Gain {
+        self.gains(&[(hero, level)]).pop().unwrap_or_default()
+    }
+
+    /// What each winner gets when team 0 beat the group: `winners` are (character id, level) and the answer is in the same
+    /// order. The experience is the share of [`share_xp`] (the group's experience split between the winners, with the
+    /// losers' levels as the rapport); the kamas are one roll per monster in its range, from the character's id. Nothing
+    /// unless team 0 won.
+    pub fn gains(&self, winners: &[(i64, u32)]) -> Vec<Gain> {
         if self.outcome() != Some(0) || self.foes.is_empty() {
-            return Gain::default();
+            return vec![Gain::default(); winners.len()];
         }
         let group: u64 = self.foes.iter().map(|(_, reward)| reward.xp).sum();
         let lowest = self.foes.iter().map(|(l, _)| *l).min().unwrap_or(1).max(1);
         let highest = self.foes.iter().map(|(l, _)| *l).max().unwrap_or(1).max(1);
         let ratio = f64::from(highest) / f64::from(lowest);
         let group_factor = if ratio < 3.0 { 1.0 } else { (1.0 / ratio).clamp(0.0, 1.0) };
-        let wisdom = f64::from(level) * 0.5;
-        let xp = ((1.0 + wisdom / 100.0) * (1.0 + 0.6) * group_factor * group as f64).floor() as u64;
-        let seed = hero as u64;
-        let kamas = self
-            .foes
+        let levels: Vec<u32> = winners.iter().map(|(_, level)| *level).collect();
+        let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
+        let xp = share_xp(group, group_factor, &levels, losers_levels);
+        winners
             .iter()
-            .enumerate()
-            .map(|(i, (_, reward))| {
-                let span = u64::from(reward.kamas_max - reward.kamas_min) + 1;
-                u64::from(reward.kamas_min) + roll(seed, i as u64) % span
+            .zip(xp)
+            .map(|(&(hero, _), xp)| {
+                let seed = hero as u64;
+                let kamas = self
+                    .foes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, reward))| {
+                        let span = u64::from(reward.kamas_max - reward.kamas_min) + 1;
+                        u64::from(reward.kamas_min) + roll(seed, i as u64) % span
+                    })
+                    .sum();
+                Gain { xp, kamas }
             })
-            .sum();
-        Gain { xp, kamas }
+            .collect()
     }
 
     /// The items the won fight gives, as (model, quantity) in model order. Our reading of the reference drop (`Fight.getGE`
@@ -386,22 +461,27 @@ impl Fight {
     /// the seed of the fight). Only the drops with action -1 or -2 are rolled (the others need a job or a condition); a
     /// drop whose ceil is over the prospection is not rolled; a drop with action -2 comes once per fight.
     pub fn items_won(&self) -> Vec<(u32, u32)> {
+        self.heroes.first().map_or_else(Vec::new, |&hero| self.items_for(hero))
+    }
+
+    /// The items the character `hero` gets from the won fight, with its own prospection (see `items_won`). The first
+    /// character of the fight rolls with the seed of the fight; the others with a seed of their own.
+    pub fn items_for(&self, hero: i64) -> Vec<(u32, u32)> {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
-        let factor = u64::try_from(self.prospecting.max(100)).unwrap_or(100);
+        let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
+        let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
+        let factor = u64::try_from(prospecting.max(100)).unwrap_or(100);
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2)
-                    || i64::from(rule.ceil) > self.prospecting
-                    || once.contains(&rule.model)
-                {
+                if !matches!(rule.action, -1 | -2) || i64::from(rule.ceil) > prospecting || once.contains(&rule.model) {
                     continue;
                 }
-                let jet = roll(self.seed, index) % 100_000;
+                let jet = roll(seed, index) % 100_000;
                 index += 1;
                 let chance = u64::from(rule.chance) * factor / 100;
                 if jet < chance {
@@ -420,26 +500,30 @@ impl Fight {
     /// <xp>;<xp max>;<xp won>;;;<items>;<kamas won>|` (guild and mount experience are empty; the items are `model~quantity`
     /// separated by `,`). Time is our value: 1 s per action sequence. `who` is the character after the gain (its
     /// experience bar is the one of the level it has). `items` are the ones the character got (see `items_won`).
-    pub fn end(&self, hero: i64, gain: Gain, who: &Who, items: &[(u32, u32)]) -> ServerMessage {
+    pub fn end_for(&self, me: i64, endings: &[Ending]) -> ServerMessage {
         let duration = i64::from(self.actions) * 1000;
-        let items = items.iter().map(|(model, quantity)| format!("{model}~{quantity}")).collect::<Vec<_>>().join(",");
-        let dead = u8::from(!self.alive(hero));
-        ServerMessage::FightEnded {
-            duration_ms: Some(duration),
-            raw: format!(
-                "{duration}|{me}|0|2;{me};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;{items};{kamas}|",
-                me = hero,
-                name = who.name,
-                level = who.level,
-                figure = who.figure,
-                min = who.xp_min,
-                xp = who.xp,
-                max = who.xp_max,
-                won = gain.xp,
-                items = items,
-                kamas = gain.kamas,
-            ),
-        }
+        let entries: String = endings
+            .iter()
+            .map(|e| {
+                let dead = u8::from(!self.alive(e.hero));
+                let items =
+                    e.items.iter().map(|(model, quantity)| format!("{model}~{quantity}")).collect::<Vec<_>>().join(",");
+                let who = &e.who;
+                format!(
+                    "2;{id};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;{items};{kamas}|",
+                    id = e.hero,
+                    name = who.name,
+                    level = who.level,
+                    figure = who.figure,
+                    min = who.xp_min,
+                    xp = who.xp,
+                    max = who.xp_max,
+                    won = e.gain.xp,
+                    kamas = e.gain.kamas,
+                )
+            })
+            .collect();
+        ServerMessage::FightEnded { duration_ms: Some(duration), raw: format!("{duration}|{me}|0|{entries}") }
     }
 
     /// True when it is the character's turn in a fight that goes on.
@@ -1022,7 +1106,10 @@ mod tests {
         assert!(out.contains(&game(Some(1), FightAction::Ap { target: 1, delta: -3 })));
         assert_eq!(fight.fighters[0].ap, 6 - SPELL_AP);
         assert_eq!(fight.outcome(), Some(0));
-        assert!(matches!(fight.end(1, Gain::default(), &who(), &[]), ServerMessage::FightEnded { .. }));
+        assert!(matches!(
+            fight.end_for(1, &[Ending { hero: 1, gain: Gain::default(), who: who(), items: Vec::new() }]),
+            ServerMessage::FightEnded { .. }
+        ));
     }
 
     #[test]
@@ -1171,7 +1258,11 @@ mod tests {
         assert!((800..=808).contains(&gain.xp), "{gain:?}");
         assert!((60..=80).contains(&gain.kamas), "{gain:?}");
         assert_eq!(gain, fight.gain(1, 1), "the same fight gives the same kamas");
-        let ServerMessage::FightEnded { raw, .. } = fight.end(1, gain, &who(), &[]) else { panic!("no GE") };
+        let ServerMessage::FightEnded { raw, .. } =
+            fight.end_for(1, &[Ending { hero: 1, gain, who: who(), items: Vec::new() }])
+        else {
+            panic!("no GE")
+        };
         let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
         assert_eq!(end.me, 1);
         let e = &end.entries[0];
@@ -1204,7 +1295,9 @@ mod tests {
         let items = fight.items_won();
         assert_eq!(items, vec![(9101, 2), (9105, 1)], "the sure drops come, the job one and the ceil one do not");
         assert_eq!(items, fight.items_won(), "the same fight gives the same items");
-        let ServerMessage::FightEnded { raw, .. } = fight.end(1, Gain::default(), &who(), &items) else {
+        let ServerMessage::FightEnded { raw, .. } =
+            fight.end_for(1, &[Ending { hero: 1, gain: Gain::default(), who: who(), items: items.clone() }])
+        else {
             panic!("no GE")
         };
         let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
@@ -1234,7 +1327,7 @@ mod tests {
         set_life(&mut fight, FIRST_MONSTER_ID, 0);
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
         assert!(fight.items_won().is_empty(), "the base prospection is under the ceil");
-        fight.prospecting = 160;
+        fight.prospects = vec![(1, 160)];
         assert_eq!(fight.items_won(), vec![(9103, 1)], "the worn objects add to the prospection");
     }
 

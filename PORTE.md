@@ -171,7 +171,14 @@ Levantado nas conversões (ferramentas externas), para virar especificação e c
 
 ## Servidor (sistemas do dossiê 02)
 
-O servidor em Rust só começa na fase H. Até lá o the reference é a referência e os testes do cliente rodam contra ele.
+Plano original (19/11): o servidor em Rust só começaria na fase H. **Na prática começou em 23–24/11** (voltas 82 a 126),
+antes de a fase G fechar: o cliente joga quase todo o tutorial de Incarnam contra o the reference, e o servidor em Rust já
+sustenta entrada, mapas, NPCs, luta (inclusive em grupo), loja, troca e grupo. O the reference segue como referência; o
+que o servidor em Rust usa de número próprio está marcado "nosso" nas linhas abaixo e na spec 41.
+
+**Estado em 25/11/2026** (contagem da tabela abaixo): feito 1 (S5c); parcial 13 (S1, S2, S3, S4, S5, S5b, S8, S9, S10,
+S12, S12b, S14, S14b); a fazer 10 (S6, S7, S11, S13, S15 a S20). Lacunas que mais pesam: fórmulas (S6) e efeitos de
+feitiço (S7), porque a luta hoje usa dano direto e valores nossos.
 
 | # | Sistema | Critério de pronto | Estado |
 |---|---|---|---|
@@ -184,7 +191,7 @@ O servidor em Rust só começa na fase H. Até lá o the reference é a referên
 | S5c | NPCs no mapa (tabela `--npcs`, atores negativos no `GI`) | cliente em Rust desenha os NPCs do mapa de início com a tabela real e não desenha sem ela | feito (volta 92): testes sintéticos e prova com o pacote real; posição na tela não conferida; NPC que anda e diálogo ficam para S14 |
 | S6 | Fórmulas (dano, resistência, esquiva, cura, XP, drop) | tabelas de casos contra o Java | a fazer |
 | S7 | Feitiços e efeitos (~180 efeitos) | cada efeito com caso de teste | a fazer |
-| S8 | Luta (tipos, posicionamento, turnos, fim, ganhos), armadilhas, invocações, desafios | luta PvM gravada igual à do the reference | parcial (volta 105, spec 41 §4m): fichas reais de monstro (vida, PA, PM, iniciativa) e do personagem (vida por nível), vida guardada depois da luta, monstro lança o feitiço de dano do grau; prova: vitória (ver registro). Antes, volta 103, spec 41 §4l: feitiços da tabela do the reference (`--spells`), `SL` ao entrar, custo, alcance e dano direto do nível real na luta; prova de feitiço no cliente ainda não chegou a `GA300` (ver registro da volta 103). Antes, volta 101, spec 41 §4k: início da luta contra um grupo (volta 99) e, nesta volta, turnos (andar `GA001` com PM, passar `Gt`, `GTF`/`GTS`/`GTM`), feitiço `GA300` (3 PA, 10 de vida, distância 1 a 6, nosso), morte pelo `GTM`, fim com `GE` e volta ao mapa. Valores nossos. Falta: feitiços reais (efeitos do pacote), ganhos, reaparecimento, prova contra o the reference real | Volta 123 (24/11, spec 41 §4x): regras puras de luta em grupo (entrada e recusas, ordem de turnos, partilha de XP), testes unitários; a ligação no servidor (luta por mapa, GA903, GE por personagem) falta.
+| S8 | Luta (tipos, posicionamento, turnos, fim, ganhos), armadilhas, invocações, desafios | luta PvM gravada igual à do the reference | parcial (volta 105, spec 41 §4m): fichas reais de monstro (vida, PA, PM, iniciativa) e do personagem (vida por nível), vida guardada depois da luta, monstro lança o feitiço de dano do grau; prova: vitória (ver registro). Antes, volta 103, spec 41 §4l: feitiços da tabela do the reference (`--spells`), `SL` ao entrar, custo, alcance e dano direto do nível real na luta; prova de feitiço no cliente ainda não chegou a `GA300` (ver registro da volta 103). Antes, volta 101, spec 41 §4k: início da luta contra um grupo (volta 99) e, nesta volta, turnos (andar `GA001` com PM, passar `Gt`, `GTF`/`GTS`/`GTM`), feitiço `GA300` (3 PA, 10 de vida, distância 1 a 6, nosso), morte pelo `GTM`, fim com `GE` e volta ao mapa. Valores nossos. Falta: feitiços reais (efeitos do pacote), ganhos, reaparecimento, prova contra o the reference real | Volta 123 (24/11, spec 41 §4x): regras puras de luta em grupo (entrada e recusas, ordem de turnos, partilha de XP), testes unitários; volta 125 (spec 41 §4z): GA903, pronto de todos, turnos de vários personagens, partilha de XP e GE por personagem, volta ao mapa de cada um. Falta a prova com duas contas por sockets e com dois clientes.
 | S9 | IA dos monstros (25 modelos) | mesmas decisões em cenários fixos | parcial (volta 105, spec 41 §4m): anda até o alcance do feitiço de dano do grau e lança; sem ele, bate por 5 (reserva nossa); faltam os 25 modelos |
 | S10 | Monstros, grupos e reaparecimento | contagem e tempos | parcial (volta 109, spec 41 §4p): vários grupos por mapa (a contagem e a faixa do dump; prova real: 3 grupos no mapa 25), luta com qualquer grupo, derrota devolve o grupo (prova real: derrota e volta do grupo ao mapa), reaparecimento de 120 a 300 s sorteados por grupo e geração, como o the reference, com relógio do servidor (vitória e reaparecimento ainda sem prova real). Antes, volta 95: um grupo de 1 a 3 monstros por mapa, sorteado com semente fixa, vai como ator -3 na entrada (`--monsters`, spec 41 §4i); prova com o pacote real: o grupo sai no servidor, a figura não foi vista no quadro. Volta 99: o grupo sai do mapa ao começar a luta (spec 41 §4j). Volta 112 (spec 41 §4r): drops no fim da luta (`drops.txt`; sorteio pela semente da luta; itens na bolsa e no campo de itens do GE; prova real: vitória sem drop pela chance real, e com drop de teste no scratchpad). Falta: drops por profissão e condição, IA, tamanho real |
 | S11 | Itens, conjuntos, forjamagia, condições | uso e equipamento iguais | a fazer |
@@ -232,16 +239,27 @@ Provado aqui: tudo com pacote sintético e servidor falso (88 testes); compila p
 - Ações de fim de movimento, agressão de monstros e objetos interativos não estão no caminho do cliente (o servidor
   corta o caminho; o cliente mostra o que o servidor manda).
 
-## Próximos três itens
+## Próximos itens (revisto em 25/11/2026)
 
-1. **Autor no Mac**: rodar `client` com o pacote e o the reference; conferir pintura, direções, moldes e som; mandar o
-   que estiver errado (cada regra tem um lugar só).
-2. **C19 luta mínima**: posicionamento e turno com feitiço (mensagens já existem: `Gp`, `GR`, `Gt`, `GA300`).
-3. **C23/C24**: cena lógica e decisão casca leve × Bevy.
+Decisões do autor em 25/11: o Mac deixa de ser obrigatório; o assistente grava no GitHub (`mlucascosta/dofus-retro-rust`,
+que passa a ser onde o código nasce) e repete o conteúdo no CI; **o assistente pode comparar os quadros com a arte
+da Ankama** (antes só o autor olhava). Plano gratuito do CI: os 400 minutos de CI do mês acabaram em 20/11 (todo
+pipeline desde então falhou sem registro, e o `main` acumulou dois erros de clippy, corrigidos em 25/11); o CI agora
+roda só em pedido de merge ou à mão, e a cota volta em 01/12.
+
+1. **S6 e S7** (fórmulas e efeitos de feitiço), lidos do the reference original (`the notes`, ramo `original`,
+   `servidor-java/game/`); cada fórmula marcada "lida do the reference" até ser provada contra o `the server` pelo rig.
+2. **Pacote parcial** para Incarnam (mapas, idioma, sons, interface, figuras usadas no tutorial), cabendo nos 10 GiB do
+   projeto `dofus-retro-dados`, gerado por tarefa do CI a partir de 01/12 ou por um runner próprio.
+3. **Conferência visual pelo assistente**: `client --shot` com o pacote parcial, lado a lado com a arte original.
+4. **Provas contra o the reference real por tarefa do CI** (o `the notes` já liga the reference + MariaDB no ramo
+   `copia-da-base`): luta vencida, colheita, dois clientes.
+
+Histórico (até 19/11): 1. autor no Mac confere pintura, direções, moldes e som; 2. C19 luta mínima; 3. C23/C24.
 
 - Volta 106: ganhos da luta vencida (XP por grau pela partilha de um personagem, kamas por faixa, nível com `AN`, ficha `As`) e linha de personagem com nível, XP, kamas e vida (spec 41 §4n). Drops ficam para depois. A conferir: bônus, desafio, estrelas e a lista do `GE` do Retro. Prova real com o cliente: ver registro do store.
 - Volta 107: `GE` no formato do the reference (entrada por personagem: nível, figura, barra de XP, XP e kamas ganhos; spec 41 §4o). O cliente lê o `GE` (`read_fight_end`) e escreve XP e kamas no registro da luta. Prova real: vitória, linha gravada com XP, kamas e vida; a subida de nível fica no teste de sessão (`AN` e `As`). A conferir: itens e guilda do `GE` (vazios); a regra de kamas por grau.
 - Volta 124: a luta sai da sessão e vai para o registro do servidor (`fights.rs`, `Shared.fights`), a sessão guarda só o
   id; `Fight.heroes` (lista, um personagem) no lugar de `me`, com o personagem em cada ação; mensagens também a outros
   personagens da luta por `Presence::send_to_character`. Com um personagem a rede não muda (testes existentes verdes;
-  novo teste de registro entre conexões). Não feito: volta 125 (GA903, partilha de XP no GE, drops e GE por personagem).
+  novo teste de registro entre conexões). Volta 125 (spec 41 §4z): feito o que faltava da 124 (GA903, GR de todos, partilha de XP, drops e GE por personagem, volta de cada um ao mapa); teste de dois personagens na sessão. Não feito: integração com duas contas por sockets e prova com dois clientes. Volta 126 (spec 41 §4z): integração por rede em `crates/server/tests/group_fight.rs` (duas contas sintéticas: entrada por `GA903`, turnos até vencer, `GE` com duas entradas, volta ao mapa, XP e kamas no arquivo; recusa de `GA903` depois do começo em outro teste). Não feito: passo `juntar:NOME` no cliente e prova com dois clientes.

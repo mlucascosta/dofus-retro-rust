@@ -737,9 +737,46 @@ the reference real nesta volta.
 - **Testes**: todos os testes existentes de `game-server` e `server` seguem com o mesmo esperado (nas chamadas de
   `fight.rs` entrou só o argumento do personagem). Novo: `a_fight_is_found_by_its_id_from_another_connection` (cria pelo
   registro, acha pelo id a partir de outra conexão, envia por personagem, sai do registro no fim).
-- **Não feito (volta 125)**: `GA903` (entrar em luta começada), partilha de XP no `GE`, drops por personagem, `GE` com uma
-  entrada por personagem, volta de cada um ao mapa. Com vários personagens, só o que fecha a luta é tratado no fim
-  (`after_fight` usa `heroes[0]`); o monstro ataca o primeiro personagem vivo.
+- **Não feito (volta 124, feito na volta 125, §4z)**: `GA903`, partilha de XP no `GE`, drops por personagem, `GE` com
+  uma entrada por personagem, volta de cada um ao mapa.
+
+### 4z. Luta em grupo no servidor (volta 125)
+
+- **Entrada, `GA903;<id>`** (`Session::join_fight`, `ClientMessage::JoinFight`): o personagem entra na luta do personagem
+  `<id>` durante o posicionamento. Recusas por `join_refusal` (ordem: outro mapa, luta começada, time cheio de 8), e
+  também alvo ausente ou morto (nosso). Recusa: `GA;0` (`ActionRefused`), a mesma resposta de um andar recusado; o código
+  de erro próprio do `GA903` da referência não foi conferido (a escolha está documentada aqui). Ao entrar, quem entra
+  recebe `GJK`, `GP` e `GIC`; os outros da luta recebem `GIC` com a casa do novo; o mapa recebe `GM|-` do novo. Casa
+  do novo: a primeira livre da equipe 0 (nossa regra).
+- **Pronto**: a luta começa quando **todos** os personagens da equipe 0 estão prontos (`GR1`); `GR0` tira o pronto antes
+  do começo (`Fight::set_ready`). Com um personagem, nada muda.
+- **Turnos**: a ordem é a de `turn_order`, com os personagens na ordem em que entraram (todos com iniciativa máxima, como
+  antes; `Fight::join_hero` põe o novo depois dos que já estão). Cada personagem joga o seu turno (`GA001`, `GA300`,
+  `Gt`) e os outros o recebem por `send_to_character`. O monstro mira o **primeiro personagem vivo** da equipe (nossa
+  regra; o mais perto não foi feito).
+- **Fim** (`Session::after_fight`): cada personagem da equipe 0 é vencedor numa vitória (os mortos entram com
+  `dead = 1`). A partilha de XP é `share_xp` por personagem (`Fight::gains`, com a soma dos níveis dos monstros como
+  nível dos perdedores); kamas, uma rolagem por monstro com a semente do personagem. Drops por personagem com a
+  prospecção de cada um (`Fight::items_for`; o primeiro usa a semente da luta, os outros uma semente derivada). `GE` com
+  **uma entrada por personagem**, e cada um recebe o `GE` com o cabeçalho do próprio id. Cada um recebe `GDM` (`MapData`)
+  e volta à casa em que lutava (`world.places`); o grupo de uma luta vencida sai do mapa, o de uma derrota volta, como
+  antes. Derrota: todos voltam pelo mesmo caminho.
+- **Sessões dos outros**: ficam ligadas à luta até ela acabar. Quando a luta acaba em outra conexão, a sessão de cada
+  personagem solta a luta e pega o lugar de `world.places` no próximo pedido (`Session::handle`); o cliente pede `GI`
+  para entrar no mapa, como depois de uma saída.
+- **Campos novos da `Fight`**: `map` e `group` (o mapa e o grupo de monstros da luta, ajustados por `meet_group`; saem
+  da `Session`), `ready` (quem disse pronto) e `prospects` (a prospecção de cada personagem).
+- **Testes**: `a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_ready` (`session.rs`): dois
+  personagens entram no posicionamento, a recusa para o terceiro depois do começo, pronto só de um não começa, turnos
+  alternados (o outro não passa na vez de um), `GE` com duas entradas (`me` de cada um), XP igual e positivo para os dois,
+  e volta de ambos ao mapa. `group_rules_tests` seguem valendo.
+- **Integração por rede** (volta 126, `crates/server/tests/group_fight.rs`): duas contas sintéticas no mapa sintético com
+  um grupo de dois monstros fracos (tabelas no diretório temporário; monstros sem PM e de vida 1). Arco ataca o grupo,
+  Brisa manda `GA903;<Arco>` e entra, os dois ficam prontos, turnos (lançar e passar) até vencer; cada um recebe `GE`
+  com duas entradas, volta ao mapa (`GDM`) e o arquivo de personagens guarda o XP e as kamas de cada um. Em outro teste,
+  com duas contas, `GA903` depois do começo é recusado (`GA;0`) e Brisa segue no mapa.
+- **Não feito**: prova com dois clientes (passo `juntar:NOME` no cliente não escrito); código de erro do `GA903` na
+  referência; monstro que mira o mais perto.
 
 ## 5. Testes
 
