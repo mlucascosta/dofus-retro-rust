@@ -66,7 +66,12 @@ ganha agora, no turno em curso. Os buffs com duração (que continuariam nos tur
 - **Ganho de PA ou PM (111, 128, 78)**: a referência guarda um buff com duração (111 com o feitiço 115 se repete; no
   caso do lançador ele chama `setCurPa`). Como o efeito cai num alvo escolhido (o próprio lançador ou um aliado), e a
   mira de aliados serve só a cura, ficou para o grupo 4, junto com os buffs.
-- **Remoção de PM (127 direto)**: não lido nesta volta.
+- **Remoção de PM (127)** (`applyEffect_127`): para cada alvo, o sorteio do efeito é dado a ele; os pontos perdidos vêm
+  de `getPointsLost` com a esquiva de PM (161). O que sobrou do sorteio sai como `GA;309` do lançador. O que foi perdido
+  vira um buff de 127 com o valor perdido e os turnos do efeito (`addBuff`, sem mensagem ao ser posto). A mensagem
+  `GA;127;<alvo>;<alvo>,-<perdidos>` só sai quando os turnos são 0 ou 1 (condição da referência). A PM atual não muda
+  na hora (a referência não chama `setCurPm` em 127): a perda vale a partir do início do próximo turno do alvo, lida do
+  buff (volta 2). Dúvida: sem a mudança imediata, a PM mostrada no próprio turno pode diferir do cliente.
 - **Efeitos 168 e 169** (PA/PM): não lidos nesta volta.
 - Alvo com esquiva zero conta como 1 (o que a referência faz em `formulas::points_lost`; igual para as duas esquivas).
 - Buffs 788 (com valor 101: a perda vira ganho do alvo) e 106 (redirecionamento para o lançador).
@@ -174,10 +179,66 @@ commit `53ef4c1b`; formato `efeito,min,max,turnos,chance,dados`); o leitor aceit
   `valor × (100 + inteligência/2 + característica do elemento/2) / 100`. Quando passa de 0, sai `GA;105;<quem bate>;
   <alvo>,<armadura>` antes da mudança de vida.
 
-Fora: o buff de vitalidade (125) ainda não muda a vida (a referência soma à vida e à vida máxima); ganhos de PA/PM com
-duração (111, 128, 120, 78) e perdas com duração (101, 127, 168, 169) continuam imediatos; veneno (dano com turnos)
-continua imediato; retirada de buffs (`debuff`); chance do efeito (o campo é lido e guardado, não sorteado); o golpe
+Fora: ganhos de PA/PM com
+duração (111, 120, 78) e perdas com duração (168, 169) continuam sem leitura (ver grupo 4b); veneno (dano com turnos)
+continua imediato; retirada de buffs (`debuff`); o golpe
 corpo a corpo do monstro não passa pela armadura.
+
+## Grupo 4b — PA e PM com duração (volta 2 de 25/11)
+
+Lidos no the reference: `applyEffect_101` (perda de PA), `_127` (perda de PM), `_128` (ganho de PM).
+
+- **Perda de PA (101)**: para cada alvo, sorteio, `getPointsLost` com a esquiva de PA (160). O que sobra sai como
+  `GA;308` do lançador. O perdido vira buff 101 com os turnos do efeito; `GA;101;<alvo>;<alvo>,-<perdidos>` sai **sempre**
+  (sem turnos na linha). A PA atual do alvo cai na hora só se ele é quem está jogando (a referência faz
+  `curFighterPa -= perdidos` só para o lutador da vez). Para os outros, a perda vale no início do próximo turno.
+- **Perda de PM (127)**: como a de PA, mas sem queda imediata da PM; mensagem só com turnos 0 ou 1 (ver grupo 2).
+- **Ganho de PM (128)**: buff 128 com o sorteio do efeito e os turnos; `GA;128;<lançador>;<alvo>,<valor>,<turnos>` (a
+  mensagem do `addBuff`, com os turnos já contados). Se o alvo é o próprio lançador e ele está jogando, a PM sobe na hora
+  (`setCurPm`; nosso: a mesma regra só para o lançador). O 115 (PM repetida entre alvos) não foi lido e segue como 128
+  comum (ours, a conferir).
+- **Início do turno**: a PA e a PM do lutador são a ficha (`max_ap`, `max_mp`) mais o que os buffs de PA e de PM dão, lido
+  como `Stats.getEffect` sobre os buffs sozinhos: PA = 111 + 120 - 101 - 168; PM = 128 + 78 - 127 - 169. A ficha já
+  inclui os objetos vestidos (o `Hero` os soma), por isso o delta vem só dos buffs, sem contar duas vezes.
+- **Monstro**: a escolha do feitiço de dano confere a PA atual (`f.ap`), não a da ficha.
+
+Ficou de fora: os ganhos 111 e 120 de PA e 78 de PM (sem feitiço lido), as perdas 168 e 169, o roubo de PA e de PM (84,
+77) que ainda muda os pontos na hora sem buff (a conferir), e o 115.
+
+Dúvida: a perda de PA com turnos 0 num monstro vira buff de -1 (dura a luta). É o que o código da referência faz; não
+provamos que a tabela real traz turnos 0 para 101.
+
+## Grupo 4c — vitalidade (125 e 153), volta 3 de 25/11
+
+Lidos no the reference: `Fighter.getPdvMax` (base máxima + buffs 125 - erosão), `getPdv` (vida crua + buffs 125) e
+`removePdvMax`.
+
+- **Ao pôr o buff 125** com valor `v`: a vida e a vida máxima sobem `v` (na referência a vida lida é a crua mais o buff,
+  e o máximo é a base mais o buff; pôr o buff muda os dois).
+- **Ao acabar** (turnos zerados ou lançador morto, na contagem de fim de turno): a vida e a vida máxima descem `v`. A
+  vida crua fica a mesma, então a vida lida volta a ser a crua.
+- **Dano**: a referência tira o dano da vida crua; como a nossa vida já inclui o buff, o efeito é o mesmo.
+- **Vida guardada depois da luta**: a vida crua, ou seja, a vida menos os buffs 125 ainda ativos (`hero_life`).
+- **Perda 153**: não muda a vida nem o máximo em `getPdvMax`/`getPdv`; só baixa a característica de vitalidade (lida
+  por `Stats.getEffect`). Ficou assim, sem efeito na vida.
+- Mensagem: o buff 125 sai como os outros buffs de característica (`GA;125;<lançador>;<alvo>,<valor>,<turnos>`).
+
+Dúvidas: (1) quando o buff acaba e a vida crua fica abaixo de zero, a referência não checa morte nesse momento; nós
+também não (a conferir); (2) a cura não tem limite pelo máximo com buff: a referência usa `getPdvMax`, o que cobre.
+
+## Grupo 4d — chance do efeito (volta 5 de 25/11)
+
+Lido em `SortStats.applySpellEffectToFight` (`fight/spells/).
+
+- Um sorteio de 0 a 99 serve a lançamento inteiro (não um por efeito).
+- Efeito com chance 0 ou 100: sempre aplica e não ocupa faixa.
+- Os outros dividem o sorteio em faixas, na ordem da lista: aplica quando o sorteio é maior que o início da faixa e
+  menor que o seu fim (`jet <= curMin || jet >= chance + curMin` pula). A faixa anda com a chance do efeito, aplicado
+  ou não.
+- Nosso: o sorteio vem de `roll(seed, 0)`; não é o sorteio da referência. Função `spells::chance_bands`.
+- Dúvida: a referência usa outro sorteio para o feitiço 101 (ímpar de 1 a 75) e para o 574 (0 a 96), que não lemos com
+  cuidado; ficaram com o sorteio comum (nosso). Também não lemos a cadeia de `applySpellEffectToFight` com a área (o
+  índice `POnum` das células).
 
 ## Grupo 5 — bloqueado
 

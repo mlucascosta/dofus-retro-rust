@@ -104,6 +104,9 @@ const SHIELD_SPELLS: [u32; 8] = [1, 4, 5, 6, 7, 14, 18, 20];
 const REDUCTION_BUFF: u32 = 105;
 /// Damage armour buff (265).
 const ARMOUR_BUFF: u32 = 265;
+/// Vitality buff (125): while it lasts it adds to the life and to the maximum life (`Fighter.getPdv` and `getPdvMax`).
+/// The loss 153 does not touch the life in the reference: it only lowers the characteristic.
+const VITALITY_BUFF: u32 = 125;
 
 /// Characteristic steals (266 to 271): the target gets the loss, the caster gets the characteristic, both as buffs
 /// (`SpellEffect.applyEffect_266` to `_271`): (steal, loss on the target, gain on the caster).
@@ -115,6 +118,21 @@ fn is_buff(effect: u32) -> bool {
     effect == REDUCTION_BUFF
         || STAT_BUFFS.contains(&(effect as i32))
         || CHARACTERISTIC_STEALS.iter().any(|(steal, _, _)| *steal == effect)
+}
+
+/// Keeps the buffs of `f` that `keep` accepts (it may count their turns down). A vitality buff that goes takes its value off
+/// the life and the maximum life again, as the reference reads them (`getPdv` is the raw life plus the buff).
+fn drop_buffs(f: &mut Fighter, mut keep: impl FnMut(&mut Buff) -> bool) {
+    let mut vitality = 0;
+    f.buffs.retain_mut(|b| {
+        let kept = keep(b);
+        if !kept && b.effect == VITALITY_BUFF {
+            vitality += b.value;
+        }
+        kept
+    });
+    f.life -= vitality;
+    f.max_life -= vitality;
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -452,7 +470,10 @@ impl Fight {
 
     /// Life of the character `hero` now (what it keeps after the fight).
     pub fn hero_life(&self, hero: i64) -> i64 {
-        self.fighters.iter().find(|f| f.id == hero).map_or(0, |f| f.life)
+        self.fighters
+            .iter()
+            .find(|f| f.id == hero)
+            .map_or(0, |f| f.life - f.buffs.iter().filter(|b| b.effect == VITALITY_BUFF).map(|b| b.value).sum::<i64>())
     }
 
     /// The hero the monsters strike: the first one alive (the first one of the team when none is).
@@ -717,7 +738,11 @@ impl Fight {
         let n = self.next_action();
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
         let mut effect_messages = Vec::new();
-        for e in &effects {
+        // one draw of 0 to 99 for the whole cast decides the effects with a chance (`spells::chance_bands`, ours: the
+        // reference's draw for spell 101 and 574 is not read)
+        let jet = (roll(seed, 0) % 100) as i64;
+        let applies = spells::chance_bands(&effects, jet);
+        for (e, _) in effects.iter().zip(applies).filter(|(_, applies)| *applies) {
             effect_messages.extend(self.apply_effect(grid, me, target, cell, e, spell, seed, n));
         }
         let cast = FightAction::SpellCast {
@@ -774,7 +799,9 @@ impl Fight {
             spells::TELEPORT_EFFECT => self.teleport(grid, caster, cell, n),
             spells::PUSH_EFFECT => self.displace_target(grid, caster, target, e.min, false, n),
             spells::PULL_EFFECT => self.displace_target(grid, caster, target, e.min, true, n),
-            spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false),
+            spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
+            spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
+            spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
             spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false),
             spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true),
             spells::HEAL_EFFECT => {
@@ -899,8 +926,16 @@ impl Fight {
         }
     }
 
-    /// AP removal (101) of a spell: `target` loses the points the draw gives that its dodge does not keep. The points
-    /// lost are sent as the target's own action (`GA;101`), and the points that were dodged as `GA;308` (the caster's).
+    /// AP removal (101) and MP removal (127) of a spell (`SpellEffect.applyEffect_101` and `_127`): the target loses the
+    /// points the draw gives that its dodge does not keep, as a buff of `turns` turns (`Fight::add_buff`, no message when
+    /// put). The dodged points are `GA;308` (AP) or `GA;309` (MP) from the caster. The loss is announced with `GA;101` or
+    /// `GA;127` as the target's own action: always for AP, and for MP only when the buff lasts one turn or less (the
+    /// reference's condition). The reference takes the points off at once only for the AP of the fighter whose turn it is
+    /// (`curFighterPa`); the MP of 127 is not taken off at once, and the loss is read from the buff at the start of the
+    /// next turn (`Fight::buff_points`).
+    // Eight inputs, as `apply_effect` takes them: the buff needs the caster, the target, the draw, its seed, its spell,
+    // its turns and the message number; a struct would only move them.
+    #[allow(clippy::too_many_arguments)]
     fn remove_points(
         &mut self,
         caster: i64,
@@ -909,20 +944,51 @@ impl Fight {
         seed: u64,
         n: u32,
         mp: bool,
+        turns: i32,
+        spell: u32,
     ) -> Vec<ServerMessage> {
         let lost = self.points_taken(caster, target, value, mp, seed);
         let mut out = Vec::new();
         if value > lost {
-            out.push(game(Some(n), FightAction::Dodged { kind: 308, actor: caster, target, points: value - lost }));
-        }
-        if lost > 0 {
-            self.take_points(target, mp, lost);
+            let dodged_kind = if mp { 309 } else { 308 };
             out.push(game(
                 Some(n),
-                FightAction::Points { kind: 101, actor: target, target, delta: -lost, turns: None },
+                FightAction::Dodged { kind: dodged_kind, actor: caster, target, points: value - lost },
             ));
         }
+        if lost > 0 {
+            let kind = if mp { 127 } else { 101 };
+            self.add_buff(target, caster, kind, lost, turns, spell);
+            if !mp || turns <= 1 {
+                out.push(game(
+                    Some(n),
+                    FightAction::Points { kind: kind as i32, actor: target, target, delta: -lost, turns: None },
+                ));
+            }
+            if !mp && self.is_active(target) {
+                self.take_points(target, false, lost);
+            }
+        }
         out
+    }
+
+    /// MP gain (128) of a spell (`SpellEffect.applyEffect_128`, but not the repeated 115): the target gets the points as a
+    /// buff of `turns` turns, announced as `GA;128` from the caster. The caster's own MP also goes up at once when it is
+    /// its turn (`setCurPm`, ours: the same rule for the caster only).
+    fn gain_mp(&mut self, caster: i64, target: i64, value: i64, turns: i32, spell: u32, n: u32) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, 128, value, turns, spell);
+        if target == caster && self.is_active(caster) {
+            self.give_points(caster, true, value);
+        }
+        vec![game(
+            Some(n),
+            FightAction::Points { kind: 128, actor: caster, target, delta: value, turns: Some(i64::from(b.turns)) },
+        )]
+    }
+
+    /// True when `id` is the fighter whose turn it is.
+    fn is_active(&self, id: i64) -> bool {
+        self.order.get(self.current) == Some(&id)
     }
 
     /// AP steal (84) and MP steal (77) of a spell: the target loses the points as in [`Fight::remove_points`] (`GA;101`
@@ -988,9 +1054,10 @@ impl Fight {
             let Some(i) = next else { return };
             self.current = i;
             let id = self.order[i];
+            let (ap, mp) = (self.buff_points(id, false), self.buff_points(id, true));
             if let Some(f) = self.fighter_mut(id) {
-                f.ap = f.max_ap;
-                f.mp = f.max_mp;
+                f.ap = (f.max_ap + ap).max(0);
+                f.mp = (f.max_mp + mp).max(0);
             }
             out.push(self.states());
             out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
@@ -1048,6 +1115,22 @@ impl Fight {
             stats.add(b.effect, b.value);
         }
         stats
+    }
+
+    /// The AP (or MP) the buffs of fighter `id` add to its sheet at the start of its turn (`FightStats::effect` of the
+    /// buffs alone: AP gains 111 and 120 minus losses 101 and 168; MP gains 128 and 78 minus losses 127 and 169). The
+    /// sheet's own points (the worn objects too) are `max_ap` and `max_mp`, so the turn starts with their sum.
+    pub fn buff_points(&self, id: i64, mp: bool) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return 0 };
+        let mut stats = FightStats::default();
+        for b in &f.buffs {
+            stats.add(b.effect, b.value);
+        }
+        if mp {
+            stats.effect(formulas::id::MP)
+        } else {
+            stats.effect(formulas::id::AP)
+        }
     }
 
     /// Damage the armours of `target` take off a hit of `element` (`Formulas.getArmorResist`): each 265 buff that counts
@@ -1130,6 +1213,10 @@ impl Fight {
         let b = Buff { effect, value, turns: d, caster, spell };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b);
+            if effect == VITALITY_BUFF {
+                f.life += value;
+                f.max_life += value;
+            }
         }
         b
     }
@@ -1139,7 +1226,7 @@ impl Fight {
     /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
     pub fn end_turn_buffs(&mut self, id: i64) {
         for f in &mut self.fighters {
-            f.buffs.retain_mut(|b| {
+            drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
                     b.turns -= 1;
                     return b.turns != 0;
@@ -1149,7 +1236,7 @@ impl Fight {
         }
         let dead: Vec<i64> = self.fighters.iter().filter(|f| f.life <= 0).map(|f| f.id).collect();
         if let Some(f) = self.fighter_mut(id) {
-            f.buffs.retain_mut(|b| {
+            drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) {
                     return true;
                 }
@@ -1166,7 +1253,7 @@ impl Fight {
         f.spells.iter().find_map(|&(spell, level)| {
             let l = table.level(spell, level)?;
             let damage = l.damage()?;
-            (l.ap <= f.max_ap).then_some(Chosen { spell, level, ap: l.ap, range: l.min_range..=l.max_range, damage })
+            (l.ap <= f.ap).then_some(Chosen { spell, level, ap: l.ap, range: l.min_range..=l.max_range, damage })
         })
     }
 
@@ -1994,6 +2081,64 @@ mod tests {
         }
     }
 
+    fn mp_buffs(fight: &Fight, id: i64) -> Vec<(u32, i64, i32)> {
+        let f = fight.fighters.iter().find(|f| f.id == id).unwrap();
+        f.buffs.iter().map(|b| (b.effect, b.value, b.turns)).collect()
+    }
+
+    #[test]
+    fn an_mp_removal_of_one_turn_is_a_buff_announced_but_read_from_the_next_turn() {
+        let table = SpellTable::parse("7:1:2:1:1:0:127,2,2,1,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        let buffs = mp_buffs(&fight, MONSTER);
+        let taken = buffs.first().map_or(0, |b| b.1);
+        assert!((0..=2).contains(&taken));
+        assert_eq!(mp_of(&fight, MONSTER), 3, "the MP of the reference is not taken at once by 127");
+        if taken > 0 {
+            assert_eq!(buffs, vec![(127, taken, 1)]);
+            assert_eq!(fight.buff_points(MONSTER, true), -taken);
+            let loss = game(
+                Some(1),
+                FightAction::Points { kind: 127, actor: MONSTER, target: MONSTER, delta: -taken, turns: None },
+            );
+            assert!(out.contains(&loss));
+        }
+        assert_eq!(mp_of(&fight, 1), 3, "the character keeps its MP: a removal takes none from the caster");
+        assert_eq!(ap_of(&fight, 1), 6 - 2);
+        let dodged = 2 - taken;
+        if dodged > 0 {
+            assert!(out.contains(&game(
+                Some(1),
+                FightAction::Dodged { kind: 309, actor: 1, target: MONSTER, points: dodged }
+            )));
+        }
+    }
+
+    #[test]
+    fn an_mp_removal_of_more_turns_is_a_buff_and_leaves_the_current_mp() {
+        let table = SpellTable::parse("7:1:2:1:1:0:127,2,2,3,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        let buffs = mp_buffs(&fight, MONSTER);
+        let lost = buffs.first().map_or(0, |b| b.1);
+        assert!((0..=2).contains(&lost));
+        if lost > 0 {
+            assert_eq!(buffs, vec![(127, lost, 3)]);
+        }
+        assert_eq!(mp_of(&fight, MONSTER), 3, "a buff of 3 turns takes nothing from the current MP now");
+        assert!(!out.contains(&game(
+            Some(1),
+            FightAction::Points { kind: 127, actor: MONSTER, target: MONSTER, delta: -lost, turns: None }
+        )));
+    }
+
     #[test]
     fn an_ap_removal_takes_points_from_the_target_only_and_the_character_keeps_its_ap() {
         let table = SpellTable::parse("7:1:2:1:1:0:101,2,2\n").unwrap();
@@ -2002,15 +2147,44 @@ mod tests {
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
         let out = fight.cast(1, &g, 7, c1, &table, &known);
-        let lost = 6 - ap_of(&fight, MONSTER);
+        let buffs = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs.clone();
+        let lost = buffs.first().map_or(0, |b| b.value);
         assert!((0..=2).contains(&lost));
+        assert_eq!(ap_of(&fight, MONSTER), 6, "the fighter whose turn it is not stays: the loss is its buff");
         assert_eq!(ap_of(&fight, 1), 6 - 2);
         if lost > 0 {
+            assert_eq!(buffs[0].effect, 101);
+            assert_eq!(buffs[0].turns, -1, "a 0-turn loss of a monster lasts the fight (the reference)");
             assert!(out.contains(&game(
                 Some(1),
                 FightAction::Points { kind: 101, actor: MONSTER, target: MONSTER, delta: -lost, turns: None }
             )));
         }
+    }
+
+    #[test]
+    fn an_mp_gain_on_oneself_is_a_buff_and_raises_the_mp_of_the_turn_at_once() {
+        let table = SpellTable::parse("7:1:2:0:0:0:128,2,2,3,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let out = fight.cast(1, &g, 7, 200, &table, &known);
+        assert_eq!(mp_of(&fight, 1), 3 + 2);
+        assert_eq!(mp_buffs(&fight, 1), vec![(128, 2, 4)], "3 turns, one more for the caster's own buff");
+        assert!(out.contains(&game(
+            Some(1),
+            FightAction::Points { kind: 128, actor: 1, target: 1, delta: 2, turns: Some(4) }
+        )));
+    }
+
+    #[test]
+    fn the_buffs_of_the_points_add_to_the_sheet_at_the_turn_start() {
+        let (_g, mut fight) = started();
+        fight.add_buff(MONSTER, 1, 127, 2, 2, 900);
+        fight.add_buff(MONSTER, 1, 101, 1, 2, 900);
+        fight.add_buff(MONSTER, 1, 128, 1, 2, 900);
+        assert_eq!(fight.buff_points(MONSTER, true), 1 - 2);
+        assert_eq!(fight.buff_points(MONSTER, false), -1);
+        assert_eq!(fight.buff_points(1, false), 0, "a fighter with no buffs has its sheet points");
     }
 
     /// The cell next to `from` in the direction `d` of the fight grid (the test grid has no walls).
@@ -2176,6 +2350,34 @@ mod tests {
         fight.add_buff(MONSTER, MONSTER, 265, 10, 2, 1);
         fight.cast(1, &g, 9, c1, &table, &known);
         assert_eq!(life_of(&fight, MONSTER), 20);
+    }
+
+    #[test]
+    fn a_vitality_buff_adds_to_life_and_maximum_life_and_goes_back_when_it_ends() {
+        let (_g, mut fight) = started();
+        let (life, max) = (life_of(&fight, 1), fight.fighters[0].max_life);
+        fight.add_buff(1, MONSTER, 125, 20, 1, 900);
+        assert_eq!((life_of(&fight, 1), fight.fighters[0].max_life), (life + 20, max + 20));
+        fight.end_turn_buffs(1);
+        assert_eq!((life_of(&fight, 1), fight.fighters[0].max_life), (life, max));
+    }
+
+    #[test]
+    fn a_vitality_spell_on_oneself_raises_the_life_and_the_maximum_by_its_value() {
+        let table = SpellTable::parse("8:1:2:0:0:0:125,20,20,3,0,0d0+20\n").unwrap();
+        let known = [Starting { spell: 8, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let (life, max) = (life_of(&fight, 1), fight.fighters[0].max_life);
+        fight.cast(1, &g, 8, 200, &table, &known);
+        assert_eq!((life_of(&fight, 1), fight.fighters[0].max_life), (life + 20, max + 20));
+    }
+
+    #[test]
+    fn the_life_saved_after_the_fight_leaves_out_the_vitality_buffs() {
+        let (_g, mut fight) = started();
+        let life = life_of(&fight, 1);
+        fight.add_buff(1, 1, 125, 20, 5, 900);
+        assert_eq!(fight.hero_life(1), life);
     }
 
     #[test]

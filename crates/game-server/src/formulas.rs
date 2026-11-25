@@ -24,6 +24,9 @@ pub mod id {
     /// Reduction of physical damage (neutral, earth) and of magical damage (water, fire, air).
     pub const PHYSICAL_REDUCTION: u32 = 184;
     pub const MAGICAL_REDUCTION: u32 = 183;
+    /// AP and MP as the reference reads them (`Stats.getEffect`): the buffs of the turn start add to the sheet's points.
+    pub const AP: u32 = 111;
+    pub const MP: u32 = 128;
     pub const DODGE_AP: u32 = 160;
     pub const DODGE_MP: u32 = 161;
 }

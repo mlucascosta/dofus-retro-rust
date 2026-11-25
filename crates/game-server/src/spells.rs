@@ -26,6 +26,10 @@ pub const HEAL_EFFECT: u32 = 108;
 pub const AP_REMOVAL: u32 = 101;
 pub const AP_STEAL: u32 = 84;
 pub const MP_STEAL: u32 = 77;
+/// MP removal (127): the target loses MP as a buff of the spell's turns (`SpellEffect.applyEffect_127`).
+pub const MP_REMOVAL: u32 = 127;
+/// MP gain (128): the target gets MP as a buff of the spell's turns (`SpellEffect.applyEffect_128`).
+pub const MP_GAIN: u32 = 128;
 /// Teleport of the caster to the spell's cell (4), push of the target away from the caster (5, the distance is the first
 /// value of the effect) and pull of the target towards the caster (6, the same distance; sent as 5 by the reference).
 pub const TELEPORT_EFFECT: u32 = 4;
@@ -253,6 +257,27 @@ pub fn draw(effect: Effect, seed: u64) -> i64 {
     between(effect.min, effect.max, seed)
 }
 
+/// Which effects of a cast apply, by their chance (`SortStats.applySpellEffectToFight`, the reference's). One draw
+/// `jet` from 0 to 99 serves the whole cast. An effect with a chance of 0 or 100 always applies and takes no band. The
+/// others share the draw in bands, in the order of the effects: an effect applies when the draw is above the bands
+/// before it and below its own band's end (the reference's `jet <= curMin || jet >= chance + curMin` skips it). Every
+/// effect with a chance moves the bands on, applied or not.
+pub fn chance_bands(effects: &[Effect], jet: i64) -> Vec<bool> {
+    let mut low = 0;
+    effects
+        .iter()
+        .map(|e| {
+            let chance = i64::from(e.chance);
+            if chance == 0 || chance == 100 {
+                return true;
+            }
+            let applies = !(jet <= low || jet >= low + chance);
+            low += chance;
+            applies
+        })
+        .collect()
+}
+
 /// A value from `low` to `high` taken from `seed`; `low` when `high` is not above it.
 fn between(low: i64, high: i64, seed: u64) -> i64 {
     if high <= low {
@@ -317,6 +342,21 @@ mod tests {
     fn no_folder_gives_empty_tables() {
         let s = load(None).unwrap();
         assert!(s.table.is_empty() && s.classes.of(1).is_empty());
+    }
+
+    #[test]
+    fn chance_bands_share_one_draw_and_always_effects_take_no_band() {
+        let with = |chance| Effect { chance, ..Effect::new(99, 1, 2) };
+        let effects = [with(30), Effect::new(99, 1, 2), with(40), with(100)];
+        // the draw 10 is in the first band (above 0, below 30); 35 is in the second (above 30, below 70)
+        assert_eq!(chance_bands(&effects, 10), vec![true, true, false, true]);
+        assert_eq!(chance_bands(&effects, 35), vec![false, true, true, true]);
+        assert_eq!(
+            chance_bands(&effects, 0),
+            vec![false, true, false, true],
+            "0 is in no band: a band starts above its low end"
+        );
+        assert_eq!(chance_bands(&effects, 80), vec![false, true, false, true]);
     }
 
     #[test]
