@@ -78,11 +78,67 @@ mesmo que lançar no mesmo passo; a diferença é só de tempo de tela.
 - Volta 3: a fase 1 aceita buff em **aliado** do mesmo time vivo, dentro do alcance do feitiço, ordenado pela
   distância (ele mesmo primeiro, pela distância zero). Nosso: sem linha de visão nesta volta, porque a referência
   pede `canCastSpell1` e nós ainda não temos a verificação de linha para buff.
-- Falta: cura de aliado (tipo 3), ataque só adjacente da fase 2 com o sinal `friend`, a fase 3 com `moveToAttack`,
-  e o laço de passos (`count`). O monstro sem IA portada segue como antes.
+- Volta 4: fase 2 em Rust: dano em inimigo **adjacente**, sem andar, antes de qualquer caminhada (`Fight::adjacent_cast`).
+  Nosso: só inimigos (aliados nunca), por número de identidade; o modo `friend` da referência não está portado.
+- Correção: a IA 1 da referência **não cura** (a fase 1 lê só os buffs de aliado; a lista de curas não entra na IA 1).
+  Cura de aliado fica para as IAs que a usam, quando as lermos.
+- Volta 5: o monstro com IA 1 escolhe como alvo o inimigo vivo **mais próximo** (distância de grade, depois o menor
+  número), anda até ele e o acerta (`Fight::nearest_foe`). Nosso: o `moveToAttack` da referência não está portado; o
+  andar segue o caminho que já existia.
+- Falta: o modo `friend` da fase 2 (aliados como alvo), o `moveToAttack` exato da fase 3, e o laço de passos
+  (`count`). O monstro sem IA portada segue como antes.
+
+## 6. A IA 2 (leitura de 25/11, volta 6)
+
+Ordem de decisão da referência, por fases (laço com contagem de 7 passos):
+
+1. **Invocação** (`InvocationFighterMind`): invoca quando pode (ainda não portado; as invocações são outra volta).
+2. **Buff** (`BuffFighterMind`): igual à fase 1 da IA 1 (buff em si e em aliado).
+3. **Ataque de alta prioridade** (`AttackFighterMind`): ataque sem andar (a leitura desta classe fica para a próxima volta).
+4. **Cura** (`HealFighterMind`): entre os aliados vivos com vida abaixo do máximo (o próprio monstro conta, primeiro),
+   lança feitiço de **cura** (efeito 108 no nosso caso) que o alcance permita, sem andar; se não pode, anda até lançar
+   (prioridade baixa).
+5. **Ataque** de novo (`AttackFighterMind`): alta prioridade, senão andar e atacar.
+6. **Fim**: vai até o inimigo mais próximo (`getNearestEnnemy`); antes tenta buff de inimigo (efeito 132, com as contas
+   de buffs do alvo) e armadilha (não portados); se sobra PM, anda até ele (`moveToAttack`), espera 1250 ms e volta à
+   fase 5 enquanto houver PM.
+
+**Nosso (volta 6):** a IA 2 usa a mesma sequência que a IA 1 (buff, ataque adjacente, andar até o mais próximo) com a
+**cura de aliado** colocada depois do ataque adjacente e antes do andar. A cura: aliado vivo com vida abaixo do máximo,
+mais próximo primeiro (o próprio monstro conta na ordem de distância); o feitiço é o que tem o efeito 108 e cabe no
+alcance e no PA. Não portamos: invocação, a fase 5 de novo e o buff de inimigo (132) e armadilhas.
+
+**Dúvidas:** a referência põe o ataque de alta prioridade da fase 3 numa classe que ainda não lemos
+(`AttackFighterMind`); supomos que é o ataque adjacente, como o da IA 1. Confirmar na próxima leitura.
+
+- Volta 6: a IA 2 no código: buff, ataque adjacente, **cura** de aliado ferido (`Fight::monster_heal`, o próprio conta,
+  o mais próximo primeiro), depois andar até o mais próximo. A IA 1 não cura (teste à parte).
+
+## 7. O andar até o alcance (`moveToAttack`, volta 7)
+
+Regra da referência (`Function.moveToAttack`, leitura de 25/11): o monstro só anda se não pode lançar o feitiço de onde
+está e não está colado ao alvo. Antes de andar, se o alcance mínimo do feitiço é maior que 1 e ele está perto demais,
+procura uma casa vizinha livre mais longe do alvo, uma de cada vez, até o alcance mínimo (no máximo 30 tentativas).
+Se não está perto demais, anda pelo caminho mais curto e para na primeira casa de onde o feitiço alcança o alvo, sem
+passar do PM.
+
+**O que é nosso nesta volta:**
+- o recuo: `Fight::retreat` anda uma casa por vez para a primeira vizinha livre mais longe do alvo (ordem das direções,
+  o primeiro achado, como a referência), até chegar ao alcance mínimo ou gastar o PM;
+- o andar normal (`walk_monster`) já parava na primeira casa dentro do alcance, então não mudou;
+- não portamos a linha de visão nem a escolha de casa para feitiço de linha (`isLineLaunch`): nosso alcance é só de
+  distância, como já era em `monster_turn`.
+
+**Dúvidas:** a referência testa `canCastSpell1`, que inclui linha de visão quando o feitiço a exige; nós não temos esse
+dado no `Chosen`, então o alcance é só por distância. A referência também desiste quando o caminho para o alvo não
+passa por uma casa de alcance; aqui o recuo simplesmente para quando não há vizinha mais longe.
+
+**Testes:** `a_monster_too_close_for_its_spell_steps_back_and_then_casts_it` (fight-level: o monstro colado ao herói
+recua a distância 2 e lança; o herói perde só os 4 do feitiço, sem golpe corpo a corpo).
 
 ## Para a próxima rodada
 
-- Ponto de parada atualizado (volta 3): fase 1 com buff em aliado feita. Próximo passo: cura de aliado (tipo 3),
-  depois o ataque adjacente com o sinal `friend` (fase 2).
-  Antes, decidir como deduzir o tipo do feitiço (ou pedir o campo ao gerador da ferramentas externas).
+- Ponto de parada (volta 7): recuo do alcance mínimo feito (`Fight::retreat`). Próximo passo: item 2 (`AttackFighterMind`,
+  confirmar a fase 3 da IA 2), depois a IA 1 e a IA 2 com o passo de invocação (`summon_effect`). Antes, decidir como
+  deduzir o tipo do feitiço ou pedir o campo ao gerador da ferramentas externas.
+

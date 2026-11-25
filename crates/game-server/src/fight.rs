@@ -1537,6 +1537,116 @@ impl Fight {
         })
     }
 
+    /// The living enemy nearest to monster `id` (ours: the grid distance, then the smaller id). IA 1 walks towards it and
+    /// attacks it (spec 44 §2, phase 3: the reference walks to the nearest enemy, not to the character only).
+    fn nearest_foe(&self, grid: &Grid, id: i64) -> Option<i64> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (team, cell) = (me.team, me.cell);
+        self.fighters
+            .iter()
+            .filter(|f| f.team != team && f.life > 0)
+            .min_by_key(|f| (grid.distance(cell, f.cell), f.id))
+            .map(|f| f.id)
+    }
+
+    /// IA 2, heal decision (spec 44 §6): a heal spell on the nearest living ally that is hurt, the monster itself
+    /// included, when the spell's range holds the distance and the AP pays it. Ours: a heal is a spell with the heal
+    /// effect (108); the ally's life must be below its maximum. True when it healed.
+    fn monster_heal(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
+        let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
+        let mut allies: Vec<(i64, i32, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team == team && f.life > 0 && f.life < f.max_life)
+            .map(|f| (f.id, f.cell, grid.distance(my_cell, f.cell)))
+            .collect();
+        allies.sort_by_key(|&(ally, _, d)| (d, ally));
+        for (ally, cell, distance) in allies {
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                let heals = l.effects.iter().any(|e| e.id == spells::HEAL_EFFECT);
+                if !heals || l.ap > ap || !(l.min_range..=l.max_range).contains(&distance) {
+                    continue;
+                }
+                if let Some(f) = self.fighter_mut(id) {
+                    f.ap -= l.ap;
+                }
+                out.push(game(
+                    Some(n),
+                    FightAction::SpellCast {
+                        caster: id,
+                        spell,
+                        cell: CellId(cell as u16),
+                        animation: 0,
+                        level,
+                        critical: false,
+                    },
+                ));
+                let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+                for e in &l.effects {
+                    out.extend(self.apply_effect(grid, id, ally, cell, e, spell, seed, n));
+                }
+                out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// IA 1, second decision of a monster's turn (spec 44 §2): a damage spell on an adjacent enemy, without walking.
+    /// Ours: the enemies are taken by id, and the first one with a damage spell in reach that the AP pays is hit; the
+    /// allies are never hit in this volta (the reference's friend mode is not ported yet). True when it cast.
+    fn adjacent_cast(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
+        let (team, my_cell, ap, spells) = (me.team, me.cell, me.ap, me.spells.clone());
+        let mut foes: Vec<(i64, i32)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.team != team && f.life > 0 && adjacent(grid, my_cell, f.cell))
+            .map(|f| (f.id, f.cell))
+            .collect();
+        foes.sort();
+        for (foe, cell) in foes {
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                let Some(damage) = l.damage() else { continue };
+                let in_reach = (l.min_range..=l.max_range).contains(&grid.distance(my_cell, cell));
+                if !in_reach || l.ap > ap {
+                    continue;
+                }
+                if let Some(f) = self.fighter_mut(id) {
+                    f.ap -= l.ap;
+                }
+                let roll = spells::draw(damage.clone(), (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n));
+                let (v, armour) = self.hit(id, foe, damage.id, roll);
+                out.push(game(
+                    Some(n),
+                    FightAction::SpellCast {
+                        caster: id,
+                        spell,
+                        cell: CellId(cell as u16),
+                        animation: 0,
+                        level,
+                        critical: false,
+                    },
+                ));
+                out.extend(armour_message(id, foe, armour, n));
+                out.push(game(Some(n), FightAction::Life { source: id, target: foe, delta: -v }));
+                out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                return true;
+            }
+        }
+        false
+    }
+
     /// IA 1, first decision of a monster's turn (spec 44 §2): a buff on an ally that it can pay and that is not on it
     /// yet, itself first, then the allies by distance. Ours: a buff is a spell of the grade whose effects are not
     /// damage, heal or summon and that has a duration; it needs no line of sight, and its range is the spell's (a range
@@ -1594,50 +1704,67 @@ impl Fight {
     /// the end of the action sequence.
     fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
-        let me = self.foe_of(id);
+        let ia = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ia);
+        let me = if ia == 1 || ia == 2 {
+            self.nearest_foe(grid, id).unwrap_or_else(|| self.foe_of(id))
+        } else {
+            self.foe_of(id)
+        };
         out.push(ServerMessage::ActionStarted(id));
         let target = self.cell_of(me);
-        if self.fighters.iter().any(|f| f.id == id && f.ia == 1) {
+        if ia == 1 || ia == 2 {
             self.monster_buff(grid, table, id, n, out);
         }
-        let spell = self.monster_spell(table, id);
-        let mut cast = false;
-        if let Some(s) = &spell {
-            let in_range = |c: i32| s.range.contains(&grid.distance(c, target));
-            if !in_range(self.cell_of(id)) {
-                self.walk_monster(grid, id, n, out, in_range);
-            }
-            let distance = grid.distance(self.cell_of(id), target);
-            let ap = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ap);
-            if s.range.contains(&distance) && ap >= s.ap {
-                if let Some(f) = self.fighter_mut(id) {
-                    f.ap -= s.ap;
-                }
-                let roll =
-                    spells::draw(s.damage.clone(), (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n));
-                let (v, armour) = self.hit(id, me, s.damage.id, roll);
-                let cast_action = FightAction::SpellCast {
-                    caster: id,
-                    spell: s.spell,
-                    cell: CellId(target as u16),
-                    animation: 0,
-                    level: s.level,
-                    critical: false,
-                };
-                out.push(game(Some(n), cast_action));
-                out.extend(armour_message(id, me, armour, n));
-                out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
-                out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
-                cast = true;
-            }
-        } else if !adjacent(grid, self.cell_of(id), target) {
-            self.walk_monster(grid, id, n, out, |c| adjacent(grid, c, target));
+        let mut done = (ia == 1 || ia == 2) && self.adjacent_cast(grid, table, id, n, out);
+        if !done && ia == 2 {
+            done = self.monster_heal(grid, table, id, n, out);
         }
-        if !cast && adjacent(grid, self.cell_of(id), target) {
-            if let Some(f) = self.fighter_mut(me) {
-                f.life -= MONSTER_DAMAGE;
+        if !done {
+            let spell = self.monster_spell(table, id);
+            let mut cast = false;
+            if let Some(s) = &spell {
+                let in_range = |c: i32| s.range.contains(&grid.distance(c, target));
+                let too_close = |c: i32| grid.distance(c, target) < *s.range.start();
+                if too_close(self.cell_of(id)) {
+                    let steps = self.retreat(grid, id, target, |c| !too_close(c));
+                    self.walk_steps(grid, id, n, out, steps);
+                } else if !in_range(self.cell_of(id)) {
+                    self.walk_monster(grid, id, n, out, in_range);
+                }
+                let distance = grid.distance(self.cell_of(id), target);
+                let ap = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.ap);
+                if s.range.contains(&distance) && ap >= s.ap {
+                    if let Some(f) = self.fighter_mut(id) {
+                        f.ap -= s.ap;
+                    }
+                    let roll = spells::draw(
+                        s.damage.clone(),
+                        (u64::from(s.spell) << 32) ^ (target as u64) << 16 ^ u64::from(n),
+                    );
+                    let (v, armour) = self.hit(id, me, s.damage.id, roll);
+                    let cast_action = FightAction::SpellCast {
+                        caster: id,
+                        spell: s.spell,
+                        cell: CellId(target as u16),
+                        animation: 0,
+                        level: s.level,
+                        critical: false,
+                    };
+                    out.push(game(Some(n), cast_action));
+                    out.extend(armour_message(id, me, armour, n));
+                    out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -v }));
+                    out.push(game(Some(n), FightAction::Ap { target: id, delta: -s.ap }));
+                    cast = true;
+                }
+            } else if !adjacent(grid, self.cell_of(id), target) {
+                self.walk_monster(grid, id, n, out, |c| adjacent(grid, c, target));
             }
-            out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -MONSTER_DAMAGE }));
+            if !cast && adjacent(grid, self.cell_of(id), target) {
+                if let Some(f) = self.fighter_mut(me) {
+                    f.life -= MONSTER_DAMAGE;
+                }
+                out.push(game(Some(n), FightAction::Life { source: id, target: me, delta: -MONSTER_DAMAGE }));
+            }
         }
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
@@ -1653,8 +1780,14 @@ impl Fight {
         out: &mut Vec<ServerMessage>,
         reached: impl Fn(i32) -> bool,
     ) {
-        let from = self.cell_of(id);
         let steps = self.approach(grid, id, reached);
+        self.walk_steps(grid, id, n, out, steps);
+    }
+
+    /// Walks the monster `id` along `steps` (cells next to each other, from where it stands): `GA<n>;1` and the MP spent.
+    /// Nothing when there are no steps.
+    fn walk_steps(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>, steps: Vec<i32>) {
+        let from = self.cell_of(id);
         let Some(path) = (!steps.is_empty()).then(|| compress(grid, from, &steps, true)).flatten() else {
             return;
         };
@@ -1687,6 +1820,27 @@ impl Fight {
             if reached(c) {
                 break;
             }
+        }
+        walk
+    }
+
+    /// The cells the monster `id` walks on its MP to get away from `target` (too close for its spell): one free cell
+    /// at a time, each one farther from `target` than the last, the first such neighbour in direction order (ours, as
+    /// the reference takes the first one it finds). Stops at `reached` or when no neighbour is farther. Empty when
+    /// the monster has no MP or cannot step away.
+    fn retreat(&self, grid: &Grid, id: i64, target: i32, reached: impl Fn(i32) -> bool) -> Vec<i32> {
+        let mp = self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.mp).max(0) as usize;
+        let occupied = self.occupied(id, id);
+        let mut here = self.cell_of(id);
+        let mut walk: Vec<i32> = Vec::new();
+        while walk.len() < mp && !reached(here) {
+            let far_now = grid.distance(here, target);
+            let next = (0..8u8).map(|d| grid.neighbor(here, d, true)).find(|&c| {
+                c >= 0 && grid.walkable(c, true) && !occupied.contains(&c) && grid.distance(c, target) > far_now
+            });
+            let Some(c) = next else { break };
+            walk.push(c);
+            here = c;
         }
         walk
     }
@@ -2085,6 +2239,72 @@ mod tests {
     }
 
     #[test]
+    fn ia_1_hits_an_adjacent_enemy_without_walking() {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap();
+        let hero_cell = fight.cell_of(1);
+        let near = next_to(&g, hero_cell);
+        set_cell(&mut fight, MONSTER, near);
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.ia = 1;
+        monster.spells = vec![(11, 1)];
+        let out = fight.pass(1, &g, &table);
+        let text = format!("{out:?}");
+        assert!(text.contains("kind: 300"), "the monster casts on the hero from where it stands");
+        assert!(!text.contains("Movement { action: 1, actor: -2000"), "no walk before the cast");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().ap, 4, "2 AP paid");
+    }
+
+    #[test]
+    fn ia_1_goes_for_the_nearest_enemy_not_for_the_character() {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap();
+        // the second monster is out of the fight, so only the character and our summon can be hit
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().life = 0;
+        let summon_cell = next_to(&g, fight.cell_of(MONSTER));
+        let sheet = Sheet {
+            look: Look::default(),
+            level: 1,
+            life: 30,
+            ap: 6,
+            mp: 3,
+            initiative: 1,
+            resistances: [0; 7],
+            spells: Vec::new(),
+            reward: Default::default(),
+            drops: Vec::new(),
+            ia: 0,
+        };
+        let summon = fight.summon(1, &sheet, summon_cell).expect("a summon");
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.ia = 1;
+        monster.spells = vec![(11, 1)];
+        let hero_life = fight.fighters.iter().find(|f| f.id == 1).unwrap().life;
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().life, hero_life, "the character is not hit");
+        assert!(fight.fighters.iter().find(|f| f.id == summon).unwrap().life < 30, "the nearest enemy is hit");
+    }
+
+    #[test]
+    fn ia_2_heals_a_hurt_ally_and_ia_1_does_not() {
+        let table = SpellTable::parse("12:1:2:1:3:0:108,10,10,0,100,0d0+0\n").unwrap();
+        let run = |ia: u8| {
+            let (g, mut fight) = started();
+            let ally = FIRST_MONSTER_ID - 1;
+            let near = next_to(&g, fight.cell_of(MONSTER));
+            set_cell(&mut fight, ally, near);
+            set_life(&mut fight, ally, 20);
+            let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+            monster.ia = ia;
+            monster.spells = vec![(12, 1)];
+            fight.pass(1, &g, &table);
+            fight.fighters.iter().find(|f| f.id == ally).unwrap().life
+        };
+        assert_eq!(run(2), 30, "the hurt ally is healed by 10");
+        assert_eq!(run(1), 20, "IA 1 does not heal");
+    }
+
+    #[test]
     fn a_monster_whose_ai_is_not_ported_keeps_the_current_behaviour() {
         let (g, mut fight) = started();
         let table = buffing_monster(&mut fight, 0);
@@ -2170,6 +2390,27 @@ mod tests {
         let d = g.distance(fight.cell_of(MONSTER), 200);
         assert!((2..=3).contains(&d), "the monster stands at distance {d}");
         assert_eq!(life_of(&fight, 1), 46, "the spell hit for 4 and nothing else reached the character");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(monster.ap, 3, "the spell cost its 3 AP");
+    }
+
+    #[test]
+    fn a_monster_too_close_for_its_spell_steps_back_and_then_casts_it() {
+        let g = grid();
+        // Spell 7 has a minimum range of 2: from the character's neighbour the monster must step back first.
+        let table = SpellTable::parse("7:1:3:2:3:0:100,4,4\n").unwrap();
+        let mut members = members();
+        members[0].2.spells = vec![(7, 1)];
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members, &cells()).unwrap();
+        fight.set_ready(1, true);
+        let near: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) == 1).collect();
+        let farther: Vec<i32> = cells().into_iter().filter(|&c| g.distance(200, c) >= 8).collect();
+        set_cell(&mut fight, MONSTER, near[0]);
+        set_cell(&mut fight, MONSTER - 1, farther[0]);
+        fight.pass(1, &g, &table);
+        let d = g.distance(fight.cell_of(MONSTER), 200);
+        assert!((2..=3).contains(&d), "the monster stepped back to distance {d}, inside the spell range");
+        assert_eq!(life_of(&fight, 1), 46, "the spell hit for 4 and the monster did not hit by melee");
         let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
         assert_eq!(monster.ap, 3, "the spell cost its 3 AP");
     }
