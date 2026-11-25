@@ -2058,7 +2058,9 @@ impl Fight {
         let occupied = self.occupied(id, id);
         for &(spell, level) in &spells {
             let Some(l) = table.level(spell, level) else { continue };
-            let Some(effect) = l.effects.iter().find(|e| e.id == spells::SUMMON_EFFECT).cloned() else { continue };
+            if !l.effects.iter().any(|e| e.id == spells::SUMMON_EFFECT) {
+                continue;
+            }
             if l.ap > ap {
                 continue;
             }
@@ -2077,26 +2079,48 @@ impl Fight {
             }
             let Some(cell) = cell else { continue };
             let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-            let summoned = self.summon_effect(id, &effect, cell, seed);
-            if summoned.is_empty() {
+            // the failure (spec 43, volta 8): nothing is summoned and nothing recorded; the AP are spent
+            if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
+                if let Some(f) = self.fighter_mut(id) {
+                    f.ap -= l.ap;
+                }
+                out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
+                out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
+                return;
+            }
+            // a critical summons with the critical effect 181 when the level has one; without it, nothing is summoned
+            let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
+            let critical_level;
+            let shown = if critical {
+                critical_level = l.critical_level();
+                &critical_level
+            } else {
+                l
+            };
+            let summoned = match shown.effects.iter().find(|e| e.id == spells::SUMMON_EFFECT).cloned() {
+                Some(effect) => self.summon_effect(id, &effect, cell, seed),
+                None => Vec::new(),
+            };
+            if summoned.is_empty() && !critical {
                 continue;
             }
             self.record_launch(id, spell, None, l.cooldown);
             if let Some(f) = self.fighter_mut(id) {
                 f.ap -= l.ap;
             }
-            out.push(game(
-                Some(n),
-                FightAction::SpellCast {
-                    caster: id,
-                    spell,
-                    cell: CellId(cell as u16),
-                    animation: 0,
-                    level,
-                    critical: false,
-                    infos: String::new(),
-                },
-            ));
+            let cast = |critical: bool| FightAction::SpellCast {
+                caster: id,
+                spell,
+                cell: CellId(cell as u16),
+                animation: l.outcome.sprite,
+                level,
+                critical,
+                infos: l.outcome.sprite_infos.clone(),
+            };
+            out.push(game(Some(n), cast(false)));
+            if critical {
+                out.push(game(Some(n), cast(true)));
+            }
             out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));
             out.extend(summoned);
             return;
@@ -2198,31 +2222,46 @@ impl Fight {
                 let in_range = self.reach_ok(grid, id, my_cell, ally_cell, l);
                 let may = self.monster_may_launch(id, spell, l, Some(ally_cell));
                 if is_buff_level(l) && in_range && may && l.ap <= ap && !on_it.iter().any(|b| b.spell == spell) {
-                    picked = Some((ally, ally_cell, spell, level, l.ap, l.effects.clone()));
+                    picked = Some((ally, ally_cell, spell, level, l.clone()));
                     break 'search;
                 }
             }
         }
-        let Some((target, cell, spell, level, cost, effects)) = picked else { return };
+        let Some((target, cell, spell, level, l)) = picked else { return };
+        let cost = l.ap;
         if let Some(f) = self.fighter_mut(id) {
             f.ap -= cost;
         }
-        let cooldown = table.level(spell, level).map_or(0, |l| l.cooldown);
-        self.record_monster_cast(id, spell, cell, cooldown);
-        out.push(game(
-            Some(n),
-            FightAction::SpellCast {
-                caster: id,
-                spell,
-                cell: CellId(cell as u16),
-                animation: 0,
-                level,
-                critical: false,
-                infos: String::new(),
-            },
-        ));
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        for e in &effects {
+        // the failure and the critical of the level (spec 43, volta 7), as the monster's cure
+        if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
+            out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
+            out.push(game(Some(n), FightAction::Ap { target: id, delta: -cost }));
+            return;
+        }
+        self.record_monster_cast(id, spell, cell, l.cooldown);
+        let critical = one_in(seed ^ CRITICAL_SALT, i64::from(l.outcome.critical_rate));
+        let critical_level;
+        let shown = if critical {
+            critical_level = l.critical_level();
+            &critical_level
+        } else {
+            &l
+        };
+        let cast = |critical: bool| FightAction::SpellCast {
+            caster: id,
+            spell,
+            cell: CellId(cell as u16),
+            animation: l.outcome.sprite,
+            level,
+            critical,
+            infos: l.outcome.sprite_infos.clone(),
+        };
+        out.push(game(Some(n), cast(false)));
+        if critical {
+            out.push(game(Some(n), cast(true)));
+        }
+        for e in &shown.effects {
             out.extend(self.apply_effect(grid, id, target, cell, e, spell, seed, n));
         }
         out.push(game(Some(n), FightAction::Ap { target: id, delta: -cost }));
@@ -3198,6 +3237,33 @@ mod tests {
     }
 
     #[test]
+    fn the_caster_critical_bonus_lowers_the_rate_and_raises_the_criticals() {
+        let count = |bonus: i64| {
+            let (g, mut fight) = started();
+            let c1 = next_to(&g, fight.cell_of(1));
+            set_cell(&mut fight, MONSTER, c1);
+            if bonus != 0 {
+                fight.add_buff(1, 1, crate::items::effect::CRITICAL, bonus, 5, 900);
+            }
+            let table = SpellTable::parse("7:1:3:1:3:0:100,4,4\n")
+                .unwrap()
+                .with_criticals("7:1:10:0:0:0:-:-:100,10,10\n")
+                .unwrap();
+            let mut criticals = 0;
+            for _ in 0..200 {
+                fight.fighters[0].ap = 6;
+                set_life(&mut fight, MONSTER, 50_000);
+                let out = cast_7(&mut fight, &g, &table, c1);
+                criticals += out.iter().filter(|m| matches!(m, ServerMessage::GameAction { kind: 301, .. })).count();
+            }
+            criticals
+        };
+        // the rate is 10 without the bonus (12 after the agility divisor), 2 with 8 of bonus (half of the casts)
+        let (plain, bonus) = (count(0), count(8));
+        assert!(bonus > plain + 50, "{bonus} criticals with the bonus, {plain} without, of 200 each");
+    }
+
+    #[test]
     fn without_a_critical_rate_no_cast_is_critical() {
         let (g, mut fight) = started();
         let c1 = next_to(&g, fight.cell_of(1));
@@ -3527,6 +3593,19 @@ mod tests {
     }
 
     #[test]
+    fn a_monster_buff_that_fails_sends_302_and_is_not_recorded() {
+        let (g, mut fight) = started();
+        let table = buffing_monster(&mut fight, 1).with_criticals("9:1:0:1:0:0:-:-:-\n").unwrap();
+        let out = fight.pass(1, &g, &table);
+        let text = format!("{out:?}");
+        assert!(text.contains("kind: 302"), "the buff fails (GA302): {text}");
+        assert!(!text.contains("kind: 118"), "the buff effect is not applied");
+        let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(monster.buffs.is_empty(), "no buff on the monster");
+        assert!(fight.launches(MONSTER, 9).is_empty(), "no launch record");
+    }
+
+    #[test]
     fn ia_1_buffs_itself_before_it_acts_and_does_not_buff_twice() {
         let (g, mut fight) = started();
         let table = buffing_monster(&mut fight, 1);
@@ -3669,6 +3748,21 @@ mod tests {
         let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
         fight.summon_sheets = sheets;
         table
+    }
+
+    #[test]
+    fn a_summon_that_fails_sends_302_and_summons_nothing() {
+        let (g, mut fight) = started();
+        let table = summoning_monster(&mut fight, 2).with_criticals("9:1:0:1:0:0:-:-:-\n").unwrap();
+        let stand = cells().into_iter().find(|&c| g.distance(200, c) == 4).unwrap();
+        set_cell(&mut fight, MONSTER, stand);
+        let ally = FIRST_MONSTER_ID - 1;
+        fight.fighters.iter_mut().find(|f| f.id == ally).unwrap().mp = 0;
+        set_cell(&mut fight, ally, cells().into_iter().find(|&c| g.distance(200, c) == 9).unwrap());
+        let out = fight.pass(1, &g, &table);
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 302, .. })), "GA;302");
+        assert!(fight.fighters.iter().all(|f| f.summoner != Some(MONSTER)), "no summon");
+        assert!(fight.launches(MONSTER, 9).is_empty(), "no launch record");
     }
 
     #[test]

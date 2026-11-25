@@ -690,8 +690,8 @@ O que a `Fight::cast` do personagem faz agora, depois da checagem e de tirar os 
 
 Pendências (não conferidas na referência, por isso não inventadas):
 
-1. a falha e o crítico **dos monstros** nos caminhos de cura, buff e invocação (`cast_heal`, `monster_buff`, `summon_step`):
-   a referência usa o mesmo `tryCastSpell`, e estes ainda não sorteiam (o dano já sorteia, volta 5);
+1. a falha e o crítico dos monstros estão em todos os caminhos de lançamento que temos (dano, volta 5; cura, volta 6;
+   buff, volta 7; invocação, volta 8), mas só a conferência com a referência fecha o caso (ver as voltas 5 a 8);
 2. o bônus 115 e a agilidade só têm teste pela fórmula (`formulas::critical_rate`), não pela luta com buffs de 115;
 3. o formato real de `feiticos-criticos.txt` (o gerador da ferramentas externas) ainda não foi lido de um arquivo real;
 4. a semente dos sorteios (sal da falha e do crítico) é detalhe nosso, não a ordem de sorteio da referência.
@@ -716,3 +716,23 @@ Pendência 1 do resumo, em parte: o caminho de cura do monstro (`cast_heal`, usa
 IA 1 e 2) passa pela mesma regra do lançamento do monstro (volta 5): a falha manda `GA;302` e não cura, sem gravar o
 lançamento; o crítico manda `GA;300` e `GA;301` e aplica os efeitos críticos. Ainda sem sorteio: buff (`monster_buff`) e
 invocação (`summon_step`).
+
+## Falha e crítico do monstro no buff — volta 7 de 25/11, tarde
+
+`monster_buff` (o buff de um aliado ou de si, IA 1 e 2) passa pela mesma regra: a falha manda `GA;302`, não aplica o buff
+e não grava o lançamento; o crítico manda `GA;300` e `GA;301` e aplica os efeitos críticos. Fica sem sorteio só a
+invocação (`summon_step`, efeito 181 pela IA 2 e 3), pendência do resumo.
+
+## Falha e crítico do monstro na invocação — volta 8 de 25/11, tarde
+
+`summon_step` (invocação do efeito 181 pela IA 2 e 3) passa pela mesma regra. A falha vem antes de a criatura ser
+invocada: manda `GA;302`, gasta os PA, não invoca e não grava o lançamento. No crítico, a invocação usa o efeito 181
+dos efeitos críticos quando o nível o tem; sem ele, o crítico manda as mensagens (`GA;300` e `GA;301`) e não invoca
+(pendência: a referência não foi conferida nesse caso). Com isso, os caminhos de lançamento de monstro que temos (dano, cura, buff e invocação) passam pela falha e pelo
+crítico; o que falta é a conferência com a referência dos casos citados acima.
+
+## Bônus crítico do lançador — volta 9 de 25/11, tarde (teste da efeito 115)
+
+Pendência 2 do resumo, fechada com teste: o efeito 115 do lançador (com buffs) tira da taxa de crítico do feitiço antes da
+conta com a agilidade. Com a taxa 10 e agilidade 0, a taxa do personagem é 12 sem bônus (cerca de 1 em 12), e com bônus 8
+a taxa vira 2 (metade dos lançamentos). O teste confere que o bônus aumenta os críticos em 200 lançamentos seguidos.
