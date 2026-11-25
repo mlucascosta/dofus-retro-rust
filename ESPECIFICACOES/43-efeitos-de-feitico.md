@@ -692,7 +692,7 @@ Pendências (não conferidas na referência, por isso não inventadas):
 
 1. a falha e o crítico dos monstros estão em todos os caminhos de lançamento que temos (dano, volta 5; cura, volta 6;
    buff, volta 7; invocação, volta 8), mas só a conferência com a referência fecha o caso (ver as voltas 5 a 8);
-2. o bônus 115 e a agilidade só têm teste pela fórmula (`formulas::critical_rate`), não pela luta com buffs de 115;
+2. o bônus 115 com buffs está testado na luta (volta 9); falta conferir a conta com a referência em partida real;
 3. o formato real de `feiticos-criticos.txt` (o gerador da ferramentas externas) ainda não foi lido de um arquivo real;
 4. a semente dos sorteios (sal da falha e do crítico) é detalhe nosso, não a ordem de sorteio da referência.
 

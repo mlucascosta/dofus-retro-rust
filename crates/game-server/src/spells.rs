@@ -182,6 +182,8 @@ impl SpellLevel {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpellTable {
     levels: HashMap<(u32, u8), SpellLevel>,
+    /// The type of each spell, from `feiticos-tipos.txt` (optional); a spell without a line has no type.
+    types: HashMap<u32, u8>,
 }
 
 /// A starting spell of a class: the spell, its level when the character starts, and its place on the bar.
@@ -216,6 +218,12 @@ impl SpellTable {
 
     pub fn level(&self, spell: u32, level: u8) -> Option<&SpellLevel> {
         self.levels.get(&(spell, level))
+    }
+
+    /// The type of a spell (0 attack, 1 buff of an ally, 2 buff of an enemy, 3 heal, 4 teleport, 5 trap), when
+    /// `feiticos-tipos.txt` gives it.
+    pub fn spell_type(&self, spell: u32) -> Option<u8> {
+        self.types.get(&spell).copied()
     }
 
     /// Reads the text of `feiticos.txt`.
@@ -390,6 +398,32 @@ impl SpellTable {
         }
         Ok(self)
     }
+
+    /// Reads the text of `feiticos-tipos.txt` (optional): `spell:type`, one line per spell. The spell must have a level in
+    /// `feiticos.txt`; a spell given twice, a line without two fields or a type above 255 is refused with the number of
+    /// the line.
+    pub fn with_types(mut self, text: &str) -> Result<SpellTable, String> {
+        for (number, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |what: &str| format!("feiticos-tipos.txt line {}: {what}", number + 1);
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() != 2 {
+                return Err(at("expected 2 fields"));
+            }
+            let spell: u32 = f[0].parse().map_err(|_| at("spell is not a number"))?;
+            let kind: u8 = f[1].parse().map_err(|_| at("type is not a number from 0 to 255"))?;
+            if !self.levels.keys().any(|(s, _)| *s == spell) {
+                return Err(at("no level of this spell in feiticos.txt"));
+            }
+            if self.types.insert(spell, kind).is_some() {
+                return Err(at("spell given twice"));
+            }
+        }
+        Ok(self)
+    }
 }
 
 impl ClassSpells {
@@ -438,6 +472,9 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
     }
     if dir.join("feiticos-alvos.txt").exists() {
         table = table.with_targets(&read("feiticos-alvos.txt")?)?;
+    }
+    if dir.join("feiticos-tipos.txt").exists() {
+        table = table.with_types(&read("feiticos-tipos.txt")?)?;
     }
     Ok(Spells { table, classes: ClassSpells::parse(&read("feiticos-classe.txt")?)? })
 }
@@ -605,6 +642,46 @@ mod tests {
         std::fs::write(dir.join("feiticos-alvos.txt"), ALVOS).unwrap();
         let with = load(Some(&dir)).unwrap();
         assert_eq!(with.table.level(1, 2).unwrap().target(1), 32);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_types_file_gives_one_type_per_spell_and_a_spell_without_a_line_has_none() {
+        let t = SpellTable::parse(TABLE).unwrap().with_types("# type\n1:0\n2:5\n").unwrap();
+        assert_eq!(t.spell_type(1), Some(0));
+        assert_eq!(t.spell_type(2), Some(5));
+        let none = SpellTable::parse(TABLE).unwrap();
+        assert_eq!(none.spell_type(1), None);
+    }
+
+    #[test]
+    fn a_type_line_is_refused_with_its_number_when_it_is_wrong() {
+        let table = SpellTable::parse(TABLE).unwrap();
+        for (bad, why) in [
+            ("1:0:9\n", "expected 2 fields"),
+            ("x:0\n", "spell is not a number"),
+            ("1:x\n", "type is not a number from 0 to 255"),
+            ("1:256\n", "type is not a number from 0 to 255"),
+            ("9:1\n", "no level of this spell in feiticos.txt"),
+            ("1:0\n1:2\n", "spell given twice"),
+        ] {
+            let err = table.clone().with_types(bad).unwrap_err();
+            let line = if bad.starts_with("1:0\n1:2") { 2 } else { 1 };
+            assert!(err.starts_with(&format!("feiticos-tipos.txt line {line}: {why}")), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn the_loader_reads_the_types_file_only_when_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("spells-types-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("feiticos.txt"), TABLE).unwrap();
+        std::fs::write(dir.join("feiticos-classe.txt"), "").unwrap();
+        assert_eq!(load(Some(&dir)).unwrap().table.spell_type(1), None);
+        std::fs::write(dir.join("feiticos-tipos.txt"), "1:3\n").unwrap();
+        assert_eq!(load(Some(&dir)).unwrap().table.spell_type(1), Some(3));
+        std::fs::write(dir.join("feiticos-tipos.txt"), "1:3:4\n").unwrap();
+        assert!(load(Some(&dir)).unwrap_err().starts_with("feiticos-tipos.txt line 1"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
