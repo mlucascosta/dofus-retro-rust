@@ -216,14 +216,14 @@ fn main() -> ExitCode {
                 s.start_at(o.from);
                 Some(s)
             }
-            Some(other) if other.starts_with("luta:") => match client::script::fight_script(other) {
+            Some(other) if other.starts_with("fight:") => match client::script::fight_script(other) {
                 Ok(goals) => Some(client::script::Script::new(goals)),
                 Err(message) => {
                     eprintln!("{message}");
                     return ExitCode::from(2);
                 }
             },
-            Some(other) if other.starts_with("saida:") => match client::script::exit_script(other) {
+            Some(other) if other.starts_with("exit:") => match client::script::exit_script(other) {
                 Ok(goals) => Some(client::script::Script::new(goals)),
                 Err(message) => {
                     eprintln!("{message}");
@@ -232,16 +232,16 @@ fn main() -> ExitCode {
             },
             Some(other)
                 if other.split('+').all(|p| {
-                    p == "inventario"
-                        || p == "fechar"
-                        || p.starts_with("vestir:")
-                        || p.starts_with("loja:")
-                        || p.starts_with("comprar:")
-                        || p.starts_with("vender:")
-                        || p == "aceitar"
-                        || p == "pronto"
-                        || p.starts_with("trocar:")
-                        || p.starts_with("oferecer:")
+                    p == "inventory"
+                        || p == "close"
+                        || p.starts_with("wear:")
+                        || p.starts_with("shop:")
+                        || p.starts_with("buy:")
+                        || p.starts_with("sell:")
+                        || p == "accept"
+                        || p == "ready"
+                        || p.starts_with("trade:")
+                        || p.starts_with("offer:")
                         || p.starts_with("kamas:")
                 }) =>
             {
@@ -299,7 +299,7 @@ fn main() -> ExitCode {
             println!("{}", texts::probe_unknown(prefix, *count, sample));
         }
         if let Some(r) = &mut recorder {
-            let step = format!("{}-fim", client::record::step_name(&app));
+            let step = format!("{}-end", client::record::step_name(&app));
             if let Err(e) = r.write(&mut app, &step) {
                 eprintln!("{}", texts::capture_error(&e));
                 return ExitCode::from(1);

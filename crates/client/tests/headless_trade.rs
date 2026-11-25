@@ -44,7 +44,7 @@ fn click(app: &mut App, column: u8, pick: impl Fn(&TradeRow) -> bool) {
 
 #[test]
 fn ask_offer_take_back_confirm() {
-    let pack = std::env::temp_dir().join(format!("cliente-troca-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-trade-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

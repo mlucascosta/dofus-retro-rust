@@ -28,7 +28,7 @@ fn names(rec: &Recorder) -> Vec<String> {
 
 #[test]
 fn one_frame_per_step_and_per_interval() {
-    let base = std::env::temp_dir().join(format!("cliente-gravacao-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("client-record-{}", std::process::id()));
     let pack = base.join("pacote");
     let frames = base.join("quadros");
     synthetic::write_pack(&pack).unwrap();
@@ -64,11 +64,11 @@ fn one_frame_per_step_and_per_interval() {
     until(&mut app, &mut rec, &mut t, "the first question", |a| {
         a.game.dialog.as_ref().is_some_and(|d| d.question.is_some())
     });
-    assert_eq!(step_name(&app), format!("game-mapa{map}-pergunta1"));
+    assert_eq!(step_name(&app), format!("game-map{map}-question1"));
 
     let all = names(&rec);
     for step in
-        ["-servers.png", "-characters.png", &format!("-game-mapa{map}.png"), &format!("-game-mapa{map}-pergunta1.png")]
+        ["-servers.png", "-characters.png", &format!("-game-map{map}.png"), &format!("-game-map{map}-question1.png")]
     {
         assert!(all.iter().any(|n| n.ends_with(step)), "no frame for {step} in {all:?}");
     }

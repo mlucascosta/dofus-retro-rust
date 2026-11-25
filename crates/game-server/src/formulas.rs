@@ -18,6 +18,10 @@ pub mod id {
     pub const INTELLIGENCE: u32 = 126;
     pub const DAMAGE: u32 = 121;
     pub const PERCENT_DAMAGE: u32 = 138;
+    /// Damage multiplier of the caster (`STATS_MULTIPLY_DOMMAGE`): each point is 100 % more damage.
+    pub const MULTIPLY_DAMAGE: u32 = 114;
+    /// Percent damage the target loses (`STATS_REM_PERDOM`), taken off the caster's factor.
+    pub const REMOVE_PERCENT_DAMAGE: u32 = 186;
     /// Damage added to neutral and earth hits only.
     pub const PHYSICAL_DAMAGE: u32 = 142;
     pub const HEALS: u32 = 178;
@@ -131,10 +135,10 @@ impl FightStats {
             119 => (&[], &[154]),
             121 => (&[], &[145]),
             123 => (&[], &[152]),
-            124 => (&[], &[156]),
             125 => (&[], &[153]),
             126 => (&[], &[155]),
             128 => (&[78], &[127, 169]),
+            // 124 (wisdom) has no case in the reference's getEffect: it reads raw, so no loss 156 here
             158 => (&[], &[159]),
             174 => (&[], &[175]),
             176 => (&[], &[177]),
@@ -222,7 +226,8 @@ pub struct Target<'a> {
 }
 
 /// Life a direct damage spell takes (`Formulas.calculFinalDommage`, spell case, no weapon, no buff): the roll raised by
-/// the caster's characteristic of the element and percent damage, plus its fixed damage; then the target's percent
+/// the caster's characteristic of the element and percent damage, less the target's percent loss (186), plus 100 per
+/// multiplier point (114), plus its fixed damage; then the target's percent
 /// resistance (truncated), its fixed resistance and its physical or magical reduction. Never below 0; below 1 is 0.
 ///
 /// `caster_is_character` adds the target's resistances against characters (the reference's PvP ones; a monster has 0).
@@ -242,6 +247,9 @@ pub fn damage_with_armour(
 ) -> i64 {
     let characteristic = caster.effect(element.characteristic()).max(0) as f32;
     let percent = caster.effect(id::PERCENT_DAMAGE) as f32;
+    // the reference's factor: 100 + characteristic + percent damage - the target's loss + 100 per multiplier point
+    let loss = target.stats.effect(id::REMOVE_PERCENT_DAMAGE) as f32;
+    let multiplier = (caster.effect(id::MULTIPLY_DAMAGE) * 100) as f32;
     let mut fixed = caster.effect(id::DAMAGE) as f32;
     if element.is_physical() {
         fixed += caster.effect(id::PHYSICAL_DAMAGE) as f32;
@@ -259,7 +267,7 @@ pub fn damage_with_armour(
     if target.is_character {
         res_percent = res_percent.min(50.0);
     }
-    let mut num = roll as f32 * ((100.0 + characteristic + percent) / 100.0) + fixed;
+    let mut num = roll as f32 * ((100.0 + characteristic + percent - loss + multiplier) / 100.0) + fixed;
     let reduction = (num / 100.0 * res_percent) as i32 as f32;
     num -= reduction;
     num -= armour as f32;
@@ -308,8 +316,8 @@ pub fn erosion(damage: i64) -> i64 {
 }
 
 /// Life a heal spell gives (`Formulas.calculFinalHealCac`, the one a spell uses; not the item one): the roll raised by
-/// intelligence (negative counts as 0), plus half of the heals (`178`, the half is taken before the sum, as the
-/// reference does), truncated.
+/// the intelligence the reference reads (`getEffect`, after its loss; negative counts as 0), plus half of the heals
+/// (`178`, the half is taken before the sum, as the reference does), truncated.
 /// The rate of a critical hit of a character (spec 43, critical hit): `rate` is the spell's critical rate less the
 /// caster's critical bonus (effect 115), and the agility (effect 119, negative as 0) divides it by `ln(agility + 12)`
 /// with the factor 2.9901, truncated; never below 2.
@@ -319,7 +327,7 @@ pub fn critical_rate(rate: i64, agility: i64) -> i64 {
 }
 
 pub fn heal(roll: i64, healer: &FightStats) -> i64 {
-    let intelligence = healer.get(id::INTELLIGENCE).max(0) as f64;
+    let intelligence = healer.effect(id::INTELLIGENCE).max(0) as f64;
     let heals = healer.get(id::HEALS) / 2;
     (roll as f64 * ((100.0 + intelligence) / 100.0) + heals as f64) as i64
 }
@@ -346,12 +354,16 @@ pub fn points_lost(
 ) -> i64 {
     let caster = if caster_dodge <= 0 { 1.0 } else { caster_dodge as f32 };
     let target = if target_dodge <= 0 { 1.0 } else { target_dodge as f32 };
-    let max = max.max(1) as f32;
+    // the reference divides by the maximum as it is: a maximum of 0 gives an infinite or a NaN chance
+    let max = max as f32;
     let mut lost = 0;
     for _ in 0..value {
         let pts = (left - lost) as f32;
-        let chance = ((pts / max * caster / target * 0.5) as f64 as f32 * 100.0).round();
-        if chance >= draw() as f32 {
+        let x = pts / max * caster / target * 0.5 * 100.0;
+        // Java's Math.round: half up, also below zero (-0.5 is 0); NaN is 0 and an infinity the largest int, which
+        // is what the `as` cast gives
+        let chance = (f64::from(x) + 0.5).floor() as i32;
+        if i64::from(chance) >= draw() {
             lost += 1;
         }
     }
@@ -497,6 +509,46 @@ mod tests {
         assert_eq!(tackle_chance(0, 0), 50);
         assert_eq!(tackle_chance(100, 0), 150);
         assert_eq!(tackle_chance(0, 100), -50);
+    }
+
+    #[test]
+    fn heal_reads_intelligence_as_the_reference_does_after_its_losses() {
+        // the reference's getEffect(126): 100 minus the loss 155 (40) is 60, so 100 * 1.6 = 160, not 200
+        let h = FightStats::default().with(id::INTELLIGENCE, 100).with(155, 40);
+        assert_eq!(heal(100, &h), 160);
+    }
+
+    #[test]
+    fn wisdom_has_no_loss_of_its_own_in_the_reference() {
+        // Stats.getEffect has no case for 124 (wisdom): the number read is the raw one, a loss 156 is not taken off
+        let s = FightStats::default().with(124, 10).with(156, 3);
+        assert_eq!(s.effect(124), 10);
+    }
+
+    #[test]
+    fn damage_multiplier_and_the_target_loss_of_percent_damage_enter_the_factor() {
+        let none = FightStats::default();
+        let t_none = Target { stats: &none, is_character: false };
+        // 100 % per multiplier point: 10 * (100 + 100) / 100 = 20
+        let doubled = FightStats::default().with(id::MULTIPLY_DAMAGE, 1);
+        assert_eq!(damage(10, Element::Neutral, &doubled, true, &t_none), 20);
+        // the target's 186 takes 20 off the factor: 10 * 80 / 100 = 8
+        let loss = FightStats::default().with(id::REMOVE_PERCENT_DAMAGE, 20);
+        let t_loss = Target { stats: &loss, is_character: false };
+        assert_eq!(damage(10, Element::Neutral, &none, true, &t_loss), 8);
+    }
+
+    #[test]
+    fn points_lost_rounds_a_negative_chance_half_up_as_the_reference() {
+        // the second point finds 1 point below zero: chance = -1 / 100 * 0.5 * 100 = -0.5, which Math.round takes to 0,
+        // so a roll of 0 still loses it (Rust's round would take it to -1 and keep it)
+        assert_eq!(points_lost(2, 0, 100, 1, 1, || 0), 2);
+    }
+
+    #[test]
+    fn points_lost_divides_by_a_zero_maximum_as_the_reference() {
+        // 1 point / 0 maximum is infinite in the reference, so it is the largest int: a roll of 60 still loses
+        assert_eq!(points_lost(1, 1, 0, 1, 1, || 60), 1);
     }
 
     #[test]

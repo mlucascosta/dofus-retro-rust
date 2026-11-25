@@ -17,7 +17,7 @@ fn sent(srv: &FakeServer, prefix: &str) -> Vec<String> {
 
 #[test]
 fn talk_answer_and_fail_with_a_reason() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -56,7 +56,7 @@ fn talk_answer_and_fail_with_a_reason() {
     let log = script.log.join("\n");
     assert!(log.contains("ok   Talk { npc: 1 }"), "{log}");
     assert!(log.contains("ok   Answer { question: 1, answer: 1 }"), "{log}");
-    assert!(log.contains("a resposta 9 não está na pergunta 2"), "{log}");
+    assert!(log.contains("answer 9 is not on question 2"), "{log}");
     assert!(log.contains("FALHA"), "{log}");
     assert!(app.unknown.is_empty(), "the fake server speaks only known messages: {:?}", app.unknown);
     let _ = std::fs::remove_dir_all(&pack);
@@ -64,7 +64,7 @@ fn talk_answer_and_fail_with_a_reason() {
 
 #[test]
 fn walk_out_and_win_the_fight_by_clicks() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-luta-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-fight-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -96,8 +96,8 @@ fn walk_out_and_win_the_fight_by_clicks() {
     }
     let log = script.log.join("\n");
     assert_eq!(outcome, Outcome::Finished, "{log}");
-    assert!(log.contains("a luta começou") && log.contains("pronto") && log.contains("feitiço"), "{log}");
-    assert!(log.contains("vitória"), "{log}");
+    assert!(log.contains("the fight started") && log.contains("ready") && log.contains("spell"), "{log}");
+    assert!(log.contains("won"), "{log}");
     assert!(app.game.fight.is_none());
     // after the end the game is created again, and only then the map comes back
     let end_at = app.traffic.iter().position(|l| l.starts_with("< GE")).expect("the end");
@@ -110,7 +110,7 @@ fn walk_out_and_win_the_fight_by_clicks() {
 
 #[test]
 fn fight_again_until_the_bag_holds_enough() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-coleta-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-coleta-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -142,15 +142,15 @@ fn fight_again_until_the_bag_holds_enough() {
     }
     let log = script.log.join("\n");
     assert_eq!(outcome, Outcome::Finished, "{log}");
-    assert_eq!(log.matches("a luta começou").count(), 2, "two fights: {log}");
-    assert!(log.contains(&format!("na bolsa: 1 do item {FIGHT_LOOT}")), "{log}");
+    assert_eq!(log.matches("the fight started").count(), 2, "two fights: {log}");
+    assert!(log.contains(&format!("in the bag: 1 of item {FIGHT_LOOT}")), "{log}");
     assert_eq!(client::script::carried(&app, FIGHT_LOOT), 2);
     let _ = std::fs::remove_dir_all(&pack);
 }
 
 #[test]
 fn a_goal_that_is_not_a_trip_is_not_skipped_when_starting_later() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-retoma-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-retoma-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -192,7 +192,7 @@ fn a_goal_that_is_not_a_trip_is_not_skipped_when_starting_later() {
 
 #[test]
 fn roam_the_maps_until_a_group_of_the_monster_shows() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-ronda-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-ronda-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -224,15 +224,15 @@ fn roam_the_maps_until_a_group_of_the_monster_shows() {
     }
     let log = script.log.join("\n");
     assert_eq!(outcome, Outcome::Finished, "{log}");
-    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
-    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert!(log.contains("no group with the monster 1 here: goes to map 1002"), "{log}");
+    assert_eq!(log.matches("the fight started").count(), 1, "{log}");
     assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
     let _ = std::fs::remove_dir_all(&pack);
 }
 
 #[test]
 fn an_answer_without_a_dialog_is_not_given() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-resposta-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-resposta-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -267,7 +267,7 @@ fn an_answer_without_a_dialog_is_not_given() {
 
 #[test]
 fn hunt_walks_to_the_monster_and_ends_with_the_won_fight() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-caca-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-caca-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -299,15 +299,15 @@ fn hunt_walks_to_the_monster_and_ends_with_the_won_fight() {
     }
     let log = script.log.join("\n");
     assert_eq!(outcome, Outcome::Finished, "{log}");
-    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
-    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert!(log.contains("no group with the monster 1 here: goes to map 1002"), "{log}");
+    assert_eq!(log.matches("the fight started").count(), 1, "{log}");
     assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
     let _ = std::fs::remove_dir_all(&pack);
 }
 
 #[test]
 fn a_click_on_a_group_walks_onto_its_cell() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-grupo-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-grupo-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -350,7 +350,7 @@ fn a_click_on_a_group_walks_onto_its_cell() {
 
 #[test]
 fn a_console_line_goes_once_before_the_hunt() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-console-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-console-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -382,8 +382,8 @@ fn a_console_line_goes_once_before_the_hunt() {
     }
     let log = script.log.join("\n");
     assert_eq!(outcome, Outcome::Finished, "{log}");
-    assert!(log.contains("nenhum grupo com o monstro 1 aqui: vai para o mapa 1002"), "{log}");
-    assert_eq!(log.matches("a luta começou").count(), 1, "{log}");
+    assert!(log.contains("no group with the monster 1 here: goes to map 1002"), "{log}");
+    assert_eq!(log.matches("the fight started").count(), 1, "{log}");
     assert_eq!(client::script::carried(&app, FIGHT_LOOT), 1);
     assert_eq!(app.traffic.iter().filter(|l| *l == "> BASPAWN 1,1,1").count(), 1, "sent once");
     let _ = std::fs::remove_dir_all(&pack);
@@ -413,7 +413,7 @@ fn a_walk_stops_short_of_crossing_another_exit() {
 
 #[test]
 fn harvest_gathers_until_the_bag_holds_the_count() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-colheita-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-colheita-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -445,13 +445,13 @@ fn harvest_gathers_until_the_bag_holds_the_count() {
     assert!(carried(&app, GATHER_REWARD.0) >= GATHER_REWARD.1);
     assert_eq!(sent(&srv, "GA500").len(), 1, "one gathering was enough");
     let log = script.log.join("\n");
-    assert!(log.contains("colhe na casa"), "{log}");
+    assert!(log.contains("gathers on cell"), "{log}");
     let _ = std::fs::remove_dir_all(&pack);
 }
 
 #[test]
 fn equip_wears_the_bag_item_at_the_position() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-equipar-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-equipar-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -488,7 +488,7 @@ fn equip_wears_the_bag_item_at_the_position() {
 
 #[test]
 fn inventory_window_opens_and_the_bag_item_is_worn() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-inventario-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-inventory-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -526,7 +526,7 @@ fn inventory_window_opens_and_the_bag_item_is_worn() {
 
 #[test]
 fn shop_goal_opens_the_npc_shop_and_buys_one_unit() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-loja-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-loja-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -567,7 +567,7 @@ fn shop_goal_opens_the_npc_shop_and_buys_one_unit() {
 
 #[test]
 fn shop_goal_sells_one_unit_and_closes_the_shop() {
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-venda-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-venda-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -612,7 +612,7 @@ fn shop_goal_sells_one_unit_and_closes_the_shop() {
 #[test]
 fn trade_steps_ask_offer_kamas_and_confirm_until_the_trade_is_over() {
     use headless_client::fake_server::{FAKE_POTION_MODEL, NEIGHBOR_KAMAS};
-    let pack = std::env::temp_dir().join(format!("cliente-roteiro-troca-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-script-troca-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -620,7 +620,7 @@ fn trade_steps_ask_offer_kamas_and_confirm_until_the_trade_is_over() {
     let mut app = App::new(Some(rec), format!("127.0.0.1:{}", srv.login_port), Box::new(SilentPlayer::default()));
     app.ui.account = "conta".into();
     app.ui.password = "segredo".into();
-    let goals = client::script::item_script("trocar:Vizinho+oferecer:999:1+kamas:10+pronto").unwrap();
+    let goals = client::script::item_script("trade:Vizinho+offer:999:1+kamas:10+ready").unwrap();
     assert_eq!(goals.len(), 4);
     let mut script = Script::new(goals);
     script.step_limit_ms = 6000;
@@ -660,14 +660,14 @@ fn trade_steps_ask_offer_kamas_and_confirm_until_the_trade_is_over() {
 fn trade_steps_parse_and_refuse_what_they_cannot_mean() {
     use client::script::item_script;
     assert_eq!(
-        item_script("trocar:TrocaB+aceitar+pronto").unwrap(),
+        item_script("trade:TrocaB+accept+ready").unwrap(),
         vec![Goal::Trade { name: "TrocaB".into() }, Goal::AcceptTrade, Goal::TradeReady]
     );
     assert_eq!(
-        item_script("oferecer:1934:1+kamas:50").unwrap(),
+        item_script("offer:1934:1+kamas:50").unwrap(),
         vec![Goal::Offer { model: 1934, quantity: 1 }, Goal::OfferKamas(50)]
     );
-    assert!(item_script("oferecer:1934:0").is_err(), "a zero offer is no offer");
+    assert!(item_script("offer:1934:0").is_err(), "a zero offer is no offer");
     assert!(item_script("kamas:-5").is_err(), "negative kamas are refused");
-    assert!(item_script("trocar:").is_err(), "a trade needs a name");
+    assert!(item_script("trade:").is_err(), "a trade needs a name");
 }

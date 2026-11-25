@@ -42,7 +42,7 @@ fn click_action(app: &mut App, row: usize) {
 
 #[test]
 fn menu_shop_buy_sell_and_leave() {
-    let pack = std::env::temp_dir().join(format!("cliente-loja-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-shop-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

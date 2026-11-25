@@ -21,24 +21,24 @@ pub fn step_name(app: &App) -> String {
     let g = &app.game;
     let mut name = screen;
     if let Some(m) = &g.map {
-        name.push_str(&format!("-mapa{}", m.id));
+        name.push_str(&format!("-map{}", m.id));
     }
     if let Some(d) = &g.dialog {
         match &d.question {
-            Some(q) => name.push_str(&format!("-pergunta{}", q.id)),
-            None => name.push_str("-dialogo"),
+            Some(q) => name.push_str(&format!("-question{}", q.id)),
+            None => name.push_str("-dialog"),
         }
     }
     if g.npc_menu.is_some() {
         name.push_str("-menu");
     }
     if let Some(w) = &app.ui.window {
-        name.push_str(&format!("-janela-{:?}", w.kind).to_lowercase());
+        name.push_str(&format!("-window-{:?}", w.kind).to_lowercase());
     }
     if let Some(f) = &g.fight {
-        name.push_str(&format!("-luta-{:?}", f.phase).to_lowercase());
+        name.push_str(&format!("-fight-{:?}", f.phase).to_lowercase());
         if let Some(c) = f.current {
-            name.push_str(&format!("-vez{c}"));
+            name.push_str(&format!("-turn{c}"));
         }
     }
     name

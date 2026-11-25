@@ -46,7 +46,7 @@ fn sent(srv: &FakeServer, prefix: &str) -> Vec<String> {
 
 #[test]
 fn stats_spells_and_items_through_the_windows() {
-    let pack = std::env::temp_dir().join(format!("cliente-personagem-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-character-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

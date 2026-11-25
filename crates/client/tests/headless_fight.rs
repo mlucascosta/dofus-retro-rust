@@ -36,7 +36,7 @@ fn click_cell(app: &mut App, c: i32) {
 
 #[test]
 fn fight_against_the_group() {
-    let pack = std::env::temp_dir().join(format!("cliente-luta-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-fight-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

@@ -212,7 +212,7 @@ pub struct Script {
     close_asked: bool,
     /// Longest a step may take.
     pub step_limit_ms: u64,
-    /// What happened, one line per event, in Portuguese for the report.
+    /// What happened, one line per event, in English for the report.
     pub log: Vec<String>,
 }
 
@@ -625,17 +625,17 @@ impl Script {
                     if !around.is_empty() {
                         let detour = around[(self.stuck_tries as usize - 4) % around.len()];
                         Self::click_cell(app, detour);
-                        return Some(format!("desvio pela casa {detour} (preso na casa {from})"));
+                        return Some(format!("detour through cell {detour} (stuck on cell {from})"));
                     }
                 }
                 // the client walks the shortest path; if it crosses another exit of the map, the server would stop
                 // the walk there and move the character elsewhere: first a stop on a path that keeps clear of them
                 if let Some(w) = me.and_then(|from| Self::waypoint(app, *map, from, *cell)) {
                     Self::click_cell(app, w);
-                    return Some(format!("escala pela casa {w} para não passar por outra saída"));
+                    return Some(format!("stop at cell {w} so as not to pass another exit"));
                 }
                 Self::click_cell(app, *cell);
-                Some(format!("clique na casa {cell} do mapa {map}"))
+                Some(format!("click on cell {cell} of map {map}"))
             }
             Goal::Talk { npc } => {
                 if app.game.dialog.is_some() || !idle {
@@ -649,7 +649,7 @@ impl Script {
                     .map(|a| a.cell);
                 let cell = found?;
                 Self::click_cell(app, cell);
-                Some(format!("clique no NPC {npc} (casa {cell})"))
+                Some(format!("click on NPC {npc} (cell {cell})"))
             }
             Goal::Answer { question, answer } => {
                 let asked =
@@ -660,9 +660,9 @@ impl Script {
                 // the boxes are the ones of the last frame drawn, as on screen
                 app.frame();
                 let w = app.ui.dialog_boxes.borrow().answers.iter().find(|(a, _)| a == answer).map(|(_, w)| *w);
-                let Some(w) = w else { return Some(format!("a resposta {answer} não está na pergunta {question}")) };
+                let Some(w) = w else { return Some(format!("answer {answer} is not on question {question}")) };
                 app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
-                Some(format!("resposta {answer} à pergunta {question}"))
+                Some(format!("answer {answer} to question {question}"))
             }
             Goal::DialogClosed => None,
             Goal::Friend(name) => {
@@ -690,18 +690,18 @@ impl Script {
                         .min_by_key(|c| me.map_or(0, |m| grid.distance(*c, m)))?
                 };
                 Self::click_cell(app, cell);
-                Some(format!("colhe na casa {cell}"))
+                Some(format!("gathers on cell {cell}"))
             }
             Goal::Equip { model, position } => {
                 let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
                 app.move_item(id, *position);
-                Some(format!("veste o item {id} na posição {position}"))
+                Some(format!("wears the item {id} at position {position}"))
             }
             Goal::Inventory => {
                 app.frame();
                 let (x, y) = app.ui.game_widget_centre(retro_game::ui::Role::OpenInventory)?;
                 app.event(Event::Click { x, y });
-                Some("clica no botão do inventário".into())
+                Some("clicks the inventory button".into())
             }
             Goal::Shop { npc } => {
                 if app.game.shop.is_some() {
@@ -724,13 +724,13 @@ impl Script {
                         .find(|(a, _)| *a == retro_game::dialog::action::BUY_SELL)
                         .map(|(_, w)| *w)?;
                     app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
-                    return Some(format!("escolhe comprar/vender do NPC {npc}"));
+                    return Some(format!("chooses buy/sell of NPC {npc}"));
                 }
                 if !idle {
                     return None;
                 }
                 Self::click_cell(app, cell);
-                Some(format!("clique no NPC {npc} (casa {cell}): abre o menu"))
+                Some(format!("click on NPC {npc} (cell {cell}): opens the menu"))
             }
             Goal::Buy { model } => {
                 // asked once: the answer comes in the bag (judged in `reached`)
@@ -743,7 +743,7 @@ impl Script {
                 }
                 self.bought_base = Some(carried(app, *model));
                 app.buy_one(*model);
-                Some(format!("compra 1 unidade do modelo {model}"))
+                Some(format!("buys 1 unit of model {model}"))
             }
             Goal::Sell { model } => {
                 // asked once: the answer comes in the bag (judged in `reached`)
@@ -753,7 +753,7 @@ impl Script {
                 let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
                 self.sold_base = Some(carried(app, *model));
                 app.sell_one(id);
-                Some(format!("vende 1 unidade do item {id} (modelo {model})"))
+                Some(format!("sells 1 unit of item {id} (model {model})"))
             }
             Goal::Trade { name } => {
                 // asked from the menu of the character; a request already on its way is waited out
@@ -776,10 +776,10 @@ impl Script {
                         .find(|(a, _)| *a == retro_game::dialog::action::PLAYER_TRADE)
                         .map(|(_, w)| *w)?;
                     app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
-                    return Some(format!("escolhe troca com {name}"));
+                    return Some(format!("chooses trade with {name}"));
                 }
                 Self::click_cell(app, cell);
-                Some(format!("clique em {name} (casa {cell}): abre o menu"))
+                Some(format!("click on {name} (cell {cell}): opens the menu"))
             }
             Goal::AcceptTrade => {
                 let asked = app.game.trade.as_ref().is_some_and(|t| !t.open && !t.asked_by_me);
@@ -787,7 +787,7 @@ impl Script {
                     return None;
                 }
                 app.accept_trade();
-                Some("aceita a troca (EA)".into())
+                Some("accepts the trade (EA)".into())
             }
             Goal::Offer { model, quantity } => {
                 let offered = Self::offered_of(app, *model)?;
@@ -796,7 +796,7 @@ impl Script {
                 }
                 let id = app.game.items.values().find(|i| i.model == *model && i.position.is_none())?.id;
                 app.trade_item(id, quantity - offered);
-                Some(format!("põe {} do item {id} na troca", quantity - offered))
+                Some(format!("puts {} of the item {id} in the trade", quantity - offered))
             }
             Goal::OfferKamas(kamas) => {
                 let t = app.game.trade.as_ref().filter(|t| t.open)?;
@@ -804,7 +804,7 @@ impl Script {
                     return None;
                 }
                 app.trade_kamas(*kamas);
-                Some(format!("põe {kamas} kamas na troca"))
+                Some(format!("puts {kamas} kamas in the trade"))
             }
             Goal::TradeReady => {
                 // a mark is a toggle on the server, so it is said only while it is not set (the other side's change
@@ -814,7 +814,7 @@ impl Script {
                     return None;
                 }
                 app.trade_ready();
-                Some("diz que a troca está pronta (EK)".into())
+                Some("says the trade is ready (EK)".into())
             }
             Goal::Close => {
                 if self.close_asked || app.game.shop.is_none() {
@@ -822,14 +822,14 @@ impl Script {
                 }
                 self.close_asked = true;
                 app.leave_exchange();
-                Some("fecha a loja (EV)".into())
+                Some("closes the shop (EV)".into())
             }
             Goal::Leave => {
                 app.game.dialog.as_ref()?;
                 app.frame();
                 let w = app.ui.dialog_boxes.borrow().close?;
                 app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
-                Some("fecha o balão".into())
+                Some("closes the bubble".into())
             }
             Goal::Fight { monster } | Goal::Collect { monster, .. } | Goal::Hunt { monster, .. } => {
                 if app.game.fight.is_some() || !idle {
@@ -868,9 +868,7 @@ impl Script {
                     self.roam_next = i + 1;
                     self.roam_misses += 1;
                     Self::click_cell(app, cell);
-                    return Some(format!(
-                        "nenhum grupo com o monstro {monster} aqui: vai para o mapa {to} (casa {cell})"
-                    ));
+                    return Some(format!("no group with the monster {monster} here: goes to map {to} (cell {cell})"));
                 };
                 let (cell, monsters) = (group.cell, group.name.clone());
                 // standing on the group's cell (where the last fight left the character): a click there is a click
@@ -880,11 +878,11 @@ impl Script {
                     let off = (0..grid.cells.len() as i32)
                         .find(|c| grid.distance(*c, cell) == 1 && grid.walkable(*c, false))?;
                     Self::click_cell(app, off);
-                    return Some(format!("sai da casa do grupo para a casa {off}"));
+                    return Some(format!("leaves the group cell for cell {off}"));
                 }
                 Self::click_cell(app, cell);
                 self.on_target = monsters.split(',').any(|m| m.trim() == monster.to_string());
-                Some(format!("clique no grupo {monsters} (casa {cell}; alvo {monster})"))
+                Some(format!("click on group {monsters} (cell {cell}; target {monster})"))
             }
         }
     }
@@ -943,7 +941,7 @@ impl Script {
                     return None;
                 }
                 app.event(Event::Confirm);
-                Some("pronto".into())
+                Some("ready".into())
             }
             FightPhase::Running if f.my_turn() => {
                 if app.game.own_actor().is_some_and(|a| a.movement.is_some()) {
@@ -982,7 +980,7 @@ impl Script {
                     *self.turn_tries.entry(spell).or_default() += 1;
                     app.game.select_spell(spell);
                     Self::click_cell(app, target);
-                    return Some(format!("feitiço {spell} na casa {target}"));
+                    return Some(format!("spell {spell} on cell {target}"));
                 }
                 let step = f
                     .reachable(grid)
@@ -992,10 +990,10 @@ impl Script {
                     .filter(|c| grid.distance(*c, target) < grid.distance(me.cell, target));
                 if let Some(cell) = step {
                     Self::click_cell(app, cell);
-                    return Some(format!("anda para a casa {cell}"));
+                    return Some(format!("walks to cell {cell}"));
                 }
                 app.event(Event::Confirm);
-                Some("passa a vez".into())
+                Some("passes the turn".into())
             }
             _ => None,
         }
@@ -1016,7 +1014,7 @@ impl Script {
             _ => None,
         });
         if let Some(at) = at.filter(|a| *a > self.at) {
-            self.log.push(format!("     já no mapa {here}: começa no passo {}", at + 1));
+            self.log.push(format!("     already on map {here}: starts at step {}", at + 1));
             self.at = at;
         }
     }
@@ -1036,7 +1034,7 @@ impl Script {
                     self.fight_seen = true;
                     // a fight started: the roam counts again from zero after it
                     self.roam_misses = 0;
-                    self.log.push("     a luta começou".into());
+                    self.log.push("     the fight started".into());
                 }
                 if f.phase == retro_game::fight::FightPhase::Ended && self.fight_won.is_none() {
                     self.fight_won = Some(Self::won(f));
@@ -1048,23 +1046,23 @@ impl Script {
             }
             if self.fight_seen && app.game.fight.is_none() && app.game.own_actor().is_some() {
                 let won = self.fight_won.unwrap_or(false);
-                let result = if won { "vitória" } else { "derrota" };
+                let result = if won { "won" } else { "lost" };
                 let target = !matches!(goal, Goal::Hunt { .. }) || self.on_target;
                 let mark = if target { "ok  " } else { "    " };
-                self.log.push(format!("{mark} luta de {goal:?} em {} ms: {result}", now_ms - started));
+                self.log.push(format!("{mark} fight of {goal:?} in {} ms: {result}", now_ms - started));
                 self.fight_seen = false;
                 self.fight_won = None;
                 self.last_try_ms = None;
                 if !won {
-                    return Outcome::Failed(format!("{goal:?}: derrota"));
+                    return Outcome::Failed(format!("{goal:?}: lost"));
                 }
                 let on_target = std::mem::take(&mut self.on_target);
                 if let Goal::Collect { item, .. } = goal {
                     // one more fight, unless the bag already has enough (checked below)
-                    self.log.push(format!("     na bolsa: {} do item {item}", carried(app, item)));
+                    self.log.push(format!("     in the bag: {} of item {item}", carried(app, item)));
                 } else if matches!(goal, Goal::Hunt { .. }) && !on_target {
                     // a fight that was not with the hunted monster (a group that attacked on the way): go on hunting
-                    self.log.push("     luta sem o monstro caçado: continua".into());
+                    self.log.push("     fight without the hunted monster: goes on".into());
                 } else {
                     self.at += 1;
                     self.started_ms = None;
@@ -1076,7 +1074,7 @@ impl Script {
         let answered = !matches!(goal, Goal::Answer { .. } | Goal::Console(_) | Goal::Friend(_) | Goal::Buy { .. })
             || self.last_try_ms.is_some();
         if answered && self.reached(&goal, app) {
-            self.log.push(format!("ok   {goal:?} em {} ms", now_ms - started));
+            self.log.push(format!("ok   {goal:?} in {} ms", now_ms - started));
             self.at += 1;
             self.started_ms = None;
             self.last_try_ms = None;
@@ -1096,7 +1094,7 @@ impl Script {
             _ => self.step_limit_ms,
         };
         if now_ms >= started + limit {
-            let why = format!("{goal:?} não aconteceu em {limit} ms");
+            let why = format!("{goal:?} did not happen in {limit} ms");
             self.log.push(format!("FALHA {why}"));
             return Outcome::Failed(why);
         }
@@ -1114,12 +1112,12 @@ impl Script {
     }
 }
 
-/// `saida:MAPA:CASA:DESTINO`: a script of one goal, walking to the exit cell CASA of MAPA, which leads to DESTINO (the
+/// `exit:MAP:CELL:DESTINATION`: a script of one goal, walking to the exit cell CELL of MAP, which leads to DESTINATION (the
 /// `--script` of a run that proves one exit of the server; the tutorial keeps its own list).
 pub fn exit_script(spec: &str) -> Result<Vec<Goal>, String> {
-    let bad = || format!("roteiro de saída: use saida:MAPA:CASA:DESTINO ({spec})");
+    let bad = || format!("exit script: use exit:MAP:CELL:DESTINATION ({spec})");
     match spec.split(':').collect::<Vec<_>>().as_slice() {
-        ["saida", map, cell, to] => {
+        ["exit", map, cell, to] => {
             let map = map.parse::<u32>().map_err(|_| bad())?;
             let cell = cell.parse::<i32>().ok().filter(|c| *c >= 0).ok_or_else(bad)?;
             let to = to.parse::<u32>().map_err(|_| bad())?;
@@ -1129,12 +1127,12 @@ pub fn exit_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
-/// `luta:MODELO`: a script of one goal, fighting the group with the monster model MODELO until the fight is over,
+/// `fight:MODEL`: a script of one goal, fighting the group with the monster model MODEL until the fight is over,
 /// won or lost (the `--script` of a run that proves a fight of the server).
 pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
-    let bad = || format!("roteiro de luta: use luta:MODELO ({spec})");
+    let bad = || format!("fight script: use fight:MODEL ({spec})");
     match spec.split(':').collect::<Vec<_>>().as_slice() {
-        ["luta", monster] => {
+        ["fight", monster] => {
             let monster = monster.parse::<u32>().map_err(|_| bad())?;
             Ok(vec![Goal::Fight { monster }])
         }
@@ -1142,33 +1140,33 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
-/// `inventario`, `vestir:MODELO:POSICAO`, `loja:MODELO_NPC`, `comprar:MODELO_ITEM`, `vender:MODELO_ITEM` and `fechar`,
-/// and the trade with another player `trocar:NOME`, `aceitar`, `oferecer:MODELO:QTD`, `kamas:QTD` and `pronto`,
+/// `inventory`, `wear:MODEL:POSITION`, `shop:NPC_MODEL`, `buy:ITEM_MODEL`, `sell:ITEM_MODEL` and `close`,
+/// and the trade with another player `trade:NAME`, `accept`, `offer:MODEL:QTY`, `kamas:QTY` and `ready`,
 /// joined by `+` to run in this order (the `--script` of a run that proves the inventory: open the window, then wear
 /// the item of the model at the position, spec 17 §3; or the shop: open the NPC's shop, buy one unit of an offer,
 /// sell one unit of a bag item and close the shop, spec 41 §4t).
 pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
     let bad = || {
         format!(
-            "roteiro de inventário ou loja: use inventario, vestir:MODELO:POSICAO, loja:MODELO_NPC, comprar:MODELO_ITEM, vender:MODELO_ITEM ou fechar, juntos com + ({spec})"
+            "inventory or shop script: use inventory, wear:MODEL:POSITION, shop:NPC_MODEL, buy:ITEM_MODEL, sell:ITEM_MODEL or close, joined with + ({spec})"
         )
     };
     spec.split('+')
         .map(|part| match part.split(':').collect::<Vec<_>>().as_slice() {
-            ["inventario"] => Ok(Goal::Inventory),
-            ["loja", npc] => Ok(Goal::Shop { npc: npc.parse::<u32>().map_err(|_| bad())? }),
-            ["comprar", model] => Ok(Goal::Buy { model: model.parse::<u32>().map_err(|_| bad())? }),
-            ["vender", model] => Ok(Goal::Sell { model: model.parse::<u32>().map_err(|_| bad())? }),
-            ["fechar"] => Ok(Goal::Close),
-            ["trocar", name] if !name.is_empty() => Ok(Goal::Trade { name: (*name).to_owned() }),
-            ["aceitar"] => Ok(Goal::AcceptTrade),
-            ["oferecer", model, quantity] => {
+            ["inventory"] => Ok(Goal::Inventory),
+            ["shop", npc] => Ok(Goal::Shop { npc: npc.parse::<u32>().map_err(|_| bad())? }),
+            ["buy", model] => Ok(Goal::Buy { model: model.parse::<u32>().map_err(|_| bad())? }),
+            ["sell", model] => Ok(Goal::Sell { model: model.parse::<u32>().map_err(|_| bad())? }),
+            ["close"] => Ok(Goal::Close),
+            ["trade", name] if !name.is_empty() => Ok(Goal::Trade { name: (*name).to_owned() }),
+            ["accept"] => Ok(Goal::AcceptTrade),
+            ["offer", model, quantity] => {
                 let quantity = quantity.parse::<u32>().ok().filter(|q| *q > 0).ok_or_else(bad)?;
                 Ok(Goal::Offer { model: model.parse::<u32>().map_err(|_| bad())?, quantity })
             }
             ["kamas", kamas] => Ok(Goal::OfferKamas(kamas.parse::<i64>().ok().filter(|k| *k >= 0).ok_or_else(bad)?)),
-            ["pronto"] => Ok(Goal::TradeReady),
-            ["vestir", model, position] => {
+            ["ready"] => Ok(Goal::TradeReady),
+            ["wear", model, position] => {
                 let model = model.parse::<u32>().map_err(|_| bad())?;
                 let position = position.parse::<u8>().ok().filter(|p| *p <= 15).ok_or_else(bad)?;
                 Ok(Goal::Equip { model, position })
@@ -1184,49 +1182,49 @@ mod tests {
 
     #[test]
     fn shop_script_opens_the_npc_shop_and_buys_one() {
-        assert_eq!(item_script("loja:2+comprar:100"), Ok(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }]));
-        assert!(item_script("comprar:x").is_err());
+        assert_eq!(item_script("shop:2+buy:100"), Ok(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }]));
+        assert!(item_script("buy:x").is_err());
     }
 
     #[test]
     fn shop_script_sells_one_and_closes() {
         assert_eq!(
-            item_script("loja:2+comprar:100+vender:100+fechar"),
+            item_script("shop:2+buy:100+sell:100+close"),
             Ok(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }, Goal::Sell { model: 100 }, Goal::Close])
         );
-        assert!(item_script("vender:x").is_err());
-        assert!(item_script("fechar:1").is_err());
+        assert!(item_script("sell:x").is_err());
+        assert!(item_script("close:1").is_err());
     }
 
     #[test]
     fn item_script_reads_the_inventory_and_the_wear_steps() {
-        assert_eq!(item_script("inventario"), Ok(vec![Goal::Inventory]));
+        assert_eq!(item_script("inventory"), Ok(vec![Goal::Inventory]));
         assert_eq!(
-            item_script("inventario+vestir:100:6"),
+            item_script("inventory+wear:100:6"),
             Ok(vec![Goal::Inventory, Goal::Equip { model: 100, position: 6 }])
         );
-        assert!(item_script("vestir:100").is_err());
-        assert!(item_script("vestir:100:16").is_err());
-        assert!(item_script("vestir:x:6").is_err());
-        assert!(item_script("inventario:1").is_err());
-        assert!(item_script("luta:490").is_err());
+        assert!(item_script("wear:100").is_err());
+        assert!(item_script("wear:100:16").is_err());
+        assert!(item_script("wear:x:6").is_err());
+        assert!(item_script("inventory:1").is_err());
+        assert!(item_script("fight:490").is_err());
     }
 
     #[test]
     fn fight_script_reads_the_monster_model() {
-        assert_eq!(fight_script("luta:490"), Ok(vec![Goal::Fight { monster: 490 }]));
-        assert!(fight_script("luta:").is_err());
-        assert!(fight_script("luta:490:1").is_err());
-        assert!(fight_script("luta:x").is_err());
-        assert!(fight_script("saida:1001:434:1002").is_err());
+        assert_eq!(fight_script("fight:490"), Ok(vec![Goal::Fight { monster: 490 }]));
+        assert!(fight_script("fight:").is_err());
+        assert!(fight_script("fight:490:1").is_err());
+        assert!(fight_script("fight:x").is_err());
+        assert!(fight_script("exit:1001:434:1002").is_err());
     }
 
     #[test]
     fn exit_script_reads_map_cell_and_destination() {
-        assert_eq!(exit_script("saida:1001:434:1002"), Ok(vec![Goal::Exit { map: 1001, cell: 434, to: 1002 }]));
-        assert!(exit_script("saida:1001:434").is_err());
+        assert_eq!(exit_script("exit:1001:434:1002"), Ok(vec![Goal::Exit { map: 1001, cell: 434, to: 1002 }]));
+        assert!(exit_script("exit:1001:434").is_err());
         assert!(exit_script("andar:1001:434:1002").is_err());
-        assert!(exit_script("saida:1001:-1:1002").is_err());
-        assert!(exit_script("saida:x:434:1002").is_err());
+        assert!(exit_script("exit:1001:-1:1002").is_err());
+        assert!(exit_script("exit:x:434:1002").is_err());
     }
 }

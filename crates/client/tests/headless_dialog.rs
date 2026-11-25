@@ -35,7 +35,7 @@ fn sent(srv: &FakeServer, prefix: &str) -> Vec<String> {
 
 #[test]
 fn talk_to_the_npc_answer_and_leave() {
-    let pack = std::env::temp_dir().join(format!("cliente-dialogo-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-dialog-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

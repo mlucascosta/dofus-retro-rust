@@ -64,6 +64,8 @@ const CHAFER_COUNT: u8 = 4;
 const CHAFER_SALT: u64 = 0xC4AF_E000_0000_0001;
 /// The steps of a Lapino turn: 4, the count `IAHandler.select` gives it (AI 102).
 const LAPINO_STEPS: u8 = 4;
+/// The steps of a clone's turn: 4, the count `IAHandler.select` gives the `Blocker` (spec 44 §81).
+const BLOCKER_STEPS: u8 = 4;
 
 /// The most loop iterations one turn of IA 1 takes. A loop guard of ours, not a rule of the game (spec 44 §29, choice c).
 /// The reference ends a turn by its count and the AP, but a repetition of a cast does not spend a count there: a spell
@@ -3079,7 +3081,11 @@ impl Fight {
         out.push(ServerMessage::ActionStarted(id));
         // a monster whose AI is not one of the ported ones plays the reference's blank AI: it does nothing and its turn
         // ends (`IAHandler.select` gives `Blank` to the AI numbers it does not know; `Blank.apply` ends the turn)
+        // a clone has no monster grade in the reference, so `IAHandler.select` gives it the `Blocker` whatever its AI
+        // number (spec 44 §81)
+        let clone = self.fighters.iter().any(|f| f.id == id && f.clone);
         match ia {
+            _ if clone => self.blocker_turn(grid, id, n, out),
             1 => self.ia1_turn(grid, table, id, n, out),
             2 => self.phased_turn(grid, table, id, n, out, false),
             3 => self.phased_turn(grid, table, id, n, out, true),
@@ -3113,6 +3119,24 @@ impl Fight {
     /// The state of the AI of fighter `id` (the default when it has none).
     fn ia_state_of(&self, id: i64) -> IaState {
         self.fighters.iter().find(|f| f.id == id).map_or_else(IaState::default, |f| f.ia_state)
+    }
+
+    /// The turn of a clone `id` (`Blocker`, spec 44 §81): it walks next to its nearest foe, or round it while it has the
+    /// move points (the count is 4 again each time it walks round), and never casts, as the reference's `getMob()` is
+    /// null for a clone. The phase starts at 0 each turn, as the reference builds a new IA each turn. Ours: no time delays.
+    fn blocker_turn(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
+        let mut count = BLOCKER_STEPS;
+        let mut flag: i32 = 0;
+        while count > 0 {
+            if let Some(foe) = self.nearest_foe(grid, id) {
+                if flag == 0 && !self.move_near(grid, id, foe, n, out) && self.move_autour(grid, id, foe, n, out) {
+                    count = BLOCKER_STEPS;
+                    flag = -1;
+                }
+                flag += 1;
+            }
+            count -= 1;
+        }
     }
 
     /// The turn of the Lapino `id` (IA 102, spec 44 §18): up to [`LAPINO_STEPS`] steps of its state machine. A step that
@@ -5551,6 +5575,47 @@ mod tests {
         assert_eq!(clone.stats, me.stats, "the clone takes the characteristics of its character");
         let at = fight.order.iter().position(|&o| o == 1).unwrap();
         assert_eq!(fight.order.get(at + 1), Some(&id), "right after the character");
+    }
+
+    /// A clone of the character on a free cell three steps from the monster, with the monster as its nearest foe.
+    fn clone_three_steps_from_the_monster(g: &Grid, fight: &mut Fight) -> (i64, i32) {
+        let mon = fight.cell_of(MONSTER);
+        let free = cells()
+            .into_iter()
+            .find(|&c| g.distance(c, mon) == 3 && fight.fighters.iter().all(|f| f.cell != c))
+            .unwrap();
+        let id = fight.clone_hero(1, free).expect("cloned");
+        (id, free)
+    }
+
+    #[test]
+    fn a_clone_walks_next_to_its_nearest_foe_and_never_casts() {
+        // spec 44 §81: the Blocker walks to the foe and stops next to it; a clone has no spell to cast
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let (clone, _) = clone_three_steps_from_the_monster(&g, &mut fight);
+        fight.fighters.iter_mut().find(|f| f.id == clone).unwrap().ia = 1;
+        let out = fight.pass(1, &g, &table);
+        let mon = fight.cell_of(MONSTER);
+        let me = fight.fighters.iter().find(|f| f.id == clone).unwrap();
+        assert_eq!(g.distance(me.cell, mon), 1, "it walked next to the monster");
+        assert_eq!(me.ap, me.max_ap, "no AP spent: it cast nothing");
+        assert!(!format!("{out:?}").contains("kind: 300"), "no cast of the clone");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id == clone)), "its turn ends");
+    }
+
+    #[test]
+    fn a_clone_with_no_move_points_stays_where_it_is_and_its_turn_ends() {
+        // spec 44 §81: no walk to the foe and no walk round it: the count runs out and nothing moves
+        let (g, mut fight) = started();
+        let table = ia_1_table();
+        let (clone, free) = clone_three_steps_from_the_monster(&g, &mut fight);
+        // the move points come back to the maximum at the turn start, so the maximum is the one at zero
+        let me = fight.fighters.iter_mut().find(|f| f.id == clone).unwrap();
+        (me.mp, me.max_mp) = (0, 0);
+        let out = fight.pass(1, &g, &table);
+        assert_eq!(fight.cell_of(clone), free, "no move point, no walk");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id == clone)), "its turn ends");
     }
 
     #[test]

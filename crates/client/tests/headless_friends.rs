@@ -49,7 +49,7 @@ fn menu(app: &mut App, entry: u32) {
 
 #[test]
 fn lists_add_from_the_menu_and_remove() {
-    let pack = std::env::temp_dir().join(format!("cliente-amigos-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-friends-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -105,7 +105,7 @@ fn lists_add_from_the_menu_and_remove() {
 #[test]
 fn invite_to_a_group_kick_and_leave() {
     use retro_game::character::PartyRow;
-    let pack = std::env::temp_dir().join(format!("cliente-grupo-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-group-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -155,7 +155,7 @@ fn invite_to_a_group_kick_and_leave() {
 fn the_guild_lists_invites_kicks_and_is_left() {
     use headless_client::fake_server::{FAKE_GUILD, FAKE_GUILD_MEMBER};
     use retro_game::character::GuildRow;
-    let pack = std::env::temp_dir().join(format!("cliente-guilda-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-guild-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

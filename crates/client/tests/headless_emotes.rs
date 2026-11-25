@@ -35,7 +35,7 @@ fn click(app: &mut App, row: usize, column: u8) {
 
 #[test]
 fn turn_and_do_emotes_from_the_panel() {
-    let pack = std::env::temp_dir().join(format!("cliente-emotes-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-emotes-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -89,7 +89,7 @@ fn the_emote_list_is_a_mask_and_a_walk_ends_an_emote() {
 #[test]
 fn the_world_map_panel_places_the_map() {
     use retro_game::state::CurrentMap;
-    let pack = std::env::temp_dir().join(format!("cliente-mapa-do-mundo-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-world-map-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let rec = Resources::open(&pack, "pt").unwrap();
     // the synthetic world: 1001 at [0, 0], 1002 at [1, 0], 1003 at [2, 0] (another sub-area)

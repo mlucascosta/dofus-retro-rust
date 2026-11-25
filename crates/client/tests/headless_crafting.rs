@@ -56,7 +56,7 @@ fn click_cell(app: &mut App, cell: i32) {
 
 #[test]
 fn a_workbench_makes_the_item_of_the_recipe() {
-    let pack = std::env::temp_dir().join(format!("cliente-criacao-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-creation-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

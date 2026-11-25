@@ -43,7 +43,7 @@ fn click(app: &mut App, column: u8, pick: impl Fn(&BankRow) -> bool) {
 
 #[test]
 fn open_move_kamas_store_take_out_and_leave() {
-    let pack = std::env::temp_dir().join(format!("cliente-banco-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-bank-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

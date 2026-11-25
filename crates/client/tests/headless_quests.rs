@@ -31,7 +31,7 @@ fn rows(app: &App) -> Vec<String> {
 
 #[test]
 fn the_quest_book_lists_and_shows_the_step() {
-    let pack = std::env::temp_dir().join(format!("cliente-missoes-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-quests-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();

@@ -207,3 +207,81 @@ iguais, com `third = 0`. Nada muda de comportamento: nenhum efeito lê `third` a
 1. O gerador (`ferramentas/servidor/the table tool`, fora do repositório) precisa escrever o `v3` na forma de 7
    campos. Até lá, as tabelas atuais têm `third = 0` e os efeitos que leem `v3` (79, 788, 950) saem com esse zero.
 2. Os argumentos `:` (efeito 181) continuam como estão: `min` e `max` guardam o primeiro valor de cada lista.
+## R8-Q — Fórmulas de `formulas.rs` conferidas linha a linha com o GitHub (rodada 8, área q, volta 1 e 2)
+
+Fonte: a referência no GitHub (clone local, commit 038dd96), `common/ e `client/other/,
+`kernel/, `fight/. Pelo que o autor decidiu em 25/11 16:21, o GitHub vale mais que o
+original: onde o que portamos antes divergia, corrigimos pelo GitHub e anotamos aqui. Citação: :linha`.
+
+**1. Conferência, função por função.** "Igual" quer dizer: mesma ordem de contas e mesmas constantes.
+
+| Nossa função (`formulas.rs`) | Método da referência | Resultado |
+|---|---|---|
+| `Element::characteristic`, `resistances`, `player_resistances`, `is_physical` | `calculFinalDommagee`,  a `:420` (cada elemento) | Igual: força 118 (neutro e terra), chance 123 (água), inteligência 126 (fogo), agilidade 119 (ar); resistências 210 a 214 e 240 a 244; PvP 250 a 264; físico 184, mágico 183. |
+| `FightStats::effect` | `Stats.getEffect`,  em diante | Igual nos ids que ela trata, **exceto** o 124 (sabedoria): a referência não tem caso para 124, então `getEffect(124)` é o cru. Nosso mapeamento tinha `124 => perde 156`. Corrigido (volta 1). |
+| `FightStats::get` | `Stats.getEffect` sem caso | Igual (cru). |
+| `damage` / `damage_with_armour` (caminho do feitiço) | `calculFinalDommagee`,  a `:558` | Ver item 2. Igual na ordem: fator de (100 + característica + dano em %), dano fixo (121, mais 142 no físico), redução em % (truncada), depois a armadura (265/105), depois a resistência fixa; tetos de 50% só para personagem; não abaixo de 0. |
+| `armour_owner` | `getArmorResist`,  a `:677` | Igual: 1/452 fogo, 6/453 terra e neutro, 14/454 ar, 18/451 água contam só para o seu elemento e com os números de quem lançou; as outras armaduras valem para todo elemento com os números de quem usa. |
+| `armour` | `getArmorResist`, mesmo trecho | Igual: `valor × (100 + inteligência / 2 + característica / 2) / 100`, divisões truncadas. |
+| `erosion` |  (`removePdvMax(floor(num / 10))`) | Igual: um décimo, truncado, só para personagem (quem chama decide). |
+| `heal` | `calculFinalHealCac`,  a `:171` | **Diferente**: a referência lê a inteligência com `getEffect(126)` (com a perda 155 tirada), e nós líamos o cru. Corrigido (volta 1). O divisor 105 (`isCac`) não entra: todas as chamadas de feitiço passam `false` (, `applyEffect_108`). |
+| `tackle_chance` | `getTacleChance`,  a `:152` | Igual: `300 × (agi tacleador + 25) / (agi + agi + 50) - 100`, divisor 0 vira 1. |
+| `points_lost` | `getPointsLost`,  a `:1309` | **Diferente** em dois pontos (ver item 3). |
+| `spell_cost` | `spellCost`,  a `:805` | Igual: soma de 1 até nível menos 1. |
+| `critical_rate` |  a `:772` (`critStrikeCheck`), não está em  | A conta é igual (`truncado(taxa × 2,9901 / ln(agi + 12))`, agi negativo como 0, mínimo 2). Mas a ordem na referência é: se a taxa for menor que 2, não há crítico **antes** de tirar a bônus de crítico (115); nosso chamador tira antes e testa 0. Anotado, fora da área (ver pendências). |
+
+**2. Dano do feitiço: o que a referência soma e nós não somávamos.** Antes, o fator era `100 + característica + dano em %`.
+A referência faz `(100 + força + dano em % - perda do alvo + multiplicador × 100) / 100`, com:
+- o multiplicador é o efeito 114 do lançador (`STATS_MULTIPLY_DOMMAGE`), e entra como `× 100`;
+- a perda do alvo é o efeito 186 (`STATS_REM_PERDOM`), que sai do fator.
+Corrigido na volta 2, com dois testes que falham na versão anterior.
+
+**3. `points_lost`: duas diferenças.**
+- Arredondamento: a referência faz `Math.round` (metade para cima, com `floor(x + 0,5)`) sobre `pts / max × esquiva
+  de quem lança / esquiva do alvo × 0,5 × 100`. Nós usávamos `f32::round` (metade para longe de zero). Só muda quando
+  o valor é negativo, e isso acontece: com mais pontos tirados do que o alvo tinha, `pts` fica negativo. Corrigido.
+- Divisor 0: a referência divide direto (`pts / 0` vira infinito, e `Math.round` de infinito é o maior inteiro; zero
+  dividido por zero vira 0). Nós trocávamos o máximo 0 por 1. Corrigido para o mesmo que a referência faz.
+
+**4. O que não portamos (pendências desta rodada, não corrigidas aqui).**
+1. Efeito 450 (Folia sanguínea): a referência não tira dano, só resistências. Precisa do id do feitiço, que a
+   assinatura de `damage` não recebe (e os chamadores estão fora da área).
+2. Poções de veneno (feitiços 66, 164, 71, 196, 219, 181, 200): a referência faz outra conta (só a característica do
+   tipo do veneno, sem armadura nem resistência fixa, e o buff 184 do alvo). Precisa do id do feitiço.
+3. Mudança do dano pelo buff 114 (`mulT`, valor do buff): nosso `FightStats` não guarda o valor do buff como dano, só o
+   efeito. Pendente.
+4. Armadilha do alvo (efeitos 225 e 226 do lançador, `isTrapped`): precisa do estado da armadilha. Pendente.
+5. Devolução (efeito 220, `STATS_RETDOM`): a referência tira dano de quem lança. Muta o lançador: fica para o chamador.
+6. Ataque corpo a corpo (`isCaC`): a referência põe a bônus da classe e a maestria da arma. Não portado.
+7. Dano fixo (elemento -1): a referência não aplica resistência nem característica. Nenhum chamador passa esse
+   elemento hoje; sem caminho de dados.
+8. Esquiva da `points_lost`: a referência lê `getTotalStatsLessBuff` (lançador) e `getTotalStats` (alvo) com
+   `getEffect`, que soma sabedoria e tira o `REM_AFLEE`. Nosso chamador passa `stats.get(dodge)` cru. Dado do chamador,
+   fora da área (`fight.rs`). Também o máximo de PA/PM de monstro (`getMob().getPa()`) é do chamador.
+9. Tackle e erosão: quem chama deve passar a agilidade com `effect` e decidir se o alvo é personagem.
+
+**5. Influência da cura (spec 44 §42), o que o dado gerado precisaria. Só leitura, sem código de IA.**
+- Referência: `calculInfluenceHeal` ( a `:1468`) soma `100 × getMiddleJet(SE.getJet())` por efeito
+  e dá 0 se algum efeito não for 108. `getMiddleJet` ( a `:141`) é `(1 + faces) / 2 × des + add`,
+  e dá 0 quando o texto não lê (inclusive `0d0+0`, que dá 0).
+- A cura de verdade usa o mesmo jet: `applyEffect_108` () faz `heal = 1` quando o `args` tem menos
+  de 6 campos, e `getRandomJet(caster, null, jet[5])` quando tem. Ou seja: o jet é o sexto campo (`args[5]`), e sem
+  ele a cura é **1**, não o primeiro valor.
+- Nosso dado: `feiticos.txt` já aceita o sexto campo (`effect,min,max,turns,chance,dice`, `spells.rs:488` a `:515`) e
+  `Dice::parse` lê `<n>d<faces>+<add>`. Para a cura (108) carregar dado, o gerador (fora do repositório,
+  `ferramentas/servidor/the table tool`, que não está nesta máquina, então não pudemos ler o arquivo gerado)
+  precisa escrever, em cada linha de efeito 108, o sexto campo do `args` da referência, no formato `<n>d<faces>+<add>`
+  (`0d0+0` quando não há jet, que vira "sem dado" em `Dice::is_none`). Nada mais muda no formato.
+- Nossa `heal_influence` hoje usa `100 × (min + max) / 2`. Trocar para `100 × middle_jet(e)` (que já existe em
+  `fight.rs`) só faz sentido com esse dado. Sem ele, todas as curas dariam influência 0 e `best_heal` (que exige
+  influência acima de 0) deixaria de curar. Por isso não trocamos aqui, e não tocamos a IA.
+- Diferenças do jet para anotar quando o dado vier: (a) `getMiddleJet` com sinal negativo (`1d5-2`) dá 0 na referência
+  (o `split` por `+` falha), e nosso `Dice::parse` recusa a linha inteira; (b) a referência não trata `jet` ausente (`null`)
+  como 0 (o `split` lança exceção fora do `catch`); (c) a cura de verdade sem jet dá 1, não o `min` que nosso
+  `effect_value` usa para efeito sem dado. (c) é fora da área (`spells.rs` e `fight.rs`), anotado para quem for dono.
+- Outra diferença da cura, fora da área: `applyEffect_108` não cura quando `isCaC` nem quando o feitiço é 441, e só age
+  com `turns <= 0`. Nosso `HEAL_EFFECT` não tem essas regras.
+
+**Testes desta rodada (`formulas.rs`):** ver a lista no commit. Cada teste novo falha na versão anterior: o 124 (efeito
+do cru), a inteligência da cura com perda, o multiplicador 114 e a perda 186 no dano, o arredondamento negativo da
+`points_lost` e o divisor 0.

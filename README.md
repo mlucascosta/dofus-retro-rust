@@ -1,8 +1,6 @@
 # dofus-retro-rust
 
-Reescrita do Dofus Retro 1.39.8 em Rust: **o Dofus Retro completo**, como laboratório de estudo. **Só Dofus**: este
-noutro repositório (decisão do autor, 23/11/2026).
-**Privado. Sem licença: não distribuir.**
+Reescrita do Dofus Retro 1.39.8 em Rust: **o Dofus Retro completo**, como laboratório de estudo. 
 
 ## Idioma (regra do autor, 19/11/2026)
 

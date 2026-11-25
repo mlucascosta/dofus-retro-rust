@@ -32,7 +32,7 @@ fn blocks(game: &GameState) -> u32 {
 
 #[test]
 fn a_click_on_a_tree_gathers_it_once() {
-    let pack = std::env::temp_dir().join(format!("cliente-colheita-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-gathering-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let cfg = WorldConfig { existing: vec![("Quadrado".into(), 1)], stroll: None, ..Default::default() };
     let srv = FakeServer::start(cfg).unwrap();
@@ -100,7 +100,7 @@ fn a_click_on_a_tree_gathers_it_once() {
 
 #[test]
 fn without_the_job_an_object_is_just_an_obstacle() {
-    let pack = std::env::temp_dir().join(format!("cliente-colheita-sem-oficio-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-gathering-no-job-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let rec = Resources::open(&pack, "pt").unwrap();
     let mut game = GameState::new(1);

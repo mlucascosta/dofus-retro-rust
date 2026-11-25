@@ -2146,6 +2146,51 @@ Pendências abertas (todas com a sua seção):
 - Efeito "segurar" e feitiços 1674 e 1675 (§79).
 - Coluna do `per_target` no arquivo cru não conferida (§78).
 - Construtor da `AStarPathFinding` que troca o destino sem casa livre em volta (§76).
+## 81. IA do clone (efeito 180): `Blocker` na referência (agente p, volta 1)
+
+**Achado.** `IAHandler.select` (`fight/ia/) dá `Blocker` (contagem 4) a todo lutador sem modelo de
+monstro (`getMob() == null`) que seja `CloneFighter`, antes de olhar o número de IA. Um clone é um `CloneFighter`
+(`fight/) e `Fighter.getMob()` devolve `null` (`fight/). A classe está em
+`fight/ia/type/invocations/ do clone de GitHub (commit 038dd96).
+
+**O que a referência faz, em palavras nossas.** A IA nasce a cada vez que o turno começa (), então a
+"fase" e a contagem zeram a cada turno. A cada passo:
+- Acha o inimigo vivo mais perto, com invocações (`getNearestEnnemy(..., true)`). Sem inimigo, o passo não muda a fase
+  e só gasta a contagem.
+- Com inimigo, na fase 0: se consegue andar até ficar ao lado dele (`moveNearIfPossible`), passa a fase para 1; senão,
+  se consegue andar em volta dele (`moveautourIfPossible` com resultado acima de 0), a contagem volta a 4 e a fase a -1.
+  Se nenhum dos dois anda, a fase também avança para 1.
+- Nas fases 1, 2 e 3 a IA tenta lançar um feitiço do modelo do monstro. Para o clone, `getMob()` é `null`, então a
+  linha `if(this.fighter.getMob() == null) break;` sai sem lançar nada. O clone nunca lança.
+- Cada passo desconta 1 da contagem; com a contagem em 0 o turno acaba (`AbstractIA.decrementCount`).
+
+Na prática: o clone anda até o inimigo mais perto, ou anda em volta dele enquanto tiver PM e a contagem voltar a 4; sem
+ter o que andar, gasta os 4 passos e termina o turno. Não lança nada.
+
+**O que o porte faz.** O clone (o campo `clone` do lutador, criado por `clone_hero`) joga pelo `blocker_turn`, escolhido
+antes do número de IA em `monster_turn`, como a referência escolhe pela classe do lutador e não pelo número. A IA 0 de
+um monstro comum continua sendo a IA em branco. Não há atraso de tempo (`time`): a nossa convenção, como nas outras IAs.
+
+**Pendências desta volta.**
+- O ramo `else` da referência (quando o lutador não pode jogar: `canPlay()` falso) só põe `stop` e não encerra o turno
+  pela própria IA. No porte o turno do clone sempre acaba no fim dos passos; não há caso de teste para esse ramo.
+- A fase 4 ou mais (depois do `-1` mais os avanços) não tem `case`: nada acontece. O porte copia isso.
+
+## 82. `blocker_turn` portada e testes do clone (agente p, volta 1)
+
+**Feito.** `blocker_turn` em `crates/game-server/src/fight.rs`, chamada por `monster_turn` antes do número de IA para todo
+lutador `clone`. A fase e a contagem começam em 0 e 4 a cada turno. Sem inimigo vivo, o passo só gasta a contagem.
+Nas fases 1 a 3 nada acontece (o clone não tem modelo). Quando anda em volta do inimigo, a contagem volta a 4 e a fase
+vai a -1, como na referência.
+
+**Testes (fight-level).**
+- `a_clone_walks_next_to_its_nearest_foe_and_never_casts`: o clone anda até ficar ao lado do monstro, mesmo com número
+  de IA 1 (o número não importa para o clone), não gasta PA, não lança e termina o turno.
+- `a_clone_with_no_move_points_stays_where_it_is_and_its_turn_ends`: sem PM máximo, não anda e o turno acaba.
+  O PM volta ao máximo no início do turno, então o teste zera o máximo, não só o atual.
+
+**Não coberto ainda.** O caminho "anda em volta do inimigo" (`moveautourIfPossible`) só tem teste de unidade
+(`move_autour_*`), não de turno de clone. Pendência para uma próxima volta.
 
 ## Para a próxima rodada
 

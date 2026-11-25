@@ -43,7 +43,7 @@ fn click_role(app: &mut App, p: Role, line: usize) {
 
 #[test]
 fn log_in_create_play_walk_change_map_and_talk() {
-    let pack = std::env::temp_dir().join(format!("cliente-sem-janela-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-no-window-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let srv =
         FakeServer::start(WorldConfig { stroll: Some(Duration::from_millis(300)), ..Default::default() }).unwrap();
@@ -148,8 +148,8 @@ fn log_in_create_play_walk_change_map_and_talk() {
 #[test]
 fn shot_writes_frames_without_server() {
     let exe = env!("CARGO_BIN_EXE_client");
-    let pack = std::env::temp_dir().join(format!("cliente-quadros-pacote-{}", std::process::id()));
-    let out = std::env::temp_dir().join(format!("cliente-quadros-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("client-frames-pack-{}", std::process::id()));
+    let out = std::env::temp_dir().join(format!("client-frames-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let pack_arg = pack.display().to_string();
     let out_arg = out.display().to_string();
