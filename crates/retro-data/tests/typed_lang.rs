@@ -43,8 +43,8 @@ fn synthetic_kinds() {
 
     let c = breeds(&lang(r#"{"G":{"3":{"sn":"Curto","ln":"Longo","d":"Desc","s":[1,2]}}}"#));
     assert_eq!(c[&3].spells, vec![1, 2]);
-    let i = Items::read(&lang(r#"{"I":{"u":{"10":{"n":"Chapéu","t":16,"g":44,"l":3}},"t":{"16":{"n":"Chapéus"}}}}"#));
-    assert_eq!((i.items[&10].gfx, i.kinds[&16].as_str()), (44, "Chapéus"));
+    let i = Items::read(&lang(r#"{"I":{"u":{"10":{"n":"Hat","t":16,"g":44,"l":3}},"t":{"16":{"n":"Hats"}}}}"#));
+    assert_eq!((i.items[&10].gfx, i.kinds[&16].as_str()), (44, "Hats"));
     let f = spells(&lang(r#"{"S":{"1":{"n":"Golpe","d":"Bate"}}}"#));
     assert_eq!(f[&1].name, "Golpe");
     assert!(f[&1].levels.is_empty());
@@ -79,7 +79,7 @@ fn synthetic_monsters_dialogs_npcs() {
         r#"{"M":{"31":{"n":"Bloco Bravo","g":12,"b":2,"a":-1,"d":false,"k":true,"s":false,
                  "g1":{"l":1,"r":[1,2,3,4,5,6,7]},"g2":{"l":3,"r":[0,0,0,0,0,0,0],"lp":40,"ap":6,"mp":3}},
                  "32":{"g":12}},
-            "MR":{"-1":{"n":"Sem raça","s":"0"},"2":{"n":"Blocos","s":"1"}},"MSR":{"1":{"n":"Formas","s":"1"}}}"#,
+            "MR":{"-1":{"n":"No race","s":"0"},"2":{"n":"Blocks","s":"1"}},"MSR":{"1":{"n":"Shapes","s":"1"}}}"#,
     ));
     assert_eq!(m.ignored, 1, "no name: skipped");
     let b = &m.monsters[&31];
@@ -90,10 +90,10 @@ fn synthetic_monsters_dialogs_npcs() {
     assert_eq!(b.grades[0].life, None);
     assert_eq!(m.races[&-1].parent, Some(0));
     assert_eq!(m.races[&2].parent, Some(1));
-    assert_eq!(m.super_races[&1].name, "Formas");
+    assert_eq!(m.super_races[&1].name, "Shapes");
 
-    let d = Dialogs::read(&lang(r#"{"D":{"q":{"5":"Quer um bloco?"},"a":{"7":"Sim","8":"Não"}}}"#));
-    assert_eq!((d.questions[&5].as_str(), d.answers.len()), ("Quer um bloco?", 2));
+    let d = Dialogs::read(&lang(r#"{"D":{"q":{"5":"Want a block?"},"a":{"7":"Yes","8":"No"}}}"#));
+    assert_eq!((d.questions[&5].as_str(), d.answers.len()), ("Want a block?", 2));
     let n = Npcs::read(&lang(
         r#"{"N":{"d":{"4":{"n":"Vendedor de Blocos","a":[1,3]},"5":{"n":"Mudo"}},"a":{"1":"Comprar","3":"Falar"}}}"#,
     ));

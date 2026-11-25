@@ -176,7 +176,7 @@ mod tests {
     fn config() -> Config {
         Config {
             version: CLIENT_VERSION.into(),
-            accounts: Accounts::parse("conta:senha:Apelido").unwrap(),
+            accounts: Accounts::parse("conta:password:Nick").unwrap(),
             servers: vec![ServerEntry::parse("601@127.0.0.1:5555").unwrap()],
         }
     }
@@ -218,13 +218,13 @@ mod tests {
     #[test]
     fn right_password_is_accepted_with_the_server_list() {
         let mut h = Harness::new();
-        h.login_with("conta", "senha");
+        h.login_with("conta", "password");
         let reply = h.say("Af");
         assert!(!reply.close);
         assert_eq!(
             reply.messages,
             vec![
-                ServerMessage::Nickname("Apelido".into()),
+                ServerMessage::Nickname("Nick".into()),
                 ServerMessage::Community(0),
                 ServerMessage::ServerStatuses(vec![ServerStatus {
                     id: ServerId(601),
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn server_list_then_choice_gives_address_and_ticket() {
         let mut h = Harness::new();
-        h.login_with("conta", "senha");
+        h.login_with("conta", "password");
         h.say("Af");
         assert_eq!(
             h.say("Ax").messages,
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn wrong_password_is_refused_on_queue_and_closes() {
         let mut h = Harness::new();
-        h.login_with("conta", "errada");
+        h.login_with("conta", "wrong");
         assert_eq!(
             h.say("Af"),
             Reply { messages: vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }], close: true }
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn unknown_account_is_refused_like_a_wrong_password() {
         let mut h = Harness::new();
-        h.login_with("outro", "senha");
+        h.login_with("other", "password");
         assert_eq!(h.say("Af").messages, vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }]);
     }
 
@@ -275,7 +275,7 @@ mod tests {
     fn other_version_is_refused_with_v() {
         let mut h = Harness::new();
         h.say("1.0.0");
-        let enc = cipher::encrypt_password("senha", KEY).unwrap();
+        let enc = cipher::encrypt_password("password", KEY).unwrap();
         h.say("conta");
         h.say(&enc);
         assert_eq!(
@@ -298,7 +298,7 @@ mod tests {
         h.say(CLIENT_VERSION);
         h.say("conta");
         assert_eq!(h.say("AX601").messages, vec![ServerMessage::ServerRefused("r".into())]);
-        h.say(&cipher::encrypt_password("senha", KEY).unwrap());
+        h.say(&cipher::encrypt_password("password", KEY).unwrap());
         h.say("Af");
         let reply = h.say("AX999");
         assert_eq!(reply.messages, vec![ServerMessage::ServerRefused("r".into())]);
@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn unexpected_lines_get_no_answer() {
         let mut h = Harness::new();
-        h.login_with("conta", "senha");
+        h.login_with("conta", "password");
         h.say("Af");
         assert_eq!(h.say("ZZ"), Reply::default());
         assert_eq!(h.say("GI"), Reply::default());

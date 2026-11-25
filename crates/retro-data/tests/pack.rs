@@ -16,7 +16,7 @@ fn pack_index() {
     let root = std::env::temp_dir().join(format!("retro-pacote-{}", std::process::id()));
     std::fs::create_dir_all(root.join("figuras/1")).unwrap();
     std::fs::create_dir_all(root.join("sons/musicas")).unwrap();
-    std::fs::write(root.join("sons/musicas/2.mp3"), b"sintetico").unwrap();
+    std::fs::write(root.join("sons/musicas/2.mp3"), b"synthetic").unwrap();
     std::fs::write(root.join("pacote.json"), INDEX).unwrap();
     let p = DataPack::open(&root).unwrap();
     assert_eq!((p.game_version.as_str(), p.resources.len()), ("1.39.8", 4));
@@ -35,7 +35,7 @@ fn pack_index() {
 #[test]
 fn invalid_index() {
     let r = std::path::Path::new("/nao/existe");
-    assert!(DataPack::read_index(r, r#"{"formato": "outro", "recursos": []}"#).is_err());
+    assert!(DataPack::read_index(r, r#"{"formato": "other", "recursos": []}"#).is_err());
     let outside = r#"{"formato": "pacote-1", "recursos": [{"id": "x", "tipo": "item", "caminho": "../fora.png"}]}"#;
     assert!(DataPack::read_index(r, outside).is_err());
     let rep = r#"{"formato": "pacote-1", "recursos": [{"id": "x", "caminho": "a"}, {"id": "x", "caminho": "b"}]}"#;

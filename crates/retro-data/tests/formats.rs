@@ -93,7 +93,7 @@ fn sheet_json(extra_anim: &str) -> String {
         "animacoes":[
           {{"nome":"walkR_Front","acao":"walk","direcao":"R","camada":"frente","largura":4,"altura":4,
             "ancora":[2,4],"ancora_conferida":true,"quadros":[[0,0,0],[0,4,0],[0,8,0]],
-            "eventos":[{{"quadro":1,"tipo":"som","nome":"passo","som":"efeito_sonoro/7"}},{{"quadro":2,"tipo":"fim"}}],
+            "eventos":[{{"quadro":1,"tipo":"som","nome":"step","som":"efeito_sonoro/7"}},{{"quadro":2,"tipo":"fim"}}],
             "encaixes":{{"2:R":[[1.5,2,1,0,0,1],null,[2.5,2,1,0,0,1]]}}}},
           {{"nome":"12","acao":"12","direcao":"","largura":4,"altura":4,"ancora":[2,3],"ancora_conferida":true,
             "quadros":[[0,12,4]],"aleatorio":true,"numero":12{extra_anim}}}
@@ -125,7 +125,7 @@ fn sheet_2_reads_frames_events_attachments_and_slots() {
     assert_eq!(a.frames.len(), 3);
     assert_eq!(a.events[1].event, Event::End);
     let sounds: Vec<_> = FrameSheet::sounds(a).collect();
-    assert_eq!(sounds, vec![(1, "passo", Some("efeito_sonoro/7"))]);
+    assert_eq!(sounds, vec![(1, "step", Some("efeito_sonoro/7"))]);
     let enc = &a.attachments["2:R"];
     assert!(enc[1].is_none() && enc[2].unwrap().x == 2.5);
     let (base, mask) = f.page(0).unwrap();
@@ -183,17 +183,17 @@ fn mp3_frames_and_duration() {
 #[test]
 fn sound_index_and_map_track() {
     let t = r#"{"formato":"sons-1","sons":[
-      {"id":"musica/32","tipo":"musica","numero":32,"nome":"tema.mp3","arquivo":"sons/musicas/tema.mp3","laco":true,"volume":80,"deslocamento":0,"duracao_ms":1000},
+      {"id":"musica/32","tipo":"musica","numero":32,"nome":"theme.mp3","arquivo":"sons/musicas/theme.mp3","laco":true,"volume":80,"deslocamento":0,"duracao_ms":1000},
       {"id":"efeito_sonoro/7","tipo":"efeito_sonoro","numero":7,"nome":"fx.mp3","arquivo":"sons/efeitos/fx.mp3","laco":false,"volume":100},
-      {"id":"efeito_sonoro/nome/Bicho_Grito","tipo":"efeito_sonoro","numero":null,"nome":"Bicho_Grito","arquivo":"sons/efeitos/Bicho_Grito.mp3"}],
-      "nomes":{"luta_planicie":"musica/32","passo":"efeito_sonoro/7","bicho_grito":"efeito_sonoro/nome/Bicho_Grito"},
+      {"id":"efeito_sonoro/nome/Critter_Scream","tipo":"efeito_sonoro","numero":null,"nome":"Critter_Scream","arquivo":"sons/efeitos/Critter_Scream.mp3"}],
+      "nomes":{"fight_plain":"musica/32","step":"efeito_sonoro/7","critter_scream":"efeito_sonoro/nome/Critter_Scream"},
       "ambientes":[{"numero":3,"fundo":["efeito_sonoro/7"],"esporadicos":[],"intervalo_min_s":15,"intervalo_max_s":30}]}"#;
     let i = SoundIndex::read(t).unwrap();
     assert_eq!(i.music(32).unwrap().volume, 80);
     assert!(i.music(32).unwrap().looped);
     assert_eq!(i.effect(7).unwrap().kind, SoundKind::Effect);
-    assert_eq!(i.by_name("BICHO_GRITO").unwrap().number, None);
-    assert_eq!(i.by_name("Passo").unwrap().id, "efeito_sonoro/7");
+    assert_eq!(i.by_name("CRITTER_SCREAM").unwrap().number, None);
+    assert_eq!(i.by_name("Step").unwrap().id, "efeito_sonoro/7");
     assert_eq!(i.ambience(3).unwrap().interval_s, (15.0, 30.0));
     assert!(SoundIndex::read(&t.replace("sons/efeitos/fx.mp3", "../fx.mp3")).is_err());
     assert!(SoundIndex::read(&t.replace("sons-1", "sons-9")).is_err());
@@ -373,10 +373,10 @@ fn pack_with_families_failures_and_completeness() {
     let root = folder("completude");
     let t = r#"{"formato":"pacote-1","versao_do_jogo":"1.39.8","gerado_em":"","recursos":[
       {"id":"figura/1","tipo":"figura","caminho":"figuras/1","origem":"clips/sprites/1.swf","familia":"figuras","estado":"convertido"},
-      {"id":"figura/2","tipo":"figura","caminho":"figuras/2","origem":"clips/sprites/2.swf","familia":"figuras","estado":"falhou","motivo":"sem quadros"},
+      {"id":"figura/2","tipo":"figura","caminho":"figuras/2","origem":"clips/sprites/2.swf","familia":"figuras","estado":"falhou","motivo":"no frames"},
       {"id":"item/1/2","tipo":"item","caminho":"itens/1/2","origem":"clips/items/1/2.swf","familia":"itens","estado":"pendente"}]}"#;
     let p = DataPack::read_index(&root, t).unwrap();
-    assert_eq!(p.resource("figura/2").unwrap().state, State::Failed("sem quadros".into()));
+    assert_eq!(p.resource("figura/2").unwrap().state, State::Failed("no frames".into()));
     assert_eq!(p.pending().count(), 2);
     let c = p.completeness();
     assert_eq!(c.len(), FAMILIES.len());

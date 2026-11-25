@@ -76,7 +76,7 @@ fn maps_become_plain_text() {
 fn index_covers_every_swf_and_sound() {
     use retro_data::pack::{DataPack, ResourceKind, State};
     let root = folder("indice");
-    let client = root.join("cliente");
+    let client = root.join("client");
     for rel in
         ["loader.swf", "data/maps/5_0101X.swf", "clips/sprites/10.swf", "clips/items/16/300.swf", "audio/musics.swf"]
     {
@@ -84,7 +84,7 @@ fn index_covers_every_swf_and_sound() {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, b"FWS").unwrap();
     }
-    let pack = root.join("pacote");
+    let pack = root.join("pack");
     std::fs::create_dir_all(pack.join("figuras/10")).unwrap();
     std::fs::write(pack.join("figuras/10/folha.json"), "{}").unwrap();
     std::fs::create_dir_all(pack.join("idioma")).unwrap();
@@ -140,7 +140,7 @@ fn docs_become_json_and_failures_enter_index() {
     use retro_data::swf::writer::{build_swf, Code};
     use retro_data::swf::TAG_DO_ACTION;
     let root = folder("documentos");
-    let client = root.join("cliente");
+    let client = root.join("client");
     std::fs::create_dir_all(client.join("data/docs")).unwrap();
     std::fs::create_dir_all(client.join("data/tutorials")).unwrap();
     std::fs::create_dir_all(client.join("clips/items/1")).unwrap();
@@ -151,7 +151,7 @@ fn docs_become_json_and_failures_enter_index() {
     c.text("this").read_variable().text("mapID").int(7).write_member();
     std::fs::write(client.join("data/tutorials/1_0.swf"), build_swf(6, false, &[(TAG_DO_ACTION, c.end())])).unwrap();
     std::fs::write(client.join("clips/items/1/2.swf"), b"FWS").unwrap();
-    let pack = root.join("pacote");
+    let pack = root.join("pack");
     let r = converter::convert_docs(&client, &pack).unwrap();
     assert_eq!((r.converted, r.missing.len()), (2, 0));
     let doc = std::fs::read_to_string(pack.join("documentos/xx_1_0.json")).unwrap();
@@ -161,13 +161,13 @@ fn docs_become_json_and_failures_enter_index() {
     std::fs::create_dir_all(pack.join("_conversao")).unwrap();
     std::fs::write(
         pack.join("_conversao/itens.jsonl"),
-        "{\"id\": \"item/1/2\", \"estado\": \"falhou\", \"motivo\": \"sem quadros\"}\n",
+        "{\"id\": \"item/1/2\", \"estado\": \"falhou\", \"motivo\": \"no frames\"}\n",
     )
     .unwrap();
     converter::build_index(&client, &pack, "xx").unwrap();
     let p = retro_data::pack::DataPack::open(&pack).unwrap();
     assert_eq!(p.resource("tutorial/1_0").unwrap().state, retro_data::pack::State::Converted);
-    assert_eq!(p.resource("item/1/2").unwrap().state, retro_data::pack::State::Failed("sem quadros".into()));
+    assert_eq!(p.resource("item/1/2").unwrap().state, retro_data::pack::State::Failed("no frames".into()));
     let table = converter::completeness_table(&pack).unwrap();
     assert!(table.lines().any(|l| l.starts_with("documentos") && l.contains(" 1 ")), "{table}");
     assert!(table.lines().any(|l| l.starts_with("itens") && l.contains(" 1 ")), "{table}");

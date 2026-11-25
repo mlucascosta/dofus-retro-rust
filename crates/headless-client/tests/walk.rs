@@ -26,7 +26,7 @@ fn options(port: u16, pack: &std::path::Path, targets: Vec<StepTarget>) -> Optio
 
 #[test]
 fn walks_changes_map_and_returns() {
-    let pack = std::env::temp_dir().join(format!("sem-tela-andar-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("no-screen-walk-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let srv = FakeServer::start(WorldConfig { stroll: None, ..Default::default() }).unwrap();
     let maps = synthetic::maps();
@@ -50,7 +50,7 @@ fn walks_changes_map_and_returns() {
 
 #[test]
 fn straight_step_like_probe_and_refusal() {
-    let pack = std::env::temp_dir().join(format!("sem-tela-reto-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("no-screen-straight-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let srv = FakeServer::start(WorldConfig { stroll: None, ..Default::default() }).unwrap();
     let m = &synthetic::maps()[0];
@@ -72,7 +72,7 @@ fn straight_step_like_probe_and_refusal() {
 
 #[test]
 fn walks_to_the_monster_group_and_fights() {
-    let pack = std::env::temp_dir().join(format!("sem-tela-luta-{}", std::process::id()));
+    let pack = std::env::temp_dir().join(format!("no-screen-fight-{}", std::process::id()));
     synthetic::write_pack(&pack).unwrap();
     let srv = FakeServer::start(WorldConfig { stroll: None, ..Default::default() }).unwrap();
     let maps = synthetic::maps();

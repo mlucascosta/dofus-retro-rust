@@ -81,8 +81,8 @@ mod tests {
 
     #[test]
     fn accounts_skip_blank_and_comment_lines() {
-        let a = Accounts::parse("# comment\n\nconta:senha:Apelido\n  outra:x:Outro \n").unwrap();
-        assert_eq!(a.get("conta").unwrap().nickname, "Apelido");
+        let a = Accounts::parse("# comment\n\nconta:password:Nick\n  outra:x:Other \n").unwrap();
+        assert_eq!(a.get("conta").unwrap().nickname, "Nick");
         assert_eq!(a.get("outra").unwrap().password, "x");
         assert!(a.get("nao").is_none());
     }

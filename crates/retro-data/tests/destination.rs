@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 #[test]
 fn lang_round_trip_in_json() {
     let mut item = BTreeMap::new();
-    item.insert("n".to_owned(), AvmValue::Text("Nome sintético".into()));
+    item.insert("n".to_owned(), AvmValue::Text("Synthetic name".into()));
     item.insert("l".to_owned(), AvmValue::List(vec![AvmValue::Int(1), AvmValue::Number(2.5), AvmValue::Bool(false)]));
     let mut q = BTreeMap::new();
     q.insert("7".to_owned(), AvmValue::Object(item));
@@ -45,7 +45,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     v
 }
 
-const SHEET: &str = r#"{"figura": "sintetica.swf", "zoom": 2, "quadros_por_segundo": 24,
+const SHEET: &str = r#"{"figura": "synthetic.swf", "zoom": 2, "quadros_por_segundo": 24,
  "casas_de_cor": {"1": 3, "2": 1},
  "chaves_da_mascara": {"1": [255, 0, 0], "2": [0, 255, 0], "3": [0, 0, 255]},
  "animacoes": [

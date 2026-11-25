@@ -9,7 +9,7 @@ fn own_names_go_over_the_lang_ones() {
     let mut g = GameLang::default();
     g.items
         .items
-        .insert(7, Item { id: 7, name: "Lã de Bicho".into(), kind: 1, gfx: 1, level: 1, description: String::new() });
+        .insert(7, Item { id: 7, name: "Critter Wool".into(), kind: 1, gfx: 1, level: 1, description: String::new() });
     g.items.kinds.insert(9, "Ring".into());
     g.jobs.insert(2, "Lumberjack".into());
     g.monsters.monsters.insert(
@@ -26,14 +26,14 @@ fn own_names_go_over_the_lang_ones() {
     );
     let n = g.apply_translation(&json!({
         "formato": "traducao-1",
-        "itens": {"7": "Lã de Carneirinho", "99": "não existe"},
+        "itens": {"7": "Lamb Wool", "99": "does not exist"},
         "tipos": {"9": "Anel"},
         "profissoes": {"2": "Lenhador"},
-        "monstros": {"3": "Papatudo"}
+        "monstros": {"3": "Gobbler"}
     }));
     assert_eq!(n, 4);
-    assert_eq!(g.monsters.monsters[&3].name, "Papatudo");
-    assert_eq!(g.items.items[&7].name, "Lã de Carneirinho");
+    assert_eq!(g.monsters.monsters[&3].name, "Gobbler");
+    assert_eq!(g.items.items[&7].name, "Lamb Wool");
     assert_eq!(g.items.kinds[&9], "Anel");
     assert_eq!(g.jobs[&2], "Lenhador");
     assert!(!g.items.items.contains_key(&99));
@@ -47,7 +47,7 @@ fn the_file_in_the_pack_is_read_when_present() {
     std::fs::write(p.join("idioma/traducao_pt.json"), r#"{"itens": {"1": "x"}}"#).unwrap();
     let g = GameLang::open(&p, "pt").unwrap();
     assert!(g.items.items.is_empty());
-    std::fs::write(p.join("idioma/traducao_pt.json"), "não é json").unwrap();
+    std::fs::write(p.join("idioma/traducao_pt.json"), "not json").unwrap();
     assert!(GameLang::open(&p, "pt").is_err());
     let _ = std::fs::remove_dir_all(&p);
 }

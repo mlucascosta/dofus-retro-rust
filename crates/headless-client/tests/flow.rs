@@ -71,7 +71,7 @@ fn refused_creation_becomes_error() {
 }
 
 fn temp_folder(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("cliente-sem-tela-{name}-{}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("client-no-screen-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(p.join("data/maps")).unwrap();
     p
@@ -104,7 +104,7 @@ fn write_map(folder: &std::path::Path, cfg: &Config) {
 #[test]
 fn decrypts_map_file_with_received_key() {
     let cfg = Config::default();
-    let folder = temp_folder("mapa");
+    let folder = temp_folder("map");
     write_map(&folder, &cfg);
     let srv = FakeServer::start(cfg.clone());
     let mut o = options(srv.login_port, &cfg);
