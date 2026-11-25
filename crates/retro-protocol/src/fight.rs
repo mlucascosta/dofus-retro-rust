@@ -392,6 +392,128 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
     Ok(FightEnd { duration_ms, me, kind, entries })
 }
 
+/// The fighter line of a character in a fight: the reference's `PlayerFighter.getGMPacketParts` inside
+/// `Fighter.getGmPacket` (spec 43, R7-J1). Fields are in the order the reference writes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeroLine {
+    pub cell: i32,
+    pub id: i64,
+    pub name: String,
+    pub class: i32,
+    pub figure: i32,
+    pub size: i32,
+    pub sex: i32,
+    pub level: i32,
+    pub alignment: i32,
+    pub grade: i32,
+    /// Whether the wings are shown; the grade is written only then (0 otherwise).
+    pub show_wings: bool,
+    /// Dishonour is written as a fifth faction part `1`, only when the wings are shown and there is dishonour.
+    pub dishonoured: bool,
+    /// The three colours; `None` is written as `-1`.
+    pub colors: [Option<u32>; 3],
+    /// The equipment text (`getGMStuffString`); not read yet, written as it is given.
+    pub stuff: String,
+    pub life: i64,
+    /// Characteristics by effect 111, 128, 214, 210, 213, 211, 212, 160, 161, in that order (the reference's order).
+    pub stats: [i64; 9],
+    pub team: u8,
+    /// The mount colours, already encoded, when the character rides a mount.
+    pub mount: Option<String>,
+}
+
+/// `[GM|]<prefix><cell>;1;0;<id>;<name>;...;<team>[;<mount>]`: a character's fighter line, with the prefix `+` (added)
+/// or `~` (updated) and `GM|` only when `with_gm` is set (the reference's `Fighter.getGmPacket`).
+pub fn write_hero_line(line: &HeroLine, prefix: char, with_gm: bool) -> String {
+    let color = |c: &Option<u32>| c.map_or("-1".to_owned(), |v| format!("{v:x}"));
+    let mut faction = vec![
+        line.alignment.to_string(),
+        "0".to_owned(),
+        if line.show_wings { line.grade.to_string() } else { "0".to_owned() },
+        (line.level as i64 + line.id).to_string(),
+    ];
+    if line.show_wings && line.dishonoured {
+        faction.push("1".to_owned());
+    }
+    let mut fields = vec![
+        format!("{}{}{}", if with_gm { "GM|" } else { "" }, prefix, line.cell),
+        "1".to_owned(),
+        "0".to_owned(),
+        line.id.to_string(),
+        line.name.clone(),
+        line.class.to_string(),
+        format!("{}^{}", line.figure, line.size),
+        line.sex.to_string(),
+        line.level.to_string(),
+        faction.join(","),
+        color(&line.colors[0]),
+        color(&line.colors[1]),
+        color(&line.colors[2]),
+        line.stuff.clone(),
+        line.life.to_string(),
+    ];
+    fields.extend(line.stats.iter().map(i64::to_string));
+    fields.push(line.team.to_string());
+    if let Some(mount) = &line.mount {
+        fields.push(mount.clone());
+    }
+    fields.join(";")
+}
+
+/// Reads a fighter line written by `write_hero_line`, returning its prefix with it. Fails on a missing field.
+pub fn read_hero_line(t: &str) -> Result<(char, HeroLine), ProtocolError> {
+    let body = t.strip_prefix("GM|").unwrap_or(t);
+    let f: Vec<&str> = body.split(';').collect();
+    if f.len() < 25 {
+        return Err(ProtocolError::malformed(t, "a character fighter line needs 25 fields"));
+    }
+    let mut head = f[0].chars();
+    let prefix = head.next().ok_or_else(|| ProtocolError::malformed(t, "no prefix"))?;
+    let cell: i32 = num(t, head.as_str(), "cell")?;
+    let level: i32 = num(t, f[8], "level")?;
+    let id: i64 = num(t, f[3], "id")?;
+    let faction: Vec<&str> = f[9].split(',').collect();
+    if faction.len() < 4 {
+        return Err(ProtocolError::malformed(t, "the faction part needs four values"));
+    }
+    let (figure, size) = f[6].split_once('^').ok_or_else(|| ProtocolError::malformed(t, "figure and size need a ^"))?;
+    let color = |s: &str| -> Result<Option<u32>, ProtocolError> {
+        if s == "-1" {
+            Ok(None)
+        } else {
+            u32::from_str_radix(s, 16)
+                .map(Some)
+                .map_err(|_| ProtocolError::malformed(t, format!("colour is not hexadecimal: {s:?}")))
+        }
+    };
+    let mut stats = [0i64; 9];
+    for (i, slot) in stats.iter_mut().enumerate() {
+        *slot = num(t, f[15 + i], "characteristic")?;
+    }
+    let show_wings = faction[2] != "0";
+    let line = HeroLine {
+        cell,
+        id,
+        name: f[4].to_owned(),
+        class: num(t, f[5], "class")?,
+        figure: num(t, figure, "figure")?,
+        size: num(t, size, "size")?,
+        sex: num(t, f[7], "sex")?,
+        level,
+        alignment: num(t, faction[0], "alignment")?,
+        grade: num(t, faction[2], "grade")?,
+        show_wings,
+        dishonoured: show_wings && faction.len() > 4,
+        colors: [color(f[10])?, color(f[11])?, color(f[12])?],
+        stuff: f[13].to_owned(),
+        life: num(t, f[14], "life")?,
+        stats,
+        team: num(t, f[24], "team")?,
+        mount: (f.len() > 25).then(|| f[25..].join(";")),
+    };
+    Ok((prefix, line))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,5 +564,75 @@ mod tests {
         }
         let (kind, fields) = FightAction::Buff { effect: 126, caster: 1, target: 2, value: 40, turns: 4 }.write();
         assert_eq!((kind, fields.join(";")), (126, "1;2,40,4".to_string()));
+    }
+
+    fn sample_hero_line() -> HeroLine {
+        HeroLine {
+            cell: 300,
+            id: 42,
+            name: "Alfa".to_owned(),
+            class: 3,
+            figure: 2,
+            size: 100,
+            sex: 1,
+            level: 7,
+            alignment: 1,
+            grade: 4,
+            show_wings: true,
+            dishonoured: true,
+            colors: [Some(0xff00), None, Some(0x1a2b)],
+            stuff: "2c4,1d3".to_owned(),
+            life: 58,
+            stats: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            team: 0,
+            mount: None,
+        }
+    }
+
+    #[test]
+    fn a_character_line_round_trips_with_and_without_the_gm_prefix() {
+        for (prefix, with_gm) in [('+', true), ('+', false), ('~', true)] {
+            let text = write_hero_line(&sample_hero_line(), prefix, with_gm);
+            assert_eq!(read_hero_line(&text), Ok((prefix, sample_hero_line())));
+        }
+    }
+
+    #[test]
+    fn a_character_line_is_written_in_the_reference_order() {
+        let text = write_hero_line(&sample_hero_line(), '+', true);
+        assert_eq!(text, "GM|+300;1;0;42;Alfa;3;2^100;1;7;1,0,4,49,1;ff00;-1;1a2b;2c4,1d3;58;1;2;3;4;5;6;7;8;9;0");
+    }
+
+    #[test]
+    fn wings_and_dishonour_follow_the_reference_faction_rules() {
+        let mut hidden = sample_hero_line();
+        hidden.show_wings = false;
+        hidden.grade = 0;
+        hidden.dishonoured = false;
+        let text = write_hero_line(&hidden, '+', false);
+        // Grade and the dishonour part are 0 and absent while the wings are hidden.
+        assert_eq!(text.split(';').nth(9), Some("1,0,0,49"));
+        let back = read_hero_line(&text).map(|(_, l)| l);
+        assert_eq!(back, Ok(hidden));
+
+        let mut dishonour_without_wings = sample_hero_line();
+        dishonour_without_wings.show_wings = false;
+        dishonour_without_wings.dishonoured = true;
+        let text = write_hero_line(&dishonour_without_wings, '+', false);
+        assert_eq!(text.split(';').nth(9), Some("1,0,0,49"));
+    }
+
+    #[test]
+    fn a_mount_colour_is_the_last_field_and_is_kept() {
+        let mut mounted = sample_hero_line();
+        mounted.mount = Some("3f;ab;-1".to_owned());
+        let text = write_hero_line(&mounted, '+', false);
+        assert!(text.ends_with(";0;3f;ab;-1"));
+        assert_eq!(read_hero_line(&text).map(|(_, l)| l), Ok(mounted));
+    }
+
+    #[test]
+    fn a_short_character_line_is_refused() {
+        assert!(read_hero_line("GM|+300;1;0;42;Alfa;3").is_err());
     }
 }

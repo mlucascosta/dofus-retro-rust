@@ -1569,6 +1569,32 @@ Feito: §60 (linha, código e testes), §61 (teletransporte, código e testes), 
 testes). Pendências: `casesAreInSameLine` e a direção do 67 fora da reta, não achadas no `original`; `canCastSpell1` e
 `canLaunchSpell` seguem não localizados (ver §41); a posição exata do `AStarPathFinding` da referência (§61).
 
+### Adendo (rodada 8, volta 4): `canCastSpell1` (§47) comparado com `may_cast_at`
+
+Pedido da coordenação: conferir, ponto a ponto, a ordem da §47 com as checagens de lançamento do monstro. Resultado:
+
+| passo da §47 | nosso | situação |
+|---|---|---|
+| 1-3 (sem luta, casa, feitiço nulo, vez) | sempre há casa e feitiço | igual para o monstro |
+| 4 (efeito 400 e armadilha) | não há armadilha na luta | pendente: sem o dado de armadilha, a checagem é vazia |
+| 5 (estados) | não temos | pendente (§47, bloqueio 2) |
+| 6 (PA) | `monster_may_launch` | igual |
+| 8 (linha, `isLineLaunch`) | `direction_rules`, `Im1173` | igual (a reta é a nossa, ver §60) |
+| 9 (visão) | **diferença**: a referência trata o 67 e a visão comum como ramos de um `se`/`senão`; o 67 só faz a checagem da casa vizinha | corrigido nesta volta |
+| 10 (alcance) | `spell_range` | igual (`max.max(min)`) |
+| 11-12 (recarga, por turno) | `on_cooldown`, `launches` | igual |
+| 13 (kraken) | não temos | pendente |
+| 14 (por alvo) | `monster_may_launch` com o lutador da casa | igual |
+
+**Diferença corrigida (passo 9).** Antes, o feitiço 67 com o sinal de visão ligado fazia a visão comum (a da casa do
+lançador até o alvo) além da checagem da vizinha. A referência faz uma ou outra. Como o sinal de visão do 67 nos dados
+não foi conferido, a regra fica assim: o sinal de visão do 67 é desligado ao ler o `feiticos-alvos`, e a checagem da
+vizinha (`direction_rules`) é a única para ele. Efeito: um 67 com visão ligada passa quando a vizinha vê o alvo, mesmo
+que a casa do meio entre o lançador e o alvo bloqueie a visão.
+
+**Pendências deste adendo:** o efeito 400 (armadilha) e os estados (passo 5) e o kraken (passo 13) continuam fora,
+porque a luta ainda não tem armadilhas nem estados; o passo 8 segue com a reta nossa (§60).
+
 ## 56. Ordem dos inimigos por PDV na referência: a seleção é por vida, a saída é por id (rodada c, volta 2)
 
 Leitura desta volta:  1259-1298 (`getLowHpEnnemyList`, 40 linhas, uma janela). Fica a leitura de
@@ -1691,6 +1717,105 @@ e `usedPA` do mesmo jeito. Dois pontos copiados de propósito:
 **Testes planejados (nesta volta).** `get_influence` nos cinco ramos e no caso sem jet; `get_buff_spell` com a
 escolha pela maior influência, a escolha de uma influência negativa quando é a única, e a magia sem PA que é pulada;
 `best_spell_for_target` com um feitiço só, com a soma de dois, e a regra de retorno do laço externo (§50, ponto 1).
+## 65. Buff do Lapino pela referência: escolha sem filtros nossos (rodada i, volta 1)
+
+**Lido nesta volta.**  inteiro de novo (71 linhas, `invocations/, caminho novo: a pasta
+`fight/ia/type/invocations/`). `Function.getBestBuffSpell` inteiro (1866-1892). `Function.tryCastSpell` com os
+três overloads que o Lapino chama (1951-1968, só até o de `IA`). `Fight.canCastSpell1` (3011-3050, já lido). E
+ 3186-3230: o trecho final de uma checagem de lançamento (PA, cooldown, limite por turno e por alvo);
+o nome da função que contém esse trecho não foi visto, então não é o `canLaunchSpell` inteiro.
+
+**Regra da referência, fase 0 (buff).**
+- `getBestBuffSpell(fight, lapino, aliado)`: percorre **todos** os feitiços do monstro, sem filtro de PA, de
+  alcance nem de buff já no aliado. Guarda o de maior influência (`calculInfluence`) entre os de tipo 1, com
+  início em -1500000 (estrito: vence o primeiro). Se nenhum é de tipo 1, devolve nulo.
+- Depois: `canLaunchSpell(lapino, feitiço, célula do aliado)`. Se falso (inclusive quando o feitiço é nulo), a
+  fase não faz nada neste passo. **Não há tentativa com outro buff**: a referência não cai no segundo melhor.
+- Se passa: `moveToAttack` (anda até poder lançar, §17). Se andou, `count = 4`, `flag = -1`. Se não andou,
+  `tryCastSpell(lapino, aliado, id)` e, com resultado 0, espera. Em qualquer caso a fase soma 1 depois do passo.
+
+**Nosso, antes desta volta.** `lapino_buff` filtrava antes de escolher: PA do buff, aliado que já carrega o feitiço
+e alcance (`monster_may_launch`). Assim o Lapino trocava para um buff mais fraco quando o melhor não cabia, e
+deixava de buffar um aliado que já tinha o melhor buff. Nenhum desses filtros existe na referência no ponto da
+escolha.
+
+**O que muda nesta volta.**
+- `lapino_buff` passa a escolher pela regra de `getBestBuffSpell`: entre os feitiços de tipo 1 do monstro, o de maior
+  influência, sem PA, sem buff já no aliado e sem alcance. Só a influência (com o mesmo time ou não) decide.
+- O passo continua pelas checagens de lançamento que já existem (`move_to_cast` e `reaches_from`, que pedem PA e
+  alcance). Quando o melhor buff não cabe, o passo termina sem lançar nada e sem trocar de buff. Isso é a regra da
+  referência acima.
+- O "aliado já carrega o buff" sai da escolha. A referência não o confere no Lapino nem em `getBestBuffSpell`.
+
+**Pendências (não portadas).**
+1. `canLaunchSpell` (o nome e o corpo completos) não foi lido por inteiro. Nosso teste continua sendo a PA e o
+   alcance. A referência também confere cooldown e limite de lançamentos por turno e por alvo (trecho de
+    3186-3230). Esses limites ficam fora até a leitura.
+2. `Fight.tryCastSpell` (o que a luta confere antes de lançar, inclusive se um buff repetido é recusado pelo
+   próprio lançamento) não foi lido. Se a referência recusar o buff repetido ali, o Lapino não repete o buff por
+   isso; se não recusar, ele repete o buff a cada turno. Nesta volta o nosso segue sem o filtro e não fica
+   sabido qual dos dois acontece.
+3. Alcance sem linha de visão (marca "range without line of sight", §40, antiga 2700): a referência confere a
+   visão no lançamento de monstro (`canCastSpellMob` com `hasLDV`), e o nosso `reach_ok` não confere. Não mudou
+   nesta volta, porque depende de `Fight.tryCastSpell` (pendência 2).
+
+**Testes.**
+- `the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff` (§38): segue verde, com a mesma escolha.
+- Novo: o melhor buff sem PA não é trocado por um mais fraco que cabe; o Lapino não lança nada nesse passo.
+- Novo: o aliado que já carrega o melhor buff ainda recebe a escolha (a regra da referência); o teste de luta
+  `a_lapino_buffs_its_hurt_ally...` segue verde.
+
+## 51. `getEnemyFighterArround`: busca registrada, não localizada (rodada h, volta 2, sem código)
+
+Chamada, na leitura do Chafer (, linha 45 do trecho lido nesta volta): `PathFinding.getEnemyFighterArround(cell, map, fight, bool)`.
+O prefixo `PathFinding` manda o arquivo a `servidor-java/game/org/the reference/locos/common/. Lugares lidos:
+-  (1399 linhas): nenhuma declaração com esse nome nas janelas das rodadas 6 e 7 (quase todo o arquivo,
+  §43 e a nota da rodada 6, volta 4). Nesta volta foram lidas as lacunas que a nota registrava: 512-541, 916-939,
+  1045-1101 e 1192-1201. Nenhuma delas tem a função. Ficam sem leitura algumas linhas soltas (540-541, 939-960, 1101-1191
+  onde não foi relido, 1201 em diante), que a nota da rodada 6 já dizia serem poucas.
+- : fora do índice (§12) e fora de `getBuffSpell` e `getBestSpellForTargetDopeul` (§50).
+- : lidas só as linhas 71-143 (§48). A chamada é `PathFinding.`, então não é o lugar esperado.
+- : não varrido para este nome. Não é o lugar pelo prefixo da chamada.
+
+**Parada deste item (regra da fila, item 2).** Sem o nome em , não há porte. Ficam bloqueados por ele:
+`moveautourIfPossible` (§21), a fase 0 do Chafer, e a regra "outro inimigo ao redor" das fases 1-3 (`getEnemyFighterArround(..., false)`).
+Pendência: achar a declaração em outro ref (ou confirmar que a original a perdeu) antes de portar qualquer coisa.
+
+## 52. Armadilhas e glifos: pendências para o porte (rodada h, volta 3, sem código)
+
+Objetivo da fila: colocar uma armadilha e disparar quando um lutador entra na zona, com os pacotes da §43. Não portado,
+porque faltam estes pontos, e nenhum é possível fechar com o que temos:
+1. **Efeito de colocação.** O efeito que põe a armadilha, pela checagem de `canCastSpell1` (§47, passo 4), é o 400. O
+   `spells.rs` não trata o 400 (não há constante nem ramo para ele; o tipo 5 de feitiço só aparece num comentário). Pela regra
+   "só efeito que o `spells.rs` já lê", não entra. Pendente: ler o id 400 na referência (`SpellEffect`) e ver os campos dele.
+2. **Cor da armadilha.** `Constant.getTrapsColor(spellId)` (§43) é tabela do servidor e não vem no nosso dado. Pendente.
+3. **Geometria da zona.** O disparo soma vizinhos nas direções `b`, `d`, `f`, `h` (§43). A correspondência com as nossas
+   direções de célula não está conferida. Pendente.
+4. **Ponto de disparo.** `onTrapped` é chamado na movimentação de , depois do passo. Esse ponto não foi achado
+   (§43, pendência 5). Sem ele não há gatilho para ligar.
+5. **Glifo.**  está lido só até a linha 60 (§43); a regra de `onTrapped` com os feitiços 1072 e 1073 não foi lida.
+6. **Lançador clone.** O efeito da armadilha é aplicado com um clone do lançador na casa da armadilha (§43), e isso depende de
+   `applySpellEffectToFight`, que não está portado.
+
+Não há código de armadilha nesta rodada. Os pacotes `999` (`GDZ+`, `GDZ-`, `GDC`) e `307` ficam para o volta em que os
+pontos 1 a 4 forem fechados.
+
+## 53. Chafer (IA 100): estado depois da rodada h (sem código novo)
+
+- Portado nesta rodada: `getBuffSpell` (fase -1) e `getBestSpellForTargetDopeul` (fases 1 a 3), em §50, com
+  `#[allow(dead_code)]` porque ainda não há chamador de produção.
+- Bloqueado: fase 0 e fases 1 a 3 pelo `getEnemyFighterArround` (§51); `moveFarIfPossible` (não portado);
+  `getMaxLaunchByTarget` (campo do feitiço: a referência a usa para escolher o alvo da lista, §45, e o nosso `per_target` é
+  só candidato, não confirmado); e `canCastSpell1` sem estados e sem krakens (§47).
+- Sem o Chafer, o `getBuffSpell` e o `getBestSpellForTargetDopeul` continuam sem chamador; a fase -1 e as fases 1 a 3 só
+  entram quando a fase 0 e o alvo do Chafer existirem.
+
+## 54. Fechamento da rodada h (volta 4, parada)
+
+Voltas desta rodada: volta 1 (§50, código e testes, commit `ff43e28` em main); volta 2 (§51, busca, sem código); volta 3 (§52,
+pendências de armadilha, sem código). A fila foi feita até o ponto em que cada item tem bloqueio fechado e registrado.
+Parada por bloqueio, não por tempo: a próxima volta de código depende de `getEnemyFighterArround` (§51) ou dos pontos de
+§52 que estão em aberto. Os dois itens da fila que dependiam deles (Chafer e armadilhas) não têm porte possível hoje.
 
 ## Para a próxima rodada
 

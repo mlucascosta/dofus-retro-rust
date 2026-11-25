@@ -24,6 +24,9 @@ pub const DAMAGE_EFFECTS: [u32; 5] = [96, 97, 98, 99, 100];
 pub const STEAL_EFFECTS: [u32; 5] = [91, 92, 93, 94, 95];
 /// Heal effect: gives life to an ally of the caster (or to the caster) in range.
 pub const HEAL_EFFECT: u32 = 108;
+
+/// The spell 67: its sight is the one from the caster's neighbour cell in the direction of the target (spec 44 §62).
+pub const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
 /// AP removal from an enemy (101), AP steal (84) and MP steal (77): the points the dodges do not keep (see fight.rs).
 pub const AP_REMOVAL: u32 = 101;
 pub const AP_STEAL: u32 = 84;
@@ -253,6 +256,9 @@ impl SpellTable {
                 "0" => false,
                 _ => return Err(at("line of sight is not 1 or 0")),
             };
+            // the spell 67 has its own sight rule, the neighbour one (spec 44 §62 and the addendum of §64): its
+            // flag of sight is off, so the common sight check does not run on it
+            let line_of_sight = line_of_sight && spell != SPELL_OF_THE_NEIGHBOUR_SIGHT;
             let effects = parse_effects(f[6], at)?;
             let area = String::new();
             let targets = Vec::new();

@@ -849,3 +849,44 @@ Pendências (não lidas nesta volta):
 - Morte e saída do clone (`onFighterDie`, `endTurn`): não lidas.
 - Contagem no limite de invocações: a referência não chama `modNbrInvoc` no 180 (lido em R7-B2); nosso `summon_limit` é
   o mesmo para qualquer invocação, então o clone não deve entrar nele quando for portado. A conferir com o teste.
+
+## R7-J1 — linha de ator de personagem em luta (volta de 25/11, 16h40)
+
+Lido na referência (`original`), só leitura:
+- `Fighter.getGmPacket(char c, boolean withGm)` (`fight/, perto das linhas 961 a 985): monta
+  `[GM|]<c><célula>;1;0;<id>;<nome>;<partes>;<equipe>[;<cor da montaria>]`. `c` é `+` (entrada) ou `~` (atualização);
+  `withGm` põe o prefixo `GM|`. A célula é a casa atual; o nome é `getPacketsName()`.
+- `PlayerFighter.getGMPacketParts` (`fight/): 19 partes, nesta ordem:
+  1. classe; 2. `gfx^tamanho`; 3. sexo; 4. nível;
+  5. fação: `alinhamento,0,<grau se mostra asas senão 0>,<nível + id>`, e uma quinta parte `1` só se mostra asas e há
+     desonra (`getDeshonor() > 0`);
+  6 a 8. três cores, cada uma em hexadecimal minúsculo, ou `-1` quando a cor é `-1`;
+  9. texto de equipamento (`getGMStuffString`, ainda não lido);
+  10. vida atual (`getPdv`);
+  11 a 19. características por efeito, nesta ordem: 111, 128, 214, 210, 213, 211, 212, 160, 161 (do total de características,
+  com o bônus de equipamento).
+- A equipe vem depois (`this.team`); se o personagem tem montaria, a cor da montaria vem por último.
+- `Fighter.getFightersGMsPackets(fight)` (`area/map/): `GM` seguido de `|` e a linha `+` (sem `GM|`) de cada
+  lutador da luta, por casa do mapa. `GAME_SEND_MAP_GMS_PACKETS` manda isso a quem está numa luta. `getFighterGMPacket`
+  manda uma linha `GM|~` só de um lutador.
+- `CloneFighter` (clone do personagem, efeito 180) usa as mesmas partes do personagem (`getGMPacketParts` e
+  `getMount` delegados ao `summoner`), com o tipo 10.
+
+Nosso lado (conferido, sem porte):
+- `crates/game-server/src/fight.rs`: a entrada de um personagem manda só `GJK` (`Fight::join`) e `GP`
+  (`Fight::places`); nenhuma linha de ator de personagem é enviada em luta. Só a invocação de monstro tem a linha `+`
+  (`summon_messages`, `GA;181`).
+- `Hero` (`fight.rs`, perto da linha 42) tem vida, PA, PM, prospecção e características; não tem classe, aparência,
+  sexo, nível, alinhamento, grau, asas, desonra, cores nem o texto de equipamento. Sem isso a linha não sai completa.
+
+Feito nesta volta (só o codificador do pacote, em `crates/retro-protocol/src/fight.rs`):
+- `HeroLine` com os campos acima e `write_hero_line` / `read_hero_line` (ida e volta), com testes. A ligação com
+  `Hero` e com a entrada na luta fica para a volta seguinte, quando `Hero` carregar os dados.
+
+Pendências desta seção:
+- `getGMStuffString` (campo 9): formato não lido. Enquanto não for lido, o codificador aceita o texto como veio e o
+  leitor separa por `;`, então um texto com `;` falharia; hoje ninguém o monta.
+- Cor da montaria (`Mount.getStringColor`): não lida; o campo `mount` fica como texto pronto.
+- Onde a referência manda a linha de luta na entrada de um personagem (`GAME_SEND_MAP_FIGHT_GMS_PACKETS_TO_FIGHT`,
+  chamada em  perto da linha 781): corpo não lido. Não mudamos o envio da entrada nesta volta.
+- Regra "nível + id" na quinta parte: copiada como está da referência (a soma é literal, não é erro nosso).

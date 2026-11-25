@@ -373,7 +373,7 @@ fn refusal(caster: i64, info: Option<(&str, String)>) -> Vec<ServerMessage> {
 }
 
 /// The spell 67: it needs a line of sight from the caster's neighbour cell in the direction of the target.
-const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
+const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = spells::SPELL_OF_THE_NEIGHBOUR_SIGHT;
 
 /// The effect of a spell that is cast in a straight line (spec 44 §60): a spell with exactly one of them is a line spell.
 const LINE_EFFECT: u32 = 6;
@@ -2840,28 +2840,20 @@ impl Fight {
         reset
     }
 
-    /// The buff the Lapino `id` gives its ally `friend` (spec 44 §18 and §38): among the buff levels of its spells that pass
-    /// the filters (ours: its AP pays, the ally does not carry it yet, and the rules accept the cast on the ally), the one
-    /// of the highest influence (`getBestBuffSpell`: it starts at -1500000 and the first of the best wins).
-    /// Ours: the filters, and the spell order of the monster (the reference's map order is not read).
+    /// The buff the Lapino `id` gives its ally `friend` (spec 44 §38 and §65): among the buff levels of its spells, the one
+    /// of the highest influence (`getBestBuffSpell`: it starts at -1500000 and the first of the best wins). No filter on
+    /// the AP, the reach or a buff the ally already carries: the reference does not check them here, and the step
+    /// checks the cast after the choice, so a best buff that does not fit gives no cast and no other buff.
+    /// Ours: the spell order of the monster (the reference's map order is not read).
     fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
-        let carried: Vec<u32> = self
-            .fighters
-            .iter()
-            .find(|f| f.id == friend)
-            .map_or_else(Vec::new, |f| f.buffs.iter().map(|b| b.spell).collect());
         let same_team = self.fighters.iter().find(|f| f.id == friend).is_some_and(|f| f.team == me.team);
         let mut influence = -1_500_000;
         let mut best = None;
         for &(spell, level) in &me.spells {
             let Some(l) = table.level(spell, level) else { continue };
             // the buffs of an ally are the spells of type 1 (spec 44 §28 and §34)
-            if table.spell_type(spell) != Some(1)
-                || l.ap > me.ap
-                || carried.contains(&spell)
-                || !self.monster_may_launch(id, spell, l, Some(self.cell_of(friend)))
-            {
+            if table.spell_type(spell) != Some(1) {
                 continue;
             }
             let i = buff_influence(&l.effects, same_team);
@@ -3619,6 +3611,41 @@ mod tests {
         f.spells = vec![(40, 1), (41, 1)];
         f.ap = 6;
         assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((41, 1)));
+    }
+
+    #[test]
+    fn the_lapino_does_not_fall_back_to_a_cheaper_buff_when_the_best_one_does_not_fit() {
+        // spec 44 §65: 40 (effect 96, -100 to an ally of its team) is the best but costs 6 AP; 41 (effect 132) costs 2
+        // and would fit. The reference chooses 40 and then casts nothing this step.
+        let table = SpellTable::parse("40:1:6:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
+            .unwrap()
+            .with_types("40:1\n41:1\n")
+            .unwrap();
+        let (g, mut fight) = started();
+        let ally = MONSTER - 1;
+        let beside = next_to(&g, fight.cell_of(MONSTER));
+        set_cell(&mut fight, ally, beside);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = LAPINO_IA;
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1), (41, 1)];
+        set_mp_ap(&mut fight, MONSTER, 3, 3);
+        assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
+        fight.pass(1, &g, &table);
+        let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
+        assert!(a.buffs.is_empty(), "the Lapino cast the cheaper buff instead of waiting");
+    }
+
+    #[test]
+    fn the_lapino_chooses_the_best_buff_even_when_the_ally_already_carries_it() {
+        // spec 44 §65: the reference does not check a buff the ally carries, so the choice is the same
+        let table = SpellTable::parse("40:1:2:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
+            .unwrap()
+            .with_types("40:1\n41:1\n")
+            .unwrap();
+        let (_, mut fight) = started();
+        let ally = MONSTER - 1;
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1), (41, 1)];
+        fight.add_buff(ally, MONSTER, 96, 1, 5, 40);
+        assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
     }
 
     #[test]
@@ -6290,5 +6317,23 @@ mod tests {
         assert_eq!(best(&[(9, 1)]), None, "no influence: no spell");
         // 8 then 7 is the best pair (1000 + 3500 in 6 AP), but the outer spell of the first pair that sets the maximum is 8
         assert_eq!(best(&[(8, 1), (7, 1)]), Some((8, 1)), "the reference returns the outer spell of the pair");
+    }
+
+    #[test]
+    fn spell_67_checks_only_the_neighbour_sight_even_when_its_table_asks_for_sight() {
+        // the monster three cells away; the cell two away (its neighbour towards the hero) blocks the common sight of
+        // the spell 8, but not the neighbour sight of the spell 67 (which only looks at the cell next to the hero)
+        for (spell, listed) in [(67u32, true), (8u32, false)] {
+            let (mut g, mut fight, table) = spell_fight(spell, &format!("{spell}:1:3:1:3:1:-\n"), None);
+            for c in &mut g.cells {
+                c.free_sight = true;
+            }
+            let blocked = along(&g, 200, 3, 2);
+            g.cells[blocked as usize].free_sight = false;
+            set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+            set_mp_ap(&mut fight, MONSTER, 0, 6);
+            let item = Ia1Item::Cast { goal: 1, spell, level: 1 };
+            assert_eq!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&item), listed, "spell {spell}");
+        }
     }
 }
