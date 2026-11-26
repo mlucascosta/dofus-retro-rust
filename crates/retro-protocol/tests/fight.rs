@@ -107,7 +107,8 @@ fn fight_actions() {
     assert_eq!(read("GA;100;5;5,+8"), Some(FightAction::Life { source: 5, target: 5, delta: 8 }));
     assert_eq!(read("GA;102;5;5,-3"), Some(FightAction::Ap { target: 5, delta: -3 }));
     assert_eq!(read("GA;129;5;5,-2"), Some(FightAction::Mp { target: 5, delta: -2 }));
-    assert_eq!(read("GA;950;5;5,8,0"), None, "other actions stay generic");
+    assert_eq!(read("GA;950;5;5,8,1"), Some(FightAction::State { caster: 5, target: 5, state: 8, on: true }));
+    assert_eq!(read("GA;951;5;5,8,0"), None, "other actions stay generic");
     for a in [
         FightAction::SpellCast {
             caster: 5,

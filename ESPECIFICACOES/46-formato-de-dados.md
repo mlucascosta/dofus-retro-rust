@@ -54,8 +54,8 @@ com nove campos separados por `:` (só os oito primeiros `:` separam, porque os 
 | `critical targets` | número de alvos por efeito crítico, separados por `,`, ou `-` | inteiros |
 | `critical effects` | efeitos críticos, mesma sintaxe de `effects` | texto |
 
-**`feiticos-alvos.txt`** (opcional) — `SpellTable::with_targets` (`spells.rs:346`). Quatro campos, ou dez com os
-seis de comportamento abaixo.
+**`feiticos-alvos.txt`** (opcional) — `SpellTable::with_targets` (`spells.rs:346`). Quatro campos, dez com os
+seis de comportamento abaixo, ou doze com os dois de estados (abaixo).
 
 | Campo | Significado | Tipo |
 |---|---|---|
@@ -68,6 +68,10 @@ seis de comportamento abaixo.
 | `per target` | limite por alvo | inteiro |
 | `cooldown` | recarga em turnos | inteiro |
 | `modifiable range` | o alcance máximo soma o efeito 117 do lançador | flag |
+| `needed states` | números de estado que o lançador tem de ter, separados por `,`, ou `-` (opcional; só com doze campos) | inteiros |
+| `forbidden states` | números de estado que o lançador não pode ter, separados por `,`, ou `-` (opcional; só com doze campos) | inteiros |
+
+Os dois campos de estado são opcionais: sem eles (quatro ou dez campos), as listas ficam vazias e a checagem não recusa nada. O leitor é `with_targets` (`spells.rs`), e o uso está na spec 47, §8.
 
 **`feiticos-tipos.txt`** (opcional) — `SpellTable::with_types` (`spells.rs:414`). Dois campos: `spell:type`, com
 `type` de 0 a 255. Um feitiço repetido é recusado.

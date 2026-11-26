@@ -131,6 +131,11 @@ pub struct SpellLevel {
     /// The fields of `feiticos-criticos.txt` (critical and failure rates, sprite, critical effects); the defaults when the
     /// file does not give the level.
     pub outcome: Outcome,
+    /// `needed states` of `feiticos-alvos.txt`: the states the caster must have to cast the level (spec 47 §8); empty
+    /// when not given.
+    pub needed_states: Vec<i64>,
+    /// `forbidden states` of `feiticos-alvos.txt`: the states the caster must not have (spec 47 §8); empty when not given.
+    pub forbidden_states: Vec<i64>,
 }
 
 /// How a cast of a level can turn out, from `feiticos-criticos.txt` (spec 43, critical and failure). The rates are
@@ -282,6 +287,8 @@ impl SpellTable {
                     cooldown: 0,
                     modifiable_range: false,
                     outcome: Outcome::default(),
+                    needed_states: Vec::new(),
+                    forbidden_states: Vec::new(),
                 },
             );
         }
@@ -351,8 +358,8 @@ impl SpellTable {
             }
             let at = |what: &str| format!("feiticos-alvos.txt line {}: {what}", number + 1);
             let f: Vec<&str> = line.split(':').collect();
-            if f.len() != 4 && f.len() != 10 {
-                return Err(at("expected 4 or 10 fields"));
+            if ![4, 10, 12].contains(&f.len()) {
+                return Err(at("expected 4, 10 or 12 fields"));
             }
             let [spell, level, area, targets] = [f[0], f[1], f[2], f[3]];
             let spell: u32 = spell.parse().map_err(|_| at("spell is not a number"))?;
@@ -384,7 +391,7 @@ impl SpellTable {
             };
             let count =
                 |value: &str, what: &str| value.parse::<u32>().map_err(|_| at(&format!("{what} is not a number")));
-            let (line_only, needs_empty, per_turn, per_target, cooldown, modifiable_range) = if f.len() == 10 {
+            let (line_only, needs_empty, per_turn, per_target, cooldown, modifiable_range) = if f.len() >= 10 {
                 (
                     flag(f[4])?,
                     flag(f[5])?,
@@ -396,6 +403,14 @@ impl SpellTable {
             } else {
                 (false, false, 0, 0, 0, false)
             };
+            let states = |value: &str| -> Result<Vec<i64>, String> {
+                if value == "-" {
+                    return Ok(Vec::new());
+                }
+                value.split(',').map(|t| t.parse().map_err(|_| at("state is not a number"))).collect()
+            };
+            let (needed_states, forbidden_states) =
+                if f.len() == 12 { (states(f[10])?, states(f[11])?) } else { (Vec::new(), Vec::new()) };
             entry.area = area;
             entry.targets = targets;
             entry.line_only = line_only;
@@ -404,6 +419,8 @@ impl SpellTable {
             entry.per_target = per_target;
             entry.cooldown = cooldown;
             entry.modifiable_range = modifiable_range;
+            entry.needed_states = needed_states;
+            entry.forbidden_states = forbidden_states;
         }
         Ok(self)
     }
@@ -633,6 +650,27 @@ mod tests {
         let l = old.level(1, 2).unwrap();
         assert!(!l.line_only && !l.needs_empty && !l.modifiable_range);
         assert_eq!((l.per_turn, l.per_target, l.cooldown), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_twelve_field_targets_line_reads_the_needed_and_forbidden_states() {
+        let t = SpellTable::parse(TABLE).unwrap().with_targets("1:2:CcXb:1,32:1:0:2:1:3:1:6,7:8\n").unwrap();
+        let l = t.level(1, 2).unwrap();
+        assert_eq!((l.needed_states.clone(), l.forbidden_states.clone()), (vec![6, 7], vec![8]));
+        assert_eq!((l.per_turn, l.per_target, l.cooldown), (2, 1, 3), "the limits still read");
+        // a dash gives an empty list on each side
+        let none = SpellTable::parse(TABLE).unwrap().with_targets("1:2:CcXb:1,32:1:0:2:1:3:1:-:-\n").unwrap();
+        let l = none.level(1, 2).unwrap();
+        assert!(l.needed_states.is_empty() && l.forbidden_states.is_empty());
+        // with four or ten fields the states are empty, as the file does not give them
+        for text in ["1:2:CcXb:1,32\n", "1:2:CcXb:1,32:1:0:2:1:3:1\n"] {
+            let t = SpellTable::parse(TABLE).unwrap().with_targets(text).unwrap();
+            let l = t.level(1, 2).unwrap();
+            assert!(l.needed_states.is_empty() && l.forbidden_states.is_empty());
+        }
+        // a state that is not a number is refused with its line
+        let bad = SpellTable::parse(TABLE).unwrap().with_targets("1:2:CcXb:1,32:1:0:2:1:3:1:x:-\n");
+        assert!(bad.unwrap_err().contains("line 1"));
     }
 
     #[test]

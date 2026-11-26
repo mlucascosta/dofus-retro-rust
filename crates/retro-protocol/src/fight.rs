@@ -81,6 +81,8 @@ pub enum FightAction {
     Buff { effect: i32, caster: i64, target: i64, value: i64, turns: i64 },
     /// `GA;105;<caster>;<target>,<amount>`: damage the target's armour took off a hit.
     Armour { caster: i64, target: i64, amount: i64 },
+    /// `GA;950;<caster>;<target>,<state>,<1 or 0>`: a state put on the target (1) or taken off it (0), spec 47.
+    State { caster: i64, target: i64, state: i64, on: bool },
 }
 
 impl FightAction {
@@ -124,6 +126,12 @@ impl FightAction {
                 amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
             }),
             132 => Some(FightAction::Unbewitch { caster: source, target: parts.first()?.parse().ok()? }),
+            950 => Some(FightAction::State {
+                caster: source,
+                target: parts.first()?.parse().ok()?,
+                state: parts.get(1)?.parse().ok()?,
+                on: *parts.get(2)? == "1",
+            }),
             105 => Some(FightAction::Armour {
                 caster: source,
                 target: parts.first()?.parse().ok()?,
@@ -182,6 +190,9 @@ impl FightAction {
             }
             FightAction::Buff { effect, caster, target, value, turns } => {
                 (*effect, vec![caster.to_string(), format!("{target},{value},{turns}")])
+            }
+            FightAction::State { caster, target, state, on } => {
+                (950, vec![caster.to_string(), format!("{target},{state},{}", u8::from(*on))])
             }
             FightAction::Armour { caster, target, amount } => {
                 (105, vec![caster.to_string(), format!("{target},{amount}")])
@@ -644,12 +655,16 @@ mod tests {
             FightAction::Buff { effect: 157, caster: -2000, target: 1, value: 10, turns: 2 },
             FightAction::Armour { caster: -2000, target: 1, amount: 7 },
             FightAction::Unbewitch { caster: 1, target: 2 },
+            FightAction::State { caster: 1, target: -2000, state: 6, on: true },
+            FightAction::State { caster: 1, target: 1, state: 8, on: false },
         ] {
             let (kind, fields) = action.write();
             assert_eq!(FightAction::read(kind, &fields), Some(action));
         }
         let (kind, fields) = FightAction::Buff { effect: 126, caster: 1, target: 2, value: 40, turns: 4 }.write();
         assert_eq!((kind, fields.join(";")), (126, "1;2,40,4".to_string()));
+        let (kind, fields) = FightAction::State { caster: 1, target: -2000, state: 6, on: true }.write();
+        assert_eq!((kind, fields.join(";")), (950, "1;-2000,6,1".to_string()));
     }
 
     fn sample_hero_line() -> HeroLine {

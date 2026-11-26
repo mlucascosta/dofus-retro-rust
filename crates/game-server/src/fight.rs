@@ -159,6 +159,8 @@ pub struct Fighter {
     pub launched: Vec<Launch>,
     /// The characteristics the effect 788 gave this fighter in this fight, with the total of each (spec 43, R9-788).
     pub punishments: Vec<(u32, i64)>,
+    /// The states the fighter has (spec 47): the number of each state and its turns. A state put with 0 turns is not kept.
+    pub states: BTreeMap<i64, i32>,
 }
 
 /// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
@@ -205,6 +207,8 @@ pub struct Buff {
     /// a heal), 788 (a characteristic gained, up to a cap) and 606 to 609 and 611 (the dice of the characteristic the
     /// buff holds). None for the other buffs.
     pub on_hit: Option<Effect>,
+    /// The state a 950 buff puts on its holder, taken off when the buff ends (spec 47 §5); None for the other buffs.
+    pub state: Option<i64>,
 }
 
 /// The effects that act at the start of the holder's turn when they are buffs (the game's list, read
@@ -242,17 +246,29 @@ fn is_buff(effect: u32) -> bool {
 
 /// Keeps the buffs of `f` that `keep` accepts (it may count their turns down). A vitality buff that goes takes its value off
 /// the life and the maximum life again, as the game reads them (is the raw life plus the buff).
-fn drop_buffs(f: &mut Fighter, mut keep: impl FnMut(&mut Buff) -> bool) {
+/// The states that dropped 950 buffs take off come back as (state, caster of the buff): the state goes with its buff
+/// (spec 47 §5). The caller sends their packets.
+fn drop_buffs(f: &mut Fighter, mut keep: impl FnMut(&mut Buff) -> bool) -> Vec<(i64, i64)> {
     let mut vitality = 0;
+    let mut lapsed = Vec::new();
     f.buffs.retain_mut(|b| {
         let kept = keep(b);
         if !kept && b.effect == VITALITY_BUFF {
             vitality += b.value;
         }
+        if !kept {
+            if let Some(state) = b.state {
+                lapsed.push((state, b.caster));
+            }
+        }
         kept
     });
+    for (state, _) in &lapsed {
+        f.states.remove(state);
+    }
     f.life -= vitality;
     f.max_life -= vitality;
+    lapsed
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -490,6 +506,12 @@ fn refused() -> Vec<ServerMessage> {
     vec![ServerMessage::ActionRefused]
 }
 
+/// Whether the fighter has every state the level needs and none of the states it forbids (spec 47 §8).
+fn states_allow(f: &Fighter, l: &SpellLevel) -> bool {
+    l.needed_states.iter().all(|s| f.states.contains_key(s))
+        && !l.forbidden_states.iter().any(|s| f.states.contains_key(s))
+}
+
 /// Whether the sight from `from` to `to` is clear: the line of sight of `retro_game::sight` and no cell in between in
 /// `blockers`.
 fn sight_between(grid: &Grid, from: i32, to: i32, blockers: &[i32]) -> bool {
@@ -586,6 +608,7 @@ impl Fight {
             ia_state: IaState::default(),
             launched: Vec::new(),
             punishments: Vec::new(),
+            states: BTreeMap::new(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -607,6 +630,7 @@ impl Fight {
                 ia_state: IaState::default(),
                 launched: Vec::new(),
                 punishments: Vec::new(),
+                states: BTreeMap::new(),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -675,6 +699,7 @@ impl Fight {
             ia_state: IaState::default(),
             launched: Vec::new(),
             punishments: Vec::new(),
+            states: BTreeMap::new(),
         });
         self.prospects.push((hero, stats.prospecting));
         self.hero_lines.insert(hero, stats.line.clone());
@@ -881,6 +906,7 @@ impl Fight {
             ia_state: IaState::default(),
             launched: Vec::new(),
             punishments: Vec::new(),
+            states: BTreeMap::new(),
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -921,6 +947,7 @@ impl Fight {
             ia_state: IaState::default(),
             launched: Vec::new(),
             punishments: Vec::new(),
+            states: BTreeMap::new(),
         });
         let at = self.order.iter().position(|&o| o == caster)?;
         self.order.insert(at + 1, id);
@@ -1179,8 +1206,8 @@ impl Fight {
         if !self.is_my_turn(hero) {
             return Vec::new();
         }
-        self.end_turn_buffs(hero);
-        let mut out = vec![ServerMessage::TurnFinished(hero)];
+        let mut out = self.end_turn_buffs(hero);
+        out.push(ServerMessage::TurnFinished(hero));
         self.next_turn(grid, table, &mut out);
         out
     }
@@ -1215,7 +1242,7 @@ impl Fight {
     /// (spec 43, volta 4). The per-target count needs the fighter on `cell`.
     fn monster_may_launch(&self, caster: i64, spell: u32, l: &SpellLevel, cell: Option<i32>) -> bool {
         let Some(f) = self.fighters.iter().find(|f| f.id == caster) else { return false };
-        if f.ap < l.ap || self.on_cooldown(caster, spell) {
+        if f.ap < l.ap || !states_allow(f, l) || self.on_cooldown(caster, spell) {
             return false;
         }
         let casts = self.launches(caster, spell);
@@ -1299,6 +1326,8 @@ impl Fight {
                 cooldown: 0,
                 modifiable_range: false,
                 outcome: spells::Outcome::default(),
+                needed_states: Vec::new(),
+                forbidden_states: Vec::new(),
             };
             (SPELL_LEVEL, SPELL_AP, fallback)
         } else {
@@ -1306,6 +1335,10 @@ impl Fight {
             let Some(l) = table.level(spell, start.level) else { return refused() };
             (start.level, l.ap, l.clone())
         };
+        // the states the level needs or forbids (spec 47 §8): refused without a message, as the game does
+        if !self.fighters.iter().find(|f| f.id == me).is_some_and(|f| states_allow(f, &spell_level)) {
+            return refused();
+        }
         // the checks of the game, in its order (spec 43, launch rules)
         if my_ap < cost {
             return refusal(me, Some(("1170", format!("{my_ap}~{cost}"))));
@@ -1463,6 +1496,8 @@ impl Fight {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
             181 => self.summon_effect(caster, e, cell, seed),
+            950 => self.put_state(caster, target, e, roll, spell, n),
+            951 => self.take_state(caster, target, e, n),
             // the clone of a character (spec 43 R7-J2, R8-O3): `clone_hero` makes it, then its two messages go out
             180 => match self.clone_hero(caster, cell) {
                 Some(id) => self.clone_messages(caster, id),
@@ -1505,6 +1540,50 @@ impl Fight {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Puts the state that the line names (its third value) on `target` (effect 950, spec 47 §4). The state is kept with
+    /// the line's turns, and a state with 0 turns is not kept. A line with turns above 0 also puts a 950 buff, which takes
+    /// the state off when it ends. The packet goes out in every case; the feiticos 139 skips the foes of the caster.
+    fn put_state(&mut self, caster: i64, target: i64, e: &Effect, roll: i64, spell: u32, n: u32) -> Vec<ServerMessage> {
+        let state = e.third;
+        if state == -1 {
+            return Vec::new();
+        }
+        let team = |id: i64| self.fighters.iter().find(|f| f.id == id).map(|f| f.team);
+        if spell == 139 && team(caster) != team(target) {
+            return Vec::new();
+        }
+        let turns = e.turns;
+        if let Some(f) = self.fighter_mut(target) {
+            if turns == 0 {
+                f.states.remove(&state);
+            } else {
+                f.states.insert(state, turns);
+            }
+        }
+        if turns > 0 {
+            self.add_buff(target, caster, 950, roll, turns, spell);
+            if let Some(b) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+                b.state = Some(state);
+            }
+        }
+        vec![game(Some(n), FightAction::State { caster, target, state, on: true })]
+    }
+
+    /// Takes the state that the line names (its third value) off `target` (effect 951, spec 47 §6). A target without
+    /// the state gets nothing. Else the state goes, and so do the 950 buffs of the target, all of them (the game does).
+    fn take_state(&mut self, caster: i64, target: i64, e: &Effect, n: u32) -> Vec<ServerMessage> {
+        let state = e.third;
+        let has = self.fighters.iter().any(|f| f.id == target && f.states.contains_key(&state));
+        if !has {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            f.states.remove(&state);
+            f.buffs.retain(|b| b.effect != 950);
+        }
+        vec![game(Some(n), FightAction::State { caster, target, state, on: false })]
     }
 
     /// Puts a damage, life steal or heal over time (`e.turns` > 0) on `target` as a buff of the effect, with the roll
@@ -2050,7 +2129,7 @@ impl Fight {
             if self.outcome().is_some() {
                 return;
             }
-            self.end_turn_buffs(id);
+            out.extend(self.end_turn_buffs(id));
             out.push(ServerMessage::TurnFinished(id));
         }
     }
@@ -2217,7 +2296,7 @@ impl Fight {
             && (DEBUFF_SPELLS.contains(&spell)
                 || matches!(effect, 606 | 607 | 608 | 609 | 611 | 125 | 114)
                 || !matches!(effect, 101 | 127));
-        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None, on_hit: None };
+        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None, on_hit: None, state: None };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b.clone());
             if effect == VITALITY_BUFF {
@@ -2263,27 +2342,35 @@ impl Fight {
     /// The end of the turn of fighter `id` for the buffs: the shield buffs it cast, on
     /// any fighter, lose a turn; then its own buffs that are not shields lose a turn; a buff that reaches 0 turns, or
     /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
-    pub fn end_turn_buffs(&mut self, id: i64) {
+    ///
+    /// Returns the packets of the states that the 950 buffs which went took off (spec 47 §5).
+    pub fn end_turn_buffs(&mut self, id: i64) -> Vec<ServerMessage> {
         self.count_down_launches(id);
+        let mut lapsed = Vec::new();
         for f in &mut self.fighters {
-            drop_buffs(f, |b| {
+            lapsed.extend(drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
                     b.turns -= 1;
                     return b.turns != 0;
                 }
                 true
-            });
+            }));
         }
         let dead: Vec<i64> = self.fighters.iter().filter(|f| f.life <= 0).map(|f| f.id).collect();
         if let Some(f) = self.fighter_mut(id) {
-            drop_buffs(f, |b| {
+            lapsed.extend(drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) {
                     return true;
                 }
                 b.turns -= 1;
                 b.turns != 0 && !dead.contains(&b.caster)
-            });
+            }));
         }
+        // the game names the caster in both fields of this packet, not the fighter who lost the state (spec 47 §5)
+        lapsed
+            .into_iter()
+            .map(|(state, caster)| game(None, FightAction::State { caster, target: caster, state, on: false }))
+            .collect()
     }
 
     /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it:
@@ -6720,6 +6807,176 @@ mod tests {
         assert_eq!(fight.launches(1, 7)[0].cooldown, 1);
     }
 
+    /// The states of the monster (number and turns), and whether it has a 950 buff.
+    fn monster_states(fight: &Fight) -> (Vec<(i64, i32)>, bool) {
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        (m.states.iter().map(|(s, t)| (*s, *t)).collect(), m.buffs.iter().any(|b| b.effect == 950))
+    }
+
+    #[test]
+    fn a_state_put_with_turns_is_kept_and_its_buff_takes_it_off_when_it_ends() {
+        let table = SpellTable::parse("9:1:2:1:1:0:950,0,0,6,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        let put = FightAction::State { caster: 1, target: MONSTER, state: 6, on: true };
+        assert!(out.contains(&game(Some(1), put)), "{out:?}");
+        assert_eq!(monster_states(&fight), (vec![(6, 2)], true));
+        // the state keeps the turns it was put with: the 950 buff is what counts down (spec 47 §4)
+        assert!(fight.end_turn_buffs(MONSTER).is_empty(), "the state is still there after one turn");
+        assert_eq!(monster_states(&fight), (vec![(6, 2)], true));
+        // the packet names the caster in both fields, as the game does (spec 47 §5)
+        let lapsed = fight.end_turn_buffs(MONSTER);
+        assert_eq!(lapsed, vec![game(None, FightAction::State { caster: 1, target: 1, state: 6, on: false })]);
+        assert_eq!(monster_states(&fight), (vec![], false));
+    }
+
+    #[test]
+    fn a_state_with_zero_turns_is_announced_but_not_kept_and_puts_no_buff() {
+        let table = SpellTable::parse("9:1:2:1:1:0:950,0,0,6,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        let put = FightAction::State { caster: 1, target: MONSTER, state: 6, on: true };
+        assert!(out.contains(&game(Some(1), put)), "{out:?}");
+        assert_eq!(monster_states(&fight), (vec![], false));
+    }
+
+    #[test]
+    fn a_state_with_negative_turns_lasts_the_whole_fight_without_a_buff() {
+        let table = SpellTable::parse("9:1:2:1:1:0:950,0,0,6,-1,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        assert_eq!(monster_states(&fight), (vec![(6, -1)], false));
+        for _ in 0..3 {
+            assert!(fight.end_turn_buffs(MONSTER).is_empty());
+        }
+        assert_eq!(monster_states(&fight), (vec![(6, -1)], false));
+    }
+
+    #[test]
+    fn effect_951_takes_the_state_off_and_the_950_buffs_with_it_and_leaves_the_others_alone() {
+        // spell 9 puts state 6 for 2 turns, spell 11 puts state 7 for 3 turns, spell 10 takes state 6 off
+        let table = SpellTable::parse(
+            "9:1:2:1:1:0:950,0,0,6,2,0,0d0+0\n11:1:2:1:1:0:950,0,0,7,3,0,0d0+0\n10:1:2:1:1:0:951,0,0,6,0,0,0d0+0\n",
+        )
+        .unwrap();
+        let known = [
+            Starting { spell: 9, level: 1, place: 1 },
+            Starting { spell: 11, level: 1, place: 2 },
+            Starting { spell: 10, level: 1, place: 3 },
+        ];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        fight.cast(1, &g, 11, c1, &table, &known);
+        assert_eq!(monster_states(&fight).0, vec![(6, 2), (7, 3)]);
+        let out = fight.cast(1, &g, 10, c1, &table, &known);
+        let take = FightAction::State { caster: 1, target: MONSTER, state: 6, on: false };
+        // the 951 is the third cast of the turn, so its packet has sequence 3
+        assert!(out.contains(&game(Some(3), take)), "{out:?}");
+        // the game takes every 950 buff of the target off, so the buff of state 7 goes too, and its state stays
+        assert_eq!(monster_states(&fight), (vec![(7, 3)], false));
+        for _ in 0..5 {
+            assert!(fight.end_turn_buffs(MONSTER).is_empty());
+        }
+        assert_eq!(monster_states(&fight), (vec![(7, 3)], false));
+    }
+
+    #[test]
+    fn effect_951_on_a_fighter_without_the_state_sends_nothing() {
+        let table = SpellTable::parse("10:1:2:1:1:0:951,0,0,6,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 10, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        assert!(fight
+            .cast(1, &g, 10, c1, &table, &known)
+            .iter()
+            .all(|m| !matches!(m, ServerMessage::GameAction { kind: 950, .. })));
+        assert_eq!(monster_states(&fight), (vec![], false));
+    }
+
+    #[test]
+    fn a_state_of_effect_950_from_spell_139_skips_the_foes_of_the_caster() {
+        let table = SpellTable::parse("139:1:2:1:1:0:950,0,0,6,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 139, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 139, c1, &table, &known);
+        assert!(out.iter().all(|m| !matches!(m, ServerMessage::GameAction { kind: 950, .. })), "{out:?}");
+        assert_eq!(monster_states(&fight), (vec![], false));
+    }
+
+    #[test]
+    fn a_cast_that_needs_a_state_the_caster_lacks_is_refused_and_costs_nothing() {
+        let table =
+            SpellTable::parse("9:1:2:1:1:0:99,10,10\n").unwrap().with_targets("9:1:-:-:0:0:0:0:0:0:6:-\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 40);
+        let ap = fight.fighters[0].ap;
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert_eq!(out, vec![ServerMessage::ActionRefused]);
+        assert_eq!((fight.fighters[0].ap, life_of(&fight, MONSTER)), (ap, 40));
+        // with the state the same cast goes through
+        fight.fighters[0].states.insert(6, 2);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300, .. })), "{out:?}");
+        assert_eq!(fight.fighters[0].ap, ap - 2);
+    }
+
+    #[test]
+    fn a_cast_that_a_state_forbids_is_refused_and_the_same_cast_goes_without_it() {
+        let table =
+            SpellTable::parse("9:1:2:1:1:0:99,10,10\n").unwrap().with_targets("9:1:-:-:0:0:0:0:0:0:-:8\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.fighters[0].states.insert(8, -1);
+        assert_eq!(fight.cast(1, &g, 9, c1, &table, &known), vec![ServerMessage::ActionRefused]);
+        assert_eq!(fight.fighters[0].ap, 6, "a refused cast takes no AP");
+    }
+
+    #[test]
+    fn a_monster_with_a_forbidding_state_does_not_launch_the_spell() {
+        let table =
+            SpellTable::parse("9:1:2:1:1:0:99,10,10\n").unwrap().with_targets("9:1:-:-:0:0:0:0:0:0:-:8\n").unwrap();
+        let level = table.level(9, 1).unwrap().clone();
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        assert!(fight.monster_may_launch(MONSTER, 9, &level, Some(200)), "without the state it may");
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().states.insert(8, 3);
+        assert!(!fight.monster_may_launch(MONSTER, 9, &level, Some(200)));
+        assert!(!fight.may_cast_at(&g, MONSTER, 9, &level, 200), "the AI's check refuses it too");
+    }
+
+    #[test]
+    fn a_monster_with_the_needed_state_may_launch_only_with_it() {
+        let table =
+            SpellTable::parse("9:1:2:1:1:0:99,10,10\n").unwrap().with_targets("9:1:-:-:0:0:0:0:0:0:6:-\n").unwrap();
+        let level = table.level(9, 1).unwrap().clone();
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        assert!(!fight.monster_may_launch(MONSTER, 9, &level, Some(200)));
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().states.insert(6, 1);
+        assert!(fight.monster_may_launch(MONSTER, 9, &level, Some(200)));
+    }
+
     #[test]
     fn buffs_count_down_at_the_end_of_the_wearer_turn_and_go_at_zero() {
         let (_, mut fight) = started();
@@ -6933,6 +7190,7 @@ mod tests {
             debuffable: true,
             over_time: None,
             on_hit: None,
+            state: None,
         };
         // the body as the game writes it: each field followed by its `;`
         let body = |b: &Buff, spell: u32, line: Option<&Effect>| -> String {
@@ -7185,6 +7443,7 @@ mod tests {
             debuffable: true,
             over_time: None,
             on_hit: None,
+            state: None,
         };
         let with = Effect { third: 9, ..Effect::new(788, 125, 4) };
         assert_eq!(
@@ -7212,6 +7471,7 @@ mod tests {
             debuffable: true,
             over_time: None,
             on_hit: None,
+            state: None,
         };
         let line = Effect { third: 30, ..Effect::new(79, 10, 20) };
         assert_eq!(gie_packet(&b, 1, 1, 900, Some(&line)).duration, 2, "on oneself: one turn less");

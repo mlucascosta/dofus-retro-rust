@@ -259,10 +259,11 @@ impl FightState {
                 Some(FightAction::Displace { target, cell, .. }) => {
                     self.put(target, i32::from(cell.0));
                 }
-                // buffs, armour and unbewitch do not change what this state keeps (life, AP, MP, cell); the sheet comes with `GTM`
+                // buffs, states, armour and unbewitch do not change what this state keeps (life, AP, MP, cell); the sheet comes with `GTM`
                 Some(
                     FightAction::Dodged { .. }
                     | FightAction::Buff { .. }
+                    | FightAction::State { .. }
                     | FightAction::Armour { .. }
                     | FightAction::Unbewitch { .. },
                 ) => {}
