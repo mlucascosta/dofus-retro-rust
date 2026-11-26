@@ -1,7 +1,10 @@
 //! Jobs and gathering: the rules of harvesting a resource object, rolled as the game does (spec 45). These are
-//! pure functions: the caller gives the level, the minimum level of the skill and a seed for each draw. The session does
-//! not call them yet: it needs the table of gathering skills (minimum level, item, experience and respawn of each one),
-//! which the generated data does not carry (spec 45 §4).
+//! pure functions: the caller gives the level, the minimum level of the skill and a seed for each draw. The tables
+//! they need (skill per object, tool per job, animation times, experience per job level) are read by [`GatherTable`]
+//! from the text files of spec 46 §8. The session does not call them yet: the object state per cell and the timers
+//! are missing (spec 45 §10).
+use std::collections::HashMap;
+use std::path::Path;
 
 /// Gathering time when the character is at the minimum of the skill: 12 seconds, less 100 milliseconds for each level above it.
 pub const GATHER_BASE_MS: u64 = 12_000;
@@ -71,6 +74,167 @@ fn between(low: i64, high: i64, seed: u64) -> i64 {
     z ^= z >> 31;
     let span = (high - low + 1) as u64;
     low + (z % span) as i64
+}
+
+/// One gathering skill of one resource object: what a character gets from it (`coleta-pericias.txt`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GatherSkill {
+    pub job: u32,
+    pub min_level: u32,
+    pub item: u32,
+    pub xp: u64,
+    pub respawn_min: u64,
+    pub respawn_max: u64,
+}
+
+/// How a job checks its tool when gathering (`ferramentas-oficios.txt`): a tool type, or no check at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobTool {
+    Kind(u32),
+    NoCheck,
+}
+
+impl JobTool {
+    /// The rule the gathering checks, or `None` when it checks nothing.
+    pub fn rule(&self) -> Option<ToolRule> {
+        match self {
+            JobTool::Kind(kind) => Some(ToolRule::Kind(*kind)),
+            JobTool::NoCheck => None,
+        }
+    }
+}
+
+/// How long the animation of a resource graphic takes, in milliseconds (`animacoes-coleta.txt`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Animation {
+    pub object: u32,
+    pub in_use_ms: u64,
+    pub readying_ms: u64,
+}
+
+/// The gathering tables of spec 46 §8, read from text. Every lookup is by the key the file uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GatherTable {
+    skills: HashMap<(u32, u32), GatherSkill>,
+    tools: HashMap<u32, JobTool>,
+    animations: HashMap<u32, Animation>,
+    job_xp: Vec<u64>,
+}
+
+impl GatherTable {
+    /// Reads the four files of `dir`. Without a directory the table is empty, as for the other data.
+    pub fn load(dir: Option<&Path>) -> Result<GatherTable, String> {
+        let Some(dir) = dir else {
+            return Ok(GatherTable::default());
+        };
+        let read = |name: &str| -> Result<String, String> {
+            let path = dir.join(name);
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        GatherTable::parse(
+            &read("coleta-pericias.txt")?,
+            &read("ferramentas-oficios.txt")?,
+            &read("animacoes-coleta.txt")?,
+            &read("experiencia-oficios.txt")?,
+        )
+    }
+
+    /// Reads the four texts, in the order of [`GatherTable::load`]. A bad line is refused with its file and number.
+    pub fn parse(skills: &str, tools: &str, animations: &str, job_xp: &str) -> Result<GatherTable, String> {
+        let mut table = GatherTable::default();
+        for (number, line) in content_lines(skills) {
+            let [skill, job, object, min_level, item, xp, respawn_min, respawn_max] =
+                fields::<8>(line, "coleta-pericias.txt", number)?;
+            let key =
+                (num(skill, "coleta-pericias.txt", number)? as u32, num(object, "coleta-pericias.txt", number)? as u32);
+            let gather = GatherSkill {
+                job: num(job, "coleta-pericias.txt", number)? as u32,
+                min_level: num(min_level, "coleta-pericias.txt", number)? as u32,
+                item: num(item, "coleta-pericias.txt", number)? as u32,
+                xp: num(xp, "coleta-pericias.txt", number)?,
+                respawn_min: num(respawn_min, "coleta-pericias.txt", number)?,
+                respawn_max: num(respawn_max, "coleta-pericias.txt", number)?,
+            };
+            if gather.respawn_max < gather.respawn_min {
+                return Err(format!("coleta-pericias.txt:{number}: reaparecimento máximo menor que o mínimo"));
+            }
+            if table.skills.insert(key, gather).is_some() {
+                return Err(format!("coleta-pericias.txt:{number}: perícia e objeto repetidos"));
+            }
+        }
+        for (number, line) in content_lines(tools) {
+            let (job, rule) =
+                line.split_once(':').ok_or_else(|| format!("ferramentas-oficios.txt:{number}: linha sem ':'"))?;
+            let job = num(job, "ferramentas-oficios.txt", number)? as u32;
+            let rule = match rule.split_once(':') {
+                Some(("type", kind)) => JobTool::Kind(num(kind, "ferramentas-oficios.txt", number)? as u32),
+                None if rule == "none" => JobTool::NoCheck,
+                _ => return Err(format!("ferramentas-oficios.txt:{number}: esperado type:N ou none")),
+            };
+            if table.tools.insert(job, rule).is_some() {
+                return Err(format!("ferramentas-oficios.txt:{number}: ofício repetido"));
+            }
+        }
+        for (number, line) in content_lines(animations) {
+            let [graphic, object, in_use_ms, readying_ms] = fields::<4>(line, "animacoes-coleta.txt", number)?;
+            let anim = Animation {
+                object: num(object, "animacoes-coleta.txt", number)? as u32,
+                in_use_ms: num(in_use_ms, "animacoes-coleta.txt", number)?,
+                readying_ms: num(readying_ms, "animacoes-coleta.txt", number)?,
+            };
+            if table.animations.insert(num(graphic, "animacoes-coleta.txt", number)? as u32, anim).is_some() {
+                return Err(format!("animacoes-coleta.txt:{number}: gráfico repetido"));
+            }
+        }
+        for (expected, (number, line)) in (1u64..).zip(content_lines(job_xp)) {
+            let [level, xp] = fields::<2>(line, "experiencia-oficios.txt", number)?;
+            if num(level, "experiencia-oficios.txt", number)? != expected {
+                return Err(format!("experiencia-oficios.txt:{number}: níveis devem vir em ordem, a partir de 1"));
+            }
+            let xp = num(xp, "experiencia-oficios.txt", number)?;
+            if table.job_xp.last().is_some_and(|prev| xp < *prev) {
+                return Err(format!("experiencia-oficios.txt:{number}: experiência não pode cair"));
+            }
+            table.job_xp.push(xp);
+        }
+        Ok(table)
+    }
+
+    /// The skill of `object` for the gathering skill `skill`, when the object takes it.
+    pub fn skill(&self, skill: u32, object: u32) -> Option<GatherSkill> {
+        self.skills.get(&(skill, object)).copied()
+    }
+
+    /// The tool check of `job`, or `None` when the table does not list the job.
+    pub fn job_tool(&self, job: u32) -> Option<&JobTool> {
+        self.tools.get(&job)
+    }
+
+    /// The animation times of a graphic.
+    pub fn animation(&self, graphic: u32) -> Option<Animation> {
+        self.animations.get(&graphic).copied()
+    }
+
+    /// Total experience a job needs to reach `level` (level 1 is the first). `None` outside the table.
+    pub fn job_xp(&self, level: u32) -> Option<u64> {
+        let index = usize::try_from(level).ok()?.checked_sub(1)?;
+        self.job_xp.get(index).copied()
+    }
+}
+
+/// The lines of a text with their numbers, skipping blank lines.
+fn content_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines().enumerate().map(|(i, l)| (i + 1, l.trim_end())).filter(|(_, l)| !l.is_empty())
+}
+
+/// Exactly `N` fields separated by `:`, or an error with the file and line.
+fn fields<'a, const N: usize>(line: &'a str, file: &str, number: usize) -> Result<[&'a str; N], String> {
+    let parts: Vec<&str> = line.split(':').collect();
+    <[&str; N]>::try_from(parts).map_err(|p| format!("{file}:{number}: esperados {N} campos, vieram {}", p.len()))
+}
+
+fn num(text: &str, file: &str, number: usize) -> Result<u64, String> {
+    text.parse::<u64>().map_err(|_| format!("{file}:{number}: '{text}' não é número inteiro sem sinal"))
 }
 
 #[cfg(test)]
@@ -156,5 +320,111 @@ mod tests {
         assert!(tool_matches(&by_id, Some(5), Some(1001)));
         assert!(!tool_matches(&by_id, Some(19), Some(999)));
         assert!(!tool_matches(&by_id, None, None));
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    // Invented numbers only: none of them is a value of the game.
+    const SKILLS: &str = "9201:7:9301:1:9401:10:30:60\n9202:7:9302:5:9402:12:30:60\n";
+    const TOOLS: &str = "7:type:19\n8:none\n";
+    const ANIMS: &str = "9500:9301:633:1000\n";
+    const XP: &str = "1:0\n2:50\n3:140\n";
+
+    fn table() -> GatherTable {
+        GatherTable::parse(SKILLS, TOOLS, ANIMS, XP).expect("synthetic tables read")
+    }
+
+    #[test]
+    fn a_skill_is_found_by_skill_and_object() {
+        let t = table();
+        let s = t.skill(9201, 9301).expect("row");
+        assert_eq!((s.job, s.min_level, s.item, s.xp, s.respawn_min, s.respawn_max), (7, 1, 9401, 10, 30, 60));
+        assert!(t.skill(9201, 9302).is_none(), "the same skill on another object is another row");
+        assert!(t.skill(9202, 9301).is_none());
+    }
+
+    #[test]
+    fn a_job_tool_is_a_type_or_no_check_and_a_missing_job_is_none() {
+        let t = table();
+        assert_eq!(t.job_tool(7), Some(&JobTool::Kind(19)));
+        assert_eq!(t.job_tool(7).and_then(JobTool::rule), Some(ToolRule::Kind(19)));
+        assert_eq!(t.job_tool(8), Some(&JobTool::NoCheck));
+        assert_eq!(t.job_tool(8).and_then(JobTool::rule), None);
+        assert_eq!(t.job_tool(99), None);
+    }
+
+    #[test]
+    fn animation_times_by_graphic() {
+        let t = table();
+        assert_eq!(t.animation(9500), Some(Animation { object: 9301, in_use_ms: 633, readying_ms: 1000 }));
+        assert_eq!(t.animation(9501), None);
+    }
+
+    #[test]
+    fn job_xp_starts_at_level_one_and_ends_at_the_table() {
+        let t = table();
+        assert_eq!(t.job_xp(1), Some(0));
+        assert_eq!(t.job_xp(3), Some(140));
+        assert_eq!(t.job_xp(0), None, "there is no level zero");
+        assert_eq!(t.job_xp(4), None);
+    }
+
+    #[test]
+    fn a_repeated_skill_and_object_is_refused_with_its_line() {
+        let err =
+            GatherTable::parse("9201:7:9301:1:9401:10:30:60\n9201:7:9301:2:9401:10:30:60\n", "", "", "").unwrap_err();
+        assert_eq!(err, "coleta-pericias.txt:2: perícia e objeto repetidos");
+    }
+
+    #[test]
+    fn a_row_with_a_missing_field_is_refused_with_its_line() {
+        let err = GatherTable::parse("9201:7:9301:1:9401:10:30\n", "", "", "").unwrap_err();
+        assert_eq!(err, "coleta-pericias.txt:1: esperados 8 campos, vieram 7");
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_number_is_refused() {
+        let err = GatherTable::parse("9201:7:9301:x:9401:10:30:60\n", "", "", "").unwrap_err();
+        assert_eq!(err, "coleta-pericias.txt:1: 'x' não é número inteiro sem sinal");
+    }
+
+    #[test]
+    fn a_maximum_respawn_below_the_minimum_is_refused() {
+        let err = GatherTable::parse("9201:7:9301:1:9401:10:60:30\n", "", "", "").unwrap_err();
+        assert!(err.contains("reaparecimento máximo menor"), "{err}");
+    }
+
+    #[test]
+    fn tool_lines_must_be_type_or_none() {
+        assert!(GatherTable::parse("", "7:list:1\n", "", "").is_err());
+        assert!(GatherTable::parse("", "7\n", "", "").is_err());
+        assert!(GatherTable::parse("", "7:type:19\n7:none\n", "", "").is_err(), "a job twice is refused");
+    }
+
+    #[test]
+    fn job_xp_must_count_from_one_without_gaps_and_never_fall() {
+        assert!(GatherTable::parse("", "", "", "2:0\n").is_err());
+        assert!(GatherTable::parse("", "", "", "1:0\n3:5\n").is_err());
+        assert!(GatherTable::parse("", "", "", "1:10\n2:5\n").is_err());
+    }
+
+    #[test]
+    fn blank_lines_are_skipped_and_a_missing_directory_gives_an_empty_table() {
+        let t = GatherTable::parse("\n9201:7:9301:1:9401:10:30:60\n\n", "", "", "").expect("reads");
+        assert!(t.skill(9201, 9301).is_some());
+        assert_eq!(GatherTable::load(None), Ok(GatherTable::default()));
+    }
+
+    #[test]
+    fn a_missing_file_in_the_directory_is_refused_with_its_path() {
+        let dir = std::env::temp_dir().join("imp2-gather-missing-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = GatherTable::load(Some(&dir)).unwrap_err();
+        assert!(err.contains("coleta-pericias.txt"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

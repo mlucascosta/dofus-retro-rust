@@ -122,3 +122,88 @@ objeto, tempo passado pelo relógio de teste). Com 5 e 6 faltando, a volta 3 fic
 
 Pendência extra: a perícia 161 aparece duas vezes no mineiro (§6). Qualquer tabela gerada tem que dizer
 qual das duas vale (a última registrada) ou deixar a Bauxita de fora, com aviso.
+
+## 9. Dados de ofício do jogo (volta 2 do imp2)
+
+**Fonte e método.** Os números desta seção vêm das tabelas de ofício do jogo, lidas pelo leitor da spec 46 §7
+(sem executar nada). O importador escreve os arquivos da spec 46 §8. Nada disso entra no repositório.
+
+**Objeto ligado à perícia pela lista do próprio objeto.** No jogo, a perícia de coleta não aponta para o
+objeto pela tabela do ofício (o campo `obj` só dá o nome). Quem decide é a lista de perícias de cada objeto interativo.
+Por isso o importador procura, para cada perícia, os objetos de recurso que a trazem. Um campo `obj` que aponta para outro
+objeto (o fazendeiro tem o trigo redefinido com lista vazia) não muda o resultado.
+
+**Regras confirmadas pela leitura** (o que o gerador faz e o que o jogo confere):
+- Perícia repetida no mesmo ofício: vale a última registrada (é o que a tabela de perícias do jogo guarda). Só a
+  perícia 161 é repetida (mineiro); a última é a Dolomita (nível 100, item 7033, XP 50). A Bauxita, de nível 70, não
+  tem objeto com a perícia 161 e não entra. Isso fecha a pendência P5 da spec 46 pelo lado do gerador.
+- Ferramenta: lenhador tipo 19, mineiro tipo 21, fazendeiro tipo 22. O alquimista passa uma lista de ids, mas a
+  coleta só copia `toolType` e um campo `toolID` (singular) para a regra, que o alquimista não preenche. Então a
+  coleta do alquimista não confere ferramenta. O craft confere a lista (outra regra, fora desta spec).
+- Duração, quantidade e reaparecimento: valem as fórmulas da §3 (duração calculada no início da ação, quantidade no fim). Os valores de reaparecimento de todas as perícias de lenhador, mineiro, fazendeiro e
+  alquimista são `6000` a `10000`.
+- Tempos de animação: troca para `inuse` de 633 ms (minérios, plantas e cereais) e 1033 ms (árvores); troca para
+  `readying` de 1000 ms (minérios, plantas e cereais) e 1033 ms (árvores). Os gráficos e seus objetos estão em
+  `animacoes-coleta.txt`.
+- Tabela de XP de ofício: uma lista de 100 valores, com o nível 1 em `0`. Vira `experiencia-oficios.txt`.
+
+**Pescador (fora desta volta).** As perícias do pescador não passam pela coleta comum: têm chance de sucesso (40% abaixo
+do nível 30; 100% em certas horas; 66,6% no resto; 100% para uma perícia fixa), tempo pela metade no acerto, e o item
+é escolhido ao acaso entre uma lista. Não portado: fica para depois (spec 46 §8, P12). O sorteio com a mesma chance
+e a mesma escolha é regra do jogo, então entra junto com o relógio do jogo.
+
+**Pesquisa em fontes da comunidade.** Guias de jogo de versões mais novas descrevem a coleta de forma diferente do que as
+tabelas trazem. Elas dizem que a coleta leva 3 segundos sem depender do nível, que o ofício vai até o nível 200, que o
+lenhador não precisa de ferramenta, e que os níveis de cada recurso são outros (o freixo abre no nível 1, o carvalho
+no 60). As tabelas trazem: 12 segundos menos 100 ms por nível acima do mínimo, nível máximo 100, ferramenta obrigatória.
+Quando as duas divergem, vale o que as tabelas trazem. A divergência fica como pendência (abaixo), e não muda nada no código.
+
+**Pendências (desta volta)**
+1. **Alquimista sem conferência de ferramenta na coleta** (spec 46 P10): a lista de ids do alquimista não chega à regra
+   da coleta, embora o dado pareça querer conferi-la. Seguimos o que as tabelas trazem. Confirmar no jogo.
+2. **Reaparecimento e recompensa do lenhador**: o próprio dado traz um aviso de "corrigir os tempos". Os valores saem como
+   estão. Confirmar no jogo.
+3. **Pescador** fora da tabela (ver acima).
+4. **Divergência com a comunidade** (duração fixa, nível máximo 200, lenhador sem ferramenta, níveis de recurso). Vale a
+   tabela. Confirmar no jogo antes de mudar.
+5. **Perícia 161** (spec 46 P5): o gerador escolhe a última registrada. Confirmar no jogo se a Bauxita deve existir.
+6. **Nome do objeto diferente da lista de perícias** (dez casos no mineiro e um no fazendeiro): a lista do ofício
+   nomeia um objeto, mas a perícia está na lista de outro objeto. Por exemplo, a perícia do cobre está na lista do
+   objeto de id 53, que o dado chama de cobre, e a perícia da prata está na lista do objeto 24. O gerador segue a lista
+   do objeto (é o que o jogo faz). O aviso do gerador lista cada caso. Conferir no jogo qual objeto é qual antes de
+   usar a tabela. No fazendeiro, o trigo tem dois objetos com esse nome; o segundo não traz perícia.
+7. **Objeto sem animação**: o objeto 39 (a lista de perícias do fazendeiro o traz) não tem tempo de animação no
+   dado. Sem ele, a troca não volta sozinha. Pendente: o que o jogo faz nesse caso.
+
+## 10. Volta 3 do imp2: tabelas da coleta no servidor (parcial)
+
+**O que esta volta faz.** O servidor lê as quatro tabelas da spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
+`animacoes-coleta.txt` e `experiencia-oficios.txt`) e responde às consultas que a regra precisa: a perícia de um objeto,
+o tipo de ferramenta de um ofício, os tempos de um gráfico e a XP de um nível de ofício. Os leitores são funções puras de
+texto, com o número da linha no erro, como os outros arquivos do servidor.
+
+**O que não faz, e por quê.** A ação `GA500` continua caindo no caminho padrão de `session.rs`. Ligar a coleta de fato
+depende de dois itens desta seção que o servidor ainda não tem (§8, itens 5 e 6):
+- **Estado do objeto por célula.** O mapa do servidor guarda, por célula, só se o objeto é interativo (`grid.rs`); não
+  guarda o gráfico nem o número do objeto. Sem isso, o servidor não sabe qual perícia a célula aceita nem qual animação
+  usar.
+- **Agendador de tempo.** A troca de animação e o reaparecimento precisam de um relógio que mande `GDF` sem o cliente
+  pedir. Há `world.now` para os grupos de monstro, mas nenhum agendador por mapa.
+Com essas duas partes, a ligação em `session.rs` é pequena; sem elas, qualquer ligação inventaria a regra do tempo.
+
+**Regras que a volta fixa** (todas vindas da spec 45 §2 a §3 e §9):
+- Consulta da perícia: a chave é o par (perícia, objeto). Uma perícia sem linha para o objeto não é de coleta.
+- Ferramenta: `type:N` confere o tipo da arma; `none` não confere nada. Sem arma, `type:N` não bate (já é a regra de
+  `tool_matches`).
+- Animação: a chave é o gráfico. A linha só existe para gráficos de objetos que têm perícia.
+- XP de ofício: nível 1 é a primeira linha. Nível fora da tabela não tem XP (a tabela tem 100 níveis).
+
+**Testes desta volta**: os leitores das quatro tabelas, com texto sintético (linha boa, linha com campo ruim, linha
+repetida, faltando campo); as consultas (perícia de um objeto, ferramenta de um ofício, tempo de um gráfico, XP por
+nível); a regra de ferramenta com `none`.
+
+**Pendências que continuam**
+- Ligação em `session.rs` (`GA500`), recusa sem pacote (spec 45 §6), e os pacotes `GA0;501` e `GDF`: dependem dos
+  itens 5 e 6 acima.
+- Pescador (spec 46 §8, P12).
+- As pendências da spec 45 §9 (nomes de objeto, animação ausente, alquimista).

@@ -1,59 +1,112 @@
-//! `retro-importer`: reads one or more MySQL dumps, in order, and prints what they hold per table.
+//! `retro-importer`: reads MySQL dumps of the server's own data, in order, and writes the lab's data tables.
+//!
+//! Without `--out` it only checks: it reads the dump and reports what it would write. A table with any error is not
+//! written, and the errors are printed.
 
-use importer::sql::{Columns, Reader, Statement};
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::BufReader;
+use importer::{spells, store};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-#[derive(Default)]
-struct Count {
-    inserts: u64,
-    rows: u64,
-    updates: u64,
-    creates: u64,
-    drops: u64,
+const USAGE: &str = "usage: retro-importer --dump FILE [--dump FILE ...] [--out DIR] [--only spells]";
+
+#[derive(Debug, Default)]
+struct Options {
+    dumps: Vec<PathBuf>,
+    out: Option<PathBuf>,
+    only: Vec<String>,
 }
 
-fn run(paths: &[String]) -> Result<(), String> {
-    let mut columns: Columns = Columns::new();
-    let mut counts: BTreeMap<String, Count> = BTreeMap::new();
-    let mut skipped = 0u64;
-    for path in paths {
-        let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        let mut reader = Reader::with_columns(BufReader::new(file), columns, |_| true);
-        loop {
-            let statement = reader.next_statement().map_err(|e| format!("{path}: {e}"))?;
-            let Some(statement) = statement else { break };
-            match statement {
-                Statement::Insert { table, rows, .. } => {
-                    let c = counts.entry(table).or_default();
-                    c.inserts += 1;
-                    c.rows += rows.len() as u64;
-                }
-                Statement::Update { table, .. } => counts.entry(table).or_default().updates += 1,
-                Statement::Create { table, .. } => counts.entry(table).or_default().creates += 1,
-                Statement::Drop { table } => counts.entry(table).or_default().drops += 1,
-                Statement::Skipped { .. } => skipped += 1,
-            }
+fn parse_args(args: &[String]) -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut value = |flag: &str| rest.next().cloned().ok_or_else(|| format!("{flag} needs a value\n{USAGE}"));
+        match arg.as_str() {
+            "--dump" => options.dumps.push(PathBuf::from(value("--dump")?)),
+            "--out" => options.out = Some(PathBuf::from(value("--out")?)),
+            "--only" => options.only.extend(value("--only")?.split(',').map(|s| s.trim().to_string())),
+            other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
-        columns = reader.into_columns();
     }
-    println!("{:<32} {:>8} {:>10} {:>8} {:>8} {:>6}", "table", "inserts", "rows", "updates", "creates", "drops");
-    for (table, c) in &counts {
-        println!("{:<32} {:>8} {:>10} {:>8} {:>8} {:>6}", table, c.inserts, c.rows, c.updates, c.creates, c.drops);
+    if options.dumps.is_empty() {
+        return Err(format!("no dump given\n{USAGE}"));
     }
-    println!("statements skipped: {skipped}");
+    if options.only.is_empty() {
+        options.only.push("spells".to_string());
+    }
+    for name in &options.only {
+        if name != "spells" {
+            return Err(format!("table {name} is not supported yet"));
+        }
+    }
+    Ok(options)
+}
+
+fn write_spells(dir: &Path, files: &spells::SpellFiles) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let outputs = [
+        ("feiticos.txt", &files.feiticos),
+        ("feiticos-criticos.txt", &files.criticos),
+        ("feiticos-alvos.txt", &files.alvos),
+        ("feiticos-tipos.txt", &files.tipos),
+        // The server reads this file too. No class-to-spell table is in the dump (spec 46, P-S2), so it is empty.
+        ("feiticos-classe.txt", &String::new()),
+    ];
+    for (name, text) in outputs {
+        let path = dir.join(name);
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn run(options: &Options) -> Result<(), String> {
+    for name in &options.only {
+        match name.as_str() {
+            "spells" => {
+                let store = store::load(&options.dumps, &[spells::SPELL_TABLE])?;
+                let files = match spells::convert(&store) {
+                    Ok(files) => files,
+                    Err(errors) => {
+                        for e in &errors {
+                            eprintln!("spells: {e}");
+                        }
+                        return Err(format!("spells: {} error(s), nothing written for spells", errors.len()));
+                    }
+                };
+                for skipped in &files.skipped {
+                    println!("spells: left out (pending, spec 46 P-S6): {skipped}");
+                }
+                println!(
+                    "spells: {} spells, {} levels (feiticos.txt {} lines, feiticos-criticos.txt {}, feiticos-alvos.txt {}, feiticos-tipos.txt {})",
+                    files.spells,
+                    files.levels,
+                    files.feiticos.lines().count(),
+                    files.criticos.lines().count(),
+                    files.alvos.lines().count(),
+                    files.tipos.lines().count()
+                );
+                if let Some(out) = &options.out {
+                    write_spells(out, &files)?;
+                    println!("spells: written to {}", out.display());
+                }
+            }
+            other => return Err(format!("table {other} is not supported yet")),
+        }
+    }
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let paths: Vec<String> = std::env::args().skip(1).collect();
-    if paths.is_empty() {
-        eprintln!("usage: retro-importer DUMP.sql [DUMP2.sql ...]");
-        return ExitCode::from(2);
-    }
-    match run(&paths) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse_args(&args) {
+        Ok(options) => options,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

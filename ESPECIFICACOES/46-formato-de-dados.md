@@ -413,47 +413,56 @@ lida pelo importador não gera erro: a instrução é pulada sem ser interpretad
 
 ### 6.3 Feitiços (volta 2)
 
-Fonte: a tabela de feitiços do dump. Cada linha traz o id, o sprite, o texto do sprite, o alvo (com a parte normal e a
-crítica separadas por `:`), o tipo e seis textos de nível (um por nível). Um nível `-1` nos níveis 5 e 6 quer dizer
-que o nível não existe.
+Fonte: a tabela de feitiços do dump. Cada linha traz o id, o sprite, o texto do sprite, o alvo (a parte normal e a
+crítica separadas por `:`), o tipo, os dois textos de estado (lançador precisa ter / não pode ter) e seis textos de
+nível. Um nível `-1` nos níveis 5 e 6 quer dizer que o nível não existe; nos níveis 1 a 4 é erro.
 
-Texto de nível: campos separados por `,`, na ordem abaixo. Os campos 11, 16 e 17 (contando do zero) não são usados
-pelo jogo nesta forma e são ignorados.
+Texto de nível: 20 campos no mínimo, separados por `,`. Os campos 0 a 16 são lidos pela posição. O campo 16 tem de
+ser `-1`. Os dois últimos campos são o nível de personagem exigido (não escrito, P-S1) e a flag de fim de turno. O que
+fica entre o 16 e o fim é uma lista que o importador não lê. Texto que não tem essa forma não é erro: o nível é deixado
+de fora e listado no relatório (P-S6).
 
 | Índice | Conteúdo | Vai para |
 |---|---|---|
 | 0 | efeitos normais | `feiticos.txt`, `effects` |
 | 1 | efeitos críticos | `feiticos-criticos.txt`, `critical effects` |
-| 2 | custo em PA | `feiticos.txt`, `AP` |
+| 2 | custo em PA; vazio vale 6 (regra da referência) | `feiticos.txt`, `AP` |
 | 3 | alcance mínimo | `min range` |
 | 4 | alcance máximo | `max range` |
 | 5 | taxa de crítico | `critical rate` |
 | 6 | taxa de falha | `failure rate` |
-| 7 | só em linha (`true`/`false`) | `feiticos-alvos.txt`, `line only` |
+| 7 | só em linha | `feiticos-alvos.txt`, `line only` |
 | 8 | precisa de linha de visão | `LOS` |
 | 9 | exige célula vazia | `needs empty` |
 | 10 | altera o alcance máximo pelo efeito 117 | `modifiable range` |
 | 12 | limite por turno | `per turn` |
 | 13 | limite por alvo | `per target` |
 | 14 | recarga em turnos | `cooldown` |
-| 15 | área, dois caracteres por efeito (críticos incluídos) | `area` |
-| 18 | nível exigido do personagem | não vai para os arquivos (ver pendência P-S1) |
-| 19 | a falha encerra o turno | `failure ends turn` |
+| 15 | área, dois caracteres por efeito (críticos incluídos); vazio vira `-` | `area` |
+| último | a falha encerra o turno | `failure ends turn` |
 
-Efeitos: cada efeito é `id;min;max;terceiro;turnos;chance;dado`, com seis campos depois do id, e os efeitos são
-separados por `|`. O importador troca `;` por `,` e mantém `|`. `min` e `max` passam como estão (o efeito 181 traz
-listas com `:`). `-1` no lugar da lista de efeitos quer dizer nenhum efeito, e vira `-`. Um efeito com menos de seis
-campos depois do id é erro. O dado do efeito 108 (cura) segue a mesma regra: vem no sétimo campo.
+Flags: só o texto `true` (sem diferenciar maiúsculas) é verdadeiro; qualquer outro texto é falso, como na referência.
 
-Escrita, um arquivo por tabela de §1.1, uma linha por feitiço e nível (níveis de 1 a 6, pulando os inexistentes):
-- `feiticos.txt`: `spell:level:AP:min:max:LOS:effects`, como no exemplo de §3;
-- `feiticos-criticos.txt`: nove campos separados por `:` (ver §1.1); o texto do sprite vem da coluna de sprite do
-  feitiço, e `-` quando vazio;
-- `feiticos-alvos.txt`: dez campos separados por `:`; `targets` é a parte normal do alvo, com um número por efeito
-  separado por `,`; `critical targets` (em `feiticos-criticos.txt`) é a parte depois do `:` do alvo;
-- `feiticos-tipos.txt`: `spell:type`, com tipo de 0 a 255; fora disso é erro.
+Efeitos: cada efeito é `id;min;max;terceiro;turnos;chance;dado` e os efeitos são separados por `|`. O importador troca
+`;` por `,`, mantém `|`, e aplica estas regras, todas da referência:
+- efeito com cinco valores depois do id (sem campo de dado) recebe o dado `0d0+0`;
+- dado escrito como `0` também é `0d0+0`;
+- chance que não é número vira `0` (o caso de um dado escrito no lugar da chance);
+- item vazio entre `|` é descartado; lista vazia é `-`; `-1` como lista inteira é `-`.
 
-`feiticos-classe.txt` fica fora desta volta: a tabela que liga classe a feitiço não foi achada no dump (pendência P-S2).
+Alvos: `targets` é a parte normal, um número por efeito separado por `,`; a parte depois de `:` é `critical targets`.
+Um número que não é número vira `0`, e uma lista vazia também é `0` (referência). Os dois textos de estado do feitiço
+vão para os dois últimos campos de `feiticos-alvos.txt` em todos os níveis dele: vazio vira `-`, senão números separados
+por `,`.
+
+Escrita, uma linha por nível de cada feitiço:
+- `feiticos.txt`: `spell:level:AP:min:max:LOS:effects`;
+- `feiticos-criticos.txt`: nove campos; o texto do sprite vem da coluna de sprite do feitiço, e `-` quando vazio;
+- `feiticos-alvos.txt`: doze campos: `spell:level:area:targets:line:empty:perTurn:perTarget:cooldown:modifiable:needed:forbidden`;
+- `feiticos-tipos.txt`: `spell:type`, uma linha por feitiço. Tipo negativo é "sem tipo" e não tem linha (P-S7).
+- `feiticos-classe.txt`: escrito vazio, porque o servidor lê o arquivo e o dump não traz a tabela de classe (P-S2).
+
+Um tipo acima de 255 é erro, e o feitiço repetido é erro. Qualquer erro impede a escrita de todos os arquivos de feitiço.
 
 ### 6.4 Monstros e graus (volta 3)
 
@@ -500,7 +509,7 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
 | Volta | Escopo | Status |
 |---|---|---|
 | 1 | Leitor SQL genérico com testes sintéticos (§6.2) | feita |
-| 2 | Feitiços: `feiticos*.txt` menos `feiticos-classe.txt` (§6.3) | pendente |
+| 2 | Feitiços: `feiticos*.txt` com `feiticos-classe.txt` vazio (§6.3) | feita; carga do servidor bloqueada por P-S8 |
 | 3 | Monstros e graus, com recompensas (§6.4) | pendente |
 | 4 | Experiência (§6.5) | pendente, depende de P-S3 |
 
@@ -511,5 +520,90 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
 - **P-S2.** Achar a tabela que liga classe a feitiço, para escrever `feiticos-classe.txt`.
 - **P-S3.** Experiência: decidir a origem da curva (ver §6.5).
 - **P-S4.** Drops, grupos de mapa e perícias de coleta (§1.1 e §1.3) não estão nesta rodada. Serão voltas próprias.
+- **P-S6.** Níveis com texto de forma desconhecida (campo 16 diferente de `-1`, ou menos de 20 campos) são deixados
+  de fora e listados no relatório. No dump de referência do laboratório são 57 níveis, em que os efeitos têm vírgula
+  entre grupos. Decidir se a forma passa a ser lida ou se esses feitiços ficam fora.
+- **P-S7.** Tipo negativo do feitiço (há `-1` e `-2` no dump) é tratado como "sem tipo". O código de referência guarda o
+  tipo mas nenhuma regra desta tabela o lê. Confirmar.
+- **P-S8.** O leitor do servidor recusa dois valores que o dump traz: sprite `-1` em `feiticos-criticos.txt` (o leitor
+  é sem sinal) e efeitos de id negativo (por exemplo `-100` nos efeitos críticos). Decidir se o formato aceita valor
+  negativo nesses campos (o servidor muda) ou se o importador escreve outro valor. Até lá a carga real falha.
 - **P-S5.** A pasta de checagem local (fora do repositório) recebe a saída do dump real. O teste de carga do servidor
   roda só com a variável `DOFUS_RETRO_SERVER_DATA_DUMP` definida e nunca entra no conjunto padrão de testes.
+
+## 7. Leitor das tabelas de dados de script (volta 1 do imp2)
+
+Os scripts de dados do jogo (os que definem perícias, objetos, animações e a tabela de XP) são texto em uma linguagem de
+script. O importador (§4, item 3) precisa ler deles só os valores, sem rodar o código. Esta seção fixa o que o leitor lê,
+o que pula e o que devolve. O leitor fica num módulo próprio do importador (`scripts.rs`) e não depende de biblioteca em C.
+
+**O que lê** (só literais e nomes):
+- tabelas `{...}` com campo por nome (`id=6`), campo por chave (`[ESTADO.PRONTO] = ...`) e posicional (`{6000, 10000}`);
+- textos entre aspas simples ou duplas, com as barras de escape comuns (`\n`, `\t`, `\\`, `\"`, `\'`);
+- números inteiros e decimais, com sinal de menos, e `true`, `false`, `nil`;
+- comentários `-- ...` e `--[[ ... ]]`, inclusive os `---@` de anotação;
+- atribuições `local nome = valor` (valem para o arquivo onde estão) e `nome = valor` (globais, valem para os arquivos
+  lidos depois na mesma ordem);
+- alvos com ponto ou colchete (`Objeto.Nome = ...`, `TABELA[1] = 0`);
+- nomes já definidos (`TABELA_XP`, `ESTADO.PRONTO`), que valem o valor guardado. Nome não definido vale `desconhecido`,
+  sem erro: quem usa o valor é que decide se isso basta.
+
+**O que não executa**: chamadas de função (de registro de objeto, de animação, de perícia) ficam registradas como dado,
+com o nome e os argumentos já avaliados, na ordem em que aparecem. O importador interpreta essas chamadas; o leitor não
+faz nada com elas.
+
+**O que pula**: definições de função (`function ... end`, `local function`), blocos `for`, `while`, `if` e `do` (até o
+`end` correspondente), e qualquer expressão fora da lista acima (operadores como `+`, `..`, `and`). Um comando que não
+se lê vira um aviso com a linha; o leitor segue no próximo comando que começa numa linha nova, no mesmo nível. Erro de
+texto (aspas sem fechar) recusa o arquivo inteiro.
+
+**Limite conhecido**: o leitor não executa funções, então um valor que só existe depois de uma chamada de função não é
+lido: vale `desconhecido`.
+
+**Pendências desta volta**
+- Os arquivos de dado vêm de uma cópia do jogo fora do repositório: o importador decide quais arquivos carregar e em
+  que ordem. A ordem vai ser confirmada no script de inicialização do próprio jogo.
+- O valor `-1` como cor (P2) não é tratado aqui; o leitor só lê o número.
+
+## 8. Arquivos de coleta gerados pelo importador (volta 2 do imp2)
+
+O importador lê as tabelas de ofício do jogo com o leitor da §7 e escreve quatro arquivos de texto. Os nomes e a
+forma são propostos aqui; a spec 45 fecha o conteúdo. Nenhum deles tem comentário: uma linha por registro, campos
+separados por `:`, sem espaço.
+
+**`coleta-pericias.txt`**: `skill:job:object:min_level:item:xp:respawn_min:respawn_max`
+- `skill`: número da perícia de coleta (o que o cliente manda em `GA500`).
+- `job`: número do ofício (lenhador 2, mineiro 24, alquimista 26, fazendeiro 28).
+- `object`: número do objeto interativo que traz a perícia na própria lista de perícias (o objeto da célula é quem
+  decide se a perícia vale, não a tabela do ofício).
+- `min_level`, `item`, `xp`, `respawn_min`, `respawn_max`: os campos da lista do ofício.
+- Uma linha por par (perícia, objeto). Uma perícia que aparece duas vezes no mesmo ofício fica só com a última
+  registrada, como o jogo faz (§5, P5). Uma perícia sem objeto no jogo não gera linha; o importador avisa.
+- Ordenado por perícia e depois por objeto.
+
+**`ferramentas-oficios.txt`**: `job:type:N` ou `job:none`
+- `type:N` é o tipo de arma que o ofício exige (lenhador 19, mineiro 21, fazendeiro 22).
+- `none` quer dizer que a coleta não confere ferramenta. É o caso do alquimista: a lista de ids dele entra no craft, mas
+  na coleta o jogo só copia o tipo e um campo de id único, que a lista não preenche (spec 45, §9, pendência 3).
+
+**`animacoes-coleta.txt`**: `graphic:object:in_use_ms:readying_ms`
+- `graphic`: o gráfico do objeto no mapa (o número que o mapa traz na camada de objetos).
+- `object`: o objeto interativo que o gráfico representa (tabela de gráficos do jogo).
+- `in_use_ms`: duração da troca para `inuse`; `readying_ms`: duração da troca para `readying`.
+- Só entram gráficos de objetos que têm linha em `coleta-pericias.txt`. Se o gráfico tem duas animações, vale a última.
+- Quando a animação não tem duração num dos dois quadros, a linha não é escrita e o importador avisa.
+
+**`experiencia-oficios.txt`**: `level:xp`
+- A mesma forma de `experiencia.txt` (§1.1), lida pelo mesmo leitor. Níveis de 1 a 100, `xp` é a experiência total
+  que o nível exige (a mesma convenção da tabela de personagem).
+
+**Pendências desta volta**
+- **P10.** O alquimista não tem conferência de ferramenta na coleta (spec 45, §9, pendência 3).
+- **P11.** As listas de reaparecimento e de recompensa do lenhador têm um comentário de "corrigir" no próprio dado; a
+  tabela sai como está, e a conferência no jogo fica para depois.
+- **P12.** O pescador fica fora de `coleta-pericias.txt`: as perícias dele têm outra regra (chance de sucesso e tempo
+  pela metade no acerto) que ainda não foi portada.
+- **P13.** Os itens e objetos que a tabela cita não são conferidos contra `itens.txt` nesta volta (a validação entre arquivos é da §2.5).
+- **P14.** Nomes de objeto que não batem com a lista de perícias (spec 45, §9, pendência 6). O gerador segue a lista do
+  objeto e avisa cada caso; a tabela só deve ser usada depois da conferência no jogo.
+- **P15.** Objeto sem tempo de animação (spec 45, §9, pendência 7): o gerador avisa.
