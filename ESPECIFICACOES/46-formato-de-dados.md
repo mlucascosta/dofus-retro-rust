@@ -361,3 +361,151 @@ Ordem entre 2 e 3: a amostra vem antes do importador, porque o importador é tes
 - **P7.** Confirmar que o número de células de `mapData` é `width` vezes `height` antes de a regra entrar no validador (§2.6).
 - **P8.** Decidir se o importador reaproveita o conversor do repositório para o pacote de mapas, ou se o substitui.
 - **P9.** O validador repete ou chama as regras dos leitores (§4, item 1). Decidir na volta 1.
+
+## 6. Importador
+
+Esta seção descreve a ferramenta `retro-importer` (crate `crates/importer`). Ela lê um dump SQL do MySQL que o próprio
+usuário possui e escreve as tabelas de §1 e §2. O repositório não guarda dado do jogo: os testes usam SQL sintético
+escrito à mão, e a leitura real só roda com a variável `DOFUS_RETRO_SERVER_DATA_DUMP`, que aponta para uma pasta de
+saída fora do repositório.
+
+O texto é o contrato. Cada volta de código segue a ordem de §6.8 e só entra no código depois de descrita aqui.
+
+### 6.1 Entrada
+
+- `--dump ARQUIVO`, repetível. Os arquivos são aplicados na ordem dada. O primeiro é a carga inicial; os seguintes
+  são scripts de atualização (INSERT, UPDATE, DROP TABLE, CREATE TABLE). Tabelas que o importador não lê são puladas.
+- `--out PASTA`. A pasta é criada se faltar. Os arquivos de saída têm o nome e o formato de §1 e §2.
+- `--only LISTA`, separada por vírgula. Escolhe as tabelas a escrever (`spells`, `monsters`, `experience`). Sem a
+  opção, escreve todas as que já estiverem prontas.
+
+### 6.2 Leitor SQL (volta 1)
+
+O leitor é genérico: não conhece as tabelas do jogo. Ele lê em fluxo, um byte de cada vez a partir de um `BufRead`,
+e processa uma instrução de cada vez. A memória cresce só com a maior instrução, nunca com o arquivo inteiro.
+
+Léxico:
+- espaços em branco são ignorados;
+- comentário de linha começa com `--` ou `#` e vai até o fim da linha;
+- comentário de bloco `/* ... */` é ignorado, inclusive o `/*! ... */`;
+- identificador entre crases (`` `nome` ``) e palavra solta (`INSERT`, `NULL`) são tokens de palavra;
+- cadeia entre aspas simples: `''` dentro dela vale uma aspa; a barra invertida escapa `'`, `"`, `\`, e os
+  caracteres `n`, `r`, `t`, `0`, `Z` valem o controle correspondente (`\n`, `\r`, `\t`, byte 0, `\x1a`); qualquer
+  outro caractere depois da barra vale ele mesmo;
+- número: inteiro com sinal opcional, ou real com ponto e expoente. `NULL` é um valor próprio.
+
+Instruções tratadas:
+- `INSERT [INTO] tabela [(colunas)] VALUES (…), (…), …;` acrescenta uma linha por tupla. Sem lista de colunas, a
+  ordem vem da definição da tabela.
+- `UPDATE tabela SET coluna = valor, … WHERE coluna = valor [AND coluna = valor …];` altera as linhas que casam o
+  filtro. O filtro aceita só igualdades ligadas por `AND`, com parênteses opcionais. Outra forma é erro.
+- `DROP TABLE tabela;` e `CREATE TABLE tabela (…);` esvaziam a tabela. O `CREATE` também guarda a ordem das colunas:
+  cada item do corpo que começa por crase e não é `PRIMARY`, `UNIQUE`, `KEY`, `INDEX` ou `CONSTRAINT` é uma coluna.
+- Qualquer outra instrução é pulada até o ponto e vírgula que estiver fora de cadeia.
+
+Erros: o leitor para no primeiro erro e diz o arquivo e a linha (contada no arquivo, a partir de 1). Um `UPDATE` ou
+`INSERT` de tabela que o importador lê, com coluna desconhecida ou número de valores diferente, é erro. Tabela não
+lida pelo importador não gera erro: a instrução é pulada sem ser interpretada além do necessário.
+
+### 6.3 Feitiços (volta 2)
+
+Fonte: a tabela de feitiços do dump. Cada linha traz o id, o sprite, o texto do sprite, o alvo (com a parte normal e a
+crítica separadas por `:`), o tipo e seis textos de nível (um por nível). Um nível `-1` nos níveis 5 e 6 quer dizer
+que o nível não existe.
+
+Texto de nível: campos separados por `,`, na ordem abaixo. Os campos 11, 16 e 17 (contando do zero) não são usados
+pelo jogo nesta forma e são ignorados.
+
+| Índice | Conteúdo | Vai para |
+|---|---|---|
+| 0 | efeitos normais | `feiticos.txt`, `effects` |
+| 1 | efeitos críticos | `feiticos-criticos.txt`, `critical effects` |
+| 2 | custo em PA | `feiticos.txt`, `AP` |
+| 3 | alcance mínimo | `min range` |
+| 4 | alcance máximo | `max range` |
+| 5 | taxa de crítico | `critical rate` |
+| 6 | taxa de falha | `failure rate` |
+| 7 | só em linha (`true`/`false`) | `feiticos-alvos.txt`, `line only` |
+| 8 | precisa de linha de visão | `LOS` |
+| 9 | exige célula vazia | `needs empty` |
+| 10 | altera o alcance máximo pelo efeito 117 | `modifiable range` |
+| 12 | limite por turno | `per turn` |
+| 13 | limite por alvo | `per target` |
+| 14 | recarga em turnos | `cooldown` |
+| 15 | área, dois caracteres por efeito (críticos incluídos) | `area` |
+| 18 | nível exigido do personagem | não vai para os arquivos (ver pendência P-S1) |
+| 19 | a falha encerra o turno | `failure ends turn` |
+
+Efeitos: cada efeito é `id;min;max;terceiro;turnos;chance;dado`, com seis campos depois do id, e os efeitos são
+separados por `|`. O importador troca `;` por `,` e mantém `|`. `min` e `max` passam como estão (o efeito 181 traz
+listas com `:`). `-1` no lugar da lista de efeitos quer dizer nenhum efeito, e vira `-`. Um efeito com menos de seis
+campos depois do id é erro. O dado do efeito 108 (cura) segue a mesma regra: vem no sétimo campo.
+
+Escrita, um arquivo por tabela de §1.1, uma linha por feitiço e nível (níveis de 1 a 6, pulando os inexistentes):
+- `feiticos.txt`: `spell:level:AP:min:max:LOS:effects`, como no exemplo de §3;
+- `feiticos-criticos.txt`: nove campos separados por `:` (ver §1.1); o texto do sprite vem da coluna de sprite do
+  feitiço, e `-` quando vazio;
+- `feiticos-alvos.txt`: dez campos separados por `:`; `targets` é a parte normal do alvo, com um número por efeito
+  separado por `,`; `critical targets` (em `feiticos-criticos.txt`) é a parte depois do `:` do alvo;
+- `feiticos-tipos.txt`: `spell:type`, com tipo de 0 a 255; fora disso é erro.
+
+`feiticos-classe.txt` fica fora desta volta: a tabela que liga classe a feitiço não foi achada no dump (pendência P-S2).
+
+### 6.4 Monstros e graus (volta 3)
+
+Fonte: a tabela de monstros do dump. Cada linha traz o id, o nome, o número do sprite, o alinhamento, e listas por grau
+separadas por `|` (nível e resistências; atributos; feitiços; vida; PA e PM; iniciativa; experiência). Traz também
+campos do monstro inteiro: cores, o texto de dano e invocação, a IA, o dinheiro mínimo e máximo, e as marcas de captura,
+de chefe e de arquimonstro.
+
+Cada grau é um item da lista de graus, no formato `nível@r1;r2;…;r7`. O grau `n` (de 1 a 12, a partir de 1) pega o
+item `n` de cada lista separada por `|`. Se faltar item em alguma lista para um grau, o grau é pulado e aparece no
+relatório como erro.
+
+- `monstros.txt`: `monstro:grau:sprite:tamanho:cor1:cor2:cor3:nível:ia`. O tamanho é `90 + 5 × grau`, regra de
+  tamanho de grau que o código de referência do laboratório aplica. A cor `-1` quer dizer sem cor e passa como está
+  (o leitor de cor aceita `-1`; ver P2 abaixo). A IA é a do monstro, entre 0 e 255.
+- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1..r7:spells:c1..c5:i1..i4`, separado por `:`;
+  dentro de cada campo, `,` separa os valores. Resistências: o item `r1;…;r7` vira `r1,…,r7`. Feitiços: `spell@level;…`
+  vira `spell@level,…`; `-1` vira vazio. `c1..c5` vêm da lista de atributos do grau (cinco valores). `i1..i4` vêm do
+  texto de dano e invocação do monstro (quatro valores separados por `;`, trocados por `,`).
+- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. O `xp` vem da lista de experiência do grau; kamas
+  vêm do monstro. Mínimo maior que máximo é erro.
+
+### 6.5 Experiência (volta 4, pendente)
+
+A tabela de experiência do personagem não está no dump: o script de atualização que a removia (`DROP TABLE`) a
+substituiu por uma regra de script. A curva fica no código do servidor, e o importador não a lê hoje. Decisão de
+produto pendente (P-S3): calcular a curva com a regra do jogo, ou exigir a tabela de outra origem.
+
+### 6.6 Aplicação das atualizações
+
+O dump de raiz é a versão posterior à maioria das atualizações; os scripts de atualização aplicam mudanças pontuais.
+Os testes de §6.8 comparam a saída com o dump sozinho e com o dump mais os scripts. Se as duas saídas forem iguais
+para as tabelas lidas, a ordem fica registrada aqui; se não forem, a ordem de `--dump` decide e o relatório lista o
+que mudou.
+
+### 6.7 Relatório e recusa
+
+O importador imprime um resumo por tabela (linhas lidas, linhas escritas, grau ou feitiço pulado com motivo) e sai com
+código `1` quando há erro. Com erro, não grava o arquivo afetado. Uma verificação final, quando a volta 2 entrar, chama
+os leitores do servidor sobre a saída e recusa se algum falhar.
+
+### 6.8 Ordem de trabalho e status
+
+| Volta | Escopo | Status |
+|---|---|---|
+| 1 | Leitor SQL genérico com testes sintéticos (§6.2) | feita |
+| 2 | Feitiços: `feiticos*.txt` menos `feiticos-classe.txt` (§6.3) | pendente |
+| 3 | Monstros e graus, com recompensas (§6.4) | pendente |
+| 4 | Experiência (§6.5) | pendente, depende de P-S3 |
+
+### 6.9 Pendências
+
+- **P-S1.** O nível exigido do personagem (índice 18 do texto de nível) não tem campo em §1.1. Decidir se entra em
+  `feiticos.txt` como campo novo no fim da linha (§2.2 permite) ou se fica de fora.
+- **P-S2.** Achar a tabela que liga classe a feitiço, para escrever `feiticos-classe.txt`.
+- **P-S3.** Experiência: decidir a origem da curva (ver §6.5).
+- **P-S4.** Drops, grupos de mapa e perícias de coleta (§1.1 e §1.3) não estão nesta rodada. Serão voltas próprias.
+- **P-S5.** A pasta de checagem local (fora do repositório) recebe a saída do dump real. O teste de carga do servidor
+  roda só com a variável `DOFUS_RETRO_SERVER_DATA_DUMP` definida e nunca entra no conjunto padrão de testes.

@@ -1081,3 +1081,81 @@ o 606 e o dano de 10 no mesmo lançamento, com a característica somada a 6, tur
 `the_roll_of_a_chatiment_is_the_maximum_with_782_on_the_target_and_the_minimum_with_781_on_the_caster`: o sorteio
 do dado com 782 no alvo e com 781 no lançador). Nenhum teste antigo foi alterado; só os literais de `Buff` ganharam o
 campo `on_hit`.
+
+## R9-79 — Efeito 79: cura por chance ou dano multiplicado (área e, volta de 26/11)
+
+**Regra do jogo.** O efeito 79 tem três números na linha: o fator de dano (1º), o fator de cura (2º) e a chance,
+em porcentagem, de o dano recebido virar cura (3º).
+
+- **Aplicação (ao lançar).** Com turnos menores que 1, nada acontece. Com turnos de 1 ou mais, o alvo recebe um
+  buff do efeito 79, com valor -1 e os turnos da linha. O pacote é só o `GIE`, sem `GA`.
+- **Disparo (ao receber dano).** O disparo acontece no mesmo ponto de dano do efeito 606 (depois do cálculo do dano
+  final, antes de tirar a vida), para cada buff de 79 que o alvo carrega, na ordem em que estão. O jogo sorteia um
+  número de 0 a 99:
+  - se o sorteio for menor que a chance, o dano vira cura: a cura é o dano vezes o fator de cura, trocado de sinal,
+    e nunca passa da vida que falta ao alvo;
+  - se não, o dano vira o dano vezes o fator de dano.
+- **Ordem.** Os buffs de 79 atuam antes dos de 788 e dos de 606/607/608/609/611. Cada buff de 79 trabalha sobre o
+  valor que o anterior deixou, e um dano de zero também dispara (o jogo não testa o valor antes).
+- **Sorteio.** Um sorteio uniforme de 0 a 99, tirado da semente da luta. Não há dado nesta linha.
+
+**Como o servidor em Rust fica.** O dano é calculado por `Fight::damage_before_hit` (resistências e armadura, como
+antes). Em seguida, `Fight::on_hit_buffs` roda os disparos na ordem acima e devolve o dano já alterado. Depois
+`Fight::take_life` aplica erosão, corte pela vida e teto pela vida máxima. Uma cura negativa segue o mesmo caminho:
+a vida sobe e fica no máximo. A linha do buff fica no campo `on_hit`, que passa a guardar também a linha do 79
+e a do 788. Só os ramos de dano 91 a 100 chamam o disparo (como no 606).
+
+**Pendências desta seção:**
+1. Ramos de dano que não são 91 a 100 (por exemplo os de água e de terra da aplicação comum) não chamam o disparo.
+   Entram quando forem portados.
+2. Roubo de vida (91 a 95) com cura vinda do 79: o ganho do conjurador fica zero nesta volta. A regra exata do jogo
+   para o roubo com cura não foi conferida.
+3. Consulta à comunidade (pesquisa desta volta): a busca devolveu só listas de guias, e a página de referência
+   de feitiços não pôde ser lida (bloqueio do arquivo de robôs). A regra acima é a do código de referência, sem
+   confirmação de fonte externa. Quem tiver a descrição do efeito em guia de Dofus Retro pode confirmar a
+   chance e a ordem entre os buffs.
+4. A flag de desfazível do buff de 79 segue a regra da função de buff, já em uso (R8-X1), e não foi reconferida.
+
+**Testes desta volta:** de luta, com o disparo chamado direto: chance 0 (dano multiplicado), chance 100 (cura
+com teto na vida que falta), fator de dano com o teto da vida atual, e a distribuição do sorteio em muitas
+sementes (perto da chance). De aplicação: turnos 0 não põe buff; turnos 3 põe buff de valor -1.
+
+## R9-788 — Efeito 788: chatimento que dá característica pelo dano recebido (área e, volta de 26/11)
+
+**Regra do jogo.** A linha tem a característica (1º número, por exemplo 125 para vida), o teto por característica
+e por luta (2º número) e o terceiro número (usado só pelo pacote de mensagem).
+
+- **Aplicação (ao lançar).** O alvo recebe um buff do efeito 788 com valor = característica e com os turnos da
+  linha, só com o pacote `GIE`. O conjurador desse buff é o próprio alvo.
+- **Disparo (ao receber dano).** Depois do 79 e antes dos 606 a 611, para cada buff de 788 que o alvo carrega.
+  Não dispara quando o feitiço que causou o dano é um destes: 66, 71, 196, 213, 181 ou 200.
+- **Ganho.** O dano final é dividido por 2 quando o atacante é um personagem ou uma invocação de personagem, e por
+  1 quando é monstro. A divisão corta a parte fracionária.
+- **Teto.** Soma-se o que o alvo já ganhou dessa característica nesta luta; o ganho é cortado até o teto. Se o
+  ganho chegar a zero, nada acontece.
+- **Vida (característica 125).** O ganho é somado à vida do alvo, sem buff. O pacote é `GA;110`, com o atacante como
+  origem e `alvo,ganho`.
+- **Outras características.** Põe-se um buff com valor = ganho e 5 turnos, com o atacante como conjurador, e envia-se
+  `GA;7` com a característica, o atacante, `alvo,ganho,5`.
+- **Acúmulo.** O total ganho por característica fica no lutador, até o fim da luta (não zera com os turnos).
+
+**Como o servidor em Rust fica.** `Fighter` ganha `punishments`, a lista de (característica, total) do lutador.
+O disparo é `Fight::on_hit_buffs`, depois do 79 e antes dos 606. A aplicação é o mesmo caminho do 79 (`put_reacting`),
+com o conjurador que o jogo usa.
+
+**Pendências desta seção:**
+1. Vida acima do máximo: o jogo, como o código de referência o descreve, somaria o ganho sem teto. Pelo critério da
+   vida limitada ao máximo, o servidor corta no máximo. Quando não falta vida, o servidor não manda o pacote
+   `GA;110` (o acúmulo ainda sobe). Confirmar com o jogo.
+2. Ganho negativo (um 79 que virou cura antes do 788): o código de referência deixaria o ganho negativo e tiraria
+   o valor do acúmulo. A regra não está clara; o servidor não faz nada nesse caso.
+3. O pacote de 125 sai como `GA;110` com sinal `+` (o tipo de ação de ponto); o código de referência escreve o número
+   sem sinal. Confirmar no cliente, ou ajustar o pacote.
+4. Ramos de dano fora de 91 a 100 não chamam o disparo (como no 606).
+5. Consulta à comunidade (pesquisa desta volta): sem fonte legível; o teto por luta e a lista de feitiços que não
+   disparam vêm só do código de referência.
+6. A ordem entre o `GA;105` (armadura) e os pacotes dos disparos segue como antes (R8-X1, pendência 1).
+
+**Testes desta volta:** de luta: o ganho com a divisão (personagem = metade), o teto em duas batidas (o segundo
+ganho é cortado), o acúmulo guardado no lutador, a vida com teto no máximo, e os feitiços 213 e 66 que não
+disparam. Testes de 79 e 788 que não mudam o comportamento de 606 continuam verdes.

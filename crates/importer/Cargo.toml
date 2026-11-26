@@ -1,0 +1,16 @@
+[package]
+name = "importer"
+description = "Reads a MySQL dump of the server's own data and writes the lab's data tables (binary retro-importer)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "retro-importer"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

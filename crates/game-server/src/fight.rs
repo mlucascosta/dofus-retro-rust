@@ -157,6 +157,8 @@ pub struct Fighter {
     pub ia_state: IaState,
     /// The casts of this fighter that still count for the limits of its spells (spec 43, launch rules).
     pub launched: Vec<Launch>,
+    /// The characteristics the effect 788 gave this fighter in this fight, with the total of each (spec 43, R9-788).
+    pub punishments: Vec<(u32, i64)>,
 }
 
 /// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
@@ -199,8 +201,9 @@ pub struct Buff {
     /// The effect a damage, life steal or heal over time (91 to 100, 108) applies again at the start of the holder's
     /// turn, with its dice (ours for the list); None for the other buffs.
     pub over_time: Option<Effect>,
-    /// The line of a buff that reacts when its holder takes damage (the effects 606 to 609 and 611): its dice are rolled
-    /// for the characteristic the buff holds. None for the other buffs.
+    /// The line of a buff that reacts when its holder takes damage: the effects 79 (damage multiplied or turned into
+    /// a heal), 788 (a characteristic gained, up to a cap) and 606 to 609 and 611 (the dice of the characteristic the
+    /// buff holds). None for the other buffs.
     pub on_hit: Option<Effect>,
 }
 
@@ -582,6 +585,7 @@ impl Fight {
             ia: 0,
             ia_state: IaState::default(),
             launched: Vec::new(),
+            punishments: Vec::new(),
         }];
         for (i, (_, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -602,6 +606,7 @@ impl Fight {
                 ia: sheet.ia,
                 ia_state: IaState::default(),
                 launched: Vec::new(),
+                punishments: Vec::new(),
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -669,6 +674,7 @@ impl Fight {
             ia: 0,
             ia_state: IaState::default(),
             launched: Vec::new(),
+            punishments: Vec::new(),
         });
         self.prospects.push((hero, stats.prospecting));
         self.hero_lines.insert(hero, stats.line.clone());
@@ -874,6 +880,7 @@ impl Fight {
             ia: sheet.ia,
             ia_state: IaState::default(),
             launched: Vec::new(),
+            punishments: Vec::new(),
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -913,6 +920,7 @@ impl Fight {
             ia: 0,
             ia_state: IaState::default(),
             launched: Vec::new(),
+            punishments: Vec::new(),
         });
         let at = self.order.iter().position(|&o| o == caster)?;
         self.order.insert(at + 1, id);
@@ -1461,16 +1469,19 @@ impl Fight {
                 None => Vec::new(),
             },
             606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
+            79 | 788 => self.put_reacting(caster, target, e, spell),
             96..=100 => {
-                let mut out = self.on_hit_buffs(caster, target, seed, n);
-                let (v, armour) = self.hit(caster, target, e.id, roll);
+                let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
+                let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
                 out.extend(armour_message(caster, target, armour, n));
+                let v = self.take_life(target, raw);
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
                 out
             }
             91..=95 => {
-                let mut out = self.on_hit_buffs(caster, target, seed, n);
-                let (v, armour) = self.hit(caster, target, e.id, roll);
+                let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
+                let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
+                let v = self.take_life(target, raw);
                 let heal = self.heal_target(caster, v / 2);
                 out.extend(armour_message(caster, target, armour, n));
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
@@ -1519,19 +1530,64 @@ impl Fight {
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
-    /// The reacting buffs of `target` when it takes damage from `caster` (the effects 606
-    /// to 609 and 611), in the order they were put. Each rolls its dice (the maximum when the
-    /// target has 782, the minimum when the caster has 781) and adds the characteristic it holds, with the roll as its
-    /// value and no turn count (-1), as the game does. Its `GIE` packet comes first, then a `GA` of type 7. The
-    /// roll is taken before the life is, as the game's hook runs before the damage is applied.
-    fn on_hit_buffs(&mut self, caster: i64, target: i64, seed: u64, n: u32) -> Vec<ServerMessage> {
+    /// Puts the reacting buff of the effect 79 or 788 on `target`, with the `GIE` packet only (the game's `addBuff`
+    /// without a `GA`). The effect 79 needs turns and holds -1, with `caster` as its caster; the effect 788 holds its
+    /// first value (the characteristic) and its own holder as caster. The line keeps its values for
+    /// [`Fight::on_hit_buffs`].
+    fn put_reacting(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let (buff_caster, value) = match e.id {
+            79 if e.turns >= 1 => (caster, -1),
+            788 => (target, e.min),
+            _ => return Vec::new(),
+        };
+        let b = self.add_buff(target, buff_caster, e.id, value, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.on_hit = Some(e.clone());
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// The reacting buffs of `target` when it takes damage from `caster` with the spell `spell`, in the game's order:
+    /// first the effects 79 (the damage multiplied, or turned into a heal by a chance), then the effect 788 (a
+    /// characteristic gained, see [`Fight::gain_punishment`]), then the effects 606 to 609 and 611. Takes the `raw`
+    /// damage (before the life is taken) and returns it as changed, with the messages. The 606 roll is taken with the
+    /// damage: its characteristic is added after the damage is worked out, as the game's hook does.
+    fn on_hit_buffs(
+        &mut self,
+        caster: i64,
+        target: i64,
+        seed: u64,
+        n: u32,
+        spell: u32,
+        raw: i64,
+    ) -> (i64, Vec<ServerMessage>) {
         let reacting: Vec<Buff> = self
             .fighter_mut(target)
             .map(|f| f.buffs.iter().filter(|b| b.on_hit.is_some()).cloned().collect())
             .unwrap_or_default();
-        let mut out = Vec::new();
+        let mut raw = raw;
         for (i, b) in reacting.iter().enumerate() {
-            let Some(line) = b.on_hit.as_ref() else { continue };
+            let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 79) else { continue };
+            // the game's draw from 0 to 99: under the chance, the damage turns into a heal, capped at the life missing
+            let jet = (roll(seed, 0x0079_0000 + i as u64) % 100) as i64;
+            raw = if jet < line.third {
+                let heal = -(raw * line.max);
+                heal.max(-self.missing_life(target))
+            } else {
+                raw * line.min
+            };
+        }
+        let mut out = Vec::new();
+        // the effect 788 does not trigger for these spells (the game's list)
+        if !matches!(spell, 66 | 71 | 196 | 213 | 181 | 200) {
+            for b in &reacting {
+                let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 788) else { continue };
+                let factor = if self.is_character_side(caster) { 2 } else { 1 };
+                out.extend(self.gain_punishment(caster, target, b.value as u32, raw / factor, line.max, n));
+            }
+        }
+        for (i, b) in reacting.iter().enumerate() {
+            let Some(line) = b.on_hit.as_ref().filter(|l| matches!(l.id, 606..=609 | 611)) else { continue };
             let jet = self.on_hit_jet(caster, target, line, roll(seed, 0x0606_0000 + i as u64));
             let stat = b.value as u32;
             let added = self.add_buff(target, caster, stat, jet, -1, b.spell);
@@ -1543,7 +1599,71 @@ impl Fight {
             out.push(ServerMessage::FightBuff(gie_packet(&added, target, caster, b.spell, None)));
             out.push(game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: jet, turns: -1 }));
         }
-        out
+        (raw, out)
+    }
+
+    /// The effect 788 for one characteristic: the gain (the damage divided, `gain`) cut to the cap `max` less what the
+    /// fighter already has of it in this fight. Nothing when the cut gain is 0 or below (the game's `gain == 0`; a
+    /// negative gain, from a damage turned into a heal, is left out: see spec 43, R9-788). A gain of life (125) goes to
+    /// the life, capped at the maximum life, with `GA;110`; any other gain is a buff of 5 turns with its `GA;7`.
+    fn gain_punishment(
+        &mut self,
+        caster: i64,
+        target: i64,
+        stat: u32,
+        gain: i64,
+        max: i64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let old = self.punishment_of(target, stat);
+        let gain = gain.min(max - old);
+        if gain <= 0 {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            match f.punishments.iter_mut().find(|(s, _)| *s == stat) {
+                Some(slot) => slot.1 = old + gain,
+                None => f.punishments.push((stat, old + gain)),
+            }
+        }
+        if stat == 125 {
+            let applied = gain.min(self.missing_life(target));
+            if applied < 1 {
+                return Vec::new();
+            }
+            if let Some(f) = self.fighter_mut(target) {
+                f.life += applied;
+            }
+            return vec![game(
+                Some(n),
+                FightAction::Points { kind: 110, actor: caster, target, delta: applied, turns: None },
+            )];
+        }
+        // spell 0 stands for the game's -1 (no spell) on this buff
+        let added = self.add_buff(target, caster, stat, gain, 5, 0);
+        vec![
+            ServerMessage::FightBuff(gie_packet(&added, target, caster, 0, None)),
+            game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: gain, turns: 5 }),
+        ]
+    }
+
+    /// The total the effect 788 has given `id` in this fight (0 for none).
+    fn punishment_of(&self, id: i64, stat: u32) -> i64 {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.punishments.iter().find(|(s, _)| *s == stat))
+            .map_or(0, |(_, total)| *total)
+    }
+
+    /// The life `id` is missing up to its maximum (0 when it has all or is not in the fight).
+    fn missing_life(&self, id: i64) -> i64 {
+        self.fighters.iter().find(|f| f.id == id).map_or(0, |f| (f.max_life - f.life).max(0))
+    }
+
+    /// Whether `id` counts as a character's side for the effect 788's divisor: a character, or a summon of one.
+    fn is_character_side(&self, id: i64) -> bool {
+        self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.team == 0 || f.summoner.is_some())
     }
 
     /// The roll of a reacting buff's dice: the maximum when `target` has the effect 782, the
@@ -1935,14 +2055,12 @@ impl Fight {
         }
     }
 
-    /// Applies a direct damage `roll` of effect `effect` from `caster` to `target` through `formulas::damage` (the
-    /// caster's characteristics and damage, the target's resistances; characters are team 0) and returns the life
-    /// taken, never more than the life the target had (the game cuts it the same way). A character hit also loses a
-    /// tenth of the whole damage from its maximum life (`formulas::erosion`).
+    /// The damage of a direct hit of effect `effect` from `caster` on `target` before the target's life is taken: the
+    /// roll `roll` through `formulas::damage_with_armour` (the caster's characteristics and damage, the target's
+    /// resistances; characters are team 0). Both fighters count with their buffs ([`Fight::total_stats`]).
     ///
-    /// Returns the life taken and the damage the target's armours took off (`GA;105` when above 0). Both fighters
-    /// count with their buffs ([`Fight::total_stats`]).
-    fn hit(&mut self, caster: i64, target: i64, effect: u32, roll: i64) -> (i64, i64) {
+    /// Returns that damage and the damage the target's armours took off (`GA;105` when above 0).
+    fn damage_before_hit(&self, caster: i64, target: i64, effect: u32, roll: i64) -> (i64, i64) {
         let element =
             Element::of_damage_effect(effect).or_else(|| Element::of_steal_effect(effect)).unwrap_or(Element::Neutral);
         let Some(from) = self.fighters.iter().find(|f| f.id == caster) else { return (0, 0) };
@@ -1959,18 +2077,30 @@ impl Fight {
             &Target { stats: &to_stats, is_character: to_character },
             armour,
         );
-        // As the game: the erosion is taken on the whole damage, then the damage is cut to the life left.
-        let Some(f) = self.fighter_mut(target) else { return (0, 0) };
+        (v, armour)
+    }
+
+    /// Takes `raw` damage from `target`'s life as the game does: a character loses a tenth of the damage from its
+    /// maximum life (`formulas::erosion`), then the damage is cut to the life left. A negative `raw` is a heal (the
+    /// effect 79), capped at the maximum life. Returns the life taken, negative when the target was healed.
+    fn take_life(&mut self, target: i64, raw: i64) -> i64 {
+        let Some(to_character) =
+            self.fighters.iter().find(|f| f.id == target).map(|f| f.team == 0 && f.summoner.is_none())
+        else {
+            return 0;
+        };
+        let Some(f) = self.fighter_mut(target) else { return 0 };
         if to_character {
-            f.max_life -= formulas::erosion(v);
+            f.max_life -= formulas::erosion(raw);
         }
-        let v = v.min(f.life.max(0));
-        f.life -= v;
-        f.life = f.life.min(f.max_life);
+        let before = f.life;
+        let v = raw.min(before.max(0));
+        f.life = (before - v).min(f.max_life);
+        let taken = before - f.life;
         if f.life <= 0 {
             self.kill_summons(target);
         }
-        (v, armour)
+        taken
     }
 
     /// The numbers of fighter `id` with its buffs added (the game's: base plus).
@@ -3880,6 +4010,12 @@ mod tests {
 
     fn set_cell(fight: &mut Fight, id: i64, cell: i32) {
         fight.fighters.iter_mut().find(|f| f.id == id).unwrap().cell = cell;
+    }
+
+    /// A direct hit without the reacting buffs: the damage of the roll, then the life taken (what the test needs).
+    fn hit_of(fight: &mut Fight, caster: i64, target: i64, effect: u32, roll: i64) {
+        let (raw, _) = fight.damage_before_hit(caster, target, effect, roll);
+        fight.take_life(target, raw);
     }
 
     fn set_life(fight: &mut Fight, id: i64, life: i64) {
@@ -5829,7 +5965,7 @@ mod tests {
         let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
         let id = fight.summon(1, &sheet, free).unwrap();
         set_life(&mut fight, 1, 3);
-        fight.hit(MONSTER, 1, 96, 50);
+        hit_of(&mut fight, MONSTER, 1, 96, 50);
         assert_eq!(life_of(&fight, 1), 0);
         assert_eq!(life_of(&fight, id), 0, "the summon dies with its summoner");
         assert_eq!(fight.outcome(), Some(1), "the fight is lost");
@@ -5999,7 +6135,7 @@ mod tests {
         let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
         let id = fight.clone_hero(1, free).unwrap();
         set_life(&mut fight, 1, 3);
-        fight.hit(MONSTER, 1, 96, 50);
+        hit_of(&mut fight, MONSTER, 1, 96, 50);
         assert_eq!(life_of(&fight, id), 0, "the clone dies with its character");
         assert_eq!(fight.outcome(), Some(1), "the fight is lost; the clone does not decide it");
     }
@@ -6848,6 +6984,183 @@ mod tests {
         assert!(out.iter().position(|m| *m == hit).unwrap() > at, "the buff is announced before the damage");
     }
 
+    /// A monster with `life` out of 50 (the fixture's monsters have 50 at most).
+    fn monster_with_life(fight: &mut Fight, life: i64) {
+        let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        m.max_life = 50;
+        m.life = life;
+    }
+
+    /// The line of the effect 79 with the damage factor `dom`, the heal factor `heal` and the heal chance `chance`.
+    fn line_79(dom: i64, heal: i64, chance: i64) -> Effect {
+        Effect { turns: 3, third: chance, ..Effect::new(79, dom, heal) }
+    }
+
+    /// The line of the effect 788 for characteristic `stat`, with the cap `max` and 4 turns.
+    fn line_788(stat: i64, max: i64) -> Effect {
+        Effect { turns: 4, ..Effect::new(788, stat, max) }
+    }
+
+    #[test]
+    fn the_79_with_chance_0_multiplies_the_damage_and_the_life_takes_it() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 50);
+        fight.put_reacting(1, MONSTER, &line_79(3, 2, 0), 900);
+        let (raw, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        assert_eq!(raw, 30, "the damage times the damage factor");
+        assert!(out.is_empty(), "the 79 sends nothing of its own at the hit");
+        let v = fight.take_life(MONSTER, raw);
+        assert_eq!(v, 30);
+        assert_eq!(life_of(&fight, MONSTER), 20);
+    }
+
+    #[test]
+    fn the_79_with_chance_100_turns_the_damage_into_a_heal_capped_at_the_missing_life() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 40);
+        fight.put_reacting(1, MONSTER, &line_79(1, 2, 100), 900);
+        let (raw, _) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        // the heal is the damage times 2 (20), cut at the life missing (10) at the hit
+        assert_eq!(raw, -10, "the heal is the damage times the heal factor, cut at the life missing");
+        let taken = fight.take_life(MONSTER, raw);
+        assert_eq!(taken, -10, "the life is healed by that much");
+        assert_eq!(life_of(&fight, MONSTER), 50);
+    }
+
+    #[test]
+    fn the_79_heal_is_not_above_the_missing_life_when_only_a_little_is_missing() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 45);
+        fight.put_reacting(1, MONSTER, &line_79(1, 2, 100), 900);
+        let (raw, _) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        assert_eq!(fight.take_life(MONSTER, raw), -5);
+        assert_eq!(life_of(&fight, MONSTER), 50);
+    }
+
+    #[test]
+    fn the_79_draw_is_under_the_chance_about_as_often_as_the_chance() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 20);
+        fight.put_reacting(1, MONSTER, &line_79(1, 1, 30), 900);
+        let heals = (0..2000u64).filter(|&seed| fight.on_hit_buffs(1, MONSTER, seed, 1, 900, 10).0 < 0).count();
+        assert!((520..=680).contains(&heals), "about 30% of 2000 draws heal, got {heals}");
+    }
+
+    #[test]
+    fn a_79_with_turns_gives_a_buff_of_value_minus_one_and_a_79_without_turns_gives_none() {
+        let table = SpellTable::parse("7:1:2:1:1:0:79,3,2,3,0,1d1+0|96,10,10\n").unwrap();
+        let no_turns = SpellTable::parse("7:1:2:1:1:0:79,3,2,0,0,1d1+0|96,10,10\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        fight.cast(1, &g, 7, c1, &table, &known);
+        let buff =
+            fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs.iter().find(|b| b.effect == 79).cloned();
+        // the game's count of turns (add_buff) may add one on the way: only the value and that it lasts are checked
+        assert!(buff.is_some_and(|b| b.value == -1 && b.turns > 0), "a 79 with turns puts a buff of -1");
+        assert_eq!(life_of(&fight, MONSTER), 20, "the cast's damage of 10 is multiplied by 3 on the way");
+
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        fight.cast(1, &g, 7, c1, &no_turns, &known);
+        let has = fight.fighters.iter().any(|f| f.id == MONSTER && f.buffs.iter().any(|b| b.effect == 79));
+        assert!(!has, "a 79 with no turns puts no buff");
+        assert_eq!(life_of(&fight, MONSTER), 40, "and the damage is not multiplied");
+    }
+
+    #[test]
+    fn the_788_gives_half_the_damage_of_a_character_as_a_buff_of_5_turns_and_stops_at_the_cap() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 50);
+        fight.put_reacting(1, MONSTER, &line_788(118, 8), 900);
+        let (raw, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        assert_eq!(raw, 10, "the 788 does not change the damage");
+        let gain = game(Some(1), FightAction::Buff { effect: 118, caster: 1, target: MONSTER, value: 5, turns: 5 });
+        assert!(out.contains(&gain), "the characteristic goes up by the half of the damage");
+        assert_eq!(fight.punishment_of(MONSTER, 118), 5);
+        let (_, again) = fight.on_hit_buffs(1, MONSTER, 7, 2, 900, 10);
+        let capped = game(Some(2), FightAction::Buff { effect: 118, caster: 1, target: MONSTER, value: 3, turns: 5 });
+        assert!(again.contains(&capped), "the second gain is cut to the cap of 8 less the 5 already given");
+        assert_eq!(fight.punishment_of(MONSTER, 118), 8);
+        let (_, third) = fight.on_hit_buffs(1, MONSTER, 7, 3, 900, 10);
+        assert!(third.is_empty(), "at the cap nothing is gained");
+        assert_eq!(fight.punishment_of(MONSTER, 118), 8);
+    }
+
+    #[test]
+    fn the_788_gains_the_whole_damage_from_a_monster_and_the_gains_are_kept_per_fighter() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 50);
+        fight.put_reacting(MONSTER, 1, &line_788(118, 100), 900);
+        let (_, out) = fight.on_hit_buffs(MONSTER, 1, 7, 1, 900, 10);
+        let gain = game(Some(1), FightAction::Buff { effect: 118, caster: MONSTER, target: 1, value: 10, turns: 5 });
+        assert!(out.contains(&gain), "a monster gives the whole damage");
+        assert_eq!(fight.punishment_of(1, 118), 10, "the gain is kept on the character");
+        assert_eq!(fight.punishment_of(MONSTER, 118), 0, "and not on the monster");
+    }
+
+    #[test]
+    fn the_788_gives_life_with_the_game_packet_and_the_life_stops_at_the_maximum() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 48);
+        fight.put_reacting(1, MONSTER, &line_788(125, 20), 900);
+        let (_, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        let life = game(Some(1), FightAction::Points { kind: 110, actor: 1, target: MONSTER, delta: 2, turns: None });
+        assert!(out.contains(&life), "the life given is cut to the life missing");
+        assert_eq!(life_of(&fight, MONSTER), 50);
+        assert_eq!(fight.punishment_of(MONSTER, 125), 5, "the total of the gain is kept as the game keeps it");
+        assert!(
+            !fight.fighters.iter().any(|f| f.id == MONSTER && f.buffs.iter().any(|b| b.effect == 125 && b.turns == 5)),
+            "a gain of life puts no buff"
+        );
+    }
+
+    #[test]
+    fn the_788_does_not_trigger_for_the_spells_of_its_list() {
+        for spell in [66, 71, 196, 213, 181, 200] {
+            let (_g, mut fight) = started();
+            monster_with_life(&mut fight, 50);
+            fight.put_reacting(1, MONSTER, &line_788(118, 8), 900);
+            let (_, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, spell, 10);
+            assert!(out.is_empty(), "spell {spell} gives no gain");
+            assert_eq!(fight.punishment_of(MONSTER, 118), 0);
+        }
+    }
+
+    #[test]
+    fn the_788_gain_is_taken_from_the_damage_after_the_79_multiplies_it() {
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 50);
+        fight.put_reacting(1, MONSTER, &line_79(2, 1, 0), 900);
+        fight.put_reacting(1, MONSTER, &line_788(118, 100), 900);
+        let (raw, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        assert_eq!(raw, 20);
+        let gain = game(Some(1), FightAction::Buff { effect: 118, caster: 1, target: MONSTER, value: 10, turns: 5 });
+        assert!(out.contains(&gain), "the character's half of the 20 that the 79 made");
+    }
+
+    #[test]
+    fn the_788_with_a_cast_puts_its_buff_and_the_damage_of_the_same_cast_gives_the_gain() {
+        let table = SpellTable::parse("7:1:2:1:1:0:788,118,8,4,0,1d1+0|96,10,10\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        set_life(&mut fight, MONSTER, 50);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert_eq!(life_of(&fight, MONSTER), 40);
+        assert_eq!(fight.punishment_of(MONSTER, 118), 5);
+        let gain = game(Some(1), FightAction::Buff { effect: 118, caster: 1, target: MONSTER, value: 5, turns: 5 });
+        let hit = game(Some(1), FightAction::Life { source: 1, target: MONSTER, delta: -10 });
+        assert!(
+            out.iter().position(|m| *m == gain) < out.iter().position(|m| *m == hit),
+            "the gain comes before the life is taken"
+        );
+    }
     #[test]
     fn the_roll_of_a_chatiment_is_the_maximum_with_782_on_the_target_and_the_minimum_with_781_on_the_caster() {
         let line = Effect { dice: spells::Dice::parse("2d6+3"), ..Effect::new(606, 118, 0) };

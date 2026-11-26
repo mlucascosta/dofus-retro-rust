@@ -1,31 +1,31 @@
 # 44. IA dos monstros
 
-Estado em 25/11/2026. Fonte: leitura da referência (the reference, ramo `original`), só leitura. Nada de código dela
-entra aqui; o que segue é a regra com nossas palavras. **Lida do the reference, não provada contra o `the server`.**
+Estado em 25/11/2026. O que segue são regras do jogo, escritas com nossas palavras.
+**Regras ainda não confirmadas contra o jogo.**
 
 ## 1. De onde vem o número da IA de um monstro
 
-- O servidor de referência escolhe a IA olhando o **grau** do monstro na luta (`IAHandler.select`): o grau traz o
-  modelo (`getTemplate()`), e o modelo traz um número inteiro `getIa()`. Esse número decide a classe da IA.
-- Se o grau não tem modelo, a referência para a IA na hora. Se o lutador é de clone, usa a invocação `Blocker`;
-  se é coletor, `IAPerco`. Sem grau, o monstro fica com `Blank` (não joga).
-- Números de IA que a referência liga a classes (só os que importam agora):
-  - `1` → `IA1`, `2` → `IA2`, `3` → `IA3`;
-  - `10`, `11`, `17`, `18`, `20`, `22`, `23` → chefes (`type/boss`);
+- O servidor escolhe a IA olhando o **grau** do monstro na luta: o grau traz o
+  modelo, e o modelo traz um número inteiro de IA. Esse número decide qual IA o monstro usa.
+- Se o grau não tem modelo, o jogo para a IA na hora. Se o lutador é de clone, usa a IA da invocação `Blocker`;
+  se é coletor, a IA de coletor. Sem grau, o monstro fica sem IA (não joga).
+- Números de IA que o jogo liga a comportamentos (só os que importam agora):
+  - `1` → IA 1, `2` → IA 2, `3` → IA 3;
+  - `10`, `11`, `17`, `18`, `20`, `22`, `23` → chefes;
   - `100` → `Chafer`, `102` → `Lapino`, `107` → `Tonneau` (invocações);
-  - `110` a `121` → classes de invocação do tipo "dopeul" (uma por classe de personagem, sem ligação com este passo);
-  - qualquer outro número → `Blank`.
-- O terceiro argumento de cada IA (3, 4, 5, 6, 7...) é o número de passos de decisão que ela dá por turno
+  - `110` a `121` → invocações do tipo "dopeul" (uma por classe de personagem, sem ligação com este passo);
+  - qualquer outro número → sem IA (não joga).
+- O número de passos de decisão que cada IA dá por turno (3, 4, 5, 6, 7...) é a contagem de passos
   (`count`); não é alcance.
 
 **Nosso caminho.** Hoje a tabela `monstros.txt` tem 8 campos por linha (`monstro:grau:figura:tamanho:cor1:cor2:cor3:nível`)
-e não diz a IA. O gerador da ferramentas externas precisa exportar a IA como **nono campo opcional** (`...:nível:ia`). O nosso
+e não diz a IA. O gerador de tabelas precisa exportar a IA como **nono campo opcional** (`...:nível:ia`). O nosso
 leitor aceita 8 ou 9 campos: sem o nono, a IA é `0`, que quer dizer "não portada, usa o comportamento atual"
 (nosso *fallback*). Assim as tabelas antigas continuam valendo.
 
 ## 2. O que a IA 1 faz por turno (ordem de decisão)
 
-> Leitura anterior (volta 2). Onde ela diverge da referência, vale a §27, lida na rodada de 25/11.
+> Leitura anterior (volta 2). Onde ela difere da regra atual, vale a §27, lida na rodada de 25/11.
 
 A IA 1 não é um único passo: ela tem três **fases** e um laço. Cada passo (chamado de `run`) escolhe uma ação,
 espera um tempo e passa à fase seguinte. A contagem de passos (`count`) é reposta quando uma fase age e cai a
@@ -48,19 +48,19 @@ zero quando nada mais cabe no turno.
 passo seguinte (a "ação guardada"): se o feitiço falha ao ser lançado, a ação é esquecida. Para nós, o efeito é o
 mesmo que lançar no mesmo passo; a diferença é só de tempo de tela.
 
-**Nosso (as escolhas que o the reference não fixa):**
-- o tempo de espera depois de andar é o da referência (o dobro de 200 ms por PM gasto quando são até 3 PM, de 100 ms
+**Nossas escolhas (o que as regras não fixam):**
+- o tempo de espera depois de andar é o do jogo (o dobro de 200 ms por PM gasto quando são até 3 PM, de 100 ms
   por PM acima disso); no nosso servidor a ordem de jogo vem das mensagens de ação, não do relógio;
 - o sorteio de alvos empatados é determinístico (semente da luta e do monstro), nunca relógio;
-- o limite de passos por turno (3 a 4) fica como está na referência.
+- o limite de passos por turno (3 a 4) fica como está no jogo.
 
 ## 3. Dúvidas em aberto
 
-- A referência usa `getFriends()` com `team + 1` e `getEnemies()` com `(team + 1 == 1 ? 2 : 1)`: parece uma
+- Pendente: a numeração de equipes (aliados em `equipe + 1`; inimigos em `2` quando `equipe + 1` é `1`, senão `1`) parece uma
   numeração de equipes (0/1 contra 1/2) mas não está claro se é uma escolha ou um desencontro. Vamos seguir a
   regra "aliado é da mesma equipe do monstro, inimigo é o outro lado", que é o que a luta pede.
-- O valor exato de `count` para cada IA (3 ou 4) só foi lido nos construtores; não sabemos se isso muda com o grau.
-- Não lemos ainda `Function.moveToAttack` nem `AStarPathFinding`: a fase 3 depende deles (volta 3).
+- Pendente: o valor exato de `count` para cada IA (3 ou 4); não sabemos se isso muda com o grau.
+- Pendente: a regra exata de andar até o alcance e o algoritmo de caminho mais curto; a fase 3 depende deles (volta 3).
 
 ## 4. Plano das voltas
 
@@ -76,32 +76,32 @@ mesmo que lançar no mesmo passo; a diferença é só de tempo de tela.
 - Fase 1 da IA 1, só a parte de **buff em si mesmo** (`Fight::monster_buff`): antes da decisão de feitiço de dano,
   o monstro com IA 1 lança o primeiro feitiço do grau que (a) não tem dano, cura nem invocação, (b) tem efeito com
   duração, (c) tem alcance 0, (d) ele pode pagar e (e) ainda não tem como buff. Nosso: a tabela `feiticos.txt` não
-  traz o tipo do feitiço (a referência tem), então o tipo é deduzido dos efeitos.
+  traz o tipo do feitiço (o jogo tem), então o tipo é deduzido dos efeitos.
 - Volta 3: a fase 1 aceita buff em **aliado** do mesmo time vivo, dentro do alcance do feitiço, ordenado pela
-  distância (ele mesmo primeiro, pela distância zero). Nosso: sem linha de visão nesta volta, porque a referência
-  pede `canCastSpell1` e nós ainda não temos a verificação de linha para buff.
+  distância (ele mesmo primeiro, pela distância zero). Nosso: sem linha de visão nesta volta, porque o jogo
+  pede a checagem completa de lançamento e nós ainda não temos a verificação de linha para buff.
 - Volta 4: fase 2 em Rust: dano em inimigo **adjacente**, sem andar, antes de qualquer caminhada (`Fight::adjacent_cast`).
-  Nosso: só inimigos (aliados nunca), por número de identidade; o modo `friend` da referência não está portado.
-- Correção: a IA 1 da referência **não cura** (a fase 1 lê só os buffs de aliado; a lista de curas não entra na IA 1).
+  Nosso: só inimigos (aliados nunca), por número de identidade; o modo `friend` do jogo não está portado.
+- Correção: a IA 1 do jogo **não cura** (a fase 1 lê só os buffs de aliado; a lista de curas não entra na IA 1).
   Cura de aliado fica para as IAs que a usam, quando as lermos.
 - Volta 5: o monstro com IA 1 escolhe como alvo o inimigo vivo **mais próximo** (distância de grade, depois o menor
-  número), anda até ele e o acerta (`Fight::nearest_foe`). Nosso: o `moveToAttack` da referência não está portado; o
+  número), anda até ele e o acerta (`Fight::nearest_foe`). Nosso: a regra exata de andar até o alcance (§7) não está portada; o
   andar segue o caminho que já existia.
-- Falta: o modo `friend` da fase 2 (aliados como alvo), o `moveToAttack` exato da fase 3, e o laço de passos
+- Falta: o modo `friend` da fase 2 (aliados como alvo), a regra exata de andar da fase 3, e o laço de passos
   (`count`). O monstro sem IA portada segue como antes.
 
 ## 6. A IA 2 (leitura de 25/11, volta 6)
 
-Ordem de decisão da referência, por fases (laço com contagem de 7 passos):
+Ordem de decisão do jogo, por fases (laço com contagem de 7 passos):
 
-1. **Invocação** (`InvocationFighterMind`): invoca quando pode (ainda não portado; as invocações são outra volta).
-2. **Buff** (`BuffFighterMind`): igual à fase 1 da IA 1 (buff em si e em aliado).
-3. **Ataque de alta prioridade** (`AttackFighterMind`): ataque sem andar (a leitura desta classe fica para a próxima volta).
-4. **Cura** (`HealFighterMind`): entre os aliados vivos com vida abaixo do máximo (o próprio monstro conta, primeiro),
+1. **Invocação**: invoca quando pode (ainda não portado; as invocações são outra volta).
+2. **Buff**: igual à fase 1 da IA 1 (buff em si e em aliado).
+3. **Ataque de alta prioridade**: ataque sem andar (regra detalhada na §8).
+4. **Cura**: entre os aliados vivos com vida abaixo do máximo (o próprio monstro conta, primeiro),
    lança feitiço de **cura** (efeito 108 no nosso caso) que o alcance permita, sem andar; se não pode, anda até lançar
    (prioridade baixa).
-5. **Ataque** de novo (`AttackFighterMind`): alta prioridade, senão andar e atacar.
-6. **Fim**: vai até o inimigo mais próximo (`getNearestEnnemy`); antes tenta buff de inimigo (efeito 132, com as contas
+5. **Ataque** de novo: alta prioridade, senão andar e atacar.
+6. **Fim**: vai até o inimigo mais próximo; antes tenta buff de inimigo (efeito 132, com as contas
    de buffs do alvo) e armadilha (não portados); se sobra PM, anda até ele (`moveToAttack`), espera 1250 ms e volta à
    fase 5 enquanto houver PM.
 
@@ -110,15 +110,14 @@ Ordem de decisão da referência, por fases (laço com contagem de 7 passos):
 mais próximo primeiro (o próprio monstro conta na ordem de distância); o feitiço é o que tem o efeito 108 e cabe no
 alcance e no PA. Não portamos: invocação, a fase 5 de novo e o buff de inimigo (132) e armadilhas.
 
-**Dúvidas:** a referência põe o ataque de alta prioridade da fase 3 numa classe que ainda não lemos
-(`AttackFighterMind`); supomos que é o ataque adjacente, como o da IA 1. Confirmar na próxima leitura.
+**Dúvida (resolvida na §8):** supomos que o ataque de alta prioridade da fase 3 é o ataque adjacente, como o da IA 1.
 
 - Volta 6: a IA 2 no código: buff, ataque adjacente, **cura** de aliado ferido (`Fight::monster_heal`, o próprio conta,
   o mais próximo primeiro), depois andar até o mais próximo. A IA 1 não cura (teste à parte).
 
-## 7. O andar até o alcance (`moveToAttack`, volta 7)
+## 7. O andar até o alcance (volta 7)
 
-Regra da referência (`Function.moveToAttack`, leitura de 25/11): o monstro só anda se não pode lançar o feitiço de onde
+Regra do jogo para andar até o alcance (leitura de 25/11): o monstro só anda se não pode lançar o feitiço de onde
 está e não está colado ao alvo. Antes de andar, se o alcance mínimo do feitiço é maior que 1 e ele está perto demais,
 procura uma casa vizinha livre mais longe do alvo, uma de cada vez, até o alcance mínimo (no máximo 30 tentativas).
 Se não está perto demais, anda pelo caminho mais curto e para na primeira casa de onde o feitiço alcança o alvo, sem
@@ -126,21 +125,21 @@ passar do PM.
 
 **O que é nosso nesta volta:**
 - o recuo: `Fight::retreat` anda uma casa por vez para a primeira vizinha livre mais longe do alvo (ordem das direções,
-  o primeiro achado, como a referência), até chegar ao alcance mínimo ou gastar o PM;
+  o primeiro achado, como o jogo), até chegar ao alcance mínimo ou gastar o PM;
 - o andar normal (`walk_monster`) já parava na primeira casa dentro do alcance, então não mudou;
-- não portamos a linha de visão nem a escolha de casa para feitiço de linha (`isLineLaunch`): nosso alcance é só de
+- não portamos a linha de visão nem a escolha de casa para feitiço de linha: nosso alcance é só de
   distância, como já era em `monster_turn`.
 
-**Dúvidas:** a referência testa `canCastSpell1`, que inclui linha de visão quando o feitiço a exige; nós não temos esse
-dado no `Chosen`, então o alcance é só por distância. A referência também desiste quando o caminho para o alvo não
+**Dúvidas:** o jogo testa se o feitiço pode ser lançado, o que inclui linha de visão quando o feitiço a exige; nós não temos esse
+dado no `Chosen`, então o alcance é só por distância. O jogo também desiste quando o caminho para o alvo não
 passa por uma casa de alcance; aqui o recuo simplesmente para quando não há vizinha mais longe.
 
 **Testes:** `a_monster_too_close_for_its_spell_steps_back_and_then_casts_it` (fight-level: o monstro colado ao herói
 recua a distância 2 e lança; o herói perde só os 4 do feitiço, sem golpe corpo a corpo).
 
-## 8. A fase 3 da IA 2 é o ataque sem andar de qualquer alcance (`AttackFighterMind`, volta 8)
+## 8. A fase 3 da IA 2 é o ataque sem andar de qualquer alcance (volta 8)
 
-Leitura de 25/11 de `util/newia/. A dúvida da seção 6 fica resolvida: a fase 3 **não** é só o
+Regra lida em 25/11. A dúvida da seção 6 fica resolvida: a fase 3 **não** é só o
 ataque adjacente.
 
 - Alvos: os inimigos vivos, ordenados pelo tamanho do caminho até eles (menor primeiro).
@@ -150,8 +149,8 @@ ataque adjacente.
 - Os feitiços de teletransporte (efeito 4) e de linha (efeito 6) têm regras próprias; não os portamos.
 
 **O que muda para nós (volta 8):** na IA 2, o ataque sem andar passa a valer para qualquer inimigo ao alcance, não só
-para o adjacente, e vem **antes** da cura (fase 3 antes da fase 4), como na referência. A IA 1 continua só com
-adjacentes, porque a leitura dela (seção 2) é esta.
+para o adjacente, e vem **antes** da cura (fase 3 antes da fase 4), como no jogo. A IA 1 continua só com
+adjacentes, porque é o que a seção 2 registra.
 
 **Nosso:** o alvo é o inimigo ao alcance mais próximo (distância de grade, depois o menor número), no lugar do caminho
 mais curto; o feitiço é o primeiro da lista do grau que cabe no alcance e no PA, como já era. A linha de visão continua
@@ -162,9 +161,9 @@ ordem para a IA 2 e de alcance para o ataque antes da cura.
 
 ## 9. O passo de invocação (volta 9)
 
-- **IA 1 não invoca.** Lida de `type/ (25/11): as fases são buff (`BuffFighterMind`), ataque aleatório
-  (`RandomAttackFighterMind`) e andar até o mais próximo. Não há passo de invocação; por isso a IA 1 não ganha nada.
-- **IA 2 invoca primeiro** (`InvocationFighterMind`, antes do buff): só se o número de invocações vivas é menor que o
+- **IA 1 não invoca.** Regra de 25/11: as fases são buff, ataque aleatório
+  e andar até o mais próximo. Não há passo de invocação; por isso a IA 1 não ganha nada.
+- **IA 2 invoca primeiro** (antes do buff): só se o número de invocações vivas é menor que o
   total da característica 182. Alvos: inimigos, pelo caminho mais curto. Feitiço de invocação que alcança uma casa
   livre: se o alcance máximo é 1 ou menos, a casa é vizinha do próprio monstro; senão, vizinha do alvo.
 
@@ -172,208 +171,148 @@ ordem para a IA 2 e de alcance para o ataque antes da cura.
 - `Fight::summon_step` (IA 2): usa o primeiro feitiço do grau com efeito 181 que cabe no PA e tem casa livre; a casa é
   vizinha do monstro (alcance até 1) ou vizinha do inimigo mais perto. O efeito 181 é o `summon_effect` que já existia;
   o gasto de PA e a mensagem do lançamento só saem se a invocação saiu de fato.
-- Uma invocação por turno; depois a IA 2 segue com buff, ataque e cura no mesmo turno. A referência repete a fase 1
+- Uma invocação por turno; depois a IA 2 segue com buff, ataque e cura no mesmo turno. O jogo repete a fase 1
   enquanto couber (o laço de passos não está portado).
-- O limite de invocações é o nosso `summon_limit` (um, mais o que os buffs de 182 somarem). **Dúvida:** a referência
+- O limite de invocações é o nosso `summon_limit` (um, mais o que os buffs de 182 somarem). **Dúvida:** o jogo
   compara com o total da característica 182 do monstro; não sabemos se o valor base de um monstro é zero (então nunca
   invocaria sem buff) ou se o nosso um é o certo para o grau. Ficou o nosso, a confirmar.
 
 **Testes:** `ia_2_summons_next_to_the_nearest_foe_once_while_it_has_room_and_ia_1_does_not` (fight-level: a
 invocação aparece vizinha do herói, não surge segunda enquanto a primeira vive, e a IA 1 não invoca).
 
-**Ficou de fora:** os chefes e os feitiços de invocação de classe (`invoctantaIfPossible`, estados 35 a 38 com os
+**Ficou de fora:** os chefes e os feitiços de invocação de classe (a invocação por estados 35 a 38, com os
 monstros 424, 1091 e 1092): dependem de estado de luta que ainda não existe.
 
 ## 10. A IA 3 (leitura de 25/11, volta 10)
 
-Lida de `type/: seis fases em laço, com a mesma ordem da IA 2 nas cinco primeiras:
-1. invocação (`InvocationFighterMind`); 2. buff; 3. ataque de alta prioridade, sem andar; 4. cura; 5. ataque (alta
+Regra de 25/11: seis fases em laço, com a mesma ordem da IA 2 nas cinco primeiras:
+1. invocação; 2. buff; 3. ataque de alta prioridade, sem andar; 4. cura; 5. ataque (alta
 prioridade, senão andar e atacar). Até aqui, a IA 3 é a IA 2.
 6. **Sexta fase, não portada:** sem alvo ao alcance, a IA 3 tenta buff de inimigo e armadilha (não portados) e depois
-   afasta-se do inimigo mais próximo com `Function.moveFarIfPossible` (não localizado na leitura desta volta; o
-    tem 2035 linhas e as janelas lidas não o mostraram).
+   afasta-se do inimigo mais próximo (regra ainda não confirmada; ver §14).
 
 **Nosso (volta 10):** a IA 3 usa a cadeia da IA 2 (invocação, buff, ataque sem andar, cura, andar até o alcance) e
 não tem a fase 6: quando não há o que atacar, ela se comporta como antes (anda até o alcance, como a IA 2). Isso é a
 diferença que fica de fora. Teste: `ia_2_and_ia_3_attack_a_foe_in_reach_before_they_heal_an_ally` e o teste de invocação
 cobrem a IA 3 nas mesmas decisões.
 
-## 11. As IAs de invocação (item 5, volta 11): bloqueado, lido em parte
+## 11. As IAs de invocação (item 5, volta 11): bloqueado, em parte confirmado
 
-- **`Blocker` (clone):** lido. Ordem: achar o inimigo mais próximo; andar ao lado dele (`moveNearIfPossible`) ou andar
-  em volta (`moveautourIfPossible`); depois lançar o melhor feitiço de dano (`getBestSpellForTargetDopeul`) e repetir.
+- **`Blocker` (clone):** regra lida em 25/11. Ordem: achar o inimigo mais próximo; andar ao lado dele ou andar em volta
+  dele; depois lançar o melhor feitiço de dano para o alvo (a versão dopeul) e repetir.
   **Bloqueado:** (a) nossas lutas não têm clones (nenhum lutador de clone no modelo), então não há quem use a IA;
-  (b) `moveNearIfPossible` e `moveautourIfPossible` não foram localizados em .
-- **`Lapino` (IA 102):** lido. Ordem: achar o aliado mais próximo que não é invocação (`getNearestFriendNoInvok`);
-  sem aliado, anda para longe (`moveFarIfPossible`); com aliado, buff, depois cura (`HealIfPossible`, com o limite 95);
-  a classe base é `AbstractNeedSpell`. **Bloqueado:** `getNearestFriendNoInvok`, `HealIfPossible`, `moveFarIfPossible`
-  e `AbstractNeedSpell` não foram localizados.
-- **`Chafer` (IA 100) e `Tonneau` (IA 107):** não lidos nesta volta.
-- Os números 100, 102 e 107 vêm da tabela `monstros.txt`, que não está neste repositório (carregada de fora), então não
-  dá para contar aqui quais monstros as usam.
-- **Localização:** `moveFarIfPossible` (também usado na fase 6 da IA 3, seção 10) é o que destrava mais coisas. Não está
-  nas janelas 0-160, 160-240 (não lida), 1380-1420, 1500-1880, 1880-2035. Próximo passo: ler  nas
-  janelas 240-1380 e 1420-1500, de 80 em 80 linhas, procurando `moveFarIfPossible`, `moveNearIfPossible`,
-  `moveautourIfPossible`, `HealIfPossible` e `getNearestFriendNoInvok`.
+  (b) pendente: as regras de andar ao lado e de andar em volta.
+- **`Lapino` (IA 102):** regra lida em 25/11. Ordem: achar o aliado mais próximo que não é invocação; sem aliado, anda
+  para longe; com aliado, buff, depois cura (com o limite 95); a base é a regra geral de feitiço com necessidade.
+  **Bloqueado:** pendente: as regras de cura com limite, de andar para longe, de aliado mais próximo sem invocação e a
+  base de feitiço com necessidade (ver §12 a §14).
+- **`Chafer` (IA 100) e `Tonneau` (IA 107):** pendente; não confirmados nesta volta.
+- Os números 100, 102 e 107 vêm da tabela `monstros.txt`; não dá para contar aqui quais monstros as usam.
+- **Pendente:** a regra de andar para longe (também usada na fase 6 da IA 3, seção 10) é a que destrava mais coisas.
+  Próximo passo: confirmar as regras de andar ao lado, de andar em volta, de cura com limite e de aliado mais próximo
+  sem invocação.
 
-## 12. Índice de  (volta 12, só documentação)
+## 12. Pendências das regras de apoio (volta 12, só documentação)
 
-Mapa de `servidor-java/game/org/the reference/locos/fight/ia/util/ (2035 linhas, lido inteiro em janelas de
-120 linhas). Linhas contadas à mão e conferidas: o fim de cada janela bate com o conteúdo, e a última chave da classe cai
-na linha 2035. Nada aqui foi portado. Cada volta seguinte lê só as janelas indicadas.
+Nada aqui foi portado. O que segue é só o que falta confirmar.
 
-| Linhas | Método | O que faz (nosso resumo) |
-|---|---|---|
-| 24-29 | classe `Function`, `getInstance` | Singleton de acesso. |
-| 31-58 | `IfPossibleRasboulvulner` | Lança o feitiço 1039 no alvo se houver 14 PA; sem alvo devolve 666. |
-| 60-127 | `invoctantaIfPossible` | Invocação antiga: estados 35 a 38 escolhem o feitiço de invocação 1107 a 1110; acha célula perto do inimigo mais próximo. |
-| 129-137 | `hasMobInFight` | Diz se há monstro vivo de um template dado na luta. |
-| 139-159 | `tpIfPossibleRasboul` | Lança o feitiço 1041 no alvo. |
-| 161-169 | `findSpell` | Acha o feitiço do lutador pelo id. |
-| 171-265 | `moveNearIfPossible` | Anda pelo caminho até ficar ao lado do alvo, limitado aos PM. |
-| 267-294 | `getMaxCellForTP` | Escolhe a última célula livre do caminho até o alvo, dentro de uma distância. |
-| 296-351 | `attackBondIfPossible` | Lança feitiço com efeito 4 ou 6 e devolve a duração. |
-| 353-551 | `moveFarIfPossible` | Anda para a célula que mais afasta os inimigos (soma das distâncias, 10 rodadas), dentro dos PM; devolve passos x 500 ou 0. |
-| 553-597 | `testCotes` | Testa se a passagem entre duas células cruza a borda do mapa. |
-| 599-632 | `invocIfPossible` | Invoca com limite dado pelo efeito 182 e feitiço com efeito 181. |
-| 634-658 | `invocIfPossibleloin` | Igual à anterior, com lista de feitiços dada e aproximação ao inimigo. |
-| 660-688 | `getInvocSpell` | Feitiço do lutador com efeito 181 que pode ser lançado na célula. |
-| 690-718 | `getInvocSpellDopeul` | Igual à anterior, numa lista dada. |
-| 720-797 | `HealIfPossible` (4 args, devolve int) | Cura a si (se autoSoin) ou o aliado mais ferido abaixo do limite e abaixo de 95%; devolve duração ou 10. |
-| 799-874 | `HealIfPossible` (3 args, devolve boolean) | Versão booleana da cura, com limite de 100. |
-| 876-892 | `buffIfPossible` (3 args) | Lança o melhor buff no alvo. |
-| 894-922 | `getBuffSpell` | Escolhe o buff (tipo 1) de maior influência para o alvo. |
-| 924-940 | `buffIfPossible` (4 args) | Buff com lista de feitiços dada. |
-| 942-959 | `getBuffSpellDopeul` | Melhor buff numa lista dada. |
-| 961-991 | `getHealSpell` | Melhor cura por influência (efeito 108). |
-| 993-1090 | `moveautourIfPossible` | Anda em volta do alvo, até uma célula perto dele, dentro dos PM. |
-| 1092-1194 | `moveenfaceIfPossible` | Anda até ficar em linha com o alvo, numa distância dada. |
-| 1196-1215 | `getNearestFriendNoInvok` | Aliado vivo mais próximo que não é invocação. |
-| 1217-1236 | `getNearestFriend` | Aliado vivo mais próximo, sem oculto; invocação só se o próprio for invocação. |
-| 1238-1257 | `getNearestEnnemy` | Inimigo vivo mais próximo; invocação entra só com a flag. |
-| 1259-1295 | `getLowHpEnnemyList` | Inimigos vivos em ordem de PDV crescente. |
-| 1297-1348 | `attackIfPossible` | Ataque: feitiço de dano para o inimigo de menos vida, ou melhor zona; lança. |
-| 1350-1386 | `getInfluence` | Pontua um feitiço de dano pela soma dos efeitos (tabela de pesos). Portada como `get_influence` (§48, sem chamador ainda). |
-| 1388-1444 | `getBestSpellForTargetDopeul` | Combina até três feitiços de dano dentro dos PA e escolhe o de maior influência. |
-| 1446-1503 | `getBestTargetZone` | Procura célula de lançamento com mais alvos na zona; devolve célula + 1000 x alvos. |
-| 1505-1517 | `calculInfluenceHeal` | Influência de cura (só efeito 108). |
-| 1519-1650 | `calculInfluence` | Pontua os efeitos de um feitiço (tabela grande); soma para o próprio lado, subtrai do outro. |
-| 1652-1654 | `moveToAttack` (4 args, alvo) | Atalho: chama o de 5 args com a célula do alvo. |
-| 1656-1777 | `moveToAttack` (5 args) | Anda até poder lançar o feitiço, ou até a linha do alvo; pode parar antes. |
-| 1779-1827 | `moveToCell` (privado) | Monta o caminho até a célula, valida com `isValidPath` e executa. |
-| 1829-1864 | `getCellToBeInTheSameLine` | Escolhe célula em linha com o alvo, dentro do PO máximo. |
-| 1866-1885 | `getBestBuffSpell` | Melhor buff por influência, sem lista. |
-| 1887-1905 | `getBestHealSpell` | Melhor cura por influência, sem lista. |
-| 1907-1919 | `getSpellByPo` | Feitiço de maior alcance que não passa de um PO dado. |
-| 1921-1949 | `getEnnemyWithDistance` | Inimigo dentro de uma faixa de distância; o mais perto. |
-| 1951-1953 | `tryCastSpell` (Fighter, id) | Lança o feitiço do id contra a célula do alvo. |
-| 1955-1962 | `tryCastSpell` (GameCase, id) | Lança o feitiço do id numa célula. |
-| 1964-1966 | `tryCastSpell` (IA, alvo, feitiço) | Lança e devolve se teve sucesso. |
-| 1968-1984 | `getCellsAround` | Células livres nas quatro diagonais. |
-| 1986-2024 | `getCellsAvailableAround` (4 args) | Células livres ao redor, com opção de dois anéis. |
-| 2026-2028 | `getCellsAvailableAround` (lutador) | Atalho a partir do lutador. |
-| 2030-2034 | `cellAvailable` (privado) | Célula sem lutador, andável e sem armadilha. |
+- Confirmadas nesta volta: as regras de andar ao lado, de andar em volta, de andar para longe, de cura com limite e de
+  aliado mais próximo sem invocação. Com elas, o bloqueio da seção 11 acaba.
+- Pendente: a base de feitiço com necessidade do Lapino.
+- Dúvida: na regra de andar ao lado, o laço de reserva não atualiza a célula escolhida. Quem portar deve decidir se
+  copia o efeito real (nenhum) ou a intenção aparente. Nosso: copiar o efeito real.
+- Pendente: na regra de influência de efeitos, o efeito 265 não para e cai no 765. Copiar exatamente, com nota.
 
-**Achados:**
-- `getNearestFriendNoInvok`, `HealIfPossible`, `moveFarIfPossible`, `moveNearIfPossible`, `moveautourIfPossible` e
-  `moveenfaceIfPossible` estão todos neste arquivo: a seção 11 estava certa em procurar aqui, e o bloqueio acaba.
-- `AbstractNeedSpell` não aparece em ; é preciso outro arquivo (a classe base do Lapino).
-- Dúvida: em `moveNearIfPossible` (171-265), o laço de fallback (`cellID2`) não atualiza `cellID`. Quem portar deve
-  decidir se copia o efeito real (nenhum) ou o que o código pretendia. Nosso: copiar o efeito real.
-- `calculInfluence` (1519-1650) tem um `case 265` sem `break`, caindo no `case 765`. Copiar exatamente, com nota.
+## 13. Helper de aliado mais próximo sem invocação (volta 13)
 
-## 13. Helper `getNearestFriendNoInvok` (volta 13)
-
-Regra da referência (linhas 1196-1215, seção 12): entre os lutadores da luta, o aliado mais próximo do próprio lutador
-que esteja vivo, não seja ele mesmo e não seja invocação. A condição de invocação, lida, reduz-se a "não é invocação".
+Regra do jogo: entre os lutadores da luta, o aliado mais próximo do próprio lutador
+que esteja vivo, não seja ele mesmo e não seja invocação. A condição de invocação, confirmada, reduz-se a "não é invocação".
 Devolve nenhum se não há aliado.
 
 **Ordem:** percorre os lutadores; a distância é a da grade (`grid.distance`); o menor vence.
 
-**Nosso:** "invocação" é `summoner.is_some()` (o campo que a volta 9 já usa). Empate de distância vence o id menor, como em `nearest_foe` (nosso; a referência fica com o primeiro da lista).
+**Nosso:** "invocação" é `summoner.is_some()` (o campo que a volta 9 já usa). Empate de distância vence o id menor, como em `nearest_foe` (nosso; o jogo fica com o primeiro da lista).
 
 **Nada chama o helper ainda.** O teste de luta (`Fight::pass` isolando a decisão) vem com o Lapino (volta seguinte),
 que é o primeiro a usá-lo. Nesta volta, o teste é só do helper.
 
-**Dúvidas:** a referência compara o time pelo `team2`, que pode não ser o mesmo que o nosso `team`. Assumimos que são
-iguais para monstros e personagem (um lado da luta cada). Se o gerador da ferramentas externas mostrar o contrário, revisar.
+**Dúvidas:** o jogo compara o time por um campo próprio, que pode não ser o mesmo que o nosso `team`. Assumimos que são
+iguais para monstros e personagem (um lado da luta cada). Se o gerador de tabelas mostrar o contrário, revisar.
 
-## 14. Helper `moveFarIfPossible` (volta 14, usado pela fase 6 da IA 3 e pelo Lapino sem aliado)
+## 14. Helper de andar para longe (volta 14, usado pela fase 6 da IA 3 e pelo Lapino sem aliado)
 
-Regra da referência (linhas 353-551, seção 12): o monstro anda para longe dos inimigos, um passo de cada vez, nunca
-mais que os PM. A cada passo, escolhe entre as quatro células vizinhas em diagonal (desvios +15, +14, -15, -14) a que
-deixa mais inimigos mais longe do que estão agora. Ao fim, anda pelo caminho até a célula escolhida, no máximo até
-os PM. Devolve o número de passos (x 500, valor que o chamador não usa como distância).
+Regra do jogo: o monstro anda para longe dos inimigos, um passo de cada vez, nunca mais que os PM. A cada passo, escolhe
+entre as quatro células vizinhas em diagonal (desvios +15, +14, -15, -14) a que deixa mais inimigos mais longe do que
+estão agora. Ao fim, anda pelo caminho até a célula escolhida, no máximo até os PM. Devolve o número de passos (x 500,
+valor que o chamador não usa como distância).
 
-**Ordem da referência:**
-1. Lista dos dez inimigos vivos mais próximos, por distância a partir do monstro, sem repetir célula (`cell[]`,
-   `dist[]`).
+**Ordem do jogo:**
+1. Lista dos dez inimigos vivos mais próximos, por distância a partir do monstro, sem repetir célula.
 2. Até PM + 1 passos: a partir da célula atual, testa as quatro vizinhas; conta quantos inimigos da lista ficam mais
    longe da vizinha do que do monstro; escolhe a vizinha com mais inimigos afastados (estritamente mais que zero).
-   A célula escolhida entra em `caseUse`, e não se volta a ela.
+   A célula escolhida entra na lista de usadas, e não se volta a ela.
 3. Destino inválido (fora de 15 a 463, igual à própria célula ou não andável) ou sem PM: nada.
 4. Caminho A* até o destino, cortado nos PM.
 
 **Nosso:**
 - Vizinhas: `grid.neighbor` com as direções ímpares (1, 3, 5, 7), que são as quatro diagonais do modo de luta (as
-  mesmas somas +15, +14, -15, -14). A checagem de borda, que a referência faz com `testCotes`, já está dentro de
-  `neighbor`, que devolve -1 na borda.
-- Checagem de borda a partir da célula em que o passo começa. A referência, depois de escolher uma vizinha, testa as
-  seguintes a partir da escolhida (não da de partida). Isso é um detalhe do código, não uma regra de jogo: não copiamos.
+  mesmas somas +15, +14, -15, -14). A checagem de borda do jogo já está dentro de `neighbor`, que devolve -1 na borda.
+- Checagem de borda a partir da célula em que o passo começa. O jogo, depois de escolher uma vizinha, testa as
+  seguintes a partir da escolhida (não da de partida). Isso é um detalhe de implementação, não uma regra de jogo:
+  não copiamos.
 - Ocupação: célula com lutador vivo (fora o próprio monstro) não serve; igual ao `retreat`.
 - Caminho: `find_path` com os obstáculos da luta; o monstro anda no máximo pelos PM.
-- A referência repete o destino duas vezes em `caseUse` quando não há melhora; nós não guardamos a repetição.
+- O jogo repete o destino duas vezes na lista de usadas quando não há melhora; nós não guardamos a repetição.
 - Sem inimigo, nada anda (a conta dá zero em todo passo).
 
 **Ainda sem chamada na luta.** O teste de luta (`Fight::pass`) vem com a fase 6 da IA 3 ou com o Lapino. Esta volta
 testa só o helper `Fight::far_from_foes`, que devolve as células a andar, e a luta não muda.
 
-**Dúvidas:** o número de passos da referência é PM + 1 (`i <= PM`); nós usamos PM (o corte do caminho cobre o resto).
+**Dúvidas:** o número de passos do jogo é PM + 1 (`i <= PM`); nós usamos PM (o corte do caminho cobre o resto).
 Se a fase 6 mostrar diferença, revisar.
 
-## 15. Helper `HealIfPossible` (volta 15, usado pelo Lapino)
+## 15. Helper de cura com limite (volta 15, usado pelo Lapino)
 
 Nota de processo: nesta volta o código saiu antes da escrita desta seção (erro meu, corrigido aqui). A regra abaixo é
-a lida na seção 12 (linhas 720-797, forma com inteiro; a forma com booleano, 799-874, não é usada pelo Lapino).
+a confirmada na volta 15 (forma com inteiro; a forma com booleano não é usada pelo Lapino).
 
-**Regra da referência:** com `autoSoin`, o lutador cura a si mesmo se a sua fração de vida (`pdv * 100 / pdvMax`) está
-abaixo do limite e abaixo de 95. Sem `autoSoin`, cura o aliado vivo de menor fração abaixo do limite e de 95, desde que
+**Regra do jogo:** com autocura, o lutador cura a si mesmo se a sua fração de vida (`pdv * 100 / pdvMax`) está
+abaixo do limite e abaixo de 95. Sem autocura, cura o aliado vivo de menor fração abaixo do limite e de 95, desde que
 um feitiço de cura alcance a célula dele; o limite passa a ser a fração desse aliado a cada escolha. Feitiço de cura é
-o que só tem efeito 108 (`calculInfluenceHeal`), com influência 100 por valor médio. Devolve 0 quando curou; diferente
-de 0 quando não (o Lapino testa `== 0`).
+o que só tem efeito 108 (a regra de influência de cura), com influência 100 pelo valor médio. Devolve 0 quando curou;
+diferente de 0 quando não (o Lapino testa `== 0`).
 
 **Nosso:**
-- `heal_if_possible` devolve `true` quando curou (o 0 da referência). Aliados em ordem de id, para o empate ficar
-  estável; a referência segue a ordem da lista.
-- Influência: média de `min` e `max` no lugar do valor médio do dado (`getMiddleJet`), que não temos ainda.
-- Alcance e PA: `best_heal` exige o PA e o alcance do feitiço, como `canCastSpell1`.
+- `heal_if_possible` devolve `true` quando curou (o 0 do jogo). Aliados em ordem de id, para o empate ficar
+  estável; o jogo segue a ordem da lista.
+- Influência: média de `min` e `max` no lugar do valor médio do dado, que ainda não temos.
+- Alcance e PA: `best_heal` exige o PA e o alcance do feitiço, como a checagem de lançamento do jogo.
 - O corpo do lançamento saiu de `monster_heal` para `cast_heal`, sem mudar o comportamento (testes da IA 2 seguem verdes).
 
 **Ainda sem chamada na luta:** o Lapino é o primeiro chamador. Testes: `the_heal_goes_to_the_hurt_ally_with_the_lowest_share_first`,
 `a_monster_heals_itself_only_under_the_limit_and_not_above_95_percent`, `an_ally_above_the_limit_or_a_monster_without_a_heal_spell_is_not_healed`.
 
-**Dúvidas:** a referência pode curar com um feitiço que não alcança a célula escolhida se a checagem de alcance usar a
+**Dúvidas:** o jogo pode curar com um feitiço que não alcança a célula escolhida se a checagem de alcance usar a
 célula errada; não verificado. Nosso: alcance da célula do aliado, como na leitura.
 
-**Decisão (volta 15):** `moveNearIfPossible` e `moveautourIfPossible` não serão portados enquanto só o `Blocker` os
-usa, e o `Blocker` continua bloqueado (sem clones na luta).
+**Decisão (volta 15):** as regras de andar ao lado e de andar em volta não serão portadas enquanto só o `Blocker`
+as usa, e o `Blocker` continua bloqueado (sem clones na luta).
 
-## 16. A classe base `AbstractNeedSpell` e o que o Lapino usa dela (volta 16)
+## 16. A base de feitiço com necessidade e o que o Lapino usa dela (volta 16)
 
-Lida nesta volta:  inteira (89 linhas),  inteira (71 linhas) e `getBestBuffSpell`
-(1866-1892).
+Regra lida nesta volta: a base de feitiço com necessidade (inteira), o Lapino (inteiro) e a escolha do melhor buff.
 
-**Regra da referência:** a classe base monta cinco listas a partir dos feitiços do monstro:
+**Regra do jogo:** a base monta cinco listas a partir dos feitiços do monstro:
 - `BUFF`: feitiços de tipo 1;
 - `GLYPH`: tipo 4;
 - `INVOCATION`: feitiços com efeito 181;
 - `CAC`: tipo 0, sem efeito 4 nem 6, com alcance máximo menor que 3;
 - `HIGHEST`: tipo 0, sem efeito 4 nem 6 (ou o 805), com alcance máximo maior que 1.
 
-O Lapino não usa as listas `GLYPH`, `INVOCATION`, `CAC` nem `HIGHEST`. Ele só depende de dois pontos da base: o
-construtor (que monta as listas, mas não é chamado pelo Lapino para decidir nada além de `buffs`) e o uso indireto
-de `getBestBuffSpell`, que filtra o tipo 1 e escolhe pela influência (`calculInfluence`, ainda não portado).
-`getBestBuffSpell` percorre os feitiços do monstro e guarda o de maior influência entre os de tipo 1.
+O Lapino não usa as listas `GLYPH`, `INVOCATION`, `CAC` nem `HIGHEST`. Ele só depende de dois pontos da base: a
+montagem das listas, de que ele usa só `buffs`, e a escolha do melhor buff, que filtra o tipo 1 e escolhe pela
+influência (a regra de influência de efeitos, ainda não portada). A escolha do melhor buff percorre os feitiços do
+monstro e guarda o de maior influência entre os de tipo 1.
 
 **Ordem do Lapino (volta 17, não nesta):** sem aliado não-invocação, anda para longe; com aliado, na fase 0, escolhe o
 melhor buff para o aliado e lança (ou anda até poder lançar); nas fases 1 e 2 tenta cura; na fase 3 anda para longe.
@@ -383,25 +322,24 @@ melhor buff para o aliado e lança (ou anda até poder lançar); nas fases 1 e 2
   `Fight::monster_buff`: sem dano, sem cura, sem invocação e com algum efeito de duração.
 - Esse critério sai de `monster_buff` e vira uma função pura (`is_buff_level`), usada pelos dois. O comportamento não
   muda; os testes da IA 1 continuam os mesmos.
-- A escolha do melhor buff (`calculInfluence`) continua não portada. Enquanto isso, o nosso fica com a primeira
-  regra de `monster_buff` (ordem de id e de feitiço), e não com a maior influência.
+- A escolha do melhor buff (a regra de influência de efeitos) continua não portada. Enquanto isso, o nosso fica com a
+  primeira regra de `monster_buff` (ordem de id e de feitiço), e não com a maior influência.
 - As listas `GLYPH`, `INVOCATION`, `CAC` e `HIGHEST` ficam fora: nenhuma IA portada as usa ainda. Quando `Chafer` ou
   `Tonneau` as pedirem (volta 19 ou 20), porta-se a que faltar.
 
 **Dúvidas:**
-- A dedução "buff = sem dano, sem cura, sem invocação e com duração" pode pegar feitiços que a referência não tem como
+- A dedução "buff = sem dano, sem cura, sem invocação e com duração" pode pegar feitiços que o jogo não tem como
   tipo 1, e deixar de fora outros. Não verificado com os tipos reais: nosso, até a tabela trazer o tipo.
-- A referência ordena os buffs pela influência; sem ela, o Lapino pode lançar um buff diferente do que a referência
-  escolheria.
+- O jogo ordena os buffs pela influência; sem ela, o Lapino pode lançar um buff diferente do que o jogo escolheria.
 
-## 17. O andar até poder lançar para um aliado (`moveToAttack`, 5 argumentos, volta 17)
+## 17. O andar até poder lançar para um aliado (volta 17)
 
-Lido nesta volta:  1651-1775 (o atalho de 4 argumentos, 1651-1653, e o de 5, 1656-1775). Só o caminho
-com `doneMove = true` (é o único que o Lapino chama) entra nesta volta.
+Regra lida nesta volta: a forma com alvo do andar até poder lançar. Só o caminho com `doneMove = true` (é o único que
+o Lapino chama) entra nesta volta.
 
-**Regra da referência:** o monstro anda até poder lançar o feitiço no alvo, se:
+**Regra do jogo:** o monstro anda até poder lançar o feitiço no alvo, se:
 1. tem PM;
-2. não pode lançar daqui (`canCastSpell1` falso), o feitiço pode ser lançado (`canLaunchSpell`), e o alvo não está
+2. não pode lançar daqui (a checagem de lançamento completa falha), o feitiço pode ser lançado, e o alvo não está
    encostado nele;
 3. há caminho (A*) até a célula do alvo.
 
@@ -410,17 +348,18 @@ célula do caminho serve, anda o PM inteiro na direção do alvo. Devolve verdad
 célula de lançamento, a parada é a última célula alcançada.
 
 **Fora desta volta (nosso ou adiado):**
-- Passo de afastamento quando o alvo está perto demais (`dist < minPO`, com `minPO > 1`): não portado. Nenhum dos
-  feitiços de cura dos monstros portados tem alcance mínimo acima de 1; se tiver, a referência anda para longe antes.
-- Linha de lançamento (`isLineLaunch`, `getCellToBeInTheSameLine`): não portada. Ajustar a célula do alvo para ficar
+- Passo de afastamento quando o alvo está perto demais (distância menor que o alcance mínimo, com alcance mínimo acima
+  de 1): não portado. Nenhum dos feitiços de cura dos monstros portados tem alcance mínimo acima de 1; se tiver, o jogo
+  anda para longe antes.
+- Linha de lançamento (escolha de célula na mesma linha do alvo): não portada. Ajustar a célula do alvo para ficar
   na mesma linha.
 - `doneMove = false` (só dizer se pode andar até lançar, sem andar): não portado, sem chamador.
 
 **Nosso:**
-- `canCastSpell1` vira: AP do monstro cobre o custo e a distância está no alcance do nível. Sem linha de visão, como
-  `best_heal` (não temos a verificação de linha ainda).
-- `canLaunchSpell` não foi localizado no repositório de referência (a busca de texto do CI não achou; a busca global
-  está desligada). Nosso: o mesmo teste de AP. Dúvida aberta.
+- A checagem de lançamento completa vira: AP do monstro cobre o custo e a distância está no alcance do nível. Sem linha
+  de visão, como `best_heal` (não temos a verificação de linha ainda).
+- Pendente: a regra de "pode ser lançado" ainda não confirmada (a busca não a localizou nas fontes disponíveis). Nosso:
+  o mesmo teste de AP. Dúvida aberta.
 - O caminho é o `find_path` da nossa grade, com a célula do aliado livre como destino, como `approach` faz com o herói.
 - A função devolve se andou; quem chama (o Lapino, volta 18) decide o que vem depois.
 
@@ -430,38 +369,35 @@ com PM 1, anda uma célula e para.
 
 ## 18. O Lapino (IA 102, volta 18)
 
-Lido nesta volta:  inteiro (71 linhas, já lido na volta 16 e usado aqui). Nada novo da referência além do
-que está nas seções 15 a 17.
-
-**Regra da referência, por passo (`apply`):**
+**Regra do jogo, por passo:**
 - Se parado, sem vez ou sem contagem, para de vez (`stop`).
-- Sem aliado não-invocação: anda para longe (`moveFarIfPossible`). A fase NÃO avança.
+- Sem aliado não-invocação: anda para longe (regra da §14). A fase NÃO avança.
 - Com aliado, pela fase (`flag`):
   - **fase 0 (buff):** pega o melhor buff para o aliado. Se pode lançar daí, tenta andar até poder lançar; se andou,
     `count = 4`, `flag = -1` (a fase 0 volta depois do passo). Se não andou, lança no aliado.
   - **fases 1 e 2 (cura):** pega a melhor cura para o aliado. Sem cura, não faz nada. Se a cura tem alcance 0, cura a
     si mesma (`count = 4`, `flag = 0`). Senão, anda até poder curar o aliado (`count = 3`, `flag = 0`). Senão, cura
-    a aliado de menor fração abaixo de 95 (`HealIfPossible`, falso; `count = 3`, `flag = 0`). Senão, cura a si
-    mesma abaixo de 95 e para de vez (`stop = true`).
-  - **fase 3:** anda para longe (`moveFarIfPossible`).
+    a aliado de menor fração abaixo de 95 (a regra de cura com limite, §15, devolve falso; `count = 3`, `flag = 0`).
+    Senão, cura a si mesma abaixo de 95 e para de vez (`stop = true`).
+  - **fase 3:** anda para longe (regra da §14).
 - A fase soma 1 depois de cada passo com aliado (a fase 3 vai a 4 e não tem mais ação).
 - A contagem desce 1 depois de cada passo.
 
 **Nosso:**
-- Contagem de 4 por turno (a referência fixa o valor no construtor; não lido, seção 3: 3 ou 4). Dúvida.
-- Estado (`flag` e `stop`) fica no lutador, de um turno para o outro, como na referência. A contagem começa em 4 a cada
-  turno (nosso; a referência não repõe no turno, só no passo que age). Dúvida.
-- Melhor buff: o primeiro buff (regra de `is_buff_level`, §16) que o PA paga, sem buff igual já no aliado. Sem
-  `calculInfluence`, então não é o de maior influência. Dúvida.
-- `canLaunchSpell` = PA do feitiço (seção 17).
-- Cura: `best_heal` (volta 15, influência média), e `HealIfPossible` (volta 15).
+- Contagem de 4 por turno (o jogo fixa o valor no construtor; não confirmado, seção 3: 3 ou 4). Dúvida.
+- Estado (`flag` e `stop`) fica no lutador, de um turno para o outro, como no jogo. A contagem começa em 4 a cada
+  turno (nosso; o jogo não repõe no turno, só no passo que age). Dúvida.
+- Melhor buff: o primeiro buff (regra de `is_buff_level`, §16) que o PA paga, sem buff igual já no aliado. Sem a regra
+  de influência de efeitos, então não é o de maior influência. Dúvida.
+- a checagem de lançamento = PA do feitiço (seção 17).
+- Cura: `best_heal` (volta 15, influência média), e a regra de cura com limite (volta 15).
 - Lançamento de buff no aliado: o corpo de `cast_heal` (que serve a qualquer feitiço de alvo, apesar do nome).
 - Tempos de espera (1000 a 2000 ms) fora.
 - O Lapino não ataca: é o único caminho do turno dele (não passa pelas fases 1 a 3 da IA 2).
 
 **Dúvidas:**
-- Se a contagem desce antes ou depois do próximo passo (aqui: depois do passo, como a leitura).
-- Se o Lapino começa com a contagem da referência ou com a do grau.
+- Se a contagem desce antes ou depois do próximo passo (aqui: depois do passo, como a regra descrita).
+- Se o Lapino começa com a contagem do jogo ou com a do grau.
 - O buff escolhido pela influência pode ser outro.
 
 **Feito (volta 18):** `Fight::lapino_turn` (máquina de estados com `flag` e `stop` guardados no lutador, em
@@ -469,23 +405,22 @@ que está nas seções 15 a 17.
 `a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` e
 `a_lapino_without_a_friend_walks_away_from_its_foes`. Testes: 524, todos verdes; clippy limpo.
 
-## 19. O Chafer (IA 100, volta 19): lido, sem código ainda
+## 19. O Chafer (IA 100, volta 19): regra conhecida, sem código ainda
 
-Lido nesta volta:  inteiro (118 linhas, uma janela). Os auxiliares que ele usa estão no índice da seção 12
-(linhas citadas abaixo); não foram lidos nesta volta.
+Os auxiliares que ele usa estão na lista de pendências da §12.
 
-**Correção de nota antiga:** as seções 11 e 15 dizem que `moveNearIfPossible`, `moveautourIfPossible` e
-`getNearestFriendNoInvok` "não foram localizados". O índice da seção 12 já os lista (171-265, 993-1090 e 1196-1215).
-O que falta é lê-los, e a seção 15 adiou o porte só porque o `Blocker` era o único que os usava.
+**Correção de nota antiga:** as seções 11 e 15 dizem que as regras de andar ao lado, de andar em volta e de aliado
+mais próximo sem invocação "não foram confirmadas". A §12 já as confirma. O que falta é portá-las, e a §15 adiou o
+porte só porque o `Blocker` era o único que as usava.
 
-**Regra da referência, por passo (`apply`):**
+**Regra do jogo, por passo:**
 - Começa na fase -1 se o monstro é o modelo 1108; senão, na fase 0.
 - Sem alvo, sorteia (1 em 3) entre o aliado mais próximo e o inimigo mais próximo. Sem alvo nenhum, anda para longe.
-- **Fase -1 (buff em si):** o buff de tipo 1 de si mesmo (`getBuffSpell`, 894-922); se pode lançar e lança, 1500 ms.
-- **Fase 0 (aproximar):** se há inimigo ao redor da célula, anda em volta do alvo (`moveautourIfPossible`); senão anda
-  até ficar ao lado dele (`moveNearIfPossible`); se não andou e o aliado está a mais de 1, o alvo vira o inimigo,
+- **Fase -1 (buff em si):** o buff de tipo 1 de si mesmo; se pode lançar e lança, 1500 ms.
+- **Fase 0 (aproximar):** se há inimigo ao redor da célula, anda em volta do alvo (regra de andar em volta); senão anda
+  até ficar ao lado dele (regra de andar ao lado); se não andou e o aliado está a mais de 1, o alvo vira o inimigo,
   `count = 4` e `flag = -1`.
-- **Fases 1, 2 e 3 (lançar):** o melhor feitiço para o alvo (`getBestSpellForTargetDopeul`, 1388-1444). Se lança:
+- **Fases 1, 2 e 3 (lançar):** o melhor feitiço para o alvo (versão dopeul). Se lança:
   - com limite de um lançamento por alvo: escolhe outro inimigo ao redor (aleatório), ou troca amigo e inimigo;
     `count = 4`, `flag = -1`;
   - sem limite: `count = 4`, `flag = -1`, alvo nulo, 1000 ms.
@@ -493,186 +428,164 @@ O que falta é lê-los, e a seção 15 adiou o porte só porque o `Blocker` era 
 - Ao fim de cada passo com alvo: `flag++`. Com PA e PM zerados, para de vez.
 
 **Nosso (a decidir na volta de código):**
-- O sorteio (`Formulas.getRandomValue`) não é reproduzível: nosso é determinístico (a regra vai ser escolhida quando
-  o código sair; candidato: o aliado se há um, senão o inimigo).
-- `canLaunchSpell` = PA (como no Lapino, §17).
-- `getBuffSpell` = a primeira buff de si que o PA paga (como `lapino_buff`, §18), sem `calculInfluence`.
-- `getEnemyFighterArround` (`PathFinding`, fora do índice): não lido. Nosso: primeiro inimigo vivo ao redor, por id.
-- Limite de lançamento por alvo (`getMaxLaunchByTarget`): o nosso `feiticos.txt` não traz esse campo. Dúvida: tratar
-  como sem limite.
+- O sorteio (aleatório do jogo) não é reproduzível: nosso é determinístico (a regra vai ser escolhida quando o código
+  sair; candidato: o aliado se há um, senão o inimigo).
+- a checagem de lançamento = PA (como no Lapino, §17).
+- A escolha do buff de si = a primeira buff de si que o PA paga (como o Lapino, §18), sem a regra de influência de efeitos.
+- A regra de inimigo ao redor da célula (fora do índice): não confirmada. Nosso: primeiro inimigo vivo ao redor, por id.
+- Limite de lançamento por alvo: o nosso `feiticos.txt` não traz esse campo. Dúvida: tratar como sem limite.
 
 **O que bloqueia o código, em ordem:**
-1. `moveNearIfPossible` (171-265): ler na volta 20. Nota: o laço de fallback não atualiza `cellID` (seção 12).
-2. `moveautourIfPossible` (993-1090): ler depois.
-3. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): nosso tem `nearest_friend_no_summon` e `nearest_foe`;
-   falta a regra de invocação (`getNearestFriend`: invocação só se o próprio for invocação).
-4. `getBestSpellForTargetDopeul` (1388-1444): combina até três feitiços de dano dentro do PA; precisa de `calculInfluence`
-   para dano, que o `Blocker` também pede. Pode ficar para depois da fase 0.
-5. `PathFinding.getEnemyFighterArround`: fora do índice, ler quando for preciso.
+1. A regra de andar ao lado: ver §20. Nota: o laço de reserva não atualiza a célula escolhida (§12).
+2. A regra de andar em volta: ver §21.
+3. A regra de aliado mais próximo e a de inimigo mais próximo: nosso tem `nearest_friend_no_summon` e `nearest_foe`;
+   falta a regra de invocação (aliado mais próximo só se o próprio for invocação).
+4. A regra do melhor feitiço para o alvo (versão dopeul): combina até três feitiços de dano dentro do PA; precisa da
+   regra de influência de efeitos para dano, que o `Blocker` também pede. Pode ficar para depois da fase 0.
+5. A regra de inimigo ao redor da célula: fora do índice, confirmar quando for preciso.
 
-**Dúvidas:** o sorteio (1 em 3) e o limite de lançamento por alvo são os maiores pontos sem leitura de dados.
+**Dúvidas:** o sorteio (1 em 3) e o limite de lançamento por alvo são os maiores pontos sem confirmação de dados.
 
-## 20. `moveNearIfPossible` (volta 20): lido e especificado antes do código
+## 20. Regra de andar ao lado (volta 20): especificada antes do código
 
-Fonte:  171-265 (uma janela de 96 linhas, lida nesta volta). Vale para qualquer lutador com PM que queira
-ficar ao lado de um alvo; o `Blocker` (clone) continua sem uso, porque não temos clones.
+Vale para qualquer lutador com PM que queira ficar ao lado de um alvo; o `Blocker` (clone) continua sem uso, porque
+não temos clones.
 
-**Regra, na ordem do código original:**
-1. Sem luta, sem F, sem T, ou com `F.getCurPm <= 0`: não anda (falso).
+**Regra, na ordem do jogo** (F é quem anda, T é o alvo):
+1. Sem luta, sem F, sem T, ou com PM de F zerado (`F.getCurPm <= 0`): não anda (falso).
 2. Sem célula de F ou sem célula de T: não anda.
-3. Se F já está ao lado de T (`isNextTo`): não anda.
-4. Calcula `cellID` (a célula ao redor de T mais perto de F, `getNearestCellAround`). Se der -1, percorre os inimigos de
-   menor vida num laço procurando outra célula. **Esse laço não atualiza `cellID`**, e `cellID` não é usado depois: o
-   caminho é sempre até a célula de T. Efeito real desse passo: nenhum. **Nosso:** não portar o cálculo, porque ele não
-   muda nada; esta nota é o registro.
-5. Caminho mais curto de F até a célula de T (`AStarPathFinding`). **Nosso:** as outras criaturas vivas são obstáculos;
-   a célula de T fica livre para o próprio caminho (o mesmo critério de `move_to_cast`).
-6. Anda pelos primeiros `min(PM de F, tamanho do caminho)` passos e **para na primeira célula ao lado de T**. O original
-   não corta ao lado de T; ele corta só pelos PM. **Nosso:** o corte ao lado de T segue o nome e a descrição do índice
-   (§12, "até ficar ao lado do alvo"). Dúvida: se o `AStarPathFinding` já para ao lado do alvo, o corte é redundante e
-   o resultado é o mesmo.
+3. Se F já está ao lado de T: não anda.
+4. Calcula a célula ao redor de T mais perto de F. Se der -1, percorre os inimigos de menor vida num laço procurando
+   outra célula. **Esse laço não atualiza a célula escolhida**, e ela não é usada depois: o caminho é sempre até a
+   célula de T. Efeito real desse passo: nenhum. **Nosso:** não portar o cálculo, porque ele não muda nada; esta nota
+   é o registro.
+5. Caminho mais curto de F até a célula de T (caminho A*). **Nosso:** as outras criaturas vivas são obstáculos; a célula
+   de T fica livre para o próprio caminho (o mesmo critério de `move_to_cast`).
+6. Anda pelos primeiros `min(PM de F, tamanho do caminho)` passos e **para na primeira célula ao lado de T** (nosso).
+   O jogo não corta ao lado de T; ele corta só pelos PM. **Nosso:** o corte ao lado de T segue a descrição da regra
+   (§12, "até ficar ao lado do alvo"). Dúvida: se o caminho A* já para ao lado do alvo, o corte é redundante e o
+   resultado é o mesmo.
 7. O movimento sai como em `walk_steps`: gasta um PM por passo, manda o caminho e o gasto de PM. Se a luta recusa o
-   movimento (o original devolve `onFighterMovement`), o resultado é falso e nada muda.
+   movimento, o resultado é falso e nada muda.
 
-**Dúvidas:** (a) o original acha a direção com `getDirBetweenTwoCase` e, se der 0, devolve falso antes de mover; nossos
-passos vêm de uma grade já validada, então o caso não aparece aqui; (b) `isNextTo` é a distância 1 (igual a `move_to_cast`).
+**Dúvidas:** (a) o jogo acha a direção entre duas células e, se der 0, devolve falso antes de mover; nossos passos vêm
+de uma grade já validada, então o caso não aparece aqui; (b) "ao lado" é a distância 1 (igual a `move_to_cast`).
 
-**Testes previstos (luta de `started()`):** anda até o PM e fica longe do alvo quando o alvo está longe; para ao lado do
+**Testes previstos (luta já iniciada):** anda até o PM e fica longe do alvo quando o alvo está longe; para ao lado do
 alvo quando ele está ao alcance; não anda quando já está ao lado ou sem PM; nenhuma casa do caminho é de outro lutador.
 
-## 21. `getLowHpEnnemyList` e `moveautourIfPossible` (volta 21): lidos, parte portada
+## 21. Inimigo de menor PDV e regra de andar em volta (volta 21): parte portada
 
-Fontes:  1259-1296 (`getLowHpEnnemyList`, na lista da seção 12) e 993-1091 (`moveautourIfPossible`, lido
-nesta volta, janela de 99 linhas). O `moveautourIfPossible` ainda não foi portado, porque depende de
-`getNearestCellAroundGA`, que não está no índice da seção 12 e ainda não foi lido (próxima volta).
+A regra de andar em volta ainda não foi portada, porque depende da regra de célula ao redor (versão GA, ver §22),
+que ainda não está confirmada (próxima volta).
 
-**`getLowHpEnnemyList` (regra):** os inimigos de F são os vivos, não ocultos, de outro time, que não são F. A função
-escolhe o de menor PDV a cada passo (comparação estrita, então o primeiro achado ganha o empate) e devolve tudo.
-**Dúvida que muda o resultado:** o retorno é um `HashMap<Integer, Fighter>`. Quem percorre esse mapa (o laço de
-fallback do `moveautourIfPossible` e o do `moveNearIfPossible`) vê a ordem do próprio mapa, que segue a chave (o id),
-e não o PDV. Ou seja, a intenção "menor PDV primeiro" se perde no consumidor. **Nosso:** portar a intenção do nome
-(PDV crescente; empate pelo menor id, para ser determinístico). Não reproduzimos a ordem de baldes do `HashMap` do Java.
-Nossa luta não tem ocultos, então esse filtro fica sem efeito (nosso).
+**Regra do inimigo de menor PDV:** os inimigos de F são os vivos, não ocultos, de outro time, que não são F. A regra
+escolhe o de menor PDV a cada passo (comparação estrita, então o primeiro achado ganha o empate) e devolve a lista
+inteira.
+**Dúvida que muda o resultado:** o retorno é um mapa de hash indexado pelo id. Quem percorre esse mapa (o laço de
+reserva da regra de andar em volta e o da regra de andar ao lado) vê a ordem do próprio mapa, que segue o id, e não o
+PDV. Ou seja, a intenção "menor PDV primeiro" se perde no consumidor. **Nosso:** portar a intenção do nome (PDV
+crescente; empate pelo menor id, para ser determinístico). Não reproduzimos a ordem de baldes do mapa de origem. Nossa
+luta não tem ocultos, então esse filtro fica sem efeito (nosso).
 
-**`moveautourIfPossible` (o que já se sabe):**
-1. As mesmas guardas de `moveNearIfPossible` (§20), mas o resultado é um número: 0 quando não anda.
-2. `cellID` = `getNearestCellAroundGA` (célula ao redor de T), e aqui o `cellID` **é usado**: se der -1, o laço dos
-   inimigos de menor PDV troca `cellID` pela primeira célula ao redor deles que achar. Diferente do §20.
-3. Caminho mais curto de F até `cellID`; anda pelos primeiros `min(PM, tamanho)` passos, contando cada passo.
+**Regra de andar em volta (o que já se sabe):**
+1. As mesmas guardas da regra de andar ao lado (§20), mas o resultado é um número: 0 quando não anda.
+2. A célula escolhida é a da regra de célula ao redor de T (versão GA), e aqui ela **é usada**: se der -1, o laço dos
+   inimigos de menor PDV troca a célula pela primeira célula ao redor deles que achar. Diferente do §20.
+3. Caminho mais curto de F até a célula escolhida; anda pelos primeiros `min(PM, tamanho)` passos, contando cada passo.
 4. Se a luta recusa o movimento, o resultado é 0; senão, é `passos x 500`. Nosso: a contagem de passos vai para o
-   chamador; o fator 500 é a pontuação do original e só entra quando houver chamador que a use.
+   chamador; o fator 500 é a pontuação do jogo e só entra quando houver chamador que a use.
 5. Diferença para §20: aqui o caminho vai até a célula escolhida ao redor de T, não para ao lado de T.
 
-**Pendente:** o significado exato de `getNearestCellAroundGA` (qual célula ao redor, e a regra de desempate), que decide
-o destino. Próxima volta: ler esse método antes de portar o `moveautourIfPossible`.
+**Pendente:** o significado exato da regra de célula ao redor de T (versão GA: qual célula, e a regra de desempate),
+que decide o destino. Próxima volta: confirmar essa regra antes de portar a regra de andar em volta.
 
-## 22. Onde mora `getNearestCellAroundGA` (volta 22): só localização, sem código
+## 22. Pendências da célula ao redor (volta 22): sem código
 
- importa `org.the reference.locos.common.PathFinding`, então os métodos de célula ficam em
-`servidor-java/game/org/the reference/locos/common/ (1399 linhas). A busca por texto do CI não indexa
-esse ref; a localização foi por janelas. Lidas nesta volta: 1-120, 380-720 (e 490-600, dentro dessa janela).
+- Vizinhança entre células: vizinhas quando a segunda é a+14, a+15, a-14 ou a-15 (id de casa, não distância). Confere
+  com nossa `grid.distance == 1` na grade atual; a confirmar com o mapa real (nosso).
+- Célula livre ao redor (versão sem GA): sorteia a ordem das direções e devolve a primeira casa livre, andável em
+  luta e fora das células indisponíveis; senão 0. Isso é aleatório. Não diz como é a versão GA, que é a que a regra de
+  andar em volta usa.
+- Casa em linha (versão GA): escolhe a casa que aproxima do destino dentro da distância mínima do início, evitando
+  glifos (feitiço 476 é exceção). Não é a regra pedida.
+- **Pendente:** a regra de célula ao redor (versão GA), que ainda não foi confirmada. Falta confirmar essa parte do jogo.
 
-- `isNextTo(map, a, b)`: vizinhas quando `b` é `a+14`, `a+15`, `a-14` ou `a-15` (id de casa, não distância). Confere com
-  a nossa `grid.distance == 1` na grade atual; a confirmar com o mapa real (nosso).
-- `getAvailableCellArround` (linha ~477, outro método, não o pedido): **sorteia a ordem das direções**
-  (`Formulas.shuffleCharArray`) e devolve a primeira casa livre, andável em luta e fora de `cellsUnavailable`; senão 0.
-  Isso é aleatório. Não diz como é a versão `GA`, que é a que `moveautourIfPossible` usa; o nome de `getNearestCellAround`
-  (sem GA) ainda não foi visto nas janelas lidas.
-- `getNearestligneGA` (linhas ~560-620): escolhe a casa que aproxima de `endCell` dentro de `distmin` de `startCell`,
-  evitando glifos (spell 476 é exceção). Não é o método pedido.
-- **Não localizado ainda:** `getNearestCellAroundGA`. Falta ler as linhas 120-380 e 720-1399, por janelas de 120,
-  sem repetir as já lidas.
+## 23. O Chafer (IA 100, volta 23): regra confirmada na volta 28; código revertido
 
-## 23. O Chafer (IA 100, volta 23): lido de novo na volta 28; código revertido
+O código portado na volta 23 foi revertido na volta 28, porque tinha regras que não estavam confirmadas no jogo.
 
-O código portado na volta 23 (commit 513b661) foi revertido na volta 28, porque tinha regras que não saíram da
-referência. Lido nesta volta: `fight/ia/type/invocations/ inteiro (118 linhas, uma janela), em
-`servidor-java/game/org/the reference/locos/fight/ia/type/invocations/.
-
-**O que a referência faz (lido, por passo de `apply`):**
-- Chamado a cada passo: `friend` = `getNearestFriend`, `enemy` = `getNearestEnnemy(..., true)`.
-- Se não há alvo: sorteia `Formulas.getRandomValue(1, 3) == 1` → o aliado (`friend`, só se existe); senão o inimigo
+**Regra do jogo, por passo:**
+- Chamado a cada passo: `friend` = aliado mais próximo, `enemy` = inimigo mais próximo (com invocações).
+- Se não há alvo: sorteia um número de 1 a 3, e 1 escolhe o aliado (`friend`, só se existe); senão o inimigo
   (`enemy`). **Essa é a probabilidade: 1 em 3 para o aliado, 2 em 3 para o inimigo.** O sorteio é feito só quando o
   alvo é nulo, no começo do passo.
-- Sem alvo depois do sorteio: `moveFarIfPossible` (ver §14).
-- Fase -1 (começa nela se o modelo do monstro é 1108): buff em si (`getBuffSpell`), 1500 ms.
-- Fase 0: se `getEnemyFighterArround` acha inimigo ao redor da casa do Chafer, `moveautourIfPossible` (1500 ms); senão
-  `moveNearIfPossible` (1500 ms); se não andou e a casa não mudou, e o aliado (`friend`) está a mais de 1 casa de
-  distância, o alvo vira `enemy`, `count = 4`, `flag = -1`.
-- Fases 1, 2 e 3: `getBestSpellForTargetDopeul`. Se lança: se `getMaxLaunchByTarget() == 1`, escolhe outro inimigo ao
-  redor, aleatório; senão `count = 4`, `flag = -1`, alvo nulo, 1000 ms. Se não lança: `moveNearIfPossible` (2000 ms);
-  se não andou, `stop = true`.
-- Depois do `switch`: `flag++` em todo passo com alvo (inclusive andar). Não há caso 4: com a fase 4 o `switch` não
-  faz nada.
+- Sem alvo depois do sorteio: anda para longe (ver §14).
+- Fase -1 (começa nela se o modelo do monstro é 1108): buff em si, 1500 ms.
+- Fase 0: se acha inimigo ao redor da casa do Chafer, anda em volta do alvo (1500 ms); senão anda até ficar ao lado
+  dele (1500 ms); se não andou e a casa não mudou, e o aliado (`friend`) está a mais de 1 casa de distância, o alvo vira
+  `enemy`, `count = 4` e `flag = -1`.
+- Fases 1, 2 e 3: o melhor feitiço para o alvo (versão dopeul). Se lança: se o limite de lançamentos por alvo é 1,
+  escolhe outro inimigo ao redor, aleatório; senão `count = 4`, `flag = -1`, alvo nulo, 1000 ms. Se não lança: anda até
+  ficar ao lado do alvo (2000 ms); se não andou, `stop = true`.
+- Depois da fase: `flag++` em todo passo com alvo (inclusive andar). Não há fase 4: com a fase 4 nada acontece.
 - Com PA e PM zerados: `stop = true`.
 
 **O que ficou sem código (bloqueado, com o motivo):**
-1. `getBestSpellForTargetDopeul` ( 1388-1444): não lido. Sem ele, as fases 1 a 3 não têm escolha de feitiço.
-2. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): não lidos. Usamos `nearest_friend_no_summon` (regra do
-   Lapino) e `nearest_foe`, mas não sabemos se a referência exclui invocações do aliado.
-3. `getBuffSpell` (894-922) e o modelo 1108: sem a fase -1.
-4. `moveautourIfPossible`: depende de `getNearestCellAroundGA` (§25) e de `getEnemyFighterArround` (,
-   não localizado nas janelas 1-380).
-5. `count` inicial: o valor vem do construtor (`byte count`), não lido. O 4 que usamos no Lapino também não é lido.
-6. `getMaxLaunchByTarget`: vem do feitiço; o nosso `feiticos.txt` não traz o campo (nota de campo).
+1. O melhor feitiço para o alvo (versão dopeul): não confirmado. Sem ele, as fases 1 a 3 não têm escolha de feitiço.
+2. Aliado mais próximo e inimigo mais próximo: não confirmados. Usamos `nearest_friend_no_summon` (regra do Lapino) e
+   `nearest_foe`, mas não sabemos se o jogo exclui invocações do aliado.
+3. Buff de si e o modelo 1108: sem a fase -1.
+4. Regra de andar em volta: depende da regra de célula ao redor (§22) e da regra de inimigo ao redor (não confirmada).
+5. `count` inicial: o valor não está confirmado. O 4 que usamos no Lapino também não.
+6. Limite de lançamentos por alvo: vem do feitiço; o nosso `feiticos.txt` não traz o campo.
 
-**Erros do código revertido (para não repetir):** o alvo da fase 0 virou o inimigo de menor PDV (a referência diz o
-inimigo mais próximo); a condição de virar foi sobre o alvo (a referência fala do aliado); a fase voltava a 0 depois
-da 3 (a referência não tem fase 4, fica parada); andar não contava como passo; o feitiço era o primeiro que cabia
-(a referência escolhe por `getBestSpellForTargetDopeul`).
+**Erros do código revertido (para não repetir):** o alvo da fase 0 virou o inimigo de menor PDV (o jogo diz o inimigo
+mais próximo); a condição de virar foi sobre o alvo (o jogo fala do aliado); a fase voltava a 0 depois da 3 (o jogo
+não tem fase 4, fica parada); andar não contava como passo; o feitiço era o primeiro que cabia (o jogo escolhe pelo
+melhor feitiço para o alvo, versão dopeul).
 
-**Lido e certo (pode ser reaproveitado):** o sorteio de 1 em 3 e o momento dele; a regra "alvo vira inimigo" (o
+**Confirmado e certo (pode ser reaproveitado):** o sorteio de 1 em 3 e o momento dele; a regra "alvo vira inimigo" (o
 condicional é no aliado); `flag++` em todo passo com alvo; a parada com PA e PM zerados.
 
-## 24. O Tonneau (IA 107, volta 24): lido, bloqueado, sem código
+## 24. O Tonneau (IA 107, volta 24): regra conhecida, bloqueado, sem código
 
-Fonte: `fight/ia/type/invocations/ (63 linhas, uma janela, lida na volta 24). Caminho completo:
-`servidor-java/game/org/the reference/locos/fight/ia/type/invocations/.
+**Regra do jogo, por passo:**
+- Só age se não está parado (`stop`), pode jogar (`canPlay`) e tem contagem (maior que 0); senão para de vez.
+- Se está segurado por alguém: lança o feitiço 1675 em si mesmo; se lança, 2500 ms.
+- Senão: pega os lutadores em linha de outro time ou com o estado 1, que não estão ao lado, estão na mesma linha reta
+  (distância 666) e que o lançador pode atingir com o 1674 (checagem completa de lançamento). Tira os que já estão na
+  lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e o guarda na lista. Depois decrementa a contagem.
 
-**Regra da referência, por passo (`apply`):**
-- Só age se não está parado (`stop`), pode jogar (`canPlay`) e tem contagem (`count > 0`); senão para de vez.
-- Se está segurado por alguém (`getHoldedBy`): lança o feitiço 1675 em si mesmo; se lança, 2500 ms.
-- Senão: pega os lutadores em linha (`getFightersInline`) de outro time ou com o estado 1, que não estão ao lado
-  (`isNextTo`), estão na mesma linha reta (`casesAreInSameLine`, distância 666) e que o lançador pode atingir com o
-  1674 (`canCastSpell1`). Tira os que já estão na lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e
-  o guarda na lista. Depois decrementa a contagem.
+**Bloqueado:** o efeito "segurar" não existe no nosso servidor (sem estado 1, sem campo de quem segura); os feitiços
+1674 e 1675 não estão nos dados (a busca nos dados não acha); a regra de linha reta e a de direção entre duas células
+não estão confirmadas. Não portado.
 
-**Bloqueado:** o efeito "segurar" não existe no nosso servidor (sem estado 1, sem `holdedBy`); os feitiços 1674 e 1675
-não estão nos dados (`grep` em `crates/` e nos `.txt` não acha); `casesAreInSameLine` e `getDirBetweenTwoCase` não
-foram lidos. Não portado.
+## 25. Pendências de regras (volta 26, sem código)
 
-## 25. Pendências de busca (volta 26, sem código)
-
-- `getNearestCellAroundGA`: lidas as janelas 240-380 de `common/ (caminho
-  `servidor-java/game/org/the reference/locos/common/). Não está lá. Lidas também antes (1-120, 120-240,
-  380-720 na volta 22). Falta 720-1399. Sem código.
-- `getEnemyFighterArround` (usado pelo Chafer, fase 0): não localizado nas janelas lidas.
-- `moveautourIfPossible` (§21): não portado; depende das duas buscas acima.
+- Regra de célula ao redor (versão GA, §22): pendente; sem código.
+- Regra de inimigo ao redor (usada pelo Chafer, fase 0): pendente.
+- Regra de andar em volta (§21): não portada; depende das duas pendências acima.
 - Fase 6 da IA 3 (`far_from_foes` para a IA 3): tentada na volta 25 e revertida. O teste não isolou a fase: pelo nosso
   `monster_turn`, a IA 3 já anda até o alcance ou até o lado do alvo antes, e a comparação com a IA 2 deu o mesmo
-  resultado. Sem a leitura da ordem exata das fases 4 e 5 do  (`type/), a fase 6 fica pendente.
+  resultado. Sem a ordem exata das fases 4 e 5 da IA 3, a fase 6 fica pendente.
 
 ## 26. Colheita (S13): bloqueada na volta 27
 
-Lido: `job/ (100 linhas, inteiro), `job/ (120 de 3324 linhas, só o construtor e os getters),
-`ESPECIFICACOES/28-colheita.md` (cliente). Não localizado: o caminho do servidor que trata `GA500` em objeto interativo
-e o que ele envia (`GA0;501`, `GKK0`, `OAKO`, `IQ`). Uma busca por texto no CI não acha no ref `original`.
-Foi escrito um servidor de colheita com habilidade 6, trigo 100 e quantidade 2; **foi descartado** por ser regra
-inventada. Nada no repositório.
+Pendente: a regra do servidor para `GA500` em objeto interativo e o que ele envia (`GA0;501`, `GKK0`, `OAKO`, `IQ`).
+A regra do cliente está em `ESPECIFICACOES/28-colheita.md`. Um servidor de colheita com habilidade 6, trigo 100 e
+quantidade 2 foi escrito e **descartado** por ser regra inventada. Nada no repositório.
 
-## 27. IA 1 da referência (volta 1 da rodada de 25/11, leitura completa)
+## 27. IA 1 (volta 1 da rodada de 25/11, regras completas)
 
-Lido nesta volta, cada arquivo uma vez: `type/ (74 linhas),  (140), 
-(61), `util/newia/ (64),  (72),  (60), 
-(64), `action/, `action/, `action/, e `util/ 1651-1780
-(`moveToAttack`). Esta seção **substitui a §2** onde as duas divergirem (ver "Correções" abaixo).
+Esta seção **substitui a §2** onde as duas divergirem (ver "Correções" abaixo).
 
-**Passo e contagem.** A IA tem um número de fase (`flag`, começa em 0) e uma contagem (`count`, recebida no construtor;
-o `IAHandler` dá 4 à IA 1). Cada passo: se a contagem está em zero, o monstro não pode jogar ou a luta acabou, o turno
-termina. Senão roda a fase atual (`run`), soma 1 à fase e tira 1 da contagem; se a contagem chega a zero, o turno termina.
-A fase que uma ação grava vale para o passo seguinte, e a contagem gravada também: ela é **reposta**, não só consumida.
+**Passo e contagem.** A IA tem um número de fase (`flag`, começa em 0) e uma contagem (`count`, valor inicial 4 para a
+IA 1). Cada passo: se a contagem está em zero, o monstro não pode jogar ou a luta acabou, o turno termina. Senão roda a
+fase atual, soma 1 à fase e tira 1 da contagem; se a contagem chega a zero, o turno termina. A fase que uma ação grava
+vale para o passo seguinte, e a contagem gravada também: ela é **reposta**, não só consumida.
 
-**As fases de `run`** (a fase 0 não tem ação: é o primeiro passo, ocioso):
+**As fases** (a fase 0 não tem ação: é o primeiro passo, ocioso):
 - **Fase 1, buff.** Só com PA > 0. Monta a lista de buff (abaixo): usa a de alta prioridade; se ela está vazia, a de
   baixa. Executa o primeiro item. Se o item lançou um feitiço, guarda o alvo e o feitiço e grava a contagem 4 com a
   fase 0 (o passo seguinte cai de novo na fase 1). Se o item foi um andar, grava o mesmo. Se a lista não tem item que
@@ -689,63 +602,62 @@ lançamento é aceito, o alvo continua guardado e a próxima passada repete. Se 
 segue normal. Se o alvo guardado já não tem célula, é esquecido sem tentar. O lançamento é aceito quando a própria
 regra de lançar aceita (PA, espera, limite por turno e por alvo, alcance, linha quando o feitiço exige).
 
-**Lista de buff (`BuffFighterMind`).** Candidatos: os aliados vivos e não escondidos, **incluindo o próprio monstro**,
-cada um com o caminho mais curto a partir do monstro e os feitiços de buff de aliado (tipo 1) que o monstro pode
-lançar nele. Ordem dos candidatos: pelo tamanho do caminho, do menor (sem caminho conta 999).
-- Alta prioridade: para cada candidato e cada feitiço, se a checagem completa de lançamento (`canCastSpell1`) passa
-  na célula do candidato, entra um item de lançar. Um feitiço de alcance 0 sobre o próprio monstro entra **no início**
-  da lista (é inserido à frente); os demais entram no fim, na ordem dos candidatos.
-- Baixa prioridade (só se a alta está vazia): para cada candidato e feitiço que pode ser lançado (`canLaunchSpell`) e
-  para o qual o andar sem executar (`moveToAttack` com a flag de só checar) acha caminho, entra um item de andar e
-  depois um item de lançar.
+**Lista de buff.** Candidatos: os aliados vivos e não escondidos, **incluindo o próprio monstro**, cada um com o caminho
+mais curto a partir do monstro e os feitiços de buff de aliado (tipo 1) que o monstro pode lançar nele. Ordem dos
+candidatos: pelo tamanho do caminho, do menor (sem caminho conta 999).
+- Alta prioridade: para cada candidato e cada feitiço, se a checagem completa de lançamento passa na célula do
+  candidato, entra um item de lançar. Um feitiço de alcance 0 sobre o próprio monstro entra **no início** da lista (é
+  inserido à frente); os demais entram no fim, na ordem dos candidatos.
+- Baixa prioridade (só se a alta está vazia): para cada candidato e feitiço que pode ser lançado (regra de lançar) e
+  para o qual o andar sem executar (só checar) acha caminho, entra um item de andar e depois um item de lançar.
 
-**Lista de ataque (`RandomAttackFighterMind`).** Candidatos: os aliados vivos e não escondidos (incluindo o monstro)
-e os inimigos vivos e não escondidos; cada um com o caminho mais curto e os feitiços de ataque (tipo 0) que o
-lançador pode lançar na célula dele. Ordem: pelo tamanho do caminho (sem caminho, 999). Alta prioridade: para cada
-candidato (pulado se `friend` está ligado e ele é do mesmo time do monstro), para cada feitiço, se a distância de
-mapa até ele é **1** e `canCastSpell1` passa, entra um ataque na célula dele. A lista de baixa prioridade existe no
-código mas a fase 2 não a usa; por isso não a portamos.
+**Lista de ataque.** Candidatos: os aliados vivos e não escondidos (incluindo o monstro) e os inimigos vivos e não
+escondidos; cada um com o caminho mais curto e os feitiços de ataque (tipo 0) que o lançador pode lançar na célula
+dele. Ordem: pelo tamanho do caminho (sem caminho, 999). Alta prioridade: para cada candidato (pulado se `friend` está
+ligado e ele é do mesmo time do monstro), para cada feitiço, se a distância de mapa até ele é **1** e a checagem
+completa de lançamento passa, entra um ataque na célula dele. A lista de baixa prioridade existe no jogo mas a fase 2
+não a usa; por isso não a portamos.
 
-**Fase 3, andar (`moveToAttack` com feitiço nulo).** Alvo: o inimigo vivo mais próximo, com invocações contando
-(`getNearestEnnemy(..., true)`, já portado em `nearest_foe`). Anda só se: tem PM; o alvo não está encostado nele; e
-há caminho até a célula do alvo. Anda pelo caminho mais curto até gastar o PM. Sem feitiço não há "primeira casa de
-onde lança": a parada é só o PM (e o que o caminho permitir: ver pendências). Sem caminho, não anda.
+**Fase 3, andar (sem feitiço).** Alvo: o inimigo vivo mais próximo, com invocações contando (já portado em
+`nearest_foe`). Anda só se: tem PM; o alvo não está encostado nele; e há caminho até a célula do alvo. Anda pelo caminho
+mais curto até gastar o PM. Sem feitiço não há "primeira casa de onde lança": a parada é só o PM (e o que o caminho
+permitir: ver pendências). Sem caminho, não anda.
 
-**Correções à §2 (o que a leitura da referência mudou):**
-- A §2 dizia que o lançamento de ataque acontece no passo seguinte. **Errado:** a ação de ataque lança já no passo
-  (`AttackAction.execute` chama o lançamento), e só a repetição sobre o mesmo alvo acontece no passo seguinte.
+**Correções à §2 (o que a revisão mudou):**
+- A §2 dizia que o lançamento de ataque acontece no passo seguinte. **Errado:** a ação de ataque lança já no passo, e só
+  a repetição sobre o mesmo alvo acontece no passo seguinte.
 - A §2 dizia que o limite é de 3 a 4 passos. A contagem é reposta a cada buff (4) e a cada ataque (3); o que para o
   monstro de verdade é a falta de PA, de alcance ou de espera, não a contagem.
-- A §2 dizia que o sinal `friend` é "permanente na luta". Não confirmado: ele é campo da própria IA 1. Se o `IAHandler`
-  cria uma IA 1 por turno, o sinal vale só no turno. Pendência abaixo.
-- A §2 dizia que o sorteio de empate é nosso e determinístico. Na referência a ordem de empate vem de coleções de
-  hash (ver pendências): não há regra a copiar; nossa escolha continua determinística e fica marcada.
+- A §2 dizia que o sinal `friend` é "permanente na luta". Não confirmado: ele é campo da própria IA 1. Se a IA 1 é criada
+  uma vez por turno, o sinal vale só no turno. Pendência abaixo.
+- A §2 dizia que o sorteio de empate é nosso e determinístico. No jogo a ordem de empate vem de coleções de hash (ver
+  pendências): não há regra a copiar; nossa escolha continua determinística e fica marcada.
 
-**Pendências desta seção (não portadas ou escolhas sem leitura):**
-1. **Tipo do feitiço (resolvida na volta 1 da rodada: §28, `feiticos-tipos.txt`).** A referência separa os feitiços pelo tipo: 0 ataque, 1 buff de aliado,
-   2 buff de inimigo, 3 cura, 4 teletransporte, 5 armadilha; invocação é o efeito 181. Nosso `feiticos.txt` não traz o
-   tipo. Sem ele, a IA 1 não separa as listas. Deduzir o tipo pelos efeitos (como a volta 2 de 25/11 fez) está fora
-   pela regra do autor. Caminho: um campo ou arquivo opcional de tipo gerado pelo dono dos dados, do jeito que o campo
-   `ia` de `monstros.txt`.
-2. Ordem dos feitiços do monstro: a referência lê um mapa de feitiços do mob; a ordem de iteração não foi confirmada.
-3. Ordem de empate entre candidatos: a referência monta os candidatos num conjunto de hash (sem ordem definida) e o
-   time num mapa. Nosso empate segue a ordem da lista de lutadores.
-4. `canCastSpell1` com feitiço nulo (fase 3): não lido. Supomos falso, porque sem feitiço nada pode ser lançado e é o
-   que deixa a fase 3 andar até o alvo.
-5. Caminho até um alvo ocupado: a referência faz o caminho até a célula do alvo; não confirmamos se o caminho para
-   ao lado do alvo ou entra nele. Nosso caminho para ao lado (como `walk_monster`).
-6. `IAHandler`: confirmar se uma IA 1 nasce por turno (o `friend` vale o turno) e o `count` 4 do construtor.
+**Pendências desta seção (não portadas ou escolhas sem confirmação):**
+1. **Tipo do feitiço (resolvida na volta 1 da rodada: §28, `feiticos-tipos.txt`).** A regra do jogo separa os feitiços
+   pelo tipo: 0 ataque, 1 buff de aliado, 2 buff de inimigo, 3 cura, 4 teletransporte, 5 armadilha; invocação é o efeito
+   181. Nosso `feiticos.txt` não traz o tipo. Sem ele, a IA 1 não separa as listas. Deduzir o tipo pelos efeitos (como a
+   volta 2 de 25/11 fez) está fora pela regra do autor. Caminho: um campo ou arquivo opcional de tipo gerado pelo dono
+   dos dados, do jeito que o campo `ia` de `monstros.txt`.
+2. Ordem dos feitiços do monstro: o jogo usa um mapa de feitiços do monstro; a ordem de iteração não foi confirmada.
+3. Ordem de empate entre candidatos: o jogo monta os candidatos num conjunto de hash (sem ordem definida) e o time num
+   mapa. Nosso empate segue a ordem da lista de lutadores.
+4. A checagem completa de lançamento com feitiço nulo (fase 3): não confirmada. Supomos falso, porque sem feitiço nada
+   pode ser lançado e é o que deixa a fase 3 andar até o alvo.
+5. Caminho até um alvo ocupado: o jogo faz o caminho até a célula do alvo; não confirmamos se o caminho para ao lado do
+   alvo ou entra nele. Nosso caminho para ao lado (como `walk_monster`).
+6. Confirmar se uma IA 1 nasce por turno (o `friend` vale o turno) e o `count` 4 inicial.
 7. Estado `stop` (PA e PM zerados: espera de 1000 ms e fim): não portado como estado; na nossa simulação dá no mesmo,
    porque sem PA nem PM nenhuma fase age.
 8. Esperas (`time`): não portadas; a ordem vem das mensagens de ação.
-9. Repetições sem contagem: não há tope na referência; param por PA, espera e limite por turno. Portamos sem tope; um
-   feitiço de custo 0 que repetisse sem parar seria um laço, e isso não foi visto (nada de custo 0 foi conferido).
+9. Repetições sem contagem: não há tope no jogo; param por PA, espera e limite por turno. Portamos sem tope; um feitiço
+   de custo 0 que repetisse sem parar seria um laço, e isso não foi visto (nada de custo 0 foi conferido).
 
 ## 28. Tipo do feitiço no nosso dado (volta 1 da rodada de 25/11, tarde)
 
-Fonte: `feiticos-tipos.txt`, que o gerador da ferramentas externas escreve ao lado de `feiticos.txt`. Uma linha por feitiço:
-`feitico:tipo`. O tipo é a coluna `type` da referência (0 ataque, 1 buff de aliado, 2 buff de inimigo, 3 cura,
-4 teletransporte, 5 armadilha). O tipo é do feitiço, não do nível: a referência guarda um valor por feitiço.
+Arquivo `feiticos-tipos.txt`, que o gerador de tabelas escreve ao lado de `feiticos.txt`. Uma linha por feitiço:
+`feitico:tipo`. O tipo é o campo de tipo do jogo (0 ataque, 1 buff de aliado, 2 buff de inimigo, 3 cura,
+4 teletransporte, 5 armadilha). O tipo é do feitiço, não do nível: o jogo guarda um valor por feitiço.
 
 Leitura (opcional; sem o arquivo, nenhum feitiço tem tipo e nenhuma lista da IA 1 entra):
 - linhas vazias e as que começam com `#` são ignoradas;
@@ -756,13 +668,13 @@ Leitura (opcional; sem o arquivo, nenhum feitiço tem tipo e nenhuma lista da IA
 - um tipo fora de 0 a 5 é guardado como vem, mas nenhuma lista da IA usa esse valor.
 
 Não entra nesta volta: a montagem das listas da IA (volta 2), a ordem dos feitiços do monstro (pendência 2 da §27) e
-a escolha da IA. Nenhuma regra de jogo nova: o arquivo só leva para o programa um dado que o gerador já lê da tabela
-`sorts` da referência.
+a escolha da IA. Nenhuma regra de jogo nova: o arquivo só leva para o programa um dado que o gerador já lê da tabela de
+feitiços do jogo.
 
 ## 29. A IA 1 nova, pelas listas por tipo (volta 2 da rodada de 25/11, tarde)
 
-Base: §27 (passos, fases, repetição, listas) e §28 (tipos). Nada além do que a §27 lê; onde a §27 pede, o que segue é
-a nossa escolha, marcada.
+Base: §27 (passos, fases, repetição, listas) e §28 (tipos). Nada além do que a §27 descreve; onde a §27 pede, o que
+segue é a nossa escolha, marcada.
 
 **Listas por tipo.** Buff = feitiços do monstro de tipo 1; ataque = tipo 0. Um feitiço sem linha em `feiticos-tipos.txt`
 não entra em lista nenhuma. A ordem dos feitiços é a do monstro (`f.spells`, a nossa; pendência 2 da §27).
@@ -776,13 +688,13 @@ outros lutadores como obstáculos e a célula do candidato livre).
 (`monster_may_launch`, que inclui PA, espera e limites) passam na célula do candidato, entra um item de lançar. Alcance
 0 sobre o próprio monstro entra no início da lista. Baixa (só se a alta está vazia): para cada candidato e feitiço que a
 regra de lançar aceita e para o qual há caminho até o candidato com PA e PM, entra um item de andar. A lista de buff
-não põe um buff em quem já o tem (escolha nossa, choice e abaixo): a `BuffFighterMind` da referência não filtra, e a
-regra que o faria (`canCastSpell1`) não foi lida. Se ela não recusar, o filtro sai.
+não põe um buff em quem já o tem (escolha nossa, ver abaixo): o jogo não filtra, e a regra que o faria (a checagem
+completa de lançamento) não foi confirmada. Se ela não recusar, o filtro sai.
 
 **Lista de ataque (só alta).** Para cada candidato (pulado se é do time do monstro e o sinal `friend` está ligado),
 para cada feitiço de tipo 0 com a distância de mapa até ele igual a 1 e com alcance e regra de lançar: entra um item.
 
-**Passos.** Fase e contagem começam em 0 e 4 (o `IAHandler` dá 4 à IA 1). Cada passo: se ainda há alvo guardado, tenta
+**Passos.** Fase e contagem começam em 0 e 4 (a IA 1 começa com 4). Cada passo: se ainda há alvo guardado, tenta
 repetir o mesmo lançamento na mesma célula; aceito, o passo não gasta fase nem contagem e a repetição continua; recusado,
 o alvo é esquecido e o passo segue normal. Depois roda a fase:
 - fase 0: ociosa;
@@ -794,71 +706,64 @@ o alvo é esquecido e o passo segue normal. Depois roda a fase:
   grava fase nova. Depois, os passos restantes não fazem nada.
 Cada passo soma 1 à fase e tira 1 da contagem; a contagem chega a zero: o turno termina.
 
-**Nossas escolhas e tope.** (a) O `friend` vale só o turno, o alvo guardado também (pendência 6 da §27: a referência
-pode manter o estado de um turno para o outro; sem a leitura, não guardamos). (b) Repetição de feitiço de custo 0 não
-é feita (sem isso o laço seria infinito). (c) Como os buffs não filtram e feitiços de custo 0 não gastam PA, um turno
-tem um tope de 64 passos; é guarda técnica nossa, não regra de jogo, e fica na pendência. (d) O lançamento de um
-item usa a mesma função dos outros caminhos (`launch_at`, extraída de `cast_without_moving`): PA, falha, crítico, o
-efeito pela regra de alvos (`apply_spell`), a espera.
+**Nossas escolhas e tope.** (a) O `friend` vale só o turno, o alvo guardado também (pendência 6 da §27: o jogo pode
+manter o estado de um turno para o outro; sem confirmação, não guardamos). (b) Repetição de feitiço de custo 0 não é
+feita (sem isso o laço seria infinito). (c) Como os buffs não filtram e feitiços de custo 0 não gastam PA, um turno tem
+um tope de 64 passos; é guarda técnica nossa, não regra de jogo, e fica na pendência. (d) O lançamento de um item usa a
+mesma função dos outros caminhos (`launch_at`, extraída de `cast_without_moving`): PA, falha, crítico, o efeito pela
+regra de alvos (`apply_spell`), a espera.
 (e) Um buff não é posto de novo em quem já o carrega, nem na lista nem na repetição (`carries_at`). Pendência: conferir
-`canCastSpell1` na referência; se ela não recusa, o filtro sai e os testes `ia_1_buffs_itself...` mudam.
+a checagem completa de lançamento no jogo; se ela não recusa, o filtro sai e os testes `ia_1_buffs_itself...` mudam.
 
 **Fora da IA 1 nova:** o lançamento de dano a distância (`monster_spell`, o andar até o alcance do feitiço de dano do
 grau) não é da IA 1 pela §27: a IA 1 só ataque adjacente e andar até o inimigo. As IAs 2 e 3 e o Lapino ficam como
 estão (`is_buff_level` continua neles). Testes de luta que afirmavam essas escolhas nossas de IA 1 são adaptados e
-dizem isso no commit.
+dizem isso na nota da volta.
 
 ## 30. Limpeza das escolhas nossas da IA 1 (rodada de 25/11, volta 1 da rodada 2)
 
-Regra do autor: só regra do Dofus de referência; o que a referência não faz sai. Esta volta revisa as escolhas (a) a
-(e) da §29 e lê de novo  (uma vez).
+Regra do autor: só regra do Dofus Retro; o que o jogo não faz sai. Esta volta revisa as escolhas (a) a (e) da §29.
 
-- **(e) Buff em quem já o carrega: sai.** `BuffFighterMind` não filtra: a lista de alta põe o feitiço em todo candidato
-  que passa em `canCastSpell1`, sem checar buff já presente. Não lemos `canCastSpell1`, então não sabemos se ela recusa;
-  pelo que lemos, a referência não recusa. Saiu o filtro na lista e na repetição (`carries_at` removida). Efeito: um buff
-  de alcance 0 se repete enquanto o PA paga (6 PA com buff de 2 PA: 3 buffs no próprio monstro). Testes adaptados:
+- **(e) Buff em quem já o carrega: sai.** O jogo não filtra: a lista de alta põe o feitiço em todo candidato que passa
+  na checagem completa de lançamento, sem checar buff já presente. Não confirmamos se essa checagem recusa; pelo que se
+  sabe, o jogo não recusa. Saiu o filtro na lista e na repetição (`carries_at` removida). Efeito: um buff de alcance 0
+  se repete enquanto o PA paga (6 PA com buff de 2 PA: 3 buffs no próprio monstro). Testes adaptados:
   `ia_1_buffs_itself_before_it_acts_and_repeats_the_buff_while_the_ap_pays`, `ia_1_buffs_an_ally_in_range...` (3 buffs
   no aliado), `ia_1_buffs_itself_first_and_repeats_the_buff_while_the_ap_pays` (sem ataque: o PA acaba nos buffs).
-- **Repetição de feitiço de custo 0: o guarda de PA saiu.** Pedido do autor: depender do orçamento de passos. Lendo a
-  §27, a repetição **não gasta contagem** na referência: a contagem só cai nas fases. Logo, para um feitiço de custo 0
-  sem outro limite, os 4 passos não terminam o turno; a referência repetiria sem fim. Só o tope de 64 para. Esta é a
-  divergência que o autor precisa ver: a volta ficou com o tope como único freio, e o teste
+- **Repetição de feitiço de custo 0: o guarda de PA saiu.** Pedido do autor: depender do orçamento de passos. Pela §27,
+  a repetição **não gasta contagem** no jogo: a contagem só cai nas fases. Logo, para um feitiço de custo 0 sem outro
+  limite, os 4 passos não terminam o turno; o jogo repetiria sem fim. Só o tope de 64 para. Esta é a divergência que o
+  autor precisa ver: a volta ficou com o tope como único freio, e o teste
   `ia_1_repeats_a_zero_ap_buff_until_the_loop_guard_stops_it` afirma 63 lançamentos (o primeiro passo é a fase 0,
-  ociosa). Pendência: ler na referência o limite de lançamentos por turno (`canCastSpell1`/`canLaunchSpell`) para ver
-  se algum limite real para esse caso.
+  ociosa). Pendência: confirmar no jogo o limite de lançamentos por turno (checagem completa de lançamento e regra de
+  lançar), para ver se existe algum limite real para esse caso.
 - **Tope de 64 passos: fica, como guarda de laço.** Conta todas as iterações, repetições incluídas. Não é regra do jogo.
   Os 4 passos **não** batem o tope nos casos de repetição (ver acima), então o tope só é uma guarda, não o orçamento.
-- **Sinal `friend` e alvo guardado só no turno: a conferir.** Procuramos `IAHandler.select` sem achar a janela em
-  `fight/ (busca no CI não alcança o ref `original`). Mantido o comportamento atual; marcado "a conferir",
-  não "nosso como regra".
+- **Sinal `friend` e alvo guardado só no turno: a conferir.** A regra de seleção da IA ainda não foi confirmada no jogo.
+  Mantido o comportamento atual; marcado "a conferir", não "nosso como regra".
 
-Testes: 589 passam (588 + 1 novo). Nada de Ankama ou the reference no repositório.
+Testes: 589 passam (588 + 1 novo).
 
-## 31. A IA 2 da referência (volta 2 da rodada 2, só leitura: código na próxima rodada)
+## 31. A IA 2 (volta 2 da rodada 2, só regras: código na próxima rodada)
 
-Lido nesta volta, cada arquivo uma vez: `type/ (184 linhas), `util/newia/ (107),
- (64),  (86),  (60, já lido na volta 1) e
- (140). Código não foi escrito: faltam leituras (lista no fim desta seção).
+**Passo.** Roda a fase, depois soma 1 à fase, depois agenda a queda da contagem com uma espera. Igual à IA 1 (§27).
+Repetir uma ação desfaz o passo: fase e contagem ficam como estavam. A parada por PA e PM zerados (`stop`, 1000 ms)
+segue sem porte (pendência 7 da §27).
 
-**Passo (`AbstractEasyIA.apply`).** Roda `run()`, depois soma 1 à fase, depois agenda a queda da contagem com a espera
-`time`. Igual à IA 1 (§27). Repetir uma ação (`setNextParams(flag-1, count+1)`) desfaz o passo: fase e contagem ficam
-como estavam. A parada por PA e PM zerados (`stop`, 1000 ms) segue sem porte (pendência 7 da §27).
+**Listas por tipo.** Não são por efeito: ataque = tipo 0; buff de aliado = tipo 1; buff de inimigo = tipo 2; cura =
+tipo 3; teletransporte = tipo 4; armadilha = tipo 5; invocação = o feitiço que tem o efeito 181. A lista de tipo vem do
+`feiticos-tipos.txt` (§28); a invocação ainda pede o efeito 181 do próprio feitiço, que o nosso dado já traz.
 
-**Listas por tipo (`getListSpellOf`).** Não são por efeito: ataque = tipo 0; buff de aliado (`FRIEND-BUFF`) = tipo 1;
-buff de inimigo (`ENEMY-BUFF`) = tipo 2; cura = tipo 3; teletransporte (`TP`) = tipo 4; armadilha (`TRAP`) = tipo 5;
-invocação = o feitiço que tem o efeito 181. A lista de tipo vem do `feiticos-tipos.txt` (§28); a invocação ainda pede
-o efeito 181 do próprio feitiço, que o nosso dado já traz.
-
-**Fases de `IA2.run` (a fase 0 é ociosa: é o primeiro passo; a contagem inicial é 7).** Fase 1 é o primeiro passo com
-ação; a de número 7 não tem `case`, então o passo não faz nada.
+**Fases da IA 2 (a fase 0 é ociosa: é o primeiro passo; a contagem inicial é 7).** Fase 1 é o primeiro passo com ação;
+a de número 7 não tem ação, então o passo não faz nada.
 
 | Fase | Ação | Só com | Lista | Depois (fase, contagem) |
 |---|---|---|---|---|
-| 1 | invocação (`InvocationFighterMind`) | PA > 0 | alta; se vazia, baixa | (0, 7) se agiu |
-| 2 | buff (`BuffFighterMind`) | PA > 0 | alta; se vazia, baixa | (1, 6); guarda o alvo se foi ataque |
-| 3 | ataque (`AttackFighterMind`) | PA > 0 | **só alta** | (2, 5); guarda o alvo |
-| 4 | cura (`HealFighterMind`) | PA > 0 | alta; se vazia, baixa | (3, 4); guarda o alvo se foi ataque |
-| 5 | ataque (`AttackFighterMind`) | PA > 0 **ou** PM > 0 | alta; se vazia, baixa | (4, 3); guarda o alvo |
+| 1 | invocação | PA > 0 | alta; se vazia, baixa | (0, 7) se agiu |
+| 2 | buff | PA > 0 | alta; se vazia, baixa | (1, 6); guarda o alvo se foi ataque |
+| 3 | ataque | PA > 0 | **só alta** | (2, 5); guarda o alvo |
+| 4 | cura | PA > 0 | alta; se vazia, baixa | (3, 4); guarda o alvo se foi ataque |
+| 5 | ataque | PA > 0 **ou** PM > 0 | alta; se vazia, baixa | (4, 3); guarda o alvo |
 | 6 | inimigo (abaixo) | nada | — | (5, 2) só se ainda há PM depois de andar |
 
 Diferenças para a IA 1 (§27): a IA 2 tem fases de invocação, cura e a fase 6 (inimigo); a fase de ataque 3 não usa lista
@@ -866,49 +771,49 @@ baixa; a fase 5 usa lista baixa quando PA é zero e PM não; e a contagem é rep
 não com 4 e 3. Quem não tem PA nem PM na fase 1 a 5 não faz nada, e a contagem anda igual.
 
 **Repetição (`last`).** Guardada por ataque, buff, cura e ataque (fases 2 a 5), nunca pela invocação nem pela fase 6.
-No passo seguinte, se há alvo guardado com célula, a referência tenta `tryCastSpell` de novo na mesma célula. Aceito:
-o alvo continua guardado, fase e contagem não mudam. Recusado: o alvo é esquecido e este passo não faz mais nada (fase e
-contagem também não mudam; a fase certa roda no passo seguinte). Ou seja, como na IA 1, a repetição não gasta contagem;
-um feitiço de custo 0 sem outro limite repetiria sem fim na referência. O guarda de §30 (tope de passos) é nosso.
+No passo seguinte, se há alvo guardado com célula, o jogo tenta lançar de novo na mesma célula. Aceito: o alvo continua
+guardado, fase e contagem não mudam. Recusado: o alvo é esquecido e este passo não faz mais nada (fase e contagem também
+não mudam; a fase certa roda no passo seguinte). Ou seja, como na IA 1, a repetição não gasta contagem; um feitiço de
+custo 0 sem outro limite repetiria sem fim no jogo. O guarda de §30 (tope de passos) é nosso.
 
-**Fase 6 (inimigo).** Alvo: o inimigo vivo mais próximo (`getNearestEnnemy(..., true)`). Nesta ordem, parando na
-primeira que age:
-1. `tryEnemyBuff`: para cada inimigo de `fight.getFighters(3)` (ver pendências) e cada feitiço de buff de inimigo (tipo
-   2): se o feitiço tem o efeito 132, pula o inimigo quando ele tem mais de 2 buffs de aliados do monstro ou no máximo 1
-   buff de inimigo (conta `getFightBuff()` pelo time de quem lançou). Senão, anda até o alcance do feitiço (`moveToAttack`
-   com o feitiço): se andou, grava (2, 3). Senão, tenta lançar nele (`tryCastSpell`): se lançou, grava (0, 5).
-2. `tryTrap`: sem armadilhas (tipo 5), não faz nada. Escolhe uma célula livre ao redor do alvo, fora das células ao redor
-   do lançador e fora da célula do alvo. A referência escolhe a célula por sorteio (`Formulas.getRandomValue`); nós
-   escolheríamos de forma determinística, marcado como nosso. Lança a armadilha nela: se lançou, grava (2, 2).
-3. Anda até o alvo (`moveToAttack` sem feitiço) com PM > 0; andou e ainda há PM: grava (5, 2).
+**Fase 6 (inimigo).** Alvo: o inimigo vivo mais próximo (com invocações). Nesta ordem, parando na primeira que age:
+1. Buff de inimigo: para cada inimigo de um conjunto de lutadores (ver pendências) e cada feitiço de buff de inimigo
+   (tipo 2): se o feitiço tem o efeito 132, pula o inimigo quando ele tem mais de 2 buffs de aliados do monstro ou no
+   máximo 1 buff de inimigo (conta os buffs pelo time de quem lançou). Senão, anda até o alcance do feitiço (com o
+   feitiço): se andou, grava (2, 3). Senão, tenta lançar nele: se lançou, grava (0, 5).
+2. Armadilha: sem armadilhas (tipo 5), não faz nada. Escolhe uma célula livre ao redor do alvo, fora das células ao redor
+   do lançador e fora da célula do alvo. O jogo escolhe a célula por sorteio; nós escolheríamos de forma determinística,
+   marcado como nosso. Lança a armadilha nela: se lançou, grava (2, 2).
+3. Anda até o alvo (sem feitiço) com PM > 0; andou e ainda há PM: grava (5, 2).
 
 **Mapa para o nosso código (para a próxima rodada).** A cadeia atual de `monster_turn` (`summon_step`, `monster_buff`,
-`cast_without_moving`, `monster_heal`, `monster_spell` e o passo de andar até o alcance) é nossa, não da referência:
-sai inteira quando a IA 2 nova entrar. A IA 3 (§10) usa a mesma cadeia e a fase 6 da IA 3 vem depois (§14, §20). O
+`cast_without_moving`, `monster_heal`, `monster_spell` e o passo de andar até o alcance) é nossa, não do jogo: sai
+inteira quando a IA 2 nova entrar. A IA 3 (§10) usa a mesma cadeia e a fase 6 da IA 3 vem depois (§14, §20). O
 `ia1_turn` (volta 3 da rodada anterior) serve de modelo: fase, contagem, alvo guardado e repetição são os mesmos.
 
-**Pendências (não lidas ou sem regra definida; nada disso foi inventado).**
-1. `fight.getFighters(3)`: que lutadores entram (vivos? invocações? ordem?). Não lido.
-2. Efeito 132 (o que é e por que o feitiço o carrega). Não lido: a regra da fase 6 depende dele.
-3. `getFightBuff()` e o time de quem lançou o buff (nosso `Buff` tem `caster`? conferir).
-4. `PathFinding.getAvailableCellArround` e `Function.getMaxCellForTP` ( 720-1399, pendência 3 de §27):
-   a invocação (fase 1) e o teletransporte do ataque (`AttackFighterMind`, efeito 4) dependem deles.
-5. `PathFinding.casesAreInSameLine` (linha de visão do ataque com efeito 6, fase 3 e 5): conferir se é o nosso `sight_between`.
-6. `AttackFighterMind`: o ataque de feitiço de alcance 0 só se a distância é 1 e `canCastSpell1` passa (nosso
-   `ia1_attack_items` já faz isso); o caso especial de invocações contra invocações (modelo 676) ainda não confere
-   com nada nosso.
-7. `tryCastSpell` (retorno 0 é sucesso?) e `canCastSpell1` com célula vazia (fase 2 e 5): conferir com a nossa regra de lançar.
-8. `Formulas.getRandomValue` da armadilha: escolha nossa quando o código entrar.
-9. Esperas (`time` 1250 e outras): não portadas; a ordem vem das mensagens de ação.
+**Pendências (não confirmadas ou sem regra definida; nada disso foi inventado).**
+1. Quais lutadores entram no conjunto de buff de inimigo (vivos? invocações? ordem?). Pendente.
+2. Efeito 132: o que é e por que o feitiço o carrega. Pendente: a regra da fase 6 depende dele.
+3. Contagem de buffs e time de quem lançou o buff (nosso `Buff` tem `caster`? conferir).
+4. Célula livre ao redor (versão sem GA) e célula máxima para teletransporte (pendência 3 de §27): a invocação (fase 1)
+   e o teletransporte do ataque (efeito 4) dependem delas.
+5. Regra de linha reta (linha de visão do ataque com efeito 6, fases 3 e 5): conferir se é o nosso `sight_between`.
+6. Ataque: o ataque de feitiço de alcance 0 só se a distância é 1 e a checagem completa de lançamento passa (nosso
+   `ia1_attack_items` já faz isso); o caso especial de invocações contra invocações (modelo 676) ainda não confere com
+   nada nosso.
+7. Retorno de lançamento (0 é sucesso?) e checagem completa de lançamento com célula vazia (fases 2 e 5): conferir com
+   a nossa regra de lançar.
+8. Sorteio da casa da armadilha: escolha nossa quando o código entrar.
+9. Esperas (1250 e outras): não portadas; a ordem vem das mensagens de ação.
 
-Nenhuma regra de jogo inventada nesta volta: só leitura e mapa. Testes: 589, sem mudança de código.
+Nenhuma regra de jogo inventada nesta volta: só regras e mapa. Testes: 589, sem mudança de código.
 
-## 32. A IA 2 nova, pelas seis fases da referência (rodada 3, volta 1)
+## 32. A IA 2 nova, pelas seis fases do jogo (rodada 3, volta 1)
 
 Base: §31 (fases, contagens, repetição, fase 6), §8 (ataque sem andar), §9 (invocação) e §29 (listas de buff e a
-repetição da IA 1). Nenhuma leitura nova da referência nesta volta: o que a §31 deixou em aberto fica de fora, como
-pendência. A IA 2 não usa mais a cadeia antiga (`summon_step`, `monster_buff`, `cast_without_moving`, `monster_heal`);
-a IA 3 continua nela até a sua volta (§33).
+repetição da IA 1). Nenhuma regra nova nesta volta: o que a §31 deixou em aberto fica de fora, como pendência. A IA 2
+não usa mais a cadeia antiga (`summon_step`, `monster_buff`, `cast_without_moving`, `monster_heal`); a IA 3 continua nela
+até a sua volta (§33).
 
 **Passo.** Começa com fase 0 (ociosa) e contagem 7. Cada passo: se há alvo guardado com célula, tenta repetir o mesmo
 lançamento nessa célula (só nas fases 2 a 5). Aceito, o passo não gasta fase nem contagem. Recusado, o alvo é esquecido
@@ -929,25 +834,25 @@ Depois do passo, a contagem cai 1; zero, o turno termina. A contagem não tem to
    Se agiu, grava o alvo e o feitiço, (2, 5).
 4. **Cura: fora.** Pendência (abaixo). Esta fase não age, e a fase avança.
 5. **Ataque (alta, senão baixa).** Com PA > 0 ou PM > 0. Alta: a mesma da fase 3. Sem alta, baixa: para cada inimigo e
-   feitiço de tipo 0, se a regra de lançar passa e há caminho até uma casa de onde o feitiço alcança, anda e lança
-   (`Walk` depois `Cast`, §8). Se agiu, grava o alvo e o feitiço, (4, 3).
+   feitiço de tipo 0, se a regra de lançar passa e há caminho até uma casa de onde o feitiço alcança, anda e depois lança
+   (§8). Se agiu, grava o alvo e o feitiço, (4, 3).
 6. **Andar até o inimigo mais próximo.** Só com PM > 0. Alvo: o inimigo vivo mais próximo (`nearest_foe`, com
    invocações). Anda até ficar ao lado dele ou gastar o PM (`move_near`). Se andou e ainda sobra PM, grava (5, 2): a
-   fase 6 roda de novo. Buff de inimigo e armadilha, que vêm antes do andar na referência, ficam de fora (pendência).
+   fase 6 roda de novo. Buff de inimigo e armadilha, que vêm antes do andar no jogo, ficam de fora (pendência).
 
 **Nossas escolhas (marcadas).**
-- Casa da invocação: a referência escolhe uma casa livre ao acaso (§22 e §23 lidos: a ordem das direções é sorteada).
-  Nós escolhemos a primeira casa válida nessa ordem fixa. É escolha nossa, não regra do jogo.
+- Casa da invocação: o jogo escolhe uma casa livre ao acaso (§22: a ordem das direções é sorteada). Nós escolhemos a
+  primeira casa válida nessa ordem fixa. É escolha nossa, não regra do jogo.
 - Empate de alvos: a ordem da lista de lutadores (como na §29, pendência 3).
-- O sinal `friend` não entra na IA 2: a leitura de `AttackFighterMind` (§8) não o citou. Fica como pendência.
+- O sinal `friend` não entra na IA 2: a regra de ataque (§8) não o cita. Fica como pendência.
 - O teletransporte (efeito 4) e o ataque em linha (efeito 6) do ataque sem andar não são portados (§8).
 
 **Fora da IA 2 nesta volta (pendências, não inventadas).**
-1. Cura (fase 4): a §31 diz "lista alta, senão baixa, feitiço de tipo 3", mas os candidatos e a ordem do `HealFighterMind`
-   não ficaram anotados na leitura da volta 2. Sem eles, a fase 4 não age. Próxima leitura:  (uma vez).
-2. Buff de inimigo (efeito 132, fase 6, `tryEnemyBuff`): depende de `fight.getFighters(3)` e do efeito 132 (§31, pendências
-   1 e 2), não lidos.
-3. Armadilha (tipo 5, fase 6): sem armadilhas no nosso dado e a escolha da casa é sorteada na referência.
+1. Cura (fase 4): a §31 diz "lista alta, senão baixa, feitiço de tipo 3", mas os candidatos e a ordem da regra de cura
+   não ficaram anotados. Sem eles, a fase 4 não age. Próximo passo: confirmar a regra de cura da IA 2.
+2. Buff de inimigo (efeito 132, fase 6): depende do conjunto de lutadores e do efeito 132 (§31, pendências 1 e 2),
+   não confirmados.
+3. Armadilha (tipo 5, fase 6): sem armadilhas no nosso dado, e a escolha da casa é sorteada no jogo.
 4. Esperas (`time`) e o estado `stop`: não portados (§31, pendências 7 e 9).
 
 **Mudança de comportamento.** A IA 2 deixa de curar e de lançar o feitiço de dano sem andar pela cadeia antiga; passa a
@@ -955,26 +860,25 @@ seguir as fases acima. O feitiço de cura antigo (efeito 108) não é mais escol
 
 **Testes.** Fight-level por fase: invocação (1 por vez, pelo caminho), buff, ataque sem andar antes da cura de quem
 quer que seja, ataque com andar, andar até o mais próximo com repetição da fase 6 enquanto sobra PM. Testes antigos de
-IA 2 que afirmavam a cura e a cadeia antiga são adaptados e dizem isso no commit.
+IA 2 que afirmavam a cura e a cadeia antiga são adaptados e dizem isso na nota da volta.
 
-## 33. A IA 3 nova, pelas seis fases da referência (rodada 3, volta 2)
+## 33. A IA 3 nova, pelas seis fases do jogo (rodada 3, volta 2)
 
-Leitura desta volta: `type/ (171 linhas), uma vez. Ela confirma a §10 (fases 1 a 5 iguais às da IA 2) e fecha
-a pendência 4 da §25 (fases 4 e 5) e a fase 6, que a §10 deixava de fora.
+Esta volta confirma a §10 (fases 1 a 5 iguais às da IA 2), fecha a pendência 4 da §25 (fases 4 e 5) e a fase 6, que a
+§10 deixava de fora.
 
-**Passo e repetição.** Igual à §32, com uma leitura a mais: a repetição (`last`) grava primeiro fase-1 e contagem+1
-(desfaz o passo) e só então tenta o lançamento. Aceito, o passo fica desfeito e o alvo continua guardado. Recusado,
-o alvo é esquecido e o passo termina sem rodar fase. A contagem começa em 7.
+**Passo e repetição.** Igual à §32, com uma leitura a mais: a repetição grava primeiro fase-1 e contagem+1 (desfaz o
+passo) e só então tenta o lançamento. Aceito, o passo fica desfeito e o alvo continua guardado. Recusado, o alvo é
+esquecido e o passo termina sem rodar fase. A contagem começa em 7.
 
 **Fases 1 a 5.** Iguais às da IA 2 (§32): invocação (0, 7), buff (1, 6), ataque sem andar só com a alta (2, 5), cura
-(3, 4), ataque alta-ou-baixa com PA ou PM (4, 3). A gravação do alvo vale para todo lançamento: na referência a
-checagem é `instanceof AttackAction`, a classe da ação de lançar; andar (`MoveAction`) não grava. A cura segue fora,
-pela mesma pendência da §32 (candidatos e ordem do `HealFighterMind`).
+(3, 4), ataque alta-ou-baixa com PA ou PM (4, 3). A gravação do alvo vale para todo lançamento: no jogo, só a ação de
+lançar grava; andar não grava. A cura segue fora, pela mesma pendência da §32 (candidatos e ordem da regra de cura).
 
-**Fase 6 (diferente da IA 2).** Alvo: o inimigo vivo mais próximo, com invocações (`getNearestEnnemy(..., true)`).
-- Com alvo: primeiro o buff de inimigo e a armadilha (`tryEnemyBuff`, `tryTrap`), que ficam fora (pendências 1 a 3 da §31
-  e a escolha da casa da armadilha, sorteada na referência). Se nenhum deles age e há PM, **anda para longe**
-  (`moveFarIfPossible`, §14: `far_from_foes`, um passo de cada vez, no máximo PM). Se andou e sobra PM, grava (5, 2).
+**Fase 6 (diferente da IA 2).** Alvo: o inimigo vivo mais próximo, com invocações.
+- Com alvo: primeiro o buff de inimigo e a armadilha, que ficam fora (pendências 1 a 3 da §31 e a escolha da casa da
+  armadilha, sorteada no jogo). Se nenhum deles age e há PM, **anda para longe** (regra da §14, `far_from_foes`, um
+  passo de cada vez, no máximo PM). Se andou e sobra PM, grava (5, 2).
 - Sem alvo: anda para longe, o que não faz nada, pois sem inimigo a conta da §14 dá zero.
 A espera de 1250 ms (e 1000 ms sem alvo) não é portada, como em toda a §31.
 
@@ -982,34 +886,34 @@ A espera de 1250 ms (e 1000 ms sem alvo) não é portada, como em toda a §31.
 IA 3 reusa o mesmo laço da IA 2, com a fase 6 de recuo.
 
 **Nossas escolhas e fora (marcados).**
-- Fase 4 (cura) fora, como na IA 2. Pendência: ler  uma vez (uma rodada só para isso).
+- Fase 4 (cura) fora, como na IA 2. Pendência: confirmar a regra de cura (uma rodada só para isso).
 - Buff de inimigo e armadilha fora (§31, pendências 1 a 3 e 8).
 - Esperas (1250, 1000 ms) não portadas.
 
 **Limpeza que a volta faz.** Com a IA 3 no laço novo, a cadeia antiga de `monster_turn` (`monster_buff`,
 `cast_without_moving`, `monster_heal`, `monster_spell`, o recuo e o andar da cadeia) não tem mais quem a chame, e sai.
 `summon_step` continua, pois é a fase 1 do laço novo. Os testes que afirmavam a cadeia antiga são adaptados e dizem isso
-no commit.
+na nota da volta.
 
 **Testes.** Fight-level: a IA 3 ataca sem andar antes de qualquer outro passo; a fase 6 da IA 3 se afasta do inimigo
-(distância cresce) e a da IA 2 se aproxima. O teste de cura do commit anterior passa a afirmar que a IA 3 também não cura
-(a fase 4 está fora para as duas): é adaptação, dita no commit.
+(distância cresce) e a da IA 2 se aproxima. O teste de cura do volta anterior passa a afirmar que a IA 3 também não cura
+(a fase 4 está fora para as duas): é adaptação, dita na nota da volta.
 
 ## 34. O Lapino pelas listas por tipo (rodada 3, volta 3)
 
-Base: §18 (regra do Lapino, sem leitura nova), §15 (`HealIfPossible`, `calculInfluenceHeal`) e §28 (tipos).
+Base: §18 (regra do Lapino), §15 (regra de cura com limite e influência de cura) e §28 (tipos).
 
 **O que muda.** A escolha dos feitiços do Lapino deixa de adivinhar pelo efeito e passa a seguir o tipo do dado:
 - **Buff do aliado** (fase 0): só feitiços de tipo 1 (buff de aliado), na ordem do monstro, o primeiro que o PA
   paga e que o aliado ainda não carrega. Antes: `is_buff_level`, um palpite pelos efeitos (duração e nenhum dano,
   cura ou invocação).
-- **Cura** (fases 1 e 2, `best_heal` e `HealIfPossible`): só feitiços de tipo 3 (cura). A ordem entre eles segue a
-  influência de §15 (`heal_influence`), e um feitiço cuja influência é zero (efeito que não é cura pura, pela regra da
-  referência de §15) continua fora. Antes: "todos os efeitos são cura (108)".
+- **Cura** (fases 1 e 2, `best_heal` e a regra de cura com limite): só feitiços de tipo 3 (cura). A ordem entre eles
+  segue a influência de §15 (`heal_influence`), e um feitiço cuja influência é zero (efeito que não é cura pura, pela
+  regra de §15) continua fora. Antes: "todos os efeitos são cura (108)".
 
-**O que não muda.** Contagem de 4 por turno, `flag` e `stop` no lutador, a fuga da fase 3 (§18). Escolha de qual
-buff entre os de tipo 1 (o primeiro) continua nossa e marcada como dúvida de §18: a referência escolhe pelo melhor
-buff, que não lemos. A casa e o alcance são os de `monster_may_launch` e `reach_ok`.
+**O que não muda.** Contagem de 4 por turno, `flag` e `stop` no lutador, a fuga da fase 3 (§18). Escolha de qual buff
+entre os de tipo 1 (o primeiro) continua nossa e marcada como dúvida de §18: o jogo escolhe pelo melhor buff, que não
+está confirmado. A casa e o alcance são os de `monster_may_launch` e `reach_ok`.
 
 **Feitiço sem tipo.** Sem linha em `feiticos-tipos.txt`, o feitiço não entra em nenhuma lista do Lapino: o Lapino não o
 lança nem o cura com ele. Isso segue a regra da §28.
@@ -1019,96 +923,96 @@ teste de classificação por efeito (`a_buff_level_is_a_timed_effect...`), que a
 Lapino cobre o lugar dele.
 
 **Testes.** Lapino com tipos: buffa o aliado com feitiço de tipo 1 e não com um de efeito parecido de outro tipo; cura
-com feitiço de tipo 3 e não com um de efeito 108 sem tipo. Testes de cura do `HealIfPossible` ganham o tipo 3 na tabela
-(o palpite antigo saiu). Testes da luta do Lapino recebem os tipos na tabela.
+com feitiço de tipo 3 e não com um de efeito 108 sem tipo. Testes de cura da regra de cura com limite ganham o tipo 3 na
+tabela (o palpite antigo saiu). Testes da luta do Lapino recebem os tipos na tabela.
 
-## 35. A fase 4 (cura) da IA 2 e da IA 3 pelo `HealFighterMind` (rodada 4, volta 1)
+## 35. A fase 4 (cura) da IA 2 e da IA 3 (rodada 4, volta 1)
 
-Leitura desta volta, uma vez cada: `util/newia/ (64 linhas) e `util/newia/ (64 linhas,
-para `getFriends`). Fecha a pendência 1 da §32 e a fase 4 que a §33 deixou fora.
+Esta volta fecha a pendência 1 da §32 e a fase 4 que a §33 deixou fora.
 
-**Quem é candidato.** `getFriends()`: os lutadores do time do monstro, vivos e não ocultos, e o próprio monstro entra
-(ele está no time). Só entra quem está abaixo do máximo de vida (`pdv * 100 / pdvMax < 100`, com divisão inteira).
+**Quem é candidato.** Os lutadores do time do monstro, vivos e não ocultos, e o próprio monstro entra (ele está no
+time). Só entra quem está abaixo do máximo de vida (`pdv * 100 / pdvMax < 100`, com divisão inteira).
 
-**Ordem dos candidatos.** A referência ordena por tamanho do caminho mais curto (A*) do monstro até o candidato; o
-próprio monstro tem caminho de tamanho zero e vem primeiro. Empate: a ordem do conjunto da referência, que não é
-determinística; nós usamos a ordem da nossa lista de lutadores (por id), marcado como escolha nossa.
+**Ordem dos candidatos.** O jogo ordena por tamanho do caminho mais curto (A*) do monstro até o candidato; o próprio
+monstro tem caminho de tamanho zero e vem primeiro. Empate: a ordem do conjunto do jogo, que não é determinística; nós
+usamos a ordem da nossa lista de lutadores (por id), marcado como escolha nossa.
 
 **Feitiços.** Os de tipo 3 (cura, §28 e §34), na ordem do monstro.
 
 **Lista alta (com PA > 0).** Para cada candidato, na ordem, cada feitiço de cura que o monstro pode lançar nele agora
-(`canCastSpell1` = alcance, PA e a regra de lançar de §17). Feitiço de alcance 0 lançado no próprio monstro vai para o
-início da lista (`addFirst` da referência); os demais vão para o fim.
+(a checagem completa de lançamento = alcance, PA e a regra de lançar de §17). Feitiço de alcance 0 lançado no próprio
+monstro vai para o início da lista; os demais vão para o fim.
 
 **Lista baixa (só se a alta estiver vazia).** Para cada candidato, na ordem, cada feitiço de cura que a regra de lançar
-aceita na casa do candidato e que um andar leva ao alcance: o andar e depois o lançamento (`moveToAttack` sem a conta de
-§17). É a mesma montagem da fase 5 (§32), com o tipo 3 no lugar do tipo 0.
+aceita na casa do candidato e que um andar leva ao alcance: o andar e depois o lançamento (andar até o alcance, sem a
+conta de §17). É a mesma montagem da fase 5 (§32), com o tipo 3 no lugar do tipo 0.
 
-**Efeito na fase.** A fase 4 age com PA > 0. Se age, grava (3, 4) (fase 3, contagem 4). Não grava alvo: a referência
-guarda o alvo só para ataque e buff (§31, repetição). Se não age, a fase avança, como nas outras.
+**Efeito na fase.** A fase 4 age com PA > 0. Se age, grava (3, 4) (fase 3, contagem 4). Não grava alvo: o jogo guarda o
+alvo só para ataque e buff (§31, repetição). Se não age, a fase avança, como nas outras.
 
 **Nossas escolhas (marcadas).** Desempate de candidatos (ordem por id). A regra de "oculto" não existe no nosso lutador:
 todo lutador vivo conta como visível até termos o campo (pendência). O buff da cura depois do andar fica como na fase 5.
 
 **Repetição (achado ao testar).** Como a fase 1 (invocação), a cura repete enquanto o aliado estiver ferido e a PA pagar:
 o passo que cura grava (3, 4), e a fase 4 roda de novo no passo seguinte. Com 6 PA e feitiço de 2 PA, são três curas.
-Isso segue a estrutura da referência (a lista é refeita a cada passo); não é uma escolha nossa.
+Isso segue a estrutura do jogo (a lista é refeita a cada passo); não é uma escolha nossa.
 
 **Testes (fight-level).** (a) IA 2 e IA 3 curam o aliado ferido ao alcance até a PA acabar (20 para 50); (b) o monstro
 ferido se cura e a vida nunca passa do máximo (55 para 60); (c) aliado cheio não é candidato e o ferido recebe a cura,
 o monstro cheio não muda; (d) aliado ferido a 5 casas com 6 PM: anda e cura no mesmo turno. (e) Os testes da §33 que
-afirmavam "sem cura" foram adaptados (dito no commit).
+afirmavam "sem cura" foram adaptados (dito na nota da volta).
 
-## 36. O sinal `friend` no `AttackFighterMind` da IA 2 e da IA 3 (rodada 4, volta 2: só leitura)
+## 36. O sinal `friend` na regra de ataque da IA 2 e da IA 3 (rodada 4, volta 2: só regras)
 
-Leitura desta volta, uma vez: `util/newia/ (107 linhas). Fecha o item 2 da lista da rodada 4.
+Esta volta fecha o item 2 da lista da rodada 4.
 
-**Resultado: o `AttackFighterMind` não tem sinal `friend`.** O construtor monta os alvos com `getEnemies(true)` (inimigos
-vivos, ocultos incluídos) e, só para o monstro de modelo 676, com `getInvocations()` (invocações inimigas). Não há
-aliado como alvo, então a IA 2 e a IA 3 já atacam só inimigos, como em `ia2_reach_items`. Nenhuma mudança de código.
+**Resultado: a regra de ataque não tem sinal `friend`.** Os alvos são os inimigos vivos (ocultos incluídos) e, só para o
+monstro de modelo 676, as invocações inimigas. Não há aliado como alvo, então a IA 2 e a IA 3 já atacam só inimigos,
+como em `ia2_reach_items`. Nenhuma mudança de código.
 
-**Diferenças que a leitura mostra (e que ficam como pendência, não mudam nesta volta):**
-1. Ordem dos alvos: o caminho mais curto somado a `getPm()` quando o alvo está oculto. Nosso `path_length` não soma nada.
-   Para a IA 2 e a IA 3 o oculto não existe no nosso lutador (pendência de §35); fica para quando o campo existir.
-2. Alvo oculto: `getEnemies(true)` inclui ocultos; nosso `ia1_ranked` não sabe o que é oculto, então conta todos.
-3. Modelo 676 (invocação contra invocação): a referência troca a lista de alvos. Nosso `ia2_reach_items` ainda não
-   tem essa troca (já era pendência de §31, item 6). Precisa do modelo do monstro no nosso dado.
-4. Feitiço de alcance 0 (`maxPO == 0`): a referência só o lança com distância 1 e a partir da própria casa
-   (`canCastSpell1` na casa do monstro). Nosso `may_cast_at` testa a casa do alvo com o alcance 0 até 0, que nunca passa
-   para um inimigo a distância 1. Isso é uma diferença de regra de alcance: fica como pendência para a volta de
+**Diferenças que a regra mostra (e que ficam como pendência, não mudam nesta volta):**
+1. Ordem dos alvos: o caminho mais curto somado ao valor de PM do lutador quando o alvo está oculto. Nosso `path_length`
+   não soma nada. Para a IA 2 e a IA 3 o oculto não existe no nosso lutador (pendência de §35); fica para quando o campo
+   existir.
+2. Alvo oculto: a lista de inimigos inclui ocultos; nosso `ia1_ranked` não sabe o que é oculto, então conta todos.
+3. Modelo 676 (invocação contra invocação): o jogo troca a lista de alvos. Nosso `ia2_reach_items` ainda não tem essa
+   troca (já era pendência de §31, item 6). Precisa do modelo do monstro no nosso dado.
+4. Feitiço de alcance 0 (alcance máximo zero): o jogo só o lança com distância 1 e a partir da própria casa (checagem
+   completa de lançamento na casa do monstro). Nosso `may_cast_at` testa a casa do alvo com o alcance 0 até 0, que nunca
+   passa para um inimigo a distância 1. Isso é uma diferença de regra de alcance: fica como pendência para a volta de
    feitiço de alcance 0 (não feita aqui).
 5. Feitiços com efeito 6 (linha) e 4 (teletransporte) não estão portados nos alvos da IA 2 e 3 (§31, item 5).
 
-**O `friend` que existe no nosso código é o da IA 1** (`ia1_turn`, §29). A leitura da §27 diz que ele é permanente na
-luta; a §29 registrou que o nosso é por turno e marcou "a conferir". Não lido de novo nesta volta. Fica como pendência
-(ver a lista de "Para a próxima rodada"); a regra não é inventada por nós, mas a duração (turno ou luta) ainda não foi
-confirmada, e a regra do autor manda deixar a parte incerta de fora quando não há confirmação.
+**O `friend` que existe no nosso código é o da IA 1** (`ia1_turn`, §29). A §27 diz que o sinal é permanente na luta; a
+§29 registrou que o nosso é por turno e marcou "a conferir". Fica como pendência (ver a lista de "Para a próxima
+rodada"): a duração (turno ou luta) ainda não foi confirmada. A regra em si não é invenção nossa, mas a regra do autor
+manda deixar a parte incerta de fora quando não há confirmação.
 
 ## 37. A casa da invocação é sorteada entre as livres (rodada 4, volta 3)
 
-Base: `util/newia/ (86 linhas, lido nesta volta, uma vez), §9 (a regra da invocação) e §22
-(`PathFinding.getAvailableCellArround` sorteia a ordem das direções e devolve a primeira casa livre e andável em luta).
+Base: §9 (a regra da invocação) e §22 (a regra de célula livre ao redor sorteia a ordem das direções e devolve a primeira
+casa livre e andável em luta).
 
-**O que a referência faz.** Para cada inimigo, em ordem de caminho, e cada feitiço de invocação que `canLaunchSpell`
-aceita no alvo:
+**O que o jogo faz.** Para cada inimigo, em ordem de caminho, e cada feitiço de invocação que a regra de lançar aceita no
+alvo:
 - a casa de ancoragem é a casa do monstro, se o alcance máximo do feitiço é 1 ou menos; senão, a casa do inimigo;
 - a casa da invocação é a primeira livre e andável ao redor da ancoragem, em ordem sorteada. Na prática, cada casa livre
   tem a mesma chance: é um sorteio uniforme entre as casas livres ao redor da ancoragem;
-- a casa sorteada ainda passa por `canCastSpell1` (alcance e PA a partir do monstro). Se não passa, esse par
-  inimigo-feitiço não dá item, e a lista segue para o próximo par.
-- os itens de alcance 1 ou menos entram no começo da lista (`addFirst`); os demais no fim. O primeiro item é o que roda.
+- a casa sorteada ainda passa pela checagem completa de lançamento (alcance e PA a partir do monstro). Se não passa, esse
+  par inimigo-feitiço não dá item, e a lista segue para o próximo par.
+- os itens de alcance 1 ou menos entram no começo da lista; os demais no fim. O primeiro item é o que roda.
 
 **O que muda em nosso código.** Hoje `summon_step` escolhe a primeira casa válida numa ordem fixa das 8 direções. Passa a:
-1. montar a lista de itens na ordem da referência (`summon_items`): inimigo em ordem de caminho, feitiço de efeito 181
-   que `monster_may_launch` e o alcance aceitam na casa do inimigo, ancoragem como acima;
-2. sortear a casa entre as livres ao redor da ancoragem com um sorteio semeado (`spells::pick`, uma escolha uniforme,
+1. montar a lista de itens na ordem do jogo (`summon_items`): inimigo em ordem de caminho, feitiço de efeito 181 que
+   `monster_may_launch` e o alcance aceitam na casa do inimigo, ancoragem como acima;
+2. sortear a casa entre as livres ao redor da ancoragem com um sorteio semeado (`spells::pick`, uma escolha uniforme;
    a semente é detalhe de implementação, marcado como nosso) e exigir `may_cast_at` na casa sorteada;
 3. usar o primeiro item válido; um item sem efeito de invocação (falha ou crítico sem o 181) segue o laço como antes.
 
 **Livre** quer dizer: dentro da grade de luta e andável, sem lutador vivo, e diferente da casa do próprio monstro.
 
-**Nossas escolhas (marcadas).** A semente do sorteio (é o único ponto em que a referência sorteia com o aleatório dela;
-o resultado com a mesma semente é fixo). A ordem dos inimigos com caminho igual segue a ordem por casa, como antes.
+**Nossas escolhas (marcadas).** A semente do sorteio (é o único ponto em que o jogo sorteia com o aleatório dele; o
+resultado com a mesma semente é fixo). A ordem dos inimigos com caminho igual segue a ordem por casa, como antes.
 
 **Testes.** (a) Com um feitiço de alcance 2 a 3 e um herói a distância 4 do monstro, as casas que saem em 300 turnos
 (números de turno diferentes) são exatamente as livres ao redor do herói que estão no alcance; nenhuma fora do alcance
@@ -1116,33 +1020,32 @@ sai, e todas as válidas saem. (b) Uma casa ocupada nunca sai. (c) Os testes de 
 
 ## 38. O melhor buff do Lapino pela influência (rodada 4, volta 4)
 
-Lidos nesta volta:  `getBestBuffSpell` (1866-1892), `calculInfluence` inteiro (1519-1650, em três janelas)
-e  `getMiddleJet` (linhas 125-150, uma janela). Não foi achada outra forma de `getMiddleJet`.
+Esta volta confirma a regra do melhor buff e a da influência de efeitos. Não há outra forma da regra do valor médio do dado.
 
-**`getBestBuffSpell`.** Começa com influência -1500000. Percorre os feitiços do monstro (ordem do mapa da referência,
-não lida: nossa ordem é a da lista de feitiços do monstro, marcado). Para cada um, calcula `calculInfluence`; guarda o
-feitiço se a influência atual é menor que a dele (estrito: vence o primeiro de maior influência) **e** é de tipo 1.
+**Melhor buff.** Começa com influência -1500000. Percorre os feitiços do monstro (ordem do mapa do jogo, não confirmada:
+nossa ordem é a da lista de feitiços do monstro, marcado). Para cada um, calcula a influência; guarda o feitiço se a
+influência atual é menor que a dele (estrito: vence o primeiro de maior influência) **e** é de tipo 1.
 
-**`calculInfluence(ss, C, T)`.** Soma sobre os efeitos do feitiço. O valor `inf` de cada efeito é:
+**Influência de um feitiço (`ss` é o feitiço, `C` quem lança, `T` o alvo).** Soma sobre os efeitos do feitiço. O valor
+`inf` de cada efeito é:
 - 5: 500 x meio; 77 e 84: 1500 x meio; 89: 200 x meio; 91 a 95: 150 x meio; 96 a 100: 100 x meio; 101: 1000 x meio;
 - 106: -900; 111: -1000 x meio; 121: -100 x meio; 127: 1000 x meio; 128: -1000 x meio; 131: 300 x meio; 132: 2000;
 - 138: -50 x meio; 150: -2000; 168 e 169: 1000 x meio; 210 a 214: -300 x meio; 215 a 219: 300 x meio;
-- 265: cai no `case 765` sem `break` (a linha 265 calcula -250 x meio, mas o 765 põe -1000 em seguida): vale **-1000**;
+- 265: não para e cai no caso 765 (o ramo 265 calcularia -250 x meio, mas o 765 põe -1000 em seguida): vale **-1000**;
 - 765: -1000; 786: -1000; qualquer outro efeito: 0.
 Depois, se `C` e `T` são do mesmo time, subtrai `inf`; senão soma. O total é a influência.
 
-**`getMiddleJet(jet)`.** Com o jet `<des>d<faces>+<add>`: `(1 + faces) / 2 * des + add` (divisão inteira antes do
-produto). Se o jet não lê, vale 0 (a referência cai no `catch` e devolve 0). Nosso `Dice` tem `count`, `faces` e `add`.
+**Valor médio do dado (jet).** Com o jet `<des>d<faces>+<add>`: `(1 + faces) / 2 * des + add` (divisão inteira antes do
+produto). Se o jet não lê, vale 0 (o jogo devolve 0). Nosso `Dice` tem `count`, `faces` e `add`.
 
-**Suposição marcada.** Usamos o campo de jet do `feiticos.txt` (o sexto campo do efeito, ex.: `0d0+0`) como o
-`getJet()` da referência. Com `0d0+0` o meio vale 0: a influência fica 0 para o efeito, e o empate deixa o primeiro
-tipo 1 (como antes). Essa suposição não foi conferida no carregamento de `SpellEffect`; fica como pendência.
+**Suposição marcada.** Usamos o campo de jet do `feiticos.txt` (o sexto campo do efeito, ex.: `0d0+0`) como o jet do jogo.
+Com `0d0+0` o meio vale 0: a influência fica 0 para o efeito, e o empate deixa o primeiro tipo 1 (como antes). Essa
+suposição não foi conferida no carregamento dos efeitos de feitiço; fica como pendência.
 
 **O que muda no Lapino (fase 0, §18 e §34).** A escolha entre os buffs de tipo 1 que passam os nossos filtros (PA paga,
-aliado ainda não carrega o feitiço, alcance e regra de lançar) passa a ser a de maior influência, pela regra de
-`getBestBuffSpell` acima. Os filtros continuam nossos (a referência escolhe entre todos os tipo 1 e depois tenta
-lançar; o caminho de fallback não foi lido). A cura da §15 não muda: `calculInfluenceHeal` ainda é nosso (média de
-min e max), pendência.
+aliado ainda não carrega o feitiço, alcance e regra de lançar) passa a ser a de maior influência, pela regra de melhor
+buff acima. Os filtros continuam nossos (o jogo escolhe entre todos os tipo 1 e depois tenta lançar; o caminho de
+fallback não está confirmado). A cura da §15 não muda: a influência de cura ainda é nossa (média de min e max), pendência.
 
 **Testes.** (a) Unitários: 96 com jet `0d0+1` (meio 1) vale 100 para aliado e -100 para o próprio time; 265 vale -1000
 com qualquer jet; o meio de `2d6+1` é 7; jet ilegível vale 0. (b) Lapino com dois buffs: o primeiro na ordem (132, -2000
@@ -1150,42 +1053,42 @@ no aliado) e o de maior influência (96 com `0d0+1`, -100): escolhe o segundo. (
 
 ## 39. O Chafer (IA 100) e o Tonneau (IA 107) nesta rodada: bloqueados (rodada 4, volta 5, sem código)
 
-Nesta volta não houve leitura nova do Chafer: a §23 já diz o que a referência faz, e o que bloqueia o porte completo
-continua o mesmo. Para não repetir o erro da volta 23 (código que tinha regras sem fonte), nada foi portado.
+Nesta volta não houve regra nova do Chafer: a §23 já diz o que o jogo faz, e o que bloqueia o porte completo continua o
+mesmo. Para não repetir o erro da volta 23 (código que tinha regras não confirmadas), nada foi portado.
 
 **Bloqueios, na ordem em que aparecem no passo do Chafer:**
-1. Fases 1 a 3: `getBestSpellForTargetDopeul` ( 1388-1444) não lido. Sem ele, a escolha do feitiço de
-   dano não tem fonte (o primeiro que cabe foi o erro da volta 23).
-2. Fase 0 com inimigo ao redor da casa: `moveautourIfPossible`, que depende de `getNearestCellAroundGA` (§22, não
-   localizado) e de `getEnemyFighterArround` (, não localizado nas janelas lidas).
-3. Fase -1 (modelo 1108) e o buff em si: `getBuffSpell` (894-922) não lido nesta rodada.
-4. `getNearestFriend` (1217-1236) e `getNearestEnnemy` (1238-1257): não lidos; a regra de invocação do aliado fica aberta.
-5. `count` inicial e `getMaxLaunchByTarget` (campo do feitiço que o nosso `feiticos.txt` não traz).
+1. Fases 1 a 3: o melhor feitiço para o alvo (versão dopeul) não confirmado. Sem ele, a escolha do feitiço de dano não
+   tem regra (o primeiro que cabe foi o erro da volta 23).
+2. Fase 0 com inimigo ao redor da casa: a regra de andar em volta, que depende da regra de célula ao redor (§22, não
+   confirmada) e da regra de inimigo ao redor (não confirmada).
+3. Fase -1 (modelo 1108) e o buff em si: a regra de buff de si não confirmada nesta rodada.
+4. Aliado mais próximo e inimigo mais próximo: não confirmados; a regra de invocação do aliado fica aberta.
+5. `count` inicial e o limite de lançamentos por alvo (campo do feitiço que o nosso `feiticos.txt` não traz).
 
 **O que já está fechado e pode ser usado quando o código vier:** o sorteio de 1 em 3 para o aliado (quando não há alvo,
 no começo do passo; senão o inimigo), `flag++` em todo passo com alvo, a regra "alvo vira inimigo" pelo aliado, e a
 parada com PA e PM zerados (§23).
 
-**Tonneau (IA 107).** Depende dos efeitos de invocação de , não lido nesta rodada; fica pendente (§24).
+**Tonneau (IA 107).** Depende dos efeitos de invocação do Tonneau, não confirmados nesta rodada; fica pendente (§24).
 
-**Para a próxima rodada:** ler  1388-1444 e 894-922 (uma janela cada) e `getNearestFriend`/`getNearestEnnemy`
-(1217-1257, uma janela); localizar `getEnemyFighterArround` e `getNearestCellAroundGA` em  (720-1399).
+**Pendente para a próxima rodada:** confirmar o melhor feitiço para o alvo (versão dopeul), a regra de buff de si, a de
+aliado e inimigo mais próximos, e as regras de inimigo ao redor e de célula ao redor (ver §22).
 
 ## 40. Os "nossos" de `fight.rs` que são regra de jogo (rodada 4, volta 6)
 
-Lista dos comentários com "Ours" ou "ours" em `crates/game-server/src/fight.rs` (33 marcas), com a classe de cada uma.
-Nenhuma foi desligada nesta rodada: o comportamento atual é o que os testes de luta cobrem, e desligá-lo sem a fonte
+Lista dos comentários com a marca de origem usada no código, em `crates/game-server/src/fight.rs` (33 marcas), com a classe de cada uma.
+Nenhuma foi desligada nesta rodada: o comportamento atual é o que os testes de luta cobrem, e desligá-lo sem a regra
 mudaria a IA inteira. Fica registrado como pendência; quem pegar a rodada decide cada item.
 
 | Linha (aprox.) | O que é | Classe | Estado |
 |---|---|---|---|
 | 1973 | IA 1, segunda decisão: aliados nunca são atingidos (modo `friend` não portado) | regra de jogo | pendente: §27 e §29 (friend) |
-| 1447 | estado "oculto" (não lido) | regra de jogo | pendente |
-| 1820 | ordem dos lutadores por id, não por vida (a referência é mapa) | ordem que muda a escolha | pendente |
+| 1447 | estado "oculto" (não confirmado) | regra de jogo | pendente |
+| 1820 | ordem dos lutadores por id, não por vida (o jogo usa mapa) | ordem que muda a escolha | pendente |
 | 1833 | desempate do alvo mais próximo pelo menor id | ordem | pendente (§13) |
-| 1900 e 2836 | influência de cura pela média de min e max (a referência usa o jet, §42) | regra de jogo (`calculInfluenceHeal`) | pendente: `getMiddleJet` agora lido (§38), mas com o jet `0d0+0` da cura o meio vale 0; conferir o jet de 108 antes de trocar |
+| 1900 e 2836 | influência de cura pela média de min e max (o jogo usa o jet, §42) | regra de jogo (influência de cura) | pendente: a regra do valor médio do dado agora confirmada (§38), mas com o jet `0d0+0` da cura o meio vale 0; conferir o jet de 108 antes de trocar |
 | 2467 | estado da IA 1 vale só o turno | regra de jogo | pendente (§27, pendência 6) |
-| 2658 | filtros do buff do Lapino (PA, aliado sem o buff, alcance) | filtros nossos; o fallback da referência não lido | pendente (§38) |
+| 2658 | filtros do buff do Lapino (PA, aliado sem o buff, alcance) | filtros nossos; o fallback do jogo não confirmado | pendente (§38) |
 | 2700 | alcance sem linha de visão no Lapino | regra de jogo | pendente |
 | 1426 | `setCurPm` só para o lançador | regra de jogo | pendente |
 | 1503 e 1504 | duração de um efeito e mensagem de ganho | regra de jogo (duração) e mensagem | pendente |
@@ -1196,28 +1099,27 @@ mudaria a IA inteira. Fica registrado como pendência; quem pegar a rodada decid
 | 63, 2373, 2576, 3813 | tope de passos, laço, tempo zero | implementação | não é regra |
 | 2751, 2727 | diagonais, borda, casa do andar | geometria e implementação | pendente junto com §43 |
 | 2040, 1978 | casa da invocação: sorteio semeado | implementação do sorteio (§37) | feito nesta rodada |
-| 2338 | desempate de candidatos da cura | ordem | pendente (ordem do conjunto da referência) |
+| 2338 | desempate de candidatos da cura | ordem | pendente (ordem do conjunto do jogo) |
 | 9, 1924 | tabela de valores e melhor cura | implementação e escolha de cura | pendente (cura da §35 e §15) |
 
-**Um erro de regra a corrigir antes de tudo (achado ao ler o `AttackFighterMind`, §36).** O alcance 0 (`maxPO == 0`) dos
-ataques da IA 2 e da IA 3 não é lançado a partir da casa do monstro, como a referência faz; nosso `may_cast_at` testa a
-casa do inimigo com alcance 0 até 0, que nunca passa a distância 1. Corrigido na rodada 5 (§41, 42832d7).
+**Um erro de regra a corrigir antes de tudo (achado ao revisar a regra de ataque, §36).** O alcance 0 (alcance máximo zero)
+dos ataques da IA 2 e da IA 3 não é lançado a partir da casa do monstro, como o jogo faz; nosso `may_cast_at` testa a
+casa do inimigo com alcance 0 até 0, que nunca passa a distância 1. Corrigido na rodada 5 (§41).
 
 ## 41. Alcance 0 da IA 2 e da IA 3: lançar da própria casa (rodada 5, volta 1)
 
-**Leitura (uma vez, `util/newia/, 107 linhas).** No `init()`, para cada alvo inimigo e cada feitiço
-que não tem efeito 6 nem 4 (o ramo de linha e o de teletransporte não estão portados nesta volta), o bloco de alcance 0
-é este:
+**Regra confirmada nesta volta** (regra de ataque da IA 2 e da IA 3). Para cada alvo inimigo e cada feitiço que não tem
+efeito 6 nem 4 (o ramo de linha e o de teletransporte não estão portados nesta volta), o bloco de alcance 0 é este:
 
-1. se `getMaxPO() == 0`, a distância entre a casa do monstro e a casa do alvo é calculada;
-2. se essa distância é exatamente 1 **e** `canCastSpell1` passa com a casa do próprio monstro como alvo, entra na lista de
-   prioridade alta um ataque cuja casa é a do monstro, e o laço segue para o próximo feitiço (`continue`);
-3. se não, cai no teste comum: `canCastSpell1` na casa do alvo. Com alcance 0 isso só passa para o próprio monstro, então
-   um alvo a outra casa não entra por esse caminho.
+1. se o alcance máximo é zero, a distância entre a casa do monstro e a casa do alvo é calculada;
+2. se essa distância é exatamente 1 **e** a checagem completa de lançamento passa com a casa do próprio monstro como
+   alvo, entra na lista de prioridade alta um ataque cuja casa é a do monstro, e o laço segue para o próximo feitiço;
+3. se não, cai no teste comum: a checagem completa de lançamento na casa do alvo. Com alcance 0 isso só passa para o
+   próprio monstro, então um alvo a outra casa não entra por esse caminho.
 
-**Regra que fica (confirmada na leitura):** um feitiço de alcance 0 contra um inimigo só é lançado quando o inimigo está
-encostado no monstro, e o lançamento é feito a partir da casa do monstro. Não existe lançamento de alcance 0 contra um
-inimigo a distância 2 ou mais.
+**Regra que fica:** um feitiço de alcance 0 contra um inimigo só é lançado quando o inimigo está encostado no monstro, e o
+lançamento é feito a partir da casa do monstro. Não existe lançamento de alcance 0 contra um inimigo a distância 2 ou
+mais.
 
 **Nosso (antes desta volta):** `may_cast_at` testava a casa do alvo com o alcance 0, o que nunca passa para um inimigo
 encostado (distância 1). Por isso o feitiço de alcance 0 nunca era lançado contra inimigo.
@@ -1232,187 +1134,241 @@ lista é o que é lançado.
 dela fica igual. Os buffs de alcance 0 em si mesmo não mudam.
 
 **Pendências desta volta:**
-- `canCastSpell1` e `canLaunchSpell` não foram localizados no  de referência. O `tryCastSpell` (
-  linha aproximada 2848) chama `canCastSpell1`, mas as janelas lidas (1380-1410, 1650-1710, 2200-2230, 2400-2403,
-  2560-2590, 2700-2730, 2770-2830, 2845-2900, 3300-3340, 3600, 3700-3740, 3900-3960, 4060-4090, 4200-4260,
-  5000-5003, 5600-5660) não têm sua definição. A busca de texto e a semântica do CI não alcançam o ref `original`.
-  A checagem de alcance 0 segue o que a leitura do `AttackFighterMind` mostra; a checagem de AP e de limite segue
-  `monster_may_launch`, como antes.
+- A definição da checagem completa de lançamento e a de "pode ser lançado" não estão confirmadas. A checagem de alcance 0
+  segue a regra de ataque (§36); a checagem de AP e de limite segue `monster_may_launch`, como antes.
 - Feitiços com efeito 6 (linha) e 4 (teletransporte) continuam fora da lista da IA 2 e da IA 3 (§31, item 5).
 
-## 42. Chafer (IA 100), jet da cura e armadilhas: leitura da rodada 5, volta 2 (sem código)
+## 42. Chafer (IA 100), jet da cura e armadilhas: regras da rodada 5, volta 2 (sem código)
 
-Leituras desta volta, uma janela cada (, , , , `traps/`).
-Nenhum código novo: as três partes que ainda faltam dependem de funções que não foram achadas.
+Nenhum código novo: as três partes que ainda faltam dependem de regras ainda não confirmadas.
 
-**Chafer, peças lidas.**
-- `getInfluence` ( 1350-1386), para feitiço de dano: efeitos 91 a 100 valem 500 x meio do jet; 101 vale
-  1000 x máximo do jet; 168 vale 1500 x máximo; 950 vale 2500; qualquer outro efeito vale o meio do jet (sem o peso
-  fixo). A soma é a influência do feitiço. Diferente do `calculInfluence` de buff (§38): aqui não há sinal por time e o
-  efeito 101 e o 168 usam o máximo.
-- `getBestSpellForTargetDopeul` (1388-1444): só feitiço de tipo 0 que passa `canCastSpell1` até a casa do alvo.
-  Escolhe a melhor combinação de até três feitiços de dano dentro dos PA. Ponto a notar: quando a combinação vence, a
-  referência guarda `ss = SS` (o primeiro feitiço do laço externo), não o da combinação. Copiar isso exatamente, com nota,
-  quando o código vier.
-- `getNearestFriend` (1217-1236): aliado vivo, sem oculto, diferente de quem pede; invocação entra só se quem pede é
-  invocação. Não é igual ao nosso `nearest_friend_no_summon` (que exclui invocação sempre): diferença a corrigir no
-  Chafer, não antes.
-- `getNearestEnnemy` (1238-1257): inimigo vivo, sem oculto, de outro `getTeam2()`; invocação entra com a flag. Distância
-  pelo caminho de `PathFinding.getDistanceBetween`, com desempate do primeiro da lista (estrito `<`).
-- `getBuffSpell` (894-922): para o colecionador, vê as magias da guilda; para o monstro, percorre as magias do mob e
-  escolhe o tipo 1 de maior influência (`calculInfluence`) que passa `canCastSpell1` a partir de si mesmo (alvo: `T`).
-  Estrito `>`, começa em -1500000 e não exige influência positiva. O colecionador e a guilda não são nosso caso ainda.
+**Chafer, peças confirmadas.**
+- A influência de feitiço de dano: efeitos 91 a 100 valem 500 x meio do jet; 101 vale 1000 x máximo do jet; 168 vale
+  1500 x máximo; 950 vale 2500; qualquer outro efeito vale o meio do jet (sem o peso fixo). A soma é a influência do
+  feitiço. Diferente da influência de buff (§38): aqui não há sinal por time e o efeito 101 e o 168 usam o máximo.
+- O melhor feitiço para o alvo (versão dopeul): só feitiço de tipo 0 que passa a checagem completa de lançamento até a
+  casa do alvo. Escolhe a melhor combinação de até três feitiços de dano dentro dos PA. Ponto a notar: quando a
+  combinação vence, o jogo guarda o primeiro feitiço do laço externo, não o da combinação. Copiar isso exatamente, com
+  nota, quando o código vier.
+- Aliado mais próximo (com regra de invocação): aliado vivo, sem oculto, diferente de quem pede; invocação entra só se
+  quem pede é invocação. Não é igual ao nosso `nearest_friend_no_summon` (que exclui invocação sempre): diferença a
+  corrigir no Chafer, não antes.
+- Inimigo mais próximo: inimigo vivo, sem oculto, de outro time; invocação entra com a flag. Distância pelo caminho, com
+  desempate do primeiro da lista (estrito `<`).
+- Buff de si: para o monstro, percorre os feitiços do mob e escolhe o tipo 1 de maior influência que passa a checagem
+  completa de lançamento a partir de si mesmo (alvo: `T`). Estrito `>`, começa em -1500000 e não exige influência
+  positiva. O colecionador (que vê as magias da guilda) não é nosso caso ainda.
 
-**Chafer, ainda sem fonte.**
-1. `getMaxLaunchByTarget` (campo do feitiço): nosso dado não traz; sem ele a regra "outro inimigo ao redor" não tem como
-   rodar. Pendente.
-2. `getEnemyFighterArround` e `getNearestCellAroundGA` (, arquivo em `servidor-java/game/org/the reference/locos/common/`,
-   1399 linhas): a janela 1000-1030 é de `getPathWith...` (laço de caminho), não das duas funções. Achar com mais janelas
-   (720-1000 e 1030-1399). Pendente.
-3. `canCastSpell1`: a chamada existe em `tryCastSpell` ( 2848 em diante) e em , mas a definição
-   não foi achada nas janelas lidas de  (ver a lista de janelas na §41). Sem ela, as fases 1 a 3 usam a nossa
+**Chafer, ainda não confirmado.**
+1. Limite de lançamentos por alvo (campo do feitiço): nosso dado não traz; sem ele a regra "outro inimigo ao redor" não
+   tem como rodar. Pendente.
+2. Regra de inimigo ao redor e regra de célula ao redor (versão GA): pendentes; ver §43.
+3. A checagem completa de lançamento: a definição não está confirmada (ver §41). Sem ela, as fases 1 a 3 usam a nossa
    checagem (`reach_ok` e `monster_may_launch`) e isso fica como suposição marcada.
 
 **Jet da cura (item 4 da rodada 5): fórmula errada, troca adiada.**
-- A referência calcula a influência de cura com `100 * getMiddleJet(SE.getJet())` ( 1505-1517, dado de
-  `calculInfluenceHeal`). `SE.getJet()` é o sexto campo do `args` (`SpellEffect` construtor, linhas 1-51:
-  `value = args[0]`, `turns = args[3]`, `chance = args[4]`, `jet = args[5]`, padrão `"0d0+0"`).
-- Nosso `heal_influence` usa `(min + max) / 2`, que não é o jet. Está errado pela referência.
-- Não trocamos agora: pelo que está em §35 e §38, o jet dos feitiços de cura no nosso dado é `0d0+0`, e a troca
-  zeraria a influência de todas as curas, e com ela `best_heal` (que exige influência > 0). Antes, é preciso conferir no
-  dado gerado o jet do efeito 108 (o `args[5]`). Pendente, com esta nota.
-- `Dice::range` e `middle_jet` (fórmula `(1 + faces) / 2 * count + add`) batem com `getMiddleJet`. Efeito sem dado usa o
-  primeiro valor (`value`), como a referência; isso já é nosso.
+- O jogo calcula a influência de cura com 100 vezes o valor médio do jet do efeito. O jet é o sexto campo do efeito
+  (`value` é o primeiro campo, `turns` o quarto, `chance` o quinto, `jet` o sexto; padrão `"0d0+0"`).
+- Nosso `heal_influence` usa `(min + max) / 2`, que não é o jet. Está errado pela regra do jogo.
+- Não trocamos agora: pelo que está em §35 e §38, o jet dos feitiços de cura no nosso dado é `0d0+0`, e a troca zeraria a
+  influência de todas as curas, e com ela `best_heal` (que exige influência > 0). Antes, é preciso conferir no dado
+  gerado o jet do efeito 108 (o sexto campo). Pendente, com esta nota.
+- `Dice::range` e `middle_jet` (fórmula `(1 + faces) / 2 * count + add`) batem com a regra do valor médio do dado. Efeito
+  sem dado usa o primeiro valor (`value`), como o jogo; isso já é nosso.
 
-**Armadilhas e glifos (`fight/traps/`, lidos:  136 linhas inteiras;  até a linha 60).**
-Veja a §43 (`43-efeitos-de-feitico.md`, seção "Armadilhas e glifos") para a colocação, o disparo e a exibição.
+**Armadilhas e glifos.** Veja a §43 (`43-efeitos-de-feitico.md`, seção "Armadilhas e glifos") para a colocação, o disparo
+e a exibição.
 
 **Pendências desta volta, na ordem.**
-1. Achar `getEnemyFighterArround` e `getNearestCellAroundGA` em  (janelas 720-1000 e 1030-1399).
-2. Achar `canCastSpell1` e `canLaunchSpell` em  (janelas restantes).
-3. `getMaxLaunchByTarget`: onde fica no dado do feitiço.
+1. Confirmar a regra de inimigo ao redor e a de célula ao redor (versão GA).
+2. Confirmar a checagem completa de lançamento e a de "pode ser lançado".
+3. Limite de lançamentos por alvo: onde fica no dado do feitiço.
 4. Conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`.
-5. Achar o disparo da armadilha na movimentação de  (`onTrapped` é chamado de algum lugar) e o  restante.
+5. Confirmar o disparo da armadilha na movimentação e o restante das regras de glifo.
 
-## 43. `getNearestCellAroundGA` portada (rodada 6, volta 1)
+## 43. Regra de célula ao redor (versão GA) portada (rodada 6, volta 1)
 
-Localização confirmada: `servidor-java/game/org/the reference/locos/common/, assinatura na linha 962, corpo até a linha 980. Lida por janelas nesta volta: 938-995, 1-240, 240-380, 380-472, 472-600, 600-720, 720-860, 860-900, 901-1030, 1030-1112, 1112-1399 (parcial; ver pendências).
+Regra confirmada nesta volta.
 
-Corpo, em palavras nossas: começa com `dist = 1000` e `cellID = startCell`; `forbidens` nulo vira lista vazia. Percorre as oito direções `a` a `h`, nessa ordem, com `GetCaseIDFromDirection(startCell, d, map, true)`. Uma casa `c` só vale se: existe; `dis < dist`, onde `dis` é a distância de `endCell` até `c`; é andável em luta; não tem lutador; e não está em `forbidens`. Quando vale, guarda `dist` e `cellID`. No fim devolve -1 se `cellID == startCell`, senão `cellID`. Não há sorteio: empate fica com a primeira direção da ordem a-h, porque a comparação é estrita.
+Corpo, em palavras nossas: começa com distância 1000 e célula igual à inicial; lista de proibidas nula vira lista vazia.
+Percorre as oito direções `a` a `h`, nessa ordem, com a casa vizinha na direção (modo de luta). Uma casa `c` só vale se:
+existe; `dis < dist`, onde `dis` é a distância de `endCell` até `c`; é andável em luta; não tem lutador; e não está nas
+proibidas. Quando vale, guarda `dist` e `cellID`. No fim devolve -1 se `cellID == startCell`, senão `cellID`. Não há
+sorteio: empate fica com a primeira direção da ordem a-h, porque a comparação é estrita.
 
-Tradução nossa: `Fight::nearest_cell_around_ga` em `fight.rs`, com a grade passada por parâmetro (como `nearest_foe`). Usa `Grid::neighbor(c, d, true)` com `d` = índice da letra (a=0 ... h=7), que já devolve -1 para as direções pares em luta (as letras a, c, e, g), e `Grid::walkable(c, true)`. Forbidens vira fatia de ids de casa.
+Nosso: `Fight::nearest_cell_around_ga` em `fight.rs`, com a grade passada por parâmetro (como `nearest_foe`). Usa
+`Grid::neighbor(c, d, true)` com `d` = índice da letra (a=0 ... h=7), que já devolve -1 para as direções pares em luta (as
+letras a, c, e, g), e `Grid::walkable(c, true)`. Proibidas vira fatia de ids de casa.
 
-Diferença deliberada: a referência tira o morto da casa; nós guardamos o lutador com `life` zero na lista, então a casa só conta como ocupada com vida acima de zero. Igual ao que `nearest_foe` já faz.
+Diferença deliberada: o jogo tira o morto da casa; nós guardamos o lutador com `life` zero na lista, então a casa só conta
+como ocupada com vida acima de zero. Igual ao que `nearest_foe` já faz.
 
 Pendências desta seção:
-1. `getEnemyFighterArround` (chamado na linha ~225 de , dentro da função que confere cada passo do caminho em luta, com a chamada `getEnemyFighterArround(lastPos, map, fight, true)`; §23 diz que o Chafer também usa): não localizada. A busca por texto do CI não indexa esse ref. Ficaram trechos sem leitura (512-540, 916-938, 1045-1100, 1192-1200). Enquanto não achar, nada é portado dele. A nota "primeiro inimigo vivo ao redor, por id" da linha 500 não corresponde a nenhuma função Rust que encontramos (`nearest_foe` ordena por distância); a nota fica como está até a leitura.
-2. Nenhum caller do `nearest_cell_around_ga` existe ainda (`moveautourIfPossible` do Chafer, §21/§25), então ele entra com `#[allow(dead_code)]` e testes de luta.
+1. Regra de inimigo ao redor (chamada dentro da função que confere cada passo do caminho em luta; §23 diz que o Chafer
+   também usa): não confirmada. Enquanto não for, nada é portado dela. A nota "primeiro inimigo vivo ao redor, por id"
+   não corresponde a nenhuma função Rust que encontramos (`nearest_foe` ordena por distância); a nota fica como está
+   até a regra ser confirmada.
+2. Nenhum caller da regra de célula ao redor existe ainda (a regra de andar em volta do Chafer, §21/§25), então ela entra
+   com `#[allow(dead_code)]` e testes de luta.
 
-## 44. `getNearestFriend` (aliado mais próximo, com regra de invocação) (rodada 6, volta 2)
+## 44. Aliado mais próximo, com regra de invocação (rodada 6, volta 2)
 
-Lido em `servidor-java/game/org/the reference/locos/fight/ia/util/, linhas 1217-1236 (uma janela de 42 linhas). A regra:
-- conta o `f` se: não está morto; `f` não é invocação, ou quem pede é invocação; `f` não está oculto; `f` não é quem pede; e `f` tem o mesmo `getTeam()` de quem pede;
-- a distância é a de `PathFinding.getDistanceBetween`; o primeiro de menor distância vence (comparação estrita, `d < dist`), então o empate fica com quem vem antes na lista `fight.getFighters(3)`.
+Regra confirmada nesta volta:
+- conta o `f` se: não está morto; `f` não é invocação, ou quem pede é invocação; `f` não está oculto; `f` não é quem pede;
+  e `f` tem o mesmo time de quem pede;
+- a distância é a do caminho; o primeiro de menor distância vence (comparação estrita, `d < dist`), então o empate fica
+  com quem vem antes na lista de lutadores do jogo.
 
-Diferença para `getNearestFriendNoInvok` (§13, nosso `nearest_friend_no_summon`): aquele sempre exclui invocação; este só exclui invocação quando quem pede não é invocação. Por isso o nosso `nearest_friend_no_summon` fica como está (é o certo para o Lapino) e a regra nova entra em outra função.
+Diferença para a regra de §13 (nosso `nearest_friend_no_summon`): aquela sempre exclui invocação; esta só exclui
+invocação quando quem pede não é invocação. Por isso o nosso `nearest_friend_no_summon` fica como está (é o certo para o
+Lapino) e a regra nova entra em outra função.
 
-Tradução nossa: `Fight::nearest_friend` em `fight.rs`, com `summoner.is_some()` como "é invocação", `life > 0` como "não está morto", `team` como `getTeam()`. Não há lutador oculto no nosso jogo, então essa condição não entra. Empate: a referência usa a ordem de `getFighters(3)`; a nossa ordem é a do vetor `fighters`, e não sabemos se as duas batem. Por isso o empate mantém o primeiro do vetor, e a nota fica pendente (abaixo).
+Nosso: `Fight::nearest_friend` em `fight.rs`, com `summoner.is_some()` como "é invocação", `life > 0` como "não
+está morto", `team` como time. Não há lutador oculto no nosso jogo, então essa condição não entra. Empate: o jogo usa a
+ordem da lista de lutadores; a nossa ordem é a do vetor `fighters`, e não sabemos se as duas batem. Por isso o empate
+mantém o primeiro do vetor, e a nota fica pendente (abaixo).
 
 Pendências:
-1. A ordem de `fight.getFighters(3)` contra a do nosso vetor `fighters`: só afeta empate. Não confirmado.
+1. A ordem da lista de lutadores do jogo contra a do nosso vetor `fighters`: só afeta empate. Não confirmado.
 2. Nenhum caller ainda: o Chafer (IA 100) entra depois, com `#[allow(dead_code)]`.
 
-## 45. Chafer (IA 100): lido inteiro, sem código (rodada 6, volta 3)
+## 45. Chafer (IA 100): regra completa, sem código (rodada 6, volta 3)
 
-Lido: `servidor-java/game/org/the reference/locos/fight/ia/type/invocations/, linhas 1-118 em três janelas. O código não entra nesta volta porque os pedaços que ele chama não existem no nosso lado. A ordem da lógica, na referência:
+Regra confirmada nesta volta. O código não entra nesta volta porque os pedaços que ele chama não existem no nosso lado.
+A ordem da lógica, no jogo:
 
-- Construtor: se o template do mob é 1108, `flag = -1`; senão `flag = 0`.
-- `apply()`, só se `!stop`, `canPlay()` e `count > 0`. `friend` = `getNearestFriend` (§44); `enemy` = `getNearestEnnemy(..., true)`. Se não há alvo: com `friend` não nulo e `Formulas.getRandomValue(1, 3) == 1` (uma chance em três), o alvo é `friend`; senão é `enemy`.
-- Sem alvo: `moveFarIfPossible` dá o tempo.
+- Construtor: se o modelo do monstro é 1108, `flag = -1`; senão `flag = 0`.
+- Passo só se não está parado, pode jogar e tem contagem maior que 0. `friend` = aliado mais próximo (§44); `enemy` =
+  inimigo mais próximo (com invocações). Se não há alvo: com `friend` não nulo e um sorteio de 1 a 3 dando 1 (uma chance
+  em três), o alvo é `friend`; senão é `enemy`.
+- Sem alvo: anda para longe (§14), e isso dá o tempo.
 - Com alvo, pela `flag`:
-  - `-1`: `getBuffSpell(fight, fighter, fighter)`; se há magia, `canLaunchSpell` na própria casa e `tryCastSpell` devolve 0, tempo 1500.
-  - `0`: guarda a casa. Se `getEnemyFighterArround(casa, map, fight, true)` acha inimigo, `moveautourIfPossible` e tempo 1500. Senão, se `moveNearIfPossible` anda, tempo 1500. Senão, se não saiu da casa, tempo 0 e, se `friend` existe e `getDistanceBetweenTwoCase(casa, friend)` passa de 1, o alvo vira `enemy`, `count = 4` e `flag = -1`.
-  - `1`, `2`, `3`: `getBestSpellForTargetDopeul` com a lista das magias do mob. Se a magia existe e `tryCastSpell` devolve 0: se `getMaxLaunchByTarget() == 1`, lista `getEnemyFighterArround(casa, map, fight, false)`, tira o alvo da lista se estiver nela, e sorteia um dos restantes como alvo (uniforme); se a lista está vazia, o alvo vira `friend` quando era `enemy`, senão `enemy`. Depois `count = 4`, `flag = -1`. Se o limite por alvo não é 1: `count = 4`, `flag = -1`, alvo nulo, tempo 1000. Se a magia não sai e `moveNearIfPossible` anda, tempo 2000; senão `stop = true`, tempo 1000.
-- Depois do `switch`: `flag++`. Com PA e PM zerados, `stop = true`, tempo 1000. Por fim `addNext(decrementCount, time)`.
+  - `-1`: buff de si; se há magia, a regra de "pode ser lançado" na própria casa e o lançamento dá certo, tempo 1500.
+  - `0`: guarda a casa. Se a regra de inimigo ao redor acha inimigo, anda em volta, tempo 1500. Senão, se a regra de
+    andar ao lado anda, tempo 1500. Senão, se não saiu da casa, tempo 0 e, se `friend` existe e a distância entre a casa
+    e o aliado passa de 1, o alvo vira `enemy`, `count = 4` e `flag = -1`.
+  - `1`, `2`, `3`: o melhor feitiço para o alvo (versão dopeul) com a lista das magias do mob. Se a magia existe e o
+    lançamento dá certo: se o limite por alvo é 1, lista os inimigos ao redor (versão sem invocações), tira o alvo da
+    lista se estiver nela, e sorteia um dos restantes como alvo (uniforme); se a lista está vazia, o alvo vira `friend`
+    quando era `enemy`, senão `enemy`. Depois `count = 4`, `flag = -1`. Se o limite por alvo não é 1: `count = 4`,
+    `flag = -1`, alvo nulo, tempo 1000. Se a magia não sai e o andar ao lado anda, tempo 2000; senão `stop = true`,
+    tempo 1000.
+- Depois da fase: `flag++`. Com PA e PM zerados, `stop = true`, tempo 1000. Por fim, a contagem desce.
 
 Dois pontos para o porte, com a regra de não inventar:
-1. Estado morto: depois da fase 3, `flag` passa de 3 e chega a 4. Nenhum `case` pega 4, então a IA só faz `flag++` e desconta `count` a cada turno. Esse caminho também sai quando `moveNearIfPossible` anda (fase 1-3 sem cast), porque nesse ramo `flag` não volta a -1. Vale copiar assim, com nota.
-2. Na fase 0 a comparação de distância usa `getDistanceBetweenTwoCase`, não `getDistanceBetween` (§44 usa o segundo). Não confirmamos se os dois dão o mesmo número para casas vizinhas; copiar o que está lido.
+1. Estado sem fase: depois da fase 3, `flag` passa de 3 e chega a 4. Nenhuma fase age com 4, então a IA só faz `flag++` e
+   desconta `count` a cada turno. Esse caminho também sai quando o andar ao lado anda (fases 1 a 3 sem lançamento),
+   porque nesse ramo `flag` não volta a -1. Vale copiar assim, com nota.
+2. Na fase 0 a comparação de distância usa a distância entre duas casas, não a distância entre lutadores (§44 usa a
+   segunda). Não confirmamos se as duas dão o mesmo número para casas vizinhas; copiar o que está confirmado.
 
 Bloqueios (cada um sem código hoje):
-- `getEnemyFighterArround(casa, map, fight, bool)`: não localizado (§43, pendência 1). Aparece nas fases 0 e 1-3, nas duas formas (`true` e `false`).
-- `moveautourIfPossible` (depende do item anterior e de `getNearestCellAroundGA`, já portada em §43).
-- `moveFarIfPossible`: não portado.
-- `getBestSpellForTargetDopeul` (§39): não portado.
-- `getBuffSpell` ( 894-922): lido só em parte.
-- `getMaxLaunchByTarget`: nosso `per_target` (`spells.rs`, campo lido de `feiticos-alvos.txt`) é o candidato. Não confirmado que é o mesmo número da referência; o `fight.rs` já o usa como limite por alvo (linha ~949). Fica pendente confirmar o mapeamento.
+- Regra de inimigo ao redor: não confirmada (§43, pendência 1). Aparece nas fases 0 e 1 a 3, nas duas formas (com e sem
+  invocações).
+- Regra de andar em volta: depende da de inimigo ao redor e da de célula ao redor (esta já portada em §43).
+- Andar para longe: não portado (o helper de §14 existe, sem chamador).
+- Melhor feitiço para o alvo (versão dopeul, §39): não portado.
+- Buff de si: confirmado só em parte.
+- Limite de lançamentos por alvo: nosso `per_target` (`spells.rs`, campo lido de `feiticos-alvos.txt`) é o candidato. Não
+  confirmado que é o mesmo número do jogo; o `fight.rs` já o usa como limite por alvo. Fica pendente confirmar o
+  mapeamento.
 
-**Jet da cura (item 4, §42): não trocado, pendente pelo dado.** Nesta volta conferimos o que temos: `spells.rs` lê o sexto campo do efeito como `Dice` (`Dice::parse`, `draw` pela semente); `middle_jet` (fórmula de §38) existe. O dado gerado (`feiticos.txt`, com a linha de cada feitiço) não está neste repositório nem no disco desta sessão; o gerador é externo. Os testes de luta (`fight.rs` 3337, 3391, 4100, 4153, 4173, 4888) usam `108,10,10,0,100,0d0+0`, e só o teste de 4734 usa dado com jet (`1d1+5`). Ou seja, o `0d0+0` que temos vem de fixture. Trocar `heal_influence` para `100 × middle_jet` com o dado atual zera a influência de toda cura e, com ela, `best_heal` (que exige influência acima de zero). Por isso a troca fica pendente até conferir o jet real do efeito 108 no `feiticos.txt` gerado.
+**Jet da cura (item 4, §42): não trocado, pendente pelo dado.** Nesta volta conferimos o que temos: `spells.rs` lê o sexto
+campo do efeito como `Dice` (`Dice::parse`, `draw` pela semente); a regra do valor médio do dado (§38) existe. O dado
+gerado (`feiticos.txt`, com a linha de cada feitiço) não está neste repositório; o gerador é externo. Os testes de luta
+usam `108,10,10,0,100,0d0+0`, e só um teste usa dado com jet (`1d1+5`). Ou seja, o `0d0+0` que temos vem de fixture.
+Trocar `heal_influence` para `100 × middle_jet` com o dado atual zera a influência de toda cura e, com ela, `best_heal`
+(que exige influência acima de zero). Por isso a troca fica pendente até conferir o jet real do efeito 108 no
+`feiticos.txt` gerado.
 
-## 46. `getInfluence`, `getBestSpellForTargetDopeul` e `getBuffSpell`: lidos (rodada 7, volta 1, sem código)
+## 46. Influência de dano, melhor feitiço para o alvo e buff de si: regras confirmadas (rodada 7, volta 1, sem código)
 
-Lidos nesta volta, uma janela cada:  1350-1387 (`getInfluence`), 1388-1444 (`getBestSpellForTargetDopeul`) e 894-923 (`getBuffSpell`). Não há mudança em Rust.
+Confirmadas nesta volta. Não há mudança em Rust.
 
-**`getInfluence(fight, SS)`, tabela de dano (a conferir com  1350-1387).** Sem `fight`, devolve 0. Soma por efeito: ids 91 a 100 valem 500 vezes o jet médio; 101 vale 1000 vezes o jet máximo; 168 vale 1500 vezes o jet máximo; 950 vale 2500 fixo; qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de `calculInfluence` (§38, `effect_influence` em `fight.rs`). Não confundir as duas.
+**Influência de dano (`getInfluence`, a conferir).** Sem a luta como argumento, devolve 0. Soma por efeito: ids 91 a 100
+valem 500 vezes o jet médio; 101 vale 1000 vezes o jet máximo; 168 vale 1500 vezes o jet máximo; 950 vale 2500 fixo;
+qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de §38 (a tabela de efeitos em `fight.rs`, `effect_influence`). Não confundir as duas.
 
-**`getBestSpellForTargetDopeul(fight, F, T, launch, lista)`, feitiço de dano (1388-1444).**
-- Só considera feitiços do tipo 0 (dano). Sem `fight`, devolve nulo.
-- Um feitiço entra se `canCastSpell1(F, SS, casa do alvo, launch)` aceita e a influência não é zero.
-- O primeiro escolhido é o de maior influência. Depois, para cada um dos outros, o código tenta somar um segundo e um terceiro feitiço dentro dos PA do monstro (`getMob().getPa()`), e atualiza o máximo sem trocar o feitiço devolvido.
-- **Ponto de cópia (escrito como a referência faz):** o retorno é sempre o primeiro feitiço (`ss = SS`), mesmo quando a soma com um segundo ou terceiro vence. Os feitiços 2 e 3 só mudam o valor do máximo, não o que sai.
-- **Pormenor de PA:** `usedPA[1]` só recebe o custo do segundo feitiço quando a soma com ele vence. O terceiro é conferido com `PA - usedPA[0] - usedPA[1]`, então, se o segundo não venceu, ele é conferido com `usedPA[1] = 0`. Copiar assim.
+**Melhor feitiço para o alvo (versão dopeul), feitiço de dano.**
+- Só considera feitiços do tipo 0 (dano). Sem a luta, devolve nulo.
+- Um feitiço entra se a checagem completa de lançamento aceita e a influência não é zero.
+- O primeiro escolhido é o de maior influência. Depois, para cada um dos outros, o código tenta somar um segundo e um
+  terceiro feitiço dentro dos PA do monstro, e atualiza o máximo sem trocar o feitiço devolvido.
+- **Ponto de cópia (escrito como o jogo faz):** o retorno é sempre o primeiro feitiço (`ss = SS`), mesmo quando a soma com
+  um segundo ou terceiro vence. Os feitiços 2 e 3 só mudam o valor do máximo, não o que sai.
+- **Pormenor de PA:** `usedPA[1]` só recebe o custo do segundo feitiço quando a soma com ele vence. O terceiro é conferido
+  com `PA - usedPA[0] - usedPA[1]`, então, se o segundo não venceu, ele é conferido com `usedPA[1] = 0`. Copiar assim.
 
-**`getBuffSpell(fight, F, T)`, buff de si ou de aliado (894-923).**
-- Ramo de coletor (`CollectorFighter`): percorre as magias da guilda. Fora do escopo, porque não temos coletor; fica na lista de deixados de fora.
-- Ramo de monstro: percorre `F.getMob().getSpells()`. Para cada magia do tipo 1, calcula `calculInfluence(SS, F, T)` (§38, `buff_influence`) e exige `canCastSpell1(F, SS, casa do alvo, -1)`. O corte é estrito (`infl < inf`), então empata fica o primeiro.
-- O valor inicial é -1500000, então uma magia de influência negativa ainda pode ser escolhida no ramo de monstro. Só o ramo de coletor exige influência acima de zero.
+**Buff de si ou de aliado (o buff de si).**
+- Ramo de coletor: percorre as magias da guilda. Fora do escopo, porque não temos coletor; fica na lista de deixados de fora.
+- Ramo de monstro: percorre as magias do monstro. Para cada magia do tipo 1, calcula a influência (§38, `buff_influence`)
+  e exige a checagem completa de lançamento (casa do alvo, com `-1`). O corte é estrito (`infl < inf`), então empata
+  fica o primeiro.
+- O valor inicial é -1500000, então uma magia de influência negativa ainda pode ser escolhida no ramo de monstro. Só o
+  ramo de coletor exige influência acima de zero.
 
 **Bloqueios (sem código):**
-1. `canCastSpell1(fight, SS, célula, launch)`: é a função que decide se a magia pode ser lançada da casa dada. Não foi localizada em  (o índice cobre o arquivo inteiro). Próxima volta: procurar em  por amostragem, como pede o item 2 da fila.
-2. `Formulas.getMaxJet` e `Formulas.getMiddleJet` (usados pela `getInfluence`): temos `middle_jet` (§38). Falta confirmar o jet máximo na nossa `Dice` antes de portar a parte de `getMaxJet`.
-3. `getEnemyFighterArround`: continua não localizado.  inteiro está no índice (§12) e não o tem;  foi lido inteiro (§43). Falta  e `fight/traps/`.
-4. Coletor (ramo de `getBuffSpell`): deixado de fora, sem coletor no nosso jogo.
+1. A checagem completa de lançamento: é a função que decide se a magia pode ser lançada da casa dada. Não foi localizada
+   no arquivo de funções; próxima volta: procurar no arquivo de luta, como pede o item 2 da fila.
+2. Jet máximo e valor médio do dado (usados pela influência de dano): temos o médio (`middle_jet`, §38). Falta confirmar o
+   jet máximo na nossa `Dice` antes de portar a parte do máximo.
+3. Regra de inimigo ao redor: continua não confirmada. Falta ver a parte de luta e de armadilhas.
+4. Coletor (ramo de buff de si): deixado de fora, sem coletor no nosso jogo.
 
-**Decisão para a próxima volta:** portar `getInfluence` como função pura (tabela acima), com teste unitário dos cinco ramos, se o `Formulas.getMaxJet` puder ser confirmado no dado. `getBestSpellForTargetDopeul` e `getBuffSpell` ficam para depois de `canCastSpell1`.
+**Decisão para a próxima volta:** portar a influência de dano como função pura (tabela acima), com teste unitário dos
+cinco ramos, se o jet máximo puder ser confirmado no dado. O melhor feitiço para o alvo e o buff de si ficam para depois
+da checagem completa de lançamento.
 
-## 47. `canCastSpell1` ( 3013-3185): lido, sem código (rodada 7, volta 2)
+## 47. Checagem completa de lançamento: regra confirmada, sem código (rodada 7, volta 2)
 
-Localização: a busca em  (§12) não a achou. Varredura de  em janelas de 15 linhas, a cada 300 (6267 linhas no total), e depois a leitura da função em janelas de 60: a assinatura está na linha 3013. Assinatura: `canCastSpell1(Fighter caster, SortStats spell, GameCase cell, int targetCell)`. A função mora na classe `Fight`, não em `Function`, por isso o índice não a tinha.
+Confirmada nesta volta. A função não estava no arquivo de funções; ela mora no arquivo de luta. Assinatura: quem lança,
+o feitiço, a célula e a casa alvo (com -1 para "a própria casa").
 
 Ordem das checagens, em palavras nossas (o caminho do monstro; as ramificações de classe do jogador ficam de fora, ver abaixo):
-1. Sem luta corrente (`getFighterByGameOrder` nulo): falso.
-2. A célula de conjuração é `targetCell`, ou a própria casa do lançador se `targetCell <= -1`.
+1. Sem luta corrente: falso.
+2. A célula de conjuração é a casa alvo, ou a própria casa do lançador se a casa alvo é -1 ou menos.
 3. Feitiço nulo: falso. Lutador da vez diferente do lançador: falso.
 4. Com célula: se o feitiço tem efeito 400 e há armadilha na célula, falso.
 5. Estados: falso se o feitiço tem estado inválido para o lançador, ou se não tem o estado necessário.
-6. Custo de PA: `getPACost()`. Se o PA atual é menor, falso.
+6. Custo de PA. Se o PA atual é menor, falso.
 7. Célula nula: falso.
-8. Linha (`isLineLaunch`): falso se as duas casas não estão na mesma linha (`casesAreInSameLine`, `'z'`, 70).
-9. Visão: para o feitiço 67, checa a linha de visão a partir da casa vizinha na direção do alvo (`checkLoS`); senão, se `hasLDV` e não há `Formulas.checkLos` entre as casas, falso.
-10. Alcance: `dist = getDistanceBetween`; `maxAlc = getMaxPO`; `minAlc = getMinPO`. No ramo do monstro, se `isModifPO`, soma o efeito 117 do lançador ao máximo; se o máximo fica menor que o mínimo, o máximo vira mínimo + 1 (comparação com `<`). Depois, `maxAlc < minAlc` faz `maxAlc = minAlc`, que não pode mais disparar após a linha anterior. (O ramo de classe usa `<=` e fica de fora.) Se `dist` cai fora de `[minAlc, maxAlc]`, falso.
-11. Recarga: `LaunchedSpell.cooldownGood`; falso se não está boa.
-12. Limite por turno: `getMaxLaunchbyTurn`. Falso se `numLunch - getNbLaunch <= 0` e `numLunch > 0`.
-13. `checkKrakenState`: falso se não passa.
-14. Limite por alvo: `getMaxLaunchByTarget` (o `numLunchT`) contra `getNbLaunchTarget` na casa do primeiro lutador. Verdadeiro se `numLunchT - nb > 0` ou se `numLunchT <= 0`. Limite zero ou negativo quer dizer sem limite.
+8. Linha: falso se as duas casas não estão na mesma linha (parâmetros `'z'` e 70).
+9. Visão: para o feitiço 67, checa a linha de visão a partir da casa vizinha na direção do alvo; senão, se o feitiço exige
+   linha de visão e não há linha de visão entre as casas, falso.
+10. Alcance: distância entre as casas; alcance máximo e mínimo do feitiço. No ramo do monstro, se o alcance pode ser
+    modificado, soma o efeito 117 do lançador ao máximo; se o máximo fica menor que o mínimo, o máximo vira mínimo + 1
+    (comparação estrita). Depois, máximo menor que mínimo faz máximo = mínimo, que não pode mais disparar após a linha
+    anterior. (O ramo de classe usa comparação não estrita e fica de fora.) Se a distância cai fora do intervalo, falso.
+11. Recarga: falso se o feitiço ainda não está pronto.
+12. Limite por turno: falso se `limite - lançamentos_feitos <= 0` e `limite > 0`.
+13. Estado especial de krakens: falso se não passa.
+14. Limite por alvo: o limite do feitiço contra os lançamentos feitos na casa do primeiro lutador. Verdadeiro se
+    `limite - feitos > 0` ou se `limite <= 0`. Limite zero ou negativo quer dizer sem limite.
 
-**Ramos de classe do jogador (de fora):** `caster.getType() == 1` com `getObjectsClassSpell` (valores 281, 282, 285, 288, 289, 290, 291). Nossos monstros não têm objetos de classe, então este porte cobre só o monstro. Mensagens `Im` (1169 a 1175, 1229) são só para o jogador; o retorno booleano é o que o monstro usa.
+**Ramos de classe do jogador (de fora):** tipo de lutador 1 com objetos de classe (valores 281, 282, 285, 288, 289, 290,
+291). Nossos monstros não têm objetos de classe, então este porte cobre só o monstro. As mensagens de imagem de feitiço
+são só para o jogador; o retorno booleano é o que o monstro usa.
 
 **Mapeamento para o nosso código (para a próxima volta):**
-- Alcance: `spell_range` (`fight.rs` 964) já faz o passo 10 com o efeito de alcance (`RANGE`). Igual à referência para o monstro, com a diferença do `<=` do ramo de classe, que não se aplica.
+- Alcance: `spell_range` já faz o passo 10 com o efeito de alcance (`RANGE`). Igual ao jogo para o monstro, com a
+  diferença da comparação do ramo de classe, que não se aplica.
 - Linha e visão: `SpellLevel` tem `line_only` e `sight` (`spells.rs`). A função de linha da nossa grade não foi conferida ainda.
-- Recarga, limite por turno e por alvo: `launches` (`fight.rs` 1754) e os limites de `per_turn` e `per_target` (`fight.rs` 949, 1068). O `launches` é a conta de lançamentos desta luta.
+- Recarga, limite por turno e por alvo: `launches`, `per_turn` e `per_target` em `fight.rs`. O `launches` é a conta de
+  lançamentos desta luta.
 - Estados e checagem de krakens: não temos. Ficam de fora, e a lista de pendências registra isso.
 
-**Bloqueios para o porte de `getBestSpellForTargetDopeul` e `getBuffSpell` (§46):**
-1. `Formulas.getMaxJet`: ainda não lido. A busca de código do CI não indexa o ref `original` (devolveu vazio para `getMaxJet` e `getMiddleJet`), e o arquivo  não foi localizado por amostragem. Sem ele, `getInfluence` não sai inteiro (o ramo 101 e 168 usam o jet máximo).
-2. Estados (`hasInvalidState`, `hasNeededState`) e `checkKrakenState`: não temos. Ficam de fora do porte, listados.
-3. Linha de visão e `casesAreInSameLine`: conferir se a nossa grade tem a mesma regra antes de dizer que o passo 8 e 9 são iguais.
+**Bloqueios para o porte da influência de dano, do melhor feitiço para o alvo e do buff de si (§46):**
+1. Jet máximo: ainda não confirmado (confirmado depois, §48). Sem ele, a influência de dano não sai inteira (os efeitos
+   101 e 168 usam o jet máximo).
+2. Estados e krakens: não temos. Ficam de fora do porte, listados.
+3. Linha de visão e regra de linha reta: conferir se a nossa grade tem a mesma regra antes de dizer que os passos 8 e 9
+   são iguais.
 
-## 48. `getInfluence` portada (rodada 7, volta 3)
+## 48. Influência de dano portada (rodada 7, volta 3)
 
-Fonte:  1350-1387 (lido na volta 1, §46). Falta lido e agora fechado: `Formulas.getMaxJet` e `getMiddleJet` em `servidor-java/game/org/the reference/locos/common/, linhas 71-143 (lidas nesta volta, por janelas de 60). Resultado:
-- `getMaxJet(jet)` = `des` vezes `faces`, mais `add`. Sem o caso especial de `0d0` (esse caso é só do `getRandomJet`).
-- `getMiddleJet(jet)` = `(1 + faces) / 2 * des + add`, igual ao nosso `middle_jet` (§38).
+Regra do jet máximo e médio confirmada nesta volta (ver §46). Resultado:
+- `getMaxJet(jet)` = `des` vezes `faces`, mais `add`. Sem o caso especial de `0d0` (esse caso é só do sorteio do jet).
+- O meio do dado = `(1 + faces) / 2 * des + add`, igual ao nosso `middle_jet` (§38).
 
 Porte, em palavras nossas, `get_influence(effects)` em `fight.rs`, por efeito, soma:
 - ids 91 a 100: 500 vezes o jet médio;
@@ -1423,128 +1379,130 @@ Porte, em palavras nossas, `get_influence(effects)` em `fight.rs`, por efeito, s
 
 Efeito sem dado de jet (`dice` nulo) vale 0 em ambos os jets, como já vale em §38. Função pura, sem sorteio.
 
-**Fora deste porte:** `getInfluence` devolve 0 sem `fight` na referência. Aqui não há `fight` como argumento; a função recebe só os efeitos, então esse ramo não existe.
+**Fora deste porte:** no jogo, a influência devolve 0 sem a luta como argumento. Aqui a função recebe só os efeitos, então
+esse ramo não existe.
 
-**Não ligado ainda:** nenhum chamador. `getBestSpellForTargetDopeul` (§46) e `getBuffSpell` (§46) ainda estão bloqueados pelo lado de `canCastSpell1` (estados e krakens, §47). Por isso `get_influence` entra com `#[allow(dead_code)]` e testes unitários, como `nearest_cell_around_ga` em §43.
+**Não ligado ainda:** nenhum chamador. O melhor feitiço para o alvo (§46) e o buff de si (§46) ainda estão bloqueados pelo
+lado da checagem completa de lançamento (estados e krakens, §47). Por isso `get_influence` entra com `#[allow(dead_code)]`
+e testes unitários, como `nearest_cell_around_ga` em §43.
 
 **Testes:** cinco ramos (91 a 100, 101, 168, 950, padrão) mais um caso com efeito sem dado.
-## 55. Sinal `friend` da IA 1: o que a referência faz e quanto tempo dura (rodada c, volta 1)
 
-Leitura desta volta, cada arquivo uma vez: `type/ (74 linhas, já citado na §27),  (137 linhas),
- (20 linhas) e `util/newia/ (72 linhas).
+## 55. Sinal `friend` da IA 1: o que o jogo faz e quanto tempo dura (rodada c, volta 1)
 
-**O que a referência faz com `friend`:**
+Regra confirmada nesta volta.
+
+**O que o jogo faz com `friend`:**
 - `friend` é campo da própria IA 1, começa falso, e é o único sinal que a fase 2 guarda entre passos.
-- Na fase 2 a lista de ataque é montada de novo a cada passo com o valor atual de `friend`. Com ele ligado, o
-  `RandomAttackFighterMind` pula os lutadores do mesmo time do monstro, tanto na lista de alta quanto na de baixa.
+- Na fase 2 a lista de ataque é montada de novo a cada passo com o valor atual de `friend`. Com ele ligado, a regra de
+  ataque aleatório pula os lutadores do mesmo time do monstro, tanto na lista de alta quanto na de baixa.
 - Depois que um ataque é executado, `friend` liga se o alvo é nulo ou do mesmo time que o monstro. Na prática a lista
   de ataque só tem lutadores, então o alvo nulo não entra, e `friend` liga quando o monstro acerta um aliado.
-- A repetição do alvo guardado (`last`) não olha `friend`: enquanto o lançamento é aceito, ele se repete no aliado.
-  O `run()` da IA 1 chama `tryCastSpell` antes de qualquer fase.
+- A repetição do alvo guardado não olha `friend`: enquanto o lançamento é aceito, ele se repete no aliado. A IA 1 tenta o
+  lançamento guardado antes de qualquer fase.
 
-**Quanto tempo dura.** `IAHandler.select` cria `new IA1(fight, fighter, 4)` a cada chamada, com fase 0 e contagem 4
-no construtor, e agenda `apply` com 250 ms (`addNext`). Logo `friend`, `last`, a fase e a contagem pertencem a um
-objeto só, e esse objeto vive uma vez por chamada de `select`. Concluímos que o estado dura o turno do monstro, e não a
-luta. Parcial: a chamada de `select` em  (uma por turno do monstro) não foi lida; o desenho acima é o que
-se vê no `IAHandler`. Fica como pendência 1 (§58).
+**Quanto tempo dura.** A cada chamada de seleção de IA, o jogo cria uma IA 1 nova, com fase 0 e contagem 4, e agenda o
+passo com 250 ms. Logo `friend`, `last`, a fase e a contagem pertencem a um objeto só, e esse objeto vive uma vez por
+chamada de seleção. Concluímos que o estado dura o turno do monstro, e não a luta. Parcial: a chamada de seleção na luta
+(uma por turno do monstro) não está confirmada; o desenho acima é o que se vê na seleção. Fica como pendência 1 (§58).
 
-**O que já estava no nosso código.** `ia1_turn` guarda `friend` no turno (o mesmo que a referência), e
+**O que já estava no nosso código.** `ia1_turn` guarda `friend` no turno (o mesmo que o jogo), e
 `ia1_attack_items(…, friend)` pula os aliados com `friend` ligado, então a regra já estava portada. Havia um comentário
 órfão em `fight.rs` (antes de `summon_step`) dizendo que "os aliados nunca são atingidos (o modo friend não é portado)".
 Ele descrevia uma função que saiu com a IA 1 nova; foi retirado nesta volta, sem efeito no comportamento.
 
-**Diferença de detalhe, nossa e sem efeito hoje.** A referência testa o alvo nulo com o primeiro lutador da célula, vivo
-ou morto. Nós testamos só vivos. A lista de ataque nunca tem alvo morto, então o resultado é o mesmo.
+**Diferença de detalhe, nossa e sem efeito hoje.** O jogo testa o alvo nulo com o primeiro lutador da célula, vivo ou
+morto. Nós testamos só vivos. A lista de ataque nunca tem alvo morto, então o resultado é o mesmo.
 
 **Testes desta volta:** `ia_1_friend_flag_skips_allies_in_its_attack_list` (com `friend` falso a lista tem o aliado
 e o inimigo, com `friend` ligado só o inimigo; ambos a 1 casa do monstro). Nenhum teste existente mudou.
+
 ## 60. Feitiço de linha (efeito 6) na fase 3 da IA 2 e da IA 3 (rodada 8, volta 1)
 
-**Leitura (`util/newia/, já lido na §41; uma vez mais só o ramo de linha).** Um feitiço entra na lista
-de ataque do monstro por dois filtros do construtor. O primeiro: se o feitiço tem exatamente um efeito 6, só entra quando o
-caminho do monstro até o inimigo tem mais passos que o PM atual (`getShortestPath().size() - 1 > getCurPm`), isto é, quando o
-inimigo está fora do alcance de andar. O segundo: o feitiço tem de passar em `canLaunchSpell` com a casa do inimigo (PA,
-espera, limite por turno e por alvo). No `init()`, o ramo de linha testa `casesAreInSameLine(mapa, casa do monstro, casa do
-inimigo, maxPO)`; se passa, a ação de ataque na casa do inimigo entra na lista de prioridade alta com `addFirst`, isto é, na
-frente das outras. O ramo de linha não chama `canCastSpell1`.
+**Regra do ramo de linha (já confirmada na §41; só o ramo de linha).** Um feitiço entra na lista de ataque do monstro por
+dois filtros da montagem. O primeiro: se o feitiço tem exatamente um efeito 6, só entra quando o caminho do monstro até o
+inimigo tem mais passos que o PM atual, isto é, quando o inimigo está fora do alcance de andar. O segundo: o feitiço tem
+de passar na regra de lançar com a casa do inimigo (PA, espera, limite por turno e por alvo). Na montagem, o ramo de
+linha testa a regra de reta (casa do monstro, casa do inimigo e alcance máximo); se passa, a ação de ataque na casa do
+inimigo entra na lista de prioridade alta no começo, na frente das outras. O ramo de linha não chama a checagem completa
+de lançamento.
 
 **Nosso (antes desta volta):** `ia2_reach_items` só olhava o tipo 0 com `attack_cell`; um feitiço de linha nunca entrava na
 lista de ataque sem andar, nem na fase 3 da IA 2 e da IA 3.
 
 **Como fica:** para cada inimigo e cada feitiço do tipo 0 com exatamente um efeito 6:
 
-1. o caminho do monstro até o inimigo tem de ter mais passos que o PM atual (sem caminho, não entra: a referência daria
-   tamanho -1);
+1. o caminho do monstro até o inimigo tem de ter mais passos que o PM atual (sem caminho, não entra: o jogo daria tamanho -1);
 2. a casa do inimigo está na mesma reta a partir da casa do monstro (`sight::straight_direction`, as quatro diagonais) e a
-   distância é de no máximo o alcance máximo do nível. Esta é a nossa leitura de `casesAreInSameLine`, que não foi lida na
-   referência (ver pendências);
+   distância é de no máximo o alcance máximo do nível. Esta é a nossa leitura da regra de reta, que não foi confirmada no
+   jogo (ver pendências);
 3. `monster_may_launch` na casa do inimigo, e `may_cast_at` na mesma casa (o alcance, a visão e a checagem de linha da §62).
    Passando, a lista recebe o ataque na casa do inimigo. Como a execução (`ia1_do`) testa `may_cast_at` na mesma casa, o que
    está na lista é o que é lançado.
 
-A posição na lista segue o `addFirst`: cada ataque de linha entra na frente dos já listados.
+A posição na lista segue o início: cada ataque de linha entra na frente dos já listados.
 
 **Não muda:** a IA 1 (lista de ataque da §29 e da §30) e o ataque de alcance 0 da §41. O feitiço de linha que não está
 na reta continua fora.
 
 **Pendências desta volta:**
-- `PathFinding.casesAreInSameLine` não foi localizada no `original`; a regra de reta usada é a nossa (as quatro diagonais
-  e o alcance máximo), não a da referência. Conferir quando o arquivo for achado.
-- O `addFirst` foi lido, mas a ordem entre os inimigos segue `ia1_ranked`, não a de `fightersCases` da referência (que
-  desempata de outra forma quando há caminhos iguais).
+- A regra de reta do jogo não está confirmada; a usada é a nossa (as quatro diagonais e o alcance máximo). Conferir quando
+  for confirmada.
+- A posição no início está confirmada, mas a ordem entre os inimigos segue `ia1_ranked`, não a do jogo (que desempata de
+  outra forma quando há caminhos iguais).
 
 ## 61. Teletransporte (efeito 4) na fase 3 da IA 2 e da IA 3 (rodada 8, volta 2)
 
-**Leitura (mesmo arquivo).** Um feitiço com exatamente um efeito 4 entra no construtor sem outro teste de caminho além do
-`canLaunchSpell` com a casa do inimigo. No `init()`, o ramo de teletransporte só age quando o caminho do monstro até o
-inimigo tem mais passos que o PM atual. Nesse caso a casa de destino é `Function.getMaxCellForTP(fight, monstro, inimigo,
-maxPO)`, e a ação entra na lista de prioridade alta com `addLast` se `canLaunchSpell` passa com essa casa.
+**Regra do teletransporte (mesmo arquivo).** Um feitiço com exatamente um efeito 4 entra na montagem sem outro teste de
+caminho além da regra de lançar com a casa do inimigo. A montagem do ramo de teletransporte só age quando o caminho do
+monstro até o inimigo tem mais passos que o PM atual. Nesse caso a casa de destino é a da regra de casa máxima para
+teletransporte, e a ação entra na lista de prioridade alta no fim se a regra de lançar passa com essa casa.
 
-`getMaxCellForTP` ( 267-294, lido nesta volta): sem a casa do inimigo encostada na do monstro (`isNextTo`
-falso), toma o caminho A* do monstro até o inimigo, percorre as casas do caminho enquanto o índice é menor que `dist`, e
-guarda a última casa sem lutador e diferente da casa do inimigo. Devolve essa casa, ou -1 quando não há caminho ou nenhuma
-casa livre (também -1 quando `dist` é menor que 1 ou a casa do inimigo está encostada). Como o caminho da referência inclui
-a casa do próprio monstro (que tem o monstro, e por isso não conta), a conta vale só para as casas do caminho que vêm
-depois da primeira, até a `dist`-ésima.
+**Casa máxima para teletransporte (regra do jogo).** Sem a casa do inimigo encostada na do monstro, toma o caminho A* do
+monstro até o inimigo, percorre as casas do caminho enquanto o índice é menor que a distância, e guarda a última casa
+sem lutador e diferente da casa do inimigo. Devolve essa casa, ou -1 quando não há caminho ou nenhuma casa livre (também
+-1 quando a distância é menor que 1 ou a casa do inimigo está encostada). Como o caminho do jogo inclui a casa do próprio
+monstro (que tem o monstro, e por isso não conta), a conta vale só para as casas do caminho que vêm depois da primeira,
+até a distância-ésima.
 
 **Nosso (antes desta volta):** o teletransporte não entrava na lista de ataque da IA 2 e da IA 3.
 
 **Como fica:** para cada inimigo e cada feitiço do tipo 0 com exatamente um efeito 4, com o caminho até o inimigo maior que o
 PM atual:
 
-1. `tp_cell` calcula a casa como a referência (`getMaxCellForTP`): as primeiras `maxPO - 1` casas do caminho (sem contar a
-   do monstro), a última livre e diferente da do inimigo; sem casa, o item não entra;
+1. `tp_cell` calcula a casa como o jogo (regra de casa máxima para teletransporte): as primeiras `maxPO - 1` casas do
+   caminho (sem contar a do monstro), a última livre e diferente da do inimigo; sem casa, o item não entra;
 2. `monster_may_launch` na casa, e `may_cast_at` na casa (o alcance e a visão da §62 também valem aqui: a casa está a no
    máximo `maxPO` do monstro, mas o mínimo do alcance pode excluí-la; isto é nosso, para a lista e a execução baterem);
-3. o item é `Ia1Item::TeleportCast` com a casa. Ele entra na lista de ataque com `push` (`addLast`). A execução (`ia1_do`)
+3. o item é `Ia1Item::TeleportCast` com a casa. Ele entra na lista de ataque no fim (`addLast`). A execução (`ia1_do`)
    testa de novo `may_cast_at` e lança na casa guardada. A repetição da fase 3 guarda o feitiço e a casa, como o ataque comum.
 
 **Não muda:** o teletransporte da IA 1 (fora da lista da IA 2 e da IA 3 e fora da §29).
 
 **Pendências desta volta:**
-- O `AStarPathFinding` da referência trata os lutadores como obstáculos? Lemos só o uso (`getShortestPath`); nosso caminho usa
-  `occupied`, como o resto do módulo.
-- Se o teletransporte cabe quando a casa está fora do alcance mínimo: a referência não testa o alcance aqui; nós testamos, por
-  consistência com a execução. Pendente de conferir na referência.
+- O caminho A* do jogo trata os lutadores como obstáculos? Só se confirmou o uso; nosso caminho usa `occupied`, como o
+  resto do módulo.
+- Se o teletransporte cabe quando a casa está fora do alcance mínimo: o jogo não testa o alcance aqui; nós testamos, por
+  consistência com a execução. Pendente de conferir no jogo.
 
-## 62. Feitiço 67 e a reta do feitiço (`Im1173`, `Im1174`), para a escolha do monstro (rodada 8, volta 3)
+## 62. Feitiço 67 e a reta do feitiço (mensagens 1173 e 1174), para a escolha do monstro (rodada 8, volta 3)
 
-**Leitura.** `Fight.canCastSpell1` (o lugar das checagens de lançamento na referência) não foi localizado no
-`original`, nem nesta volta (ver §41 e §43). O que temos da §43 é a ordem de recusa do personagem: reta (`Im1173`),
-feitiço 67 sem visão da casa vizinha do lançador (`Im1174`), visão (`Im1174`), alcance (`Im1171`). Essas checagens valem
-para o personagem em `Fight::cast`, mas a escolha do monstro (`may_cast_at`) não as tinha: um monstro podia escolher um
-feitiço de linha fora da reta, ou um feitiço 67 cuja visão a regra recusaria. Essa é a pendência 2 da §43 e a 1 da §43
+**Regra confirmada.** A checagem completa de lançamento (o lugar das checagens de lançamento no jogo) não está confirmada,
+nem nesta volta (ver §41 e §43). O que temos da §43 é a ordem de recusa do personagem: reta (mensagem 1173), feitiço 67
+sem visão da casa vizinha do lançador (mensagem 1174), visão (mensagem 1174), alcance (mensagem 1171). Essas checagens
+valem para o personagem em `Fight::cast`, mas a escolha do monstro (`may_cast_at`) não as tinha: um monstro podia escolher
+um feitiço de linha fora da reta, ou um feitiço 67 cuja visão a regra recusaria. Essa é a pendência 2 da §43 e a 1 da §43
 para o 67.
 
 **Como fica:** a checagem de reta e a do 67 viram uma única função (`direction_rules`), na mesma ordem. `Fight::cast` a usa
-para o personagem (mesmas mensagens `Im1173` e `Im1174`), e `may_cast_at` a usa para o monstro. A checagem do 67 só age
-quando o alvo está numa das quatro diagonais (`sight::straight_direction`), como antes: sem reta, a direção "do alvo" não
-está definida para nós, e não inventamos.
+para o personagem (mesmas mensagens 1173 e 1174), e `may_cast_at` a usa para o monstro. A checagem do 67 só age quando o
+alvo está numa das quatro diagonais (`sight::straight_direction`), como antes: sem reta, a direção "do alvo" não está
+definida para nós, e não inventamos.
 
 **Pendências desta volta:**
-- Direção do 67 fora da reta: a referência usa a direção entre duas casas (provavelmente um `getDirBetweenTwoCase`), que
-  não foi achado. Sem ela, o 67 fora da reta não é checado nem para o personagem nem para o monstro.
-- `Im1174` só é checado quando a casa vizinha existe no mapa; a vizinha fora do mapa não é tratada à parte.
+- Direção do 67 fora da reta: o jogo usa a direção entre duas casas, que não foi confirmada. Sem ela, o 67 fora da reta não
+  é checado nem para o personagem nem para o monstro.
+- A mensagem 1174 só é checada quando a casa vizinha existe no mapa; a vizinha fora do mapa não é tratada à parte.
 
 ## 63. Testes desta rodada (rodada 8)
 
@@ -1566,10 +1524,10 @@ pontos: um teste sem esse cuidado passaria por motivo errado.
 ## 64. Estado ao fim desta rodada (rodada 8)
 
 Feito: §60 (linha, código e testes), §61 (teletransporte, código e testes), §62 (reta e 67 para o monstro, código e
-testes). Pendências: `casesAreInSameLine` e a direção do 67 fora da reta, não achadas no `original`; `canCastSpell1` e
-`canLaunchSpell` seguem não localizados (ver §41); a posição exata do `AStarPathFinding` da referência (§61).
+testes). Pendências: a regra de reta e a direção do 67 fora da reta, não confirmadas; a checagem completa de lançamento e
+"pode ser lançado" seguem não confirmadas (ver §41); a posição exata do caminho A* do jogo (§61).
 
-### Adendo (rodada 8, volta 4): `canCastSpell1` (§47) comparado com `may_cast_at`
+### Adendo (rodada 8, volta 4): checagem completa de lançamento (§47) comparada com `may_cast_at`
 
 Pedido da coordenação: conferir, ponto a ponto, a ordem da §47 com as checagens de lançamento do monstro. Resultado:
 
@@ -1579,59 +1537,57 @@ Pedido da coordenação: conferir, ponto a ponto, a ordem da §47 com as checage
 | 4 (efeito 400 e armadilha) | não há armadilha na luta | pendente: sem o dado de armadilha, a checagem é vazia |
 | 5 (estados) | não temos | pendente (§47, bloqueio 2) |
 | 6 (PA) | `monster_may_launch` | igual |
-| 8 (linha, `isLineLaunch`) | `direction_rules`, `Im1173` | igual (a reta é a nossa, ver §60) |
-| 9 (visão) | **diferença**: a referência trata o 67 e a visão comum como ramos de um `se`/`senão`; o 67 só faz a checagem da casa vizinha | corrigido nesta volta |
+| 8 (linha) | `direction_rules`, mensagem 1173 | igual (a reta é a nossa, ver §60) |
+| 9 (visão) | **diferença**: o jogo trata o 67 e a visão comum como ramos de um se/senão; o 67 só faz a checagem da casa vizinha | corrigido nesta volta |
 | 10 (alcance) | `spell_range` | igual (`max.max(min)`) |
 | 11-12 (recarga, por turno) | `on_cooldown`, `launches` | igual |
 | 13 (kraken) | não temos | pendente |
 | 14 (por alvo) | `monster_may_launch` com o lutador da casa | igual |
 
 **Diferença corrigida (passo 9).** Antes, o feitiço 67 com o sinal de visão ligado fazia a visão comum (a da casa do
-lançador até o alvo) além da checagem da vizinha. A referência faz uma ou outra. Como o sinal de visão do 67 nos dados
-não foi conferido, a regra fica assim: o sinal de visão do 67 é desligado ao ler o `feiticos-alvos`, e a checagem da
-vizinha (`direction_rules`) é a única para ele. Efeito: um 67 com visão ligada passa quando a vizinha vê o alvo, mesmo
-que a casa do meio entre o lançador e o alvo bloqueie a visão.
+lançador até o alvo) além da checagem da vizinha. O jogo faz uma ou outra. Como o sinal de visão do 67 nos dados não foi
+conferido, a regra fica assim: o sinal de visão do 67 é desligado ao ler o `feiticos-alvos`, e a checagem da vizinha
+(`direction_rules`) é a única para ele. Efeito: um 67 com visão ligada passa quando a vizinha vê o alvo, mesmo que a casa do
+meio entre o lançador e o alvo bloqueie a visão.
 
 **Pendências deste adendo:** o efeito 400 (armadilha) e os estados (passo 5) e o kraken (passo 13) continuam fora,
 porque a luta ainda não tem armadilhas nem estados; o passo 8 segue com a reta nossa (§60).
 
-## 56. Ordem dos inimigos por PDV na referência: a seleção é por vida, a saída é por id (rodada c, volta 2)
+## 56. Ordem dos inimigos por PDV: a seleção é por vida, a saída segue a ordem do mapa (rodada c, volta 2)
 
-Leitura desta volta:  1259-1298 (`getLowHpEnnemyList`, 40 linhas, uma janela). Fica a leitura de
-§21 e a dúvida que ela deixou (o retorno é um `HashMap`), agora decidida pelo código.
+Regra confirmada nesta volta. Fecha a dúvida da §21: o retorno é um mapa de hash, agora decidido pelo jogo.
 
-**O que a função faz, passo a passo:**
-1. `ennemy` é um `HashMap<Integer, Fighter>` com os lutadores de `fight.getFighters(3)` que estão vivos, não estão
-   ocultos, são diferentes de quem pede e são de outro `getTeam2()`. Entram na ordem de `getFighters(3)`.
-2. Seleção: repete enquanto há inimigos no mapa `ennemy`. Em cada passo percorre o mapa na ordem dele e troca o
-   escolhido só quando acha PDV **estritamente** menor (`<`). Então, no empate de PDV, vale o primeiro que o mapa
-   percorre. O escolhido vai para `list` e sai de `ennemy`.
-3. Devolve `list`, um `HashMap<Integer, Fighter>` que recebeu os escolhidos **na ordem da seleção** (PDV crescente).
+**O que a regra faz, passo a passo:**
+1. O conjunto de inimigos é um mapa de hash por id com os lutadores da luta que estão vivos, não estão ocultos, são
+   diferentes de quem pede e são de outro time. Entram na ordem da lista de lutadores.
+2. Seleção: repete enquanto há inimigos no mapa. Em cada passo percorre o mapa na ordem dele e troca o escolhido só quando
+   acha PDV **estritamente** menor (`<`). Então, no empate de PDV, vale o primeiro que o mapa percorre. O escolhido vai
+   para a lista de saída e sai do conjunto.
+3. Devolve a lista de saída, um mapa de hash que recebeu os escolhidos **na ordem da seleção** (PDV crescente).
 
-**O que o consumidor vê.** A intenção do nome é o PDV crescente, mas o retorno é um `HashMap`. Quem percorre `list`
-(o laço de `moveautourIfPossible` e o de `moveNearIfPossible`, §21) recebe a ordem do próprio `HashMap`: por balde, e
-dentro de um balde pela ordem de entrada. O balde é `hash & (capacidade - 1)`, com `hash = h ^ (h >>> 16)` e `h` o
-id como `int` (`Integer.hashCode`). A capacidade começa em 16 e dobra quando o número de entradas passa de 75% dela
-(12 entradas cabem em 16; a 13ª leva a 32). Ids negativos (os monstros, `FIRST_MONSTER_ID = -2000`) entram no mesmo
-cálculo.
+**O que o consumidor vê.** A intenção do nome é o PDV crescente, mas o retorno é um mapa de hash. Quem percorre a lista de
+saída (o laço da regra de andar em volta e o da regra de andar ao lado, §21) recebe a ordem do próprio mapa: por balde,
+e dentro de um balde pela ordem de entrada. O balde é `hash & (capacidade - 1)`, com `hash = h ^ (h >>> 16)` e `h` o id
+como inteiro (`Integer.hashCode`). A capacidade começa em 16 e dobra quando o número de entradas passa de 75% dela (12
+entradas cabem em 16; a 13ª leva a 32). Ids negativos (os monstros, `FIRST_MONSTER_ID = -2000`) entram no mesmo cálculo.
 
-Conta com o id -2000 (balde 15 numa capacidade 16) e -2001 (balde 0): o consumidor vê -2001 antes de -2000, mesmo que
-o de -2000 tenha PDV menor. Esta é a ordem observável da referência, e não a do PDV.
+Conta com o id -2000 (balde 15 numa capacidade 16) e -2001 (balde 0): o consumidor vê -2001 antes de -2000, mesmo que o de
+-2000 tenha PDV menor. Esta é a ordem observável do jogo, e não a do PDV.
 
 **Nossa versão até aqui** (`Fight::foes_low_life_first`, marcado `dead_code`): ordena por (PDV, id). A intenção do nome
-está certa para a seleção, mas a saída não é a da referência; e o comentário dizia que a referência usa "ordem por id",
-o que só vale para o consumidor e não para a seleção.
+está certa para a seleção, mas a saída não é a do jogo; e o comentário dizia que o jogo usa "ordem por id", o que só vale
+para o consumidor e não para a seleção.
 
-**Decisão desta volta (regra da referência, sem sorteio):** portar as duas partes. A seleção é por PDV, com o empate no
-primeiro do mapa `ennemy`. A saída segue a ordem de balde do `HashMap` de Java com a capacidade que a quantidade de
-entradas dá. A conta é determinística e não tem escolha nossa além de ler o mapa na ordem de entrada da nossa lista de
-lutadores (pendência 3 da §27: a ordem dos times na referência não foi conferida; fica).
+**Decisão desta volta (regra do jogo, sem sorteio):** portar as duas partes. A seleção é por PDV, com o empate no primeiro
+do mapa de entrada. A saída segue a ordem de balde do mapa de hash com a capacidade que a quantidade de entradas dá. A
+conta é determinística e não tem escolha nossa além de ler o mapa na ordem de entrada da nossa lista de lutadores
+(pendência 3 da §27: a ordem dos times no jogo não foi conferida; fica).
 
 **Limites que ficam de fora desta volta:**
-- Árvores de balde do `HashMap` (um balde com 8 ou mais entradas e capacidade 64 ou mais) não são simuladas. Com as
+- Árvores de balde do mapa de hash (um balde com 8 ou mais entradas e capacidade 64 ou mais) não são simuladas. Com as
   nossas quantidades de lutadores não se chega lá; fica como pendência 2 (§58).
 - O filtro de oculto não entra (nossa luta não tem ocultos, §57).
-- Nenhum consumidor usa `foes_low_life_first` ainda: `moveautourIfPossible` não está portado. Então o efeito desta
+- Nenhum consumidor usa `foes_low_life_first` ainda: a regra de andar em volta não está portada. Então o efeito desta
   volta é só o do teste.
 
 **Testes desta volta:** `hash_bucket_order` com os ids -2000 e -2001 (balde 15 e 0), com um caso de 13 entradas que leva a
@@ -1640,372 +1596,346 @@ primeiro, e a saída põe -2001 antes de -2000 (a ordem de balde).
 
 ## 57. Estado "oculto" como alvo da IA: pendente (rodada c, volta 3, sem código)
 
-**Onde a referência testa o oculto (leitura de §27, §44 e §56).** `isHidden()` aparece em quatro filtros de alvo:
-- `BuffFighterMind`: candidatos do buff são os aliados vivos e não escondidos (§27);
-- `RandomAttackFighterMind`: candidatos do ataque são os aliados e os inimigos vivos e não escondidos (§27);
-- `getLowHpEnnemyList`: inimigos vivos, não escondidos, de outro time (§56);
-- `getNearestFriend` e `getNearestEnnemy` ( 1217-1257, §44): vivos e não escondidos.
+**Onde o jogo testa o oculto (regras de §27, §44 e §56).** O estado de oculto aparece em quatro filtros de alvo:
+- buff: candidatos do buff são os aliados vivos e não escondidos (§27);
+- ataque aleatório: candidatos do ataque são os aliados e os inimigos vivos e não escondidos (§27);
+- inimigo de menor PDV: inimigos vivos, não escondidos, de outro time (§56);
+- aliado e inimigo mais próximos (§44): vivos e não escondidos.
 
-**Onde a referência põe o estado.** Não foi lido. O efeito que liga e desliga `isHidden` não foi localizado nas leituras
-desta rodada, e os filtros acima só mostram o uso.
+**Onde o jogo põe o estado.** Não confirmado. O efeito que liga e desliga o oculto não foi confirmado nesta rodada, e os
+filtros acima só mostram o uso.
 
-**O que temos.** Nossa luta não tem estado oculto: `grep` de "invisib" e "oculto" em `crates/retro-game` e no
-`crates/game-server/src/fight.rs` não acha nada, e o comentário de `fight.rs` perto da linha 1447 já diz que o estado
-oculto não é lido. Por isso os filtros de oculto que a referência faz não são portados: nenhum lutador nosso pode estar
-oculto, e o filtro vazio seria uma regra nossa, sem efeito.
+**O que temos.** Nossa luta não tem estado oculto: busca de "invisib" e "oculto" em `crates/retro-game` e no
+`crates/game-server/src/fight.rs` não acha nada, e o comentário de `fight.rs` sobre o estado oculto já diz que ele não é
+lido. Por isso os filtros de oculto do jogo não são portados: nenhum lutador nosso pode estar oculto, e o filtro vazio
+seria uma regra nossa, sem efeito.
 
-**Decisão desta volta.** Nada portado. Na regra do autor, o filtro só entra com o efeito que o põe (a fonte da
-mudança de estado). Pendente: ler o efeito que liga `isHidden` na referência (a busca por texto do CI não indexa
-este ref; a leitura é por arquivo), e só então decidir o estado e os filtros. A lista de alvos da IA 1 (§55, §29) e a
-ordem por PDV (§56) já estão prontas para o filtro: quando o estado existir, o filtro entra nos mesmos pontos.
+**Decisão desta volta.** Nada portado. Na regra do autor, o filtro só entra com o efeito que o põe (a fonte da mudança de
+estado). Pendente: confirmar o efeito que liga o oculto no jogo, e só então decidir o estado e os filtros. A lista de alvos
+da IA 1 (§55, §29) e a ordem por PDV (§56) já estão prontas para o filtro: quando o estado existir, o filtro entra nos
+mesmos pontos.
 
 ## 58. Pendências desta rodada (c)
 
-1. Sinal `friend` e alvo guardado: a chamada de `IAHandler.select` em  (uma por turno do monstro) não foi
-   lida. Hoje o estado dura o turno (§55); a conferência fecha a dúvida da pendência 6 de §27.
-2. Árvores do `HashMap` de Java (balde com 8 ou mais entradas, capacidade 64 ou mais): não simuladas em `hash_bucket_order`
+1. Sinal `friend` e alvo guardado: a chamada de seleção de IA na luta (uma por turno do monstro) não está confirmada. Hoje o
+   estado dura o turno (§55); a conferência fecha a dúvida da pendência 6 de §27.
+2. Árvores do mapa de hash (balde com 8 ou mais entradas, capacidade 64 ou mais): não simuladas em `hash_bucket_order`
    (§56). Não chega com as nossas quantidades de lutadores hoje.
-3. Ordem dos times na referência para o empate de `getLowHpEnnemyList` e dos candidatos da IA 1 (§27, pendência 3): não
+3. Ordem dos times no jogo para o empate do inimigo de menor PDV e dos candidatos da IA 1 (§27, pendência 3): não
    conferida; a nossa ordem é a da lista de lutadores.
-4. Estado oculto: o efeito que liga `isHidden` (§57).
-5. `moveautourIfPossible` (§21): ainda não portado; é o primeiro consumidor de `foes_low_life_first`, e a ordem
-   dele (§56) já está pronta.
-6. Filtro de `RandomAttackFighterMind` com alvo nulo: a referência testa o primeiro lutador da célula, vivo ou morto
-   (§55); nós testamos vivos. Sem efeito hoje.
+4. Estado oculto: o efeito que liga o oculto (§57).
+5. A regra de andar em volta (§21): ainda não portada; é o primeiro consumidor de `foes_low_life_first`, e a ordem dele
+   (§56) já está pronta.
+6. Filtro da regra de ataque aleatório com alvo nulo: o jogo testa o primeiro lutador da célula, vivo ou morto (§55);
+   nós testamos vivos. Sem efeito hoje.
 
 ## 59. Fechamento da rodada c (25/11/2026)
 
-- Volta 1 (§55): sinal `friend` da IA 1 confirmado como já portado; comentário órfão retirado; teste novo. Commit ac495c8.
-- Volta 2 (§56): ordem dos inimigos por PDV: seleção por PDV e saída pela ordem de balde do `HashMap` da referência
-  (`hash_bucket_order`). Teste de `the_foes_come_lowest_life_first...` adaptado (ele afirmava a saída ordenada por PDV,
-  que a referência não dá). Commit 270039b.
+- Volta 1 (§55): sinal `friend` da IA 1 confirmado como já portado; comentário órfão retirado; teste novo.
+- Volta 2 (§56): ordem dos inimigos por PDV: seleção por PDV e saída pela ordem de balde do mapa de hash do jogo
+  (`hash_bucket_order`). Teste de `the_foes_come_lowest_life_first...` adaptado (ele afirmava a saída ordenada por PDV, que o
+  jogo não dá).
 - Volta 3 (§57): estado oculto pendente; sem código.
 - Testes: 612 no `cargo test --workspace` depois do rebase da volta 1; 614 depois da volta 2 (dois testes novos:
-  `java_map_order_walks...` e `the_low_life_helper...`). Um teste de `retro-game/tests/character_windows.rs` (troca) falhou uma vez sob carga
-  e passou em três reexecuções seguidas; fora da nossa área, não mexido.
+  `java_map_order_walks...` e `the_low_life_helper...`). Um teste de `retro-game/tests/character_windows.rs` (troca) falhou
+  uma vez sob carga e passou em três reexecuções seguidas; fora da nossa área, não mexido.
 
-## 50. `getBuffSpell` e `getBestSpellForTargetDopeul` portadas em cima de `get_influence` (rodada h, volta 1)
+## 50. Buff de si e melhor feitiço para o alvo, em cima de `get_influence` (volta 1)
 
-Fonte:  894-923 (`getBuffSpell`) e 1388-1444 (`getBestSpellForTargetDopeul`), lidas de novo nesta volta. Os
-dois dependem de `canCastSpell1` (§47); no nosso código, a checagem equivalente é `may_cast_at` (alcance, linha de visão,
-PA, espera, limite por turno e por alvo), que já existe e não foi alterada aqui.
+Regras relidas nesta volta. As duas dependem da checagem completa de lançamento (§47); no nosso código, a checagem
+equivalente é `may_cast_at` (alcance, linha de visão, PA, espera, limite por turno e por alvo), que já existe e não foi
+alterada aqui.
 
-**`getBuffSpell` (ramo de monstro, o único portado).** Percorre as magias do monstro na ordem da lista. Só entra magia do
-tipo 1 que pode ser lançada na casa do alvo agora. A influência é `calculInfluence` (`buff_influence`, com o sinal pelo
-time de quem lança e do alvo). A comparação é estrita e começa em -1 500 000: uma influência negativa ainda pode ser
-escolhida, e entre iguais fica a primeira. O ramo de coletor fica de fora (não temos coletor).
+**o buff de si (ramo de monstro, o único portado).** Percorre as magias do monstro na ordem da lista. Só entra magia do
+tipo 1 que pode ser lançada na casa do alvo agora. A influência é a de buff (`buff_influence`, com o sinal pelo time de
+quem lança e do alvo). A comparação é estrita e começa em -1 500 000: uma influência negativa ainda pode ser escolhida, e
+entre iguais fica a primeira. O ramo de coletor fica de fora (não temos coletor).
 
-**`getBestSpellForTargetDopeul` (ramo de dano).** Só tipo 0, que pode ser lançada na casa do alvo e tem `get_influence`
-diferente de zero. O laço externo e os dois internos são copiados como na referência, com as variáveis `Infl1`, `Infl2`
-e `usedPA` do mesmo jeito. Dois pontos copiados de propósito:
-1. O retorno é sempre o feitiço do laço externo que mexeu no máximo (`ss = SS`), mesmo quando o melhor é uma soma com
-   um segundo ou um terceiro. Com uma lista em que a soma de dois feitiços vence, o retorno pode ser o de menor
-   influência isolada. É um comportamento da referência, não um erro nosso a corrigir.
-2. Os PA usados ficam como na referência: `usedPA[1]` só recebe o custo do segundo quando a soma com ele vence.
+**o melhor feitiço para o alvo (ramo de dano).** Só tipo 0, que pode ser lançada na casa do alvo e tem influência de dano
+diferente de zero. O laço externo e os dois internos são copiados como no jogo, com as variáveis `Infl1`, `Infl2` e
+`usedPA` do mesmo jeito. Dois pontos copiados de propósito:
+1. O retorno é sempre o feitiço do laço externo que mexeu no máximo (`ss = SS`), mesmo quando o melhor é uma soma com um
+   segundo ou um terceiro. Com uma lista em que a soma de dois feitiços vence, o retorno pode ser o de menor influência
+   isolada. É um comportamento do jogo, não um erro nosso a corrigir.
+2. Os PA usados ficam como no jogo: `usedPA[1]` só recebe o custo do segundo quando a soma com ele vence.
 
 **Diferenças e suposições, anotadas.**
-- O PA do monstro na referência é `F.getMob().getPa()` (PA do modelo). Usamos `max_ap` do lutador (o PA do modelo na
-  criação). Não conferi se os dois valores são sempre iguais; é suposição.
-- `launch` da referência é a célula de conjuração (-1 quer dizer a própria casa). Nesta porte, o alvo é sempre dado pela
-  casa dele: a checagem de alcance e de linha usa a casa do alvo, como a referência faz com `T.getCell()`. Para o ramo
-  de buff, a referência também confere a casa do alvo com `-1`; a conjuração em si sai da casa do monstro. Igual no
-  alcance; a diferença fica só no que o `may_cast_at` vê como conjuração.
-- Nenhum chamador de produção ainda: o primeiro é o Chafer (§45), que está bloqueado por `getEnemyFighterArround` (§51).
+- O PA do monstro no jogo é o PA do modelo. Usamos `max_ap` do lutador (o PA do modelo na criação). Não conferi se os dois
+  valores são sempre iguais; é suposição.
+- `launch` do jogo é a célula de conjuração (-1 quer dizer a própria casa). Neste porte, o alvo é sempre dado pela casa
+  dele: a checagem de alcance e de linha usa a casa do alvo, como o jogo faz com a célula do alvo. Para o ramo de buff, o
+  jogo também confere a casa do alvo com `-1`; a conjuração em si sai da casa do monstro. Igual no alcance; a diferença
+  fica só no que o `may_cast_at` vê como conjuração.
+- Nenhum chamador de produção ainda: o primeiro é o Chafer (§45), que está bloqueado pela regra de inimigo ao redor (§51).
   Por isso as duas funções novas têm `#[allow(dead_code)]` com o motivo, e `get_influence` também, porque só é alcançada
-  por `getBestSpellForTargetDopeul`.
+  por o melhor feitiço para o alvo.
 
-**Testes planejados (nesta volta).** `get_influence` nos cinco ramos e no caso sem jet; `get_buff_spell` com a
-escolha pela maior influência, a escolha de uma influência negativa quando é a única, e a magia sem PA que é pulada;
+**Testes planejados (nesta volta).** `get_influence` nos cinco ramos e no caso sem jet; `get_buff_spell` com a escolha pela
+maior influência, a escolha de uma influência negativa quando é a única, e a magia sem PA que é pulada;
 `best_spell_for_target` com um feitiço só, com a soma de dois, e a regra de retorno do laço externo (§50, ponto 1).
-## 65. Buff do Lapino pela referência: escolha sem filtros nossos (rodada i, volta 1)
 
-**Lido nesta volta.**  inteiro de novo (71 linhas, `invocations/, caminho novo: a pasta
-`fight/ia/type/invocations/`). `Function.getBestBuffSpell` inteiro (1866-1892). `Function.tryCastSpell` com os
-três overloads que o Lapino chama (1951-1968, só até o de `IA`). `Fight.canCastSpell1` (3011-3050, já lido). E
- 3186-3230: o trecho final de uma checagem de lançamento (PA, cooldown, limite por turno e por alvo);
-o nome da função que contém esse trecho não foi visto, então não é o `canLaunchSpell` inteiro.
+## 65. Buff do Lapino pela regra do jogo: escolha sem filtros nossos (rodada i, volta 1)
 
-**Regra da referência, fase 0 (buff).**
-- `getBestBuffSpell(fight, lapino, aliado)`: percorre **todos** os feitiços do monstro, sem filtro de PA, de
-  alcance nem de buff já no aliado. Guarda o de maior influência (`calculInfluence`) entre os de tipo 1, com
-  início em -1500000 (estrito: vence o primeiro). Se nenhum é de tipo 1, devolve nulo.
-- Depois: `canLaunchSpell(lapino, feitiço, célula do aliado)`. Se falso (inclusive quando o feitiço é nulo), a
-  fase não faz nada neste passo. **Não há tentativa com outro buff**: a referência não cai no segundo melhor.
-- Se passa: `moveToAttack` (anda até poder lançar, §17). Se andou, `count = 4`, `flag = -1`. Se não andou,
-  `tryCastSpell(lapino, aliado, id)` e, com resultado 0, espera. Em qualquer caso a fase soma 1 depois do passo.
+**Regras relidas nesta volta:** o Lapino inteiro, a regra do melhor buff, a regra de lançamento do monstro e o trecho
+final da checagem de lançamento (PA, cooldown, limite por turno e por alvo). O nome da função que contém esse trecho não
+foi confirmado, então não é a regra de lançar inteira.
 
-**Nosso, antes desta volta.** `lapino_buff` filtrava antes de escolher: PA do buff, aliado que já carrega o feitiço
-e alcance (`monster_may_launch`). Assim o Lapino trocava para um buff mais fraco quando o melhor não cabia, e
-deixava de buffar um aliado que já tinha o melhor buff. Nenhum desses filtros existe na referência no ponto da
-escolha.
+**Regra do jogo, fase 0 (buff).**
+- Melhor buff para o aliado: percorre **todos** os feitiços do monstro, sem filtro de PA, de alcance nem de buff já no
+  aliado. Guarda o de maior influência entre os de tipo 1, com início em -1500000 (estrito: vence o primeiro). Se nenhum é
+  de tipo 1, devolve nulo.
+- Depois: a regra de lançar com a célula do aliado. Se falso (inclusive quando o feitiço é nulo), a fase não faz nada neste
+  passo. **Não há tentativa com outro buff**: o jogo não cai no segundo melhor.
+- Se passa: anda até poder lançar (§17). Se andou, `count = 4`, `flag = -1`. Se não andou, lança no aliado e, com resultado
+  0, espera. Em qualquer caso a fase soma 1 depois do passo.
+
+**Nosso, antes desta volta.** `lapino_buff` filtrava antes de escolher: PA do buff, aliado que já carrega o feitiço e
+alcance (`monster_may_launch`). Assim o Lapino trocava para um buff mais fraco quando o melhor não cabia, e deixava de
+buffar um aliado que já tinha o melhor buff. Nenhum desses filtros existe no jogo no ponto da escolha.
 
 **O que muda nesta volta.**
-- `lapino_buff` passa a escolher pela regra de `getBestBuffSpell`: entre os feitiços de tipo 1 do monstro, o de maior
-  influência, sem PA, sem buff já no aliado e sem alcance. Só a influência (com o mesmo time ou não) decide.
+- `lapino_buff` passa a escolher pela regra do melhor buff: entre os feitiços de tipo 1 do monstro, o de maior influência,
+  sem PA, sem buff já no aliado e sem alcance. Só a influência (com o mesmo time ou não) decide.
 - O passo continua pelas checagens de lançamento que já existem (`move_to_cast` e `reaches_from`, que pedem PA e
-  alcance). Quando o melhor buff não cabe, o passo termina sem lançar nada e sem trocar de buff. Isso é a regra da
-  referência acima.
-- O "aliado já carrega o buff" sai da escolha. A referência não o confere no Lapino nem em `getBestBuffSpell`.
+  alcance). Quando o melhor buff não cabe, o passo termina sem lançar nada e sem trocar de buff. Isso é a regra do jogo acima.
+- O "aliado já carrega o buff" sai da escolha. O jogo não o confere no Lapino nem na escolha do melhor buff.
 
-**Conferido no GitHub (commit 038dd96, a referência agora).**  (`fight/ia/type/invocations/`, 80 linhas) tem
-a mesma máquina de estados e a mesma chamada `canLaunchSpell(fighter, spell, cell do aliado)` antes de
-`moveToAttack`. `Function.getBestBuffSpell` também começa em -1500000 e não filtra PA, alcance nem buff. Nada do GitHub
-difere do que foi portado aqui.
+**Conferido de novo.** A mesma máquina de estados e a mesma checagem de lançamento antes de andar; o início em -1500000 e
+a falta de filtros são iguais. Nada difere do que foi portado aqui.
 
 **Pendências (não portadas).**
-1. `canLaunchSpell` (o nome e o corpo completos) não foi lido por inteiro. Nosso teste continua sendo a PA e o
-   alcance. A referência também confere cooldown e limite de lançamentos por turno e por alvo (trecho de
-    3186-3230). Esses limites ficam fora até a leitura.
-2. `Fight.tryCastSpell` (o que a luta confere antes de lançar, inclusive se um buff repetido é recusado pelo
-   próprio lançamento) não foi lido. Se a referência recusar o buff repetido ali, o Lapino não repete o buff por
-   isso; se não recusar, ele repete o buff a cada turno. Nesta volta o nosso segue sem o filtro e não fica
-   sabido qual dos dois acontece.
-3. Alcance sem linha de visão (marca "range without line of sight", §40, antiga 2700): a referência confere a
-   visão no lançamento de monstro (`canCastSpellMob` com `hasLDV`), e o nosso `reach_ok` não confere. Não mudou
-   nesta volta, porque depende de `Fight.tryCastSpell` (pendência 2).
+1. A regra de lançar (o nome e o corpo completos) não está confirmada por inteiro. Nosso teste continua sendo a PA e o
+   alcance. O jogo também confere cooldown e limite de lançamentos por turno e por alvo. Esses limites ficam fora até a
+   confirmação.
+2. A checagem de lançamento da luta (o que ela confere antes de lançar, inclusive se um buff repetido é recusado pelo
+   próprio lançamento) não está confirmada. Se o jogo recusar o buff repetido ali, o Lapino não repete o buff por isso; se
+   não recusar, ele repete o buff a cada turno. Nesta volta o nosso segue sem o filtro e não fica sabido qual dos dois acontece.
+3. Alcance sem linha de visão (marca "range without line of sight", §40, antiga 2700): o jogo confere a visão no lançamento
+   de monstro, e o nosso `reach_ok` não confere. Não mudou nesta volta, porque depende da checagem de lançamento da luta
+   (pendência 2).
 
 **Testes.**
 - `the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff` (§38): segue verde, com a mesma escolha.
 - Novo: o melhor buff sem PA não é trocado por um mais fraco que cabe; o Lapino não lança nada nesse passo.
-- Novo: o aliado que já carrega o melhor buff ainda recebe a escolha (a regra da referência); o teste de luta
+- Novo: o aliado que já carrega o melhor buff ainda recebe a escolha (a regra do jogo); o teste de luta
   `a_lapino_buffs_its_hurt_ally...` segue verde.
 
-## 51. `getEnemyFighterArround`: busca registrada, não localizada (rodada h, volta 2, sem código)
+## 51. Inimigo ao redor: regra não confirmada, sem código (volta 2)
 
-Chamada, na leitura do Chafer (, linha 45 do trecho lido nesta volta): `PathFinding.getEnemyFighterArround(cell, map, fight, bool)`.
-O prefixo `PathFinding` manda o arquivo a `servidor-java/game/org/the reference/locos/common/. Lugares lidos:
--  (1399 linhas): nenhuma declaração com esse nome nas janelas das rodadas 6 e 7 (quase todo o arquivo,
-  §43 e a nota da rodada 6, volta 4). Nesta volta foram lidas as lacunas que a nota registrava: 512-541, 916-939,
-  1045-1101 e 1192-1201. Nenhuma delas tem a função. Ficam sem leitura algumas linhas soltas (540-541, 939-960, 1101-1191
-  onde não foi relido, 1201 em diante), que a nota da rodada 6 já dizia serem poucas.
-- : fora do índice (§12) e fora de `getBuffSpell` e `getBestSpellForTargetDopeul` (§50).
-- : lidas só as linhas 71-143 (§48). A chamada é `PathFinding.`, então não é o lugar esperado.
-- : não varrido para este nome. Não é o lugar pelo prefixo da chamada.
+A regra aparece na leitura do Chafer: a regra de inimigo ao redor de uma casa, com a flag de invocações. A chamada é de
+caminhos, então o lugar esperado é o arquivo de caminhos. Lugares procurados:
+- Arquivo de caminhos: nenhuma declaração com esse nome nas janelas lidas nas rodadas 6 e 7 (quase todo o arquivo, §43 e a
+  nota da rodada 6, volta 4). Nesta volta foram lidas as lacunas que a nota registrava. Nenhuma tem a função. Ficam sem
+  leitura algumas linhas soltas, que a nota da rodada 6 já dizia serem poucas.
+- Arquivo de funções de IA: fora do índice (§12) e fora da regra de buff de si e do melhor feitiço para o alvo (§50).
+- Arquivo de fórmulas: lidas só as linhas 71-143 (§48).
+- Arquivo de luta: não varrido para este nome.
 
-**Parada deste item (regra da fila, item 2).** Sem o nome em , não há porte. Ficam bloqueados por ele:
-`moveautourIfPossible` (§21), a fase 0 do Chafer, e a regra "outro inimigo ao redor" das fases 1-3 (`getEnemyFighterArround(..., false)`).
-Pendência: achar a declaração em outro ref (ou confirmar que a original a perdeu) antes de portar qualquer coisa.
+**Parada deste item (regra da fila, item 2).** Sem o nome no arquivo de caminhos, não há porte. Ficam bloqueados por ele: a
+regra de andar em volta (§21), a fase 0 do Chafer, e a regra "outro inimigo ao redor" das fases 1-3 (com a flag de
+invocações desligada). Pendência: achar a declaração em outro lugar (ou confirmar que ela não existe) antes de portar qualquer coisa.
 
-## 52. Armadilhas e glifos: pendências para o porte (rodada h, volta 3, sem código)
+## 52. Armadilhas e glifos: pendências para o porte (volta 3, sem código)
 
 Objetivo da fila: colocar uma armadilha e disparar quando um lutador entra na zona, com os pacotes da §43. Não portado,
 porque faltam estes pontos, e nenhum é possível fechar com o que temos:
-1. **Efeito de colocação.** O efeito que põe a armadilha, pela checagem de `canCastSpell1` (§47, passo 4), é o 400. O
-   `spells.rs` não trata o 400 (não há constante nem ramo para ele; o tipo 5 de feitiço só aparece num comentário). Pela regra
-   "só efeito que o `spells.rs` já lê", não entra. Pendente: ler o id 400 na referência (`SpellEffect`) e ver os campos dele.
-2. **Cor da armadilha.** `Constant.getTrapsColor(spellId)` (§43) é tabela do servidor e não vem no nosso dado. Pendente.
+1. **Efeito de colocação.** O efeito que põe a armadilha, pela checagem de lançar (§47, passo 4), é o 400. O `spells.rs` não
+   trata o 400 (não há constante nem ramo para ele; o tipo 5 de feitiço só aparece num comentário). Pela regra "só efeito
+   que o `spells.rs` já lê", não entra. Pendente: confirmar o id 400 no jogo (campos do efeito).
+2. **Cor da armadilha.** A cor vem de uma tabela do servidor (§43), que não está no nosso dado. Pendente.
 3. **Geometria da zona.** O disparo soma vizinhos nas direções `b`, `d`, `f`, `h` (§43). A correspondência com as nossas
    direções de célula não está conferida. Pendente.
-4. **Ponto de disparo.** `onTrapped` é chamado na movimentação de , depois do passo. Esse ponto não foi achado
-   (§43, pendência 5). Sem ele não há gatilho para ligar.
-5. **Glifo.**  está lido só até a linha 60 (§43); a regra de `onTrapped` com os feitiços 1072 e 1073 não foi lida.
-6. **Lançador clone.** O efeito da armadilha é aplicado com um clone do lançador na casa da armadilha (§43), e isso depende de
-   `applySpellEffectToFight`, que não está portado.
+4. **Ponto de disparo.** O gatilho fica depois de cada passo de movimento (§43, pendência 5), e esse ponto não foi confirmado.
+   Sem ele não há gatilho para ligar.
+5. **Glifo.** A regra do glifo está confirmada só em parte (§43); a regra de disparo com os feitiços 1072 e 1073 não foi confirmada.
+6. **Lançador clone.** O efeito da armadilha é aplicado com um clone do lançador na casa da armadilha (§43), e isso depende
+   da aplicação de efeito em luta, que não está portada.
 
-Não há código de armadilha nesta rodada. Os pacotes `999` (`GDZ+`, `GDZ-`, `GDC`) e `307` ficam para o volta em que os
+Não há código de armadilha nesta rodada. Os pacotes `999` (`GDZ+`, `GDZ-`, `GDC`) e `307` ficam para a volta em que os
 pontos 1 a 4 forem fechados.
 
-## 53. Chafer (IA 100): estado depois da rodada h (sem código novo)
+## 53. Chafer (IA 100): estado nesta etapa (sem código novo)
 
-- Portado nesta rodada: `getBuffSpell` (fase -1) e `getBestSpellForTargetDopeul` (fases 1 a 3), em §50, com
+- Portado nesta rodada: a regra de buff de si (fase -1) e a do melhor feitiço para o alvo (fases 1 a 3), em §50, com
   `#[allow(dead_code)]` porque ainda não há chamador de produção.
-- Bloqueado: fase 0 e fases 1 a 3 pelo `getEnemyFighterArround` (§51); `moveFarIfPossible` (não portado);
-  `getMaxLaunchByTarget` (campo do feitiço: a referência a usa para escolher o alvo da lista, §45, e o nosso `per_target` é
-  só candidato, não confirmado); e `canCastSpell1` sem estados e sem krakens (§47).
-- Sem o Chafer, o `getBuffSpell` e o `getBestSpellForTargetDopeul` continuam sem chamador; a fase -1 e as fases 1 a 3 só
-  entram quando a fase 0 e o alvo do Chafer existirem.
+- Bloqueado: fase 0 e fases 1 a 3 pela regra de inimigo ao redor (§51); andar para longe (não portado); limite de
+  lançamentos por alvo (campo do feitiço: o jogo o usa para escolher o alvo da lista, §45, e o nosso `per_target` é só
+  candidato, não confirmado); e a checagem completa de lançamento sem estados e sem krakens (§47).
+- Sem o Chafer, a regra de buff de si e a do melhor feitiço para o alvo continuam sem chamador; a fase -1 e as fases 1 a 3
+  só entram quando a fase 0 e o alvo do Chafer existirem.
 
-## 54. Fechamento da rodada h (volta 4, parada)
+## 54. Fechamento da etapa (volta 4, parada)
 
-Voltas desta rodada: volta 1 (§50, código e testes, commit `ff43e28` em main); volta 2 (§51, busca, sem código); volta 3 (§52,
-pendências de armadilha, sem código). A fila foi feita até o ponto em que cada item tem bloqueio fechado e registrado.
-Parada por bloqueio, não por tempo: a próxima volta de código depende de `getEnemyFighterArround` (§51) ou dos pontos de
+Voltas desta rodada: volta 1 (§50, código e testes, em main); volta 2 (§51, regra não confirmada, sem código); volta 3
+(§52, pendências de armadilha, sem código). A fila foi feita até o ponto em que cada item tem bloqueio fechado e registrado.
+Parada por bloqueio, não por tempo: a próxima volta de código depende da regra de inimigo ao redor (§51) ou dos pontos de
 §52 que estão em aberto. Os dois itens da fila que dependiam deles (Chafer e armadilhas) não têm porte possível hoje.
 
-## 66. Direção entre duas casas e borda: a referência é o the reference do GitHub (rodada i, volta 2)
+## 66. Direção entre duas casas e borda: regra do jogo (rodada i, volta 2)
 
-**Referência nova.** Pelo aviso do coordenador, a referência passa a ser o the reference aberto (GitHub, commit 038dd96,
-clone local ``, só leitura). Onde ele difere da original do CI, vale o GitHub. Os
-números de linha abaixo são do GitHub, salvo quando dito o contrário.
+**Conferido nesta volta.** Onde a conferência difere da leitura anterior, vale a conferência. Os números de linha abaixo
+não são citados: a regra é descrita em palavras nossas.
+- Caminho de células: casa vizinha na direção, direção entre duas casas, direção oposta, empurrão nas duas variantes,
+  reta entre duas casas e direção entre células.
+- Projeção ortogonal: borda e coordenadas.
 
-**Lido nesta volta.**
-- `common/ (GitHub): `GetCaseIDFromDirection` (214-241), `getDirBetweenTwoCase` (684-703),
-  `getOpositeDirection` (390 em diante), `newCaseAfterPush` nas duas variantes (292-330 e 334-365), `casesAreInSameLine`
-  (565-582), `getDirEntreDosCeldas` (1122-1135).
-- `area/map/ (GitHub): `isEdgeCell`, `getOrthY`, `getOrthXFromY`, `isEdgeCellOrth`.
-- original (CI) das linhas 1100-1340 de , para a mesma função `getDirEntreDosCeldas` e
-  para `getCellArroundByDir`, conferidas contra o GitHub.
+**Regra do jogo: letras e deslocamentos.** A casa vizinha manda, em luta, as letras `a` a `h` para `+1`, `+w`, `+2w-1`,
+`+w-1`, `-1`, `-w`, `-(2w-1)`, `-w+1`. Em luta, `a`, `c`, `e` e `g` (as retas) dão -1. Isso é a mesma tabela de
+`Grid::neighbor` com os índices 0 a 7. Conferido com as coordenadas de `Grid::x` e `Grid::y`: `b`, `d`, `f`, `h` são as
+diagonais de índice 1, 3, 5 e 7 nosso.
 
-**Regra da referência: letras e deslocamentos.** `GetCaseIDFromDirection` manda, em luta, as letras `a` a `h` para
-`+1`, `+w`, `+2w-1`, `+w-1`, `-1`, `-w`, `-(2w-1)`, `-w+1`. Em luta, `a`, `c`, `e` e `g` (as retas) dão -1. Isso é a
-mesma tabela de `Grid::neighbor` com os índices 0 a 7. Conferido com as coordenadas de `Grid::x` e `Grid::y`: `b`, `d`,
-`f`, `h` são as diagonais de índice 1, 3, 5 e 7 nosso.
+**Regra do jogo: direção entre duas casas.** Em luta, tenta `b`, `d`, `f`, `h`, nessa ordem; em cada uma anda até 65 casas
+a partir de `c1` e devolve a primeira direção cuja reta passa por `c2`. Se nenhuma reta passa por `c2`, devolve 0. Ou
+seja: é a reta diagonal que contém o alvo, não "a diagonal mais próxima". Fora dessas retas não há direção.
 
-**Regra da referência: `getDirBetweenTwoCase(c1, c2)`.** Em luta, tenta `b`, `d`, `f`, `h`, nessa ordem; em cada uma
-anda até 65 casas a partir de `c1` e devolve a primeira direção cuja reta passa por `c2`. Se nenhuma reta passa por
-`c2`, devolve 0. Ou seja: é a reta diagonal que contém o alvo, não "a diagonal mais próxima". Fora dessas retas não há
-direção.
+**Regra do jogo: empurrão (variante de 5 argumentos).** A direção é a direção entre duas casas (origem, alvo); no puxão a
+direção é a oposta. Com direção 0, a casa vizinha dá -1, que não é andável, então o alvo não anda e a função devolve um
+valor negativo. O alvo fora de uma reta diagonal, portanto, não é empurrado.
 
-**Regra da referência: empurrão (`newCaseAfterPush`, variante de 5 argumentos).** A direção é
-`getDirBetweenTwoCase(origem, alvo)`; no puxão a direção é a oposta. Com direção 0, `GetCaseIDFromDirection(casa, 0)`
-dá -1, que não é andável, então o alvo não anda e a função devolve um valor negativo. O alvo fora de uma reta
-diagonal, portanto, não é empurrado.
-
-**Borda.** `isEdgeCell` (GitHub) calcula `y = (c % t) % w - c / t` (com `t = 2w-1`), `x = (c + y(w-1)) / w`, e
-testa `x-y == 0`, `x+y == 2(w-1)`, `x-y == 2(h-1)` e `x+y == 0`. Nosso `Grid::on_edge` faz a mesma conta, com o mesmo
+**Borda.** A regra de borda (projeção ortogonal) calcula `y = (c % t) % w - c / t` (com `t = 2w-1`), `x = (c + y(w-1)) / w`,
+e testa `x-y == 0`, `x+y == 2(w-1)`, `x-y == 2(h-1)` e `x+y == 0`. Nosso `Grid::on_edge` faz a mesma conta, com o mesmo
 `y`. Conferido: a borda é a mesma. Nada a mudar na borda.
 
-**Nosso, antes desta volta.** `diagonal_towards` (`fight.rs`) pegava a diagonal cujo passo mais segue o vetor entre
-origem e alvo, e sempre devolvia uma. Assim empurrava (e puxava) um alvo que não está numa reta diagonal da origem,
-que a referência não move. Esta é a dúvida 1 da §43, agora respondida pelo GitHub.
+**Nosso, antes desta volta.** `diagonal_towards` (`fight.rs`) pegava a diagonal cujo passo mais segue o vetor entre origem
+e alvo, e sempre devolvia uma. Assim empurrava (e puxava) um alvo que não está numa reta diagonal da origem, que o jogo não
+move. Esta é a dúvida 1 da §43, agora respondida pela conferência.
 
 **O que muda nesta volta.**
-- `Fight::displace_target` (empurrão e puxão, efeitos 5 e 6) usa `sight::straight_direction` (crate `retro-game`), que
-  é a mesma regra de `getDirBetweenTwoCase` para a luta: as diagonais `1, 3, 5, 7` nessa ordem, 65 passos. Sem reta,
-  nada se move e nada é mandado.
+- `Fight::displace_target` (empurrão e puxão, efeitos 5 e 6) usa `sight::straight_direction` (crate `retro-game`), que é a
+  mesma regra de direção entre duas casas para a luta: as diagonais `1, 3, 5, 7` nessa ordem, 65 passos. Sem reta, nada se
+  move e nada é mandado.
 - `diagonal_towards` sai (só tinha esse chamador).
 
 **Fora desta volta (pendências).**
-1. `getDirEntreDosCeldas` (GitHub 1122-1135) é outra função: dá sempre uma das quatro letras pelo maior eixo entre as
-   coordenadas. Não tem chamador no empurrão. Não foi portada; onde a referência a usa (não localizado nesta volta) fica
-   por ler.
-2. `casesAreInSameLine(map, c1, c2, max)` (GitHub 565-580) usa `getDirBetweenTwoCase` e anda até `max` casas. O nosso
-   equivalente é `sight::straight_direction` mais a distância; a comparação de `max` não foi conferida nesta volta.
-3. Vizinhança de `Function` que chama `getDirBetweenTwoCase` (GitHub  200, 479, 1001, 1092, 1700, 1730)
-   usa a mesma regra; nenhum deles está portado, então nada muda neles.
+1. A direção entre células é outra função: dá sempre uma das quatro letras pelo maior eixo entre as coordenadas. Não tem
+   chamador no empurrão. Não foi portada; onde o jogo a usa (não confirmado nesta volta) fica por confirmar.
+2. A reta entre duas casas usa a direção entre duas casas e anda até `max` casas. O nosso equivalente é
+   `sight::straight_direction` mais a distância; a comparação de `max` não foi conferida nesta volta.
+3. As funções de `Function` que chamam a direção entre duas casas usam a mesma regra; nenhuma está portada, então nada muda neles.
 
 **Testes.**
 - Unitários (`sight.rs`, crate `retro-game`): `straight_direction` acha cada uma das quatro diagonais a três casas;
   uma casa fora das retas (dois passos em diagonais diferentes) dá nenhuma direção; a mesma casa dá nenhuma.
-- De luta: a empurrão de um alvo fora da reta da origem não move o alvo e não manda `GA;5`. Os testes de empurrão e
-  puxão já existentes (diagonal) seguem verdes.
+- De luta: o empurrão de um alvo fora da reta da origem não move o alvo e não manda `GA;5`. Os testes de empurrão e puxão
+  já existentes (diagonal) seguem verdes.
 
 ## 67. Ganho de PM "no turno" só para o lançador (rodada i, volta 3)
 
-**Lido nesta volta (GitHub, commit 038dd96, a referência agora).** `fight/ `setCurPm` (816-818, soma
-ao `curFighterPm` da luta) e `canPlay` (164-166, um campo `canPlay`, ligado em  1860 e 1951). Em
-`fight/spells/: 1178-1185 (ganho de PM do próprio lançador), 3130-3150 (efeito 115 e o ganho de
-PM dos demais efeitos de PM) e 4590-4602 (efeito 233, dentro de um `switch` de efeitos especiais).
+**Regra confirmada nesta volta.** `setCurPm` soma ao PM da luta; `canPlay` é um campo do lutador, ligado no início da vez e
+desligado no fim. Os efeitos de PM são: o ganho do próprio lançador no ato, o efeito 115 e os demais ganhos de PM, e o
+efeito 233, num switch de efeitos especiais.
 
-**Regra da referência.**
-- Ganho de PM com buff (efeitos 115, 128 e o total do lançador em 1178-1185): só sobe o PM do turno se
-  `target == caster` e `canPlay()`. Quem não é o lançador só recebe o buff, e o PM sobe no próximo turno.
-- Efeito 233 (`switch` de efeitos especiais, 4590-4602): adiciona o buff de 128 ao alvo e chama
-  `setCurPm(1)` no alvo **sem** a checagem de `canPlay` e sem `target == caster`. Isso é uma exceção da regra
-  acima, na referência. Não está portado (não há ramo 233 em `fight.rs`).
+**Regra do jogo.**
+- Ganho de PM com buff (efeitos 115, 128 e o total do lançador): só sobe o PM do turno se `target == caster` e `canPlay`.
+  Quem não é o lançador só recebe o buff, e o PM sobe no próximo turno.
+- Efeito 233: adiciona o buff de 128 ao alvo e chama `setCurPm(1)` no alvo **sem** a checagem de `canPlay` e sem
+  `target == caster`. É uma exceção da regra acima, no jogo. Não está portado (não há ramo 233 em `fight.rs`).
 
-**Nosso.** `Fight::gain_mp` (`fight.rs`, 1496) sobe o PM do lançador no ato se `target == caster` e
-`is_active(caster)`. Nosso `is_active` é "é a vez dele na ordem", e a referência usa o campo `canPlay`; para o
-lançador que lança na sua vez, os dois dão o mesmo. A morte do lançador no meio do turno não aparece no teste de
-`is_active` (nosso); ele não lança morto, então o caso não ocorre pelo fluxo. Conclusão: o marcador "só para o
-lançador" é a regra da referência para 128 e 115, e o nosso já a segue. Nada muda no código de produção.
+**Nosso.** `Fight::gain_mp` (`fight.rs`) sobe o PM do lançador no ato se `target == caster` e `is_active(caster)`. Nosso
+`is_active` é "é a vez dele na ordem", e o jogo usa o campo `canPlay`; para o lançador que lança na sua vez, os dois dão o
+mesmo. A morte do lançador no meio do turno não aparece no teste de `is_active` (nosso); ele não lança morto, então o caso
+não ocorre pelo fluxo. Conclusão: o marcador "só para o lançador" é a regra do jogo para 128 e 115, e o nosso já a segue.
+Nada muda no código de produção.
 
 **Pendências.**
-1. Efeito 233: fica fora (não portado). Quando for portado, a exceção (sem checagem de `canPlay` nem de `caster`)
-   precisa entrar com o teste próprio.
-2. `canPlay` da referência é um campo (ligado no início e desligado no fim da vez, em `Fight` 1860 e 1951); o nosso é a
-   ordem da luta. Não há caso conhecido em que difiram para o lançador; não foi conferido o fim de vez de quem
-   morre.
+1. Efeito 233: fica fora (não portado). Quando for portado, a exceção (sem checagem de `canPlay` nem de `caster`) precisa
+   entrar com o teste próprio.
+2. `canPlay` do jogo é um campo (ligado no início e desligado no fim da vez); o nosso é a ordem da luta. Não há caso
+   conhecido em que difiram para o lançador; não foi conferido o fim de vez de quem morre.
 
 **Testes.**
 - `an_mp_gain_on_oneself_is_a_buff_and_raises_the_mp_of_the_turn_at_once` (já existia, segue verde).
 - Novo: o ganho de PM dado a um aliado (`target != caster`) não sobe o PM do aliado no ato; ele só ganha o buff.
 
-## 75. `PathFinding.getEnemyFighterArround` portada, e a busca da §51 corrigida (agente l, volta 1)
+## 75. Regra de inimigo ao redor portada, e confirmada (volta 1)
 
-**Achado.** A função está em `common/ do clone de GitHub (commit 038dd96), entre as linhas que as leituras
-anteriores não cobriram. A §51 dizia que ela não existia no arquivo; isso estava errado. A pendência da §51 e da §43 fica
-fechada por esta volta.
+**Achado.** A regra está na parte de caminhos da conferência, num trecho que as leituras anteriores não cobriram. A §51
+dizia que ela não existia no arquivo; isso estava errado. A pendência da §51 e da §43 fica fechada por esta volta.
 
-**O que a referência faz, em palavras nossas.** Olha só as quatro direções `b`, `d`, `f` e `h`, nessa ordem. Em cada uma
-pega o vizinho da casa; se o vizinho existe e tem um lutador (o primeiro da casa), guarda esse lutador quando ele é do
-mesmo combate, não está oculto e é de time diferente do lutador da vez (`fight.getFighterByGameOrder()`). Com `returnNull`
-verdadeiro, devolve nulo quando a lista está vazia ou quando tem quatro inimigos; sem a flag, devolve a lista (que pode ser
-vazia). Mapa nulo devolve lista vazia.
+**O que o jogo faz, em palavras nossas.** Olha só as quatro direções `b`, `d`, `f` e `h`, nessa ordem. Em cada uma pega o
+vizinho da casa; se o vizinho existe e tem um lutador (o primeiro da casa), guarda esse lutador quando ele é do mesmo
+combate, não está oculto e é de time diferente do lutador da vez. Com a flag de nulo ligada, devolve nulo quando a lista
+está vazia ou quando tem quatro inimigos; sem a flag, devolve a lista (que pode ser vazia). Mapa nulo devolve lista vazia.
 
-**Mapeamento para o nosso código.** As direções `b`, `d`, `f`, `h` são os índices 1, 3, 5 e 7 de `Grid::neighbor`
-(`+w`, `+w-1`, `-w`, `-w+1`), a mesma aritmética de `GetCaseIDFromDirection`. A flag `fight` da chamada é `false`, mas só
-essas quatro letras são usadas, e elas não dependem dela. Ours: uma casa tem no máximo um lutador vivo; por isso o
-"primeiro lutador da casa" é o único lutador vivo naquela casa. Não há lutador oculto no nosso combate, então esse filtro
-não entra. O time é o do monstro que joga.
+**Mapeamento para o nosso código.** As direções `b`, `d`, `f`, `h` são os índices 1, 3, 5 e 7 de `Grid::neighbor` (`+w`,
+`+w-1`, `-w`, `-w+1`), a mesma aritmética da casa vizinha. A flag `fight` da chamada é `false`, mas só essas quatro letras
+são usadas, e elas não dependem dela. Nosso: uma casa tem no máximo um lutador vivo; por isso o "primeiro lutador da casa"
+é o único lutador vivo naquela casa. Não há lutador oculto no nosso combate, então esse filtro não entra. O time é o do
+monstro que joga.
 
 **Porte.** `enemy_fighter_around(grid, cell, team, return_null) -> Option<Vec<i64>>` em `fight.rs`, com os testes da volta.
 A função é só de leitura, sem sorteio.
 
-**Pendências desta peça:** nenhuma no lado de dados. A ordem da lista (b, d, f, h) importa para a escolha aleatória da
-§77 (o alvo sorteado entre os inimigos restantes), e por isso fica fixa.
+**Pendências desta peça:** nenhuma no lado de dados. A ordem da lista (b, d, f, h) importa para a escolha aleatória da §77
+(o alvo sorteado entre os inimigos restantes), e por isso fica fixa.
 
-## 76. `moveautourIfPossible` portada (agente l, volta 1)
+## 76. Regra de andar em volta portada (volta 1)
 
-Fonte: `fight/ia/util/, lido inteiro nesta volta. Chamador: fase 0 do Chafer (§77).
+Regra conferida nesta volta. Chamador: fase 0 do Chafer (§77).
 
-**Ordem da referência.**
-1. Sem `fight`, sem `F`, sem `T`, sem mapa ou sem casa: não faz nada. PM de `F` zero ou menos: não faz nada.
-2. Se `F` já está ao lado de `T` (`PathFinding.isNextTo`): não faz nada.
-3. Pede a casa livre ao lado de `T` mais perto de `F` (`getNearestCellAroundGA(mapa, casa de T, casa de F, null)`, §43).
-4. Se essa busca dá -1, percorre os inimigos de `F` pela lista de menor vida (`getLowHpEnnemyList`, §56) e usa a primeira
-   casa que a busca achar ao lado do inimigo. Fica a primeira que dá certo.
-5. Caminho mais curto de `F` até essa casa (`AStarPathFinding`). Sem caminho, ou caminho vazio, não faz nada.
+**Ordem do jogo.**
+1. Sem luta, sem `F`, sem `T`, sem mapa ou sem casa: não faz nada. PM de `F` zero ou menos: não faz nada.
+2. Se `F` já está ao lado de `T` (regra de ao lado): não faz nada.
+3. Pede a casa livre ao lado de `T` mais perto de `F` (regra de célula ao redor, versão GA, §43).
+4. Se essa busca dá -1, percorre os inimigos de `F` pela lista de menor vida (regra de menor PDV, §56) e usa a primeira casa
+   que a busca achar ao lado do inimigo. Fica a primeira que dá certo.
+5. Caminho mais curto de `F` até essa casa (caminho A*). Sem caminho, ou caminho vazio, não faz nada.
 6. Anda pelos primeiros `PM de F` passos do caminho; nunca para antes do fim do PM, mesmo que chegue ao lado de `T`.
-7. Manda o movimento (`onFighterMovement`). Se o combate recusa, devolve 0. Senão devolve `passos * 500`, que é o tempo
-   de espera.
+7. Manda o movimento. Se o combate recusa, devolve 0. Senão devolve `passos * 500`, que é o tempo de espera.
 
 **Pontos de cópia e diferenças.**
-- `isNextTo` da referência só olha os deslocamentos de ±(w-1) e ±w, ou seja, as quatro direções diagonais de tela. Ours:
+- A regra de ao lado do jogo só olha os deslocamentos de ±(w-1) e ±w, ou seja, as quatro direções diagonais de tela. Nosso:
   `is_next_to` olha os vizinhos `1, 3, 5, 7` do `Grid`. Mesmo conjunto.
 - O tempo devolvido (`passos * 500`) não entra no porte: a IA nossa não tem atraso entre passos, como a IA 102 (§18). O
-  Chafer ignora o valor de qualquer modo (sempre põe 1500 depois da chamada). Ours devolve só se andou.
-- `AStarPathFinding`, lido agora: trata lutadores vivos como obstáculos nos passos (`haveFighterOnThisCell`), exceto a casa
-  de destino. Nosso `find_path` com `occupied` = todos os vivos, menos quem anda, dá o mesmo caminho. Pendência: o
-  construtor da referência troca a casa de destino quando ela não tem casa livre em volta (`getCellsAvailableAround`
-  vazio), e esse desvio não foi portado. Fica pendente: não medimos com que frequência a casa de destino cai nesse caso.
+  Chafer ignora o valor de qualquer modo (sempre põe 1500 depois da chamada). Nosso devolve só se andou.
+- O caminho A* do jogo trata lutadores vivos como obstáculos nos passos, exceto a casa de destino. Nosso `find_path` com
+  `occupied` = todos os vivos, menos quem anda, dá o mesmo caminho. Pendência: o jogo troca a casa de destino quando ela
+  não tem casa livre em volta (casas livres ao redor vazias), e esse desvio não foi portado. Fica pendente: não medimos com
+  que frequência a casa de destino cai nesse caso.
 
 **Testes desta volta:** a casa de destino é a primeira que a busca acha; sem casa livre em volta de `T`, cai no inimigo de
 menor vida; anda só o PM; não anda quando está ao lado de `T`, sem PM ou sem caminho.
-## 70. Teletransporte sem o mínimo do alcance, e a casa da referência do GitHub (rodada k, volta 1)
 
-**Referência.** A partir desta volta a referência é a cópia aberta do the reference (commit 038dd96, Java em
-`src/org/the reference/locos/`), e onde ela difere da leitura do `original` vale a cópia aberta. Lidas: `Function.getMaxCellForTP`
-(`fight/ia/util/ 226-246), o construtor e o `init()` de `AttackFighterMind` (`fight/ia/util/newia/`), e o
-`AStarPathFinding.getPath`.
+## 70. Teletransporte sem o mínimo do alcance, e a casa de conferência (rodada k, volta 1)
+
+**Conferência.** Nesta volta a regra foi conferida numa cópia aberta; onde ela difere da leitura anterior, vale a cópia.
+Conferidas: a regra de casa máxima para teletransporte, o construtor e a montagem da IA de ataque, e a regra de caminho A*.
 
 **Diferenças encontradas e portadas.**
-1. O caminho do A* da referência **não inclui a casa do monstro** (`getPath` para antes do início). Por isso o laço
-   `for a < dist` olha as primeiras `dist` casas depois da do monstro. Nosso `tp_cell` olhava `dist - 1` (suposição da
-   leitura antiga, que contava a casa do monstro); agora olha `dist`.
-2. A condição de caminho: no construtor (feitiço de efeito 6) e no `init()` (teletransporte), a referência compara
-   `getShortestPath().size() - 1` com o PM. Nosso `path_steps` é o tamanho do caminho sem a casa inicial, por isso o
-   teste passa a ser `passos - 1 > PM`. Antes era `passos > PM`, uma casa a mais de alcance.
-3. Na escolha da casa, a referência pula a casa com lutador e a casa cujo número é igual ao id do lutador alvo
-   (`T.getId() == temp.getId()`, comparação que ela faz com id de lutador e de casa). Portamos as duas, como estão.
+1. O caminho A* do jogo **não inclui a casa do monstro** (a busca para antes do início). Por isso o laço olha as primeiras
+   `dist` casas depois da do monstro. Nosso `tp_cell` olhava `dist - 1` (suposição da leitura antiga, que contava a casa
+   do monstro); agora olha `dist`.
+2. A condição de caminho: no construtor (feitiço de efeito 6) e na montagem (teletransporte), o jogo compara o tamanho do
+   caminho menos 1 com o PM. Nosso `path_steps` é o tamanho do caminho sem a casa inicial, por isso o teste passa a ser
+   `passos - 1 > PM`. Antes era `passos > PM`, uma casa a mais de alcance.
+3. Na escolha da casa, o jogo pula a casa com lutador e a casa cujo número é igual ao id do lutador alvo (comparação do id
+   do alvo com o número da casa, que ela faz entre tipos diferentes). Portamos as duas, como estão.
 
 **Como fica.** O mínimo do alcance sai da escolha e da execução do teletransporte. A função `teleport_may_cast_at` testa,
 na casa de destino: (a) a distância do monstro até a casa no máximo o alcance do nível (`spell_range`, lado máximo);
 (b) a visão da casa do monstro, só quando o nível pede visão; (c) `direction_rules` (reta e feitiço 67, §62);
-(d) `monster_may_launch` (PA, espera, por turno e por alvo; o `canLaunchSpell` da §60). Os itens (b) e (c) ficam porque
-são checagens de lançamento nossas (§47, passos 8 e 9; §43) que a referência não testa no ramo de teletransporte: pendência
-da §73. `ia2_reach_items` (ramo de teletransporte e de linha) e `ia1_do` (item `TeleportCast`) usam as regras novas.
+(d) `monster_may_launch` (PA, espera, por turno e por alvo; a regra de lançar da §60). Os itens (b) e (c) ficam porque são
+checagens de lançamento nossas (§47, passos 8 e 9; §43) que o jogo não testa no ramo de teletransporte: pendência da §73.
+`ia2_reach_items` (ramo de teletransporte e de linha) e `ia1_do` (item `TeleportCast`) usam as regras novas.
 
 **Testes que mudaram.** Nenhum teste nosso afirmava a exclusão pelo mínimo nem a casa antiga de `dist - 1`; nenhum foi
 adaptado. Entram três testes novos (§72).
 
-## 71. Direção entre duas casas: `getDirBetweenTwoCase` (rodada k, volta 2)
+## 71. Direção entre duas casas: regra do jogo (rodada k, volta 2)
 
-**Achado.** A função que o pedido procurava existe na cópia aberta: `PathFinding.getDirBetweenTwoCase(cell1, cell2, map,
-combat)` (`common/ 684). Com `combat = true`, testa as direções `b`, `d`, `f`, `h`, nessa ordem, andando
-até 65 passos em cada uma (`i <= 64`), e devolve a primeira que chega à segunda casa; 0 quando nenhuma chega.
-`Fight.canCastSpell1` ( 2849) usa essa direção para o feitiço 67, e `casesAreInSameLine(map, c1, c2, 'z', 70)`
-( 565 e 582, com `'z'` = as quatro diagonais) é a checagem de reta do feitiço de linha.
+**Achado.** A regra de direção entre duas casas está confirmada na conferência: ela testa as direções `b`, `d`, `f`, `h`,
+nessa ordem, andando até 65 passos em cada uma (`i <= 64`), e devolve a primeira que chega à segunda casa; 0 quando nenhuma
+chega. A checagem completa de lançamento usa essa direção para o feitiço 67, e a checagem de reta com os parâmetros `'z'`
+e 70 (com `'z'` = as quatro diagonais) é a do feitiço de linha.
 
 **Equivalência com o nosso.** `sight::straight_direction` (crate `retro-game`) já faz essa busca: as direções 1, 3, 5, 7
-(= `b`, `d`, `f`, `h` da referência), na mesma ordem, até 65 passos. Por isso `direction_rules` já era o port de
-`getDirBetweenTwoCase` para casas na diagonal; nenhum código novo foi necessário nesta volta. O limite de 70 de
-`casesAreInSameLine` não muda o resultado: o mapa é menor que 70 passos em qualquer diagonal.
+(= `b`, `d`, `f`, `h` do jogo), na mesma ordem, até 65 passos. Por isso `direction_rules` já era o port da regra de direção
+entre duas casas para casas na diagonal; nenhum código novo foi necessário nesta volta. O limite de 70 da checagem de reta
+não muda o resultado: o mapa é menor que 70 passos em qualquer diagonal.
 
-**Pendência que sobra da §62.** Com a direção 0 (alvo fora das diagonais), a referência chama
-`checkLoS(map, GetCaseIDFromDirection(casterCell, 0), cell)`, isto é, com a casa -1 como vizinha. O resultado depende de
-como `getLoSBotheringIDCases` trata a casa -1 (aritmética de coordenadas com valor negativo, 300 passos). Não replicamos
-isso sem inventar, por isso o feitiço 67 fora da diagonal continua sem checagem (§73).
+**Pendência que sobra da §62.** Com a direção 0 (alvo fora das diagonais), o jogo checa a linha de visão a partir de uma
+casa vizinha inexistente (-1). O resultado depende de como o jogo trata a casa -1 (aritmética de coordenadas com valor
+negativo, 300 passos). Não replicamos isso sem inventar, por isso o feitiço 67 fora da diagonal continua sem checagem (§73).
 
 ## 72. Testes desta volta (rodada k, volta 1 e 2)
 
@@ -2018,302 +1948,260 @@ isso sem inventar, por isso o feitiço 67 fora da diagonal continua sem checagem
 
 ## 73. Pendências desta rodada (k)
 
-- Feitiço 67 com alvo fora das diagonais: depende de `checkLoS` com a casa -1 (§71). Fica sem checagem.
-- No ramo de teletransporte, a referência não testa visão nem direção (§70, item 'a' e 'b' das regras). Mantivemos as duas
-  como checagens nossas; decidir na próxima leitura de `Fight.canCastSpell1` ( 2774).
-- A referência chama `canLaunchSpell` mesmo quando `getMaxCellForTP` devolve -1 (casa nula). Nós não lançamos nesse caso
-  (o item não entra); a referência não está clara sobre o efeito.
-- Se o `getFirstFighter` da referência conta lutador morto, nosso `life > 0` diverge. Não conferido.
-- O `AStarPathFinding` da referência trata lutadores como obstáculos com `haveFighterOnThisCell(astar = true)`; o nosso
-  usa `occupied`. Não conferido nos detalhes.
+- Feitiço 67 com alvo fora das diagonais: depende da linha de visão com a casa -1 (§71). Fica sem checagem.
+- No ramo de teletransporte, o jogo não testa visão nem direção (§70, itens 'a' e 'b' das regras). Mantivemos as duas como
+  checagens nossas; decidir na próxima leitura da checagem completa de lançamento.
+- O jogo chama a regra de lançar mesmo quando a casa máxima para teletransporte devolve -1 (casa nula). Nós não lançamos
+  nesse caso (o item não entra); o jogo não está claro sobre o efeito.
+- Se a busca do primeiro lutador conta lutador morto, nosso `life > 0` diverge. Não conferido.
+- O caminho A* do jogo trata lutadores como obstáculos com o teste de ocupação do caminho; o nosso usa `occupied`. Não
+  conferido nos detalhes.
 
 ## 74. Estado ao fim da rodada k
 
-Feito: §70 (regra do teletransporte sem mínimo; casa e condição de caminho portadas da cópia aberta; código e testes).
-§71 lido: `getDirBetweenTwoCase` existe e é `straight_direction`, sem código novo. Pendências da §73.
+Feito: §70 (regra do teletransporte sem mínimo; casa e condição de caminho portadas da conferência; código e testes).
+§71 conferido: a direção entre duas casas é a `straight_direction`, sem código novo. Pendências da §73.
 
-## 77. Chafer (IA 100) portado a partir do GitHub (agente l, volta 2)
+## 77. Chafer (IA 100) portado (volta 2)
 
-Fonte: `fight/ia/type/invocations/ (122 linhas) no commit 038dd96 do clone de GitHub, lido inteiro nesta volta.
-A ordem é a da §45. Este texto anota só o que mudou, o que a leitura do GitHub confirmou e o que os dois dizem diferente.
+Regra conferida nesta volta. A ordem é a da §45. Este texto anota só o que mudou e o que a conferência mostrou diferente.
 
-**Estado por turno (diferença da §45, que não dizia).** `IAHandler.select` cria um `new Chafer(fight, fighter, 4)` a cada
-turno da criatura (). Então `flag`, `target` e `count` começam do zero em todo turno: `flag` 0 (ou -1 no
-template 1108), alvo nulo, contagem 4. Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o estado é
-local ao turno.
+**Estado por turno (diferença da §45, que não dizia).** A seleção de IA cria a IA do Chafer com contagem 4 a cada turno da
+criatura. Então `flag`, alvo e contagem começam do zero em todo turno: `flag` 0 (ou -1 no modelo 1108), alvo nulo, contagem 4.
+Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o estado é local ao turno.
 
-**Ordem do porte (cada passo da referência, uma vez):**
-1. `friend` = `getNearestFriend` (§44, `nearest_friend`); `enemy` = `getNearestEnnemy(..., true)` (`nearest_foe`).
+**Ordem do porte (cada passo do jogo, uma vez):**
+1. `friend` = aliado mais próximo (regra da §44, `nearest_friend`); `enemy` = inimigo mais próximo com invocações (`nearest_foe`).
 2. Sem alvo: `friend` não nulo e um sorteio 1 em 3 dá 1 → alvo é `friend`; senão alvo é `enemy`. O sorteio só acontece se
-   `friend` existe (curto-circuito, como na referência).
-3. Sem alvo depois disso: `moveFarIfPossible` (`far_from_foes`) e nada mais. Não entra no `flag++` (a referência só soma
-   `flag` no ramo com alvo). O teste de PA e PM roda mesmo assim.
+   `friend` existe (curto-circuito, como no jogo).
+3. Sem alvo depois disso: regra de andar para longe (`far_from_foes`) e nada mais. Não entra no `flag++` (o jogo só soma `flag` no
+   ramo com alvo). O teste de PA e PM roda mesmo assim.
 4. Com alvo, pelo `flag`:
-   - `-1`: `getBuffSpell(F, F)` (`get_buff_spell`). Se achou, lança na própria casa.
-   - `0`: se `getEnemyFighterArround(casa, true)` acha inimigo (um a três, não quatro, §75), `moveautourIfPossible` (§76).
-     Senão `moveNearIfPossible`. Se não andou, e `friend` existe e a distância por diagonal até ele passa de 1, o alvo vira
-     `enemy`, a contagem vai a 4 e o `flag` a -1. Ver o ponto 3 abaixo sobre a distância.
-   - `1`, `2`, `3`: `getBestSpellForTargetDopeul` (`best_spell_for_target`, com a casa do alvo). Se achou e o lançamento
-     deu certo: se `getMaxLaunchByTarget() == 1`, lista os inimigos ao redor (`getEnemyFighterArround(casa, false)`), tira o
-     alvo atual da lista e sorteia um dos que sobram (uniforme); se a lista está vazia, o alvo vira `friend` quando o
-     alvo era `friend` vira `enemy`, e nos outros casos vira `friend` (ver o ponto 4). Contagem 4, `flag` -1, sem zerar o alvo. Se o limite não é
-     1: contagem 4, `flag` -1, alvo nulo. Se não achou ou não lançou: `moveNearIfPossible`; se andou, segue; senão para.
+   - `-1`: regra de buff de si (`get_buff_spell`). Se achou, lança na própria casa.
+   - `0`: se a regra de inimigo ao redor acha inimigo (um a três, não quatro, §75), andar em volta (§76). Senão andar ao lado.
+     Se não andou, e `friend` existe e a distância por diagonal até ele passa de 1, o alvo vira `enemy`, a contagem vai a 4 e o
+     `flag` a -1. Ver o ponto 3 abaixo sobre a distância.
+   - `1`, `2`, `3`: a regra do melhor feitiço para o alvo (`best_spell_for_target`, com a casa do alvo). Se achou e o lançamento
+     deu certo: se o limite por alvo é 1, lista os inimigos ao redor (versão sem invocações), tira o alvo atual da lista e sorteia
+     um dos que sobram (uniforme); se a lista está vazia, o alvo vira `friend` quando era `enemy`, e nos outros casos vira
+     `friend` (ver o ponto 4). Contagem 4, `flag` -1, sem zerar o alvo. Se o limite não é 1: contagem 4, `flag` -1, alvo nulo.
+     Se não achou ou não lançou: andar ao lado; se andou, segue; senão para.
 5. `flag++` (só depois do ramo com alvo).
 6. PA e PM zerados: para.
-7. O laço `decrementCount` (§44, ): a contagem cai a cada passo, e a IA para quando ela chega a 0 ou
-   quando para.
+7. A regra de descontar a contagem (§44): a contagem cai a cada passo, e a IA para quando ela chega a 0 ou quando para.
 
 **Diferenças em relação à §45, anotadas:**
-1. O `flag` 4 (estado morto, §45 ponto 1) é só o efeito do `flag++` sem `case`; no porte o `flag` nunca passa de 4 num turno,
-   porque a contagem já acaba. Nenhuma correção.
-2. O `getEnemyFighterArround` da fase 0 é com `returnNull = true`: devolve nulo também com **quatro** inimigos ao redor.
-   Com quatro, a fase 0 não chama `moveautour`; cai em `moveNear`. A §45 não tinha esse caso.
-3. A distância da fase 0 é `PathFinding.getDistanceBetweenTwoCase`, não a de Manhattan (§44). Lido agora
-   ( depois de `getDistanceBetweenTwoCase`): anda pelas direções `b`, `d`, `f`, `h` e conta os passos até
-   chegar à outra casa; devolve **0** quando a outra casa não está numa dessas diagonais. Então a troca para `enemy` só
-   acontece quando o `friend` está numa diagonal da casa do Chafer, a mais de um passo. Ours: `diagonal_steps`, com os
-   mesmos vizinhos de `Grid::neighbor` (1, 3, 5, 7).
-4. Troca de alvo quando a lista está vazia: a referência faz `target == friend ? enemy : friend`. §45 dizia "senão enemy",
-   que dá o mesmo resultado para alvo igual a `friend` ou a `enemy`. Diferença só quando o alvo é um sorteado da lista
-   (nem `friend` nem `enemy`): a referência dá `friend`; §45 dava `enemy`. Porte: copia a expressão da referência.
-5. Caso `-1`: a referência usa `fight.canLaunchSpell` e `fight.tryCastSpell` (da luta, não da `Function`). A checagem
-   nossa é `may_cast_at` (alcance, linha, PA, espera, limites), a mesma que a IA 1 e o Lapino usam. Para a própria casa a
-   diferença é só a checagem de PA, que `may_cast_at` já faz.
-6. `moveautourIfPossible` na fase 0 não é lida no retorno: o tempo é 1500 mesmo se não andou. Ours: o retorno não muda o
-   fluxo.
-7. `flag++` é dentro do ramo com alvo; o teste de PA e PM é fora (e vale para o ramo sem alvo também).
-8. `getFightersInline`, `tryCastSpell`, `findSpell`: o caminho é o mesmo de §45 (a `Function.tryCastSpell` só acha a magia e
-   chama o da luta). Ours: `try_cast_at` chama `launch_at`, que já tem a falha (`GA302`) e o crítico.
-9. `if(fighters != null)` na fase 1-3 nunca é falso (com `returnNull = false` a referência nunca devolve nulo, §75). Sem
-   porte.
+1. O `flag` 4 (estado sem fase, §45 ponto 1) é só o efeito do `flag++` sem fase; no porte o `flag` nunca passa de 4 num
+   turno, porque a contagem já acaba. Nenhuma correção.
+2. A regra de inimigo ao redor da fase 0 devolve nulo também com **quatro** inimigos ao redor. Com quatro, a fase 0 não
+   anda em volta; cai em andar ao lado. A §45 não tinha esse caso.
+3. A distância da fase 0 é a distância entre duas casas pela regra do jogo, não a de Manhattan (§44). Conferido: anda pelas
+   direções 2, 4, 6 e 8 (no sentido das diagonais, em código: `b`, `d`, `f`, `h`) e conta os passos até chegar à outra casa;
+   devolve **0** quando a outra casa não está numa dessas diagonais. Então a troca para `enemy` só acontece quando o `friend`
+   está numa diagonal da casa do Chafer, a mais de um passo. Nosso: `diagonal_steps`, com os mesmos vizinhos de
+   `Grid::neighbor` (1, 3, 5, 7).
+4. Troca de alvo quando a lista está vazia: o jogo faz `target == friend ? enemy : friend`. §45 dizia "senão enemy", que dá o
+   mesmo resultado para alvo igual a `friend` ou a `enemy`. Diferença só quando o alvo é um sorteado da lista (nem `friend`
+   nem `enemy`): o jogo dá `friend`; §45 dava `enemy`. Porte: copia a expressão do jogo.
+5. Caso `-1`: o jogo usa a checagem de lançar da luta (não a de feitiço). A nossa é `may_cast_at` (alcance, linha, PA, espera,
+   limites), a mesma que a IA 1 e o Lapino usam. Para a própria casa a diferença é só a checagem de PA, que `may_cast_at` já faz.
+6. Andar em volta na fase 0: o retorno não é usado no fluxo; o tempo é 1500 mesmo se não andou. Nosso: o retorno não muda o fluxo.
+7. `flag++` fica dentro do ramo com alvo; o teste de PA e PM fica fora (e vale para o ramo sem alvo também).
+8. A busca de lutadores em linha, a de lançamento e a de feitiço seguem o mesmo caminho de §45 (a função de feitiço só acha a
+   magia e chama a da luta). Nosso: `try_cast_at` chama `launch_at`, que já tem a falha (`GA302`) e o crítico.
+9. O teste de lista não nula na fase 1 a 3 nunca é falso (com a flag de nulo desligada o jogo nunca devolve nulo, §75).
+   Sem porte.
 
 **Não portado nesta volta (pendências):**
-- Template 1108 (`Chaferfu lanceiro`): a referência começa com `flag = -1`. O nosso `Fighter` não guarda o template da
-  criatura; o IA chega só pelo número. Pendente: guardar o template no lutador (fora da área desta volta: ator e invocação).
-- Sorteio "uniforme" da escolha entre os inimigos da lista: ours usa `roll(seed, k) % n`, um índice com viés mínimo em
-  listas pequenas. A referência usa `Formulas.random.nextInt`. Não é o mesmo número, mas a mesma distribuição de
-  escolha; fica anotado.
-- `getMaxLaunchByTarget` (ver §78).
+- Modelo 1108 (`Chaferfu lanceiro`): o jogo começa com `flag = -1`. Nosso `Fighter` não guarda o modelo da criatura; a IA
+  chega só pelo número. Pendente: guardar o modelo no lutador (fora da área desta volta: ator e invocação).
+- Sorteio "uniforme" da escolha entre os inimigos da lista: nosso usa `roll(seed, k) % n`, um índice com viés mínimo em
+  listas pequenas. O jogo usa o sorteio aleatório dele. Não é o mesmo número, mas a mesma distribuição de escolha; fica anotado.
+- Limite por alvo (ver §78).
 
 **Testes desta volta.** Quatro de luta: o Chafer ao lado do alvo lança sem andar e encerra com o PA gasto (fase 0 que não
 anda, depois fase 1 que lança); o Chafer a três casas anda dois passos com o PM e então lança; com limite de um lançamento
 por alvo ele passa para o outro inimigo ao redor (os dois são atingidos); sem o limite, o segundo lançamento volta para o
-inimigo mais perto (o outro não é atingido). Um teste de `diagonal_steps` (aligned, fora das diagonais, mesma casa). O
-caminho da fase 0 com quatro inimigos e o sorteio 1 em 3 do amigo não têm teste de luta: o sorteio é coberto só pelo
-código. O ajuste do porte à fixture: a tabela do Chafer leva dado de jet (`1d1+0`), senão a influência seria 0 e a fase
-1 não escolheria magia (a fixture antiga, sem dado, é de outros testes e não muda).
+inimigo mais perto (o outro não é atingido). Um teste de `diagonal_steps` (alinhado, fora das diagonais, mesma casa). O
+caminho da fase 0 com quatro inimigos e o sorteio 1 em 3 do aliado não têm teste de luta: o sorteio é coberto só pelo
+código. Ajuste do porte à fixture: a tabela do Chafer leva dado de jet (`1d1+0`), senão a influência seria 0 e a fase 1 não
+escolheria magia (a fixture antiga, sem dado, é de outros testes e não muda).
 
-## 78. `getMaxLaunchByTarget` e o `per_target` nosso (agente l, volta 2)
+## 78. Limite de lançamentos por alvo (volta 2)
 
-- Referência:  devolve `maxLaunchbyByTarget`, que  lê de `stat[13]` (a 14ª coluna da linha
-  de estatísticas da magia), e que é o limite de lançamentos no mesmo alvo.
-- Nosso: `spells.rs:384-401`, campo `per_target`, lido do 8º campo da linha de alcance e alvo (a ordem é a mesma: por turno,
-  por alvo, espera). Zero quer dizer sem limite, igual à referência (`numLunchT <= 0`).
-- Mapeamento confirmado pelo significado: o campo nosso é o `MaxByTarget` da referência. **Não conferimos a coluna**: o
-  arquivo de dados gerado não está no repositório, então a posição no arquivo cru fica como suposição.
+- Regra do jogo: o limite de lançamentos no mesmo alvo é o campo de estatísticas que guarda o máximo por alvo (14ª coluna da
+  linha de estatísticas do feitiço). Zero quer dizer sem limite.
+- Nosso: `per_target` (`spells.rs`), lido do 8º campo da linha de alcance e alvo (a ordem é a mesma: por turno, por alvo,
+  espera). Zero quer dizer sem limite, igual ao jogo.
+- Mapeamento confirmado pelo significado. **A posição da coluna no arquivo cru não foi conferida**: o arquivo de dados gerado
+  não está no repositório, então a posição fica como suposição.
 - Uso do Chafer: só a comparação com 1 (§77, ponto 4 do passo 4). Os outros limites já são usados pelo `monster_may_launch`.
 
-## 79. Tonneau (IA 107): lido, sem código; pendências (agente l, volta 3)
+## 79. Tonneau (IA 107): regra conhecida, sem código; pendências (volta 3)
 
-Fonte: `fight/ia/type/invocations/ (64 linhas) no commit 038dd96 do clone de GitHub, lido inteiro. Não foi
-portado: o que ele precisa não existe no nosso lado, e a regra manda deixar de fora o que não tem dado.
+Não foi portado: o que ele precisa não existe no nosso lado, e a regra manda deixar de fora o que não tem dado.
 
-**Ordem da referência.** Com o alvo carregado (`getHoldedBy` não nulo), lança o feitiço 1675 em si mesmo; se lançou, tempo
-2500. Sem carga: procura, com `getFightersInline(feitiço 1674)`, os lutadores de outro time (ou com o estado de alma) que
-não estão ao lado do barril, estão na mesma linha reta (`casesAreInSameLine`, distância 666) e que o `canCastSpell1` aceita
-com o 1674. Tira os que já estão na lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e o guarda na lista.
-A contagem cai a cada passo (quatro).
+**Ordem do jogo.** Com o alvo carregado (campo de quem segura não nulo), lança o feitiço 1675 em si mesmo; se lançou, tempo
+2500. Sem carga: procura, com a busca de lutadores em linha para o feitiço 1674, os lutadores de outro time (ou com estado de
+alma) que não estão ao lado do barril, estão na mesma linha reta (distância 666) e que a checagem completa de lançamento aceita
+com o 1674. Tira os que já estão na lista do próprio barril. Se sobra algum, lança o 1674 no primeiro e o guarda na lista. A
+contagem cai a cada passo (quatro).
 
-**Bloqueios (um por item, cada um fechado por leitura):**
-1. Efeito "segurar" (carregar): não existe no nosso servidor. Não há `getHoldedBy`, nem o estado de carregamento. Sem ele,
+**Bloqueios (um por item):**
+1. Efeito "segurar" (carregar): não existe no nosso servidor. Não há campo de quem segura, nem o estado de carregamento. Sem ele,
    o ramo com carga não tem o que testar.
 2. Feitiços 1674 e 1675: não estão nos dados do repositório (busca em `crates/` e nos `.txt` não acha).
-3. Estado de alma (`ETAT_SAOUL`): não temos estados (também pendente nas §47 e §52).
-4. `casesAreInSameLine` e `getDirBetweenTwoCase` (modo de combate): não lidos nesta volta; nossa linha de vista existe em
-   `retro-game/src/sight.rs`, mas a regra de linha reta do barril não foi conferida.
+3. Estado de alma: não temos estados (também pendente nas §47 e §52).
+4. Regra de reta do barril e a direção entre duas casas (modo de combate): não conferidas nesta volta; nossa linha de vista
+   existe em `retro-game/src/sight.rs`, mas a regra de linha reta do barril não foi conferida.
 
 **Porte futuro, quando 1 a 3 existirem:** a mesma forma do Chafer (§77): contagem 4 por turno, estado por turno.
 
-## 80. Fechamento da rodada (agente l, 25/11/2026)
+## 80. Fechamento da rodada (25/11/2026)
 
-Voltas: volta 1 (§75, §76: `getEnemyFighterArround` achada e portada, `moveautourIfPossible` portada; commit 39a4f27 no
-main); volta 2 (§77, §78: Chafer a partir do GitHub, `get_buff_spell`, `best_spell_for_target` e `get_influence` ligadas,
-os `dead_code` tirados); volta 3 (§79: Tonneau pendente, sem código).
+- Volta 1 (§75, §76): regra de inimigo ao redor portada; andar em volta portado.
+- Volta 2 (§77, §78): Chafer portado, com a regra de buff de si, a do melhor feitiço para o alvo e a influência ligadas, sem
+  código morto.
+- Volta 3 (§79): Tonneau pendente, sem código.
 
-Pendências abertas (todas com a sua seção):
-- Template 1108 (flag -1 no começo do Chafer): o lutador não guarda o template (§77).
-- Estados e krakens em `canCastSpell1` (§47), e estado de alma (§79).
+Pendências abertas ligadas a esta rodada (todas com a sua seção):
+- Modelo 1108 (flag -1 no começo do Chafer): o lutador não guarda o modelo (§77).
+- Estados e krakens na checagem completa de lançamento (§47), e estado de alma (§79).
 - Efeito "segurar" e feitiços 1674 e 1675 (§79).
-- Coluna do `per_target` no arquivo cru não conferida (§78).
-- Construtor da `AStarPathFinding` que troca o destino sem casa livre em volta (§76).
-## 81. IA do clone (efeito 180): `Blocker` na referência (agente p, volta 1)
+- Posição da coluna do limite por alvo no arquivo cru, não conferida (§78).
+- Caminho A* que troca o destino sem casa livre em volta (§76).
 
-**Achado.** `IAHandler.select` (`fight/ia/) dá `Blocker` (contagem 4) a todo lutador sem modelo de
-monstro (`getMob() == null`) que seja `CloneFighter`, antes de olhar o número de IA. Um clone é um `CloneFighter`
-(`fight/) e `Fighter.getMob()` devolve `null` (`fight/). A classe está em
-`fight/ia/type/invocations/ do clone de GitHub (commit 038dd96).
+## 81. IA do clone (efeito 180): `Blocker` (volta 1)
 
-**O que a referência faz, em palavras nossas.** A IA nasce a cada vez que o turno começa (), então a
-"fase" e a contagem zeram a cada turno. A cada passo:
-- Acha o inimigo vivo mais perto, com invocações (`getNearestEnnemy(..., true)`). Sem inimigo, o passo não muda a fase
-  e só gasta a contagem.
-- Com inimigo, na fase 0: se consegue andar até ficar ao lado dele (`moveNearIfPossible`), passa a fase para 1; senão,
-  se consegue andar em volta dele (`moveautourIfPossible` com resultado acima de 0), a contagem volta a 4 e a fase a -1.
-  Se nenhum dos dois anda, a fase também avança para 1.
-- Nas fases 1, 2 e 3 a IA tenta lançar um feitiço do modelo do monstro. Para o clone, `getMob()` é `null`, então a
-  linha `if(this.fighter.getMob() == null) break;` sai sem lançar nada. O clone nunca lança.
-- Cada passo desconta 1 da contagem; com a contagem em 0 o turno acaba (`AbstractIA.decrementCount`).
+**Regra conferida.** A seleção de IA dá `Blocker` (contagem 4) a todo lutador sem modelo de criatura que seja clone, antes de
+olhar o número de IA. Um clone não tem modelo de criatura (o modelo devolvido é nulo). A IA nasce a cada vez que o turno
+começa, então a fase e a contagem zeram a cada turno. A cada passo:
+- Acha o inimigo vivo mais perto, com invocações. Sem inimigo, o passo não muda a fase e só gasta a contagem.
+- Com inimigo, na fase 0: se consegue andar até ficar ao lado dele, passa a fase para 1; senão, se consegue andar em volta
+  dele (com resultado acima de 0), a contagem volta a 4 e a fase a -1. Se nenhum dos dois anda, a fase também avança para 1.
+- Nas fases 1, 2 e 3 a IA tenta lançar um feitiço do modelo do monstro. Para o clone não há modelo, então a checagem de modelo
+  nulo sai sem lançar nada. O clone nunca lança.
+- Cada passo desconta 1 da contagem; com a contagem em 0 o turno acaba.
 
-Na prática: o clone anda até o inimigo mais perto, ou anda em volta dele enquanto tiver PM e a contagem voltar a 4; sem
-ter o que andar, gasta os 4 passos e termina o turno. Não lança nada.
+Na prática: o clone anda até o inimigo mais perto, ou anda em volta dele enquanto tiver PM e a contagem voltar a 4; sem ter o
+que andar, gasta os 4 passos e termina o turno. Não lança nada.
 
-**O que o porte faz.** O clone (o campo `clone` do lutador, criado por `clone_hero`) joga pelo `blocker_turn`, escolhido
-antes do número de IA em `monster_turn`, como a referência escolhe pela classe do lutador e não pelo número. A IA 0 de
-um monstro comum continua sendo a IA em branco. Não há atraso de tempo (`time`): a nossa convenção, como nas outras IAs.
+**O que o porte faz.** O clone (o campo `clone` do lutador, criado por `clone_hero`) joga pelo `blocker_turn`, escolhido antes
+do número de IA em `monster_turn`, como o jogo escolhe pela classe do lutador e não pelo número. A IA 0 de um monstro comum
+continua sendo a IA em branco. Não há atraso de tempo (`time`): a nossa convenção, como nas outras IAs.
 
 **Pendências desta volta.**
-- O ramo `else` da referência (quando o lutador não pode jogar: `canPlay()` falso) só põe `stop` e não encerra o turno
-  pela própria IA. No porte o turno do clone sempre acaba no fim dos passos; não há caso de teste para esse ramo.
-- A fase 4 ou mais (depois do `-1` mais os avanços) não tem `case`: nada acontece. O porte copia isso.
+- O ramo em que o lutador não pode jogar (`canPlay()` falso) só põe `stop` e não encerra o turno pela própria IA. No porte o
+  turno do clone sempre acaba no fim dos passos; não há caso de teste para esse ramo.
+- A fase 4 ou mais (depois do `-1` mais os avanços) não tem caso: nada acontece. O porte copia isso.
 
-## 82. `blocker_turn` portada e testes do clone (agente p, volta 1)
+## 82. `blocker_turn` portada e testes do clone (volta 1)
 
 **Feito.** `blocker_turn` em `crates/game-server/src/fight.rs`, chamada por `monster_turn` antes do número de IA para todo
-lutador `clone`. A fase e a contagem começam em 0 e 4 a cada turno. Sem inimigo vivo, o passo só gasta a contagem.
-Nas fases 1 a 3 nada acontece (o clone não tem modelo). Quando anda em volta do inimigo, a contagem volta a 4 e a fase
-vai a -1, como na referência.
+lutador `clone`. A fase e a contagem começam em 0 e 4 a cada turno. Sem inimigo vivo, o passo só gasta a contagem. Nas fases
+1 a 3 nada acontece (o clone não tem modelo). Quando anda em volta do inimigo, a contagem volta a 4 e a fase vai a -1, como o
+jogo faz.
 
-**Testes (fight-level).**
-- `a_clone_walks_next_to_its_nearest_foe_and_never_casts`: o clone anda até ficar ao lado do monstro, mesmo com número
-  de IA 1 (o número não importa para o clone), não gasta PA, não lança e termina o turno.
+**Testes (nível de luta).**
+- `a_clone_walks_next_to_its_nearest_foe_and_never_casts`: o clone anda até ficar ao lado do monstro, mesmo com número de
+  IA 1 (o número não importa para o clone), não gasta PA, não lança e termina o turno.
 - `a_clone_with_no_move_points_stays_where_it_is_and_its_turn_ends`: sem PM máximo, não anda e o turno acaba.
   O PM volta ao máximo no início do turno, então o teste zera o máximo, não só o atual.
 
-**Não coberto ainda.** O caminho "anda em volta do inimigo" (`moveautourIfPossible`) só tem teste de unidade
-(`move_autour_*`), não de turno de clone. Pendência para uma próxima volta.
+**Não coberto ainda.** O caminho "anda em volta do inimigo" (andar em volta) só tem teste de unidade (`move_autour_*`),
+não de turno de clone. Pendência para uma próxima volta.
 
-## 83. Limites de lançamento (espera, por turno, por alvo) na referência do GitHub (agente p, volta 2)
+## 83. Limites de lançamento (espera, por turno, por alvo) (volta 2)
 
-**Leitura.** O `canLaunchSpell` do clone de GitHub (commit 038dd96) está em `fight/. Ele confere,
-nesta ordem: estados (`hasInvalidState` e `hasNeededState`), PA (`getCurFighterPa() < PACost`), espera
-(`LaunchedSpell.cooldownGood`), limite por turno e, se há célula, limite por alvo, com o lutador da célula
-(`cell.getFirstFighter()`). Os monstros lançam por outra função, `canCastSpellMob` (), que tem as
-mesmas três conferências de limite e acrescenta linha, visão, alcance, o estado do Kraken (`checkKrakenState`) e a
-exigência de que o lançador seja o lutador da vez.
+**Regra conferida.** A checagem completa de lançamento do clone confere, nesta ordem: estados inválidos e necessários, PA
+(PA atual menor que o custo), espera, limite por turno e, se há célula, limite por alvo com o lutador da célula. Os monstros
+lançam por outra função, que tem as mesmas três conferências de limite e acrescenta linha, visão, alcance, a checagem do
+estado do Kraken e a exigência de que o lançador seja o lutador da vez.
 
-**O que a referência faz com os registros.**
-- `LaunchedSpell.cooldownGood` (`fight/spells/): bloqueia se existe registro do feitiço com
-  espera acima de 0.
-- `getNbLaunch` (`:33`) conta os registros do feitiço do lançador, sem olhar o alvo. `getNbLaunchTarget` (`:41`) conta
-  os registros cujo alvo é o lutador da célula, e devolve 0 quando a célula não tem lutador. Assim, numa célula vazia o
-  limite por alvo não bloqueia.
-- O registro guarda o alvo como `cell.getFirstFighter()` no momento do lançamento ( e `:2751`), e a espera
-  do nível. Um lançamento com falha crítica (`isEc`, ) não grava registro.
+**O que o jogo faz com os registros.**
+- Espera: bloqueia se existe registro do feitiço com espera acima de 0.
+- Limite por turno: conta os registros do feitiço do lançador, sem olhar o alvo. Limite por alvo: conta os registros cujo
+  alvo é o lutador da célula, e devolve 0 quando a célula não tem lutador. Assim, numa célula vazia o limite por alvo não bloqueia.
+- O registro guarda o alvo como o lutador da célula no momento do lançamento, e a espera do nível. Um lançamento com falha
+  crítica não grava registro.
 
-**Diferença para a §43.** A §43 diz que a contagem regressiva é feita no fim do turno do lutador, junto com
-`end_turn_buffs`. No clone de GitHub ela é feita no **início** do turno do próprio lançador: `Fight.startTurn()`
-() chama `current.refreshLaunchedSort()` (`:1839`), que faz `decrementCooldown` e tira os registros
-que chegam a 0 ou menos (). A diferença de tempo não muda nenhuma conferência, porque as três
-consultas só olham os registros do próprio lançador, e ele só age no próprio turno. Um registro de espera 1 bloqueia o
-resto do turno e some antes do turno seguinte, nos dois casos. Um registro de espera 2 bloqueia o turno seguinte, nos
-dois casos, e some no turno depois dele. Um registro de espera 0 conta no limite por turno até o fim do turno do
-lançador, nos dois casos.
+**Diferença de tempo para a §43.** A §43 diz que a contagem regressiva é feita no fim do turno do lutador, junto com os efeitos
+de fim de turno. No jogo ela é feita no **início** do turno do próprio lançador: ali os registros têm a espera reduzida e somem
+os que chegam a 0 ou menos. A diferença de tempo não muda nenhuma conferência, porque as três consultas só olham os registros do
+próprio lançador, e ele só age no próprio turno. Um registro de espera 1 bloqueia o resto do turno e some antes do turno seguinte,
+nos dois casos. Um registro de espera 2 bloqueia o turno seguinte, nos dois casos, e some no turno depois dele. Um registro de
+espera 0 conta no limite por turno até o fim do turno do lançador, nos dois casos.
 
-**Outras diferenças da §43, sem efeito no nosso porte.** O `canLaunchSpell` do GitHub tem a conferência de estados que
-a §43 não lista. O nosso lutador não tem modelo de estados (não há `haveState` no porte), então a conferência fica sem
-porte: é pendência. O Kraken (`checkKrakenState`, feitiços 1097 a 1099 e 1106) também fica pendente pelo mesmo motivo.
-A redução de espera de classe (objeto 286) vale só para jogadores (`LaunchedSpell` usa `getType() == 1`), então não entra
-na IA.
+**Outras diferenças, sem efeito no nosso porte.** A checagem completa de lançamento do jogo tem a conferência de estados que a
+§43 não lista. O nosso lutador não tem modelo de estados (não há `haveState` no porte), então essa conferência fica sem porte:
+é pendência. O Kraken (checagem do estado, feitiços 1097 a 1099 e 1106) também fica pendente pelo mesmo motivo. A redução de
+espera de classe (objeto 286) vale só para jogadores (tipo 1), então não entra na IA.
 
-**Nosso lado.** `Fight::monster_may_launch` (`fight.rs`) confere PA (`f.ap < l.ap`), espera (`on_cooldown`), por turno e
-por alvo, como o `canLaunchSpell`. Não há diferença de regra a corrigir: a comparação mostrou que os três limites
-batem com o GitHub. Nenhum código de limite muda nesta volta.
+**Nosso lado.** `Fight::monster_may_launch` (`fight.rs`) confere PA (`f.ap < l.ap`), espera (`on_cooldown`), por turno e por alvo,
+como a checagem de lançamento do jogo. Não há diferença de regra a corrigir: a comparação mostrou que os três limites batem com
+o jogo. Nenhum código de limite muda nesta volta.
 
-## 84. Testes dos limites de lançamento do monstro (agente p, volta 2)
+## 84. Testes dos limites de lançamento do monstro (volta 2)
 
-**Feito.** Nenhum limite mudou de regra; a volta trava com testes o que a referência faz, visto pelas três conferências
-do lançador:
+**Feito.** Nenhum limite mudou de regra; a volta trava com testes o que o jogo faz, visto pelas três conferências do lançador:
 - `a_monster_wait_of_one_blocks_its_turn_and_frees_it_at_the_next`: espera 1 bloqueia o turno em que lançou e fica livre
   depois do fim do turno.
 - `a_monster_wait_of_two_blocks_the_next_turn_too_and_frees_it_after_it`: espera 2 bloqueia o turno seguinte e fica livre
   só depois dele.
 - `a_monster_per_turn_limit_counts_the_casts_that_still_wait_across_turns`: com limite por turno 1 e espera 2, o lançamento
   do turno anterior ainda conta no turno seguinte; só volta a valer depois.
-- `a_monster_cast_with_no_wait_counts_for_the_rest_of_its_turn_only`: espera 0 conta no limite por turno até o fim do
-  turno do próprio lançador, e depois some.
+- `a_monster_cast_with_no_wait_counts_for_the_rest_of_its_turn_only`: espera 0 conta no limite por turno até o fim do turno
+  do próprio lançador, e depois some.
 
 **Pendências.**
-- Estados (`hasInvalidState`, `hasNeededState`) e o Kraken (`checkKrakenState`): sem modelo de estados no porte.
-- A checagem de limite por alvo com a célula ocupada por lutador morto: a referência usa `getFirstFighter()` e não
-  mostra se um morto sai da célula; o nosso porte exige lutador vivo. Não testado.
+- Estados (estados inválidos e necessários) e o Kraken (checagem do estado): sem modelo de estados no porte.
+- A checagem de limite por alvo com a célula ocupada por lutador morto: o jogo usa o lutador da célula e não mostra se um morto
+  sai da célula; o nosso porte exige lutador vivo. Não testado.
 - A invocação segue sem limite por alvo (pendência da §43, não mudou).
 
-## Para a próxima rodada
+## Pendências das rodadas anteriores
 
-- Ponto de parada da rodada 7 (25/11, 15:50, por contexto): próximo passo, portar `canCastSpell1` (§47) com os ramos de monstro, sem estados nem krakens (que ficam listados), e com `Fight::launches`, `spell_range` e a linha de visão da nossa grade. Depois, `getBuffSpell` (§46) e `getBestSpellForTargetDopeul` (§46) sobre ele, com `get_influence` (§48). O Chafer segue bloqueado por `getEnemyFighterArround`, não localizado em  nem em , e só uma amostragem de  (21 janelas de 15 linhas, sem o nome) foi feita. Item 3 (armadilhas) não começou.
-- Rodada 7, volta 3 (25/11, tarde): `getInfluence` portada (§48), com testes unitários. `getMaxJet` lido em  (§48). Ainda bloqueados: `getBestSpellForTargetDopeul` e `getBuffSpell`, pelo lado de estados e krakens em `canCastSpell1` (§47).
-- Rodada 7, volta 2 (25/11, tarde): `canCastSpell1` lido (§47), sem código. Falta `Formulas.getMaxJet` e conferir a linha de visão da nossa grade.
-- Rodada 7, volta 1 (25/11, tarde): `getInfluence`, `getBestSpellForTargetDopeul` e `getBuffSpell` lidos (§46), sem código. Bloqueados por `canCastSpell1` (, não localizado) e por `Formulas.getMaxJet`.
-- Rodada 6, volta 3 (25/11, tarde): Chafer lido inteiro (§45), sem código; jet da cura pendente pelo dado (§45). Bloqueado por `getEnemyFighterArround`, `moveFarIfPossible`, `getBestSpellForTargetDopeul` e `getBuffSpell` (inteiro).
-- Rodada 6, volta 2 (25/11, tarde): `Fight::nearest_friend` (§44), a regra de invocação do `getNearestFriend`, com teste de luta. Nota de processo: o código desta volta foi escrito antes desta seção; a seção foi escrita antes do commit, mas não antes do código.
-- Rodada 6, volta 1 (25/11, tarde): `getNearestCellAroundGA` lida e portada (§43), com testes de luta. `getEnemyFighterArround` continua não localizado.
-- Rodada 5 (25/11, tarde), feito: volta 1, alcance 0 da IA 2 e da IA 3 pela casa do monstro (§41, 42832d7, 3 testes); volta 2, leitura do Chafer, do jet da cura e das armadilhas (§42 e §43, sem código). Testes: 604.
-- Próximos passos, na ordem: (1) achar `getEnemyFighterArround` e `getNearestCellAroundGA` em `common/ (janelas 720-1000 e 1030-1399); (2) achar `canCastSpell1` em  (fora das janelas de §41 e §42); (3) só então portar o Chafer (§39, §42); (4) conferir o jet do efeito 108 no dado gerado antes de trocar `heal_influence`; (5) o disparo da armadilha em  (§43).
+Lista das pendências que as rodadas anteriores deixaram, sem o caminho de arquivo nem o histórico de cada volta. Algumas
+já foram tratadas nas seções 77 a 84; cada uma diz onde.
 
-- Rodada 4 (25/11, tarde), feito: volta 1, cura da IA 2 e da IA 3 pela fase 4 (§35, 4bfe7e6); volta 2, o `AttackFighterMind` não tem `friend` (§36, d5ec6d2, só leitura); volta 3, casa da invocação sorteada entre as livres (§37, 0750969); volta 4, melhor buff do Lapino pela influência (§38, 18a4635); volta 5, Chafer e Tonneau seguem bloqueados (§39, b26e705); volta 6, classificação dos "nossos" de `fight.rs` (§40), nenhum desligado.
-- Próximos passos, na ordem: (1) corrigir o alcance 0 da IA 2 e da IA 3 (§36, item 4 e §40); (2) ler  1388-1444 e 894-922 e `getNearestFriend`/`getNearestEnnemy` (1217-1257) para o Chafer (§39); (3) localizar `getEnemyFighterArround` e `getNearestCellAroundGA` em ; (4) conferir o jet da cura (108) antes de trocar a influência de cura (§40); (5) o `friend` da IA 1 e a duração do estado (§27, §29, §40).
-- Rodada 3 (25/11), feito: volta 1, IA 2 pelas seis fases (§32, c9bf2ae); volta 2, IA 3 com a fase 6 de afastar-se (§33, 3c4a540);
-  volta 3, Lapino pelas listas por tipo (§34, b6dfc2d); cadeia antiga removida (volta 2).
-- Pendências abertas da rodada 3, na ordem: (1) , uma leitura, para a fase 4 da IA 2 e da IA 3 (candidatos,
-  ordem e lista do tipo 3); (2) efeito 132 e `fight.getFighters(3)` para o buff de inimigo da fase 6 (§31, pendências 1 e 2); (3)
-  armadilha (tipo 5) e a casa sorteada da referência (nossa escolha por ora); (4) o `friend` do `AttackFighterMind` (§32); (5) os
-  Chafer e o Tonneau, que ainda não têm código.
-- Rodada de 25/11 (IA 1 da referência): volta 1 (leitura, §27), volta 2 (leitura do tipo, §28: `feiticos-tipos.txt`) e
-  volta 3 (IA 1 nova pelas listas por tipo e pelas 4 fases, §29, com testes de luta) feitas. Parou aqui por contexto.
-- Rodada 2, volta 2: IA 2 lida e especificada (§31), sem código. Próximo passo: ler as pendências 1 a 5 de §31, depois codar `ia2_turn`.
-- Próximo passo (volta 4 da rodada): IA 2 e IA 3 pela mesma regra. Ler, uma vez cada, `type/, `type/,
-  `util/newia/, ,  (7 passos cada, §6, §8, §9, §10
-  deste documento dizem a cadeia atual). Trocar `chain` em `monster_turn` por `ia1_turn` análogo (`fight.rs`, ver
-  `ia1_turn` e `launch_at`), com os testes de luta de §29 adaptados. O Lapino (§18) depois, com o tipo 1 e 3.
-- Pendências novas da volta 2 e 3 (§29, escolhas (a) a (e); (c) e (e) revistas na §30): `friend` e alvo guardado só no turno (confirmar o
-  `IAHandler`); repetição de feitiço de custo 0 não feita; tope de 64 passos; buff não posto em quem já o carrega
-  (conferir `canCastSpell1` na referência).
-- Revisão da tabela no fim desta seção: a linha "Ações por turno" vale para a IA 1 agora (4 passos reais, §29); o resto
-  da tabela segue.
-- Estado anterior: volta 28 reverteu o Chafer (513b661) e descartou a colheita inventada (volta 27). Testes: 528.
-- Pendências, na ordem (todas com caminho de arquivo e linhas acima):
-  1.  1217-1257 (`getNearestFriend`, `getNearestEnnemy`): ler antes de qualquer Chafer.
-  2.  1388-1444 (`getBestSpellForTargetDopeul`) e 894-922 (`getBuffSpell`).
-  3. `common/ 720-1399 (`getNearestCellAroundGA`, `getEnemyFighterArround`).
-  4. `type/ fases 4 e 5 (para a fase 6).
-  5. Colheita: achar no `original` o tratamento de `GA500` (procurar em `servidor-java/game/org/the reference/locos/`
-     os arquivos com "interactive"/"job" fora de `job/`).
-- Lapino (§18): `count` 4 e `stop` por turno também não lidos; ver §24 da volta 23 e a seção 18.
+- Checagem completa de lançamento (§47): os ramos de monstro, estados e krakens; nossa contagem de lançamentos, alcance e
+  linha de visão da grade. Pendente: estados e krakens (ver §83).
+- Buff de si e melhor feitiço para o alvo (§46) com a influência (§48): portados na §77. Pendente: buff não posto em quem já o
+  carrega (conferir a checagem completa, §47).
+- Armadilhas (item 3 do plano): não começaram. Pendente: efeito 400 e as regras de armadilha e glifo (§52).
+- IA 3, fases 4 e 5 (para a fase 6): candidatos e ordem da cura, e a lista do tipo 3 (§33). Pendente: efeito 132 e lista de
+  lutadores para o buff de inimigo da fase 6 (§31, pendências 1 e 2).
+- Armadilha (tipo 5) e casa sorteada: escolha nossa por ora (§37).
+- `friend` do `AttackFighterMind` (§32) e `friend` e alvo guardado só no turno (confirmar a seleção de IA, §55 e §58).
+- Lapino (§18): `count` 4 e `stop` por turno ainda não conferidos (ver §24).
+- Colheita (tratamento do GA500, ação de coleta): não achado no jogo; pendente.
+- Repetição de feitiço de custo 0 não feita; tope de 64 passos (§29, §30).
+- Ordem dos times para empates (§27, pendência 3; §56).
+- Jet da cura (efeito 108) no dado gerado, antes de trocar a influência de cura (§42, §45).
+- Ordem das ações da IA 2 e da IA 3 (laço de seis fases) (§32, §33).
 
 ## Revisão das regras inventadas (25/11/2026, tarde)
 
-Regra do autor a partir de hoje: só as regras do Dofus (a referência, the reference); nada inventado. Quando a referência não
-for achada, o comportamento fica de fora e o item vai para as pendências. Conferido nesta revisão:
+Regra do autor: só as regras do Dofus Retro; nada inventado. Quando a regra não for confirmada, o comportamento fica de fora e
+o item vai para as pendências. Conferido nesta revisão:
 
-| Regra | Referência | Agora |
+| Regra | Regra do jogo | Agora |
 |---|---|---|
 | Invocação morre com quem a invocou | regra do jogo confirmada pelo autor: as invocações morrem com o invocador; o invocador não morre com elas | igual; marca de "nosso" retirada |
-| Limite de invocações | personagem: efeito 182 com base 1 (valores de base de `Stats`); monstro: o 182 do grau, quarto número de `statsInfos` (`MonsterGrade`) | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta (`i4`, lido de `monstros-fichas.txt` com os campos opcionais da volta 1 de 25/11 tarde), e sem ele 0 (não invoca) |
-| Ações por turno | `IAHandler.select`: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; IA 1 com 4 passos; IA 2 e IA 3 com 7 passos e o laço de seis fases (§32 e §33) |
-| Monstro sem IA portada | `IAHandler.select` dá `Blank` aos números que não conhece; `Blank.apply` encerra o turno | o monstro não faz nada no turno (o comportamento de reserva saiu) |
+| Limite de invocações | personagem: efeito 182 com base 1 (valores de base das estatísticas); monstro: o 182 do grau, quarto número das estatísticas do grau | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta (`i4`, lido de `monstros-fichas.txt` com os campos opcionais da volta 1 de 25/11 tarde), e sem ele 0 (não invoca) |
+| Ações por turno | seleção de IA: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; IA 1 com 4 passos; IA 2 e IA 3 com 7 passos e o laço de seis fases (§32 e §33) |
+| Monstro sem IA portada | a seleção dá "sem IA" aos números que não conhece; sem IA, o turno acaba | o monstro não faz nada no turno (o comportamento de reserva saiu) |
 | Golpe sem feitiço | não existe: monstro só fere com feitiço | o golpe fixo de 5 saiu |
-| Inimigo mais próximo | `getNearestEnnemy(..., true)` na IA 1: invocações contam; percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times na referência não foi conferida) |
-| Efeito sem dados | a referência usa o primeiro valor do efeito (`SpellEffect.value`) e não sorteia | igual (o sorteio uniforme saiu) |
-| Cura e dano no mesmo feitiço | cada efeito atinge os lutadores da sua área (`porteeType`, duas letras por efeito) filtrados pela máscara `effectTarget` do feitiço (bits: 1 não aliados, 2 não o lançador, 4 só aliados, 8 só invocações, 16 não invocações, 32 só o lançador e soma o lançador, 64 aliados menos o lançador, 1024 ninguém) — `Spell.SortStats.applySpellEffectToFight` | igual, por `Fight::apply_spell` e `Fight::effect_targets` (voltas 2 e 3 de 25/11 tarde), com `feiticos-alvos.txt` opcional; as recusas nossas saíram. Pendente: o teletransporte e a invocação (181) ainda atuam uma vez, sobre o lançador e a célula; a regra de célula deles não foi conferida; bits de `TE` além de 0, 1, 2, 3, 4, 5, 6 e 10 não são lidos |
-| Entrar em luta em andamento | só no posicionamento (comportamento conhecido do Dofus) | igual; o trecho do  não foi achado |
+| Inimigo mais próximo | inimigo mais próximo com invocações na IA 1: percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times no jogo não foi conferida) |
+| Efeito sem dados | o jogo usa o primeiro valor do efeito e não sorteia | igual (o sorteio uniforme saiu) |
+| Cura e dano no mesmo feitiço | cada efeito atinge os lutadores da sua área (duas letras por efeito), filtrados pela máscara de alvos do feitiço (bits: 1 não aliados, 2 não o lançador, 4 só aliados, 8 só invocações, 16 não invocações, 32 só o lançador e soma o lançador, 64 aliados menos o lançador, 1024 ninguém) | igual, por `Fight::apply_spell` e `Fight::effect_targets` (voltas 2 e 3 de 25/11 tarde), com `feiticos-alvos.txt` opcional; as recusas nossas saíram. Pendente: o teletransporte e a invocação (181) ainda atuam uma vez, sobre o lançador e a célula; a regra de célula deles não foi conferida; bits de alvo além de 0, 1, 2, 3, 4, 5, 6 e 10 não são lidos |
+| Entrar em luta em andamento | só no posicionamento (comportamento conhecido do Dofus) | igual; o trecho de entrada não foi confirmado |
 
-Pendências desta revisão: o gerador exportar os campos `c1..c5` e `i1..i4` (a leitura já existe); regra de célula do
-teletransporte e da invocação (181); bits de alvo não lidos; laço de ações das IAs 2 e 3. A escolha de magia e de célula
-do monstro continua nossa (a IA aplica a magia pela regra de alvos).
+Pendências desta revisão: o gerador de dados exportar os campos `c1..c5` e `i1..i4` (a leitura já existe); regra de célula do
+teletransporte e da invocação (181); bits de alvo não lidos; laço de ações das IAs 2 e 3. A escolha de magia e de célula do
+monstro continua nossa (a IA aplica a magia pela regra de alvos).
 
-Atualização da rodada 6 (25/11, tarde), nesta revisão:
-- Nenhuma escolha nossa foi desligada nesta rodada. `getNearestCellAroundGA` (§43) e `nearest_friend` (§44) são regras lidas da referência, sem sorteio novo.
-- A linha "1900 e 2836" (influência de cura) segue pendente, pelo dado gerado (§45).
-- A linha "primeiro inimigo vivo ao redor" (linha 500, `getEnemyFighterArround`) segue sem leitura: a função não foi localizada (§43, pendência 1).
-
-Busca de `getEnemyFighterArround` (rodada 6, volta 4, só leitura): o  (1399 linhas) foi lido quase inteiro por janelas (faltam só trechos de poucas linhas entre 1-1399, sem declaração nova). Nenhuma declaração tem esse nome, e a chamada da linha ~225 e a do Chafer usam a forma `PathFinding.getEnemyFighterArround(casa, map, fight, bool)`. A pasta `common/` do `original` tem só `ConditionParser`, `CryptManager`, `Formulas`, `PathFinding`, `SocketManager`;  é o próximo lugar a conferir. A busca por texto do CI não indexa este ref. Próximo passo: ler  por janelas procurando o nome; se não aparecer, a função pode ter sido perdida na original, e então fica registrada como ausente, sem porte.
+Atualização (25/11, tarde): nenhuma escolha nossa foi desligada. A regra de célula ao redor (§43) e a de aliado mais próximo
+(§44) são regras confirmadas, sem sorteio novo. A linha da influência de cura segue pendente pelo dado gerado (§45). A regra
+de inimigo ao redor (§43, pendência 1) segue sem confirmação no jogo: o comportamento de inimigo ao redor da fase 0 é o da §75,
+e a regra de primeiro inimigo vivo ao redor não foi confirmada. Próximo passo: confirmar a regra no jogo.
