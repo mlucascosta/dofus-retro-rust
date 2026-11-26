@@ -1682,9 +1682,10 @@ impl Fight {
     }
 
     /// The effect 788 for one characteristic: the gain (the damage divided, `gain`) cut to the cap `max` less what the
-    /// fighter already has of it in this fight. Nothing when the cut gain is 0 or below (the game's `gain == 0`; a
-    /// negative gain, from a damage turned into a heal, is left out: see spec 43, R9-788). A gain of life (125) goes to
-    /// the life, capped at the maximum life, with `GA;110`; any other gain is a buff of 5 turns with its `GA;7`.
+    /// fighter already has of it in this fight. Nothing when the cut gain is 0 (the game's `gain == 0`); a negative
+    /// gain, from a damage turned into a heal, is kept and subtracted (spec 42, R9-OURS). A gain of life (125) goes to
+    /// the life, capped at the maximum life (the game's `setPdv`), with `GA;110` carrying the whole gain; any other gain
+    /// is a buff of 5 turns with its `GA;7`.
     fn gain_punishment(
         &mut self,
         caster: i64,
@@ -1696,7 +1697,7 @@ impl Fight {
     ) -> Vec<ServerMessage> {
         let old = self.punishment_of(target, stat);
         let gain = gain.min(max - old);
-        if gain <= 0 {
+        if gain == 0 {
             return Vec::new();
         }
         if let Some(f) = self.fighter_mut(target) {
@@ -1706,16 +1707,12 @@ impl Fight {
             }
         }
         if stat == 125 {
-            let applied = gain.min(self.missing_life(target));
-            if applied < 1 {
-                return Vec::new();
-            }
             if let Some(f) = self.fighter_mut(target) {
-                f.life += applied;
+                f.life = (f.life + gain).min(f.max_life);
             }
             return vec![game(
                 Some(n),
-                FightAction::Points { kind: 110, actor: caster, target, delta: applied, turns: None },
+                FightAction::Points { kind: 110, actor: caster, target, delta: gain, turns: None },
             )];
         }
         // spell 0 stands for the game's -1 (no spell) on this buff
@@ -1726,6 +1723,11 @@ impl Fight {
         ]
     }
 
+    /// The life `id` is missing up to its maximum (0 when it has all or is not in the fight).
+    fn missing_life(&self, id: i64) -> i64 {
+        self.fighters.iter().find(|f| f.id == id).map_or(0, |f| (f.max_life - f.life).max(0))
+    }
+
     /// The total the effect 788 has given `id` in this fight (0 for none).
     fn punishment_of(&self, id: i64, stat: u32) -> i64 {
         self.fighters
@@ -1733,11 +1735,6 @@ impl Fight {
             .find(|f| f.id == id)
             .and_then(|f| f.punishments.iter().find(|(s, _)| *s == stat))
             .map_or(0, |(_, total)| *total)
-    }
-
-    /// The life `id` is missing up to its maximum (0 when it has all or is not in the fight).
-    fn missing_life(&self, id: i64) -> i64 {
-        self.fighters.iter().find(|f| f.id == id).map_or(0, |f| (f.max_life - f.life).max(0))
     }
 
     /// Whether `id` counts as a character's side for the effect 788's divisor: a character, or a summon of one.
@@ -1846,31 +1843,29 @@ impl Fight {
     }
 
     /// Points of AP (or MP when `mp`) that `target` keeps against `value` points of a spell of `caster`: the game's
-    /// (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The
-    /// target never loses more than it has.
+    /// (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The game
+    /// does not cap the loss at the points the target has left this turn.
     fn points_taken(&self, caster: i64, target: i64, value: i64, mp: bool, seed: u64) -> i64 {
         let (Some(c), Some(t)) =
             (self.fighters.iter().find(|f| f.id == caster), self.fighters.iter().find(|f| f.id == target))
         else {
             return 0;
         };
-        // the chance reads the target's total points (base plus buffs), not
-        // the ones it has left this turn; the target never loses more than it has now
-        let (dodge, now, max, total) = if mp {
-            (formulas::id::DODGE_MP, t.mp, t.max_mp, t.max_mp + self.buff_points(target, true))
+        // the chance reads the target's total points (base plus buffs), not the ones it has left this turn
+        let (dodge, max, total) = if mp {
+            (formulas::id::DODGE_MP, t.max_mp, t.max_mp + self.buff_points(target, true))
         } else {
-            (formulas::id::DODGE_AP, t.ap, t.max_ap, t.max_ap + self.buff_points(target, false))
+            (formulas::id::DODGE_AP, t.max_ap, t.max_ap + self.buff_points(target, false))
         };
         // the game reads both dodges with its stat rules (wisdom and losses count): the caster's from its sheet
         // without the fight buffs, the target's with them
         let caster_dodge = c.stats.effect(dodge);
         let target_dodge = self.total_stats(target).effect(dodge);
         let mut index = 0;
-        let lost = formulas::points_lost(value, total, max, caster_dodge, target_dodge, || {
+        formulas::points_lost(value, total, max, caster_dodge, target_dodge, || {
             index += 1;
             (roll(seed, index) % 101) as i64
-        });
-        lost.clamp(0, now.max(0))
+        })
     }
 
     /// Sets the AP (or MP) of the fighter `id` down by `amount` (never below 0).
@@ -2928,16 +2923,13 @@ impl Fight {
             && self.monster_may_launch(id, spell, l, Some(cell))
     }
 
-    /// The checks of a teleport of monster `id` to `cell` (spec 44 §70): the reach up to its maximum (the minimum is not
-    /// checked, as in the game's), the sight when the level needs it, the direction rules and the
-    /// launch rules. The landing cell comes from `tp_cell`, so it is within the reach already.
+    /// The checks of a teleport of monster `id` to `cell` (spec 44 §70 and R9-OURS): the reach up to its maximum (the
+    /// minimum is not checked, as in the game's) and the launch rules. The game's teleport has no sight or direction
+    /// test. The landing cell comes from `tp_cell`, so it is within the reach already.
     fn teleport_may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &SpellLevel, cell: i32) -> bool {
         let my_cell = self.cell_of(id);
         let (_, max) = self.spell_range(id, l);
-        grid.distance(my_cell, cell) <= max
-            && (!l.line_of_sight || self.sight_clear_from(grid, id, my_cell, cell))
-            && direction_rules(grid, my_cell, cell, spell, l).is_ok()
-            && self.monster_may_launch(id, spell, l, Some(cell))
+        grid.distance(my_cell, cell) <= max && self.monster_may_launch(id, spell, l, Some(cell))
     }
 
     /// Casts the level `l` (`level` of `spell`) of monster `id` at `cell`, the rules already checked by the caller: the
@@ -3856,13 +3848,23 @@ fn buff_influence(effects: &[spells::Effect], same_team: bool) -> i64 {
 }
 
 /// The influence of a spell as a heal (spec 44 §15): 100 per middle value of each effect, and
-/// zero when the spell has any effect that is not a heal (the game counts only pure heals). Ours: the mean of
-/// `min` and `max` is the middle value.
+/// zero when the spell has any effect that is not a heal (the game counts only pure heals). The middle of a jet is
+/// the game's: `((1 + faces) / 2) * count + add`. Without dice (no jet in the pack) it is the mean of `min` and `max`
+/// (ours, pending: spec 44 R9-OURS).
 fn heal_influence(effects: &[spells::Effect]) -> i64 {
     if effects.is_empty() || effects.iter().any(|e| e.id != spells::HEAL_EFFECT) {
         return 0;
     }
-    effects.iter().map(|e| 100 * (e.min + e.max) / 2).sum()
+    effects
+        .iter()
+        .map(|e| {
+            let middle = match &e.dice {
+                Some(d) => ((1 + d.faces) / 2) * d.count + d.add,
+                None => (e.min + e.max) / 2,
+            };
+            100 * middle
+        })
+        .sum()
 }
 
 /// The maximum of a jet: `count` times `faces`, plus `add` (spec 44 §48). Zero without a jet.
@@ -6327,6 +6329,17 @@ mod tests {
     }
 
     #[test]
+    fn the_points_lost_are_not_capped_at_the_points_left_this_turn() {
+        // 1 AP left of a total of 6 and a removal of 3 with equal dodges: the game's draw can take 2 or 3 points
+        let (_g, mut fight) = started();
+        let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        (m.max_ap, m.ap) = (6, 1);
+        let lost: Vec<i64> = (0..200u64).map(|s| fight.points_taken(1, MONSTER, 3, false, s)).collect();
+        assert!(lost.iter().all(|&l| (0..=3).contains(&l)));
+        assert!(lost.iter().any(|&l| l >= 2), "no draw takes more than 1 of the 1 AP left");
+    }
+
+    #[test]
     fn the_chance_to_lose_a_point_uses_the_total_points_not_the_ones_left() {
         // the target has its full total of 6 AP and MP but 1 left this turn: the game reads and
         // (base plus buffs), so a point is lost about half the time with equal dodges (`pts / max` is 1)
@@ -7367,14 +7380,40 @@ mod tests {
         monster_with_life(&mut fight, 48);
         fight.put_reacting(1, MONSTER, &line_788(125, 20), 900);
         let (_, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
-        let life = game(Some(1), FightAction::Points { kind: 110, actor: 1, target: MONSTER, delta: 2, turns: None });
-        assert!(out.contains(&life), "the life given is cut to the life missing");
+        let life = game(Some(1), FightAction::Points { kind: 110, actor: 1, target: MONSTER, delta: 5, turns: None });
+        assert!(out.contains(&life), "the packet carries the whole gain, as the game's");
         assert_eq!(life_of(&fight, MONSTER), 50);
         assert_eq!(fight.punishment_of(MONSTER, 125), 5, "the total of the gain is kept as the game keeps it");
         assert!(
             !fight.fighters.iter().any(|f| f.id == MONSTER && f.buffs.iter().any(|b| b.effect == 125 && b.turns == 5)),
             "a gain of life puts no buff"
         );
+    }
+
+    #[test]
+    fn the_788_gain_of_life_is_sent_even_at_full_life() {
+        // the game sends the gain whatever the life is; the life itself stays at the maximum (its `setPdv`)
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 50);
+        fight.put_reacting(1, MONSTER, &line_788(125, 20), 900);
+        let (_, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, 10);
+        let life = game(Some(1), FightAction::Points { kind: 110, actor: 1, target: MONSTER, delta: 5, turns: None });
+        assert!(out.contains(&life));
+        assert_eq!(life_of(&fight, MONSTER), 50);
+    }
+
+    #[test]
+    fn a_negative_788_gain_takes_the_life_and_the_total_down() {
+        // the damage became a heal before the 788 (a 79 of -10 on a hit): the gain is -5 and it is subtracted
+        let (_g, mut fight) = started();
+        monster_with_life(&mut fight, 40);
+        fight.put_reacting(1, MONSTER, &line_788(125, 20), 900);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().punishments.push((125, 8));
+        let (_, out) = fight.on_hit_buffs(1, MONSTER, 7, 1, 900, -10);
+        let life = game(Some(1), FightAction::Points { kind: 110, actor: 1, target: MONSTER, delta: -5, turns: None });
+        assert!(out.contains(&life), "the packet carries the negative gain");
+        assert_eq!(life_of(&fight, MONSTER), 35);
+        assert_eq!(fight.punishment_of(MONSTER, 125), 3);
     }
 
     #[test]
@@ -7945,6 +7984,32 @@ mod tests {
         set_cell(&mut fight, MONSTER, along(&g, 200, 3, 2));
         set_mp_ap(&mut fight, MONSTER, 1, 6);
         assert!(!fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 8, level: 1 }));
+    }
+
+    #[test]
+    fn the_middle_of_a_heal_jet_is_the_games_middle_of_the_dice() {
+        // 2d6+0: the game's middle is 3 per die, 6 (not the mean of 2 and 12, 7); 1d5+6 is 9 either way
+        let dice = |count, faces, add| Some(spells::Dice { count, faces, add });
+        let two_d6 = spells::Effect { dice: dice(2, 6, 0), ..spells::Effect::new(108, 2, 12) };
+        assert_eq!(heal_influence(&[two_d6]), 600);
+        let one_d5 = spells::Effect { dice: dice(1, 5, 6), ..spells::Effect::new(108, 7, 11) };
+        assert_eq!(heal_influence(&[one_d5]), 900);
+    }
+
+    #[test]
+    fn a_teleport_is_not_refused_for_the_sight_of_the_monster() {
+        // the level needs sight and the hero stands between the monster and the landing cell, so the sight is blocked
+        // (checked first); the game's teleport has no sight test, so the landing is listed and taken (spec 44, R9-OURS)
+        let (g, mut fight, table) = spell_fight(9, "9:1:3:0:4:1:4,1,1\n", None);
+        let (monster_cell, landing) = (along(&g, 200, 3, 3), along(&g, 200, 3, 1));
+        set_cell(&mut fight, 1, along(&g, 200, 3, 2));
+        set_cell(&mut fight, MONSTER, monster_cell);
+        set_mp_ap(&mut fight, MONSTER, 0, 6);
+        assert!(!fight.sight_clear_from(&g, MONSTER, monster_cell, landing), "the hero blocks the sight");
+        let item = Ia1Item::TeleportCast { goal: 1, spell: 9, level: 1, cell: landing };
+        let mut out = Vec::new();
+        assert!(fight.ia1_do(&g, &table, MONSTER, item, 1, &mut out));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().cell, landing);
     }
 
     #[test]

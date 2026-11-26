@@ -2205,3 +2205,75 @@ Atualização (25/11, tarde): nenhuma escolha nossa foi desligada. A regra de c�
 (§44) são regras confirmadas, sem sorteio novo. A linha da influência de cura segue pendente pelo dado gerado (§45). A regra
 de inimigo ao redor (§43, pendência 1) segue sem confirmação no jogo: o comportamento de inimigo ao redor da fase 0 é o da §75,
 e a regra de primeiro inimigo vivo ao redor não foi confirmada. Próximo passo: confirmar a regra no jogo.
+
+## R9-OURS — Teletransporte da IA 2 e da IA 3: sai a visão e a direção nossas (rodada 9, volta 2)
+
+Esta volta tira do ramo de teletransporte duas checagens que não são do jogo. Os outros itens da lista de regras
+inventadas estão na §42 (R9-OURS, volta 1, que trata do teto de PA/PM perdidos).
+
+**1. O que o jogo faz no ramo de teletransporte.** Com um feitiço de exatamente um efeito 4 e o caminho até o inimigo
+maior que o PM atual, o jogo toma a casa da regra de casa máxima para teletransporte (§61) e a põe na lista de prioridade
+alta se a checagem de lançamento do jogo passa com essa casa. Essa checagem é só a do lançamento: PA disponível, estado
+exigido e proibido, tempo de espera, limite por turno e limite por alvo. Não há teste de visão, não há teste de reta
+nem de direção, e não há teste de alcance (a casa já sai da busca limitada ao alcance máximo).
+
+**2. O que era nosso.** `teleport_may_cast_at` exigia, além do alcance e da checagem de lançamento (`monster_may_launch`):
+- a visão da casa de destino, quando o nível pede visão (`line_of_sight`);
+- `direction_rules` (a reta do nível que só anda em reta e a regra do feitiço 67, §62).
+
+Essas duas eram checagens de lançamento nossas (§70, pendência da §73). Saem. Como antes, a execução (`ia1_do`, item
+`TeleportCast`) usa a mesma função, então o item listado e o executado continuam iguais.
+
+**3. Como fica.**
+- `teleport_may_cast_at`: (a) a distância até a casa de destino não passa do alcance máximo; (b) `monster_may_launch`
+  na casa (PA, espera, por turno, por alvo). A checagem (a) é um guarda nosso: a casa vem de `tp_cell`, que já está no
+  alcance, então ela não recusa nada que o jogo aceite.
+- Sem visão e sem direção.
+
+**4. Pesquisa em fontes da comunidade.** A busca sobre a visão do teletransporte trouxe só guias de feitiços, sem o
+trecho que trata do assunto; nenhuma fonte da comunidade confirma ou nega a checagem. Por isso vale o código de
+referência, que não testa a visão nesse ramo, e a regra fica como está.
+
+**5. Testes.**
+- Novo: um teletransporte de nível com visão exigida, com um lutador entre o monstro e a casa de destino (a visão está
+  bloqueada, o teste confirma isso antes de agir). A casa entra na lista e a execução leva o monstro até ela. No código
+  antigo a casa não entrava, por causa da visão; este teste falha no código antigo.
+- A checagem de direção saiu junto; não há teste novo para ela, porque com o feitiço 67 só a reta com o vizinho
+  bloqueado a recusava, e o cenário pede um mapa com obstáculos que os testes de luta não montam.
+- Os testes existentes de teletransporte (§70, §72) não afirmavam a exclusão por visão nem por direção; nenhum foi adaptado.
+
+**6. Pendente.**
+- O alcance mínimo continua fora (volta da §70, igual ao jogo).
+- A checagem (a) de distância máxima é nossa, mas nunca recusa uma casa que `tp_cell` devolve; fica no código até alguém
+  decidir tirá-la, sem efeito no resultado.
+- Regra de estado exigido e proibido (`hasInvalidState` / `hasNeededState` do jogo) não entra no ramo de teletransporte
+  nosso; pendente, como o resto da §60.
+
+## R9-OURS (volta 3) — Influência de cura: o meio do dado do jogo, não a média de mínimo e máximo
+
+**1. O que o jogo faz.** A influência de uma cura é 100 vezes o meio do jet de cada efeito 108. O meio de um jet
+`n d f + a` é `((1 + f) / 2) * n + a`, com divisão inteira no meio do dado (o jogo trata `(1 + f) / 2` como inteiro).
+Um efeito 108 sem jet (`0d0+0`) vale 0 no jogo.
+
+**2. O que era nosso.** `heal_influence` usava `(mínimo + máximo) / 2` em todo efeito. Isso só coincide com o jogo quando
+o jet tem um dado só (`1d5+6`: 9 nos dois). Com dois dados, `2d6+0`, a nossa conta dava 7 e a do jogo dá 6. A média
+de mínimo e máximo era a nossa regra, não a do jogo.
+
+**3. Como fica.**
+- Efeito com jet (`dice` presente): o meio é `((1 + faces) / 2) * count + add`, como o jogo.
+- Efeito sem jet (`dice` ausente): o pacote de dados não traz o jet do efeito 108 com segurança (ver pendência 1). Até
+  conferir, mantemos a média de mínimo e máximo nesse caso. Esse ramo é nosso e fica marcado como pendente, não como
+  regra do jogo.
+
+**4. Pesquisa em fontes da comunidade.** A busca sobre a cura dos monstros não trouxe texto que descreva a conta de
+influência; não há o que confirmar fora do código de referência. Vale a conta do código de referência.
+
+**5. Testes.**
+- Novo: efeito 108 com `2d6+0` (mínimo 2, máximo 12): a influência é 600 (meio 6), e o código antigo dava 700.
+  Este teste falha no código antigo.
+- Novo: efeito 108 com `1d5+6` continua em 900 (meio 9, igual nos dois códigos): protege o caso que já batia.
+
+**6. Pendente.**
+- O jet do efeito 108 no pacote de dados: confirmar se o gerador exporta o jet da cura (o `0d0+0` atual faz o ramo sem
+  jet valer a média). Quando o pacote trouxer o jet de toda cura, o ramo sem jet sai.
+- O desempate do melhor feitiço de cura (§15) e a ordem do conjunto do jogo continuam como estão.

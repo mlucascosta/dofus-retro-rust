@@ -378,3 +378,70 @@ Não mudou:
   pontos do alvo agora". O parâmetro agora recebe o total. Corrigir a doc fica para quem for dono de `formulas.rs`.
 - Continua pendente o `ptsMax` de personagem, que a R8-S deixou para o chamador: o jogo lê o PA base pelo efeito 111,
   e nós usamos `max_ap`. Não muda nesta volta.
+
+## R9-OURS — Teto de PA/PM perdidos: sai nosso corte pelo que o alvo tem agora (rodada 9, volta 1)
+
+Esta volta tira do código uma regra nossa, inventada na rodada 8 (R8-Y, item 2). Trata-se de um item da lista de regras
+inventadas: o que cai aqui é o corte, não a chance.
+
+**1. O que o jogo faz.** Para cada ponto da remoção, o jogo sorteia se o alvo perde um ponto. A chance usa o total de PA
+(ou de PM) do alvo, com os buffs (a mesma conta de R8-Y), e as esquivas dos dois lados. O jogo conta os pontos perdidos
+ao final do laço e não compara esse número com o PA ou PM que o alvo tem naquele momento. O número inteiro vai para o
+buff de remoção (pelos turnos do efeito) e para a mensagem de perda.
+
+**2. O que era nosso.** `points_taken` cortava o resultado em `t.ap` / `t.mp`, o que sobra no turno. O jogo não faz esse
+corte. Assim, um alvo com 1 PA de um total de 6 perdia no máximo 1 ponto, mesmo quando o sorteio dava 2 ou 3.
+
+**3. Como fica.**
+- `points_taken` devolve o resultado do sorteio, sem corte; a mensagem de perda (101 ou 127), o buff e o valor da
+  esquiva parcial usam esse número.
+- O PA ou PM atual continua não baixando de zero (`take_points`). Isto é implementação do contador do turno, não regra
+  de remoção: o número perdido vai inteiro para o buff, e o contador só para em zero.
+
+**4. Pesquisa em fontes da comunidade.** Um guia de combate da comunidade (artigo "Les bases du combat") fala da
+sabedoria, que aumenta a chance de esquivar perdas de PA e de PM, e diz que o PA pode variar com os feitiços. Ele não diz
+se a perda é limitada ao PA do turno. Por isso vale a regra do jogo (o código de referência), sem divergência anotada.
+
+**5. Testes.**
+- Novo: alvo com 1 PA no turno e total de 6, remoção de 3 pontos, esquivas iguais. Com alguma semente o sorteio dá 2 ou
+  mais pontos perdidos. O código antigo cortava em 1, por isso este teste falha no código antigo.
+- Os testes existentes continuam valendo; nenhum afirmava o corte.
+
+**6. Pendente.**
+- O jogo tira do PA do turno, na hora, o que a remoção de PA tira? Não conferido nesta volta. Nosso `take_points` tira
+  na hora; o trecho de referência que aplica a remoção de PA ao contador do turno não foi achado com segurança. Fica como
+  pendência, fora desta volta: não é o teto.
+- A doc de `formulas::points_lost` ainda cita o "PA agora" (pendência de R8-Y, dona: `formulas.rs`).
+
+## R9-OURS (volta 4) — Efeito 788 com vida e ganho negativo: o jogo como está no código de referência
+
+Pedido do coordenador, sobre a seção R9-788 da §43 (pendências 1 e 2; a §43 não é desta área, então a regra fica aqui).
+
+**1. Vida acima do máximo (pendência 1).** O código de referência escreve a vida com `setPdv(pdv + ganho)`, e esse
+método corta em `min(vida máxima, pdv)`. O corte pela vida máxima é, portanto, do jogo, e fica como está: o servidor
+continua limitando a vida ao máximo. O que era nosso e saía do jogo: o pacote de vida (`GA;110`) só era mandado quando
+faltava vida, e mandava o valor cortado. O jogo manda `GA;110` com o ganho inteiro, mesmo quando a vida já está cheia,
+e o acúmulo da característica sobe pelo ganho inteiro (como antes). Passa a ser assim.
+
+**2. Ganho negativo (pendência 2).** Um ganho negativo (dano virado em cura pelo 79 antes do 788) não é cortado no teto
+(a condição do jogo é só `ganho > teto`), e se é diferente de zero entra no fluxo normal. Então o jogo:
+- soma o ganho negativo ao acúmulo da característica (o total cai);
+- na vida (125): tira esse valor da vida e manda `GA;110` com o número negativo;
+- nas outras características: põe o buff de 5 turnos com o valor negativo e manda `GA;7` com ele.
+Só um ganho exatamente zero não faz nada. Nosso código deixava o ganho negativo de fora; passa a seguir o jogo.
+
+**3. Pesquisa em fontes da comunidade.** Não encontrei texto que descreva o efeito 788 (chatimento) com esses casos.
+Vale o código de referência, sem divergência anotada.
+
+**4. Testes.**
+- Novo: ganho negativo de vida (um 79 transformou o dano em cura antes do 788): a vida cai pelo valor e o acúmulo cai
+  da mesma forma. O código antigo deixava tudo como estava; este teste falha nele.
+- Mudado: `the_788_gives_life_with_the_game_packet_and_the_life_stops_at_the_maximum`. Afirmava que o pacote de vida
+  levava o valor cortado (2, a vida que faltava). O jogo leva o ganho (5). A vida continua em 50 (o teto de `setPdv`),
+  e o acúmulo continua 5. Mudei o número do pacote porque o teste afirmava a nossa escolha de cortar o pacote.
+- Novo: vida cheia com ganho: o pacote de `GA;110` sai com o ganho inteiro (teste de regra, falha no código antigo, que
+  não mandava pacote).
+
+**5. Pendente.**
+- O jogo verifica a morte depois de um ganho negativo que leva a vida a zero? O código de referência, nesse trecho,
+  só soma; não confirmei quem trata a morte depois. Nosso código também não trata nesse ponto.
