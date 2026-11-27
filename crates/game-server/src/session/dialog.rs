@@ -248,7 +248,7 @@ impl Session {
         let mut messages = Vec::new();
         if quantity > 0 {
             let amount = u32::try_from(quantity).unwrap_or(u32::MAX);
-            let object = world.inventories.add(&owner, model, amount, "");
+            let object = world.inventories.create(world.items, &owner, model, amount, false, world.clock_ms);
             if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
                 messages.push(ServerMessage::ItemsAdded(vec![item]));
             }

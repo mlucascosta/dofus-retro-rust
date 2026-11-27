@@ -151,12 +151,9 @@ impl Session {
         let chance = crafting::chance(level, kinds);
         let success = crafting::succeeds(level, skill, chance, crafting::roll(seed));
         if success {
-            let stacks = world
-                .inventories
-                .of(&owner)
-                .iter()
-                .any(|i| i.model == made && i.position.is_none() && i.effects.is_empty());
-            let new_id = world.inventories.add(&owner, made, 1, "");
+            let before: Vec<u32> = world.inventories.of(&owner).iter().map(|i| i.id).collect();
+            let new_id = world.inventories.create(world.items, &owner, made, 1, false, world.clock_ms);
+            let stacks = before.contains(&new_id);
             if stacks {
                 let total = world.inventories.of(&owner).into_iter().find(|i| i.id == new_id).map_or(0, |i| i.quantity);
                 messages.push(ServerMessage::ItemQuantity { id: new_id, quantity: total });

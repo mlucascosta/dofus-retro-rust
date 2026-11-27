@@ -213,6 +213,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    shared.paddocks = match game_server::paddocks::Paddocks::load(args.gather.as_deref()) {
+        Ok(paddocks) => paddocks,
+        Err(e) => {
+            eprintln!("game-server: --gather (paddocks): {e}");
+            std::process::exit(1);
+        }
+    };
+    shared.pets = match game_server::pets::Pets::load(args.gather.as_deref()) {
+        Ok(pets) => pets,
+        Err(e) => {
+            eprintln!("game-server: --gather (pets): {e}");
+            std::process::exit(1);
+        }
+    };
     shared.dungeons = match game_server::dungeons::Dungeons::load(args.gather.as_deref()) {
         Ok(dungeons) => dungeons,
         Err(e) => {

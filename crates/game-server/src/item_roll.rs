@@ -1,0 +1,262 @@
+//! The stats of a new object (spec 48 §9): the game rolls each entry of the effect text of the model and writes the
+//! text of the object with the rolled values. Weapon effects are not rolled as stats; they are kept as they are.
+
+/// Effects of the weapons (damage, steal, heal): kept in the object, not rolled as a stat.
+const WEAPON_EFFECTS: [i64; 12] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 108];
+/// Effects that are kept like a weapon effect and also rolled as a stat.
+const KEPT_AND_ROLLED: [i64; 4] = [110, 139, 605, 614];
+/// The id the game folds 112 into (damage).
+const DAMAGE: i64 = 121;
+/// The text stat a weapon of type 1 to 8 keeps from its model.
+const RESISTANCE: i64 = 812;
+
+/// Item types the game creates by their own rules (pets, certificates, soul stones, breeding and living items,
+/// quests): their text stays the one of the model (spec 48 §11).
+const OWN_RULES_TYPES: [u32; 8] = [18, 24, 77, 83, 85, 93, 97, 113];
+
+/// A small seeded source for the rolls of a creation (splitmix64).
+#[derive(Debug, Clone)]
+pub struct ItemRng(u64);
+
+impl ItemRng {
+    pub fn seeded(seed: u64) -> Self {
+        ItemRng(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform from `min` to `max` (both included); 0 when `max < min`, as the game does.
+    pub fn range(&mut self, min: i64, max: i64) -> i64 {
+        if max < min {
+            return 0;
+        }
+        let span = (max - min) as u64 + 1;
+        min + (self.next_u64() % span) as i64
+    }
+}
+
+/// How a roll of a die text can fail.
+enum JetError {
+    /// A part is missing: the game keeps the value 1.
+    Short,
+    /// A number does not read: the roll is -1 (which the stat drops).
+    NotNumber,
+}
+
+/// The roll of `NdF+S`: `N` rolls of 1 to `F`, plus `S`; with `F = 0` and `S = 0` one roll of 0 to `N`.
+fn roll_die(text: &str, rng: &mut ItemRng) -> Result<i64, JetError> {
+    let number = |s: &str| s.trim().parse::<i64>().map_err(|_| JetError::NotNumber);
+    let mut by_d = text.split('d');
+    let dice = number(by_d.next().unwrap_or(""))?;
+    let rest = by_d.next().ok_or(JetError::Short)?;
+    let mut by_plus = rest.split('+');
+    let faces = number(by_plus.next().unwrap_or(""))?;
+    let add = number(by_plus.next().ok_or(JetError::Short)?)?;
+    let mut total = 0;
+    if faces == 0 && add == 0 {
+        total += rng.range(0, dice);
+    } else {
+        for _ in 0..dice {
+            total += rng.range(1, faces);
+        }
+    }
+    Ok(total + add)
+}
+
+/// The value of one entry: its die, or with `perfect` its maximum (its minimum when the maximum is 0).
+fn entry_value(fields: &[&str], perfect: bool, rng: &mut ItemRng) -> i64 {
+    let Some(die) = fields.get(4) else { return 1 };
+    let rolled = match roll_die(die, rng) {
+        Ok(v) => v,
+        Err(JetError::Short) => return 1,
+        Err(JetError::NotNumber) => -1,
+    };
+    if !perfect {
+        return rolled;
+    }
+    let hex = |i: usize| fields.get(i).and_then(|x| i64::from_str_radix(x, 16).ok());
+    match (hex(1), hex(2)) {
+        (Some(min), Some(max)) => {
+            if max != 0 {
+                max
+            } else {
+                min
+            }
+        }
+        _ => rolled,
+    }
+}
+
+/// The stats of the object, by the rule of the game's map: adding to an absent id needs a positive value; a sum of 0 or
+/// less removes the id. Kept in the order the game walks its map (bucket of the id, then entry order).
+#[derive(Debug, Default)]
+struct StatMap(Vec<(i64, i64)>);
+
+impl StatMap {
+    fn add(&mut self, id: i64, value: i64) {
+        let id = if id == 112 { DAMAGE } else { id };
+        let at = self.0.iter().position(|(i, _)| *i == id);
+        match at {
+            None => {
+                if value > 0 {
+                    self.0.push((id, value));
+                }
+            }
+            Some(k) => {
+                let sum = self.0[k].1 + value;
+                if sum <= 0 {
+                    self.0.remove(k);
+                } else {
+                    self.0[k].1 = sum;
+                }
+            }
+        }
+    }
+
+    /// The entries in the walk order of the game's table (16 buckets, doubling when over 75 % full).
+    fn walk(&self) -> Vec<(i64, i64)> {
+        let mut size = 16usize;
+        while self.0.len() * 4 > size * 3 {
+            size *= 2;
+        }
+        let mut entries = self.0.clone();
+        entries.sort_by_key(|(id, _)| (*id as usize) & (size - 1)); // stable: ties keep the entry order
+        entries
+    }
+}
+
+/// The effect text of a new object of an item of type `kind` whose model has the effect text `base`: each stat rolled
+/// (or its maximum with `perfect`), weapon effects kept. Types the game makes by their own rules keep `base`.
+pub fn roll_effects(kind: u32, base: &str, perfect: bool, rng: &mut ItemRng) -> String {
+    if base.is_empty() || OWN_RULES_TYPES.contains(&kind) {
+        return base.to_owned();
+    }
+    let mut kept = Vec::new();
+    let mut texts = Vec::new();
+    let mut stats = StatMap::default();
+    for entry in base.split(',').filter(|e| !e.is_empty()) {
+        let fields: Vec<&str> = entry.split('#').collect();
+        let Some(id) = i64::from_str_radix(fields[0], 16).ok() else { continue };
+        if (1..=8).contains(&kind) && id == RESISTANCE {
+            texts.push(format!("{:x}#0#0#0#{}", id, fields.get(1).copied().unwrap_or("")));
+        }
+        let weapon = WEAPON_EFFECTS.contains(&id);
+        if weapon || KEPT_AND_ROLLED.contains(&id) {
+            if let (Some(min), Some(max), Some(die)) = (fields.get(1), fields.get(2), fields.get(4)) {
+                kept.push(format!("{id:x}#{min}#{max}#0#{die}"));
+            }
+        }
+        if weapon {
+            continue;
+        }
+        stats.add(id, entry_value(&fields, perfect, rng));
+    }
+    let mut out: Vec<String> = texts;
+    out.extend(kept);
+    for (id, value) in stats.walk() {
+        if id == 615 {
+            out.push(format!("{id:x}#0#0#{value:x}"));
+        } else {
+            out.push(format!("{id:x}#{value:x}#0#0#0d0+{value}"));
+        }
+    }
+    out.join(",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rng() -> ItemRng {
+        ItemRng::seeded(7)
+    }
+
+    #[test]
+    fn a_fixed_die_gives_its_add_and_a_range_stays_inside() {
+        let text = roll_effects(9, "76#1#a#0#0d0+5", false, &mut rng());
+        assert_eq!(text, "76#5#0#0#0d0+5");
+        for seed in 0..200 {
+            let t = roll_effects(9, "7b#1#a#0#1d10+0", false, &mut ItemRng::seeded(seed));
+            let v = i64::from_str_radix(t.split('#').nth(1).unwrap(), 16).unwrap();
+            assert!((1..=10).contains(&v), "{t}");
+        }
+    }
+
+    #[test]
+    fn two_dice_sum_and_every_value_of_a_range_comes_out() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..400 {
+            let t = roll_effects(9, "7b#1#a#0#2d3+1", false, &mut ItemRng::seeded(seed));
+            seen.insert(i64::from_str_radix(t.split('#').nth(1).unwrap(), 16).unwrap());
+        }
+        assert_eq!(seen, (3..=7).collect());
+    }
+
+    #[test]
+    fn the_zero_dice_form_rolls_from_zero_to_the_count() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..300 {
+            let mut r = ItemRng::seeded(seed);
+            seen.insert(roll_die("3d0+0", &mut r).ok().unwrap());
+        }
+        assert_eq!(seen, (0..=3).collect());
+    }
+
+    #[test]
+    fn perfect_takes_the_maximum_or_the_minimum_when_the_maximum_is_zero() {
+        assert_eq!(roll_effects(9, "7b#1#a#0#1d10+0", true, &mut rng()), "7b#a#0#0#0d0+10");
+        assert_eq!(roll_effects(9, "7b#5#0#0#0d0+5", true, &mut rng()), "7b#5#0#0#0d0+5");
+    }
+
+    #[test]
+    fn weapon_effects_are_kept_and_not_rolled_and_110_is_both() {
+        let t = roll_effects(6, "64#1#5#0#1d5+0,6e#a#14#0#1d11+9,7b#1#2#0#1d2+0", false, &mut rng());
+        let parts: Vec<&str> = t.split(',').collect();
+        assert_eq!(parts[0], "64#1#5#0#1d5+0", "kept as it is, first");
+        assert_eq!(parts[1], "6e#a#14#0#1d11+9", "110 is kept too");
+        assert_eq!(parts.len(), 4, "plus the two stats (110 and 7b): {t}");
+        assert!(parts[2..].iter().any(|p| p.starts_with("7b#")) && parts[2..].iter().any(|p| p.starts_with("6e#")));
+    }
+
+    #[test]
+    fn a_missing_die_is_one_a_bad_number_is_dropped_and_112_is_damage() {
+        assert_eq!(roll_effects(9, "7b#1#2#0", false, &mut rng()), "7b#1#0#0#0d0+1");
+        assert_eq!(roll_effects(9, "7b#1#2#0#xd1+0", false, &mut rng()), "");
+        assert_eq!(roll_effects(9, "70#1#2#0#0d0+4", false, &mut rng()), "79#4#0#0#0d0+4");
+        assert_eq!(
+            roll_effects(9, "7e#1#2#0#0d0+3,7e#1#2#0#0d0+4", false, &mut rng()),
+            "7e#7#0#0#0d0+7",
+            "same id adds"
+        );
+        assert_eq!(roll_effects(9, "7e#1#2#0#0d0+-3", false, &mut rng()), "", "negative new stat is dropped");
+    }
+
+    #[test]
+    fn the_resistance_text_of_a_weapon_comes_first_and_special_types_keep_the_model_text() {
+        let t = roll_effects(6, "32c#7#0#0#0d0+7", false, &mut rng());
+        assert!(t.starts_with("32c#0#0#0#7,"), "{t}");
+        assert_eq!(roll_effects(18, "7b#1#2#0#1d2+0", false, &mut rng()), "7b#1#2#0#1d2+0");
+        assert_eq!(roll_effects(9, "", false, &mut rng()), "");
+    }
+
+    #[test]
+    fn the_walk_order_is_the_bucket_of_the_id() {
+        // 0x7b = 123 -> bucket 11; 0x76 = 118 -> bucket 6; 0x7d = 125 -> bucket 13
+        let t = roll_effects(9, "7d#0#0#0#0d0+1,7b#0#0#0#0d0+1,76#0#0#0#0d0+1", false, &mut rng());
+        let ids: Vec<&str> = t.split(',').map(|p| p.split('#').next().unwrap()).collect();
+        assert_eq!(ids, ["76", "7b", "7d"]);
+    }
+
+    #[test]
+    fn one_seed_gives_one_result() {
+        let a = roll_effects(9, "7b#1#a#0#1d10+0,7e#1#a#0#1d10+0", false, &mut ItemRng::seeded(99));
+        let b = roll_effects(9, "7b#1#a#0#1d10+0,7e#1#a#0#1d10+0", false, &mut ItemRng::seeded(99));
+        assert_eq!(a, b);
+    }
+}

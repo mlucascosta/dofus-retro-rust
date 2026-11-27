@@ -19,8 +19,10 @@ mod dungeon;
 mod forge;
 mod jobs;
 mod login;
+mod mount;
 mod movement;
 mod party;
+mod pet;
 mod shop;
 #[cfg(test)]
 mod test_support;
@@ -134,6 +136,10 @@ pub struct World<'a> {
     pub gathering: &'a mut Gathering,
     /// The dungeons (spec 50); empty without a file.
     pub dungeons: &'a crate::dungeons::Dungeons,
+    /// The pet models (spec 52 §1); empty without a file.
+    pub pets: &'a crate::pets::Pets,
+    /// The mount paddocks (spec 52 §3); empty without a file.
+    pub paddocks: &'a crate::paddocks::Paddocks,
     /// The zaaps of the maps (spec 46 §11); empty without a file.
     pub zaaps: &'a Zaaps,
     /// The zaaps each character has learned (spec 41 §24).
@@ -214,6 +220,8 @@ pub struct Session {
     banker: bool,
     /// The dungeon the door keeper of the dialog on screen opens (spec 50 §2).
     keeper: Option<crate::dungeons::Entrance>,
+    /// The notices of the pets of the bag, sent when the game is created (spec 52 §1.8).
+    pet_notices: Vec<ServerMessage>,
 }
 
 /// The figure of a ghost (spec 41 §23).
@@ -278,6 +286,7 @@ impl Session {
             bank: false,
             banker: false,
             keeper: None,
+            pet_notices: Vec::new(),
         }
     }
 
@@ -318,11 +327,16 @@ impl Session {
                 Reply { messages: vec![self.list(world.characters, &account)], close: false }
             }
             ClientMessage::SelectCharacter(id) => {
-                let mine = world.characters.get(id).filter(|c| c.account == account);
+                let mine = world.characters.get(id).filter(|c| c.account == account).map(|c| (c.id, c.name.clone()));
                 let messages = match mine {
-                    Some(c) => {
-                        self.selected = Some(c.id);
-                        vec![ServerMessage::SelectedCharacter(selected(c, world.inventories))]
+                    Some((chosen, name)) => {
+                        self.selected = Some(chosen);
+                        self.pets_on_login(&name, world, pet::unix_ms());
+                        world
+                            .characters
+                            .get(chosen)
+                            .map(|c| vec![ServerMessage::SelectedCharacter(selected(c, world.inventories))])
+                            .unwrap_or_default()
                     }
                     None => vec![ServerMessage::SelectionRefused],
                 };
@@ -342,6 +356,12 @@ impl Session {
             ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
             ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
             ClientMessage::MoveItem { id, position, .. } => self.move_item(id, position, world),
+            ClientMessage::MountRide => self.mount_ride(world),
+            ClientMessage::MountShare(percent) => self.mount_share(percent, world),
+            ClientMessage::MountRename(name) => self.mount_rename(&name, world),
+            ClientMessage::MountDescribe(id) => self.mount_describe(id, world),
+            ClientMessage::MountRelease => self.mount_release(world),
+            ClientMessage::MountCastrate => self.mount_castrate(world),
             ClientMessage::DialogEnd => {
                 self.talk = None;
                 self.banker = false;

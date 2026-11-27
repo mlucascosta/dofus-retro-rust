@@ -56,7 +56,9 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
     let known_zaaps = players.zaaps.iter().map(|(number, maps)| (CharacterId(*number as i64), maps.clone())).collect();
     Ok(Loaded {
         characters: Characters::from_rows(store, &players.characters, &players.jobs, next),
-        inventories: Inventories::from_rows(&players.items),
+        inventories: Inventories::from_rows(&players.items)
+            .with_pet_rows(&players.pets)
+            .with_mount_rows(&players.mounts),
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
         accounts: state.accounts,
@@ -82,7 +84,15 @@ pub fn snapshot(
     let mut zaaps: Vec<(u64, Vec<u32>)> =
         known.iter().filter(|(_, maps)| !maps.is_empty()).map(|(id, maps)| (id.0 as u64, maps.clone())).collect();
     zaaps.sort_by_key(|(number, _)| *number);
-    Players { characters: rows, jobs, items: inventories.rows(), banks: banks.rows(), zaaps }
+    Players {
+        characters: rows,
+        jobs,
+        items: inventories.rows(),
+        banks: banks.rows(),
+        zaaps,
+        pets: inventories.pet_rows(),
+        mounts: inventories.mounts().rows(),
+    }
 }
 
 /// Writes the state in one transaction, only the rows that changed; nothing without a store. Returns the error text for the caller to print.
@@ -122,6 +132,25 @@ pub fn save_shared(shared: &crate::net::Shared) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_state_of_a_pet_is_written_with_its_object_and_read_back() {
+        let (characters, store) = testing::stored("conta:Bow:2:0:5:-1:-1:-1\n");
+        let mut inventories = Inventories::default();
+        let pet = inventories.give("Bow", 7000, 1, "");
+        let state =
+            crate::pets::PetState { life: 6, corpulence: -1, potion: true, ..crate::pets::PetState::new(7000, 12_345) };
+        inventories.set_pet(pet, state.clone());
+        // the state of an object that is gone is not kept
+        inventories.set_pet(99, crate::pets::PetState::new(7000, 1));
+        let (places, jobs, banks, known) =
+            (Places::default(), JobBook::default(), BankKamas::default(), KnownZaaps::default());
+        let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        assert_eq!(changes.pets, 1);
+        let loaded = load(store).unwrap();
+        assert_eq!(loaded.inventories.pet(pet), Some(&state));
+        assert!(loaded.inventories.pet(99).is_none());
+    }
 
     #[test]
     fn an_action_of_one_character_writes_only_its_own_rows() {

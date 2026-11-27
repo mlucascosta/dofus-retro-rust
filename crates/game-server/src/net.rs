@@ -68,6 +68,10 @@ pub struct Shared {
     pub recipes: crate::crafting::Recipes,
     /// The dungeons (spec 50); empty without a file.
     pub dungeons: crate::dungeons::Dungeons,
+    /// The pet models (spec 52); empty without a file.
+    pub pets: crate::pets::Pets,
+    /// The mount paddocks (spec 52 §3); empty without a file.
+    pub paddocks: crate::paddocks::Paddocks,
     /// The zaaps of the maps (spec 46 §11); empty without a file.
     pub zaaps: crate::zaaps::Zaaps,
     /// The zaaps each character has learned (spec 41 §24).
@@ -100,6 +104,8 @@ impl Shared {
             gather: crate::jobs::GatherTable::default(),
             recipes: crate::crafting::Recipes::default(),
             dungeons: crate::dungeons::Dungeons::default(),
+            pets: crate::pets::Pets::default(),
+            paddocks: crate::paddocks::Paddocks::default(),
             zaaps: crate::zaaps::Zaaps::default(),
             known_zaaps: Default::default(),
             banks: Default::default(),
@@ -204,6 +210,8 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         gather: &shared.gather,
         recipes: &shared.recipes,
         dungeons: &shared.dungeons,
+        pets: &shared.pets,
+        paddocks: &shared.paddocks,
         zaaps: &shared.zaaps,
         known_zaaps: &shared.known_zaaps,
         banks: &shared.banks,

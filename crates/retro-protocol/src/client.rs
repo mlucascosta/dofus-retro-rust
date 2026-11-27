@@ -195,6 +195,18 @@ pub enum ClientMessage {
         spell: u32,
         position: i32,
     },
+    /// `Rr`: rides the mount, or gets off it.
+    MountRide,
+    /// `Rx<percent>`: the share of the experience that goes to the mount.
+    MountShare(u32),
+    /// `Rn<name>`: names the mount.
+    MountRename(String),
+    /// `Rd<mount>`: asks for the description of a mount.
+    MountDescribe(u32),
+    /// `Rf`: sets the mount free.
+    MountRelease,
+    /// `Rc`: castrates the mount.
+    MountCastrate,
     /// `OM<item>|<position>[|<quantity>]`: wears the item at the position, or takes it back to the bag (-1).
     MoveItem {
         id: u32,
@@ -311,6 +323,18 @@ impl ClientMessage {
                 Some((p, q)) => Some(M::MoveItem { id, position: p.parse().ok()?, quantity: Some(q.parse().ok()?) }),
                 None => Some(M::MoveItem { id, position: rest.parse().ok()?, quantity: None }),
             }
+        } else if t == "Rr" {
+            Some(M::MountRide)
+        } else if t == "Rf" {
+            Some(M::MountRelease)
+        } else if t == "Rc" {
+            Some(M::MountCastrate)
+        } else if let Some(r) = t.strip_prefix("Rx") {
+            Some(M::MountShare(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("Rn") {
+            Some(M::MountRename(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("Rd") {
+            Some(M::MountDescribe(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("Od") {
             let (id, q) = two(r)?;
             Some(M::DestroyItem { id, quantity: q.parse().ok()? })
@@ -477,6 +501,12 @@ impl ClientMessage {
             M::BoostStat(s) => format!("AB{}", s.number()),
             M::BoostSpell(s) => format!("SB{s}"),
             M::MoveSpell { spell, position } => format!("SM{spell}|{position}"),
+            M::MountRide => "Rr".to_owned(),
+            M::MountRelease => "Rf".to_owned(),
+            M::MountCastrate => "Rc".to_owned(),
+            M::MountShare(n) => format!("Rx{n}"),
+            M::MountRename(name) => format!("Rn{name}"),
+            M::MountDescribe(id) => format!("Rd{id}"),
             M::MoveItem { id, position, quantity: Some(q) } => format!("OM{id}|{position}|{q}"),
             M::MoveItem { id, position, quantity: None } => format!("OM{id}|{position}"),
             M::DestroyItem { id, quantity } => format!("Od{id}|{quantity}"),

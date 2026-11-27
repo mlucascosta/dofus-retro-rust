@@ -107,6 +107,13 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
             }
         }
     }
+    // the mount the character rides adds its characteristics (spec 52 §2.5)
+    if inventories.mounts().is_riding(&c.name) {
+        if let Some(mount) = inventories.mounts().equipped_of(&c.name) {
+            let pairs = crate::mounts::stats(mount.color, mount.level);
+            bonus += Bonus::of_pairs(&pairs);
+        }
+    }
     bonus
 }
 
@@ -301,6 +308,11 @@ impl Session {
         let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
             return Reply::default();
         };
+        if position == i32::from(inventory::slot::PET) && self.fight.is_none() {
+            if let Some(reply) = self.feed_pet(&current, world, pet::unix_ms()) {
+                return reply;
+            }
+        }
         let wanted: Option<u8> = match position {
             -1 => None,
             p => match u8::try_from(p) {
@@ -364,6 +376,9 @@ impl Session {
             }
         }
         let mut messages = Vec::new();
+        if wanted == Some(inventory::slot::PET) {
+            messages.extend(mount::dismount(world, &owner));
+        }
         if let Some(p) = wanted {
             for other in world.inventories.worn_at(&owner, p).into_iter().filter(|other| *other != id) {
                 let other_model = world.inventories.of(&owner).iter().find(|i| i.id == other).map(|i| i.model);
@@ -403,7 +418,7 @@ impl Session {
         self.direction = ENTRY_DIRECTION;
         self.grid = world.maps.grid(map);
         self.pending = None;
-        let messages = vec![
+        let mut messages = vec![
             ServerMessage::GameCreated { state: 1, name: c.name.clone() },
             ServerMessage::MapData {
                 map: MapId(map),
@@ -411,6 +426,7 @@ impl Session {
                 key: MapKey(entry.key.clone()),
             },
         ];
+        messages.append(&mut self.pet_notices);
         Reply { messages, close: false }
     }
 

@@ -38,6 +38,8 @@ pub fn import_text(store: &Store, dir: &Path) -> Result<Imported, String> {
         items: inventories.rows(),
         banks: banks.rows(),
         zaaps: Vec::new(),
+        pets: Vec::new(),
+        mounts: Vec::new(),
     };
     let rows = accounts
         .all()

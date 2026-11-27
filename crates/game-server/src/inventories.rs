@@ -20,6 +20,10 @@ pub struct Inventories {
     objects: Vec<Owned>,
     /// The well of the objects a magic workshop worked (spec 48 §8), by object id. Kept in memory only for now.
     wells: std::collections::HashMap<u32, i32>,
+    /// The state of the pet objects (spec 52 §1.3), by object id.
+    pets: std::collections::BTreeMap<u32, crate::pets::PetState>,
+    /// The mounts of the characters (spec 52 §2); kept here so they are written with the objects.
+    mounts: crate::mounts::Mounts,
 }
 
 /// Reads the lines of the file; a bad one is refused with its number.
@@ -56,7 +60,12 @@ fn parse(text: &str) -> Result<Vec<Owned>, String> {
 impl Inventories {
     /// The list of the old text form (the one-time import).
     pub fn parse_text(text: &str) -> Result<Self, String> {
-        Ok(Inventories { objects: parse(text)?, wells: Default::default() })
+        Ok(Inventories {
+            objects: parse(text)?,
+            wells: Default::default(),
+            pets: Default::default(),
+            mounts: Default::default(),
+        })
     }
 
     /// The list of the store rows.
@@ -74,7 +83,7 @@ impl Inventories {
                 },
             })
             .collect();
-        Inventories { objects, wells: Default::default() }
+        Inventories { objects, wells: Default::default(), pets: Default::default(), mounts: Default::default() }
     }
 
     /// The store rows of the list, in order.
@@ -137,27 +146,37 @@ impl Inventories {
         id
     }
 
-    /// Puts `quantity` of `model` in the bag of `owner`, for an item won in a fight. When the model has no effects, the
-    /// quantity joins the bag object of the same model that has none; otherwise each unit is a new object with `effects`.
+    /// Puts `quantity` of `model` in the bag of `owner`: it joins the bag object of the same model and the same
+    /// effects text (spec 48 §9), otherwise it is a new object. Returns the id of the object that holds it.
     pub fn add(&mut self, owner: &str, model: u32, quantity: u32, effects: &str) -> u32 {
-        if effects.is_empty() {
-            let same = self.objects.iter_mut().find(|o| {
-                o.owner == owner && o.item.model == model && o.item.position.is_none() && o.item.effects.is_empty()
-            });
-            if let Some(o) = same {
-                o.item.quantity += quantity;
-                return o.item.id;
-            }
+        let same = self.objects.iter_mut().find(|o| {
+            o.owner == owner && o.item.model == model && o.item.position.is_none() && o.item.effects == effects
+        });
+        if let Some(o) = same {
+            o.item.quantity += quantity;
+            return o.item.id;
         }
-        // with effects every unit is an object of its own
-        if effects.is_empty() {
-            return self.give(owner, model, quantity, effects);
-        }
-        let mut last = 0;
-        for _ in 0..quantity {
-            last = self.give(owner, model, 1, effects);
-        }
-        last
+        self.give(owner, model, quantity, effects)
+    }
+
+    /// The creation of an object from its model, the one every path uses (drops, crafting, shops, NPC and quest gifts,
+    /// the console): the stats are rolled once for the whole `quantity` (spec 48 §9), with their maximum when `perfect`.
+    /// `salt` (the server clock) is mixed with the next object number to seed the roll. A model that the table does
+    /// not know is created with no effects. Returns the id of the object that holds it.
+    pub fn create(
+        &mut self,
+        items: &ItemTable,
+        owner: &str,
+        model: u32,
+        quantity: u32,
+        perfect: bool,
+        salt: u64,
+    ) -> u32 {
+        let effects = items.get(model).map_or_else(String::new, |m| {
+            let seed = salt ^ u64::from(self.next_id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            crate::item_roll::roll_effects(m.kind, &m.effects, perfect, &mut crate::item_roll::ItemRng::seeded(seed))
+        });
+        self.add(owner, model, quantity, &effects)
     }
 
     /// Takes `quantity` of the object `id` of `owner` out of the bag: the object goes when none is left. Returns what is
@@ -208,6 +227,60 @@ impl Inventories {
             .filter(|o| o.owner == owner && o.item.position == Some(position))
             .map(|o| o.item.id)
             .collect()
+    }
+
+    /// Reads the pet states of the store rows (spec 52 §1.3); a row of an object that is not here is dropped.
+    pub fn with_pet_rows(mut self, rows: &[store::PetRow]) -> Self {
+        for row in rows {
+            if self.objects.iter().any(|o| o.item.id == row.item) {
+                self.pets.insert(row.item, crate::pets::PetState::from_row(row));
+            }
+        }
+        self
+    }
+
+    /// Reads the mounts of the store rows (spec 52 §2.8).
+    pub fn with_mount_rows(mut self, rows: &[store::MountRow]) -> Self {
+        self.mounts = crate::mounts::Mounts::from_rows(rows);
+        self
+    }
+
+    pub fn mounts(&self) -> &crate::mounts::Mounts {
+        &self.mounts
+    }
+
+    pub fn mounts_mut(&mut self) -> &mut crate::mounts::Mounts {
+        &mut self.mounts
+    }
+
+    /// The store rows of the pets whose object still exists.
+    pub fn pet_rows(&self) -> Vec<store::PetRow> {
+        self.pets
+            .iter()
+            .filter(|(id, _)| self.objects.iter().any(|o| o.item.id == **id))
+            .map(|(id, state)| state.to_row(*id))
+            .collect()
+    }
+
+    /// The state of the pet object `id`, None when it keeps none.
+    pub fn pet(&self, id: u32) -> Option<&crate::pets::PetState> {
+        self.pets.get(&id)
+    }
+
+    /// Keeps the state of the pet object `id`.
+    pub fn set_pet(&mut self, id: u32, state: crate::pets::PetState) {
+        self.pets.insert(id, state);
+    }
+
+    /// Changes the model of the object `id` of `owner` (a pet that died becomes its ghost, and back).
+    pub fn set_model(&mut self, owner: &str, id: u32, model: u32) -> bool {
+        match self.objects.iter_mut().find(|o| o.owner == owner && o.item.id == id) {
+            Some(o) => {
+                o.item.model = model;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Puts the object of `owner` at `position` (None: the bag). False when the owner has no such object.
@@ -262,9 +335,8 @@ pub fn start(
         if table.get(give.model).is_none() {
             return Err(format!("--give: model {} is not in the items table", give.model));
         }
-        // the object comes with the base effects of its model, as an item won in a fight does (spec 41 4s)
-        let effects = table.get(give.model).map(|m| m.effects.clone()).unwrap_or_default();
-        inventories.add(&owner, give.model, give.quantity, &effects);
+        // the object is created as any new object (spec 48 §9)
+        inventories.create(&table, &owner, give.model, give.quantity, false, 0);
     }
     Ok(table)
 }
@@ -311,20 +383,37 @@ mod tests {
     }
 
     #[test]
-    fn a_won_item_without_effects_joins_the_stack_and_one_with_effects_is_a_new_object() {
+    fn a_new_item_joins_the_stack_of_the_same_model_and_the_same_effects() {
         // invented models 9201 (no effects) and 9202 (with effects)
         let mut list = Inventories::default();
         let first = list.add("Ana", 9201, 2, "");
         assert_eq!(list.add("Ana", 9201, 3, ""), first, "the same model without effects stacks");
         assert_eq!(list.of("Ana")[0].quantity, 5);
-        let worn = list.add("Ana", 9202, 1, "1f#0#0#0");
-        let again = list.add("Ana", 9202, 1, "1f#0#0#0");
-        assert_ne!(worn, again, "with effects each object is its own");
-        assert_eq!(list.of("Ana").len(), 3);
-        let again = list.add("Ana", 9202, 2, "1f#0#0#0");
-        assert_eq!(list.of("Ana").iter().filter(|i| i.model == 9202).count(), 4, "two more units, one object each");
-        assert_eq!(list.of("Ana").iter().find(|i| i.id == again).map(|i| i.quantity), Some(1));
+        let a = list.add("Ana", 9202, 1, "1f#0#0#0");
+        assert_eq!(list.add("Ana", 9202, 2, "1f#0#0#0"), a, "the same effects text stacks (spec 48 section 9)");
+        let other = list.add("Ana", 9202, 1, "1f#1#0#0");
+        assert_ne!(a, other, "other values are another object");
+        assert_eq!(list.of("Ana").iter().find(|i| i.id == a).map(|i| i.quantity), Some(3));
         assert!(list.add("Bruno", 9201, 1, "") != first, "another owner has its own stack");
+    }
+
+    #[test]
+    fn create_rolls_the_stats_once_for_the_whole_stack() {
+        let items = ItemTable::parse("9301:9:1:0:5:2:7b#1#a#0#1d10+0\n").unwrap();
+        let mut list = Inventories::default();
+        let id = list.create(&items, "Ana", 9301, 3, false, 5);
+        let item = list.of("Ana").into_iter().find(|i| i.id == id).unwrap();
+        assert_eq!(item.quantity, 3);
+        assert!(
+            item.effects.starts_with("7b#")
+                && item.effects.ends_with(&format!("#0#0#0d0+{}", {
+                    i64::from_str_radix(item.effects.split('#').nth(1).unwrap(), 16).unwrap()
+                }))
+        );
+        let perfect = list.create(&items, "Bia", 9301, 1, true, 5);
+        assert_eq!(list.of("Bia").into_iter().find(|i| i.id == perfect).unwrap().effects, "7b#a#0#0#0d0+10");
+        let unknown = list.create(&items, "Ana", 5, 1, false, 5);
+        assert_eq!(list.of("Ana").into_iter().find(|i| i.id == unknown).unwrap().effects, "");
     }
 
     #[test]

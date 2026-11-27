@@ -334,7 +334,7 @@ impl Session {
         let max = words.len() == 4 && words[3].eq_ignore_ascii_case("MAX");
         let Some(id) = self.selected else { return Vec::new() };
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else { return Vec::new() };
-        let object = world.inventories.add(&owner, model, quantity, "");
+        let object = world.inventories.create(world.items, &owner, model, quantity, max, world.clock_ms);
         let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) else {
             return Vec::new();
         };
@@ -830,6 +830,17 @@ mod tests {
         realm.handle(&mut s, "BAITEM 9101 -4");
         assert_eq!(realm.inventories.of("Bow")[0].quantity, 4, "a quantity under 1 counts as 1");
         assert!(texts(&realm.handle(&mut s, "BAITEM 9101 1 MAX"))[0].ends_with("with maximum stats."));
+    }
+
+    #[test]
+    fn item_rolls_the_stats_of_the_model_and_max_gives_the_maximum() {
+        let (mut realm, mut s, _, _) = admin(1);
+        realm.items = ItemTable::parse("9302:9:1:1:40:2:7b#1#a#0#1d10+0\n").unwrap();
+        realm.handle(&mut s, "BAITEM 9302 1 MAX");
+        assert_eq!(realm.inventories.of("Bow")[0].effects, "7b#a#0#0#0d0+10");
+        realm.handle(&mut s, "BAITEM 9302 1");
+        let effects = realm.inventories.of("Bow").into_iter().map(|i| i.effects).collect::<Vec<_>>();
+        assert!(effects.iter().all(|e| e.starts_with("7b#") && e.contains("#0#0#0d0+")), "{effects:?}");
     }
 
     #[test]

@@ -189,3 +189,60 @@ acontece); empilhar o objeto novo com igual; a ordem dos efeitos no texto novo; 
 
 Divergência com a comunidade (§8): as descrições públicas da forjamagia falam de chance por peso total e estado do objeto em
 tabelas próprias; não achei fonte que reproduza as contas acima. Seguimos o jogo de referência; conferir em jogo depois.
+
+## 9. Objeto novo: sorteio dos valores (jet)
+
+Quando o jogo cria um objeto a partir do modelo (queda de combate, ofício, compra em loja de NPC, entrega de missão ou
+de NPC, comando de administração), ele não copia o texto de efeitos do modelo: cada entrada do texto do modelo
+(`id#mín#máx#c#dado`, separadas por vírgula, id, mín e máx em hexadecimal) é lida e vira valor no objeto novo. Uma
+criação faz um sorteio só; a pilha inteira (quantidade) divide os mesmos valores.
+
+**O que sorteia.** Toda entrada cujo id não seja efeito de arma. Efeitos de arma (ids 91 a 101 e 108: dano, roubo de
+vida, cura) não sorteiam como característica: ficam no objeto como efeito, com mín, máx e dado do modelo, no formato
+`id#mín#máx#0#dado`. Os ids 110, 139, 605 e 614 fazem as duas coisas: ficam como
+efeito (do mesmo jeito) e também sorteiam um valor. Dentro do sorteio, o id 112 conta como 121 (dano).
+
+**O sorteio.** O quinto campo é o dado `NdF+S`: soma `N` sorteios uniformes de 1 a `F`, mais `S`. Caso especial: `F = 0` e
+`S = 0` sorteia uniforme de 0 a `N`; `0d0+S` dá exatamente `S`. Se o campo falta ou não tem a forma `NdF+S`, o valor é 1
+quando o texto é curto demais (campo ausente) e -1 quando um número não lê (e então o valor é descartado).
+**Opção perfeito** (comando de administração com `MAX`): em vez de sortear, o valor é o máximo da
+entrada (terceiro campo); se o máximo é 0, é o mínimo (segundo campo); se não lê, volta ao sorteio. O sorteio é sempre
+sobre as mesmas escolhas, com os mesmos pesos do dado; a semente é do servidor.
+
+**Juntar valores.** O valor entra no mapa de características do objeto somando com o que já houver do mesmo id. Valor
+que fica menor ou igual a 0 não entra (se o id ainda não existia) ou apaga o id (se a soma dá 0 ou menos). Por isso
+características negativas sorteadas num id novo somem.
+
+**Texto do objeto novo** (como o jogo grava): primeiro os efeitos (de arma, e 110/139/605/614) como
+`id#mín#máx#0#dado`; depois cada característica sorteada como `id#valor#0#0#0d0+valor` (id e valor em hexadecimal, valor
+decimal no dado; para o id 615 é `id#0#0#valor`), na ordem em que o mapa do jogo as percorre (por balde: id módulo o
+tamanho da tabela, 16 e dobra quando passa de 75% cheia, empate na ordem de entrada). Armas (tipos 1 a 8) com a entrada
+812 guardam também o texto `32c#valor#0#0#0#valor` do valor mínimo (resistência).
+Um modelo sem efeitos dá texto vazio.
+
+**Empilhar.** O objeto novo entra na bolsa e se junta a um objeto da bolsa (não vestido) com o mesmo modelo e o mesmo
+texto de efeitos; senão fica como objeto novo. O jogo compara as características sorteadas, o que dá o mesmo resultado.
+
+**Fora desta rodada (pendências).** Os tipos que o jogo trata à parte ficam com o texto base do modelo, sem sorteio:
+mascote (18), certificado de montaria (97), certificado de chanil (77), pedra da alma (83 e 85), objeto de criação (93),
+objeto vivo (113), armas de encarnação, certificados dopeuls e itens de quest do tipo 24; os feitiços dos itens de
+classe (conjuntos 81 a 92); o "mimibiote". Mascotes e montarias serão criados por outra função.
+Divergência com a comunidade: as páginas públicas falam em "jet entre mín e máx" para cada característica; o jogo faz o
+sorteio do dado, que quase sempre dá o mesmo intervalo, mas com a soma de dados quando `N > 1`. Seguimos o jogo.
+
+## 10. A função única de criação e quem a chama
+
+Existe uma função só (`items::roll_effects`, pura, e `Inventories::create`, que guarda o objeto) e todo caminho de criação a usa: queda de combate, resultado do ofício, compra em NPC, entrega por diálogo
+(NPC/missão) e o comando `ITEM`. Os valores `jp`/`MAX` do comando viram a opção perfeito. As outras criações (colheita
+de recursos, que vêm sem efeitos) continuam sem sorteio porque o modelo não tem entradas. A semente de cada criação é o
+relógio do servidor misturado com o próximo número de objeto.
+- Mudou em relação à §1: o objeto agora nasce com os valores sorteados, não mais com o texto do modelo; a soma ao
+  personagem continua lendo o texto do objeto.
+- Mudou no empilhar: o objeto com efeitos também se junta ao igual (antes cada unidade era um objeto).
+
+## 11. Pendências da criação
+
+1. Os tipos especiais da §9.
+2. O texto de resistência (812) só vale para armas; quem usa isso (durabilidade) ainda não existe.
+3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
+4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.

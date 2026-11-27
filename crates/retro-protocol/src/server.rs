@@ -494,6 +494,20 @@ pub enum ServerMessage {
     FriendNotices(bool),
     /// `Rx<percent>`: share of the experience that goes to the mount.
     MountExperienceShare(u32),
+    /// `Re+<mount>`: the mount the character carries (the fields of spec 52 §2.3).
+    MountEquipped(String),
+    /// `Re-`: the character carries no mount.
+    MountOff,
+    /// `ReEr`: the mount cannot be used now.
+    MountError,
+    /// `Rn<name>`: the mount has this name.
+    MountName(String),
+    /// `Rr+` / `Rr-`: the character rides, or is on foot.
+    MountRiding(bool),
+    /// `Rd<mount>`: the description of a mount.
+    MountDescription(String),
+    /// `Rp<owner>;<price>;<size>;<most objects>;<guild>;<emblem>`: the mount paddock of the map.
+    PaddockNotice(String),
     /// `ZS<side>`: the alignment side of the character (0 neutral, 1 and 2 the two cities).
     AlignmentSide(i32),
     /// `al|<subarea>;<side>|...`: the side that holds each conquerable subarea.
@@ -965,6 +979,20 @@ impl ServerMessage {
             M::FriendNotices(t == "FO+")
         } else if let Some(r) = t.strip_prefix("Rx") {
             M::MountExperienceShare(num(t, r, "share")?)
+        } else if let Some(r) = t.strip_prefix("Re+") {
+            M::MountEquipped(r.to_owned())
+        } else if t == "Re-" {
+            M::MountOff
+        } else if t == "ReEr" {
+            M::MountError
+        } else if let Some(r) = t.strip_prefix("Rn") {
+            M::MountName(r.to_owned())
+        } else if t == "Rr+" || t == "Rr-" {
+            M::MountRiding(t == "Rr+")
+        } else if let Some(r) = t.strip_prefix("Rd") {
+            M::MountDescription(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Rp") {
+            M::PaddockNotice(r.to_owned())
         } else if let Some(r) = t.strip_prefix("ZS") {
             M::AlignmentSide(num(t, r, "side")?)
         } else if let Some(r) = t.strip_prefix("al|") {
@@ -1190,6 +1218,13 @@ impl ServerMessage {
             }
             M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
             M::MountExperienceShare(n) => format!("Rx{n}"),
+            M::MountEquipped(m) => format!("Re+{m}"),
+            M::MountOff => "Re-".to_owned(),
+            M::MountError => "ReEr".to_owned(),
+            M::MountName(n) => format!("Rn{n}"),
+            M::MountRiding(on) => format!("Rr{}", if *on { '+' } else { '-' }),
+            M::MountDescription(m) => format!("Rd{m}"),
+            M::PaddockNotice(p) => format!("Rp{p}"),
             M::AlignmentSide(s) => format!("ZS{s}"),
             M::SubareaSides(v) => {
                 format!("al|{}", v.iter().map(|(a, s)| format!("{a};{s}")).collect::<Vec<_>>().join("|"))

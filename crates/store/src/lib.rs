@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 6;
 const NEWEST: u8 = 1;
 /// Version 1 of a character record had no administration group; version 2 ends with it.
 const CHARACTER_VERSION: u8 = 2;
@@ -28,6 +28,10 @@ const JOBS: TableDefinition<u64, &[u8]> = TableDefinition::new("jobs");
 const ITEM: TableDefinition<u64, &[u8]> = TableDefinition::new("item");
 const BANK: TableDefinition<&str, &[u8]> = TableDefinition::new("bank");
 const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
+/// Keyed by the object number of the pet (format 5).
+const PETS: TableDefinition<u64, &[u8]> = TableDefinition::new("pets");
+/// Keyed by the number of the mount (format 6).
+const MOUNTS: TableDefinition<u64, &[u8]> = TableDefinition::new("mounts");
 
 /// A login account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +73,48 @@ pub struct ItemRow {
     pub effects: String,
 }
 
+/// The state of one pet object (spec 52 §1.3), by the number of the object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PetRow {
+    pub item: u32,
+    /// The model of the living pet (the object may carry the ghost model).
+    pub model: u32,
+    /// Milliseconds since the epoch of the last meal.
+    pub last_meal: i64,
+    pub meals: u32,
+    pub life: i32,
+    pub corpulence: i32,
+    pub potion: bool,
+}
+
+/// One mount (spec 52 §2.8), by its number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountRow {
+    pub id: u32,
+    /// The name of the character the mount belongs to.
+    pub owner: String,
+    pub color: u32,
+    pub sex: u8,
+    pub name: String,
+    pub level: u32,
+    pub exp: u64,
+    pub fatigue: i32,
+    pub energy: i32,
+    pub maturity: i32,
+    pub love: i32,
+    pub endurance: i32,
+    pub state: i32,
+    pub reproduction: i32,
+    pub size: u32,
+    pub savage: bool,
+    pub ancestors: String,
+    pub capacities: Vec<u32>,
+    /// The mount the owner carries (and rides), not one in a stable.
+    pub equipped: bool,
+    /// The percent of the experience the owner gives to the mount.
+    pub share: u32,
+}
+
 /// What belongs to the players: everything a player action can change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Players {
@@ -81,6 +127,10 @@ pub struct Players {
     pub banks: Vec<(String, i64)>,
     /// By character number: the maps of the known zaaps in the order learned.
     pub zaaps: Vec<(u64, Vec<u32>)>,
+    /// The pets, by object number.
+    pub pets: Vec<PetRow>,
+    /// The mounts, by number.
+    pub mounts: Vec<MountRow>,
 }
 
 /// How many rows one save wrote or removed in each table (rows that were already equal are not counted).
@@ -91,12 +141,14 @@ pub struct Changes {
     pub items: usize,
     pub banks: usize,
     pub zaaps: usize,
+    pub pets: usize,
+    pub mounts: usize,
 }
 
 impl Changes {
     /// Rows touched in all the tables.
     pub fn total(&self) -> usize {
-        self.characters + self.jobs + self.items + self.banks + self.zaaps
+        self.characters + self.jobs + self.items + self.banks + self.zaaps + self.pets + self.mounts
     }
 }
 
@@ -363,6 +415,86 @@ fn decode_zaaps(bytes: &[u8]) -> Result<Vec<u32>, String> {
     Ok(maps)
 }
 
+fn encode_pet(p: &PetRow) -> Vec<u8> {
+    let mut w = Writer::new(NEWEST);
+    w.u32(p.item).u32(p.model).i64(p.last_meal).u32(p.meals).i64(i64::from(p.life)).i64(i64::from(p.corpulence));
+    w.u8(u8::from(p.potion));
+    w.finish()
+}
+
+fn decode_pet(bytes: &[u8]) -> Result<PetRow, String> {
+    let (mut r, _) = Reader::new("pets", bytes, NEWEST)?;
+    let row = PetRow {
+        item: r.u32()?,
+        model: r.u32()?,
+        last_meal: r.i64()?,
+        meals: r.u32()?,
+        life: i32::try_from(r.i64()?).map_err(|_| "store: pets: life out of range".to_string())?,
+        corpulence: i32::try_from(r.i64()?).map_err(|_| "store: pets: corpulence out of range".to_string())?,
+        potion: r.u8()? != 0,
+    };
+    r.done("pets")?;
+    Ok(row)
+}
+
+fn encode_mount(m: &MountRow) -> Vec<u8> {
+    let mut w = Writer::new(NEWEST);
+    w.u32(m.id).text(&m.owner).u32(m.color).u8(m.sex).text(&m.name).u32(m.level).i64(m.exp as i64);
+    for v in [m.fatigue, m.energy, m.maturity, m.love, m.endurance, m.state, m.reproduction] {
+        w.i64(i64::from(v));
+    }
+    w.u32(m.size).u8(u8::from(m.savage)).text(&m.ancestors);
+    w.list(&m.capacities, |w, c| {
+        w.u32(*c);
+    });
+    w.u8(u8::from(m.equipped)).u32(m.share);
+    w.finish()
+}
+
+fn decode_mount(bytes: &[u8]) -> Result<MountRow, String> {
+    let (mut r, _) = Reader::new("mounts", bytes, NEWEST)?;
+    let small = |v: i64| i32::try_from(v).map_err(|_| "store: mounts: number out of range".to_string());
+    let id = r.u32()?;
+    let owner = r.text()?;
+    let color = r.u32()?;
+    let sex = r.u8()?;
+    let name = r.text()?;
+    let level = r.u32()?;
+    let exp = u64::try_from(r.i64()?).map_err(|_| "store: mounts: experience out of range".to_string())?;
+    let (fatigue, energy, maturity) = (small(r.i64()?)?, small(r.i64()?)?, small(r.i64()?)?);
+    let (love, endurance, state, reproduction) =
+        (small(r.i64()?)?, small(r.i64()?)?, small(r.i64()?)?, small(r.i64()?)?);
+    let size = r.u32()?;
+    let savage = r.u8()? != 0;
+    let ancestors = r.text()?;
+    let capacities = r.list(|r| r.u32())?;
+    let equipped = r.u8()? != 0;
+    let share = r.u32()?;
+    r.done("mounts")?;
+    Ok(MountRow {
+        id,
+        owner,
+        color,
+        sex,
+        name,
+        level,
+        exp,
+        fatigue,
+        energy,
+        maturity,
+        love,
+        endurance,
+        state,
+        reproduction,
+        size,
+        savage,
+        ancestors,
+        capacities,
+        equipped,
+        share,
+    })
+}
+
 /// The database file.
 #[derive(Debug)]
 pub struct Store {
@@ -420,6 +552,8 @@ impl Store {
             tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
             tx.open_table(BANK).map_err(|e| db_err("bank", e))?;
             tx.open_table(ZAAPS).map_err(|e| db_err("zaaps", e))?;
+            tx.open_table(PETS).map_err(|e| db_err("pets", e))?;
+            tx.open_table(MOUNTS).map_err(|e| db_err("mounts", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -458,6 +592,16 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("zaaps", e))? {
             let (k, v) = entry.map_err(|e| db_err("zaaps", e))?;
             state.players.zaaps.push((k.value(), decode_zaaps(v.value())?));
+        }
+        let table = tx.open_table(PETS).map_err(|e| db_err("pets", e))?;
+        for entry in table.iter().map_err(|e| db_err("pets", e))? {
+            let (_, v) = entry.map_err(|e| db_err("pets", e))?;
+            state.players.pets.push(decode_pet(v.value())?);
+        }
+        let table = tx.open_table(MOUNTS).map_err(|e| db_err("mounts", e))?;
+        for entry in table.iter().map_err(|e| db_err("mounts", e))? {
+            let (_, v) = entry.map_err(|e| db_err("mounts", e))?;
+            state.players.mounts.push(decode_mount(v.value())?);
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -571,6 +715,10 @@ impl Store {
         changes.banks = sync_banks(&tx, banks.map(|(a, kamas)| (a.clone(), encode_bank(*kamas))).collect())?;
         let zaaps = players.zaaps.iter().filter(|(_, maps)| !maps.is_empty());
         changes.zaaps = sync_numbers(&tx, "zaaps", ZAAPS, zaaps.map(|(n, maps)| (*n, encode_zaaps(maps))).collect())?;
+        let pets = players.pets.iter().map(|p| (u64::from(p.item), encode_pet(p))).collect();
+        changes.pets = sync_numbers(&tx, "pets", PETS, pets)?;
+        let mounts = players.mounts.iter().map(|m| (u64::from(m.id), encode_mount(m))).collect();
+        changes.mounts = sync_numbers(&tx, "mounts", MOUNTS, mounts)?;
         raise_next_character(&tx, players.characters.iter().map(|c| c.number + 1).max().unwrap_or(1))?;
         if let Err(e) = check(players) {
             let _ = tx.abort();
@@ -628,6 +776,37 @@ mod tests {
             ],
             banks: vec![("conta".into(), 500)],
             zaaps: vec![(1, vec![1001, 1100, 900])],
+            mounts: vec![MountRow {
+                id: 5,
+                owner: "Bow".into(),
+                color: 10,
+                sex: 1,
+                name: "Rex".into(),
+                level: 3,
+                exp: 99_999,
+                fatigue: 12,
+                energy: -4,
+                maturity: 1000,
+                love: 7500,
+                endurance: 100,
+                state: -2000,
+                reproduction: -1,
+                size: 50,
+                savage: true,
+                ancestors: "?,?".into(),
+                capacities: vec![1, 8],
+                equipped: true,
+                share: 20,
+            }],
+            pets: vec![PetRow {
+                item: 1,
+                model: 7000,
+                last_meal: 1_700_000_000_000,
+                meals: 1,
+                life: 9,
+                corpulence: -2,
+                potion: true,
+            }],
         }
     }
 
@@ -708,7 +887,7 @@ mod tests {
     fn saving_the_same_snapshot_again_writes_nothing() {
         let store = Store::in_memory().unwrap();
         let first = store.save_players(&sample()).unwrap();
-        assert_eq!(first, Changes { characters: 2, jobs: 1, items: 2, banks: 1, zaaps: 1 });
+        assert_eq!(first, Changes { characters: 2, jobs: 1, items: 2, banks: 1, zaaps: 1, pets: 1, mounts: 1 });
         assert_eq!(store.save_players(&sample()).unwrap().total(), 0);
     }
 
@@ -723,7 +902,7 @@ mod tests {
         players.zaaps[0].1.push(77);
         players.items.retain(|i| i.id != 9);
         let changes = store.save_players(&players).unwrap();
-        assert_eq!(changes, Changes { characters: 1, jobs: 0, items: 1, banks: 0, zaaps: 1 });
+        assert_eq!(changes, Changes { characters: 1, jobs: 0, items: 1, banks: 0, zaaps: 1, pets: 0, mounts: 0 });
         assert_eq!(store.load().unwrap().players, players);
         // a new object for Ação touches one object row and nothing of Bow
         players.items.push(item("Ação", 21));
@@ -817,6 +996,38 @@ mod tests {
         assert_eq!(Reader::new("meta", &found, NEWEST).unwrap().0.u32().unwrap(), FORMAT);
         drop(meta);
         drop(tx);
+        drop(reopened);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_format_4_file_opens_as_format_6_with_no_pets_and_no_mounts() {
+        let path = std::env::temp_dir().join(format!("store-pets-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(4);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert!(store.load().unwrap().players.pets.is_empty());
+        assert!(store.load().unwrap().players.mounts.is_empty());
+        let pet = sample().pets[0].clone();
+        let mount = sample().mounts[0].clone();
+        store
+            .save_players(&Players { pets: vec![pet.clone()], mounts: vec![mount.clone()], ..Default::default() })
+            .unwrap();
+        assert_eq!(store.load().unwrap().players.pets, vec![pet]);
+        assert_eq!(store.load().unwrap().players.mounts, vec![mount]);
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.load().unwrap().players.pets.len(), 1, "the pet survives a reopening");
         drop(reopened);
         std::fs::remove_file(&path).unwrap();
     }

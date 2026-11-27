@@ -106,13 +106,16 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     let mut returns: HashMap<i64, (u32, i32)> = HashMap::new();
     // the characters the loss kills by energy (spec 41 §23)
     let mut deaths: Vec<i64> = Vec::new();
-    for (&hero, gain) in fight.heroes.iter().zip(gains) {
+    for (&hero, mut gain) in fight.heroes.iter().zip(gains) {
         let me = CharacterId(hero);
         // a lost fight takes energy from each character of it, and so does the character who left it dead (spec 41 §15);
         // a loser who keeps some energy is left with one point of life
         let mut loss_message = None;
         let mut life_left = None;
+        let mut pet_messages = Vec::new();
         if lost || fight.has_left(hero) {
+            // the pet worn by a loser loses one life point (spec 52 §1.8)
+            pet_messages = super::pet::pet_loses_fight(world, me, super::pet::unix_ms());
             let loss = energy::loss(level_of(world, hero));
             let before = world.characters.get(me).map_or(energy::MAX_ENERGY, |c| c.energy);
             let left = energy::after_loss(before, loss);
@@ -123,6 +126,10 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             }
             if left == energy::DEAD {
                 deaths.push(hero);
+                // a character that dies gets off its mount (spec 52 §2.5)
+                if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
+                    pet_messages.extend(super::mount::dismount(world, &owner));
+                }
             }
             if lost && left > 0 {
                 let start = world.start;
@@ -136,11 +143,19 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         let mut won = Vec::new();
         if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
             for (model, quantity) in fight.items_for(hero) {
-                let Some(effects) = world.items.get(model).map(|m| m.effects.clone()) else {
+                if world.items.get(model).is_none() {
                     continue;
-                };
-                world.inventories.add(&owner, model, quantity, &effects);
+                }
+                world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
                 won.push((model, quantity));
+            }
+        }
+        // a character that won on its mount gives a part of the experience to it (spec 52 §2.6)
+        if !lost && !fight.has_left(hero) && gain.xp > 0 {
+            if let Some((owner, level)) = world.characters.get(me).map(|c| (c.name.clone(), c.level)) {
+                let (left, messages) = super::mount::mount_after_fight(world, &owner, level, gain.xp);
+                gain.xp = left;
+                pet_messages.extend(messages);
             }
         }
         let life = life_left.unwrap_or_else(|| fight.hero_life(hero).max(1));
@@ -160,7 +175,18 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             },
         );
-        let mut own = Vec::new();
+        let mut own = pet_messages;
+        if fight.outcome() == Some(0) && fight.group.is_some() && !fight.has_left(hero) {
+            // a pet that eats souls eats those of the monsters of the group (spec 52 §1.9)
+            let mut killed: Vec<(u32, u32)> = Vec::new();
+            for monster in fight.fighters.iter().filter(|f| f.team == 1).filter_map(|f| f.template) {
+                match killed.iter_mut().find(|(m, _)| *m == monster) {
+                    Some((_, count)) => *count += 1,
+                    None => killed.push((monster, 1)),
+                }
+            }
+            own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::unix_ms()));
+        }
         if let Some((before, after_level)) = progress {
             own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {

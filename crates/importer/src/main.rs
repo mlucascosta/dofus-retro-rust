@@ -5,7 +5,9 @@
 //! written, the other tables still are, and the command exits with code 1 when a table was refused.
 
 use importer::scripts::Script;
-use importer::{data_dir, dungeons, experience, gathering, groups, items, monsters, recipes, spells, store, zaaps};
+use importer::{
+    data_dir, dungeons, experience, gathering, groups, items, monsters, paddocks, pets, recipes, spells, store, zaaps,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,8 +16,19 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
 
 /// Every table the importer knows, and the input each one needs.
-const TABLES: &[&str] =
-    &["spells", "monsters", "groups", "experience", "gathering", "recipes", "items", "zaaps", "dungeons"];
+const TABLES: &[&str] = &[
+    "spells",
+    "monsters",
+    "groups",
+    "experience",
+    "gathering",
+    "recipes",
+    "items",
+    "zaaps",
+    "dungeons",
+    "pets",
+    "paddocks",
+];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -26,7 +39,7 @@ struct Options {
 }
 
 fn needs_dump(table: &str) -> bool {
-    matches!(table, "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps")
+    matches!(table, "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps" | "pets" | "paddocks")
 }
 
 /// The tables read from the data scripts. The groups take their numbers from the scripts and their grade numbers
@@ -219,6 +232,44 @@ fn items_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+fn pets_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, &[pets::PET_TABLE])?;
+    let files = pets::convert(&store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("pets: {e}");
+        }
+        format!("pets: {} error(s), nothing written for pets", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("pets: {warning}");
+    }
+    println!("pets: {} models", files.lines);
+    if let Some(out) = out {
+        write_files(out, &[("familiares.txt", &files.text)])?;
+        println!("pets: written to {}", out.display());
+    }
+    Ok(())
+}
+
+fn paddocks_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, &[paddocks::PADDOCK_TABLE])?;
+    let files = paddocks::convert(&store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("paddocks: {e}");
+        }
+        format!("paddocks: {} error(s), nothing written for paddocks", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("paddocks: {warning}");
+    }
+    println!("paddocks: {} paddocks", files.lines);
+    if let Some(out) = out {
+        write_files(out, &[("cercados.txt", &files.text)])?;
+        println!("paddocks: written to {}", out.display());
+    }
+    Ok(())
+}
+
 fn groups_step(
     scripts: Option<&Path>,
     grades: &BTreeMap<(i64, i64), u8>,
@@ -397,6 +448,12 @@ fn run(options: &Options) -> Result<(), String> {
     if wants("items") {
         report(items_step(&options.dumps, out));
     }
+    if wants("paddocks") {
+        report(paddocks_step(&options.dumps, out));
+    }
+    if wants("pets") {
+        report(pets_step(&options.dumps, out));
+    }
     if wants("zaaps") {
         match options.scripts.as_deref() {
             Some(scripts) => report(zaaps_step(&options.dumps, scripts, out)),
@@ -459,13 +516,25 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters", "recipes", "items"]);
+        assert_eq!(dumps.only, ["spells", "monsters", "recipes", "items", "pets", "paddocks"]);
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering", "dungeons"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
         assert_eq!(
             both.only,
-            ["spells", "monsters", "groups", "experience", "gathering", "recipes", "items", "zaaps", "dungeons"]
+            [
+                "spells",
+                "monsters",
+                "groups",
+                "experience",
+                "gathering",
+                "recipes",
+                "items",
+                "zaaps",
+                "dungeons",
+                "pets",
+                "paddocks"
+            ]
         );
     }
 

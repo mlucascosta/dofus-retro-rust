@@ -223,3 +223,23 @@ fn the_death_and_the_ghost_request_are_read_and_written_as_the_game_has_them() {
     assert_eq!(C::read("F", ClientPhase::Normal).unwrap(), C::Release);
     assert_eq!(C::Release.write(), "F");
 }
+
+#[test]
+fn the_mount_messages_read_and_write_back() {
+    let packet = "12:3:?,?:,,0:Rex:0:5,0,1000:1:1:100:0:0,10000:0,3000:0,1000:0,-10000,10000:0,10000:-1:0::0,240:0,20:";
+    assert_eq!(server_back(&format!("Re+{packet}")), S::MountEquipped(packet.into()));
+    assert_eq!(server_back("Re-"), S::MountOff);
+    assert_eq!(server_back("ReEr"), S::MountError);
+    assert_eq!(server_back("RnRex"), S::MountName("Rex".into()));
+    assert_eq!(server_back("Rr+"), S::MountRiding(true));
+    assert_eq!(server_back("Rr-"), S::MountRiding(false));
+    assert_eq!(server_back(&format!("Rd{packet}")), S::MountDescription(packet.into()));
+    assert_eq!(server_back("Rp0;800000;20;5;;"), S::PaddockNotice("0;800000;20;5;;".into()));
+    let phase = ClientPhase::Normal;
+    assert_eq!(client_back("Rr", phase), C::MountRide);
+    assert_eq!(client_back("Rf", phase), C::MountRelease);
+    assert_eq!(client_back("Rc", phase), C::MountCastrate);
+    assert_eq!(client_back("Rx25", phase), C::MountShare(25));
+    assert_eq!(client_back("RnBig Rex", phase), C::MountRename("Big Rex".into()));
+    assert_eq!(client_back("Rd12", phase), C::MountDescribe(12));
+}

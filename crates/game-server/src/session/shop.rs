@@ -86,7 +86,7 @@ impl Session {
         }
         c.kamas -= total;
         let owner = c.name.clone();
-        let object = world.inventories.add(&owner, model, quantity, "");
+        let object = world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
         let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) else {
             return refused;
         };

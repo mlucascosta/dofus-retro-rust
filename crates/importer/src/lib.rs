@@ -8,6 +8,8 @@ pub mod gathering;
 pub mod groups;
 pub mod items;
 pub mod monsters;
+pub mod paddocks;
+pub mod pets;
 pub mod recipes;
 pub mod scripts;
 pub mod spells;
