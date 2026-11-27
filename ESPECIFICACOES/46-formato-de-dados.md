@@ -841,7 +841,7 @@ do dump que a usam continuam fora, como em §6.10, até o dono do dado confirmar
 ## 6.16 Grupos pelos scripts de mapa (volta 3 do imp4)
 
 Esta seção fecha **P-G4**, **P-G6** e a parte de dados de **P-G1**; §6.14 fica como histórico. **P-G2** e **P-G3** são do
-servidor e estão em `41-servidor-jogo.md`, §11.
+servidor e estão em `41-servidor-jogo.md`, §14b.
 
 **Fonte (P-G4).** Os grupos saem dos scripts de mapa carregados pelo arquivo de inicialização (`--scripts`), e não da
 tabela `maps` do dump. Cada mapa é um `MapDef(id, ...)` seguido de atribuições ao mesmo nome local, como

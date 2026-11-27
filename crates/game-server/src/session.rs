@@ -227,7 +227,8 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
         let map = fight.map;
         if fight.outcome() == Some(0) {
             let generation = world.presence.group_generation(map, group);
-            let delay = world.monsters.respawn_wait(map, group, generation);
+            // A fixed group with no time never comes back: its wait ends after the end of time (spec 41 §21).
+            let delay = world.monsters.respawn_wait(map, group, generation).unwrap_or(u64::MAX - world.now);
             world.presence.group_won(map, group, world.now, delay);
         } else if let Some(back) = world.monsters.group(
             map,

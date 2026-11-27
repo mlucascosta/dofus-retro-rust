@@ -1263,3 +1263,59 @@ Em `crates/game-server/src/session.rs`, com o relógio falso:
 
 - dois personagens numa luta; o que não age tem a vez passada aos 32 s, e o outro recebe a passagem;
 - uma luta com a colocação em aberto começa sozinha aos 45 s, e os dois personagens recebem os pacotes de início.
+
+## 21. Grupos fixos sem tempo, orientação e casas (volta grp3)
+
+Esta seção fecha **P-G1b**, **P-G1c** e **P-G7** de `46-formato-de-dados.md` §6.19 e confere, contra o jogo, a regra de
+casas distintas de §4i e §17. Ela troca o padrão de 30 000 ms de §6.19 por uma regra do jogo.
+
+**Grupo fixo sem tempo não volta (P-G1b e P-G1c, fechados).** Quando um grupo fixo é vencido, o jogo o guarda numa
+lista de espera e confere, a cada ciclo, se a casa do grupo tem uma linha na tabela de grupos fixos do mapa com o tempo
+de reaparecimento. Se a linha existe, o grupo volta depois desse tempo. Se não existe, o jogo não tira o grupo da lista
+de espera e ele nunca volta. Os dois casos sem tempo são:
+- grupo de casa sorteada (casa `-1`): o jogo procura o tempo pela casa em que o grupo ficou, que é a casa sorteada; essa
+  casa não tem linha, então o grupo não volta;
+- grupo de casa dada sem linha na tabela (o caso dos scripts de mapa que não têm par no dump): não volta.
+
+O servidor segue a mesma regra. Um grupo fixo sem tempo fica vencido até o servidor reiniciar (o estado de presença
+vive na memória, e ao reiniciar o mapa volta ao começo, como no jogo). O padrão de 30 000 ms sai do servidor.
+
+Regras para o formato (`46-formato-de-dados.md` §6.19, a ser corrigido pelo importador):
+- `!tempo` só é escrito quando o dump tem linha para (mapa, casa). O importador não escreve padrão.
+- Linha sem `!tempo` é um grupo sem tempo: não volta. Isso vale também para linha antiga, sem `!`.
+- Casa `-1` não volta, mesmo que a linha traga `!tempo`: o jogo procura o tempo pela casa sorteada, e o servidor não
+  tem a tabela inteira do dump para saber se essa casa tem linha (ver P-G1d).
+
+**Orientação dos grupos aleatórios (P-G7, fechado).** O jogo dá ao grupo aleatório só orientação ímpar (1, 3, 5 ou 7),
+cada uma com a mesma chance, como o grupo fixo. No mapa 11095 a orientação é 3 para todo grupo, aleatório ou fixo. Antes
+desta volta, o servidor sorteava de 0 a 7 para os aleatórios.
+
+**Casas distintas (conferido).** No carregamento do mapa, o jogo primeiro cria os grupos fixos, cada um na casa dada ou
+numa casa livre sorteada. Depois sorteia os aleatórios, cada um numa casa livre sorteada, e uma casa livre é uma casa sem
+grupo, sem NPC, sem jogador e sem objeto. Um grupo de casa dada não é conferido: o jogo o põe mesmo que outro grupo esteja
+ali. O servidor segue isso na colocação de volta 0:
+- os grupos fixos de casa dada entram primeiro, e as suas casas saem do sorteio;
+- os grupos de casa sorteada e os aleatórios sorteiam numa casa livre, e cada casa usada sai do sorteio seguinte;
+- dois grupos fixos dados à mesma casa ficam os dois, como no jogo.
+
+Diferença que fica (P-G8): quando um grupo aleatório vencido volta, o jogo sorteia agora uma casa livre, sem casa de
+grupo que esteja no mapa. O servidor refaz a geração inteira (todos os grupos do mapa, na nova composição) e usa a casa
+desse sorteio, sem olhar a casa dos grupos que estão no mapa neste momento. Por isso o grupo que volta pode cair sobre
+um grupo que já está lá. Corrigir pede guardar a casa de cada grupo que volta no estado de presença, que não é desta
+área; fica para decisão do dono.
+
+**Pendências desta volta**
+- **P-G1d (casa sorteada com linha no dump).** O jogo procura o tempo pela casa real do grupo. Se a casa sorteada de um
+  grupo `-1` por acaso tem linha em `mobgroups_fix`, o grupo volta com o tempo dessa linha e com a composição dela. O
+  servidor não tem as linhas do dump que não estão nos scripts, então não reproduz esse caso.
+- **P-G8 (casa de grupo que volta).** Descrita acima.
+- **P-G9 (casas livres).** O sorteio de casa livre do jogo exclui jogador, objeto e casa com ação ao entrar; nosso
+  servidor exclui também a borda e as saídas, e não confere objeto. O jogo não mostra borda e saída como exclusão nas
+  regras que vimos. Fica para conferir.
+- **Importador (fora do repositório).** Deve parar de escrever o padrão e escrever `!tempo` só quando há linha. O dono
+  decide quando.
+
+**Testes sintéticos** (ids e valores inventados): grupo fixo de casa `-1` e grupo fixo sem linha não voltam, mesmo com
+`!` na linha, nem com linha antiga sem `!`; grupo fixo com linha volta depois do tempo dela; orientação de todo grupo
+aleatório é ímpar, e no mapa 11095 é 3; dois grupos fixos dados à mesma casa ficam os dois, e os aleatórios fogem dessa
+casa.

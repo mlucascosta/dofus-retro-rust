@@ -13,7 +13,8 @@
 //!   `minSize` to `maxSize`, and `fixedSize` is not used for random groups.
 //!
 //! The groups of a map are generated from a fixed seed per map and generation (no clock): monsters drawn from the list
-//! of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
+//! of the map, on a walkable cell drawn from the grid, with a direction drawn from the four odd ones (3 on map 11095;
+//! spec 41 §21). The
 //! group is an actor of kind `-3` (see `retro_protocol::map::ActorKind::MonsterGroup`) with id `-1000`, so it never
 //! clashes with an NPC (ids `-1`, `-2`,...). A character that walks next to the group
 //! starts a fight with it (see `fight`); the group then leaves the map (`Presence::take_group`).
@@ -36,8 +37,6 @@ const SEED: u64 = 0x4D4F_4E53;
 const MAX_GROUPS: usize = 50;
 /// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
 pub const NEUTRAL: i32 = -1;
-/// The respawn time of a fixed group whose line gives none: 30 000 ms, the default of the game's table (spec 46 §6.19).
-pub const FIXED_RESPAWN_MS: u64 = 30_000;
 /// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The game
 /// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
 pub const RESPAWN_MIN_SECS: u64 = 120;
@@ -147,23 +146,28 @@ pub struct MapMonsters {
 pub struct FixedGroup {
     pub cell: i32,
     pub members: Vec<(u32, Vec<u8>)>,
-    /// Milliseconds before the group comes back after its fight is won (spec 46 §6.19).
-    pub respawn_ms: u64,
+    /// Milliseconds before the group comes back after its fight is won; `None` when the game has no time for it, and
+    /// then the group never comes back (spec 41 §21).
+    pub respawn_ms: Option<u64>,
 }
 
 /// Reads the fixed groups of a map line: `cell@monster,grade,grade|monster,grade!ms;cell@...`, the `!ms` (the respawn
-/// time) optional. Every grade must have a template. A bad item is an error with its text.
+/// time) optional. A group with no `!ms`, and a group on a cell of `-1`, has no respawn time: the game looks the time up
+/// by the cell the group stands on, and only a cell that has a row in its table gives one (spec 41 §21). Every grade
+/// must have a template. A bad item is an error with its text.
 fn fixed_groups(text: &str, templates: &BTreeMap<(u32, u8), Template>) -> Result<Vec<FixedGroup>, String> {
     let mut groups = Vec::new();
     for item in text.split(';').filter(|i| !i.is_empty()) {
         let (cell, rest) = item.split_once('@').ok_or("fixed group is cell@members")?;
         let cell: i32 = cell.parse().map_err(|_| "fixed group cell is not a number".to_string())?;
-        let (members, respawn_ms) = match rest.rsplit_once('!') {
+        let (members, time) = match rest.rsplit_once('!') {
             Some((members, ms)) => {
-                (members, ms.parse::<u64>().map_err(|_| "fixed group time is not a whole number".to_string())?)
+                (members, Some(ms.parse::<u64>().map_err(|_| "fixed group time is not a whole number".to_string())?))
             }
-            None => (rest, FIXED_RESPAWN_MS),
+            None => (rest, None),
         };
+        // A group on a free cell (`-1`) is looked up by the cell it is drawn on, which has no row: it never comes back.
+        let respawn_ms = if cell == -1 { None } else { time };
         let mut parts = Vec::new();
         for member in members.split('|') {
             let mut numbers = member.split(',');
@@ -674,7 +678,7 @@ impl Monsters {
                 break;
             }
             let cell = cells.remove(rng.below(cells.len()));
-            let direction = rng.below(8) as u8;
+            let direction = if map == 11095 { 3 } else { (rng.below(4) * 2 + 1) as u8 };
             if members.is_empty() {
                 continue;
             }
@@ -705,8 +709,9 @@ impl Monsters {
     }
 
     /// How many seconds group `group` of `map` waits after its fight was won, for the generation fought: a fixed group's
-    /// time (spec 46 §6.19), rounded up to whole seconds, or a random group's wait (`respawn_delay`, spec 41 §4p).
-    pub fn respawn_wait(&self, map: u32, group: i64, generation: u32) -> u64 {
+    /// time (spec 46 §6.19), rounded up to whole seconds, or a random group's wait (`respawn_delay`, spec 41 §4p). None
+    /// for a fixed group the game has no time for: it never comes back (spec 41 §21).
+    pub fn respawn_wait(&self, map: u32, group: i64, generation: u32) -> Option<u64> {
         let counts = self.by_map.get(&map).copied().unwrap_or_default();
         let fixed = match usize::try_from(GROUP_ID - group).ok().and_then(|k| k.checked_sub(counts.random)) {
             Some(j) => self
@@ -718,8 +723,8 @@ impl Monsters {
             None => None,
         };
         match fixed {
-            Some(ms) => ms.div_ceil(1000),
-            None => respawn_delay(map, group, generation),
+            Some(time) => time.map(|ms| ms.div_ceil(1000)),
+            None => Some(respawn_delay(map, group, generation)),
         }
     }
 
@@ -950,24 +955,26 @@ mod tests {
     #[test]
     fn a_map_line_may_have_fixed_groups_after_the_candidates_or_without_them() {
         let templates = "9001:1:7001:100:-1:-1:-1:3\n9001:2:7001:100:-1:-1:-1:4\n9002:1:7002:100:-1:-1:-1:4\n";
-        let maps = "5001:2:1:-1:3:9001,1|9002,1:295@9001,1,2|9002,1;-1@9002,1\n5002:0:1:-1:8::281@9001,2\n";
+        let maps = "5001:2:1:-1:3:9001,1|9002,1:295@9001,1,2|9002,1!45000;-1@9002,1!30000\n5002:0:1:-1:8::281@9001,2\n";
         let table = Table::parse(templates, maps).expect("parses");
         let first = &table.maps[0];
         assert_eq!(first.candidates, [(9001, 1), (9002, 1)]);
         assert_eq!(first.fixed.len(), 2);
         assert_eq!(
             first.fixed[0],
-            FixedGroup { cell: 295, members: vec![(9001, vec![1, 2]), (9002, vec![1])], respawn_ms: FIXED_RESPAWN_MS }
+            FixedGroup { cell: 295, members: vec![(9001, vec![1, 2]), (9002, vec![1])], respawn_ms: Some(45_000) }
         );
         assert_eq!(
             first.fixed[1],
-            FixedGroup { cell: -1, members: vec![(9002, vec![1])], respawn_ms: FIXED_RESPAWN_MS }
+            FixedGroup { cell: -1, members: vec![(9002, vec![1])], respawn_ms: None },
+            "a group on a free cell has no time, whatever its line says"
         );
         let second = &table.maps[1];
         assert!(second.candidates.is_empty());
         assert_eq!(
             second.fixed,
-            [FixedGroup { cell: 281, members: vec![(9001, vec![2])], respawn_ms: FIXED_RESPAWN_MS }]
+            [FixedGroup { cell: 281, members: vec![(9001, vec![2])], respawn_ms: None }],
+            "a line without a time gives no time"
         );
         assert_eq!(second.groups, 0, "the count is kept as the file gives it");
         for bad in [
@@ -1153,18 +1160,28 @@ mod tests {
             grades_seen.insert(fixed.members[0].1);
         }
         assert_eq!(grades_seen, HashSet::from([1, 2]), "9001 takes either grade, over the generations");
-        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), 45, "45 000 ms, rounded up to seconds");
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), Some(45), "45 000 ms, rounded up to seconds");
     }
 
     #[test]
-    fn a_fixed_group_with_no_cell_takes_a_free_one_and_a_line_without_time_waits_the_default() {
-        let maps = "5002:0:1:-1:8:9002,1:-1@9002,1\n";
-        let monsters = placed(maps, FIXED_TEMPLATES);
-        assert_eq!(monsters.count(5002), 1, "no random group, one fixed group");
-        let group = monsters.group(5002, 0, 0, &index(), &Npcs::default()).expect("the fixed group");
-        assert!(grid().cell(group.cell).is_some_and(|c| c.active && c.movement >= 1), "a walkable cell");
-        assert!(!grid().on_edge(group.cell));
-        assert_eq!(monsters.respawn_wait(5002, group_id(0), 0), FIXED_RESPAWN_MS / 1000, "the default of 30 s");
+    fn a_fixed_group_with_no_cell_takes_a_free_one_and_never_comes_back() {
+        // The game looks the time up by the drawn cell, which has no row: the group stays gone, even with a `!` time.
+        for maps in ["5002:0:1:-1:8:9002,1:-1@9002,1\n", "5002:0:1:-1:8:9002,1:-1@9002,1!30000\n"] {
+            let monsters = placed(maps, FIXED_TEMPLATES);
+            assert_eq!(monsters.count(5002), 1, "no random group, one fixed group");
+            let group = monsters.group(5002, 0, 0, &index(), &Npcs::default()).expect("the fixed group");
+            assert!(grid().cell(group.cell).is_some_and(|c| c.active && c.movement >= 1), "a walkable cell");
+            assert!(!grid().on_edge(group.cell));
+            assert_eq!(monsters.respawn_wait(5002, group_id(0), 0), None, "no time: never back");
+        }
+    }
+
+    #[test]
+    fn a_fixed_group_on_a_cell_with_no_time_never_comes_back_and_one_with_a_time_does() {
+        let no_time = placed("5001:3:3:-1:8:9002,1:120@9002,1\n", FIXED_TEMPLATES);
+        assert_eq!(no_time.respawn_wait(5001, group_id(3), 0), None, "a line with no `!` gives no time");
+        let timed = placed("5001:3:3:-1:8:9002,1:120@9002,1!30000\n", FIXED_TEMPLATES);
+        assert_eq!(timed.respawn_wait(5001, group_id(3), 0), Some(30), "its own time");
     }
 
     #[test]
@@ -1189,10 +1206,33 @@ mod tests {
     }
 
     #[test]
+    fn a_random_group_faces_an_odd_direction_and_map_11095_always_faces_3() {
+        let table = Table::parse(FIXED_TEMPLATES, "5001:6:3:-1:8:9002,1\n11095:6:3:-1:8:9002,1\n")
+            .unwrap()
+            .with_sheets(FIXED_SHEETS)
+            .unwrap();
+        let mut index = MapIndex::with(&[(5001, "synthetic", "ab"), (11095, "synthetic", "ab")]);
+        index.set_grid(5001, grid());
+        index.set_grid(11095, grid());
+        let monsters = Monsters::place(&table, &index, &Npcs::default());
+        let mut seen = HashSet::new();
+        for generation in 0..20 {
+            for k in 0..6 {
+                let group = monsters.group(5001, k, generation, &index, &Npcs::default()).expect("a random group");
+                assert!(group.direction % 2 == 1 && group.direction <= 7, "odd, from 1 to 7: {}", group.direction);
+                seen.insert(group.direction);
+                let on_11095 = monsters.group(11095, k, generation, &index, &Npcs::default()).expect("a group");
+                assert_eq!(on_11095.direction, 3, "the game gives map 11095 the direction 3");
+            }
+        }
+        assert_eq!(seen, HashSet::from([1, 3, 5, 7]), "all four odd directions come up");
+    }
+
+    #[test]
     fn a_random_group_wait_is_still_the_random_wait_and_a_bad_time_is_an_error() {
         let monsters = placed("5001:3:3:-1:8:9002,1:120@9002,1!30000\n", FIXED_TEMPLATES);
-        assert_eq!(monsters.respawn_wait(5001, group_id(0), 0), respawn_delay(5001, group_id(0), 0));
-        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), 30);
+        assert_eq!(monsters.respawn_wait(5001, group_id(0), 0), Some(respawn_delay(5001, group_id(0), 0)));
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), Some(30));
         assert!(Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1:120@9002,1!x\n").is_err());
     }
 }

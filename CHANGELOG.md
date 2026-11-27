@@ -6,6 +6,44 @@ Detailed state per feature: [PORTE.md](PORTE.md).
 
 ## [Unreleased]
 
+### Added
+
+- `importer` crate: reads the game database dump as a stream and writes the spell, monster and grade, experience,
+  gathering and fishing tables, the monster groups of the maps and of the map scripts, dialog answer actions, monster
+  alignment and wisdom.
+- Gathering from map objects: per-cell state, a map timer and the gathering action, with reward packets, job
+  level-up packets and interruption when the character leaves the map.
+- Fishing on the same gathering action: chance by level and hour, rods, and items from a list.
+- Jobs learned from NPC dialog answers; dialog answers can also give or take items, add kamas and teleport the
+  character. Jobs and their experience are saved in the character file.
+- Spell effects 79 and 788 (damage turned into a heal or multiplied, and gains per fight), 606 to 611 (triggered by
+  damage taken), 150 (invisibility), 50 and 51 (carrying and throwing), and 8 (cell swap).
+- Fighter states (effects 950 and 951) with turns and end-of-buff removal, cast checks for needed and forbidden
+  states, and state packets for a fighter who joins a fight in progress.
+- Tackle: a fighter that walks next to foes can be stopped by the game's random check, for characters and monsters.
+- Reconnection: a fighter whose connection drops stays in its fight, its turn passes on its own, and the character
+  comes back on login. It leaves the fight after the sixth disconnection or when its countdown reaches zero.
+- Turn clock for every fighter (30 seconds plus 2 seconds) and a 45-second placement that starts the fight by itself.
+- Character energy (0 to 10000): a character that loses a fight loses 10 times its level, and the energy is saved in the character file.
+- Monster groups: random groups draw only neutral monsters, fixed groups come from the map scripts with a respawn
+  time, and groups are limited per map.
+- Monster behaviour for the game's models 1, 2, 3, 100 and 102, and for the clone created by effect 180.
+
+### Changed
+
+- Effect 180 clones the character with the character's fighter line.
+- Teleport of a monster lands without a sight or direction test, as in the game.
+- A group count of zero or less gives no monster group.
+
+### Fixed
+
+- Heal jets take the middle value of their dice.
+- AP and MP losses are no longer capped at the points the target has left in the turn.
+- Rooted fighters stay in place under push and pull.
+
+Detailed state and pending items: [PORTE.md](PORTE.md).
+
+
 ## [0.1.0] - 2026-11-25
 
 First state of the lab.
