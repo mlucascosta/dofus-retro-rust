@@ -110,12 +110,16 @@ fn respawn_tick(shared: &Shared) {
 }
 
 /// Brings the objects of the maps whose change is due (a gathering ends, an object is ready again), and tells the
-/// players of their maps. Locks in the order of `connection`: presence, bags, then the gathering.
+/// players of their maps. Locks in the order of `connection`: characters, presence, bags, then the gathering.
 fn gather_tick(shared: &Shared) {
+    let characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut inventories = shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut gathering = shared.gathering.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::gather::tick(now_millis(), &shared.gather, &mut gathering, &mut inventories, &presence);
+    let sheet = |id: i64, stats: bool, inv: &crate::inventories::Inventories| {
+        crate::session::gather_sheet(&characters, &shared.items, id, stats, inv)
+    };
+    crate::gather::tick(now_millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
 }
 
 /// Accepts connections forever, one thread each.

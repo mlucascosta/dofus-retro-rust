@@ -445,3 +445,18 @@ Vale o código de referência, sem divergência anotada.
 **5. Pendente.**
 - O jogo verifica a morte depois de um ganho negativo que leva a vida a zero? O código de referência, nesse trecho,
   só soma; não confirmei quem trata a morte depois. Nosso código também não trata nesse ponto.
+
+## TK1 — Taclagem na caminhada: chance, sorteio e perda (volta TK1)
+
+A chance é a de `formulas::tackle_chance`, sem mudança: `300 × (agilidade do que tacla + 25) / (agilidade do que tacla +
+agilidade do alvo + 50) − 100`, com divisor 0 trocado por 1, e as duas agilidades são as totais. O jogo confere a chance
+uma vez por vizinho inimigo da casa de saída, na ordem `b`, `d`, `f`, `h`.
+
+O sorteio é de 0 a 99 (uniforme). A taclagem acontece quando o sorteio é maior que a chance. O sorteio do jogo não tem
+semente; o nosso tira o número de uma semente da luta, do número da ação e de uma constante da taclagem. A perda, quando
+a taclagem acontece, é `PA × chance / 100` (divisão inteira que corta para zero, tomada sem sinal), e o PM vai a zero.
+
+Detalhes e pendências na spec 47, §16 a §18. Diferença com a comunidade: ela descreve uma perda fixa sem sorteio; o código
+sorteia; seguimos o código (pendência 1 de 47 §18).
+
+Testes desta volta: em `crates/game-server/src/fight.rs` (caminhada), ver 47 §19.

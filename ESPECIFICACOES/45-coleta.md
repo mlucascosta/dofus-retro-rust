@@ -368,3 +368,79 @@ jogo faz para quem entra num mapa com objetos fora do estado inicial). As célul
   pendente de confirmação no jogo oficial.
 - **Gráfico sem linha de animação** (§9, item 7): recusado, sem pacote, como o jogo faz (sem animação não há estado
   para trocar).
+
+## 13. Volta 5 (g2): pacotes da recompensa, subida de ofício e interrupção
+
+Estado em 27/11/2026. Regras do jogo de referência (ordem dos pacotes e checagens), em palavras nossas. Esta seção
+corrige dois pontos de §12: (a) o `IQ` vai só ao personagem que colheu, não a todo o mapa (§13.1); (b) o jogo não
+recusa a recompensa por falta de peso ou de bolsa (§13.5). A aprendizagem do ofício (§13.6) continua fora.
+
+### 13.1 Recompensa: pacotes do item (ordem do jogo)
+
+Quando a colheita termina (§12.5, item 1), o jogo põe o item na bolsa e manda, só ao personagem e nesta ordem:
+
+1. Se já há uma pilha do mesmo modelo, sem efeitos e fora dos equipamentos, a pilha cresce e vai `OQ<id>|<total>`.
+   Se não há, o objeto novo vai `OAKO<objeto>`.
+2. Só na pilha: `Ow<peso>|<máximo>` (o jogo não manda `Ow` quando o objeto é novo; seguimos assim, §13.7).
+3. `Im021;<quantidade>~<modelo>` (aviso de item recebido).
+4. `IQ<personagem>|<quantidade>` (o número que sobe sobre o personagem).
+5. Depois, a XP do ofício (§13.2).
+
+Os pacotes vão à conexão do personagem, mesmo que ele tenha trocado de mapa (§13.3). Sem conexão aberta, nada sai e a
+bolsa é atualizada do mesmo jeito.
+
+### 13.2 Subida de nível e XP (ordem do jogo)
+
+- Quando a XP soma e o nível sobe, o jogo manda, nesta ordem: `JS` (habilidades do ofício), `JN<ofício>|<nível>`,
+  `STATS` (ficha), `Ow` (peso e pods), `JO` (opções do ofício). `JS` e `JO` ficam pendentes (§13.7).
+- Depois, sempre que a colheita dá XP, `JX<ofício>;<nível>;<piso>;<XP>;<teto>` vai ao personagem, mesmo sem subida.
+- Nível 100 é o teto: um ofício que já está no nível 100 não soma XP (o jogo sai antes de somar). `JX` ainda sai,
+  com os mesmos números.
+
+### 13.3 Interrupção e troca de mapa
+
+- `GKE` (o cliente cancela) durante a colheita não tem efeito: o jogo tira só a ação pendente da lista; o temporizador
+  segue. A recompensa, a XP e os quadros do objeto saem como se nada tivesse acontecido.
+- Troca de mapa durante a colheita: a colheita segue. Os pacotes do personagem (§13.1, §13.2) vão à conexão dele, no
+  mapa novo. O `GDF` do objeto vai só aos que estão no mapa onde o objeto está.
+- Desconexão: a colheita segue e a recompensa entra na bolsa (sem pacote, pois não há conexão).
+
+### 13.4 Duas colheitas ao mesmo tempo (pendente)
+
+No jogo de referência a segunda colheita começa mesmo com a primeira em curso (a ação de troca só é marcada se o
+personagem não tem outra). Ao fim da primeira, a limpeza da ação falha. Não portamos esse comportamento: não se sabe
+se o jogo oficial deixa a segunda começar (§13.7).
+
+### 13.5 Bolsa cheia e peso
+
+O jogo de referência não tem checagem de peso nem de bolsa na recompensa: o item entra sempre. Nossa regra segue isso.
+Uma fonte da comunidade diz o contrário (a colheita se perde quando não há pods livres, com aviso no chat). A
+referência manda e a divergência fica em §13.7.
+
+### 13.6 Aprender o ofício
+
+Não portado. O jogo aprende o ofício num diálogo com um NPC (uma ação do diálogo), com limites: no máximo 6
+ofícios, o ofício novo pede que todos os ofícios atuais estejam em 30 ou mais, e o ofício de magia pede que o
+ofício base esteja em 65 ou mais. Os pacotes seriam `Im02;<ofício>`, `JS`, `JX`, `JO` e `OT` (se a arma é a
+ferramenta). O sistema de diálogo (`dialogs.rs`) só tem `Ask` e `Close`: não carrega "aprender" nem as checagens. Sem
+mudar o diálogo, esta volta não aprende ofício. O motivo exato: o tipo `Action` do diálogo só tem perguntar e fechar; falta uma variante que aprenda o ofício.
+
+### 13.7 Pendências desta volta
+
+- **Habilidades por nível (`JS`, `JO`)**: o jogo monta a lista de habilidades do ofício por nível numa tabela própria,
+  com quantidade mínima e máxima e tempo. Nossa tabela de coleta (§9) só tem o nível mínimo de cada perícia. Não
+  inventamos os números. Além disso, a tabela do jogo e os registros dos scripts concordam nos níveis mínimos da pesca,
+  mas não na duração (a tabela dá 12000 ms menos 100 por nível do personagem; os scripts dão 16000 ms menos 100 por
+  nível acima do mínimo) nem na quantidade (a tabela dá 0 a 1; os scripts dão 1 a 2 mais a diferença sobre 5). Seguimos
+  os scripts (§12.4).
+- **`Ow` no objeto novo**: o jogo não manda `Ow` quando a recompensa é um objeto novo, só na pilha. Seguimos; confirmar
+  no jogo oficial, porque o peso muda nos dois casos.
+- **Peso e bolsa cheia**: a referência não recusa (§13.5). Uma fonte da comunidade (guia do Dofus, sobre versão mais
+  nova) diz que a colheita se perde com o inventário cheio e manda um aviso. Divergência: a referência manda; fica
+  pendente de confirmação no jogo oficial.
+- **Duas colheitas ao mesmo tempo** (§13.4).
+- **Movimento durante a colheita**: a referência não bloqueia a caminhada no servidor durante a colheita. Não
+  confirmado se o cliente oficial bloqueia; nosso servidor também não bloqueia.
+- **Nível máximo de ofício**: a referência usa 100. A comunidade cita 200 (versão mais nova). Seguimos 100.
+- **Duração da colheita**: a comunidade cita 3 segundos; a tabela de §9 e a referência seguem outra conta (§12.8).
+- **Aprender o ofício**: §13.6.

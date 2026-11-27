@@ -227,3 +227,107 @@ Em `crates/game-server/src/fight.rs`:
 - o empurrão e o puxão continuam a mover um alvo que não está enraizado (já cobertos pelos testes de empurrão e puxão);
 - o helper de entrada manda, para cada lutador, um `GA7;950` com `,1` por estado, na ordem do time 1 e depois do time 0;
   com nenhum estado, não manda nada.
+
+## 16. Taclagem ao sair de uma casa (volta TK1)
+
+Regra do jogo: quando o lutador que tem o turno pede um caminho, o jogo olha os inimigos vivos nas quatro casas
+diagonais da casa em que ele está agora (`b`, `d`, `f`, `h`, nessa ordem). Para cada um desses inimigo, na ordem, o
+jogo sorteia um número de 0 a 99 e compara com a chance de taclagem (`formulas::tackle_chance`, spec 42, com a
+agilidade total dos dois). Se o sorteio for maior que a chance, a taclagem acontece e o movimento para ali. Se não
+for, o inimigo não taclou e o jogo passa ao próximo vizinho. Quando um inimigo taclou, os outros vizinhos não são
+sorteados.
+
+A taclagem que acontece manda, nesta ordem, três pacotes e não manda `GA;0`:
+
+1. `GA;104;<lutador>;` (a mensagem de taclagem);
+2. `GA;129;<lutador>;<lutador>,-<PM>`, com o PM do lutador (zero se estava negativo) e depois o PM do lutador vai a zero;
+3. `GA;102;<lutador>;<lutador>,-<perda>`, com a perda de PA, que é o PA atual vezes a chance, dividido por 100 com a
+   divisão inteira que corta para zero, e tomado sem sinal. O PA do lutador desce por essa perda, sem piso em zero.
+
+Nada anda e nenhum caminho é validado. A checagem roda antes da validação do caminho: um caminho que não cabe no PM
+ainda tem o sorteio. Um caminho vazio nem entra na checagem.
+
+Quem não é sorteado:
+
+- o lutador que anda, se estiver enraizado (estado 6): nenhuma checagem, nenhum sorteio, nenhum pacote;
+- um vizinho que está enraizado (6) ou carregado (8): não é sorteado e não tacla ninguém.
+
+Um vizinho com o estado 3 (carregando) continua sendo sorteado: o jogo não o poupa.
+
+Chance fora de 0 a 99: uma chance de 99 ou mais nunca leva à taclagem, porque o sorteio não passa de 99; uma chance negativa
+leva sempre à taclagem, porque o sorteio nunca fica abaixo de 0. A perda de PA sai sem sinal, pelo valor absoluto.
+
+Sorteio: o jogo usa um sorteio sem semente. Nós tiramos o número de uma semente da luta, do número da ação e de uma
+constante só da taclagem; as chances e a ordem dos vizinhos são as do jogo.
+
+O que a comunidade descreve de outro jeito: a comunidade descreve um tacle sem sorteio, em que quem foge perde uma
+fração fixa de PA e PM, calculada pela fuga de quem foge e pelo tacle de quem tacla. O código de referência sorteia.
+Seguimos o código (regra do autor). A diferença fica como pendência (§18).
+
+Diferença com o §10 e o §11: o §10 dizia que a taclagem não estava portada. A partir desta volta ela está, na
+caminhada do próprio lutador (`Fight::walk`). A regra do §11 ("quem está enraizado ou carregado não tacla o outro") só
+vale para o vizinho sorteado: o lutador que anda carregado (8) ainda tacla, porque o código só olha o estado do
+lutador que anda para o enraizado.
+
+## 17. Troca de lugar (efeito 8) (volta TK2)
+
+Regra do jogo: o efeito 8 troca a casa do lançador com a de um alvo. Só o primeiro alvo da lista de alvos do efeito é
+considerado; os outros alvos da mesma área não são tratados. A troca é recusada, sem nenhum pacote, nesta ordem:
+
+1. o alvo tem o estado 3 (carregando) ou o estado 8 (carregado);
+2. o feitiço é o 438 e o alvo está enraizado (6), ou o alvo não é do mesmo time do lançador;
+3. o feitiço é o 445 e o alvo está enraizado (6), ou o alvo é do mesmo time do lançador;
+4. o feitiço é o 449 e o alvo está enraizado (6).
+
+Outros feitiços do efeito 8 não passam por nenhuma das checagens 2 a 4: o time e o enraizado não contam para eles. O
+estado do lançador não é lido em nenhum caso.
+
+Quando não há recusa, as casas trocam: o alvo vai para a casa do lançador e o lançador para a casa do alvo. Saem dois
+pacotes, nesta ordem, ambos com a forma de teletransporte (`GA;4`), sem número de ação:
+
+1. `GA;4;<lançador>;<alvo>,<casa antiga do lançador>`;
+2. `GA;4;<lançador>;<lançador>,<casa antiga do alvo>`.
+
+Se o alvo for o próprio lançador, as duas casas são a mesma: saem os dois pacotes e nada muda de lugar.
+
+Não portado nesta volta:
+
+- as armadilhas que a troca dispara: o servidor não tem armadilha (o que o jogo faz com elas fica como pendência);
+- o vínculo de carga entre o lançador e o alvo (o jogo também recusa a troca quando um deles está ligado por carga; é o
+  que o efeito 50 põe, §11 item 2 e §14 item 5).
+
+## 18. Pendências destas voltas (TK1 e TK2)
+
+1. Sorteio da taclagem: o jogo sorteia (código de referência), a comunidade descreve uma perda fixa sem sorteio. Seguimos
+   o código. Confirmar com um cliente real.
+2. Parada no meio do caminho ao lado de um inimigo: o jogo para o caminho na casa em que um inimigo fica vizinho, sem
+   sorteio. Não portado. Dúvidas da leitura: (a) o corte no meio de um segmento devolve um número negativo de passos, e
+   pelo código o PM do lutador sobe com ele; não sabemos se é o que o jogo faz de fato; (b) a checagem de vizinhos
+   recusa a parada quando os quatro vizinhos são inimigos (o jogo devolve "sem inimigo" nesse caso). Quando for portada,
+   a parada é o corte do caminho, não a recusa.
+3. Taclagem dos monstros: o código de referência usa a mesma checagem quando um monstro anda. Não portada aqui: o
+   movimento dos monstros é outro caminho do servidor (spec 44).
+4. Lutador que anda carregado (8): o código não o poupa da taclagem, mas o §11 diz o contrário. Seguimos o código.
+   Confirmar com um cliente real.
+5. Desafios: o jogo chama os desafios do lutador depois de uma taclagem que acontece. Não portado; o servidor não tem
+   essa parte dos desafios.
+6. Armadilhas e vínculo de carga na troca (§17): não portados.
+7. PA negativo: com agilidade negativa a perda pode passar do PA. Portamos sem piso em zero, como o jogo; confirmar se o
+   cliente mostra PA negativo.
+
+## 19. Testes destas voltas
+
+Em `crates/game-server/src/fight.rs`, na caminhada:
+
+- o lutador parado entre inimigos com chance de sempre falhar: tacla no primeiro sorteio, perde PA e PM nos pacotes
+  `104`, `129` e `102`, e não anda;
+- com chance que nunca falha, o caminho anda e nenhum pacote de taclagem sai;
+- com sorteio semeado, a taclagem acontece exatamente quando o sorteio passa da chance;
+- o lutador enraizado anda sem nenhum sorteio, mesmo com chance de sempre falhar;
+- um inimigo enraizado ou carregado não é sorteado e não tacla.
+
+Na troca (efeito 8):
+
+- a troca 438 só com aliado; a 445 só com inimigo; a 449 e as duas primeiras recusadas no alvo enraizado;
+- alvo com estado 3 ou 8 recusado para qualquer feitiço;
+- os dois pacotes saem na ordem do §17, e as casas trocam.

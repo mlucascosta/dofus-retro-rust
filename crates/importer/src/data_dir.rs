@@ -8,8 +8,9 @@ use std::path::Path;
 
 use crate::scripts::{Script, Value};
 
-/// The init file of the data scripts, in the folder given on the command line.
-pub const INIT_FILE: &str = "Data.lua";
+/// The init file of the tests.
+#[cfg(test)]
+const INIT_FILE: &str = "Init.lua";
 
 /// The call that loads one file of the folder.
 const FILE_CALL: &str = "requireReload";
@@ -17,14 +18,17 @@ const FILE_CALL: &str = "requireReload";
 const FOLDER_CALL: &str = "loadPack";
 
 /// The loaded script, and the commands that the reader skipped, as `file line n: message`.
-pub fn load(dir: &Path) -> Result<(Script, Vec<String>), String> {
+/// `init_path` is the init file of the data scripts, given on the command line; the paths it loads are relative to its
+/// folder.
+pub fn load(init_path: &Path) -> Result<(Script, Vec<String>), String> {
+    let dir = init_path.parent().unwrap_or(Path::new("."));
     let mut script = Script::new();
     let mut warnings = Vec::new();
 
-    let init_path = dir.join(INIT_FILE);
-    let init = read(&init_path)?;
+    let init = read(init_path)?;
     let skipped = script.run(&init).map_err(|e| format!("{}: line {}: {}", init_path.display(), e.line, e.message))?;
-    warnings.extend(skipped.iter().map(|s| format!("{INIT_FILE}: line {}: {}", s.line, s.message)));
+    let init_name = init_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    warnings.extend(skipped.iter().map(|s| format!("{init_name}: line {}: {}", s.line, s.message)));
 
     // The loads, in the order of the init file. Each one is a call whose first argument is a path relative to the folder.
     let mut loads: Vec<(usize, &str, String)> = Vec::new();
@@ -34,7 +38,7 @@ pub fn load(dir: &Path) -> Result<(Script, Vec<String>), String> {
                 .args
                 .first()
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{INIT_FILE}: line {}: {name} needs a path", call.line))?;
+                .ok_or_else(|| format!("{init_name}: line {}: {name} needs a path", call.line))?;
             loads.push((call.line, name, path.to_string()));
         }
     }
@@ -99,7 +103,7 @@ mod tests {
                 ("packs/a.lua", "D = 3\n"),
             ],
         );
-        let (script, warnings) = load(&dir).expect("loads");
+        let (script, warnings) = load(&dir.join(INIT_FILE)).expect("loads");
         assert_eq!(script.global("A").and_then(Value::as_int), Some(1));
         assert_eq!(script.global("B").and_then(Value::as_int), Some(1));
         assert_eq!(script.global("C").and_then(Value::as_int), Some(2));
@@ -111,7 +115,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_refused_with_its_path() {
         let dir = folder("missing", &[(INIT_FILE, "requireReload(\"data/Gone\")\n")]);
-        let err = load(&dir).expect_err("the file is not there");
+        let err = load(&dir.join(INIT_FILE)).expect_err("the file is not there");
         assert!(err.contains("Gone.lua"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -119,7 +123,7 @@ mod tests {
     #[test]
     fn an_init_file_without_a_path_is_refused() {
         let dir = folder("nopath", &[(INIT_FILE, "requireReload(3)\n")]);
-        assert!(load(&dir).is_err());
+        assert!(load(&dir.join(INIT_FILE)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts DIR] [--out DIR] [--only LIST]";
+const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
 
 /// Every table the importer knows, and the input each one needs.
 const TABLES: &[&str] = &["spells", "monsters", "experience", "gathering"];
@@ -227,7 +227,7 @@ fn run(options: &Options) -> Result<(), String> {
     }
 
     if wants("experience") || wants("gathering") {
-        let dir = options.scripts.as_deref().ok_or("the scripts folder is missing")?;
+        let dir = options.scripts.as_deref().ok_or("the init file of the data scripts is missing")?;
         let (script, warnings) = data_dir::load(dir)?;
         for warning in &warnings {
             println!("scripts: {warning}");

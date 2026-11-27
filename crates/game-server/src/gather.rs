@@ -13,6 +13,13 @@ use retro_protocol::map::{InteractiveState, ACTION_SKILL_USE};
 use retro_protocol::ServerMessage;
 use std::collections::{BTreeMap, HashMap};
 
+/// The top level of a job (spec 45 §13.2).
+pub const MAX_JOB_LEVEL: u32 = 100;
+
+/// The sheet packets of a character, built by the caller, which has the characters: the pods (`Ow`), and with `true`
+/// also the sheet (`STATS`, first). Empty for a character the caller does not know.
+pub type Sheet<'a> = &'a dyn Fn(i64, bool, &Inventories) -> Vec<ServerMessage>;
+
 /// The experience of the jobs of the characters: the job level and the experience of each job they know.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct JobBook {
@@ -45,15 +52,19 @@ impl JobBook {
     }
 
     /// Adds experience to a known job. The level goes up while the experience reaches the next level of the table,
-    /// and stops at the end of the table. None for a job the character does not know.
+    /// and stops at the end of the table. A job at the top level (spec 45 §13.2) takes no experience. None for a job
+    /// the character does not know.
     pub fn add_xp(&mut self, table: &GatherTable, character: i64, job: u32, xp: u64) -> Option<Gain> {
         let entry = self.jobs.get_mut(&character)?.get_mut(&job)?;
         if entry.level == 0 {
             return None;
         }
         let before = entry.level;
-        entry.xp += xp;
-        while let Some(next) = table.job_xp(entry.level + 1) {
+        if entry.level < MAX_JOB_LEVEL {
+            entry.xp += xp;
+        }
+        while entry.level < MAX_JOB_LEVEL {
+            let Some(next) = table.job_xp(entry.level + 1) else { break };
             if entry.xp < next {
                 break;
             }
@@ -182,16 +193,23 @@ fn show(presence: &Presence, map: u32, cell: i32, phase: Phase) {
 }
 
 /// Brings the due changes of the objects, in order, up to `now`: each one is applied at its own instant, and what it
-/// schedules in turn is applied too when it is due by `now`. Packets go to the players of the maps; the reward goes to
-/// the bag of the character and its experience to its job.
-pub fn tick(now: u64, table: &GatherTable, g: &mut Gathering, inventories: &mut Inventories, presence: &Presence) {
+/// schedules in turn is applied too when it is due by `now`. Packets go to the players of the maps (the objects) and to
+/// the character (its reward, its experience and its sheet); the reward goes to the bag of the character.
+pub fn tick(
+    now: u64,
+    table: &GatherTable,
+    g: &mut Gathering,
+    inventories: &mut Inventories,
+    presence: &Presence,
+    sheet: Sheet,
+) {
     loop {
         let due = g.objects.timers.due_entries(now);
         if due.is_empty() {
             break;
         }
         for (at, event) in due {
-            apply(at, event, table, g, inventories, presence);
+            apply(at, event, table, g, inventories, presence, sheet);
         }
     }
 }
@@ -203,6 +221,7 @@ fn apply(
     g: &mut Gathering,
     inventories: &mut Inventories,
     presence: &Presence,
+    sheet: Sheet,
 ) {
     match event {
         Event::Frame { map, cell, from, to } => {
@@ -224,7 +243,7 @@ fn apply(
             }
         }
         Event::Harvest { map, cell, character, owner, skill, object } => {
-            harvest(at, map, cell, character, &owner, skill, object, table, g, inventories, presence);
+            harvest(at, map, cell, character, &owner, skill, object, table, g, inventories, presence, sheet);
         }
     }
 }
@@ -244,6 +263,7 @@ fn harvest(
     g: &mut Gathering,
     inventories: &mut Inventories,
     presence: &Presence,
+    sheet: Sheet,
 ) {
     let (Some(gs), Some(graphic)) = (table.skill(skill, object), g.objects.get(map, cell).map(|o| o.graphic)) else {
         return;
@@ -251,16 +271,18 @@ fn harvest(
     let level = g.jobs.level(character, gs.job);
     if let Some(quantity) = gather_quantity(level, gs.min_level, seed(at, character, QUANTITY_SALT)) {
         let quantity = quantity as u32;
-        inventories.add(owner, gs.item, quantity, "");
-        presence.send_to_map(map, None, ServerMessage::QuantityGained { actor: character, quantity });
+        reward(character, owner, gs.item, quantity, inventories, presence, sheet);
         if gs.xp > 0 {
             if let Some(gain) = g.jobs.add_xp(table, character, gs.job, gs.xp) {
-                if let Some(conn) = presence.find_on_map(map, CharacterId(character)) {
-                    presence.send_to(conn, ServerMessage::JobProgress(vec![gain.progress]));
-                    if gain.levelled {
-                        presence.send_to(conn, ServerMessage::JobLevelUp { job: gs.job, level: gain.progress.level });
+                // the level-up packets come before the progress (spec 45 §13.2); the job list (`JS`) is pending
+                if gain.levelled {
+                    let up = ServerMessage::JobLevelUp { job: gs.job, level: gain.progress.level };
+                    presence.send_to_player(CharacterId(character), up);
+                    for message in sheet(character, true, inventories) {
+                        presence.send_to_player(CharacterId(character), message);
                     }
                 }
+                presence.send_to_player(CharacterId(character), ServerMessage::JobProgress(vec![gain.progress]));
             }
         }
     }
@@ -272,6 +294,36 @@ fn harvest(
         .schedule(at + animation.in_use_ms, Event::Frame { map, cell, from: Phase::InUse, to: Phase::NotReady });
     let respawn = respawn_in(gs.respawn_min, gs.respawn_max, seed(at, character, RESPAWN_SALT));
     g.objects.timers.schedule(at + respawn, Event::Respawn { map, cell });
+}
+
+/// The item of a gathering goes to the bag, then the character is told (spec 45 §13.1): the stack (`OQ`) or the new
+/// object (`OAKO`), then the pods of a stack (`Ow`), the notice of the item (`Im021`) and the quantity (`IQ`). The bag
+/// takes everything: the game has no weight or slot check here (spec 45 §13.5).
+fn reward(
+    character: i64,
+    owner: &str,
+    model: u32,
+    quantity: u32,
+    inventories: &mut Inventories,
+    presence: &Presence,
+    sheet: Sheet,
+) {
+    let stacks =
+        inventories.of(owner).into_iter().any(|i| i.model == model && i.position.is_none() && i.effects.is_empty());
+    let id = inventories.add(owner, model, quantity, "");
+    let mut sent = Vec::new();
+    if stacks {
+        let total = inventories.of(owner).into_iter().find(|i| i.id == id).map_or(0, |i| i.quantity);
+        sent.push(ServerMessage::ItemQuantity { id, quantity: total });
+        sent.extend(sheet(character, false, inventories));
+    } else if let Some(item) = inventories.of(owner).into_iter().find(|i| i.id == id) {
+        sent.push(ServerMessage::ItemsAdded(vec![item]));
+    }
+    sent.push(ServerMessage::Info { code: "021".to_owned(), params: Some(format!("{quantity}~{model}")) });
+    sent.push(ServerMessage::QuantityGained { actor: character, quantity });
+    for message in sent {
+        presence.send_to_player(CharacterId(character), message);
+    }
 }
 
 #[cfg(test)]
@@ -304,6 +356,17 @@ mod tests {
         assert_eq!(gain.progress.level, 4, "the table ends at level 4");
         assert_eq!(gain.progress.experience, (600, 100_100, 600), "no ceiling past the end of the table");
         assert_eq!(book.level(1, 2), 4);
+    }
+
+    #[test]
+    fn a_job_at_the_top_level_takes_no_experience_but_still_reports_its_progress() {
+        let t = table();
+        let mut book = JobBook::default();
+        book.learn(1, 2, MAX_JOB_LEVEL, 500);
+        let gain = book.add_xp(&t, 1, 2, 50).unwrap();
+        assert!(!gain.levelled);
+        assert_eq!(gain.progress.level, MAX_JOB_LEVEL);
+        assert_eq!(gain.progress.experience.1, 500, "the game leaves the experience as it was (spec 45 §13.2)");
     }
 
     #[test]

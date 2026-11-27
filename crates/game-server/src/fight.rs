@@ -363,6 +363,9 @@ const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 /// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
 const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
 
+/// The salt of the tackle draws of a walk (spec 47 §16), apart from the others.
+const TACKLE_SALT: u64 = 0x7AC1_E000_0000_0004;
+
 /// (spec 44 §76): the two cells are neighbours on one of the four diagonal directions `b`, `d`,
 /// `f` and `h`, the only ones a fight walks on.
 fn is_next_to(grid: &Grid, a: i32, b: i32) -> bool {
@@ -524,6 +527,20 @@ fn refused() -> Vec<ServerMessage> {
 
 /// The rooted state (spec 47 §10): a rooted fighter is not pushed nor pulled.
 const ROOTED_STATE: i64 = 6;
+
+/// The carrier state (spec 47 §11): the fighter that carries another. It is not checked by the swap.
+const CARRIER_STATE: i64 = 3;
+
+/// The carried state (spec 47 §11): the fighter carried by another. It is not tackled and it does not swap.
+const CARRIED_STATE: i64 = 8;
+
+/// The swap of cells between the caster and its target (effect 8, spec 47 §17).
+const SWAP_EFFECT: u32 = 8;
+
+/// The swap spells of spec 47 §17: 438 with an ally, 445 with a foe, 449 (the detour); a rooted target refuses them.
+const SWAP_WITH_ALLY: u32 = 438;
+const SWAP_WITH_FOE: u32 = 445;
+const SWAP_DETOUR: u32 = 449;
 
 /// Whether the fighter has every state the level needs and none of the states it forbids (spec 47 §8).
 fn states_allow(f: &Fighter, l: &SpellLevel) -> bool {
@@ -1208,12 +1225,16 @@ impl Fight {
 
     /// `GA001<path>` of the character in its turn: the path must be walked in the fight directions, reach no cell with
     /// another fighter, and cost no more MP than the character has. Answered with the walk (`GA<n>;1`) and the MP spent
-    /// (`GA;129`); the end of the walk is confirmed by the client (`GKK`). Refused with `GA;0` otherwise.
+    /// (`GA;129`); the end of the walk is confirmed by the client (`GKK`). Refused with `GA;0` otherwise. A walk that
+    /// leaves the cell next to foes first meets their tackle (spec 47 §16), which can cut it without `GA;0`.
     pub fn walk(&mut self, hero: i64, grid: &Grid, path: &MovePath) -> Vec<ServerMessage> {
-        if !self.is_my_turn(hero) {
+        if !self.is_my_turn(hero) || path.0.is_empty() {
             return refused();
         }
         let from = self.cell_of(hero);
+        if let Some(cut) = self.tackle_on_leaving(hero, grid, from) {
+            return cut;
+        }
         let Some(cells) = expand(grid, from, path, true) else { return refused() };
         let Some(&last) = cells.last() else { return refused() };
         let mp = self.fighters.iter().find(|f| f.id == hero).map_or(0, |f| f.mp);
@@ -1232,6 +1253,100 @@ impl Fight {
         vec![
             ServerMessage::Movement { action, actor: me, path: notice },
             game(None, FightAction::Mp { target: me, delta: -spent }),
+        ]
+    }
+
+    /// Whether fighter `id` has `state` (spec 47): a state kept with any number of turns.
+    fn fighter_has_state(&self, id: i64, state: i64) -> bool {
+        self.fighters.iter().any(|f| f.id == id && f.states.contains_key(&state))
+    }
+
+    /// The tackle of a walk that leaves `from` (spec 47 §16). The walker is drawn against each living foe on the diagonal
+    /// cells of `from`, in the order `b`, `d`, `f`, `h`; a rooted walker is not checked, and a rooted or carried foe is
+    /// skipped (no draw). A draw from 0 to 99 above the chance ([`formulas::tackle_chance`]) cuts the walk, and that is
+    /// the answer: the messages of [`Fight::tackled`]. None when no foe tackles.
+    fn tackle_on_leaving(&mut self, hero: i64, grid: &Grid, from: i32) -> Option<Vec<ServerMessage>> {
+        if self.fighter_has_state(hero, ROOTED_STATE) {
+            return None;
+        }
+        let team = self.fighters.iter().find(|f| f.id == hero)?.team;
+        let foes = self.enemy_fighter_around(grid, from, team, false).unwrap_or_default();
+        let agility = self.total_stats(hero).effect(crate::items::effect::AGILITY);
+        let seed = self.seed ^ TACKLE_SALT ^ u64::from(self.actions);
+        let mut draws = 0;
+        for foe in foes {
+            if self.fighter_has_state(foe, ROOTED_STATE) || self.fighter_has_state(foe, CARRIED_STATE) {
+                continue;
+            }
+            let foe_agility = self.total_stats(foe).effect(crate::items::effect::AGILITY);
+            let chance = formulas::tackle_chance(agility, foe_agility);
+            let draw = (roll(seed, draws) % 100) as i64;
+            draws += 1;
+            if draw > chance {
+                return Some(self.tackled(hero, chance));
+            }
+        }
+        None
+    }
+
+    /// The cut of a walk by a tackle that works (spec 47 §16), as the game sends it: `GA;104` (the tackle), then the MP of
+    /// the walker goes to 0 with `GA;129` (the MP it had, none below 0), then its AP loses the chance's share of the AP it
+    /// has, `AP × chance / 100` with the division that cuts towards zero, taken without sign, with `GA;102`. The AP is not
+    /// floored at 0, as the game does.
+    fn tackled(&mut self, hero: i64, chance: i64) -> Vec<ServerMessage> {
+        let Some(f) = self.fighter_mut(hero) else { return Vec::new() };
+        let mp_lost = f.mp.max(0);
+        let ap_lost = (f.ap * chance / 100).abs();
+        f.mp = 0;
+        f.ap -= ap_lost;
+        let packet = |kind: i32, text: String| ServerMessage::GameAction {
+            action: None,
+            kind,
+            fields: vec![hero.to_string(), text],
+        };
+        vec![
+            ServerMessage::GameAction { action: None, kind: 104, fields: vec![hero.to_string(), String::new()] },
+            packet(129, format!("{hero},-{mp_lost}")),
+            packet(102, format!("{hero},-{ap_lost}")),
+        ]
+    }
+
+    /// The swap of cells of effect 8 (spec 47 §17): `caster` and `target` trade cells. Refused, with nothing sent, for a
+    /// target that is carrying (3) or carried (8); for the rooted target (6) with 438, 445 and 449; for the other team
+    /// with 438, and for the same team with 445. Otherwise two `GA;4` packets go out: the target first, to the caster's
+    /// old cell, then the caster, to the target's old cell.
+    fn swap(&mut self, caster: i64, target: i64, spell: u32) -> Vec<ServerMessage> {
+        let (Some(c), Some(t)) =
+            (self.fighters.iter().find(|f| f.id == caster), self.fighters.iter().find(|f| f.id == target))
+        else {
+            return Vec::new();
+        };
+        let rooted = t.states.contains_key(&ROOTED_STATE);
+        let refused = t.states.contains_key(&CARRIER_STATE)
+            || t.states.contains_key(&CARRIED_STATE)
+            || match spell {
+                SWAP_WITH_ALLY => rooted || t.team != c.team,
+                SWAP_WITH_FOE => rooted || t.team == c.team,
+                SWAP_DETOUR => rooted,
+                _ => false,
+            };
+        if refused {
+            return Vec::new();
+        }
+        let (old_caster, old_target) = (c.cell, t.cell);
+        for f in self.fighters.iter_mut() {
+            if f.id == caster {
+                f.cell = old_target;
+            } else if f.id == target {
+                f.cell = old_caster;
+            }
+        }
+        vec![
+            game(None, FightAction::Displace { kind: 4, actor: caster, target, cell: CellId(old_caster as u16) }),
+            game(
+                None,
+                FightAction::Displace { kind: 4, actor: caster, target: caster, cell: CellId(old_target as u16) },
+            ),
         ]
     }
 
@@ -1480,11 +1595,15 @@ impl Fight {
                 continue;
             }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
-            let targets = if e.id == 180 || e.id == 181 || e.id == spells::TELEPORT_EFFECT {
+            let mut targets = if e.id == 180 || e.id == 181 || e.id == spells::TELEPORT_EFFECT {
                 vec![caster]
             } else {
                 self.effect_targets(grid, caster, cell, level.zone(num), level.target(num))
             };
+            // the swap trades with the first target only (spec 47 §17)
+            if e.id == SWAP_EFFECT {
+                targets.truncate(1);
+            }
             for (k, target) in targets.into_iter().enumerate() {
                 out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed.wrapping_add(k as u64), n));
             }
@@ -1560,6 +1679,7 @@ impl Fight {
             }
             id if is_buff(id) => self.buff_effect(caster, target, e, roll, spell, n),
             spells::TELEPORT_EFFECT => self.teleport(grid, caster, cell, n),
+            SWAP_EFFECT => self.swap(caster, target, spell),
             spells::PUSH_EFFECT => self.displace_target(grid, caster, target, e.min, false, n),
             spells::PULL_EFFECT => self.displace_target(grid, caster, target, e.min, true, n),
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
@@ -4267,6 +4387,147 @@ mod tests {
         let path = compress(&g, 200, &[c1], true).unwrap();
         assert_eq!(fight.walk(1, &g, &path), vec![ServerMessage::ActionRefused]);
         assert_eq!(fight.cell_of(1), 200);
+    }
+
+    /// The character's walk of one step to the cell `next_to` names, and the foe `foe` on the diagonal `d` of cell 200.
+    fn walk_next_to_foe(foe_agility: i64, d: u8) -> (Grid, Fight, MovePath) {
+        let (g, mut fight) = started();
+        let foe = FIRST_MONSTER_ID;
+        set_cell(&mut fight, foe, g.neighbor(200, d, false));
+        fight.fighters.iter_mut().find(|f| f.id == foe).unwrap().stats =
+            FightStats::default().with(crate::items::effect::AGILITY, foe_agility);
+        let path = compress(&g, 200, &[next_to(&g, 200)], true).unwrap();
+        (g, fight, path)
+    }
+
+    #[test]
+    fn a_sure_tackle_cuts_the_walk_and_takes_the_mp_and_the_share_of_ap() {
+        // character agility 0 against a foe of 30: the chance is 300 * 25 / 80 - 100 = -7, so every draw tackles
+        let (g, mut fight, path) = walk_next_to_foe(30, 3);
+        fight.fighters[0].ap = 50;
+        let mp = fight.fighters[0].mp;
+        let out = fight.walk(1, &g, &path);
+        let packet = |kind: i32, text: &str| ServerMessage::GameAction {
+            action: None,
+            kind,
+            fields: vec!["1".to_owned(), text.to_owned()],
+        };
+        assert_eq!(out, vec![packet(104, ""), packet(129, &format!("1,-{mp}")), packet(102, "1,-3")]);
+        assert_eq!(fight.cell_of(1), 200, "the walker does not leave its cell");
+        assert_eq!(fight.fighters[0].mp, 0);
+        assert_eq!(fight.fighters[0].ap, 47, "50 AP less 50 * -7 / 100 taken without sign");
+    }
+
+    #[test]
+    fn a_tackle_chance_that_never_draws_lets_the_walk_go_on() {
+        // character agility 100 against 0: the chance is 150, above any draw of 0 to 99
+        let (g, mut fight, path) = walk_next_to_foe(0, 3);
+        fight.fighters[0].stats = FightStats::default().with(crate::items::effect::AGILITY, 100);
+        let out = fight.walk(1, &g, &path);
+        assert!(matches!(out[0], ServerMessage::Movement { action: 1, actor: 1, .. }), "{out:?}");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. })));
+    }
+
+    #[test]
+    fn the_tackle_happens_exactly_when_the_seeded_draw_is_above_the_chance() {
+        // both agilities 0: the chance is 50, so a draw of 51 to 99 tackles and a draw of 0 to 50 does not
+        let (mut tackled, mut passed) = (0, 0);
+        for seed in 1..=60u64 {
+            let (g, mut fight, path) = walk_next_to_foe(0, 3);
+            fight.seed = seed;
+            let draw = (roll(seed ^ TACKLE_SALT ^ u64::from(fight.actions), 0) % 100) as i64;
+            let out = fight.walk(1, &g, &path);
+            let did_tackle = out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. }));
+            assert_eq!(did_tackle, draw > 50, "seed {seed}, draw {draw}");
+            if did_tackle {
+                tackled += 1;
+            } else {
+                passed += 1;
+            }
+        }
+        assert!(tackled > 0 && passed > 0, "both outcomes must come out of the seeds: {tackled} and {passed}");
+    }
+
+    #[test]
+    fn a_rooted_walker_is_not_checked_and_draws_nothing() {
+        let (g, mut fight, path) = walk_next_to_foe(30, 3);
+        fight.fighters[0].states.insert(ROOTED_STATE, 2);
+        let before = fight.actions;
+        let out = fight.walk(1, &g, &path);
+        assert!(matches!(out[0], ServerMessage::Movement { .. }), "{out:?}");
+        assert_eq!(fight.actions, before + 1, "the walk is the only action: no tackle packet took a number");
+    }
+
+    #[test]
+    fn a_rooted_or_carried_foe_is_not_drawn() {
+        for state in [ROOTED_STATE, CARRIED_STATE] {
+            let (g, mut fight, path) = walk_next_to_foe(30, 3);
+            fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().states.insert(state, 2);
+            let out = fight.walk(1, &g, &path);
+            assert!(matches!(out[0], ServerMessage::Movement { .. }), "state {state}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_foe_on_another_diagonal_is_checked_the_same_way() {
+        // the foe on diagonal 5 (f) is a neighbour too: the sure tackle cuts the walk as well
+        let (g, mut fight, path) = walk_next_to_foe(30, 5);
+        let out = fight.walk(1, &g, &path);
+        assert!(matches!(out[0], ServerMessage::GameAction { kind: 104, .. }), "{out:?}");
+    }
+
+    #[test]
+    fn the_swap_trades_the_cells_and_sends_the_two_packets_in_order() {
+        let (_g, mut fight) = started();
+        let (caster, target) = (FIRST_MONSTER_ID, FIRST_MONSTER_ID - 1);
+        set_cell(&mut fight, caster, 250);
+        set_cell(&mut fight, target, 265);
+        let out = fight.swap(caster, target, SWAP_WITH_ALLY);
+        assert_eq!(
+            out,
+            vec![
+                game(None, FightAction::Displace { kind: 4, actor: caster, target, cell: CellId(250) }),
+                game(None, FightAction::Displace { kind: 4, actor: caster, target: caster, cell: CellId(265) }),
+            ]
+        );
+        assert_eq!(fight.cell_of(caster), 265);
+        assert_eq!(fight.cell_of(target), 250);
+    }
+
+    #[test]
+    fn the_swap_spells_need_the_right_team_and_the_other_swaps_ignore_it() {
+        let (_g, mut fight) = started();
+        let (monster, other) = (FIRST_MONSTER_ID, FIRST_MONSTER_ID - 1);
+        // the character (team 0) against a monster (team 1)
+        assert!(fight.swap(1, monster, SWAP_WITH_ALLY).is_empty(), "438 is not for a foe");
+        assert!(fight.swap(monster, other, SWAP_WITH_FOE).is_empty(), "445 is not for an ally");
+        assert!(!fight.swap(1, monster, SWAP_WITH_FOE).is_empty(), "445 with a foe");
+        assert!(!fight.swap(monster, other, 1000).is_empty(), "other spells do not check the team");
+    }
+
+    #[test]
+    fn a_rooted_target_refuses_the_three_swap_spells_and_not_the_others() {
+        for spell in [SWAP_WITH_ALLY, SWAP_WITH_FOE, SWAP_DETOUR] {
+            let (_g, mut fight) = started();
+            let (caster, target) =
+                if spell == SWAP_WITH_ALLY { (FIRST_MONSTER_ID, FIRST_MONSTER_ID - 1) } else { (1, FIRST_MONSTER_ID) };
+            fight.fighters.iter_mut().find(|f| f.id == target).unwrap().states.insert(ROOTED_STATE, 1);
+            assert!(fight.swap(caster, target, spell).is_empty(), "spell {spell}");
+        }
+        let (_g, mut fight) = started();
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().states.insert(ROOTED_STATE, 1);
+        assert!(!fight.swap(1, FIRST_MONSTER_ID, 1000).is_empty(), "a rooted target does not stop the other swaps");
+    }
+
+    #[test]
+    fn a_carrying_or_carried_target_refuses_every_swap() {
+        for state in [CARRIER_STATE, CARRIED_STATE] {
+            let (_g, mut fight) = started();
+            fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().states.insert(state, 1);
+            let cell = fight.cell_of(FIRST_MONSTER_ID);
+            assert!(fight.swap(1, FIRST_MONSTER_ID, 1000).is_empty(), "state {state}");
+            assert_eq!(fight.cell_of(FIRST_MONSTER_ID), cell, "nothing moves");
+        }
     }
 
     /// The melee spell 7 of [`started_with_a_melee_spell`] with a failure rate of `failure` and a critical rate of

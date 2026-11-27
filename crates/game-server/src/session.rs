@@ -1717,6 +1717,24 @@ fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventories) -> Serve
     ServerMessage::Pods { used, max }
 }
 
+/// The sheet packets of a character after a gathering (spec 45 §13.2): the pods, and with `with_stats` the sheet
+/// (`STATS`) before them. Empty for a character that is not known.
+pub(crate) fn gather_sheet(
+    characters: &Characters,
+    items: &ItemTable,
+    id: i64,
+    with_stats: bool,
+    inventories: &Inventories,
+) -> Vec<ServerMessage> {
+    let Some(c) = characters.get(CharacterId(id)) else { return Vec::new() };
+    let mut out = Vec::new();
+    if with_stats {
+        out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, inventories))));
+    }
+    out.push(pods_of(c, items, inventories));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3252,7 +3270,9 @@ mod tests {
     /// Moves the clock of the realm to `ms` and brings the due changes of the objects, as the server does each second.
     fn tick(realm: &mut Realm, ms: u64) {
         realm.clock_ms = ms;
-        crate::gather::tick(ms, &realm.gather, &mut realm.gathering, &mut realm.inventories, &realm.presence);
+        let (characters, items) = (&realm.characters, &realm.items);
+        let sheet = |id: i64, stats: bool, inv: &Inventories| gather_sheet(characters, items, id, stats, inv);
+        crate::gather::tick(ms, &realm.gather, &mut realm.gathering, &mut realm.inventories, &realm.presence, &sheet);
     }
 
     /// The frames of the object packets, in order.
@@ -3327,6 +3347,92 @@ mod tests {
 
         let again = realm.handle(&mut s, "GA500200;6").messages;
         assert_eq!(again.first(), Some(&tree_frame(2)), "the tree can be cut again");
+    }
+
+    /// The packets of the actor, without the frames of the object (they go to the map).
+    fn without_frames(messages: Vec<ServerMessage>) -> Vec<ServerMessage> {
+        messages.into_iter().filter(|m| !matches!(m, ServerMessage::MapObjects(_))).collect()
+    }
+
+    #[test]
+    fn the_first_wood_is_a_new_object_and_the_next_one_stacks_on_it_with_the_game_packets() {
+        let (mut realm, mut s, rx) = woodcutter();
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 11_900);
+        let [ServerMessage::ItemsAdded(new), ServerMessage::Info { code, params }, ServerMessage::QuantityGained { actor: 1, quantity: first }, ServerMessage::JobProgress(_)] =
+            &without_frames(heard(&rx))[..]
+        else {
+            panic!("a new object, the notice, the quantity, then the progress");
+        };
+        assert_eq!(code, "021");
+        assert_eq!(params.as_deref(), Some(format!("{first}~303").as_str()), "the notice is quantity~model");
+        assert_eq!((new.len(), new[0].model, new[0].quantity), (1, 303, *first));
+        let id = new[0].id;
+
+        tick(&mut realm, 23_000);
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 34_900);
+        let [ServerMessage::ItemQuantity { id: stack, quantity: total }, ServerMessage::Pods { .. }, ServerMessage::Info { .. }, ServerMessage::QuantityGained { actor: 1, quantity: second }, ServerMessage::JobProgress(_)] =
+            &without_frames(heard(&rx))[..]
+        else {
+            panic!("the stack is told with its new total, then the pods, the notice, the quantity and the progress");
+        };
+        assert_eq!(*stack, id, "the same object");
+        assert_eq!(*total, first + second, "the total of the stack");
+    }
+
+    #[test]
+    fn a_harvest_that_levels_the_job_up_sends_the_level_then_the_sheet_then_the_progress() {
+        let (mut realm, mut s, rx) = woodcutter();
+        realm.gathering.jobs.learn(1, 2, 1, 95);
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 11_900);
+        let [ServerMessage::ItemsAdded(_), ServerMessage::Info { .. }, ServerMessage::QuantityGained { actor: 1, .. }, ServerMessage::JobLevelUp { job: 2, level: 2 }, ServerMessage::Stats(_), ServerMessage::Pods { .. }, ServerMessage::JobProgress(progress)] =
+            &without_frames(heard(&rx))[..]
+        else {
+            panic!("the reward, then the level (JN), the sheet and the pods, then the progress (JX)");
+        };
+        assert_eq!(
+            progress,
+            &vec![retro_protocol::inventory::JobProgress { job: 2, level: 2, experience: (100, 105, 300) }]
+        );
+    }
+
+    #[test]
+    fn cancelling_or_leaving_the_map_does_not_stop_the_harvest_and_the_reward_follows_the_character() {
+        let (mut realm, mut s, rx) = woodcutter();
+        realm.handle(&mut s, "GA500200;6");
+        assert!(realm.handle(&mut s, "GKE0|200").messages.is_empty(), "a cancel has no answer and stops nothing");
+        // the character goes to map 1002 before the end: the object is told to map 1001 only
+        let actor = retro_protocol::map::Actor::character(
+            1,
+            "Bow",
+            2,
+            0,
+            CellId(40),
+            1,
+            retro_protocol::ids::SpriteId(2),
+            [Color::NONE; 3],
+            &[],
+        );
+        realm.presence.enter(5, 1002, CharacterId(1), actor);
+        tick(&mut realm, 11_900);
+        let got = heard(&rx);
+        assert!(frames(&got).is_empty(), "nobody on map 1001 is told, the character is on 1002");
+        assert!(
+            got.iter().any(|m| matches!(m, ServerMessage::QuantityGained { actor: 1, .. })),
+            "the reward and its notice still reach the character"
+        );
+        assert!(realm.inventories.of("Bow").iter().any(|i| i.model == 303), "the wood is in the bag");
+    }
+
+    #[test]
+    fn a_harvest_ends_in_the_bag_when_the_character_has_disconnected() {
+        let (mut realm, mut s, _rx) = woodcutter();
+        realm.handle(&mut s, "GA500200;6");
+        realm.presence.close(5);
+        tick(&mut realm, 11_900);
+        assert!(realm.inventories.of("Bow").iter().any(|i| i.model == 303), "the wood is in the bag");
     }
 
     #[test]

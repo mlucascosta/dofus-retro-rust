@@ -725,10 +725,10 @@ passarem.
 
 ## 6.12 Linha de comando com as tabelas de script (volta 5 do imp3)
 
-**Entrada nova: `--scripts PASTA`.** A pasta é a de scripts da cópia do jogo, com o arquivo de inicialização dos dados
-na raiz. O importador lê esse arquivo e segue a ordem dele:
+**Entrada nova: `--scripts ARQUIVO`.** O arquivo é o de inicialização dos scripts de dados do usuário; os caminhos que
+ele carrega são relativos à pasta dele. O importador lê esse arquivo e segue a ordem dele:
 - cada carga de um arquivo (`requireReload`) lê esse arquivo;
-- cada carga de pasta (`loadPack`) lê todos os arquivos `.lua` da pasta, por ordem de nome (P-I1);
+- cada carga de pasta (`loadPack`) lê todos os arquivos de script da pasta, por ordem de nome (P-I1);
 - as chamadas do arquivo de inicialização são dados, não são executadas (§7).
 
 **Tabelas.** `--only` aceita `spells`, `monsters`, `experience` e `gathering`. Sem `--only`, escreve todas as que têm

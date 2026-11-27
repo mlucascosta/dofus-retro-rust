@@ -117,6 +117,18 @@ impl Presence {
             .find_map(|(id, l)| l.on_map.as_ref().filter(|on| on.map == map && on.character == character).map(|_| *id))
     }
 
+    /// Sends `message` to the connection of a character that is playing, on whatever map it is or in a fight (spec 45
+    /// §13.3: a reward or an experience gain goes to the character after a change of map). Nothing when none plays it.
+    pub fn send_to_player(&self, character: CharacterId, message: ServerMessage) {
+        let on_map = self
+            .links
+            .iter()
+            .find_map(|(conn, l)| l.on_map.as_ref().filter(|on| on.character == character).map(|_| *conn));
+        if let Some(conn) = on_map.or_else(|| self.fight_links.get(&character.0).copied()) {
+            self.send_to(conn, message);
+        }
+    }
+
     /// Sends `message` to one open connection (a private message reaches the one it is for and no other).
     pub fn send_to(&self, conn: ConnId, message: ServerMessage) {
         if let Some(link) = self.links.get(&conn) {
