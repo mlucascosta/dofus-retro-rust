@@ -34,6 +34,8 @@ pub enum Action {
     Teleport { map: u32, cell: i32 },
     /// Opens the stable of the paddock (spec 52 §5.3); the dialog ends.
     Stable,
+    /// Opens the guild creation panel (spec 53 §6.1); the dialog ends.
+    GuildPanel,
 }
 
 /// A question: its parameters and the answers it offers.
@@ -140,6 +142,7 @@ fn parse_action(text: &str) -> Result<Action, String> {
         ('P', [question]) => Ok(Action::Ask(id(question)?)),
         ('F' | 'X', [""]) => Ok(Action::Close),
         ('S', [""]) => Ok(Action::Stable),
+        ('C', [""]) => Ok(Action::GuildPanel),
         ('J', [job]) => Ok(Action::LearnJob { job: id(job)?, success: None, failure: None }),
         ('J', [job, success]) => Ok(Action::LearnJob { job: id(job)?, success: Some(id(success)?), failure: None }),
         ('J', [job, success, failure]) => {

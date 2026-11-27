@@ -6,6 +6,7 @@ pub mod dungeons;
 pub mod experience;
 pub mod gathering;
 pub mod groups;
+pub mod houses;
 pub mod items;
 pub mod monsters;
 pub mod paddocks;

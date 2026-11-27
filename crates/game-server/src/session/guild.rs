@@ -52,6 +52,32 @@ impl Session {
         crate::persist::save_guilds(world);
     }
 
+    /// The dialog answer that opens the creation panel (spec 53 §6.1): `gCEa` for a character with a guild, nothing
+    /// without the guildalogema; otherwise `gn`, the item spent and its notice.
+    pub(super) fn guild_panel_open(&mut self, world: &mut World) -> Vec<ServerMessage> {
+        let Some(me) = self.guild_me() else {
+            return Vec::new();
+        };
+        if self.guild_busy() {
+            return Vec::new();
+        }
+        if world.presence.guilds.of(me).is_some() {
+            return vec![ServerMessage::GuildCreateAnswer(CreateRefusal::HasGuild.code().into())];
+        }
+        let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) else {
+            return Vec::new();
+        };
+        if !world.inventories.of(&owner).iter().any(|i| i.model == guilds::GUILDALOGEM && i.quantity >= 1) {
+            return Vec::new();
+        }
+        let mut messages = vec![ServerMessage::GuildPanelOpen];
+        messages.extend(self.dialog_items(guilds::GUILDALOGEM, -1, world));
+        messages
+            .push(ServerMessage::Info { code: "022".to_owned(), params: Some(format!("-1~{}", guilds::GUILDALOGEM)) });
+        crate::persist::save(world);
+        messages
+    }
+
     /// `gC`: makes a guild (spec 53 §1.3).
     pub(super) fn guild_create(&mut self, emblem: [u32; 4], name: &str, world: &mut World) -> Reply {
         let Some(me) = self.guild_me() else {
@@ -330,6 +356,22 @@ pub(super) fn guild_after_fight(world: &mut World, who: CharacterId, xp: u64) ->
     (given, left)
 }
 
+/// `xp` goes to the guild of the character as experience it gave (spec 53 §5.4); returns what was given (0 without a guild).
+pub(super) fn guild_gain(world: &mut World, who: CharacterId, xp: u64) -> u64 {
+    let Some(id) = world.presence.guilds.of(who).map(|g| g.id) else {
+        return 0;
+    };
+    let levels = world.levels;
+    if let Some(guild) = world.presence.guilds.get_mut(id) {
+        guild.add_xp(xp, levels);
+        if let Some(member) = guild.members.get_mut(&who) {
+            member.given += xp;
+        }
+    }
+    crate::persist::save_guilds(world);
+    xp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,5 +617,35 @@ mod tests {
         let bow_line = raw.split('|').find(|l| l.contains(";Bow;")).expect("Bow's line");
         let fields: Vec<&str> = bow_line.split(';').collect();
         assert_eq!(fields[10], if given == 0 { String::new() } else { given.to_string() }, "{bow_line}");
+    }
+
+    /// Bow at the teacher, whose answer 9301 opens the guild creation panel.
+    fn guild_dialog() -> (Realm, Session) {
+        let (mut realm, s) = teaching();
+        realm.dialogs = crate::dialogs::Dialogs::parse("N7004:9201\nQ9201::9301\nR9301:C\n").unwrap();
+        realm.items = crate::items::ItemTable::parse("1575:20:1:1:0::\n").unwrap();
+        (realm, s)
+    }
+
+    #[test]
+    fn the_answer_that_opens_the_creation_panel_spends_the_guildalogema_and_sends_gn() {
+        let (mut realm, mut s) = guild_dialog();
+        // without the item nothing but the end of the dialog
+        let none = answer_first(&mut realm, &mut s, 9301);
+        assert!(!none.contains(&ServerMessage::GuildPanelOpen), "{none:?}");
+        let (mut realm, mut s) = guild_dialog();
+        realm.inventories.give("Bow", 1575, 2, "");
+        let opened = answer_first(&mut realm, &mut s, 9301);
+        assert!(opened.contains(&ServerMessage::GuildPanelOpen), "{opened:?}");
+        assert!(opened.contains(&ServerMessage::Info { code: "022".into(), params: Some("-1~1575".into()) }));
+        assert_eq!(realm.inventories.of("Bow").iter().find(|i| i.model == 1575).map(|i| i.quantity), Some(1));
+        // with a guild: gCEa, and the item stays
+        realm.handle(&mut s, "gC9|7|12|0|Bloco Velho");
+        let (mut realm2, mut s2) = guild_dialog();
+        realm2.inventories.give("Bow", 1575, 1, "");
+        realm2.handle(&mut s2, "gC9|7|12|0|Bloco Velho");
+        let refused = answer_first(&mut realm2, &mut s2, 9301);
+        assert!(refused.contains(&ServerMessage::GuildCreateAnswer("Ea".into())), "{refused:?}");
+        assert_eq!(realm2.inventories.of("Bow").iter().find(|i| i.model == 1575).map(|i| i.quantity), Some(1));
     }
 }

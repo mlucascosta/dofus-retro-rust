@@ -66,7 +66,7 @@ impl Fight {
                 duel: false,
                 spectator: false,
                 time_ms: 0,
-                kind: KIND_MONSTERS,
+                kind: self.kind(),
             }),
             self.gm_packet(),
             ServerMessage::FightStarted,

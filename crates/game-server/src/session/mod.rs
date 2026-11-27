@@ -19,6 +19,7 @@ mod dialog;
 mod dungeon;
 mod forge;
 mod guild;
+mod house;
 mod jobs;
 mod login;
 mod mount;
@@ -221,12 +222,16 @@ pub struct Session {
     bank: bool,
     /// The mount stable is open for the character (spec 52 §5).
     stable: bool,
+    /// The number of the collector whose exchange is open for the character (spec 53 §4).
+    collecting: Option<u32>,
     /// The dialog on screen is with a banker (its answer 259 opens the bank).
     banker: bool,
     /// The dungeon the door keeper of the dialog on screen opens (spec 50 §2).
     keeper: Option<crate::dungeons::Entrance>,
     /// The notices of the pets of the bag, sent when the game is created (spec 52 §1.8).
     pet_notices: Vec<ServerMessage>,
+    /// The house the character stands at and the code window it has open (spec 54).
+    house: house::HouseUse,
 }
 
 /// The figure of a ghost (spec 41 §23).
@@ -290,9 +295,11 @@ impl Session {
             zaap: false,
             bank: false,
             stable: false,
+            collecting: None,
             banker: false,
             keeper: None,
             pet_notices: Vec::new(),
+            house: house::HouseUse::default(),
         }
     }
 
@@ -388,6 +395,12 @@ impl Session {
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
+            ClientMessage::AttackCollector(actor) => self.collector_attack(actor, world),
+            ClientMessage::ExchangeRequest { kind: 8, target } => self.collector_open(target, world),
+            ClientMessage::TradeItem { add, item, quantity } if self.collecting.is_some() => {
+                self.collector_item(add, item, quantity, world)
+            }
+            ClientMessage::TradeKamas(kamas) if self.collecting.is_some() => self.collector_kamas(kamas, world),
             ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
             ClientMessage::ExchangeAccept => self.trade_accept(world),
             ClientMessage::TradeItem { add, item, quantity } if self.bank => self.bank_item(add, item, quantity, world),
@@ -419,8 +432,19 @@ impl Session {
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
             ClientMessage::UseSkill { cell, skill } => match self.use_zaap(cell, skill, world) {
                 Some(reply) => reply,
-                None => self.use_skill(cell, skill, world),
+                None => match self.use_house_object(cell, skill, world) {
+                    Some(reply) => reply,
+                    None => self.use_skill(cell, skill, world),
+                },
             },
+            ClientMessage::HouseBuy => self.house_buy(world),
+            ClientMessage::HouseSell(price) => self.house_sell(price, world),
+            ClientMessage::HouseClose => Reply::default(),
+            ClientMessage::HouseExpel(who) => self.house_expel(who, world),
+            ClientMessage::HousePanel(skill) => self.house_panel(skill, world),
+            ClientMessage::CodeClose => self.code_close(),
+            ClientMessage::CodeEnter(code) => self.code_enter(&code, world),
+            ClientMessage::CodeSet(code) => self.code_set(&code, world),
             ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
             ClientMessage::ZaapLeave => self.zaap_leave(),
             _ => Reply::default(),
@@ -433,6 +457,9 @@ impl Session {
         // the game keeps the character when its connection closes, fight or not (spec 45 §17): its jobs go to the file
         crate::persist::save(world);
         self.guild_seen(world);
+        if let Some(number) = self.collecting.take() {
+            world.presence.collectors.set_exchanging(number, false);
+        }
         let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
             return;
         };

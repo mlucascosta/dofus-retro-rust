@@ -98,7 +98,12 @@ pub fn connected_ticks(now_ms: u64, world: &mut World) {
 pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
     let level_of = |world: &World, hero: i64| world.characters.get(CharacterId(hero)).map_or(1, |c| c.level);
     let winners: Vec<(i64, u32)> = fight.heroes.iter().map(|&h| (h, level_of(world, h))).collect();
-    let gains = fight.gains(&winners);
+    let mut gains = fight.gains(&winners);
+    // what a fight won against a collector takes from it (spec 53 §5.4)
+    let spoils = super::collector::collector_spoils(world, &fight);
+    if let Some(spoils) = &spoils {
+        gains.iter_mut().for_each(|gain| gain.kamas = spoils.kamas);
+    }
     let mut endings = Vec::new();
     let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
     let lost = fight.outcome() == Some(1);
@@ -142,13 +147,20 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
         let mut won = Vec::new();
         if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
-            for (model, quantity) in fight.items_for(hero) {
+            let from_collector = spoils.iter().flat_map(|s| s.items.iter()).find(|(h, _)| *h == hero);
+            for (model, quantity) in
+                fight.items_for(hero).into_iter().chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
+            {
                 if world.items.get(model).is_none() {
                     continue;
                 }
                 world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
                 won.push((model, quantity));
             }
+        }
+        // the winners of a collector give their guild a share of what it held (spec 53 §5.4)
+        if let Some(spoils) = spoils.as_ref().filter(|_| !fight.has_left(hero)) {
+            gain.guild_xp = super::guild::guild_gain(world, me, spoils.guild_xp);
         }
         // a character in a guild gives it a part of the experience (spec 53 §2.1), before the mount takes its part
         if !lost && !fight.has_left(hero) && gain.xp > 0 {
@@ -202,6 +214,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
     }
+    super::collector::collector_fight_over(world, &fight);
     // the collector of a guild on the map takes its share of a won fight (spec 53 §3.4)
     let collector_entry = super::collector::collector_after_fight(world, &fight);
     // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)

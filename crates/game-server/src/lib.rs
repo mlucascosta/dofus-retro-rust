@@ -22,6 +22,7 @@ pub mod forgemagic;
 pub mod formulas;
 pub mod gather;
 pub mod guilds;
+pub mod houses;
 pub mod inventories;
 pub mod item_roll;
 pub mod items;

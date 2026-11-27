@@ -75,6 +75,7 @@ impl Session {
         messages.extend(world.paddocks.notice(map).map(ServerMessage::PaddockNotice));
         // the jobs of the character, as the game sends them on entering (spec 45 §15)
         messages.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
+        messages.extend(self.house_notices(map, world));
         messages.push(ServerMessage::MapComplete);
         let objects = gather::map_states(world.gathering, world.maps, map);
         if !objects.is_empty() {

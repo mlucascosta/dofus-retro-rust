@@ -152,6 +152,11 @@ impl Session {
                 reply.messages.extend(self.stable_open(world));
                 reply
             }
+            Action::GuildPanel => {
+                let mut reply = self.dialog_next(None, vec![], world);
+                reply.messages.extend(self.guild_panel_open(world));
+                reply
+            }
             Action::Close => self.dialog_next(None, vec![], world),
         }
     }

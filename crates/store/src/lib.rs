@@ -6,6 +6,7 @@
 
 pub mod codec;
 pub mod guilds;
+pub mod houses;
 pub mod password;
 
 use codec::{Reader, Writer};
@@ -14,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 9;
+pub const FORMAT: u32 = 10;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount.
@@ -169,6 +170,9 @@ pub struct State {
     /// The guilds and the collectors on the maps (spec 53).
     pub guilds: Vec<guilds::GuildRow>,
     pub collectors: Vec<guilds::CollectorRow>,
+    /// What changed in the houses and the chests inside them (spec 54).
+    pub houses: Vec<houses::HouseRow>,
+    pub chests: Vec<houses::ChestRow>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -608,6 +612,8 @@ impl Store {
             tx.open_table(MOUNTS).map_err(|e| db_err("mounts", e))?;
             tx.open_table(guilds::GUILDS).map_err(|e| db_err("guilds", e))?;
             tx.open_table(guilds::COLLECTORS).map_err(|e| db_err("collectors", e))?;
+            tx.open_table(houses::HOUSES).map_err(|e| db_err("houses", e))?;
+            tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -666,6 +672,16 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("collectors", e))? {
             let (_, v) = entry.map_err(|e| db_err("collectors", e))?;
             state.collectors.push(guilds::decode_collector(v.value())?);
+        }
+        let table = tx.open_table(houses::HOUSES).map_err(|e| db_err("houses", e))?;
+        for entry in table.iter().map_err(|e| db_err("houses", e))? {
+            let (_, v) = entry.map_err(|e| db_err("houses", e))?;
+            state.houses.push(houses::decode_house(v.value())?);
+        }
+        let table = tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
+        for entry in table.iter().map_err(|e| db_err("chests", e))? {
+            let (_, v) = entry.map_err(|e| db_err("chests", e))?;
+            state.chests.push(houses::decode_chest(v.value())?);
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -741,6 +757,22 @@ impl Store {
         let collectors_new = collectors_now.iter().map(|c| (u64::from(c.id), guilds::encode_collector(c))).collect();
         let changed = sync_numbers(&tx, "guilds", guilds::GUILDS, guilds_new)?
             + sync_numbers(&tx, "collectors", guilds::COLLECTORS, collectors_new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the house and chest tables hold these rows, in ONE write transaction, writing only the rows that changed
+    /// (spec 54). Returns how many rows were written or removed.
+    pub fn put_houses(
+        &self,
+        houses_now: &[houses::HouseRow],
+        chests_now: &[houses::ChestRow],
+    ) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let houses_new = houses_now.iter().map(|h| (u64::from(h.id), houses::encode_house(h))).collect();
+        let chests_new = chests_now.iter().map(|c| (u64::from(c.id), houses::encode_chest(c))).collect();
+        let changed = sync_numbers(&tx, "houses", houses::HOUSES, houses_new)?
+            + sync_numbers(&tx, "chests", houses::CHESTS, chests_new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }

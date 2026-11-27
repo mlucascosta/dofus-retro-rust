@@ -17,6 +17,8 @@
 mod ai;
 mod buffs;
 mod clock;
+mod collector;
+pub use collector::CollectorFoe;
 mod effects;
 mod life;
 mod messages;
@@ -54,6 +56,9 @@ pub const TURN_MS: i64 = 30_000;
 
 /// Fight kind of a fight against monsters on the game.
 pub const KIND_MONSTERS: i32 = 4;
+
+/// Fight kind of a fight against a collector (spec 53 §5).
+pub const KIND_COLLECTOR: i32 = 5;
 
 /// Turns in the count of a character whose player is away (spec 41 §7).
 const AWAY_TURNS: i32 = 20;
@@ -327,6 +332,8 @@ pub struct Fight {
     disconnections: BTreeMap<i64, i32>,
     /// Characters that left the fight dead, at zero in their count or by the sixth disconnection (spec 41 §11, §12).
     left: BTreeSet<i64>,
+    /// The collector this fight is against (spec 53 §5), None for a fight against monsters.
+    pub collector: Option<CollectorFoe>,
     /// Millisecond the placement began, when the fight was created (spec 41 §19); None until the caller sets it.
     placement_since: Option<u64>,
     /// The fighter whose turn the clock counts, and the millisecond its turn began (spec 41 §18); None between turns.
@@ -666,6 +673,7 @@ impl Fight {
             away_since: None,
             disconnections: BTreeMap::new(),
             left: BTreeSet::new(),
+            collector: None,
             placement_since: None,
             turn_since: None,
         })
@@ -724,7 +732,7 @@ impl Fight {
             duel: false,
             spectator: false,
             time_ms: PLACEMENT_MS,
-            kind: KIND_MONSTERS,
+            kind: self.kind(),
         })
     }
 

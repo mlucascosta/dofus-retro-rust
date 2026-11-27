@@ -203,6 +203,13 @@ fn main() {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
         presence.guilds = loaded.guilds;
         presence.collectors = loaded.collectors;
+        presence.houses = match game_server::houses::Houses::load(args.gather.as_deref()) {
+            Ok(houses) => houses.with_rows(&loaded.house_rows),
+            Err(e) => {
+                eprintln!("game-server: --gather (houses): {e}");
+                std::process::exit(1);
+            }
+        };
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,

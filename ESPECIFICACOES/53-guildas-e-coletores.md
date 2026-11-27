@@ -91,7 +91,7 @@ dada, direitos, última conexão). Guarda-se ao fim de cada ação que muda a gu
 
 ### 1.10 Pendências desta volta
 
-- A resposta de diálogo que abre o painel de criação (consome o guildalogema e manda `gn`).
+- A resposta de diálogo que abre o painel de criação: feita na §6.
 - O texto que o jogo mostra quando o líder tenta sair com outros membros dentro.
 - Alinhamento do membro; o de casa de guilda (alvo de expulsão perde a casa).
 - Limite de membros como a comunidade descreve (a divergência da §1.1).
@@ -129,8 +129,7 @@ teto da tabela da guilda.
 
 ### 2.4 Pendências desta seção
 
-- A resposta de diálogo que abre o painel de criação (a resposta com o item); sem ela o painel só abre pelo cliente que
-  já o tem.
+- A resposta de diálogo que abre o painel de criação: feita na §6.
 - Os painéis de cercados, casas e coletores (`gIF`, `gIH`, `gIT`) não são respondidos: cercados e casas ficam fora desta
   rodada; o de coletores entra na §3.
 - O estado de troca ou diálogo do convidado não é visto por quem convida (o jogo diz "ocupado").
@@ -176,8 +175,7 @@ quase nunca saem); e itens, sorteados com as regras de item da luta (só as aç�
 dos personagens), com a chance de cada item vezes a prospecção da guilda sobre cem, no máximo uma vez cada regra. Só entra
 o que couber: com os pods já cheios (peso dos itens guardados contra a característica 158) nada entra, e um item cujo peso
 levaria aos pods ou além é deixado de fora. Itens iguais se somam. A experiência, os kamas e os itens ficam no coletor
-até alguém recolher (§3.6). O jogo também credita ao coletor numa luta perdida; isso fica como pendência (não está claro
-que seja intencional).
+até alguém recolher (§3.6). O jogo também credita ao coletor numa luta perdida, mas o crédito é zero (§6.3).
 
 ### 3.5 Painéis e avisos
 
@@ -189,11 +187,136 @@ dele entre os atores.
 
 ### 3.6 Pendências desta seção
 
-- Recolher: abrir a troca com o coletor (`ECK8`), tirar itens e kamas e fechar (o jogo então manda a experiência do coletor
-  à guilda, mostra o aviso `gT G...` e remove o coletor).
-- Atacar e defender o coletor (luta contra coletor, `gITp`, `gITP`, `gITJ`/`gITV`, o contador de 45 segundos): precisa de
-  um tipo de luta que não existe aqui.
-- Mapas em que o jogo não aceita coletor: sem pontos de início de luta, os de arena e os marcados; o limite de um coletor por
-  subárea da guilda. Nada disso está nos dados daqui.
+- Recolher: feito na §4.
+- Atacar o coletor: feito na §5; defender (`gITJ`/`gITV`, defensores no time 1) fica pendente (§5.5).
+- Mapas em que o jogo não aceita coletor: os de arena entraram (§6.2); os sem pontos de início de luta, os marcados e o
+  limite por subárea não estão nos dados daqui.
 - A assinatura do jogador (o jogo recusa sem ela) não existe aqui.
 - Texto de cada aviso `Im` que o cliente mostra.
+
+## 4. Recolher um coletor (troca `ECK8`)
+
+Esta seção é da volta de recolher; resolve a primeira pendência da §3.6.
+
+### 4.1 Abrir (`ER8|<ator>`)
+
+O pedido vale quando: o coletor existe, não está em luta, não está já numa troca (de outro membro), é da guilda de quem
+pede e está no mapa de quem pede; caso contrário nada acontece. Quem pede precisa do direito 512 (ou ser líder); sem ele
+recebe `Im1101` e nada abre. Quem está em luta, em diálogo, em loja, no banco, na oficina ou em troca com outro jogador
+também não é atendido. Aberta a troca, o coletor fica marcado como em troca (nenhum outro membro o abre, e ele não entra
+em luta) e o personagem recebe `ECK8|<ator>` e `EL<itens>G<kamas>` (cada item como no inventário, `O...;`, e os kamas só
+quando não são zero). Como os itens do coletor não têm número de objeto próprio, o número que o cliente usa para cada
+item na janela é o do modelo dele.
+
+### 4.2 Tirar kamas e itens
+
+Só há retirada: `EMG-<kamas>` (a soma só vale se o coletor tem ao menos esse tanto; senão nada acontece) passa os kamas ao
+personagem, que recebe a ficha (`As`) e `EsKG<kamas que sobram>`. `EMO-<item>|<quantidade>`: a quantidade é cortada no que
+o coletor guarda; o item chega ao personagem (soma-se ao objeto igual que ele já tenha, senão é um objeto novo, com
+`ItemsAdded` ou `ItemQuantity`, como no banco), o coletor perde a quantidade, o cliente recebe `EsKO+` com o que resta ou
+`EsKO-<item>` quando acabou, e a ficha de pods do personagem. Depositar (`EMG+`, `EMO+`) não faz nada. Cada retirada de
+item é anotada no registro do aviso (§4.3); o jogo anota, para o item tirado só em parte, o que sobrou no coletor, e para o
+item tirado por inteiro, o que havia (não o que saiu); isso é mantido. Cada retirada grava o coletor.
+
+### 4.3 Fechar (`EV`)
+
+Fechar a troca faz, nesta ordem: cada membro da guilda no jogo (quem fechou também) recebe o painel `gITM` (ainda com o
+coletor: o jogo o manda antes de remover) e o aviso `gT G<nome>|.|<x>|<y>|<quem fechou>|<experiência do coletor><;modelo,
+quantidade...>` (o registro das retiradas; nada depois da experiência quando não houve retirada); a experiência inteira
+do coletor vai para a guilda (soma-se à experiência dada por quem fechou, e a guilda sobe de nível se chegar); o ator sai
+do mapa (`GM|-<id>`, para todos no mapa); o mapa passa a esperar desde que o coletor foi posto, se já não esperava; o
+coletor e o que ainda guardava somem; quem fechou recebe `EV`. O jogo trata o `EV` de quem sai de uma troca de coletor
+assim sempre, mesmo sem ter tirado nada.
+
+### 4.4 Pendências desta seção
+
+- O jogo fecha a troca sozinho depois de cinco minutos (com o mesmo efeito de fechar, mas mandando o experiência da guilda
+  uma vez por membro no jogo, o que parece erro); fica fora até haver relógio de sessão.
+- Cair da conexão com a troca aberta: o jogo não deixa claro; aqui só se libera a marca de troca e o coletor fica.
+- O jogo anota no registro mesmo item que o coletor não tinha; aqui não se anota (erro óbvio).
+- O número de objeto dos itens do coletor na janela (aqui o do modelo).
+
+## 5. Atacar um coletor (luta tipo 5)
+
+Esta seção é da volta de atacar; resolve em parte a segunda pendência da §3.6.
+
+### 5.1 Quem pode atacar e como começa (`GA909<ator>`)
+
+O pedido vale para um personagem que não está em luta, não está em troca nem em diálogo, e não está morto (sem energia);
+o coletor precisa existir, não estar em luta e estar no mapa do personagem; um coletor com uma troca aberta recusa com
+`Im1180`. O jogo não olha a guilda de quem ataca: um membro da própria guilda também pode atacar o seu coletor. Não
+existem aqui: assinatura vencida, o bloqueio de luta do servidor, a regra de agressão (`canAggro`); ficam fora. A luta
+começa já na colocação, com o tempo de 45 segundos como nas lutas contra monstros; o atacante fica sozinho no time 0 e o
+coletor sozinho no time 1. Quem está no mapa vê o ator do coletor sair (`GM|-<ator>`); o jogo também manda uma bandeira de
+luta ao mapa, o que as lutas daqui ainda não fazem (pendência). Um coletor em luta não abre troca e não aparece como ator
+para quem entra no mapa.
+
+### 5.2 O coletor como lutador
+
+Nível igual ao da guilda; vida máxima `100 * nível`; pontos de ação e de movimento 0 e iniciativa 0 (o jogo não dá
+características-base ao coletor); resistência a cada um dos sete tipos de `min(50, nível / 2)`; feitiços os da guilda
+(451 a 462) nos níveis dela, os de nível 0 deixados de fora. A IA do coletor (modelo 7) não está portada: o coletor não
+joga (como um monstro sem IA). Sem recompensa de experiência nem de itens por morrer, e a luta não conta desafios. Linha
+do lutador: `+<célula>;1;0;<ator>;<nome>;-6;6000^100;<nível>;1;2;4;<resistência>x7;<vida>;<PA>;<PM>;<time>` (as partes do
+coletor são as do jogo; o fim segue o layout das linhas de monstro daqui, não conferido com o cliente).
+
+### 5.3 Avisos à guilda
+
+Ao começar, a cada membro no jogo: `gITM` (o painel), `gITp+<ator>|<id36>;<nome>;<nível>;0;` por atacante (lista dos
+atacantes), `gITP+<ator>` (lista dos defensores, vazia) e `gA<A><nome>|.|<x>|<y>` (aviso). Ao acabar: `gITM` e `gA<S ou D><nome>|-1|<x>|<y>`
+(`S` o coletor sobreviveu, `D` morreu). As coordenadas só existem para os mapas dos zaaps (0,0 nos outros, como na §3.5).
+
+### 5.4 O fim
+
+Os atacantes vencem quando o coletor morre (a luta acaba na hora, como a de monstros). Então o coletor sai da lista e do
+mapa; o mapa passa a esperar desde que o coletor foi posto (§3.3); o que ele guardava vai para os vencedores: os kamas, o
+jogo divide duas vezes pelo número de vencedores (o teto da divisão e depois o piso da parte de cada um); cada vencedor
+leva `piso(itens / vencedores) + 1` dos itens do coletor, embaralhados, e cada item inteiro (a pilha toda); a experiência
+do coletor, dividida (piso) pelos vencedores que têm guilda (qualquer guilda), vai para a guilda de cada um deles e para a
+experiência que o vencedor deu (aparece na entrada de fim de luta, campo da guilda). Os vencedores não ganham experiência
+própria. Se o coletor vence, ele fica no mapa, volta a ser ator, e os atacantes perdem como numa luta perdida (energia
+etc.). A parte do coletor numa luta ganha contra monstros (§3.4) não se aplica.
+
+### 5.5 Pendências desta seção
+
+- Defender: os membros da guilda se inscrevem (`gITJ<id>`, `gITV<id>`) e entram na luta pelo time 1 quando ela começa; precisa de
+  personagens no time 1, o que a luta daqui não tem. Por isso `gITP` vai vazio.
+- A IA do coletor (modelo 7).
+- A bandeira da luta no mapa e o contador `GJK` para quem está no mapa.
+- O estado 2 (luta já começada) do painel `gITM`: o painel mostra 1 durante toda a luta; as vagas de defensor são sempre 7.
+- A luta tipo 5 manda o fim com o tipo de desafio (0) no cabeçalho; mantido como o das lutas de monstros.
+
+## 6. O painel de criação por diálogo, mapas proibidos e a luta perdida
+
+Esta seção é da volta 3 (`gn`, mapas proibidos, crédito na luta perdida).
+
+### 6.1 O painel de criação aberto por uma resposta de diálogo
+
+Uma resposta de diálogo pode ter a ação de criar guilda (no arquivo de diálogos, `C` sem campos: `R<resposta>:C`; o
+importador ainda não a escreve, vai como `X`). O diálogo termina (`DV`) e então: quem está em luta, em loja, no banco ou
+na oficina não é atendido; quem já tem guilda recebe `gCEa`; quem tem o guildalogema (modelo 1575) recebe `gn`, perde uma
+unidade do item (o jogo escreve a perda no aviso `Im022;-1~1575`, e a conta de remoção que ele faz com -1 na verdade soma
+um; aqui tira-se um, como o aviso diz) e recebe o aviso `Im022;-1~1575`; quem não tem o item não recebe nada (o jogo mostra
+um texto que não temos). O painel aberto assim já gastou o item: no mapa do templo (2196) a criação (`gC`, §1.3) cobra
+outro guildalogema, como o jogo faz.
+
+### 6.2 Mapas proibidos para o coletor
+
+Depois de `Im1168;1` (o mapa já tem coletor) e antes do limite da guilda, a posição é recusada com `Im113` nos mapas de
+arena 10131 a 10138 (o jogo compara o número do mapa com o texto da lista, de modo que números que são pedaço do texto
+também seriam recusados; isso é um erro do jogo e aqui vale a lista). O jogo recusa também os mapas com menos de dois pontos
+de início de luta e os marcados como sem coletor, e limita um coletor por subárea da guilda (`Im1168;1`, depois da espera);
+nada disso está nos dados daqui (pendência).
+
+### 6.3 O crédito do coletor na luta perdida
+
+Numa luta contra monstros num mapa com coletor, o jogo põe a entrada do coletor no fim da luta também quando os
+personagens perdem. Ali a experiência, os kamas e os itens saem do que os perdedores dão (os totais vêm do lado perdedor,
+que são os personagens: sem experiência de monstro, sem kamas, sem itens), então o crédito é zero. Aqui a entrada aparece
+com zeros e o coletor não muda.
+
+### 6.4 Pendências desta seção
+
+- O importador escrever `C` para a ação de criar guilda dos diálogos.
+- O texto mostrado a quem abre o painel sem o item.
+- Os mapas sem pontos de início, os marcados sem coletor e o limite por subárea.

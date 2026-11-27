@@ -49,6 +49,9 @@ pub struct Loaded {
     /// The guilds (spec 53).
     pub guilds: crate::guilds::Guilds,
     pub collectors: crate::collectors::Collectors,
+    /// What the store kept of the houses and of the chests (spec 54).
+    pub house_rows: Vec<store::houses::HouseRow>,
+    pub chest_rows: Vec<store::houses::ChestRow>,
 }
 
 /// Reads the store: characters (with their jobs), bags, banks and known zaaps.
@@ -67,6 +70,8 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         accounts: state.accounts,
         guilds: crate::guilds::Guilds::from_rows(&state.guilds),
         collectors: crate::collectors::Collectors::from_rows(&state.collectors),
+        house_rows: state.houses,
+        chest_rows: state.chests,
     })
 }
 
@@ -133,6 +138,17 @@ pub fn save_guilds(world: &World) {
     };
     if let Err(error) = store.put_guilds(&world.presence.guilds.rows(), &world.presence.collectors.rows()) {
         eprintln!("game-server: the guilds were not written: {error}");
+    }
+}
+
+/// Writes the houses (and the chests) in one transaction, only the rows that changed (spec 54); nothing without a
+/// store. A failure is printed; the answer to the player stays.
+pub fn save_houses(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_houses(&world.presence.houses.rows(), &[]) {
+        eprintln!("game-server: the houses were not written: {error}");
     }
 }
 

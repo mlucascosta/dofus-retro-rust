@@ -46,6 +46,8 @@ pub struct Presence {
     pub guilds: crate::guilds::Guilds,
     /// The collectors of the guilds on the maps (spec 53 §3).
     pub collectors: crate::collectors::Collectors,
+    /// The houses and what changed in them (spec 54).
+    pub houses: crate::houses::Houses,
     /// Characters in a fight and the connection each one plays through (see `join_fight`).
     fight_links: HashMap<i64, ConnId>,
     /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.

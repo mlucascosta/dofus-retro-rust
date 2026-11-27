@@ -272,6 +272,10 @@ fn guild_creation_boost_and_rights_messages() {
         S::GuildCollectors("+-10000;e,q,Mestre,1,,-1,2;5pv,5,-3;0;0;45000;7;".into())
     );
     assert_eq!(server_back("gTSe,q|5pv|5|-3|Mestre"), S::GuildCollectorNotice("Se,q|5pv|5|-3|Mestre".into()));
+    assert_eq!(client_back("GA909-10000"), C::AttackCollector(-10_000));
+    assert_eq!(server_back("gITp+-10000|1;Bow;12;0;"), S::GuildCollectorAttackers("+-10000|1;Bow;12;0;".into()));
+    assert_eq!(server_back("gITP+-10000"), S::GuildCollectorDefenders("+-10000".into()));
+    assert_eq!(server_back("gAAe,q|.|5|-3"), S::GuildCollectorAlert("Ae,q|.|5|-3".into()));
     // the one taken out hears only who did it
     assert_eq!(server_back("gKKMestre"), S::GuildKicked { by: "Mestre".into(), who: String::new() });
 }
@@ -354,4 +358,24 @@ fn item_ids_are_hexadecimal_in_the_lists_and_decimal_in_the_move_message() {
     assert_eq!(client_back("OM26|6"), C::MoveItem { id: 26, position: 6, quantity: None });
     assert!(!matches!(S::read("OM1a|6"), Ok(S::ItemMoved { id: 26, .. })), "the OM id is not hexadecimal");
     assert!(!matches!(C::read("OM1a|6", ClientPhase::Normal), Ok(C::MoveItem { id: 26, .. })));
+}
+
+#[test]
+fn house_and_code_messages_round_trip() {
+    assert_eq!(client_back("hB"), C::HouseBuy);
+    assert_eq!(client_back("hS90000"), C::HouseSell(90000));
+    assert_eq!(client_back("hV"), C::HouseClose);
+    assert_eq!(client_back("hQ12"), C::HouseExpel(12));
+    assert_eq!(client_back("hG"), C::HouseGuild(String::new()));
+    assert_eq!(client_back("hG+"), C::HouseGuild("+".into()));
+    assert_eq!(client_back("gh7"), C::GuildHouseTeleport(7));
+    assert_eq!(client_back("GA50781"), C::HousePanel(81));
+    assert_eq!(client_back("KV"), C::CodeClose);
+    assert_eq!(client_back("KK0|12345678"), C::CodeEnter("12345678".into()));
+    assert_eq!(client_back("KK1|7"), C::CodeSet("7".into()));
+    assert_eq!(server_back("hCK12|800000"), S::House("CK12|800000".into()));
+    assert_eq!(server_back("hP3|Ana;1;Bloco;9,6o5nc,2c,0"), S::House("P3|Ana;1;Bloco;9,6o5nc,2c,0".into()));
+    assert_eq!(server_back("KCK0|8"), S::Code("CK0|8".into()));
+    assert_eq!(server_back("KKE"), S::Code("KE".into()));
+    assert_eq!(server_back("gIH+3;Ana;5,-2;0;24"), S::GuildHouses("+3;Ana;5,-2;0;24".into()));
 }

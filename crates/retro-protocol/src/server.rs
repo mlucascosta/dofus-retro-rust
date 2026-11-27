@@ -282,6 +282,18 @@ pub enum ServerMessage {
     GuildCollectors(String),
     /// `gT<...>`: a notice about a collector (`S` put, `R` taken off, `G` collected), kept as it came.
     GuildCollectorNotice(String),
+    /// `h<text>`: a house notice or panel (spec 54), kept as it came.
+    House(String),
+    /// `K<text>`: the code window (`CK0|8` to ask, `CK1|8` to set, `KE` wrong, `V` close), kept as it came.
+    Code(String),
+    /// `gIH<list>`: the houses of the guild (`+<house>;<owner>;<x,y>;0;<rights>|...`), kept as it came.
+    GuildHouses(String),
+    /// `gITp<...>`: the attackers of a collector of the guild that is in a fight, kept as it came.
+    GuildCollectorAttackers(String),
+    /// `gITP<...>`: the defenders of a collector of the guild that is in a fight, kept as it came.
+    GuildCollectorDefenders(String),
+    /// `gA<...>`: the alert that a collector is attacked (`A`) or came out of its fight (`S` kept, `D` dead).
+    GuildCollectorAlert(String),
     /// `eUK<actor>|<emote>`: that actor does the emote (0: it stops the pose it was holding).
     EmoteUsed {
         actor: i64,
@@ -635,8 +647,20 @@ impl ServerMessage {
             Some(M::GuildBoosts(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("gITM") {
             Some(M::GuildCollectors(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gITp") {
+            Some(M::GuildCollectorAttackers(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gITP") {
+            Some(M::GuildCollectorDefenders(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gA") {
+            Some(M::GuildCollectorAlert(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("gT") {
             Some(M::GuildCollectorNotice(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gIH") {
+            Some(M::GuildHouses(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix('h') {
+            Some(M::House(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix('K') {
+            Some(M::Code(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("eUK") {
             let (actor, emote) = r.split_once('|')?;
             Some(M::EmoteUsed { actor: actor.parse().ok()?, emote: emote.parse().ok()? })
@@ -1307,6 +1331,12 @@ impl ServerMessage {
             M::GuildBoosts(panel) => format!("gIB{panel}"),
             M::GuildCollectors(list) => format!("gITM{list}"),
             M::GuildCollectorNotice(text) => format!("gT{text}"),
+            M::House(text) => format!("h{text}"),
+            M::Code(text) => format!("K{text}"),
+            M::GuildHouses(list) => format!("gIH{list}"),
+            M::GuildCollectorAttackers(text) => format!("gITp{text}"),
+            M::GuildCollectorDefenders(text) => format!("gITP{text}"),
+            M::GuildCollectorAlert(text) => format!("gA{text}"),
             M::GuildKickRefused(r) => format!("gKE{r}"),
             M::EmoteUsed { actor, emote } => format!("eUK{actor}|{emote}"),
             M::Turned { actor, direction } => format!("eD{actor}|{direction}"),

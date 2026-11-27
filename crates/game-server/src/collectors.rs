@@ -3,12 +3,14 @@
 
 use crate::guilds::{to_base36, Guild};
 use crate::items::ItemTable;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The number of the first collector actor: the actors of collectors count down from here (`-10000`, `-10001`, ...).
 pub const FIRST_ACTOR: i64 = -10_000;
 /// The wait before a map takes a new collector, in milliseconds per guild level: ten minutes.
 pub const WAIT_PER_LEVEL_MS: u64 = 600_000;
+/// The maps of the arenas: the game takes no collector there (spec 53 §6.2).
+pub const ARENA_MAPS: [u32; 8] = [10131, 10132, 10133, 10134, 10135, 10136, 10137, 10138];
 /// The orientation a collector is put with.
 pub const ORIENTATION: u8 = 3;
 
@@ -69,6 +71,25 @@ impl Collector {
         }
     }
 
+    /// What an exchange withdraws of an item: up to `quantity` of `model` (the quantity is cut at what it holds). Returns
+    /// the quantity taken, what is left, and the quantity the registry of the notice shows (spec 53 §4.2: what is left
+    /// when something is left, else what there was).
+    pub fn withdraw(&mut self, model: u32, quantity: u32) -> Option<(u32, u32, u32)> {
+        let k = self.items.iter().position(|(m, _)| *m == model)?;
+        let held = self.items[k].1;
+        let taken = quantity.min(held);
+        if taken == 0 {
+            return None;
+        }
+        let left = held - taken;
+        if left == 0 {
+            self.items.remove(k);
+        } else {
+            self.items[k].1 = left;
+        }
+        Some((taken, left, if left > 0 { left } else { held }))
+    }
+
     /// The map actor of the collector (`GM` item): cell, orientation, bonus, number, name, kind -6, the sprite, the level
     /// of its guild, the guild and its emblem.
     pub fn actor(&self, guild: &Guild) -> retro_protocol::map::Actor {
@@ -106,9 +127,69 @@ pub struct Collectors {
     list: BTreeMap<u32, Collector>,
     /// map -> milliseconds since the epoch the wait counts from.
     waits: HashMap<u32, u64>,
+    /// The numbers of the collectors a member has opened the exchange of (spec 53 §4); not stored.
+    exchanging: HashSet<u32>,
+    /// The log of what members withdrew, per collector number, for the notice of the close (spec 53 §4.2); not stored.
+    log: HashMap<u32, Vec<(u32, u32)>>,
+    /// The collectors in a fight (spec 53 §5), with the millisecond its placement began; not stored.
+    fighting: HashMap<u32, u64>,
 }
 
 impl Collectors {
+    /// Whether a member has the exchange of the collector open.
+    pub fn is_exchanging(&self, number: u32) -> bool {
+        self.exchanging.contains(&number)
+    }
+
+    /// Marks the collector as in an exchange (or not).
+    pub fn set_exchanging(&mut self, number: u32, on: bool) {
+        if on {
+            self.exchanging.insert(number);
+        } else {
+            self.exchanging.remove(&number);
+        }
+    }
+
+    /// Whether the collector is in a fight.
+    pub fn is_fighting(&self, number: u32) -> bool {
+        self.fighting.contains_key(&number)
+    }
+
+    /// Marks the collector as in a fight whose placement began at `since` (ms), or out of it with `None`.
+    pub fn set_fighting(&mut self, number: u32, since: Option<u64>) {
+        match since {
+            Some(ms) => {
+                self.fighting.insert(number, ms);
+            }
+            None => {
+                self.fighting.remove(&number);
+            }
+        }
+    }
+
+    /// Writes an entry of the log of the collector: one per model, the last value wins.
+    pub fn note(&mut self, number: u32, model: u32, quantity: u32) {
+        let log = self.log.entry(number).or_default();
+        match log.iter_mut().find(|(m, _)| *m == model) {
+            Some(entry) => entry.1 = quantity,
+            None => log.push((model, quantity)),
+        }
+    }
+
+    /// The log of the collector, as the notice writes it: `;<model>,<quantity>` per entry.
+    pub fn log_text(&self, number: u32) -> String {
+        self.log.get(&number).map_or_else(String::new, |l| l.iter().map(|(m, q)| format!(";{m},{q}")).collect())
+    }
+
+    /// The collector by its number.
+    pub fn get(&self, number: u32) -> Option<&Collector> {
+        self.list.get(&number)
+    }
+
+    pub fn get_mut(&mut self, number: u32) -> Option<&mut Collector> {
+        self.list.get_mut(&number)
+    }
+
     pub fn on_map(&self, map: u32) -> Option<&Collector> {
         self.list.values().find(|c| c.map == map)
     }
@@ -169,6 +250,9 @@ impl Collectors {
     /// Takes a collector off its map. The map waits from the time it was put, unless it already waits (spec 53 §3.3).
     pub fn remove(&mut self, number: u32) -> Option<Collector> {
         let collector = self.list.remove(&number)?;
+        self.exchanging.remove(&number);
+        self.log.remove(&number);
+        self.fighting.remove(&number);
         self.waits.entry(collector.map).or_insert(collector.placed_at);
         Some(collector)
     }
@@ -216,19 +300,30 @@ impl Collectors {
                 (r.id, collector)
             })
             .collect();
-        Collectors { list, waits: HashMap::new() }
+        Collectors {
+            list,
+            waits: HashMap::new(),
+            exchanging: HashSet::new(),
+            log: HashMap::new(),
+            fighting: HashMap::new(),
+        }
     }
 
     /// The text of `gITM` after the tag: one entry per collector of the guild, the first one marked with `+`; `null`
     /// when it has none. `coordinates` gives the map's (x, y); `nick` the guild's wait per level is in the next-harvest
     /// field.
-    pub fn panel(&self, guild: &Guild, coordinates: impl Fn(u32) -> (i32, i32)) -> String {
+    pub fn panel(&self, guild: &Guild, now_ms: u64, coordinates: impl Fn(u32) -> (i32, i32)) -> String {
         let entries: Vec<String> = self
             .of_guild(guild.id)
             .map(|c| {
                 let (x, y) = coordinates(c.map);
+                // in a fight: 1, the time left of the placement, its total and the places for defenders
+                let state = match self.fighting.get(&c.number) {
+                    Some(since) => format!("1;{};45000;7;", 45_000u64.saturating_sub(now_ms.saturating_sub(*since))),
+                    None => "0;0;45000;7;".to_owned(),
+                };
                 format!(
-                    "{};{},{},{},,-1,{};{},{},{};0;0;45000;7;",
+                    "{};{},{},{},,-1,{};{},{},{};{state}",
                     c.actor_id(),
                     c.full_name(),
                     c.placed_by,
@@ -282,12 +377,12 @@ mod tests {
         let mut guild = crate::guilds::Guilds::default();
         guild.create(retro_protocol::ids::CharacterId(1), "Bloco", [1, 2, 3, 4], 0).unwrap();
         let guild = guild.get(1).unwrap().clone();
-        let panel = all.panel(&guild, |_| (5, -3));
+        let panel = all.panel(&guild, 0, |_| (5, -3));
         assert_eq!(
             panel,
             "+-10000;e,q,Mestre,1000000,,-1,1600000;5pv,5,-3;0;0;45000;7;|-10001;e,q,Mestre,1000000,,-1,1600000;5pw,5,-3;0;0;45000;7;"
         );
-        assert_eq!(Collectors::default().panel(&guild, |_| (0, 0)), "null");
+        assert_eq!(Collectors::default().panel(&guild, 0, |_| (0, 0)), "null");
     }
 
     #[test]

@@ -102,6 +102,8 @@ pub enum ClientMessage {
     },
     /// `GA903;<id>`: asks to join the fight of the character with this id (placement phase only).
     JoinFight(i64),
+    /// `GA909<actor>`: attacks the collector with this actor number on the map.
+    AttackCollector(i64),
     /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
     DialogStart(i64),
     /// `DR<question>|<answer>`: picks an answer of the question on screen.
@@ -144,6 +146,26 @@ pub enum ClientMessage {
     GuildPlaceCollector,
     /// `gF<collector>`: takes the collector off its map.
     GuildRemoveCollector(i64),
+    /// `hB`: buys the house the character stands at (spec 54).
+    HouseBuy,
+    /// `hS<price>`: sets the sale price of the own house (0: not for sale).
+    HouseSell(i64),
+    /// `hV`: closes the house panel.
+    HouseClose,
+    /// `hQ<character>`: the owner sends a character out of the house.
+    HouseExpel(i64),
+    /// `hG[<text>]`: the guild panel of the house (empty: asks for it; `+`, `-`, or the rights number).
+    HouseGuild(String),
+    /// `gh<house>`: goes to a guild house.
+    GuildHouseTeleport(u32),
+    /// `GA507<skill>`: a skill of the panel inside the house.
+    HousePanel(u32),
+    /// `KV`: closes the code window.
+    CodeClose,
+    /// `KK0|<code>`: the code typed to enter.
+    CodeEnter(String),
+    /// `KK1|<code>`: the new code of a house or a chest.
+    CodeSet(String),
     /// `eU<emote>`: does an emote (the same one again undoes a held pose).
     UseEmote(u32),
     /// `eD<direction>`: turns the character (0 to 7).
@@ -308,6 +330,26 @@ impl ClientMessage {
             Some(M::GuildPlaceCollector)
         } else if let Some(r) = t.strip_prefix("gF") {
             Some(M::GuildRemoveCollector(r.parse().ok()?))
+        } else if t == "hB" {
+            Some(M::HouseBuy)
+        } else if t == "hV" {
+            Some(M::HouseClose)
+        } else if let Some(r) = t.strip_prefix("hS") {
+            Some(M::HouseSell(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("hQ") {
+            Some(M::HouseExpel(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("hG") {
+            Some(M::HouseGuild(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gh") {
+            Some(M::GuildHouseTeleport(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("GA507") {
+            Some(M::HousePanel(r.parse().ok()?))
+        } else if t == "KV" {
+            Some(M::CodeClose)
+        } else if let Some(r) = t.strip_prefix("KK0|") {
+            Some(M::CodeEnter(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("KK1|") {
+            Some(M::CodeSet(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("eU") {
             Some(M::UseEmote(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("eD") {
@@ -486,6 +528,8 @@ impl ClientMessage {
             M::CastSpell { spell: num(t, f, "spell")?, cell: num(t, c, "cell")? }
         } else if let Some(r) = t.strip_prefix("GA903;") {
             M::JoinFight(num(t, r, "fighter")?)
+        } else if let Some(r) = t.strip_prefix("GA909") {
+            M::AttackCollector(num(t, r, "collector")?)
         } else if t == "ping" {
             M::Ping
         } else {
@@ -540,6 +584,16 @@ impl ClientMessage {
             M::GuildBoostSpell(spell) => format!("gb{spell}"),
             M::GuildPlaceCollector => "gH".to_owned(),
             M::GuildRemoveCollector(id) => format!("gF{id}"),
+            M::HouseBuy => "hB".to_owned(),
+            M::HouseSell(price) => format!("hS{price}"),
+            M::HouseClose => "hV".to_owned(),
+            M::HouseExpel(id) => format!("hQ{id}"),
+            M::HouseGuild(text) => format!("hG{text}"),
+            M::GuildHouseTeleport(id) => format!("gh{id}"),
+            M::HousePanel(skill) => format!("GA507{skill}"),
+            M::CodeClose => "KV".to_owned(),
+            M::CodeEnter(code) => format!("KK0|{code}"),
+            M::CodeSet(code) => format!("KK1|{code}"),
             M::UseEmote(e) => format!("eU{e}"),
             M::Turn(d) => format!("eD{d}"),
             M::PartyInvite(name) => format!("PI{name}"),
@@ -582,6 +636,7 @@ impl ClientMessage {
             M::UseItem(id) => format!("OU{id}"),
             M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
             M::JoinFight(target) => format!("GA903;{target}"),
+            M::AttackCollector(id) => format!("GA909{id}"),
             M::Ping => "ping".to_owned(),
             M::Unknown(t) => t.clone(),
         }
