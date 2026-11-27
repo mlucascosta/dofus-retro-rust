@@ -1268,3 +1268,25 @@ livre do 51); a regra vem da spec 47 §24.
 
 **Pendências da volta CA2 (R12):** os pontos de andar, morte e teleporte do vínculo estão na spec 47 §25; a nota sobre o
 estado "pesado" está na spec 47 §26.
+
+## R12 (volta CA3) — empurrão, puxão, troca e buscas da IA com o carregado
+
+Esta volta cobre o que a R12 deixou para a volta seguinte. As regras estão na spec 47 §27.
+
+**Efeitos 5 (empurrão) e 6 (puxão) num carregador.** Se o alvo se move, o carregado cai na célula antiga do carregador,
+e os pacotes saem depois do movimento: `GA;950` do carregador com 0 (estado 3), `GA;950` do carregado com 0 (estado 8) e
+`GA;51` do carregador com a célula antiga. Se o alvo não se move (enraizado, sem direção ou célula ocupada), nada sai.
+O emissor do `GA;5` segue como já estava: o alvo no empurrão e o lançador no puxão.
+
+**Efeito 8 (troca).** Recusa quando o alvo tem o estado 3 ou o 8, ou quando o lançador ou o alvo está ligado a outro
+lutador (carregando ou carregado). A checagem pelo vínculo vale mesmo depois de um 951 que tirou o estado.
+
+**Efeito 50 e 51 pela busca da IA.** As buscas por célula da IA pulam o carregado, como a lista de lutadores da célula
+do jogo (spec 47 §27, regra 3).
+
+**Pendências desta rodada (R12, volta CA3):**
+
+1. Escolha de inimigo e de alvo pela distância da IA: não muda; não está claro se o carregado entra nessa lista do jogo
+   (spec 47 §27, pendência 1).
+2. Lançador que já carrega (R12, pendência 2), lançador como primeiro da própria célula (R12, pendência 3) e carregado
+   morto (R12, pendência 4): seguem pendentes, porque a regra do código não é clara o bastante para portar.

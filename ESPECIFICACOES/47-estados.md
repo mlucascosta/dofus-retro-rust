@@ -539,3 +539,59 @@ carregado (a checagem está desligada no código).
 8. Teleporte: a checagem de turnos do efeito 4 segue fora desta volta.
 
 **Testes desta volta:** os da §25.
+
+## 27. Empurrão, puxão, troca e buscas da IA com o carregado (volta CA3)
+
+Esta volta fecha três pontos do vínculo de carregar que estavam pendentes na §25 e na §24.
+
+**Regras.**
+
+1. **Empurrão ou puxão de um carregador solta o carregado.** Quando o alvo que se move tem um carregado e o movimento
+   acontece (o alvo não está enraizado e há célula na direção), o carregado cai na célula de onde o carregador saiu.
+   O carregado perde o estado 8, o carregador perde o estado 3, e o vínculo é cortado. Pacotes, nesta ordem: o
+   movimento (`GA;5`, com o lançador como emissor no puxão e o alvo no empurrão, como já é), depois `GA;950` do
+   carregador com 0 no estado 3, depois `GA;950` do carregado com 0 no estado 8, e por último `GA;51` do carregador com a
+   célula antiga (em número). É a mesma sequência do efeito 51, com a célula antiga no lugar da célula de queda.
+2. **Empurrão ou puxão sem movimento não solta ninguém.** Quando o alvo fica no lugar (enraizado, célula sem direção ou
+   célula ocupada), nada sai e o vínculo fica.
+3. **Buscas por célula da IA ignoram o carregado.** No código de referência o carregado sai da lista de lutadores da
+   célula; só o carregador fica nela. Por isso toda busca da IA que acha um lutador por célula pula o carregado: a
+   busca de inimigo no entorno de uma célula, a checagem de célula ocupada na escolha de célula e a escolha de célula
+   livre no caminho. Como o carregado sempre está na célula do carregador, a checagem de ocupação dava o mesmo resultado
+   antes; o que muda é o lutador achado, que passa a ser sempre o carregador.
+4. **Troca (efeito 8) pelo vínculo.** O jogo confere duas coisas: o alvo não ter o estado 3 nem o 8 (como o servidor já
+   conferia), e nenhum dos dois, lançador e alvo, estar ligado a outro lutador (carregando ou carregado). A diferença com
+   a regra só-de-estado aparece depois de um 951 (§24, regra 4): o estado do carregador sai, o vínculo fica, e o jogo
+   recusa a troca pelo vínculo. O mesmo vale para o lançador que carrega ou está carregado, o que o servidor não
+   conferia antes.
+
+**O que muda no servidor.** `Fight::displace_target` (empurrão e puxão) solta o carregado depois do movimento, pelo
+mesmo caminho do efeito 51 (`Fight::set_down`, que o efeito 51 também passa a usar). `Fight::swap` recusa pelo vínculo
+dos dois lutadores, além dos estados. A busca de inimigo por célula (`Fight::enemy_fighter_around`) e as outras buscas
+de célula da IA pulam o lutador que está carregado.
+
+**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+
+- o empurrão de um carregador leva o carregador para a célula nova e solta o carregado na célula antiga, com os pacotes
+  de movimento, 950 do carregador, 950 do carregado e 51, nessa ordem; os dois estados e o vínculo saem;
+- o puxão de um carregador faz o mesmo, com o lançador como emissor do movimento;
+- o carregador enraizado não é empurrado nem puxado e não solta o carregado (o vínculo fica);
+- a busca de inimigo por célula não acha o carregado (o lutador achado é o carregador, ou nenhum);
+- a troca é recusada quando o lançador carrega, quando o lançador está carregado, e quando o alvo carregava e perdeu
+  o estado num 951 (o vínculo ainda existe);
+- os testes antigos da troca com o estado 3 ou 8 e sem vínculo continuam valendo.
+
+**Pendências desta seção:**
+
+1. Escolha de inimigo e de alvo pela distância (`nearest_foe`, a lista de alvos do monstro): o servidor escolhe pela lista
+   de lutadores, não pela célula, e não muda. Não está claro, pelo código, se o carregado entra nessa lista do jogo
+   quando o alvo é escolhido pela distância. Fica pendente para conferir no cliente real.
+2. Lançador que já carrega, ao lançar o 50 (spec 43 R12, pendência 2): o código não confere e o vínculo antigo fica
+   solto. A regra não é clara o bastante para portar; segue pendente.
+3. Lançador como primeiro lutador da própria célula (spec 43 R12, pendência 3): o código liga o lançador a si mesmo.
+   Segue pendente.
+4. Carregado morto (§25, regra 4 e pendência 1): o código não desfaz o vínculo; o carregador segue ligado a um morto, e o
+   morto é solto na célula quando o carregador morre. Não é claro o bastante para portar; segue pendente.
+5. Armadilhas na célula de queda (spec 43 R12, pendência 1) e a nota do estado "pesado" (§26): seguem como estão.
+6. Carregado como alvo de empurrão ou puxão: não acontece no servidor, porque o alvo de zona e o de célula pulam o
+   carregado. Não há regra a portar.

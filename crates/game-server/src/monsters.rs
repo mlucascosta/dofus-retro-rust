@@ -1206,6 +1206,21 @@ mod tests {
     }
 
     #[test]
+    fn two_fixed_groups_on_one_cell_both_stay_and_random_groups_keep_off_it() {
+        // The game does not check a group on a given cell against the others: both fixed groups stand on 120. A random
+        // group takes a free cell, so none of the five is on 120 nor on another random group's cell.
+        let monsters = placed("5001:5:3:-1:8:9002,1:120@9002,1;120@9002,1\n", FIXED_TEMPLATES);
+        assert_eq!(monsters.count(5001), 7, "five random groups and the two fixed ones");
+        for k in [5, 6] {
+            assert_eq!(monsters.group(5001, k, 0, &index(), &Npcs::default()).map(|g| g.cell), Some(120));
+        }
+        let random: Vec<i32> =
+            (0..5).map(|k| monsters.group(5001, k, 0, &index(), &Npcs::default()).unwrap().cell).collect();
+        assert!(random.iter().all(|c| *c != 120), "no random group on the cell of the fixed ones");
+        assert_eq!(random.iter().collect::<HashSet<_>>().len(), 5, "random groups on distinct cells");
+    }
+
+    #[test]
     fn a_random_group_faces_an_odd_direction_and_map_11095_always_faces_3() {
         let table = Table::parse(FIXED_TEMPLATES, "5001:6:3:-1:8:9002,1\n11095:6:3:-1:8:9002,1\n")
             .unwrap()
