@@ -4,7 +4,7 @@
 //! the content and stands on the arrival cell. A new connection of alfa finds Bow on the second map. The pack and the
 //! exits are synthetic (made here, invented data) and written in a temporary folder.
 
-use game_server::{maps, Characters, Shared as GameShared};
+use game_server::{maps, Shared as GameShared};
 use headless_client::{actor_cell, login, Connection, GameEntry, Options};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_game::grid::Grid;
@@ -19,17 +19,19 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use store::Store;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PASSWORD: &str = "password";
 const BREED: BreedId = BreedId(2);
 
 /// Starts the game server (with the exits file) and the login that offers it, on free ports.
-fn start(accounts: &Path, characters: &Path, pack: &Path, exits: &Path, start: (u32, i32)) -> (String, u16) {
+fn start(accounts: &Path, store: &Arc<Store>, pack: &Path, exits: &Path, start: (u32, i32)) -> (String, u16) {
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), tickets.clone());
+    let mut game =
+        GameShared::new(ServerId(601), game_server::persist::load(store.clone()).unwrap().characters, tickets.clone());
     game.maps = maps::load_with_exits(Some(pack), None, Some(exits), start).unwrap();
     game.start = start;
     std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
@@ -38,7 +40,7 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, exits: &Path, start: (
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(accounts).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(accounts).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));
@@ -109,14 +111,9 @@ fn enter_map(game: &mut Connection, id: CharacterId) -> (u32, Option<i32>) {
     (map, actor_cell(&game.seen, id.0))
 }
 
-/// The characters file without comments and blank lines.
-fn character_lines(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
+/// The character rows the store holds.
+fn character_rows(store: &Store) -> Vec<store::CharacterRow> {
+    store.load().unwrap().players.characters
 }
 
 #[test]
@@ -125,10 +122,9 @@ fn walking_onto_an_exit_changes_the_map() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let accounts = dir.join("accounts.txt");
-    let characters = dir.join("characters.txt");
     let exits = dir.join("exits.txt");
     std::fs::write(&accounts, format!("alfa:{PASSWORD}:Alfa\nbravo:{PASSWORD}:Bravo\n")).unwrap();
-    std::fs::write(&characters, "# characters of the exit test (none yet)\n").unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
     synthetic::write_pack(&pack).unwrap();
 
@@ -161,7 +157,7 @@ fn walking_onto_an_exit_changes_the_map() {
         .expect("the exit has a walkable neighbour");
     assert!(grid.walkable(exit_cell, false), "the exit cell is walkable");
 
-    let (login_address, game_port) = start(&accounts, &characters, &pack, &exits, (first.plain.id, start_cell));
+    let (login_address, game_port) = start(&accounts, &store, &pack, &exits, (first.plain.id, start_cell));
 
     // 1. alfa creates Bow, which enters the first map on the start cell; bravo's Breeze enters there too
     let (mut arco_game, _) = open_game(&login_address, game_port, "alfa");
@@ -212,15 +208,15 @@ fn walking_onto_an_exit_changes_the_map() {
     assert_eq!(actor_cell(&arco_game.seen, bow.0), Some(arrival), "Bow stands on the arrival cell");
     drop(arco_game);
 
-    // 6. a new connection of alfa finds Bow on the second map, on the arrival cell, and the file keeps that place
+    // 6. a new connection of alfa finds Bow on the second map, on the arrival cell, and the store keeps that place
     let (mut again, list) = open_game(&login_address, game_port, "alfa");
     assert_eq!(list.len(), 1);
     select(&mut again, bow);
     assert_eq!(enter_map(&mut again, bow), (to_map, Some(arrival)), "the reconnection enters the second map");
     assert!(
-        character_lines(&characters).iter().any(|l| l.ends_with(&format!(":{to_map}:{arrival}"))),
-        "the arrival place is in the characters file: {:?}",
-        character_lines(&characters)
+        character_rows(&store).iter().any(|c| c.place == Some((to_map, arrival))),
+        "the arrival place is in the store: {:?}",
+        character_rows(&store)
     );
     drop(again);
     drop(brisa_game);

@@ -1,0 +1,146 @@
+//! Writing the player state to the store (`ESPECIFICACOES/49-gravacao.md`). Every action of a player that changes
+//! something calls [`save`] once: the characters, their jobs, the bags, the bank and the known zaaps go to the store in
+//! ONE write transaction, so a crash never leaves half of an action.
+
+use crate::bank::BankKamas;
+use crate::characters::Characters;
+use crate::gather::JobBook;
+use crate::inventories::Inventories;
+use crate::session::{Places, World};
+use crate::zaaps::KnownZaaps;
+use retro_protocol::ids::CharacterId;
+use std::collections::HashMap;
+use std::sync::Arc;
+use store::{Players, Store};
+
+/// The store the player state is written to; empty for state kept in memory only (tests).
+#[derive(Debug, Clone, Default)]
+pub struct StoreHandle(Option<Arc<Store>>);
+
+impl StoreHandle {
+    pub fn new(store: Arc<Store>) -> Self {
+        StoreHandle(Some(store))
+    }
+
+    pub fn get(&self) -> Option<&Arc<Store>> {
+        self.0.as_ref()
+    }
+}
+
+impl PartialEq for StoreHandle {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for StoreHandle {}
+
+/// What the store held at the start, as game values.
+pub struct Loaded {
+    pub characters: Characters,
+    pub inventories: Inventories,
+    pub banks: BankKamas,
+    pub known_zaaps: HashMap<CharacterId, Vec<u32>>,
+    pub accounts: Vec<store::Account>,
+}
+
+/// Reads the store: characters (with their jobs), bags, banks and known zaaps.
+pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
+    let state = store.load()?;
+    let players = state.players;
+    let known_zaaps = players.zaaps.iter().map(|(number, maps)| (CharacterId(*number as i64), maps.clone())).collect();
+    Ok(Loaded {
+        characters: Characters::from_rows(store, &players.characters, &players.jobs),
+        inventories: Inventories::from_rows(&players.items),
+        banks: BankKamas::from_rows(&players.banks),
+        known_zaaps,
+        accounts: state.accounts,
+    })
+}
+
+/// The snapshot of the player state.
+pub fn snapshot(
+    characters: &Characters,
+    places: &Places,
+    jobs: &JobBook,
+    inventories: &Inventories,
+    banks: &BankKamas,
+    known: &KnownZaaps,
+) -> Players {
+    let rows = characters.rows(places);
+    let jobs = rows
+        .iter()
+        .map(|row| (row.number, jobs.saved(row.number as i64)))
+        .filter(|(_, saved)| !saved.is_empty())
+        .collect();
+    let known = known.lock().unwrap_or_else(|p| p.into_inner());
+    let mut zaaps: Vec<(u64, Vec<u32>)> =
+        known.iter().filter(|(_, maps)| !maps.is_empty()).map(|(id, maps)| (id.0 as u64, maps.clone())).collect();
+    zaaps.sort_by_key(|(number, _)| *number);
+    Players { characters: rows, jobs, items: inventories.rows(), banks: banks.rows(), zaaps }
+}
+
+/// Writes the state in one transaction; nothing without a store. Returns the error text for the caller to print.
+pub fn save_parts(
+    characters: &Characters,
+    places: &Places,
+    jobs: &JobBook,
+    inventories: &Inventories,
+    banks: &BankKamas,
+    known: &KnownZaaps,
+) -> Result<(), String> {
+    let Some(store) = characters.store() else {
+        return Ok(());
+    };
+    store.save_players(&snapshot(characters, places, jobs, inventories, banks, known))
+}
+
+/// The one write of an action of a player: see the module. A failure is printed; the answer to the player stays.
+pub fn save(world: &World) {
+    let banks = world.banks.lock().unwrap_or_else(|p| p.into_inner());
+    if let Err(error) =
+        save_parts(world.characters, world.places, &world.gathering.jobs, world.inventories, &banks, world.known_zaaps)
+    {
+        eprintln!("game-server: the player state was not written: {error}");
+    }
+}
+
+/// Writes the state of a running server in one transaction (used at start, after the `--give`s).
+pub fn save_shared(shared: &crate::net::Shared) -> Result<(), String> {
+    let characters = shared.characters.lock().unwrap_or_else(|p| p.into_inner());
+    let inventories = shared.inventories.lock().unwrap_or_else(|p| p.into_inner());
+    let banks = shared.banks.lock().unwrap_or_else(|p| p.into_inner());
+    let gathering = shared.gathering.lock().unwrap_or_else(|p| p.into_inner());
+    save_parts(&characters, &shared.places, &gathering.jobs, &inventories, &banks, &shared.known_zaaps)
+}
+
+/// Helpers of the tests that read the state back from the store.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// Characters read from `text`, attached to a new in-memory store that already holds them.
+    pub(crate) fn stored(text: &str) -> (Characters, Arc<Store>) {
+        let store = Arc::new(Store::in_memory().expect("memory store"));
+        let characters = Characters::parse(text).expect("parses").attach(store.clone());
+        save_parts(
+            &characters,
+            &Places::default(),
+            &JobBook::default(),
+            &Inventories::default(),
+            &BankKamas::default(),
+            &KnownZaaps::default(),
+        )
+        .expect("writes");
+        (characters, store)
+    }
+
+    /// What the store holds now, as the game reads it at a start.
+    pub(crate) fn reload(store: &Arc<Store>) -> Loaded {
+        load(store.clone()).expect("reads")
+    }
+}

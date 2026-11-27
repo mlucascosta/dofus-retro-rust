@@ -6,7 +6,7 @@
 //! empty list. Accounts, characters and the map pack are written in a temporary folder. The pack is synthetic (made
 //! here, invented data), never the data of the original game.
 
-use game_server::{maps, Characters, Shared as GameShared};
+use game_server::{maps, Shared as GameShared};
 use headless_client::{actor_cell, login, Connection, GameEntry, Options};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_game::grid::Grid;
@@ -19,7 +19,8 @@ use server_common::new_shared_tickets;
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use store::Store;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const ACCOUNT: &str = "acct1";
@@ -28,11 +29,12 @@ const NAME: &str = "Tester";
 const BREED: BreedId = BreedId(2);
 
 /// Starts the game server and the login that offers it, on free ports. Returns the login address and the game port.
-fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> (String, u16) {
+fn start(accounts: &Path, store: &Arc<Store>, pack: &Path, start: (u32, i32)) -> (String, u16) {
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), tickets.clone());
+    let characters = game_server::persist::load(store.clone()).unwrap().characters;
+    let mut game = GameShared::new(ServerId(601), characters, tickets.clone());
     game.maps = maps::load(Some(pack), None, start).unwrap();
     game.start = start;
     std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
@@ -41,7 +43,7 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> 
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(accounts).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(accounts).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));
@@ -111,14 +113,29 @@ fn sync(game: &mut Connection) {
     game.wait_for("GDK", TIMEOUT, |m| matches!(m, S::MapComplete)).unwrap();
 }
 
-/// The characters file without comments and blank lines.
-fn character_lines(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
+/// Asks to delete a character from `game` and returns the list the server sends back. The server refuses a deletion while
+/// the character is in the game through a connection it has not finished closing (that connection is closed on the
+/// server's own thread, after the client has dropped it), so the request is sent again after a refusal, for up to ten
+/// seconds. Only the refusal is retried: the first answer that is not a refusal is the one checked.
+fn delete_when_released(game: &mut Connection, id: CharacterId) -> Vec<CharacterSummary> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        game.send(&[C::DeleteCharacter { id, answer: String::new() }]).unwrap();
+        match game.wait_for("ALK/ADE", TIMEOUT, |m| matches!(m, S::CharacterList { .. } | S::DeletionRefused)).unwrap()
+        {
+            S::CharacterList { characters, .. } => return characters,
+            S::DeletionRefused => {
+                assert!(Instant::now() < end, "the character is still refused for its deletion after ten seconds");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => panic!("the character was not deleted: {other:?}"),
+        }
+    }
+}
+
+/// The character rows the store holds.
+fn character_rows(store: &Store) -> Vec<store::CharacterRow> {
+    store.load().unwrap().players.characters
 }
 
 #[test]
@@ -127,15 +144,14 @@ fn create_enter_walk_reconnect_and_delete() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let accounts = dir.join("accounts.txt");
-    let characters = dir.join("characters.txt");
     std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
-    std::fs::write(&characters, "# characters of the end-to-end test (none yet)\n").unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
     synthetic::write_pack(&pack).unwrap();
 
     let synth = synthetic::maps().remove(0);
     let (map, from) = (synth.plain.id, synth.input);
-    let (login_address, game_port) = start(&accounts, &characters, &pack, (map, from));
+    let (login_address, game_port) = start(&accounts, &store, &pack, (map, from));
 
     // 1. empty list
     let (mut game, list) = open_game(&login_address, game_port);
@@ -154,7 +170,7 @@ fn create_enter_walk_reconnect_and_delete() {
     let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, [NAME], "the list has the created character");
     let id = list[0].id;
-    assert_eq!(character_lines(&characters).len(), 1, "the creation is written to the file");
+    assert_eq!(character_rows(&store).len(), 1, "the creation is written to the store");
 
     // 3. selection and map entry, with the start cell of the pack
     let selected = select(&mut game, id);
@@ -183,9 +199,9 @@ fn create_enter_walk_reconnect_and_delete() {
     game.send(&[C::ActionFinished(action)]).unwrap();
     sync(&mut game);
 
-    // the end cell is written to the characters file, on the same line
-    let lines = character_lines(&characters);
-    assert!(lines[0].ends_with(&format!(":{map}:{target}")), "the place is kept in the file: {lines:?}");
+    // the end cell is written to the store, on the row of the character
+    let rows = character_rows(&store);
+    assert_eq!(rows[0].place, Some((map, target)), "the place is kept in the store: {rows:?}");
     drop(game);
 
     // 5. reconnection: a new connection finds the character on the kept cell
@@ -200,15 +216,9 @@ fn create_enter_walk_reconnect_and_delete() {
     // 6. deletion, from a connection that has not chosen the character; the list is empty afterwards
     let (mut game, list) = open_game(&login_address, game_port);
     let id = list[0].id;
-    game.send(&[C::DeleteCharacter { id, answer: String::new() }]).unwrap();
-    let list =
-        match game.wait_for("ALK/ADE", TIMEOUT, |m| matches!(m, S::CharacterList { .. } | S::DeletionRefused)).unwrap()
-        {
-            S::CharacterList { characters, .. } => characters,
-            other => panic!("the character was not deleted: {other:?}"),
-        };
+    let list = delete_when_released(&mut game, id);
     assert!(list.is_empty(), "the list is empty after the deletion: {list:?}");
-    assert!(character_lines(&characters).is_empty(), "the line is gone from the file");
+    assert!(character_rows(&store).is_empty(), "the row is gone from the store");
 
     // deleting it again is refused: there is no such character any more
     game.send(&[C::DeleteCharacter { id, answer: String::new() }]).unwrap();

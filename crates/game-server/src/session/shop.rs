@@ -5,12 +5,7 @@ use super::*;
 /// `DQ` of a question of the dialog table: its parameters and the answers it offers. None for a question not in the table.
 /// Writes the objects and the characters after a purchase or a sale; a write that fails is printed, the answer stays.
 pub(super) fn save_shop(world: &World) {
-    if let Err(message) = world.inventories.save() {
-        eprintln!("game-server: {message}");
-    }
-    if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-        eprintln!("game-server: {error}");
-    }
+    crate::persist::save(world);
 }
 
 impl Session {

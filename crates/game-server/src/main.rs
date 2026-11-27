@@ -1,7 +1,7 @@
 //! Runs the game server alone on 127.0.0.1. Its ticket store is empty: a ticket only comes from a login in the same
 //! process, so run `crates/server` (login and game together) to play. Here every ticket is refused.
 //!
-//! Usage: `game-server --characters FILE [--server 601] [--port 5555] [--pack DIR] [--map-keys FILE] [--exits FILE]
+//! Usage: `game-server --store FILE [--server 601] [--port 5555] [--pack DIR] [--map-keys FILE] [--exits FILE]
 //!                     [--npcs FILE] [--dialogs FILE] [--monsters DIR] [--start MAP:CELL]`
 //! `--pack` is the data pack (its `mapas` folder gives the date of each map); `--map-keys` gives the keys (outside the
 //! repository, `map:key` per line); `--exits` gives the exits between maps (outside the repository, see `maps::parse_exits`);
@@ -14,21 +14,22 @@
 //! `--gather` gives the gathering tables (outside the repository, a directory with the four texts of spec 46 §8; see
 //! `jobs::GatherTable`) and the workshop recipes in the same folder (`receitas.txt`, spec 46 §10; see `crafting`).
 //! `--items` gives the item models (outside the repository, see `items`; the generator writes `itens.txt`). The objects
-//! the characters carry are read from `inventarios.txt`, next to the characters file (see `inventories`).
+//! the characters carry are kept in the store with the characters (see `persist`, spec 49).
 //! `--give CHARACTER:MODEL:QUANTITY` (repeatable) puts an object in the bag of a character when the server starts,
-//! for tests only: the model must be in the `--items` table, and the object is written to the inventory file.
+//! for tests only: the model must be in the `--items` table, and the object is written to the store.
 
-use game_server::{inventories, maps, Characters, Dialogs, MonsterTable, Monsters, Npcs, Shared, Shops};
+use game_server::{inventories, maps, persist, Dialogs, MonsterTable, Monsters, Npcs, Shared, Shops};
 use retro_protocol::ids::ServerId;
 use server_common::new_shared_tickets;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use store::Store;
 
 struct Args {
     port: u16,
     server: ServerId,
-    characters: PathBuf,
+    store: PathBuf,
     pack: Option<PathBuf>,
     map_keys: Option<PathBuf>,
     exits: Option<PathBuf>,
@@ -46,7 +47,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         port: 5555,
         server: ServerId(601),
-        characters: PathBuf::new(),
+        store: PathBuf::new(),
         pack: None,
         map_keys: None,
         exits: None,
@@ -59,15 +60,15 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         gather: None,
         gives: Vec::new(),
     };
-    let mut has_characters = false;
+    let mut has_store = false;
     while let Some(flag) = raw.next() {
         let mut value = || raw.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--port" => args.port = value()?.parse().map_err(|_| "--port: not a number".to_owned())?,
             "--server" => args.server = value()?.parse().map_err(|_| "--server: not a number".to_owned())?,
-            "--characters" => {
-                args.characters = value()?.into();
-                has_characters = true;
+            "--store" => {
+                args.store = value()?.into();
+                has_store = true;
             }
             "--pack" => args.pack = Some(value()?.into()),
             "--map-keys" => args.map_keys = Some(value()?.into()),
@@ -83,8 +84,8 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    if !has_characters {
-        return Err("--characters FILE is required".into());
+    if !has_store {
+        return Err("--store FILE is required".into());
     }
     Ok(args)
 }
@@ -97,16 +98,23 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let characters = match Characters::from_file(&args.characters) {
-        Ok(characters) => characters,
+    let store = match Store::open(&args.store) {
+        Ok(store) => Arc::new(store),
         Err(message) => {
             eprintln!("game-server: {message}");
             std::process::exit(2);
         }
     };
-    let (items, inventories) =
-        match inventories::start(&args.characters, &characters, args.items.as_deref(), &args.gives) {
-            Ok(started) => started,
+    let mut loaded = match persist::load(store) {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
+    let items =
+        match inventories::start(&mut loaded.inventories, &loaded.characters, args.items.as_deref(), &args.gives) {
+            Ok(items) => items,
             Err(message) => {
                 eprintln!("game-server: {message}");
                 std::process::exit(2);
@@ -174,7 +182,7 @@ fn main() {
         args.server,
         index.len()
     );
-    let mut shared = Shared::new(args.server, characters, new_shared_tickets());
+    let mut shared = Shared::new(args.server, loaded.characters, new_shared_tickets());
     shared.maps = index;
     shared.levels = levels;
     shared.start = args.start;
@@ -186,16 +194,11 @@ fn main() {
     shared.shops = shops;
     println!("game-server: {} monster groups of {} candidate maps", monsters.len(), table.maps.len());
     shared.monsters = monsters;
-    println!("game-server: {} item models, {} objects in the inventory file", items.len(), inventories.len());
+    println!("game-server: {} item models, {} objects in the store", items.len(), loaded.inventories.len());
     shared.items = items;
-    shared.inventories = Mutex::new(inventories);
-    shared.banks = match game_server::bank::BankKamas::load(&game_server::bank::BankKamas::file_of(&args.characters)) {
-        Ok(banks) => Mutex::new(banks),
-        Err(message) => {
-            eprintln!("game-server: {message}");
-            std::process::exit(2);
-        }
-    };
+    shared.inventories = Mutex::new(loaded.inventories);
+    shared.banks = Mutex::new(loaded.banks);
+    shared.known_zaaps = Mutex::new(loaded.known_zaaps);
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,
         Err(e) => {
@@ -223,6 +226,12 @@ fn main() {
         &shared.gather,
         shared.characters.get_mut().unwrap_or_else(|p| p.into_inner()).all(),
     );
+    if !args.gives.is_empty() {
+        if let Err(message) = persist::save_shared(&shared) {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    }
     game_server::serve(listener, Arc::new(shared));
 }
 
@@ -236,18 +245,18 @@ mod tests {
 
     #[test]
     fn arguments_are_read_and_checked() {
-        let a = parse_args(words("--characters c.txt --port 5600 --server 602")).unwrap();
+        let a = parse_args(words("--store s.redb --port 5600 --server 602")).unwrap();
         assert_eq!((a.port, a.server.0), (5600, 602));
         assert!(parse_args(words("--port 5600")).is_err());
-        assert!(parse_args(words("--characters c.txt --host 0.0.0.0")).is_err());
-        let a = parse_args(words("--characters c.txt --pack p --map-keys k --start 1001:200")).unwrap();
+        assert!(parse_args(words("--store s.redb --host 0.0.0.0")).is_err());
+        let a = parse_args(words("--store s.redb --pack p --map-keys k --start 1001:200")).unwrap();
         assert_eq!((a.pack.unwrap(), a.map_keys.unwrap(), a.start), ("p".into(), "k".into(), (1001, 200)));
-        assert!(parse_args(words("--characters c.txt --start 1001")).is_err());
-        let a = parse_args(words("--characters c.txt --npcs n.txt")).unwrap();
+        assert!(parse_args(words("--store s.redb --start 1001")).is_err());
+        let a = parse_args(words("--store s.redb --npcs n.txt")).unwrap();
         assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
-        let a = parse_args(words("--characters c.txt --dialogs d.txt")).unwrap();
+        let a = parse_args(words("--store s.redb --dialogs d.txt")).unwrap();
         assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
-        let a = parse_args(words("--characters c.txt --items i.txt --give Ana:9001:2 --give Bia:9002:1")).unwrap();
+        let a = parse_args(words("--store s.redb --items i.txt --give Ana:9001:2 --give Bia:9002:1")).unwrap();
         assert_eq!(a.items.unwrap(), PathBuf::from("i.txt"));
         assert_eq!(a.gives.len(), 2);
     }

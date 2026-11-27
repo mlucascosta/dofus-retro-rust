@@ -5,6 +5,7 @@
 //! temporary folder.
 
 use game_server::inventories::Inventories;
+use game_server::persist;
 use game_server::{maps, Characters, Shared as GameShared};
 use headless_client::{login, Connection, GameEntry, Options};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
@@ -17,6 +18,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use store::Store;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PASSWORD: &str = "password";
@@ -25,12 +27,13 @@ const MODEL: u32 = 9201;
 
 /// Starts the game server (with the bags of `inventories`) and the login that offers it, on free ports. Returns the
 /// login address.
-fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u32, i32)) -> String {
+fn start(dir: &Path, characters: Characters, inventories: Inventories, start: (u32, i32)) -> String {
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
-    let pack = characters.with_file_name("pack");
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), tickets.clone());
+    let pack = dir.join("pack");
+    let accounts = dir.join("accounts.txt");
+    let mut game = GameShared::new(ServerId(601), characters, tickets.clone());
     game.maps = maps::load(Some(&pack), None, start).unwrap();
     game.start = start;
     game.inventories = Mutex::new(inventories);
@@ -42,7 +45,7 @@ fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(accounts).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(accounts).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));
@@ -92,25 +95,30 @@ fn enter(game: &mut Connection, id: CharacterId) {
 
 /// The files of the test: accounts, characters (both on the synthetic start map, alfa's with 500 kamas) and the pack.
 /// Returns the folder, the characters file and the inventories (alfa's character carries 3 objects of `MODEL`).
-fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, PathBuf, Inventories, u32) {
+fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, Arc<Store>, Characters, Inventories, u32) {
     let dir = std::env::temp_dir().join(format!("server-trade-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let accounts = dir.join("accounts.txt");
-    let characters = dir.join("characters.txt");
-    std::fs::write(&accounts, format!("alfa:{PASSWORD}:Teste\nbravo:{PASSWORD}:Teste\n")).unwrap();
-    std::fs::write(
+    std::fs::write(dir.join("accounts.txt"), format!("alfa:{PASSWORD}:Teste\nbravo:{PASSWORD}:Teste\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let characters = Characters::parse(&format!(
+        "# characters of the trade test\nalfa:Bow:2:0:5:-1:-1:-1:{map}:{cell}:0:500:-1\nbravo:Breeze:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
+    ))
+    .unwrap()
+    .attach(store.clone());
+    synthetic::write_pack(&dir.join("pack")).unwrap();
+    let mut inventories = Inventories::default();
+    let object = inventories.give("Bow", MODEL, 3, "");
+    persist::save_parts(
         &characters,
-        format!(
-            "# characters of the trade test\nalfa:Bow:2:0:5:-1:-1:-1:{map}:{cell}:0:500:-1\nbravo:Breeze:4:1:5:-1:-1:-1:{map}:{cell}:0:0:-1\n"
-        ),
+        &Default::default(),
+        &Default::default(),
+        &inventories,
+        &Default::default(),
+        &Default::default(),
     )
     .unwrap();
-    synthetic::write_pack(&dir.join("pack")).unwrap();
-    let mut inventories = Inventories::load(&dir.join("inventarios.txt")).unwrap();
-    let object = inventories.give("Bow", MODEL, 3, "");
-    inventories.save().unwrap();
-    (dir, characters, inventories, object)
+    (dir, store, characters, inventories, object)
 }
 
 /// Waits until `game` gets a message that `accepted` takes.
@@ -121,8 +129,8 @@ fn expect(game: &mut Connection, label: &'static str, accepted: impl Fn(&S) -> b
 #[test]
 fn two_players_trade_an_object_and_kamas_when_both_are_ready() {
     let synth = synthetic::maps().remove(0);
-    let (dir, characters, inventories, object) = setup("swap", synth.plain.id, synth.input);
-    let login_address = start(&dir.join("accounts.txt"), &characters, inventories, (synth.plain.id, synth.input));
+    let (dir, store, characters, inventories, object) = setup("swap", synth.plain.id, synth.input);
+    let login_address = start(&dir, characters, inventories, (synth.plain.id, synth.input));
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
     let bow = id_of(&list, "Bow");
@@ -151,23 +159,24 @@ fn two_players_trade_an_object_and_kamas_when_both_are_ready() {
     expect(&mut alfa, "EV", |m| matches!(m, S::ExchangeEnded(_)));
     expect(&mut bravo, "EV", |m| matches!(m, S::ExchangeEnded(_)));
 
-    // the files: alfa keeps 1 object and 460 kamas, bravo has 2 objects and 40 kamas
-    let text = std::fs::read_to_string(dir.join("inventarios.txt")).unwrap();
-    let bags: Vec<&str> = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-    assert!(bags.iter().any(|l| l.starts_with(&format!("Bow:{object}:{MODEL}:1:"))), "alfa keeps 1: {bags:?}");
-    assert!(bags.iter().any(|l| l.starts_with("Breeze:") && l.contains(&format!(":{MODEL}:2:"))), "{bags:?}");
-    let chars = std::fs::read_to_string(&characters).unwrap();
-    assert!(chars.contains(":0:460:-1"), "alfa has 460 kamas: {chars}");
-    assert!(chars.contains(":0:40:-1"), "bravo has 40 kamas: {chars}");
+    // the store (one transaction): alfa keeps 1 object and 460 kamas, bravo has 2 objects and 40 kamas
+    let kept = store.load().unwrap().players;
+    assert!(
+        kept.items.iter().any(|i| i.owner == "Bow" && i.id == object && i.model == MODEL && i.quantity == 1),
+        "alfa keeps 1: {:?}",
+        kept.items
+    );
+    assert!(kept.items.iter().any(|i| i.owner == "Breeze" && i.model == MODEL && i.quantity == 2), "{:?}", kept.items);
+    let kamas: Vec<(&str, u64)> = kept.characters.iter().map(|c| (c.name.as_str(), c.kamas)).collect();
+    assert_eq!(kamas, vec![("Bow", 460), ("Breeze", 40)]);
 }
 
 #[test]
 fn a_trade_cancelled_in_the_middle_changes_nothing() {
     let synth = synthetic::maps().remove(0);
-    let (dir, characters, inventories, object) = setup("cancel", synth.plain.id, synth.input);
-    let before_inventories = std::fs::read_to_string(dir.join("inventarios.txt")).unwrap();
-    let before_characters = std::fs::read_to_string(&characters).unwrap();
-    let login_address = start(&dir.join("accounts.txt"), &characters, inventories, (synth.plain.id, synth.input));
+    let (dir, store, characters, inventories, object) = setup("cancel", synth.plain.id, synth.input);
+    let before = store.load().unwrap().players;
+    let login_address = start(&dir, characters, inventories, (synth.plain.id, synth.input));
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
     let bow = id_of(&list, "Bow");
@@ -190,6 +199,5 @@ fn a_trade_cancelled_in_the_middle_changes_nothing() {
     expect(&mut bravo, "EV", |m| matches!(m, S::ExchangeEnded(_)));
     expect(&mut alfa, "EV", |m| matches!(m, S::ExchangeEnded(_)));
 
-    assert_eq!(std::fs::read_to_string(dir.join("inventarios.txt")).unwrap(), before_inventories);
-    assert_eq!(std::fs::read_to_string(&characters).unwrap(), before_characters);
+    assert_eq!(store.load().unwrap().players, before);
 }

@@ -59,9 +59,7 @@ impl Session {
         if world.characters.set_save_point(id, (map, zaap.cell)).is_none() {
             return Reply::default();
         }
-        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-            eprintln!("game-server: the character file was not written: {error}");
-        }
+        crate::persist::save(world);
         Reply { messages: vec![zaap_info(SAVED_CODE)], close: false }
     }
 
@@ -87,6 +85,8 @@ impl Session {
         let mut messages = Vec::new();
         if learned {
             messages.push(zaap_info(LEARNED_CODE));
+            // the learned zaaps persist (spec 49)
+            crate::persist::save(world);
         }
         messages.push(ServerMessage::ZaapList(zaap_list(id, map, here, world)));
         self.zaap = true;
@@ -246,6 +246,30 @@ mod tests {
         let again = t.realm.handle(&mut t.s, &open).messages;
         assert!(!has(&again, |m| matches!(m, ServerMessage::Info { .. })), "a known zaap is not learned again");
         assert_eq!(list_of(&again), Some(format!("{}|{};0", t.here, t.here)));
+    }
+
+    #[test]
+    fn a_learned_zaap_persists_in_the_store_and_follows_a_deletion() {
+        let mut t = setup(500, 300);
+        let (characters, store) =
+            crate::persist::testing::stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Ana:2:0:5:-1:-1:-1\n");
+        t.realm.characters = characters;
+        let messages = t.realm.handle(&mut t.s, &format!("GA500{};114", t.object)).messages;
+        assert!(has(&messages, |m| matches!(m, ServerMessage::Info { code, .. } if code == "024")), "learned");
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.known_zaaps.get(&CharacterId(1)), Some(&vec![t.here]), "back after a new start");
+        // Ana learns one too; then Bow (number 1) is deleted from another connection and Ana takes number 1
+        learn(&t.realm, CharacterId(2), &[t.far]);
+        crate::persist::save(&world_of(&mut t.realm));
+        let mut other = Session::new(SERVER);
+        let ticket = t.realm.ticket("conta", SERVER);
+        t.realm.handle(&mut other, &format!("AT{ticket}"));
+        let reply = t.realm.handle(&mut other, "AD1|x");
+        assert!(!matches!(reply.messages[..], [ServerMessage::DeletionRefused]), "{reply:?}");
+        let moved = crate::persist::testing::reload(&store);
+        assert_eq!(moved.known_zaaps.get(&CharacterId(1)), Some(&vec![t.far]), "Ana's zaaps follow her number");
+        assert_eq!(moved.known_zaaps.len(), 1);
+        assert_eq!(t.realm.known_zaaps.lock().unwrap().get(&CharacterId(1)), Some(&vec![t.far]));
     }
 
     #[test]

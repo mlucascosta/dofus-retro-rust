@@ -178,9 +178,7 @@ impl Session {
             }
             self.place = Some((map, end));
             world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, end));
-            if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-                eprintln!("game-server: the character file was not written: {error}");
-            }
+            crate::persist::save(world);
             if let Some(conn) = self.link {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
@@ -203,9 +201,7 @@ impl Session {
         self.direction = ENTRY_DIRECTION;
         self.grid = world.maps.grid(exit.map);
         world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
-        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-            eprintln!("game-server: the character file was not written: {error}");
-        }
+        crate::persist::save(world);
         let message = ServerMessage::MapData {
             map: MapId(exit.map),
             data: MapDate(entry.date.clone()),
@@ -288,35 +284,26 @@ mod tests {
     }
 
     #[test]
-    fn walk_end_is_written_to_the_character_file_and_a_new_server_starts_there() {
-        let path = std::env::temp_dir().join(format!(
-            "game-server-personagens-{}-{}.txt",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::write(&path, "# personagens\nconta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n").unwrap();
+    fn walk_end_is_written_to_the_store_and_a_new_server_starts_there() {
+        let text = "# personagens\nconta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n";
+        let (characters, store) = crate::persist::testing::stored(text);
         let (mut realm, grid, from) = walking();
         let map = realm.start.0;
-        realm.characters = Characters::from_file(&path).unwrap();
+        realm.characters = characters;
         let (_, target, _) = neighbours(&grid, from).into_iter().find(|n| n.2).unwrap();
         let mut s = enter(&mut realm);
         let walk = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, target)).write());
         let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
         realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(
-            text,
-            format!("# personagens\nconta:Bow:2:0:5:-1:-1:-1:{map}:{target}\nconta:Breeze:4:1:1:-1:-1:-1\n")
-        );
-        // a new server reads the same file, and its character enters on the saved cell
-        let reopened = Characters::from_file(&path).unwrap();
+        // a new server reads the store, and its character enters on the saved cell
+        let reopened = crate::persist::testing::reload(&store).characters;
         assert_eq!(reopened.get(CharacterId(1)).unwrap().place, Some((map, target)));
-        let mut newer = Realm::new(&text);
+        assert_eq!(reopened.get(CharacterId(2)).unwrap().place, None, "the other character is as it was");
+        let mut newer = Realm::new(text);
         newer.characters = reopened;
         newer.maps = realm.maps.clone();
         let s2 = enter(&mut newer);
         assert_eq!(s2.place, Some((map, target)));
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

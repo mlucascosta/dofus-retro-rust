@@ -28,7 +28,11 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> 
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
-    let mut game = GameShared::new(SERVER, Characters::from_file(characters).unwrap(), tickets.clone());
+    let mut game = GameShared::new(
+        SERVER,
+        Characters::parse(&std::fs::read_to_string(characters).unwrap()).unwrap(),
+        tickets.clone(),
+    );
     game.maps = maps::load(Some(pack), None, start).unwrap();
     game.start = start;
     std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
@@ -37,7 +41,7 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> 
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(accounts).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(accounts).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: SERVER, host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));

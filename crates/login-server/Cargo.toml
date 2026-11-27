@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 retro-protocol = { path = "../retro-protocol" }
 server-common = { path = "../server-common" }
+store = { path = "../store" }
 
 [dev-dependencies]
 headless-client = { path = "../headless-client" }

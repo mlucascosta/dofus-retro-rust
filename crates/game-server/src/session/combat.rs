@@ -170,11 +170,6 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
     }
-    if endings.iter().any(|e| !e.items.is_empty()) {
-        if let Err(message) = world.inventories.save() {
-            eprintln!("game-server: {message}");
-        }
-    }
     if let Some(group) = fight.group {
         let map = fight.map;
         if fight.outcome() == Some(0) {
@@ -201,9 +196,8 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     for &hero in returns.keys() {
         world.presence.leave_fighter(hero);
     }
-    if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-        eprintln!("game-server: the character file was not written: {error}");
-    }
+    // one transaction: the characters, the objects won, the jobs
+    crate::persist::save(world);
     let mut out = Vec::new();
     for (hero, loss_message, own) in after {
         // the map of the packets: the save point of a loser that goes back, else the map of the fight

@@ -28,7 +28,11 @@ fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let pack = characters.with_file_name("pack");
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(characters).unwrap(), tickets.clone());
+    let mut game = GameShared::new(
+        ServerId(601),
+        Characters::parse(&std::fs::read_to_string(characters).unwrap()).unwrap(),
+        tickets.clone(),
+    );
     game.maps = maps::load(Some(&pack), None, start).unwrap();
     game.start = start;
     game.inventories = Mutex::new(inventories);
@@ -40,7 +44,7 @@ fn start(accounts: &Path, characters: &Path, inventories: Inventories, start: (u
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(accounts).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(accounts).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));
@@ -105,7 +109,7 @@ fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, PathBuf, Inventories) {
     )
     .unwrap();
     synthetic::write_pack(&dir.join("pack")).unwrap();
-    let inventories = Inventories::load(&dir.join("inventarios.txt")).unwrap();
+    let inventories = Inventories::default();
     (dir, characters, inventories)
 }
 

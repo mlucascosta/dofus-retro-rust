@@ -1,0 +1,13 @@
+[package]
+name = "store"
+description = "Player state of the Rust servers in one embedded database (redb): typed tables, one write transaction per player action."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+redb = "5.0.0"
+
+[lints]
+workspace = true

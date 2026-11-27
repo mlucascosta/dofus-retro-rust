@@ -1,14 +1,10 @@
-//! The bank of the account (`ESPECIFICACOES/21-banco.md`, section 4): the kamas it holds, kept in `banco.txt` next to the
-//! characters file (outside the repository), one line `account:kamas` for each account with kamas. The items of the
-//! bank are objects of the inventory file, in the name of the owner `@<account>` (no character can have that name), so
-//! the numbers of the objects stay unique in the world. A missing file is a bank with no kamas.
+//! The bank of the account (`ESPECIFICACOES/21-banco.md`, section 4): the kamas it holds, kept in the store (table `bank`,
+//! spec 49) for each account with kamas. The items of the bank are objects of the inventory, in the name of the owner
+//! `@<account>` (no character can have that name), so the numbers of the objects stay unique in the world. The old
+//! text form, `account:kamas` per line, is still read by `BankKamas::parse_text` (the one-time import).
 
-use crate::characters::write_file;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-
-const HEADER: &str = "# conta:kamas do banco, gerado pelo servidor (ver ESPECIFICACOES/21)\n";
 
 /// NPC models of the bankers: their dialog opens the bank.
 pub const BANKERS: [u32; 5] = [100, 520, 522, 691, 692];
@@ -25,8 +21,6 @@ pub fn owner(account: &str) -> String {
 #[derive(Debug, Default)]
 pub struct BankKamas {
     kamas: BTreeMap<String, i64>,
-    /// Where the list is kept; None keeps it in memory only (tests).
-    file: Option<PathBuf>,
 }
 
 /// The banks, shared by the connections.
@@ -38,7 +32,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, i64>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = |what: &str| format!("banco.txt line {}: {what}", n + 1);
+        let bad = |what: &str| format!("bank text line {}: {what}", n + 1);
         let (account, amount) = line.rsplit_once(':').ok_or_else(|| bad("account:kamas expected"))?;
         let amount: i64 = amount.parse().map_err(|_| bad("kamas is not a number"))?;
         if account.is_empty() || amount < 0 {
@@ -50,19 +44,19 @@ fn parse(text: &str) -> Result<BTreeMap<String, i64>, String> {
 }
 
 impl BankKamas {
-    /// The kamas of the file (none when the file does not exist yet).
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let kamas = match std::fs::read_to_string(path) {
-            Ok(text) => parse(&text)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        Ok(BankKamas { kamas, file: Some(path.to_path_buf()) })
+    /// The kamas of the old text form (the one-time import).
+    pub fn parse_text(text: &str) -> Result<Self, String> {
+        Ok(BankKamas { kamas: parse(text)? })
     }
 
-    /// The file next to the characters file.
-    pub fn file_of(characters_file: &Path) -> PathBuf {
-        characters_file.with_file_name("banco.txt")
+    /// The kamas of the store rows.
+    pub fn from_rows(rows: &[(String, i64)]) -> Self {
+        BankKamas { kamas: rows.iter().filter(|(_, kamas)| *kamas > 0).cloned().collect() }
+    }
+
+    /// The store rows: each account with kamas.
+    pub fn rows(&self) -> Vec<(String, i64)> {
+        self.kamas.iter().map(|(account, kamas)| (account.clone(), *kamas)).collect()
     }
 
     /// The kamas the bank of the account holds.
@@ -77,18 +71,6 @@ impl BankKamas {
         } else {
             self.kamas.insert(account.to_owned(), kamas);
         }
-    }
-
-    /// Writes the list to its file (nothing without one).
-    pub fn save(&self) -> Result<(), String> {
-        let Some(path) = &self.file else {
-            return Ok(());
-        };
-        let mut text = String::from(HEADER);
-        for (account, kamas) in &self.kamas {
-            text.push_str(&format!("{account}:{kamas}\n"));
-        }
-        write_file(path, &text)
     }
 }
 
@@ -133,19 +115,15 @@ mod tests {
     }
 
     #[test]
-    fn the_kamas_are_saved_per_account_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("bank-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("banco.txt");
-        let _ = std::fs::remove_file(&path);
-        let mut bank = BankKamas::load(&path).unwrap();
+    fn the_kamas_go_to_the_store_rows_per_account_and_come_back() {
+        let mut bank = BankKamas::default();
         assert_eq!(bank.get("ana"), 0);
         bank.set("ana", 40);
         bank.set("bia", 7);
         bank.set("bia", 0);
-        bank.save().unwrap();
-        let again = BankKamas::load(&path).unwrap();
+        let again = BankKamas::from_rows(&bank.rows());
         assert_eq!((again.get("ana"), again.get("bia")), (40, 0));
+        assert_eq!(BankKamas::parse_text("ana:12\n").unwrap().get("ana"), 12);
         assert!(parse("ana:x").is_err());
         assert!(parse("ana").unwrap_err().contains("line 1"));
     }

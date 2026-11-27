@@ -204,6 +204,18 @@ impl Session {
         {
             return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
         }
+        // the zaaps the deleted character knew go with it, and the later characters keep theirs under the new number
+        {
+            let mut known = world.known_zaaps.lock().unwrap_or_else(|p| p.into_inner());
+            known.remove(&id);
+            let mut moved: Vec<_> = known.keys().copied().filter(|k| k.0 > id.0).collect();
+            moved.sort_by_key(|k| k.0);
+            for key in moved {
+                if let Some(maps) = known.remove(&key) {
+                    known.insert(CharacterId(key.0 - 1), maps);
+                }
+            }
+        }
         Reply { messages: vec![self.list(world.characters, account)], close: false }
     }
 
@@ -239,9 +251,7 @@ impl Session {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
-        if let Err(message) = world.inventories.save() {
-            eprintln!("game-server: {message}");
-        }
+        crate::persist::save(world);
         Reply { messages, close: false }
     }
 
@@ -336,9 +346,7 @@ impl Session {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
-        if let Err(message) = world.inventories.save() {
-            eprintln!("game-server: {message}");
-        }
+        crate::persist::save(world);
         Reply { messages, close: false }
     }
 

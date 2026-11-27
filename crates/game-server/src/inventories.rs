@@ -1,14 +1,12 @@
-//! Items the characters carry (`ESPECIFICACOES/17-personagem.md`, §3): one line per object in `inventarios.txt`, next
-//! to the characters file (outside the repository): `owner:object:model:quantity:position:effects`, numbers in decimal,
-//! the position empty in the bag. The owner is the character's name (the ids of the characters move when one is
-//! deleted). The file is written whole and atomically, as the characters' is. A missing file is an empty list.
+//! Items the characters carry (`ESPECIFICACOES/17-personagem.md`, §3). The owner is the character's name (the ids of the
+//! characters move when one is deleted), or `@<account>` for the bank. The list lives in memory and is written to the
+//! store with the rest of the player state (`persist`, spec 49); the old text form, one line per object,
+//! `owner:object:model:quantity:position:effects`, is still read by `Inventories::parse_text` (the one-time import).
 
-use crate::characters::{write_file, Characters};
+use crate::characters::Characters;
 use crate::items::ItemTable;
 use retro_protocol::inventory::CarriedItem;
-use std::path::{Path, PathBuf};
-
-const HEADER: &str = "# dono:objeto:modelo:quantidade:posicao:efeitos, gerado pelo servidor (ver ESPECIFICACOES/41)\n";
+use store::ItemRow;
 
 /// One object and the character it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +18,6 @@ pub struct Owned {
 #[derive(Debug, Default, Clone)]
 pub struct Inventories {
     objects: Vec<Owned>,
-    /// Where the list is kept; None keeps it in memory only (tests).
-    file: Option<PathBuf>,
 }
 
 /// Reads the lines of the file; a bad one is refused with its number.
@@ -31,7 +27,7 @@ fn parse(text: &str) -> Result<Vec<Owned>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = |what: &str| format!("inventarios.txt line {}: {what}", n + 1);
+        let bad = |what: &str| format!("inventory text line {}: {what}", n + 1);
         let f: Vec<&str> = line.splitn(6, ':').collect();
         if f.len() != 6 {
             return Err(bad("six fields expected"));
@@ -56,14 +52,42 @@ fn parse(text: &str) -> Result<Vec<Owned>, String> {
 }
 
 impl Inventories {
-    /// The list of the file (empty when the file does not exist yet).
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let objects = match std::fs::read_to_string(path) {
-            Ok(text) => parse(&text)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        Ok(Inventories { objects, file: Some(path.to_path_buf()) })
+    /// The list of the old text form (the one-time import).
+    pub fn parse_text(text: &str) -> Result<Self, String> {
+        Ok(Inventories { objects: parse(text)? })
+    }
+
+    /// The list of the store rows.
+    pub fn from_rows(rows: &[ItemRow]) -> Self {
+        let objects = rows
+            .iter()
+            .map(|r| Owned {
+                owner: r.owner.clone(),
+                item: CarriedItem {
+                    id: r.id,
+                    model: r.model,
+                    quantity: r.quantity,
+                    position: r.position,
+                    effects: r.effects.clone(),
+                },
+            })
+            .collect();
+        Inventories { objects }
+    }
+
+    /// The store rows of the list, in order.
+    pub fn rows(&self) -> Vec<ItemRow> {
+        self.objects
+            .iter()
+            .map(|o| ItemRow {
+                owner: o.owner.clone(),
+                id: o.item.id,
+                model: o.item.model,
+                quantity: o.item.quantity,
+                position: o.item.position,
+                effects: o.item.effects.clone(),
+            })
+            .collect()
     }
 
     /// How many objects the list holds, of all the characters.
@@ -169,22 +193,6 @@ impl Inventories {
             None => false,
         }
     }
-
-    /// Writes the list to its file (nothing without one).
-    pub fn save(&self) -> Result<(), String> {
-        let Some(path) = &self.file else {
-            return Ok(());
-        };
-        let mut text = String::from(HEADER);
-        for o in &self.objects {
-            let position = o.item.position.map(|p| p.to_string()).unwrap_or_default();
-            text.push_str(&format!(
-                "{}:{}:{}:{}:{}:{}\n",
-                o.owner, o.item.id, o.item.model, o.item.quantity, position, o.item.effects
-            ));
-        }
-        write_file(path, &text)
-    }
 }
 
 /// One `--give` of the server: an object of `model` and `quantity` for the character called `name`.
@@ -209,16 +217,15 @@ pub fn parse_give(text: &str) -> Result<Give, String> {
     Ok(Give { name: name.to_owned(), model, quantity })
 }
 
-/// What the server starts with: the item table (`items`, none without a path), the inventory file next to the
-/// characters file, and the `--give`s, which are written to that file.
+/// What the server starts with: the item table (`items`, none without a path), and the `--give`s put in `inventories`
+/// (the caller writes them to the store).
 pub fn start(
-    characters_file: &Path,
+    inventories: &mut Inventories,
     characters: &Characters,
-    items: Option<&Path>,
+    items: Option<&std::path::Path>,
     gives: &[String],
-) -> Result<(ItemTable, Inventories), String> {
+) -> Result<ItemTable, String> {
     let table = ItemTable::load(items)?;
-    let mut inventories = Inventories::load(&characters_file.with_file_name("inventarios.txt"))?;
     for text in gives {
         let give = parse_give(text)?;
         let owner = characters
@@ -232,43 +239,29 @@ pub fn start(
         let effects = table.get(give.model).map(|m| m.effects.clone()).unwrap_or_default();
         inventories.add(&owner, give.model, give.quantity, &effects);
     }
-    if !gives.is_empty() {
-        inventories.save()?;
-    }
-    Ok((table, inventories))
+    Ok(table)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("inventories-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("inventarios.txt")
-    }
-
     #[test]
-    fn a_missing_file_is_an_empty_list() {
-        let path = temp("missing");
-        let _ = std::fs::remove_file(&path);
-        let inv = Inventories::load(&path).unwrap();
+    fn a_new_list_is_empty() {
+        let inv = Inventories::default();
         assert!(inv.of("Ana").is_empty());
         assert_eq!(inv.next_id(), 1);
     }
 
     #[test]
-    fn objects_are_saved_and_read_back_with_their_places() {
-        let path = temp("roundtrip");
-        let _ = std::fs::remove_file(&path);
-        let mut inv = Inventories::load(&path).unwrap();
+    fn objects_go_to_the_store_rows_and_come_back_with_their_places() {
+        let mut inv = Inventories::default();
         let hat = inv.give("Ana", 9001, 1, "1f#0#0#0");
         let sword = inv.give("Ana", 9002, 2, "");
         inv.give("Bia", 9001, 1, "");
         assert!(inv.set_position("Ana", hat, Some(6)));
         assert!(!inv.set_position("Bia", hat, Some(6)), "another character's object is not moved");
-        inv.save().unwrap();
-        let again = Inventories::load(&path).unwrap();
+        let again = Inventories::from_rows(&inv.rows());
         let ana = again.of("Ana");
         assert_eq!(ana.len(), 2);
         assert_eq!(

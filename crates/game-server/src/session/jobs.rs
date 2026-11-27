@@ -188,12 +188,7 @@ impl Session {
 
     /// Writes the bag and the characters after a craft took or gave something.
     fn save_craft(&self, world: &mut World) {
-        if let Err(message) = world.inventories.save() {
-            eprintln!("game-server: the inventory file was not written: {message}");
-        }
-        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-            eprintln!("game-server: the character file was not written: {error}");
-        }
+        crate::persist::save(world);
     }
 
     /// `EV` with a workshop open: closes it. Nothing in the bag has changed, since the ingredients only leave it on a craft.
@@ -638,14 +633,9 @@ mod tests {
 
     #[test]
     fn a_job_and_its_experience_are_back_after_a_log_out_and_a_new_start() {
-        let path = std::env::temp_dir().join(format!(
-            "game-server-metiers-{}-{}.txt",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::write(&path, "conta:Bow:2:0:5:-1:-1:-1\n").unwrap();
+        let (characters, store) = crate::persist::testing::stored("conta:Bow:2:0:5:-1:-1:-1\n");
         let (mut realm, mut s, _rx) = woodcutter();
-        realm.characters = Characters::from_file(&path).unwrap();
+        realm.characters = characters;
         realm.gathering.jobs = crate::gather::JobBook::default();
         realm.gathering.jobs.learn(1, 2, 1, 0);
         realm.handle(&mut s, "GA500200;6");
@@ -653,13 +643,13 @@ mod tests {
         let gathered = realm.gathering.jobs.saved(1);
         assert!(gathered[0].1 > 0, "the harvest gives experience to the job");
         disconnect(&mut realm, &mut s);
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, format!("conta:Bow:2:0:5:-1:-1:-1:j2,{}\n", gathered[0].1));
 
-        // a new start reads the file: the job and its experience come back, and the game sends them on entering
-        let mut newer = Realm::new(&text);
+        // a new start reads the store: the job and its experience come back, and the game sends them on entering
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.characters.get(CharacterId(1)).unwrap().jobs, gathered);
+        let mut newer = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         newer.gather = woodcutting_tables();
-        newer.characters = Characters::from_file(&path).unwrap();
+        newer.characters = loaded.characters;
         crate::gather::restore_jobs(&mut newer.gathering.jobs, &newer.gather, newer.characters.all());
         assert_eq!(newer.gathering.jobs.saved(1), gathered);
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -671,7 +661,6 @@ mod tests {
                 if v.iter().any(|p| p.job == 2 && p.level == newer.gathering.jobs.level(1, 2) && p.experience.1 == gathered[0].1 as i64))),
             "the progress of the job is sent on entering"
         );
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

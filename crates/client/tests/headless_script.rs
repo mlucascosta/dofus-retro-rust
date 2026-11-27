@@ -15,6 +15,13 @@ fn sent(srv: &FakeServer, prefix: &str) -> Vec<String> {
     srv.received().into_iter().filter(|l| l.starts_with(&p)).collect()
 }
 
+/// The clock of the shop loops: real milliseconds since `started`. The script sends a request again after two seconds
+/// without an answer, so its pauses must be measured on the same clock as the answer's arrival; a counted clock would
+/// send the request again whenever the machine is slow to answer.
+fn elapsed_ms(started: Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
+
 #[test]
 fn talk_answer_and_fail_with_a_reason() {
     let pack = std::env::temp_dir().join(format!("client-script-{}", std::process::id()));
@@ -538,13 +545,13 @@ fn shop_goal_opens_the_npc_shop_and_buys_one_unit() {
     let mut script = Script::new(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }]);
     script.step_limit_ms = 6000;
 
-    let mut t = 0u64;
-    let end = Instant::now() + Duration::from_secs(20);
+    let started = Instant::now();
+    let end = started + Duration::from_secs(20);
     let mut outcome = Outcome::Running;
     let mut entered = None;
     while outcome == Outcome::Running {
         assert!(Instant::now() < end, "script stuck: {:?}", script.log);
-        t += 16;
+        let t = elapsed_ms(started);
         app.step(t);
         if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
             entered = Some(app.ui.screen);
@@ -579,13 +586,13 @@ fn shop_goal_sells_one_unit_and_closes_the_shop() {
         Script::new(vec![Goal::Shop { npc: 2 }, Goal::Buy { model: 100 }, Goal::Sell { model: 100 }, Goal::Close]);
     script.step_limit_ms = 6000;
 
-    let mut t = 0u64;
-    let end = Instant::now() + Duration::from_secs(20);
+    let started = Instant::now();
+    let end = started + Duration::from_secs(20);
     let mut outcome = Outcome::Running;
     let mut entered = None;
     while outcome == Outcome::Running {
         assert!(Instant::now() < end, "script stuck: {:?}", script.log);
-        t += 16;
+        let t = elapsed_ms(started);
         app.step(t);
         if entered != Some(app.ui.screen) && app.ui.screen != Screen::Game {
             entered = Some(app.ui.screen);

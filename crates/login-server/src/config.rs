@@ -1,4 +1,5 @@
-//! Accounts and servers, read from text. Nothing here touches the disk except [`Accounts::from_file`].
+//! Accounts and servers. The accounts come from the store (`Accounts::from_store`, spec 49) or from text
+//! (`Accounts::parse`, tests and the one-time import).
 
 use retro_protocol::ids::ServerId;
 
@@ -36,9 +37,20 @@ impl Accounts {
         Ok(Accounts(out))
     }
 
-    pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(&text)
+    /// The accounts the store holds.
+    pub fn from_store(store: &store::Store) -> Result<Self, String> {
+        let accounts = store.load()?.accounts;
+        Ok(Accounts(
+            accounts
+                .into_iter()
+                .map(|a| Account { name: a.name, password: a.password, nickname: a.nickname })
+                .collect(),
+        ))
+    }
+
+    /// Every account, in name order when it comes from the store.
+    pub fn all(&self) -> &[Account] {
+        &self.0
     }
 
     pub fn get(&self, name: &str) -> Option<&Account> {

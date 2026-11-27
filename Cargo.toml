@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/retro-protocol", "crates/retro-data", "crates/retro-game", "crates/headless-client", "crates/server-common", "crates/login-server", "crates/game-server", "crates/server", "crates/converter", "crates/importer", "crates/client"]
+members = ["crates/retro-protocol", "crates/retro-data", "crates/retro-game", "crates/headless-client", "crates/server-common", "crates/store", "crates/login-server", "crates/game-server", "crates/server", "crates/converter", "crates/importer", "crates/client"]
 
 [workspace.package]
 version = "0.1.0"

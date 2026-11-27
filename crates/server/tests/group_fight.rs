@@ -22,6 +22,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use store::Store;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PASSWORD: &str = "password";
@@ -31,14 +32,16 @@ const SPELL: u32 = 9100;
 const ROUNDS: usize = 20;
 
 /// Starts the game server (the group, the spell and the levels of `dir`) and the login that offers it. Returns the login
-/// address, the cell of the group and the grid of the map.
-fn start(dir: &Path, map: u32, cell: i32) -> (String, i32, Grid) {
+/// address, the cell of the group, the grid of the map and the store the characters are written to.
+fn start(dir: &Path, map: u32, cell: i32) -> (String, i32, Grid, Arc<Store>) {
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
     let pack = dir.join("pack");
     let characters = dir.join("characters.txt");
-    let mut game = GameShared::new(ServerId(601), Characters::from_file(&characters).unwrap(), tickets.clone());
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let characters = Characters::parse(&std::fs::read_to_string(&characters).unwrap()).unwrap().attach(store.clone());
+    let mut game = GameShared::new(ServerId(601), characters, tickets.clone());
     game.maps = maps::load(Some(&pack), None, (map, cell)).unwrap();
     game.start = (map, cell);
     game.levels = Levels::load(Some(dir)).unwrap();
@@ -55,12 +58,12 @@ fn start(dir: &Path, map: u32, cell: i32) -> (String, i32, Grid) {
     let login_address = login_listener.local_addr().unwrap().to_string();
     let config = Config {
         version: CLIENT_VERSION.into(),
-        accounts: Accounts::from_file(&dir.join("accounts.txt")).unwrap(),
+        accounts: Accounts::parse(&std::fs::read_to_string(dir.join("accounts.txt")).unwrap()).unwrap(),
         servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets));
     std::thread::spawn(move || login_server::serve(login_listener, login));
-    (login_address, group, grid)
+    (login_address, group, grid, store)
 }
 
 /// A new login of `account`, then the game connection up to the character list.
@@ -185,7 +188,7 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
     let synth = synthetic::maps().remove(0);
     let map = synth.plain.id;
     let dir = setup("win", map, synth.input);
-    let (login_address, group, grid) = start(&dir, map, synth.input);
+    let (login_address, group, grid, store) = start(&dir, map, synth.input);
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
     let bow = id_of(&list, "Bow");
@@ -265,13 +268,12 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
         expect(game, "GDK", |m| matches!(m, S::MapComplete));
     }
 
-    // the character file keeps the experience and kamas of each (both started at zero)
-    let text = std::fs::read_to_string(dir.join("characters.txt")).unwrap();
+    // the store keeps the experience and kamas of each (both started at zero)
+    let kept = store.load().unwrap().players.characters;
     for (name, (xp, kamas)) in [("Bow", won("Bow")), ("Breeze", won("Breeze"))] {
-        let line = text.lines().find(|l| l.split(':').nth(1) == Some(name)).expect("the line");
-        let fields: Vec<&str> = line.split(':').collect();
-        assert_eq!(fields[10], xp.to_string(), "{name}'s experience in the file: {line}");
-        assert_eq!(fields[11], kamas.to_string(), "{name}'s kamas in the file: {line}");
+        let row = kept.iter().find(|c| c.name == name).expect("the row");
+        assert_eq!(row.xp, Some(xp as u64), "{name}'s experience in the store: {row:?}");
+        assert_eq!(row.kamas, kamas as u64, "{name}'s kamas in the store: {row:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -281,7 +283,7 @@ fn a_join_after_the_start_of_the_fight_is_refused() {
     let synth = synthetic::maps().remove(0);
     let map = synth.plain.id;
     let dir = setup("refused", map, synth.input);
-    let (login_address, group, grid) = start(&dir, map, synth.input);
+    let (login_address, group, grid, _store) = start(&dir, map, synth.input);
 
     let (mut alfa, list) = open_game(&login_address, "alfa");
     let bow = id_of(&list, "Bow");

@@ -1,18 +1,20 @@
-//! Characters of the game server, read from text: one line per character,
+//! Characters of the game server. The player state lives in the store (`ESPECIFICACOES/49-gravacao.md`); the text below is
+//! the old file form, still read by `Characters::parse` (tests and the one-time import): one line per character,
 //! `account:name:breed:gender:level:color1:color2:color3`, optionally followed by `:map:cell` (where the character
 //! stands; without it the server's start place) and then `:xp:kamas:life` (experience, kamas and life left after the last
 //! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n), and then the energy (spec 41
 //! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Last, once the character has a job,
-//! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1). The file stays outside the repository.
+//! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1), and the numbers of the store rows.
 
 use crate::energy::{self, MAX_ENERGY};
 use crate::experience::{Levels, MAX_LEVEL};
-use crate::gather::JobBook;
+use crate::persist::StoreHandle;
 use crate::session::Places;
 use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
 use retro_protocol::server::CreationRefusal;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use store::{CharacterRow, Store};
 
 /// Most characters one account keeps.
 pub const MAX_PER_ACCOUNT: usize = 5;
@@ -44,15 +46,6 @@ fn valid_name(name: &str) -> bool {
     !BANNED_IN_NAMES.iter().any(|word| lower.contains(word))
 }
 
-/// Writes `text` over `path` through a temporary file next to it, so a reader sees the old file or the new one.
-pub(crate) fn write_file(path: &Path, text: &str) -> Result<(), String> {
-    let mut temporary = path.to_path_buf().into_os_string();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, text).map_err(|e| format!("{}: {e}", temporary.display()))?;
-    std::fs::rename(&temporary, path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Character {
     pub id: CharacterId,
@@ -82,15 +75,8 @@ pub struct Character {
     pub jobs: Vec<(u32, u64)>,
 }
 
-/// The file the characters were read from, with its text: the places are written back into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Source {
-    path: PathBuf,
-    text: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Characters(Vec<Character>, Option<Source>);
+pub struct Characters(Vec<Character>, StoreHandle);
 
 impl Characters {
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -179,7 +165,7 @@ impl Characters {
                 jobs,
             });
         }
-        Ok(Characters(out, None))
+        Ok(Characters(out, StoreHandle::default()))
     }
 
     /// Every character, in the order of the file.
@@ -187,11 +173,39 @@ impl Characters {
         self.0.iter()
     }
 
-    pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut characters = Self::parse(&text)?;
-        characters.1 = Some(Source { path: path.to_owned(), text });
-        Ok(characters)
+    /// The characters of the store rows (`jobs` by character number), written back to `store` from now on.
+    pub fn from_rows(store: Arc<Store>, rows: &[CharacterRow], jobs: &[(u64, Vec<(u32, u64)>)]) -> Self {
+        let characters = rows
+            .iter()
+            .map(|row| Character {
+                id: CharacterId(row.number as i64),
+                account: row.account.clone(),
+                name: row.name.clone(),
+                breed: BreedId(row.breed),
+                gender: row.gender,
+                level: row.level,
+                colors: row.colors.map(|c| if c < 0 { Color::NONE } else { Color(Some(c as u32)) }),
+                place: row.place,
+                life: row.life.filter(|life| *life >= 0),
+                xp: row.xp,
+                kamas: row.kamas,
+                energy: row.energy,
+                save_point: row.save_point,
+                jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
+            })
+            .collect();
+        Characters(characters, StoreHandle::new(store))
+    }
+
+    /// Writes to `store` from now on (the characters given as text have none).
+    pub fn attach(mut self, store: Arc<Store>) -> Self {
+        self.1 = StoreHandle::new(store);
+        self
+    }
+
+    /// The store the characters are written to, if any.
+    pub fn store(&self) -> Option<&Arc<Store>> {
+        self.1.get()
     }
 
     /// The save point of a character (spec 41 §22): its own, else `start` (the place of the start of the server).
@@ -224,63 +238,14 @@ impl Characters {
         Some(energy)
     }
 
-    /// Writes the characters back into the file they were read from: the other lines and their order stay. Each line
-    /// of a character is written from its values (level included) with its place (from `stored`, else its line) and,
-    /// once it has experience, `:xp:kamas:life`. A temporary file next to it is renamed over it, so a reader sees the
-    /// old file or the new one. The jobs of each character come from `jobs` (spec 45 §17). Nothing is written for
-    /// characters that were not read from a file.
-    pub fn save_places(&self, stored: &Places, jobs: &JobBook) -> Result<(), String> {
-        let Some(source) = &self.1 else {
-            return Ok(());
-        };
+    /// The store rows of the characters (spec 49 §3): the place is the one in `stored`, else the character's own.
+    /// Experience, kamas, life, energy and the save point are always written.
+    pub fn rows(&self, stored: &Places) -> Vec<CharacterRow> {
         let stored = stored.lock().unwrap_or_else(|p| p.into_inner());
-        let mut out = String::with_capacity(source.text.len() + 32);
-        let mut index = 0;
-        for line in source.text.lines() {
-            let trimmed = line.trim();
-            let fields: Vec<&str> = trimmed.split(':').collect();
-            let character = match self.0.get(index) {
-                Some(character) if !trimmed.is_empty() && !trimmed.starts_with('#') && fields.len() >= 8 => character,
-                _ => {
-                    out.push_str(line);
-                    out.push('\n');
-                    continue;
-                }
-            };
-            index += 1;
-            out.push_str(&format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}",
-                character.account,
-                character.name,
-                character.breed.0,
-                character.gender,
-                character.level,
-                character.colors[0].decimal(),
-                character.colors[1].decimal(),
-                character.colors[2].decimal()
-            ));
-            if let Some((map, cell)) = stored.get(&character.id).copied().or(character.place) {
-                out.push_str(&format!(":{map}:{cell}"));
-                // the energy goes with the experience: a fight that changes it always gives experience first
-                if let Some(xp) = character.xp {
-                    let life = character.life.unwrap_or(-1);
-                    out.push_str(&format!(":{xp}:{}:{life}:{}", character.kamas, character.energy));
-                    if let Some((save_map, save_cell)) = character.save_point {
-                        out.push_str(&format!(":{save_map}:{save_cell}"));
-                    }
-                }
-            }
-            let known = jobs.saved(character.id.0);
-            if !known.is_empty() {
-                let pairs: Vec<String> = known.iter().map(|(job, xp)| format!("{job},{xp}")).collect();
-                out.push_str(&format!(":j{}", pairs.join(";")));
-            }
-            out.push('\n');
-        }
-        write_file(&source.path, &out)
+        self.0.iter().map(|c| row_of(c, stored.get(&c.id).copied().or(c.place))).collect()
     }
 
-    /// Adds a character of level 1 to `account` (its line to the file, when there is one). Refusals: name used on
+    /// Adds a character of level 1 to `account` (its row to the store, when there is one). Refusals: name used on
     /// the server, in any account (`NameTaken`); name or class not valid, or an account without a name (`Failed`);
     /// `MAX_PER_ACCOUNT` characters already (`AccountFull`). Returns the new id (the last line).
     pub fn create(
@@ -301,25 +266,7 @@ impl Characters {
             return Err(CreationRefusal::AccountFull);
         }
         let id = CharacterId(self.0.len() as i64 + 1);
-        let line = format!(
-            "{account}:{name}:{}:{}:1:{}:{}:{}",
-            breed.0,
-            gender.number(),
-            colors[0].decimal(),
-            colors[1].decimal(),
-            colors[2].decimal()
-        );
-        let text = self.1.as_ref().map(|source| {
-            let mut text = source.text.clone();
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(&line);
-            text.push('\n');
-            text
-        });
-        let mut characters = self.0.clone();
-        characters.push(Character {
+        let character = Character {
             id,
             account: account.into(),
             name: name.into(),
@@ -334,17 +281,20 @@ impl Characters {
             energy: MAX_ENERGY,
             save_point: None,
             jobs: Vec::new(),
-        });
-        self.commit(text, characters).map_err(|error| {
-            eprintln!("game-server: the character file was not written: {error}");
-            CreationRefusal::Failed
-        })?;
+        };
+        if let Some(store) = self.1.get() {
+            store.put_character(&row_of(&character, None)).map_err(|error| {
+                eprintln!("game-server: the character was not written: {error}");
+                CreationRefusal::Failed
+            })?;
+        }
+        self.0.push(character);
         Ok(id)
     }
 
-    /// Deletes a character of `account`: its line leaves the file, and the characters after it take the id one less
-    /// (ids are line numbers). Their places in `places` move the same way. Refused (false) when the character is not
-    /// of the account, is level `SECRET_ANSWER_LEVEL` or more, or the file cannot be written.
+    /// Deletes a character of `account`: its row leaves the store, and the characters after it take the id one less
+    /// (ids are the places in the list). Their places in `places` move the same way. Refused (false) when the character is not
+    /// of the account, is level `SECRET_ANSWER_LEVEL` or more, or the store cannot be written.
     pub fn delete(&mut self, account: &str, id: CharacterId, places: &Places) -> bool {
         let Some(level) = self.get(id).filter(|c| c.account == account).map(|c| c.level) else {
             return false;
@@ -352,24 +302,13 @@ impl Characters {
         if level >= SECRET_ANSWER_LEVEL {
             return false;
         }
-        let index = (id.0 - 1) as usize;
-        let text = self.1.as_ref().map(|source| {
-            let mut out = String::with_capacity(source.text.len());
-            let mut seen = 0;
-            for line in source.text.lines() {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                    seen += 1;
-                    if seen - 1 == index {
-                        continue;
-                    }
-                }
-                out.push_str(line);
-                out.push('\n');
+        if let Some(store) = self.1.get() {
+            if let Err(error) = store.delete_character(id.0 as u64) {
+                eprintln!("game-server: the character was not deleted: {error}");
+                return false;
             }
-            out
-        });
-        let characters = self
+        }
+        self.0 = self
             .0
             .iter()
             .filter(|c| c.id != id)
@@ -381,10 +320,6 @@ impl Characters {
                 c
             })
             .collect();
-        if let Err(error) = self.commit(text, characters) {
-            eprintln!("game-server: the character file was not written: {error}");
-            return false;
-        }
         let mut stored = places.lock().unwrap_or_else(|p| p.into_inner());
         let moved: Vec<_> = stored
             .drain()
@@ -393,19 +328,6 @@ impl Characters {
             .collect();
         stored.extend(moved);
         true
-    }
-
-    /// Puts `characters` and the new file text in place. The file is written first, so a failed write leaves both as
-    /// they were. Without a file (characters given as text) only the list changes.
-    fn commit(&mut self, text: Option<String>, characters: Vec<Character>) -> Result<(), String> {
-        if let (Some(source), Some(text)) = (&self.1, &text) {
-            write_file(&source.path, text)?;
-        }
-        if let (Some(source), Some(text)) = (&mut self.1, text) {
-            source.text = text;
-        }
-        self.0 = characters;
-        Ok(())
     }
 
     /// The characters of one account, in file order.
@@ -449,6 +371,24 @@ impl Characters {
     }
 }
 
+fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
+    CharacterRow {
+        number: c.id.0 as u64,
+        account: c.account.clone(),
+        name: c.name.clone(),
+        breed: c.breed.0,
+        gender: c.gender,
+        level: c.level,
+        colors: c.colors.map(|color| color.0.map_or(-1, |v| v as i32)),
+        place,
+        xp: c.xp,
+        kamas: c.kamas,
+        life: c.life,
+        energy: c.energy,
+        save_point: c.save_point,
+    }
+}
+
 /// The jobs of a line, without its `j`: `job,experience` pairs separated by `;`. None when one pair is not two numbers.
 fn jobs_of(text: &str) -> Option<Vec<(u32, u64)>> {
     text.split(';')
@@ -469,7 +409,12 @@ fn color(text: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bank::BankKamas;
     use crate::energy;
+    use crate::gather::JobBook;
+    use crate::inventories::Inventories;
+    use crate::persist::testing::{reload, stored};
+    use crate::zaaps::KnownZaaps;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -491,22 +436,32 @@ mod tests {
         assert_eq!(c.get(CharacterId(2)).unwrap().place, Some((1001, 300)));
     }
 
+    /// Writes the characters the way an action does (one transaction) and reads them back from the store.
+    fn save_and_reload(c: &Characters, places: &Places, jobs: &JobBook) -> Characters {
+        let none = (&Inventories::default(), &BankKamas::default(), &KnownZaaps::default());
+        crate::persist::save_parts(c, places, jobs, none.0, none.1, none.2).unwrap();
+        crate::persist::load(c.store().unwrap().clone()).unwrap().characters
+    }
+
     #[test]
-    fn saved_places_keep_the_other_lines_and_their_order() {
-        let path = std::env::temp_dir().join(format!("game-server-lugares-{}.txt", std::process::id()));
-        let text = "# topo\nconta:Bow:2:0:5:-1:-1:-1\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n";
-        std::fs::write(&path, text).unwrap();
-        let characters = Characters::from_file(&path).unwrap();
-        let stored: Places = Mutex::new(HashMap::from([(CharacterId(1), (1002, 45))]));
-        characters.save_places(&stored, &JobBook::default()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "# topo\nconta:Bow:2:0:5:-1:-1:-1:1002:45\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n"
-        );
-        assert!(!path.with_extension("txt.tmp").exists());
-        std::fs::remove_file(&path).unwrap();
-        // without a file nothing is written
-        Characters::parse(text).unwrap().save_places(&stored, &JobBook::default()).unwrap();
+    fn saved_places_go_to_the_store_and_the_other_characters_stay() {
+        let (characters, store) = stored("# topo\nconta:Bow:2:0:5:-1:-1:-1\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n");
+        let places: Places = Mutex::new(HashMap::from([(CharacterId(1), (1002, 45))]));
+        let again = save_and_reload(&characters, &places, &JobBook::default());
+        assert_eq!(again.get(CharacterId(1)).unwrap().place, Some((1002, 45)));
+        assert_eq!(again.get(CharacterId(2)).unwrap().place, Some((1001, 300)));
+        assert_eq!(reload(&store).characters.all().count(), 2);
+        // without a store nothing is written
+        let loose = Characters::parse("conta:Bow:2:0:5:-1:-1:-1\n").unwrap();
+        crate::persist::save_parts(
+            &loose,
+            &places,
+            &JobBook::default(),
+            &Inventories::default(),
+            &BankKamas::default(),
+            &KnownZaaps::default(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -544,20 +499,20 @@ mod tests {
 
     #[test]
     fn a_fight_saves_level_experience_kamas_and_life_and_old_lines_stay_readable() {
-        let path = path_for("progress");
-        std::fs::write(&path, "# c\nconta:Bow:2:0:1:1:2:-1\nconta:Bolt:2:0:1:1:2:-1:4:5\n").unwrap();
-        let mut c = Characters::from_file(&path).unwrap();
+        let (mut c, _store) = stored("# c\nconta:Bow:2:0:1:1:2:-1\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
         let levels = Levels::parse("1:0\n2:100\n3:600\n").unwrap();
         assert_eq!(c.progress(CharacterId(1), 40, 700, 25, &levels), Some((1, 3)));
         let places = Places::default();
         places.lock().unwrap().insert(CharacterId(1), (1001, 200));
-        c.save_places(&places, &JobBook::default()).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, "# c\nconta:Bow:2:0:3:1:2:-1:1001:200:700:25:40:10000\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
-        let again = Characters::from_file(&path).unwrap();
+        let again = save_and_reload(&c, &places, &JobBook::default());
         let bow = again.get(CharacterId(1)).unwrap();
-        assert_eq!((bow.level, bow.xp, bow.kamas, bow.life), (3, Some(700), 25, Some(40)));
-        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            (bow.level, bow.xp, bow.kamas, bow.life, bow.place),
+            (3, Some(700), 25, Some(40), Some((1001, 200)))
+        );
+        assert_eq!(bow.energy, energy::MAX_ENERGY);
+        let bolt = again.get(CharacterId(2)).unwrap();
+        assert_eq!((bolt.level, bolt.place, bolt.xp), (1, Some((4, 5)), None), "the other character is as it was");
     }
 
     #[test]
@@ -573,16 +528,11 @@ mod tests {
 
     #[test]
     fn a_fight_saves_the_energy_and_a_new_character_starts_full() {
-        let path = path_for("energy");
-        std::fs::write(&path, "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000\n").unwrap();
-        let mut c = Characters::from_file(&path).unwrap();
+        let (mut c, _store) = stored("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000\n");
         assert_eq!(c.set_energy(CharacterId(1), 3950), Some(3950));
         assert_eq!(c.set_energy(CharacterId(9), 1), None);
-        c.save_places(&Places::default(), &JobBook::default()).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:3950\n");
-        let again = Characters::from_file(&path).unwrap();
+        let again = save_and_reload(&c, &Places::default(), &JobBook::default());
         assert_eq!(again.get(CharacterId(1)).unwrap().energy, 3950);
-        let _ = std::fs::remove_file(&path);
         let mut created = Characters::parse("conta:Bow:2:0:5:1:2:-1\n").unwrap();
         let id = created.create("conta", "Bolt", BreedId(2), Gender::Male, [Color::NONE; 3]).unwrap();
         assert_eq!(created.get(id).unwrap().energy, energy::MAX_ENERGY);
@@ -590,38 +540,25 @@ mod tests {
 
     #[test]
     fn a_life_set_after_the_phoenix_is_kept_and_read_back() {
-        let path = path_for("life_set");
-        std::fs::write(&path, "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:0\n").unwrap();
-        let mut c = Characters::from_file(&path).unwrap();
+        let (mut c, _store) = stored("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:0\n");
         assert_eq!(c.set_life(CharacterId(1), 1), Some(1));
         assert_eq!(c.set_life(CharacterId(9), 1), None);
-        c.save_places(&Places::default(), &JobBook::default()).unwrap();
-        assert_eq!(Characters::from_file(&path).unwrap().get(CharacterId(1)).unwrap().life, Some(1));
-        let _ = std::fs::remove_file(&path);
+        let again = save_and_reload(&c, &Places::default(), &JobBook::default());
+        assert_eq!(again.get(CharacterId(1)).unwrap().life, Some(1));
     }
 
     #[test]
     fn the_save_point_is_the_sixteenth_field_and_an_old_line_takes_the_start() {
-        let path = path_for("save_point");
-        std::fs::write(
-            &path,
-            "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002:77\nconta:Ash:2:0:5:1:2:-1:7:9:120:33:-1:4000\n",
-        )
-        .unwrap();
-        let mut c = Characters::from_file(&path).unwrap();
+        let (mut c, _store) =
+            stored("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002:77\nconta:Ash:2:0:5:1:2:-1:7:9:120:33:-1:4000\n");
         assert_eq!(c.get(CharacterId(1)).unwrap().save_point, Some((1002, 77)));
         assert_eq!(c.save_point_or(CharacterId(2), (1001, 300)), Some((1001, 300)), "an old line has no save point");
         assert_eq!(c.save_point_or(CharacterId(1), (1001, 300)), Some((1002, 77)));
         assert_eq!(c.save_point_or(CharacterId(9), (1001, 300)), None);
         assert_eq!(c.set_save_point(CharacterId(2), (1003, 5)), Some((1003, 5)));
-        c.save_places(&Places::default(), &JobBook::default()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002:77\nconta:Ash:2:0:5:1:2:-1:7:9:120:33:-1:4000:1003:5\n"
-        );
-        let again = Characters::from_file(&path).unwrap();
+        let again = save_and_reload(&c, &Places::default(), &JobBook::default());
+        assert_eq!(again.get(CharacterId(1)).unwrap().save_point, Some((1002, 77)));
         assert_eq!(again.get(CharacterId(2)).unwrap().save_point, Some((1003, 5)));
-        let _ = std::fs::remove_file(&path);
         assert!(
             Characters::parse("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002\n").is_err(),
             "a save point has two fields"
@@ -653,48 +590,37 @@ mod tests {
 
     #[test]
     fn saved_jobs_come_back_with_their_experience_and_the_places_of_the_jobs() {
-        let path = path_for("jobs");
-        std::fs::write(&path, "conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n").unwrap();
+        let (c, _store) = stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n");
         let mut book = JobBook::default();
         book.learn(1, 13, 1, 0);
         book.learn(1, 2, 1, 0);
         book.learn(1, 43, 1, 0);
         book.restore(&crate::jobs::GatherTable::default(), 1, &[(13, 40), (2, 7), (43, 0)]);
-        let c = Characters::from_file(&path).unwrap();
-        c.save_places(&Places::default(), &book).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let again = save_and_reload(&c, &Places::default(), &book);
         assert_eq!(
-            text, "conta:Bow:2:0:5:-1:-1:-1:j13,40;2,7;43,0\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n",
-            "the jobs are written in the order of their places: 13 takes the first common place"
+            again.get(CharacterId(1)).unwrap().jobs,
+            vec![(13, 40), (2, 7), (43, 0)],
+            "the jobs are kept in the order of their places: 13 takes the first common place"
         );
-        let again = Characters::from_file(&path).unwrap();
-        assert_eq!(again.get(CharacterId(1)).unwrap().jobs, vec![(13, 40), (2, 7), (43, 0)]);
         assert!(again.get(CharacterId(2)).unwrap().jobs.is_empty());
-        std::fs::remove_file(&path).unwrap();
-    }
-
-    fn path_for(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("game-server-{tag}-{}.txt", std::process::id()))
     }
 
     const ORIGINAL: &str = "# topo\nacct1:Bow:2:0:5:-1:-1:-1\n\nacct2:Breeze:4:1:1:255:-1:-1:1001:300\n";
     const NO_COLORS: [Color; 3] = [Color::NONE; 3];
 
     #[test]
-    fn created_character_is_appended_and_the_other_lines_stay() {
-        let path = path_for("criar");
-        std::fs::write(&path, ORIGINAL).unwrap();
-        let mut characters = Characters::from_file(&path).unwrap();
+    fn created_character_is_appended_and_the_other_rows_stay() {
+        let (mut characters, store) = stored(ORIGINAL);
         let colors = [Color(Some(255)), Color::NONE, Color(Some(10))];
         let id = characters.create("acct1", "Tester", BreedId(3), Gender::Female, colors).unwrap();
         assert_eq!(id, CharacterId(3));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{ORIGINAL}acct1:Tester:3:1:1:255:-1:10\n"));
-        assert!(!path.with_extension("txt.tmp").exists());
-        // the file reads back the same, and the next save keeps the new line
-        let reread = Characters::from_file(&path).unwrap();
+        // the store reads back the same, and the other characters are as they were
+        let reread = reload(&store).characters;
         assert_eq!(reread.get(id).unwrap().name, "Tester");
+        assert_eq!((reread.get(id).unwrap().breed, reread.get(id).unwrap().gender), (BreedId(3), 1));
+        assert_eq!(reread.get(id).unwrap().colors, colors);
         assert_eq!(reread.of_account("acct1").count(), 2);
-        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reread.get(CharacterId(2)).unwrap().place, Some((1001, 300)));
     }
 
     #[test]
@@ -721,18 +647,17 @@ mod tests {
     }
 
     #[test]
-    fn deleted_line_leaves_the_file_and_later_ids_move_back_with_their_places() {
-        let path = path_for("apagar");
-        std::fs::write(&path, ORIGINAL).unwrap();
-        let mut characters = Characters::from_file(&path).unwrap();
+    fn deleted_row_leaves_the_store_and_later_ids_move_back_with_their_places() {
+        let (mut characters, store) = stored(ORIGINAL);
         let places: Places = Mutex::new(HashMap::from([(CharacterId(2), (1002, 7))]));
         assert!(characters.delete("acct1", CharacterId(1), &places));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# topo\n\nacct2:Breeze:4:1:1:255:-1:-1:1001:300\n");
+        let reread = reload(&store).characters;
+        assert_eq!(reread.all().count(), 1);
+        assert_eq!(reread.get(CharacterId(1)).unwrap().name, "Breeze");
         assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Breeze");
         assert_eq!(characters.get(CharacterId(2)), None);
         assert_eq!(places.lock().unwrap().get(&CharacterId(1)), Some(&(1002, 7)));
         assert_eq!(places.lock().unwrap().len(), 1);
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

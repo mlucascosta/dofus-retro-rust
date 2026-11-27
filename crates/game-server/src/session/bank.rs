@@ -14,12 +14,6 @@ struct Who {
     vault: String,
 }
 
-fn bank_error(result: Result<(), String>) {
-    if let Err(message) = result {
-        eprintln!("game-server: {message}");
-    }
-}
-
 impl Session {
     fn who(&self, world: &World) -> Option<Who> {
         let id = self.selected?;
@@ -27,11 +21,9 @@ impl Session {
         Some(Who { id, bag: c.name.clone(), account: c.account.clone(), vault: bank_owner(&c.account) })
     }
 
-    /// Writes the objects, the characters and the kamas of the banks; a write that fails is printed, the answer stays.
+    /// Writes the objects, the characters and the kamas of the banks in one transaction; a write that fails is printed, the answer stays.
     fn bank_save(&self, world: &World) {
-        bank_error(world.inventories.save());
-        bank_error(world.characters.save_places(world.places, &world.gathering.jobs));
-        bank_error(world.banks.lock().unwrap_or_else(|p| p.into_inner()).save());
+        crate::persist::save(world);
     }
 
     /// The sheet of the character (`As`) after its kamas changed.

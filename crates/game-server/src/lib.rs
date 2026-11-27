@@ -26,6 +26,7 @@ pub mod net;
 pub mod npcs;
 pub mod objects;
 pub mod parties;
+pub mod persist;
 pub mod presence;
 pub mod session;
 pub mod sets;

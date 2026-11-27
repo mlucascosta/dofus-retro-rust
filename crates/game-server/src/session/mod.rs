@@ -378,9 +378,7 @@ impl Session {
     /// is its turn, and the others of the fight hear what happened. Nothing outside a fight.
     pub fn disconnected(&mut self, world: &mut World) {
         // the game keeps the character when its connection closes, fight or not (spec 45 §17): its jobs go to the file
-        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
-            eprintln!("game-server: the character file was not written: {error}");
-        }
+        crate::persist::save(world);
         let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
             return;
         };
