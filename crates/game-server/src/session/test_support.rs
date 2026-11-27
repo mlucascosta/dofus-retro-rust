@@ -1,6 +1,7 @@
 //! Helpers shared by the tests of the session modules.
 
 use crate::session::*;
+use crate::zaaps::{KnownZaaps, Zaaps};
 use retro_game::pathfinding::{compress, find_path, PathOptions};
 use retro_game::synthetic;
 use retro_protocol::ids::{BreedId, Color, Gender};
@@ -31,6 +32,9 @@ pub(super) struct Realm {
     pub(super) gathering: Gathering,
     pub(super) gather: GatherTable,
     pub(super) recipes: Recipes,
+    pub(super) zaaps: Zaaps,
+    pub(super) known_zaaps: KnownZaaps,
+    pub(super) banks: crate::bank::Banks,
     pub(super) clock_ms: u64,
 }
 
@@ -57,6 +61,9 @@ impl Realm {
             gathering: Gathering::default(),
             gather: GatherTable::default(),
             recipes: Recipes::default(),
+            zaaps: Zaaps::default(),
+            known_zaaps: KnownZaaps::default(),
+            banks: Default::default(),
             clock_ms: 0,
             now: 0,
         }
@@ -82,6 +89,9 @@ impl Realm {
             gathering: &mut self.gathering,
             gather: &self.gather,
             recipes: &self.recipes,
+            zaaps: &self.zaaps,
+            known_zaaps: &self.known_zaaps,
+            banks: &self.banks,
             clock_ms: self.clock_ms,
         };
         s.handle(line, &mut world, &mut self.store)
@@ -241,6 +251,9 @@ pub(super) fn world_of(realm: &mut Realm) -> World<'_> {
         gathering: &mut realm.gathering,
         gather: &realm.gather,
         recipes: &realm.recipes,
+        zaaps: &realm.zaaps,
+        known_zaaps: &realm.known_zaaps,
+        banks: &realm.banks,
         clock_ms: realm.clock_ms,
     }
 }

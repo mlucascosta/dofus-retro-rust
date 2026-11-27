@@ -97,7 +97,7 @@ impl Session {
         };
         let mut messages = vec![ServerMessage::ItemsAdded(vec![item])];
         if let Some(c) = world.characters.get(id) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
         messages.push(ServerMessage::BuyAccepted);
@@ -142,7 +142,7 @@ impl Session {
             c.kamas = c.kamas.saturating_add(unit * u64::from(sold));
         }
         if let Some(c) = world.characters.get(id) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
         messages.push(ServerMessage::SellAccepted);

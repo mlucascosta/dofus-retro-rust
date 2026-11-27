@@ -83,7 +83,8 @@ Um conjunto tem número, lista de modelos e uma lista de bônus. O bônus é um 
 para 3, e assim por diante; com 1 peça o bônus é vazio; mais peças que grupos dá bônus vazio. O jogo conta as peças do
 conjunto vestidas e soma o bônus uma vez por conjunto, junto com as características dos objetos: entra na ficha (`As`),
 nos pods (força) e nas lutas. Posições 35 a 48 não contam para a característica, mas contam na contagem de peças.
-A informação `OS` (janela do conjunto) é pendência.
+O servidor lê `conjuntos.txt` ao lado da tabela de itens; a conta é feita ao montar a ficha, então vale em todo lugar
+que a ficha e as lutas usam. A informação `OS` (janela do conjunto) é pendência.
 
 ## 5. Dados
 

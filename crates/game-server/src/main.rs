@@ -189,6 +189,13 @@ fn main() {
     println!("game-server: {} item models, {} objects in the inventory file", items.len(), inventories.len());
     shared.items = items;
     shared.inventories = Mutex::new(inventories);
+    shared.banks = match game_server::bank::BankKamas::load(&game_server::bank::BankKamas::file_of(&args.characters)) {
+        Ok(banks) => Mutex::new(banks),
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    };
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,
         Err(e) => {
@@ -200,6 +207,13 @@ fn main() {
         Ok(recipes) => recipes,
         Err(e) => {
             eprintln!("game-server: --gather (recipes): {e}");
+            std::process::exit(1);
+        }
+    };
+    shared.zaaps = match game_server::zaaps::Zaaps::load(args.gather.as_deref()) {
+        Ok(zaaps) => zaaps,
+        Err(e) => {
+            eprintln!("game-server: --gather (zaaps): {e}");
             std::process::exit(1);
         }
     };

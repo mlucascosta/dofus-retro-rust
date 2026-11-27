@@ -1,11 +1,17 @@
 //! The zaap table (spec 46, section 11; the use of the zaaps is spec 41, section 24): for each map that has a zaap, the
 //! cell of the zaap, the coordinates of the map (they price a trip) and its super area (a list shows only the zaaps of
 //! the same super area). The importer writes `zaaps.txt`; the server reads it at start.
-use std::collections::BTreeMap;
+use retro_protocol::ids::CharacterId;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// The file of the zaaps, in the folder of the gathering tables (spec 46 §11.1).
 pub const ZAAPS_FILE: &str = "zaaps.txt";
+
+/// The zaaps each character has learned, by character, in the order it learned them (the list shows them in that
+/// order). Kept in memory: the character file does not keep them yet (spec 41, section 24, pending 1).
+pub type KnownZaaps = Mutex<HashMap<CharacterId, Vec<u32>>>;
 
 /// One zaap: the cell where the character arrives on the map, the coordinates of the map, and its super area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

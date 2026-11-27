@@ -52,3 +52,42 @@ Com o pacote real o banco é desenhado pelo molde `UI_Storage` (o painel de rese
   quantidade.
 - Quantidade livre; baús de casa e de guilda (mesma família de mensagens, outros tipos de troca).
 - Provado contra o servidor falso (um banqueiro cujo diálogo abre o cofre); contra o servidor real, não.
+
+## 4. Servidor (porte S12)
+
+Regras do jogo que o servidor segue. O banco é da conta: os kamas ficam em `banco.txt`, ao lado do arquivo de
+personagens (`conta:kamas`, uma linha por conta com kamas), e os itens ficam no arquivo de inventários, em nome de um
+dono especial `@<conta>` (nenhum personagem tem esse nome; os números de objeto continuam únicos no mundo). Tudo é
+gravado a cada mudança e lido na partida do servidor; um arquivo ausente é um banco vazio.
+
+### 4.1 Abrir
+
+- Só o banqueiro abre: os modelos de NPC 100, 520, 522, 691 e 692. A resposta 259 da pergunta do banqueiro abre o
+  cofre. A primeira pergunta do banqueiro leva o preço como único parâmetro (quando a tabela de diálogos não traz um).
+- O preço é o número de itens diferentes (linhas) que o banco guarda, um kama por linha; banco vazio abre de graça.
+- Ordem: `DV` (o diálogo fecha), depois o desconto, depois `ECK5` e `EL` com o conteúdo. O desconto: se o personagem tem
+  o preço, sai da bolsa (`As`, `Im020;<preço>`); senão, se o banco tem os kamas, sai do banco (sem mensagem); senão, se
+  bolsa mais banco cobrem, a bolsa zera, o banco fica com o resto (`As`, `Im020;<kamas que a bolsa tinha>`); senão
+  `M110|<preço>` e o banco não abre.
+- Não abre em luta, em loja, em troca ou em oficina; um banco já aberto também recusa (sem resposta).
+
+### 4.2 Guardar e retirar
+
+- `EMG<n>`: positivo guarda, negativo retira; zero não faz nada; o valor é cortado no que há na bolsa (ou no banco).
+  Resposta: `As` e `EsKG<kamas do banco>`.
+- `EMO+<item>|<n>`: só um item da bolsa que não esteja vestido; quantidade zero ou item alheio não faz nada; `n` maior
+  que a pilha guarda a pilha inteira. Se o banco já tem um item do mesmo modelo e mesmos efeitos, a quantidade soma nele;
+  senão o item entra com o mesmo número (pilha inteira) ou como objeto novo (parte da pilha). Resposta: `EsKO+` com o
+  total do item no banco, depois `OR` (a pilha inteira saiu da bolsa) ou `OQ` (sobrou parte), depois o peso (`Ow`).
+- `EMO-<item>|<n>`: o item tem de estar no banco; `n` maior que a pilha retira tudo. Se a bolsa tem item do mesmo modelo
+  e efeitos, soma nele (`OQ` com o novo total); senão entra com o mesmo número (tudo, `OAKO`) ou como objeto novo (parte,
+  `OAKO`). Depois `EsKO-` (saiu tudo) ou `EsKO+` com o que sobrou, e o peso.
+- `EV`: sai do banco, resposta `EV`.
+
+### 4.3 Pendente
+
+- Quem tem desonra não abre o banco (`Im183` no jogo): o personagem aqui ainda não tem desonra.
+- O dono gravado em objetos de personagem (item "preso" ao dono) não é conferido ao retirar.
+- O preço como parâmetro da pergunta depende de a tabela de diálogos trazer a pergunta do banqueiro; a resposta 259
+  não precisa de linha `R` na tabela.
+- Não há ainda abertura por objeto do mapa nem comando de chat; o jogo também abre o banco por eles.

@@ -182,6 +182,10 @@ pub enum ClientMessage {
     },
     /// `EV`: leaves the exchange.
     ExchangeLeave,
+    /// `WU<map>`: travels to a zaap of the list (spec 41, section 24).
+    ZaapUse(u32),
+    /// `WV`: closes the list of the zaaps (spec 41, section 24).
+    ZaapLeave,
     /// `AB<stat>`: spends capital on a base stat.
     BoostStat(crate::inventory::BaseStat),
     /// `SB<spell>`: spends spell points to raise a spell one level.
@@ -283,6 +287,10 @@ impl ClientMessage {
             Some(M::ShopSell { item, quantity: q.parse().ok()? })
         } else if t == "EV" {
             Some(M::ExchangeLeave)
+        } else if t == "WV" {
+            Some(M::ZaapLeave)
+        } else if let Some(r) = t.strip_prefix("WU") {
+            Some(M::ZaapUse(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("DC") {
             Some(M::DialogStart(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("DR") {
@@ -461,6 +469,8 @@ impl ClientMessage {
             M::ShopBuy { model, quantity } => format!("EB{model}|{quantity}"),
             M::ShopSell { item, quantity } => format!("ES{item}|{quantity}"),
             M::ExchangeLeave => "EV".to_owned(),
+            M::ZaapUse(map) => format!("WU{map}"),
+            M::ZaapLeave => "WV".to_owned(),
             M::DialogStart(id) => format!("DC{id}"),
             M::DialogAnswer { question, answer } => format!("DR{question}|{answer}"),
             M::DialogEnd => "DV".to_owned(),

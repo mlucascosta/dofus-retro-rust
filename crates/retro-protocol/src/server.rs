@@ -441,6 +441,8 @@ pub enum ServerMessage {
     },
     /// `OdE`: the item was not destroyed.
     ItemDestroyRefused,
+    /// `M110|<cost>`: the bank does not open, the character and the bank together cannot pay its price.
+    BankCostRefused(u64),
     /// `M112`: the character is dead (its energy is gone, spec 41 §23).
     Dead,
     /// `cMK...`: chat message.
@@ -529,6 +531,13 @@ pub enum ServerMessage {
         code: String,
         params: Option<String>,
     },
+
+    /// `WC<save map>[|<map>;<cost>...]`: the list of the zaaps, its first map the save point (spec 41, section 24).
+    ZaapList(String),
+    /// `WV`: the list of the zaaps is closed (spec 41, section 24).
+    ZaapClosed,
+    /// `WUE`: the trip is refused (spec 41, section 24).
+    ZaapRefused,
 
     /// Anything else, kept whole.
     Unknown(String),
@@ -716,6 +725,8 @@ impl ServerMessage {
             Some(M::ItemDestroyRefused)
         } else if t == "M112" {
             Some(M::Dead)
+        } else if let Some(r) = t.strip_prefix("M110|") {
+            Some(M::BankCostRefused(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("OR") {
             Some(M::ItemRemoved(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("IQ") {
@@ -989,6 +1000,12 @@ impl ServerMessage {
             M::ChatChannels { on: true, channels: r.to_owned() }
         } else if let Some(r) = t.strip_prefix("cC-") {
             M::ChatChannels { on: false, channels: r.to_owned() }
+        } else if let Some(r) = t.strip_prefix("WC") {
+            M::ZaapList(r.to_owned())
+        } else if t == "WV" {
+            M::ZaapClosed
+        } else if t == "WUE" {
+            M::ZaapRefused
         } else if let Some(r) = t.strip_prefix("Im") {
             match r.split_once(';') {
                 Some((c, p)) => M::Info { code: c.to_owned(), params: Some(p.to_owned()) },
@@ -1178,6 +1195,9 @@ impl ServerMessage {
                 format!("GX{}|{actor}", clip.map_or_else(|| "-".to_owned(), |c| c.to_string()))
             }
             M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
+            M::ZaapList(list) => format!("WC{list}"),
+            M::ZaapClosed => "WV".to_owned(),
+            M::ZaapRefused => "WUE".to_owned(),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
@@ -1276,6 +1296,7 @@ impl ServerMessage {
             M::ActorAccessories { actor, accessories } => format!("Oa{actor}|{accessories}"),
             M::ItemDestroyRefused => "OdE".to_owned(),
             M::Dead => "M112".to_owned(),
+            M::BankCostRefused(cost) => format!("M110|{cost}"),
             M::Info { code, params } => match params {
                 Some(p) => format!("Im{code};{p}"),
                 None => format!("Im{code}"),

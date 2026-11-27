@@ -212,7 +212,7 @@ impl Session {
         }
         for (player, out) in trade.players.iter().zip(messages.iter_mut()) {
             if let Some(c) = world.characters.get(player.character) {
-                out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
                 out.push(pods_of(c, world.items, world.inventories));
             }
             out.push(ServerMessage::ExchangeEnded(String::new()));
@@ -234,6 +234,9 @@ impl Session {
 
     /// `EV`: ends the trade or the invitation of this connection when there is one, else leaves the shop.
     pub(super) fn leave_exchange(&mut self, world: &mut World) -> Reply {
+        if self.bank {
+            return self.bank_leave();
+        }
         if self.craft.is_some() {
             return self.leave_craft();
         }

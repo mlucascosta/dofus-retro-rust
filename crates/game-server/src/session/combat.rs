@@ -164,7 +164,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         if let Some((before, after_level)) = progress {
             own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
-                own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             }
         }
         after.push((hero, loss_message, own));
@@ -353,7 +353,8 @@ impl Session {
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
         };
         let candidates = fight::placement_cells(grid, blocked);
-        let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories))) else {
+        let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)))
+        else {
             return Reply::default();
         };
         let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates)
@@ -466,7 +467,7 @@ impl Session {
         let Some(c) = world.characters.get(me) else {
             return refused;
         };
-        let stats = hero_of(c, &worn_bonus(c, world.inventories));
+        let stats = hero_of(c, &worn_bonus(c, world.inventories, world.items));
         let Some(fight) = world.fights.get_mut(fight_id) else {
             return refused;
         };

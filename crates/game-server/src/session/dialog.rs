@@ -95,9 +95,13 @@ impl Session {
         let Some(question) = model.and_then(|m| world.dialogs.start(m)) else {
             return refused;
         };
-        let Some(shown) = question_message(world.dialogs, question) else {
+        let Some(mut shown) = question_message(world.dialogs, question) else {
             return refused;
         };
+        self.banker = model.is_some_and(|m| crate::bank::BANKERS.contains(&m));
+        if self.banker {
+            self.bank_price_param(&mut shown, world);
+        }
         self.talk = Some(question);
         Reply { messages: vec![ServerMessage::DialogStarted(actor), shown], close: false }
     }
@@ -111,7 +115,12 @@ impl Session {
             && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer));
         self.talk = None;
         if !offered {
+            self.banker = false;
             return self.dialog_next(None, vec![], world);
+        }
+        if self.banker && answer == crate::bank::OPEN_ANSWER {
+            self.banker = false;
+            return self.bank_open(world);
         }
         match world.dialogs.action(answer) {
             Action::Ask(next) => self.dialog_next(Some(next), vec![], world),
@@ -158,6 +167,7 @@ impl Session {
             }
             None => {
                 self.talk = None;
+                self.banker = false;
                 messages.push(ServerMessage::DialogEnded);
             }
         }
@@ -268,7 +278,7 @@ impl Session {
         let code = if amount < 0 { "046" } else { "045" };
         let mut messages = vec![im_message(code, Some(amount.unsigned_abs().to_string()))];
         if let Some(c) = world.characters.get(id) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
         }
         messages
     }

@@ -90,11 +90,22 @@ pub(super) fn state_messages(c: &Character) -> Vec<ServerMessage> {
     }
 }
 
-/// What the objects worn by the character add to its sheet: the characteristic effects of each one worn.
-pub(super) fn worn_bonus(c: &Character, inventories: &Inventories) -> Bonus {
+/// What the objects worn by the character add to its sheet: the characteristic effects of each one worn, and the bonus of
+/// each set once, by the number of its pieces worn (spec 48 §4).
+pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemTable) -> Bonus {
     let mut bonus = Bonus::default();
-    for item in inventories.of(&c.name).iter().filter(|i| i.worn()) {
+    let worn: Vec<_> = inventories.of(&c.name).into_iter().filter(|i| i.worn()).collect();
+    let mut counted: Vec<u32> = Vec::new();
+    for item in &worn {
         bonus += Bonus::of_effects(&item.effects);
+        let set = items.get(item.model).map_or(0, |m| m.set);
+        if set != 0 && !counted.contains(&set) {
+            counted.push(set);
+            let pieces = worn.iter().filter(|o| items.get(o.model).is_some_and(|m| m.set == set)).count();
+            if let Some(found) = items.sets().get(set) {
+                bonus += Bonus::of_pairs(found.bonus(pieces));
+            }
+        }
     }
     bonus
 }
@@ -130,7 +141,7 @@ pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventorie
         .iter()
         .map(|i| items.get(i.model).map_or(0, |m| i64::from(m.weight)) * i64::from(i.quantity))
         .sum();
-    let strength = worn_bonus(c, inventories).traits[0];
+    let strength = worn_bonus(c, inventories, items).traits[0];
     let max = (POD_BASE + 5 * strength).max(POD_BASE) + POD_EXTRA;
     ServerMessage::Pods { used, max }
 }
@@ -225,7 +236,7 @@ impl Session {
             ServerMessage::ItemQuantity { id, quantity: left }
         }];
         if let Some(c) = world.characters.get(cid) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
         if let Err(message) = world.inventories.save() {
@@ -246,7 +257,7 @@ impl Session {
             return Reply::default();
         };
         let (owner, level) = (c.name.clone(), c.level);
-        let facts = facts_of(c, &worn_bonus(c, world.inventories), world.inventories);
+        let facts = facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories);
         let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
             return Reply::default();
         };
@@ -282,7 +293,7 @@ impl Session {
                 world.inventories.set_position(&owner, worn, None);
                 let mut messages = vec![ServerMessage::ItemMoved { id: worn, position: None }];
                 if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
-                    messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                    messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
                     messages.push(pods_of(c, world.items, world.inventories));
                 }
                 messages.push(info(None));
@@ -322,7 +333,7 @@ impl Session {
         world.inventories.set_position(&owner, id, wanted);
         messages.push(ServerMessage::ItemMoved { id, position: wanted });
         if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
         if let Err(message) = world.inventories.save() {
@@ -379,7 +390,7 @@ impl Session {
             return Reply::default();
         };
         let messages = vec![
-            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
             ServerMessage::AccountRights("6bk".into()),
         ];
         if let Some(conn) = self.link {
@@ -743,6 +754,44 @@ mod tests {
         let plain_b = realm.inventories.give("Bow", 9102, 1, "");
         item_messages(&mut realm, &mut s, &format!("OM{plain_a}|1"));
         assert_eq!(item_messages(&mut realm, &mut s, &format!("OM{plain_b}|1")).len(), 2, "a model without set swaps");
+    }
+
+    #[test]
+    fn the_bonus_of_a_set_counts_its_worn_pieces_once_and_reaches_the_sheet_and_the_fights() {
+        let (mut realm, mut s) = rule_realm();
+        // set 7 has the ring (9105) and the hat (9101, level 1 here): two pieces give strength 5 and 10 life, three
+        // pieces would give another group; a negative value takes away
+        realm.items = ItemTable::parse(RULE_ITEMS)
+            .unwrap()
+            .with_rules("9101:7:0:\n9105:7:0:\n")
+            .unwrap()
+            .with_sets(crate::sets::ItemSets::parse("7:9101,9105:118:5,110:10;118:7,119:-3\n").unwrap());
+        let hat = realm.inventories.give("Bow", 9101, 1, "");
+        let ring = realm.inventories.give("Bow", 9105, 1, "");
+        let strength = |realm: &Realm| {
+            let c = realm.characters.named("Bow").unwrap();
+            let bonus = worn_bonus(c, &realm.inventories, &realm.items);
+            (bonus.traits[0], bonus.life, bonus.stats.get(118))
+        };
+        item_messages(&mut realm, &mut s, &format!("OM{hat}|6"));
+        assert_eq!(strength(&realm), (0, 0, 0), "one piece gives no set bonus");
+        let wear = realm.handle(&mut s, &format!("OM{ring}|2")).messages;
+        assert_eq!(strength(&realm), (5, 10, 5), "two pieces: the first group, in the sheet and in the fights");
+        let sheet = wear.iter().find_map(|m| if let ServerMessage::Stats(st) = m { Some(st.clone()) } else { None });
+        assert_eq!(sheet.unwrap().traits()[0].equipment, 5, "the sheet shows it after wearing");
+        let hero = hero_of(
+            realm.characters.named("Bow").unwrap(),
+            &worn_bonus(realm.characters.named("Bow").unwrap(), &realm.inventories, &realm.items),
+        );
+        assert_eq!(hero.stats.get(118), 5);
+        item_messages(&mut realm, &mut s, &format!("OM{ring}|-1"));
+        assert_eq!(strength(&realm), (0, 0, 0), "taking a piece off takes the bonus off");
+    }
+
+    #[test]
+    fn a_negative_set_value_is_subtracted() {
+        let bonus = Bonus::of_pairs(&[(119, -3), (111, 1)]);
+        assert_eq!((bonus.traits[4], bonus.ap), (-3, 1));
     }
 
     #[test]

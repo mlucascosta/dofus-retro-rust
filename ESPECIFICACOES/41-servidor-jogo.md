@@ -1467,12 +1467,15 @@ com zaap tem uma célula de zaap (no script do mapa) e as coordenadas e a super�
       de mapa, spec 41 §4e: `GDM`, depois `GI`), o servidor manda a ficha com os kamas novos (`As`) e `WV`, e sai do
       modo de zaap.
    O ponto de salvamento não muda ao viajar. Ele muda só pelo item 2.
-6. Usar o zaap em luta, ou com a lista já fechada, não faz nada.
+6. Abrir a lista em luta não faz nada. Gravar o ponto (item 2) não tem essa checagem no código de referência, e o servidor
+   também não a põe. Uma viagem com a lista fechada não faz nada.
 7. Ao entrar no mapa de destino, o personagem fica na célula de zaap do mapa (mesma regra do item 5e).
 
-O que o servidor faz nesta volta: a tabela `zaaps.txt` é lida (`game-server/src/zaaps.rs`, spec 46 §11.4). O uso do
-objeto e a lista (itens 1 a 6) saem nesta volta com o `session/zaap.rs` novo; a gravação do ponto usa
-`set_save_point` (§22). Os protocolos novos são `WC`, `WV`, `WU` e `WUE`, no `retro-protocol`.
+O que o servidor faz nesta volta: a tabela `zaaps.txt` é lida (`game-server/src/zaaps.rs`, spec 46 §11.4) e entra no
+estado do servidor. Os zaaps conhecidos ficam numa tabela do processo, por personagem, na ordem em que foram aprendidos
+(a lista segue essa ordem). O uso do objeto e a lista (itens 1 a 6) saem com `session/zaap.rs`; a gravação do ponto usa
+`set_save_point` (§22) e grava o arquivo como a viagem de mapa. Os protocolos novos são `WC`, `WV` (dos dois lados),
+`WU` e `WUE`, no `retro-protocol`.
 
 Pendências desta seção:
 
@@ -1487,7 +1490,8 @@ Pendências desta seção:
    zaap ao entrar no mapa. O código de referência cobra pela distância de mapas (`|dx| + |dy| - 1`, vezes 10) e
    conhece o zaap ao usar. Seguimos o código.
    Pela conta do código, dois mapas com zaap nas mesmas coordenadas dão custo `-10`: o jogo deixa o personagem
-   ganhar kamas. O servidor faz o mesmo, como o código, e fica como dado a conferir com o dono.
+   ganhar kamas. A viagem para o próprio mapa também dá `-10` (a lista mostra `0`, mas a viagem não usa o zero da
+   lista). O servidor faz o mesmo, como o código, e fica como dado a conferir com o dono.
 5. Gravar o zaap num mapa sem célula de zaap: o jogo passa a célula vazia à gravação, e o servidor não tem essa
    chamada sem valor. Escolha nossa: nada muda.
 6. Honra e mapas com condição (o jogo recusa o zaap com honra três ou mais, com mensagem `183`, e tem dois mapas com
@@ -1506,9 +1510,12 @@ Testes desta seção:
 
 - `zaaps.rs`: linha válida lê a célula, as coordenadas e a superárea; linha com campo a menos, número ruim ou mapa repetido
   recusa o arquivo; sem arquivo, a tabela fica vazia.
-- `session/zaap.rs`, com clientes sintéticos e tabelas sintéticas: gravar põe o ponto na célula de zaap; a lista traz
-  o ponto, o mapa atual com `0`, e os outros com a conta do item 3, sem os de outra superárea; viajar com kamas cobra e
-  muda de mapa; kamas insuficientes não respondem; mapa de destino sem linha manda `WUE`; luta manda `WV`.
+- `session/zaap.rs`, com clientes sintéticos e tabelas sintéticas: gravar põe o ponto na célula de zaap e responde
+  `Im06`; o objeto que não é zaap, ou a habilidade que não é a dele, não responde pela lista; a primeira abertura
+  aprende o mapa (`Im024`) e a segunda não; a lista traz o ponto, o mapa atual com `0`, e os outros com a conta do
+  item 3, sem os de outra superárea; viajar com kamas cobra e muda de mapa com a ficha nova e `WV`; kamas insuficientes
+  não respondem; destino não aprendido fecha com `WV`; destino sem linha, ou célula de zaap que não se anda, manda
+  `WUE` e a lista continua aberta; `WV` do cliente fecha; luta não abre a lista; a conta do custo (incluindo `-10`).
 
 ## 25. Casa do grupo aleatório que volta (volta fix, fecha P-G8)
 

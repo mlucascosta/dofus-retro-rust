@@ -66,6 +66,12 @@ pub struct Shared {
     pub gather: crate::jobs::GatherTable,
     /// The recipes of the workshops (spec 46 §10); empty without a file.
     pub recipes: crate::crafting::Recipes,
+    /// The zaaps of the maps (spec 46 §11); empty without a file.
+    pub zaaps: crate::zaaps::Zaaps,
+    /// The zaaps each character has learned (spec 41 §24).
+    pub known_zaaps: crate::zaaps::KnownZaaps,
+    /// The kamas the banks of the accounts hold (spec 21 §4); the items are in the inventories.
+    pub banks: crate::bank::Banks,
     /// The objects of the maps, their queue, and the jobs of the characters (spec 45 §12). Locked after the others.
     pub gathering: Mutex<crate::gather::Gathering>,
 }
@@ -91,6 +97,9 @@ impl Shared {
             fights: Mutex::new(crate::fights::Fights::default()),
             gather: crate::jobs::GatherTable::default(),
             recipes: crate::crafting::Recipes::default(),
+            zaaps: crate::zaaps::Zaaps::default(),
+            known_zaaps: Default::default(),
+            banks: Default::default(),
             gathering: Mutex::new(crate::gather::Gathering::default()),
         }
     }
@@ -190,6 +199,9 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         gathering: &mut gathering,
         gather: &shared.gather,
         recipes: &shared.recipes,
+        zaaps: &shared.zaaps,
+        known_zaaps: &shared.known_zaaps,
+        banks: &shared.banks,
         clock_ms: now_millis(),
     };
     f(&mut world, &mut tickets)

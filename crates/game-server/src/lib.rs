@@ -6,6 +6,7 @@
 //!
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
+pub mod bank;
 pub mod characters;
 pub mod conditions;
 pub mod crafting;
@@ -27,6 +28,7 @@ pub mod objects;
 pub mod parties;
 pub mod presence;
 pub mod session;
+pub mod sets;
 pub mod shops;
 pub mod spells;
 pub mod timers;

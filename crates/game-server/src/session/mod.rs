@@ -10,6 +10,7 @@
 //! character leaves the old one, and enters the new one with the content request (`GI`) (spec 41 §4e). Other messages
 //! are read and ignored.
 
+mod bank;
 mod chat;
 mod combat;
 mod dialog;
@@ -21,6 +22,7 @@ mod shop;
 #[cfg(test)]
 mod test_support;
 mod trade;
+mod zaap;
 
 pub use self::combat::{away_ticks, connected_ticks, respawn_groups};
 use self::{combat::*, login::*, movement::*, shop::*};
@@ -62,6 +64,8 @@ use crate::shops::Shops;
 use crate::spells::Spells;
 
 use crate::trades::{Player, Trade};
+
+use crate::zaaps::{KnownZaaps, Zaaps};
 
 use retro_game::grid::Grid;
 
@@ -125,6 +129,12 @@ pub struct World<'a> {
     pub fights: &'a mut Fights,
     /// Gathering: the objects of the maps, their queue, and the jobs of the characters (spec 45 §12).
     pub gathering: &'a mut Gathering,
+    /// The zaaps of the maps (spec 46 §11); empty without a file.
+    pub zaaps: &'a Zaaps,
+    /// The zaaps each character has learned (spec 41 §24).
+    pub known_zaaps: &'a KnownZaaps,
+    /// The kamas the banks of the accounts hold (spec 21 §4).
+    pub banks: &'a crate::bank::Banks,
     /// The gathering tables (empty without a directory).
     pub gather: &'a GatherTable,
     /// The recipes of the workshops (spec 46 §10); empty without a file.
@@ -191,6 +201,12 @@ pub struct Session {
     craft: Option<Crafting>,
     /// The instant (server clock, ms) a craft asked with `EK` is made, None when none is waiting (spec 45 §18.11).
     craft_due: Option<u64>,
+    /// List of the zaaps open for the character (spec 41 §24): a trip is answered only while it is open.
+    zaap: bool,
+    /// The bank is open for the character (spec 21 §4).
+    bank: bool,
+    /// The dialog on screen is with a banker (its answer 259 opens the bank).
+    banker: bool,
 }
 
 /// The figure of a ghost (spec 41 §23).
@@ -228,7 +244,7 @@ pub(crate) fn gather_sheet(
     let Some(c) = characters.get(CharacterId(id)) else { return Vec::new() };
     let mut out = Vec::new();
     if with_stats {
-        out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, inventories))));
+        out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, inventories, items))));
     }
     out.push(pods_of(c, items, inventories));
     out
@@ -251,6 +267,9 @@ impl Session {
             fight: None,
             craft: None,
             craft_due: None,
+            zaap: false,
+            bank: false,
+            banker: false,
         }
     }
 
@@ -316,6 +335,7 @@ impl Session {
             ClientMessage::MoveItem { id, position, .. } => self.move_item(id, position, world),
             ClientMessage::DialogEnd => {
                 self.talk = None;
+                self.banker = false;
                 Reply::default()
             }
             ClientMessage::Place(cell) => self.place_fighter(cell, world),
@@ -330,6 +350,8 @@ impl Session {
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
             ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
             ClientMessage::ExchangeAccept => self.trade_accept(world),
+            ClientMessage::TradeItem { add, item, quantity } if self.bank => self.bank_item(add, item, quantity, world),
+            ClientMessage::TradeKamas(kamas) if self.bank => self.bank_kamas(kamas, world),
             ClientMessage::TradeItem { add, item, quantity } if self.craft.is_some() => {
                 self.craft_item(add, item, quantity, world)
             }
@@ -342,7 +364,12 @@ impl Session {
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
-            ClientMessage::UseSkill { cell, skill } => self.use_skill(cell, skill, world),
+            ClientMessage::UseSkill { cell, skill } => match self.use_zaap(cell, skill, world) {
+                Some(reply) => reply,
+                None => self.use_skill(cell, skill, world),
+            },
+            ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
+            ClientMessage::ZaapLeave => self.zaap_leave(),
             _ => Reply::default(),
         }
     }

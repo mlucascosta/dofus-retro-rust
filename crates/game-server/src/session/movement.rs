@@ -37,7 +37,7 @@ impl Session {
             return Reply::default();
         };
         let name = c.name.clone();
-        let stats = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories)));
+        let stats = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items)));
         if let Some(reply) = self.rejoin(id, &name, stats, world) {
             return reply;
         }
@@ -65,7 +65,7 @@ impl Session {
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         let mut messages = vec![
             ServerMessage::MapActors(changes),
-            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
             pods_of(c, world.items, world.inventories),
             learned(world, c),
         ];

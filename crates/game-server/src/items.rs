@@ -35,7 +35,7 @@ pub const SHIELD_TYPE: u32 = 82;
 
 /// The item models by number.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ItemTable(HashMap<u32, Model>);
+pub struct ItemTable(HashMap<u32, Model>, crate::sets::ItemSets);
 
 impl ItemTable {
     /// Reads the text; a bad line is refused with its number. Lines that begin with `#` and empty lines are skipped.
@@ -72,7 +72,7 @@ impl ItemTable {
             };
             models.insert(num(f[0], "model")?, model);
         }
-        Ok(ItemTable(models))
+        Ok(ItemTable(models, crate::sets::ItemSets::default()))
     }
 
     /// The table of the file (and the rules file beside it, when there is one), or an empty one without a path (then no item model is known).
@@ -84,8 +84,12 @@ impl ItemTable {
                 let table = ItemTable::parse(&text)?;
                 // the rules file sits next to the table; without it no model has set, two hands or conditions
                 let rules = path.with_file_name("itens-regras.txt");
-                match std::fs::read_to_string(&rules) {
-                    Ok(rules) => table.with_rules(&rules),
+                let table = match std::fs::read_to_string(&rules) {
+                    Ok(rules) => table.with_rules(&rules)?,
+                    Err(_) => table,
+                };
+                match std::fs::read_to_string(path.with_file_name("conjuntos.txt")) {
+                    Ok(sets) => Ok(table.with_sets(crate::sets::ItemSets::parse(&sets)?)),
                     Err(_) => Ok(table),
                 }
             }
@@ -118,6 +122,16 @@ impl ItemTable {
             }
         }
         Ok(self)
+    }
+
+    /// Adds the sets (`conjuntos.txt`, spec 48 §4).
+    pub fn with_sets(mut self, sets: crate::sets::ItemSets) -> Self {
+        self.1 = sets;
+        self
+    }
+
+    pub fn sets(&self) -> &crate::sets::ItemSets {
+        &self.1
     }
 
     pub fn get(&self, model: u32) -> Option<&Model> {
@@ -199,6 +213,18 @@ impl Bonus {
             }
         }
         bonus
+    }
+
+    /// The characteristics of a list of `(effect, value)` pairs (the bonus of a set), by the rule of `of_effects`.
+    pub fn of_pairs(pairs: &[(u32, i64)]) -> Self {
+        let text: Vec<String> = pairs
+            .iter()
+            .map(|(effect, value)| {
+                let sign = if *value < 0 { "-" } else { "" };
+                format!("{effect:x}#{sign}{:x}#0#0", value.unsigned_abs())
+            })
+            .collect();
+        Bonus::of_effects(&text.join(","))
     }
 
     /// The part of the sheet that `As` shows as equipment.

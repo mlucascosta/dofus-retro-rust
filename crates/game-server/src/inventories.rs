@@ -128,6 +128,28 @@ impl Inventories {
         Some(self.objects[k].item.quantity)
     }
 
+    /// The object of the bag of `owner` with this model and these effects (the one a same-kind object joins).
+    pub fn similar(&self, owner: &str, model: u32, effects: &str) -> Option<CarriedItem> {
+        self.objects
+            .iter()
+            .find(|o| {
+                o.owner == owner && o.item.model == model && o.item.position.is_none() && o.item.effects == effects
+            })
+            .map(|o| o.item.clone())
+    }
+
+    /// Adds `quantity` to the object `id` of `owner`; returns the new total (None when the owner has no such object).
+    pub fn grow(&mut self, owner: &str, id: u32, quantity: u32) -> Option<u32> {
+        let o = self.objects.iter_mut().find(|o| o.owner == owner && o.item.id == id)?;
+        o.item.quantity = o.item.quantity.saturating_add(quantity);
+        Some(o.item.quantity)
+    }
+
+    /// Puts an existing object (keeping its id) in the bag of `owner`.
+    pub fn insert(&mut self, owner: &str, item: CarriedItem) {
+        self.objects.push(Owned { owner: owner.to_owned(), item });
+    }
+
     /// The ids of the objects of `owner` worn at `position`.
     pub fn worn_at(&self, owner: &str, position: u8) -> Vec<u32> {
         self.objects
