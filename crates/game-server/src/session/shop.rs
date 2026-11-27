@@ -255,8 +255,8 @@ mod tests {
         let opened = realm.handle(&mut s, "GA500200;101");
         assert_eq!(
             opened.messages,
-            vec![ServerMessage::CraftStarted { kind: EXCHANGE_CRAFT, slots: 3, skill: 101 }],
-            "level 10 has three places"
+            vec![ServerMessage::CraftStarted { kind: EXCHANGE_CRAFT, slots: 4, skill: 101 }],
+            "level 10 opens with level / 20 + 4 places"
         );
         assert!(s.craft.is_some());
     }

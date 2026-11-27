@@ -5,7 +5,7 @@
 //! written, the other tables still are, and the command exits with code 1 when a table was refused.
 
 use importer::scripts::Script;
-use importer::{data_dir, experience, gathering, groups, items, monsters, recipes, spells, store};
+use importer::{data_dir, experience, gathering, groups, items, monsters, recipes, spells, store, zaaps};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
 
 /// Every table the importer knows, and the input each one needs.
-const TABLES: &[&str] = &["spells", "monsters", "groups", "experience", "gathering", "recipes", "items"];
+const TABLES: &[&str] = &["spells", "monsters", "groups", "experience", "gathering", "recipes", "items", "zaaps"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -25,13 +25,13 @@ struct Options {
 }
 
 fn needs_dump(table: &str) -> bool {
-    matches!(table, "spells" | "monsters" | "groups" | "recipes" | "items")
+    matches!(table, "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps")
 }
 
 /// The tables read from the data scripts. The groups take their numbers from the scripts and their grade numbers
 /// from the dump's monster table, so they need both.
 fn needs_scripts(table: &str) -> bool {
-    matches!(table, "experience" | "gathering" | "groups")
+    matches!(table, "experience" | "gathering" | "groups" | "zaaps")
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -243,6 +243,31 @@ fn groups_step(
     Ok(())
 }
 
+/// Writes the zaaps of the maps (spec 46 §11): the scripts give the zaap cells and the coordinates, the dump the super
+/// areas.
+fn zaaps_step(dumps: &[PathBuf], scripts: &Path, out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, &[zaaps::SUB_AREA_TABLE, zaaps::AREA_TABLE])?;
+    let (script, warnings) = data_dir::load(scripts)?;
+    for warning in &warnings {
+        println!("scripts: {warning}");
+    }
+    let files = zaaps::convert(&script, &store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("zaaps: {e}");
+        }
+        format!("zaaps: {} error(s), nothing written for zaaps", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("zaaps: {warning}");
+    }
+    println!("zaaps: {} zaaps", files.zaaps);
+    if let Some(out) = out {
+        write_files(out, &[("zaaps.txt", &files.text)])?;
+        println!("zaaps: written to {}", out.display());
+    }
+    Ok(())
+}
+
 fn experience_step(script: &Script, out: Option<&Path>) -> Result<(), String> {
     let text = experience::render(script).map_err(|e| format!("experience: {e}"))?;
     println!("experience: {} levels", text.lines().count());
@@ -340,6 +365,12 @@ fn run(options: &Options) -> Result<(), String> {
     if wants("items") {
         report(items_step(&options.dumps, out));
     }
+    if wants("zaaps") {
+        match options.scripts.as_deref() {
+            Some(scripts) => report(zaaps_step(&options.dumps, scripts, out)),
+            None => report(Err("zaaps: the init file of the data scripts is missing".to_string())),
+        }
+    }
     if wants("experience") || wants("gathering") {
         let dir = options.scripts.as_deref().ok_or("the init file of the data scripts is missing")?;
         let (script, warnings) = data_dir::load(dir)?;
@@ -394,7 +425,7 @@ mod tests {
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
-        assert_eq!(both.only, ["spells", "monsters", "groups", "experience", "gathering", "recipes", "items"]);
+        assert_eq!(both.only, ["spells", "monsters", "groups", "experience", "gathering", "recipes", "items", "zaaps"]);
     }
 
     #[test]

@@ -189,6 +189,8 @@ pub struct Session {
     fight: Option<FightId>,
     /// Workshop window open for the character (spec 45 §18), None outside a craft.
     craft: Option<Crafting>,
+    /// The instant (server clock, ms) a craft asked with `EK` is made, None when none is waiting (spec 45 §18.11).
+    craft_due: Option<u64>,
 }
 
 /// The figure of a ghost (spec 41 §23).
@@ -248,6 +250,7 @@ impl Session {
             shop: None,
             fight: None,
             craft: None,
+            craft_due: None,
         }
     }
 
@@ -332,7 +335,7 @@ impl Session {
             }
             ClientMessage::TradeItem { add, item, quantity } => self.trade_item(add, item, quantity, world),
             ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
-            ClientMessage::TradeReady if self.craft.is_some() => self.craft_ready(world),
+            ClientMessage::TradeReady if self.craft.is_some() => self.craft_ask(world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
             ClientMessage::PartyInvite(name) => self.party_invite(&name, world),
@@ -385,7 +388,7 @@ mod tests {
             let second = realm.inventories.of("Bow").into_iter().find(|i| i.model == 9102).map(|i| i.id).unwrap();
             realm.handle(&mut s, &format!("EMO+{first}|1"));
             realm.handle(&mut s, &format!("EMO+{second}|1"));
-            let result = realm.handle(&mut s, "EK");
+            let result = realm.craft_after_wait(&mut s);
             if result.messages.contains(&ServerMessage::CraftResult(CraftResult::Failed)) {
                 failed += 1;
                 assert!(result.messages.contains(&ServerMessage::Info { code: "0118".to_owned(), params: None }));
@@ -400,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn a_third_kind_has_no_place_and_a_quantity_is_kept_to_the_bag() {
+    fn a_kind_beyond_the_places_goes_in_and_a_quantity_is_kept_to_the_bag() {
         let (mut realm, mut s, _rx) = craftsman();
         let a = realm.inventories.give("Bow", 9101, 2, "");
         let b = realm.inventories.give("Bow", 9102, 1, "");
@@ -414,7 +417,7 @@ mod tests {
         ));
         realm.handle(&mut s, &format!("EMO+{b}|1"));
         realm.handle(&mut s, &format!("EMO+{c}|1"));
-        assert!(realm.handle(&mut s, &format!("EMO+{d}|1")).messages.is_empty(), "three places are full");
+        assert_eq!(realm.handle(&mut s, &format!("EMO+{d}|1")).messages.len(), 1, "the game has no limit on the kinds");
     }
 
     #[test]

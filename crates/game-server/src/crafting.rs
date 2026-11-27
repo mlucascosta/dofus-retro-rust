@@ -113,10 +113,34 @@ pub fn base_chance(level: u32) -> u32 {
     }
 }
 
-/// The chance of a creation with `kinds` kinds of ingredient, given the places of the level (spec 45 §18.6): 100
-/// while the kinds fit with two places to spare, else the base chance.
-pub fn chance(level: u32, kinds: usize, places: u32) -> u32 {
-    if kinds as u64 + 2 <= u64::from(places) {
+/// The places the workshop window opens with at `level` (spec 45 §18.10): 2 below level 10, 9 at the top, else the level
+/// over 20 (whole division) plus 4.
+pub fn window_places(level: u32) -> u32 {
+    if level < 10 {
+        2
+    } else if level == TOP_LEVEL {
+        9
+    } else {
+        level / 20 + 4
+    }
+}
+
+/// The count of places the chance of a creation uses (spec 45 §18.10): 2 below level 10, 9 at the top, else the level
+/// over 20 (whole division) plus 3. It is not the number of places of the window.
+pub fn chance_places(level: u32) -> u32 {
+    if level < 10 {
+        2
+    } else if level == TOP_LEVEL {
+        9
+    } else {
+        level / 20 + 3
+    }
+}
+
+/// The chance of a creation with `kinds` kinds of ingredient (spec 45 §18.6, §18.10): 100 while the kinds are at most two
+/// under the places of the chance, else the base chance.
+pub fn chance(level: u32, kinds: usize) -> u32 {
+    if kinds as u64 + 2 <= u64::from(chance_places(level)) {
         100
     } else {
         base_chance(level)
@@ -155,8 +179,8 @@ pub fn experience(level: u32, kinds: usize) -> u64 {
     }
 }
 
-/// A craft window open for one character: the job and skill, the places the window has, and the bag items put in it
-/// (item id to quantity put).
+/// A craft window open for one character: the job and skill, the places the window opened with (shown only: the game
+/// does not limit the kinds, spec 45 §18.10), and the bag items put in it (item id to quantity put).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crafting {
     pub job: u32,
@@ -175,50 +199,33 @@ impl Crafting {
         self.put.len()
     }
 
-    /// Puts `quantity` more of the bag item `id`, which the bag holds `in_bag` of. The total is kept to what the bag
-    /// holds. Refused (None) when the quantity is 0, when a new kind has no place left, or when nothing would be added.
-    /// Returns the total put now.
+    /// Puts `quantity` more of the bag item `id`, which the bag holds `in_bag` of (spec 45 §18.10). The game cuts each
+    /// packet to what the bag holds and adds it to what is in the window; there is no limit on the kinds. Refused (None)
+    /// when the quantity is 0 or the bag holds none. Returns the total put now.
     pub fn add(&mut self, id: u32, quantity: u32, in_bag: u32) -> Option<u32> {
+        let quantity = quantity.min(in_bag);
         if quantity == 0 {
             return None;
         }
-        let current = self.put.get(&id).copied();
-        if current.is_none() && self.put.len() >= self.places as usize {
-            return None;
-        }
-        let total = current.unwrap_or(0).saturating_add(quantity).min(in_bag);
-        if total == 0 || current == Some(total) {
-            return None;
-        }
+        let total = self.put.get(&id).copied().unwrap_or(0).saturating_add(quantity);
         self.put.insert(id, total);
         Some(total)
     }
 
     /// Takes `quantity` of the bag item `id` back out of the window. Returns the total left (0 when the kind is gone),
-    /// None when the item is not in the window or the quantity is 0.
+    /// None when the item is not in the window, the quantity is 0, or the window holds less than the quantity.
     pub fn take(&mut self, id: u32, quantity: u32) -> Option<u32> {
         let current = *self.put.get(&id)?;
-        if quantity == 0 {
+        if quantity == 0 || quantity > current {
             return None;
         }
-        let left = current.saturating_sub(quantity);
+        let left = current - quantity;
         if left == 0 {
             self.put.remove(&id);
         } else {
             self.put.insert(id, left);
         }
         Some(left)
-    }
-
-    /// The ingredients as the recipes see them: the model of each bag item to its quantity. `model_of` gives the model
-    /// of a bag item; None when the item is not a bag item any more.
-    pub fn by_model(&self, model_of: impl Fn(u32) -> Option<u32>) -> Option<BTreeMap<u32, u32>> {
-        let mut by_model: BTreeMap<u32, u32> = BTreeMap::new();
-        for (id, quantity) in &self.put {
-            let model = model_of(*id)?;
-            *by_model.entry(model).or_insert(0) += quantity;
-        }
-        Some(by_model)
     }
 }
 
@@ -267,11 +274,25 @@ mod tests {
     }
 
     #[test]
+    fn the_window_opens_with_the_level_over_20_plus_4_and_the_chance_counts_the_level_over_20_plus_3() {
+        assert_eq!((window_places(1), window_places(9)), (2, 2));
+        assert_eq!((window_places(10), window_places(19), window_places(20)), (4, 4, 5));
+        assert_eq!((window_places(99), window_places(100)), (8, 9));
+        assert_eq!(
+            (chance_places(9), chance_places(10), chance_places(20), chance_places(99), chance_places(100)),
+            (2, 3, 4, 7, 9)
+        );
+    }
+
+    #[test]
     fn the_chance_is_full_while_the_kinds_fit_with_two_places_to_spare() {
-        assert_eq!(chance(10, 1, 3), 100);
-        assert_eq!(chance(10, 2, 3), 54);
-        assert_eq!(chance(50, 3, 5), 100);
-        assert_eq!(chance(50, 4, 5), base_chance(50), "four kinds leave no spare place");
+        assert_eq!(chance(1, 1), base_chance(1), "two places, no spare");
+        assert_eq!(chance(10, 1), 100);
+        assert_eq!(chance(10, 2), 54);
+        assert_eq!(chance(20, 2), 100, "four places of chance, though the window opens with five");
+        assert_eq!(chance(20, 3), base_chance(20));
+        assert_eq!(chance(100, 7), 100);
+        assert_eq!(chance(100, 8), base_chance(100));
     }
 
     #[test]
@@ -315,30 +336,27 @@ mod tests {
     }
 
     #[test]
-    fn the_window_puts_a_bag_item_up_to_what_the_bag_holds_and_takes_it_back() {
+    fn the_window_cuts_each_packet_to_the_bag_adds_it_and_has_no_limit_on_the_kinds() {
         let mut window = Crafting::new(2, 101, 2);
         assert_eq!(window.add(7, 3, 5), Some(3));
-        assert_eq!(window.add(7, 9, 5), Some(5), "the total is kept to the bag");
+        assert_eq!(window.add(7, 9, 5), Some(8), "the packet is cut to the bag, the window may pass it");
         assert_eq!(window.add(8, 1, 1), Some(1));
-        assert_eq!(window.add(9, 1, 1), None, "no place for a third kind");
-        assert_eq!(window.add(8, 1, 1), None, "the bag has no more of it");
+        assert_eq!(window.add(9, 1, 1), Some(1), "a third kind beyond the two places goes in");
+        assert_eq!(window.add(8, 0, 1), None, "a packet of 0 is refused");
+        assert_eq!(window.add(8, 1, 0), None, "an item the bag does not hold is refused");
+        assert_eq!(window.kinds(), 3);
+    }
+
+    #[test]
+    fn taking_more_than_the_window_holds_is_refused_and_the_kind_goes_when_none_is_left() {
+        let mut window = Crafting::new(2, 101, 2);
+        window.add(7, 5, 5);
+        window.add(8, 1, 1);
+        assert_eq!(window.take(7, 6), None, "more than the window holds");
+        assert_eq!(window.take(7, 0), None);
         assert_eq!(window.take(7, 2), Some(3));
         assert_eq!(window.take(8, 1), Some(0), "the kind goes when none is left");
         assert_eq!(window.kinds(), 1);
         assert_eq!(window.take(8, 1), None, "not in the window any more");
-    }
-
-    #[test]
-    fn the_window_turns_its_items_into_models_for_the_recipes() {
-        let mut window = Crafting::new(2, 101, 2);
-        window.add(7, 2, 2);
-        window.add(8, 1, 1);
-        let models = |id: u32| match id {
-            7 => Some(9101),
-            8 => Some(9102),
-            _ => None,
-        };
-        assert_eq!(window.by_model(models), Some(ingredients(&[(9101, 2), (9102, 1)])));
-        assert_eq!(window.by_model(|_| None), None, "an item that left the bag refuses the set");
     }
 }

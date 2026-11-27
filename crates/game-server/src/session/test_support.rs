@@ -87,6 +87,19 @@ impl Realm {
         s.handle(line, &mut world, &mut self.store)
     }
 
+    /// The clock of the connection of `s` at the current instant of the realm: the craft that waits and is due is made.
+    pub(super) fn craft_tick(&mut self, s: &mut Session) -> Reply {
+        let mut world = world_of(self);
+        s.craft_tick(&mut world)
+    }
+
+    /// `EK` and then half a second: the packets of the craft.
+    pub(super) fn craft_after_wait(&mut self, s: &mut Session) -> Reply {
+        assert!(self.handle(s, "EK").messages.is_empty(), "the craft waits");
+        self.clock_ms += 500;
+        self.craft_tick(s)
+    }
+
     /// A ticket for `account` on `server`.
     pub(super) fn ticket(&mut self, account: &str, server: ServerId) -> String {
         let grant = Grant { account: account.into(), server };

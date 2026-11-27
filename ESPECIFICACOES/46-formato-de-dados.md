@@ -1068,3 +1068,62 @@ Amostra (sintética, sem dado real):
   A ordem entre elas não foi confirmada no jogo.
 - **P-R3.** Ofícios de magia (forgemagia e afins) têm outro caminho; as linhas deles saem no arquivo, mas o servidor
   não as usa ainda (spec 45, §18.9, P12).
+
+## 11. Tabela de zaaps (volta zp)
+
+A lista de zaaps (spec 41, §24) precisa de um lugar por mapa com zaap: a célula do zaap e as coordenadas e a superárea
+do mapa, para calcular o custo e para filtrar a lista. O importador os tira dos scripts de mapa e das tabelas de
+setor do dump de login; o servidor lê o arquivo. Nenhum dado real entra no repositório: a amostra é sintética.
+
+### 11.1 Arquivo `zaaps.txt`
+
+- Fica na pasta de `--out`, como os outros textos. Sem o arquivo, o servidor sobe e nenhum mapa tem zaap.
+- Uma linha por mapa com zaap, em ordem crescente de mapa:
+  `mapa:célula:x:y:superárea`
+- Campos separados por `:`, todos inteiros, sem espaço e sem linha em branco no meio. `x` e `y` podem ser negativos.
+- Um mapa aparece uma vez. Célula negativa não é zaap: o mapa não entra no arquivo.
+- Erro de forma (campo a menos, número que não é número, mapa repetido): o servidor recusa o arquivo inteiro e sai com
+  erro, como as receitas.
+
+Amostra (sintética, sem dado real):
+
+```
+1001:282:-3:5:2
+1100:330:4:-2:2
+```
+
+### 11.2 Entrada do importador
+
+- Comando: `--only zaaps` com `--scripts` (a pasta de dados de mapa, com o arquivo de entrada) e `--dump` do login.
+  Sem `--only`, o importador escolhe `zaaps` quando as duas entradas são dadas.
+- Do dump de login vêm as tabelas `world_base_sub_areas` (colunas `id` e `area`) e `world_base_areas` (colunas `id` e
+  `superarea`). Sem alguma delas: erro, nada é escrito.
+- Dos scripts de mapa vêm as chamadas de criação de mapa (`MapDef`): o primeiro argumento é o mapa, o 7º e o 8º são
+  `x` e `y`, o 9º é o setor do mapa. A célula de zaap é o campo `zaapCell` que o script põe no mapa. Um mapa sem esse
+  campo não tem zaap.
+- A superárea do mapa é a do setor: setor → área (`world_base_sub_areas.area`) → superárea (`world_base_areas`).
+
+### 11.3 Regras de leitura
+
+- Mapa sem setor ou com setor sem área no dump: aviso, e o mapa é pulado (o servidor não sabe em que superárea ele
+  está, então não o lista).
+- Célula ou coordenada que não é número inteiro: aviso, e o mapa é pulado.
+- Mapa que aparece em duas chamadas de criação: erro, e nada é escrito para zaaps.
+- Nenhuma chamada de criação de mapa nos scripts: erro, como os grupos. Chamadas sem zaap: arquivo vazio, com o
+  resumo "0 zaaps".
+- Saída: `zaaps.txt` na pasta de `--out`, com o resumo (número de zaaps e de avisos) no relatório.
+
+### 11.4 Leitura pelo servidor
+
+- O servidor lê `zaaps.txt` da pasta dos textos de coleta (`--gather`, como as receitas). Sem a pasta ou sem o arquivo,
+  a tabela fica vazia. Linha com erro de forma: o servidor sai com erro, como as receitas.
+- Para cada mapa, o servidor guarda a célula, as coordenadas e a superárea. O mapa de destino de uma viagem e o mapa
+  em que o personagem está precisam estar na tabela para a lista e o custo existirem.
+
+### 11.5 Pendências
+
+- **P-Z-T1.** A célula da tabela vem do script de mapa (campo `zaapCell`), que é o que o jogo usa para o destino da
+  viagem. O objeto interativo de zaap do mapa não entra na conta; se a célula do objeto e a do script diferirem em
+  algum mapa, a diferença fica para conferir.
+- **P-Z-T2.** Zaapis (objeto pequeno com alinhamento, tabela `zaapi`) não entram nesta tabela. Ficam fora (spec 41,
+  §24, pendência 2).

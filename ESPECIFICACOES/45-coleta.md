@@ -724,3 +724,68 @@ As receitas vêm da tabela `receitas.txt` (spec 46, §10).
 - **P14.** Fechar o ateliê por troca de mapa: não é preciso, porque andar fica recusado com a janela aberta.
 - **P15.** Chance de sucesso e experiência descritas por guias da comunidade: esses guias falam de outra versão do
   jogo (nível máximo 200 e 8 espaços desde o nível 1). Não usados; vale a regra que a volta segue.
+
+### 18.10 Volta fix: a criação como o jogo a faz (fecha P1, P2, P5, P6 e P7)
+
+Esta volta confere a criação contra o caminho que o jogo roda e troca cinco escolhas nossas por regras do jogo. Onde o
+jogo e a volta 18.1 a 18.9 diferem, vale o jogo.
+
+**Pôr e tirar ingredientes (fecha P5 e P7).** O jogo não olha os espaços da janela ao pôr um ingrediente: não há limite
+de tipos, e o servidor aceita um tipo além dos espaços. O que ele faz a cada pacote de pôr:
+- recusa quantidade zero ou negativa, e recusa o objeto que o personagem não tem;
+- corta **a quantidade do pacote** à quantidade que a bolsa tem do objeto (não o total na janela);
+- soma o pacote ao que já estava na janela e avisa o total (`EMKO+<objeto>|<total>`).
+Por isso, dois pacotes podem juntos passar do que a bolsa tem. Quem decide é a criação: ela confere de novo a
+quantidade na hora de tirar da bolsa (ver abaixo) e responde `EI` se faltar.
+
+Ao tirar (`EMO-`), o jogo recusa em silêncio o pacote que pede mais do que a janela tem do objeto (ou um objeto que não
+está na janela). Se sobra quantidade, o aviso é `EMKO+<objeto>|<sobra>` (o mesmo de pôr, com o total que ficou), e se não
+sobra nada o aviso é `EMKO-<objeto>`. A volta 18.4 mandava `-` mesmo quando sobrava algo; isso era nosso.
+
+**Espaços (fecha P6).** São duas regras, uma para cada coisa:
+- a janela abre com `ECK3|<espaços>;<habilidade>`, e os espaços são: nível menor que 10, 2; nível 100, 9; senão,
+  `nível ÷ 20 + 4` (divisão inteira);
+- a chance de sucesso usa outra conta, `nível menor que 10, 2; nível 100, 9; senão nível ÷ 20 + 3`, e os tipos de
+  ingrediente na janela: com até esse número menos dois, a chance é 100; acima disso é a chance base de 18.1.
+A volta 18.6 usava a conta de `+ 3` para as duas coisas. Agora a janela abre com `+ 4`, e a chance segue com `+ 3`.
+
+**Ao criar, a ordem do jogo (fecha P1 e P2).** O jogo tira cada ingrediente da bolsa **antes** de procurar a receita, na
+ordem dos números dos objetos:
+1. Para cada ingrediente: se o objeto não está mais na bolsa, ou a bolsa tem menos do que a janela diz, o jogo manda
+   `EI` e **para**. O que já foi tirado dos ingredientes anteriores fica tirado, e a janela não é esvaziada. (A volta
+   18.5 não tirava nada: tudo ou nada.)
+2. Se a bolsa tem, tira a quantidade: some o objeto (`OR`) se zerou, ou manda a quantidade nova (`OQ`).
+3. Depois de tirar todos, manda o peso (`Ow`), e então procura a receita pelos modelos tirados. Quando dois objetos da
+   janela são do mesmo modelo, o jogo guarda só o último (o modelo não soma as quantidades).
+4. Sem receita: manda `EI`, esvazia a janela, e **os ingredientes continuam tirados**. (A volta 18.5 não tirava.)
+5. Com receita: o sorteio, o objeto ou a falha, o resultado e a experiência, como em 18.6 e 18.7.
+
+Os pacotes do caso 1 são: as saídas dos ingredientes já tirados e `EI`. Os do caso 4 são: as saídas, `Ow` e `EI`.
+
+**Fora desta volta.** A janela sem objeto do jogo, o item de assinatura (P11) e o aviso do resultado aos outros do mapa
+(P10) seguem fora. Nesta fonte, o caminho de pôr e tirar da criação sozinha está comentado, e o jogo guarda só o bloco
+descrito acima como regra; por isso P4 continua pendente.
+
+### 18.11 Volta fix: o meio segundo entre `EK` e o resultado (fecha P3)
+
+Ao receber `EK` com a janela aberta, o jogo não cria na hora: marca a criação e espera 500 ms; só então tira os
+ingredientes e manda os pacotes de 18.10. Enquanto espera:
+- o jogo não manda nada ao jogador;
+- pôr e tirar ingredientes é ignorado, porque o jogo só aceita isso com nenhuma criação marcada;
+- um segundo `EK` não marca outra criação (o jogo marcaria outra, que acharia a janela vazia e responderia `EI`; essa
+  conta fica fora e é pendência P3b).
+
+Passados os 500 ms, os ingredientes e a janela são os de agora. O servidor guarda o instante da criação marcada na
+sessão e a faz no primeiro ciclo do relógio da conexão depois desse instante (a conexão confere a cada 50 ms). Sair da
+janela (`EV`) antes disso cancela a criação marcada: o jogo não mostra o que acontece nesse caso (P3c).
+
+**Pendências novas desta seção:** P3b (segundo `EK` na espera), P3c (`EV` na espera), P16 (o jogo aceita pôr na
+janela um objeto equipado, pois só pergunta se o personagem o tem; a volta só aceita objeto da bolsa), P17 (o `/` do
+script que dá os espaços da janela é de ponto flutuante; seguimos a divisão inteira).
+
+**Testes** (ids e valores inventados): a janela abre com `nível ÷ 20 + 4` espaços (2 abaixo de 10, 9 no 100); a chance
+usa `+ 3` (nível 20, 3 tipos: 5 espaços de janela mas total de casas 4, então 100 só até 2 tipos); um tipo além dos
+espaços entra; dois pacotes passam juntos da bolsa mas cada um é cortado à bolsa; tirar mais do que há não faz nada,
+tirar parte avisa `+` com a sobra, tirar tudo avisa `-`; sem receita os ingredientes saem da bolsa e a resposta é `EI`;
+faltando o segundo de três ingredientes, o primeiro sai e o terceiro fica; `EK` não responde antes de 500 ms e responde
+no primeiro ciclo depois; pôr ingrediente durante a espera é ignorado; `EV` na espera cancela.

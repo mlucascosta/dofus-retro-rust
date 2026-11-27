@@ -35,6 +35,9 @@ pub struct Presence {
     gone: BTreeMap<(u32, i64), u64>,
     /// How many times each group came back (its generation: the composition is drawn from it).
     generation: BTreeMap<(u32, i64), u32>,
+    /// The cell a random group came back on, drawn when it came back (spec 41 §25); a group without an entry stands on the
+    /// cell its generation gives.
+    group_cells: BTreeMap<(u32, i64), i32>,
     /// Trades between two players of the map: an invitation or an open trade ends when one of them leaves (see `leave`).
     pub trades: Trades,
     /// Groups of players and their invitations (spec 41 §4w). A map change keeps them; a closed connection leaves them.
@@ -216,6 +219,16 @@ impl Presence {
             *self.generation.entry(*key).or_insert(0) += 1;
         }
         due
+    }
+
+    /// The cell group `group` of `map` came back on, when one was drawn.
+    pub fn group_cell(&self, map: u32, group: i64) -> Option<i32> {
+        self.group_cells.get(&(map, group)).copied()
+    }
+
+    /// Records the cell group `group` of `map` came back on.
+    pub fn set_group_cell(&mut self, map: u32, group: i64, cell: i32) {
+        self.group_cells.insert((map, group), cell);
     }
 
     /// The group `actor` is on the map again: the players there are told (`GM|+`).

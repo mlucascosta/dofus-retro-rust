@@ -33,6 +33,9 @@ pub const GROUP_ID: i64 = -1000;
 const MAX_NPCS: usize = 999;
 /// Fixed salt of the per-map seed (the map number is mixed in with it).
 const SEED: u64 = 0x4D4F_4E53;
+
+/// The salt of the draw of the cell of a group that comes back.
+const RESPAWN_CELL_SALT: u64 = 0x5A17;
 /// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
 const MAX_GROUPS: usize = 50;
 /// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
@@ -225,6 +228,17 @@ pub struct Group {
     pub direction: u8,
     pub members: Vec<(u32, u8, Sheet)>,
     pub actor: Actor,
+}
+
+impl Group {
+    /// The same group standing on `cell` (the cell it came back on, spec 41 §25).
+    pub fn moved_to(mut self, cell: i32) -> Group {
+        self.cell = cell;
+        if let Ok(cell) = u16::try_from(cell) {
+            self.actor.set_place(retro_protocol::ids::CellId(cell), self.direction);
+        }
+        self
+    }
 }
 
 /// The candidates a random group draws from: the neutral ones, in file order (the game draws no other alignment for
@@ -689,6 +703,39 @@ impl Monsters {
             groups.push(Group { id, cell, direction, members, actor });
         }
         groups
+    }
+
+    /// The cell a random group `group` of `map` takes when it comes back in `generation` (spec 41 §25): a free cell drawn
+    /// now, with every cell in `present` (the groups on the map at this moment) left out as the NPC cells are. None for a
+    /// fixed group, which comes back on its own cell, and for a map with no free cell.
+    pub fn respawn_cell(
+        &self,
+        map: u32,
+        group: i64,
+        generation: u32,
+        index: &MapIndex,
+        npcs: &Npcs,
+        present: &[i32],
+    ) -> Option<i32> {
+        let counts = self.by_map.get(&map).copied()?;
+        if usize::try_from(GROUP_ID - group).ok().is_none_or(|k| k >= counts.random) {
+            return None;
+        }
+        let grid = index.grid(map)?;
+        let mut taken: HashSet<i32> = npcs.on(map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
+        taken.extend(present.iter().copied());
+        let cells = free_cells(&grid, map, index, &taken);
+        if cells.is_empty() {
+            return None;
+        }
+        let mut rng = Seeded(
+            u64::from(map)
+                ^ SEED
+                ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (group as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93)
+                ^ RESPAWN_CELL_SALT,
+        );
+        Some(cells[rng.below(cells.len())])
     }
 
     /// Group `k` of `map` (0 is the first) in `generation`; None when the map has no such group in that generation.
@@ -1249,5 +1296,52 @@ mod tests {
         assert_eq!(monsters.respawn_wait(5001, group_id(0), 0), Some(respawn_delay(5001, group_id(0), 0)));
         assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), Some(30));
         assert!(Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1:120@9002,1!x\n").is_err());
+    }
+
+    /// A grid with only four walkable cells inside, so that groups crowd it.
+    fn small_index() -> MapIndex {
+        let mut cells = vec![GridCell { active: false, movement: 0, ..Default::default() }; 510];
+        for c in [120, 121, 122, 123] {
+            cells[c] = GridCell { active: true, movement: 2, ..Default::default() };
+        }
+        let mut index = MapIndex::with(&[(5001, "synthetic", "ab")]);
+        index.set_grid(5001, Grid { width: 15, height: 17, cells });
+        index
+    }
+
+    #[test]
+    fn a_group_that_comes_back_draws_a_free_cell_without_the_cells_of_the_groups_present() {
+        let table = Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1\n").unwrap().with_sheets(FIXED_SHEETS).unwrap();
+        let (index, npcs) = (small_index(), Npcs::default());
+        let monsters = Monsters::place(&table, &index, &npcs);
+        assert_eq!(monsters.count(5001), 3);
+        let mut moved_from_regeneration = 0;
+        for generation in 1..40 {
+            let others: Vec<i32> = (1..3).map(|k| monsters.group(5001, k, 0, &index, &npcs).unwrap().cell).collect();
+            let cell = monsters
+                .respawn_cell(5001, group_id(0), generation, &index, &npcs, &others)
+                .expect("two free cells are left");
+            assert!(!others.contains(&cell), "generation {generation}: {cell} is a cell of a group present");
+            assert!([120, 121, 122, 123].contains(&cell));
+            assert_eq!(monsters.respawn_cell(5001, group_id(0), generation, &index, &npcs, &others), Some(cell));
+            // the regeneration of the whole map, which the old rule used, may land on a group present
+            let regenerated = monsters.group(5001, 0, generation, &index, &npcs).unwrap().cell;
+            if others.contains(&regenerated) {
+                moved_from_regeneration += 1;
+            }
+        }
+        assert!(moved_from_regeneration > 0, "the old rule did land on a group present in some generation");
+    }
+
+    #[test]
+    fn only_a_random_group_draws_a_cell_when_it_comes_back_and_a_full_map_gives_none() {
+        let maps = "5001:3:3:-1:8:9002,1:120@9002,1\n";
+        let monsters = placed(maps, FIXED_TEMPLATES);
+        let (index, npcs) = (index(), Npcs::default());
+        assert!(monsters.respawn_cell(5001, group_id(0), 1, &index, &npcs, &[]).is_some(), "the random group");
+        assert_eq!(monsters.respawn_cell(5001, group_id(3), 1, &index, &npcs, &[]), None, "the fixed group");
+        assert_eq!(monsters.respawn_cell(5001, group_id(0), 1, &small_index(), &npcs, &[120, 121, 122, 123]), None);
+        let moved = monsters.group(5001, 0, 1, &index, &npcs).unwrap().moved_to(130);
+        assert_eq!((moved.cell, moved.actor.cell()), (130, Some(retro_protocol::ids::CellId(130))));
     }
 }

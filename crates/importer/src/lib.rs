@@ -12,3 +12,4 @@ pub mod scripts;
 pub mod spells;
 pub mod sql;
 pub mod store;
+pub mod zaaps;

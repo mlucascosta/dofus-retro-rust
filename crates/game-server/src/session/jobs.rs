@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long the game waits between the craft request and the craft (spec 45 §18.11).
+const CRAFT_WAIT_MS: u64 = 500;
+
 impl Session {
     /// `GA500<cell>;<skill>` (spec 45 §18.3): a craft skill opens the workshop; any other skill is a gathering.
     pub(super) fn use_skill(&mut self, cell: CellId, skill: u32, world: &mut World) -> Reply {
@@ -29,7 +32,10 @@ impl Session {
             let level = world.gathering.jobs.level(id.0, job);
             let Some(list) = gather::job_skill_list(job, level) else { continue };
             let Some(entry) = list.skills.iter().find(|s| s.skill == skill) else { continue };
-            let Ok(places) = u32::try_from(entry.params[0]) else { continue };
+            if entry.params[0] < 0 {
+                continue;
+            }
+            let places = crafting::window_places(level);
             self.craft = Some(Crafting::new(job, skill, places));
             let opened = ServerMessage::CraftStarted { kind: EXCHANGE_CRAFT, slots: places, skill };
             return Some(Reply { messages: vec![opened], close: false });
@@ -43,6 +49,10 @@ impl Session {
         let Some(id) = self.selected else {
             return Reply::default();
         };
+        if self.craft_due.is_some() {
+            // The game takes puts and takes only while no craft is waiting.
+            return Reply::default();
+        }
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Reply::default();
         };
@@ -59,13 +69,41 @@ impl Session {
         let Some(total) = total else {
             return Reply::default();
         };
-        let item = TradeItem { add, item, quantity: total, model: None, effects: String::new() };
+        // Taking out leaves a rest that is told as a put with the total now; only an empty kind is told as a take.
+        let item = TradeItem { add: add || total > 0, item, quantity: total, model: None, effects: String::new() };
         Reply { messages: vec![ServerMessage::TradeItem { mine: true, item }], close: false }
     }
 
-    /// `EK` with a workshop open (spec 45 §18.5 to §18.7). The ingredients must all be in the bag; without a recipe the
-    /// answer is `EI` and the window is emptied, with nothing taken. With a recipe the result is drawn, the ingredients
-    /// go out, the item (or the failure) is given, and the job gets its experience.
+    /// `EK` with a workshop open (spec 45 §18.11): the game does not craft at once; it waits half a second. Nothing is
+    /// answered now, and a second `EK` while one waits is ignored.
+    pub(super) fn craft_ask(&mut self, world: &mut World) -> Reply {
+        if self.craft_due.is_none() {
+            self.craft_due = Some(world.clock_ms.saturating_add(CRAFT_WAIT_MS));
+        }
+        Reply::default()
+    }
+
+    /// Whether a craft waits for its time.
+    pub fn craft_waiting(&self) -> bool {
+        self.craft_due.is_some()
+    }
+
+    /// The clock of the connection: when the waiting craft is due (server clock `world.clock_ms`), makes it and gives
+    /// its packets; before that, nothing.
+    pub fn craft_tick(&mut self, world: &mut World) -> Reply {
+        match self.craft_due {
+            Some(due) if due <= world.clock_ms => {
+                self.craft_due = None;
+                self.craft_ready(world)
+            }
+            _ => Reply::default(),
+        }
+    }
+
+    /// `EK` with a workshop open (spec 45 §18.5 to §18.7, §18.10): the ingredients leave the bag one by one before the
+    /// recipe is looked up; one that is not in the bag stops it with `EI`, and what already left stays out. Without a
+    /// recipe the answer is `EI` and the window is emptied, the ingredients gone. With a recipe the result is drawn,
+    /// the item (or the failure) is given, and the job gets its experience.
     pub(super) fn craft_ready(&mut self, world: &mut World) -> Reply {
         let (Some(id), Some(window)) = (self.selected, self.craft.clone()) else {
             return Reply::default();
@@ -73,38 +111,48 @@ impl Session {
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Reply::default();
         };
-        let impossible = Reply { messages: vec![ServerMessage::CraftResult(CraftResult::Impossible)], close: false };
-        let bag = world.inventories.of(&owner);
-        let held = |item: u32| bag.iter().find(|o| o.id == item && o.position.is_none());
-        let all_held =
-            window.put.iter().all(|(item, quantity)| matches!(held(*item), Some(o) if o.quantity >= *quantity));
-        if !all_held {
-            return impossible;
-        }
-        let (job, skill, places) = (window.job, window.skill, window.places);
-        let made = window
-            .by_model(|item| held(item).map(|o| o.model))
-            .and_then(|models| world.recipes.made(job, skill, &models));
-        let Some(made) = made else {
-            if let Some(window) = self.craft.as_mut() {
-                window.put.clear();
-            }
-            return impossible;
-        };
-        let level = world.gathering.jobs.level(id.0, job);
-        let kinds = window.kinds();
-        let seed = world.clock_ms ^ (id.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ crafting::CRAFT_SALT;
-        let chance = crafting::chance(level, kinds, places);
-        let success = crafting::succeeds(level, skill, chance, crafting::roll(seed));
-        let stacks = bag.iter().any(|i| i.model == made && i.position.is_none() && i.effects.is_empty());
+        let impossible = ServerMessage::CraftResult(CraftResult::Impossible);
         let mut messages = Vec::new();
+        let mut models = std::collections::BTreeMap::<u32, u32>::new();
+        let mut halted = false;
         for (item, quantity) in &window.put {
+            let held = world.inventories.of(&owner).into_iter().find(|o| o.id == *item && o.position.is_none());
+            let Some(held) = held.filter(|o| o.quantity >= *quantity) else {
+                halted = true;
+                break;
+            };
             match world.inventories.take(&owner, *item, *quantity) {
                 Some(left) if left > 0 => messages.push(ServerMessage::ItemQuantity { id: *item, quantity: left }),
                 _ => messages.push(ServerMessage::ItemRemoved(*item)),
             }
+            models.insert(held.model, *quantity);
         }
+        let (job, skill) = (window.job, window.skill);
+        let made = if halted { None } else { world.recipes.made(job, skill, &models) };
+        let sheet = |world: &World| gather_sheet(world.characters, world.items, id.0, false, &*world.inventories);
+        let Some(made) = made.filter(|_| !halted) else {
+            if !halted {
+                messages.extend(sheet(world));
+                if let Some(window) = self.craft.as_mut() {
+                    window.put.clear();
+                }
+            }
+            messages.push(impossible);
+            self.save_craft(world);
+            return Reply { messages, close: false };
+        };
+        messages.extend(sheet(world));
+        let level = world.gathering.jobs.level(id.0, job);
+        let kinds = window.kinds();
+        let seed = world.clock_ms ^ (id.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ crafting::CRAFT_SALT;
+        let chance = crafting::chance(level, kinds);
+        let success = crafting::succeeds(level, skill, chance, crafting::roll(seed));
         if success {
+            let stacks = world
+                .inventories
+                .of(&owner)
+                .iter()
+                .any(|i| i.model == made && i.position.is_none() && i.effects.is_empty());
             let new_id = world.inventories.add(&owner, made, 1, "");
             if stacks {
                 let total = world.inventories.of(&owner).into_iter().find(|i| i.id == new_id).map_or(0, |i| i.quantity);
@@ -112,9 +160,7 @@ impl Session {
             } else if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == new_id) {
                 messages.push(ServerMessage::ItemsAdded(vec![item]));
             }
-        }
-        messages.extend(gather_sheet(world.characters, world.items, id.0, false, &*world.inventories));
-        if success {
+            messages.extend(sheet(world));
             messages.push(ServerMessage::CraftResult(CraftResult::Made(made)));
         } else {
             messages.push(ServerMessage::CraftResult(CraftResult::Failed));
@@ -136,18 +182,24 @@ impl Session {
         if let Some(window) = self.craft.as_mut() {
             window.put.clear();
         }
+        self.save_craft(world);
+        Reply { messages, close: false }
+    }
+
+    /// Writes the bag and the characters after a craft took or gave something.
+    fn save_craft(&self, world: &mut World) {
         if let Err(message) = world.inventories.save() {
             eprintln!("game-server: the inventory file was not written: {message}");
         }
         if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
             eprintln!("game-server: the character file was not written: {error}");
         }
-        Reply { messages, close: false }
     }
 
     /// `EV` with a workshop open: closes it. Nothing in the bag has changed, since the ingredients only leave it on a craft.
     pub(super) fn leave_craft(&mut self) -> Reply {
         self.craft = None;
+        self.craft_due = None;
         Reply { messages: vec![ServerMessage::ExchangeEnded(String::new())], close: false }
     }
 
@@ -325,7 +377,7 @@ mod tests {
             put.messages.as_slice(),
             [ServerMessage::TradeItem { mine: true, item: TradeItem { add: true, quantity: 1, .. } }]
         ));
-        let made = realm.handle(&mut s, "EK");
+        let made = realm.craft_after_wait(&mut s);
         assert!(made.messages.contains(&ServerMessage::CraftResult(CraftResult::Made(9001))));
         assert!(made.messages.contains(&ServerMessage::ItemRemoved(ingredient)));
         assert!(made.messages.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(v) if v[0].model == 9001)));
@@ -335,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_recipe_empties_the_window_and_takes_nothing() {
+    fn a_missing_recipe_takes_the_ingredients_empties_the_window_and_answers_ei() {
         let (mut realm, mut s, _rx) = craftsman();
         let first = realm.inventories.give("Bow", 9101, 1, "");
         let second = realm.inventories.give("Bow", 9102, 1, "");
@@ -343,10 +395,135 @@ mod tests {
         realm.handle(&mut s, &format!("EMO+{first}|1"));
         realm.handle(&mut s, &format!("EMO+{second}|1"));
         realm.recipes = Recipes::parse("2:101:9001:9101*1\n").expect("parses");
-        let refused = realm.handle(&mut s, "EK");
-        assert_eq!(refused.messages, vec![ServerMessage::CraftResult(CraftResult::Impossible)]);
+        let refused = realm.craft_after_wait(&mut s);
+        assert_eq!(refused.messages.last(), Some(&ServerMessage::CraftResult(CraftResult::Impossible)));
+        assert!(refused.messages.contains(&ServerMessage::ItemRemoved(first)), "the ingredients left the bag first");
+        assert!(refused.messages.contains(&ServerMessage::ItemRemoved(second)));
         assert!(s.craft.as_ref().is_some_and(|w| w.put.is_empty()), "the window is emptied");
-        assert_eq!(bag_of_bow(&realm).len(), 2, "nothing was taken");
+        assert!(bag_of_bow(&realm).is_empty(), "the ingredients are gone");
+    }
+
+    #[test]
+    fn a_missing_ingredient_in_the_middle_stops_the_craft_and_keeps_what_was_taken() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let first = realm.inventories.give("Bow", 9101, 1, "");
+        let second = realm.inventories.give("Bow", 9102, 1, "");
+        let third = realm.inventories.give("Bow", 9103, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        for item in [first, second, third] {
+            realm.handle(&mut s, &format!("EMO+{item}|1"));
+        }
+        realm.inventories.take("Bow", second, 1);
+        let stopped = realm.craft_after_wait(&mut s);
+        assert_eq!(
+            stopped.messages,
+            vec![ServerMessage::ItemRemoved(first), ServerMessage::CraftResult(CraftResult::Impossible)],
+            "the first leaves, then EI, and the third is not looked at"
+        );
+        assert_eq!(bag_of_bow(&realm), vec![(9103, 1)], "the first is gone, the third stays");
+        assert_eq!(s.craft.as_ref().map(|w| w.put.len()), Some(3), "the window is not emptied");
+    }
+
+    #[test]
+    fn the_window_opens_with_the_level_over_20_plus_4_places_and_a_kind_beyond_them_goes_in() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let opened = realm.handle(&mut s, "GA500200;101");
+        assert!(matches!(opened.messages.as_slice(), [ServerMessage::CraftStarted { slots: 4, .. }]), "level 10");
+        let items: Vec<u32> = (9201..9206).map(|m| realm.inventories.give("Bow", m, 1, "")).collect();
+        for item in &items {
+            let put = realm.handle(&mut s, &format!("EMO+{item}|1"));
+            assert_eq!(put.messages.len(), 1, "every kind goes in, five kinds in four places");
+        }
+        assert_eq!(s.craft.as_ref().map(|w| w.kinds()), Some(5));
+    }
+
+    #[test]
+    fn two_puts_may_pass_the_bag_together_but_each_is_cut_to_it_and_the_craft_then_answers_ei() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let item = realm.inventories.give("Bow", 9101, 2, "");
+        realm.handle(&mut s, "GA500200;101");
+        let first = realm.handle(&mut s, &format!("EMO+{item}|9"));
+        assert!(matches!(
+            first.messages.as_slice(),
+            [ServerMessage::TradeItem { item: TradeItem { quantity: 2, .. }, .. }]
+        ));
+        let second = realm.handle(&mut s, &format!("EMO+{item}|9"));
+        assert!(
+            matches!(
+                second.messages.as_slice(),
+                [ServerMessage::TradeItem { item: TradeItem { quantity: 4, .. }, .. }]
+            ),
+            "the second packet is cut to the bag (2) and added to the window (2)"
+        );
+        let craft = realm.craft_after_wait(&mut s);
+        assert_eq!(
+            craft.messages,
+            vec![ServerMessage::CraftResult(CraftResult::Impossible)],
+            "the bag has 2, the window 4"
+        );
+        assert_eq!(bag_of_bow(&realm), vec![(9101, 2)], "nothing left the bag");
+    }
+
+    #[test]
+    fn taking_out_tells_the_rest_as_a_put_and_an_empty_kind_as_a_take_and_too_much_is_ignored() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let item = realm.inventories.give("Bow", 9101, 5, "");
+        realm.handle(&mut s, "GA500200;101");
+        realm.handle(&mut s, &format!("EMO+{item}|5"));
+        assert!(realm.handle(&mut s, &format!("EMO-{item}|6")).messages.is_empty(), "more than the window holds");
+        let rest = realm.handle(&mut s, &format!("EMO-{item}|2"));
+        assert!(matches!(
+            rest.messages.as_slice(),
+            [ServerMessage::TradeItem { item: TradeItem { add: true, quantity: 3, .. }, .. }]
+        ));
+        let none = realm.handle(&mut s, &format!("EMO-{item}|3"));
+        assert!(matches!(
+            none.messages.as_slice(),
+            [ServerMessage::TradeItem { item: TradeItem { add: false, .. }, .. }]
+        ));
+    }
+
+    #[test]
+    fn the_craft_answers_nothing_for_half_a_second_and_then_gives_the_packets() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let ingredient = realm.inventories.give("Bow", 9101, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        realm.handle(&mut s, &format!("EMO+{ingredient}|1"));
+        realm.clock_ms = 10_000;
+        assert!(realm.handle(&mut s, "EK").messages.is_empty(), "nothing at once");
+        assert!(s.craft_waiting());
+        assert_eq!(bag_of_bow(&realm), vec![(9101, 1)], "the bag is not touched while it waits");
+        realm.clock_ms = 10_499;
+        assert!(realm.craft_tick(&mut s).messages.is_empty(), "499 ms is too early");
+        realm.clock_ms = 10_500;
+        let made = realm.craft_tick(&mut s);
+        assert!(made.messages.contains(&ServerMessage::CraftResult(CraftResult::Made(9001))));
+        assert!(!s.craft_waiting());
+        assert!(realm.craft_tick(&mut s).messages.is_empty(), "made once");
+    }
+
+    #[test]
+    fn while_a_craft_waits_puts_and_a_second_ek_are_ignored_and_leaving_cancels_it() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let first = realm.inventories.give("Bow", 9101, 1, "");
+        let second = realm.inventories.give("Bow", 9102, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        realm.handle(&mut s, &format!("EMO+{first}|1"));
+        realm.handle(&mut s, "EK");
+        assert!(realm.handle(&mut s, &format!("EMO+{second}|1")).messages.is_empty(), "no puts while it waits");
+        assert!(realm.handle(&mut s, "EK").messages.is_empty());
+        realm.handle(&mut s, "EV");
+        assert!(!s.craft_waiting(), "leaving cancels it");
+        realm.clock_ms += 1_000;
+        assert!(realm.craft_tick(&mut s).messages.is_empty());
+        assert_eq!(bag_of_bow(&realm).len(), 2, "nothing was made or taken");
+    }
+
+    #[test]
+    fn the_chance_counts_the_level_over_20_plus_3_places_and_not_the_window_places() {
+        // level 20 opens a window of 5 places but gives 4 places to the chance: two kinds are sure, three are not
+        assert_eq!(crafting::chance(20, 2), 100);
+        assert_eq!(crafting::chance(20, 3), crafting::base_chance(20));
     }
 
     #[test]

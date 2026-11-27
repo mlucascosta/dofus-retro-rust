@@ -49,7 +49,10 @@ fn a_won_group_comes_back_after_the_respawn_time_as_a_new_composition_and_the_ma
     assert_eq!(respawn_groups(220, &realm.monsters, &realm.maps, &npcs, &mut realm.presence), vec![(map, GROUP_ID)]);
     assert!(!realm.presence.group_hidden(map, GROUP_ID));
     assert_eq!(realm.presence.group_generation(map, GROUP_ID), 1);
-    let expected = realm.monsters.group(map, 0, 1, &realm.maps, &npcs).expect("the new composition").actor;
+    // the composition comes from the new generation, the cell from the draw made when the group came back (spec 41 §25)
+    let drawn = realm.presence.group_cell(map, GROUP_ID).expect("a cell was drawn");
+    let expected =
+        realm.monsters.group(map, 0, 1, &realm.maps, &npcs).expect("the new composition").moved_to(drawn).actor;
     let heard: Vec<ServerMessage> = rx.try_iter().collect();
     assert!(
         heard
@@ -660,4 +663,37 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
         },
         "level 100: one more AP"
     );
+}
+
+#[test]
+fn a_random_group_that_comes_back_never_stands_on_the_cell_of_a_group_present_and_keeps_that_cell() {
+    use retro_game::grid::{Grid, GridCell};
+    // four walkable cells and three random groups: the regeneration of the whole map would often land on a group present
+    let mut cells = vec![GridCell { active: false, movement: 0, ..Default::default() }; 510];
+    for c in [120, 121, 122, 123] {
+        cells[c] = GridCell { active: true, movement: 2, ..Default::default() };
+    }
+    let mut maps = MapIndex::with(&[(5001, "synthetic", "ab")]);
+    maps.set_grid(5001, Grid { width: 15, height: 17, cells });
+    let table = crate::monsters::Table::parse("9002:1:7002:120:ffffff:-1:-1:4\n", "5001:3:3:-1:8:9002,1\n")
+        .unwrap()
+        .with_sheets("9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap();
+    let npcs = Npcs::default();
+    let monsters = Monsters::place(&table, &maps, &npcs);
+    let mut presence = Presence::default();
+    let mut now = 100;
+    for round in 0..30 {
+        let won = group_id(round % 3);
+        presence.group_won(5001, won, now, 10);
+        now += 10;
+        assert_eq!(respawn_groups(now, &monsters, &maps, &npcs, &mut presence), vec![(5001, won)]);
+        let groups = visible_groups_of(&monsters, &maps, &npcs, &presence, 5001);
+        assert_eq!(groups.len(), 3, "round {round}: all three are on the map");
+        let cells: HashSet<i32> = groups.iter().map(|g| g.cell).collect();
+        assert_eq!(cells.len(), 3, "round {round}: the group that came back is not on a group present: {groups:?}");
+        let back = groups.iter().find(|g| g.id == won).unwrap();
+        assert_eq!(presence.group_cell(5001, won), Some(back.cell), "the cell drawn is kept");
+        assert_eq!(back.actor.cell().map(|c| c.0 as i32), Some(back.cell), "the actor is on that cell");
+    }
 }

@@ -1298,7 +1298,7 @@ ali. O servidor segue isso na colocação de volta 0:
 - os grupos de casa sorteada e os aleatórios sorteiam numa casa livre, e cada casa usada sai do sorteio seguinte;
 - dois grupos fixos dados à mesma casa ficam os dois, como no jogo.
 
-Diferença que fica (P-G8): quando um grupo aleatório vencido volta, o jogo sorteia agora uma casa livre, sem casa de
+Diferença que ficava (P-G8, fechada em §25): quando um grupo aleatório vencido volta, o jogo sorteia agora uma casa livre, sem casa de
 grupo que esteja no mapa. O servidor refaz a geração inteira (todos os grupos do mapa, na nova composição) e usa a casa
 desse sorteio, sem olhar a casa dos grupos que estão no mapa neste momento. Por isso o grupo que volta pode cair sobre
 um grupo que já está lá. Corrigir pede guardar a casa de cada grupo que volta no estado de presença, que não é desta
@@ -1308,7 +1308,7 @@ um grupo que já está lá. Corrigir pede guardar a casa de cada grupo que volta
 - **P-G1d (casa sorteada com linha no dump).** O jogo procura o tempo pela casa real do grupo. Se a casa sorteada de um
   grupo `-1` por acaso tem linha em `mobgroups_fix`, o grupo volta com o tempo dessa linha e com a composição dela. O
   servidor não tem as linhas do dump que não estão nos scripts, então não reproduz esse caso.
-- **P-G8 (casa de grupo que volta).** Descrita acima.
+- **P-G8 (casa de grupo que volta).** Descrita acima; fechada em §25.
 - **P-G9 (casas livres).** O sorteio de casa livre do jogo exclui jogador, objeto e casa com ação ao entrar; nosso
   servidor exclui também a borda e as saídas, e não confere objeto. O jogo não mostra borda e saída como exclusão nas
   regras que vimos. Fica para conferir.
@@ -1435,3 +1435,110 @@ Testes desta seção:
 - `session/`: a estátua com fantasma põe a energia em `1000` e a vida em `1`, manda `AR6bk` e a ficha nova; a estátua
   com personagem vivo, ou outra célula, não responde.
 - `characters.rs`: `set_life` guarda a vida e lê de volta.
+
+## 24. Zaap: lista, viagem e ponto de salvamento (volta zp)
+
+Regras do jogo de referência, conferidas no código de referência (leitura). O zaap é um objeto interativo do mapa, com
+duas habilidades: gravar o zaap (44) e usar o zaap (114). Os gráficos de zaap são 7000, 7026, 7029 e 4287. Cada mapa
+com zaap tem uma célula de zaap (no script do mapa) e as coordenadas e a superárea do mapa, que vêm da tabela de zaaps
+(spec 46, §11).
+
+1. Conhecer um zaap. Usar o zaap num mapa põe o mapa na lista de zaaps conhecidos do personagem, se ainda não estava,
+   com a mensagem de aprendizado (`Im024`). Os zaaps conhecidos começam vazios. O jogo também conta um mapa com zaap
+   como conhecido ao entrar nele, segundo a comunidade; o código de referência só conta ao usar o zaap. Seguimos o
+   código (item 5, pendência 4).
+2. Gravar o zaap (habilidade 44). O ponto de salvamento vira o mapa atual, na célula de zaap do mapa atual, e o jogo
+   manda `Im06`. Num mapa sem célula de zaap, nada muda (pendência 5). O personagem não ganha nada mais.
+3. Abrir a lista (habilidade 114). Com o personagem fora de luta, o mapa atual entra nos zaaps conhecidos (item 1) e o
+   jogo manda a lista `WC`. A lista começa pelo mapa do ponto de salvamento (ou o mapa atual, se o personagem não tem
+   ponto gravado). Depois vêm os zaaps conhecidos da mesma superárea do mapa atual, em `|mapa;custo`. O mapa atual
+   entra com custo `0`. Os outros custam `10 × (|dx| + |dy| - 1)`, pelas coordenadas dos mapas (o jogo faz essa conta,
+   e não a distância em linha reta que a comunidade descreve; seguimos o código, pendência 4).
+   Um zaap conhecido que não está na tabela, ou um zaap de outra superárea, não entra na lista.
+4. Fechar a lista. O cliente manda `WV`; o servidor responde `WV` e sai do modo de zaap.
+5. Viajar (`WU<mapa>`). A ordem de checagem é a do jogo:
+   a. Sem modo de zaap aberto, nada.
+   b. Em luta, ou com o mapa atual ou o de destino fora da lista de zaaps conhecidos: o servidor responde `WV` e sai do
+      modo de zaap.
+   c. Custo calculado como no item 3. Kamas menores que o custo: nada (a lista continua aberta, sem resposta).
+   d. Mapa de destino sem linha na tabela de zaaps, ou célula de zaap do destino que não se anda: `WUE`, e a lista
+      continua aberta (o jogo não fecha).
+   e. Pagou: os kamas descem pelo custo, o personagem vai para o mapa de destino na célula de zaap dele (como uma saída
+      de mapa, spec 41 §4e: `GDM`, depois `GI`), o servidor manda a ficha com os kamas novos (`As`) e `WV`, e sai do
+      modo de zaap.
+   O ponto de salvamento não muda ao viajar. Ele muda só pelo item 2.
+6. Usar o zaap em luta, ou com a lista já fechada, não faz nada.
+7. Ao entrar no mapa de destino, o personagem fica na célula de zaap do mapa (mesma regra do item 5e).
+
+O que o servidor faz nesta volta: a tabela `zaaps.txt` é lida (`game-server/src/zaaps.rs`, spec 46 §11.4). O uso do
+objeto e a lista (itens 1 a 6) saem nesta volta com o `session/zaap.rs` novo; a gravação do ponto usa
+`set_save_point` (§22). Os protocolos novos são `WC`, `WV`, `WU` e `WUE`, no `retro-protocol`.
+
+Pendências desta seção:
+
+1. Zaaps conhecidos não são gravados no arquivo do personagem. O jogo grava; o servidor não. A lista começa vazia a
+   cada início do servidor e a cada conexão nova. Gravar pede campo novo no arquivo do personagem (decisão do dono, por
+   causa do formato já fixado em §22).
+2. Zaapi (objeto pequeno de alinhamento, gráficos 7030 e 7031, habilidade 157, tabela `zaapi`): não portado. Seus
+   destinos e o custo fixo dele ficam para outra volta.
+3. Conta de assinante: o jogo cobra 10 kamas em qualquer distância para a conta assinante. O servidor não tem conta
+   assinante; o custo é só o da distância.
+4. Diferença entre fontes. A comunidade fala em custo de `10` por unidade de distância em linha reta, e em conhecer um
+   zaap ao entrar no mapa. O código de referência cobra pela distância de mapas (`|dx| + |dy| - 1`, vezes 10) e
+   conhece o zaap ao usar. Seguimos o código.
+   Pela conta do código, dois mapas com zaap nas mesmas coordenadas dão custo `-10`: o jogo deixa o personagem
+   ganhar kamas. O servidor faz o mesmo, como o código, e fica como dado a conferir com o dono.
+5. Gravar o zaap num mapa sem célula de zaap: o jogo passa a célula vazia à gravação, e o servidor não tem essa
+   chamada sem valor. Escolha nossa: nada muda.
+6. Honra e mapas com condição (o jogo recusa o zaap com honra três ou mais, com mensagem `183`, e tem dois mapas com
+   condição de quest). Não há honra na ficha nem condições no servidor: fica para a volta em que entrarem.
+7. Bloqueio de alinhamento: dois destinos não podem ser usados por um dos alinhamentos (o jogo não deixa a viagem).
+   A ficha não tem alinhamento; fica para depois. A comunidade fala em vilas de aliança adversária; o código de
+   referência só tem esses dois destinos.
+8. Mapa atual sem linha na tabela: o jogo calcula o custo pelas coordenadas do mapa atual. Sem a linha, o servidor não
+   tem essas coordenadas e a lista não abre (nada é respondido). Escolha nossa, para não inventar coordenadas.
+9. Viagem em grupo: o jogo leva junto os seguidores do grupo que estão sem troca aberta. Não portado (o grupo ainda não
+   tem esse caminho).
+10. Animação do uso: o objeto tem duração de uso no cadastro do jogo (1500 ms para os zaaps). A sequência de uso
+    (`GA`, `GKK`) não está portada; a lista abre na hora.
+
+Testes desta seção:
+
+- `zaaps.rs`: linha válida lê a célula, as coordenadas e a superárea; linha com campo a menos, número ruim ou mapa repetido
+  recusa o arquivo; sem arquivo, a tabela fica vazia.
+- `session/zaap.rs`, com clientes sintéticos e tabelas sintéticas: gravar põe o ponto na célula de zaap; a lista traz
+  o ponto, o mapa atual com `0`, e os outros com a conta do item 3, sem os de outra superárea; viajar com kamas cobra e
+  muda de mapa; kamas insuficientes não respondem; mapa de destino sem linha manda `WUE`; luta manda `WV`.
+
+## 25. Casa do grupo aleatório que volta (volta fix, fecha P-G8)
+
+Esta seção fecha **P-G8** de §21. Quando um grupo aleatório vencido volta, o jogo faz o seguinte, e o servidor passa a
+fazer o mesmo:
+- cria um grupo novo, com uma composição nova sorteada na hora (isso o servidor já fazia, por geração);
+- sorteia a casa **naquele momento**, entre as casas livres do mapa, com a mesma chance para cada uma; uma casa livre é
+  uma casa andável, sem grupo que esteja no mapa agora, sem NPC, sem jogador e sem casa com ação ao entrar;
+- o grupo vencido de outro lugar e os que estão em luta não estão no mapa, então as casas deles não saem do sorteio.
+
+Para o servidor isto quer dizer:
+- o sorteio da casa usa a semente do mapa, do grupo e da geração (uma fonte com semente, que o dono aceita); o resultado
+  é guardado no estado de presença junto com o grupo, e vale até o grupo ser vencido de novo;
+- as casas excluídas são as dos NPCs e as dos grupos que estão no mapa agora, cada um na casa em que está hoje (a casa
+  guardada, quando o grupo já voltou uma vez); entram nesse conjunto os grupos fixos e os aleatórios, e o próprio grupo
+  que volta não conta;
+- só o grupo aleatório sorteia casa: o grupo fixo que volta usa a casa dele, como antes;
+- a composição, o tamanho, a orientação e o tempo de espera seguem como estavam (a geração decide); só a casa muda de
+  regra;
+- o grupo que perde a luta de volta volta ao mesmo lugar em que estava, com a casa guardada.
+
+**Pendências desta volta**
+- **P-G10 (mapa cheio).** Se não há casa livre, o jogo devolve `-1` e o grupo fica numa casa sem sentido. O servidor
+  usa a casa que a geração dá, sem conferir se está ocupada. Fica para conferir.
+- **P-G11 (limite do mapa).** O jogo não cria o grupo se o mapa já tem o número máximo de grupos; o servidor não conta
+  isso na volta. Fica para conferir.
+- **P-G9** continua como em §21: jogador e casa com ação ao entrar ficam de fora do sorteio nosso só em parte (o
+  servidor não olha a casa dos jogadores neste sorteio).
+
+**Testes sintéticos** (ids e valores inventados): num mapa com três grupos aleatórios e poucas casas, um grupo que volta
+nunca cai na casa de um grupo presente, em muitas gerações; o grupo que está em luta ou vencido não ocupa a casa; a
+casa sorteada é a mesma ao pedir de novo; dois pedidos com as mesmas casas ocupadas dão a mesma casa; o grupo fixo volta
+na casa dele; a presença guarda a casa, e o ator anunciado traz essa casa.

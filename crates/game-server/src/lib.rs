@@ -31,6 +31,7 @@ pub mod shops;
 pub mod spells;
 pub mod timers;
 pub mod trades;
+pub mod zaaps;
 
 pub use characters::{Character, Characters};
 pub use dialogs::Dialogs;

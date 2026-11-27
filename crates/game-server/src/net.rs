@@ -234,6 +234,14 @@ fn lines(mut stream: TcpStream, shared: &Shared, session: &mut Session, inbox: &
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(_) => return,
         }
+        if session.craft_waiting() {
+            let reply = with_world(shared, |world, _| session.craft_tick(world));
+            for message in &reply.messages {
+                if send(&mut stream, message).is_err() {
+                    return;
+                }
+            }
+        }
         for message in inbox.try_iter() {
             if send(&mut stream, &message).is_err() {
                 return;

@@ -5,12 +5,31 @@ use super::*;
 /// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
 /// fight or gone.
 pub(super) fn visible_groups(world: &World, map: u32) -> Vec<Group> {
-    (0..world.monsters.count(map))
-        .filter(|k| !world.presence.group_hidden(map, group_id(*k)))
-        .filter_map(|k| {
-            let generation = world.presence.group_generation(map, group_id(k));
-            world.monsters.group(map, k, generation, world.maps, world.npcs)
-        })
+    visible_groups_of(world.monsters, world.maps, world.npcs, world.presence, map)
+}
+
+/// Group `k` of `map` as it is now: in the generation the presence has for it, on the cell it came back on when one
+/// was drawn (spec 41 §25).
+pub(super) fn group_now(
+    monsters: &Monsters,
+    maps: &MapIndex,
+    npcs: &Npcs,
+    presence: &Presence,
+    map: u32,
+    k: usize,
+) -> Option<Group> {
+    let id = group_id(k);
+    let group = monsters.group(map, k, presence.group_generation(map, id), maps, npcs)?;
+    Some(match presence.group_cell(map, id) {
+        Some(cell) => group.moved_to(cell),
+        None => group,
+    })
+}
+
+fn visible_groups_of(monsters: &Monsters, maps: &MapIndex, npcs: &Npcs, presence: &Presence, map: u32) -> Vec<Group> {
+    (0..monsters.count(map))
+        .filter(|k| !presence.group_hidden(map, group_id(*k)))
+        .filter_map(|k| group_now(monsters, maps, npcs, presence, map, k))
         .collect()
 }
 
@@ -163,13 +182,9 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             // A fixed group with no time never comes back: its wait ends after the end of time (spec 41 §21).
             let delay = world.monsters.respawn_wait(map, group, generation).unwrap_or(u64::MAX - world.now);
             world.presence.group_won(map, group, world.now, delay);
-        } else if let Some(back) = world.monsters.group(
-            map,
-            (GROUP_ID - group) as usize,
-            world.presence.group_generation(map, group),
-            world.maps,
-            world.npcs,
-        ) {
+        } else if let Some(back) =
+            group_now(world.monsters, world.maps, world.npcs, world.presence, map, (GROUP_ID - group) as usize)
+        {
             world.presence.group_lost(map, group, back.actor);
         }
     }
@@ -239,7 +254,16 @@ pub fn respawn_groups(
     let due = presence.respawn_due(now);
     for &(map, group) in &due {
         let generation = presence.group_generation(map, group);
-        if let Some(g) = monsters.group(map, (GROUP_ID - group) as usize, generation, maps, npcs) {
+        // A random group draws its cell now, among the free ones: the groups on the map at this moment are left out.
+        let present: Vec<i32> = visible_groups_of(monsters, maps, npcs, presence, map)
+            .iter()
+            .filter(|g| g.id != group)
+            .map(|g| g.cell)
+            .collect();
+        if let Some(cell) = monsters.respawn_cell(map, group, generation, maps, npcs, &present) {
+            presence.set_group_cell(map, group, cell);
+        }
+        if let Some(g) = group_now(monsters, maps, npcs, presence, map, (GROUP_ID - group) as usize) {
             presence.announce_group(map, g.actor);
         }
     }
