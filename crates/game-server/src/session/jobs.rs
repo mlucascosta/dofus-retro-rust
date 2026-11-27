@@ -26,7 +26,7 @@ impl Session {
         }
         let known: Vec<u32> = world.gathering.jobs.saved(id.0).into_iter().map(|(job, _)| job).collect();
         for job in known {
-            if !world.recipes.has_skill(job, skill) {
+            if !world.recipes.has_skill(job, skill) && !crate::forgemagic::is_magic_skill(skill) {
                 continue;
             }
             let level = world.gathering.jobs.level(id.0, job);
@@ -111,6 +111,9 @@ impl Session {
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Reply::default();
         };
+        if crate::forgemagic::is_magic_skill(window.skill) {
+            return self.forge_ready(id, &owner, window, world);
+        }
         let impossible = ServerMessage::CraftResult(CraftResult::Impossible);
         let mut messages = Vec::new();
         let mut models = std::collections::BTreeMap::<u32, u32>::new();
@@ -167,18 +170,7 @@ impl Session {
             messages.push(ServerMessage::Info { code: "0118".to_owned(), params: None });
         }
         let xp = crafting::experience(level, kinds);
-        if xp > 0 {
-            if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id.0, job, xp) {
-                if gain.levelled {
-                    let level = gain.progress.level;
-                    messages.extend(gather::job_skill_list(job, level).map(|s| ServerMessage::JobSkills(vec![s])));
-                    messages.push(ServerMessage::JobLevelUp { job, level });
-                    messages.extend(gather_sheet(world.characters, world.items, id.0, true, &*world.inventories));
-                    messages.extend(world.gathering.jobs.options_message(id.0, job));
-                }
-                messages.push(ServerMessage::JobProgress(vec![gain.progress]));
-            }
-        }
+        messages.extend(job_experience(world, id.0, job, xp));
         if let Some(window) = self.craft.as_mut() {
             window.put.clear();
         }
@@ -227,6 +219,24 @@ impl Session {
         }
         Reply { messages, close: false }
     }
+}
+
+/// The packets of a job getting `xp` experience: the skills and the level when it rises, and the progress.
+pub(super) fn job_experience(world: &mut World, id: i64, job: u32, xp: u64) -> Vec<ServerMessage> {
+    let mut messages = Vec::new();
+    if xp > 0 {
+        if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id, job, xp) {
+            if gain.levelled {
+                let level = gain.progress.level;
+                messages.extend(gather::job_skill_list(job, level).map(|s| ServerMessage::JobSkills(vec![s])));
+                messages.push(ServerMessage::JobLevelUp { job, level });
+                messages.extend(gather_sheet(world.characters, world.items, id, true, &*world.inventories));
+                messages.extend(world.gathering.jobs.options_message(id, job));
+            }
+            messages.push(ServerMessage::JobProgress(vec![gain.progress]));
+        }
+    }
+    messages
 }
 
 #[cfg(test)]

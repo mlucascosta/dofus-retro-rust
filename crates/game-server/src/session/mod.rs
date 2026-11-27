@@ -14,6 +14,7 @@ mod bank;
 mod chat;
 mod combat;
 mod dialog;
+mod forge;
 mod jobs;
 mod login;
 mod movement;

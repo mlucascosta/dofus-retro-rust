@@ -1290,3 +1290,34 @@ do jogo (spec 47 §27, regra 3).
    (spec 47 §27, pendência 1).
 2. Lançador que já carrega (R12, pendência 2), lançador como primeiro da própria célula (R12, pendência 3) e carregado
    morto (R12, pendência 4): seguem pendentes, porque a regra do código não é clara o bastante para portar.
+
+## R13 — Oculto como alvo, efeito 202 e feitiço 686 (resolve as pendências 1 e 2 da R11; volta efx-1 de 27/11)
+
+**Oculto como alvo.** O jogo não tira o oculto da lista de alvos de um efeito: a zona e o número de alvo escolhem os
+lutadores como sempre, e um oculto atingido continua oculto (dano não revela, ver R11). O que o jogo faz de diferente com
+o oculto é só isto: (a) ele não bloqueia a linha de visão de um lançamento (uma célula com lutador só bloqueia se algum
+lutador nela não está oculto); (b) a IA não o mira nas buscas de alvo comuns; (c) a lista de estado mostra célula `-1`
+(já feito na R11). Nosso servidor portou (a) agora; (b) é da IA (ver pendência 2).
+
+**Efeito 202 (percepção).** Só age nos feitiços 113 e 64. Cada alvo que está oculto e não é o próprio lançador é revelado:
+sai o buff 150 e vão `GA;150;<alvo>;<alvo>,0` e a célula real (`GIC`), os mesmos pacotes de quem aparece por si. Alvo não
+oculto não gera pacote. Outros feitiços com o efeito 202 não fazem nada. O mesmo efeito também revela as armadilhas ao
+time do lançador (ver R14).
+
+**Feitiço 686.** É um efeito 950 (estado). O estado é posto como na spec 47 §4 e, para cada alvo, o jogo chama a
+revelação com o número 686 sem olhar se o alvo está oculto: o buff 150 sai se existir e os pacotes `GA;150;<alvo>;<alvo>,0`
+e `GIC` vão sempre. Se a linha não nomeia estado (valor -1), o efeito sai antes e nada é revelado. O 686 não está entre
+os feitiços que não revelam.
+
+**Como fica no servidor.** `Fight::is_fighter_hidden(id)` (somente leitura; é o teste que a IA pode usar) diz se o lutador
+carrega o buff 150. `sight_clear_from` deixa de contar lutadores ocultos como bloqueio. `reveal` passa a usar
+`reveal_always` (que manda os pacotes sem checar). O efeito 202 e o 686 entram em `apply_effect`.
+
+**Pendências desta volta (R13):**
+
+1. Armadilhas reveladas pelo 202: ver R14.
+2. `enemy_fighter_around` (usado pelo agarre ao sair da célula e pela IA, em `fight/ai.rs`) ainda conta ocultos como
+   inimigos; o jogo os ignora. Fica para quem trabalha na IA. A IA também deve filtrar ocultos nas buscas de alvo
+   comuns, com `is_fighter_hidden`.
+3. Pesquisa da comunidade: a busca não trouxe descrição de como o jogo trata o oculto como alvo nem do efeito 202 (as
+   páginas achadas são guias de classe). Seguimos só o código de referência.

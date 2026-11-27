@@ -197,7 +197,7 @@ fn recipes_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
 }
 
 fn items_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
-    let store = store::load(dumps, &[items::ITEM_TABLE, items::SET_TABLE])?;
+    let store = store::load(dumps, &[items::ITEM_TABLE, items::SET_TABLE, items::RUNE_TABLE])?;
     let files = items::convert(&store).map_err(|errors| {
         for e in &errors {
             eprintln!("items: {e}");
@@ -207,9 +207,12 @@ fn items_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     for warning in &files.warnings {
         println!("items: {warning}");
     }
-    println!("items: {} rule lines, {} sets", files.rule_lines, files.set_lines);
+    println!("items: {} rule lines, {} sets, {} runes", files.rule_lines, files.set_lines, files.rune_lines);
     if let Some(out) = out {
-        write_files(out, &[("itens-regras.txt", &files.rules), ("conjuntos.txt", &files.sets)])?;
+        write_files(
+            out,
+            &[("itens-regras.txt", &files.rules), ("conjuntos.txt", &files.sets), ("runas.txt", &files.runes)],
+        )?;
         println!("items: written to {}", out.display());
     }
     Ok(())

@@ -476,6 +476,12 @@ pub enum ServerMessage {
         set: u32,
         worn: Option<(Vec<u32>, String)>,
     },
+    /// `IO<player>|+<model>` / `IO<player>|-<model>`: the icon over a player that is crafting (`+` made, `-` failed).
+    CraftIcon {
+        player: i64,
+        model: u32,
+        made: bool,
+    },
     /// `IC<x>|<y>`: the compass points to the map at these world coordinates; `IC|` takes it away.
     Compass(Option<(i32, i32)>),
     /// `BAT<kind><rest>`: a line of the administrator console (0 plain, 1 error, 2 done); newer servers put
@@ -922,6 +928,14 @@ impl ServerMessage {
             M::Nothing
         } else if let Some(r) = t.strip_prefix("AR") {
             M::AccountRights(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("IO") {
+            let (player, rest) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "IO without |"))?;
+            let made = match rest.chars().next() {
+                Some('+') => true,
+                Some('-') => false,
+                _ => return Err(ProtocolError::malformed(t, "IO needs + or -")),
+            };
+            M::CraftIcon { player: num(t, player, "player")?, model: num(t, &rest[1..], "model")?, made }
         } else if let Some(r) = t.strip_prefix("IC") {
             let (x, y) = r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "IC without |"))?;
             M::Compass(if x.is_empty() { None } else { Some((num(t, x, "x")?, num(t, y, "y")?)) })
@@ -1166,6 +1180,7 @@ impl ServerMessage {
             M::AccountRights(r) => format!("AR{r}"),
             M::LevelUp(l) => format!("AN{l}"),
             M::AdminOutput { kind, rest } => format!("BAT{kind}{rest}"),
+            M::CraftIcon { player, model, made } => format!("IO{player}|{}{model}", if *made { '+' } else { '-' }),
             M::Compass(None) => "IC|".to_owned(),
             M::Compass(Some((x, y))) => format!("IC{x}|{y}"),
             M::ItemSet { set, worn: None } => format!("OS-{set}"),

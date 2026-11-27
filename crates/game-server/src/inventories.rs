@@ -18,6 +18,8 @@ pub struct Owned {
 #[derive(Debug, Default, Clone)]
 pub struct Inventories {
     objects: Vec<Owned>,
+    /// The well of the objects a magic workshop worked (spec 48 §8), by object id. Kept in memory only for now.
+    wells: std::collections::HashMap<u32, i32>,
 }
 
 /// Reads the lines of the file; a bad one is refused with its number.
@@ -54,7 +56,7 @@ fn parse(text: &str) -> Result<Vec<Owned>, String> {
 impl Inventories {
     /// The list of the old text form (the one-time import).
     pub fn parse_text(text: &str) -> Result<Self, String> {
-        Ok(Inventories { objects: parse(text)? })
+        Ok(Inventories { objects: parse(text)?, wells: Default::default() })
     }
 
     /// The list of the store rows.
@@ -72,7 +74,7 @@ impl Inventories {
                 },
             })
             .collect();
-        Inventories { objects }
+        Inventories { objects, wells: Default::default() }
     }
 
     /// The store rows of the list, in order.
@@ -107,6 +109,19 @@ impl Inventories {
     /// The objects of a character, in file order.
     pub fn of(&self, owner: &str) -> Vec<CarriedItem> {
         self.objects.iter().filter(|o| o.owner == owner).map(|o| o.item.clone()).collect()
+    }
+
+    /// The well of an object (0 when none was set).
+    pub fn well(&self, id: u32) -> i32 {
+        self.wells.get(&id).copied().unwrap_or(0)
+    }
+
+    pub fn set_well(&mut self, id: u32, well: i32) {
+        if well > 0 {
+            self.wells.insert(id, well);
+        } else {
+            self.wells.remove(&id);
+        }
     }
 
     /// The first id no object has (ids are unique in the world).

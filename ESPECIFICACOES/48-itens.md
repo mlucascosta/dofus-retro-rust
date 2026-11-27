@@ -99,7 +99,7 @@ repositório guarda só o formato.
 2. Se tirar item cuja condição deixou de valer deve ser recusado: o jogo faz, mas é efeito colateral; ficou como no jogo.
 3. O texto do conjunto na lista de objetos (a janela `OS` está na §7).
 4. Itens de classe (conjuntos 81 a 92: bônus em feitiço) e dos obvijevans, mascotes e montarias: fora desta rodada.
-5. Forjamagia (rúnicas): fora desta rodada.
+5. Forjamagia (rúnicas): na §8; pendências ao fim dela.
 6. Divergência com a comunidade: não foi encontrada fonte para conferir a ordem das regras da §2.
 
 ## 7. Janela do conjunto (`OS`)
@@ -121,3 +121,71 @@ Quando é mandado:
 
 Pendências desta seção: a ordem dos efeitos dentro do bônus (o jogo usa um mapa sem ordem garantida; escrevemos em ordem
 crescente de efeito).
+
+## 8. Forjamagia (oficina mágica, runas)
+
+**Dados.** `runas.txt` ao lado da tabela de itens (o importador escreve com `--only items`, a partir da tabela de runas):
+uma linha por modelo de runa, `modelo:peso:bônus`. O peso é decimal (a runa mais leve de cada característica vale como
+peso de uma unidade dessa característica); o bônus é quanto a runa soma. A característica da runa é o primeiro efeito do
+texto de efeitos do modelo da runa (hexadecimal); a 112 vale como 121 (dano). "A runa base" de uma característica é a de
+menor peso entre as que a têm.
+
+**Oficinas mágicas** (pelo número da perícia): 1, 113, 115 a 120 e 163 a 169. O ofício aceita só tipos de objeto
+próprios: oficio 62 tipos 10 e 11; 63 tipos 1 e 9; 64 tipos 16, 17 e 81 (mochila); 43 tipo 5; 44 tipo 6; 45 tipo 7; 46 tipo
+8; 47 tipo 19; 48 tipo 2; 49 tipo 3; 50 tipo 4. Na janela o jogo procura um objeto do tipo do ofício, uma runa (tipo 78),
+uma poção (tipo 26) e a runa de assinatura (modelo 7508); sem objeto, ou sem runa nem poção, a janela é fechada. Objeto
+que traz qualquer característica negativa (ids 101, 116, 127, 145, 152 a 157, 159, 162, 163, 168, 169, 171, 175, 177,
+179, 215 a 219, 245 a 249, 255 a 259) não pode ser forjado agora. A poção não faz nada.
+
+**Contas** (valores em `f32`, os cortes em byte do jogo valem: um resultado de `ceil` vira inteiro e depois byte com
+volta; negativo vira 0). Para a runa de peso `P` e bônus `B` (a runa "r" do jogo):
+- Efeito original: a linha do modelo do objeto com a característica da runa (`id#a#b#c#XdY+Z`, mínimo `X+Z`, máximo `X*Y+Z`).
+  Sem ela é o caso exótico (mínimo 0, máximo 1). Atual `j`: o valor do objeto nessa característica, 0 se não tem.
+- `PWRrune = P/B`; `PWRatual = j*PWRrune`; `PWRmax = máx*PWRrune`.
+- `PWRGmin`/`PWRGmax`: soma, sobre os efeitos originais que têm runa base, de peso-da-runa-base vezes o mínimo/máximo.
+  `PWRGatual`: soma, sobre as características atuais do objeto (menos 985, 987 e 988) que têm runa base, de peso-base vezes
+  o valor. `PWRexotico`: soma, sobre as atuais que não existem no original, do mesmo (peso 1 se não há runa base).
+- `EstadoJet = 0` se máx-mín <= 0, senão `(((j+B)-mín)*100)/(máx-mín)` em divisão inteira; mínimo 60.
+  `EstadoObjeto = 0` se `PWRGmax-PWRGmin <= 0`, senão `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; mínimo 15.
+  Fator do jogo para `j/máx` é divisão inteira de `short` (só vale 1 quando `j >= máx`).
+- Três casos: exótico (sem efeito original), "acima do máximo" (`PWRatual+P > PWRmax` e `< 101`) e normal. Cada um tem
+  fatores (jet/objeto 47/50, 40/54 se `P<50` no exótico, 60/54 no acima do máximo; nível 5), ajustes de `EstadoJet`
+  (150, 300, 200 conforme `j/máx` e `P<=3`) e cortes (sucesso crítico mínimo 15 no normal; 25/25/50 e 1/22/77 no acima
+  do máximo; 1/0/99 para `P>50` no exótico; 0/0/100 se `PWRexotico >= 101`). Em todos, `PWRatual+P > PWRmax` e `>= 101`
+  dá 0/0/100. Os números exatos estão no código `forgemagic::chances`, com um teste para cada ramo.
+- Sorteio: uma lista com `crítico` vezes 0, `neutro` vezes 1 e `falha` vezes 2, um elemento ao acaso.
+
+**Resultados.** Sucesso crítico (0): sai da janela 1 runa; o objeto ganha `B` na característica (cria-a se não tinha); XP
+`xpfm(nível do objeto, floor(P))` vezes a taxa de ofício; o poço não muda; o objeto novo tem número novo. Neutro (1):
+XP igual; se o objeto só tem essa característica (ou nenhuma) "cancela" (nada perde nem ganha), senão perde pontos de
+outras características (laço abaixo) e ganha `B`; mensagem `Im0194`. Falha (2): perde pontos pelo mesmo laço, sem ganhar
+nem XP; mensagem `Im0117`.
+- Poço: `puit` do objeto; `perda = P`; se `puit > 0`: `puit = round(puit - perda)`; se `puit < 0`: `perda = -puit`, `puit = 0`;
+  se `puit > 0` ainda: `puit = round(puit - perda)` de novo (o jogo subtrai duas vezes). Atenção: quando o poço cobre
+  o peso, `perda` continua sendo `P` (o poço não a reduz). Nos resultados 1 (sem cancelar) e 2 o poço do objeto novo é
+  `-ceil(perda que sobrou do laço)` cortado em 0, o que apaga o valor calculado acima; só no neutro cancelado e no crítico
+  o poço novo é o calculado (crítico: o antigo). O jogo guarda o poço no objeto.
+- Laço de perda: enquanto `perda > 0` e a lista não vazia, escolhe ao acaso uma característica da lista (a "alta" se
+  houver: não existem no original ou passam do máximo; senão a "baixa"; só as que têm runa, sem a da própria runa no
+  neutro) e, com a runa base dela (`PWRJet = peso*bônus`): no neutro sorteia 1 a 100 contra `quebra = round(10 + P*k/PWRJet)`
+  (k = 20 se `P>50`, 50 se `10<=P<=50`, 100 abaixo), e se passar a característica sai da lista até o fim; na falha (e
+  no neutro, quando não passou) perde `sorteio(1, ceil(perda/PWRJet))`, `perda -= (PWRGjet - peso*novoValor)`, e se o
+  valor foi abaixo de 0 `perda += -velho*peso`. Valor <= 0 some do objeto.
+- O objeto é sempre trocado por um novo (número novo, quantidade 1) que volta à janela com a runa que sobrou.
+
+**Mensagens** (conferidas no jogo): sucesso `EmKO+<novo>|1|<modelo>|<efeitos>`, `IO<personagem>|+<modelo>`, `EcK;<modelo>`,
+`EMKO+<novo>|1`, e `EMKO+<runa>|<resto>` se sobrou; neutro e falha: `Im0194`/`Im0117`, `EmKO+...`, `IO...|-<modelo>`,
+`EMKO-<velho>|1`, `EMKO+<novo>|1`, `EMKO+<runa>|<resto>` ou `EMKO-<runa>`.
+
+**Oficinas na lista do ofício** (`JS`): perícia 1 do ofício 43; 113 do 44; 116 do 45; 117 do 46; 115 do 47; 118 do 48;
+119 do 49; 120 do 50; 163 e 164 do 62; 169 e 168 do 63; 165, 166 e 167 do 64; cada uma com 3 lugares e o nível do
+ofício como chance (`3;0;0;nível`). O servidor abre a janela da oficina mágica com a perícia e o ofício conhecido, e o
+`EK` (com a espera de meio segundo da §18 do spec 45) faz a conta desta seção.
+
+**Pendências da §8:** o jogo manda o XP do neutro sem pacote de ofício e o servidor aqui manda o pacote igual ao do
+crítico (a diferença é só de aviso ao cliente); no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; o poço não é guardado no armazém (perde-se ao reiniciar) até a
+coluna existir; as contas de `getEffect` com esquiva e sabedoria; objeto de caso `máx = 0` (o jogo dá erro: aqui nada
+acontece); empilhar o objeto novo com igual; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
+
+Divergência com a comunidade (§8): as descrições públicas da forjamagia falam de chance por peso total e estado do objeto em
+tabelas próprias; não achei fonte que reproduza as contas acima. Seguimos o jogo de referência; conferir em jogo depois.

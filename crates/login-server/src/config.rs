@@ -3,12 +3,40 @@
 
 use retro_protocol::ids::ServerId;
 
-/// One account. The password is kept as typed; the cipher is only used to check it against what the client sent.
+/// What an account keeps to check the password with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Secret {
+    /// The password as typed in a text line (`Accounts::parse`: tests and the one-time import). Never read from the store.
+    Clear(String),
+    /// The Argon2 hash the store holds (spec 49, section 12).
+    Hash(String),
+}
+
+/// One account. The client sends the password under the cipher of the connection; the login decrypts it and checks it
+/// against the secret, so the server never needs to keep the clear text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
-    pub password: String,
+    pub secret: Secret,
     pub nickname: String,
+}
+
+impl Account {
+    /// Whether `typed` is the password of the account.
+    pub fn password_is(&self, typed: &str) -> bool {
+        match &self.secret {
+            Secret::Clear(clear) => clear == typed,
+            Secret::Hash(hash) => store::password::verify(typed, hash),
+        }
+    }
+
+    /// The text line password, when the account came from text (for the import, which hashes it).
+    pub fn clear_password(&self) -> Option<&str> {
+        match &self.secret {
+            Secret::Clear(clear) => Some(clear),
+            Secret::Hash(_) => None,
+        }
+    }
 }
 
 /// The accounts known to the login.
@@ -32,7 +60,7 @@ impl Accounts {
             if name.is_empty() || password.is_empty() || nickname.is_empty() {
                 return Err(format!("line {}: empty field", number + 1));
             }
-            out.push(Account { name: name.into(), password: password.into(), nickname: nickname.into() });
+            out.push(Account { name: name.into(), secret: Secret::Clear(password.into()), nickname: nickname.into() });
         }
         Ok(Accounts(out))
     }
@@ -43,7 +71,7 @@ impl Accounts {
         Ok(Accounts(
             accounts
                 .into_iter()
-                .map(|a| Account { name: a.name, password: a.password, nickname: a.nickname })
+                .map(|a| Account { name: a.name, secret: Secret::Hash(a.password_hash), nickname: a.nickname })
                 .collect(),
         ))
     }
@@ -95,7 +123,7 @@ mod tests {
     fn accounts_skip_blank_and_comment_lines() {
         let a = Accounts::parse("# comment\n\nconta:password:Nick\n  outra:x:Other \n").unwrap();
         assert_eq!(a.get("conta").unwrap().nickname, "Nick");
-        assert_eq!(a.get("outra").unwrap().password, "x");
+        assert!(a.get("outra").unwrap().password_is("x"));
         assert!(a.get("nao").is_none());
     }
 

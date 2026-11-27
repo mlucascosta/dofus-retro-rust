@@ -822,3 +822,84 @@ fn the_invisibility_puts_its_buff_on_the_target_and_the_packet_carries_the_turns
     let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
     assert!(m.buffs.iter().any(|b| b.effect == 150 && b.value == 0 && b.turns == 2));
 }
+
+fn one_effect_table(spell: u32, line: &str) -> (SpellTable, [Starting; 1]) {
+    let table = SpellTable::parse(&format!("{spell}:1:2:1:1:0:{line}\n")).unwrap();
+    (table, [Starting { spell, level: 1, place: 1 }])
+}
+
+#[test]
+fn the_perception_shows_a_hidden_target_for_the_spells_113_and_64_only() {
+    for (spell, shows) in [(113u32, true), (64, true), (9, false)] {
+        let (table, known) = one_effect_table(spell, "202,0,0,0,0,0,0d0+0");
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.add_buff(MONSTER, MONSTER, 150, 0, 3, 9);
+        assert!(hidden(&fight, MONSTER));
+        let out = fight.cast(1, &g, spell, c1, &table, &known);
+        assert_eq!(hidden(&fight, MONSTER), !shows, "spell {spell}");
+        assert_eq!(has_invisible(&out, MONSTER, MONSTER, 0), shows, "spell {spell}: {out:?}");
+        assert_eq!(out.iter().any(|m| matches!(m, ServerMessage::FightCells(_))), shows, "spell {spell}");
+    }
+}
+
+#[test]
+fn the_perception_gives_no_packet_for_a_target_that_is_not_hidden() {
+    let (table, known) = one_effect_table(113, "202,0,0,0,0,0,0d0+0");
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    let out = fight.cast(1, &g, 113, c1, &table, &known);
+    assert!(!has_invisible(&out, MONSTER, MONSTER, 0), "{out:?}");
+    assert!(!out.iter().any(|m| matches!(m, ServerMessage::FightCells(_))), "{out:?}");
+}
+
+#[test]
+fn the_spell_686_shows_its_target_with_packets_even_when_it_is_not_hidden() {
+    let (table, known) = one_effect_table(686, "950,0,0,7,3,0,0d0+0");
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    let out = fight.cast(1, &g, 686, c1, &table, &known);
+    assert!(fight.fighter_has_state(MONSTER, 7), "the state is put");
+    assert!(has_invisible(&out, MONSTER, MONSTER, 0), "the reveal packets go out for a visible target: {out:?}");
+    fight.add_buff(MONSTER, MONSTER, 150, 0, 3, 9);
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 6;
+    let out = fight.cast(1, &g, 686, c1, &table, &known);
+    assert!(!hidden(&fight, MONSTER));
+    assert!(has_invisible(&out, MONSTER, MONSTER, 0), "{out:?}");
+}
+
+#[test]
+fn a_hidden_fighter_does_not_block_the_sight_of_a_cast_and_a_visible_one_does() {
+    let (_, mut fight) = started();
+    let g = Grid {
+        width: 15,
+        height: 17,
+        cells: vec![
+            retro_game::grid::GridCell { active: true, movement: 2, free_sight: true, ..Default::default() };
+            510
+        ],
+    };
+    // two cells in the open sight of each other with a cell in between
+    let (from, to, mid) = (0u8..8)
+        .find_map(|d| {
+            let (from, to) = (along(&g, 200, d, 3), along(&g, 200, d, 1));
+            let mid = retro_game::sight::middle_cells(&g, from, to).first().copied()?;
+            retro_game::sight::line_of_sight(&g, from, to).then_some((from, to, mid))
+        })
+        .expect("a pair in open sight");
+    for f in fight.fighters.iter_mut().filter(|f| f.id != 1 && f.id != MONSTER) {
+        f.life = 0;
+    }
+    set_cell(&mut fight, 1, 200);
+    set_cell(&mut fight, MONSTER, mid);
+    set_life(&mut fight, MONSTER, 0);
+    assert!(fight.sight_clear_from(&g, 1, from, to), "open sight when nobody is in between");
+    set_life(&mut fight, MONSTER, 50);
+    assert!(!fight.sight_clear_from(&g, 1, from, to), "a visible fighter in between blocks");
+    fight.add_buff(MONSTER, MONSTER, 150, 0, 3, 9);
+    assert!(fight.is_fighter_hidden(MONSTER));
+    assert!(fight.sight_clear_from(&g, 1, from, to), "a hidden one does not");
+}

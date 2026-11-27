@@ -9,13 +9,18 @@ pub const ITEM_TABLE: &str = "item_template";
 /// The set table of the dump: `ID`, `items` (models separated by `,`) and `bonus` (groups separated by `;`).
 pub const SET_TABLE: &str = "itemsets";
 
-/// The text of the two files, how many lines each has, and what was left out.
+/// The rune table of the dump (spec 48 §8): `id` (the model of the rune), `weight` and `bonus`.
+pub const RUNE_TABLE: &str = "runes";
+
+/// The text of the files, how many lines each has, and what was left out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ItemFiles {
     pub rules: String,
     pub rule_lines: usize,
     pub sets: String,
     pub set_lines: usize,
+    pub runes: String,
+    pub rune_lines: usize,
     pub warnings: Vec<String>,
 }
 
@@ -82,6 +87,25 @@ pub fn convert(store: &Store) -> Result<ItemFiles, Vec<String>> {
         out.sets.push_str(&format!("{number}:{}:{}\n", models.join(","), groups.join(";")));
         out.set_lines += 1;
     }
+    match store.table(RUNE_TABLE) {
+        None => out.warnings.push(format!("the dump has no table {RUNE_TABLE}: no runas.txt")),
+        Some(runes) => {
+            let col = |c: &str| runes.column(RUNE_TABLE, c).map_err(|e| vec![e]);
+            let (id, weight, bonus) = (col("id")?, col("weight")?, col("bonus")?);
+            for row in &runes.rows {
+                let model = row[id].as_int().and_then(|n| u32::try_from(n).ok());
+                let weight = text(&row[weight]).trim().parse::<f32>().ok();
+                let bonus = row[bonus].as_int();
+                match (model, weight, bonus) {
+                    (Some(model), Some(weight), Some(bonus)) => {
+                        out.runes.push_str(&format!("{model}:{weight}:{bonus}\n"));
+                        out.rune_lines += 1;
+                    }
+                    _ => out.warnings.push(format!("{RUNE_TABLE} has a row that does not read: left out")),
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -128,6 +152,26 @@ mod tests {
         let out = convert(&store_of(SQL)).expect("converts");
         assert_eq!(out.sets, "7:9002,9005:118:5,126:5;118:10;;\n");
         assert!(out.warnings.iter().any(|w| w.contains("x:3")));
+    }
+
+    #[test]
+    fn runes_are_written_with_their_weight_and_bonus_and_a_missing_table_only_warns() {
+        let sql = format!(
+            "{SQL} CREATE TABLE `runes` (`id` int, `weight` float, `bonus` tinyint);
+            INSERT INTO `runes` VALUES (1519, 1, 1);
+            INSERT INTO `runes` VALUES (1545, 2.5, 3);"
+        );
+        let mut store = Store::new(&[ITEM_TABLE, SET_TABLE, RUNE_TABLE]);
+        let mut reader = Reader::new(sql.as_bytes());
+        while let Some(s) = reader.next_statement().unwrap() {
+            store.apply(s).unwrap();
+        }
+        let out = convert(&store).expect("converts");
+        assert_eq!(out.runes, "1519:1:1\n1545:2.5:3\n");
+        assert_eq!(out.rune_lines, 2);
+        let without = convert(&store_of(SQL)).expect("converts");
+        assert!(without.runes.is_empty());
+        assert!(without.warnings.iter().any(|w| w.contains("no table runes")));
     }
 
     #[test]

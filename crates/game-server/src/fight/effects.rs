@@ -69,7 +69,7 @@ impl Fight {
     /// The same sight, from `from` (where the caster stands or will stand); the caster itself does not block it.
     pub(super) fn sight_clear_from(&self, grid: &Grid, caster: i64, from: i32, cell: i32) -> bool {
         let blockers: Vec<i32> =
-            self.fighters.iter().filter(|f| f.life > 0 && f.id != caster).map(|f| f.cell).collect();
+            self.fighters.iter().filter(|f| f.life > 0 && f.id != caster && !is_hidden(f)).map(|f| f.cell).collect();
         sight_between(grid, from, cell, &blockers)
     }
 
@@ -336,7 +336,15 @@ impl Fight {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
             181 => self.summon_effect(caster, e, cell, seed),
-            950 => self.put_state(caster, target, e, roll, spell, n),
+            950 => {
+                let mut out = self.put_state(caster, target, e, roll, spell, n);
+                // the spell 686 shows its target whether or not it is hidden (spec 43 R13); a line without a state stops first
+                if spell == 686 && e.third != -1 {
+                    out.extend(self.reveal_always(target, n));
+                }
+                out
+            }
+            202 => self.perception(caster, target, spell, n),
             INVISIBILITY_EFFECT => self.put_invisibility(caster, target, e, spell, n),
             951 => self.take_state(caster, target, e, n),
             // carrying and throwing (spec 43 R12, spec 47 §24): the target is chosen in `apply_spell`

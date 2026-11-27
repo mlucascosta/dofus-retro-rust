@@ -39,11 +39,15 @@ pub fn import_text(store: &Store, dir: &Path) -> Result<Imported, String> {
         banks: banks.rows(),
         zaaps: Vec::new(),
     };
-    let rows: Vec<store::Account> = accounts
+    let rows = accounts
         .all()
         .iter()
-        .map(|a| store::Account { name: a.name.clone(), password: a.password.clone(), nickname: a.nickname.clone() })
-        .collect();
+        .map(|a| {
+            let clear = a.clear_password().ok_or("accounts.txt: a text account without a clear password")?;
+            let password_hash = store::password::hash(clear)?;
+            Ok(store::Account { name: a.name.clone(), password_hash, nickname: a.nickname.clone() })
+        })
+        .collect::<Result<Vec<store::Account>, String>>()?;
     store.import(&rows, &players)?;
     Ok(Imported {
         accounts: rows.len(),
@@ -81,6 +85,12 @@ mod tests {
 
         let state = store.load().unwrap();
         assert_eq!(state.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["conta", "outra"]);
+        assert!(
+            state.accounts.iter().all(|a| store::password::is_hash(&a.password_hash)),
+            "no clear text in the store"
+        );
+        assert!(store::password::verify("senha", &state.accounts[0].password_hash));
+        assert!(store::password::verify("x", &state.accounts[1].password_hash));
         let bow = &state.players.characters[0];
         assert_eq!(
             (bow.name.as_str(), bow.level, bow.place, bow.xp, bow.kamas, bow.life, bow.energy, bow.save_point),

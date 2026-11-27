@@ -105,7 +105,7 @@ impl Session {
         let Some(account) = config.accounts.get(&self.account) else {
             return false;
         };
-        cipher::decrypt_password(encrypted, &self.key).is_ok_and(|typed| typed == account.password)
+        cipher::decrypt_password(encrypted, &self.key).is_ok_and(|typed| account.password_is(&typed))
     }
 
     fn queue(&mut self, config: &Config) -> Reply {
@@ -207,6 +207,28 @@ mod tests {
             self.say(CLIENT_VERSION);
             self.say(account);
             self.say(&encrypted);
+        }
+    }
+
+    #[test]
+    fn an_account_kept_as_a_hash_in_the_store_enters_with_the_right_password_only() {
+        let store = store::Store::in_memory().unwrap();
+        let hash = store::password::hash("password").unwrap();
+        store
+            .put_accounts(&[store::Account {
+                name: "conta".into(),
+                password_hash: hash.clone(),
+                nickname: "Nick".into(),
+            }])
+            .unwrap();
+        let from_store = Accounts::from_store(&store).unwrap();
+        assert!(!format!("{from_store:?}").contains("\"password\""), "the clear text is nowhere to be found");
+        for (typed, enters) in [("password", true), ("passwore", false)] {
+            let mut h = Rig::new();
+            h.config.accounts = from_store.clone();
+            h.login_with("conta", typed);
+            let accepted = h.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false });
+            assert_eq!(accepted, enters, "{typed}");
         }
     }
 

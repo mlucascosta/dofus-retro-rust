@@ -35,7 +35,7 @@ pub const SHIELD_TYPE: u32 = 82;
 
 /// The item models by number.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ItemTable(HashMap<u32, Model>, crate::sets::ItemSets);
+pub struct ItemTable(HashMap<u32, Model>, crate::sets::ItemSets, crate::forgemagic::Runes);
 
 impl ItemTable {
     /// Reads the text; a bad line is refused with its number. Lines that begin with `#` and empty lines are skipped.
@@ -72,7 +72,7 @@ impl ItemTable {
             };
             models.insert(num(f[0], "model")?, model);
         }
-        Ok(ItemTable(models, crate::sets::ItemSets::default()))
+        Ok(ItemTable(models, crate::sets::ItemSets::default(), crate::forgemagic::Runes::default()))
     }
 
     /// The table of the file (and the rules file beside it, when there is one), or an empty one without a path (then no item model is known).
@@ -88,8 +88,12 @@ impl ItemTable {
                     Ok(rules) => table.with_rules(&rules)?,
                     Err(_) => table,
                 };
-                match std::fs::read_to_string(path.with_file_name("conjuntos.txt")) {
-                    Ok(sets) => Ok(table.with_sets(crate::sets::ItemSets::parse(&sets)?)),
+                let table = match std::fs::read_to_string(path.with_file_name("conjuntos.txt")) {
+                    Ok(sets) => table.with_sets(crate::sets::ItemSets::parse(&sets)?),
+                    Err(_) => table,
+                };
+                match std::fs::read_to_string(path.with_file_name("runas.txt")) {
+                    Ok(runes) => table.with_runes(&runes),
                     Err(_) => Ok(table),
                 }
             }
@@ -122,6 +126,18 @@ impl ItemTable {
             }
         }
         Ok(self)
+    }
+
+    /// Adds the runes (`runas.txt`, spec 48 §8): `model:weight:bonus`; the characteristic of a rune is the first effect of
+    /// its model.
+    pub fn with_runes(mut self, text: &str) -> Result<Self, String> {
+        let runes = crate::forgemagic::Runes::parse(text, |m| self.0.get(&m).map(|x| x.effects.clone()))?;
+        self.2 = runes;
+        Ok(self)
+    }
+
+    pub fn runes(&self) -> &crate::forgemagic::Runes {
+        &self.2
     }
 
     /// Adds the sets (`conjuntos.txt`, spec 48 §4).

@@ -462,6 +462,8 @@ enum Rule {
     Craft,
     /// A crafting with a fixed place count and chance.
     CraftFixed(i64, i64),
+    /// A magic workshop: three places and the level as the chance (spec 48 §8).
+    Magic,
 }
 
 /// One entry of the list of a job: the skill, the level it appears above (0: from the first level), and its rule.
@@ -476,7 +478,7 @@ const fn listed(skill: u32, above: u32, rule: Rule) -> Listed {
     Listed { skill, above, rule }
 }
 
-use Rule::{Craft, CraftFixed, Fish, Gather};
+use Rule::{Craft, CraftFixed, Fish, Gather, Magic};
 
 const WOODCUTTER: &[Listed] = &[
     listed(158, 99, Gather(-18)),
@@ -554,6 +556,22 @@ const FISHER: &[Listed] = &[
 ];
 
 /// The list of a job the packets cover (spec 45 §15): woodcutter, miner, alchemist, farmer and fisher. None for the others.
+const fn magic(skill: u32) -> [Listed; 1] {
+    [listed(skill, 0, Magic)]
+}
+
+const DAGGER_MAGE: &[Listed] = &magic(1);
+const SWORD_MAGE: &[Listed] = &magic(113);
+const HAMMER_MAGE: &[Listed] = &magic(116);
+const SHOVEL_MAGE: &[Listed] = &magic(117);
+const AXE_MAGE: &[Listed] = &magic(115);
+const BOW_MAGE: &[Listed] = &magic(118);
+const WAND_MAGE: &[Listed] = &magic(119);
+const STAFF_MAGE: &[Listed] = &magic(120);
+const ROPE_MAGE: &[Listed] = &[listed(163, 0, Magic), listed(164, 0, Magic)];
+const JEWEL_MAGE: &[Listed] = &[listed(169, 0, Magic), listed(168, 0, Magic)];
+const COSTUME_MAGE: &[Listed] = &[listed(165, 0, Magic), listed(166, 0, Magic), listed(167, 0, Magic)];
+
 fn list_of(job: u32) -> Option<&'static [Listed]> {
     match job {
         2 => Some(WOODCUTTER),
@@ -561,6 +579,17 @@ fn list_of(job: u32) -> Option<&'static [Listed]> {
         26 => Some(ALCHEMIST),
         28 => Some(FARMER),
         36 => Some(FISHER),
+        43 => Some(DAGGER_MAGE),
+        44 => Some(SWORD_MAGE),
+        45 => Some(HAMMER_MAGE),
+        46 => Some(SHOVEL_MAGE),
+        47 => Some(AXE_MAGE),
+        48 => Some(BOW_MAGE),
+        49 => Some(WAND_MAGE),
+        50 => Some(STAFF_MAGE),
+        62 => Some(ROPE_MAGE),
+        63 => Some(JEWEL_MAGE),
+        64 => Some(COSTUME_MAGE),
         _ => None,
     }
 }
@@ -592,6 +621,7 @@ fn params(rule: Rule, level: u32) -> [i64; 4] {
             [places, 0, 0, chance]
         }
         CraftFixed(places, chance) => [places, 0, 0, chance],
+        Magic => [3, 0, 0, lvl],
     }
 }
 

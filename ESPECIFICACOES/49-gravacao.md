@@ -167,3 +167,41 @@ parágrafo "Por que reescrever as tabelas inteiras" da seção 5.
   linha de `character` e nenhuma de `jobs`, `item`, `bank`, `zaaps`; tirar um objeto de um personagem não toca nos
   objetos do outro; uma linha que sumiu é apagada; migração do formato 1 para o 2 preserva os objetos; a ação de um
   personagem no servidor não mexe nas linhas do outro (resumo `Changes`).
+
+## 12. Senhas guardadas com hash (P3)
+
+**O que o login exige.** O cliente manda a senha cifrada com a chave da conexão (`#1` e pares de símbolos), e a chave é a
+que o próprio servidor enviou. A cifra é reversível por quem tem a chave: o login decifra, obtém a senha em texto e
+compara. Portanto o servidor **precisa da senha em claro por um instante, só na memória, durante a conferência**, mas
+**não precisa guardá-la**: o que fica no arquivo pode ser só um hash. Não há restrição que obrigue a guardar a senha
+legível. (A cifra do cliente não protege nada no fio; o login só escuta em 127.0.0.1.)
+
+**Escolha.** Argon2id, pela caixa `argon2` (RustCrypto, Rust puro, sem código C), com os parâmetros padrão da caixa
+(memória 19 MiB, 2 passadas, 1 faixa, os mínimos recomendados para senhas), sal aleatório de 16 bytes por senha. Motivos:
+é o algoritmo recomendado hoje para guardar senhas, custa memória (encarece o ataque com placa gráfica), os parâmetros e o
+sal ficam dentro da própria cadeia `$argon2id$v=19$m=...,t=...,p=...$sal$hash`, então dá para aumentar o custo no futuro
+sem mudar o formato, e a conferência já é em tempo constante na caixa. Uma função rápida (SHA-256) foi descartada: deixa
+adivinhar bilhões de senhas por segundo.
+
+- A caixa `store` passa a depender também de `argon2` (a seção 5 dizia só `redb`).
+- Módulo `store::password`: `hash(clear)` devolve a cadeia; `verify(clear, cadeia)` diz se confere (cadeia inválida
+  vira "não confere", nunca pânico).
+- Registro `account`: versão 2 (o campo de senha passa a se chamar `password_hash`). O leitor ainda entende a versão 1 (a
+  senha em texto antiga), mas o servidor nunca a entrega ao login: ao abrir um arquivo de formato 2, a migração para o
+  **formato 3** relê cada conta de versão 1, troca a senha pelo hash e regrava como versão 2, na mesma transação que
+  muda o `formato`. Depois disso o arquivo não tem mais nenhuma senha legível.
+- `Store::put_accounts` e `Store::import` recusam uma senha que não seja cadeia Argon2 (assim ninguém grava texto claro
+  sem querer). Quem tem texto claro chama `store::password::hash` antes.
+- Importação dos textos antigos (`--import-text`): o texto lido de `accounts.txt` é transformado em hash a caminho do
+  banco. O arquivo de texto não é alterado (continua legível no disco; apagá-lo depois de importar é por conta de quem
+  usa).
+- Login: a conta lida do banco traz o hash; a conferência decifra a senha do cliente e chama `verify`. As contas lidas de
+  texto (`Accounts::parse`, só para testes e para a importação) seguem comparando em claro; nunca vêm do banco.
+- Aceleração: nos testes de desenvolvimento a caixa `argon2` é compilada com otimização (`[profile.dev.package.argon2]`),
+  senão cada hash passaria de um segundo.
+- Testes: ida e volta de `hash`/`verify`; duas senhas iguais geram cadeias diferentes (sal); senha errada, cadeia
+  inválida e cadeia vazia não conferem; `put_accounts` recusa texto claro; migração do formato 2 hashifica as contas e o
+  login com a senha antiga ainda entra; importação grava hash; fluxo de login com conta do banco.
+- Pendências: P8. Troca de senha (não existe comando no jogo para isso). P9. Refazer o hash no login quando os parâmetros
+  mudarem. P10. A conferência de uma conta que não existe não gasta o tempo de um hash, o que deixa um atacante local
+  descobrir nomes de conta pelo tempo; irrelevante enquanto o login só escuta em 127.0.0.1.

@@ -5,6 +5,7 @@
 //! action of a player is saved whole or not at all.
 
 pub mod codec;
+pub mod password;
 
 use codec::{Reader, Writer};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -12,8 +13,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 const NEWEST: u8 = 1;
+/// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
+const ACCOUNT_VERSION: u8 = 2;
 
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 const ACCOUNT: TableDefinition<&str, &[u8]> = TableDefinition::new("account");
@@ -28,7 +31,8 @@ const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
-    pub password: String,
+    /// The PHC string of the Argon2id hash of the password (see [`password`]); never the clear text.
+    pub password_hash: String,
     pub nickname: String,
 }
 
@@ -129,6 +133,32 @@ fn decode_counter(bytes: &[u8]) -> Result<u64, String> {
     Ok(n)
 }
 
+/// Migration 2 to 3: an account record of version 1 holds the password as typed; it becomes the hash (version 2).
+fn hash_clear_passwords(tx: &redb::WriteTransaction) -> Result<(), String> {
+    let mut table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
+    let mut old = Vec::new();
+    for entry in table.iter().map_err(|e| db_err("account", e))? {
+        let (k, v) = entry.map_err(|e| db_err("account", e))?;
+        let bytes = v.value().to_vec();
+        if bytes.first() == Some(&1) {
+            old.push((k.value().to_owned(), decode_account(k.value(), &bytes)?));
+        }
+    }
+    for (name, mut account) in old {
+        account.password_hash = password::hash(&account.password_hash)?;
+        table.insert(name.as_str(), encode_account(&account).as_slice()).map_err(|e| db_err("account", e))?;
+    }
+    Ok(())
+}
+
+/// Refuses an account whose password is not an Argon2 hash.
+fn check_hashes(accounts: &[Account]) -> Result<(), String> {
+    match accounts.iter().find(|a| !password::is_hash(&a.password_hash)) {
+        Some(a) => Err(format!("store: the password of the account {} is not a hash; hash it first", a.name)),
+        None => Ok(()),
+    }
+}
+
 /// Migration 1 to 2: the `item` rows were keyed by their place in the list; now by the object number.
 fn rekey_items_by_number(tx: &redb::WriteTransaction) -> Result<(), String> {
     let table = tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
@@ -203,14 +233,14 @@ fn sync_banks(tx: &redb::WriteTransaction, new: Vec<(String, Vec<u8>)>) -> Resul
 }
 
 fn encode_account(a: &Account) -> Vec<u8> {
-    let mut w = Writer::new(NEWEST);
-    w.text(&a.password).text(&a.nickname);
+    let mut w = Writer::new(ACCOUNT_VERSION);
+    w.text(&a.password_hash).text(&a.nickname);
     w.finish()
 }
 
 fn decode_account(name: &str, bytes: &[u8]) -> Result<Account, String> {
-    let (mut r, _) = Reader::new("account", bytes, NEWEST)?;
-    let account = Account { name: name.to_owned(), password: r.text()?, nickname: r.text()? };
+    let (mut r, _) = Reader::new("account", bytes, ACCOUNT_VERSION)?;
+    let account = Account { name: name.to_owned(), password_hash: r.text()?, nickname: r.text()? };
     r.done("account")?;
     Ok(account)
 }
@@ -369,9 +399,12 @@ impl Store {
                 w.u32(FORMAT);
                 meta.insert("format", w.finish().as_slice()).map_err(|e| db_err("meta", e))?;
             }
+            drop(meta);
             if old_format < 2 {
-                drop(meta);
                 rekey_items_by_number(&tx)?;
+            }
+            if old_format < 3 {
+                hash_clear_passwords(&tx)?;
             }
         }
         {
@@ -432,6 +465,7 @@ impl Store {
 
     /// Adds or replaces accounts, in one transaction.
     pub fn put_accounts(&self, accounts: &[Account]) -> Result<(), String> {
+        check_hashes(accounts)?;
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         {
             let mut table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
@@ -512,6 +546,7 @@ impl Store {
         players: &Players,
         check: impl FnOnce(&Players) -> Result<(), String>,
     ) -> Result<Changes, String> {
+        check_hashes(accounts)?;
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         {
             let mut table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
@@ -606,6 +641,55 @@ mod tests {
         smaller.zaaps.clear();
         store.save_players(&smaller).unwrap();
         assert_eq!(store.load().unwrap().players, Players { jobs: sample().jobs, ..smaller });
+    }
+
+    fn account(clear: &str) -> Account {
+        Account { name: "conta".into(), password_hash: password::hash(clear).unwrap(), nickname: "Nick".into() }
+    }
+
+    #[test]
+    fn a_clear_password_is_refused_by_every_write_of_accounts() {
+        let store = Store::in_memory().unwrap();
+        let clear = Account { name: "conta".into(), password_hash: "segredo".into(), nickname: "Nick".into() };
+        let error = store.put_accounts(std::slice::from_ref(&clear)).unwrap_err();
+        assert!(error.contains("not a hash"), "{error}");
+        assert!(store.import(std::slice::from_ref(&clear), &sample()).unwrap_err().contains("not a hash"));
+        let state = store.load().unwrap();
+        assert!(state.accounts.is_empty() && state.players.characters.is_empty(), "nothing was written");
+        store.put_accounts(&[account("segredo")]).unwrap();
+        assert!(password::verify("segredo", &store.load().unwrap().accounts[0].password_hash));
+    }
+
+    #[test]
+    fn a_format_2_file_gets_its_clear_passwords_hashed() {
+        let path = std::env::temp_dir().join(format!("store-hash-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(2);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+                let mut accounts = tx.open_table(ACCOUNT).unwrap();
+                let mut w = Writer::new(1);
+                w.text("senha-antiga").text("Nick");
+                accounts.insert("conta", w.finish().as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let accounts = store.load().unwrap().accounts;
+        assert_eq!(accounts.len(), 1);
+        assert!(password::is_hash(&accounts[0].password_hash), "no clear text is left");
+        assert!(password::verify("senha-antiga", &accounts[0].password_hash), "the old password still enters");
+        assert_eq!(accounts[0].nickname, "Nick");
+        drop(store);
+        let again = Store::open(&path).unwrap();
+        assert_eq!(again.load().unwrap().accounts, accounts, "a second open does not hash the hash again");
+        drop(again);
+        std::fs::remove_file(&path).unwrap();
     }
 
     fn item(owner: &str, id: u32) -> ItemRow {
@@ -759,7 +843,7 @@ mod tests {
     #[test]
     fn import_writes_accounts_and_players_together_and_never_overwrites() {
         let store = Store::in_memory().unwrap();
-        let account = Account { name: "conta".into(), password: "p".into(), nickname: "Nick".into() };
+        let account = account("p");
         store.import(std::slice::from_ref(&account), &sample()).unwrap();
         let state = store.load().unwrap();
         assert_eq!((state.accounts, state.players), (vec![account.clone()], sample()));
@@ -771,7 +855,7 @@ mod tests {
     #[test]
     fn accounts_are_kept_apart_from_the_players() {
         let store = Store::in_memory().unwrap();
-        let account = Account { name: "conta".into(), password: "p".into(), nickname: "Nick".into() };
+        let account = account("p");
         store.put_accounts(std::slice::from_ref(&account)).unwrap();
         store.save_players(&sample()).unwrap();
         store.save_players(&Players::default()).unwrap();

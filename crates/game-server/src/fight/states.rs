@@ -35,9 +35,21 @@ impl Fight {
     /// target itself, 0 turns) and its real cell to everyone (`GIC`). Empty when it is not hidden or the spell does not
     /// reveal (see [`NO_REVEAL_SPELLS`]).
     pub(super) fn reveal(&mut self, id: i64, spell: u32, n: u32) -> Vec<ServerMessage> {
-        if NO_REVEAL_SPELLS.contains(&spell) || !self.fighters.iter().any(|f| f.id == id && is_hidden(f)) {
+        if NO_REVEAL_SPELLS.contains(&spell) || !self.is_fighter_hidden(id) {
             return Vec::new();
         }
+        self.reveal_always(id, n)
+    }
+
+    /// Whether the fighter `id` is hidden (carries the invisibility buff). Read only; the game's test is the same for
+    /// every team (spec 43 R13).
+    pub(super) fn is_fighter_hidden(&self, id: i64) -> bool {
+        self.fighters.iter().any(|f| f.id == id && is_hidden(f))
+    }
+
+    /// The reveal packets without any check (spec 43 R13): the buff goes if there is one, and `GA;150` and `GIC` go out
+    /// even for a fighter that is not hidden (the spell 686 does this).
+    pub(super) fn reveal_always(&mut self, id: i64, n: u32) -> Vec<ServerMessage> {
         if let Some(f) = self.fighter_mut(id) {
             f.buffs.retain(|b| b.effect != INVISIBILITY_EFFECT);
         }
@@ -45,6 +57,14 @@ impl Fight {
             game(Some(n), FightAction::Invisibility { actor: id, target: id, turns: 0 }),
             ServerMessage::FightCells(vec![(id, CellId(self.cell_of(id) as u16))]),
         ]
+    }
+
+    /// Effect 202 (spec 43 R13): for the spells 113 and 64, each hidden target other than the caster shows itself.
+    pub(super) fn perception(&mut self, caster: i64, target: i64, spell: u32, n: u32) -> Vec<ServerMessage> {
+        if (spell != 113 && spell != 64) || target == caster {
+            return Vec::new();
+        }
+        self.reveal(target, spell, n)
     }
 
     /// Puts the invisibility buff (effect 150, spec 43 R11) on `target`, with the line's turns and value 0. A line with 0

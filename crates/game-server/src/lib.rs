@@ -15,6 +15,7 @@ pub mod energy;
 pub mod experience;
 pub mod fight;
 pub mod fights;
+pub mod forgemagic;
 pub mod formulas;
 pub mod gather;
 pub mod inventories;
