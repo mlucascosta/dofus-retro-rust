@@ -10,7 +10,7 @@ fn clock() -> i64 {
     super::pet::unix_ms()
 }
 
-fn text(world: &mut World, owner: &str) -> Option<String> {
+pub(super) fn text(world: &mut World, owner: &str) -> Option<String> {
     let now = clock();
     world.inventories.mounts_mut().equipped_of_mut(owner).map(|m| m.parse(now, -1))
 }
@@ -43,13 +43,22 @@ pub(super) fn mount_after_fight(world: &mut World, owner: &str, level: u32, xp: 
     if xp == 0 || !world.inventories.mounts().is_riding(owner) {
         return (xp, Vec::new());
     }
+    let share = world.characters.named(owner).map_or(0, |c| c.mount_share);
     let Some(mount) = world.inventories.mounts_mut().equipped_of_mut(owner) else { return (xp, Vec::new()) };
-    let (given, left) = mounts::fight_share(xp, mount.share, level, mount.level);
+    let (given, left) = mounts::fight_share(xp, share, level, mount.level);
     mount.add_xp(given);
     (left, text(world, owner).map(ServerMessage::MountEquipped).into_iter().collect())
 }
 
 impl Session {
+    /// The messages the game sends when the character is chosen, before its sheet: the equipped mount, then the
+    /// percent of the experience (spec 52 §4).
+    pub(super) fn mount_on_login(&self, world: &mut World, owner: &str) -> Vec<ServerMessage> {
+        let mut out: Vec<ServerMessage> = text(world, owner).map(ServerMessage::MountEquipped).into_iter().collect();
+        out.push(ServerMessage::MountExperienceShare(world.characters.named(owner).map_or(0, |c| c.mount_share)));
+        out
+    }
+
     fn mount_owner(&self, world: &World) -> Option<(CharacterId, String, u32, bool)> {
         let cid = self.selected?;
         let c = world.characters.get(cid)?;
@@ -91,12 +100,12 @@ impl Session {
         }
     }
 
-    /// `Rx<n>`: the share of the experience (0 to 90).
+    /// `Rx<n>`: the share of the experience (0 to 90), kept on the character with or without a mount (spec 52 §4).
     pub(super) fn mount_share(&mut self, percent: u32, world: &mut World) -> Reply {
-        let Some((_, owner, _, _)) = self.mount_owner(world) else { return Reply::default() };
+        let Some((cid, _, _, _)) = self.mount_owner(world) else { return Reply::default() };
         let share = percent.min(mounts::MAX_SHARE);
-        if let Some(mount) = world.inventories.mounts_mut().equipped_of_mut(&owner) {
-            mount.share = share;
+        if let Some(c) = world.characters.get_mut(cid) {
+            c.mount_share = share;
         }
         crate::persist::save(world);
         Reply { messages: vec![ServerMessage::MountExperienceShare(share)], close: false }
@@ -218,7 +227,7 @@ mod tests {
         let (mut realm, mut s) = riding_realm();
         assert_eq!(realm.handle(&mut s, "Rx35").messages, vec![ServerMessage::MountExperienceShare(35)]);
         assert_eq!(realm.handle(&mut s, "Rx500").messages, vec![ServerMessage::MountExperienceShare(90)]);
-        assert_eq!(realm.inventories.mounts().equipped_of("Bow").unwrap().share, 90);
+        assert_eq!(realm.characters.named("Bow").unwrap().mount_share, 90, "kept on the character (spec 52 §4)");
         assert_eq!(realm.handle(&mut s, "RnTrotter").messages, vec![ServerMessage::MountName("Trotter".into())]);
         let described = realm.handle(&mut s, "Rd1").messages;
         assert!(
@@ -255,11 +264,10 @@ mod tests {
     #[test]
     fn a_mount_is_kept_with_the_player_state_and_comes_back_without_riding() {
         use crate::persist::{load, save_parts};
-        let (characters, store) = crate::persist::testing::stored("conta:Bow:2:0:60:-1:-1:-1\n");
+        let (mut characters, store) = crate::persist::testing::stored("conta:Bow:2:0:60:-1:-1:-1\n");
         let mut inventories = crate::inventories::Inventories::default();
         let mut mount = Mount::new(4, "Bow", 3, 1, true);
         mount.name = "Rex".into();
-        mount.share = 20;
         mount.equipped = true;
         inventories.mounts_mut().insert(mount.clone());
         inventories.mounts_mut().set_riding("Bow", true);
@@ -269,11 +277,55 @@ mod tests {
             crate::bank::BankKamas::default(),
             crate::zaaps::KnownZaaps::default(),
         );
+        characters.get_mut(CharacterId(1)).unwrap().mount_share = 20;
         let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
         assert_eq!(changes.mounts, 1);
         let loaded = load(store).unwrap();
+        assert_eq!(loaded.characters.named("Bow").unwrap().mount_share, 20);
         assert_eq!(loaded.inventories.mounts().get(4), Some(&mount));
         assert!(!loaded.inventories.mounts().is_riding("Bow"));
+    }
+
+    #[test]
+    fn the_percent_stays_on_the_character_without_a_mount_and_across_mounts_and_is_sent_at_the_choice() {
+        let mut realm = Realm::new("conta:Bow:2:0:60:-1:-1:-1\n");
+        let mut s = enter(&mut realm);
+        assert_eq!(realm.handle(&mut s, "Rx40").messages, vec![ServerMessage::MountExperienceShare(40)]);
+        assert_eq!(realm.characters.named("Bow").unwrap().mount_share, 40, "no mount needed");
+        let mut mount = Mount::new(1, "Bow", 10, 0, false);
+        mount.equipped = true;
+        realm.inventories.mounts_mut().insert(mount);
+        assert_eq!(realm.characters.named("Bow").unwrap().mount_share, 40, "a new mount does not change it");
+        realm.handle(&mut s, "Rf");
+        assert_eq!(realm.characters.named("Bow").unwrap().mount_share, 40, "setting the mount free keeps it");
+        // choosing the character: no mount, then the percent, then the sheet of the choice
+        let mut on_foot = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut on_foot, &format!("AT{ticket}"));
+        let out = realm.handle(&mut on_foot, "AS1").messages;
+        assert!(
+            matches!(&out[..], [ServerMessage::MountExperienceShare(40), ServerMessage::SelectedCharacter(_)]),
+            "{out:?}"
+        );
+        // with a mount the packet of the mount comes first
+        let mut mount = Mount::new(2, "Bow", 10, 0, false);
+        mount.equipped = true;
+        realm.inventories.mounts_mut().insert(mount);
+        let mut with = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut with, &format!("AT{ticket}"));
+        let out = realm.handle(&mut with, "AS1").messages;
+        assert!(
+            matches!(
+                &out[..],
+                [
+                    ServerMessage::MountEquipped(_),
+                    ServerMessage::MountExperienceShare(40),
+                    ServerMessage::SelectedCharacter(_)
+                ]
+            ),
+            "{out:?}"
+        );
     }
 
     /// The experience Bow wins in the fight against the group, with its mount (riding or not) at level 1.
@@ -283,7 +335,7 @@ mod tests {
             crate::experience::Levels::parse("1:0\n2:10\n3:20\n4:30\n5:40\n6:50\n7:60\n8:70\n9:80\n10:90\n").unwrap();
         let mut mount = Mount::new(1, "Bow", 10, 0, false);
         mount.equipped = true;
-        mount.share = share;
+        realm.characters.get_mut(CharacterId(1)).unwrap().mount_share = share;
         realm.inventories.mounts_mut().insert(mount);
         realm.inventories.mounts_mut().set_riding("Bow", riding);
         let (tx1, _rx1) = std::sync::mpsc::channel();

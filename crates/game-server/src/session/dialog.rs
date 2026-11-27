@@ -147,6 +147,11 @@ impl Session {
                 self.dialog_next(None, messages, world)
             }
             Action::Teleport { map, cell } => self.dialog_teleport(map, cell, world),
+            Action::Stable => {
+                let mut reply = self.dialog_next(None, vec![], world);
+                reply.messages.extend(self.stable_open(world));
+                reply
+            }
             Action::Close => self.dialog_next(None, vec![], world),
         }
     }

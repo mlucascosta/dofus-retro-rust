@@ -548,6 +548,7 @@ mod tests {
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,
+            mount_share: 0,
             jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
@@ -672,7 +673,9 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ask = realm.handle(&mut s, "AS1").messages;
-        let [ServerMessage::SelectedCharacter(chosen)] = &ask[..] else { panic!("expected ASK, got {ask:?}") };
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(chosen)] = &ask[..] else {
+            panic!("expected ASK, got {ask:?}")
+        };
         assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Bow")));
         assert_eq!(chosen.inventory.matches(';').count(), 2);
 
@@ -910,7 +913,9 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ok = realm.handle(&mut s, "AS2").messages;
-        let [ServerMessage::SelectedCharacter(sel)] = &ok[..] else { panic!("expected ASK, got {ok:?}") };
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(sel)] = &ok[..] else {
+            panic!("expected ASK, got {ok:?}")
+        };
         assert_eq!((sel.id, sel.name.as_str(), sel.breed, sel.level), (CharacterId(2), "Breeze", 4, 1));
         assert_eq!(realm.handle(&mut s, "AS3").messages, vec![ServerMessage::SelectionRefused]);
         assert_eq!(realm.handle(&mut s, "AS99").messages, vec![ServerMessage::SelectionRefused]);
@@ -1002,6 +1007,7 @@ mod tests {
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,
+            mount_share: 0,
             jobs: Vec::new(),
         };
         let worn = Bonus::default();

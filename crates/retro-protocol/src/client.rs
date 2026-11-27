@@ -207,6 +207,12 @@ pub enum ClientMessage {
     MountRelease,
     /// `Rc`: castrates the mount.
     MountCastrate,
+    /// `Er<action><number>`: moves a mount between the certificate, the stable and the equipped place (`C`, `c`, `g`,
+    /// `p`); the number is the item or the mount.
+    StableMove {
+        action: char,
+        id: u32,
+    },
     /// `OM<item>|<position>[|<quantity>]`: wears the item at the position, or takes it back to the bag (-1).
     MoveItem {
         id: u32,
@@ -329,6 +335,9 @@ impl ClientMessage {
             Some(M::MountRelease)
         } else if t == "Rc" {
             Some(M::MountCastrate)
+        } else if let Some(r) = t.strip_prefix("Er") {
+            let action = r.chars().next().filter(|c| matches!(c, 'C' | 'c' | 'g' | 'p'))?;
+            Some(M::StableMove { action, id: r[1..].parse().ok()? })
         } else if let Some(r) = t.strip_prefix("Rx") {
             Some(M::MountShare(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("Rn") {
@@ -503,6 +512,7 @@ impl ClientMessage {
             M::MoveSpell { spell, position } => format!("SM{spell}|{position}"),
             M::MountRide => "Rr".to_owned(),
             M::MountRelease => "Rf".to_owned(),
+            M::StableMove { action, id } => format!("Er{action}{id}"),
             M::MountCastrate => "Rc".to_owned(),
             M::MountShare(n) => format!("Rx{n}"),
             M::MountRename(name) => format!("Rn{name}"),

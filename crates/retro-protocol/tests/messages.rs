@@ -194,6 +194,10 @@ fn more_messages_seen_on_the_game_server() {
     assert_eq!(server_back("FO+"), S::FriendNotices(true));
     assert_eq!(server_back("FO-"), S::FriendNotices(false));
     assert_eq!(server_back("Rx0"), S::MountExperienceShare(0));
+    assert_eq!(server_back("ECK16|1:10:x;2:11:y~"), S::StableOpened("1:10:x;2:11:y~".into()));
+    assert_eq!(server_back("ECK16|~"), S::StableOpened("~".into()));
+    assert_eq!(server_back("Ee+5:10:x"), S::StableEntry { kind: '+', text: "5:10:x".into() });
+    assert_eq!(server_back("Ee-5"), S::StableEntry { kind: '-', text: "5".into() });
     assert_eq!(server_back("ZS0"), S::AlignmentSide(0));
     assert_eq!(server_back("al|0;0|512;1|513;-1"), S::SubareaSides(vec![(0, 0), (512, 1), (513, -1)]));
     assert_eq!(server_back("am512|1|1"), S::SubareaSide { subarea: 512, side: 1, n: 1 });
@@ -239,6 +243,8 @@ fn the_mount_messages_read_and_write_back() {
     assert_eq!(client_back("Rr", phase), C::MountRide);
     assert_eq!(client_back("Rf", phase), C::MountRelease);
     assert_eq!(client_back("Rc", phase), C::MountCastrate);
+    assert_eq!(client_back("ErC123", phase), C::StableMove { action: 'C', id: 123 });
+    assert_eq!(client_back("Erp7", phase), C::StableMove { action: 'p', id: 7 });
     assert_eq!(client_back("Rx25", phase), C::MountShare(25));
     assert_eq!(client_back("RnBig Rex", phase), C::MountRename("Big Rex".into()));
     assert_eq!(client_back("Rd12", phase), C::MountDescribe(12));

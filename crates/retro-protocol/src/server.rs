@@ -353,6 +353,14 @@ pub enum ServerMessage {
         kind: u8,
         target: Option<i64>,
     },
+    /// `ECK16|<mounts of the stable>~<mounts raising>`: the stable opened (spec 52 §5).
+    StableOpened(String),
+    /// `Ee<kind><text>`: a mount enters the stable (`+`, or `~` for a young one) with its packet, or leaves it (`-`, the
+    /// text is its number).
+    StableEntry {
+        kind: char,
+        text: String,
+    },
     /// `ECK<kind>|<slots>;<skill>`: a workbench opened (kind 3): how many ingredients fit and the skill in use.
     CraftStarted {
         kind: u8,
@@ -671,6 +679,10 @@ impl ServerMessage {
             Some(M::QuestList(v?))
         } else if let Some(r) = t.strip_prefix("QS") {
             Some(M::QuestStatus(QuestStatus::read(r)?))
+        } else if let Some(r) = t.strip_prefix("ECK16|") {
+            Some(M::StableOpened(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("Ee").filter(|r| r.starts_with(['+', '~', '-'])) {
+            Some(M::StableEntry { kind: r.chars().next()?, text: r[1..].to_owned() })
         } else if let Some(r) = t.strip_prefix("ECK") {
             let (kind, target) = r.split_once('|').map_or((r, None), |(k, x)| (k, Some(x)));
             if let Some((slots, skill)) = target.and_then(|x| x.split_once(';')) {
@@ -1304,6 +1316,8 @@ impl ServerMessage {
             M::QuestStatus(q) => format!("QS{}", q.write()),
             M::ExchangeStarted { kind, target: Some(x) } => format!("ECK{kind}|{x}"),
             M::ExchangeStarted { kind, target: None } => format!("ECK{kind}"),
+            M::StableOpened(t) => format!("ECK16|{t}"),
+            M::StableEntry { kind, text } => format!("Ee{kind}{text}"),
             M::CraftStarted { kind, slots, skill } => format!("ECK{kind}|{slots};{skill}"),
             M::CraftResult(r) => format!("Ec{}", r.write()),
             M::ExchangeRefused(r) => format!("ERE{r}"),

@@ -24,6 +24,7 @@ mod movement;
 mod party;
 mod pet;
 mod shop;
+mod stable;
 #[cfg(test)]
 mod test_support;
 mod trade;
@@ -216,6 +217,8 @@ pub struct Session {
     zaap: bool,
     /// The bank is open for the character (spec 21 §4).
     bank: bool,
+    /// The mount stable is open for the character (spec 52 §5).
+    stable: bool,
     /// The dialog on screen is with a banker (its answer 259 opens the bank).
     banker: bool,
     /// The dungeon the door keeper of the dialog on screen opens (spec 50 §2).
@@ -284,6 +287,7 @@ impl Session {
             craft_due: None,
             zaap: false,
             bank: false,
+            stable: false,
             banker: false,
             keeper: None,
             pet_notices: Vec::new(),
@@ -332,11 +336,14 @@ impl Session {
                     Some((chosen, name)) => {
                         self.selected = Some(chosen);
                         self.pets_on_login(&name, world, pet::unix_ms());
-                        world
-                            .characters
-                            .get(chosen)
-                            .map(|c| vec![ServerMessage::SelectedCharacter(selected(c, world.inventories))])
-                            .unwrap_or_default()
+                        let mut messages = self.mount_on_login(world, &name);
+                        messages.extend(
+                            world
+                                .characters
+                                .get(chosen)
+                                .map(|c| ServerMessage::SelectedCharacter(selected(c, world.inventories))),
+                        );
+                        messages
                     }
                     None => vec![ServerMessage::SelectionRefused],
                 };
@@ -361,6 +368,7 @@ impl Session {
             ClientMessage::MountRename(name) => self.mount_rename(&name, world),
             ClientMessage::MountDescribe(id) => self.mount_describe(id, world),
             ClientMessage::MountRelease => self.mount_release(world),
+            ClientMessage::StableMove { action, id } => self.stable_move(action, id, world),
             ClientMessage::MountCastrate => self.mount_castrate(world),
             ClientMessage::DialogEnd => {
                 self.talk = None;

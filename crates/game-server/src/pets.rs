@@ -438,13 +438,14 @@ pub fn restore_life(state: &mut PetState) -> Option<&'static str> {
     }
 }
 
-/// The potion (spec 52 §1.7): true when the pet got it now.
-pub fn give_potion(state: &mut PetState) -> bool {
+/// The potion (spec 52 §1.7): the effects with the potion entry (940) put on the item, or None when the pet's state
+/// already has the potion. The game marks only the item: the state's potion, which the weight ceiling reads, stays as
+/// it was.
+pub fn give_potion(state: &PetState, effects: &str) -> Option<String> {
     if state.potion {
-        return false;
+        return None;
     }
-    state.potion = true;
-    true
+    Some(with_entry(effects, effect::POTION, &format!("{:x}#1##1", effect::POTION)))
 }
 
 /// The loss of a fight takes one life point (spec 52 §1.8).

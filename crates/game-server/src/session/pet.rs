@@ -80,10 +80,9 @@ impl Session {
         };
         let template = world.pets.get(item.model)?.clone();
         if template.potion != 0 && template.potion == food.model {
-            if !pets::give_potion(&mut state) {
+            let Some(effects) = pets::give_potion(&state, &pets::show(&item.effects, &state)) else {
                 return reply(Vec::new());
-            }
-            let effects = pets::show(&item.effects, &state);
+            };
             let outcome = Outcome { notices: vec!["032"], fate: Fate::Alive };
             let out = settle(world, &owner, &item, state, effects, &outcome);
             crate::persist::save(world);
@@ -241,12 +240,13 @@ mod tests {
         messages_with(&mut realm, &mut s, &format!("OM{pet}|8"));
         let out = messages_with(&mut realm, &mut s, &format!("OM{potion}|8"));
         assert_eq!(out[0], ServerMessage::Info { code: "032".into(), params: None });
-        assert!(realm.inventories.pet(pet).unwrap().potion);
+        // the game marks the item only (effect 940); the state's potion stays off, so the potion can be given again
+        assert!(!realm.inventories.pet(pet).unwrap().potion);
+        let worn = realm.inventories.of("Bow").into_iter().find(|i| i.id == pet).unwrap();
+        assert!(worn.effects.contains("3ac#1##1"), "{}", worn.effects);
         assert_eq!(realm.inventories.of("Bow").iter().filter(|i| i.id == potion).count(), 1);
-        assert!(
-            messages_with(&mut realm, &mut s, &format!("OM{potion}|8")).is_empty(),
-            "the second time nothing happens"
-        );
+        let again = messages_with(&mut realm, &mut s, &format!("OM{potion}|8"));
+        assert_eq!(again[0], ServerMessage::Info { code: "032".into(), params: None });
     }
 
     #[test]
@@ -275,7 +275,7 @@ mod tests {
         let ghost = realm.inventories.of("Bow").into_iter().find(|i| i.id == pet).unwrap();
         assert_eq!((ghost.model, ghost.position), (7001, None), "the ghost goes to the bag");
         assert_eq!(realm.inventories.pet(pet).unwrap().model, 7000, "the state keeps the living model");
-        let ServerMessage::SelectedCharacter(chosen) = &selected[0] else { panic!("{selected:?}") };
+        let ServerMessage::SelectedCharacter(chosen) = &selected[1] else { panic!("{selected:?}") };
         assert!(chosen.inventory.contains("~1b59~"), "the inventory sent has the ghost: {}", chosen.inventory);
         let created = realm.handle(&mut s, "GC1").messages;
         assert!(created.contains(&ServerMessage::Info { code: "154".into(), params: None }), "{created:?}");

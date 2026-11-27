@@ -12,6 +12,8 @@ pub const MAX_LEVEL: u32 = 100;
 pub const MAX_FATIGUE: i32 = 240;
 /// The most experience a character gives to its mount, in percent.
 pub const MAX_SHARE: u32 = 90;
+/// The most mounts a player keeps in a stable (spec 52 §5.4).
+pub const STABLE_SIZE: usize = 100;
 const HOUR_MS: i64 = 3_600_000;
 
 /// The generation of a color (1 when the color is not in the table).
@@ -82,7 +84,8 @@ pub struct Mount {
     pub ancestors: String,
     pub capacities: Vec<u32>,
     pub equipped: bool,
-    pub share: u32,
+    /// The map of the paddock whose stable holds the mount (spec 52 §5); None when carried or in a certificate.
+    pub stable: Option<u32>,
 }
 
 /// What riding (or getting off) did.
@@ -119,7 +122,7 @@ impl Mount {
             ancestors: vec!["?"; 14].join(","),
             capacities: Vec::new(),
             equipped: false,
-            share: 0,
+            stable: None,
         }
     }
 
@@ -250,7 +253,7 @@ impl Mount {
             ancestors: r.ancestors.clone(),
             capacities: r.capacities.clone(),
             equipped: r.equipped,
-            share: r.share,
+            stable: r.stable,
         }
     }
 
@@ -275,7 +278,7 @@ impl Mount {
             ancestors: self.ancestors.clone(),
             capacities: self.capacities.clone(),
             equipped: self.equipped,
-            share: self.share,
+            stable: self.stable,
         }
     }
 }
@@ -331,6 +334,16 @@ impl Mounts {
 
     pub fn equipped_of_mut(&mut self, owner: &str) -> Option<&mut Mount> {
         self.all.values_mut().find(|m| m.owner == owner && m.equipped)
+    }
+
+    /// The mounts of `owner` in the stable of the paddock of `map`, by number.
+    pub fn stabled(&self, owner: &str, map: u32) -> Vec<&Mount> {
+        self.all.values().filter(|m| m.owner == owner && m.stable == Some(map)).collect()
+    }
+
+    /// Whether a mount is a certificate's: neither carried, nor in a stable.
+    pub fn in_certificate(&self, id: u32) -> bool {
+        self.all.get(&id).is_some_and(|m| !m.equipped && m.stable.is_none())
     }
 
     pub fn next_id(&self) -> u32 {

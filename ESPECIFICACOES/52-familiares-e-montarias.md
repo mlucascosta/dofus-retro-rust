@@ -99,9 +99,9 @@ da última refeição não muda.
 
 ### 1.7 A poção (Eupeoh)
 
-O familiar que ainda não a tem passa a tê-la e `Im032`. Ela dá 10 por cento a mais no teto do peso (1.5). O jogo guarda a
-poção também no estado do familiar; o estado é lido de volta na próxima partida (o jogo, ao dar a poção, só marca o
-efeito 940 no item; ver pendência P-F1).
+Se o estado do familiar ainda não tem a poção, o jogo põe o efeito 940 (`3ac#1##1`) no item, manda `Im032` e mostra o
+item de novo. A poção não é gasta. O estado do familiar (a marca que o teto de 110 por cento lê, 1.5) não muda: só é
+ligada quando o familiar nasce de um item com o efeito, então dar a poção de novo repete `Im032`. O servidor faz o mesmo.
 
 ### 1.8 Vida e morte
 
@@ -126,9 +126,7 @@ valor maior que os pontos, mantém o valor. A característica passa a valer os p
 
 ### 1.10 Pendências (volta 1)
 
-- P-F1: o jogo, ao dar a poção, não liga a marca interna que o teto de 110 por cento lê (só o efeito 940 do item); como o
-  efeito é a intenção, o servidor liga a marca ao dar a poção. Se o jogo real nunca aumenta o teto na mesma sessão, a
-  diferença é só até a próxima partida.
+- P-F1: (resolvida em 27/11) a poção segue o jogo: só o item é marcado, o estado não muda (1.7).
 - P-F2: a troca com o NPC que ressuscita o familiar (o jogador entrega o fantasma) fica pendente: depende do diálogo.
 - P-F3: o uso do item de poção pelo menu do item (ação de uso) fica pendente; só a alimentação pela posição está feita.
 - P-F4: o jogo percorre as características de um familiar por uma tabela de espalhamento; o servidor as percorre em ordem
@@ -237,15 +235,13 @@ porcentagem da experiência. Estar montado não é guardado.
 
 ### 2.9 Pendências (volta 2)
 
-- P-M1: como se obtém a montaria equipada (certificado → cercado → equipar) depende do cercado (seção 3); a volta 2 só tem a
-  montaria equipada e uma montaria criada por código de teste.
+- P-M1: (resolvida na seção 5) o certificado, o estábulo e o equipar existem; a criação (P-C2) segue pendente.
 - P-M2: o descanso do cansaço (o jogo tira 10 de cansaço de toda montaria a cada hora) e o cansaço que sobe no cercado ficam
   pendentes, com o cercado.
 - P-M3: a aparência do personagem montado no mapa e na luta (a montaria no desenho) e o aviso aos outros jogadores ficam
   pendentes: o servidor ainda não reenvia o personagem no mapa.
 - P-M4: a opção de servidor "assinatura" (o jogo recusa montar com `Im1115`) e a casa (`Im1117`) não existem aqui.
-- P-M5: o jogo guarda a porcentagem de experiência no personagem; o servidor a guarda na montaria equipada (sem montaria o
-  valor se perde). A diferença só se vê ao trocar de montaria.
+- P-M5: (resolvida na seção 4) a porcentagem fica no personagem.
 - P-M6: a energia só cai (o jogo também a baixa ao entrar na luta com cansaço ≥ 220): esse desgaste fica pendente.
 
 ## 3. Cercados
@@ -296,3 +292,81 @@ acrescenta o nome e o emblema da guilda dona; a guilda não existe aqui, então 
 - P-C4 (montarias no mapa): mostrar as montarias que criam como atores do mapa (`GM`) e os objetos de criação (`GDO`) quando
   o personagem entra no mapa; o movimento automático das montarias.
 - P-C5: o descanso de 10 de cansaço por hora das montarias (seção 2, P-M2).
+
+## 4. A porcentagem de experiência no personagem (rodada 3, volta 1)
+
+Resolve P-M5. No jogo a porcentagem que o personagem dá à montaria (0 a 90) é um campo do **personagem**, não da montaria.
+Por isso:
+
+- o personagem tem o campo `porcentagem da montaria`, de 0 a 90, que começa em 0 e vale com ou sem montaria equipada;
+- `Rx<n>` grava `n` (limitado a 0..90) no personagem, mesmo sem montaria, e responde `Rx<n>`;
+- a experiência da luta (2.6) usa a porcentagem do personagem; trocar de montaria não a muda;
+- soltar a montaria (`Rf`) não zera a porcentagem; só a perda da montaria por reinício do personagem a zera, o que não existe aqui;
+- ao escolher o personagem o jogo envia, antes da ficha de seleção, `Re+<pacote>` se há montaria equipada e depois sempre
+  `Rx<n>`; o servidor faz o mesmo;
+- guarda (formato 7): o registro do personagem ganha a porcentagem (versão 3) e o da montaria deixa de tê-la (versão 2).
+  Na migração do formato 6, cada personagem recebe a porcentagem da sua montaria equipada, ou 0 se não tem; o
+  jogo não oferece outro valor, o padrão do jogo é 0.
+
+P-M5 fica resolvida.
+
+## 5. O estábulo e o certificado de montaria (rodada 3, volta 2)
+
+Resolve a parte do estábulo de P-C1 e P-M1. A criação (`Ep`, objetos, filhotes) e a compra do cercado continuam
+pendentes (P-C2, P-C3).
+
+### 5.1 Onde uma montaria está
+
+Uma montaria está em um de quatro lugares: **equipada** (o personagem a leva), **no estábulo** de um cercado, **criando**
+(P-C2, não existe aqui) ou **no certificado** (um item do jogador). O servidor guarda o lugar: equipada (`equipada`), ou o
+mapa do cercado em que está no estábulo; sem nenhum dos dois ela é a de um certificado. Guarda (formato 8; ver também a seção 4): o registro da
+montaria passa à versão 3 e ganha o mapa do estábulo (vazio = nenhum); a versão 2 lê-se sem estábulo.
+
+### 5.2 O certificado
+
+É um item de tipo 97 (o modelo vem da cor, tabela `mount_colors`). Leva três efeitos: `3e3` (995) com o número da montaria,
+`3e4` (996) com o nome do dono e `3e5` (997) com o nome da montaria. O texto do item é, nessa ordem,
+`3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. A montaria de um certificado é a de número igual ao
+efeito 995. Cor sem certificado na tabela: nada acontece.
+
+### 5.3 Abrir o estábulo
+
+Uma resposta de diálogo com a ação `S` (no jogo, a ação 70) abre o estábulo. O cercado é o do mapa 8743, ou o do mapa 8848
+quando o personagem está no mapa 10332; se esse cercado não existe, nada abre. O servidor responde
+`ECK16|<montarias do estábulo do jogador, sem os filhotes de tamanho 50, separadas por ;>~<montarias criando>` (a lista de
+criação fica vazia) e, para cada filhote de tamanho 50 do jogador no estábulo, `Ee~<pacote>`. A troca fica aberta até `EV`.
+O jogo também recusa (`Im183`) quem tem 5 ou mais de desonra, e confere o direito de usar o cercado da guilda: sem honra
+nem guilda aqui, isso fica pendente. O jogo manda os filhotes meio segundo depois do `ECK`; o servidor os manda logo em seguida.
+
+### 5.4 Os pacotes `Er<letra><número>` (só com o estábulo aberto)
+
+O cercado que vale é o do mapa em que o personagem está, ou o fixo da seção 5.3 se o mapa não tem cercado. O estábulo está
+cheio quando o jogador tem 100 montarias nele (cercado sem dono, o único caso daqui).
+
+- `C` (certificado para estábulo, número = item): o item tem de estar na bolsa. Estábulo cheio: `Im1105`. A montaria é a do
+  efeito 995; se não existe, nada. Senão ela passa a ser do jogador, o item some (`OR<item>`), a montaria entra no estábulo
+  e vem `Ee+<pacote>` (ou `Ee~` se for filhote de tamanho 50).
+- `c` (estábulo para certificado, número = montaria): ela tem de estar no estábulo; senão nada. Sai do estábulo, nasce o
+  certificado da cor (com os efeitos de 5.2, dono = o personagem) e vem o item (`OAKO`), depois `Ee-<número>`.
+- `g` (estábulo para equipada): montaria que não está no estábulo: `Im1104`. Com montaria equipada, ou montaria em gestação
+  (nunca há aqui): `BN`. Senão ela passa a ser do jogador, equipada, e vêm `Re+<pacote>`, `Ee-<número>` e `Rx<n>`.
+- `p` (equipada para estábulo, número = a montaria equipada): estábulo cheio: `Im1105`. Montaria com objetos: `Im1106` (não
+  há objetos de montaria aqui, nunca ocorre). Montado, desmonta primeiro (como `Rr`). Depois a montaria vai ao estábulo e
+  vêm `Ee+<pacote>` (ou `Ee~`), `Re-` e `Rx<n>`.
+
+Ao sair da troca (`EV`) o jogo responde `EV` e tira da bolsa, com `OR`, todo certificado (tipo 97) cuja montaria do efeito 995
+não existe.
+
+### 5.5 Divergências e pendências desta volta
+
+- P-S1: o jogo não confere o dono ao tirar ou equipar do estábulo, e o estábulo de um cercado sem dono é uma lista só, de
+  todos os jogadores; o servidor só aceita montarias do próprio jogador (um cliente que mande o número de outra montaria não a
+  leva). Também não deixa uma montaria estar em dois lugares: o certificado só vale se a montaria é a de um certificado.
+- P-S2: a lista `ECK16` do jogo põe um `;` a mais por montaria de outro jogador no mesmo estábulo; o servidor só junta as do
+  jogador. A ordem é a do número da montaria (o jogo usa a ordem de entrada no estábulo).
+- P-S3: o cercado com dono (limite de 100 no total), o estábulo da guilda e a lista das montarias criando dependem de P-C2 e P-C3.
+- P-S4: ao pôr a montaria no estábulo com a montaria cansada demais para desmontar, o jogo deixa o personagem "montado" sem
+  montaria; o servidor o deixa a pé.
+- P-S5: o jogo, ao abrir o estábulo pela ação 70, também confere se há filhote a nascer (`checkBaby`): é da criação (P-C2).
+- P-S6: o jogo cria a montaria de um certificado entregue como presente da conta (castrada e no máximo); presentes não existem
+  aqui, então só vale o certificado de uma montaria que existe.

@@ -13,10 +13,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 6;
+pub const FORMAT: u32 = 8;
 const NEWEST: u8 = 1;
-/// Version 1 of a character record had no administration group; version 2 ends with it.
-const CHARACTER_VERSION: u8 = 2;
+/// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
+/// character); version 3 ends with the map of the paddock whose stable holds the mount.
+const MOUNT_VERSION: u8 = 3;
+/// Version 1 of a character record had no administration group; version 2 ends with it; version 3 adds the percent of
+/// the experience given to the mount.
+const CHARACTER_VERSION: u8 = 3;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
 const ACCOUNT_VERSION: u8 = 2;
 
@@ -60,6 +64,8 @@ pub struct CharacterRow {
     pub save_point: Option<(u32, i32)>,
     /// The administration group of the character (spec 51); -1 for none.
     pub group: i32,
+    /// The percent (0 to 90) of the fight experience the character gives to its mount (spec 52 §4).
+    pub mount_share: u32,
 }
 
 /// One object of an owner (a character name, or `@account` for the bank of the account).
@@ -111,8 +117,8 @@ pub struct MountRow {
     pub capacities: Vec<u32>,
     /// The mount the owner carries (and rides), not one in a stable.
     pub equipped: bool,
-    /// The percent of the experience the owner gives to the mount.
-    pub share: u32,
+    /// The map of the paddock whose stable holds the mount (spec 52 §5); None when it is carried or in a certificate.
+    pub stable: Option<u32>,
 }
 
 /// What belongs to the players: everything a player action can change.
@@ -203,6 +209,34 @@ fn hash_clear_passwords(tx: &redb::WriteTransaction) -> Result<(), String> {
     for (name, mut account) in old {
         account.password_hash = password::hash(&account.password_hash)?;
         table.insert(name.as_str(), encode_account(&account).as_slice()).map_err(|e| db_err("account", e))?;
+    }
+    Ok(())
+}
+
+/// Migration 6 to 7: the percent of the experience given to the mount was kept on the mount; it moves to the character
+/// (record version 3), taken from the mount the character carries, or 0 without one. The mounts keep their old
+/// records, which are read as before and rewritten in version 2 at the next save.
+fn move_mount_share_to_characters(tx: &redb::WriteTransaction) -> Result<(), String> {
+    let mut shares: BTreeMap<String, u32> = BTreeMap::new();
+    {
+        let mounts = tx.open_table(MOUNTS).map_err(|e| db_err("mounts", e))?;
+        for entry in mounts.iter().map_err(|e| db_err("mounts", e))? {
+            let (_, v) = entry.map_err(|e| db_err("mounts", e))?;
+            let (row, share) = decode_mount_with_old_share(v.value())?;
+            if row.equipped {
+                shares.insert(row.owner, share);
+            }
+        }
+    }
+    let mut table = tx.open_table(CHARACTER).map_err(|e| db_err("character", e))?;
+    let mut rows = Vec::new();
+    for entry in table.iter().map_err(|e| db_err("character", e))? {
+        let (k, v) = entry.map_err(|e| db_err("character", e))?;
+        rows.push(decode_character(k.value(), v.value())?);
+    }
+    for mut row in rows {
+        row.mount_share = shares.get(&row.name).copied().unwrap_or(0);
+        table.insert(row.number, encode_character(&row).as_slice()).map_err(|e| db_err("character", e))?;
     }
     Ok(())
 }
@@ -320,7 +354,7 @@ fn encode_character(c: &CharacterRow) -> Vec<u8> {
     });
     w.i64(c.energy);
     w.option(c.save_point, put_place);
-    w.i32(c.group);
+    w.i32(c.group).u32(c.mount_share);
     w.finish()
 }
 
@@ -343,6 +377,7 @@ fn decode_character(number: u64, bytes: &[u8]) -> Result<CharacterRow, String> {
         energy: r.i64()?,
         save_point: r.option(place)?,
         group: if version >= 2 { r.i32()? } else { -1 },
+        mount_share: if version >= 3 { r.u32()? } else { 0 },
     };
     r.done(what)?;
     Ok(row)
@@ -438,7 +473,7 @@ fn decode_pet(bytes: &[u8]) -> Result<PetRow, String> {
 }
 
 fn encode_mount(m: &MountRow) -> Vec<u8> {
-    let mut w = Writer::new(NEWEST);
+    let mut w = Writer::new(MOUNT_VERSION);
     w.u32(m.id).text(&m.owner).u32(m.color).u8(m.sex).text(&m.name).u32(m.level).i64(m.exp as i64);
     for v in [m.fatigue, m.energy, m.maturity, m.love, m.endurance, m.state, m.reproduction] {
         w.i64(i64::from(v));
@@ -447,12 +482,20 @@ fn encode_mount(m: &MountRow) -> Vec<u8> {
     w.list(&m.capacities, |w, c| {
         w.u32(*c);
     });
-    w.u8(u8::from(m.equipped)).u32(m.share);
+    w.u8(u8::from(m.equipped));
+    w.option(m.stable, |w, v| {
+        w.u32(v);
+    });
     w.finish()
 }
 
 fn decode_mount(bytes: &[u8]) -> Result<MountRow, String> {
-    let (mut r, _) = Reader::new("mounts", bytes, NEWEST)?;
+    decode_mount_with_old_share(bytes).map(|(row, _)| row)
+}
+
+/// The mount and the percent a version 1 record held (0 for a version 2 record, which has none).
+fn decode_mount_with_old_share(bytes: &[u8]) -> Result<(MountRow, u32), String> {
+    let (mut r, version) = Reader::new("mounts", bytes, MOUNT_VERSION)?;
     let small = |v: i64| i32::try_from(v).map_err(|_| "store: mounts: number out of range".to_string());
     let id = r.u32()?;
     let owner = r.text()?;
@@ -469,9 +512,10 @@ fn decode_mount(bytes: &[u8]) -> Result<MountRow, String> {
     let ancestors = r.text()?;
     let capacities = r.list(|r| r.u32())?;
     let equipped = r.u8()? != 0;
-    let share = r.u32()?;
+    let old_share = if version < 2 { r.u32()? } else { 0 };
+    let stable = if version >= 3 { r.option(|r| r.u32())? } else { None };
     r.done("mounts")?;
-    Ok(MountRow {
+    let row = MountRow {
         id,
         owner,
         color,
@@ -491,8 +535,9 @@ fn decode_mount(bytes: &[u8]) -> Result<MountRow, String> {
         ancestors,
         capacities,
         equipped,
-        share,
-    })
+        stable,
+    };
+    Ok((row, old_share))
 }
 
 /// The database file.
@@ -543,6 +588,9 @@ impl Store {
             }
             if old_format < 3 {
                 hash_clear_passwords(&tx)?;
+            }
+            if old_format < 7 {
+                move_mount_share_to_characters(&tx)?;
             }
         }
         {
@@ -751,6 +799,7 @@ mod tests {
                     energy: 9000,
                     save_point: Some((1002, 5)),
                     group: 2,
+                    mount_share: 35,
                 },
                 CharacterRow {
                     number: 2,
@@ -767,6 +816,7 @@ mod tests {
                     energy: 10_000,
                     save_point: None,
                     group: -1,
+                    mount_share: 0,
                 },
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
@@ -796,7 +846,7 @@ mod tests {
                 ancestors: "?,?".into(),
                 capacities: vec![1, 8],
                 equipped: true,
-                share: 20,
+                stable: Some(8743),
             }],
             pets: vec![PetRow {
                 item: 1,
@@ -966,6 +1016,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut row = sample().characters[0].clone();
         row.group = -1;
+        row.mount_share = 0;
         {
             let db = Database::create(&path).unwrap();
             let tx = db.begin_write().unwrap();
@@ -976,7 +1027,7 @@ mod tests {
                 meta.insert("format", w.finish().as_slice()).unwrap();
                 // a version 1 record: the version 2 bytes without the group and with the old version byte
                 let mut old = encode_character(&row);
-                old.truncate(old.len() - 4);
+                old.truncate(old.len() - 8);
                 old[0] = 1;
                 tx.open_table(CHARACTER).unwrap().insert(row.number, old.as_slice()).unwrap();
             }
@@ -1029,6 +1080,59 @@ mod tests {
         let reopened = Store::open(&path).unwrap();
         assert_eq!(reopened.load().unwrap().players.pets.len(), 1, "the pet survives a reopening");
         drop(reopened);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_format_6_file_moves_the_mount_percent_to_the_character_that_carries_the_mount() {
+        let path = std::env::temp_dir().join(format!("store-share-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut carrier = sample().characters[0].clone();
+        carrier.mount_share = 0;
+        let mut other = sample().characters[1].clone();
+        other.mount_share = 0;
+        let mut worn = sample().mounts[0].clone();
+        worn.owner = carrier.name.clone();
+        worn.stable = None;
+        let mut stabled = worn.clone();
+        stabled.id = worn.id + 1;
+        stabled.owner = other.name.clone();
+        stabled.equipped = false;
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(6);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+                // version 1 records: the character without the percent, the mount with it at its end
+                let mut table = tx.open_table(CHARACTER).unwrap();
+                for row in [&carrier, &other] {
+                    let mut old = encode_character(row);
+                    old.truncate(old.len() - 4);
+                    old[0] = 2;
+                    table.insert(row.number, old.as_slice()).unwrap();
+                }
+                let mut table = tx.open_table(MOUNTS).unwrap();
+                for (row, share) in [(&worn, 45u32), (&stabled, 60)] {
+                    let mut old = encode_mount(row);
+                    old.pop(); // a version 1 record has no stable (a missing one is a single byte)
+                    old.extend_from_slice(&share.to_le_bytes());
+                    old[0] = 1;
+                    table.insert(u64::from(row.id), old.as_slice()).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let loaded = store.load().unwrap().players;
+        let share_of = |name: &str| loaded.characters.iter().find(|c| c.name == name).unwrap().mount_share;
+        assert_eq!(share_of(&carrier.name), 45, "the percent of the mount it carries");
+        assert_eq!(share_of(&other.name), 0, "a mount in a stable gives none");
+        assert_eq!(loaded.mounts.len(), 2);
+        assert!(loaded.mounts.contains(&worn) && loaded.mounts.contains(&stabled));
+        drop(store);
         std::fs::remove_file(&path).unwrap();
     }
 

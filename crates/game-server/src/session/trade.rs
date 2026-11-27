@@ -240,6 +240,9 @@ impl Session {
         if self.craft.is_some() {
             return self.leave_craft();
         }
+        if self.stable {
+            return self.stable_leave(world);
+        }
         if self.link.is_some_and(|conn| world.presence.trades.busy(conn)) {
             self.trade_leave(world)
         } else {

@@ -75,6 +75,8 @@ pub struct Character {
     pub jobs: Vec<(u32, u64)>,
     /// Administration group (spec 51); -1 for none.
     pub group: i32,
+    /// The percent (0 to 90) of the fight experience given to the mount (spec 52 §4); 0 at first.
+    pub mount_share: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -176,6 +178,7 @@ impl Characters {
                 save_point,
                 jobs,
                 group,
+                mount_share: 0,
             });
         }
         let next = out.len() as i64 + 1;
@@ -206,6 +209,7 @@ impl Characters {
                 energy: row.energy,
                 save_point: row.save_point,
                 group: row.group,
+                mount_share: row.mount_share,
                 jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
             })
             .collect();
@@ -298,6 +302,7 @@ impl Characters {
             save_point: None,
             jobs: Vec::new(),
             group: -1,
+            mount_share: 0,
         };
         if let Some(store) = self.1.get() {
             store.put_character(&row_of(&character, None)).map_err(|error| {
@@ -388,6 +393,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         energy: c.energy,
         save_point: c.save_point,
         group: c.group,
+        mount_share: c.mount_share,
     }
 }
 

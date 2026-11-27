@@ -149,10 +149,13 @@ fn the_life_food_gives_one_point_up_to_ten_and_nothing_to_the_dead() {
 }
 
 #[test]
-fn the_potion_is_given_once() {
+fn the_potion_marks_the_item_and_not_the_state() {
+    // the game puts effect 940 on the item only; the state's potion comes from a pet born with the effect
     let mut state = PetState::new(7000, 0);
-    assert!(give_potion(&mut state) && state.potion);
-    assert!(!give_potion(&mut state));
+    assert_eq!(give_potion(&state, "").as_deref(), Some("3ac#1##1"));
+    assert!(!state.potion);
+    state.potion = true;
+    assert_eq!(give_potion(&state, ""), None);
 }
 
 #[test]

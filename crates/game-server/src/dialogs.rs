@@ -8,7 +8,7 @@
 //! - `R<answer>:<action>`: what the answer does (spec 46 §6.17): `P<question>` shows another question; `F` closes the
 //!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
 //!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
-//!   teleport, not done yet (it closes the dialog).
+//!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5).
 //!
 //! An answer with no line closes the dialog. Lines starting with `#` and empty lines are skipped; any other line that
 //! does not read is refused with its number, as the other tables do.
@@ -32,6 +32,8 @@ pub enum Action {
     Kamas(i64),
     /// Teleport to a map and cell: the dialog ends, then the character changes map (spec 18 §7).
     Teleport { map: u32, cell: i32 },
+    /// Opens the stable of the paddock (spec 52 §5.3); the dialog ends.
+    Stable,
 }
 
 /// A question: its parameters and the answers it offers.
@@ -137,6 +139,7 @@ fn parse_action(text: &str) -> Result<Action, String> {
     match (kind, fields.as_slice()) {
         ('P', [question]) => Ok(Action::Ask(id(question)?)),
         ('F' | 'X', [""]) => Ok(Action::Close),
+        ('S', [""]) => Ok(Action::Stable),
         ('J', [job]) => Ok(Action::LearnJob { job: id(job)?, success: None, failure: None }),
         ('J', [job, success]) => Ok(Action::LearnJob { job: id(job)?, success: Some(id(success)?), failure: None }),
         ('J', [job, success, failure]) => {
@@ -154,8 +157,8 @@ fn parse_action(text: &str) -> Result<Action, String> {
             let cell = cell.parse::<i32>().map_err(|_| format!("{cell:?} is not a cell"))?;
             Ok(Action::Teleport { map: id(map)?, cell })
         }
-        _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount> or \
-                  T<map>,<cell>"
+        _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount>, \
+                  T<map>,<cell> or S"
             .to_owned()),
     }
 }
