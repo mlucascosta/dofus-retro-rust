@@ -158,6 +158,19 @@ impl Presence {
         self.fight_links.remove(&character);
     }
 
+    /// The character `character`, which fights through a connection, leaves the map it stands on: the others there are
+    /// told, and it enters the map it goes to when its client asks for the content (spec 41 §22).
+    pub fn leave_fighter(&mut self, character: i64) {
+        if let Some(conn) = self.fight_conn(character) {
+            self.leave(conn);
+        }
+    }
+
+    /// The connection of the character `character` while it fights through one (spec 41 §23).
+    pub fn fight_conn(&self, character: i64) -> Option<ConnId> {
+        self.fight_links.get(&character).copied()
+    }
+
     /// Sends `message` to the connection of the character `character` in a fight (nothing when it has none).
     pub fn send_to_character(&self, character: i64, message: ServerMessage) {
         if let Some(conn) = self.fight_links.get(&character) {

@@ -12,7 +12,7 @@
 //! `grupos-mapas.txt`, see `monsters`): one group per map of the pack that has candidates.
 //! `--start` is the place of a character whose line has none.
 //! `--gather` gives the gathering tables (outside the repository, a directory with the four texts of spec 46 §8; see
-//! `jobs::GatherTable`).
+//! `jobs::GatherTable`) and the workshop recipes in the same folder (`receitas.txt`, spec 46 §10; see `crafting`).
 //! `--items` gives the item models (outside the repository, see `items`; the generator writes `itens.txt`). The objects
 //! the characters carry are read from `inventarios.txt`, next to the characters file (see `inventories`).
 //! `--give CHARACTER:MODEL:QUANTITY` (repeatable) puts an object in the bag of a character when the server starts,
@@ -193,6 +193,13 @@ fn main() {
         Ok(table) => table,
         Err(e) => {
             eprintln!("game-server: --gather: {e}");
+            std::process::exit(1);
+        }
+    };
+    shared.recipes = match game_server::crafting::Recipes::load(args.gather.as_deref()) {
+        Ok(recipes) => recipes,
+        Err(e) => {
+            eprintln!("game-server: --gather (recipes): {e}");
             std::process::exit(1);
         }
     };

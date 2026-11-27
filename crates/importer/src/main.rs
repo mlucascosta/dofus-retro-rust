@@ -5,7 +5,7 @@
 //! written, the other tables still are, and the command exits with code 1 when a table was refused.
 
 use importer::scripts::Script;
-use importer::{data_dir, experience, gathering, groups, monsters, spells, store};
+use importer::{data_dir, experience, gathering, groups, monsters, recipes, spells, store};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
 
 /// Every table the importer knows, and the input each one needs.
-const TABLES: &[&str] = &["spells", "monsters", "groups", "experience", "gathering"];
+const TABLES: &[&str] = &["spells", "monsters", "groups", "experience", "gathering", "recipes"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -25,7 +25,7 @@ struct Options {
 }
 
 fn needs_dump(table: &str) -> bool {
-    matches!(table, "spells" | "monsters" | "groups")
+    matches!(table, "spells" | "monsters" | "groups" | "recipes")
 }
 
 /// The tables read from the data scripts. The groups take their numbers from the scripts and their grade numbers
@@ -176,6 +176,26 @@ fn monsters_step(
     Ok(files)
 }
 
+/// Writes the workshop recipes (spec 46 §10) from the job and recipe tables of the dump.
+fn recipes_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, &[recipes::JOBS_TABLE, recipes::CRAFT_TABLE])?;
+    let files = recipes::convert(&store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("recipes: {e}");
+        }
+        format!("recipes: {} error(s), nothing written for recipes", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("recipes: {warning}");
+    }
+    println!("recipes: {} recipes", files.recipes);
+    if let Some(out) = out {
+        write_files(out, &[("receitas.txt", &files.text)])?;
+        println!("recipes: written to {}", out.display());
+    }
+    Ok(())
+}
+
 fn groups_step(
     scripts: Option<&Path>,
     grades: &BTreeMap<(i64, i64), u8>,
@@ -295,6 +315,9 @@ fn run(options: &Options) -> Result<(), String> {
         }
     }
 
+    if wants("recipes") {
+        report(recipes_step(&options.dumps, out));
+    }
     if wants("experience") || wants("gathering") {
         let dir = options.scripts.as_deref().ok_or("the init file of the data scripts is missing")?;
         let (script, warnings) = data_dir::load(dir)?;
@@ -345,11 +368,11 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters"]);
+        assert_eq!(dumps.only, ["spells", "monsters", "recipes"]);
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
-        assert_eq!(both.only, ["spells", "monsters", "groups", "experience", "gathering"]);
+        assert_eq!(both.only, ["spells", "monsters", "groups", "experience", "gathering", "recipes"]);
     }
 
     #[test]
@@ -358,6 +381,7 @@ mod tests {
         assert!(parse_args(&args(&["--scripts", "s", "--only", "groups"])).is_err());
         assert!(parse_args(&args(&["--dump", "d", "--only", "gathering"])).is_err());
         assert!(parse_args(&args(&["--dump", "d", "--only", "drops"])).is_err());
+        assert!(parse_args(&args(&["--scripts", "s", "--only", "recipes"])).is_err(), "recipes need a dump");
         assert!(parse_args(&args(&[])).is_err());
     }
 

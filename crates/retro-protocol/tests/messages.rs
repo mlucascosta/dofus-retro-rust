@@ -215,3 +215,11 @@ fn more_messages_seen_on_the_game_server() {
     assert_eq!(server_back("GdKO47"), S::ChallengeResult { challenge: 47, met: false });
     assert_eq!(server_back("Gf-2|432"), S::FighterPointed { fighter: -2, cell: 432 });
 }
+
+#[test]
+fn the_death_and_the_ghost_request_are_read_and_written_as_the_game_has_them() {
+    assert_eq!(server_back("M112"), S::Dead);
+    assert_eq!(server_back("AR3K"), S::AccountRights("3K".into()));
+    assert_eq!(C::read("F", ClientPhase::Normal).unwrap(), C::Release);
+    assert_eq!(C::Release.write(), "F");
+}

@@ -1016,3 +1016,55 @@ coluna `Timer` no esquema do jogo. Essa é a única fonte de tempo padrão que o
 - **Casas distintas (regra do servidor, §4i).** O servidor não deixa dois grupos na mesma casa. O jogo não confere isso
   na colocação; fica como regra nossa até o dono decidir.
 - **Alinhamento e guardas (P-A1, §6.18).** Os grupos de guarda bontariano e brakmariano continuam fora.
+
+## 10. Receitas de ofício (volta craft)
+
+A criação de objetos (spec 45, §18) lê as receitas de um arquivo de texto. O importador o escreve a partir das tabelas
+do jogo; o servidor o lê. Nenhum dado real entra no repositório: a amostra é sintética.
+
+### 10.1 Arquivo `receitas.txt`
+
+- Fica na mesma pasta dos textos de coleta (`--gather`, §8). Sem o arquivo, a oficina não cria nada, e o servidor
+  sobe mesmo assim.
+- Uma linha por (ofício, habilidade, objeto criado):
+  `ofício:habilidade:objeto:modelo*quantidade;modelo*quantidade`
+- Campos separados por `:`; ingredientes separados por `;`, com `*` entre modelo e quantidade. Sem comentário, sem
+  espaço, sem linha em branco no meio.
+- A ordem das linhas vale: a criação usa a primeira receita da habilidade que bate com os ingredientes (spec 45, §18.2).
+  O importador grava na ordem da lista do ofício e, dentro dela, na ordem da habilidade.
+- Um modelo aparece uma vez por receita. Quantidade 1 ou mais.
+- Erro de forma (campo a menos, número que não é número, quantidade zero, modelo repetido na mesma receita): o servidor
+  recusa o arquivo inteiro e sai com erro, como a coleta.
+
+Amostra (sintética, sem dado real):
+
+```
+2:101:9001:9101*1;9102*2
+2:101:9003:9101*3
+```
+
+### 10.2 Entrada do importador
+
+- Comando: `--only recipes` com um `--dump` (sem `--scripts`). A tabela `jobs_data` (colunas `id` e `crafts`) e a
+  tabela `crafts` (colunas `id` e `craft`) precisam estar no dump. Sem alguma das duas: erro, nada é escrito.
+- A coluna `crafts` de `jobs_data` tem os segmentos `habilidade;objeto,objeto,...` separados por `|`. Dá a lista de
+  objetos de cada habilidade, na ordem.
+- A coluna `craft` de `crafts` tem `modelo*quantidade` separados por `;`, por objeto criado.
+
+### 10.3 Regras de leitura
+
+- Segmento de habilidade ilegível: aviso, e o segmento é pulado. A mesma regra vale para um número ilegível dentro da
+  lista.
+- Objeto da lista sem receita em `crafts`: aviso, e a linha não é escrita (o jogo também não cria esse objeto).
+- Receita ilegível, com quantidade zero ou com modelo repetido: aviso, e a receita não é escrita. O jogo não cria por
+  ela, porque a conta de ingredientes nunca bate.
+- Saída: `receitas.txt` na pasta de `--out`, com o resumo (número de receitas e de avisos) no relatório.
+
+### 10.4 Pendências
+
+- **P-R1.** A lista de objetos das oficinas (a parte antes do `;` da coluna `skills` de `jobs_data`) não sai ainda:
+  a ligação entre a célula do mapa e o objeto interativo não está nas tabelas (spec 45, §18.9, P9).
+- **P-R2.** Um objeto que aparece em duas habilidades (ou em dois ofícios) gera uma linha por par, na ordem da lista.
+  A ordem entre elas não foi confirmada no jogo.
+- **P-R3.** Ofícios de magia (forgemagia e afins) têm outro caminho; as linhas deles saem no arquivo, mas o servidor
+  não as usa ainda (spec 45, §18.9, P12).

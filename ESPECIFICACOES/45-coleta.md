@@ -625,3 +625,102 @@ A referência grava os ofícios de cada personagem no momento em que o jogo guar
 - **Ofício dado pelo comando de administrador**: entra no arquivo como os demais.
 - **Comunidade**: a busca de fontes de comunidade sobre o sistema de ofícios do Dofus Retro não trouxe o detalhe de
   gravação; a regra segue só a referência.
+
+## 18. Criação de objetos (volta craft)
+
+Criar um objeto numa oficina: o personagem usa a habilidade de criação num objeto interativo do mapa, põe ingredientes
+na janela, o jogo sorteia o resultado e entrega o objeto e a experiência do ofício. Mensagens em `retro-protocol`
+(`CraftStarted`, `CraftResult`, `TradeItem`), regra em `crates/game-server/src/crafting.rs`, ligação em `session.rs`.
+As receitas vêm da tabela `receitas.txt` (spec 46, §10).
+
+### 18.1 O que o jogo tem por ofício
+
+- Cada ofício tem uma lista de habilidades de criação (a linha `JS`, a mesma usada na coleta; spec 45 §15). A
+  criação tem o número de espaços de ingrediente (`a`) e a chance em porcentagem (`d`), que mudam com o nível.
+- Espaços: 2 nos níveis 1 a 9; `nível ÷ 20 + 3` nos níveis 10 a 99; 9 no nível 100.
+- A chance de base: 50 no nível 1 a 9; `54 + (nível ÷ 10 − 1) × 5` entre os níveis 10 e 99; 99 no nível 100.
+- Para criar, o personagem precisa conhecer o ofício (nível 1 ou mais). A habilidade não tem nível mínimo próprio.
+
+### 18.2 Receita
+
+- Uma receita diz: o ofício, a habilidade, o objeto criado e a lista de ingredientes (modelo e quantidade).
+- O jogo procura a receita entre as receitas da habilidade, na ordem da tabela, e pega a primeira que bate. Bate quando
+  o número de tipos de ingrediente é igual e cada tipo tem a quantidade exata. A quantidade vale como está: não há
+  "pelo menos".
+- Sem receita que bata, a janela responde que a criação é impossível (`Ec EI`). Nada sai do inventário.
+
+### 18.3 Abrir
+
+- O personagem usa a habilidade no objeto (`GA500<célula>;<habilidade>`, como a coleta). A oficina aceita a
+  habilidade quando: o personagem conhece o ofício da habilidade, a habilidade tem receita, o objeto da célula está
+  pronto e o personagem não está em luta, em troca, em loja nem em diálogo, nem já criando.
+- Aberta, a janela recebe `ECK3|<espaços>;<habilidade>`, com os espaços do nível atual do ofício.
+- Sem resposta quando a checagem falha (o mesmo que a coleta).
+
+### 18.4 Pôr e tirar ingredientes
+
+- Pôr: o pacote de troca `EMO+<objeto>|<quantidade>` (o mesmo da troca entre jogadores). O objeto tem de estar na bolsa
+  e fora dos equipamentos. A quantidade fica limitada à que a bolsa tem.
+- Tirar: `EMO-<objeto>`. O lado do personagem recebe `EMKO+<objeto>|<total>` ou `EMKO-<objeto>`.
+- Cada tipo de objeto ocupa um espaço. Com os espaços cheios, pôr um tipo novo não faz nada.
+- Nada sai da bolsa ao pôr: a bolsa só muda na criação.
+
+### 18.5 Criar
+
+- O cliente manda `EK` (pronto). O servidor confere os ingredientes: todos têm de estar na bolsa, nas quantidades. Se
+  falta algum, responde `EI` e não tira nada.
+- Procura a receita. Sem receita, responde `EI` e esvazia a janela, sem tirar nada da bolsa.
+- Com receita, sorteia o resultado (ver 18.6) e tira os ingredientes da bolsa, com sucesso ou com falha.
+- Sucesso: o objeto criado entra na bolsa (um objeto novo, ou soma numa pilha igual). Resposta: a mudança da pilha
+  (`OQ`) ou o objeto novo (`OAKO`), o peso (`Ow`), `Ec K;<modelo>`.
+- Falha: `Ec EF` e a notificação `Im0118`, com o peso (`Ow`) depois da tirada.
+- Em qualquer resultado, a janela fica aberta e vazia, pronta para pôr de novo. `EV` (ou `EV` do cliente) fecha.
+
+### 18.6 Sorteio
+
+- Ingredientes distintos (tipos, não quantidade) = `k`. Se `k` cabe nos espaços do nível sem o último par (quando
+  `k ≤ espaços − 2`), a chance é 100. Senão, é a chance base do nível (18.1).
+- O nível 100 sempre dá sucesso. A habilidade 109 também sempre dá sucesso.
+- Sorteio: um número de 0 a 100, igual (com a mesma chance de cada número). Sucesso quando o número é menor ou igual à
+  chance. Com chance 50, o sucesso sai em 51 de 101 números.
+- O sorteio usa uma semente do momento e do personagem; a mesma entrada no mesmo instante dá o mesmo resultado.
+
+### 18.7 Experiência
+
+- A experiência da criação, com ou sem sucesso, é a do número de tipos de ingrediente `k` e do nível: 1 (k=1, nível
+  abaixo de 40), 10 (k=2, abaixo de 60), 25 (k=3, de 10 a 79), 50 (k=4, acima de 19), 100 (k=5, acima de 39), 250 (k=6,
+  acima de 59), 500 (k=7, acima de 79), 1000 (k=8, acima de 99). Zero nos outros casos e no nível 100.
+- A experiência entra no ofício (como na coleta: a mesma regra de subida de nível, `JX` e `JN`).
+
+### 18.8 Ordem dos pacotes
+
+1. Ao abrir: `ECK3`.
+2. Ao pôr ou tirar: `EMKO` (só ao personagem; a janela é particular, ninguém mais a vê).
+3. Ao criar: a saída dos ingredientes, o objeto ou a pilha, `Ow`, o resultado (`Ec`), depois `JX` (e `JN` e a ficha
+   quando sobe de nível, como na coleta).
+
+### 18.9 Fora desta volta (pendente)
+
+- **P1.** Ingredientes sem receita: o jogo tira os ingredientes da bolsa antes de procurar a receita, e a janela fica
+  esvaziada com `EI`. Esta volta não faz isso: nada sai da bolsa. Confirmar no jogo antes de portar.
+- **P2.** Ingrediente faltando no meio: o jogo tira os que já conferiu e para. Esta volta tira nada (tudo ou nada).
+- **P3.** Tempo entre `EK` e o resultado: o jogo espera meio segundo antes de criar. Esta volta cria na hora.
+- **P4.** Pôr ingredientes numa janela de criação sozinha: a regra que a volta segue é a de pôr e tirar pelo pacote de
+  troca. O jogo ainda não foi visto fazendo isso. Confirmar no jogo.
+- **P5.** Os espaços: o jogo não recusa um tipo novo além dos espaços no código de regras; a volta recusa, porque a
+  janela tem só esses espaços. Confirmar.
+- **P6.** Espaços: uma das regras do jogo dá `nível ÷ 20 + 4` e outra dá `+ 3`. A volta segue a de `+ 3`, como a
+  coleta já faz no `JS`. Confirmar qual vale.
+- **P7.** A quantidade ao pôr: o jogo limita cada pacote à quantidade da bolsa, não ao total na janela. A volta limita o
+  total.
+- **P8.** A multiplicação da experiência do ofício (taxa de configuração do servidor) é 1 nesta volta.
+- **P9.** Objeto da oficina: o jogo só aceita a criação no objeto que lista a habilidade. A tabela de objetos
+  interativos do mapa não tem essa ligação ainda; a volta aceita qualquer objeto pronto de célula interativa.
+- **P10.** Animação da oficina (uso e espera de cerca de 55 s) e os pacotes de objeto para os outros do mapa: não
+  portados.
+- **P11.** O item de assinatura (que grava o nome de quem criou) não é portado.
+- **P12.** Ofícios de magia (forgemagia, de runas e de feitiços): outro caminho de criação, fora desta volta.
+- **P13.** Refazer a última criação e criar várias vezes seguidas (`R`, `L`): não portados.
+- **P14.** Fechar o ateliê por troca de mapa: não é preciso, porque andar fica recusado com a janela aberta.
+- **P15.** Chance de sucesso e experiência descritas por guias da comunidade: esses guias falam de outra versão do
+  jogo (nível máximo 200 e 8 espaços desde o nível 1). Não usados; vale a regra que a volta segue.

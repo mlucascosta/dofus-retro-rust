@@ -11,6 +11,7 @@
 //! are read and ignored.
 
 use crate::characters::{Character, Characters};
+use crate::crafting::{self, Crafting, Recipes};
 use crate::dialogs::{Action, Dialogs};
 use crate::energy;
 use crate::experience::Levels;
@@ -32,7 +33,9 @@ use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::fight::HeroLine;
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::inventory::{slot, CarriedItem, PartyMember, ShopOffer, TradeItem, EXCHANGE_PLAYER};
+use retro_protocol::inventory::{
+    slot, CarriedItem, CraftResult, PartyMember, ShopOffer, TradeItem, EXCHANGE_CRAFT, EXCHANGE_PLAYER,
+};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -79,6 +82,8 @@ pub struct World<'a> {
     pub gathering: &'a mut Gathering,
     /// The gathering tables (empty without a directory).
     pub gather: &'a GatherTable,
+    /// The recipes of the workshops (spec 46 §10); empty without a file.
+    pub recipes: &'a Recipes,
     /// Milliseconds of the server clock: the gathering counts them (tests give their own).
     pub clock_ms: u64,
 }
@@ -164,6 +169,10 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
     let mut endings = Vec::new();
     let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
     let lost = fight.outcome() == Some(1);
+    // the losers with energy left go back to their save point (spec 41 §22)
+    let mut returns: HashMap<i64, (u32, i32)> = HashMap::new();
+    // the characters the loss kills by energy (spec 41 §23)
+    let mut deaths: Vec<i64> = Vec::new();
     for (&hero, gain) in fight.heroes.iter().zip(gains) {
         let me = CharacterId(hero);
         // a lost fight takes energy from each character of it, and so does the character who left it dead (spec 41 §15);
@@ -178,6 +187,16 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
             loss_message = Some(ServerMessage::Info { code: "034".to_owned(), params: Some(loss.to_string()) });
             if left > 0 {
                 life_left = Some(1);
+            }
+            if left == energy::DEAD {
+                deaths.push(hero);
+            }
+            if lost && left > 0 {
+                let start = world.start;
+                if let Some(place) = world.characters.save_point_or(me, start).filter(|p| world.maps.get(p.0).is_some())
+                {
+                    returns.insert(hero, place);
+                }
             }
         }
         // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
@@ -245,21 +264,31 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
     {
         let mut places = world.places.lock().unwrap_or_else(|p| p.into_inner());
         for &hero in &fight.heroes {
-            places.insert(CharacterId(hero), (map, fight.cell_of(hero)));
+            let place = returns.get(&hero).copied().unwrap_or((map, fight.cell_of(hero)));
+            places.insert(CharacterId(hero), place);
         }
+    }
+    // a loser that goes back leaves the map of the fight: the others there are told, and it enters the other map
+    for &hero in returns.keys() {
+        world.presence.leave_fighter(hero);
     }
     if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
         eprintln!("game-server: the character file was not written: {error}");
     }
-    let map_data = world.maps.get(map).map(|entry| ServerMessage::MapData {
-        map: MapId(map),
-        data: MapDate(entry.date.clone()),
-        key: MapKey(entry.key.clone()),
-    });
     let mut out = Vec::new();
     for (hero, loss_message, own) in after {
+        // the map of the packets: the save point of a loser that goes back, else the map of the fight
+        let arrival = returns.get(&hero).map_or(map, |place| place.0);
+        let map_data = world.maps.get(arrival).map(|entry| ServerMessage::MapData {
+            map: MapId(arrival),
+            data: MapDate(entry.date.clone()),
+            key: MapKey(entry.key.clone()),
+        });
         let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
         theirs.push(fight.end_for(hero, &endings));
+        if deaths.contains(&hero) {
+            theirs.extend(death_messages(world, hero, map, fight.cell_of(hero)));
+        }
         theirs.extend(own);
         theirs.extend(map_data.clone());
         out.push((hero, theirs));
@@ -461,6 +490,8 @@ pub struct Session {
     shop: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
     fight: Option<FightId>,
+    /// Workshop window open for the character (spec 45 §18), None outside a craft.
+    craft: Option<Crafting>,
 }
 
 impl Session {
@@ -478,6 +509,7 @@ impl Session {
             talk: None,
             shop: None,
             fight: None,
+            craft: None,
         }
     }
 
@@ -507,7 +539,7 @@ impl Session {
             self.fight = None;
             self.pending = None;
             if let Some(me) = self.selected {
-                self.place = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&me).copied();
+                self.follow_table(me, world);
             }
         }
         match message {
@@ -549,6 +581,7 @@ impl Session {
             ClientMessage::Ready(ready) => self.ready(ready, world),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
+            ClientMessage::Release => self.release(world),
             ClientMessage::JoinFight(target) => self.join_fight(target, world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
@@ -556,15 +589,19 @@ impl Session {
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
             ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
             ClientMessage::ExchangeAccept => self.trade_accept(world),
+            ClientMessage::TradeItem { add, item, quantity } if self.craft.is_some() => {
+                self.craft_item(add, item, quantity, world)
+            }
             ClientMessage::TradeItem { add, item, quantity } => self.trade_item(add, item, quantity, world),
             ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
+            ClientMessage::TradeReady if self.craft.is_some() => self.craft_ready(world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
             ClientMessage::PartyInvite(name) => self.party_invite(&name, world),
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
-            ClientMessage::UseSkill { cell, skill } => self.gather(cell, skill, world),
+            ClientMessage::UseSkill { cell, skill } => self.use_skill(cell, skill, world),
             _ => Reply::default(),
         }
     }
@@ -744,8 +781,24 @@ impl Session {
 
     /// `GI`: the character stands on its cell (as an actor), with the characters already on the map; the others on the
     /// map get its entry. Then the map content is complete.
+    /// The place of a character as the table of places has it (spec 41 §22): a fight of another connection can have
+    /// moved it to its save point. The grid follows the map.
+    fn follow_table(&mut self, id: CharacterId, world: &World) {
+        let Some(place) = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied() else {
+            return;
+        };
+        if self.place.map(|p| p.0) != Some(place.0) {
+            self.grid = world.maps.grid(place.0);
+        }
+        self.place = Some(place);
+    }
+
     fn map_content(&mut self, world: &mut World) -> Reply {
-        let (Some(id), Some((map, cell))) = (self.selected, self.place) else {
+        let Some(id) = self.selected else {
+            return Reply::default();
+        };
+        self.follow_table(id, world);
+        let Some((map, cell)) = self.place else {
             return Reply::default();
         };
         let Some(c) = world.characters.get(id) else {
@@ -784,6 +837,7 @@ impl Session {
             pods_of(c, world.items, world.inventories),
             learned(world, c),
         ];
+        messages.extend(state_messages(c));
         // the jobs of the character, as the game sends them on entering (spec 45 §15)
         messages.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
         messages.push(ServerMessage::MapComplete);
@@ -842,6 +896,196 @@ impl Session {
         end_without_action(world, fight_id);
     }
 
+    /// `F`: a dead character (energy `-1`) asks to become a ghost, and so does a ghost again (spec 41 §23). With energy left
+    /// the request is ignored. The ghost gets its figure and the orientation block; the others on the map see the figure.
+    fn release(&mut self, world: &mut World) -> Reply {
+        let (Some(id), Some((_, cell))) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        if world.characters.get(id).is_none_or(|c| c.energy > 0) {
+            return Reply::default();
+        }
+        world.characters.set_energy(id, 0);
+        self.state_changed(id, cell, world)
+    }
+
+    /// The character `id` is a ghost, and the state of it goes to its connection and to the others on its map.
+    fn state_changed(&mut self, id: CharacterId, cell: i32, world: &World) -> Reply {
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        let messages = vec![
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            ServerMessage::AccountRights("6bk".into()),
+        ];
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]));
+        }
+        Reply { messages, close: false }
+    }
+
+    /// The phoenix statue brings a ghost back (spec 41 §23): its energy goes to the revive value and its life to one, and
+    /// its figure is the one of a living character. Nothing for a character that is not a ghost.
+    fn resurrect(&mut self, id: CharacterId, world: &mut World) -> Reply {
+        let Some((_, cell)) = self.place else {
+            return Reply::default();
+        };
+        if world.characters.get(id).is_none_or(|c| c.energy != 0) {
+            return Reply::default();
+        }
+        world.characters.set_energy(id, REVIVE_ENERGY);
+        world.characters.set_life(id, 1);
+        self.state_changed(id, cell, world)
+    }
+
+    /// `GA500<cell>;<skill>` (spec 45 §18.3): a craft skill opens the workshop; any other skill is a gathering.
+    fn use_skill(&mut self, cell: CellId, skill: u32, world: &mut World) -> Reply {
+        if let Some(reply) = self.open_workshop(cell, skill, world) {
+            return reply;
+        }
+        self.gather(cell, skill, world)
+    }
+
+    /// Opens the workshop for a craft skill when the character knows the job of the skill, the skill has recipes and the
+    /// cell holds an object that is ready. `ECK3|<places>;<skill>` is the answer. None when the checks fail.
+    fn open_workshop(&mut self, cell: CellId, skill: u32, world: &mut World) -> Option<Reply> {
+        let (Some(id), Some((map, _))) = (self.selected, self.place) else {
+            return None;
+        };
+        let busy = self.fight.is_some() || self.talk.is_some() || self.shop.is_some() || self.craft.is_some();
+        if busy || self.trading(world) || !gather::is_ready_at(world.gathering, world.maps, map, i32::from(cell.0)) {
+            return None;
+        }
+        let known: Vec<u32> = world.gathering.jobs.saved(id.0).into_iter().map(|(job, _)| job).collect();
+        for job in known {
+            if !world.recipes.has_skill(job, skill) {
+                continue;
+            }
+            let level = world.gathering.jobs.level(id.0, job);
+            let Some(list) = gather::job_skill_list(job, level) else { continue };
+            let Some(entry) = list.skills.iter().find(|s| s.skill == skill) else { continue };
+            let Ok(places) = u32::try_from(entry.params[0]) else { continue };
+            self.craft = Some(Crafting::new(job, skill, places));
+            let opened = ServerMessage::CraftStarted { kind: EXCHANGE_CRAFT, slots: places, skill };
+            return Some(Reply { messages: vec![opened], close: false });
+        }
+        None
+    }
+
+    /// `EMO+<item>|<quantity>` / `EMO-<item>|<quantity>` with a workshop open (spec 45 §18.4): puts a bag item in the
+    /// window, or takes it back. Answered to the character only.
+    fn craft_item(&mut self, add: bool, item: u32, quantity: u32, world: &mut World) -> Reply {
+        let Some(id) = self.selected else {
+            return Reply::default();
+        };
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return Reply::default();
+        };
+        let in_bag = world
+            .inventories
+            .of(&owner)
+            .into_iter()
+            .find(|o| o.id == item && o.position.is_none())
+            .map_or(0, |o| o.quantity);
+        let Some(window) = self.craft.as_mut() else {
+            return Reply::default();
+        };
+        let total = if add { window.add(item, quantity, in_bag) } else { window.take(item, quantity) };
+        let Some(total) = total else {
+            return Reply::default();
+        };
+        let item = TradeItem { add, item, quantity: total, model: None, effects: String::new() };
+        Reply { messages: vec![ServerMessage::TradeItem { mine: true, item }], close: false }
+    }
+
+    /// `EK` with a workshop open (spec 45 §18.5 to §18.7). The ingredients must all be in the bag; without a recipe the
+    /// answer is `EI` and the window is emptied, with nothing taken. With a recipe the result is drawn, the ingredients
+    /// go out, the item (or the failure) is given, and the job gets its experience.
+    fn craft_ready(&mut self, world: &mut World) -> Reply {
+        let (Some(id), Some(window)) = (self.selected, self.craft.clone()) else {
+            return Reply::default();
+        };
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return Reply::default();
+        };
+        let impossible = Reply { messages: vec![ServerMessage::CraftResult(CraftResult::Impossible)], close: false };
+        let bag = world.inventories.of(&owner);
+        let held = |item: u32| bag.iter().find(|o| o.id == item && o.position.is_none());
+        let all_held =
+            window.put.iter().all(|(item, quantity)| matches!(held(*item), Some(o) if o.quantity >= *quantity));
+        if !all_held {
+            return impossible;
+        }
+        let (job, skill, places) = (window.job, window.skill, window.places);
+        let made = window
+            .by_model(|item| held(item).map(|o| o.model))
+            .and_then(|models| world.recipes.made(job, skill, &models));
+        let Some(made) = made else {
+            if let Some(window) = self.craft.as_mut() {
+                window.put.clear();
+            }
+            return impossible;
+        };
+        let level = world.gathering.jobs.level(id.0, job);
+        let kinds = window.kinds();
+        let seed = world.clock_ms ^ (id.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ crafting::CRAFT_SALT;
+        let chance = crafting::chance(level, kinds, places);
+        let success = crafting::succeeds(level, skill, chance, crafting::roll(seed));
+        let stacks = bag.iter().any(|i| i.model == made && i.position.is_none() && i.effects.is_empty());
+        let mut messages = Vec::new();
+        for (item, quantity) in &window.put {
+            match world.inventories.take(&owner, *item, *quantity) {
+                Some(left) if left > 0 => messages.push(ServerMessage::ItemQuantity { id: *item, quantity: left }),
+                _ => messages.push(ServerMessage::ItemRemoved(*item)),
+            }
+        }
+        if success {
+            let new_id = world.inventories.add(&owner, made, 1, "");
+            if stacks {
+                let total = world.inventories.of(&owner).into_iter().find(|i| i.id == new_id).map_or(0, |i| i.quantity);
+                messages.push(ServerMessage::ItemQuantity { id: new_id, quantity: total });
+            } else if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == new_id) {
+                messages.push(ServerMessage::ItemsAdded(vec![item]));
+            }
+        }
+        messages.extend(gather_sheet(world.characters, world.items, id.0, false, &*world.inventories));
+        if success {
+            messages.push(ServerMessage::CraftResult(CraftResult::Made(made)));
+        } else {
+            messages.push(ServerMessage::CraftResult(CraftResult::Failed));
+            messages.push(ServerMessage::Info { code: "0118".to_owned(), params: None });
+        }
+        let xp = crafting::experience(level, kinds);
+        if xp > 0 {
+            if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id.0, job, xp) {
+                if gain.levelled {
+                    let level = gain.progress.level;
+                    messages.extend(gather::job_skill_list(job, level).map(|s| ServerMessage::JobSkills(vec![s])));
+                    messages.push(ServerMessage::JobLevelUp { job, level });
+                    messages.extend(gather_sheet(world.characters, world.items, id.0, true, &*world.inventories));
+                    messages.extend(world.gathering.jobs.options_message(id.0, job));
+                }
+                messages.push(ServerMessage::JobProgress(vec![gain.progress]));
+            }
+        }
+        if let Some(window) = self.craft.as_mut() {
+            window.put.clear();
+        }
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: the inventory file was not written: {message}");
+        }
+        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
+        Reply { messages, close: false }
+    }
+
+    /// `EV` with a workshop open: closes it. Nothing in the bag has changed, since the ingredients only leave it on a craft.
+    fn leave_craft(&mut self) -> Reply {
+        self.craft = None;
+        Reply { messages: vec![ServerMessage::ExchangeEnded(String::new())], close: false }
+    }
+
     /// `GA500<cell>;<skill>`: starts a gathering of the object of the cell (spec 45 §12.4). A failed check answers nothing.
     /// The packets go to everyone on the map, the actor included, in the order of the game.
     fn gather(&mut self, cell: CellId, skill: u32, world: &mut World) -> Reply {
@@ -850,6 +1094,9 @@ impl Session {
         };
         if self.fight.is_some() {
             return Reply::default();
+        }
+        if skill == 0 && (map, i32::from(cell.0)) == PHOENIX_STATUE {
+            return self.resurrect(id, world);
         }
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Reply::default();
@@ -875,7 +1122,7 @@ impl Session {
     /// stop a walk: the change of map comes on `GKK`.
     fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
-        if self.trading(world) {
+        if self.trading(world) || self.craft.is_some() {
             return refused;
         }
         if self.turn_expired(world) {
@@ -1140,8 +1387,7 @@ impl Session {
         let Some(fight) = world.fights.remove(fight_id) else {
             return Reply { messages, close: false };
         };
-        let my_cell =
-            self.selected.filter(|id| fight.heroes.contains(&id.0)).map(|id| (fight.cell_of(id.0), fight.map));
+        let mine = self.selected.filter(|id| fight.heroes.contains(&id.0));
         let me = self.hero();
         for (hero, packets) in conclude(world, fight) {
             if hero == me {
@@ -1153,9 +1399,9 @@ impl Session {
             }
             world.presence.leave_fight(hero);
         }
-        if let Some((cell, map)) = my_cell {
+        if let Some(id) = mine {
             self.pending = None;
-            self.place = Some((map, cell));
+            self.follow_table(id, world);
         }
         Reply { messages, close: false }
     }
@@ -1560,6 +1806,9 @@ impl Session {
 
     /// `EV`: ends the trade or the invitation of this connection when there is one, else leaves the shop.
     fn leave_exchange(&mut self, world: &mut World) -> Reply {
+        if self.craft.is_some() {
+            return self.leave_craft();
+        }
         if self.link.is_some_and(|conn| world.presence.trades.busy(conn)) {
             self.trade_leave(world)
         } else {
@@ -2031,8 +2280,58 @@ fn party_record(world: &World, character: CharacterId) -> Option<PartyMember> {
     })
 }
 
+/// The figure of a character on the map: its class and sex, but a ghost (energy 0) has the ghost figure and a dead one
+/// (energy `energy::DEAD`) the class with a 3 in place of the sex (spec 41 §23).
 fn figure(c: &Character) -> SpriteId {
-    SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender))
+    match c.energy {
+        0 => SpriteId(GHOST_FIGURE),
+        energy::DEAD => SpriteId(u32::from(c.breed.0) * 10 + 3),
+        _ => SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender)),
+    }
+}
+
+/// The figure of a ghost (spec 41 §23).
+const GHOST_FIGURE: u32 = 8004;
+
+/// The energy a character gets back from the phoenix statue (spec 41 §23).
+const REVIVE_ENERGY: i64 = 1000;
+
+/// The phoenix statue that brings a ghost back: the map and the cell of it (spec 41 §23).
+const PHOENIX_STATUE: (u32, i32) = (8534, 252);
+
+/// The body of a character as the others on its map see it: its figure, at its cell.
+fn body(c: &Character, cell: i32) -> Actor {
+    Actor::character(
+        c.id.0,
+        &c.name,
+        c.breed.0,
+        c.gender,
+        CellId(cell as u16),
+        ENTRY_DIRECTION,
+        figure(c),
+        c.colors,
+        &[],
+    )
+}
+
+/// The packets of a character that the game kills by energy (spec 41 §23): the orientation is blocked and its death
+/// packet comes; the others on its map see its figure change, except the connection of the character.
+fn death_messages(world: &World, hero: i64, map: u32, cell: i32) -> Vec<ServerMessage> {
+    if let Some(c) = world.characters.get(CharacterId(hero)) {
+        let change = ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]);
+        world.presence.send_to_map(map, world.presence.fight_conn(hero), change);
+    }
+    vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]
+}
+
+/// The packets that tell a character its state when it enters its map (spec 41 §23): the dead one gets the death packets,
+/// the ghost the orientation block.
+fn state_messages(c: &Character) -> Vec<ServerMessage> {
+    match c.energy {
+        0 => vec![ServerMessage::AccountRights("6bk".into())],
+        energy::DEAD => vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead],
+        _ => Vec::new(),
+    }
 }
 
 /// Life, action points and movement points of a level 1 character, the same for the twelve classes (read from the
@@ -2180,6 +2479,7 @@ mod tests {
         now: u64,
         gathering: Gathering,
         gather: GatherTable,
+        recipes: Recipes,
         clock_ms: u64,
     }
 
@@ -2205,6 +2505,7 @@ mod tests {
                 start: (1001, 200),
                 gathering: Gathering::default(),
                 gather: GatherTable::default(),
+                recipes: Recipes::default(),
                 clock_ms: 0,
                 now: 0,
             }
@@ -2229,6 +2530,7 @@ mod tests {
                 fights: &mut self.fights,
                 gathering: &mut self.gathering,
                 gather: &self.gather,
+                recipes: &self.recipes,
                 clock_ms: self.clock_ms,
             };
             s.handle(line, &mut world, &mut self.store)
@@ -2693,6 +2995,7 @@ mod tests {
             fights: &mut realm.fights,
             gathering: &mut realm.gathering,
             gather: &realm.gather,
+            recipes: &realm.recipes,
             clock_ms: realm.clock_ms,
         }
     }
@@ -3001,6 +3304,16 @@ mod tests {
 
     /// Bow (level 5) fights the group with `energy` and loses it: the character id and the messages of the end.
     fn lost_group_fight(energy: i64) -> (Realm, CharacterId, Vec<ServerMessage>) {
+        let (realm, id, ended, _) = lost_group_fight_from(energy, None);
+        (realm, id, ended)
+    }
+
+    /// The lost fight of `lost_group_fight`, with a save point when `save` is given. Also returns the session of the
+    /// character after the end.
+    fn lost_group_fight_from(
+        energy: i64,
+        save: Option<(u32, i32)>,
+    ) -> (Realm, CharacterId, Vec<ServerMessage>, Session) {
         let (mut realm, grid, from, group) = group_realm();
         let (tx1, _rx1) = std::sync::mpsc::channel();
         realm.presence.open(1, tx1);
@@ -3008,6 +3321,12 @@ mod tests {
         realm.handle(&mut s1, "GI");
         let id = realm.characters.named("Bow").unwrap().id;
         realm.characters.set_energy(id, energy);
+        if let Some(place) = save {
+            // the save point is another map of the test realm (its grid is not needed to be there)
+            realm.maps = MapIndex::with(&[(1001, "synthetic", "ab"), (1002, "synthetic", "")]);
+            realm.maps.set_grid(1001, grid.clone());
+            realm.characters.set_save_point(id, place);
+        }
         realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
         realm.handle(&mut s1, "GKK1");
         let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
@@ -3016,7 +3335,7 @@ mod tests {
             f.life = 0;
         }
         let ended = realm.handle(&mut s1, "Gt").messages;
-        (realm, id, ended)
+        (realm, id, ended, s1)
     }
 
     fn sheet_of(messages: &[ServerMessage]) -> Stats {
@@ -3042,6 +3361,91 @@ mod tests {
         let sheet = sheet_of(&ended);
         assert_eq!(sheet.energy(), Some((9950, 10_000)));
         assert_eq!(sheet.life().map(|(now, _)| now), Some(1), "a loser with energy keeps one point of life");
+    }
+
+    #[test]
+    fn a_loser_with_energy_goes_back_to_its_save_point_and_enters_it_on_asking_for_the_map() {
+        let (mut realm, id, ended, mut s1) = lost_group_fight_from(energy::MAX_ENERGY, Some((1002, 77)));
+        let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end");
+        let arrival = ended
+            .iter()
+            .position(|m| matches!(m, ServerMessage::MapData { map: MapId(1002), .. }))
+            .expect("the map of the save point is sent");
+        assert!(end < arrival, "the map change comes after the end: {ended:?}");
+        assert_eq!(realm.places.lock().unwrap().get(&id).copied(), Some((1002, 77)));
+        assert_eq!(s1.place, Some((1002, 77)), "the session of the loser takes the save point");
+        let entered = realm.handle(&mut s1, "GI").messages;
+        assert!(entered.iter().any(|m| matches!(m, ServerMessage::MapActors(_))), "{entered:?}");
+        assert_eq!(s1.place, Some((1002, 77)));
+    }
+
+    #[test]
+    fn a_loser_left_dead_by_energy_stays_on_the_fight_map() {
+        let (realm, id, ended, s1) = lost_group_fight_from(30, Some((1002, 77)));
+        assert_eq!(realm.characters.get(id).unwrap().energy, energy::DEAD);
+        assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map: MapId(1002), .. })), "{ended:?}");
+        assert_eq!(s1.place.map(|p| p.0), Some(1001));
+        assert_eq!(realm.places.lock().unwrap().get(&id).map(|p| p.0), Some(1001));
+    }
+
+    #[test]
+    fn a_loss_that_empties_the_energy_gives_the_death_packets_and_the_dead_figure() {
+        let (realm, id, ended, _) = lost_group_fight_from(30, None);
+        assert!(ended.contains(&ServerMessage::AccountRights("3K".into())), "{ended:?}");
+        assert!(ended.contains(&ServerMessage::Dead), "{ended:?}");
+        let c = realm.characters.get(id).unwrap();
+        assert_eq!(super::figure(c), SpriteId(u32::from(c.breed.0) * 10 + 3));
+    }
+
+    #[test]
+    fn the_dead_ask_to_be_ghosts_and_a_character_with_energy_is_ignored() {
+        let (mut realm, id, _, mut s1) = lost_group_fight_from(30, None);
+        let asked = realm.handle(&mut s1, "F").messages;
+        assert!(asked.contains(&ServerMessage::AccountRights("6bk".into())), "{asked:?}");
+        assert_eq!(realm.characters.get(id).unwrap().energy, 0);
+        assert_eq!(super::figure(realm.characters.get(id).unwrap()), SpriteId(8004));
+        let (mut living, living_id, _, mut alive) = lost_group_fight_from(9950, None);
+        assert!(living.handle(&mut alive, "F").messages.is_empty());
+        assert_eq!(living.characters.get(living_id).unwrap().energy, 9900);
+    }
+
+    #[test]
+    fn entering_the_map_tells_a_dead_or_a_ghost_its_state() {
+        for (energy, expected) in [
+            (energy::DEAD, vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]),
+            (0, vec![ServerMessage::AccountRights("6bk".into())]),
+        ] {
+            let (mut realm, _, _) = walking();
+            let (tx1, _rx1) = std::sync::mpsc::channel();
+            realm.presence.open(1, tx1);
+            let id = realm.characters.named("Bow").unwrap().id;
+            realm.characters.set_energy(id, energy);
+            let mut s1 = log_in(&mut realm, 1);
+            let entered = realm.handle(&mut s1, "GI").messages;
+            for message in &expected {
+                assert!(entered.contains(message), "energy {energy}: {entered:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_phoenix_statue_brings_a_ghost_back_with_one_life_and_no_other_cell_does() {
+        let (mut realm, _, _) = walking();
+        realm.maps = MapIndex::with(&[(8534, "synthetic", "")]);
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.characters.set_energy(id, 0);
+        realm.places.lock().unwrap().insert(id, (8534, 252));
+        let mut s1 = log_in(&mut realm, 1);
+        realm.handle(&mut s1, "GI");
+        assert!(realm.handle(&mut s1, "GA500253;0").messages.is_empty(), "another cell");
+        assert_eq!(realm.characters.get(id).unwrap().energy, 0);
+        let back = realm.handle(&mut s1, "GA500252;0").messages;
+        assert!(back.contains(&ServerMessage::AccountRights("6bk".into())), "{back:?}");
+        assert_eq!(realm.characters.get(id).unwrap().energy, 1000);
+        assert_eq!(realm.characters.get(id).unwrap().life, Some(1));
+        assert!(realm.handle(&mut s1, "GA500252;0").messages.is_empty(), "a living character is not brought back");
     }
 
     #[test]
@@ -3432,6 +3836,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            save_point: None,
             jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
@@ -3929,6 +4334,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            save_point: None,
             jobs: Vec::new(),
         };
         let worn = Bonus::default();
@@ -3975,6 +4381,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            save_point: None,
             jobs: Vec::new(),
         };
         let none = Bonus::default();
@@ -4341,6 +4748,150 @@ mod tests {
             "1:0\n2:100\n3:300\n4:600\n",
         )
         .unwrap()
+    }
+
+    /// Recipes of the workshops of the test: the one-kind recipe (9001 from 9101) and the two-kind one (9004 from 9101
+    /// and 9102), both for the lumberjack skill (101) of job 2.
+    fn craft_recipes() -> Recipes {
+        Recipes::parse("2:101:9001:9101*1\n2:101:9004:9101*1;9102*1\n").expect("parses")
+    }
+
+    /// The bag of Bow as (model, quantity), in the order of the bag.
+    fn bag_of_bow(realm: &Realm) -> Vec<(u32, u32)> {
+        realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect()
+    }
+
+    /// Bow at lumberjack level 10 (three places, a chance of 54 for two kinds) with a workshop cell (200) and the craft
+    /// recipes, in the game on map 1001, through connection 5.
+    fn craftsman() -> (Realm, Session, std::sync::mpsc::Receiver<ServerMessage>) {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.recipes = craft_recipes();
+        realm.maps.set_interactive(1001, vec![(200, 7500)]);
+        realm.gathering.jobs.learn(1, 2, 10, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(5, tx);
+        let mut s = log_in(&mut realm, 5);
+        realm.handle(&mut s, "GI");
+        (realm, s, rx)
+    }
+
+    #[test]
+    fn a_workshop_opens_for_a_known_job_on_a_ready_object_with_its_places() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let opened = realm.handle(&mut s, "GA500200;101");
+        assert_eq!(
+            opened.messages,
+            vec![ServerMessage::CraftStarted { kind: EXCHANGE_CRAFT, slots: 3, skill: 101 }],
+            "level 10 has three places"
+        );
+        assert!(s.craft.is_some());
+    }
+
+    #[test]
+    fn a_craft_skill_on_a_cell_without_an_object_or_without_the_job_opens_nothing() {
+        let (mut realm, mut s, _rx) = craftsman();
+        assert!(realm.handle(&mut s, "GA500201;101").messages.is_empty(), "no object on the cell");
+        assert!(s.craft.is_none());
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.recipes = craft_recipes();
+        realm.maps.set_interactive(1001, vec![(200, 7500)]);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(5, tx);
+        let mut s = log_in(&mut realm, 5);
+        realm.handle(&mut s, "GI");
+        assert!(realm.handle(&mut s, "GA500200;101").messages.is_empty(), "the job is not known");
+        assert!(s.craft.is_none());
+    }
+
+    #[test]
+    fn a_single_kind_at_level_10_is_always_made_and_the_job_gets_its_experience() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let ingredient = realm.inventories.give("Bow", 9101, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        let put = realm.handle(&mut s, &format!("EMO+{ingredient}|1"));
+        assert!(matches!(
+            put.messages.as_slice(),
+            [ServerMessage::TradeItem { mine: true, item: TradeItem { add: true, quantity: 1, .. } }]
+        ));
+        let made = realm.handle(&mut s, "EK");
+        assert!(made.messages.contains(&ServerMessage::CraftResult(CraftResult::Made(9001))));
+        assert!(made.messages.contains(&ServerMessage::ItemRemoved(ingredient)));
+        assert!(made.messages.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(v) if v[0].model == 9001)));
+        assert!(made.messages.iter().any(|m| matches!(m, ServerMessage::JobProgress(_))), "the job gets experience");
+        assert_eq!(bag_of_bow(&realm), vec![(9001, 1)], "the ingredient is gone, the item is in the bag");
+        assert_eq!(realm.gathering.jobs.saved(1).iter().find(|(j, _)| *j == 2).map(|(_, xp)| *xp), Some(1));
+    }
+
+    #[test]
+    fn two_kinds_at_level_10_are_made_about_half_the_time_and_a_failure_still_takes_them() {
+        let (mut realm, mut s, _rx) = craftsman();
+        realm.inventories.give("Bow", 9101, 300, "");
+        realm.inventories.give("Bow", 9102, 300, "");
+        realm.handle(&mut s, "GA500200;101");
+        let (mut made, mut failed) = (0, 0);
+        for attempt in 0..300u64 {
+            realm.clock_ms = attempt * 7 + 1;
+            let first = realm.inventories.of("Bow").into_iter().find(|i| i.model == 9101).map(|i| i.id).unwrap();
+            let second = realm.inventories.of("Bow").into_iter().find(|i| i.model == 9102).map(|i| i.id).unwrap();
+            realm.handle(&mut s, &format!("EMO+{first}|1"));
+            realm.handle(&mut s, &format!("EMO+{second}|1"));
+            let result = realm.handle(&mut s, "EK");
+            if result.messages.contains(&ServerMessage::CraftResult(CraftResult::Failed)) {
+                failed += 1;
+                assert!(result.messages.contains(&ServerMessage::Info { code: "0118".to_owned(), params: None }));
+            } else {
+                made += 1;
+            }
+        }
+        assert_eq!(made + failed, 300);
+        assert!((120..=210).contains(&made), "a chance of 54 in 101 draws: {made} made of 300");
+        let left: u32 = bag_of_bow(&realm).iter().filter(|(m, _)| *m == 9101 || *m == 9102).map(|(_, q)| q).sum();
+        assert_eq!(left, 0, "every attempt took both ingredients");
+    }
+
+    #[test]
+    fn a_missing_recipe_empties_the_window_and_takes_nothing() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let first = realm.inventories.give("Bow", 9101, 1, "");
+        let second = realm.inventories.give("Bow", 9102, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        realm.handle(&mut s, &format!("EMO+{first}|1"));
+        realm.handle(&mut s, &format!("EMO+{second}|1"));
+        realm.recipes = Recipes::parse("2:101:9001:9101*1\n").expect("parses");
+        let refused = realm.handle(&mut s, "EK");
+        assert_eq!(refused.messages, vec![ServerMessage::CraftResult(CraftResult::Impossible)]);
+        assert!(s.craft.as_ref().is_some_and(|w| w.put.is_empty()), "the window is emptied");
+        assert_eq!(bag_of_bow(&realm).len(), 2, "nothing was taken");
+    }
+
+    #[test]
+    fn a_third_kind_has_no_place_and_a_quantity_is_kept_to_the_bag() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let a = realm.inventories.give("Bow", 9101, 2, "");
+        let b = realm.inventories.give("Bow", 9102, 1, "");
+        let c = realm.inventories.give("Bow", 9103, 1, "");
+        let d = realm.inventories.give("Bow", 9104, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        let clipped = realm.handle(&mut s, &format!("EMO+{a}|5"));
+        assert!(matches!(
+            clipped.messages.as_slice(),
+            [ServerMessage::TradeItem { item: TradeItem { quantity: 2, .. }, .. }]
+        ));
+        realm.handle(&mut s, &format!("EMO+{b}|1"));
+        realm.handle(&mut s, &format!("EMO+{c}|1"));
+        assert!(realm.handle(&mut s, &format!("EMO+{d}|1")).messages.is_empty(), "three places are full");
+    }
+
+    #[test]
+    fn leaving_the_workshop_closes_it_and_the_ingredients_stay_in_the_bag() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let ingredient = realm.inventories.give("Bow", 9101, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        realm.handle(&mut s, &format!("EMO+{ingredient}|1"));
+        let closed = realm.handle(&mut s, "EV");
+        assert_eq!(closed.messages, vec![ServerMessage::ExchangeEnded(String::new())]);
+        assert!(s.craft.is_none());
+        assert_eq!(bag_of_bow(&realm), vec![(9101, 1)]);
     }
 
     /// Bow (character 1) at woodcutting level 1 with an axe in hand, in the game on map 1001 with the tree on cell 200,

@@ -64,6 +64,8 @@ pub struct Shared {
     pub fights: Mutex<crate::fights::Fights>,
     /// The gathering tables (spec 45 §9; empty without `--gather`).
     pub gather: crate::jobs::GatherTable,
+    /// The recipes of the workshops (spec 46 §10); empty without a file.
+    pub recipes: crate::crafting::Recipes,
     /// The objects of the maps, their queue, and the jobs of the characters (spec 45 §12). Locked after the others.
     pub gathering: Mutex<crate::gather::Gathering>,
 }
@@ -88,6 +90,7 @@ impl Shared {
             presence: Mutex::new(Presence::default()),
             fights: Mutex::new(crate::fights::Fights::default()),
             gather: crate::jobs::GatherTable::default(),
+            recipes: crate::crafting::Recipes::default(),
             gathering: Mutex::new(crate::gather::Gathering::default()),
         }
     }
@@ -186,6 +189,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         fights: &mut fights,
         gathering: &mut gathering,
         gather: &shared.gather,
+        recipes: &shared.recipes,
         clock_ms: now_millis(),
     };
     f(&mut world, &mut tickets)

@@ -441,6 +441,8 @@ pub enum ServerMessage {
     },
     /// `OdE`: the item was not destroyed.
     ItemDestroyRefused,
+    /// `M112`: the character is dead (its energy is gone, spec 41 §23).
+    Dead,
     /// `cMK...`: chat message.
     Chat(ChatMessage),
     /// `cMEf<name>`: the private message to this name was not delivered (no character of that name is in the game).
@@ -712,6 +714,8 @@ impl ServerMessage {
             Some(M::ItemsChanged(CarriedItem::read_list(r)?))
         } else if t == "OdE" {
             Some(M::ItemDestroyRefused)
+        } else if t == "M112" {
+            Some(M::Dead)
         } else if let Some(r) = t.strip_prefix("OR") {
             Some(M::ItemRemoved(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("IQ") {
@@ -1271,6 +1275,7 @@ impl ServerMessage {
             M::JobTool(Some(job)) => format!("OT{job}"),
             M::ActorAccessories { actor, accessories } => format!("Oa{actor}|{accessories}"),
             M::ItemDestroyRefused => "OdE".to_owned(),
+            M::Dead => "M112".to_owned(),
             M::Info { code, params } => match params {
                 Some(p) => format!("Im{code};{p}"),
                 None => format!("Im{code}"),

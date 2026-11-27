@@ -74,6 +74,9 @@ pub struct Character {
     /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
     /// the maximum.
     pub energy: i64,
+    /// Save point (spec 41 §22): the map and cell the character goes back to after a lost fight. None for a line
+    /// without it: then the place of the start of the server (`--start`) is the save point, see `save_point_or`.
+    pub save_point: Option<(u32, i32)>,
     /// The jobs the line gives, as (job, experience) in the order of their places; empty for a line without them. The
     /// job book takes them at the start (spec 45 §17).
     pub jobs: Vec<(u32, u64)>,
@@ -106,9 +109,9 @@ impl Characters {
                 Some(field) => jobs_of(&field[1..]).ok_or_else(|| at("jobs: job,experience pairs"))?,
                 None => Vec::new(),
             };
-            if !matches!(fields.len(), 8 | 10 | 13 | 14) {
+            if !matches!(fields.len(), 8 | 10 | 13 | 14 | 16) {
                 return Err(at(
-                    "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life[:energy]]]",
+                    "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life[:energy[:save map:save cell]]]]",
                 ));
             }
             let [account, name, breed, gender, level, c1, c2, c3] = fields[..8] else { unreachable!("checked above") };
@@ -131,24 +134,31 @@ impl Characters {
                 let cell: i32 = cell.parse().ok().filter(|c| *c >= 0).ok_or_else(|| at("cell: 0 or more"))?;
                 Ok((map, cell))
             };
-            let (place, progress, energy) = match &fields[8..] {
-                [] => (None, None, MAX_ENERGY),
-                [map, cell] => (Some(place_of(map, cell)?), None, MAX_ENERGY),
+            let (place, progress, energy, save_point) = match &fields[8..] {
+                [] => (None, None, MAX_ENERGY, None),
+                [map, cell] => (Some(place_of(map, cell)?), None, MAX_ENERGY, None),
                 [map, cell, xp, kamas, life, rest @ ..] => {
                     let place = place_of(map, cell)?;
                     let xp: u64 = xp.parse().map_err(|_| at("xp: not a number"))?;
                     let kamas: u64 = kamas.parse().map_err(|_| at("kamas: not a number"))?;
                     let life: i64 = life.parse().map_err(|_| at("life: not a number"))?;
-                    let energy = match rest {
-                        [] => MAX_ENERGY,
-                        [energy] => energy
+                    let parse_energy = |energy: &str| {
+                        energy
                             .parse::<i64>()
                             .ok()
                             .filter(|e| energy::is_valid(*e))
-                            .ok_or_else(|| at("energy: -1 or 0 to 10000"))?,
+                            .ok_or_else(|| at("energy: -1 or 0 to 10000"))
+                    };
+                    let (energy, save_point) = match rest {
+                        [] => (MAX_ENERGY, None),
+                        [energy] => (parse_energy(energy)?, None),
+                        [energy, map, cell] => (
+                            parse_energy(energy)?,
+                            Some(place_of(map, cell).map_err(|_| at("save point: map and cell"))?),
+                        ),
                         _ => unreachable!("checked above"),
                     };
-                    (Some(place), Some((xp, kamas, life)), energy)
+                    (Some(place), Some((xp, kamas, life)), energy, save_point)
                 }
                 _ => unreachable!("checked above"),
             };
@@ -165,6 +175,7 @@ impl Characters {
                 xp: progress.map(|(xp, _, _)| xp),
                 kamas: progress.map_or(0, |(_, kamas, _)| kamas),
                 energy,
+                save_point,
                 jobs,
             });
         }
@@ -181,6 +192,28 @@ impl Characters {
         let mut characters = Self::parse(&text)?;
         characters.1 = Some(Source { path: path.to_owned(), text });
         Ok(characters)
+    }
+
+    /// The save point of a character (spec 41 §22): its own, else `start` (the place of the start of the server).
+    pub fn save_point_or(&self, id: CharacterId, start: (u32, i32)) -> Option<(u32, i32)> {
+        self.0.iter().find(|c| c.id == id).map(|c| c.save_point.unwrap_or(start))
+    }
+
+    /// Sets the save point of a character (spec 41 §22), kept in memory until the next `save_places`. The point goes to
+    /// the file with the experience, so a character without experience keeps it in memory only. Returns the point kept,
+    /// None when the character does not exist.
+    pub fn set_save_point(&mut self, id: CharacterId, place: (u32, i32)) -> Option<(u32, i32)> {
+        let c = self.0.iter_mut().find(|c| c.id == id)?;
+        c.save_point = Some(place);
+        Some(place)
+    }
+
+    /// Sets the life of a character (spec 41 §23), kept in memory until the next `save_places`. Returns the life kept,
+    /// None when the character does not exist.
+    pub fn set_life(&mut self, id: CharacterId, life: i64) -> Option<i64> {
+        let c = self.0.iter_mut().find(|c| c.id == id)?;
+        c.life = Some(life);
+        Some(life)
     }
 
     /// Sets the energy of a character (spec 41 §15), kept in memory until the next `save_places`. Returns the energy
@@ -232,6 +265,9 @@ impl Characters {
                 if let Some(xp) = character.xp {
                     let life = character.life.unwrap_or(-1);
                     out.push_str(&format!(":{xp}:{}:{life}:{}", character.kamas, character.energy));
+                    if let Some((save_map, save_cell)) = character.save_point {
+                        out.push_str(&format!(":{save_map}:{save_cell}"));
+                    }
                 }
             }
             let known = jobs.saved(character.id.0);
@@ -296,6 +332,7 @@ impl Characters {
             xp: None,
             kamas: 0,
             energy: MAX_ENERGY,
+            save_point: None,
             jobs: Vec::new(),
         });
         self.commit(text, characters).map_err(|error| {
@@ -549,6 +586,49 @@ mod tests {
         let mut created = Characters::parse("conta:Bow:2:0:5:1:2:-1\n").unwrap();
         let id = created.create("conta", "Bolt", BreedId(2), Gender::Male, [Color::NONE; 3]).unwrap();
         assert_eq!(created.get(id).unwrap().energy, energy::MAX_ENERGY);
+    }
+
+    #[test]
+    fn a_life_set_after_the_phoenix_is_kept_and_read_back() {
+        let path = path_for("life_set");
+        std::fs::write(&path, "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:0\n").unwrap();
+        let mut c = Characters::from_file(&path).unwrap();
+        assert_eq!(c.set_life(CharacterId(1), 1), Some(1));
+        assert_eq!(c.set_life(CharacterId(9), 1), None);
+        c.save_places(&Places::default(), &JobBook::default()).unwrap();
+        assert_eq!(Characters::from_file(&path).unwrap().get(CharacterId(1)).unwrap().life, Some(1));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_save_point_is_the_sixteenth_field_and_an_old_line_takes_the_start() {
+        let path = path_for("save_point");
+        std::fs::write(
+            &path,
+            "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002:77\nconta:Ash:2:0:5:1:2:-1:7:9:120:33:-1:4000\n",
+        )
+        .unwrap();
+        let mut c = Characters::from_file(&path).unwrap();
+        assert_eq!(c.get(CharacterId(1)).unwrap().save_point, Some((1002, 77)));
+        assert_eq!(c.save_point_or(CharacterId(2), (1001, 300)), Some((1001, 300)), "an old line has no save point");
+        assert_eq!(c.save_point_or(CharacterId(1), (1001, 300)), Some((1002, 77)));
+        assert_eq!(c.save_point_or(CharacterId(9), (1001, 300)), None);
+        assert_eq!(c.set_save_point(CharacterId(2), (1003, 5)), Some((1003, 5)));
+        c.save_places(&Places::default(), &JobBook::default()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002:77\nconta:Ash:2:0:5:1:2:-1:7:9:120:33:-1:4000:1003:5\n"
+        );
+        let again = Characters::from_file(&path).unwrap();
+        assert_eq!(again.get(CharacterId(2)).unwrap().save_point, Some((1003, 5)));
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            Characters::parse("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:1002\n").is_err(),
+            "a save point has two fields"
+        );
+        assert!(Characters::parse("conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000:x:77\n").is_err());
+        let created = Characters::parse("conta:Bow:2:0:5:1:2:-1\n").unwrap();
+        assert_eq!(created.get(CharacterId(1)).unwrap().save_point, None);
     }
 
     #[test]

@@ -225,6 +225,13 @@ fn tool_ok(env: &Env, who: &Gatherer, gs: &GatherSkill) -> bool {
     tool_matches(&rule, kind, id)
 }
 
+/// Whether the cell of `map` holds an interactive object that is ready to be used (spec 45 §12.2). The map is loaded the
+/// first time it is asked for, as a gathering does.
+pub fn is_ready_at(g: &mut Gathering, maps: &MapIndex, map: u32, cell: i32) -> bool {
+    ensure_loaded(g, maps, map);
+    g.objects.get(map, cell).is_some_and(|object| object.phase == Phase::Ready)
+}
+
 /// The hour of the day (0 to 23) of a server clock reading in milliseconds, in UTC (spec 45 §14, pending 1). It is the
 /// hour a fishing uses for its chance.
 pub fn server_hour(clock_ms: u64) -> u32 {

@@ -7,6 +7,7 @@
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
 pub mod characters;
+pub mod crafting;
 pub mod dialogs;
 pub mod energy;
 pub mod experience;

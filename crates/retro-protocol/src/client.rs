@@ -93,6 +93,8 @@ pub enum ClientMessage {
     Ready(bool),
     /// `Gt`: passes the turn.
     PassTurn,
+    /// `F`: the dead character asks to become a ghost (spec 41 §23).
+    Release,
     /// `GA300<spell>;<cell>`: casts a spell on a cell.
     CastSpell {
         spell: u32,
@@ -381,6 +383,8 @@ impl ClientMessage {
             m
         } else if t == "Gt" {
             M::PassTurn
+        } else if t == "F" {
+            M::Release
         } else if let Some(r) = t.strip_prefix("GA500") {
             let (c, k) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA500 without skill"))?;
             M::UseSkill { cell: num(t, c, "cell")?, skill: num(t, k, "skill")? }
@@ -431,6 +435,7 @@ impl ClientMessage {
             M::Place(c) => format!("Gp{c}"),
             M::Ready(p) => format!("GR{}", u8::from(*p)),
             M::PassTurn => "Gt".to_owned(),
+            M::Release => "F".to_owned(),
             M::GuildInfo(what) => format!("gI{what}"),
             M::GuildInvite(name) => format!("gJR{name}"),
             M::GuildAnswer { accept, inviter } => format!("gJ{}{inviter}", if *accept { 'K' } else { 'E' }),

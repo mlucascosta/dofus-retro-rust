@@ -1319,3 +1319,116 @@ um grupo que já está lá. Corrigir pede guardar a casa de cada grupo que volta
 `!` na linha, nem com linha antiga sem `!`; grupo fixo com linha volta depois do tempo dela; orientação de todo grupo
 aleatório é ímpar, e no mapa 11095 é 3; dois grupos fixos dados à mesma casa ficam os dois, e os aleatórios fogem dessa
 casa.
+
+## 22. Ponto de salvamento e volta do perdedor (volta sv)
+
+Cada personagem tem um ponto de salvamento: um mapa e uma célula. O personagem novo ganha o ponto de início do servidor
+(`--start`). Regras do jogo de referência, conferidas no código de referência (leitura):
+
+1. Campo. O ponto é guardado no próprio personagem. No arquivo ele vem depois da energia, em dois campos:
+   `...:vida:energia:mapa_salvo:célula_salva`. Uma linha com 16 campos (sem contar a lista de ofícios, que vem no fim)
+   tem o ponto. Uma linha sem esses dois campos (formato antigo, de 8, 10, 13 ou 14 campos) não tem ponto gravado, e
+   vale o ponto de início do servidor (`--start`), o mesmo que o personagem novo ganha. Um ponto só é gravado quando
+   existe; a gravação de um ponto exige a linha com xp, vida e energia, que a linha que tem ponto já traz.
+2. Como o jogo muda o ponto. No jogo, o ponto muda ao usar o zaap de um mapa (a habilidade de gravar ponto, que põe o
+   ponto na célula do zaap do mapa), ao usar a estátua de classe do Incarnam (que leva ao mapa da classe e grava o
+   ponto ali) e por uma ação de script que leva ao mapa e grava. Nenhum desses caminhos está portado: o servidor não
+   tem objetos interativos de zaap nem a lista de zaps por mapa (pendência 1).
+3. Volta do perdedor. Quando o grupo do personagem perde e ele ainda tem energia depois da perda (§15), ele volta ao
+   ponto: o servidor põe o personagem no mapa e na célula do ponto, com vida 1 (§15, item 5). O ponto não muda. O
+   jogo faz isso com o pacote de mudança de mapa, que o servidor manda como `GDM` (data e chave do mapa do ponto); o
+   personagem pede o conteúdo do mapa (`GI`) e entra na célula do ponto, como numa saída de mapa (§4e).
+4. Quem ficou sem energia não volta: a perda que o leva a morto (§15, item 6) deixa o personagem na célula da luta.
+5. Quem saiu da luta e perdeu (§11) volta também: o ponto fica na tabela de lugares e o personagem entra nele quando
+   conecta. Quem saiu de uma luta ganha fica na célula da luta, como antes.
+6. Os outros personagens da luta que voltam ouvem o `GDM` pelo canal da luta. Ao pedirem o conteúdo (`GI`), entram no
+   mapa e na célula que estão na tabela de lugares, então o servidor copia o lugar da tabela para a sessão antes de
+   entrar (a sessão de quem não ganhou nem perdeu com a própria ação não sabe do novo mapa sem isso).
+7. Mapa sem dados (o servidor não tem o mapa do ponto): o personagem fica na célula da luta. É uma escolha nossa para o
+   caso de arquivo com ponto de um mapa que não existe; o jogo não tem esse caso.
+
+O que o servidor faz nesta volta: `Character` ganha `save_point: Option<(u32, i32)>` (None para linha sem ponto);
+`characters.rs` lê e grava os dois campos e tem `set_save_point` (para o zaap e a estátua, quando existirem) e
+`save_point` (com o ponto de início quando a linha não tem). `conclude` põe o perdedor com energia no ponto, manda o
+`GDM` do mapa do ponto e tira o personagem do canal do mapa da luta. A sessão do personagem que ganhou a ação atualiza
+o próprio lugar depois do fim; a sessão dos outros atualiza o lugar ao pedir o conteúdo (`GI`).
+
+Pendências desta seção:
+
+1. Zaap e estátua de classe: o jogo grava o ponto pelo zaap (habilidade de gravar ponto na célula do zaap do mapa) e pela
+   estátua de classe do Incarnam. O servidor não tem os zaps por mapa (a célula de zaap de cada mapa é dado do pacote de
+   mapas do jogo, que o servidor ainda não lê) nem a estátua. O ponto fica como o de início até lá. Quando o pacote de
+   mapas trouxer o zaap, a ação de gravar entra junto com esta tabela.
+2. Ação de script que grava ponto: não portada (o servidor não roda scripts do jogo).
+3. Ponto de início por classe: o jogo dá a cada classe o seu mapa de início; o servidor dá o `--start` a todas (é o que
+   o arquivo de personagens já fazia com a posição de início).
+4. Ordem dos pacotes de entrada: o jogo manda a mudança de mapa como ação de fim de luta, depois do `GE`; o servidor
+   manda o `GDM` no mesmo pacote de fim de luta, depois do `GE`. Diferença de tempo pequena, não observada com cliente
+   real ainda.
+5. Diferença entre fontes: a comunidade fala em voltar ao zaap ou ao último ponto de cura; o código de referência volta
+   ao ponto gravado (§22, item 3). Seguimos o código.
+
+Testes desta seção:
+
+- `characters.rs`: linha de 14 campos não tem ponto (`None`), linha de 16 campos tem (`Some`), a gravação escreve os dois
+  campos e lê de volta igual, `save_point` com o ponto de início para linha sem ponto.
+- `session.rs`, com clientes sintéticos: o perdedor com energia recebe o `GDM` do mapa do ponto e, depois do `GI`, entra
+  nele na célula do ponto; o que ganhou fica na célula da luta; o perdedor sem energia fica na célula da luta; o
+  ponto gravado sobrevive a um novo servidor que lê o arquivo.
+
+## 23. Morte por energia, fantasma e volta à vida (volta gh)
+
+Regras do jogo de referência, conferidas no código de referência (leitura). Quando a energia (§15) chega a zero numa luta
+perdida, o personagem morre; depois ele pode virar fantasma e voltar à vida por uma estátua de fênix.
+
+1. Morte. Uma perda (§15) que deixa a energia em zero põe o personagem em estado de morto: a energia guardada é `-1`
+   (`energy::DEAD`), a aparência vira a da classe com o 3 no lugar do sexo (figura `classe × 10 + 3`), o jogo manda o
+   pacote de morte (`M112`) e o bloqueio de orientação (`AR3K`) para o personagem. O personagem fica na célula da luta
+   (não volta ao ponto de salvamento, §22, item 4). Os outros do mapa veem a aparência nova (`GM|~`).
+   Diferença: o jogo faz isso um segundo depois do fim da luta; o servidor faz no próprio fim da luta, no mesmo pacote de
+   fim (o atraso de um segundo não tem efeito de regra e não há relógio para ele aqui).
+2. Fantasma. O personagem morto pede para virar fantasma com o pacote `F` do cliente. Com energia acima de zero o pedido
+   é ignorado; com zero ou `-1` vira fantasma: energia `0`, aparência `8004`, bloqueio de orientação (`AR6bk`) e a
+   aparência nova aos outros do mapa. Lentidão de fantasma (-40) e a sua ida ao cemitério da área não entram ainda (pendência 2).
+3. Entrar no jogo. Ao entrar no mapa (`GI`), o personagem com energia `-1` recebe o estado de morto (`AR3K` e `M112`) e
+   o com energia `0` recebe o de fantasma (`AR6bk` e aparência `8004`). A energia guardada é a que decide; a linha do
+   arquivo já aceita os dois valores (§15).
+4. Volta à vida. O fantasma usa a estátua de fênix: no jogo de referência, é o objeto da célula `252` do mapa `8534`, e o
+   uso sem habilidade (`GA500` com habilidade `0`) é que a aciona. Se o personagem é fantasma, a energia vai a `1000`
+   (o máximo de volta do jogo), a vida a `1`, a aparência volta a ser a normal (`GM|~` aos outros) e a ficha sai com a
+   energia nova (`As`), com `AR6bk`. Se não é fantasma, a estátua não faz nada (nenhuma resposta).
+5. A energia não volta sozinha com o tempo fora da taverna (§15, item 7): a estátua é a única volta à vida aqui.
+
+O que o servidor faz nesta volta: `figure` (aparência do personagem no mapa e nas listas) sai da energia: fantasma
+`8004`, morto `classe × 10 + 3`, vivo a figura de sempre. A luta perdida que zera a energia manda `AR3K` e `M112` ao
+personagem e a aparência nova aos outros do mapa (`GM|~`). O pacote `F` pede o fantasma (`ClientMessage::Release`). Ao
+entrar no mapa, o personagem recebe o estado que a energia dele pede. A estátua de fênix (mapa `8534`, célula `252`)
+devolve a vida: `GA500252;0` com fantasma. `characters.rs` ganha `set_life` (a vida do personagem depois da volta).
+`retro-protocol` ganha `ServerMessage::Dead` (`M112`) e `ClientMessage::Release` (`F`).
+
+Pendências desta seção:
+
+1. Mensagem da energia ganha na volta à vida: o jogo mostra uma frase com a energia ganha. O texto é do jogo e não é
+   copiado para o repositório; a mensagem não sai. A energia e a aparência saem como descritas.
+2. Lentidão de fantasma (-40) e cemitério: o jogo põe o fantasma no cemitério da área (um lugar por área, em uma tabela
+   de mais de cem áreas) e a lentidão na ficha. O servidor não conhece as áreas dos mapas (os dados de área não estão no
+   pacote de mapas que o servidor lê) e a ficha não carrega a lentidão. O fantasma fica onde morreu até lá.
+3. Lista de fênix (`IH`): o jogo manda aos fantasmas e a quem volta à vida a lista das estátuas de fênix (a lista é dado
+   do jogo). Não portada.
+4. Fantasma e luta: o jogo não deixa o fantasma começar nem entrar numa luta. Não conferido no código de referência para
+   a entrada numa luta contra grupo; fica para a volta seguinte, com a conferência.
+5. Fantasma e movimento: o jogo tira a aparência de ausente ao andar, exceto para o fantasma. O servidor não tem o estado
+   de ausente no protocolo que ele manda (pendência).
+6. Estátua em outro mapa: só a estátua do mapa `8534` está portada, a do código de referência. Outros mapas com
+   estátuas não entram.
+7. Diferença entre fontes: a comunidade diz que o fantasma recupera energia com o tempo e pelo cemitério; o código de
+   referência dá a energia `1000` na estátua e nada com o tempo (§15, item 7 para a taverna). Seguimos o código.
+
+Testes desta seção:
+
+- `session.rs`, com clientes sintéticos: a luta que zera a energia manda `AR3K` e `M112` ao personagem, deixa a energia
+  em `-1` e põe a aparência `classe × 10 + 3`; o pacote `F` com energia zero põe a energia em `0`, a aparência `8004` e
+  manda `AR6bk`; `F` com energia acima de zero não faz nada; entrar no mapa com energia `-1` ou `0` manda o estado certo.
+- `session.rs`: a estátua com fantasma põe a energia em `1000` e a vida em `1`, manda `AR6bk` e a ficha nova; a estátua
+  com personagem vivo, ou outra célula, não responde.
+- `characters.rs`: `set_life` guarda a vida e lê de volta.

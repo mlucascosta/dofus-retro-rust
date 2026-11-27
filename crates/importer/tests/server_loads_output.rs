@@ -3,7 +3,7 @@
 //! default test run never needs real data.
 //!
 //! The monster files are read with the server's full monster loader, which also reads `grupos-mapas.txt` (spec 46
-//! §6.14).
+//! §6.14). The workshop recipes are read the same way (spec 46 §10).
 
 #[test]
 fn server_loads_the_importer_output() {
@@ -20,5 +20,9 @@ fn server_loads_the_importer_output() {
 
     if dir.join("monstros.txt").exists() {
         game_server::monsters::Table::load(Some(&dir)).expect("the server loads the monsters and their groups");
+    }
+
+    if dir.join("receitas.txt").exists() {
+        game_server::crafting::Recipes::load(Some(&dir)).expect("the server loads the workshop recipes");
     }
 }
