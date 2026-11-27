@@ -932,3 +932,38 @@ Regras de leitura:
 - Uma ação `J`, `G` ou `K` sem campos obrigatórios recusa a linha.
 - Uma linha `R` com ação que não está na tabela acima é recusada com o número, como as outras linhas que não entende.
 - O gerador deve escrever `X` para as respostas que fazem banco, loja ou outra ação não listada.
+
+## 6.18 Alinhamento do monstro (volta 1 do grp2)
+
+Fonte: a coluna `align` da tabela `monsters` do dump, que é do monstro. O importador escreve o mesmo valor em cada um dos
+graus do monstro. Pelo jogo, `-1` é o alinhamento neutro; os outros valores (bonta `1`, brak `2`, mercenário `3`, e o que
+mais o dump trouxer) saem como estão, sem interpretação. Valor que não é número inteiro faz o
+monstro sair com erro, como já acontece com a IA ou com as cores (§6.10).
+
+**Formato de `monstros.txt`.** Entra um décimo campo, opcional, depois da IA:
+
+`monstro:grau:figura:tamanho:cor1:cor2:cor3:nível:ia:alinhamento`
+
+- Linha com oito campos (sem IA) ou nove (com IA, sem alinhamento) continua sendo lida. O alinhamento que falta é `-1`
+  (neutro), que é o valor que o jogo usa para os monstros de grupo aleatório.
+- O importador escreve sempre os dez campos.
+
+**Regra do jogo para grupo aleatório (o servidor segue).**
+- O sorteio de um grupo aleatório tira só entre os candidatos de alinhamento neutro (`-1`), com a mesma chance para cada
+  um deles.
+- Um mapa sem nenhum candidato neutro não recebe grupo aleatório: o jogo não cria grupo vazio, e o mapa fica como um
+  mapa sem candidato (sem grupo aleatório; os grupos fixos, quando houver, não dependem disso).
+- O alinhamento não muda o tamanho do grupo nem a conta de grupos do mapa. Só filtra quem pode ser sorteado.
+
+**Grupo fixo.** O jogo não filtra os monstros de grupo fixo por alinhamento: cada monstro sai da própria lista de graus.
+O alinhamento vale só para o sorteio aleatório.
+
+**Pendências desta volta**
+- **P-A1 (pendente).** O jogo também cria grupos de guarda bontariano e brakmariano (um grupo de cada, tirado dos
+  candidatos de alinhamento 1 e 2 do mapa), além dos grupos neutros. O servidor ainda não cria esses grupos: o formato
+  não diz quais mapas têm guarda, e a guarda também passa pelo limite de grupos do mapa, que só fica
+  completo com o grupo fixo (§6.19). Fica para depois.
+- **P-A2 (pendente).** O jogo troca o alinhamento do grupo pelo do monstro sorteado (no sorteio aleatório, o neutro
+  sempre é o do grupo, então não há efeito hoje). Sem efeito enquanto só o neutro é sorteado.
+- **P-A3 (pendente).** Valor de alinhamento fora do conjunto que o jogo conhece (por exemplo `0`) não tem regra
+  registrada aqui. Ele é guardado e não sorteia em grupo aleatório, porque só `-1` sorteia.

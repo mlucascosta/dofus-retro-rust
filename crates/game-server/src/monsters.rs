@@ -1,9 +1,10 @@
 //! Monster groups of the maps: the tables the game server reads from outside the repository (`--monsters DIR`, with
 //! `monstros.txt` and `grupos-mapas.txt`, written by a tool outside the repository).
 //!
-//! - `monstros.txt`, one line per monster and grade: `monster:grade:figure:size:color1:color2:color3:level`, and an
-//!   optional ninth field `:ia` with the AI number of the grade (see `spec 44`). Without it the AI is `0`, which means
-//!   "not ported, keep the current behaviour". Colors are hexadecimal, `-1` for none. The size is the scale of the
+//! - `monstros.txt`, one line per monster and grade: `monster:grade:figure:size:color1:color2:color3:level`, an
+//!   optional ninth field `:ia` with the AI number of the grade (see `spec 44`), and an optional tenth field
+//!   `:alignment` (spec 46 §6.18). Without the AI the AI is `0`, which means "not ported, keep the current behaviour";
+//!   without the alignment it is `-1`, neutral. Colors are hexadecimal, `-1` for none. The size is the scale of the
 //!   sprite in percent.
 //! - `grupos-mapas.txt`, one line per map: `map:groups:minSize:fixedSize:maxSize:monster,grade|monster,grade`, with an
 //!   optional seventh field for the fixed groups (spec 41 §11 and spec 46 §6.16). A map gets `groups` random groups
@@ -32,6 +33,8 @@ const MAX_NPCS: usize = 999;
 const SEED: u64 = 0x4D4F_4E53;
 /// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
 const MAX_GROUPS: usize = 50;
+/// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
+pub const NEUTRAL: i32 = -1;
 /// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The game
 /// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
 pub const RESPAWN_MIN_SECS: u64 = 120;
@@ -75,6 +78,8 @@ pub struct Template {
     pub level: u32,
     /// The AI number of the grade (`monstros.txt`, ninth field); `0` when the table has none.
     pub ia: u8,
+    /// The alignment of the monster (`monstros.txt`, tenth field); `NEUTRAL` when the table has none.
+    pub align: i32,
 }
 
 /// What a monster grade gives when it is beaten (`monstros-recompensas.txt`): its experience and the kamas range of its
@@ -200,10 +205,16 @@ pub struct Group {
     pub actor: Actor,
 }
 
+/// The candidates a random group draws from: the neutral ones, in file order (the game draws no other alignment for
+/// a random group, spec 46 §6.18).
+fn neutral_candidates(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>) -> Vec<(u32, u8)> {
+    map.candidates.iter().copied().filter(|key| templates.get(key).is_some_and(|t| t.align == NEUTRAL)).collect()
+}
+
 /// Random groups of a map: the number of its line, and none for a number of zero or less or for a map without a
-/// candidate (the draw is from the candidates only).
-fn group_count(map: &MapMonsters) -> usize {
-    if map.groups < 1 || map.candidates.is_empty() {
+/// neutral candidate (the draw is from the neutral candidates only).
+fn group_count(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>) -> usize {
+    if map.groups < 1 || neutral_candidates(map, templates).is_empty() {
         return 0;
     }
     (map.groups as usize).min(MAX_GROUPS)
@@ -242,15 +253,17 @@ impl Table {
             }
             let at = |msg: &str| format!("monstros line {}: {msg}", number_of + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            let (base, ia) = match fields.len() {
-                8 => (&fields[..], "0"),
-                9 => (&fields[..8], fields[8]),
-                _ => return Err(at("expected 8 or 9 fields")),
+            let (base, ia, align) = match fields.len() {
+                8 => (&fields[..], "0", "-1"),
+                9 => (&fields[..8], fields[8], "-1"),
+                10 => (&fields[..8], fields[8], fields[9]),
+                _ => return Err(at("expected 8 to 10 fields")),
             };
             let [monster, grade, figure, size, c1, c2, c3, level] = base else {
-                return Err(at("expected 8 or 9 fields"));
+                return Err(at("expected 8 to 10 fields"));
             };
             let ia: u8 = ia.parse().map_err(|_| at("ia is a number up to 255"))?;
+            let align: i32 = number(align, "alignment", at)?;
             let monster: u32 = number(monster, "monster", at)?;
             let grade: u8 =
                 grade.parse().ok().filter(|g| (1..=12).contains(g)).ok_or_else(|| at("grade is 1 to 12"))?;
@@ -264,7 +277,7 @@ impl Table {
                 return Err(at("color is not hexadecimal"));
             };
             let level: u32 = number(level, "level", at)?;
-            let template = Template { figure, size, colors: [c1, c2, c3], level, ia };
+            let template = Template { figure, size, colors: [c1, c2, c3], level, ia, align };
             if table.templates.insert((monster, grade), template).is_some() {
                 return Err(at("monster and grade given twice"));
             }
@@ -557,7 +570,7 @@ impl Monsters {
             if free_cells(&grid, map.map, index, &taken).is_empty() {
                 continue;
             }
-            let count = group_count(map);
+            let count = group_count(map, &table.templates);
             if count > 0 {
                 by_map.insert(map.map, count);
             }
@@ -576,12 +589,13 @@ impl Monsters {
         let taken: HashSet<i32> = npcs.on(map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
         let mut cells = free_cells(&grid, map, index, &taken);
         let mut rng = Seeded(u64::from(map) ^ SEED ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let pool = neutral_candidates(pack, &self.table.templates);
         let mut groups = Vec::new();
         for k in 0..count {
             let size = group_size(&mut rng, pack.min_size, pack.max_size);
             let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
                 .filter_map(|_| {
-                    let (monster, grade) = pack.candidates[rng.below(pack.candidates.len())];
+                    let (monster, grade) = pool[rng.below(pool.len())];
                     let t = self.table.templates.get(&(monster, grade))?;
                     self.table.sheets.get(&(monster, grade)).map(|s| (monster, t, grade, s.clone()))
                 })
@@ -669,7 +683,38 @@ mod tests {
         assert_eq!(table.templates[&(9001, 1)].ia, 1);
         assert_eq!(table.templates[&(9001, 2)].ia, 0, "no ninth field: not ported");
         assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:x\n", "").is_err(), "ia is a number");
-        assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:1:2\n", "").is_err(), "ten fields");
+        assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:1:2:3\n", "").is_err(), "eleven fields");
+    }
+
+    #[test]
+    fn the_alignment_is_an_optional_tenth_field_and_neutral_without_it() {
+        let text = "9001:1:7001:100:a1120a:-1:501c1c:3:0:1\n9001:2:7001:90:-1:-1:-1:5:0\n9001:3:7001:90:-1:-1:-1:5\n\
+            9001:4:7001:90:-1:-1:-1:5:0:-1\n";
+        let table = Table::parse(text, "").unwrap();
+        assert_eq!(table.templates[&(9001, 1)].align, 1, "a tenth field is the alignment");
+        assert_eq!(table.templates[&(9001, 2)].align, NEUTRAL, "a ninth field alone leaves it neutral");
+        assert_eq!(table.templates[&(9001, 3)].align, NEUTRAL, "eight fields: neutral");
+        assert_eq!(table.templates[&(9001, 4)].align, NEUTRAL, "-1 is neutral");
+        assert!(Table::parse("9001:1:7001:100:a1120a:-1:501c1c:3:0:x\n", "").is_err(), "alignment is a number");
+    }
+
+    #[test]
+    fn a_random_group_draws_only_the_neutral_candidates_of_its_map() {
+        // 9003 is aligned (bonta, 1): the map's random groups take 9001 only, and 9004 alone is aligned, so no group.
+        let templates = "9001:1:7001:100:a1120a:-1:501c1c:3\n9003:1:7003:100:a1120a:-1:501c1c:3:0:1\n\
+            9004:1:7004:100:a1120a:-1:501c1c:3:0:2\n";
+        let sheets = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:\n9003:1:3:50:6:3:10:1,2,3,4,5,6,7:\n\
+            9004:1:3:50:6:3:10:1,2,3,4,5,6,7:\n";
+        let maps = "5001:3:3:-1:8:9001,1|9003,1\n5002:2:1:-1:4:9003,1|9004,1\n";
+        let table = Table::parse(templates, maps).unwrap().with_sheets(sheets).unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        assert_eq!((monsters.count(5001), monsters.count(5002)), (3, 0), "no neutral candidate, no group");
+        for generation in 0..4 {
+            for k in 0..3 {
+                let group = monsters.group(5001, k, generation, &index(), &Npcs::default()).expect("a group");
+                assert!(group.members.iter().all(|(monster, _, _)| *monster == 9001), "only neutral monsters");
+            }
+        }
     }
 
     #[test]

@@ -1066,3 +1066,91 @@ sorteada, um grau sorteado por monstro, e o tempo de reaparecimento) fica para a
 **Testes sintéticos** (ids e valores inventados): contagem zero e -1 não põe grupo; o tamanho fica no intervalo, e o
 campo de tamanho fixo não muda o sorteio; intervalo vazio cai na curva e fica entre 1 e 9; linha com grupo fixo e sem
 candidato, e linha com grupo fixo depois dos candidatos, são lidas com a célula e os graus.
+
+## 15. Energia do personagem (volta nrg)
+
+Esta seção porta a energia, que a §11 deixou de fora (lá ela aparece só como pendência). Regras do código de referência.
+Uma busca na comunidade (um guia de combate em francês) confirmou duas delas: a energia cai a cada luta perdida, e a zero o
+personagem vira fantasma. Onde a comunidade fala de outro fator (o nível de alinhamento), seguimos o código de referência
+e anotamos a diferença nas pendências.
+
+1. Campo. O personagem tem energia de 0 a 10000. Personagem novo começa com 10000. Linha do arquivo sem energia (formato
+   antigo, 8, 10 ou 13 campos) vale 10000. Na ficha (`As`), a energia sai como `atual,máximo`, com o máximo 10000; uma
+   energia de morto (abaixo) sai como ela é guardada.
+2. Perda numa luta perdida. Cada personagem da equipe que perdeu perde `10 × nível` de energia, com o nível que tem antes
+   do fim. Quem saiu da luta morto (§11) também perde, e a perda é a mesma; o servidor ainda faz essa perda no fim da luta,
+   não na hora da saída (pendência 6). Nas lutas que o servidor tem (contra grupo de monstros) não há outro cálculo: o
+   jogo tem um multiplicador de agressão e um bônus fixo de 3000 para a luta de percepteur, que não se aplicam aqui. (O código de referência
+   calcula o multiplicador de agressão com divisão inteira, o que dá 1: nada muda.)
+3. Limite. A energia não desce de zero: a perda maior que a energia que resta deixa zero.
+4. Aviso. O jogo manda `Im034` com o valor da perda, cheio, mesmo quando ela leva a energia a zero. O aviso vai antes do
+   pacote de fim da luta (`GE`), só para o personagem conectado.
+5. Vida. O personagem que perdeu e ainda tem energia fica com 1 de vida (a vida que o jogo guarda depois da luta). Quem
+   ficou sem energia não muda de vida aqui.
+6. Zero. Quando a perda deixa a energia em zero, o jogo põe o personagem no estado de morto: a energia guardada vira `-1`,
+   que é o valor do código de referência para esse estado. O servidor guarda o `-1`, e nada mais do estado (pendência 1).
+7. Ficha. Cada fim de luta manda a ficha de cada personagem (`As`, como já mandava) com a energia nova.
+8. Gravação. Com o ganho da luta, a energia vai para o arquivo de personagens: a linha ganha um 14º campo,
+   `:xp:kamas:vida:energia`. Linhas de 8, 10 e 13 campos continuam valendo, com energia máxima. A energia só muda no fim de
+   uma luta, e esse fim sempre grava o `xp`, então a energia nunca precisa de uma linha sem `xp`.
+
+O que o servidor faz nesta volta: o módulo `energy` tem as regras puras (valor máximo, perda por nível, o que a perda deixa,
+o valor de morto). `Character` ganha o campo `energy`; `characters.rs` lê e grava o 14º campo; `conclude` aplica a perda a
+cada personagem da luta quando o grupo venceu (equipe 0 sem lutador vivo) ou quando ele saiu morto, manda o `Im034` e põe a
+vida em 1 quando ainda há energia; a ficha (`sheet`) sai com a energia. Em `retro-protocol`, `Stats::with_energy` põe a
+energia no par do `As`.
+
+Pendências desta seção:
+
+1. Estado de morto (energia `-1`): o servidor guarda o valor e não faz o resto do estado do jogo: o pacote de morte
+   (`M112`), a aparência de morto (a classe com o 3 no lugar do sexo), o fim de bloqueio na luta e a ressurreição. A
+   ressurreição do jogo vem de uma estátua de fênix ou de um sacerdote, e o servidor não tem nenhum dos dois.
+2. Fantasma (energia zero ao entrar): o jogo põe o estado de fantasma (aparência 8004, lentidão, sem agressão) quando um
+   personagem com energia zero entra no jogo ou é carregado. O servidor nunca guarda zero (vira `-1` no fim da luta), então
+   esse caminho não existe ainda. Quando existir, a lentidão de fantasma (-40) precisa de conferência com um cliente real.
+3. Ponto de salvamento: o perdedor com energia volta ao ponto de salvamento (o jogo o manda para lá, com a vida em 1). O
+   servidor ainda não guarda ponto de salvamento. O personagem fica na célula da luta, no mapa da luta, como na §13.
+4. Desgaste da arma: o jogo tira 1 de resistência da arma (estatística de resistência, código 812 no código de referência)
+   a cada luta perdida, e a arma com zero some (aviso `Im160`). Não portado: o servidor não guarda a resistência como efeito
+   de objeto ainda, e o mexer no inventário fica para outra volta.
+5. Mascote e familiar: o jogo tira o mascote do personagem que perde e manda o familiar para o `looseFight`. O servidor não
+   tem mascote nem familiar.
+6. Saída no meio da luta: a perda de quem sai (§11) é feita no fim da luta, não na hora da saída. Com o mesmo valor, mas a
+   energia muda mais tarde; não há ação do jogo que dependa disso antes do fim.
+7. Recuperação: o jogo recupera energia de duas formas. Na taverna, o personagem ganha 1 de energia por segundo passado no
+   mapa de taverna (o cálculo é feito ao sair dele, até o máximo). Com itens de energia (efeito 139 e a ação de energia de
+   script), a energia sobe pelo valor do efeito. Não portado: o servidor não tem a lista de mapas de taverna nem os efeitos
+   de energia dos objetos.
+8. Diferença entre fontes: a comunidade diz que a perda cresce com o nível de combate e com o nível de alinhamento; o código
+   de referência só usa o nível. Seguimos o código: o alinhamento não existe no servidor ainda.
+9. Honra: o jogo tira honra em luta contra outro personagem. As lutas do servidor são contra grupo, então nada se aplica.
+
+Testes desta seção:
+
+- `energy.rs`: a perda é `10 × nível`; a energia não passa de zero; a perda que leva a zero vira `-1`; a energia máxima é
+  10000.
+- `characters.rs`: linha de 8, 10 e 13 campos lê energia máxima; a linha de 14 campos lê a energia; energia fora de
+  `-1..=10000` é recusada; a gravação escreve o 14º campo e lê de volta igual.
+- `retro-protocol`: `Stats::with_energy` põe a energia e o máximo no par do `As`.
+- `session.rs`, com clientes sintéticos: a luta perdida manda `Im034` com a perda antes do `GE`, o personagem perdedor com
+  energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o arquivo, e a perda que leva a zero deixa a
+  energia em `-1`.
+
+## 16. Alinhamento no sorteio dos grupos (volta grp2, parte 1)
+
+Esta seção segue `46-formato-de-dados.md` §6.18. Ela acrescenta a regra de alinhamento ao sorteio de §11, que não a
+tinha. Fecha a pendência de alinhamento de §11.
+
+**Alinhamento (fechado para o sorteio aleatório).** Cada candidato de `grupos-mapas.txt` tem o alinhamento do monstro,
+lido de `monstros.txt` (décimo campo, ou `-1` quando o campo não existe). O sorteio de um grupo aleatório só considera os
+candidatos de alinhamento `-1` (neutro), com a mesma chance para cada um. Se o mapa não tem candidato neutro, ele não
+recebe grupo aleatório, e a contagem de grupos do mapa fica zero para esse caso. O tamanho do grupo é sorteado como antes
+(§11). O sorteio continua com a mesma semente por mapa e geração.
+
+**Pendências desta parte**
+- **P-A1, P-A2 e P-A3** estão em `46-formato-de-dados.md` §6.18.
+- O grupo fixo não muda com esta parte: ele ainda não está no mapa (fica na parte 2 desta volta).
+
+**Testes sintéticos** (ids e valores inventados): candidato sem o campo de alinhamento conta como neutro; mapa com só
+candidato não neutro não tem grupo; mapa com candidato neutro e outro não neutro sorteia só o neutro; linha com oito e
+nove campos continua lida.

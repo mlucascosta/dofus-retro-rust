@@ -45,6 +45,7 @@ struct Columns {
     max_kamas: usize,
     exps: usize,
     ai: usize,
+    align: usize,
 }
 
 impl Columns {
@@ -65,6 +66,7 @@ impl Columns {
             max_kamas: at("maxKamas")?,
             exps: at("exps")?,
             ai: at("AI_Type")?,
+            align: at("align")?,
         })
     }
 }
@@ -115,6 +117,8 @@ struct Monster {
     /// The four numbers of `statsInfos` (damage, percent damage, healing, summons).
     info: [i64; 4],
     ai: i64,
+    /// The alignment of the monster (`-1` is neutral); the same on every grade line.
+    align: i32,
     kamas: (i64, i64),
     grades: Vec<String>,
     stats: Vec<String>,
@@ -137,6 +141,8 @@ fn read_monster(row: &[Value], cols: &Columns, id: i64) -> Result<Monster, Strin
     if !(0..=255).contains(&ai) {
         return Err(bad(&format!("AI_Type {ai} is not 0 to 255")));
     }
+    let align = number(row, cols.align, "align").map_err(|e| bad(&e))?;
+    let align = i32::try_from(align).map_err(|_| bad(&format!("align {align} is out of range")))?;
     let min_kamas = number(row, cols.min_kamas, "minKamas").map_err(|e| bad(&e))?;
     let max_kamas = number(row, cols.max_kamas, "maxKamas").map_err(|e| bad(&e))?;
     if min_kamas < 0 || max_kamas < min_kamas {
@@ -152,6 +158,7 @@ fn read_monster(row: &[Value], cols: &Columns, id: i64) -> Result<Monster, Strin
         colors,
         info,
         ai,
+        align,
         kamas: (min_kamas, max_kamas),
         grades: list(cols.grades, "grades")?,
         stats: list(cols.stats, "stats")?,
@@ -188,8 +195,8 @@ fn write_monster(out: &mut MonsterFiles, monster: &Monster, spell_levels: &HashS
                 let [c1, c2, c3] = &monster.colors;
                 let size = 90 + 5 * number as i64;
                 out.templates.push_str(&format!(
-                    "{id}:{number}:{}:{size}:{c1}:{c2}:{c3}:{}:{}\n",
-                    monster.gfx, grade.level, monster.ai
+                    "{id}:{number}:{}:{size}:{c1}:{c2}:{c3}:{}:{}:{}\n",
+                    monster.gfx, grade.level, monster.ai, monster.align
                 ));
                 out.sheets.push_str(&format!(
                     "{id}:{number}:{}:{}:{}:{}:{}:{}:{}:{}:{}\n",
@@ -421,7 +428,7 @@ mod tests {
     #[test]
     fn each_grade_is_one_line_per_file_with_the_size_of_the_grade() {
         let files = convert_sql(&format!("{CREATE}\n{ONE}")).expect("the monster converts");
-        assert_eq!(files.templates, "9001:1:7001:95:-1:ff00aa:-1:2:2\n9001:2:7001:100:-1:ff00aa:-1:3:2\n");
+        assert_eq!(files.templates, "9001:1:7001:95:-1:ff00aa:-1:2:2:-1\n9001:2:7001:100:-1:ff00aa:-1:3:2:-1\n");
         assert_eq!((files.monsters, files.grades), (1, 2));
         assert!(files.warnings.is_empty(), "{:?}", files.warnings);
     }
@@ -620,7 +627,7 @@ mod tests {
              WHERE (`id`='9001');"
         );
         let files = convert_sql(&sql).expect("the update keeps the other lists");
-        assert_eq!(files.templates, "9001:1:7001:95:-1:ff00aa:-1:5:4\n");
+        assert_eq!(files.templates, "9001:1:7001:95:-1:ff00aa:-1:5:4:-1\n");
     }
 
     #[test]
@@ -641,5 +648,15 @@ mod tests {
     fn a_table_missing_from_the_dump_is_an_error() {
         let store = Store::new(&[MONSTER_TABLE]);
         assert!(convert(&store, &known()).is_err());
+    }
+
+    #[test]
+    fn the_alignment_of_the_monster_is_the_tenth_field_of_every_grade_line() {
+        let sql = format!("{CREATE}{}", ONE.replacen("'Teste', 7001, -1,", "'Teste', 7001, 2,", 1));
+        let files = convert_sql(&sql).expect("converts");
+        let lines: Vec<&str> = files.templates.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|line| line.split(':').count() == 10), "ten fields: {lines:?}");
+        assert!(lines.iter().all(|line| line.ends_with(":2")), "the alignment is 2: {lines:?}");
     }
 }

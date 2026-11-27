@@ -1,9 +1,11 @@
 //! Characters of the game server, read from text: one line per character,
 //! `account:name:breed:gender:level:color1:color2:color3`, optionally followed by `:map:cell` (where the character
 //! stands; without it the server's start place) and then `:xp:kamas:life` (experience, kamas and life left after the last
-//! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n). Colors are decimal, `-1`
-//! means none. Ids are the line numbers (from 1). The file stays outside the repository.
+//! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n), and then the energy (spec 41
+//! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Ids are the line numbers (from 1). The
+//! file stays outside the repository.
 
+use crate::energy::{self, MAX_ENERGY};
 use crate::experience::{Levels, MAX_LEVEL};
 use crate::session::Places;
 use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
@@ -68,6 +70,9 @@ pub struct Character {
     pub xp: Option<u64>,
     /// Kamas won in the fights (0 at first).
     pub kamas: u64,
+    /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
+    /// the maximum.
+    pub energy: i64,
 }
 
 /// The file the characters were read from, with its text: the places are written back into it.
@@ -91,9 +96,9 @@ impl Characters {
             }
             let at = |msg: &str| format!("line {}: {msg}", number + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            if !matches!(fields.len(), 8 | 10 | 13) {
+            if !matches!(fields.len(), 8 | 10 | 13 | 14) {
                 return Err(at(
-                    "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life]]",
+                    "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life[:energy]]]",
                 ));
             }
             let [account, name, breed, gender, level, c1, c2, c3] = fields[..8] else { unreachable!("checked above") };
@@ -116,15 +121,24 @@ impl Characters {
                 let cell: i32 = cell.parse().ok().filter(|c| *c >= 0).ok_or_else(|| at("cell: 0 or more"))?;
                 Ok((map, cell))
             };
-            let (place, progress) = match fields[8..] {
-                [] => (None, None),
-                [map, cell] => (Some(place_of(map, cell)?), None),
-                [map, cell, xp, kamas, life] => {
+            let (place, progress, energy) = match &fields[8..] {
+                [] => (None, None, MAX_ENERGY),
+                [map, cell] => (Some(place_of(map, cell)?), None, MAX_ENERGY),
+                [map, cell, xp, kamas, life, rest @ ..] => {
                     let place = place_of(map, cell)?;
                     let xp: u64 = xp.parse().map_err(|_| at("xp: not a number"))?;
                     let kamas: u64 = kamas.parse().map_err(|_| at("kamas: not a number"))?;
                     let life: i64 = life.parse().map_err(|_| at("life: not a number"))?;
-                    (Some(place), Some((xp, kamas, life)))
+                    let energy = match rest {
+                        [] => MAX_ENERGY,
+                        [energy] => energy
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|e| energy::is_valid(*e))
+                            .ok_or_else(|| at("energy: -1 or 0 to 10000"))?,
+                        _ => unreachable!("checked above"),
+                    };
+                    (Some(place), Some((xp, kamas, life)), energy)
                 }
                 _ => unreachable!("checked above"),
             };
@@ -140,6 +154,7 @@ impl Characters {
                 life: progress.and_then(|(_, _, life)| (life >= 0).then_some(life)),
                 xp: progress.map(|(xp, _, _)| xp),
                 kamas: progress.map_or(0, |(_, kamas, _)| kamas),
+                energy,
             });
         }
         Ok(Characters(out, None))
@@ -150,6 +165,14 @@ impl Characters {
         let mut characters = Self::parse(&text)?;
         characters.1 = Some(Source { path: path.to_owned(), text });
         Ok(characters)
+    }
+
+    /// Sets the energy of a character (spec 41 §15), kept in memory until the next `save_places`. Returns the energy
+    /// kept, None when the character does not exist.
+    pub fn set_energy(&mut self, id: CharacterId, energy: i64) -> Option<i64> {
+        let c = self.0.iter_mut().find(|c| c.id == id)?;
+        c.energy = energy;
+        Some(energy)
     }
 
     /// Writes the characters back into the file they were read from: the other lines and their order stay. Each line
@@ -188,9 +211,10 @@ impl Characters {
             ));
             if let Some((map, cell)) = stored.get(&character.id).copied().or(character.place) {
                 out.push_str(&format!(":{map}:{cell}"));
+                // the energy goes with the experience: a fight that changes it always gives experience first
                 if let Some(xp) = character.xp {
                     let life = character.life.unwrap_or(-1);
-                    out.push_str(&format!(":{xp}:{}:{life}", character.kamas));
+                    out.push_str(&format!(":{xp}:{}:{life}:{}", character.kamas, character.energy));
                 }
             }
             out.push('\n');
@@ -249,6 +273,7 @@ impl Characters {
             life: None,
             xp: None,
             kamas: 0,
+            energy: MAX_ENERGY,
         });
         self.commit(text, characters).map_err(|error| {
             eprintln!("game-server: the character file was not written: {error}");
@@ -374,6 +399,7 @@ fn color(text: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::energy;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -424,6 +450,9 @@ mod tests {
             "conta:Bow:2:0:5:-1:-1:-1\nconta:Bow:4:0:1:-1:-1:-1",
             "conta:Bow:2:0:5:-1:-1:-1:1001",
             "conta:Bow:2:0:5:-1:-1:-1:1001:-4",
+            "conta:Bow:2:0:5:-1:-1:-1:1001:2:120:33:-1:10001",
+            "conta:Bow:2:0:5:-1:-1:-1:1001:2:120:33:-1:-2",
+            "conta:Bow:2:0:5:-1:-1:-1:1001:2:120:33:-1:zz",
         ] {
             let err = Characters::parse(bad).unwrap_err();
             assert!(err.starts_with("line "), "{err}");
@@ -454,11 +483,39 @@ mod tests {
         places.lock().unwrap().insert(CharacterId(1), (1001, 200));
         c.save_places(&places).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, "# c\nconta:Bow:2:0:3:1:2:-1:1001:200:700:25:40\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
+        assert_eq!(text, "# c\nconta:Bow:2:0:3:1:2:-1:1001:200:700:25:40:10000\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
         let again = Characters::from_file(&path).unwrap();
         let bow = again.get(CharacterId(1)).unwrap();
         assert_eq!((bow.level, bow.xp, bow.kamas, bow.life), (3, Some(700), 25, Some(40)));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn energy_is_the_fourteenth_field_and_an_old_line_has_the_maximum() {
+        let c = Characters::parse(
+            "conta:Bow:2:0:5:1:2:-1\nconta:Bolt:2:0:5:1:2:-1:7:9:120:33:-1:4000\nconta:Dune:2:0:5:1:2:-1:7:9:120:33:-1:-1\n",
+        )
+        .unwrap();
+        assert_eq!(c.get(CharacterId(1)).unwrap().energy, energy::MAX_ENERGY);
+        assert_eq!(c.get(CharacterId(2)).unwrap().energy, 4000);
+        assert_eq!(c.get(CharacterId(3)).unwrap().energy, energy::DEAD);
+    }
+
+    #[test]
+    fn a_fight_saves_the_energy_and_a_new_character_starts_full() {
+        let path = path_for("energy");
+        std::fs::write(&path, "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:4000\n").unwrap();
+        let mut c = Characters::from_file(&path).unwrap();
+        assert_eq!(c.set_energy(CharacterId(1), 3950), Some(3950));
+        assert_eq!(c.set_energy(CharacterId(9), 1), None);
+        c.save_places(&Places::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:3950\n");
+        let again = Characters::from_file(&path).unwrap();
+        assert_eq!(again.get(CharacterId(1)).unwrap().energy, 3950);
+        let _ = std::fs::remove_file(&path);
+        let mut created = Characters::parse("conta:Bow:2:0:5:1:2:-1\n").unwrap();
+        let id = created.create("conta", "Bolt", BreedId(2), Gender::Male, [Color::NONE; 3]).unwrap();
+        assert_eq!(created.get(id).unwrap().energy, energy::MAX_ENERGY);
     }
 
     #[test]

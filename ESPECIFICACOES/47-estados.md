@@ -466,3 +466,76 @@ estados e o vínculo; `Fight::throw` os tira e põe o carregado na célula. Os d
    daquela seção.
 3. Efeitos de deslocamento (empurrar e puxar) num carregador: o código de referência solta o carregado. Não portado
    nesta volta (fica para a volta CA2 ou depois).
+
+## 25. Ganchos do vínculo de carregar: andar, morte e teleporte (volta CA2)
+
+O vínculo da §24 muda em quatro momentos do jogo. Os quatro estão no código de referência; a comunidade não descreve
+esses detalhes, então a regra vem só do código.
+
+1. **Carregador anda.** O carregado segue o carregador até a célula nova, mas só se o carregador tem o estado 3 e o
+   carregado tem o estado 8 (o jogo confere os dois, não só o vínculo). Nenhum pacote sai para o carregado; o gasto de
+   PM segue o normal. Vale para o lutador que anda pela vez dele e para o monstro que anda pela IA.
+2. **Carregado anda.** O vínculo se corta quando o passo é aceito. Não corta quando o caminho é recusado (PM que não
+   chega, célula inválida) nem quando a taclagem corta o passo. Pacotes, nesta ordem: o caminho (`GA<n>;1`), depois
+   `GA;950;<carregador>;<carregador>,3,0`, depois `GA;950;<carregado>;<carregado>,8,0`, e por último o PM (`GA;129`). O
+   carregado anda como sempre, a partir da célula do carregador.
+3. **Carregador morre por dano.** Quando o dano leva a vida do carregador a 0, o carregado perde o estado 8 e o vínculo,
+   e fica na célula onde o carregador caiu. Pacotes: `GA<n>;950;<carregado>;<carregado>,8,0` e depois
+   `GA<n>;950;<carregador>;<carregador>,3,0`. O jogo só libera se o carregador ainda tem o estado 3: um carregador que
+   perdeu o estado (951, §24 regra 4) não libera ninguém, e o vínculo fica.
+4. **Carregado morre.** O jogo não faz nada: sem pacote e sem desfazer o vínculo. Não portado como regra própria
+   (ver §26).
+5. **Teleporte (efeito 4) do lançador.** Recusa sem mandar nada quando o lançador carrega alguém ou está carregado (o
+   vínculo, não o estado). Só isso vem nesta volta: a checagem de turnos do teleporte não entra aqui.
+
+**Como fica no servidor.** `Fight::walk` (o lutador) e `Fight::walk_steps` (o monstro que anda pela IA) chamam
+`leave_carrier` (o carregado que anda corta o vínculo e devolve os dois pacotes) e `drag_carried` (o carregador leva o
+carregado, com a conferência dos dois estados). `Fight::free_dead_carriers` roda depois de cada dano da aplicação de
+efeito (os efeitos de dano 91 a 100, instantâneos ou com turnos, passam por ali), e solta os carregados dos carregadores
+mortos. `Fight::teleport` recusa com o vínculo.
+
+**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+
+- o carregador que anda leva o carregado para a célula nova, sem pacote para o carregado;
+- o carregador sem o estado 8 no carregado não leva o carregado (a conferência dos dois estados);
+- o carregado que anda corta o vínculo: caminho, depois os dois 950 com 0 (o carregador primeiro), depois o PM; os dois
+  estados saem;
+- o carregado com caminho recusado (sem PM) mantém o vínculo e nada sai;
+- o carregador morto por dano solta o carregado na célula dele, com os pacotes de 8 e depois de 3, nessa ordem;
+- o carregador que perdeu o estado 3 não solta ninguém quando morre (regra 3);
+- o carregado que morre não solta nada e o vínculo fica (regra 4, pendência);
+- o teleporte do lançador que carrega ou está carregado não sai do lugar e não manda nada.
+
+**Pendências desta seção:**
+
+1. Morte do carregado (regra 4): o código de referência não desfaz o vínculo. O porte literal deixa o carregador ligado a
+   um lutador morto; um lançamento de 51 depois disso põe o morto de volta numa célula (o jogo faz o mesmo, pelo código).
+   Fica como pendência para conferir no cliente real.
+2. Deslocamento (empurrar e puxar) do carregador: o código de referência solta o carregado nesses efeitos, com
+   `GA;950` com 0 para os dois e um `GA;51` do carregador com a célula antiga. Não portado nesta volta: o carregado
+   fica ligado e acompanha o carregador só nos passos. Pendência, junto com os efeitos de deslocamento.
+3. Troca (efeito 8): o servidor recusa pelos estados 3 e 8 (spec 47 §17); o código de referência recusa pelo vínculo.
+   As duas regras só diferem depois de um 951 (o estado sai e o vínculo fica). Pendência fora desta área.
+4. Buscas por célula da IA de outras áreas (escolha de inimigo e de alvo de feitiço do monstro) ainda podem achar o
+   carregado, que está na célula do carregador. Pendência da área da IA.
+
+## 26. Nota sobre o estado "pesado" e resumo das pendências de carregar (volta CA2)
+
+**Nota (estado "pesado" da comunidade).** A comunidade diz que um estado "pesado" impede ser carregado. No código de
+referência, o que impede o carregar (efeito 50) é o estado 6 (enraizado). Não há checagem de nenhum outro estado para
+carregar, e a tabela de estados deste servidor (§2) não tem estado "pesado" com número próprio. Seguimos o código: o
+estado 6 bloqueia o carregar, e o nome "pesado" fica como nota, sem regra. O efeito 51 não confere o estado 6 do
+carregado (a checagem está desligada no código).
+
+**Resumo das pendências de carregar (§24 a §26):**
+
+1. Armadilhas ao cair do efeito 51 (spec 43 R12, pendência 1): o servidor ainda não tem armadilhas no movimento.
+2. Lançador que já carrega, ao lançar o 50: o jogo não confere; o porte literal troca o vínculo (spec 43 R12, pend. 2).
+3. Lançador como primeiro lutador da própria célula: o servidor não liga o lançador a si mesmo (spec 43 R12, pend. 3).
+4. Carregado morto (§25 regra 4 e pendência 1).
+5. Deslocamento do carregador (§25 pendência 2).
+6. Troca do efeito 8 pelo vínculo (§25 pendência 3).
+7. Buscas por célula da IA (§25 pendência 4).
+8. Teleporte: a checagem de turnos do efeito 4 segue fora desta volta.
+
+**Testes desta volta:** os da §25.

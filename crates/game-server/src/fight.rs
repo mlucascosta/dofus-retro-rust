@@ -1485,16 +1485,18 @@ impl Fight {
             return refused();
         }
         let me = hero;
+        let breaks = self.leave_carrier(me);
         if let Some(f) = self.fighter_mut(me) {
             f.cell = last;
             f.mp -= spent;
         }
+        self.drag_carried(me, last);
         let action = self.next_action();
         let notice = MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
-        vec![
-            ServerMessage::Movement { action, actor: me, path: notice },
-            game(None, FightAction::Mp { target: me, delta: -spent }),
-        ]
+        let mut out = vec![ServerMessage::Movement { action, actor: me, path: notice }];
+        out.extend(breaks);
+        out.push(game(None, FightAction::Mp { target: me, delta: -spent }));
+        out
     }
 
     /// Whether fighter `id` has `state` (spec 47): a state kept with any number of turns.
@@ -1928,6 +1930,7 @@ impl Fight {
                 out.extend(armour_message(caster, target, armour, n));
                 let v = self.take_life(target, raw);
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
+                out.extend(self.free_dead_carriers(n));
                 out
             }
             91..=95 => {
@@ -1937,6 +1940,7 @@ impl Fight {
                 let heal = self.heal_target(caster, v / 2);
                 out.extend(armour_message(caster, target, armour, n));
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
+                out.extend(self.free_dead_carriers(n));
                 out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
                 out
             }
@@ -2059,6 +2063,58 @@ impl Fight {
     /// The first living fighter on `cell` that is not carried (spec 43 R12), None for a cell with nobody on it.
     fn fighter_on_cell(&self, cell: i32) -> Option<i64> {
         self.fighters.iter().find(|f| f.life > 0 && f.cell == cell && f.carried_by.is_none()).map(|f| f.id)
+    }
+
+    /// The carried fighter of `carrier` follows it to `cell` (spec 47 §25, rule 1). It moves only when the carrier has the
+    /// carrier state and the carried one the carried state, as the game checks both. Nothing is sent for it.
+    fn drag_carried(&mut self, carrier: i64, cell: i32) {
+        let Some(carried) = self.fighters.iter().find(|f| f.id == carrier).and_then(|f| f.carrying) else { return };
+        if self.fighter_has_state(carrier, CARRIER_STATE) && self.fighter_has_state(carried, CARRIED_STATE) {
+            if let Some(f) = self.fighter_mut(carried) {
+                f.cell = cell;
+            }
+        }
+    }
+
+    /// The link of a carried fighter that walks is cut (spec 47 §25, rule 2), when its walk is accepted: both states go
+    /// off, the carrier's packet first. Empty for a fighter that is not carried. No cell changes here.
+    fn leave_carrier(&mut self, walker: i64) -> Vec<ServerMessage> {
+        let Some(carrier) = self.fighters.iter().find(|f| f.id == walker).and_then(|f| f.carried_by) else {
+            return Vec::new();
+        };
+        self.unlink(carrier, walker);
+        vec![
+            game(None, FightAction::State { caster: carrier, target: carrier, state: CARRIER_STATE, on: false }),
+            game(None, FightAction::State { caster: walker, target: walker, state: CARRIED_STATE, on: false }),
+        ]
+    }
+
+    /// The carried fighters of the carriers that died by damage are freed (spec 47 §25, rule 3): each loses the carried
+    /// state and the link, and stays on the cell where its carrier fell. A carrier without the carrier state frees nobody
+    /// (the game checks the state). A carried fighter that dies frees nothing (rule 4).
+    fn free_dead_carriers(&mut self, n: u32) -> Vec<ServerMessage> {
+        let dead: Vec<(i64, i64)> = self
+            .fighters
+            .iter()
+            .filter(|f| f.life <= 0)
+            .filter_map(|f| f.carrying.map(|carried| (f.id, carried)))
+            .collect();
+        let mut out = Vec::new();
+        for (carrier, carried) in dead {
+            if !self.fighter_has_state(carrier, CARRIER_STATE) {
+                continue;
+            }
+            self.unlink(carrier, carried);
+            out.push(game(
+                Some(n),
+                FightAction::State { caster: carried, target: carried, state: CARRIED_STATE, on: false },
+            ));
+            out.push(game(
+                Some(n),
+                FightAction::State { caster: carrier, target: carrier, state: CARRIER_STATE, on: false },
+            ));
+        }
+        out
     }
 
     /// Carrying (effect 50, spec 43 R12): `target` goes to the cell of `caster`, `caster` gets the carrier state (3) and
@@ -2331,6 +2387,10 @@ impl Fight {
     /// Teleport (4) of the caster to `cell`, when the cell is walkable in the fight and no living fighter holds it (the
     /// game does nothing else when it is not: the AP is still spent). Sends `GA;4`.
     fn teleport(&mut self, grid: &Grid, caster: i64, cell: i32, n: u32) -> Vec<ServerMessage> {
+        // a carrier or a carried fighter does not teleport (spec 47 §25, rule 5)
+        if self.fighters.iter().any(|f| f.id == caster && (f.carrying.is_some() || f.carried_by.is_some())) {
+            return Vec::new();
+        }
         let free = grid.walkable(cell, true) && !self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
         if !free {
             return Vec::new();
@@ -4086,15 +4146,18 @@ impl Fight {
         let spent = steps.len() as i64;
         let last = steps[steps.len() - 1];
         let hidden = self.fighters.iter().any(|f| f.id == id && is_hidden(f));
+        let breaks = self.leave_carrier(id);
         if let Some(f) = self.fighter_mut(id) {
             f.cell = last;
             f.mp -= spent;
         }
+        self.drag_carried(id, last);
         let notice = MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
         // a hidden monster's path goes to nobody (spec 43 R11); its MP change still goes out
         if !hidden {
             out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
         }
+        out.extend(breaks);
         out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
         true
     }
@@ -5259,6 +5322,181 @@ mod tests {
         assert!(!fight.fighters.iter().find(|f| f.id == 1).unwrap().states.contains_key(&CARRIER_STATE));
         assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().carrying, Some(MONSTER));
         assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().carried_by, Some(1));
+    }
+
+    /// A damage effect of `damage` (the draw is its minimum when it has no dice).
+    fn damage_effect(damage: i64) -> crate::spells::Effect {
+        crate::spells::Effect {
+            id: 96,
+            min: damage,
+            max: damage,
+            min_list: Vec::new(),
+            max_list: Vec::new(),
+            third: 0,
+            turns: 0,
+            chance: 0,
+            dice: None,
+        }
+    }
+
+    fn walk_to(g: &Grid, from: i32, to: i32) -> MovePath {
+        compress(g, from, &[to], true).unwrap()
+    }
+
+    #[test]
+    fn a_carrier_that_walks_takes_the_carried_fighter_to_the_new_cell_without_a_packet_for_it() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        let out = fight.walk(1, &g, &walk_to(&g, 200, c1));
+        assert_eq!(fight.cell_of(1), c1);
+        assert_eq!(fight.cell_of(MONSTER), c1, "the carried fighter follows");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 950, .. })), "{out:?}");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().carried_by, Some(1));
+    }
+
+    #[test]
+    fn a_carrier_without_the_carried_state_on_the_other_leaves_it_behind() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().states.remove(&CARRIED_STATE);
+        fight.walk(1, &g, &walk_to(&g, 200, c1));
+        assert_eq!(fight.cell_of(1), c1);
+        assert_eq!(fight.cell_of(MONSTER), 200, "the game checks both states before it moves the carried one");
+    }
+
+    #[test]
+    fn a_carried_fighter_that_walks_cuts_the_link_after_the_path_and_the_carrier_packet_comes_first() {
+        let (g, mut fight) = started();
+        // the monster carries the character, which stands on the monster's cell
+        let monster_cell = fight.cell_of(MONSTER);
+        assert!(fight.carry(MONSTER, 1, 1).len() == 3);
+        // the other monster is far away: a foe next to the walker would tackle it (spec 47 §16)
+        let far = free_cell_at(&g, &fight, monster_cell, 4);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, far);
+        let to = next_to(&g, monster_cell);
+        let out = fight.walk(1, &g, &walk_to(&g, monster_cell, to));
+        assert_eq!(out.len(), 4, "{out:?}");
+        assert!(matches!(out[0], ServerMessage::Movement { action: 1, actor: 1, .. }));
+        assert_eq!(
+            out[1],
+            game(None, FightAction::State { caster: MONSTER, target: MONSTER, state: CARRIER_STATE, on: false })
+        );
+        assert_eq!(out[2], game(None, FightAction::State { caster: 1, target: 1, state: CARRIED_STATE, on: false }));
+        assert_eq!(out[3], game(None, FightAction::Mp { target: 1, delta: -1 }));
+        assert_eq!(fight.cell_of(1), to);
+        assert!(fight.fighters.iter().all(|f| f.carried_by.is_none() && f.carrying.is_none()));
+        assert!(fight
+            .fighters
+            .iter()
+            .all(|f| !f.states.contains_key(&CARRIER_STATE) && !f.states.contains_key(&CARRIED_STATE)));
+    }
+
+    #[test]
+    fn a_carried_fighter_whose_walk_is_refused_keeps_the_link() {
+        let (g, mut fight) = started();
+        let monster_cell = fight.cell_of(MONSTER);
+        fight.carry(MONSTER, 1, 1);
+        let far = free_cell_at(&g, &fight, monster_cell, 4);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, far);
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().mp = 0;
+        let to = next_to(&g, monster_cell);
+        let out = fight.walk(1, &g, &walk_to(&g, monster_cell, to));
+        assert_eq!(out, vec![ServerMessage::ActionRefused]);
+        assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().carried_by, Some(MONSTER));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().carrying, Some(1));
+    }
+
+    #[test]
+    fn a_carried_monster_that_walks_on_its_turn_cuts_the_link_before_its_mp_packet() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        // the monster is now on the character's cell and carried; its own walk cuts the link
+        let mut out = Vec::new();
+        assert!(fight.walk_steps(&g, MONSTER, 3, &mut out, vec![c1]));
+        let (caster_off, target_off) = carry_packets(1, MONSTER, 3, false);
+        let caster_off = match caster_off {
+            ServerMessage::GameAction { kind, fields, .. } => ServerMessage::GameAction { action: None, kind, fields },
+            m => m,
+        };
+        let target_off = match target_off {
+            ServerMessage::GameAction { kind, fields, .. } => ServerMessage::GameAction { action: None, kind, fields },
+            m => m,
+        };
+        assert!(position_in(&out, &caster_off) < position_in(&out, &target_off), "{out:?}");
+        assert!(matches!(out.last(), Some(ServerMessage::GameAction { kind: 129, .. })), "the MP comes last: {out:?}");
+        assert_eq!(fight.cell_of(MONSTER), c1);
+    }
+
+    #[test]
+    fn a_carrier_that_dies_by_damage_frees_the_carried_one_on_its_cell_with_the_carried_packet_first() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        set_life(&mut fight, 1, 10);
+        let out = fight.apply_effect(&g, FIRST_MONSTER_ID - 1, 1, 200, &damage_effect(50), 1, 0, 4);
+        let (caster_off, target_off) = carry_packets(1, MONSTER, 4, false);
+        assert!(position_in(&out, &target_off) < position_in(&out, &caster_off), "{out:?}");
+        assert_eq!(
+            fight.fighter_on_cell(200),
+            Some(MONSTER),
+            "the freed fighter stands on the cell where its carrier fell"
+        );
+        assert!(fight.fighters.iter().all(|f| f.carried_by.is_none() && f.carrying.is_none()));
+    }
+
+    #[test]
+    fn a_carrier_that_lost_its_carrier_state_frees_nobody_when_it_dies() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().states.remove(&CARRIER_STATE);
+        set_life(&mut fight, 1, 10);
+        let out = fight.apply_effect(&g, FIRST_MONSTER_ID - 1, 1, 200, &damage_effect(50), 1, 0, 4);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 950, .. })), "{out:?}");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().carrying, Some(MONSTER));
+        assert_eq!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().carried_by, Some(1));
+    }
+
+    #[test]
+    fn a_carried_fighter_that_dies_frees_nothing_as_the_game_does() {
+        // spec 47 §25, rule 4: the link stays with the dead fighter; the game sends nothing for it
+        let (g, mut fight) = started();
+        let monster_cell = fight.cell_of(MONSTER);
+        fight.carry(MONSTER, 1, 1);
+        set_life(&mut fight, 1, 10);
+        let out = fight.apply_effect(&g, FIRST_MONSTER_ID - 1, 1, monster_cell, &damage_effect(50), 1, 0, 2);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 950, .. })), "{out:?}");
+        assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().carried_by, Some(MONSTER));
+    }
+
+    #[test]
+    fn teleport_is_refused_for_a_carrier_and_for_a_carried_fighter_and_works_for_a_free_one() {
+        let (g, mut fight) = started();
+        let free = free_cell_at(&g, &fight, 200, 1);
+        let control = fight.teleport(&g, 1, free, 1);
+        assert!(!control.is_empty(), "a free fighter teleports");
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 50, c1, &carry_table(), &carry_known());
+        let free = free_cell_at(&g, &fight, 200, 1);
+        assert!(fight.teleport(&g, 1, free, 2).is_empty(), "a carrier does not teleport");
+        assert_eq!(fight.cell_of(1), 200);
+        // the carried one: the monster carries the character
+        let (g, mut fight) = started();
+        let monster_cell = fight.cell_of(MONSTER);
+        fight.carry(MONSTER, 1, 1);
+        let free = free_cell_at(&g, &fight, monster_cell, 1);
+        assert!(fight.teleport(&g, 1, free, 2).is_empty(), "a carried fighter does not teleport");
+        assert_eq!(fight.cell_of(1), monster_cell);
     }
 
     /// The melee spell 7 of [`started_with_a_melee_spell`] with a failure rate of `failure` and a critical rate of

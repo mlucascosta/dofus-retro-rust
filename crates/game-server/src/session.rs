@@ -12,6 +12,7 @@
 
 use crate::characters::{Character, Characters};
 use crate::dialogs::{Action, Dialogs};
+use crate::energy;
 use crate::experience::Levels;
 use crate::fight::{self, Ending, Fight, Hero, Who};
 use crate::fights::{FightId, Fights};
@@ -132,9 +133,24 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
     let winners: Vec<(i64, u32)> = fight.heroes.iter().map(|&h| (h, level_of(world, h))).collect();
     let gains = fight.gains(&winners);
     let mut endings = Vec::new();
-    let mut after: Vec<(i64, Vec<ServerMessage>)> = Vec::new();
+    let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
+    let lost = fight.outcome() == Some(1);
     for (&hero, gain) in fight.heroes.iter().zip(gains) {
         let me = CharacterId(hero);
+        // a lost fight takes energy from each character of it, and so does the character who left it dead (spec 41 §15);
+        // a loser who keeps some energy is left with one point of life
+        let mut loss_message = None;
+        let mut life_left = None;
+        if lost || fight.has_left(hero) {
+            let loss = energy::loss(level_of(world, hero));
+            let before = world.characters.get(me).map_or(energy::MAX_ENERGY, |c| c.energy);
+            let left = energy::after_loss(before, loss);
+            world.characters.set_energy(me, left);
+            loss_message = Some(ServerMessage::Info { code: "034".to_owned(), params: Some(loss.to_string()) });
+            if left > 0 {
+                life_left = Some(1);
+            }
+        }
         // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
         let mut won = Vec::new();
         if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
@@ -146,7 +162,8 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
                 won.push((model, quantity));
             }
         }
-        let progress = world.characters.progress(me, fight.hero_life(hero).max(1), gain.xp, gain.kamas, world.levels);
+        let life = life_left.unwrap_or_else(|| fight.hero_life(hero).max(1));
+        let progress = world.characters.progress(me, life, gain.xp, gain.kamas, world.levels);
         // the entry shows the experience bar after the gain, at the level the character has now
         let who = world.characters.get(me).map_or_else(
             || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
@@ -169,7 +186,7 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
                 own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
             }
         }
-        after.push((hero, own));
+        after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
     }
     if endings.iter().any(|e| !e.items.is_empty()) {
@@ -210,8 +227,9 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
         key: MapKey(entry.key.clone()),
     });
     let mut out = Vec::new();
-    for (hero, own) in after {
-        let mut theirs = vec![fight.end_for(hero, &endings)];
+    for (hero, loss_message, own) in after {
+        let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
+        theirs.push(fight.end_for(hero, &endings));
         theirs.extend(own);
         theirs.extend(map_data.clone());
         out.push((hero, theirs));
@@ -2010,6 +2028,7 @@ fn base_ap(c: &Character) -> i64 {
 fn sheet(c: &Character, worn: &Bonus) -> Stats {
     let hero = hero_of(c, worn);
     Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, i64::try_from(c.kamas).unwrap_or(i64::MAX))
+        .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
 }
 
@@ -2837,6 +2856,59 @@ mod tests {
         assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Enter(back)])), "{heard:?}");
     }
 
+    /// Bow (level 5) fights the group with `energy` and loses it: the character id and the messages of the end.
+    fn lost_group_fight(energy: i64) -> (Realm, CharacterId, Vec<ServerMessage>) {
+        let (mut realm, grid, from, group) = group_realm();
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let mut s1 = log_in(&mut realm, 1);
+        realm.handle(&mut s1, "GI");
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.characters.set_energy(id, energy);
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+        realm.handle(&mut s1, "GKK1");
+        let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+        let me = fight.heroes[0];
+        for f in fight.fighters.iter_mut().filter(|f| f.id == me) {
+            f.life = 0;
+        }
+        let ended = realm.handle(&mut s1, "Gt").messages;
+        (realm, id, ended)
+    }
+
+    fn sheet_of(messages: &[ServerMessage]) -> Stats {
+        messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Stats(s) => Some(s.clone()),
+                _ => None,
+            })
+            .expect("a sheet after the fight")
+    }
+
+    #[test]
+    fn a_lost_fight_takes_ten_energy_for_each_level_and_says_so_before_the_end() {
+        let (realm, id, ended) = lost_group_fight(energy::MAX_ENERGY);
+        let loss = ended
+            .iter()
+            .position(|m| *m == ServerMessage::Info { code: "034".into(), params: Some("50".into()) })
+            .expect("the loss is said");
+        let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end");
+        assert!(loss < end, "the loss comes before the end: {ended:?}");
+        assert_eq!(realm.characters.get(id).unwrap().energy, 9950);
+        let sheet = sheet_of(&ended);
+        assert_eq!(sheet.energy(), Some((9950, 10_000)));
+        assert_eq!(sheet.life().map(|(now, _)| now), Some(1), "a loser with energy keeps one point of life");
+    }
+
+    #[test]
+    fn a_loss_that_empties_the_energy_leaves_the_character_dead_by_energy() {
+        let (realm, id, ended) = lost_group_fight(30);
+        assert_eq!(realm.characters.get(id).unwrap().energy, energy::DEAD);
+        assert!(ended.contains(&ServerMessage::Info { code: "034".into(), params: Some("50".into()) }), "{ended:?}");
+        assert_eq!(sheet_of(&ended).energy(), Some((energy::DEAD, 10_000)));
+    }
+
     fn join_places(cells: &[CellId]) -> Vec<i32> {
         cells.iter().map(|c| i32::from(c.0)).collect()
     }
@@ -3191,6 +3263,7 @@ mod tests {
             life: None,
             xp: None,
             kamas: 0,
+            energy: energy::MAX_ENERGY,
         };
         let female = Character { gender: 1, ..male.clone() };
         assert_eq!(figure(&male), SpriteId(90));
@@ -3686,6 +3759,7 @@ mod tests {
             life: Some(40),
             xp: None,
             kamas: 0,
+            energy: energy::MAX_ENERGY,
         };
         let worn = Bonus::default();
         let line = hero_of(&c, &worn).line;
@@ -3730,6 +3804,7 @@ mod tests {
             life: None,
             xp: None,
             kamas: 0,
+            energy: energy::MAX_ENERGY,
         };
         let none = Bonus::default();
         assert_eq!(

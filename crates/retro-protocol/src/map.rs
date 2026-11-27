@@ -548,6 +548,12 @@ pub struct Equipment {
 }
 
 impl Stats {
+    /// Puts the energy and its maximum in the sheet (`energy,max`); a character dead by energy sends its own value.
+    pub fn with_energy(mut self, energy: i64, max: i64) -> Self {
+        self.put(group::ENERGY, format!("{energy},{max}"));
+        self
+    }
+
     /// Adds the equipment to a sheet made by `minimal`: AP and MP keep their base and show the equipment and the total;
     /// initiative and prospecting are sent as base plus equipment (they are single numbers); each trait shows its
     /// equipment part.

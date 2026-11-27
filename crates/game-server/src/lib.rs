@@ -8,6 +8,7 @@
 
 pub mod characters;
 pub mod dialogs;
+pub mod energy;
 pub mod experience;
 pub mod fight;
 pub mod fights;

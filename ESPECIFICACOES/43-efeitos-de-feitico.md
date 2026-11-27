@@ -1265,3 +1265,6 @@ livre do 51); a regra vem da spec 47 §24.
    o servidor deixa o lançamento sem efeito nesse caso, e fica como pendência.
 4. Carregado morto: o código de referência não desfaz o vínculo quando o carregado morre (só a morte do carregador
    libera). Fica como pendência na spec 47 §25.
+
+**Pendências da volta CA2 (R12):** os pontos de andar, morte e teleporte do vínculo estão na spec 47 §25; a nota sobre o
+estado "pesado" está na spec 47 §26.
