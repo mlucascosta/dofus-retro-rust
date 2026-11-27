@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 const NEWEST: u8 = 1;
+/// Version 1 of a character record had no administration group; version 2 ends with it.
+const CHARACTER_VERSION: u8 = 2;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
 const ACCOUNT_VERSION: u8 = 2;
 
@@ -52,6 +54,8 @@ pub struct CharacterRow {
     pub life: Option<i64>,
     pub energy: i64,
     pub save_point: Option<(u32, i32)>,
+    /// The administration group of the character (spec 51); -1 for none.
+    pub group: i32,
 }
 
 /// One object of an owner (a character name, or `@account` for the bank of the account).
@@ -246,7 +250,7 @@ fn decode_account(name: &str, bytes: &[u8]) -> Result<Account, String> {
 }
 
 fn encode_character(c: &CharacterRow) -> Vec<u8> {
-    let mut w = Writer::new(NEWEST);
+    let mut w = Writer::new(CHARACTER_VERSION);
     w.text(&c.account).text(&c.name).u16(c.breed).u8(c.gender).u32(c.level);
     for color in c.colors {
         w.i32(color);
@@ -264,12 +268,13 @@ fn encode_character(c: &CharacterRow) -> Vec<u8> {
     });
     w.i64(c.energy);
     w.option(c.save_point, put_place);
+    w.i32(c.group);
     w.finish()
 }
 
 fn decode_character(number: u64, bytes: &[u8]) -> Result<CharacterRow, String> {
     let what = "character";
-    let (mut r, _) = Reader::new(what, bytes, NEWEST)?;
+    let (mut r, version) = Reader::new(what, bytes, CHARACTER_VERSION)?;
     let place = |r: &mut Reader| Ok((r.u32()?, r.i32()?));
     let row = CharacterRow {
         number,
@@ -285,6 +290,7 @@ fn decode_character(number: u64, bytes: &[u8]) -> Result<CharacterRow, String> {
         life: r.option(|r| r.i64())?,
         energy: r.i64()?,
         save_point: r.option(place)?,
+        group: if version >= 2 { r.i32()? } else { -1 },
     };
     r.done(what)?;
     Ok(row)
@@ -596,6 +602,7 @@ mod tests {
                     life: Some(77),
                     energy: 9000,
                     save_point: Some((1002, 5)),
+                    group: 2,
                 },
                 CharacterRow {
                     number: 2,
@@ -611,6 +618,7 @@ mod tests {
                     life: None,
                     energy: 10_000,
                     save_point: None,
+                    group: -1,
                 },
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
@@ -770,6 +778,46 @@ mod tests {
             0
         );
         drop(store);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_format_3_file_opens_as_format_4_and_its_characters_have_no_group() {
+        let path = std::env::temp_dir().join(format!("store-group-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut row = sample().characters[0].clone();
+        row.group = -1;
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(3);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+                // a version 1 record: the version 2 bytes without the group and with the old version byte
+                let mut old = encode_character(&row);
+                old.truncate(old.len() - 4);
+                old[0] = 1;
+                tx.open_table(CHARACTER).unwrap().insert(row.number, old.as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.load().unwrap().players.characters, vec![row.clone()]);
+        let mut admin = row.clone();
+        admin.group = 2;
+        store.save_players(&Players { characters: vec![admin.clone()], ..Default::default() }).unwrap();
+        assert_eq!(store.load().unwrap().players.characters, vec![admin]);
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        let tx = reopened.db.begin_read().unwrap();
+        let meta = tx.open_table(META).unwrap();
+        let found = meta.get("format").unwrap().unwrap().value().to_vec();
+        assert_eq!(Reader::new("meta", &found, NEWEST).unwrap().0.u32().unwrap(), FORMAT);
+        drop(meta);
+        drop(tx);
+        drop(reopened);
         std::fs::remove_file(&path).unwrap();
     }
 

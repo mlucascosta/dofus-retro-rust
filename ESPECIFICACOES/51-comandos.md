@@ -1,0 +1,148 @@
+# 51 — Comandos do jogador (chat) e comandos de administração (console)
+
+Escopo: os comandos que o jogo aceita por texto. Há dois canais: o **chat do mapa**, onde uma linha que começa com
+`.` é um comando de jogador, e o **console de administração**, a mensagem `BA<texto>` do cliente, que só responde a
+personagens que têm um grupo de administração. Este arquivo cresce por voltas; cada volta tem a sua seção.
+
+## 1. O acesso: grupos, não níveis numéricos
+
+O jogo **não tem nível de GM na conta**. O acesso é um **grupo de administração**, guardado **no personagem** (número
+inteiro; `-1` = nenhum grupo). Cada grupo tem: número, nome, um marcador "é de jogador" e o conjunto de comandos que
+pode usar (ou "todos"). Os grupos que o jogo traz:
+
+| Grupo | Nome | Comandos |
+|---|---|---|
+| 1 | Fondateur | todos |
+| 2 | Administrateur | todos |
+| 3 | Community Manager | lista fixa (ver `commands.rs`, tabela `COMMUNITY_MANAGER`) |
+
+Os dois marcadores "é de jogador" são falsos nos três grupos. Não existem outros grupos; um número desconhecido é
+"sem grupo" para efeito de acesso.
+
+Nota de projeto: a tarefa pedia "campo de nível GM na conta". O jogo não faz isso, então o campo foi para o
+**personagem** (`group`), e o formato do banco subiu de 3 para **4** (o 3 já era o das senhas com hash). O registro do
+personagem passou da versão 1 para a 2 (campo `group` no fim); um registro v1 lê-se com grupo `-1`. A migração do
+formato 3 para o 4 só regrava o número do formato; nenhum dado se perde. Para criar o primeiro administrador sem
+console, a linha de texto do personagem aceita o sufixo `:g<número>` (antes do `:j…` dos ofícios, ou depois).
+
+## 2. O console (`BA<texto>`)
+
+- A mensagem é cortada em palavras por espaço; a primeira é o comando.
+- Quem não tem grupo que o conheça: o jogo **desconecta** o jogador (sem grupo). Nós seguimos: sem grupo, a sessão fecha.
+- Se o grupo não tem o comando: resposta `Commande invalide !` (aviso normal).
+- A comparação com a lista de um grupo restrito é **exata, com maiúsculas**; um grupo "todos" aceita qualquer nome, e
+  um nome que ninguém implementa não responde nada. Os comandos implementados comparam sem diferenciar maiúsculas.
+- Erro interno durante o comando: o jogador recebe `Error: <causa>` como aviso normal.
+- Todo texto de saída vai em `BAT<tipo>|12||<texto>` (a versão do cliente é maior que 1.35.0): tipo 0 normal, 1 erro,
+  2 sucesso.
+- Cada linha de console de um personagem com grupo é registrada no log do servidor (conta, personagem, linha).
+
+### Volta 1 — comandos portados
+
+| Comando | Efeito |
+|---|---|
+| `HELP [parte]` | sem argumento: o nome do grupo e todos os comandos do grupo, com argumentos e descrição; com argumento: só os comandos cujo nome contém o texto (maiúsculo) |
+| `TP <mapa> <casa> [nome]` | teleporta; mapa que não existe → "MapID invalide."; casa fora do mapa → "cellID invalide." (aqui a volta 1 só teleporta o próprio personagem; o alvo nomeado fica para a volta 2) |
+| `GON`/`GONAME`/`JOIN <nome>` | vai até o personagem (mesmo mapa e casa dele); nome que não existe → "Le personnage de destination n'existe pas." |
+| `INFOS` | tempo ligado em d/h/m/s e jogadores conectados |
+| `SAVE` | grava o estado e responde que a gravação foi lançada |
+
+A tabela `COMMANDS` de `commands.rs` traz só os comandos que já têm código (nome e argumentos como no jogo; a descrição
+é nossa); `HELP` lista os do grupo que estão nela. Os nomes que o grupo 3 lista e que ainda não têm código respondem
+nada. A lista do grupo 3 **não contém `HELP`** (nem `LEVEL`, `KAMAS`, `ITEM`, `SETGROUPE`…): para ele `HELP` é
+"comando inválido", como no jogo.
+
+Alvo em outra conexão: cada conexão é uma sessão própria, então `TP … <nome>` e `GON … <nome>` deixam uma **ordem**
+na presença (`Teleport`, `Kick`); a conexão do alvo a cumpre no próximo tick (até ~1 s) e responde ao alvo como a um
+mudança de mapa. Alvo em luta: recusado. Alvo que não está no jogo: o jogo mexe no personagem fora de linha; aqui
+recusa (pendência).
+
+## 3. Comandos de jogador (chat do mapa, canal `*`)
+
+- Uma linha que começa com `.` é comando e **não** chega ao mapa; o servidor responde `BN` ao fim. O `|` é removido
+  da linha antes de tudo.
+- O nome casa por **prefixo sem diferenciar maiúsculas**, e a linha precisa ser **mais longa** que `.` + nome
+  (`.help` casa; `.infosxyz` também casa com `infos`). A ordem de teste é fixa (abaixo).
+- Um comando desconhecido responde o texto de ajuda.
+- Resposta ao jogador: `cs<font color='#B9121B'>texto</font>`.
+
+Ordem de teste: help, all, noall, staff/admin, deblo, infos, master/maitre/maître/maestro, pass, interval,
+start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
+
+### Volta 1 — portados
+
+| Comando | Efeito |
+|---|---|
+| `.help` | o texto de ajuda |
+| `.infos` | tempo ligado e jogadores em linha |
+| `.staff` / `.admin` | lista os personagens conectados com grupo (nome do grupo e nome), exceto os invisíveis; sem nenhum, aviso próprio |
+| `.deblo` | se a casa onde o personagem está **não** anda: vai a uma casa livre aleatória do mesmo mapa; se anda: "Você não está bloqueado." Não age em luta |
+| `.savepos` | volta ao ponto de salvamento (não age em luta) |
+| `.start` / `.astrub` | vai ao mapa 952, casa 250 (não age em luta) |
+
+## 4. Pendências (volta 1)
+
+- Os textos de saída são nossos (o jogo os tem em arquivos de tradução de um servidor específico); só o efeito vale.
+- `INFOS` do console no jogo também lista memória e threads da máquina virtual: não se aplica.
+- Fora desta volta, dos comandos de jogador: `.all`/`.noall` (canal geral entre servidores), `.master`/`.pass`/
+  `.interval` (mulas de grupo), `.transfert`, `.banque` (exige assinatura), `.groupe`, `.event`, `.auction`, `.vip`,
+  `.walkfast`.
+- Estado de prisão e `cantTP` do jogo (impedem `.start` etc.) ainda não existem aqui.
+- A invisibilidade (`INV`) ainda não existe: `.staff` lista todos os conectados com grupo.
+- `.deblo`: o jogo exclui da escolha também as casas com objeto, curral e casas de fim de movimento, e as de grupos de
+  monstros e de jogadores; aqui só as casas que não andam e as de NPC são excluídas.
+- `TP` para alvo fora de linha, e o alvo que só entra no jogo depois do teleporte (ainda sem `GI`): sem tratamento.
+- Os comandos do console não têm limite de ritmo; o jogo também não tem.
+
+## 5. Volta 2 — comandos portados
+
+Alvo de um comando: o jogo procura o personagem **em linha** pelo nome; onde o texto diz "ou o próprio" é porque o jogo
+cai no próprio personagem quando o nome não existe (e não responde erro).
+
+| Comando | Efeito |
+|---|---|
+| `KICK <nome> [motivo]` | sem nome: erro "informe o nome"; nome que não está em linha: erro; senão o alvo recebe `M018\|<quem expulsou>;` (com `<br>motivo` quando há motivo) e a conexão fecha; sucesso para quem expulsou |
+| `KAMAS <qtd> [nome]` | soma (ou tira, se negativa) kamas do alvo ou do próprio; valor que não é número: "valor incorreto"; zero: "valor inútil"; o resultado fica entre 0 e 1.000.000.000; o alvo recebe a ficha |
+| `LEVEL <nível> [nome]` | alvo ou o próprio; nível menor que 1 vale 1, maior que o máximo (200) vale o máximo; **só sobe**: se o nível atual é menor, o personagem vai ao nível pedido com a experiência mínima dele e vida cheia, e o alvo recebe `AN<nível>` e a ficha; sucesso (tipo 2) mesmo quando nada mudou; texto que não é número: "nível inválido" |
+| `ITEM <modelo> [qtd] [jp]` | cria o objeto na bolsa de quem digita; modelo 0 ou que não existe: "o modelo N não existe"; quantidade menor que 1 vale 1; responde "criação do item N concluída"; manda o objeto, a ficha e os pods |
+| `NGO <nome> [destino]` | leva o alvo até o destino (ou até quem digita); alvo fora de linha: erro; alvo em luta: erro; destino fora de linha: erro |
+| `DEBUG <nome>` | leva o alvo ao ponto de salvamento; sem nome não faz nada; alvo em luta: erro |
+| `SETGROUPE <grupo> [nome]` | -1 tira o grupo; um número sem grupo lista os grupos ("-> id - nome"); sem nome: erro "nenhum jogador"; alvo que não está em linha: nada; senão grava o grupo e o alvo recebe `BAIO` (com grupo) ou `BAIC` (sem) |
+| `ANAME <texto>` | manda a todos em linha uma mensagem `Im116` com o nome e o grupo de quem escreveu; o texto perde `<` e `>` quando uma tag não fecha |
+
+Pendências da volta 2:
+- `ITEM`: o jogo sorteia os atributos do objeto (ou usa o máximo com `MAX`) e aceita um quinto argumento que liga o
+  objeto ao jogador citado; o servidor ainda não sorteia atributos de objeto (a loja também dá o objeto sem atributos),
+  então `jp` e o quinto argumento são lidos e ignorados. Objetos de criação sem texto-modelo e certificados de
+  montaria (o jogo trata cada um à parte) não foram portados.
+- `LEVEL`: o jogo também dá 5 pontos de capital, 1 ponto de feitiço e os feitiços do nível; o servidor ainda não guarda
+  esses pontos. Sem tabela de experiência o nível sobe mas a experiência fica sem valor próprio.
+- `KAMAS` e `LEVEL` com nome que não está em linha caem no próprio personagem, como o jogo.
+- `SETGROUPE`: o jogo só procura personagens em linha; também aqui.
+
+## 6. Volta 3 — comandos portados
+
+| Comando | Efeito |
+|---|---|
+| `STARTFIGHT` | fora de luta: "você precisa estar em uma luta"; em luta: força o início da luta de quem digita (todos os da luta passam a prontos; o início é o mesmo do último pronto) e responde que a luta começou |
+| `INCARNAM` | teleporta quem digita ao mapa 10292, casa 284 |
+| `ASTRUB` | teleporta quem digita ao mapa 7411, casa 311 (o `.start` do jogador vai a outro lugar: mapa 952, casa 250; são dois destinos do jogo) |
+| `A <texto>` | manda a todos em linha `Im116` com o prefixo `<b>Server</b>`; sem texto: erro |
+| `ENERGIE <n> <nome>` | os dois argumentos são obrigatórios (sem eles o jogo não responde); alvo que não está em linha: nada; soma `n` à energia do alvo, no máximo 10000; o alvo recebe a ficha |
+| `LIFE <pct> [nome]` | porcentagem de 0 a 100 da vida máxima; o alvo cai no próprio personagem quando o nome não existe; número ruim: "valor incorreto"; o alvo recebe a ficha |
+
+Pendências da volta 3:
+- **`SPAWN`** (grupo de monstros na casa de quem digita, no formato `monstro,graumin,graumax;…`, grau sorteado entre os
+  que cabem no intervalo, grupo que não é fixo): não portado. Exige grupos criados em tempo de execução; hoje os
+  grupos de um mapa vêm da tabela e cada um é achado por número de ordem (`Monsters::group(mapa, k, …)`), e a
+  presença, o encontro e a luta partem desse número. Um registro de grupos criados em execução toca `monsters.rs`,
+  `combat.rs` e a presença (e o trabalho das masmorras). Fica para uma rodada própria.
+- `STARTFIGHT` quando a luta já começou: o jogo chama o início de novo e responde o mesmo texto; aqui nada muda e a
+  resposta é a mesma.
+- `ENERGIE`: o jogo aceita soma negativa (energia abaixo de zero). O servidor usa -1 como "morto"; uma soma abaixo de
+  zero, ou um alvo morto, não muda nada (pendência).
+- Dos comandos do catálogo do jogo ainda sem código: `WHO`/`WHOALL` (precisam de nome de classe e IP), `MUTE`/`JAIL`/
+  `BAN…` (estado de conta ainda não existe), `RES` (fantasma e estátua da fênix existem, mas o jogo mexe em estados
+  que ainda não guardamos), `KICKALL`, `SHUTDOWN`/`EXIT`/`ETATSERVER`, `MORPH`/`SIZE`, `ADDNPC`/`DELNPC`, os de
+  armadilha (`…TRIGGER`), os de mapa de luta (`…FIGHTPOS`, `…SF`), os de missão, de ofício, de guilda, de monstros
+  de sub-área e os de pacote bruto (`SEND…`).

@@ -150,6 +150,7 @@ fn fight_tick(shared: &Shared) {
 
 /// Accepts connections forever, one thread each.
 pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
+    crate::commands::mark_start();
     let clock = shared.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -256,6 +257,18 @@ fn lines(mut stream: TcpStream, shared: &Shared, session: &mut Session, inbox: &
                 if send(&mut stream, message).is_err() {
                     return;
                 }
+            }
+        }
+        if session.orders_waiting(&shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner())) {
+            let reply = with_world(shared, |world, _| session.orders_tick(world));
+            for message in &reply.messages {
+                if send(&mut stream, message).is_err() {
+                    return;
+                }
+            }
+            if reply.close {
+                let _ = stream.shutdown(Shutdown::Both);
+                return;
             }
         }
         for message in inbox.try_iter() {

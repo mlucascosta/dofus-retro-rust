@@ -49,6 +49,9 @@ impl Session {
         let (Some(id), Some(_), '*') = (self.selected, self.place, channel) else {
             return Reply::default();
         };
+        if let Some(reply) = self.dot_command(text, world) {
+            return reply;
+        }
         let (Some(text), Some(c)) = (chat_text(text), world.characters.get(id)) else {
             return Reply::default();
         };

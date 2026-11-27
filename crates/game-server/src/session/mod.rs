@@ -13,6 +13,7 @@
 mod bank;
 mod chat;
 mod combat;
+mod console;
 mod dialog;
 mod dungeon;
 mod forge;
@@ -337,6 +338,7 @@ impl Session {
             ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
             ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
             ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
+            ClientMessage::AdminCommand(text) => self.console(&text, world),
             ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
             ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
             ClientMessage::MoveItem { id, position, .. } => self.move_item(id, position, world),

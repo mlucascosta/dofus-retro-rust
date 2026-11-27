@@ -8,6 +8,7 @@
 
 pub mod bank;
 pub mod characters;
+pub mod commands;
 pub mod conditions;
 pub mod crafting;
 pub mod dialogs;

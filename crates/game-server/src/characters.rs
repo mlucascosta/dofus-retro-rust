@@ -73,6 +73,8 @@ pub struct Character {
     /// The jobs the line gives, as (job, experience) in the order of their places; empty for a line without them. The
     /// job book takes them at the start (spec 45 §17).
     pub jobs: Vec<(u32, u64)>,
+    /// Administration group (spec 51); -1 for none.
+    pub group: i32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,8 +91,18 @@ impl Characters {
             }
             let at = |msg: &str| format!("line {}: {msg}", number + 1);
             let mut fields: Vec<&str> = line.split(':').collect();
-            let jobs_field =
-                if fields.len() > 8 && fields.last().is_some_and(|f| f.starts_with('j')) { fields.pop() } else { None };
+            let mut jobs_field = None;
+            let mut group = -1;
+            while fields.len() > 8 {
+                match fields.last() {
+                    Some(f) if f.starts_with('j') && jobs_field.is_none() => jobs_field = fields.pop(),
+                    Some(f) if f.starts_with('g') && f[1..].parse::<i32>().is_ok() => {
+                        group = f[1..].parse().unwrap_or(-1);
+                        fields.pop();
+                    }
+                    _ => break,
+                }
+            }
             let jobs = match jobs_field {
                 Some(field) => jobs_of(&field[1..]).ok_or_else(|| at("jobs: job,experience pairs"))?,
                 None => Vec::new(),
@@ -163,6 +175,7 @@ impl Characters {
                 energy,
                 save_point,
                 jobs,
+                group,
             });
         }
         let next = out.len() as i64 + 1;
@@ -192,6 +205,7 @@ impl Characters {
                 kamas: row.kamas,
                 energy: row.energy,
                 save_point: row.save_point,
+                group: row.group,
                 jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
             })
             .collect();
@@ -283,6 +297,7 @@ impl Characters {
             energy: MAX_ENERGY,
             save_point: None,
             jobs: Vec::new(),
+            group: -1,
         };
         if let Some(store) = self.1.get() {
             store.put_character(&row_of(&character, None)).map_err(|error| {
@@ -372,6 +387,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         life: c.life,
         energy: c.energy,
         save_point: c.save_point,
+        group: c.group,
     }
 }
 
@@ -650,6 +666,18 @@ mod tests {
         let again = characters.create("acct1", "Other", BreedId(3), Gender::Female, NO_COLORS).unwrap();
         assert_eq!(again, CharacterId(4), "not even the last number comes back");
         assert_eq!(reload(&store).characters.get(again).unwrap().name, "Other");
+    }
+
+    #[test]
+    fn a_line_may_end_with_the_administration_group_before_or_after_the_jobs() {
+        let c = Characters::parse(
+            "a:Bow:2:0:5:-1:-1:-1:1001:5:0:0:10:g2\na:Belle:2:0:5:-1:-1:-1:1001:5:0:0:10:g3:j2,10\na:Chris:2:0:5:-1:-1:-1:1001:5:0:0:10:j2,10:g1\na:Dan:2:0:5:-1:-1:-1\n",
+        )
+        .unwrap();
+        let groups: Vec<i32> = c.all().map(|c| c.group).collect();
+        assert_eq!(groups, vec![2, 3, 1, -1]);
+        assert_eq!(c.all().nth(1).unwrap().jobs, vec![(2, 10)]);
+        assert_eq!(c.all().nth(2).unwrap().jobs, vec![(2, 10)]);
     }
 
     #[test]

@@ -44,6 +44,8 @@ pub struct Presence {
     pub parties: Parties,
     /// Characters in a fight and the connection each one plays through (see `join_fight`).
     fight_links: HashMap<i64, ConnId>,
+    /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.
+    orders: HashMap<ConnId, Vec<crate::commands::Order>>,
 }
 
 impl Presence {
@@ -56,6 +58,7 @@ impl Presence {
     pub fn close(&mut self, conn: ConnId) {
         self.leave(conn);
         self.fight_links.retain(|_, c| *c != conn);
+        self.orders.remove(&conn);
         for other in self.parties.drop_invites(conn) {
             self.send_to(other, ServerMessage::PartyInviteClosed);
         }
@@ -98,6 +101,35 @@ impl Presence {
         if let Some(map) = self.links.get(&conn).and_then(|l| l.on_map.as_ref()).map(|on| on.map) {
             self.send_to_map(map, Some(conn), message);
         }
+    }
+
+    /// Every character in the game: connection, character, name and map, in the order of the connections.
+    pub fn playing(&self) -> Vec<(ConnId, CharacterId, String, u32)> {
+        let mut out: Vec<_> = self
+            .links
+            .iter()
+            .filter_map(|(id, l)| {
+                let on = l.on_map.as_ref()?;
+                Some((*id, on.character, on.actor.name().to_owned(), on.map))
+            })
+            .collect();
+        out.sort_by_key(|(conn, ..)| *conn);
+        out
+    }
+
+    /// Leaves `order` for the connection `conn` (spec 51).
+    pub fn give_order(&mut self, conn: ConnId, order: crate::commands::Order) {
+        self.orders.entry(conn).or_default().push(order);
+    }
+
+    /// Takes the orders left for `conn`.
+    pub fn take_orders(&mut self, conn: ConnId) -> Vec<crate::commands::Order> {
+        self.orders.remove(&conn).unwrap_or_default()
+    }
+
+    /// True when orders wait for `conn`.
+    pub fn has_orders(&self, conn: ConnId) -> bool {
+        self.orders.contains_key(&conn)
     }
 
     /// True when a character is in the game through an open connection.

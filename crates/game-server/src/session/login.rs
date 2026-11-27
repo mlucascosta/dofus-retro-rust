@@ -531,6 +531,7 @@ mod tests {
             kamas: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
+            group: -1,
             jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
@@ -984,6 +985,7 @@ mod tests {
             kamas: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
+            group: -1,
             jobs: Vec::new(),
         };
         let worn = Bonus::default();
