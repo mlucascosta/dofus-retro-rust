@@ -772,7 +772,7 @@ fn ia_1_friend_flag_skips_allies_in_its_attack_list() {
             .map(|item| match item {
                 Ia1Item::Cast { goal, .. } => goal,
                 Ia1Item::Walk { goal, .. } => goal,
-                Ia1Item::TeleportCast { goal, .. } => goal,
+                Ia1Item::TeleportCast { goal, .. } | Ia1Item::CastAt { goal, .. } => goal,
             })
             .collect()
     };
@@ -1528,4 +1528,52 @@ fn a_hidden_monster_that_walks_sends_no_path_and_still_loses_its_mp() {
     assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, vec![step]));
     assert!(!out.iter().any(|m| matches!(m, ServerMessage::Movement { .. })), "{out:?}");
     assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 129, .. })), "{out:?}");
+}
+
+/// Makes fighter `id` hidden: the invisibility buff (effect 150), as the spell puts it.
+fn hide(fight: &mut Fight, id: i64) {
+    let buff = Buff {
+        effect: INVISIBILITY_EFFECT,
+        value: 0,
+        turns: 2,
+        caster: id,
+        spell: 0,
+        debuffable: true,
+        over_time: None,
+        on_hit: None,
+        state: None,
+    };
+    fight.fighters.iter_mut().find(|f| f.id == id).unwrap().buffs.push(buff);
+}
+
+/// IA 2 and IA 3 keep a hidden foe in the attack list, and cast on a cell guessed around it (spec 44 §89).
+#[test]
+fn a_hidden_foe_is_attacked_on_a_cell_guessed_around_it() {
+    let (g, mut fight, table) = spell_fight(7, "7:1:3:1:8:0:100,4,4\n", None);
+    set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+    set_mp_ap(&mut fight, MONSTER, 3, 6);
+    assert!(fight.ia2_reach_items(&g, &table, MONSTER).contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }));
+    hide(&mut fight, 1);
+    set_mp_ap(&mut fight, 1, 1, 6);
+    let around: Vec<i32> = [1u8, 3, 5, 7].iter().map(|&d| g.neighbor(200, d, true)).collect();
+    let items = fight.ia2_reach_items(&g, &table, MONSTER);
+    assert!(!items.contains(&Ia1Item::Cast { goal: 1, spell: 7, level: 1 }), "never on its real cell");
+    assert!(
+        items.iter().any(|i| matches!(i, Ia1Item::CastAt { goal: 1, cell, .. } if around.contains(cell))),
+        "a cast on one of the four cells around the foe with 1 MP: {items:?}"
+    );
+}
+
+/// The ranking of the foes adds the hidden foe's MP to its path (spec 44 §89).
+#[test]
+fn a_hidden_foe_ranks_after_its_path_plus_its_mp() {
+    let (g, mut fight, _table) = spell_fight(7, "7:1:3:1:8:0:100,4,4\n", None);
+    set_cell(&mut fight, MONSTER, along(&g, 200, 3, 3));
+    let visible = fight.ia2_foes(&g, MONSTER);
+    assert_eq!(visible, vec![(1, None)]);
+    hide(&mut fight, 1);
+    set_mp_ap(&mut fight, 1, 3, 6);
+    let hidden = fight.ia2_foes(&g, MONSTER);
+    assert_eq!(hidden.len(), 1);
+    assert!(hidden[0].1.is_some(), "a hidden foe comes with its guessed cell");
 }

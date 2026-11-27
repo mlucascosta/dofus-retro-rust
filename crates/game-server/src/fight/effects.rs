@@ -289,6 +289,16 @@ impl Fight {
             if (91..=100).contains(&e.id) && e.turns <= 0 {
                 out.extend(self.reveal(caster, spell, n));
             }
+            // the damage to the caster acts once, on the caster (spec 43 R15)
+            if e.id == 109 {
+                out.extend(self.self_damage(caster, e, spells::draw(e.clone(), seed), spell, seed, n));
+                continue;
+            }
+            // the gift of life acts once, even without a target (spec 43 R15)
+            if e.id == 90 {
+                out.extend(self.donate_life(caster, &targets, e, spell, seed, n));
+                continue;
+            }
             // the swap trades with the first target only (spec 47 §17)
             if e.id == SWAP_EFFECT {
                 targets.truncate(1);
@@ -391,6 +401,7 @@ impl Fight {
             },
             606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
             79 | 788 => self.put_reacting(caster, target, e, spell),
+            85..=89 | 671 => self.percent_life_damage(caster, target, e, spell, seed, n),
             96..=100 => {
                 let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
                 let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
@@ -400,7 +411,9 @@ impl Fight {
                 out.extend(self.free_dead_carriers(n));
                 out
             }
-            91..=95 => {
+            // the life steal 82 with turns is a buff in the game: pending (spec 43 R15)
+            82 if e.turns > 0 => Vec::new(),
+            82 | 91..=95 => {
                 let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
                 let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
                 let v = self.take_life(target, raw);

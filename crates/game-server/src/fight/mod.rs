@@ -18,6 +18,7 @@ mod ai;
 mod buffs;
 mod clock;
 mod effects;
+mod life;
 mod messages;
 mod movement;
 mod states;
@@ -382,6 +383,8 @@ const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
 
 /// The salt of the tackle draws of a walk (spec 47 §16), apart from the others.
 const TACKLE_SALT: u64 = 0x7AC1_E000_0000_0004;
+/// Salt of the draws of the cell a hidden foe is guessed on (spec 44 §89).
+const HIDDEN_SALT: u64 = 0x41DD_E000_0000_0005;
 
 /// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
 fn one_in(seed: u64, rate: i64) -> bool {

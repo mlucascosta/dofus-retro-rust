@@ -2491,3 +2491,33 @@ falta antes de portar (nada foi inventado; nenhum código novo):
    o modelo vazio (o monstro não faz nada), como os desconhecidos já recebem (§80).
 5. **Modelo 0 (84 monstros):** idem, sem modelo no jogo; fica com o modelo vazio.
 6. **Alvo oculto na escolha** (§57, §79): pendente, não é desta rodada.
+
+## 89. Alvo oculto na escolha de alvo (rodada m, volta 1)
+
+**Revisão.** Os filtros de oculto das buscas de lutador (inimigo e aliado mais perto, inimigo de menor PDV, candidatos da IA
+1, célula ao redor da §75, lança do Kraken) já entram desde a R10 e a rodada anterior, lidos como o buff de invisibilidade
+(`is_fighter_hidden`). Conferido de novo: o Tonneau (IA 107) não olha o oculto no jogo, e por isso não
+filtra aqui. Falta só o ponto em que o jogo **inclui** o oculto de propósito: a lista de ataque da IA 2 e da IA 3.
+
+**Regra do jogo, ataque da IA 2 e IA 3 sobre oculto.**
+1. A lista de alvos é a de todos os inimigos vivos, ocultos incluídos (não a da IA 1).
+2. A ordem é pelo tamanho do caminho mais curto até a casa do alvo, somado ao PM do alvo quando ele está oculto; sem caminho,
+   999. Empate: a ordem em que a lista é montada.
+3. A casa do oculto não é a dele: o jogo sorteia uma casa em volta. Com o PM do alvo igual a 1, as quatro vizinhas (nas quatro
+   direções de luta, sem checar nada); com outro PM, as vizinhas livres (sem lutador, andáveis, sem armadilha) mais as
+   vizinhas dessas vizinhas, também livres. O sorteio escolhe um índice entre 0 e (tamanho da lista menos 2): a última casa
+   da lista nunca sai. Lista vazia, ou casa de fora do mapa: vale a casa real do alvo.
+4. O sorteio é feito de novo a cada vez que o jogo lê a casa do oculto: uma para o caminho da ordenação, outra para os
+   lançamentos de prioridade alta.
+5. O feitiço entra para o oculto se a checagem de lançamento aceita a casa **real** do alvo e a checagem de lançamento
+   aceita a casa sorteada; o lançamento sai na casa sorteada (pode não acertar ninguém).
+
+**Nosso.** O sorteio é semeado (id do monstro, casas e estado do monstro). Em vez da árvore de decisão do jogo, a lista tem um
+item novo, `CastAt`, que leva a casa sorteada.
+
+**Pendências.**
+1. Lista com exatamente uma casa: o jogo tira o índice entre 0 e -1 e falha (valor indefinido); aqui esse alvo oculto sai da
+   lista, sem inventar casa.
+2. Para o oculto, os feitiços de linha (efeito 6), de teleporte (4) e de alcance 0 têm regras próprias no jogo; ficam de fora.
+3. A prioridade baixa (andar até o oculto e lançar) também sorteia a casa; fica de fora (só os inimigos visíveis andam).
+4. O PM usado na soma é o atual do alvo (o jogo lê o campo de PM do lutador; não conferido se é o base).

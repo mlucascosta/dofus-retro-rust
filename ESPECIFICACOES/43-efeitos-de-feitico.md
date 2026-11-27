@@ -1386,3 +1386,84 @@ pacotes de armadilha de um monstro não saem.
 8. Cliente real: nenhum pacote desta seção foi visto num cliente de Dofus Retro.
 9. Pesquisa da comunidade: a busca trouxe só descrições gerais de armadilha (zona de tamanho, dispara ao pisar); a regra
    de disparo por distância até o tamanho e a parada do caminho vêm do código de referência.
+
+## R15 — Outros ramos de dano que disparam os buffs de dano recebido (resolve a pendência 1 da R9-79; volta efx-3 de 27/11)
+
+O jogo chama o disparo dos buffs de dano recebido (79, 788 e 606 a 611, nesta ordem) em todo ramo que tira vida de um
+alvo por dano, não só nos efeitos 91 a 100. Os outros ramos são os efeitos 82, 85 a 90, 109, 671 e 672. Esta volta porta os que
+ainda não existiam no servidor, já com o disparo, para os turnos 0 (efeito direto):
+
+- **82 (roubo de vida neutro).** Igual ao 95: o dano neutro passa pelo disparo, a vida sai do alvo (no máximo a que ele
+  tem), vai `GA;100` e o lançador ganha metade (com teto na vida máxima).
+- **85 a 89 (dano em % da vida do lançador: 85 água, 86 terra, 87 ar, 88 fogo, 89 neutro) e 671 (neutro).** O sorteio da linha
+  é o dano em porcentagem (o jogo usa o máximo se o alvo tem o 782, o mínimo se o lançador tem o 781). O valor é a vida atual
+  do lançador dividida por 100, em inteiro, vezes esse sorteio. Tira a resistência fixa do elemento (e a de personagem, se o
+  alvo é um personagem), depois tira a resistência percentual, calculada sobre o valor dividido por 100 em inteiro e multiplicada
+  pela resistência; abaixo de 0 vale 0. Daí o disparo e a vida sai (no máximo a que o alvo tem), com `GA;100;<lançador>;<alvo>,-<dano>`;
+  o 671 manda um campo a mais, o número do elemento neutro (0). Sem armadura. Os números de resistência por elemento: percentual
+  terra 210, água 211, ar 212, fogo 213, neutro 214; fixa fogo 240, neutro 241, terra 242, água 243, ar 244; as de personagem
+  são 40 a mais (percentual) e 20 a mais (fixa).
+- **90 (doa vida).** Age uma vez, mesmo sem alvo. O valor é o sorteio vezes a vida atual do lançador dividida por 100.
+  O lançador recebe esse dano como alvo do disparo (`GA;100;<lançador>;<lançador>,-<dano>,0`), e depois cada alvo recebe o valor
+  inteiro (não o dano depois do disparo), cortado pela vida que lhe falta (`GA;100;<lançador>;<alvo>,+<valor>`); o corte de
+  um alvo vale também para os seguintes. Se o lançador morre, morre por si mesmo.
+- **109 (dano fixo no lançador).** O sorteio vira dano neutro com os números do lançador sobre ele mesmo, passa pelo disparo,
+  a vida sai e vai `GA;100;<lançador>;<lançador>,-<dano>,0`.
+
+**Fora desta volta (pendências):**
+
+1. Os mesmos efeitos com turnos acima de 0 (o jogo põe buff, e o buff age no começo do turno): não portado.
+2. Efeito 672 (punição): o valor usa a vida máxima de base do lançador e uma curva de cosseno, e passa por armadura e resistência
+   percentual depois do disparo; o jogo lê "vida máxima de base" de um jeito que o nosso dado não tem. Não portado.
+3. O 671 limita o sorteio por uma função do feitiço que não foi lida; fica sem o limite. O 671 com turnos acima de 0 põe o buff
+   no lançador.
+4. O desvio por sacrifício (765) e o retorno de feitiço (106) que o jogo checa nestes ramos já não existem nos ramos 91 a 100; ficam
+   pendentes juntos. A erosão da vida máxima do personagem atingido segue a mesma conta dos ramos 91 a 100.
+5. A cura (108) não chama o disparo, e o jogo também não o chama nela.
+6. Pesquisa da comunidade: a busca não trouxe a descrição dos efeitos 85 a 90 e 109 (só listas de feitiços). Seguimos só o código.
+
+**Como fica no servidor.** `fight/life.rs` tem `percent_life_damage` (85 a 89 e 671), `donate_life` (90) e `self_damage` (109); o 82
+entra no ramo dos roubos de vida. Todos chamam `on_hit_buffs`.
+
+## R16 — Armadilhas vistas pelos dois times, caminho do monstro e empurrão perto de armadilha (resolve as pendências 2 e 3 da R14; volta efx2-1 de 27/11)
+
+**Quem recebe os pacotes.** O jogo manda os pacotes de armadilha só a jogadores. A armadilha aparece (`GDZ+`/`GDC...z3005`) ao
+time do lançador quando é posta; ao time de quem a revela pelo efeito 202 (o time guardado) quando é revelada; e some (`GDZ-`/`GDC`)
+ao time do lançador e, se houve revelação, ao time que a revelou. O disparo (`GA;307`) e o glifo vão a todos. Nesta versão só o
+time 0 tem jogadores (o time 1 é de monstros e não recebe nada), então a regra do jogo se reduz ao que já saía: o time 0 recebe
+quando é o do lançador ou o que revelou. A volta só deixa essa regra escrita como uma função de time (`Trap::visible_to`), em vez
+de um teste fixo no time 0, com teste para os dois times. Quem entra na luta depois da colocação não existe aqui (só se entra
+na fase de posicionamento, quando ainda não há armadilha); o jogo reenvia as armadilhas do time de quem entra, e isso fica
+pendente se um dia houver entrada tardia.
+
+**Caminho que para na zona de uma armadilha.** O jogo valida todo caminho de luta (o do personagem e o do monstro) com a mesma
+busca: em cada trecho reto do caminho, menos o primeiro, se a célula onde o trecho começa (o fim do anterior) está a distância
+menor ou igual ao tamanho de alguma armadilha (de qualquer time), o caminho acaba ali e só se gasta MP até ali. O monstro usa a mesma
+regra: o personagem já tinha (R14); agora a caminhada do monstro (`walk_steps`, usada por toda a IA) corta o caminho do mesmo
+jeito. O corte vem depois do golpe de saída (agarre) e antes de gastar MP. Os trechos são os do caminho comprimido, como o jogo
+escreve o caminho do monstro (um trecho por direção).
+
+**Empurrão e puxão perto de armadilha.** Em cada passo de um empurrão (5) ou puxão (6), depois de entrar numa célula livre e andável,
+se essa célula está na zona de alguma armadilha (distância menor ou igual ao tamanho), o deslocamento termina ali, mesmo faltando
+passos (a armadilha dispara depois, como já ocorria). Se a célula da armadilha e a célula do passo não estão numa mesma linha das quatro
+direções de luta (até 15 passos), o jogo anda mais uma célula na direção do empurrão. Esta volta porta a parada. Sobre a célula a mais:
+o jogo a usa sem checar se é andável ou se tem lutador, e o que acontece quando ela não existe depende de quem chamou; por isso só
+andamos a célula a mais quando ela é livre e andável, e senão ficamos na célula da zona (pendência).
+A conta da zona usa as mesmas armadilhas da lista da luta.
+
+**Diferença com a leitura antiga.** O comentário de `slide` dizia que o jogo desliza "sem armadilhas"; na versão do jogo agora usada como
+referência há a parada acima, então vale a nova.
+
+**Pendências desta volta (R16):**
+
+1. A parada dentro de um trecho (célula do meio de um trecho reto na zona de uma armadilha, ou ao lado de um inimigo): o jogo corta
+   o caminho nela, mas devolve o custo com sinal negativo, e o chamador subtrai esse valor do MP; o efeito sobre o MP (subir em vez
+   de descer) é duvidoso e a parada ao lado de inimigo também não está portada. Fica de fora.
+2. A busca de caminho da IA (escolha dos passos, em `fight/ai.rs`) também evita células com armadilha e olha os glifos; isso é do agente
+   da IA: o que mudou aqui é só o corte do caminho já escolhido.
+3. A célula a mais do empurrão (célula não checada pelo jogo) só é usada quando livre e andável; o jogo anda no máximo uma célula
+   a mais, qualquer que seja o número de armadilhas na zona.
+4. O `Trap` do jogo marca "preso" (`trapped`) cada lutador da zona durante o disparo, o que soma os danos de armadilha ao dano e
+   muda o fim de turno de quem morre; não portado aqui.
+5. Pesquisa da comunidade: a busca não trouxe a regra de parada do caminho nem a de empurrão perto de armadilha (só dizem que
+   a armadilha dispara quando se entra na zona). Seguimos só o código.

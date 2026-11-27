@@ -39,12 +39,8 @@ impl Fight {
         if let Some(cut) = self.tackle_on_leaving(hero, grid, from) {
             return cut;
         }
-        // a walk that is in the zone of a trap at the start of a stretch (not the first) ends there (spec 43 R14)
-        let stop = (1..path.0.len()).find(|&i| {
-            let at = path.0[i - 1].cell.0 as i32;
-            self.traps.iter().any(|t| grid.distance(t.cell, at) <= t.size as i32)
-        });
-        let cut_path = MovePath(path.0[..stop.unwrap_or(path.0.len())].to_vec());
+        // a walk that is in the zone of a trap at the start of a stretch (not the first) ends there (spec 43 R14, R16)
+        let cut_path = MovePath(path.0[..self.trap_cut(grid, path)].to_vec());
         let path = &cut_path;
         let Some(cells) = expand(grid, from, path, true) else { return refused() };
         let Some(&last) = cells.last() else { return refused() };
@@ -68,6 +64,17 @@ impl Fight {
         out.push(game(None, FightAction::Mp { target: me, delta: -spent }));
         out.extend(self.after_move(grid, me));
         out
+    }
+
+    /// How many stretches of `path` a walk keeps (spec 43 R14, R16): it ends at the start of a stretch (not the first) that is
+    /// in the zone of a trap of either team. The game checks every fight path, the character's and the monster's, this way.
+    pub(super) fn trap_cut(&self, grid: &Grid, path: &MovePath) -> usize {
+        (1..path.0.len())
+            .find(|&i| {
+                let at = path.0[i - 1].cell.0 as i32;
+                self.traps.iter().any(|t| grid.distance(t.cell, at) <= t.size as i32)
+            })
+            .unwrap_or(path.0.len())
     }
 
     /// The tackle of a walk that leaves `from` (spec 47 §16). The walker is drawn against each living foe on the diagonal
@@ -319,7 +326,7 @@ impl Fight {
     }
 
     /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
-    /// is not walkable in the fight or that a living fighter holds (as the game does, without traps).
+    /// is not walkable in the fight or that a living fighter holds (as the game does, and a cell in the zone of a trap ends it, spec 43 R16).
     pub(super) fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {
         let mut at = start;
         for _ in 0..steps.max(0) {
@@ -328,8 +335,34 @@ impl Fight {
                 break;
             }
             at = next;
+            // a cell in the zone of a trap ends the slide (spec 43 R16)
+            let zone: Vec<&Trap> = self.traps.iter().filter(|t| grid.distance(t.cell, next) <= t.size as i32).collect();
+            if !zone.is_empty() {
+                if zone.iter().any(|t| !Self::on_a_fight_line(grid, t.cell, next)) {
+                    let extra = grid.neighbor(next, dir, true);
+                    if extra >= 0
+                        && grid.walkable(extra, true)
+                        && !self.fighters.iter().any(|f| f.life > 0 && f.cell == extra)
+                    {
+                        at = extra;
+                    }
+                }
+                break;
+            }
         }
         at
+    }
+
+    /// Whether `b` is `a` itself or lies up to 15 cells from it on one of the four fight directions.
+    fn on_a_fight_line(grid: &Grid, a: i32, b: i32) -> bool {
+        a == b
+            || [1u8, 3, 5, 7].into_iter().any(|d| {
+                let mut c = a;
+                (0..15).any(|_| {
+                    c = if c < 0 { -1 } else { grid.neighbor(c, d, true) };
+                    c == b
+                })
+            })
     }
 
     /// Push (5) or pull (6) of `target`, `steps` cells: away from the caster, or towards it when `pull`. The target moves
@@ -403,6 +436,15 @@ impl Fight {
         }
         let Some(path) = compress(grid, from, &steps, true) else {
             return false;
+        };
+        // the path ends at a stretch inside the zone of a trap, as for the character (spec 43 R16)
+        let keep = self.trap_cut(grid, &path);
+        let (path, steps) = if keep < path.0.len() {
+            let cut = MovePath(path.0[..keep].to_vec());
+            let Some(cells) = expand(grid, from, &cut, true) else { return false };
+            (cut, cells)
+        } else {
+            (path, steps)
         };
         let spent = steps.len() as i64;
         let last = steps[steps.len() - 1];

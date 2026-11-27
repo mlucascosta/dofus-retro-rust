@@ -194,3 +194,76 @@ fn a_push_that_ends_in_the_zone_of_a_trap_springs_it() {
     assert!(fight.traps.is_empty(), "{out:?}");
     assert!(life_of(&fight, MONSTER) < life);
 }
+
+#[test]
+fn the_packets_of_a_trap_go_to_its_own_team_and_to_the_team_that_revealed_it() {
+    assert!(Trap::visible_to(0, 0, None) && !Trap::visible_to(1, 0, None));
+    assert!(Trap::visible_to(1, 1, None) && !Trap::visible_to(0, 1, None));
+    assert!(Trap::visible_to(0, 1, Some(0)), "a trap of the monsters shown by the perception of the characters");
+    assert!(Trap::visible_to(1, 1, Some(0)), "the own team keeps seeing it after the reveal");
+    let (g, mut fight, table, _known) = setup();
+    let cell = far_cell(&g);
+    // a trap of the monsters is not announced to the characters, and goes away without a packet to them
+    set_mp_ap(&mut fight, MONSTER, 3, 6);
+    fight.zone_levels.insert((70, 1), table.level(70, 1).unwrap().clone());
+    fight.traps.push(Trap {
+        caster: MONSTER,
+        cell,
+        size: 1,
+        spell: 65,
+        inner: (70, table.level(70, 1).unwrap().clone()),
+        color: 7,
+        revealed_to: None,
+    });
+    let mut out = Vec::new();
+    set_cell(&mut fight, 1, along(&g, cell, 3, 3));
+    assert!(fight.traps_visible_to_heroes().is_empty());
+    out.extend(fight.reveal_traps(0));
+    assert_eq!(texts(&out, 999), vec![format!("GDZ+{cell};1;7"), format!("GDC{cell};Haaaaaaaaz3005;")]);
+    assert_eq!(fight.traps_visible_to_heroes().len(), 1);
+}
+
+#[test]
+fn the_walk_of_a_monster_ends_at_a_stretch_inside_a_trap_zone() {
+    let (g, mut fight, table, known) = setup();
+    let first_end = along(&g, 200, 3, 2);
+    let cell = along(&g, first_end, 3, 1);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    let start = along(&g, 200, 3, 0);
+    set_cell(&mut fight, MONSTER, start);
+    set_mp_ap(&mut fight, MONSTER, 8, 6);
+    let second_end = along(&g, first_end, 5, 2);
+    let steps = vec![along(&g, start, 3, 1), first_end, along(&g, first_end, 5, 1), second_end];
+    let mut out = Vec::new();
+    assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, steps));
+    assert_eq!(fight.cell_of(MONSTER), first_end, "{out:?}");
+    assert!(fight.traps.is_empty(), "the trap sprang at the end of the cut walk");
+}
+
+#[test]
+fn a_push_ends_on_the_first_cell_of_a_trap_zone() {
+    let table = SpellTable::parse(&format!("{TABLE}3:1:2:1:5:0:5,3,3\n"))
+        .unwrap()
+        .with_targets(&format!("{AREAS}3:1:Pa:0\n"))
+        .unwrap();
+    let _known = [Starting { spell: 65, level: 1, place: 1 }, Starting { spell: 3, level: 1, place: 2 }];
+    let (g, mut fight) = started();
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 12;
+    let victim = along(&g, 200, 3, 1);
+    set_cell(&mut fight, MONSTER, victim);
+    // a trap of size 2 five cells out: the zone starts at the third cell of the push, which would reach the fifth
+    fight.zone_levels.insert((70, 1), table.level(70, 1).unwrap().clone());
+    fight.traps.push(Trap {
+        caster: 1,
+        cell: along(&g, 200, 3, 6),
+        size: 2,
+        spell: 65,
+        inner: (70, table.level(70, 1).unwrap().clone()),
+        color: 7,
+        revealed_to: None,
+    });
+    assert_eq!(fight.slide(&g, victim, 3, 5), along(&g, 200, 3, 4), "the zone starts four cells from the origin");
+    // the same push without the trap goes the whole way
+    fight.traps.clear();
+    assert_eq!(fight.slide(&g, victim, 3, 5), along(&g, 200, 3, 6));
+}

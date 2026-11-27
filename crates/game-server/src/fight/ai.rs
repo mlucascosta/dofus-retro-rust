@@ -23,6 +23,13 @@ pub(super) enum Ia1Item {
         level: u8,
         cell: i32,
     },
+    /// A ranged cast of IA 2 and IA 3 on the cell the game guesses for a hidden foe (spec 44 §89).
+    CastAt {
+        goal: i64,
+        spell: u32,
+        level: u8,
+        cell: i32,
+    },
 }
 
 /// The order in which the game's hash map walks `keys` (inserted in the order given), as indexes into `keys`
@@ -286,7 +293,7 @@ impl Fight {
 
     /// The living enemies of team `team` on the four diagonal neighbours of `cell` (`b`, `d`, `f`, `h`), in that order
     /// (spec 44 §75). With `return_null`, None when there is none or when all four
-    /// are foes, as the game's flag does. Ours: one fighter per cell, and no hidden fighters.
+    /// are foes, as the game's flag does. Hidden fighters are skipped, as the game does (spec 43 R13).
     pub(super) fn enemy_fighter_around(&self, grid: &Grid, cell: i32, team: u8, return_null: bool) -> Option<Vec<i64>> {
         let foes: Vec<i64> = [1u8, 3, 5, 7]
             .into_iter()
@@ -294,7 +301,13 @@ impl Fight {
                 let c = grid.neighbor(cell, d, false);
                 self.fighters
                     .iter()
-                    .find(|f| f.life > 0 && f.cell == c && f.team != team && f.carried_by.is_none())
+                    .find(|f| {
+                        f.life > 0
+                            && f.cell == c
+                            && f.team != team
+                            && f.carried_by.is_none()
+                            && !self.is_fighter_hidden(f.id)
+                    })
                     .map(|f| f.id)
             })
             .collect();
@@ -503,7 +516,7 @@ impl Fight {
         if !self.may_cast_at(grid, id, spell, l, cell) {
             return false;
         }
-        self.launch_at(grid, id, spell, level, l, cell, n, out);
+        self.launch_at(grid, table, id, spell, level, l, cell, n, out);
         true
     }
 
@@ -780,6 +793,7 @@ impl Fight {
     pub(super) fn launch_at(
         &mut self,
         grid: &Grid,
+        table: &SpellTable,
         id: i64,
         spell: u32,
         level: u8,
@@ -807,6 +821,7 @@ impl Fight {
             l
         };
         let mut effect_messages = self.cast_reveal(id, spell, n);
+        self.remember_zone_levels(table, shown);
         effect_messages.extend(self.apply_spell(grid, id, cell, spell, shown, seed, n));
         self.record_monster_cast(id, spell, cell, l.cooldown);
         let cast = |critical: bool| FightAction::SpellCast {
@@ -992,19 +1007,27 @@ impl Fight {
                 if !self.may_cast_at(grid, id, spell, l, cell) {
                     return false;
                 }
-                self.launch_at(grid, id, spell, level, l, cell, n, out);
+                self.launch_at(grid, table, id, spell, level, l, cell, n, out);
                 true
             }
             Ia1Item::Walk { goal, spell, level } => {
                 let Some(l) = table.level(spell, level) else { return false };
                 self.move_to_cast(grid, l, id, goal, n, out)
             }
+            Ia1Item::CastAt { spell, level, cell, .. } => {
+                let Some(l) = table.level(spell, level) else { return false };
+                if !self.may_cast_at(grid, id, spell, l, cell) {
+                    return false;
+                }
+                self.launch_at(grid, table, id, spell, level, l, cell, n, out);
+                true
+            }
             Ia1Item::TeleportCast { spell, level, cell, .. } => {
                 let Some(l) = table.level(spell, level) else { return false };
                 if !self.teleport_may_cast_at(grid, id, spell, l, cell) {
                     return false;
                 }
-                self.launch_at(grid, id, spell, level, l, cell, n, out);
+                self.launch_at(grid, table, id, spell, level, l, cell, n, out);
                 true
             }
         }
@@ -1026,7 +1049,7 @@ impl Fight {
         if !self.may_cast_at(grid, id, spell, l, cell) {
             return false;
         }
-        self.launch_at(grid, id, spell, level, l, cell, n, out);
+        self.launch_at(grid, table, id, spell, level, l, cell, n, out);
         true
     }
 
@@ -1034,15 +1057,26 @@ impl Fight {
     /// type 0 that the rules accept from the cell the monster stands on.
     pub(super) fn ia2_reach_items(&self, grid: &Grid, table: &SpellTable, id: i64) -> Vec<Ia1Item> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
-        let (team, my_cell, mp) = (me.team, me.cell, me.mp);
+        let (my_cell, mp) = (me.cell, me.mp);
         let spells = self.ia1_spells(table, id, 0);
         let mut items = Vec::new();
-        for goal in self.ia1_ranked(grid, id, false) {
+        for (goal, hidden_cell) in self.ia2_foes(grid, id) {
             let Some(f) = self.fighters.iter().find(|f| f.id == goal) else { continue };
-            if f.team == team {
+            let foe = f.cell;
+            if let Some(guess) = hidden_cell {
+                // a hidden foe (spec 44 §89): only the plain ranged cast, on the guessed cell
+                for &(spell, level) in &spells {
+                    let Some(l) = table.level(spell, level) else { continue };
+                    let effects = |kind: u32| l.effects.iter().filter(|e| e.id == kind).count();
+                    if effects(LINE_EFFECT) == 1 || effects(spells::TELEPORT_EFFECT) == 1 || l.max_range == 0 {
+                        continue;
+                    }
+                    if self.may_cast_at(grid, id, spell, l, foe) && self.may_cast_at(grid, id, spell, l, guess) {
+                        items.push(Ia1Item::CastAt { goal, spell, level, cell: guess });
+                    }
+                }
                 continue;
             }
-            let foe = f.cell;
             for &(spell, level) in &spells {
                 let Some(l) = table.level(spell, level) else { continue };
                 let effects = |kind: u32| l.effects.iter().filter(|e| e.id == kind).count();
@@ -1077,6 +1111,67 @@ impl Fight {
             }
         }
         items
+    }
+
+    /// The foes IA 2 and IA 3 attack, in their order (spec 44 §89): every living foe, the hidden ones too, by the length of
+    /// the path to the cell the game reads for them plus the foe's MP when it is hidden (no path counts 999). A hidden foe
+    /// comes with the cell guessed for its casts. A hidden foe with no guess (the game's undefined draw) is left out.
+    pub(super) fn ia2_foes(&self, grid: &Grid, id: i64) -> Vec<(i64, Option<i32>)> {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
+        let seed = HIDDEN_SALT ^ ((id as u64) << 32) ^ ((me.cell as u64) << 16) ^ u64::from(me.mp as u32);
+        let mut keyed: Vec<(i32, i64, Option<i32>)> = Vec::new();
+        for f in self.fighters.iter().filter(|f| f.life > 0 && f.team != me.team) {
+            if !is_hidden(f) {
+                keyed.push((self.path_length(grid, id, f.id), f.id, None));
+                continue;
+            }
+            let fseed = seed ^ (f.id as u64).wrapping_mul(0x9E37_79B9);
+            let (Some(for_path), Some(for_cast)) =
+                (self.hidden_guess(grid, f, fseed, 0), self.hidden_guess(grid, f, fseed, 1))
+            else {
+                continue;
+            };
+            let options = PathOptions { in_fight: true, occupied: self.occupied(id, f.id), max_steps: None };
+            let len = if me.cell == for_path {
+                0
+            } else {
+                find_path(grid, me.cell, for_path, &options).map_or(999, |p| p.len() as i32)
+            };
+            keyed.push((len + f.mp.max(0) as i32, f.id, Some(for_cast)));
+        }
+        keyed.sort_by_key(|&(k, _, _)| k);
+        keyed.into_iter().map(|(_, goal, guess)| (goal, guess)).collect()
+    }
+
+    /// The cell the game reads for the hidden fighter `f` (spec 44 §89): a random one around it. None when the list has
+    /// exactly one cell (the game's draw is undefined there); the fighter's own cell when the list is empty or the drawn
+    /// cell is off the map.
+    fn hidden_guess(&self, grid: &Grid, f: &Fighter, seed: u64, index: u64) -> Option<i32> {
+        let free = |c: i32| {
+            c >= 0
+                && grid.walkable(c, true)
+                && !self.fighters.iter().any(|o| o.cell == c && o.life > 0 && o.carried_by.is_none())
+                && !self.traps.iter().any(|t| t.cell == c)
+        };
+        let around = |c: i32| [1u8, 3, 5, 7].map(|d| grid.neighbor(c, d, true));
+        let cells: Vec<i32> = if f.mp == 1 {
+            around(f.cell).to_vec()
+        } else {
+            let first = around(f.cell);
+            let mut all: Vec<i32> = first.iter().copied().filter(|&c| free(c)).collect();
+            for c in first.into_iter().filter(|&c| c >= 0) {
+                all.extend(around(c).into_iter().filter(|&c| free(c)));
+            }
+            all
+        };
+        match cells.len() {
+            0 => Some(f.cell),
+            1 => None,
+            n => {
+                let c = cells[(roll(seed, index) % (n as u64 - 1)) as usize];
+                Some(if c < 0 { f.cell } else { c })
+            }
+        }
     }
 
     /// The cell an attack of monster `id` on `goal` is launched at (spec 44 §41). A range-0
@@ -1190,7 +1285,8 @@ impl Fight {
                                 Ia1Item::Cast { goal, spell, level } => {
                                     saved = Some((spell, level, self.cell_of(goal)))
                                 }
-                                Ia1Item::TeleportCast { spell, level, cell, .. } => saved = Some((spell, level, cell)),
+                                Ia1Item::TeleportCast { spell, level, cell, .. }
+                                | Ia1Item::CastAt { spell, level, cell, .. } => saved = Some((spell, level, cell)),
                                 Ia1Item::Walk { .. } => {}
                             }
                             next = flag - 1;

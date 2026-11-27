@@ -39,6 +39,15 @@ pub struct Glyph {
     pub placer_targets: Vec<u32>,
 }
 
+impl Trap {
+    /// Whether the players of `team` see a trap put by a caster of `caster_team` and shown by the team `revealed` (spec 43
+    /// R16): its own team always, the other one once its perception has revealed it. The packets to appear and to go away
+    /// follow the same rule.
+    pub fn visible_to(team: u8, caster_team: u8, revealed: Option<u8>) -> bool {
+        caster_team == team || revealed == Some(team)
+    }
+}
+
 /// The colour of a trap, by the spell that puts it (the game's table).
 pub(super) fn trap_color(spell: u32) -> i32 {
     match spell {
@@ -87,9 +96,16 @@ impl Fight {
         }
     }
 
-    /// Whether `team` receives the packets of a zone that its caster's team sees: only team 0 gets messages here.
+    /// Whether the characters (team 0, the only team with players here) receive the packets of the trap of a caster of
+    /// `caster_team` that `revealed` team has shown (spec 43 R16).
     fn zone_seen_by_heroes(&self, caster_team: u8, revealed: Option<u8>) -> bool {
-        caster_team == 0 || revealed == Some(0)
+        Trap::visible_to(0, caster_team, revealed)
+    }
+
+    /// The traps whose packets the characters have received (spec 43 R16).
+    #[cfg(test)]
+    pub(super) fn traps_visible_to_heroes(&self) -> Vec<&Trap> {
+        self.traps.iter().filter(|t| self.zone_seen_by_heroes(self.team_of(t.caster), t.revealed_to)).collect()
     }
 
     pub(super) fn team_of(&self, id: i64) -> u8 {
