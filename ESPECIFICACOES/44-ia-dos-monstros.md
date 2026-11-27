@@ -1074,9 +1074,9 @@ parada com PA e PM zerados (§23).
 **Pendente para a próxima rodada:** confirmar o melhor feitiço para o alvo (versão dopeul), a regra de buff de si, a de
 aliado e inimigo mais próximos, e as regras de inimigo ao redor e de célula ao redor (ver §22).
 
-## 40. Os "nossos" de `fight.rs` que são regra de jogo (rodada 4, volta 6)
+## 40. Os "nossos" de `fight/` que são regra de jogo (rodada 4, volta 6)
 
-Lista dos comentários com a marca de origem usada no código, em `crates/game-server/src/fight.rs` (33 marcas), com a classe de cada uma.
+Lista dos comentários com a marca de origem usada no código, em `crates/game-server/src/fight/` (33 marcas), com a classe de cada uma.
 Nenhuma foi desligada nesta rodada: o comportamento atual é o que os testes de luta cobrem, e desligá-lo sem a regra
 mudaria a IA inteira. Fica registrado como pendência; quem pegar a rodada decide cada item.
 
@@ -1196,7 +1196,7 @@ existe; `dis < dist`, onde `dis` é a distância de `endCell` até `c`; é andá
 proibidas. Quando vale, guarda `dist` e `cellID`. No fim devolve -1 se `cellID == startCell`, senão `cellID`. Não há
 sorteio: empate fica com a primeira direção da ordem a-h, porque a comparação é estrita.
 
-Nosso: `Fight::nearest_cell_around_ga` em `fight.rs`, com a grade passada por parâmetro (como `nearest_foe`). Usa
+Nosso: `Fight::nearest_cell_around_ga` em `fight/`, com a grade passada por parâmetro (como `nearest_foe`). Usa
 `Grid::neighbor(c, d, true)` com `d` = índice da letra (a=0 ... h=7), que já devolve -1 para as direções pares em luta (as
 letras a, c, e, g), e `Grid::walkable(c, true)`. Proibidas vira fatia de ids de casa.
 
@@ -1223,7 +1223,7 @@ Diferença para a regra de §13 (nosso `nearest_friend_no_summon`): aquela sempr
 invocação quando quem pede não é invocação. Por isso o nosso `nearest_friend_no_summon` fica como está (é o certo para o
 Lapino) e a regra nova entra em outra função.
 
-Nosso: `Fight::nearest_friend` em `fight.rs`, com `summoner.is_some()` como "é invocação", `life > 0` como "não
+Nosso: `Fight::nearest_friend` em `fight/`, com `summoner.is_some()` como "é invocação", `life > 0` como "não
 está morto", `team` como time. Não há lutador oculto no nosso jogo, então essa condição não entra. Empate: o jogo usa a
 ordem da lista de lutadores; a nossa ordem é a do vetor `fighters`, e não sabemos se as duas batem. Por isso o empate
 mantém o primeiro do vetor, e a nota fica pendente (abaixo).
@@ -1270,7 +1270,7 @@ Bloqueios (cada um sem código hoje):
 - Melhor feitiço para o alvo (versão dopeul, §39): não portado.
 - Buff de si: confirmado só em parte.
 - Limite de lançamentos por alvo: nosso `per_target` (`spells.rs`, campo lido de `feiticos-alvos.txt`) é o candidato. Não
-  confirmado que é o mesmo número do jogo; o `fight.rs` já o usa como limite por alvo. Fica pendente confirmar o
+  confirmado que é o mesmo número do jogo; o `fight/` já o usa como limite por alvo. Fica pendente confirmar o
   mapeamento.
 
 **Jet da cura (item 4, §42): não trocado, pendente pelo dado.** Nesta volta conferimos o que temos: `spells.rs` lê o sexto
@@ -1287,7 +1287,7 @@ Confirmadas nesta volta. Não há mudança em Rust.
 
 **Influência de dano (`getInfluence`, a conferir).** Sem a luta como argumento, devolve 0. Soma por efeito: ids 91 a 100
 valem 500 vezes o jet médio; 101 vale 1000 vezes o jet máximo; 168 vale 1500 vezes o jet máximo; 950 vale 2500 fixo;
-qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de §38 (a tabela de efeitos em `fight.rs`, `effect_influence`). Não confundir as duas.
+qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de §38 (a tabela de efeitos em `fight/`, `effect_influence`). Não confundir as duas.
 
 **Melhor feitiço para o alvo (versão dopeul), feitiço de dano.**
 - Só considera feitiços do tipo 0 (dano). Sem a luta, devolve nulo.
@@ -1353,7 +1353,7 @@ são só para o jogador; o retorno booleano é o que o monstro usa.
 - Alcance: `spell_range` já faz o passo 10 com o efeito de alcance (`RANGE`). Igual ao jogo para o monstro, com a
   diferença da comparação do ramo de classe, que não se aplica.
 - Linha e visão: `SpellLevel` tem `line_only` e `sight` (`spells.rs`). A função de linha da nossa grade não foi conferida ainda.
-- Recarga, limite por turno e por alvo: `launches`, `per_turn` e `per_target` em `fight.rs`. O `launches` é a conta de
+- Recarga, limite por turno e por alvo: `launches`, `per_turn` e `per_target` em `fight/`. O `launches` é a conta de
   lançamentos desta luta.
 - Estados e checagem de krakens: não temos. Ficam de fora, e a lista de pendências registra isso.
 
@@ -1370,7 +1370,7 @@ Regra do jet máximo e médio confirmada nesta volta (ver §46). Resultado:
 - `getMaxJet(jet)` = `des` vezes `faces`, mais `add`. Sem o caso especial de `0d0` (esse caso é só do sorteio do jet).
 - O meio do dado = `(1 + faces) / 2 * des + add`, igual ao nosso `middle_jet` (§38).
 
-Porte, em palavras nossas, `get_influence(effects)` em `fight.rs`, por efeito, soma:
+Porte, em palavras nossas, `get_influence(effects)` em `fight/`, por efeito, soma:
 - ids 91 a 100: 500 vezes o jet médio;
 - id 101: 1000 vezes o jet máximo;
 - id 168: 1500 vezes o jet máximo;
@@ -1408,7 +1408,7 @@ chamada de seleção. Concluímos que o estado dura o turno do monstro, e não a
 
 **O que já estava no nosso código.** `ia1_turn` guarda `friend` no turno (o mesmo que o jogo), e
 `ia1_attack_items(…, friend)` pula os aliados com `friend` ligado, então a regra já estava portada. Havia um comentário
-órfão em `fight.rs` (antes de `summon_step`) dizendo que "os aliados nunca são atingidos (o modo friend não é portado)".
+órfão em `fight/` (antes de `summon_step`) dizendo que "os aliados nunca são atingidos (o modo friend não é portado)".
 Ele descrevia uma função que saiu com a IA 1 nova; foi retirado nesta volta, sem efeito no comportamento.
 
 **Diferença de detalhe, nossa e sem efeito hoje.** O jogo testa o alvo nulo com o primeiro lutador da célula, vivo ou
@@ -1606,7 +1606,7 @@ primeiro, e a saída põe -2001 antes de -2000 (a ordem de balde).
 filtros acima só mostram o uso.
 
 **O que temos.** Nossa luta não tem estado oculto: busca de "invisib" e "oculto" em `crates/retro-game` e no
-`crates/game-server/src/fight.rs` não acha nada, e o comentário de `fight.rs` sobre o estado oculto já diz que ele não é
+`crates/game-server/src/fight/` não acha nada, e o comentário de `fight/` sobre o estado oculto já diz que ele não é
 lido. Por isso os filtros de oculto do jogo não são portados: nenhum lutador nosso pode estar oculto, e o filtro vazio
 seria uma regra nossa, sem efeito.
 
@@ -1796,7 +1796,7 @@ valor negativo. O alvo fora de uma reta diagonal, portanto, não é empurrado.
 e testa `x-y == 0`, `x+y == 2(w-1)`, `x-y == 2(h-1)` e `x+y == 0`. Nosso `Grid::on_edge` faz a mesma conta, com o mesmo
 `y`. Conferido: a borda é a mesma. Nada a mudar na borda.
 
-**Nosso, antes desta volta.** `diagonal_towards` (`fight.rs`) pegava a diagonal cujo passo mais segue o vetor entre origem
+**Nosso, antes desta volta.** `diagonal_towards` (`fight/`) pegava a diagonal cujo passo mais segue o vetor entre origem
 e alvo, e sempre devolvia uma. Assim empurrava (e puxava) um alvo que não está numa reta diagonal da origem, que o jogo não
 move. Esta é a dúvida 1 da §43, agora respondida pela conferência.
 
@@ -1829,9 +1829,9 @@ efeito 233, num switch de efeitos especiais.
 - Ganho de PM com buff (efeitos 115, 128 e o total do lançador): só sobe o PM do turno se `target == caster` e `canPlay`.
   Quem não é o lançador só recebe o buff, e o PM sobe no próximo turno.
 - Efeito 233: adiciona o buff de 128 ao alvo e chama `setCurPm(1)` no alvo **sem** a checagem de `canPlay` e sem
-  `target == caster`. É uma exceção da regra acima, no jogo. Não está portado (não há ramo 233 em `fight.rs`).
+  `target == caster`. É uma exceção da regra acima, no jogo. Não está portado (não há ramo 233 em `fight/`).
 
-**Nosso.** `Fight::gain_mp` (`fight.rs`) sobe o PM do lançador no ato se `target == caster` e `is_active(caster)`. Nosso
+**Nosso.** `Fight::gain_mp` (`fight/`) sobe o PM do lançador no ato se `target == caster` e `is_active(caster)`. Nosso
 `is_active` é "é a vez dele na ordem", e o jogo usa o campo `canPlay`; para o lançador que lança na sua vez, os dois dão o
 mesmo. A morte do lançador no meio do turno não aparece no teste de `is_active` (nosso); ele não lança morto, então o caso
 não ocorre pelo fluxo. Conclusão: o marcador "só para o lançador" é a regra do jogo para 128 e 115, e o nosso já a segue.
@@ -1863,7 +1863,7 @@ são usadas, e elas não dependem dela. Nosso: uma casa tem no máximo um lutado
 é o único lutador vivo naquela casa. Não há lutador oculto no nosso combate, então esse filtro não entra. O time é o do
 monstro que joga.
 
-**Porte.** `enemy_fighter_around(grid, cell, team, return_null) -> Option<Vec<i64>>` em `fight.rs`, com os testes da volta.
+**Porte.** `enemy_fighter_around(grid, cell, team, return_null) -> Option<Vec<i64>>` em `fight/`, com os testes da volta.
 A função é só de leitura, sem sorteio.
 
 **Pendências desta peça:** nenhuma no lado de dados. A ordem da lista (b, d, f, h) importa para a escolha aleatória da §77
@@ -2097,7 +2097,7 @@ continua sendo a IA em branco. Não há atraso de tempo (`time`): a nossa conven
 
 ## 82. `blocker_turn` portada e testes do clone (volta 1)
 
-**Feito.** `blocker_turn` em `crates/game-server/src/fight.rs`, chamada por `monster_turn` antes do número de IA para todo
+**Feito.** `blocker_turn` em `crates/game-server/src/fight/`, chamada por `monster_turn` antes do número de IA para todo
 lutador `clone`. A fase e a contagem começam em 0 e 4 a cada turno. Sem inimigo vivo, o passo só gasta a contagem. Nas fases
 1 a 3 nada acontece (o clone não tem modelo). Quando anda em volta do inimigo, a contagem volta a 4 e a fase vai a -1, como o
 jogo faz.
@@ -2137,7 +2137,7 @@ espera 0 conta no limite por turno até o fim do turno do lançador, nos dois ca
 é pendência. O Kraken (checagem do estado, feitiços 1097 a 1099 e 1106) também fica pendente pelo mesmo motivo. A redução de
 espera de classe (objeto 286) vale só para jogadores (tipo 1), então não entra na IA.
 
-**Nosso lado.** `Fight::monster_may_launch` (`fight.rs`) confere PA (`f.ap < l.ap`), espera (`on_cooldown`), por turno e por alvo,
+**Nosso lado.** `Fight::monster_may_launch` (`fight/`) confere PA (`f.ap < l.ap`), espera (`on_cooldown`), por turno e por alvo,
 como a checagem de lançamento do jogo. Não há diferença de regra a corrigir: a comparação mostrou que os três limites batem com
 o jogo. Nenhum código de limite muda nesta volta.
 
@@ -2280,7 +2280,7 @@ influência; não há o que confirmar fora do código de referência. Vale a con
 
 ## R10 — Entrada na luta, Lapino, oculto, `friend` e ordem de iteração (rodada ours2, volta única)
 
-Esta seção fecha os cinco itens de `fight.rs` que ainda estavam marcados como escolhas nossas (§40). Para cada um: o que o
+Esta seção fecha os cinco itens de `fight/` que ainda estavam marcados como escolhas nossas (§40). Para cada um: o que o
 jogo faz, o que era nosso, como fica, o que a pesquisa na comunidade trouxe e o que ficou pendente. Pesquisa: os artigos de
 estados e de combate da comunidade não descrevem nenhum desses pontos em detalhe; a regra vem do código de referência.
 
@@ -2383,7 +2383,7 @@ Assim duas checagens do mesmo turno usam números diferentes, e a primeira checa
 Não portado: a parada no meio do caminho ao lado de um inimigo e as armadilhas (spec 47 §18.2 e §23.4), que valem
 também para o monstro; e os desafios depois de uma taclagem (spec 47 §23.5).
 
-**Testes desta volta.** Em `crates/game-server/src/fight.rs`:
+**Testes desta volta.** Em `crates/game-server/src/fight/`:
 
 - um monstro ao lado do personagem, com chance que sempre tacla: não anda, sai `GA;104`, `GA;129` e `GA;102`, e o PM
   dele fica zero; no turno do Lapino (que tenta andar em todos os passos) há um só sorteio e um só pacote `GA;104`;

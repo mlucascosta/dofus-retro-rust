@@ -1,6 +1,6 @@
 # 43 — Efeitos de feitiço (S7)
 
-Regras descritas com palavras próprias; o código está em `crates/game-server/src/fight.rs` (`Fight::cast`, `apply_effect`), `spells.rs` e `formulas.rs`.
+Regras descritas com palavras próprias; o código está em `crates/game-server/src/fight/effects.rs` (`Fight::cast`, `apply_effect`), `spells.rs` e `formulas.rs`.
 **Estado: regras não provadas contra o servidor real rodando.**
 
 Os efeitos são aplicados na ordem em que estão no nível do feitiço (`feiticos.txt`), uma mensagem `GA` por mudança, como
@@ -362,12 +362,12 @@ rodada além da função de buff acima.
   O disparo do início de turno percorre a lista de ids de início de turno na ordem da lista e, para cada buff com esse
   id, aplica o efeito como direto (turnos em -1), com o lançador original como causador, pelo caminho de dano direto.
   - pendente: a lista de ids de início de turno ainda não foi localizada; só os ids, sem copiar a lista.
-  - pendente: `fight.rs` precisa de um ponto onde o início de turno aplique os buffs da lista (depois de PA e PM definidos, perto de `next_turn`).
+  - pendente: `fight/` precisa de um ponto onde o início de turno aplique os buffs da lista (depois de PA e PM definidos, perto de `next_turn`).
 - **GIE (volta 7), não feito**: pendente: o pacote GIE dos buffs de feitiço, a ser escrito.
 - **Invocações 180 e 181 (volta 8), parte a e b feitas (grupo 4g); mensagem e 180/181 não feitas**: o lutador criado no meio da luta é trabalho grande (um tipo novo na
   luta, turno e morte próprios, saída com o invocador); não começado nesta rodada.
 - **Para a próxima rodada (25/11, fim da tarde)**: (1) mensagem `GM|+` da invocação e nova ordem de turnos, ligada a
-  `Fight::summon` (ver `session.rs` e `retro-protocol/src/map.rs`, `ActorChange`); (2) efeitos 181 e 180 (a leitura
+  `Fight::summon` (ver `session/` e `retro-protocol/src/map.rs`, `ActorChange`); (2) efeitos 181 e 180 (a leitura
   do 181 foi feita depois, no grupo 4i; o 180 segue em R7-B2); (3) a morte
   das invocações foi feita como regra nossa, sem ler a morte de lutador do jogo: conferir.
 - **IA dos monstros (volta 9), não feita**: pendente: depende de ler a IA dos monstros inteira; não começado.
@@ -383,16 +383,16 @@ rodada além da função de buff acima.
   o `monster_turn` atual já tem o alcance e o feitiço de dano do grau.
 - **Pontos a conferir**: o formato da linha de ator de invocação (ver grupo 4h) contra o cliente; se a `GA;181`
   precisa de `GM|` antes; a cópia de `monsters.sheets()` por luta (custo) deve virar `Arc` se pesar.
-- **Ponto de partida**: `Fight::summon_effect` e `Fight::summon_messages` em `crates/game-server/src/fight.rs`.
+- **Ponto de partida**: `Fight::summon_effect` e `Fight::summon_messages` em `crates/game-server/src/fight/summons.rs`.
 
 ## Testes
 
 - `formulas::tests`: cura pela fórmula de feitiço (`heal_rides_on_intelligence_and_adds_half_the_heals`) e elemento
   do roubo igual ao do dano na mesma ordem (`steal_effects_keep_the_element_of_the_damage_in_the_same_order`).
 - `retro-protocol` (`fight.rs`): `GA;108`, `GA;101`/`111`/`127`/`128` e `GA;308`/`309` ida e volta (`life_heal_and_ap_actions_round_trip...`); `GA;108` sem sinal.
-- Grupo 2 (`fight.rs`): `an_ap_steal_moves...`, `a_target_with_no_ap_loses_none...`, `an_mp_steal_moves...`, `an_ap_removal_takes_points...`; as provas de conservação (o que o alvo perde é o que o lançador ganha) não dependem do sorteio.
-- Grupo 3 (`fight.rs`): `a_push_moves_the_target_one_cell_away_from_the_caster`, `a_push_into_a_fighter_or_a_wall...`, `a_pull_moves_the_target_one_cell_towards_the_caster`, `a_teleport_moves_the_caster...`; protocolo `GA;4` e `GA;5` ida e volta.
-- `game-server` (`fight.rs`), pela `Fight::cast`:
+- Grupo 2 (`fight/`): `an_ap_steal_moves...`, `a_target_with_no_ap_loses_none...`, `an_mp_steal_moves...`, `an_ap_removal_takes_points...`; as provas de conservação (o que o alvo perde é o que o lançador ganha) não dependem do sorteio.
+- Grupo 3 (`fight/`): `a_push_moves_the_target_one_cell_away_from_the_caster`, `a_push_into_a_fighter_or_a_wall...`, `a_pull_moves_the_target_one_cell_towards_the_caster`, `a_teleport_moves_the_caster...`; protocolo `GA;4` e `GA;5` ida e volta.
+- `game-server` (`fight/effects.rs`), pela `Fight::cast`:
   - `a_life_steal_takes_the_damage_and_gives_the_caster_half_of_it`;
   - `a_life_steal_is_cut_at_the_life_the_target_had_and_heals_no_more_than_the_missing_life`;
   - `a_heal_gives_an_ally_or_the_character_life_up_to_its_maximum`;
@@ -444,7 +444,7 @@ Regra do jogo. Para o efeito de número `num` (na ordem do nível):
 - a lista de cada efeito é aplicada na ordem dos lutadores da luta; lista vazia, nada. Cada alvo recebe a semente do
   lançamento, e os seguintes uma semente deslocada pelo seu número (o primeiro fica igual ao de antes).
 
-Mudanças no código (`fight.rs`):
+Mudanças no código (`fight/`):
 
 - `Fight::cast`: a célula precisa existir no mapa e estar no alcance; não precisa haver lutador nela. Saíram as recusas
   "a magia de dano só vai num inimigo", "a cura só vai num aliado", "magia de benefício só num vivo", "cura com dano", "teletransporte
@@ -456,7 +456,7 @@ Mudanças no código (`fight.rs`):
 - a IA do monstro (`cast_without_moving`) escolhe a mesma magia e a mesma célula de antes (o inimigo mais perto) e
   aplica a magia pela mesma regra; a escolha da IA continua nossa até o jogo ser conferido.
 
-Testes em `fight.rs`:
+Testes em `fight/`:
 - `a_damage_and_a_heal_in_one_cast_hit_the_enemy_and_heal_the_caster` (dano com alvo 1 e cura com alvo 32 num lançamento);
 - `an_area_effect_hits_every_enemy_of_its_zone` (duas vítimas na área);
 - `target_zero_hits_an_ally_standing_in_the_area` (alvo 0 atinge a invocação aliada e o inimigo na área);
@@ -504,7 +504,7 @@ Regras desta volta:
 - consultas (usadas pela checagem da volta 3 e pela IA da volta 4): quantos registros de um feitiço tem o lançador
   (`per_turn`), quantos desses são no mesmo alvo (`per_target`), e se algum ainda tem espera acima de 0 (`cooldown`).
 
-Mudanças no código (`fight.rs`): campo `launched` em `Fighter` (lista de `Launch`), gravação em `Fight::cast`, contagem
+Mudanças no código (`fight/effects.rs`): campo `launched` em `Fighter` (lista de `Launch`), gravação em `Fight::cast`, contagem
 em `end_turn_buffs`, consultas `Fight::launches`, `Fight::on_cooldown`.
 
 Testes: um lançamento grava o alvo e a espera; a espera 2 bloqueia o próximo turno e sai no fim dele; espera 0 sai no fim
@@ -538,7 +538,7 @@ Pendência: o feitiço 67 usa a direção "do alvo" a partir do lançador. Só h
 (`sight::straight_direction`); sem linha reta, esta volta não faz a checagem de 67 e a regra da direção fica pendente
 (não conferida contra o jogo).
 
-Mudanças (`fight.rs`): `Fight::cast` passa a fazer estas checagens e a gravar o registro (volta 2) depois do PA. Antes,
+Mudanças (`fight/effects.rs`): `Fight::cast` passa a fazer estas checagens e a gravar o registro (volta 2) depois do PA. Antes,
 as recusas eram todas silenciosas e a de alcance não tinha a regra do máximo com o efeito 117. Recusas que o jogo
 não tem saem (a regra de "um feitiço de dano só num inimigo" já tinha saído na volta 3 de 25/11).
 
@@ -773,7 +773,7 @@ Regra lida no efeito 181. O jogo não tem ramo de crítico dentro do efeito: o c
 - Nosso lado: a `Fight::cast` de personagem já troca o nível pelo nível crítico (`critical_level`) e passa pela
   `apply_spell` e por `summon_effect`. Falta só um teste que prove que o 181 crítico invoca e o normal não invoca,
   e que a invocação crítica aparece depois do `GA;300`/`GA;301`.
-- Teste a acrescentar (`fight.rs`): `a_critical_summon_spell_summons_only_on_a_critical_through_effect_181`.
+- Teste a acrescentar (`fight/`): `a_critical_summon_spell_summons_only_on_a_critical_through_effect_181`.
 
 ## Pendências desta rodada (R7-B)
 
@@ -810,7 +810,7 @@ Conferido no nosso lado, sem porte:
   (`FightEnd`). Não há escritor de linha de ator de personagem em luta.
 - `crates/retro-protocol/src/server.rs` tem `ActorChange::write` (`GM|+`, `GM|-`) para o mapa, em `presence.rs`. Esse
   formato é o do mapa, não o da linha de um lutador personagem do jogo, e não serve de atalho.
-- `Fight::summon_messages` (`fight.rs`, perto da linha 688) escreve a linha `+` só para monstro.
+- `Fight::summon_messages` (`fight/summons.rs`, perto da linha 688) escreve a linha `+` só para monstro.
 - Logo, a invocação 180 de personagem depende antes de uma linha de ator de personagem em luta, ainda não existe. Não
   portado nesta rodada: a regra de criar o clone com a ficha do personagem não pode ser testada sem ela.
 
@@ -842,10 +842,10 @@ Regra do jogo para a linha de ator de personagem (só leitura):
 - O clone do personagem (efeito 180) usa as mesmas partes do personagem, delegadas ao invocador, com o tipo 10.
 
 Nosso lado (conferido, sem porte):
-- `crates/game-server/src/fight.rs`: a entrada de um personagem manda só `GJK` (`Fight::join`) e `GP`
+- `crates/game-server/src/fight/`: a entrada de um personagem manda só `GJK` (`Fight::join`) e `GP`
   (`Fight::places`); nenhuma linha de ator de personagem é enviada em luta. Só a invocação de monstro tem a linha `+`
   (`summon_messages`, `GA;181`).
-- `Hero` (`fight.rs`, perto da linha 42) tem vida, PA, PM, prospecção e características; não tem classe, aparência,
+- `Hero` (`fight/`, perto da linha 42) tem vida, PA, PM, prospecção e características; não tem classe, aparência,
   sexo, nível, alinhamento, grau, asas, desonra, cores nem o texto de equipamento. Sem isso a linha não sai completa.
 
 Feito nesta volta (só o codificador do pacote, em `crates/retro-protocol/src/fight.rs`):
@@ -893,7 +893,7 @@ Conferido contra o que já estava no nosso lado: nenhuma diferença no efeito 18
 bloqueio do clone, que não estava registrada.
 
 Nosso lado:
-- `Fight::summon` (`crates/game-server/src/fight.rs`) é o caminho das invocações de monstro (181, lutador de invocação), com
+- `Fight::summon` (`crates/game-server/src/fight/summons.rs`) é o caminho das invocações de monstro (181, lutador de invocação), com
   o limite do `summon_limit`. O clone do personagem usa outro caminho: `Fight::clone_hero`, que não confere o limite e não
   entra na contagem do 181 (o campo `clone` marca o lutador; a contagem de `summon_effect` o deixa de fora).
 - O clone tem a vida máxima do lançador, o PA e o PM máximos do lançador, as características do lançador (cópia) e nenhum
@@ -950,7 +950,7 @@ Regra do jogo, só leitura:
   Ou seja: a lista sai no início da luta e em cada entrada.
 
 Nosso lado:
-- O início (`session.rs`, `start_fight`, com `Fight::new`) manda `GJK`, `GP` e `GIC`; a entrada (`join_fight`) manda o
+- O início (`session/combat.rs`, `start_fight`, com `Fight::new`) manda `GJK`, `GP` e `GIC`; a entrada (`join_fight`) manda o
   mesmo. Nenhuma das duas manda a lista de linhas `+`. Só a invocação (`GA;181`) manda a linha de um lutador.
 
 Decisão desta volta (porte):
@@ -976,7 +976,7 @@ a linha `+` do clone sem `GM|`; depois manda `GA;999` com a `GTL`. A linha do cl
 do invocador, R7-J2), com a célula, o id e a equipe do clone, e a vida cheia (`fullPdv`).
 
 Nosso lado:
-- `Fight::clone_hero` (`crates/game-server/src/fight.rs`) cria o clone sem mensagem. Agora guarda a linha do lançador
+- `Fight::clone_hero` (`crates/game-server/src/fight/summons.rs`) cria o clone sem mensagem. Agora guarda a linha do lançador
   também para o clone (`hero_lines`), para que a lista de lutadores (R8-O2) e a mensagem usem a mesma linha.
 - `Fight::clone_messages(caster, id)` monta `GA;180;<lançador>;<linha +>` e `GA;999;<lançador>;GTL|...` com a ordem de
   turnos nova, como `summon_messages` faz para a invocação. Vazio quando `id` não é um clone da luta.
@@ -1039,7 +1039,7 @@ Pendências desta seção:
 
 Pendente nesta rodada: a volta não foi iniciada por falta de tempo no limite de horário. A ordem de `GJK`, `GP`, `GM`
 e `GIC` no construtor do jogo ainda não foi conferida; nosso `start_fight` e `join_fight` (em
-`session.rs`) seguem a ordem atual até a próxima volta.
+`session/`) seguem a ordem atual até a próxima volta.
 
 ## R8-X1 — Efeitos 606 a 611: colocação do buff e disparo ao receber dano (área x, volta 1)
 
@@ -1220,7 +1220,7 @@ Os alvos dos feitiços 525, 546, 547 e 548 são o próprio lançador (como os 18
 6. Pesquisa da comunidade: a busca de descrições de invisibilidade em combate Retro não trouxe a regra (as páginas
    achadas são de outros jogos ou de estados novos). Seguimos só o código de referência.
 
-**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):** ver a seção 20 da spec 47 e os testes listados lá.
+**Testes desta volta (luta, em `crates/game-server/src/fight/`):** ver a seção 20 da spec 47 e os testes listados lá.
 
 ## R12 — Efeitos 50 (carregar) e 51 (jogar): alvo e pacotes (volta CA1)
 

@@ -20,7 +20,18 @@ pub struct Model {
     /// Equipment positions the type can take (see `retro_protocol::inventory::slot`).
     pub positions: Vec<u8>,
     pub effects: String,
+    /// Number of the item set the model belongs to (0: none); from the rules file.
+    pub set: u32,
+    /// A two-handed weapon (it does not go with a shield); from the rules file.
+    pub two_handed: bool,
+    /// The condition text of wearing it (spec 48 §3); empty: none; from the rules file.
+    pub conditions: String,
 }
+
+/// The type number of the dofus: one of each can be worn.
+pub const DOFUS_TYPE: u32 = 23;
+/// The type number of the shield.
+pub const SHIELD_TYPE: u32 = 82;
 
 /// The item models by number.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -55,21 +66,58 @@ impl ItemTable {
                 price: num(f[4], "price")?,
                 positions,
                 effects: f[6].to_owned(),
+                set: 0,
+                two_handed: false,
+                conditions: String::new(),
             };
             models.insert(num(f[0], "model")?, model);
         }
         Ok(ItemTable(models))
     }
 
-    /// The table of the file, or an empty one without a path (then no item model is known).
+    /// The table of the file (and the rules file beside it, when there is one), or an empty one without a path (then no item model is known).
     pub fn load(path: Option<&Path>) -> Result<Self, String> {
         match path {
             None => Ok(ItemTable::default()),
             Some(path) => {
                 let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                ItemTable::parse(&text)
+                let table = ItemTable::parse(&text)?;
+                // the rules file sits next to the table; without it no model has set, two hands or conditions
+                let rules = path.with_file_name("itens-regras.txt");
+                match std::fs::read_to_string(&rules) {
+                    Ok(rules) => table.with_rules(&rules),
+                    Err(_) => Ok(table),
+                }
             }
         }
+    }
+
+    /// Adds the rules file (`itens-regras.txt`, spec 48 §5): `model:set:two-handed:conditions`, one line per model.
+    /// A line of a model that is not in the table is skipped.
+    pub fn with_rules(mut self, text: &str) -> Result<Self, String> {
+        for (n, line) in text.lines().enumerate() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let bad = |what: &str| format!("itens-regras.txt line {}: {what}", n + 1);
+            let f: Vec<&str> = line.splitn(4, ':').collect();
+            if f.len() != 4 {
+                return Err(bad("four fields expected"));
+            }
+            let model: u32 = f[0].parse().map_err(|_| bad("model is not a number"))?;
+            let set: u32 = f[1].parse().map_err(|_| bad("set is not a number"))?;
+            let two_handed = match f[2] {
+                "0" => false,
+                "1" => true,
+                _ => return Err(bad("two-handed is 0 or 1")),
+            };
+            if let Some(m) = self.0.get_mut(&model) {
+                m.set = set;
+                m.two_handed = two_handed;
+                m.conditions = f[3].to_owned();
+            }
+        }
+        Ok(self)
     }
 
     pub fn get(&self, model: u32) -> Option<&Model> {
@@ -201,6 +249,20 @@ mod tests {
         assert_eq!(sword.effects, "70#2#0#0#0+1");
         assert!(t.get(9003).unwrap().positions.is_empty());
         assert_eq!(t.get(9004).unwrap().positions, vec![2, 4]);
+    }
+
+    #[test]
+    fn the_rules_file_adds_set_two_hands_and_conditions() {
+        let t = ItemTable::parse(SYNTHETIC)
+            .unwrap()
+            .with_rules("# comment\n9002:5:1:PL>2&CS>10\n9001:0:0:\n7777:1:0:x\n")
+            .unwrap();
+        let sword = t.get(9002).unwrap();
+        assert_eq!((sword.set, sword.two_handed, sword.conditions.as_str()), (5, true, "PL>2&CS>10"));
+        assert_eq!(t.get(9001).unwrap().conditions, "");
+        assert!(t.get(7777).is_none(), "a model outside the table is skipped");
+        assert!(ItemTable::default().with_rules("9002:5:2:x").is_err());
+        assert!(ItemTable::default().with_rules("9002:5").is_err());
     }
 
     #[test]

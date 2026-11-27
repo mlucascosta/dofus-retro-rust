@@ -27,7 +27,7 @@ pub const HEAL_EFFECT: u32 = 108;
 
 /// The spell 67: its sight is the one from the caster's neighbour cell in the direction of the target (spec 44 §62).
 pub const SPELL_OF_THE_NEIGHBOUR_SIGHT: u32 = 67;
-/// AP removal from an enemy (101), AP steal (84) and MP steal (77): the points the dodges do not keep (see fight.rs).
+/// AP removal from an enemy (101), AP steal (84) and MP steal (77): the points the dodges do not keep (see fight/).
 pub const AP_REMOVAL: u32 = 101;
 pub const AP_STEAL: u32 = 84;
 pub const MP_STEAL: u32 = 77;

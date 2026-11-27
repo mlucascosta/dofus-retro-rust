@@ -1,0 +1,527 @@
+//! Fights seen from the connection: meeting a group, placement, turns, joining and the end of a fight.
+
+use super::*;
+
+/// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
+/// fight or gone.
+pub(super) fn visible_groups(world: &World, map: u32) -> Vec<Group> {
+    (0..world.monsters.count(map))
+        .filter(|k| !world.presence.group_hidden(map, group_id(*k)))
+        .filter_map(|k| {
+            let generation = world.presence.group_generation(map, group_id(k));
+            world.monsters.group(map, k, generation, world.maps, world.npcs)
+        })
+        .collect()
+}
+
+/// The clock of the fights, at `now_ms` (spec 41 §7 and §11): the turn of a fighter whose player is away counts one off when
+/// it starts; when the count is at zero the fighter leaves the fight, and when its time is up its turn passes by itself.
+/// The messages go to the characters of each fight, and a fight that ends this way gets its end (spec 41 §13).
+pub fn away_ticks(now_ms: u64, world: &mut World) {
+    for id in world.fights.ids() {
+        let Some(fight) = world.fights.get_mut(id) else {
+            continue;
+        };
+        let tick = fight.away_clock(now_ms);
+        let mut messages = tick.messages;
+        if tick.gone || tick.due {
+            if let Some(grid) = world.maps.grid(fight.map) {
+                if tick.gone {
+                    messages.extend(fight.leave_away(&grid, &world.spells.table));
+                } else {
+                    messages.extend(fight.pass_away(&grid, &world.spells.table));
+                }
+            }
+        }
+        for &hero in &fight.heroes {
+            for message in &messages {
+                world.presence.send_to_character(hero, message.clone());
+            }
+        }
+        end_without_action(world, id);
+    }
+}
+
+/// The clock of the fights for the characters who are connected, at `now_ms` (spec 41 §18 and §19): it marks the turn of
+/// the fighter who plays, starts a fight whose placement time is up, and passes a turn whose time is up. The messages go
+/// to the characters of the fight; a fight that ends this way gets its end (spec 41 §13). Runs after `away_ticks`.
+pub fn connected_ticks(now_ms: u64, world: &mut World) {
+    for id in world.fights.ids() {
+        let Some(fight) = world.fights.get_mut(id) else {
+            continue;
+        };
+        let messages = if fight.placement_over(now_ms) {
+            fight.start_on_time()
+        } else if fight.turn_over(now_ms) {
+            match world.maps.grid(fight.map) {
+                Some(grid) => fight.pass_on_time(&grid, &world.spells.table),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        // the turn that is now in play (a new one after a pass, or the first one) starts at `now_ms`
+        fight.mark_clock(now_ms);
+        for &hero in &fight.heroes {
+            for message in &messages {
+                world.presence.send_to_character(hero, message.clone());
+            }
+        }
+        end_without_action(world, id);
+    }
+}
+
+/// The end of `fight`, already out of the registry (spec 41 §4n to §4r, §13): every character of it gets its share of the
+/// win (experience, kamas, its drops), its level-ups and its entry of `GE` (the same message for all, its header names the
+/// one it is for), and the map it goes back to. A won fight takes its group off the map until it respawns; a lost one
+/// puts the same group back. Returns the packets of each character, the characters of the fight in order. Sending them
+/// (and leaving the fight) is up to the caller.
+pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
+    let level_of = |world: &World, hero: i64| world.characters.get(CharacterId(hero)).map_or(1, |c| c.level);
+    let winners: Vec<(i64, u32)> = fight.heroes.iter().map(|&h| (h, level_of(world, h))).collect();
+    let gains = fight.gains(&winners);
+    let mut endings = Vec::new();
+    let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
+    let lost = fight.outcome() == Some(1);
+    // the losers with energy left go back to their save point (spec 41 §22)
+    let mut returns: HashMap<i64, (u32, i32)> = HashMap::new();
+    // the characters the loss kills by energy (spec 41 §23)
+    let mut deaths: Vec<i64> = Vec::new();
+    for (&hero, gain) in fight.heroes.iter().zip(gains) {
+        let me = CharacterId(hero);
+        // a lost fight takes energy from each character of it, and so does the character who left it dead (spec 41 §15);
+        // a loser who keeps some energy is left with one point of life
+        let mut loss_message = None;
+        let mut life_left = None;
+        if lost || fight.has_left(hero) {
+            let loss = energy::loss(level_of(world, hero));
+            let before = world.characters.get(me).map_or(energy::MAX_ENERGY, |c| c.energy);
+            let left = energy::after_loss(before, loss);
+            world.characters.set_energy(me, left);
+            loss_message = Some(ServerMessage::Info { code: "034".to_owned(), params: Some(loss.to_string()) });
+            if left > 0 {
+                life_left = Some(1);
+            }
+            if left == energy::DEAD {
+                deaths.push(hero);
+            }
+            if lost && left > 0 {
+                let start = world.start;
+                if let Some(place) = world.characters.save_point_or(me, start).filter(|p| world.maps.get(p.0).is_some())
+                {
+                    returns.insert(hero, place);
+                }
+            }
+        }
+        // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
+        let mut won = Vec::new();
+        if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
+            for (model, quantity) in fight.items_for(hero) {
+                let Some(effects) = world.items.get(model).map(|m| m.effects.clone()) else {
+                    continue;
+                };
+                world.inventories.add(&owner, model, quantity, &effects);
+                won.push((model, quantity));
+            }
+        }
+        let life = life_left.unwrap_or_else(|| fight.hero_life(hero).max(1));
+        let progress = world.characters.progress(me, life, gain.xp, gain.kamas, world.levels);
+        // the entry shows the experience bar after the gain, at the level the character has now
+        let who = world.characters.get(me).map_or_else(
+            || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
+            |c| {
+                let xp = c.xp.unwrap_or_else(|| world.levels.floor_xp(c.level));
+                Who {
+                    name: c.name.clone(),
+                    figure: figure(c).0,
+                    level: c.level,
+                    xp_min: world.levels.floor_xp(c.level),
+                    xp,
+                    xp_max: world.levels.floor_xp(c.level + 1).max(xp),
+                }
+            },
+        );
+        let mut own = Vec::new();
+        if let Some((before, after_level)) = progress {
+            own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
+            if let Some(c) = world.characters.get(me) {
+                own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            }
+        }
+        after.push((hero, loss_message, own));
+        endings.push(Ending { hero, gain, who, items: won });
+    }
+    if endings.iter().any(|e| !e.items.is_empty()) {
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: {message}");
+        }
+    }
+    if let Some(group) = fight.group {
+        let map = fight.map;
+        if fight.outcome() == Some(0) {
+            let generation = world.presence.group_generation(map, group);
+            // A fixed group with no time never comes back: its wait ends after the end of time (spec 41 §21).
+            let delay = world.monsters.respawn_wait(map, group, generation).unwrap_or(u64::MAX - world.now);
+            world.presence.group_won(map, group, world.now, delay);
+        } else if let Some(back) = world.monsters.group(
+            map,
+            (GROUP_ID - group) as usize,
+            world.presence.group_generation(map, group),
+            world.maps,
+            world.npcs,
+        ) {
+            world.presence.group_lost(map, group, back.actor);
+        }
+    }
+    // every character goes back to its cell of the map (the place is kept in memory and in the file)
+    let map = fight.map;
+    {
+        let mut places = world.places.lock().unwrap_or_else(|p| p.into_inner());
+        for &hero in &fight.heroes {
+            let place = returns.get(&hero).copied().unwrap_or((map, fight.cell_of(hero)));
+            places.insert(CharacterId(hero), place);
+        }
+    }
+    // a loser that goes back leaves the map of the fight: the others there are told, and it enters the other map
+    for &hero in returns.keys() {
+        world.presence.leave_fighter(hero);
+    }
+    if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+        eprintln!("game-server: the character file was not written: {error}");
+    }
+    let mut out = Vec::new();
+    for (hero, loss_message, own) in after {
+        // the map of the packets: the save point of a loser that goes back, else the map of the fight
+        let arrival = returns.get(&hero).map_or(map, |place| place.0);
+        let map_data = world.maps.get(arrival).map(|entry| ServerMessage::MapData {
+            map: MapId(arrival),
+            data: MapDate(entry.date.clone()),
+            key: MapKey(entry.key.clone()),
+        });
+        let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
+        theirs.push(fight.end_for(hero, &endings));
+        if deaths.contains(&hero) {
+            theirs.extend(death_messages(world, hero, map, fight.cell_of(hero)));
+        }
+        theirs.extend(own);
+        theirs.extend(map_data.clone());
+        out.push((hero, theirs));
+    }
+    out
+}
+
+/// The fight `id` is over after a move that no character asked for (a disconnect, the clock; spec 41 §13): it leaves the
+/// registry, and each character of it that is connected gets its end, as after an action. Nothing while it goes on.
+pub(super) fn end_without_action(world: &mut World, id: FightId) {
+    if !world.fights.get(id).is_some_and(|f| f.outcome().is_some()) {
+        return;
+    }
+    let Some(fight) = world.fights.remove(id) else {
+        return;
+    };
+    for (hero, messages) in conclude(world, fight) {
+        for message in messages {
+            world.presence.send_to_character(hero, message);
+        }
+        world.presence.leave_fight(hero);
+    }
+}
+
+/// Groups whose respawn time came (by `now`): they come back in their next composition, and the players on their map
+/// are told (`GM|+`). Returns them (map, group id). Called by the server's clock.
+pub fn respawn_groups(
+    now: u64,
+    monsters: &Monsters,
+    maps: &MapIndex,
+    npcs: &Npcs,
+    presence: &mut Presence,
+) -> Vec<(u32, i64)> {
+    let due = presence.respawn_due(now);
+    for &(map, group) in &due {
+        let generation = presence.group_generation(map, group);
+        if let Some(g) = monsters.group(map, (GROUP_ID - group) as usize, generation, maps, npcs) {
+            presence.announce_group(map, g.actor);
+        }
+    }
+    due
+}
+
+/// The ready marks a change took back, one message per side that was ready (`EK0<character>`), to both sides.
+pub(super) fn unready_messages(ready: &[bool], players: &[Player; 2]) -> Vec<ServerMessage> {
+    ready
+        .iter()
+        .zip(players.iter())
+        .filter(|(was, _)| **was)
+        .map(|(_, p)| ServerMessage::TradeReady { ready: false, player: p.character.0 })
+        .collect()
+}
+
+/// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
+/// most, its AP, MP and prospection with what the worn objects give.
+pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
+    let level = i64::from(c.level.max(1));
+    // Vitality adds to the life at most, as the game does (its fighter: base life plus the vitality stat).
+    let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1];
+    let ap = base_ap(c) + worn.ap;
+    let life = c.life.unwrap_or(max_life).min(max_life);
+    Hero {
+        life,
+        max_life,
+        ap,
+        mp: START_MP + worn.mp,
+        prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
+        stats: worn.stats.clone(),
+        line: fighter_line(c, worn, level, life),
+    }
+}
+
+/// The character's fighter line for a fight (spec 43 R8-O1). The record keeps neither
+/// the alignment, the grade, the wings, the dishonour nor the equipment text, so those are written as `0`, no wings,
+/// no dishonour and an empty text; the characteristics are only what the worn objects give (the base is not kept).
+pub(super) fn fighter_line(c: &Character, worn: &Bonus, level: i64, life: i64) -> HeroLine {
+    let effects = [111, 128, 214, 210, 213, 211, 212, 160, 161];
+    HeroLine {
+        cell: 0,
+        id: 0,
+        name: c.name.clone(),
+        class: i32::from(c.breed.0),
+        figure: figure(c).0 as i32,
+        size: 100,
+        sex: i32::from(c.gender),
+        level: level as i32,
+        alignment: 0,
+        grade: 0,
+        show_wings: false,
+        dishonoured: false,
+        colors: c.colors.map(|color| color.0),
+        stuff: String::new(),
+        life,
+        stats: effects.map(|effect| worn.stats.get(effect)),
+        team: 0,
+        mount: None,
+    }
+}
+
+/// AP of a turn without objects: 6, and 7 from level 100.
+pub(super) fn base_ap(c: &Character) -> i64 {
+    START_AP + i64::from(c.level.max(1) >= 100)
+}
+
+impl Session {
+    /// The walk ended on the cell of a monster group of the map or next to it: the fight starts with that group. The
+    /// character leaves the map (the others there are told `GM|-`), the group leaves it too, and the answer is the join
+    /// (`GJK`), the placement cells (`GP`) and the fighters' cells (`GIC`). Nothing when no group on the map is next to
+    /// the walk, or the character has no fight to start.
+    pub(super) fn meet_group(&mut self, id: CharacterId, map: u32, end: i32, world: &mut World) -> Reply {
+        let nothing = Reply::default();
+        let Some(grid) = self.grid.as_ref() else {
+            return nothing;
+        };
+        let groups = visible_groups(world, map);
+        let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
+        let next_to = |g: &Group| end == g.cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == g.cell);
+        let Some(group) = groups.iter().find(|g| next_to(g)) else {
+            return nothing;
+        };
+        let blocked = |c: i32| {
+            cells.contains(&c)
+                || world.maps.exit(map, c).is_some()
+                || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
+        };
+        let candidates = fight::placement_cells(grid, blocked);
+        let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories))) else {
+            return Reply::default();
+        };
+        let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates)
+            .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+        else {
+            return nothing;
+        };
+        fight.start_placement(world.clock_ms);
+        let messages = vec![
+            ServerMessage::MapActors(vec![ActorChange::Leave(group.id)]),
+            fight.join(),
+            fight.places(),
+            fight.gm_packet(),
+            fight.positions(),
+        ];
+        let conn = self.link;
+        if let Some(conn) = conn {
+            world.presence.leave(conn);
+        }
+        world.presence.take_group(conn, map, group.id);
+        fight.map = map;
+        fight.group = Some(group.id);
+        let fight_id = world.fights.create(fight);
+        self.fight = Some(fight_id);
+        if let Some(conn) = conn {
+            world.presence.join_fight(conn, id.0);
+        }
+        Reply { messages, close: false }
+    }
+
+    /// `Gp<cell>`: the character picks its placement cell in its team (refused silently otherwise).
+    pub(super) fn place_fighter(&mut self, cell: CellId, world: &mut World) -> Reply {
+        let hero = self.hero();
+        let messages: Vec<ServerMessage> = self
+            .fight
+            .and_then(|id| world.fights.get_mut(id))
+            .and_then(|f| f.place(hero, i32::from(cell.0)))
+            .into_iter()
+            .collect();
+        self.tell_others(&messages, world);
+        Reply { messages, close: false }
+    }
+
+    /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
+    pub(super) fn ready(&mut self, ready: bool, world: &mut World) -> Reply {
+        let hero = self.hero();
+        let messages =
+            self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
+        self.tell_others(&messages, world);
+        self.mark_turn(world);
+        Reply { messages, close: false }
+    }
+
+    /// `GA300<spell>;<cell>` in a fight: the spell on a monster of the cell (see `Fight::cast`). Nothing outside a fight.
+    pub(super) fn cast(&mut self, spell: u32, cell: CellId, world: &mut World) -> Reply {
+        if self.turn_expired(world) {
+            return self.pass_turn(world);
+        }
+        let known = self.selected.and_then(|id| world.characters.get(id)).map(|c| world.spells.classes.of(c.breed.0));
+        let known = known.map_or_else(Vec::new, <[_]>::to_vec);
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.cast(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known),
+            _ => return Reply::default(),
+        };
+        self.after_fight(messages, world)
+    }
+
+    /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
+    /// Marks at the present moment the turn that is in play in the fight of this session (spec 41 §18): the clock of the
+    /// fights starts counting from the action that began it.
+    pub(super) fn mark_turn(&self, world: &mut World) {
+        if let Some(fight) = self.fight.and_then(|id| world.fights.get_mut(id)) {
+            fight.mark_clock(world.clock_ms);
+        }
+    }
+
+    /// The turn of the character has run its time before this action: the turn ends in its place (spec 41 §18, item 3).
+    pub(super) fn turn_expired(&self, world: &World) -> bool {
+        let hero = self.hero();
+        self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.turn_expired(hero, world.clock_ms))
+    }
+
+    /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
+    pub(super) fn pass_turn(&mut self, world: &mut World) -> Reply {
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.pass(hero, grid, &world.spells.table),
+            _ => return Reply::default(),
+        };
+        self.after_fight(messages, world)
+    }
+
+    /// `GA903;<id>`: the character joins the fight of the character `target` during its placement (see
+    /// `fight::join_refusal`: another map, a fight already started, a full team; a dead target is refused too). The joiner
+    /// gets the join (`GJK`), the placement cells (`GP`) and the fighters' cells (`GIC`); the other characters of the fight
+    /// hear its cell, and its map hears it leave (`GM|-`). A refusal is `GA;0`, as for a refused walk (the game's
+    /// own refusal code is not checked yet).
+    pub(super) fn join_fight(&mut self, target: i64, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        let (Some(me), Some((map, _)), None) = (self.selected, self.place, self.fight) else {
+            return refused;
+        };
+        if self.trading(world) {
+            return refused;
+        }
+        let Some(fight_id) = world.fights.find_by_hero(target) else {
+            return refused;
+        };
+        let Some(c) = world.characters.get(me) else {
+            return refused;
+        };
+        let stats = hero_of(c, &worn_bonus(c, world.inventories));
+        let Some(fight) = world.fights.get_mut(fight_id) else {
+            return refused;
+        };
+        let refusal = fight::join_refusal(fight.started, fight.heroes.len(), fight.map == map);
+        if refusal.is_some() || !fight.is_alive(target) || fight.heroes.contains(&me.0) {
+            return refused;
+        }
+        let Some(cell) = fight.join_hero(me.0, stats) else {
+            return refused;
+        };
+        let gm = fight.gm_packet();
+        let messages = vec![fight.join(), fight.places(), gm.clone(), fight.positions()];
+        let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != me.0).collect();
+        for hero in others {
+            world.presence.send_to_character(hero, gm.clone());
+            world.presence.send_to_character(hero, ServerMessage::FightCells(vec![(me.0, CellId(cell as u16))]));
+        }
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+            world.presence.join_fight(conn, me.0);
+        }
+        self.fight = Some(fight_id);
+        Reply { messages, close: false }
+    }
+
+    /// The character of this session (the hero of its fight actions); -1 without one.
+    pub(super) fn hero(&self) -> i64 {
+        self.selected.map_or(-1, |c| c.0)
+    }
+
+    /// Sends the messages of an action of the fight of this session to the other characters in it (`ActionRefused` is
+    /// only for the one who acted). With one character in a fight there is no other one: nothing is sent.
+    pub(super) fn tell_others(&self, messages: &[ServerMessage], world: &World) {
+        let Some(fight) = self.fight.and_then(|id| world.fights.get(id)) else {
+            return;
+        };
+        let me = self.hero();
+        for &hero in fight.heroes.iter().filter(|&&h| h != me) {
+            for message in messages.iter().filter(|m| !matches!(m, ServerMessage::ActionRefused)) {
+                world.presence.send_to_character(hero, message.clone());
+            }
+        }
+    }
+
+    /// After an action of a fight: when a team has no fighter alive, the fight ends (see [`conclude`]). The others of the
+    /// fight hear it on their connections (see `Presence::send_to_character`), and the character of this session gets its
+    /// own packets in its answer; it goes back to its cell of the map.
+    pub(super) fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
+        self.tell_others(&messages, world);
+        self.mark_turn(world);
+        let finished = self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.outcome().is_some());
+        if !finished {
+            return Reply { messages, close: false };
+        }
+        let Some(fight_id) = self.fight.take() else {
+            return Reply { messages, close: false };
+        };
+        let Some(fight) = world.fights.remove(fight_id) else {
+            return Reply { messages, close: false };
+        };
+        let mine = self.selected.filter(|id| fight.heroes.contains(&id.0));
+        let me = self.hero();
+        for (hero, packets) in conclude(world, fight) {
+            if hero == me {
+                messages.extend(packets);
+            } else {
+                for message in packets {
+                    world.presence.send_to_character(hero, message);
+                }
+            }
+            world.presence.leave_fight(hero);
+        }
+        if let Some(id) = mine {
+            self.pending = None;
+            self.follow_table(id, world);
+        }
+        Reply { messages, close: false }
+    }
+}
+
+#[cfg(test)]
+mod tests;

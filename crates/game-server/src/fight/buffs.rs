@@ -1,0 +1,681 @@
+//! Buffs: the over-time and reacting buffs, the point steals, the stats and the buff clock of the turn.
+
+use super::*;
+
+/// Keeps the buffs of `f` that `keep` accepts (it may count their turns down). A vitality buff that goes takes its value off
+/// the life and the maximum life again, as the game reads them (is the raw life plus the buff).
+/// The states that dropped 950 buffs take off come back as (state, caster of the buff): the state goes with its buff
+/// (spec 47 §5). The caller sends their packets.
+pub(super) fn drop_buffs(f: &mut Fighter, mut keep: impl FnMut(&mut Buff) -> bool) -> Vec<(i64, i64)> {
+    let mut vitality = 0;
+    let mut lapsed = Vec::new();
+    f.buffs.retain_mut(|b| {
+        let kept = keep(b);
+        if !kept && b.effect == VITALITY_BUFF {
+            vitality += b.value;
+        }
+        if !kept {
+            if let Some(state) = b.state {
+                lapsed.push((state, b.caster));
+            }
+        }
+        kept
+    });
+    for (state, _) in &lapsed {
+        f.states.remove(state);
+    }
+    f.life -= vitality;
+    f.max_life -= vitality;
+    lapsed
+}
+
+/// The turns a `GIE` packet announces for a buff stored with `stored` turns (after the buff is
+/// stored: the game takes one turn off for a spell of the list 1, 4, 5, 6, 7, 14, 18, 20 cast on someone else,
+/// and then, unless the effect is 950 or the spell 446, for a spell 101, 114 or 170 one turn off when it is not 0, and
+/// for any other spell one turn off when the caster is the holder). Specification: `42-formulas.md`, R7-G1.
+pub(super) fn local_buff_turns(stored: i32, holder: i64, caster: i64, effect: u32, spell: u32) -> i32 {
+    let mut turns = stored;
+    if holder != caster && SHIELD_SPELLS.contains(&spell) {
+        turns -= 1;
+    }
+    if effect != 950 && spell != 446 {
+        if matches!(spell, 101 | 114 | 170) {
+            if turns != 0 {
+                turns -= 1;
+            }
+        } else if holder == caster {
+            turns -= 1;
+        }
+    }
+    turns
+}
+
+impl Fight {
+    /// Puts a damage, life steal or heal over time (`e.turns` > 0) on `target` as a buff of the effect, with the roll
+    /// of the cast as its value. Only its `GIE` packet is sent now (sent without a `GA`): the effect is
+    /// rolled again at the start of each turn of the holder ([`Fight::begin_turn_effects`]).
+    pub(super) fn put_over_time(
+        &mut self,
+        caster: i64,
+        target: i64,
+        e: &Effect,
+        roll: i64,
+        spell: u32,
+    ) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, e.id, roll, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.over_time = Some(e.clone());
+        }
+        // the game's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// Puts a reacting buff of the effects 606 to 609 or 611 on `target`: it holds the first value of the line as the
+    /// characteristic to add, and the line keeps its dice for [`Fight::on_hit_buffs`]. Only the `GIE` packet is sent
+    /// (sent without a `GA`).
+    pub(super) fn put_on_hit(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, e.id, e.min, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.on_hit = Some(e.clone());
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// Puts the reacting buff of the effect 79 or 788 on `target`, with the `GIE` packet only (the game's `addBuff`
+    /// without a `GA`). The effect 79 needs turns and holds -1, with `caster` as its caster; the effect 788 holds its
+    /// first value (the characteristic) and its own holder as caster. The line keeps its values for
+    /// [`Fight::on_hit_buffs`].
+    pub(super) fn put_reacting(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let (buff_caster, value) = match e.id {
+            79 if e.turns >= 1 => (caster, -1),
+            788 => (target, e.min),
+            _ => return Vec::new(),
+        };
+        let b = self.add_buff(target, buff_caster, e.id, value, e.turns, spell);
+        if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+            last.on_hit = Some(e.clone());
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// The reacting buffs of `target` when it takes damage from `caster` with the spell `spell`, in the game's order:
+    /// first the effects 79 (the damage multiplied, or turned into a heal by a chance), then the effect 788 (a
+    /// characteristic gained, see [`Fight::gain_punishment`]), then the effects 606 to 609 and 611. Takes the `raw`
+    /// damage (before the life is taken) and returns it as changed, with the messages. The 606 roll is taken with the
+    /// damage: its characteristic is added after the damage is worked out, as the game's hook does.
+    pub(super) fn on_hit_buffs(
+        &mut self,
+        caster: i64,
+        target: i64,
+        seed: u64,
+        n: u32,
+        spell: u32,
+        raw: i64,
+    ) -> (i64, Vec<ServerMessage>) {
+        let reacting: Vec<Buff> = self
+            .fighter_mut(target)
+            .map(|f| f.buffs.iter().filter(|b| b.on_hit.is_some()).cloned().collect())
+            .unwrap_or_default();
+        let mut raw = raw;
+        for (i, b) in reacting.iter().enumerate() {
+            let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 79) else { continue };
+            // the game's draw from 0 to 99: under the chance, the damage turns into a heal, capped at the life missing
+            let jet = (roll(seed, 0x0079_0000 + i as u64) % 100) as i64;
+            raw = if jet < line.third {
+                let heal = -(raw * line.max);
+                heal.max(-self.missing_life(target))
+            } else {
+                raw * line.min
+            };
+        }
+        let mut out = Vec::new();
+        // the effect 788 does not trigger for these spells (the game's list)
+        if !matches!(spell, 66 | 71 | 196 | 213 | 181 | 200) {
+            for b in &reacting {
+                let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 788) else { continue };
+                let factor = if self.is_character_side(caster) { 2 } else { 1 };
+                out.extend(self.gain_punishment(caster, target, b.value as u32, raw / factor, line.max, n));
+            }
+        }
+        for (i, b) in reacting.iter().enumerate() {
+            let Some(line) = b.on_hit.as_ref().filter(|l| matches!(l.id, 606..=609 | 611)) else { continue };
+            let jet = self.on_hit_jet(caster, target, line, roll(seed, 0x0606_0000 + i as u64));
+            let stat = b.value as u32;
+            let added = self.add_buff(target, caster, stat, jet, -1, b.spell);
+            // the game's flag for the characteristic: listed effects and listed spells are debuffable, 293 never
+            let debuffable = stat != 293 && (DEBUFF_SPELLS.contains(&b.spell) || matches!(stat, 125 | 114 | 606..=611));
+            if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+                last.debuffable = debuffable;
+            }
+            out.push(ServerMessage::FightBuff(gie_packet(&added, target, caster, b.spell, None)));
+            out.push(game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: jet, turns: -1 }));
+        }
+        (raw, out)
+    }
+
+    /// The effect 788 for one characteristic: the gain (the damage divided, `gain`) cut to the cap `max` less what the
+    /// fighter already has of it in this fight. Nothing when the cut gain is 0 (the game's `gain == 0`); a negative
+    /// gain, from a damage turned into a heal, is kept and subtracted (spec 42, R9-OURS). A gain of life (125) goes to
+    /// the life, capped at the maximum life (the game's `setPdv`), with `GA;110` carrying the whole gain; any other gain
+    /// is a buff of 5 turns with its `GA;7`.
+    pub(super) fn gain_punishment(
+        &mut self,
+        caster: i64,
+        target: i64,
+        stat: u32,
+        gain: i64,
+        max: i64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let old = self.punishment_of(target, stat);
+        let gain = gain.min(max - old);
+        if gain == 0 {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            match f.punishments.iter_mut().find(|(s, _)| *s == stat) {
+                Some(slot) => slot.1 = old + gain,
+                None => f.punishments.push((stat, old + gain)),
+            }
+        }
+        if stat == 125 {
+            if let Some(f) = self.fighter_mut(target) {
+                f.life = (f.life + gain).min(f.max_life);
+            }
+            return vec![game(
+                Some(n),
+                FightAction::Points { kind: 110, actor: caster, target, delta: gain, turns: None },
+            )];
+        }
+        // spell 0 stands for the game's -1 (no spell) on this buff
+        let added = self.add_buff(target, caster, stat, gain, 5, 0);
+        vec![
+            ServerMessage::FightBuff(gie_packet(&added, target, caster, 0, None)),
+            game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: gain, turns: 5 }),
+        ]
+    }
+
+    /// The life `id` is missing up to its maximum (0 when it has all or is not in the fight).
+    pub(super) fn missing_life(&self, id: i64) -> i64 {
+        self.fighters.iter().find(|f| f.id == id).map_or(0, |f| (f.max_life - f.life).max(0))
+    }
+
+    /// The total the effect 788 has given `id` in this fight (0 for none).
+    pub(super) fn punishment_of(&self, id: i64, stat: u32) -> i64 {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.punishments.iter().find(|(s, _)| *s == stat))
+            .map_or(0, |(_, total)| *total)
+    }
+
+    /// Whether `id` counts as a character's side for the effect 788's divisor: a character, or a summon of one.
+    pub(super) fn is_character_side(&self, id: i64) -> bool {
+        self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.team == 0 || f.summoner.is_some())
+    }
+
+    /// The roll of a reacting buff's dice: the maximum when `target` has the effect 782, the
+    /// minimum when `caster` has 781, otherwise a draw from `seed`; no dice gives 0.
+    pub(super) fn on_hit_jet(&self, caster: i64, target: i64, line: &Effect, seed: u64) -> i64 {
+        let has = |id: i64, effect: u32| {
+            self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.buffs.iter().any(|b| b.effect == effect))
+        };
+        let (low, high) = jet_bounds(line.dice);
+        if has(target, 782) {
+            high
+        } else if has(caster, 781) {
+            low
+        } else if line.dice.is_some() {
+            spells::draw(line.clone(), seed)
+        } else {
+            0
+        }
+    }
+
+    /// The over-time effects of fighter `id` at the start of its turn, in the order of [`OVER_TIME_EFFECTS`] and then of
+    /// its buffs. Each is applied once more as an immediate effect from its caster (the same path as a cast, so the armour
+    /// and the messages are the same). The loop stops when the holder dies, so a dead fighter does not play.
+    pub(super) fn begin_turn_effects(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
+        for effect in OVER_TIME_EFFECTS {
+            let held: Vec<Buff> = self
+                .fighters
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| f.buffs.iter().filter(|b| b.effect == effect && b.over_time.is_some()).cloned().collect())
+                .unwrap_or_default();
+            for b in held {
+                let Some(e) = b.over_time else { continue };
+                if !self.alive(id) {
+                    return;
+                }
+                let once = Effect { turns: 0, ..e };
+                let n = self.next_action();
+                let cell = self.cell_of(id);
+                let seed = (u64::from(b.spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+                out.extend(self.apply_effect(grid, b.caster, id, cell, &once, b.spell, seed, n));
+            }
+        }
+    }
+
+    /// Points of AP (or MP when `mp`) that `target` keeps against `value` points of a spell of `caster`: the game's
+    /// (`formulas::points_lost`), with our draws (a number from 0 to 100 for each point, from `seed`). The game
+    /// does not cap the loss at the points the target has left this turn.
+    pub(super) fn points_taken(&self, caster: i64, target: i64, value: i64, mp: bool, seed: u64) -> i64 {
+        let (Some(c), Some(t)) =
+            (self.fighters.iter().find(|f| f.id == caster), self.fighters.iter().find(|f| f.id == target))
+        else {
+            return 0;
+        };
+        // the chance reads the target's total points (base plus buffs), not the ones it has left this turn
+        let (dodge, max, total) = if mp {
+            (formulas::id::DODGE_MP, t.max_mp, t.max_mp + self.buff_points(target, true))
+        } else {
+            (formulas::id::DODGE_AP, t.max_ap, t.max_ap + self.buff_points(target, false))
+        };
+        // the game reads both dodges with its stat rules (wisdom and losses count): the caster's from its sheet
+        // without the fight buffs, the target's with them
+        let caster_dodge = c.stats.effect(dodge);
+        let target_dodge = self.total_stats(target).effect(dodge);
+        let mut index = 0;
+        formulas::points_lost(value, total, max, caster_dodge, target_dodge, || {
+            index += 1;
+            (roll(seed, index) % 101) as i64
+        })
+    }
+
+    /// Sets the AP (or MP) of the fighter `id` down by `amount` (never below 0).
+    pub(super) fn take_points(&mut self, id: i64, mp: bool, amount: i64) {
+        if let Some(f) = self.fighter_mut(id) {
+            if mp {
+                f.mp = (f.mp - amount).max(0);
+            } else {
+                f.ap = (f.ap - amount).max(0);
+            }
+        }
+    }
+
+    /// Gives `amount` AP (or MP when `mp`) to the fighter `id`.
+    pub(super) fn give_points(&mut self, id: i64, mp: bool, amount: i64) {
+        if let Some(f) = self.fighter_mut(id) {
+            if mp {
+                f.mp += amount;
+            } else {
+                f.ap += amount;
+            }
+        }
+    }
+
+    /// AP removal (101) and MP removal (127) of a spell (`_127`): the target loses the
+    /// points the draw gives that its dodge does not keep, as a buff of `turns` turns (`Fight::add_buff`, no message when
+    /// put). The dodged points are `GA;308` (AP) or `GA;309` (MP) from the caster. The loss is announced with `GA;101` or
+    /// `GA;127` as the target's own action: always for AP, and for MP only when the buff lasts one turn or less (the
+    /// game's condition). The game takes the points off at once only for the AP of the fighter whose turn it is
+    /// The MP of 127 is not taken off at once, and the loss is read from the buff at the start of the
+    /// next turn (`Fight::buff_points`).
+    // Eight inputs, as `apply_effect` takes them: the buff needs the caster, the target, the draw, its seed, its spell,
+    // its turns and the message number; a struct would only move them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn remove_points(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        seed: u64,
+        n: u32,
+        mp: bool,
+        turns: i32,
+        spell: u32,
+    ) -> Vec<ServerMessage> {
+        let lost = self.points_taken(caster, target, value, mp, seed);
+        let mut out = Vec::new();
+        if value > lost {
+            let dodged_kind = if mp { 309 } else { 308 };
+            out.push(game(
+                Some(n),
+                FightAction::Dodged { kind: dodged_kind, actor: caster, target, points: value - lost },
+            ));
+        }
+        if lost > 0 {
+            let kind = if mp { 127 } else { 101 };
+            self.add_buff(target, caster, kind, lost, turns, spell);
+            if !mp || turns <= 1 {
+                out.push(game(
+                    Some(n),
+                    FightAction::Points { kind: kind as i32, actor: target, target, delta: -lost, turns: None },
+                ));
+            }
+            if !mp && self.is_active(target) {
+                self.take_points(target, false, lost);
+            }
+        }
+        out
+    }
+
+    /// MP gain (128) of a spell (but not the repeated 115): the target gets the points as a
+    /// buff of `turns` turns, announced as `GA;128` from the caster. The caster's own MP also goes up at once when it is
+    /// its turn (ours: the same rule for the caster only).
+    pub(super) fn gain_mp(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        turns: i32,
+        spell: u32,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, 128, value, turns, spell);
+        if target == caster && self.is_active(caster) {
+            self.give_points(caster, true, value);
+        }
+        vec![game(
+            Some(n),
+            FightAction::Points { kind: 128, actor: caster, target, delta: value, turns: Some(i64::from(b.turns)) },
+        )]
+    }
+
+    /// True when `id` is the fighter whose turn it is.
+    pub(super) fn is_active(&self, id: i64) -> bool {
+        self.order.get(self.current) == Some(&id)
+    }
+
+    /// Unbewitch (132) of the target: takes off the buffs that can be
+    /// taken off, except those of the spells 431, 433, 437, 441, 443, 1104 and 1105 (kept); the buffs of the spells 52, 197
+    /// and 228 go without a message. When the caster is the target, each taken-off gain or loss of AP or MP is announced
+    /// and undone (78 and 128: `GA;127` and the MP goes down; 111 and 120: `GA;101` and the AP goes down; 168: `GA;111` and
+    /// the AP goes up; 169: `GA;128` and the MP goes up). Then `GA;132`. Ours: the hidden state is not read.
+    pub(super) fn unbewitch(&mut self, caster: i64, target: i64, n: u32) -> Vec<ServerMessage> {
+        let Some(f) = self.fighters.iter().find(|f| f.id == target) else { return Vec::new() };
+        let buffs = f.buffs.clone();
+        let mut out = Vec::new();
+        let mut kept = Vec::new();
+        let mut undo = Vec::new();
+        for b in buffs {
+            let gone = if b.effect == 293 {
+                false
+            } else {
+                match b.spell {
+                    52 | 197 | 228 => true,
+                    431 | 433 | 437 | 441 | 443 | 1104 | 1105 => false,
+                    _ => b.debuffable,
+                }
+            };
+            if !gone {
+                kept.push(b);
+            } else if caster == target && !matches!(b.spell, 52 | 197 | 228) {
+                undo.push(b);
+            }
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            f.buffs = kept;
+        }
+        for b in undo {
+            let v = b.value;
+            let message = match b.effect {
+                78 | 128 => {
+                    self.take_points(target, true, v);
+                    Some((127, -v))
+                }
+                111 | 120 => {
+                    self.take_points(target, false, v);
+                    Some((101, -v))
+                }
+                168 => {
+                    self.give_points(target, false, v);
+                    Some((111, v))
+                }
+                169 => {
+                    self.give_points(target, true, v);
+                    Some((128, v))
+                }
+                _ => None,
+            };
+            if let Some((kind, delta)) = message {
+                out.push(game(Some(n), FightAction::Points { kind, actor: target, target, delta, turns: None }));
+            }
+        }
+        out.push(game(Some(n), FightAction::Unbewitch { caster, target }));
+        out
+    }
+
+    /// AP steal (84) and MP steal (77) of a spell (`_77`, one target at a time). The
+    /// target gets a buff of the points it loses (101 or 127) for `turns` turns (1 when the spell gives 0), announced
+    /// with `GIE` and then `GA;101` or `GA;127` with the spell's own turns; the points leave it at its next turn. The
+    /// caster gets the points as a buff (111 or 128: 0 turns for an AP steal, the spell's turns for an MP steal),
+    /// announced as `GA` with the turns it stores and then `GIE`, and its own AP or MP goes up at once when it is the
+    /// fighter whose turn it is. The dodged points are `GA;308` (AP) or `GA;309` (MP). Specification:
+    /// `ESPECIFICACOES/42-formulas.md`, R7-G2.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn steal_points(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        seed: u64,
+        n: u32,
+        mp: bool,
+        turns: i32,
+        spell: u32,
+    ) -> Vec<ServerMessage> {
+        let lost = self.points_taken(caster, target, value, mp, seed);
+        let mut out = Vec::new();
+        let dodged_kind = if mp { 309 } else { 308 };
+        if value > lost {
+            out.push(game(
+                Some(n),
+                FightAction::Dodged { kind: dodged_kind, actor: caster, target, points: value - lost },
+            ));
+        }
+        if lost > 0 {
+            let (loss_kind, gain_kind) = if mp { (127, 128) } else { (101, 111) };
+            let loss_turns = if turns == 0 { 1 } else { turns };
+            let loss = self.add_buff(target, caster, loss_kind, lost, loss_turns, spell);
+            out.push(ServerMessage::FightBuff(gie_packet(&loss, target, caster, spell, None)));
+            out.push(game(
+                Some(n),
+                FightAction::Points {
+                    kind: loss_kind as i32,
+                    actor: caster,
+                    target,
+                    delta: -lost,
+                    turns: Some(i64::from(turns)),
+                },
+            ));
+            let gain_turns = if mp { turns } else { 0 };
+            let gain = self.add_buff(caster, caster, gain_kind, lost, gain_turns, spell);
+            out.push(game(
+                Some(n),
+                FightAction::Buff {
+                    effect: gain_kind as i32,
+                    caster,
+                    target: caster,
+                    value: gain.value,
+                    turns: i64::from(gain.turns),
+                },
+            ));
+            out.push(ServerMessage::FightBuff(gie_packet(&gain, caster, caster, spell, None)));
+            if self.is_active(caster) {
+                self.give_points(caster, mp, lost);
+            }
+        }
+        out
+    }
+
+    /// The numbers of fighter `id` with its buffs added (the game's: base plus).
+    pub fn total_stats(&self, id: i64) -> FightStats {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return FightStats::default() };
+        let mut stats = f.stats.clone();
+        for b in &f.buffs {
+            stats.add(b.effect, b.value);
+        }
+        stats
+    }
+
+    /// The AP (or MP) the buffs of fighter `id` add to its sheet at the start of its turn (`FightStats::effect` of the
+    /// buffs alone: AP gains 111 and 120 minus losses 101 and 168; MP gains 128 and 78 minus losses 127 and 169). The
+    /// sheet's own points (the worn objects too) are `max_ap` and `max_mp`, so the turn starts with their sum.
+    pub fn buff_points(&self, id: i64, mp: bool) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return 0 };
+        let mut stats = FightStats::default();
+        for b in &f.buffs {
+            stats.add(b.effect, b.value);
+        }
+        if mp {
+            stats.effect(formulas::id::MP)
+        } else {
+            stats.effect(formulas::id::AP)
+        }
+    }
+
+    /// Damage the armours of `target` take off a hit of `element`: each 265 buff that counts
+    /// for the element (`formulas::armour_owner`), with the characteristics of its caster or of the wearer, and each 105
+    /// buff with the wearer's.
+    pub(super) fn armour_of(&self, target: i64, element: Element, wearer: &FightStats) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == target) else { return 0 };
+        let mut total = 0;
+        for b in &f.buffs {
+            let owner = match b.effect {
+                ARMOUR_BUFF => formulas::armour_owner(b.spell, element),
+                REDUCTION_BUFF => Some(formulas::ArmourOwner::Wearer),
+                _ => None,
+            };
+            total += match owner {
+                Some(formulas::ArmourOwner::Caster) => formulas::armour(b.value, element, &self.total_stats(b.caster)),
+                Some(formulas::ArmourOwner::Wearer) => formulas::armour(b.value, element, wearer),
+                None => 0,
+            };
+        }
+        total
+    }
+
+    /// A buff effect of a spell (spec 43, group 4): the value is the effect's roll; a characteristic steal (266 to 271)
+    /// puts the loss on the target and the characteristic on the caster. Each buff is announced with
+    /// `GA;<effect>;<caster>;<holder>,<value>,<turns>`, but the 105 reduction, which the game puts silently.
+    pub(super) fn buff_effect(
+        &mut self,
+        caster: i64,
+        target: i64,
+        e: &Effect,
+        roll: i64,
+        spell: u32,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        let plain = !CHARACTERISTIC_STEALS.iter().any(|(steal, _, _)| *steal == e.id);
+        let mut put = |fight: &mut Fight, holder: i64, effect: u32| {
+            let b = fight.add_buff(holder, caster, effect, roll, e.turns, spell);
+            if effect != REDUCTION_BUFF {
+                out.push(game(
+                    Some(n),
+                    FightAction::Buff {
+                        effect: effect as i32,
+                        caster,
+                        target: holder,
+                        value: b.value,
+                        turns: i64::from(b.turns),
+                    },
+                ));
+                if plain {
+                    out.extend(gie_side_packet(&b, holder, spell, e).map(ServerMessage::FightBuff));
+                    out.push(ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, Some(e))));
+                }
+            }
+        };
+        if let Some(&(_, loss, gain)) = CHARACTERISTIC_STEALS.iter().find(|(steal, _, _)| *steal == e.id) {
+            put(self, target, loss);
+            put(self, caster, gain);
+        } else {
+            put(self, target, e.id);
+        }
+        out
+    }
+
+    /// Puts a buff on `holder` and returns it, with the game's count of turns: a shield spell
+    /// cast on someone else gets one more turn; a buff the caster puts on itself gets one more turn too (it is counted
+    /// down at the end of the turn in which it was cast), but for the effects 84 and 950, the spell 446, and the spells
+    /// 114, 138 and 170; a monster's buff of 0 turns lasts the whole fight (-1).
+    pub fn add_buff(&mut self, holder: i64, caster: i64, effect: u32, value: i64, turns: i32, spell: u32) -> Buff {
+        let mut d = turns;
+        if SHIELD_SPELLS.contains(&spell) && holder != caster {
+            d += 1;
+        }
+        if holder == caster && effect != 84 && effect != 950 && spell != 446 {
+            d += 1;
+            if matches!(spell, 114 | 138 | 170) {
+                d -= 1;
+            }
+        }
+        let monster = self.fighters.iter().any(|f| f.id == holder && f.team == 1);
+        if monster && d == 0 {
+            d = -1;
+        }
+        //: a listed spell or the effects 606 to 609, 611, 125 and 114 make it debuffable; the effect 293
+        // never is (it wins last); the other effects take the caller's flag, which is false for the losses 101 and 127.
+        let debuffable = effect != 293
+            && (DEBUFF_SPELLS.contains(&spell)
+                || matches!(effect, 606 | 607 | 608 | 609 | 611 | 125 | 114)
+                || !matches!(effect, 101 | 127));
+        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None, on_hit: None, state: None };
+        if let Some(f) = self.fighter_mut(holder) {
+            f.buffs.push(b.clone());
+            if effect == VITALITY_BUFF {
+                f.life += value;
+                f.max_life += value;
+            }
+        }
+        b
+    }
+
+    /// The end of the turn of fighter `id` for the buffs: the shield buffs it cast, on
+    /// any fighter, lose a turn; then its own buffs that are not shields lose a turn; a buff that reaches 0 turns, or
+    /// whose caster is dead, goes. A buff of -1 turns never reaches 0.
+    ///
+    /// Returns the packets of the states that the 950 buffs which went took off (spec 47 §5).
+    pub fn end_turn_buffs(&mut self, id: i64) -> Vec<ServerMessage> {
+        self.count_down_launches(id);
+        let hidden_by = self.fighter_buff_caster(id, INVISIBILITY_EFFECT);
+        let mut lapsed = Vec::new();
+        for f in &mut self.fighters {
+            lapsed.extend(drop_buffs(f, |b| {
+                if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
+                    b.turns -= 1;
+                    return b.turns != 0;
+                }
+                true
+            }));
+        }
+        let dead: Vec<i64> = self.fighters.iter().filter(|f| f.life <= 0).map(|f| f.id).collect();
+        if let Some(f) = self.fighter_mut(id) {
+            lapsed.extend(drop_buffs(f, |b| {
+                if SHIELD_SPELLS.contains(&b.spell) {
+                    return true;
+                }
+                b.turns -= 1;
+                b.turns != 0 && !dead.contains(&b.caster)
+            }));
+        }
+        // the game names the caster in both fields of this packet, not the fighter who lost the state (spec 47 §5)
+        let mut out: Vec<ServerMessage> = lapsed
+            .into_iter()
+            .map(|(state, caster)| game(None, FightAction::State { caster, target: caster, state, on: false }))
+            .collect();
+        // an invisibility that ends shows the fighter with the caster of the buff as actor (spec 43 R11)
+        if let Some(by) = hidden_by {
+            if !self.fighters.iter().any(|f| f.id == id && is_hidden(f)) {
+                out.push(game(None, FightAction::Invisibility { actor: by, target: id, turns: 0 }));
+                out.push(ServerMessage::FightCells(vec![(id, CellId(self.cell_of(id) as u16))]));
+            }
+        }
+        out
+    }
+
+    /// The caster of the buff `effect` the fighter `id` carries, if it carries one.
+    pub(super) fn fighter_buff_caster(&self, id: i64, effect: u32) -> Option<i64> {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.buffs.iter().find(|b| b.effect == effect).map(|b| b.caster))
+    }
+}
+
+#[cfg(test)]
+mod tests;

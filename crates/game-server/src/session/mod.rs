@@ -1,0 +1,446 @@
+//! State machine of one game connection. It takes one line and answers with typed messages; no sockets, so it is tested
+//! with synthetic lines.
+//!
+//! Order the client follows: ticket (`AT`), regional version (`AV`), character list (`AL`), choice (`AS<id>`), game
+//! creation (`GC1`: `GCK` and the map `GDM`), map content (`GI`: the character as an actor, then `GDK`), walks
+//! (`GA001<path>`: `GA<action>;1;<actor>;<path>` or `GA;0`, then `GKK<action>` when the client has played it; spec 41
+//! §4c). Creation (`AA`) and deletion (`AD`) change the list of the account (spec 41 §3b). The characters of the other
+//! connections on the same map are told by entries (`GM|+`), walks (`GA`) and leavings (`GM|-`) (spec 41 §4d). A walk
+//! that ends on an exit cell changes the map when the client finishes it: the answer is the new map (`GDM`), the
+//! character leaves the old one, and enters the new one with the content request (`GI`) (spec 41 §4e). Other messages
+//! are read and ignored.
+
+mod chat;
+mod combat;
+mod dialog;
+mod jobs;
+mod login;
+mod movement;
+mod party;
+mod shop;
+#[cfg(test)]
+mod test_support;
+mod trade;
+
+pub use self::combat::{away_ticks, connected_ticks, respawn_groups};
+use self::{combat::*, login::*, movement::*, shop::*};
+
+use crate::characters::{Character, Characters};
+
+use crate::crafting::{self, Crafting, Recipes};
+
+use crate::dialogs::{Action, Dialogs};
+
+use crate::energy;
+
+use crate::experience::Levels;
+
+use crate::fight::{self, Ending, Fight, Hero, Who};
+
+use crate::fights::{FightId, Fights};
+
+use crate::gather::{self, Env, Gatherer, Gathering, JobBook};
+
+use crate::inventories::Inventories;
+
+use crate::items::{Bonus, ItemTable};
+
+use crate::jobs::{tool_matches, GatherTable};
+
+use crate::maps::{Exit, MapIndex};
+
+use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
+
+use crate::npcs::Npcs;
+
+use crate::parties::{departure_messages, Refusal};
+
+use crate::presence::{ConnId, Presence};
+
+use crate::shops::Shops;
+
+use crate::spells::Spells;
+
+use crate::trades::{Player, Trade};
+
+use retro_game::grid::Grid;
+
+use retro_game::pathfinding::{check, PathCheck};
+
+use retro_protocol::fight::HeroLine;
+
+use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
+
+use retro_protocol::inventory::{
+    slot, CarriedItem, CraftResult, PartyMember, ShopOffer, TradeItem, EXCHANGE_CRAFT, EXCHANGE_PLAYER,
+};
+
+use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
+
+use retro_protocol::path::{encode_cell, MovePath};
+
+use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
+
+use retro_protocol::{ClientMessage, ClientPhase, ServerMessage};
+
+use server_common::TicketStore;
+
+use std::collections::{HashMap, HashSet};
+
+use std::sync::Mutex;
+
+/// Where each character stands after its last walk, by character id. Shared by the connections of the server, so a
+/// character that comes back starts where it stopped. Kept in memory: the character file is read only.
+pub type Places = Mutex<HashMap<CharacterId, (u32, i32)>>;
+
+/// What the session reads from the server: the characters, the map index, the start place and the places.
+pub struct World<'a> {
+    /// Mutable: a creation or a deletion changes the list (its file).
+    pub characters: &'a mut Characters,
+    pub maps: &'a MapIndex,
+    /// NPCs of the maps: the actors a character gets when it enters its map.
+    pub npcs: &'a Npcs,
+    /// Monster groups of the maps (what each one is, by generation): the actors a character gets when it enters its map.
+    pub monsters: &'a Monsters,
+    /// Seconds of the server clock (the respawn and the fights read it; tests give their own).
+    pub now: u64,
+    /// Dialogs with the NPCs: the first question of each model and the answers of each question.
+    pub dialogs: &'a Dialogs,
+    /// Items each NPC model sells (prices come from the item table).
+    pub shops: &'a Shops,
+    /// Spell tables and the starting spells of the classes.
+    pub spells: &'a Spells,
+    /// Experience each level needs (empty without a table: the level then stays).
+    pub levels: &'a Levels,
+    /// Map and cell of a character whose line has no place.
+    pub start: (u32, i32),
+    pub places: &'a Places,
+    /// Who is in the game and on which map; the others on the map of a character hear its entry, walks and leaving.
+    pub presence: &'a mut Presence,
+    /// Item models (equipment positions and levels); empty without a file.
+    pub items: &'a ItemTable,
+    /// Objects the characters carry; written to their file when they change.
+    pub inventories: &'a mut Inventories,
+    /// The fights in progress, by id: the session of a character names the one it is in.
+    pub fights: &'a mut Fights,
+    /// Gathering: the objects of the maps, their queue, and the jobs of the characters (spec 45 §12).
+    pub gathering: &'a mut Gathering,
+    /// The gathering tables (empty without a directory).
+    pub gather: &'a GatherTable,
+    /// The recipes of the workshops (spec 46 §10); empty without a file.
+    pub recipes: &'a Recipes,
+    /// Milliseconds of the server clock: the gathering counts them (tests give their own).
+    pub clock_ms: u64,
+}
+
+/// Direction the character looks at when it enters (south-east, the client's default).
+const ENTRY_DIRECTION: u8 = 1;
+
+/// Longest chat text the server passes on, in characters. A longer one is cut to this (our rule, spec 41 §4f).
+const MAX_CHAT_CHARS: usize = 200;
+
+/// The jobs an NPC answer can teach (spec 45 §16.1): the common ones, and the magic ones with the common job each needs.
+const COMMON_JOBS: [u32; 22] = [2, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 31, 36, 41, 56, 58, 60, 65];
+
+const MAGIC_JOBS: [(u32, u32); 11] =
+    [(43, 17), (44, 11), (45, 14), (46, 20), (47, 31), (48, 13), (49, 19), (50, 18), (62, 15), (63, 16), (64, 27)];
+
+const MAX_COMMON_JOBS: usize = 3;
+
+const MAX_MAGIC_JOBS: usize = 3;
+
+/// Every job the character knows must be at this level before a new one is learned (spec 45 §16.2).
+const MIN_LEVEL_FOR_NEW_JOB: u32 = 30;
+
+/// The common job a magic job needs must be at this level (spec 45 §16.2).
+const MIN_LEVEL_FOR_MAGIC_JOB: u32 = 65;
+
+/// A walk asked and not yet acknowledged by `GKK`: action number, end cell, direction at the end.
+type Pending = (u32, i32, u8);
+
+/// What to send after one line, and whether to close the connection after sending it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reply {
+    pub messages: Vec<ServerMessage>,
+    pub close: bool,
+}
+
+pub struct Session {
+    server: ServerId,
+    /// The connection of this session in the presence; None for a session without a connection (no one hears it).
+    link: Option<ConnId>,
+    /// Account whose ticket was accepted. Nothing is answered before that.
+    account: Option<String>,
+    /// Character chosen with `AS` (of that account).
+    selected: Option<CharacterId>,
+    /// Map and cell of the character in the game, once `GC1` has been answered.
+    place: Option<(u32, i32)>,
+    /// Direction the character looks at: the last step of its last walk.
+    direction: u8,
+    /// Grid of the map of the character. None when the map cannot be read: then nothing walks.
+    grid: Option<Grid>,
+    pending: Option<Pending>,
+    next_action: u32,
+    /// Question on screen of the dialog with an NPC, None when no dialog is open.
+    talk: Option<u32>,
+    /// NPC model whose shop is open (its items are the offers), None outside a shop.
+    shop: Option<u32>,
+    /// Fight of the character with a monster group (placement and start), None outside a fight.
+    fight: Option<FightId>,
+    /// Workshop window open for the character (spec 45 §18), None outside a craft.
+    craft: Option<Crafting>,
+}
+
+/// The figure of a ghost (spec 41 §23).
+const GHOST_FIGURE: u32 = 8004;
+
+/// The energy a character gets back from the phoenix statue (spec 41 §23).
+const REVIVE_ENERGY: i64 = 1000;
+
+/// The phoenix statue that brings a ghost back: the map and the cell of it (spec 41 §23).
+const PHOENIX_STATUE: (u32, i32) = (8534, 252);
+
+/// Life, action points and movement points of a level 1 character, the same for the twelve classes (read from the
+/// game's character rules: life 50 plus 5 per level above 1, 6 AP, 3 MP, and 1 more AP from level 100).
+const START_LIFE: i64 = 50;
+
+const START_AP: i64 = 6;
+
+const START_MP: i64 = 3;
+
+/// Pods of the game: 1000, 5 more per point of strength, and 9000 more on top.
+/// The base strength and the jobs are not kept by the server yet, so only the strength of the worn objects counts.
+const POD_BASE: i64 = 1000;
+
+const POD_EXTRA: i64 = 9000;
+
+/// The sheet packets of a character after a gathering (spec 45 §13.2): the pods, and with `with_stats` the sheet
+/// (`STATS`) before them. Empty for a character that is not known.
+pub(crate) fn gather_sheet(
+    characters: &Characters,
+    items: &ItemTable,
+    id: i64,
+    with_stats: bool,
+    inventories: &Inventories,
+) -> Vec<ServerMessage> {
+    let Some(c) = characters.get(CharacterId(id)) else { return Vec::new() };
+    let mut out = Vec::new();
+    if with_stats {
+        out.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, inventories))));
+    }
+    out.push(pods_of(c, items, inventories));
+    out
+}
+
+impl Session {
+    pub fn new(server: ServerId) -> Self {
+        Session {
+            server,
+            link: None,
+            account: None,
+            selected: None,
+            place: None,
+            direction: ENTRY_DIRECTION,
+            grid: None,
+            pending: None,
+            next_action: 1,
+            talk: None,
+            shop: None,
+            fight: None,
+            craft: None,
+        }
+    }
+
+    /// A session of the open connection `conn`: the others on its map hear it.
+    pub fn linked(server: ServerId, conn: ConnId) -> Self {
+        Session { link: Some(conn), ..Session::new(server) }
+    }
+
+    /// First message of the connection.
+    pub fn greeting(&self) -> ServerMessage {
+        ServerMessage::GameHello
+    }
+
+    /// Handles one line. Lines that do not parse or are not expected in this state get no answer.
+    pub fn handle(&mut self, line: &str, world: &mut World, tickets: &mut TicketStore) -> Reply {
+        let Ok(message) = ClientMessage::read(line, ClientPhase::Normal) else {
+            return self.unread(line);
+        };
+        if let ClientMessage::SendTicket(ticket) = &message {
+            return self.ticket(&ticket.0, tickets);
+        }
+        let Some(account) = self.account.clone() else {
+            return Reply::default();
+        };
+        if self.fight.is_some_and(|id| world.fights.get(id).is_none()) {
+            // the fight ended on another connection of its group: this character is back on its map, where it stood
+            self.fight = None;
+            self.pending = None;
+            if let Some(me) = self.selected {
+                self.follow_table(me, world);
+            }
+        }
+        match message {
+            ClientMessage::RequestRegionalVersion => {
+                Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
+            }
+            ClientMessage::RequestCharacters => {
+                Reply { messages: vec![self.list(world.characters, &account)], close: false }
+            }
+            ClientMessage::SelectCharacter(id) => {
+                let mine = world.characters.get(id).filter(|c| c.account == account);
+                let messages = match mine {
+                    Some(c) => {
+                        self.selected = Some(c.id);
+                        vec![ServerMessage::SelectedCharacter(selected(c, world.inventories))]
+                    }
+                    None => vec![ServerMessage::SelectionRefused],
+                };
+                Reply { messages, close: false }
+            }
+            ClientMessage::CreateGame(_) => self.create_game(world),
+            ClientMessage::RequestMapContent => self.map_content(world),
+            ClientMessage::RequestMove(path) => self.walk(&path, world),
+            ClientMessage::ActionFinished(action) => self.finish(action, world),
+            ClientMessage::CreateCharacter { name, breed, gender, colors } => {
+                self.create(&account, &name, breed, gender, colors, world)
+            }
+            ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
+            ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
+            ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
+            ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
+            ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
+            ClientMessage::MoveItem { id, position, .. } => self.move_item(id, position, world),
+            ClientMessage::DialogEnd => {
+                self.talk = None;
+                Reply::default()
+            }
+            ClientMessage::Place(cell) => self.place_fighter(cell, world),
+            ClientMessage::Ready(ready) => self.ready(ready, world),
+            ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
+            ClientMessage::PassTurn => self.pass_turn(world),
+            ClientMessage::Release => self.release(world),
+            ClientMessage::JoinFight(target) => self.join_fight(target, world),
+            ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
+            ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
+            ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
+            ClientMessage::ExchangeLeave => self.leave_exchange(world),
+            ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
+            ClientMessage::ExchangeAccept => self.trade_accept(world),
+            ClientMessage::TradeItem { add, item, quantity } if self.craft.is_some() => {
+                self.craft_item(add, item, quantity, world)
+            }
+            ClientMessage::TradeItem { add, item, quantity } => self.trade_item(add, item, quantity, world),
+            ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
+            ClientMessage::TradeReady if self.craft.is_some() => self.craft_ready(world),
+            ClientMessage::TradeReady => self.trade_ready(world),
+            ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
+            ClientMessage::PartyInvite(name) => self.party_invite(&name, world),
+            ClientMessage::PartyAccept => self.party_accept(world),
+            ClientMessage::PartyRefuse => self.party_refuse(world),
+            ClientMessage::PartyLeave(target) => self.party_leave(target, world),
+            ClientMessage::UseSkill { cell, skill } => self.use_skill(cell, skill, world),
+            _ => Reply::default(),
+        }
+    }
+
+    /// The connection of this session closed: a character in a fight stays in it (spec 41 §7). Its turn passes when it
+    /// is its turn, and the others of the fight hear what happened. Nothing outside a fight.
+    pub fn disconnected(&mut self, world: &mut World) {
+        // the game keeps the character when its connection closes, fight or not (spec 45 §17): its jobs go to the file
+        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
+        let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
+            return;
+        };
+        let Some(name) = world.characters.get(me).map(|c| c.name.clone()) else {
+            return;
+        };
+        let Some(fight) = world.fights.get_mut(fight_id) else {
+            return;
+        };
+        let messages = fight.disconnect(me.0, &name, grid, &world.spells.table);
+        self.tell_others(&messages, world);
+        end_without_action(world, fight_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::session::test_support::*;
+
+    #[test]
+    fn two_kinds_at_level_10_are_made_about_half_the_time_and_a_failure_still_takes_them() {
+        let (mut realm, mut s, _rx) = craftsman();
+        realm.inventories.give("Bow", 9101, 300, "");
+        realm.inventories.give("Bow", 9102, 300, "");
+        realm.handle(&mut s, "GA500200;101");
+        let (mut made, mut failed) = (0, 0);
+        for attempt in 0..300u64 {
+            realm.clock_ms = attempt * 7 + 1;
+            let first = realm.inventories.of("Bow").into_iter().find(|i| i.model == 9101).map(|i| i.id).unwrap();
+            let second = realm.inventories.of("Bow").into_iter().find(|i| i.model == 9102).map(|i| i.id).unwrap();
+            realm.handle(&mut s, &format!("EMO+{first}|1"));
+            realm.handle(&mut s, &format!("EMO+{second}|1"));
+            let result = realm.handle(&mut s, "EK");
+            if result.messages.contains(&ServerMessage::CraftResult(CraftResult::Failed)) {
+                failed += 1;
+                assert!(result.messages.contains(&ServerMessage::Info { code: "0118".to_owned(), params: None }));
+            } else {
+                made += 1;
+            }
+        }
+        assert_eq!(made + failed, 300);
+        assert!((120..=210).contains(&made), "a chance of 54 in 101 draws: {made} made of 300");
+        let left: u32 = bag_of_bow(&realm).iter().filter(|(m, _)| *m == 9101 || *m == 9102).map(|(_, q)| q).sum();
+        assert_eq!(left, 0, "every attempt took both ingredients");
+    }
+
+    #[test]
+    fn a_third_kind_has_no_place_and_a_quantity_is_kept_to_the_bag() {
+        let (mut realm, mut s, _rx) = craftsman();
+        let a = realm.inventories.give("Bow", 9101, 2, "");
+        let b = realm.inventories.give("Bow", 9102, 1, "");
+        let c = realm.inventories.give("Bow", 9103, 1, "");
+        let d = realm.inventories.give("Bow", 9104, 1, "");
+        realm.handle(&mut s, "GA500200;101");
+        let clipped = realm.handle(&mut s, &format!("EMO+{a}|5"));
+        assert!(matches!(
+            clipped.messages.as_slice(),
+            [ServerMessage::TradeItem { item: TradeItem { quantity: 2, .. }, .. }]
+        ));
+        realm.handle(&mut s, &format!("EMO+{b}|1"));
+        realm.handle(&mut s, &format!("EMO+{c}|1"));
+        assert!(realm.handle(&mut s, &format!("EMO+{d}|1")).messages.is_empty(), "three places are full");
+    }
+
+    #[test]
+    fn the_first_wood_is_a_new_object_and_the_next_one_stacks_on_it_with_the_game_packets() {
+        let (mut realm, mut s, rx) = woodcutter();
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 11_900);
+        let [ServerMessage::ItemsAdded(new), ServerMessage::Info { code, params }, ServerMessage::QuantityGained { actor: 1, quantity: first }, ServerMessage::JobProgress(_)] =
+            &without_frames(heard(&rx))[..]
+        else {
+            panic!("a new object, the notice, the quantity, then the progress");
+        };
+        assert_eq!(code, "021");
+        assert_eq!(params.as_deref(), Some(format!("{first}~303").as_str()), "the notice is quantity~model");
+        assert_eq!((new.len(), new[0].model, new[0].quantity), (1, 303, *first));
+        let id = new[0].id;
+
+        tick(&mut realm, 23_000);
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 34_900);
+        let [ServerMessage::ItemQuantity { id: stack, quantity: total }, ServerMessage::Pods { .. }, ServerMessage::Info { .. }, ServerMessage::QuantityGained { actor: 1, quantity: second }, ServerMessage::JobProgress(_)] =
+            &without_frames(heard(&rx))[..]
+        else {
+            panic!("the stack is told with its new total, then the pods, the notice, the quantity and the progress");
+        };
+        assert_eq!(*stack, id, "the same object");
+        assert_eq!(*total, first + second, "the total of the stack");
+    }
+}

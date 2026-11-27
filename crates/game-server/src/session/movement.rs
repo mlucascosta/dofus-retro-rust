@@ -1,0 +1,356 @@
+//! The map of a character: its content, walks and map changes.
+
+use super::*;
+
+/// Sends `theirs` to the other connection of a trade and returns `mine` as the reply of this one.
+pub(super) fn route(mine: Vec<ServerMessage>, other: ConnId, theirs: Vec<ServerMessage>, world: &World) -> Reply {
+    for message in theirs {
+        world.presence.send_to(other, message);
+    }
+    Reply { messages: mine, close: false }
+}
+
+impl Session {
+    /// `GI`: the character stands on its cell (as an actor), with the characters already on the map; the others on the
+    /// map get its entry. Then the map content is complete.
+    /// The place of a character as the table of places has it (spec 41 §22): a fight of another connection can have
+    /// moved it to its save point. The grid follows the map.
+    pub(super) fn follow_table(&mut self, id: CharacterId, world: &World) {
+        let Some(place) = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied() else {
+            return;
+        };
+        if self.place.map(|p| p.0) != Some(place.0) {
+            self.grid = world.maps.grid(place.0);
+        }
+        self.place = Some(place);
+    }
+
+    pub(super) fn map_content(&mut self, world: &mut World) -> Reply {
+        let Some(id) = self.selected else {
+            return Reply::default();
+        };
+        self.follow_table(id, world);
+        let Some((map, cell)) = self.place else {
+            return Reply::default();
+        };
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        let name = c.name.clone();
+        let stats = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories)));
+        if let Some(reply) = self.rejoin(id, &name, stats, world) {
+            return reply;
+        }
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        let actor = Actor::character(
+            c.id.0,
+            &c.name,
+            c.breed.0,
+            c.gender,
+            CellId(cell as u16),
+            self.direction,
+            figure(c),
+            c.colors,
+            &[],
+        );
+        let others = match self.link {
+            Some(conn) => world.presence.enter(conn, map, id, actor.clone()),
+            None => Vec::new(),
+        };
+        let mut changes = vec![ActorChange::Enter(actor)];
+        changes.extend(others.into_iter().map(ActorChange::Enter));
+        changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
+        changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
+        let mut messages = vec![
+            ServerMessage::MapActors(changes),
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            pods_of(c, world.items, world.inventories),
+            learned(world, c),
+        ];
+        messages.extend(state_messages(c));
+        // the jobs of the character, as the game sends them on entering (spec 45 §15)
+        messages.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
+        messages.push(ServerMessage::MapComplete);
+        let objects = gather::map_states(world.gathering, world.maps, map);
+        if !objects.is_empty() {
+            messages.insert(messages.len() - 1, ServerMessage::MapObjects(objects));
+        }
+        Reply { messages, close: false }
+    }
+
+    /// The character of this session comes back into the fight it was in (spec 41 §8): the map is ready, the fight is sent
+    /// to it alone (the sheet after the join, as the game does), and it fights through this connection, not on its map.
+    /// None when the character is in no fight in progress; the map is then sent as usual.
+    pub(super) fn rejoin(
+        &mut self,
+        id: CharacterId,
+        name: &str,
+        stats: ServerMessage,
+        world: &mut World,
+    ) -> Option<Reply> {
+        let fight_id = world.fights.find_by_hero(id.0)?;
+        let fight = world.fights.get_mut(fight_id)?;
+        if fight.outcome().is_some() {
+            return None;
+        }
+        let mut packets = fight.rejoin(id.0, world.clock_ms);
+        let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != id.0).collect();
+        for hero in others {
+            let info = ServerMessage::Info { code: "1184".to_owned(), params: Some(name.to_owned()) };
+            world.presence.send_to_character(hero, info);
+        }
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+            world.presence.join_fight(conn, id.0);
+        }
+        self.fight = Some(fight_id);
+        // the join is the first packet of the fight, and the sheet follows it, as in the game
+        packets.insert(1, stats);
+        let mut messages = vec![ServerMessage::MapComplete];
+        messages.extend(packets);
+        Some(Reply { messages, close: false })
+    }
+
+    /// `GA001<path>`: the path is checked against the grid of the map (`check`: straight segments, walkable cells). A
+    /// valid path, or the part of it that can be walked, is answered to this connection and shown to the others on
+    /// its map with the same action; its end is kept until `GKK`. Anything else is refused with `GA;0`. An exit does not
+    /// stop a walk: the change of map comes on `GKK`.
+    pub(super) fn walk(&mut self, path: &MovePath, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
+        if self.trading(world) || self.craft.is_some() {
+            return refused;
+        }
+        if self.turn_expired(world) {
+            return self.pass_turn(world);
+        }
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => Some(fight.walk(hero, grid, path)),
+            _ => None,
+        };
+        if let Some(messages) = messages {
+            return self.after_fight(messages, world);
+        }
+        if self.fight.is_some() {
+            return refused;
+        }
+        let (Some(id), Some((_, from)), Some(grid), None) =
+            (self.selected, self.place, self.grid.as_ref(), self.pending)
+        else {
+            return refused;
+        };
+        let (walked, end) = match check(grid, from, path, &HashSet::new()) {
+            PathCheck::Accepted { path: walked, .. } => {
+                let end = walked.destination().map_or(from, |c| i32::from(c.0));
+                (walked, end)
+            }
+            PathCheck::Stopped { steps, cell, path: walked } if steps > 0 => (walked, cell),
+            _ => return refused,
+        };
+        let direction = walked.0.last().map_or(self.direction, |s| s.direction.number());
+        let action = self.next_action;
+        self.next_action += 1;
+        self.pending = Some((action, end, direction));
+        // the notice starts on the cell the character leaves, with direction 0 as the game writes it
+        let notice = MovePath::read(&format!("a{}{walked}", encode_cell(CellId(from as u16)))).unwrap_or_default();
+        let movement = ServerMessage::Movement { action, actor: id.0, path: notice };
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, movement.clone());
+        }
+        Reply { messages: vec![movement], close: false }
+    }
+
+    /// `GKK<action>`: the client has played its walk. Only the walk that is pending moves the character.
+    pub(super) fn finish(&mut self, action: u32, world: &mut World) -> Reply {
+        let Some((pending, end, direction)) = self.pending else {
+            return Reply::default();
+        };
+        if pending != action {
+            return Reply::default();
+        }
+        self.pending = None;
+        self.direction = direction;
+        if let (Some(id), Some((map, _))) = (self.selected, self.place) {
+            if let Some(exit) = world.maps.exit(map, end) {
+                return self.change_map(id, exit, world);
+            }
+            self.place = Some((map, end));
+            world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, end));
+            if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+                eprintln!("game-server: the character file was not written: {error}");
+            }
+            if let Some(conn) = self.link {
+                world.presence.set_place(conn, CellId(end as u16), direction);
+            }
+            return self.meet_group(id, map, end, world);
+        }
+        Reply::default()
+    }
+
+    /// The walk ended on an exit: the character leaves its map (the others there are told `GM|-`) and the answer is the
+    /// map it leads to (`GDM`). The client then asks for the content (`GI`), which enters it on the arrival cell. The
+    /// arrival cell is the place kept in memory and in the characters file, so a new connection starts there too.
+    pub(super) fn change_map(&mut self, id: CharacterId, exit: Exit, world: &mut World) -> Reply {
+        let Some(entry) = world.maps.get(exit.map) else {
+            return Reply::default();
+        };
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+        }
+        self.place = Some((exit.map, exit.cell));
+        self.direction = ENTRY_DIRECTION;
+        self.grid = world.maps.grid(exit.map);
+        world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
+        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
+        let message = ServerMessage::MapData {
+            map: MapId(exit.map),
+            data: MapDate(entry.date.clone()),
+            key: MapKey(entry.key.clone()),
+        };
+        Reply { messages: vec![message], close: false }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::session::test_support::*;
+
+    use retro_protocol::path::{Direction, Step};
+
+    #[test]
+    fn game_is_created_with_the_map_then_the_character_is_an_actor() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1002:44\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        assert_eq!(realm.handle(&mut s, "GC1"), Reply::default(), "no character chosen yet");
+        realm.handle(&mut s, "AS1");
+        let created = realm.handle(&mut s, "GC1").messages;
+        assert_eq!(
+            created,
+            vec![
+                ServerMessage::GameCreated { state: 1, name: "Bow".into() },
+                ServerMessage::MapData {
+                    map: MapId(1001),
+                    data: MapDate("synthetic".into()),
+                    key: MapKey("ab".into())
+                },
+            ]
+        );
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
+            &entered[..]
+        else {
+            panic!("expected the actor, the sheet and GDK, got {entered:?}");
+        };
+        let [ActorChange::Enter(actor)] = &changes[..] else { panic!("one actor, got {changes:?}") };
+        assert_eq!((actor.id(), actor.cell()), (Some(1), Some(CellId(200))));
+        // the figure is the class times ten plus the gender (Bow: class 2, male); the sheet has the start values
+        assert_eq!(actor.sprite().map(|s| s.sprite), Some(SpriteId(20)));
+        // Bow is level 5: 50 life plus 5 per level above 1
+        assert_eq!(sheet, &Stats::minimal((70, 70), START_AP, START_MP, 0));
+        // messages after entering get no answer and do not close the connection
+        assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
+    }
+
+    #[test]
+    fn the_npcs_of_the_map_come_after_the_character_as_actors() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        // invented NPC lines: one on the map the character enters, one on the other map
+        realm.npcs =
+            Npcs::parse("1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n1002:10:0:7002:7102:100:0:-1:-1:-1:,,,,:-1\n")
+                .unwrap();
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        realm.handle(&mut s, "GC1");
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
+            &entered[..]
+        else {
+            panic!("expected the actors, the sheet and GDK, got {entered:?}");
+        };
+        let [ActorChange::Enter(me), ActorChange::Enter(npc)] = &changes[..] else {
+            panic!("the character then the NPC of the map, got {changes:?}")
+        };
+        assert_eq!(me.id(), Some(1));
+        assert_eq!(
+            (npc.id(), npc.cell(), npc.kind()),
+            (Some(-1), Some(CellId(250)), Some(retro_protocol::map::ActorKind::Npc))
+        );
+    }
+
+    #[test]
+    fn walk_end_is_written_to_the_character_file_and_a_new_server_starts_there() {
+        let path = std::env::temp_dir().join(format!(
+            "game-server-personagens-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::write(&path, "# personagens\nconta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n").unwrap();
+        let (mut realm, grid, from) = walking();
+        let map = realm.start.0;
+        realm.characters = Characters::from_file(&path).unwrap();
+        let (_, target, _) = neighbours(&grid, from).into_iter().find(|n| n.2).unwrap();
+        let mut s = enter(&mut realm);
+        let walk = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, target)).write());
+        let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
+        realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            format!("# personagens\nconta:Bow:2:0:5:-1:-1:-1:{map}:{target}\nconta:Breeze:4:1:1:-1:-1:-1\n")
+        );
+        // a new server reads the same file, and its character enters on the saved cell
+        let reopened = Characters::from_file(&path).unwrap();
+        assert_eq!(reopened.get(CharacterId(1)).unwrap().place, Some((map, target)));
+        let mut newer = Realm::new(&text);
+        newer.characters = reopened;
+        newer.maps = realm.maps.clone();
+        let s2 = enter(&mut newer);
+        assert_eq!(s2.place, Some((map, target)));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn walk_into_a_wall_or_off_the_line_is_refused() {
+        let (mut realm, grid, from) = walking();
+        let around = neighbours(&grid, from);
+        let (wall_d, wall, _) = *around.iter().find(|n| !n.2).unwrap();
+        let mut s = enter(&mut realm);
+        let into_wall = MovePath(vec![Step { direction: Direction::new(wall_d).unwrap(), cell: CellId(wall as u16) }]);
+        let reply = realm.handle(&mut s, &ClientMessage::RequestMove(into_wall).write());
+        assert_eq!(reply.messages, vec![ServerMessage::ActionRefused]);
+        // a cell next to the start declared with another direction: the segment never reaches it
+        let (ok_d, ok_cell, _) = *around.iter().find(|n| n.2 && n.0 != 0).unwrap();
+        let other_d = around.iter().map(|n| n.0).find(|d| *d != ok_d).unwrap();
+        let off_line =
+            MovePath(vec![Step { direction: Direction::new(other_d).unwrap(), cell: CellId(ok_cell as u16) }]);
+        let reply = realm.handle(&mut s, &ClientMessage::RequestMove(off_line).write());
+        assert_eq!(reply.messages, vec![ServerMessage::ActionRefused]);
+        assert_eq!(realm.place_of(1), None, "a refused walk moves nothing");
+    }
+
+    #[test]
+    fn a_second_walk_waits_for_the_first_and_an_unknown_action_moves_nothing() {
+        let (mut realm, grid, from) = walking();
+        let around = neighbours(&grid, from);
+        let (_, first, _) = *around.iter().find(|n| n.2).unwrap();
+        let mut s = enter(&mut realm);
+        let walk = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, first)).write());
+        let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
+        let again = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, first)).write());
+        assert_eq!(again.messages, vec![ServerMessage::ActionRefused]);
+        realm.handle(&mut s, &ClientMessage::ActionFinished(action + 5).write());
+        assert_eq!(realm.place_of(1), None, "another action does not end this walk");
+        realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
+        assert_eq!(realm.place_of(1).map(|p| p.1), Some(first));
+    }
+}

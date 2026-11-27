@@ -1,0 +1,880 @@
+//! Ticket, character list, creation and deletion, entering the game, the sheet and the death state of a character.
+
+use super::*;
+use crate::conditions;
+use crate::items;
+use retro_protocol::inventory;
+
+pub(super) fn summary(c: &Character, server: ServerId) -> CharacterSummary {
+    CharacterSummary {
+        id: c.id,
+        name: c.name.clone(),
+        level: c.level,
+        sprite: figure(c),
+        colors: c.colors,
+        equipment: String::new(),
+        merchant: false,
+        server,
+        rest: vec!["0".into()],
+    }
+}
+
+pub(super) fn selected(c: &Character, inventories: &Inventories) -> SelectedCharacter {
+    SelectedCharacter {
+        id: c.id,
+        name: c.name.clone(),
+        level: c.level,
+        breed: i32::from(c.breed.0),
+        gender: c.gender,
+        sprite: figure(c),
+        colors: c.colors,
+        inventory: CarriedItem::write_list(&inventories.of(&c.name)),
+    }
+}
+
+/// `SL`: the spells the character knows when it enters the game, at level 1 (the starting spells of its class, with
+/// their places on the bar). Empty without a spell folder.
+pub(super) fn learned(world: &World, c: &Character) -> ServerMessage {
+    let spells = world
+        .spells
+        .classes
+        .of(c.breed.0)
+        .iter()
+        .map(|s| LearnedSpell { id: s.spell, level: s.level, position: format!("{:x}", s.place) })
+        .collect();
+    ServerMessage::Spells(spells)
+}
+
+/// The figure of a character on the map: its class and sex, but a ghost (energy 0) has the ghost figure and a dead one
+/// (energy `energy::DEAD`) the class with a 3 in place of the sex (spec 41 §23).
+pub(super) fn figure(c: &Character) -> SpriteId {
+    match c.energy {
+        0 => SpriteId(GHOST_FIGURE),
+        energy::DEAD => SpriteId(u32::from(c.breed.0) * 10 + 3),
+        _ => SpriteId(u32::from(c.breed.0) * 10 + u32::from(c.gender)),
+    }
+}
+
+/// The body of a character as the others on its map see it: its figure, at its cell.
+pub(super) fn body(c: &Character, cell: i32) -> Actor {
+    Actor::character(
+        c.id.0,
+        &c.name,
+        c.breed.0,
+        c.gender,
+        CellId(cell as u16),
+        ENTRY_DIRECTION,
+        figure(c),
+        c.colors,
+        &[],
+    )
+}
+
+/// The packets of a character that the game kills by energy (spec 41 §23): the orientation is blocked and its death
+/// packet comes; the others on its map see its figure change, except the connection of the character.
+pub(super) fn death_messages(world: &World, hero: i64, map: u32, cell: i32) -> Vec<ServerMessage> {
+    if let Some(c) = world.characters.get(CharacterId(hero)) {
+        let change = ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]);
+        world.presence.send_to_map(map, world.presence.fight_conn(hero), change);
+    }
+    vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]
+}
+
+/// The packets that tell a character its state when it enters its map (spec 41 §23): the dead one gets the death packets,
+/// the ghost the orientation block.
+pub(super) fn state_messages(c: &Character) -> Vec<ServerMessage> {
+    match c.energy {
+        0 => vec![ServerMessage::AccountRights("6bk".into())],
+        energy::DEAD => vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead],
+        _ => Vec::new(),
+    }
+}
+
+/// What the objects worn by the character add to its sheet: the characteristic effects of each one worn.
+pub(super) fn worn_bonus(c: &Character, inventories: &Inventories) -> Bonus {
+    let mut bonus = Bonus::default();
+    for item in inventories.of(&c.name).iter().filter(|i| i.worn()) {
+        bonus += Bonus::of_effects(&item.effects);
+    }
+    bonus
+}
+
+/// What the conditions of the items ask about the character (spec 48 §3).
+pub(super) fn facts_of(c: &Character, worn: &Bonus, inventories: &Inventories) -> conditions::Facts {
+    let owned = inventories.of(&c.name);
+    conditions::Facts {
+        level: i64::from(c.level),
+        kamas: i64::try_from(c.kamas).unwrap_or(i64::MAX),
+        class: i64::from(c.breed.0),
+        gender: i64::from(c.gender),
+        total: worn.traits,
+        jobs: c.jobs.iter().map(|(job, _)| *job).collect(),
+        owned: owned.iter().map(|i| i.model).collect(),
+    }
+}
+
+/// The sheet (`As`) sent when the character enters the map, fights or wears and takes objects: life, action and movement
+/// points, its kamas, and the equipment part of each stat.
+pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
+    let hero = hero_of(c, worn);
+    Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, i64::try_from(c.kamas).unwrap_or(i64::MAX))
+        .with_energy(c.energy, energy::MAX_ENERGY)
+        .with_equipment(&worn.equipment())
+}
+
+/// `Ow<used>|<max>`: the weight the character carries (the weight of each model times its quantity, `itens.txt`) and
+/// its maximum with the strength the worn objects give.
+pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventories) -> ServerMessage {
+    let used = inventories
+        .of(&c.name)
+        .iter()
+        .map(|i| items.get(i.model).map_or(0, |m| i64::from(m.weight)) * i64::from(i.quantity))
+        .sum();
+    let strength = worn_bonus(c, inventories).traits[0];
+    let max = (POD_BASE + 5 * strength).max(POD_BASE) + POD_EXTRA;
+    ServerMessage::Pods { used, max }
+}
+
+impl Session {
+    /// The list of the account's characters, the answer to `AL` and to a creation or deletion.
+    pub(super) fn list(&self, characters: &Characters, account: &str) -> ServerMessage {
+        ServerMessage::CharacterList {
+            subscription_ms: 0,
+            characters: characters.of_account(account).map(|c| summary(c, self.server)).collect(),
+        }
+    }
+
+    /// A line of the account that does not read: a creation or a deletion gets its refusal (the client waits for one),
+    /// anything else gets no answer.
+    pub(super) fn unread(&self, line: &str) -> Reply {
+        if self.account.is_none() {
+            return Reply::default();
+        }
+        if line.starts_with("AA") {
+            return Reply { messages: vec![ServerMessage::CreationRefused(CreationRefusal::Failed)], close: false };
+        }
+        if line.starts_with("AD") {
+            return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
+        }
+        Reply::default()
+    }
+
+    /// `AA`: adds the character to the account and answers `AAK` with the list; a refusal is `AAE` with its reason.
+    /// Refused as a general failure once a character is chosen: the creation belongs to the list before the choice.
+    pub(super) fn create(
+        &mut self,
+        account: &str,
+        name: &str,
+        breed: BreedId,
+        gender: Gender,
+        colors: [Color; 3],
+        world: &mut World,
+    ) -> Reply {
+        if self.selected.is_some() {
+            return Reply { messages: vec![ServerMessage::CreationRefused(CreationRefusal::Failed)], close: false };
+        }
+        match world.characters.create(account, name, breed, gender, colors) {
+            Ok(_) => Reply {
+                messages: vec![ServerMessage::CreationAccepted, self.list(world.characters, account)],
+                close: false,
+            },
+            Err(reason) => Reply { messages: vec![ServerMessage::CreationRefused(reason)], close: false },
+        }
+    }
+
+    /// `AD<id>|<answer>`: removes the character and answers with the list; `ADE` when it cannot be removed. The answer
+    /// is not read: a character of level 20 or more is refused (no secret answer is kept yet). Refused once a
+    /// character is chosen, as the ids after it move back, and while the character is in the game on another
+    /// connection.
+    pub(super) fn delete(&mut self, account: &str, id: CharacterId, world: &mut World) -> Reply {
+        if self.selected.is_some()
+            || world.presence.is_playing(id)
+            || !world.characters.delete(account, id, world.places)
+        {
+            return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
+        }
+        Reply { messages: vec![self.list(world.characters, account)], close: false }
+    }
+
+    /// `Od<object>|<quantity>` (the client's destruction): takes `quantity` of an object of the bag out of the character's
+    /// list (the object goes when none is left). Refused (`OdE`) when the object is not the character's, is worn, the
+    /// quantity is 0, or the character is in a fight. Answers with `OR` or `OQ`, then the sheet and the pods.
+    pub(super) fn destroy_item(&mut self, id: u32, quantity: u32, world: &mut World) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::ItemDestroyRefused], close: false };
+        let Some(cid) = self.selected else {
+            return refused;
+        };
+        let Some(owner) = world.characters.get(cid).map(|c| c.name.clone()) else {
+            return refused;
+        };
+        if self.fight.is_some() || quantity == 0 {
+            return refused;
+        }
+        let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
+            return refused;
+        };
+        if object.position.is_some() {
+            return refused;
+        }
+        let Some(left) = world.inventories.take(&owner, id, quantity) else {
+            return refused;
+        };
+        let mut messages = vec![if left == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: left }
+        }];
+        if let Some(c) = world.characters.get(cid) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: {message}");
+        }
+        Reply { messages, close: false }
+    }
+
+    /// `OM<object>|<position>` (the client's move): wears the object at the position, or takes it to the bag (-1). The
+    /// rules are those of spec 48 §2, in the order the game checks them: the type takes the position (else nothing is
+    /// answered), the conditions of the model hold (else `Im119|44;<model>`), a weapon and a shield do not go together
+    /// when the weapon takes two hands (the piece worn is taken off and `Im119|44` says so), the level is enough (else
+    /// `OAEL`), and no second object of the same model is worn when the model is of a set or a dofus (nothing is
+    /// answered). What wore the position before goes to the bag, and the server says so with its own `OM`. Not during
+    /// a fight. The quantity of the client is not used: a worn object is one object. The objects are written to their file.
+    pub(super) fn move_item(&mut self, id: u32, position: i32, world: &mut World) -> Reply {
+        let Some(c) = self.selected.and_then(|s| world.characters.get(s)) else {
+            return Reply::default();
+        };
+        let (owner, level) = (c.name.clone(), c.level);
+        let facts = facts_of(c, &worn_bonus(c, world.inventories), world.inventories);
+        let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
+            return Reply::default();
+        };
+        let wanted: Option<u8> = match position {
+            -1 => None,
+            p => match u8::try_from(p) {
+                Ok(p) => Some(p),
+                Err(_) => return Reply::default(),
+            },
+        };
+        let model = world.items.get(current.model);
+        if self.fight.is_some()
+            || (wanted.is_some() && model.is_none_or(|m| !m.positions.contains(&wanted.unwrap_or(0))))
+        {
+            return Reply::default();
+        }
+        let refuse = |messages: Vec<ServerMessage>| Reply { messages, close: false };
+        let info = |params: Option<String>| ServerMessage::Info { code: "119|44".into(), params };
+        if model.is_some_and(|m| !conditions::holds(&m.conditions, &facts)) {
+            return refuse(vec![info(Some(current.model.to_string()))]);
+        }
+        if let Some(model) = model {
+            let two_handed_of = |worn: u32| {
+                world
+                    .inventories
+                    .of(&owner)
+                    .iter()
+                    .find(|i| i.id == worn)
+                    .and_then(|i| world.items.get(i.model))
+                    .is_some_and(|m| m.two_handed)
+            };
+            let take_off = |world: &mut World, worn: u32| {
+                world.inventories.set_position(&owner, worn, None);
+                let mut messages = vec![ServerMessage::ItemMoved { id: worn, position: None }];
+                if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
+                    messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+                    messages.push(pods_of(c, world.items, world.inventories));
+                }
+                messages.push(info(None));
+                messages
+            };
+            let weapon = world.inventories.worn_at(&owner, inventory::slot::WEAPON).first().copied();
+            let shield = world.inventories.worn_at(&owner, inventory::slot::SHIELD).first().copied();
+            if wanted == Some(inventory::slot::SHIELD) {
+                if let Some(weapon) = weapon.filter(|w| two_handed_of(*w)) {
+                    let messages = take_off(world, weapon);
+                    return refuse(messages);
+                }
+            } else if wanted == Some(inventory::slot::WEAPON) && model.two_handed {
+                if let Some(shield) = shield {
+                    let messages = take_off(world, shield);
+                    return refuse(messages);
+                }
+            }
+            if model.level > level {
+                return refuse(vec![ServerMessage::Unknown("OAEL".into())]);
+            }
+            let one_of_a_kind = model.set != 0 || model.kind == items::DOFUS_TYPE;
+            if wanted.is_some()
+                && one_of_a_kind
+                && world.inventories.of(&owner).iter().any(|i| i.worn() && i.model == current.model)
+            {
+                return Reply::default();
+            }
+        }
+        let mut messages = Vec::new();
+        if let Some(p) = wanted {
+            for other in world.inventories.worn_at(&owner, p).into_iter().filter(|other| *other != id) {
+                world.inventories.set_position(&owner, other, None);
+                messages.push(ServerMessage::ItemMoved { id: other, position: None });
+            }
+        }
+        world.inventories.set_position(&owner, id, wanted);
+        messages.push(ServerMessage::ItemMoved { id, position: wanted });
+        if let Some(c) = self.selected.and_then(|s| world.characters.get(s)) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        if let Err(message) = world.inventories.save() {
+            eprintln!("game-server: {message}");
+        }
+        Reply { messages, close: false }
+    }
+
+    /// `GC1`: the game is created for the chosen character; the answer names the map with its date and key. The place
+    /// is the one of its last walk, else the line's, else the start. A map that is not in the pack gets no answer.
+    pub(super) fn create_game(&mut self, world: &World) -> Reply {
+        let Some(id) = self.selected else {
+            return Reply::default();
+        };
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        let stored = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
+        let (map, cell) = stored.or(c.place).unwrap_or(world.start);
+        let Some(entry) = world.maps.get(map) else {
+            return Reply::default();
+        };
+        self.place = Some((map, cell));
+        self.direction = ENTRY_DIRECTION;
+        self.grid = world.maps.grid(map);
+        self.pending = None;
+        let messages = vec![
+            ServerMessage::GameCreated { state: 1, name: c.name.clone() },
+            ServerMessage::MapData {
+                map: MapId(map),
+                data: MapDate(entry.date.clone()),
+                key: MapKey(entry.key.clone()),
+            },
+        ];
+        Reply { messages, close: false }
+    }
+
+    /// `F`: a dead character (energy `-1`) asks to become a ghost, and so does a ghost again (spec 41 §23). With energy left
+    /// the request is ignored. The ghost gets its figure and the orientation block; the others on the map see the figure.
+    pub(super) fn release(&mut self, world: &mut World) -> Reply {
+        let (Some(id), Some((_, cell))) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        if world.characters.get(id).is_none_or(|c| c.energy > 0) {
+            return Reply::default();
+        }
+        world.characters.set_energy(id, 0);
+        self.state_changed(id, cell, world)
+    }
+
+    /// The character `id` is a ghost, and the state of it goes to its connection and to the others on its map.
+    pub(super) fn state_changed(&mut self, id: CharacterId, cell: i32, world: &World) -> Reply {
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        let messages = vec![
+            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
+            ServerMessage::AccountRights("6bk".into()),
+        ];
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]));
+        }
+        Reply { messages, close: false }
+    }
+
+    /// The phoenix statue brings a ghost back (spec 41 §23): its energy goes to the revive value and its life to one, and
+    /// its figure is the one of a living character. Nothing for a character that is not a ghost.
+    pub(super) fn resurrect(&mut self, id: CharacterId, world: &mut World) -> Reply {
+        let Some((_, cell)) = self.place else {
+            return Reply::default();
+        };
+        if world.characters.get(id).is_none_or(|c| c.energy != 0) {
+            return Reply::default();
+        }
+        world.characters.set_energy(id, REVIVE_ENERGY);
+        world.characters.set_life(id, 1);
+        self.state_changed(id, cell, world)
+    }
+
+    /// The ticket works once: it is taken out of the store whatever the answer. It must be for this server.
+    pub(super) fn ticket(&mut self, text: &str, tickets: &mut TicketStore) -> Reply {
+        let refused = Reply { messages: vec![ServerMessage::TicketRefused], close: true };
+        if self.account.is_some() {
+            return refused;
+        }
+        match tickets.take(text) {
+            Some(grant) if grant.server == self.server => {
+                self.account = Some(grant.account);
+                Reply { messages: vec![ServerMessage::TicketAccepted("0".into())], close: false }
+            }
+            _ => refused,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::effect;
+    use crate::session::test_support::*;
+
+    use retro_protocol::ids::{BreedId, Color};
+
+    #[test]
+    fn greeting_is_game_hello() {
+        assert_eq!(Session::new(SERVER).greeting(), ServerMessage::GameHello);
+    }
+
+    #[test]
+    fn a_worn_object_and_a_quantity_of_none_are_not_sold() {
+        let (mut realm, mut s) = shop_realm(0);
+        realm.handle(&mut s, "ER0|-1");
+        let id = realm.inventories.give("Bow", 9101, 1, "");
+        realm.inventories.set_position("Bow", id, Some(1));
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|1")).messages, vec![ServerMessage::SellRefused], "worn");
+        realm.inventories.set_position("Bow", id, None);
+        assert_eq!(realm.handle(&mut s, &format!("ES{id}|0")).messages, vec![ServerMessage::SellRefused], "none");
+        assert_eq!(realm.characters.named("Bow").unwrap().kamas, 0);
+    }
+
+    #[test]
+    fn entering_the_game_sends_the_starting_spells_of_the_class_at_level_1_with_their_places() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        // invented spells: class 2 (Bow) starts with 9001 on place 1 and 9002 on place 2; class 3 has 9003
+        let classes = crate::spells::ClassSpells::parse("2:9001:1:1\n2:9002:1:2\n3:9003:1:1\n").unwrap();
+        realm.spells = crate::spells::Spells { table: crate::spells::SpellTable::default(), classes };
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        realm.handle(&mut s, "GC1");
+        let entered = realm.handle(&mut s, "GI").messages;
+        let [_, _, _, ServerMessage::Spells(known), _] = &entered[..] else { panic!("{entered:?}") };
+        let got: Vec<(u32, u8, &str)> = known.iter().map(|k| (k.id, k.level, k.position.as_str())).collect();
+        assert_eq!(got, vec![(9001, 1, "1"), (9002, 1, "2")]);
+    }
+
+    #[test]
+    fn figure_and_list_follow_class_and_gender() {
+        // our rule, as the client draws it: class times ten, plus one for the female
+        let male = Character {
+            id: CharacterId(1),
+            account: "conta".into(),
+            name: "Bow".into(),
+            breed: BreedId(9),
+            gender: 0,
+            level: 1,
+            colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
+            place: None,
+            life: None,
+            xp: None,
+            kamas: 0,
+            energy: energy::MAX_ENERGY,
+            save_point: None,
+            jobs: Vec::new(),
+        };
+        let female = Character { gender: 1, ..male.clone() };
+        assert_eq!(figure(&male), SpriteId(90));
+        assert_eq!(figure(&female), SpriteId(91));
+        let listed = summary(&female, SERVER);
+        assert_eq!((listed.sprite, listed.colors[0]), (SpriteId(91), Color(Some(1))));
+        assert_eq!(selected(&female, &Inventories::default()).sprite, SpriteId(91));
+    }
+
+    #[test]
+    fn destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Rookie:2:0:2:-1:-1:-1\n");
+        realm.items = ItemTable::parse(&format!("{ITEMS}9005:16:1:2:10:6:{:x}#3#0#0#0\n", effect::STRENGTH)).unwrap();
+        let potion = realm.inventories.give("Bow", 9002, 5, "");
+        let hat = realm.inventories.give("Bow", 9001, 1, "");
+        let belt = realm.inventories.give("Bow", 9005, 1, &format!("{:x}#3#0#0#0", effect::STRENGTH));
+        let other = realm.inventories.give("Rookie", 9002, 1, "");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        let said = |realm: &mut Realm, s: &mut Session, line: &str| {
+            realm
+                .handle(s, line)
+                .messages
+                .into_iter()
+                .filter(|m| !matches!(m, ServerMessage::Stats(_)))
+                .collect::<Vec<_>>()
+        };
+        // weights: the hat 2, the belt 2, the potion 5; five potions and the two others weigh 29 at the start
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{potion}|2")),
+            vec![ServerMessage::ItemQuantity { id: potion, quantity: 3 }, ServerMessage::Pods { used: 19, max: 10000 }],
+            "two of five potions go, the rest stays and the weight drops by ten"
+        );
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{potion}|9")),
+            vec![ServerMessage::ItemRemoved(potion), ServerMessage::Pods { used: 4, max: 10000 }],
+            "more than there is takes them all: the object goes"
+        );
+        assert!(
+            said(&mut realm, &mut s, &format!("OM{belt}|6")).contains(&ServerMessage::Pods { used: 4, max: 10015 }),
+            "the belt gives 3 strength: 5 pods each, on the 1000 and the 9000 of the game"
+        );
+        assert_eq!(said(&mut realm, &mut s, &format!("Od{belt}|1")), vec![ServerMessage::ItemDestroyRefused], "worn");
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{other}|1")),
+            vec![ServerMessage::ItemDestroyRefused],
+            "not Bow's"
+        );
+        assert_eq!(
+            said(&mut realm, &mut s, &format!("Od{hat}|0")),
+            vec![ServerMessage::ItemDestroyRefused],
+            "no quantity"
+        );
+        assert_eq!(said(&mut realm, &mut s, "Od999|1"), vec![ServerMessage::ItemDestroyRefused], "no such object");
+        assert_eq!(realm.inventories.of("Bow").len(), 2, "the hat and the belt stay");
+    }
+
+    #[test]
+    fn worn_objects_change_the_sheet_and_the_new_sheet_follows_each_move() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let hat_model = 9004;
+        realm.items = ItemTable::parse(&format!(
+            "9004:16:1:2:10:6:{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#3#0#0#0\n",
+            effect::LIFE,
+            effect::AP,
+            effect::STRENGTH,
+            effect::VITALITY
+        ))
+        .unwrap();
+        let hat = realm.inventories.give(
+            "Bow",
+            hat_model,
+            1,
+            &format!(
+                "{:x}#14#0#0#0,{:x}#3#0#0#0,{:x}#2#0#0#0,{:x}#3#0#0#0",
+                effect::LIFE,
+                effect::AP,
+                effect::STRENGTH,
+                effect::VITALITY
+            ),
+        );
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        let sheet_of = |messages: &[ServerMessage]| -> Stats {
+            let found: Vec<&Stats> = messages
+                .iter()
+                .filter_map(|m| match m {
+                    ServerMessage::Stats(st) => Some(st),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "one As after OM: {messages:?}");
+            found[0].clone()
+        };
+        let base_life = 50 + 5 * (5 - 1);
+        let wear = realm.handle(&mut s, &format!("OM{hat}|6")).messages;
+        assert!(matches!(wear.first(), Some(ServerMessage::ItemMoved { .. })), "the move comes first: {wear:?}");
+        let worn = sheet_of(&wear);
+        assert_eq!(worn.life().map(|(_, max)| max), Some(base_life + 20 + 3), "life and vitality of the hat");
+        assert_eq!(worn.ap().map(|a| a.value()), Some(START_AP + 3));
+        assert_eq!(worn.traits()[0].equipment, 2, "strength is the first trait");
+        let off = realm.handle(&mut s, &format!("OM{hat}|-1")).messages;
+        let bare = sheet_of(&off);
+        assert_eq!(bare.life().map(|(_, max)| max), Some(base_life));
+        assert_eq!(bare.ap().map(|a| a.value()), Some(START_AP));
+        assert_eq!(bare.traits()[0].value(), 0);
+    }
+
+    #[test]
+    fn selection_lists_the_objects_and_wearing_follows_the_type_and_the_level() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Rookie:2:0:2:-1:-1:-1\n");
+        realm.items = ItemTable::parse(ITEMS).unwrap();
+        let hat = realm.inventories.give("Bow", 9001, 1, "1f#0#0#0");
+        let sword = realm.inventories.give("Bow", 9002, 1, "");
+        let novice_sword = realm.inventories.give("Rookie", 9002, 1, "");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let ask = realm.handle(&mut s, "AS1").messages;
+        let [ServerMessage::SelectedCharacter(chosen)] = &ask[..] else { panic!("expected ASK, got {ask:?}") };
+        assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Bow")));
+        assert_eq!(chosen.inventory.matches(';').count(), 2);
+
+        // The sheet that follows a move is checked in the next test; here only the item messages count.
+        let moved = |realm: &mut Realm, s: &mut Session, line: &str| {
+            realm
+                .handle(s, line)
+                .messages
+                .into_iter()
+                .filter(|m| !matches!(m, ServerMessage::Stats(_) | ServerMessage::Pods { .. }))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{hat}|6")),
+            vec![ServerMessage::ItemMoved { id: hat, position: Some(6) }],
+            "a hat is worn on the hat place"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{hat}|1")),
+            Vec::<ServerMessage>::new(),
+            "a hat is not a weapon: the game answers nothing"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{sword}|6")),
+            Vec::<ServerMessage>::new(),
+            "a sword is not a hat: the game answers nothing, the sword stays in the bag"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{sword}|1")),
+            vec![ServerMessage::ItemMoved { id: sword, position: Some(1) }]
+        );
+        let second_hat = realm.inventories.give("Bow", 9001, 1, "");
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{second_hat}|6")),
+            vec![
+                ServerMessage::ItemMoved { id: hat, position: None },
+                ServerMessage::ItemMoved { id: second_hat, position: Some(6) },
+            ],
+            "the hat that wore the place goes to the bag, and the server says so"
+        );
+        assert_eq!(
+            moved(&mut realm, &mut s, &format!("OM{second_hat}|-1")),
+            vec![ServerMessage::ItemMoved { id: second_hat, position: None }]
+        );
+        assert!(realm.handle(&mut s, "OM999|1").messages.is_empty(), "an object of another character is unknown here");
+        assert!(
+            realm.handle(&mut s, &format!("OM{hat}|99")).messages.is_empty(),
+            "a position the type does not take is refused"
+        );
+
+        let mut novice = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut novice, &format!("AT{ticket}"));
+        realm.handle(&mut novice, "AS2");
+        assert_eq!(
+            realm.handle(&mut novice, &format!("OM{novice_sword}|1")).messages,
+            vec![ServerMessage::Unknown("OAEL".into())],
+            "level 2 is too low for the level 3 sword: the game says OAEL"
+        );
+    }
+
+    /// Invented models for the equip rules: a hat with conditions, two swords (one of two hands), a shield, a set ring.
+    const RULE_ITEMS: &str =
+        "9101:16:1:1:1:6:1f#0#0#0\n9102:6:1:1:1:1:\n9103:6:1:1:1:1:\n9104:82:1:1:1:15:\n9105:9:1:1:1:2,4:\n";
+    const RULES: &str = "9101:0:0:PL>9|PO=9105\n9103:0:1:\n9105:7:0:\n";
+
+    fn rule_realm() -> (Realm, Session) {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.items = ItemTable::parse(RULE_ITEMS).unwrap().with_rules(RULES).unwrap();
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        (realm, s)
+    }
+
+    fn item_messages(realm: &mut Realm, s: &mut Session, line: &str) -> Vec<ServerMessage> {
+        realm
+            .handle(s, line)
+            .messages
+            .into_iter()
+            .filter(|m| !matches!(m, ServerMessage::Stats(_) | ServerMessage::Pods { .. }))
+            .collect()
+    }
+
+    #[test]
+    fn the_conditions_of_the_model_refuse_wearing_with_the_games_message() {
+        let (mut realm, mut s) = rule_realm();
+        let hat = realm.inventories.give("Bow", 9101, 1, "");
+        let info = ServerMessage::Info { code: "119|44".into(), params: Some("9101".into()) };
+        assert_eq!(
+            item_messages(&mut realm, &mut s, &format!("OM{hat}|6")),
+            vec![info.clone()],
+            "level 5 is not above 9"
+        );
+        assert!(realm.inventories.worn_at("Bow", 6).is_empty());
+        realm.inventories.give("Bow", 9105, 1, "");
+        let moved = item_messages(&mut realm, &mut s, &format!("OM{hat}|6"));
+        assert_eq!(
+            moved,
+            vec![ServerMessage::ItemMoved { id: hat, position: Some(6) }],
+            "owning the ring satisfies it"
+        );
+    }
+
+    #[test]
+    fn a_two_handed_weapon_and_a_shield_do_not_go_together() {
+        let (mut realm, mut s) = rule_realm();
+        let one = realm.inventories.give("Bow", 9102, 1, "");
+        let two = realm.inventories.give("Bow", 9103, 1, "");
+        let shield = realm.inventories.give("Bow", 9104, 1, "");
+        let info = ServerMessage::Info { code: "119|44".into(), params: None };
+        item_messages(&mut realm, &mut s, &format!("OM{one}|1"));
+        item_messages(&mut realm, &mut s, &format!("OM{shield}|15"));
+        assert_eq!(
+            item_messages(&mut realm, &mut s, &format!("OM{two}|1")),
+            vec![ServerMessage::ItemMoved { id: shield, position: None }, info.clone()],
+            "the shield is taken off and the new weapon is not worn"
+        );
+        assert_eq!(realm.inventories.worn_at("Bow", 1), vec![one]);
+        item_messages(&mut realm, &mut s, &format!("OM{two}|1"));
+        assert_eq!(realm.inventories.worn_at("Bow", 1), vec![two]);
+        assert_eq!(
+            item_messages(&mut realm, &mut s, &format!("OM{shield}|15")),
+            vec![ServerMessage::ItemMoved { id: two, position: None }, info],
+            "the two-handed weapon is taken off and the shield is not worn"
+        );
+    }
+
+    #[test]
+    fn two_objects_of_a_set_model_are_not_worn_together() {
+        let (mut realm, mut s) = rule_realm();
+        let first = realm.inventories.give("Bow", 9105, 1, "");
+        let second = realm.inventories.give("Bow", 9105, 1, "");
+        assert_eq!(item_messages(&mut realm, &mut s, &format!("OM{first}|2")).len(), 1);
+        assert!(item_messages(&mut realm, &mut s, &format!("OM{second}|4")).is_empty(), "silently ignored");
+        assert_eq!(realm.inventories.worn_at("Bow", 4), Vec::<u32>::new());
+        let plain_a = realm.inventories.give("Bow", 9102, 1, "");
+        let plain_b = realm.inventories.give("Bow", 9102, 1, "");
+        item_messages(&mut realm, &mut s, &format!("OM{plain_a}|1"));
+        assert_eq!(item_messages(&mut realm, &mut s, &format!("OM{plain_b}|1")).len(), 2, "a model without set swaps");
+    }
+
+    #[test]
+    fn ticket_then_list_shows_only_the_accounts_characters() {
+        let mut realm =
+            Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        assert_eq!(
+            realm.handle(&mut s, &format!("AT{ticket}")),
+            Reply { messages: vec![ServerMessage::TicketAccepted("0".into())], close: false }
+        );
+        assert_eq!(realm.handle(&mut s, "AV").messages, vec![ServerMessage::RegionalVersion("0".into())]);
+        let list = realm.handle(&mut s, "AL").messages;
+        let [ServerMessage::CharacterList { characters: names, .. }] = &list[..] else {
+            panic!("expected the list, got {list:?}");
+        };
+        let names: Vec<&str> = names.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Bow", "Breeze"]);
+    }
+
+    #[test]
+    fn choice_of_own_character_is_accepted_and_of_another_is_refused() {
+        let mut realm =
+            Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:255:-1:-1\noutra:Stranger:1:0:1:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let ok = realm.handle(&mut s, "AS2").messages;
+        let [ServerMessage::SelectedCharacter(sel)] = &ok[..] else { panic!("expected ASK, got {ok:?}") };
+        assert_eq!((sel.id, sel.name.as_str(), sel.breed, sel.level), (CharacterId(2), "Breeze", 4, 1));
+        assert_eq!(realm.handle(&mut s, "AS3").messages, vec![ServerMessage::SelectionRefused]);
+        assert_eq!(realm.handle(&mut s, "AS99").messages, vec![ServerMessage::SelectionRefused]);
+    }
+
+    #[test]
+    fn unknown_ticket_is_refused_and_closes() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let reply = realm.handle(&mut s, &format!("AT{}", "x".repeat(32)));
+        assert_eq!(reply, Reply { messages: vec![ServerMessage::TicketRefused], close: true });
+        assert_eq!(realm.handle(&mut s, "AL"), Reply::default());
+    }
+
+    #[test]
+    fn used_ticket_is_refused() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let ticket = realm.ticket("conta", SERVER);
+        let mut first = Session::new(SERVER);
+        assert!(!realm.handle(&mut first, &format!("AT{ticket}")).close);
+        let mut second = Session::new(SERVER);
+        assert!(realm.handle(&mut second, &format!("AT{ticket}")).close);
+        assert_eq!(realm.store.pending(), 0);
+    }
+
+    #[test]
+    fn ticket_of_another_server_is_refused_and_spent() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let ticket = realm.ticket("conta", ServerId(602));
+        let mut s = Session::new(SERVER);
+        assert!(realm.handle(&mut s, &format!("AT{ticket}")).close);
+        assert_eq!(realm.store.pending(), 0);
+    }
+
+    #[test]
+    fn second_ticket_on_the_same_connection_is_refused() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let first = realm.ticket("conta", SERVER);
+        let second = realm.ticket("outra", SERVER);
+        let mut s = Session::new(SERVER);
+        realm.handle(&mut s, &format!("AT{first}"));
+        assert!(realm.handle(&mut s, &format!("AT{second}")).close);
+    }
+
+    #[test]
+    fn creation_is_accepted_then_the_list_follows() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nouta:Breeze:4:1:1:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        assert!(realm.handle(&mut s, &create_line("Nome", 1)).messages.is_empty(), "nothing before the ticket");
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        let reply = realm.handle(&mut s, &create_line("Nome", 1));
+        let [ServerMessage::CreationAccepted, list] = &reply.messages[..] else { panic!("{reply:?}") };
+        assert_eq!(names(std::slice::from_ref(list)), ["Bow", "Nome"]);
+        assert_eq!(realm.characters.get(CharacterId(3)).unwrap().account, "conta");
+        // the new character is in the list the client asks for next
+        let again = realm.handle(&mut s, "AL");
+        assert_eq!(names(&again.messages), ["Bow", "Nome"]);
+    }
+
+    #[test]
+    fn creation_is_refused_once_a_character_is_chosen() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        assert_eq!(
+            realm.handle(&mut s, &create_line("Nome", 1)).messages,
+            [ServerMessage::CreationRefused(CreationRefusal::Failed)]
+        );
+        assert_eq!(realm.characters.of_account("conta").count(), 1);
+    }
+
+    #[test]
+    fn the_hero_line_carries_the_record_and_leaves_the_unknown_parts_at_zero() {
+        let c = Character {
+            id: CharacterId(7),
+            account: "a".into(),
+            name: "Breeze".into(),
+            breed: BreedId(3),
+            gender: 1,
+            level: 12,
+            colors: [Color(Some(0xab)), Color(None), Color(Some(0x10))],
+            place: None,
+            life: Some(40),
+            xp: None,
+            kamas: 0,
+            energy: energy::MAX_ENERGY,
+            save_point: None,
+            jobs: Vec::new(),
+        };
+        let worn = Bonus::default();
+        let line = hero_of(&c, &worn).line;
+        assert_eq!(line.name, "Breeze");
+        assert_eq!(line.class, 3);
+        assert_eq!(line.figure, 31, "the breed times ten plus the gender, as the map's figure");
+        assert_eq!((line.size, line.sex, line.level), (100, 1, 12));
+        assert_eq!((line.alignment, line.grade, line.show_wings, line.dishonoured), (0, 0, false, false));
+        assert_eq!(line.colors, [Some(0xab), None, Some(0x10)]);
+        assert_eq!(line.life, 40, "the life left after the last fight");
+        assert_eq!(line.stuff, "");
+        assert_eq!(line.stats, [0; 9], "only the worn objects give characteristics");
+    }
+}

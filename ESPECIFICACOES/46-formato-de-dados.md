@@ -182,7 +182,7 @@ carregado em `:60` e gravado em `:152`. Seis campos: `dono`, `id do objeto`, `mo
 | Campo ou tabela | Onde está no leitor | Situação | Origem |
 |---|---|---|---|
 | `terceiro` do efeito (sete campos em `feiticos.txt`) | `parse_effects`, `spells.rs:494` a `:530` | O leitor aceita a forma de sete campos; o gerador não escreve o valor, então `terceiro` vale 0. | Spec 42, R8-N1, pendência 1 |
-| Dado do efeito 108 (cura) em `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` em `fight.rs` | Sem o dado, a influência da cura cai para o cálculo atual (`min` e `max`). A troca depende do dado. | Spec 42 §5; spec 44, item 4 do jet da cura |
+| Dado do efeito 108 (cura) em `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` em `fight/ai.rs` | Sem o dado, a influência da cura cai para o cálculo atual (`min` e `max`). A troca depende do dado. | Spec 42 §5; spec 44, item 4 do jet da cura |
 | Nono campo `ia` em `monstros.txt` | `monsters.rs:193` a `:200` | O leitor aceita. A spec 44 registra que a tabela trazia oito campos e pede que o gerador exporte a IA. Não confirmado se já exporta. | Spec 44, seção de caminho |
 | Tabela de perícias de coleta (id, ofício, objeto ou gráfico, nível mínimo, item, XP, reaparecimento mínimo e máximo) | nenhum leitor; `jobs.rs:1` a `:4` diz que o dado gerado não traz | Falta. | Spec 45, §4, item 1 |
 | Ferramenta por ofício | nenhum leitor | Falta. | Spec 45, §4, item 2 |

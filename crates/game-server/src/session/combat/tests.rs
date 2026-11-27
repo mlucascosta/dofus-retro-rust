@@ -1,0 +1,663 @@
+//! Tests of the combat module of the session.
+
+use super::*;
+
+use crate::session::test_support::*;
+
+use retro_protocol::ids::{BreedId, Color};
+
+#[test]
+fn walking_onto_the_second_group_starts_the_fight_with_it() {
+    let (mut realm, grid, from, _group) = group_realm();
+    let (map, second) = second_group(&realm);
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, second)));
+    let fought = realm.handle(&mut s1, "GKK1").messages;
+    let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(_), ..] = &fought[..] else {
+        panic!("the fight with the second group, got {fought:?}")
+    };
+    assert_eq!(gone, &vec![ActorChange::Leave(crate::monsters::group_id(1))]);
+    assert!(realm.presence.group_hidden(map, crate::monsters::group_id(1)));
+    assert!(!realm.presence.group_hidden(map, GROUP_ID), "the first group stays on the map");
+}
+
+#[test]
+fn a_won_group_comes_back_after_the_respawn_time_as_a_new_composition_and_the_map_hears_it() {
+    let (mut realm, _grid, _from, _group) = group_realm();
+    let map = realm.start.0;
+    let (tx, rx) = std::sync::mpsc::channel();
+    realm.presence.open(77, tx);
+    let watcher = retro_protocol::map::Actor::character(
+        9,
+        "Watcher",
+        2,
+        0,
+        CellId(200),
+        1,
+        retro_protocol::ids::SpriteId(2),
+        [Color::NONE; 3],
+        &[],
+    );
+    realm.presence.enter(77, map, CharacterId(9), watcher);
+    realm.presence.group_won(map, GROUP_ID, 100, 120);
+    assert!(realm.presence.group_hidden(map, GROUP_ID), "gone while it respawns");
+    let npcs = Npcs::default();
+    assert!(respawn_groups(219, &realm.monsters, &realm.maps, &npcs, &mut realm.presence).is_empty());
+    assert_eq!(respawn_groups(220, &realm.monsters, &realm.maps, &npcs, &mut realm.presence), vec![(map, GROUP_ID)]);
+    assert!(!realm.presence.group_hidden(map, GROUP_ID));
+    assert_eq!(realm.presence.group_generation(map, GROUP_ID), 1);
+    let expected = realm.monsters.group(map, 0, 1, &realm.maps, &npcs).expect("the new composition").actor;
+    let heard: Vec<ServerMessage> = rx.try_iter().collect();
+    assert!(
+        heard
+            .iter()
+            .any(|m| matches!(m, ServerMessage::MapActors(c) if c == &vec![ActorChange::Enter(expected.clone())])),
+        "the watcher hears the group back: {heard:?}"
+    );
+}
+
+#[test]
+fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group() {
+    let (mut realm, grid, from, group) = group_realm();
+    // a table where the win of this fight takes the character up a level (Bow is level 5, with 40 experience)
+    realm.levels = Levels::parse("1:0\n2:10\n3:20\n4:30\n5:40\n6:50\n7:60\n8:70\n9:80\n10:90\n").unwrap();
+    let map = realm.start.0;
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    realm.presence.open(2, tx2);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    let mut s2 = log_in(&mut realm, 2);
+    realm.handle(&mut s2, "GI");
+
+    let walk = realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages;
+    assert!(matches!(walk[0], ServerMessage::Movement { action: 1, .. }), "{walk:?}");
+    let fought = realm.handle(&mut s1, "GKK1").messages;
+    let [ServerMessage::MapActors(gone), ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::MapActors(gm), ServerMessage::FightCells(cells)] =
+        &fought[..]
+    else {
+        panic!("join, places, the fighters' lines and cells after the group leaves, got {fought:?}")
+    };
+    assert_eq!(gone, &vec![ActorChange::Leave(GROUP_ID)]);
+    assert_eq!(gm.len(), cells.len(), "one `+` line for each fighter (spec 43, R8-O2)");
+    assert!(gm.iter().all(|a| matches!(a, ActorChange::Raw(s) if s.starts_with('+'))), "{gm:?}");
+    assert_eq!((join.state, join.kind, join.time_ms), (2, 4, 45_000));
+    assert_eq!(
+        cells.len(),
+        1 + realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map_or(0, |g| g.members.len()),
+        "the character and the monsters"
+    );
+    assert_eq!(cells[0], (1, CellId(group as u16)));
+    assert!(realm.presence.group_hidden(map, GROUP_ID));
+
+    // the other connection on the map sees the character and the group leave
+    let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+    assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(1)])), "{heard:?}");
+    assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)])), "{heard:?}");
+
+    // a character entering the map later gets no group
+    // a second character, not in the fight (the first one comes back into it, spec 41 §8)
+    realm.characters = Characters::parse("conta:Bow:2:0:5:-1:-1:-1\nconta:Belle:2:0:5:-1:-1:-1\n").unwrap();
+    let mut s3 = log_in_as(&mut realm, 3, 2);
+    let entered = realm.handle(&mut s3, "GI").messages;
+    let [ServerMessage::MapActors(changes), ..] = &entered[..] else { panic!("{entered:?}") };
+    assert!(!changes.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(GROUP_ID))));
+
+    // while in the fight: walking is refused, a cell of the other team or of a monster is refused, a cell of
+    // the own team is taken, and ready starts the turns once
+    assert_eq!(
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages,
+        vec![ServerMessage::ActionRefused]
+    );
+    let own = join_places(&places.teams[0]);
+    assert_eq!(realm.handle(&mut s1, &format!("Gp{}", cells[1].1 .0)).messages, vec![]);
+    let mine = own.iter().copied().find(|c| *c != group).expect("a second cell of the team");
+    assert_eq!(
+        realm.handle(&mut s1, &format!("Gp{mine}")).messages,
+        vec![ServerMessage::FightCells(vec![(1, CellId(mine as u16))])]
+    );
+    let started = realm.handle(&mut s1, "GR1").messages;
+    assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 1 });
+    assert_eq!(started[2], ServerMessage::FightStarted);
+    let monsters = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map_or(0, |g| g.members.len()) as i64;
+    // the monsters play by initiative (not by their place in the group): the character first, then each monster once
+    let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
+    let mut rest: Vec<i64> = order.iter().skip(1).copied().collect();
+    rest.sort_unstable_by(|a, b| b.cmp(a));
+    assert_eq!(order[0], 1);
+    assert_eq!(rest, (0..monsters).map(|i| -2000 - i).collect::<Vec<i64>>());
+    assert_eq!(started[5], ServerMessage::TurnStarted { id: 1, time_ms: 30_000 });
+    assert!(realm.handle(&mut s1, "GR1").messages.is_empty());
+
+    // the character passes its turn: the monsters play (walk, hit) and the turn comes back to the character
+    let passed = realm.handle(&mut s1, "Gt").messages;
+    assert_eq!(passed.first(), Some(&ServerMessage::TurnFinished(1)), "{passed:?}");
+    assert!(passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id < 0)), "{passed:?}");
+    assert_eq!(passed.last(), Some(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "{passed:?}");
+
+    // the character casts on the one monster left alive (next to it): the fight ends (GE) and it goes back to the map
+    let monster_cell = grid.neighbor(mine, 1, true);
+    let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+    for f in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+        f.life = 0;
+    }
+    let target = fight.fighters.iter_mut().find(|f| f.team == 1).expect("a monster");
+    target.cell = monster_cell;
+    target.life = 10;
+    let won = realm.handle(&mut s1, &format!("GA3007;{monster_cell}")).messages;
+    assert!(won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{won:?}");
+    assert!(matches!(won.last(), Some(ServerMessage::MapData { .. })), "{won:?}");
+    assert!(s1.fight.is_none(), "the fight is over");
+    // the end (GE) carries Bow's line and the experience it won; then the level up (AN from 6) and the new sheet (As)
+    let raw = won
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::FightEnded { raw, .. } => Some(raw.clone()),
+            _ => None,
+        })
+        .expect("the end");
+    let end = retro_protocol::fight::read_fight_end(&raw).expect("the end reads back");
+    assert_eq!(end.entries[0].name, "Bow", "{raw}");
+    assert!(end.entries[0].xp_won > 0 && end.entries[0].kamas_won >= 0, "{raw}");
+    let at = |f: fn(&ServerMessage) -> bool| won.iter().position(f).expect("the message");
+    let ge = at(|m| matches!(m, ServerMessage::FightEnded { .. }));
+    let an = at(|m| matches!(m, ServerMessage::LevelUp(6)));
+    let sheet = at(|m| matches!(m, ServerMessage::Stats(_)));
+    assert!(ge < an && an < sheet, "{won:?}");
+}
+
+#[test]
+fn a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_ready() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let (tx2, _rx2) = std::sync::mpsc::channel();
+    realm.presence.open(2, tx2);
+    let (tx3, rx3) = std::sync::mpsc::channel();
+    realm.presence.open(3, tx3);
+    let mut s1 = log_in_as(&mut realm, 1, 1);
+    realm.handle(&mut s1, "GI");
+    let mut s2 = log_in_as(&mut realm, 2, 2);
+    realm.handle(&mut s2, "GI");
+    let mut s3 = log_in_as(&mut realm, 3, 3);
+    realm.handle(&mut s3, "GI");
+
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    let fought = realm.handle(&mut s1, "GKK1").messages;
+    assert!(fought.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{fought:?}");
+
+    // the second character joins during the placement: its join, the places and the cells of the fight
+    let joined = realm.handle(&mut s2, "GA903;1").messages;
+    let [ServerMessage::FightJoined(join), ServerMessage::FightPlaces(places), ServerMessage::MapActors(gm), ServerMessage::FightCells(cells)] =
+        &joined[..]
+    else {
+        panic!("join, places, the fighters' lines and cells, got {joined:?}")
+    };
+    assert_eq!(gm.len(), cells.len(), "the character and each monster, the joiner included");
+    assert_eq!((join.state, join.kind), (2, 4));
+    let mine = cells.iter().find(|(id, _)| *id == 2).expect("the second character has a cell").1 .0 as i32;
+    assert!(join_places(&places.teams[0]).contains(&mine), "a cell of its team");
+    assert_ne!(cells[0].1 .0 as i32, mine, "not the cell of the first character");
+    // the first character hears the new one; the map hears the second one leave
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(heard.contains(&ServerMessage::FightCells(vec![(2, CellId(mine as u16))])), "{heard:?}");
+    let heard3: Vec<ServerMessage> = rx3.try_iter().collect();
+    assert!(heard3.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(2)])), "{heard3:?}");
+    // a character already in a fight cannot be asked to join again
+    assert_eq!(realm.handle(&mut s2, "GA903;1").messages, vec![ServerMessage::ActionRefused]);
+
+    // ready: the first alone does not start the fight; the second one does
+    assert_eq!(realm.handle(&mut s1, "GR1").messages, vec![ServerMessage::FighterReady { ready: true, id: 1 }]);
+    let started = realm.handle(&mut s2, "GR1").messages;
+    assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 2 });
+    assert_eq!(started[2], ServerMessage::FightStarted);
+    let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
+    assert_eq!(order[..2], [1, 2], "the characters play in the order they joined");
+    assert!(started.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }));
+    assert!(rx1.try_iter().any(|m| m == ServerMessage::FightStarted));
+    // after the start a third character is refused
+    assert_eq!(realm.handle(&mut s3, "GA903;1").messages, vec![ServerMessage::ActionRefused]);
+
+    // the turns alternate: the second character cannot pass on the first one's turn
+    assert!(realm.handle(&mut s2, "Gt").messages.is_empty());
+    let passed = realm.handle(&mut s1, "Gt").messages;
+    assert!(passed.contains(&ServerMessage::TurnStarted { id: 2, time_ms: 30_000 }), "{passed:?}");
+
+    // the monsters fall: the second character's pass ends the fight for both
+    let id = realm.fights.find_by_hero(1).expect("the fight");
+    for f in realm.fights.get_mut(id).unwrap().fighters.iter_mut().filter(|f| f.team == 1) {
+        f.life = 0;
+    }
+    let ended = realm.handle(&mut s2, "Gt").messages;
+    let end = ending_of(&ended);
+    assert_eq!(end.me, 2, "the header names the one it is for");
+    assert_eq!(end.entries.iter().map(|e| e.id).collect::<Vec<_>>(), vec![1, 2], "one entry per character");
+    assert!(end.entries[0].xp_won > 0 && end.entries[0].xp_won == end.entries[1].xp_won, "{end:?}");
+    assert!(end.entries.iter().all(|e| e.kamas_won >= 10), "{end:?}");
+    assert_eq!(ending_of(&rx1.try_iter().collect::<Vec<_>>()).me, 1, "the first one hears its own end");
+    assert!(realm.place_of(1).is_some() && realm.place_of(2).is_some(), "both go back to the map");
+    assert!(s2.fight.is_none(), "the second session leaves the fight");
+    assert!(realm.fights.get(id).is_none());
+}
+
+#[test]
+fn a_character_that_loses_its_connection_stays_in_the_fight_and_comes_back_into_it() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let (tx2, _rx2) = std::sync::mpsc::channel();
+    realm.presence.open(2, tx2);
+    let mut s1 = log_in_as(&mut realm, 1, 1);
+    realm.handle(&mut s1, "GI");
+    let mut s2 = log_in_as(&mut realm, 2, 2);
+    realm.handle(&mut s2, "GI");
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    realm.handle(&mut s1, "GKK1");
+    realm.handle(&mut s2, "GA903;1");
+    realm.handle(&mut s1, "GR1");
+    realm.handle(&mut s2, "GR1");
+    let id = realm.fights.find_by_hero(1).expect("the fight");
+    rx1.try_iter().count();
+
+    // the second character's connection closes while the first one plays: the fight goes on, and the first hears it
+    disconnect(&mut realm, &mut s2);
+    assert_eq!(realm.fights.find_by_hero(2), Some(id), "it stays in the fight");
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(heard.contains(&info("1182", "Belle~20")), "{heard:?}");
+
+    // its turn comes: the first character passes, then the clock counts the away turn and passes it
+    realm.handle(&mut s1, "Gt");
+    let t0 = 10_000_000;
+    clock(&mut realm, t0);
+    assert!(rx1.try_iter().any(|m| m == info("0162", "Belle~19")));
+    clock(&mut realm, t0 + 32_000);
+    assert!(rx1.try_iter().any(|m| m == ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }));
+
+    // it logs in again: the map is ready, then the fight in its order, and no map of its own
+    let (tx3, rx3) = std::sync::mpsc::channel();
+    realm.presence.open(3, tx3);
+    let mut s3 = log_in_as(&mut realm, 3, 2);
+    let back = realm.handle(&mut s3, "GI").messages;
+    let [ServerMessage::MapComplete, ServerMessage::FightJoined(join), ServerMessage::Stats(_), ServerMessage::MapActors(gm), ServerMessage::FightStarted, ServerMessage::TurnOrder(order), ServerMessage::TurnStarted { id: 1, .. }, ..] =
+        &back[..]
+    else {
+        panic!("the fight comes back in order, got {back:?}")
+    };
+    assert_eq!((join.state, join.kind), (3, 4), "a fight in progress");
+    assert_eq!(gm.len(), order.len(), "the fighters' lines: the characters and the monsters");
+    assert_eq!(s3.fight, Some(id), "the session is in the fight");
+    assert!(rx1.try_iter().any(|m| m == info("1184", "Belle")), "the first one hears it comes back");
+    assert!(realm.fights.get(id).unwrap().away.is_empty(), "its count is taken off");
+
+    // its connection hears the fight again: the first character's pass reaches it
+    realm.handle(&mut s1, "Gt");
+    assert!(rx3.try_iter().any(|m| m == ServerMessage::TurnStarted { id: 2, time_ms: 30_000 }));
+}
+
+#[test]
+fn a_count_at_zero_takes_the_character_out_of_the_fight_and_it_does_not_come_back_into_it() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (mut s1, mut s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+    rx1.try_iter().count();
+    disconnect(&mut realm, &mut s2);
+    realm.handle(&mut s1, "Gt");
+    // one start of its turn per round: the count goes 19, 18, ..., 1 with a message, then 0 takes it out
+    let mut t = 10_000_000;
+    for left in (0..20).rev() {
+        clock(&mut realm, t);
+        if left == 0 {
+            break;
+        }
+        assert!(rx1.try_iter().any(|m| m == info("0162", &format!("Belle~{left}"))), "the count {left}");
+        t += 32_000;
+        clock(&mut realm, t);
+        realm.handle(&mut s1, "Gt");
+        t += 1_000;
+    }
+    assert_eq!(realm.fights.find_by_hero(1), Some(id), "the fight goes on for the first one");
+    assert_eq!(realm.fights.find_by_hero(2), None, "the second one left it");
+    assert!(rx1.try_iter().any(|m| m == ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "its turn passed");
+
+    // it logs in again: it is not sent back into the fight, it gets the common map
+    let (tx3, _rx3) = std::sync::mpsc::channel();
+    realm.presence.open(3, tx3);
+    let mut s3 = log_in_as(&mut realm, 3, 2);
+    let back = realm.handle(&mut s3, "GI").messages;
+    assert!(!back.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{back:?}");
+    assert!(s3.fight.is_none());
+}
+
+#[test]
+fn the_sixth_disconnection_takes_the_character_out_of_the_fight_and_the_fight_goes_on() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (_s1, mut s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+    rx1.try_iter().count();
+    // five disconnections, each one followed by a login back into the fight
+    for conn in 10..15 {
+        disconnect(&mut realm, &mut s2);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(conn, tx);
+        s2 = log_in_as(&mut realm, conn, 2);
+        realm.handle(&mut s2, "GI");
+        assert_eq!(realm.fights.find_by_hero(2), Some(id), "it is back in the fight");
+    }
+    let comebacks: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(comebacks.contains(&info("1184", "Belle")), "the first one hears the comebacks");
+    // the sixth: no count message, the character is out, and the first character keeps its fight
+    disconnect(&mut realm, &mut s2);
+    assert_eq!(realm.fights.find_by_hero(2), None, "it left the fight");
+    assert_eq!(realm.fights.find_by_hero(1), Some(id), "the fight goes on");
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(!heard.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "1182")), "{heard:?}");
+}
+
+#[test]
+fn the_turn_of_a_connected_character_passes_by_itself_after_its_time_and_the_other_hears_it() {
+    let (mut realm, grid, from, group) = three_heroes();
+    realm.clock_ms = 10_000_000;
+    let (_s1, _s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+    rx1.try_iter().count();
+    let first = playing(&realm, id);
+    clock(&mut realm, 10_031_999);
+    assert_eq!(playing(&realm, id), first, "not yet");
+    clock(&mut realm, 10_032_000);
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(heard.contains(&ServerMessage::TurnFinished(first)), "{heard:?}");
+    assert_ne!(playing(&realm, id), first, "the turn went on");
+}
+
+#[test]
+fn a_character_that_comes_back_gets_the_time_left_of_its_turn() {
+    let (mut realm, grid, from, group) = three_heroes();
+    realm.clock_ms = 10_000_000;
+    let (_s1, mut s2, id, _rx1) = fight_of_two(&mut realm, &grid, from, group);
+    let playing_now = playing(&realm, id);
+    disconnect(&mut realm, &mut s2);
+    realm.clock_ms = 10_010_000;
+    clock(&mut realm, 10_010_000);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    realm.presence.open(12, tx);
+    let mut back = log_in_as(&mut realm, 12, 2);
+    let reply = realm.handle(&mut back, "GI");
+    assert!(
+        reply.messages.contains(&ServerMessage::TurnStarted { id: playing_now, time_ms: 20_000 }),
+        "{:?}",
+        reply.messages
+    );
+}
+
+#[test]
+fn the_placement_starts_the_fight_by_itself_when_its_time_is_up() {
+    let (mut realm, grid, from, group) = three_heroes();
+    realm.clock_ms = 10_000_000;
+    let (mut s1, tx1_rx) = {
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        (log_in_as(&mut realm, 1, 1), rx1)
+    };
+    realm.handle(&mut s1, "GI");
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    realm.handle(&mut s1, "GKK1");
+    let id = realm.fights.find_by_hero(1).expect("the fight");
+    tx1_rx.try_iter().count();
+    clock(&mut realm, 10_044_999);
+    assert!(!realm.fights.get(id).unwrap().started, "not yet");
+    clock(&mut realm, 10_045_000);
+    assert!(realm.fights.get(id).unwrap().started, "the fight started by itself");
+    let heard: Vec<ServerMessage> = tx1_rx.try_iter().collect();
+    assert!(heard.contains(&ServerMessage::FightStarted), "{heard:?}");
+    assert!(heard.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "{heard:?}");
+}
+
+#[test]
+fn a_fight_that_the_clock_ends_gives_its_end_to_the_connected_characters() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (mut s1, mut s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+    rx1.try_iter().count();
+    disconnect(&mut realm, &mut s2);
+    realm.handle(&mut s1, "Gt");
+    // the first character is dead: the second one, away, is the only one left in its team
+    for f in realm.fights.get_mut(id).unwrap().fighters.iter_mut().filter(|f| f.id == 1) {
+        f.life = 0;
+    }
+    // the clock counts the away turns; the fight ends when the count is at zero (or before, if the monsters win)
+    let mut t = 10_000_000;
+    for _ in 0..25 {
+        if realm.fights.get(id).is_none() {
+            break;
+        }
+        clock(&mut realm, t);
+        t += 32_000;
+        clock(&mut realm, t);
+        t += 1_000;
+    }
+    assert!(realm.fights.get(id).is_none(), "the fight is over");
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(heard.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{heard:?}");
+    assert_eq!(ending_of(&heard).me, 1, "the header names the one it is for");
+    assert!(realm.place_of(1).is_some(), "the connected character goes back to its map");
+}
+
+#[test]
+fn the_sixth_disconnection_that_ends_the_fight_gives_its_end_to_the_connected_characters() {
+    let (mut realm, grid, from, group) = three_heroes();
+    let (mut s1, mut s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+    // the first character is dead; it passes its turn, and the second one is the only one left
+    for f in realm.fights.get_mut(id).unwrap().fighters.iter_mut().filter(|f| f.id == 1) {
+        f.life = 0;
+    }
+    realm.handle(&mut s1, "Gt");
+    rx1.try_iter().count();
+    for conn in 10..15 {
+        disconnect(&mut realm, &mut s2);
+        if realm.fights.get(id).is_none() {
+            break;
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(conn, tx);
+        s2 = log_in_as(&mut realm, conn, 2);
+        realm.handle(&mut s2, "GI");
+    }
+    if realm.fights.get(id).is_some() {
+        disconnect(&mut realm, &mut s2);
+    }
+    assert!(realm.fights.get(id).is_none(), "the fight is over");
+    let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+    assert!(heard.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{heard:?}");
+    assert_eq!(ending_of(&heard).me, 1, "the header names the one it is for");
+}
+
+#[test]
+fn a_lost_fight_puts_the_same_group_back_on_its_map_and_the_others_there_are_told() {
+    let (mut realm, grid, from, group) = group_realm();
+    let map = realm.start.0;
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    realm.presence.open(2, tx2);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    let mut s2 = log_in(&mut realm, 2);
+    realm.handle(&mut s2, "GI");
+    let walk = realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group))).messages;
+    assert!(matches!(walk[0], ServerMessage::Movement { action: 1, .. }), "{walk:?}");
+    realm.handle(&mut s1, "GKK1");
+    assert!(realm.presence.group_hidden(map, GROUP_ID), "in the fight, so off the map");
+    // the character loses its life: the fight ends at the next message (GE), and the group goes back
+    let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+    let me = fight.heroes[0];
+    for f in fight.fighters.iter_mut().filter(|f| f.id == me) {
+        f.life = 0;
+    }
+    let ended = realm.handle(&mut s1, "Gt").messages;
+    assert!(ended.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{ended:?}");
+    assert!(s1.fight.is_none(), "the fight is over");
+    assert!(!realm.presence.group_hidden(map, GROUP_ID), "the lost group is back on its map");
+    let npcs = Npcs::default();
+    let back = realm.monsters.group(map, 0, 0, &realm.maps, &npcs).expect("the same group").actor;
+    let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+    assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Enter(back)])), "{heard:?}");
+}
+
+#[test]
+fn a_lost_fight_takes_ten_energy_for_each_level_and_says_so_before_the_end() {
+    let (realm, id, ended) = lost_group_fight(energy::MAX_ENERGY);
+    let loss = ended
+        .iter()
+        .position(|m| *m == ServerMessage::Info { code: "034".into(), params: Some("50".into()) })
+        .expect("the loss is said");
+    let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end");
+    assert!(loss < end, "the loss comes before the end: {ended:?}");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 9950);
+    let sheet = sheet_of(&ended);
+    assert_eq!(sheet.energy(), Some((9950, 10_000)));
+    assert_eq!(sheet.life().map(|(now, _)| now), Some(1), "a loser with energy keeps one point of life");
+}
+
+#[test]
+fn a_loser_with_energy_goes_back_to_its_save_point_and_enters_it_on_asking_for_the_map() {
+    let (mut realm, id, ended, mut s1) = lost_group_fight_from(energy::MAX_ENERGY, Some((1002, 77)));
+    let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end");
+    let arrival = ended
+        .iter()
+        .position(|m| matches!(m, ServerMessage::MapData { map: MapId(1002), .. }))
+        .expect("the map of the save point is sent");
+    assert!(end < arrival, "the map change comes after the end: {ended:?}");
+    assert_eq!(realm.places.lock().unwrap().get(&id).copied(), Some((1002, 77)));
+    assert_eq!(s1.place, Some((1002, 77)), "the session of the loser takes the save point");
+    let entered = realm.handle(&mut s1, "GI").messages;
+    assert!(entered.iter().any(|m| matches!(m, ServerMessage::MapActors(_))), "{entered:?}");
+    assert_eq!(s1.place, Some((1002, 77)));
+}
+
+#[test]
+fn a_loser_left_dead_by_energy_stays_on_the_fight_map() {
+    let (realm, id, ended, s1) = lost_group_fight_from(30, Some((1002, 77)));
+    assert_eq!(realm.characters.get(id).unwrap().energy, energy::DEAD);
+    assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map: MapId(1002), .. })), "{ended:?}");
+    assert_eq!(s1.place.map(|p| p.0), Some(1001));
+    assert_eq!(realm.places.lock().unwrap().get(&id).map(|p| p.0), Some(1001));
+}
+
+#[test]
+fn a_loss_that_empties_the_energy_gives_the_death_packets_and_the_dead_figure() {
+    let (realm, id, ended, _) = lost_group_fight_from(30, None);
+    assert!(ended.contains(&ServerMessage::AccountRights("3K".into())), "{ended:?}");
+    assert!(ended.contains(&ServerMessage::Dead), "{ended:?}");
+    let c = realm.characters.get(id).unwrap();
+    assert_eq!(super::figure(c), SpriteId(u32::from(c.breed.0) * 10 + 3));
+}
+
+#[test]
+fn the_dead_ask_to_be_ghosts_and_a_character_with_energy_is_ignored() {
+    let (mut realm, id, _, mut s1) = lost_group_fight_from(30, None);
+    let asked = realm.handle(&mut s1, "F").messages;
+    assert!(asked.contains(&ServerMessage::AccountRights("6bk".into())), "{asked:?}");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 0);
+    assert_eq!(super::figure(realm.characters.get(id).unwrap()), SpriteId(8004));
+    let (mut living, living_id, _, mut alive) = lost_group_fight_from(9950, None);
+    assert!(living.handle(&mut alive, "F").messages.is_empty());
+    assert_eq!(living.characters.get(living_id).unwrap().energy, 9900);
+}
+
+#[test]
+fn entering_the_map_tells_a_dead_or_a_ghost_its_state() {
+    for (energy, expected) in [
+        (energy::DEAD, vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]),
+        (0, vec![ServerMessage::AccountRights("6bk".into())]),
+    ] {
+        let (mut realm, _, _) = walking();
+        let (tx1, _rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.characters.set_energy(id, energy);
+        let mut s1 = log_in(&mut realm, 1);
+        let entered = realm.handle(&mut s1, "GI").messages;
+        for message in &expected {
+            assert!(entered.contains(message), "energy {energy}: {entered:?}");
+        }
+    }
+}
+
+#[test]
+fn the_phoenix_statue_brings_a_ghost_back_with_one_life_and_no_other_cell_does() {
+    let (mut realm, _, _) = walking();
+    realm.maps = MapIndex::with(&[(8534, "synthetic", "")]);
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let id = realm.characters.named("Bow").unwrap().id;
+    realm.characters.set_energy(id, 0);
+    realm.places.lock().unwrap().insert(id, (8534, 252));
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    assert!(realm.handle(&mut s1, "GA500253;0").messages.is_empty(), "another cell");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 0);
+    let back = realm.handle(&mut s1, "GA500252;0").messages;
+    assert!(back.contains(&ServerMessage::AccountRights("6bk".into())), "{back:?}");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 1000);
+    assert_eq!(realm.characters.get(id).unwrap().life, Some(1));
+    assert!(realm.handle(&mut s1, "GA500252;0").messages.is_empty(), "a living character is not brought back");
+}
+
+#[test]
+fn a_loss_that_empties_the_energy_leaves_the_character_dead_by_energy() {
+    let (realm, id, ended) = lost_group_fight(30);
+    assert_eq!(realm.characters.get(id).unwrap().energy, energy::DEAD);
+    assert!(ended.contains(&ServerMessage::Info { code: "034".into(), params: Some("50".into()) }), "{ended:?}");
+    assert_eq!(sheet_of(&ended).energy(), Some((energy::DEAD, 10_000)));
+}
+
+#[test]
+fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_fight() {
+    let mut c = Character {
+        id: CharacterId(1),
+        account: "conta".into(),
+        name: "Bow".into(),
+        breed: BreedId(2),
+        gender: 0,
+        level: 5,
+        colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
+        place: None,
+        life: None,
+        xp: None,
+        kamas: 0,
+        energy: energy::MAX_ENERGY,
+        save_point: None,
+        jobs: Vec::new(),
+    };
+    let none = Bonus::default();
+    assert_eq!(
+        hero_of(&c, &none),
+        Hero {
+            life: 70,
+            max_life: 70,
+            ap: 6,
+            mp: 3,
+            prospecting: 100,
+            stats: crate::formulas::FightStats::default(),
+            line: fighter_line(&c, &none, 5, 70),
+        },
+        "level 5: 50 plus 5 per level above 1"
+    );
+    c.life = Some(20);
+    assert_eq!(hero_of(&c, &none).life, 20, "the life left after the last fight");
+    c.level = 100;
+    c.life = None;
+    assert_eq!(
+        hero_of(&c, &none),
+        Hero {
+            life: 545,
+            max_life: 545,
+            ap: 7,
+            mp: 3,
+            prospecting: 100,
+            stats: crate::formulas::FightStats::default(),
+            line: fighter_line(&c, &none, 100, 545),
+        },
+        "level 100: one more AP"
+    );
+}

@@ -97,9 +97,9 @@ Sorteio: a semente é dada por quem chama, como nos feitiços (`spells.rs`). Os 
 sementes e que os dois extremos saem. Duas expectativas erradas minhas foram corrigidas antes do commit (ofício 0 não
 pode sortear; 30 de nível com mínimo 10 dá 10000 ms). A fórmula não mudou.
 
-## 8. Parada (volta 3): fiação no `session.rs` não feita
+## 8. Parada (volta 3): fiação no `session/` não feita
 
-A ação `GA500` ainda cai no `_ => Reply::default()` de `session.rs` (linha 290 no ramo de mensagens de jogo), então o
+A ação `GA500` ainda cai no `_ => Reply::default()` de `session/` (linha 290 no ramo de mensagens de jogo), então o
 cliente não recebe nada. Para ligar a coleta falta, nesta ordem:
 
 1. **Tabela de perícias de coleta** (gerador fora do repositório, a partir dos dados dos ofícios): por perícia, id,
@@ -117,7 +117,7 @@ cliente não recebe nada. Para ligar a coleta falta, nesta ordem:
    cada troca. O tipo do `GDF` existe (`map.rs` 318-353); falta quem guarde o estado.
 7. **Pontes do personagem**: `addItem` com o pacote de objeto novo (não fechado), `IQ` e `JX`.
 
-Com 1 a 4 prontos, a volta 3 liga `GA500` em `session.rs` com teste de integração (um personagem, um mapa sintético, um
+Com 1 a 4 prontos, a volta 3 liga `GA500` em `session/` com teste de integração (um personagem, um mapa sintético, um
 objeto, tempo passado pelo relógio de teste). Com 5 e 6 faltando, a volta 3 fica no lado da regra e não fecha a coleta.
 
 Pendência extra: a perícia 161 aparece duas vezes no mineiro (§6). Qualquer tabela gerada tem que dizer
@@ -182,14 +182,14 @@ Quando as duas divergem, vale o que as tabelas trazem. A divergência fica como 
 o tipo de ferramenta de um ofício, os tempos de um gráfico e a XP de um nível de ofício. Os leitores são funções puras de
 texto, com o número da linha no erro, como os outros arquivos do servidor.
 
-**O que não faz, e por quê.** A ação `GA500` continua caindo no caminho padrão de `session.rs`. Ligar a coleta de fato
+**O que não faz, e por quê.** A ação `GA500` continua caindo no caminho padrão de `session/`. Ligar a coleta de fato
 depende de dois itens desta seção que o servidor ainda não tem (§8, itens 5 e 6):
 - **Estado do objeto por célula.** O mapa do servidor guarda, por célula, só se o objeto é interativo (`grid.rs`); não
   guarda o gráfico nem o número do objeto. Sem isso, o servidor não sabe qual perícia a célula aceita nem qual animação
   usar.
 - **Agendador de tempo.** A troca de animação e o reaparecimento precisam de um relógio que mande `GDF` sem o cliente
   pedir. Há `world.now` para os grupos de monstro, mas nenhum agendador por mapa.
-Com essas duas partes, a ligação em `session.rs` é pequena; sem elas, qualquer ligação inventaria a regra do tempo.
+Com essas duas partes, a ligação em `session/` é pequena; sem elas, qualquer ligação inventaria a regra do tempo.
 
 **Regras que a volta fixa** (todas vindas da spec 45 §2 a §3 e §9):
 - Consulta da perícia: a chave é o par (perícia, objeto). Uma perícia sem linha para o objeto não é de coleta.
@@ -203,7 +203,7 @@ repetida, faltando campo); as consultas (perícia de um objeto, ferramenta de um
 nível); a regra de ferramenta com `none`.
 
 **Pendências que continuam**
-- Ligação em `session.rs` (`GA500`), recusa sem pacote (spec 45 §6), e os pacotes `GA0;501` e `GDF`: dependem dos
+- Ligação em `session/` (`GA500`), recusa sem pacote (spec 45 §6), e os pacotes `GA0;501` e `GDF`: dependem dos
   itens 5 e 6 acima.
 - Pescador (spec 46 §8, P12).
 - As pendências da spec 45 §9 (nomes de objeto, animação ausente, alquimista).
@@ -265,7 +265,7 @@ reaparecimento). Regras do jogo, em palavras nossas; onde o jogo não está clar
 - `gather.rs`: as checagens de `GA500`, a recompensa, a XP por ofício (tabela de `GatherTable`), a fila e a troca de fases
   com os pacotes. Usa `jobs.rs` só pelas funções de regra (`meets_level`, `gather_time_ms`, `gather_quantity`,
   `respawn_ms`, `tool_matches`).
-- `session.rs`: `GA500` chama `gather.rs`; o mapa, ao ser pedido (`GI`), manda o `GDF` das células fora de pronto.
+- `session/`: `GA500` chama `gather.rs`; o mapa, ao ser pedido (`GI`), manda o `GDF` das células fora de pronto.
 - `net.rs`: uma tarefa de 1 em 1 segundo chama o disparo da fila com o relógio do servidor (como faz com os grupos).
 - `main.rs`: a opção `--gather DIR` carrega as quatro tabelas da coleta (fora do repositório, §9). Sem a opção, as
   tabelas ficam vazias e `GA500` não acha nenhuma perícia: nenhuma coleta acontece.
@@ -630,7 +630,7 @@ A referência grava os ofícios de cada personagem no momento em que o jogo guar
 
 Criar um objeto numa oficina: o personagem usa a habilidade de criação num objeto interativo do mapa, põe ingredientes
 na janela, o jogo sorteia o resultado e entrega o objeto e a experiência do ofício. Mensagens em `retro-protocol`
-(`CraftStarted`, `CraftResult`, `TradeItem`), regra em `crates/game-server/src/crafting.rs`, ligação em `session.rs`.
+(`CraftStarted`, `CraftResult`, `TradeItem`), regra em `crates/game-server/src/crafting.rs`, ligação em `session/`.
 As receitas vêm da tabela `receitas.txt` (spec 46, §10).
 
 ### 18.1 O que o jogo tem por ofício

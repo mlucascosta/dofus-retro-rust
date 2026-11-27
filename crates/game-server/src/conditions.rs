@@ -1,0 +1,297 @@
+//! The condition text of an item model (spec 48 §3): a small expression over the character's facts. A text that does not
+//! read, or names a fact the server does not keep, is not satisfied.
+
+/// What the conditions ask about the character.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub level: i64,
+    pub kamas: i64,
+    pub class: i64,
+    pub gender: i64,
+    /// Total characteristics (base plus worn objects): strength, vitality, wisdom, chance, agility, intelligence.
+    pub total: [i64; 6],
+    pub jobs: Vec<u32>,
+    /// Every model the character has, in the bag or worn.
+    pub owned: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Name(String),
+    Number(i64),
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    And,
+    Or,
+    Open,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Value {
+    Number(i64),
+    Bool(bool),
+}
+
+fn tokens(text: &str) -> Option<Vec<Token>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            c if c.is_whitespace() => i += 1,
+            '=' | '~' => {
+                out.push(Token::Eq);
+                i += 1;
+            }
+            '!' => {
+                out.push(Token::Ne);
+                i += 1;
+            }
+            '<' => {
+                out.push(Token::Lt);
+                i += 1;
+            }
+            '>' => {
+                out.push(Token::Gt);
+                i += 1;
+            }
+            '&' => {
+                out.push(Token::And);
+                i += 1;
+            }
+            '|' => {
+                out.push(Token::Or);
+                i += 1;
+            }
+            '(' => {
+                out.push(Token::Open);
+                i += 1;
+            }
+            ')' => {
+                out.push(Token::Close);
+                i += 1;
+            }
+            c if c.is_ascii_digit() => {
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+                out.push(Token::Number(chars[start..i].iter().collect::<String>().parse().ok()?));
+            }
+            c if c.is_ascii_alphabetic() => {
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                out.push(Token::Name(chars[start..i].iter().collect()));
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+struct Parser<'a> {
+    tokens: Vec<Token>,
+    at: usize,
+    facts: &'a Facts,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
+    }
+
+    fn or(&mut self) -> Option<Value> {
+        let mut left = self.and()?;
+        while self.peek() == Some(&Token::Or) {
+            self.at += 1;
+            let right = self.and()?;
+            left = Value::Bool(truth(left)? | truth(right)?);
+        }
+        Some(left)
+    }
+
+    fn and(&mut self) -> Option<Value> {
+        let mut left = self.compare()?;
+        while self.peek() == Some(&Token::And) {
+            self.at += 1;
+            let right = self.compare()?;
+            left = Value::Bool(truth(left)? & truth(right)?);
+        }
+        Some(left)
+    }
+
+    fn compare(&mut self) -> Option<Value> {
+        let left = self.atom()?;
+        let op = match self.peek() {
+            Some(t @ (Token::Eq | Token::Ne | Token::Lt | Token::Gt)) => t.clone(),
+            _ => return Some(left),
+        };
+        self.at += 1;
+        let right = self.atom()?;
+        let (Value::Number(a), Value::Number(b)) = (left, right) else { return None };
+        Some(Value::Bool(match op {
+            Token::Eq => a == b,
+            Token::Ne => a != b,
+            Token::Lt => a < b,
+            _ => a > b,
+        }))
+    }
+
+    fn atom(&mut self) -> Option<Value> {
+        let token = self.peek()?.clone();
+        self.at += 1;
+        match token {
+            Token::Number(n) => Some(Value::Number(n)),
+            Token::Open => {
+                let inner = self.or()?;
+                (self.peek() == Some(&Token::Close)).then(|| self.at += 1)?;
+                Some(inner)
+            }
+            Token::Name(name) => self.variable(&name),
+            _ => None,
+        }
+    }
+
+    /// The value of a fact. `PO` and `Pj` are asked as `PO=<model>`: the value is the number that follows when the
+    /// character has it, else 0 (so `=` is "has" and `!` is "has not").
+    fn variable(&mut self, name: &str) -> Option<Value> {
+        let f = self.facts;
+        let trait_of = |i: usize| Some(Value::Number(f.total[i]));
+        match name {
+            "PL" => Some(Value::Number(f.level)),
+            "PK" => Some(Value::Number(f.kamas)),
+            "PG" => Some(Value::Number(f.class)),
+            "PS" => Some(Value::Number(f.gender)),
+            "PZ" => Some(Value::Number(1)),
+            "Ps" | "Pa" | "PP" | "Cs" | "Cv" | "Cw" | "Cc" | "Ca" | "Ci" => Some(Value::Number(0)),
+            "CS" => trait_of(0),
+            "CV" => trait_of(1),
+            "CW" => trait_of(2),
+            "CC" => trait_of(3),
+            "CA" => trait_of(4),
+            "CI" => trait_of(5),
+            "PO" | "Pj" => {
+                let Some(Token::Eq | Token::Ne) = self.peek() else { return None };
+                let Some(Token::Number(n)) = self.tokens.get(self.at + 1) else { return None };
+                let n = *n;
+                let has = if name == "PO" {
+                    u32::try_from(n).is_ok_and(|m| f.owned.contains(&m))
+                } else {
+                    u32::try_from(n).is_ok_and(|j| f.jobs.contains(&j))
+                };
+                Some(Value::Number(if has { n } else { 0 }))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn truth(v: Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(b),
+        Value::Number(_) => None,
+    }
+}
+
+/// Whether the character meets the condition text. An empty text always holds.
+pub fn holds(text: &str, facts: &Facts) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return true;
+    }
+    if text.contains("BI") {
+        return false;
+    }
+    if text.contains("Sc") {
+        return true;
+    }
+    if text.contains("Pg") {
+        return false;
+    }
+    let Some(tokens) = tokens(text) else { return false };
+    let mut parser = Parser { tokens, at: 0, facts };
+    match parser.or() {
+        Some(Value::Bool(b)) if parser.at == parser.tokens.len() => b,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        Facts {
+            level: 60,
+            kamas: 1000,
+            class: 12,
+            gender: 1,
+            total: [150, 10, 0, 20, 114, 40],
+            jobs: vec![43],
+            owned: vec![12805],
+        }
+    }
+
+    #[test]
+    fn comparisons_on_the_facts() {
+        let f = facts();
+        assert!(holds("", &f));
+        assert!(holds("PL>59", &f));
+        assert!(!holds("PL>60", &f));
+        assert!(holds("PL>59\r\n", &f), "line breaks at the end are ignored");
+        assert!(holds("PG=12", &f));
+        assert!(holds("PG!11", &f));
+        assert!(holds("CA>113", &f));
+        assert!(!holds("CI>49", &f));
+        assert!(holds("PL<61", &f));
+        assert!(holds("PZ=1", &f));
+        assert!(holds("PS~1", &f), "~ is the same as =");
+    }
+
+    #[test]
+    fn and_or_and_parentheses() {
+        let f = facts();
+        assert!(holds("PL>59&PG=12", &f));
+        assert!(!holds("PL>59&PG=11", &f));
+        assert!(holds("PG=11|PL>59", &f));
+        assert!(holds("PG=11&PL>1|PL>59", &f), "and binds before or");
+        assert!(!holds("PG=11&(PL>1|PL>59)", &f));
+        assert!(holds("(PG=11|PG=12)&PL>59", &f));
+    }
+
+    #[test]
+    fn owning_and_jobs() {
+        let f = facts();
+        assert!(holds("PO=12805", &f));
+        assert!(!holds("PO=1", &f));
+        assert!(holds("PO!1", &f));
+        assert!(holds("Pj=43|Pj=44", &f));
+        assert!(!holds("Pj=44", &f));
+    }
+
+    #[test]
+    fn the_letter_shortcuts() {
+        let f = facts();
+        assert!(!holds("BI=non équipable", &f));
+        assert!(holds("Sc=997", &f));
+        assert!(!holds("Pg=10", &f));
+        assert!(!holds("Pg>10,3", &f));
+    }
+
+    #[test]
+    fn what_does_not_read_or_is_unknown_is_not_satisfied() {
+        let f = facts();
+        assert!(!holds("PB=86", &f), "subarea is not kept");
+        assert!(!holds("PL>", &f));
+        assert!(!holds("PL>5 5", &f));
+        assert!(!holds("(PL>5", &f));
+        assert!(!holds("PL", &f), "a number is not a truth");
+        assert!(!holds("PL>5$", &f));
+    }
+}

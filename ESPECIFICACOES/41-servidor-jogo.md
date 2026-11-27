@@ -182,7 +182,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - **Como o jogo faz**:  a saída é uma casa do mapa com ação de fim de
   movimento, definida no script de cada mapa; ao chegar nela, o script manda o personagem para outro mapa e casa
   (`teleport`), e o cliente recebe o `GDM` do mapa novo. Nosso servidor não roda scripts: a tabela vem de fora.
-- **Troca** (`GKK` de um passo que termina em saída, `session.rs`, `change_map`): o personagem sai do mapa antigo
+- **Troca** (`GKK` de um passo que termina em saída, `session/movement.rs`, `change_map`): o personagem sai do mapa antigo
   (quem está nele recebe `GM|-`), a casa e o mapa dele passam para a chegada (na memória e no arquivo de personagens,
   como em §4c) e a resposta é o `GDM` do mapa novo, com a data e a chave dele. Ainda não entra no mapa novo: quando o
   cliente pede `GI`, a conexão entra no mapa novo (`GM|+` aos de lá, como em §4d) e chega o `GDK`. Caminho que para
@@ -191,7 +191,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   passo); o mapa de destino sem arquivo legível responde `GDM` mas não deixa andar (`GA;0`). Nada de transição por
   cena, de mapa sem saída para outro mapa, nem de gatilho que não seja casa de borda: quando houver, entram aqui.
 - **Testes**: unidade em `maps.rs` (formato das saídas, linhas recusadas, saída só para mapa do pacote, vizinhos) e em
-  `session.rs` (`walk_onto_an_exit_answers_the_new_map_and_the_arrival_cell_is_kept`); integração em
+  `session/` (`walk_onto_an_exit_answers_the_new_map_and_the_arrival_cell_is_kept`); integração em
   `crates/server/tests/exits.rs` (§5d). Os mapas são sintéticos (`retro_game::synthetic`), e o arquivo de saídas do
   teste é escrito a partir das saídas deles.
 
@@ -236,7 +236,7 @@ ordem de campos do protocolo. A coluna `isMovable` do dump não entra: todo NPC 
 jogadores; NPC não responde a nada do cliente (diálogo é S14).
 
 Testes: `crates/game-server/src/npcs.rs` (tabela inventada: ids negativos por mapa, mapa sem NPC, linhas ruins recusadas,
-mapa fora do pacote sai) e `session.rs` (`the_npcs_of_the_map_come_after_the_character_as_actors`). Prova com o pacote
+mapa fora do pacote sai) e `session/` (`the_npcs_of_the_map_come_after_the_character_as_actors`). Prova com o pacote
 real e o cliente sem janela (volta 92, registro da volta): num mapa de início com seis NPCs, o cliente desenha as seis
 figuras; sem `--npcs`, o mesmo mapa vem sem elas. Posição de cada NPC na tela não conferida pelo quadro.
 
@@ -262,7 +262,7 @@ com parâmetro de texto (parâmetros ficam de fora). O tipo 1 da ação, com per
 linhas do dump; não foi confrontado com o comportamento do jogo (pendente).
 
 Testes: `crates/game-server/src/dialogs.rs` (tabela inventada: leitura, resposta sem linha, modelo cuja pergunta não
-está na tabela, linhas ruins) e `session.rs` (`dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones`,
+está na tabela, linhas ruins) e `session/dialog.rs` (`dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones`,
 `answer_that_closes_is_complex_or_is_not_offered_ends_the_dialog`,
 `npc_without_dialog_unknown_npc_or_a_dialog_already_open_is_refused`). Prova com o pacote real (volta 94): servidor nas
 portas de teste com `--npcs` e `--dialogs`, personagem começando em Incarnam (10294), cliente sem janela com o roteiro do
@@ -305,7 +305,7 @@ mapa (`GM|-` para todos), o personagem também sai para os outros, e ele recebe 
 posicionamento dos dois times, as posições dos lutadores e a fase de posicionamento. Só quando o personagem fica
 pronto a luta começa (`GS`), com a ordem dos turnos e o primeiro turno.
 
-Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`, `presence.rs`):
+Nosso, no servidor em Rust (`crates/game-server/src/fight/`, `session/`, `presence.rs`):
 
 - **Gatilho**: o andar termina na casa do grupo ou numa casa vizinha dela (não o alcance de atração do jogo, que
   não foi tabelado). Um andar que termina numa saída não luta: troca de mapa, como antes.
@@ -330,8 +330,8 @@ Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`, `pr
 - **Fora desta volta**: turnos, feitiços, passar o turno, morte, fim (`GE`), ganhos e reaparecimento do grupo; a
   luta fica aberta no servidor até lá.
 
-Testes: `fight.rs` (casas, vida dos monstros, sem grupo ou sem casa, troca de casa, pronto uma vez só) e
-`session.rs` (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: o outro jogador do mapa
+Testes: `fight/` (casas, vida dos monstros, sem grupo ou sem casa, troca de casa, pronto uma vez só) e
+`session/` (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: o outro jogador do mapa
 recebe a saída do personagem e do grupo; quem entra depois não vê o grupo; andar e casa de monstro recusados na luta;
 `GR1` com `GTL` e `GTS`). Teste de sockets e prova com o pacote real: não feitos nesta volta.
 
@@ -342,7 +342,7 @@ lutador joga na sua vez; quem joga anda (com o PM), lança ou passa (`Gt`); o tu
 com `GTS` e o estado de todos vai em `GTM` com os PA e PM de volta ao valor cheio. O fim vem em `GE`. No jogo, a morte chega pelo estado do lutador e o fim pelo cabeçalho `GE<tempo>|<personagem>|0|` seguido das listas dos times,
 que não são enviadas aqui.
 
-Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`):
+Nosso, no servidor em Rust (`crates/game-server/src/fight/`, `session/`):
 
 - **Andar (`GA001<caminho>`)**: só no meu turno. O caminho é lido nas direções de luta (diagonais; `expand` com o modo
   de luta), não pode passar nem parar numa casa com outro lutador vivo, nem numa casa não andável; custa um PM por
@@ -370,9 +370,9 @@ Nosso, no servidor em Rust (`crates/game-server/src/fight.rs`, `session.rs`):
 - **Recusas**: andar, passar e lançar fora do meu turno, fora da luta ou sem recursos não têm efeito ou respondem
   `GA;0`; nada fica pendente.
 
-Testes: `fight.rs` (andar gasta PM e recusa sem PM; monstro vizinho bate e o turno volta com PA e PM cheios; monstro
+Testes: `fight/` (andar gasta PM e recusa sem PM; monstro vizinho bate e o turno volta com PA e PM cheios; monstro
 longe anda na direção do personagem; feitiço gasta PA, mata e termina a luta; feitiço recusado sem monstro ou sem PA;
-personagem morre e os monstros vencem, sem turno depois do fim) e `session.rs`
+personagem morre e os monstros vencem, sem turno depois do fim) e `session/`
 (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: `Gt` com `GTF` e volta ao turno do
 personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a luta sai da sessão). Sem prova contra o servidor real nesta volta.
 
@@ -394,8 +394,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - **Não feito**: linha de visão (o campo LDV é lido e não é conferido no servidor), o ataque crítico e a falha
   (taxas CC e EC), resistências, outros efeitos, e o efeito de dano aplicado ao lançador.
 - **Testes**: `spells.rs` (leitura de `feiticos.txt` e de `feiticos-classe.txt`, linha ruim recusada com o número,
-  sorteio entre os limites), `fight.rs` (custo, dano e alcance de um feitiço conhecido; recusas por feitiço não
-  conhecido, fora de alcance e sem PA), `session.rs` (`SL` da classe ao entrar). Tabelas sintéticas; sem id real.
+  sorteio entre os limites), `fight/` (custo, dano e alcance de um feitiço conhecido; recusas por feitiço não
+  conhecido, fora de alcance e sem PA), `session/` (`SL` da classe ao entrar). Tabelas sintéticas; sem id real.
 
 ### 4m. Fichas reais: monstros, personagem e vida guardada (volta 105)
 
@@ -415,8 +415,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - **Não feito**: resistências, linha de visão do monstro, iniciativa do personagem, e vencer com o nível 1 da prova (ver
   registro da volta 105).
 - **Testes**: sintéticos (tabelas inventadas, sem id real): ficha lida e recusa de linha ruim (`monsters.rs`); monstro que
-  anda até o alcance e lança, e monstro sem feitiço que bate por 5 (`fight.rs`); ficha do personagem por nível e vida
-  guardada (`session.rs`).
+  anda até o alcance e lança, e monstro sem feitiço que bate por 5 (`fight/`); ficha do personagem por nível e vida
+  guardada (`session/`).
 
 ### 4n. Ganhos da luta: experiência, nível, kamas e arquivo (volta 106)
 
@@ -531,7 +531,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração são 1).
 - Regra do jogo, com palavras próprias: não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
   condição). Ação -2 vale uma vez por luta. Ganho de luta perdida: nenhum.
-- Prospecção do personagem: 100 (`PROSPECTION` em `fight.rs`, base do Retro; o personagem ainda não tem atributo de
+- Prospecção do personagem: 100 (`PROSPECTION` em `fight/`, base do Retro; o personagem ainda não tem atributo de
   prospecção). Sorteio determinístico: semente da luta (personagem e casa do grupo, `roll`), uma rolagem por drop
   sorteável, em milésimos de porcento (0 a 99,999).
 - Itens ganhos vão para a bolsa do personagem (`Inventories::add`): modelo sem efeitos empilha no objeto da bolsa de mesmo
@@ -691,7 +691,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 
 ### 4x. Luta em grupo: regras puras (volta 123)
 
-- **Escopo desta volta**: as regras de luta em grupo como funções puras em `fight.rs`, com teste. A ligação no servidor
+- **Escopo desta volta**: as regras de luta em grupo como funções puras em `fight/`, com teste. A ligação no servidor
   (a luta guardada por mapa e não por conexão, o `GA903` que entra numa luta, a ordem de turnos com vários personagens
   e a partilha do `GE`) **não foi feita**: a `Fight` ainda é de um personagem só (`me`), guardada em `Session`.
 - **Entrada numa luta já começada** (`join_refusal`): ordem das recusas, nossa: outro mapa, luta já começada (pronto),
@@ -707,7 +707,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   mínimo 0,01. Sem nível de perdedor, ninguém ganha. Com um vencedor, a conta é a mesma de `Fight::gain`.
 - **Não feito**: drops por personagem com a prospecção de cada um; `GE` com uma entrada por personagem; volta de todos
   ao mapa; teste de integração com duas contas; prova com dois clientes.
-- **Testes**: unidade em `fight.rs` (`group_rules_tests`): recusas e a ordem delas; turnos por iniciativa e empate;
+- **Testes**: unidade em `fight/` (`group_rules_tests`): recusas e a ordem delas; turnos por iniciativa e empate;
   partilha de um e de dois vencedores; sem perdedor, nada.
 
 ### 4y. Luta guardada no servidor (volta 124)
@@ -721,7 +721,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   As mensagens de uma ação vão à conexão de quem agiu (como antes) e aos outros personagens da luta, sem `GA;0`. Com um
   personagem não há outros: a rede fica igual, byte a byte.
 - **Testes**: todos os testes existentes de `game-server` e `server` seguem com o mesmo esperado (nas chamadas de
-  `fight.rs` entrou só o argumento do personagem). Novo: `a_fight_is_found_by_its_id_from_another_connection` (cria pelo
+  `fight/` entrou só o argumento do personagem). Novo: `a_fight_is_found_by_its_id_from_another_connection` (cria pelo
   registro, acha pelo id a partir de outra conexão, envia por personagem, sai do registro no fim).
 - **Não feito (volta 124, feito na volta 125, §4z)**: `GA903`, partilha de XP no `GE`, drops por personagem, `GE` com
   uma entrada por personagem, volta de cada um ao mapa.
@@ -752,7 +752,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   para entrar no mapa, como depois de uma saída.
 - **Campos novos da `Fight`**: `map` e `group` (o mapa e o grupo de monstros da luta, ajustados por `meet_group`; saem
   da `Session`), `ready` (quem disse pronto) e `prospects` (a prospecção de cada personagem).
-- **Testes**: `a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_ready` (`session.rs`): dois
+- **Testes**: `a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_ready` (`session/`): dois
   personagens entram no posicionamento, a recusa para o terceiro depois do começo, pronto só de um não começa, turnos
   alternados (o outro não passa na vez de um), `GE` com duas entradas (`me` de cada um), XP igual e positivo para os dois,
   e volta de ambos ao mapa. `group_rules_tests` seguem valendo.
@@ -765,7 +765,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 
 ## 5. Testes
 
-- Unidade, `crates/game-server/src/session.rs`: saudação; nada antes do bilhete; lista só da conta; escolha própria
+- Unidade, `crates/game-server/src/session/`: saudação; nada antes do bilhete; lista só da conta; escolha própria
   aceita e alheia recusada; bilhete inválido, usado, de outro servidor e segundo bilhete recusados; criação aceita
   com a lista; recusas de criação com o motivo (nome repetido sem maiúscula, classe 0 e 13, cor inválida, conta
   cheia, personagem já escolhido); apagar aceito com ids e lugares remanejados; apagar recusado (nível 20, outra
@@ -773,9 +773,9 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - Unidade, `crates/game-server/src/characters.rs`: leitura de linhas, ids, cores, erros com número da linha; criação
   acrescenta a linha e mantém as outras (arquivo temporário, sem resto); recusas de nome, classe e conta cheia;
   apagar tira a linha, mantém comentário e ordem, desce os ids e os lugares.
-- Unidade, `crates/game-server/src/session.rs` (entrada): `GC1` só depois de escolher; o mapa e a data vêm do índice;
+- Unidade, `crates/game-server/src/session/` (entrada): `GC1` só depois de escolher; o mapa e a data vêm do índice;
   o personagem é o ator na casa dele; mapa do próprio lugar vence o inicial; mapa fora do pacote não tem resposta.
-- Unidade, `crates/game-server/src/session.rs` (andar): caminho válido respondido, casa final só depois do `GKK` e
+- Unidade, `crates/game-server/src/session/` (andar): caminho válido respondido, casa final só depois do `GKK` e
   nova conexão na casa nova; casa não andável e trecho fora da linha recusados (`GA;0`); segundo andar espera o
   primeiro; `GKK` de outra ação não move ninguém.
 - Integração, `crates/game-server/tests/flow.rs` (`walk_is_checked_by_the_server...`): com o pacote sintético, o
@@ -792,7 +792,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 ### 4u. Destruir objeto e peso (volta 118)
 
 - `Od<objeto>|<quantidade>` (cliente): tira a quantidade da bolsa; o objeto sai quando não sobra nenhum, e quantidade acima do que há tira tudo (como o jogo). Recusado com `OdE` quando o objeto não é do personagem, está vestido (posição 0 a 15), a quantidade é 0, o personagem está em luta ou o objeto não existe. Aceito: `OR<objeto>` (saiu) ou `OQ<objeto>|<restante>`, depois `As` e `Ow`. Gravado em `inventarios.txt`. Código: `session::destroy_item`.
-- Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o jogo soma. Constantes `POD_BASE` e `POD_EXTRA` em `session.rs`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
+- Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o jogo soma. Constantes `POD_BASE` e `POD_EXTRA` em `session/`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
 - `Ow` sai ao entrar no mapa (`GI`, depois de `As`) e depois de cada mudança do inventário: `OM` (vestir e tirar), compra, venda e destruição. Não sai ainda depois de ganho de luta (falta).
 - Cliente: o `Ow` já era lido (`S::Pods`, `state.rs`) e a barra de carga já era preenchida. A janela de inventário escreve `usado/máximo` no rótulo do peso (`Label#2`, `ui_roles::text::PODS`). O rótulo fixo "Peso" saiu da janela: ele pintava por cima do número (prova real: a primeira volta mostrou "Pods" e nenhum número; sem o rótulo, `4/10000`). A palavra Pods não aparece mais no rótulo.
 - Testes sintéticos: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantidade, objeto inteiro, as recusas, peso e força do cinto de 3 de força); os testes de compra, venda, entrada e movimento passaram a aceitar o `Ow` novo; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` prova o rótulo.
@@ -932,7 +932,7 @@ porque o jogo também não o manda nesse caso.
 
 ## 10. Testes desta rodada
 
-Em `crates/game-server/src/fight.rs`:
+Em `crates/game-server/src/fight/`:
 
 - a marca de desconexão de quem tem a vez passa a vez, e o aviso `Im1182` vai para a luta;
 - a contagem desce uma a cada vez do lutador desconectado; o aviso `Im0162` sai com o que falta;
@@ -940,7 +940,7 @@ Em `crates/game-server/src/fight.rs`:
 - `resent_buffs` manda, por lutador, os buffs dos personagens antes dos monstros, com o `GIE108` antes do `GIE`;
 - `rejoin` numa luta ativa manda o estado 3, a ficha da luta, o início, a ordem, a vez e os estados; limpa a marca.
 
-Em `crates/game-server/src/session.rs`, com dois clientes sintéticos (dois personagens numa luta):
+Em `crates/game-server/src/session/`, com dois clientes sintéticos (dois personagens numa luta):
 
 - o cliente que cai deixa a luta marcada, o outro recebe o `Im1182`, e a luta segue;
 - o personagem que volta recebe os pacotes da luta na ordem da §8, e não recebe o mapa comum.
@@ -1017,14 +1017,14 @@ Pendências desta seção:
 
 ## 14. Testes desta rodada (volta 126)
 
-Em `crates/game-server/src/fight.rs`:
+Em `crates/game-server/src/fight/`:
 
 - a saída no zero: o lutador morre, a vez passa se era dele, e a luta segue sem ele (`find_by_hero` não o acha mais);
 - o abandono na sexta desconexão: a quinta ainda marca, a sexta tira o lutador da luta; a contagem da sexta não manda
   aviso;
 - a contagem chega a zero só na vigésima vez que a vez começa (a décima nona ainda manda `Im0162` com 1).
 
-Em `crates/game-server/src/session.rs`, com clientes sintéticos:
+Em `crates/game-server/src/session/`, com clientes sintéticos:
 
 - a contagem de um personagem que cai chega a zero: ele sai da luta, o outro lutador recebe a passagem da vez, a luta segue,
   e o personagem que volta não entra na luta (recebe o mapa comum);
@@ -1132,7 +1132,7 @@ Testes desta seção:
 - `characters.rs`: linha de 8, 10 e 13 campos lê energia máxima; a linha de 14 campos lê a energia; energia fora de
   `-1..=10000` é recusada; a gravação escreve o 14º campo e lê de volta igual.
 - `retro-protocol`: `Stats::with_energy` põe a energia e o máximo no par do `As`.
-- `session.rs`, com clientes sintéticos: a luta perdida manda `Im034` com a perda antes do `GE`, o personagem perdedor com
+- `session/`, com clientes sintéticos: a luta perdida manda `Im034` com a perda antes do `GE`, o personagem perdedor com
   energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o arquivo, e a perda que leva a zero deixa a
   energia em `-1`.
 
@@ -1251,7 +1251,7 @@ Pendências desta seção:
 
 ## 20. Testes desta rodada (volta tt-1 e tt-2)
 
-Em `crates/game-server/src/fight.rs`:
+Em `crates/game-server/src/fight/`:
 
 - a vez de um personagem conectado passa sozinha 32 s depois de começar, e não antes; a vez de quem tem a vez passa com o
   mesmo pacote de `Gt`;
@@ -1259,7 +1259,7 @@ Em `crates/game-server/src/fight.rs`:
 - a reconexão manda o tempo que resta da vez (`rejoin` com o instante);
 - a colocação começa sozinha aos 45 s, e não antes; a luta começada não passa pelo relógio da colocação.
 
-Em `crates/game-server/src/session.rs`, com o relógio falso:
+Em `crates/game-server/src/session/`, com o relógio falso:
 
 - dois personagens numa luta; o que não age tem a vez passada aos 32 s, e o outro recebe a passagem;
 - uma luta com a colocação em aberto começa sozinha aos 45 s, e os dois personagens recebem os pacotes de início.
@@ -1372,7 +1372,7 @@ Testes desta seção:
 
 - `characters.rs`: linha de 14 campos não tem ponto (`None`), linha de 16 campos tem (`Some`), a gravação escreve os dois
   campos e lê de volta igual, `save_point` com o ponto de início para linha sem ponto.
-- `session.rs`, com clientes sintéticos: o perdedor com energia recebe o `GDM` do mapa do ponto e, depois do `GI`, entra
+- `session/`, com clientes sintéticos: o perdedor com energia recebe o `GDM` do mapa do ponto e, depois do `GI`, entra
   nele na célula do ponto; o que ganhou fica na célula da luta; o perdedor sem energia fica na célula da luta; o
   ponto gravado sobrevive a um novo servidor que lê o arquivo.
 
@@ -1424,11 +1424,14 @@ Pendências desta seção:
 7. Diferença entre fontes: a comunidade diz que o fantasma recupera energia com o tempo e pelo cemitério; o código de
    referência dá a energia `1000` na estátua e nada com o tempo (§15, item 7 para a taverna). Seguimos o código.
 
+Esta seção resolve as pendências 1 e 2 da §15 (estado de morto e fantasma ao entrar); a pendência 3 da §15 (ponto de
+salvamento) está na §22.
+
 Testes desta seção:
 
-- `session.rs`, com clientes sintéticos: a luta que zera a energia manda `AR3K` e `M112` ao personagem, deixa a energia
+- `session/`, com clientes sintéticos: a luta que zera a energia manda `AR3K` e `M112` ao personagem, deixa a energia
   em `-1` e põe a aparência `classe × 10 + 3`; o pacote `F` com energia zero põe a energia em `0`, a aparência `8004` e
   manda `AR6bk`; `F` com energia acima de zero não faz nada; entrar no mapa com energia `-1` ou `0` manda o estado certo.
-- `session.rs`: a estátua com fantasma põe a energia em `1000` e a vida em `1`, manda `AR6bk` e a ficha nova; a estátua
+- `session/`: a estátua com fantasma põe a energia em `1000` e a vida em `1`, manda `AR6bk` e a ficha nova; a estátua
   com personagem vivo, ou outra célula, não responde.
 - `characters.rs`: `set_life` guarda a vida e lê de volta.

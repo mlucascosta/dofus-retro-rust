@@ -80,14 +80,14 @@ No nosso servidor não há dado de montaria: não há tabela de montarias nem es
 (só o desenho da montaria em `retro-game/src/render2d.rs` e `retro-data/src/sheet.rs`). Não portado: a entrada já
 montado depende do dado da montaria, que não existe aqui.
 
-**3. Marcas de `fight.rs`.** As linhas 1503 e 1504 do arquivo antigo (citadas na §40) estão hoje em `steal_points`
+**3. Marcas de `fight/`.** As linhas 1503 e 1504 do arquivo antigo (citadas na §40) estão hoje em `steal_points`
 (roubo de PA e de PM, efeitos 84 e 77). Esta volta não tratou da regra de roubo de PA e PM; a marca segue aberta.
 
 **Pendências (lista desta área):**
 1. pendente: escrever o formato do pacote de buff (campos depois do lutador: valor, parâmetros, texto, turnos,
    feitiço). O teste de protocolo usa `GIE101;2;1;;;;1;249` como exemplo do cliente, não confirmado pelo jogo.
 2. pendente: regra do GIE, mandar o valor depois dos descontos locais (não o guardado), como acima. Nosso `add_buff`
-   (`fight.rs`, perto da linha 1718) devolve só o valor guardado e não manda GIE.
+   (`fight/`, perto da linha 1718) devolve só o valor guardado e não manda GIE.
 3. pendente: caminho de reinício (750 ms, `turn - 1`), não portado; o uso da variável de fora do método precisa de
    conferência.
 4. pendente: montaria, sem dado de montaria no servidor; depende de uma tabela de montarias (fora desta área).
@@ -239,7 +239,7 @@ Corrigido na volta 2, com dois testes que falham na versão anterior.
    elemento hoje; sem caminho de dados.
 8. Esquiva da `points_lost`: o jogo lê a esquiva do lançador só com a base, e a do alvo com base mais buffs, somando
    sabedoria e tirando a perda de esquiva. Nosso chamador passa `stats.get(dodge)` cru. Dado do chamador, fora da área
-   (`fight.rs`). Também o PA/PM máximo de monstro é do chamador.
+   (`fight/`). Também o PA/PM máximo de monstro é do chamador.
 9. Tackle e erosão: quem chama deve passar a agilidade com `effect` e decidir se o alvo é personagem.
 
 **5. Influência da cura (spec 44 §42), o que o dado gerado precisaria. Só leitura, sem código de IA.**
@@ -254,12 +254,12 @@ Corrigido na volta 2, com dois testes que falham na versão anterior.
   sexto campo do `args` do jogo, no formato `<n>d<faces>+<add>` (`0d0+0` quando não há jet, que vira "sem dado" em
   `Dice::is_none`). Nada mais muda no formato.
 - Nossa `heal_influence` hoje usa `100 × (min + max) / 2`. Trocar para `100 × middle_jet(e)` (que já existe em
-  `fight.rs`) só faz sentido com esse dado. Sem ele, todas as curas dariam influência 0 e `best_heal` (que exige
+  `fight/`) só faz sentido com esse dado. Sem ele, todas as curas dariam influência 0 e `best_heal` (que exige
   influência acima de 0) deixaria de curar. Por isso não trocamos aqui, e não tocamos a IA.
 - Diferenças do jet para anotar quando o dado vier: (a) a conta do jet médio com sinal negativo (`1d5-2`) dá 0 no jogo
   (a leitura separa por `+` e falha), e nosso `Dice::parse` recusa a linha inteira; (b) o jogo não trata jet ausente
   (`null`) como 0 (a leitura falha fora do tratamento de erro); (c) a cura de verdade sem jet dá 1, não o `min` que nosso
-  `effect_value` usa para efeito sem dado. (c) é fora da área (`spells.rs` e `fight.rs`), anotado para quem for dono.
+  `effect_value` usa para efeito sem dado. (c) é fora da área (`spells.rs` e `fight/`), anotado para quem for dono.
 - Outra diferença da cura, fora da área: a cura (efeito 108) não age quando o ataque é corpo a corpo nem quando o
   feitiço é 441, e só age com `turns <= 0`. Nosso `HEAL_EFFECT` não tem essas regras.
 
@@ -304,9 +304,9 @@ As perdas e ganhos de PA e PM (101, 127, 111, 128) continuam no corpo padrão.
 4. O `GIE` de 91 a 100 com turnos usa o dado da linha (`min`, `máx`), não o sorteio: confere com o jogo, mas não
    há teste contra o cliente.
 
-## R8-S — Quem chama as fórmulas em `fight.rs`: crítico, `points_lost` e cura (rodada 8, área s)
+## R8-S — Quem chama as fórmulas em `fight/`: crítico, `points_lost` e cura (rodada 8, área s)
 
-Esta seção só trata dos chamadores que estão na área `fight.rs` (sorteio de crítico e falha no lançamento, chamada de
+Esta seção só trata dos chamadores que estão na área `fight/` (sorteio de crítico e falha no lançamento, chamada de
 `points_lost`, aplicação da cura e `effect_value` da cura). Não tocamos nos limites de `may_cast_at`, em `gie_packet`,
 no `Hero` nem na IA.
 
@@ -319,7 +319,7 @@ o fator 2,9901 e devolve no mínimo 2. Para monstro, o modificador é o padrão:
   Nenhuma mudança de código. Teste novo: taxa 1 vira 2 (o jogo dá 1 de 2 chances, o mínimo 2 vale).
 - pendente: o modificador 287 da classe, que depende de dado de item por classe.
 - A pedido da fila, a checagem "menor que 2 antes" fica para quando houver caminho de arma; hoje não há ataque corpo a
-  corpo no `fight.rs` (ver item 3).
+  corpo no `fight/` (ver item 3).
 
 **2. `points_lost`: a esquiva e o máximo.** O jogo lê:
 - a esquiva de quem lança só com a base, com a sabedoria e as perdas que a leitura de efeito aplica;
@@ -342,7 +342,7 @@ base do lançador e o total (base mais buffs) do alvo, como o jogo.
   sem o sexto campo. O dado de produção (o gerador de tabelas, fora do repositório) não pudemos ler. Se a linha de cura
   de produção não tiver o sexto campo, toda cura real cairia para 1. A ordem certa é: o gerador escreve o sexto campo
   em cada linha 108 (o que a R8-Q já pede), e só então a regra entra. Pendente, bloqueado pelo dado.
-- Corpo a corpo: o jogo não cura quando o ataque é corpo a corpo. Nosso `fight.rs` não tem caminho de ataque corpo a
+- Corpo a corpo: o jogo não cura quando o ataque é corpo a corpo. Nosso `fight/` não tem caminho de ataque corpo a
   corpo: todo lançamento, inclusive o feitiço 7 de monstro, passa pelo caminho do feitiço (`false` no jogo). A regra não
   tem como disparar; não criamos o parâmetro.
 - pendente (fora da fila): o feitiço 441 não cura no jogo. A aplicação da cura não o conhece hoje; fica para a volta
@@ -459,4 +459,4 @@ a taclagem acontece, é `PA × chance / 100` (divisão inteira que corta para ze
 Detalhes e pendências na spec 47, §16 a §18. Diferença com a comunidade: ela descreve uma perda fixa sem sorteio; o código
 sorteia; seguimos o código (pendência 1 de 47 §18).
 
-Testes desta volta: em `crates/game-server/src/fight.rs` (caminhada), ver 47 §19.
+Testes desta volta: em `crates/game-server/src/fight/` (caminhada), ver 47 §19.

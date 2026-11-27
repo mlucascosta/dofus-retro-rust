@@ -119,7 +119,7 @@ comum de ação (`GA;0`), como nas outras recusas sem mensagem, e nada é gasto.
 
 ## 9. Testes
 
-Os testes ficam em `crates/game-server/src/fight.rs` (lutas) e `crates/game-server/src/spells.rs` (leitura da tabela):
+Os testes ficam em `crates/game-server/src/fight/` (lutas) e `crates/game-server/src/spells.rs` (leitura da tabela):
 
 - pôr o estado com turnos > 0 o põe com buff, e o pacote sai com `,1`;
 - pôr com turnos negativos põe sem buff e o estado dura o fim da luta;
@@ -220,7 +220,7 @@ O ramo 31 a 34 fica como pendência (§14), com essas duas dúvidas.
 
 ## 15. Testes desta rodada
 
-Em `crates/game-server/src/fight.rs`:
+Em `crates/game-server/src/fight/`:
 
 - o empurrão não move o alvo enraizado, e não manda pacote;
 - o puxão não move o alvo enraizado, e não manda pacote;
@@ -317,7 +317,7 @@ Não portado nesta volta:
 
 ## 19. Testes destas voltas
 
-Em `crates/game-server/src/fight.rs`, na caminhada:
+Em `crates/game-server/src/fight/`, na caminhada:
 
 - o lutador parado entre inimigos com chance de sempre falhar: tacla no primeiro sorteio, perde PA e PM nos pacotes
   `104`, `129` e `102`, e não anda;
@@ -338,7 +338,7 @@ A invisibilidade (efeito 150) não entra na tabela de estados. É um buff com tu
 e o efeito 950 não a põe. Quem é oculto é quem tem o buff 150 (spec 43 R11). O estado 6 e os estados de carga (3 e 8) não
 mudam por causa dela.
 
-**Testes desta volta (em `crates/game-server/src/fight.rs`):**
+**Testes desta volta (em `crates/game-server/src/fight/`):**
 
 - o efeito 150 com turnos põe o buff no alvo, e o pacote sai com `turnos-1`; o lutador passa a ser oculto;
 - o efeito 150 num alvo já oculto não manda pacote e não põe segundo buff;
@@ -443,7 +443,7 @@ o que o efeito 51 e os ganchos de andar, morte e teleporte usam).
 quem é carregado), e `template` (o modelo do monstro, para a checagem de invocação estática). `Fight::carry` põe os
 estados e o vínculo; `Fight::throw` os tira e põe o carregado na célula. Os dois são chamados por `apply_spell`.
 
-**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+**Testes desta volta (luta, em `crates/game-server/src/fight/`):**
 
 - o efeito 50 põe o estado 3 no lançador e o 8 no alvo, leva o alvo para a célula do lançador e manda os três pacotes
   na ordem da R12;
@@ -494,7 +494,7 @@ carregado, com a conferência dos dois estados). `Fight::free_dead_carriers` rod
 efeito (os efeitos de dano 91 a 100, instantâneos ou com turnos, passam por ali), e solta os carregados dos carregadores
 mortos. `Fight::teleport` recusa com o vínculo.
 
-**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+**Testes desta volta (luta, em `crates/game-server/src/fight/`):**
 
 - o carregador que anda leva o carregado para a célula nova, sem pacote para o carregado;
 - o carregador sem o estado 8 no carregado não leva o carregado (a conferência dos dois estados);
@@ -570,7 +570,7 @@ mesmo caminho do efeito 51 (`Fight::set_down`, que o efeito 51 também passa a u
 dos dois lutadores, além dos estados. A busca de inimigo por célula (`Fight::enemy_fighter_around`) e as outras buscas
 de célula da IA pulam o lutador que está carregado.
 
-**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+**Testes desta volta (luta, em `crates/game-server/src/fight/`):**
 
 - o empurrão de um carregador leva o carregador para a célula nova e solta o carregado na célula antiga, com os pacotes
   de movimento, 950 do carregador, 950 do carregado e 51, nessa ordem; os dois estados e o vínculo saem;
