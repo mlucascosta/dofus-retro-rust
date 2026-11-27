@@ -152,6 +152,10 @@ impl Fight {
             let Some(l) = table.level(spell, start.level) else { return refused() };
             (start.level, l.ap, l.clone())
         };
+        // a trap spell on a cell that already has a trap is refused with a message (spec 43 R14)
+        if self.trap_on_cell_refuses(&spell_level, cell) {
+            return refusal(me, Some(("1229", String::new())));
+        }
         // the states the level needs or forbids (spec 47 §8): refused without a message, as the game does
         if !self.fighters.iter().find(|f| f.id == me).is_some_and(|f| states_allow(f, &spell_level)) {
             return refused();
@@ -219,6 +223,7 @@ impl Fight {
             &spell_level
         };
         let mut effect_messages = self.cast_reveal(me, spell, n);
+        self.remember_zone_levels(table, shown);
         effect_messages.extend(self.apply_spell(grid, me, cell, spell, shown, seed, n));
         let cast = |critical: bool| FightAction::SpellCast {
             caster: me,
@@ -264,6 +269,11 @@ impl Fight {
             if !applies || !level.has_zone(num) {
                 continue;
             }
+            // the traps and the glyphs act once, on the cell of the cast (spec 43 R14)
+            if (400..=402).contains(&e.id) {
+                out.extend(self.place_zone(grid, caster, cell, e, spell, level));
+                continue;
+            }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
             let self_buff = e.id == INVISIBILITY_EFFECT && SELF_INVISIBILITY_SPELLS.contains(&spell);
             // the carry takes the first fighter of the cell, the zone and the target number do not count (spec 43 R12)
@@ -285,6 +295,11 @@ impl Fight {
             }
             for (k, target) in targets.into_iter().enumerate() {
                 out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed.wrapping_add(k as u64), n));
+            }
+            // the perception also shows every trap to the team of the caster (spec 43 R13, R14)
+            if e.id == 202 && (spell == 113 || spell == 64) {
+                let team = self.team_of(caster);
+                out.extend(self.reveal_traps(team));
             }
         }
         out
@@ -335,7 +350,14 @@ impl Fight {
         match e.id {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
-            181 => self.summon_effect(caster, e, cell, seed),
+            181 => {
+                let before = self.fighters.len();
+                let mut out = self.summon_effect(caster, e, cell, seed);
+                if let Some(id) = self.fighters.get(before..).and_then(|f| f.first()).map(|f| f.id) {
+                    out.extend(self.after_move(grid, id));
+                }
+                out
+            }
             950 => {
                 let mut out = self.put_state(caster, target, e, roll, spell, n);
                 // the spell 686 shows its target whether or not it is hidden (spec 43 R13); a line without a state stops first
@@ -349,10 +371,22 @@ impl Fight {
             951 => self.take_state(caster, target, e, n),
             // carrying and throwing (spec 43 R12, spec 47 §24): the target is chosen in `apply_spell`
             CARRY_EFFECT => self.carry(caster, target, n),
-            THROW_EFFECT => self.throw(grid, caster, cell, n),
+            THROW_EFFECT => {
+                let carried = self.fighters.iter().find(|f| f.id == caster).and_then(|f| f.carrying);
+                let mut out = self.throw(grid, caster, cell, n);
+                if let Some(c) = carried.filter(|c| self.fighters.iter().any(|f| f.id == *c && f.carried_by.is_none()))
+                {
+                    out.extend(self.after_move(grid, c));
+                }
+                out
+            }
             // the clone of a character (spec 43 R7-J2, R8-O3): `clone_hero` makes it, then its two messages go out
             180 => match self.clone_hero(caster, cell) {
-                Some(id) => self.clone_messages(caster, id),
+                Some(id) => {
+                    let mut out = self.clone_messages(caster, id);
+                    out.extend(self.after_move(grid, id));
+                    out
+                }
                 None => Vec::new(),
             },
             606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
@@ -378,10 +412,21 @@ impl Fight {
                 out
             }
             id if is_buff(id) => self.buff_effect(caster, target, e, roll, spell, n),
-            spells::TELEPORT_EFFECT => self.teleport(grid, caster, cell, n),
-            SWAP_EFFECT => self.swap(caster, target, spell),
-            spells::PUSH_EFFECT => self.displace_target(grid, caster, target, e.min, false, n),
-            spells::PULL_EFFECT => self.displace_target(grid, caster, target, e.min, true, n),
+            spells::TELEPORT_EFFECT => {
+                let mut out = self.teleport(grid, caster, cell, n);
+                out.extend(self.after_move(grid, caster));
+                out
+            }
+            SWAP_EFFECT => {
+                let mut out = self.swap(caster, target, spell);
+                out.extend(self.after_swap(grid, caster, target));
+                out
+            }
+            spells::PUSH_EFFECT | spells::PULL_EFFECT => {
+                let mut out = self.displace_target(grid, caster, target, e.min, e.id == spells::PULL_EFFECT, n);
+                out.extend(self.after_move(grid, target));
+                out
+            }
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
             spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),

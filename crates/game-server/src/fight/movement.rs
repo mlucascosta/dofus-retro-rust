@@ -39,6 +39,13 @@ impl Fight {
         if let Some(cut) = self.tackle_on_leaving(hero, grid, from) {
             return cut;
         }
+        // a walk that is in the zone of a trap at the start of a stretch (not the first) ends there (spec 43 R14)
+        let stop = (1..path.0.len()).find(|&i| {
+            let at = path.0[i - 1].cell.0 as i32;
+            self.traps.iter().any(|t| grid.distance(t.cell, at) <= t.size as i32)
+        });
+        let cut_path = MovePath(path.0[..stop.unwrap_or(path.0.len())].to_vec());
+        let path = &cut_path;
         let Some(cells) = expand(grid, from, path, true) else { return refused() };
         let Some(&last) = cells.last() else { return refused() };
         let mp = self.fighters.iter().find(|f| f.id == hero).map_or(0, |f| f.mp);
@@ -59,6 +66,7 @@ impl Fight {
         let mut out = vec![ServerMessage::Movement { action, actor: me, path: notice }];
         out.extend(breaks);
         out.push(game(None, FightAction::Mp { target: me, delta: -spent }));
+        out.extend(self.after_move(grid, me));
         out
     }
 
@@ -210,6 +218,8 @@ impl Fight {
                 FightAction::State { caster: carrier, target: carrier, state: CARRIER_STATE, on: false },
             ));
         }
+        // a fighter that died takes its traps and glyphs off (spec 43 R14)
+        out.extend(self.drop_zones_of_dead());
         out
     }
 
@@ -410,6 +420,7 @@ impl Fight {
         }
         out.extend(breaks);
         out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
+        out.extend(self.after_move(grid, id));
         true
     }
 }

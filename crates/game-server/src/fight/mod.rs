@@ -24,8 +24,9 @@ mod states;
 mod summons;
 #[cfg(test)]
 mod test_support;
+mod traps;
 
-use self::{ai::*, buffs::*, effects::*, messages::*, movement::*, states::*};
+use self::{ai::*, buffs::*, effects::*, messages::*, movement::*, states::*, traps::*};
 use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::{Look, Sheet};
 use crate::spells::{self, Effect, SpellLevel, SpellTable, Starting};
@@ -291,6 +292,10 @@ pub struct Fight {
     /// Number of the tackle draws taken so far in the fight: each draw takes the next one, so two draws on the same
     /// action number differ (spec 47 §21). Tackles take no action number.
     tackle_draws: u32,
+    /// The traps and the glyphs on the map (spec 43 R14), and the levels of the spells they cast, kept by the casts.
+    pub(super) traps: Vec<Trap>,
+    pub(super) glyphs: Vec<Glyph>,
+    zone_levels: BTreeMap<(u32, u8), SpellLevel>,
     /// Level and reward of each monster of the group that fights (the ones that got a cell).
     foes: Vec<(u32, crate::monsters::Reward)>,
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
@@ -618,6 +623,9 @@ impl Fight {
             current: 0,
             actions: 1,
             tackle_draws: 0,
+            traps: Vec::new(),
+            glyphs: Vec::new(),
+            zone_levels: BTreeMap::new(),
             foes,
             drops,
             seed,
@@ -914,7 +922,8 @@ impl Fight {
         if !self.is_my_turn(hero) {
             return Vec::new();
         }
-        let mut out = self.end_turn_buffs(hero);
+        let mut out = self.glyphs_at_turn_end(grid, hero);
+        out.extend(self.end_turn_buffs(hero));
         out.push(ServerMessage::TurnFinished(hero));
         self.next_turn(grid, table, &mut out);
         out
@@ -953,6 +962,10 @@ impl Fight {
             }
             out.push(self.states());
             out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
+            out.extend(self.glyphs_at_turn_start(grid, id));
+            if self.outcome().is_some() {
+                return;
+            }
             if self.heroes.contains(&id) {
                 return;
             }
@@ -960,6 +973,7 @@ impl Fight {
             if self.outcome().is_some() {
                 return;
             }
+            out.extend(self.glyphs_at_turn_end(grid, id));
             out.extend(self.end_turn_buffs(id));
             out.push(ServerMessage::TurnFinished(id));
         }

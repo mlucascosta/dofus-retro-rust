@@ -1,0 +1,376 @@
+//! Traps and glyphs (spec 43 R14): placing them, the trigger on the fighter that comes near, the glyph's duration and the
+//! removal when the caster dies.
+
+use super::*;
+
+/// The glyph of the spell that acts at the end of the turn of the fighter in it, not at the start (spec 43 R14).
+const END_OF_TURN_GLYPH: u32 = 476;
+/// The trap spell the game springs after all the others (spec 43 R14).
+const LAST_TRAP: u32 = 73;
+/// The glyph spells with a rule of their own, not ported (spec 43 R14).
+const ODD_EVEN_GLYPHS: [u32; 2] = [1072, 1073];
+
+/// A trap on a cell (effect 400): visible to the team of its caster only, springs on a fighter within `size` of its cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trap {
+    pub caster: i64,
+    pub cell: i32,
+    pub size: u32,
+    /// The spell that put the trap (its colour and the number in the packets).
+    pub spell: u32,
+    /// The spell inside the line and its level: what the trap casts when it springs.
+    pub inner: (u32, SpellLevel),
+    pub color: i32,
+    /// The team that revealed the trap (effect 202), who sees it go away too.
+    pub revealed_to: Option<u8>,
+}
+
+/// A glyph on a cell (effects 401 and 402): everybody sees it, it lasts `duration` turns of its caster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glyph {
+    pub caster: i64,
+    pub cell: i32,
+    pub size: u32,
+    pub spell: u32,
+    pub inner: (u32, SpellLevel),
+    pub duration: i32,
+    pub color: i32,
+    /// The target numbers of the spell that put the glyph (a 2 spares the caster).
+    pub placer_targets: Vec<u32>,
+}
+
+/// The colour of a trap, by the spell that puts it (the game's table).
+pub(super) fn trap_color(spell: u32) -> i32 {
+    match spell {
+        65 => 7,
+        69 => 10,
+        71 | 2068 => 9,
+        73 => 12,
+        77 | 2071 => 11,
+        79 | 2072 => 8,
+        80 => 13,
+        _ => 7,
+    }
+}
+
+/// The colour of a glyph, by the spell that puts it (the game's table).
+pub(super) fn glyph_color(spell: u32) -> i32 {
+    match spell {
+        10 | 2033 => 4,
+        12 | 2034 => 3,
+        13 | 2035 => 6,
+        15 | 2036 => 5,
+        17 | 2037 => 2,
+        1072 | 1073 | 949 | 476 => 0,
+        _ => 4,
+    }
+}
+
+fn zone_packet(caster: i64, text: String) -> ServerMessage {
+    ServerMessage::GameAction { action: None, kind: 999, fields: vec![caster.to_string(), text] }
+}
+
+/// `GA;307;<target>;<text>`: the trap or the glyph acts on the target.
+fn spring_packet(target: i64, text: String) -> ServerMessage {
+    ServerMessage::GameAction { action: None, kind: 307, fields: vec![target.to_string(), text] }
+}
+
+impl Fight {
+    /// Keeps the levels of the spells that the effects 400 to 402 of `level` put in the fight (they come from the
+    /// spell table, which the fight does not hold). Called by the cast before its effects apply.
+    pub(super) fn remember_zone_levels(&mut self, table: &SpellTable, level: &SpellLevel) {
+        for e in level.effects.iter().filter(|e| (400..=402).contains(&e.id)) {
+            let key = (e.min as u32, e.max as u8);
+            if let Some(l) = table.level(key.0, key.1) {
+                self.zone_levels.insert(key, l.clone());
+            }
+        }
+    }
+
+    /// Whether `team` receives the packets of a zone that its caster's team sees: only team 0 gets messages here.
+    fn zone_seen_by_heroes(&self, caster_team: u8, revealed: Option<u8>) -> bool {
+        caster_team == 0 || revealed == Some(0)
+    }
+
+    pub(super) fn team_of(&self, id: i64) -> u8 {
+        self.fighters.iter().find(|f| f.id == id).map_or(0, |f| f.team)
+    }
+
+    /// Effects 400, 401 and 402 (spec 43 R14): puts the trap or the glyph on `cell`. `size` is the first zone of the spell
+    /// that puts it.
+    pub(super) fn place_zone(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        cell: i32,
+        e: &Effect,
+        spell: u32,
+        placer: &SpellLevel,
+    ) -> Vec<ServerMessage> {
+        let size = placer.zone(0).1;
+        let walkable = grid.walkable(cell, true);
+        let key = (e.min as u32, e.max as u8);
+        let Some(inner) = self.zone_levels.get(&key).cloned() else { return Vec::new() };
+        let occupant = self.fighters.iter().find(|f| f.life > 0 && f.cell == cell);
+        match e.id {
+            400 => {
+                let seen = occupant.is_some_and(|f| !is_hidden(f));
+                if (!walkable && seen) || self.traps.iter().any(|t| t.cell == cell) {
+                    return Vec::new();
+                }
+                let color = trap_color(spell);
+                self.traps.push(Trap { caster, cell, size, spell, inner: (key.0, inner), color, revealed_to: None });
+                if !self.zone_seen_by_heroes(self.team_of(caster), None) {
+                    return Vec::new();
+                }
+                vec![
+                    zone_packet(caster, format!("GDZ+{cell};{size};{color}")),
+                    zone_packet(caster, format!("GDC{cell};Haaaaaaaaz3005;")),
+                ]
+            }
+            _ => {
+                if !walkable && (e.id == 402 || occupant.is_some()) {
+                    return Vec::new();
+                }
+                let color = glyph_color(spell);
+                self.glyphs.push(Glyph {
+                    caster,
+                    cell,
+                    size,
+                    spell,
+                    inner: (key.0, inner),
+                    duration: e.turns,
+                    color,
+                    placer_targets: placer.targets.clone(),
+                });
+                vec![
+                    zone_packet(caster, format!("GDZ+{cell};{size};{color}")),
+                    zone_packet(caster, format!("GDC{cell};Haaaaaaaaa3005;")),
+                ]
+            }
+        }
+    }
+
+    /// Whether a cast of `level` is refused for a trap already on its cell (spec 43 R14, `Im1229`).
+    pub(super) fn trap_on_cell_refuses(&self, level: &SpellLevel, cell: i32) -> bool {
+        level.effects.iter().any(|e| e.id == 400) && self.traps.iter().any(|t| t.cell == cell)
+    }
+
+    /// The cells of a trap's zone: its cell, then `size` times the neighbours (on the four fight directions) of the cells
+    /// already in, in the order they enter.
+    fn trap_cells(grid: &Grid, cell: i32, size: u32) -> Vec<i32> {
+        let mut cells = vec![cell];
+        for _ in 0..size {
+            for a in cells.clone() {
+                for d in [1u8, 3, 5, 7] {
+                    let c = grid.neighbor(a, d, true);
+                    if grid.cell(c).is_some() && !cells.contains(&c) {
+                        cells.push(c);
+                    }
+                }
+            }
+        }
+        cells
+    }
+
+    /// Springs the traps that `fighter` stands in the zone of (spec 43 R14), those of the spell 73 last. A dead fighter
+    /// springs none. Stops when the fight is over.
+    pub(super) fn check_traps(&mut self, grid: &Grid, fighter: i64) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        if self.traps.is_empty() {
+            return out;
+        }
+        let mut order: Vec<usize> = (0..self.traps.len()).filter(|&i| self.traps[i].spell != LAST_TRAP).collect();
+        order.extend((0..self.traps.len()).filter(|&i| self.traps[i].spell == LAST_TRAP));
+        let snapshot: Vec<Trap> = order.into_iter().map(|i| self.traps[i].clone()).collect();
+        for trap in snapshot {
+            if !self.alive(fighter) || self.outcome().is_some() {
+                break;
+            }
+            if !self.traps.contains(&trap) || grid.distance(trap.cell, self.cell_of(fighter)) > trap.size as i32 {
+                continue;
+            }
+            out.extend(self.spring_trap(grid, &trap, fighter));
+        }
+        out
+    }
+
+    fn spring_trap(&mut self, grid: &Grid, trap: &Trap, target: i64) -> Vec<ServerMessage> {
+        self.traps.retain(|t| t != trap);
+        let mut out = Vec::new();
+        if self.zone_seen_by_heroes(self.team_of(trap.caster), trap.revealed_to) {
+            out.push(zone_packet(trap.caster, format!("GDZ-{};{};{}", trap.cell, trap.size, trap.color)));
+            out.push(zone_packet(trap.caster, format!("GDC{}", trap.cell)));
+        }
+        out.push(spring_packet(target, format!("{},{},0,1,1,{}", trap.spell, trap.cell, trap.caster)));
+        let (inner_spell, level) = (&trap.inner.0, &trap.inner.1);
+        let zone = Self::trap_cells(grid, trap.cell, trap.size);
+        let victims: Vec<i64> = zone.iter().filter_map(|&c| self.fighter_on_cell(c)).collect();
+        let target_cell = self.cell_of(target);
+        let n = self.next_action();
+        let seed = (u64::from(trap.spell) << 32) ^ (trap.cell as u64) << 16 ^ u64::from(n);
+        // the clone of the caster stands on the cell of the trap while the effects apply
+        let home = self.cell_of(trap.caster);
+        if let Some(f) = self.fighter_mut(trap.caster) {
+            f.cell = trap.cell;
+        }
+        let jet = (roll(seed, 0) % 100) as i64;
+        let applies = spells::chance_bands(&level.effects, jet);
+        for (e, applies) in level.effects.iter().zip(applies) {
+            if !applies {
+                continue;
+            }
+            for (k, &victim) in victims.iter().enumerate() {
+                if self.alive(victim) {
+                    out.extend(self.apply_effect(
+                        grid,
+                        trap.caster,
+                        victim,
+                        target_cell,
+                        e,
+                        *inner_spell,
+                        seed.wrapping_add(k as u64),
+                        n,
+                    ));
+                }
+            }
+        }
+        if let Some(f) = self.fighter_mut(trap.caster) {
+            if f.cell == trap.cell {
+                f.cell = home;
+            }
+        }
+        out.extend(self.free_dead_carriers(n));
+        out
+    }
+
+    /// The glyphs at the start of the turn of `current`, after the turn is announced (spec 43 R14): the duration of the
+    /// glyphs of `current` goes down and a glyph that reaches 0 goes; the others in whose zone `current` stands spring
+    /// (the glyphs of the spell 476 wait for the end of the turn).
+    pub(super) fn glyphs_at_turn_start(&mut self, grid: &Grid, current: i64) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        let snapshot = self.glyphs.clone();
+        for glyph in snapshot {
+            if glyph.caster == current {
+                let Some(pos) = self.glyphs.iter().position(|g| *g == glyph) else { continue };
+                self.glyphs[pos].duration -= 1;
+                if self.glyphs[pos].duration == 0 {
+                    self.glyphs.remove(pos);
+                    out.extend(glyph_gone(&glyph));
+                    continue;
+                }
+            }
+            if glyph.spell != END_OF_TURN_GLYPH && grid.distance(self.cell_of(current), glyph.cell) <= glyph.size as i32
+            {
+                out.extend(self.spring_glyph(grid, &glyph, current));
+            }
+        }
+        out
+    }
+
+    /// The glyphs of the spell 476 at the end of the turn of `current` (spec 43 R14).
+    pub(super) fn glyphs_at_turn_end(&mut self, grid: &Grid, current: i64) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        for glyph in self.glyphs.clone() {
+            if self.outcome().is_some() {
+                break;
+            }
+            if glyph.spell == END_OF_TURN_GLYPH && grid.distance(self.cell_of(current), glyph.cell) <= glyph.size as i32
+            {
+                out.extend(self.spring_glyph(grid, &glyph, current));
+            }
+        }
+        out
+    }
+
+    fn spring_glyph(&mut self, grid: &Grid, glyph: &Glyph, target: i64) -> Vec<ServerMessage> {
+        if ODD_EVEN_GLYPHS.contains(&glyph.spell) || !self.alive(glyph.caster) {
+            return Vec::new();
+        }
+        if target == glyph.caster && glyph.placer_targets.contains(&2) {
+            return Vec::new();
+        }
+        let mut out = vec![spring_packet(target, format!("{},{}, 0, 1, 1,{}", glyph.spell, glyph.cell, glyph.caster))];
+        let n = self.next_action();
+        let cell = self.cell_of(target);
+        let seed = (u64::from(glyph.spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+        let (inner_spell, level) = (glyph.inner.0, glyph.inner.1.clone());
+        out.extend(self.apply_spell(grid, glyph.caster, cell, inner_spell, &level, seed, n));
+        out.extend(self.free_dead_carriers(n));
+        out
+    }
+
+    /// Takes off the traps and the glyphs of the fighters that are dead (spec 43 R14).
+    pub(super) fn drop_zones_of_dead(&mut self) -> Vec<ServerMessage> {
+        let dead = |s: &Self, id: i64| !s.alive(id);
+        let mut out = Vec::new();
+        for glyph in self.glyphs.clone() {
+            if dead(self, glyph.caster) {
+                self.glyphs.retain(|g| *g != glyph);
+                out.extend(glyph_gone(&glyph));
+            }
+        }
+        for trap in self.traps.clone() {
+            if dead(self, trap.caster) {
+                self.traps.retain(|t| *t != trap);
+                if self.zone_seen_by_heroes(self.team_of(trap.caster), trap.revealed_to) {
+                    out.push(zone_packet(trap.caster, format!("GDZ-{};{};{}", trap.cell, trap.size, trap.color)));
+                    out.push(zone_packet(trap.caster, format!("GDC{}", trap.cell)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Shows the traps to `team` (effect 202, spec 43 R13): the team is kept as the one that revealed them, and, for
+    /// the traps of the other team, the packets to appear go out when that team is the heroes' one.
+    pub(super) fn reveal_traps(&mut self, team: u8) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        for t in &mut self.traps {
+            t.revealed_to = Some(team);
+        }
+        if team == 0 {
+            for t in &self.traps {
+                out.push(zone_packet(t.caster, format!("GDZ+{};{};{}", t.cell, t.size, t.color)));
+                out.push(zone_packet(t.caster, format!("GDC{};Haaaaaaaaz3005;", t.cell)));
+            }
+        }
+        out
+    }
+
+    /// The trigger after a swap (spec 43 R14): each trap springs on the target when it is in its zone, else on the caster
+    /// when that one is.
+    pub(super) fn after_swap(&mut self, grid: &Grid, caster: i64, target: i64) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        for trap in self.traps.clone() {
+            if !self.traps.contains(&trap) || self.outcome().is_some() {
+                continue;
+            }
+            let near = |s: &Self, id: i64| s.alive(id) && grid.distance(trap.cell, s.cell_of(id)) <= trap.size as i32;
+            if near(self, target) {
+                out.extend(self.spring_trap(grid, &trap, target));
+            } else if near(self, caster) {
+                out.extend(self.spring_trap(grid, &trap, caster));
+            }
+        }
+        out.extend(self.drop_zones_of_dead());
+        out
+    }
+
+    /// The trigger after a move of `fighter` that is the whole of its action (spec 43 R14).
+    pub(super) fn after_move(&mut self, grid: &Grid, fighter: i64) -> Vec<ServerMessage> {
+        let mut out = self.check_traps(grid, fighter);
+        out.extend(self.drop_zones_of_dead());
+        out
+    }
+}
+
+fn glyph_gone(glyph: &Glyph) -> Vec<ServerMessage> {
+    vec![
+        zone_packet(glyph.caster, format!("GDZ-{};{};{}", glyph.cell, glyph.size, glyph.color)),
+        zone_packet(glyph.caster, format!("GDC{}", glyph.cell)),
+    ]
+}
+
+#[cfg(test)]
+mod tests;

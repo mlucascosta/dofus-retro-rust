@@ -1,0 +1,196 @@
+//! Tests of the traps and glyphs of the fight (spec 43 R14).
+
+use super::*;
+use crate::fight::test_support::*;
+
+const TABLE: &str = "65:1:2:1:5:0:400,70,1\n12:1:2:1:5:0:401,70,1,3,0,0d0+0\n476:1:2:1:5:0:402,70,1,3,0,0d0+0\n\
+                     70:1:0:0:0:0:100,10,10\n";
+const AREAS: &str = "65:1:Pb:0\n12:1:Pb:0\n476:1:Pb:0\n70:1:Ca:0\n";
+
+fn setup() -> (Grid, Fight, SpellTable, [Starting; 3]) {
+    let table = SpellTable::parse(TABLE).unwrap().with_targets(AREAS).unwrap();
+    let known = [
+        Starting { spell: 65, level: 1, place: 1 },
+        Starting { spell: 12, level: 1, place: 2 },
+        Starting { spell: 476, level: 1, place: 3 },
+    ];
+    let (g, fight) = started();
+    (g, fight, table, known)
+}
+
+fn kinds(out: &[ServerMessage], kind: i32) -> Vec<&Vec<String>> {
+    out.iter()
+        .filter_map(|m| match m {
+            ServerMessage::GameAction { kind: k, fields, .. } if *k == kind => Some(fields),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(out: &[ServerMessage], kind: i32) -> Vec<String> {
+    kinds(out, kind).into_iter().map(|f| f[1..].join(";")).collect()
+}
+
+fn far_cell(g: &Grid) -> i32 {
+    along(g, 200, 3, 2)
+}
+
+#[test]
+fn a_trap_is_put_with_the_packets_to_its_team_and_a_second_one_on_the_cell_is_refused() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    let out = fight.cast(1, &g, 65, cell, &table, &known);
+    assert_eq!(fight.traps.len(), 1);
+    let t = &fight.traps[0];
+    assert_eq!((t.caster, t.cell, t.size, t.color, t.inner.0), (1, cell, 1, 7, 70));
+    assert_eq!(texts(&out, 999), vec![format!("GDZ+{cell};1;7"), format!("GDC{cell};Haaaaaaaaz3005;")]);
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 6;
+    let again = fight.cast(1, &g, 65, cell, &table, &known);
+    assert_eq!(again, refusal(1, Some(("1229", String::new()))));
+    assert_eq!(fight.traps.len(), 1);
+}
+
+#[test]
+fn a_foe_that_walks_into_the_zone_springs_the_trap_and_takes_the_hit() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    set_cell(&mut fight, MONSTER, along(&g, cell, 3, 3));
+    let life = life_of(&fight, MONSTER);
+    let mut out = Vec::new();
+    set_mp_ap(&mut fight, MONSTER, 3, 6);
+    assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, vec![along(&g, cell, 3, 2)]));
+    assert_eq!(fight.traps.len(), 1, "two cells away, outside the zone of size 1");
+    assert!(fight.walk_steps(&g, MONSTER, 2, &mut out, vec![along(&g, cell, 3, 1)]));
+    assert!(fight.traps.is_empty(), "the trap sprang and went");
+    assert!(life_of(&fight, MONSTER) < life, "the trap spell hit the foe");
+    let sprung = texts(&out, 307);
+    assert_eq!(sprung, vec![format!("65,{cell},0,1,1,1")]);
+    assert!(texts(&out, 999).contains(&format!("GDZ-{cell};1;7")));
+}
+
+#[test]
+fn the_walk_of_the_character_ends_at_a_stretch_inside_a_trap_zone() {
+    let (g, mut fight, table, known) = setup();
+    // the trap is cast on a cell next to the first stretch's end; the walk has two stretches
+    let first_end = along(&g, 200, 3, 2);
+    let cell = along(&g, first_end, 3, 1);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    set_mp_ap(&mut fight, 1, 6, 6);
+    let second_end = along(&g, first_end, 5, 2);
+    let path =
+        compress(&g, 200, &[along(&g, 200, 3, 1), first_end, along(&g, first_end, 5, 1), second_end], true).unwrap();
+    assert!(path.0.len() >= 2, "{path:?}");
+    let out = fight.walk(1, &g, &path);
+    assert_eq!(fight.cell_of(1), first_end, "{out:?}");
+    assert!(fight.traps.is_empty(), "the trap sprang at the end of the walk");
+}
+
+#[test]
+fn a_glyph_is_put_for_everybody_lasts_its_turns_and_hits_whoever_stands_in_it_at_the_start_of_a_turn() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    let out = fight.cast(1, &g, 12, cell, &table, &known);
+    assert_eq!(texts(&out, 999), vec![format!("GDZ+{cell};1;3"), format!("GDC{cell};Haaaaaaaaa3005;")]);
+    assert_eq!((fight.glyphs[0].duration, fight.glyphs[0].color), (3, 3));
+    set_cell(&mut fight, MONSTER, along(&g, cell, 3, 1));
+    let life = life_of(&fight, MONSTER);
+    let out = fight.glyphs_at_turn_start(&g, MONSTER);
+    assert_eq!(texts(&out, 307), vec![format!("12,{cell}, 0, 1, 1,1")]);
+    assert!(life_of(&fight, MONSTER) < life);
+    // the caster's own turns count the glyph down: 3 -> 2 -> 1 -> gone
+    set_cell(&mut fight, 1, 200);
+    assert!(texts(&fight.glyphs_at_turn_start(&g, 1), 999).is_empty());
+    assert!(texts(&fight.glyphs_at_turn_start(&g, 1), 999).is_empty());
+    assert_eq!(fight.glyphs[0].duration, 1);
+    let gone = fight.glyphs_at_turn_start(&g, 1);
+    assert_eq!(texts(&gone, 999), vec![format!("GDZ-{cell};1;3"), format!("GDC{cell}")]);
+    assert!(fight.glyphs.is_empty());
+}
+
+#[test]
+fn the_glyph_of_the_spell_476_springs_at_the_end_of_the_turn_only_and_on_a_walkable_cell() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 476, cell, &table, &known);
+    assert_eq!((fight.glyphs.len(), fight.glyphs[0].color), (1, 0));
+    set_cell(&mut fight, MONSTER, cell);
+    let life = life_of(&fight, MONSTER);
+    assert!(fight.glyphs_at_turn_start(&g, MONSTER).is_empty());
+    assert_eq!(life_of(&fight, MONSTER), life);
+    let end = fight.glyphs_at_turn_end(&g, MONSTER);
+    assert_eq!(texts(&end, 307).len(), 1);
+    assert!(life_of(&fight, MONSTER) < life);
+}
+
+#[test]
+fn a_glyph_does_not_spring_on_its_caster_when_its_spell_spares_the_caster() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 12, cell, &table, &known);
+    fight.glyphs[0].placer_targets = vec![2];
+    set_cell(&mut fight, 1, cell);
+    let life = life_of(&fight, 1);
+    assert!(texts(&fight.glyphs_at_turn_start(&g, 1), 307).is_empty());
+    assert_eq!(life_of(&fight, 1), life);
+}
+
+#[test]
+fn the_zones_of_a_dead_caster_go_with_their_packets() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 6;
+    let other = along(&g, cell, 5, 1);
+    fight.cast(1, &g, 12, other, &table, &known);
+    set_life(&mut fight, 1, 0);
+    let out = fight.drop_zones_of_dead();
+    assert!(fight.traps.is_empty() && fight.glyphs.is_empty());
+    let t = texts(&out, 999);
+    assert!(t.contains(&format!("GDZ-{cell};1;7")) && t.contains(&format!("GDZ-{other};1;3")), "{t:?}");
+}
+
+#[test]
+fn the_perception_keeps_the_team_that_revealed_the_traps_and_shows_them() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    let out = fight.reveal_traps(0);
+    assert_eq!(fight.traps[0].revealed_to, Some(0));
+    assert_eq!(texts(&out, 999), vec![format!("GDZ+{cell};1;7"), format!("GDC{cell};Haaaaaaaaz3005;")]);
+}
+
+#[test]
+fn the_colours_follow_the_tables() {
+    assert_eq!([65, 69, 71, 73, 77, 79, 80, 999].map(trap_color), [7, 10, 9, 12, 11, 8, 13, 7]);
+    assert_eq!([10, 12, 13, 15, 17, 476, 1072, 999].map(glyph_color), [4, 3, 6, 5, 2, 0, 0, 4]);
+}
+
+#[test]
+fn a_push_that_ends_in_the_zone_of_a_trap_springs_it() {
+    let table = SpellTable::parse(&format!("{TABLE}3:1:2:1:5:0:5,3,3\n"))
+        .unwrap()
+        .with_targets(&format!("{AREAS}3:1:Pa:0\n"))
+        .unwrap();
+    let known = [Starting { spell: 65, level: 1, place: 1 }, Starting { spell: 3, level: 1, place: 2 }];
+    let (g, mut fight) = started();
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 12;
+    let victim = along(&g, 200, 3, 1);
+    set_cell(&mut fight, MONSTER, victim);
+    // a trap four cells out: the push of three cells ends one cell from it
+    fight.zone_levels.insert((70, 1), table.level(70, 1).unwrap().clone());
+    fight.traps.push(Trap {
+        caster: 1,
+        cell: along(&g, 200, 3, 5),
+        size: 1,
+        spell: 65,
+        inner: (70, table.level(70, 1).unwrap().clone()),
+        color: 7,
+        revealed_to: None,
+    });
+    let life = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 3, victim, &table, &known);
+    assert_eq!(fight.cell_of(MONSTER), along(&g, 200, 3, 4), "{out:?}");
+    assert!(fight.traps.is_empty(), "{out:?}");
+    assert!(life_of(&fight, MONSTER) < life);
+}

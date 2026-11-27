@@ -124,6 +124,18 @@ pub(super) fn get_influence(effects: &[spells::Effect]) -> i64 {
         .sum()
 }
 
+/// The IA number of the barrel (spec 44 §86) and its steps per turn: the game builds it with 4.
+pub const TONNEAU_IA: u8 = 107;
+const TONNEAU_STEPS: u8 = 4;
+/// The barrel's throw and release spells.
+const TONNEAU_THROW: u32 = 1674;
+const TONNEAU_RELEASE: u32 = 1675;
+/// The state of the soul: a barrel throws at allies that have it too.
+const SOUL_STATE: i64 = 1;
+/// The IA number of the boss helper (spec 44 §86) and its steps per turn: 3.
+pub const HELPER_IA: u8 = 23;
+const HELPER_STEPS: u8 = 3;
+
 impl Fight {
     /// Whether monster `caster` may launch the level `l` now, at `cell` (or at no cell): AP, wait, per turn and per target
     /// (spec 43, volta 4). The per-target count needs the fighter on `cell`.
@@ -1300,10 +1312,82 @@ impl Fight {
             3 => self.phased_turn(grid, table, id, n, out, true),
             LAPINO_IA => self.lapino_turn(grid, table, id, n, out),
             CHAFER_IA => self.chafer_turn(grid, table, id, n, out),
+            TONNEAU_IA => self.tonneau_turn(grid, table, id, n, out),
+            HELPER_IA => self.helper_turn(grid, table, id, n, out),
+            kraken::KRAKEN_IA => self.kraken_turn(grid, table, id, n, out),
             _ => {}
         }
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
+    }
+
+    /// The turn of the barrel `id` (IA 107, spec 44 §86): [`TONNEAU_STEPS`] steps. Carried, it casts its release spell on
+    /// itself. Else it casts its throw spell at the first foe in line (not next to it) it has not thrown at this turn.
+    /// The list of those it threw at starts empty each turn, as the game builds a new IA each turn. Ours: no time delays.
+    pub(super) fn tonneau_turn(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) {
+        let mut done: Vec<i64> = Vec::new();
+        for _ in 0..TONNEAU_STEPS {
+            let Some(me) = self.fighters.iter().find(|f| f.id == id).cloned() else { return };
+            if me.life <= 0 {
+                return;
+            }
+            let spell_of = |spell: u32| me.spells.iter().copied().find(|&(s, _)| s == spell);
+            if me.carried_by.is_some() {
+                if let Some(release) = spell_of(TONNEAU_RELEASE) {
+                    self.try_cast_at(grid, table, id, me.cell, release, n, out);
+                }
+                continue;
+            }
+            let Some(throw) = spell_of(TONNEAU_THROW) else { continue };
+            let Some(l) = table.level(throw.0, throw.1) else { continue };
+            let next = self
+                .game_walk()
+                .into_iter()
+                .map(|i| &self.fighters[i])
+                .filter(|f| f.life > 0 && f.id != id && (f.team != me.team || f.states.contains_key(&SOUL_STATE)))
+                .filter(|f| !done.contains(&f.id))
+                .filter(|f| {
+                    let adjacent = [1u8, 3, 5, 7].iter().any(|&d| grid.neighbor(f.cell, d, true) == me.cell);
+                    !adjacent
+                        && sight::straight_direction(grid, f.cell, me.cell).is_some()
+                        && self.may_cast_at(grid, id, throw.0, l, f.cell)
+                })
+                .map(|f| (f.id, f.cell))
+                .next();
+            if let Some((target, cell)) = next {
+                self.try_cast_at(grid, table, id, cell, throw, n, out);
+                done.push(target);
+            }
+        }
+    }
+
+    /// The turn of the boss helper `id` (IA 23, spec 44 §86): [`HELPER_STEPS`] steps; each walks to the nearest friend that
+    /// is not a summon, or, when it does not walk, heals an ally (limit 100). Ours: no time delays.
+    pub(super) fn helper_turn(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) {
+        for _ in 0..HELPER_STEPS {
+            if !self.fighters.iter().any(|f| f.id == id && f.life > 0) {
+                return;
+            }
+            let walked =
+                self.nearest_friend_no_summon(grid, id).is_some_and(|friend| self.move_near(grid, id, friend, n, out));
+            if !walked {
+                self.heal_if_possible(grid, table, id, false, 100, n, out);
+            }
+        }
     }
 
     /// The state of the AI of fighter `id` (the default when it has none).
@@ -1632,3 +1716,10 @@ impl Fight {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ia_models_tests;
+
+mod kraken;
+#[cfg(test)]
+mod kraken_tests;

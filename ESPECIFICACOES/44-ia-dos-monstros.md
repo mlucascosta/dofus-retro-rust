@@ -2399,3 +2399,95 @@ também para o monstro; e os desafios depois de uma taclagem (spec 47 §23.5).
    protocolo não tem essa forma. Sai sem número. Confirmar com um cliente real.
 3. A taclagem do monstro invisível: a comunidade diz que o invisível não tacla; o código não tem essa exceção. Não
    portado (efeito 150 é de outra volta).
+
+## 86. Tonneau (IA 107) e o auxiliar do chefe (IA 23) portados (rodada l, volta 1)
+
+**Fila de modelos.** Dos 25 modelos de IA do jogo, estão portados 1, 2, 3, 100, 102 e o do clone. Contagem de monstros por
+modelo nos dados do jogo (o que ainda falta, do mais usado ao menos): 11 (6 monstros), 18, 20 e 112, 114 (4, 4, 2, 2), 107 e 23
+(2 cada), e os de um monstro só (10, 17, 22, 110, 111, 113, 115 a 121). Esta volta porta o 107 (pedido) e o 23, que é de duas
+linhas e do mesmo tamanho.
+
+**Revisão da §79.** Os bloqueios 1 e 3 caíram: o campo de quem segura (`carried_by`) e os estados do lutador existem agora, e
+os feitiços 1674 e 1675 vêm da tabela de feitiços em tempo de execução, como qualquer outro (o teste usa uma tabela sintética).
+O bloqueio 4 também: a regra de linha reta é a da §71 (`sight::straight_direction`).
+
+**Regra do jogo, Tonneau (contagem 4 por turno, uma IA nova a cada turno, então a lista do barril recomeça vazia).** Cada
+passo:
+1. Se o barril está carregado por alguém: lança o 1675 na própria casa (feitiço da lista do monstro; sem ele, nada).
+2. Senão: percorre os lutadores na ordem do jogo e fica com os vivos que são de outro time ou têm o estado 1 (alma), que
+   não estão ao lado do barril (nenhuma das quatro vizinhas em diagonal), estão numa das quatro retas diagonais do barril
+   (a direção é medida do alvo para o barril; a distância 666 nunca limita) e que a checagem completa de lançamento do 1674
+   aceita (alcance, linha, direção e limites do monstro). Tira os que já estão na lista do barril. Se sobra algum, lança o
+   1674 no primeiro e o põe na lista, tenha o lançamento acontecido ou não.
+3. A contagem cai um por passo, lançando ou não (o tempo de espera do jogo não existe aqui).
+
+**Regra do jogo, IA 23 (contagem 3).** Cada passo: o amigo mais perto que não seja invocação (a mesma regra do §41 sem
+invocações, `nearest_friend_no_summon`); se não anda até ele (sem amigo, sem PM ou já ao lado), tenta curar (a cura de aliado
+da §15 com limite 100, a escolha do aliado com menos vida; o lançador só cura aliados, como no jogo). A contagem cai um por
+passo.
+
+**Nosso.** Sem tempos de espera. Os dois modelos entram em `monster_turn`.
+
+**Testes.** Tonneau: carregado, lança o 1675 em si; sem carga, lança o 1674 no inimigo em linha e não repete no mesmo alvo no
+turno; não lança no inimigo ao lado, nem fora das retas, nem no aliado sem estado; com o estado 1, lança no aliado.
+IA 23: anda até o amigo; ao lado dele, cura o ferido.
+
+**Pendências.**
+1. O estado de alma (1) só conta se algum efeito o pôr; o efeito que o põe não é desta área.
+2. O barril carregado e a casa da carga: o 1675 sai da casa do próprio barril; o que ele faz é dos efeitos.
+3. Os outros modelos (11, 18, 20, 22, 110 a 121, 10, 17) seguem sem código.
+
+## 87. Tentáculo do Kraken (IA 11) portado (rodada l, volta 2)
+
+Segundo da fila (6 monstros). Contagem 2 por turno, uma IA nova a cada turno, passo sem espera nossa.
+
+**Regra do jogo, passo.**
+1. A lança do Kraken (abaixo).
+2. Acha o inimigo mais perto com distância de 0 a 10; sem ele, de 0 a 50. A busca anda os lutadores na ordem do jogo, ignora
+   mortos e ocultos, e primeiro tenta sem as invocações (se o monstro não é invocação); só se não achar nada tenta de novo
+   com elas. Um lutador de outro time entra quando a distância é menor ou igual à melhor até então: no empate o último da
+   volta vence (diferente da busca do §2, que fica com o primeiro).
+3. Se não há inimigo numa das quatro casas vizinhas, anda até o inimigo achado (quando há). Com inimigo vizinho, não anda.
+4. A lança do Kraken de novo, e depois o outro feitiço (abaixo).
+
+**Lança do Kraken.** Em ordem, o primeiro que existir na lista do monstro: o feitiço 1096 (sem estado), o 1097 (estado 31), o
+1098 (estado 32), o 1099 (estado 33). Para um com estado: sem o estado, passa ao seguinte; com o estado seguinte (32, 33, 34)
+já posto, a lança termina sem lançar. No 1096, com exatamente 4 PA lança antes o 261 na própria casa. Depois sorteia um dos
+inimigos nas quatro casas vizinhas (a regra do §75 com a flag) e lança o feitiço nele, se houve sorteio; e lança sempre o
+mesmo feitiço na própria casa. Termina a lança (com ou sem lançar de fato).
+
+**Outro feitiço.** O primeiro que existir entre 261, 1100, 1101, 1102. Procura a melhor zona (abaixo) a partir da própria
+casa; sem zona, sorteia um inimigo vizinho; com zona, usa a casa dela. Lança nessa casa se ela não for 0.
+
+**Melhor zona.** Sem zona de feitiço, ou com zona que começa por "Pa", nada. As casas de lançamento são a própria casa, ou, com
+alcance máximo diferente de 0, o círculo de raio igual a esse alcance (no máximo 20) em volta dela. Para cada uma que a checagem
+completa de lançamento aceita, conta os lutadores de outro time na zona do feitiço centrada nela; fica com a primeira que
+passa a contagem anterior (estritamente maior), e ignora a que tem um aliado em cima. A zona é a do jogo para esta busca:
+círculo (de dentro para fora, direções `b`, `d`, `f`, `h`), cruz, linha (na direção do lançador à casa) e, para as demais
+letras, só a própria casa. Devolve a casa mais mil vezes a contagem, ou 0.
+
+**Nosso.** A zona desta busca não é a `sight::zone` (que tem as formas completas): é uma função própria, como a do jogo.
+O sorteio é semeado.
+
+**Pendências.**
+1. Sem nenhum dos feitiços 261, 1100, 1101, 1102, o jogo falha; aqui a etapa não faz nada.
+2. A informação de "estático" do lutador só existe numa luta especial do jogo; não portada.
+3. O "primeiro lutador da casa" não tem a regra dos ocultos (fora desta rodada).
+
+## 88. Modelos que faltam e o que cada um pede (rodada l, volta 3, sem código)
+
+Portados: 1, 2, 3, 11, 23, 100, 102, 107 e o do clone. A leitura desta volta dos que sobram mostra, para cada grupo, o que
+falta antes de portar (nada foi inventado; nenhum código novo):
+
+1. **Modelos 18 (4 monstros) e 20 (4):** dependem das glifos do lutador (casa de glifo, tamanho e feitiço de cada uma, e o
+   efeito 128 posto na casa de um glifo). Aguardam o porte dos glifos.
+2. **Modelos 110 a 121 (dopeuls, 1 a 2 monstros cada):** máquinas de estados de contagem variável (próxima fase, contagem e
+   espera por fase). Pedem a busca de casa em linha com o alvo (volta em frente) e a regra de mover-se para lançar com a
+   distância mínima; usam também o invocador do lutador, que o dopeul normal não tem: o jogo lê um valor nulo em vários passos
+   (Osamodas fase 0, Xelor fase 1), e o resultado aí não é regra. Pendente: decidir esse caso.
+3. **Modelos 10 (1 monstro), 17 (1) e 22 (1):** pedem peças próprias (as "mentes" de buff, invocação e ataque do 10; o salto
+   e o círculo em volta e as invocações longe do 17; a vulnerabilidade, o teletransporte e a invocação do 22).
+4. **Modelo 15, 16, 30 e 52 (1 a 2 monstros cada):** estão nos dados, mas o jogo não os tem na seleção de modelos; recebem
+   o modelo vazio (o monstro não faz nada), como os desconhecidos já recebem (§80).
+5. **Modelo 0 (84 monstros):** idem, sem modelo no jogo; fica com o modelo vazio.
+6. **Alvo oculto na escolha** (§57, §79): pendente, não é desta rodada.

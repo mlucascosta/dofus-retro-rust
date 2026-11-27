@@ -1321,3 +1321,68 @@ carrega o buff 150. `sight_clear_from` deixa de contar lutadores ocultos como bl
    comuns, com `is_fighter_hidden`.
 3. Pesquisa da comunidade: a busca não trouxe descrição de como o jogo trata o oculto como alvo nem do efeito 202 (as
    páginas achadas são guias de classe). Seguimos só o código de referência.
+
+## R14 — Armadilhas e glifos: colocação, disparo, duração e remoção (volta efx-2 de 27/11)
+
+Esta volta porta o que a seção "Armadilhas e glifos" (rodada 5) só descreveu, com o código lido de novo. O dado do feitiço
+de armadilha ou glifo (o feitiço dentro da linha) é guardado na colocação, como o jogo faz.
+
+**Colocação (efeitos 400, 401 e 402).** A linha traz o feitiço de dentro (primeiro valor), o nível dele (segundo valor) e,
+para glifo, a duração (os turnos da linha). O tamanho é a medida da primeira zona do próprio feitiço que coloca (sempre a
+primeira, qualquer que seja o número do efeito). Os efeitos agem uma vez, sobre a célula do lançamento, e não por alvo.
+- 400 (armadilha): sai sem fazer nada se a célula não é andável e tem um lutador que não está oculto, ou se já existe
+  armadilha naquela célula. Põe a armadilha e manda ao time do lançador `GA;999;<lançador>;GDZ+<célula>;<tamanho>;<cor>`
+  e `GA;999;<lançador>;GDC<célula>;Haaaaaaaaz3005;`. O outro time não vê nada.
+- 401 (glifo): sai sem nada se a célula não é andável e tem lutador. Põe o glifo e manda a todos os mesmos dois pacotes, com
+  o texto `Haaaaaaaaa3005;` no segundo.
+- 402 (glifo do Blop): sai sem nada se a célula não é andável (com ou sem lutador). Do resto igual ao 401.
+- Um lançamento de feitiço com efeito 400 na célula que já tem armadilha é recusado com a mensagem `Im1229`.
+- Cor da armadilha: 65 -> 7, 69 -> 10, 71 e 2068 -> 9, 73 -> 12, 77 e 2071 -> 11, 79 e 2072 -> 8, 80 -> 13, outro -> 7.
+  Cor do glifo: 10 e 2033 -> 4; 12 e 2034 -> 3; 13 e 2035 -> 6; 15 e 2036 -> 5; 17 e 2037 -> 2; 1072, 1073, 949 e 476 -> 0;
+  outro -> 4.
+
+**Quando a armadilha dispara.** Dispara em quem está a uma distância da célula dela menor ou igual ao tamanho (não só em
+quem pisa na célula). O jogo olha as armadilhas depois de: o fim de uma caminhada (do personagem e do monstro, na célula
+final), um empurrão, puxão, troca, teleporte, arremesso (efeito 51), invocação (180 e 181) e o efeito 783 (ver
+pendências). Antes de olhar, a ordem das armadilhas põe as de número de feitiço 73 por último. Uma caminhada do
+personagem também para cedo: no começo de cada trecho do caminho (menos o primeiro), se o lutador já está na zona de
+alguma armadilha, o caminho acaba ali (só se gasta MP até ali). Um lutador morto não dispara a armadilha.
+
+**Efeito do disparo.** A armadilha sai da lista; mostra o fim ao time do lançador (`GDZ-` e `GDC`) e ao time que a revelou
+(se houve); manda a todos `GA;307;<alvo>;<feitiço>,<célula>,0,1,1,<lançador>`. A zona é a célula da armadilha mais, `tamanho`
+vezes, os vizinhos nas quatro direções de luta (`b`, `d`, `f`, `h`), na ordem em que entram. Cada efeito do feitiço de dentro
+(com o sorteio de chance como num lançamento) age, de um clone do lançador posto na célula da armadilha, sobre o primeiro
+lutador de cada célula da zona (sem olhar a bandeira de alvo), tendo como célula alvo a do lutador que disparou.
+No nosso servidor o clone é o próprio lançador com a célula trocada só durante o disparo.
+
+**Glifo.** Dura os turnos da linha; a conta desce no começo de cada turno do lançador e, ao chegar a 0, o glifo some
+(pacotes `GDZ-` e `GDC` a todos). No começo do turno de cada lutador, depois de avisar o início do turno, o jogo passa por cada glifo: se o
+lançador do glifo é o próprio lutador, a duração desce e, ao chegar a 0, o glifo some (sem disparar); em seguida, o glifo
+que ficou dispara no lutador se este está a distância menor ou igual ao tamanho, menos o 476, que dispara no fim do turno. O glifo não dispara em quem é o lançador quando algum alvo do feitiço que o
+colocou é exatamente 2 ("menos o lançador"). Disparo: `GA;307;<alvo>;<feitiço>,<célula>, 0, 1, 1,<lançador>` (o jogo escreve
+espaços depois das vírgulas neste pacote) e o feitiço de dentro é lançado de verdade pelo lançador sobre a célula do alvo.
+Os feitiços 1072 e 1073 (glifo par e ímpar) têm regra própria que fica pendente.
+
+**Remoção.** Quando o lançador morre, seus glifos e armadilhas somem (`GDZ-` e `GDC` a todos para o glifo; ao time do
+lançador para a armadilha). Entrar na luta depois do início (espectador, volta de quem saiu) não é tratado.
+
+**Como fica no servidor.** `fight/traps.rs` guarda as listas na luta (`Fight::traps` e `Fight::glyphs`). O feitiço de dentro vem do
+`SpellTable` e é guardado pelo lançamento (`remember_zone_levels`, chamado em `cast`). Só o time 0 recebe mensagens, então os
+pacotes de armadilha de um monstro não saem.
+
+**Pendências desta volta (R14):**
+
+1. Lançamento da IA: `fight/ai.rs` precisa chamar `remember_zone_levels(table, nivel)` antes de `apply_spell`, senão um
+   monstro que lança 400 a 402 não coloca nada.
+2. Efeitos 4 (teletransporte), 783 e 1002 mandam olhar armadilhas; dos efeitos de movimento, nossos 4/5/6/8/51 estão
+   ligados; o 783 e o 1002 não existem no servidor.
+3. A caminhada do monstro não para cedo por armadilha (o jogo corta o caminho do personagem; o do monstro não foi lido).
+4. O disparo em quem é carregado e o glifo 1072/1073 (par e ímpar) não foram portados.
+5. A revelação de armadilha ao time do lançador do efeito 202 (R13): o jogo guarda o time que a revelou e manda a ele os
+   pacotes de aparecer. Portado: guarda o time e manda o aparecer; não há entrega por time (só o time 0 recebe).
+6. O sumiço do glifo por fim de duração usa o pacote simples `GDZ-` e `GDC` no jogo; aqui sai na forma da ação 999, porque
+   o protocolo não tem pacote solto.
+7. Efeitos de dano num disparo de armadilha não revelam o lançador oculto (o clone tem os próprios buffs no jogo; não lido).
+8. Cliente real: nenhum pacote desta seção foi visto num cliente de Dofus Retro.
+9. Pesquisa da comunidade: a busca trouxe só descrições gerais de armadilha (zona de tamanho, dispara ao pisar); a regra
+   de disparo por distância até o tamanho e a parada do caminho vêm do código de referência.
