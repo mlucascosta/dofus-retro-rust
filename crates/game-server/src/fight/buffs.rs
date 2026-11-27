@@ -70,6 +70,19 @@ impl Fight {
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
+    /// Puts the buff of a life effect with turns above 0 (spec 43 R18) on `holder`: value 0 (the 89 keeps the first value of
+    /// its line), only the `GIE` packet. The 89 buff acts at the start of the holder's turn; the others stay as they are.
+    pub(super) fn dormant_buff(&mut self, caster: i64, holder: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let value = if e.id == 89 { e.min } else { 0 };
+        let b = self.add_buff(holder, caster, e.id, value, e.turns, spell);
+        if e.id == 89 {
+            if let Some(last) = self.fighter_mut(holder).and_then(|f| f.buffs.last_mut()) {
+                last.over_time = Some(e.clone());
+            }
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, Some(e)))]
+    }
+
     /// Puts a reacting buff of the effects 606 to 609 or 611 on `target`: it holds the first value of the line as the
     /// characteristic to add, and the line keeps its dice for [`Fight::on_hit_buffs`]. Only the `GIE` packet is sent
     /// (sent without a `GA`).
@@ -236,7 +249,7 @@ impl Fight {
     /// its buffs. Each is applied once more as an immediate effect from its caster (the same path as a cast, so the armour
     /// and the messages are the same). The loop stops when the holder dies, so a dead fighter does not play.
     pub(super) fn begin_turn_effects(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
-        for effect in OVER_TIME_EFFECTS {
+        for effect in BEGIN_TURN_ORDER {
             let held: Vec<Buff> = self
                 .fighters
                 .iter()

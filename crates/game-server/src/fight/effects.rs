@@ -224,7 +224,9 @@ impl Fight {
         };
         let mut effect_messages = self.cast_reveal(me, spell, n);
         self.remember_zone_levels(table, shown);
+        self.cast_level = level;
         effect_messages.extend(self.apply_spell(grid, me, cell, spell, shown, seed, n));
+        self.cast_level = 0;
         let cast = |critical: bool| FightAction::SpellCast {
             caster: me,
             spell,
@@ -274,6 +276,11 @@ impl Fight {
                 out.extend(self.place_zone(grid, caster, cell, e, spell, level));
                 continue;
             }
+            // the even and odd glyphs fill a group of cells of the map, once (spec 43 R17)
+            if e.id == 1000 || e.id == 1001 {
+                out.extend(self.place_odd_even(grid, caster, e, spell, level));
+                continue;
+            }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
             let self_buff = e.id == INVISIBILITY_EFFECT && SELF_INVISIBILITY_SPELLS.contains(&spell);
             // the carry takes the first fighter of the cell, the zone and the target number do not count (spec 43 R12)
@@ -289,9 +296,19 @@ impl Fight {
             if (91..=100).contains(&e.id) && e.turns <= 0 {
                 out.extend(self.reveal(caster, spell, n));
             }
+            // the 671 with turns is one buff on the caster, not one per target (spec 43 R18)
+            if e.id == 671 && e.turns > 0 {
+                out.extend(self.dormant_buff(caster, caster, e, spell));
+                continue;
+            }
             // the damage to the caster acts once, on the caster (spec 43 R15)
             if e.id == 109 {
                 out.extend(self.self_damage(caster, e, spells::draw(e.clone(), seed), spell, seed, n));
+                continue;
+            }
+            // the punishment draws once for all its targets (spec 43 R17)
+            if e.id == 672 {
+                out.extend(self.punishment_damage(caster, &targets, e, spell, seed, n));
                 continue;
             }
             // the gift of life acts once, even without a target (spec 43 R15)
@@ -356,6 +373,28 @@ impl Fight {
         seed: u64,
         n: u32,
     ) -> Vec<ServerMessage> {
+        // the damage branches give their target to the sacrifice and to the return of spell first (spec 43 R18)
+        let hits = e.turns <= 0 && matches!(e.id, 82 | 85..=89 | 91..=100 | 671);
+        if !hits {
+            return self.apply_effect_to(grid, caster, target, cell, e, spell, seed, n);
+        }
+        let (target, mut out) = self.redirect_target(caster, target, spell, true, n);
+        out.extend(self.apply_effect_to(grid, caster, target, cell, e, spell, seed, n));
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_effect_to(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        target: i64,
+        cell: i32,
+        e: &Effect,
+        spell: u32,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
         let roll = spells::draw(e.clone(), seed);
         match e.id {
             // a damage, life steal or heal with turns is put as a buff and acts at the start of each turn of the holder
@@ -401,6 +440,10 @@ impl Fight {
             },
             606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
             79 | 788 => self.put_reacting(caster, target, e, spell),
+            // reached from a trap, which applies its effects target by target (a cast goes through `apply_spell`)
+            672 => self.punishment_damage(caster, &[target], e, spell, seed, n),
+            // the life effects with turns put a buff, which only the 89 lets act at the start of the turn (spec 43 R18)
+            82 | 85..=88 | 89 if e.turns > 0 => self.dormant_buff(caster, target, e, spell),
             85..=89 | 671 => self.percent_life_damage(caster, target, e, spell, seed, n),
             96..=100 => {
                 let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
@@ -411,8 +454,6 @@ impl Fight {
                 out.extend(self.free_dead_carriers(n));
                 out
             }
-            // the life steal 82 with turns is a buff in the game: pending (spec 43 R15)
-            82 if e.turns > 0 => Vec::new(),
             82 | 91..=95 => {
                 let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
                 let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
@@ -507,6 +548,9 @@ impl Fight {
         else {
             return 0;
         };
+        if to_character {
+            *self.eroded.entry(target).or_insert(0) += formulas::erosion(raw);
+        }
         let Some(f) = self.fighter_mut(target) else { return 0 };
         if to_character {
             f.max_life -= formulas::erosion(raw);

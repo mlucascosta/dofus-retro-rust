@@ -96,6 +96,11 @@ impl Fight {
     /// order, the summons left out on the first pass (unless `id` is one), then all of them; a foe at a distance not above
     /// the best so far replaces it, so on a tie the last one wins.
     pub(super) fn foe_within(&self, grid: &Grid, id: i64, min: i32, max: i32) -> Option<i64> {
+        self.foe_within_except(grid, id, min, max, &[])
+    }
+
+    /// [`Fight::foe_within`] leaving out the fighters in `skip` (the game's list of fighters to avoid).
+    pub(super) fn foe_within_except(&self, grid: &Grid, id: i64, min: i32, max: i32, skip: &[i64]) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell, summon) = (me.team, me.cell, me.summoner.is_some());
         for with_summons in [false, true] {
@@ -105,7 +110,7 @@ impl Fight {
                 if !with_summons && f.summoner.is_some() && !summon {
                     continue;
                 }
-                if f.life <= 0 || is_hidden(f) || f.team == team {
+                if f.life <= 0 || is_hidden(f) || f.team == team || skip.contains(&f.id) {
                     continue;
                 }
                 let d = grid.distance(cell, f.cell);

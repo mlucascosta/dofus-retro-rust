@@ -24,7 +24,81 @@ fn life_with_element(caster: i64, target: i64, text: &str) -> ServerMessage {
     }
 }
 
+/// The buff of the sacrifice and the one of the return of spell (spec 43 R18).
+const SACRIFICE_BUFF: u32 = 765;
+const RETURN_BUFF: u32 = 106;
+
+/// The spells of poison, which the return of spell never sends back (spec 43 R18).
+fn is_poison(spell: u32) -> bool {
+    matches!(spell, 66 | 164 | 71 | 196 | 219 | 181 | 200)
+}
+
 impl Fight {
+    /// The target a damage branch really hits (spec 43 R18): the sacrifice (765) gives it to the one that put the buff,
+    /// then the return of spell (106) gives it back to the caster. `spell_return` is false for the branches without the
+    /// return. Returns the final target and the messages (the cell trade and `GA;106`).
+    pub(super) fn redirect_target(
+        &mut self,
+        caster: i64,
+        target: i64,
+        spell: u32,
+        spell_return: bool,
+        n: u32,
+    ) -> (i64, Vec<ServerMessage>) {
+        let mut target = target;
+        let mut out = Vec::new();
+        let held = |s: &Self, id: i64, effect: u32| {
+            s.fighters
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| f.buffs.iter().filter(|b| b.effect == effect).cloned().collect())
+                .unwrap_or_else(Vec::<Buff>::new)
+        };
+        if let Some(sacrificed) = held(self, target, SACRIFICE_BUFF).iter().find(|b| b.turns > 0).map(|b| b.caster) {
+            if self.alive(sacrificed) {
+                out.extend(self.sacrifice_swap(sacrificed, target, n));
+                target = sacrificed;
+            }
+        }
+        if spell_return && !is_poison(spell) {
+            let buffs = held(self, target, RETURN_BUFF);
+            let sum: i64 = buffs.iter().map(|b| b.value).sum();
+            if buffs.iter().any(|b| b.turns > 0) && sum >= i64::from(self.cast_level.max(1)) {
+                out.push(ServerMessage::GameAction {
+                    action: None,
+                    kind: 106,
+                    fields: vec![target.to_string(), format!("{target},1")],
+                });
+                target = caster;
+            }
+        }
+        (target, out)
+    }
+
+    /// The cell trade of the sacrifice: the sacrificer and the target swap cells, unless one of them carries or is carried.
+    fn sacrifice_swap(&mut self, sacrificer: i64, target: i64, n: u32) -> Vec<ServerMessage> {
+        let linked = |s: &Self, id: i64| {
+            s.fighters.iter().any(|f| f.id == id && (f.carrying.is_some() || f.carried_by.is_some()))
+        };
+        if linked(self, sacrificer) || linked(self, target) {
+            return Vec::new();
+        }
+        let (from, to) = (self.cell_of(sacrificer), self.cell_of(target));
+        if let Some(f) = self.fighter_mut(sacrificer) {
+            f.cell = to;
+        }
+        if let Some(f) = self.fighter_mut(target) {
+            f.cell = from;
+        }
+        vec![
+            game(Some(n), FightAction::Displace { kind: 4, actor: target, target, cell: CellId(from as u16) }),
+            game(
+                Some(n),
+                FightAction::Displace { kind: 4, actor: sacrificer, target: sacrificer, cell: CellId(to as u16) },
+            ),
+        ]
+    }
+
     /// Effects 85 to 89 and 671 with 0 turns (spec 43 R15): damage of a percent of the caster's life on `target`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn percent_life_damage(
@@ -81,7 +155,7 @@ impl Fight {
         n: u32,
     ) -> Vec<ServerMessage> {
         if e.turns > 0 {
-            return Vec::new();
+            return targets.iter().flat_map(|&t| self.dormant_buff(caster, t, e, spell)).collect();
         }
         let jet = self.on_hit_jet(caster, i64::MIN, e, roll(seed, 0x0090_0000));
         let life = self.fighters.iter().find(|f| f.id == caster).map_or(0, |f| f.life);
@@ -104,6 +178,73 @@ impl Fight {
         out
     }
 
+    /// The maximum life of `id` without the vitality buffs and without the erosion (spec 43 R17): what the game calls its
+    /// base maximum life. A clone has the one of its summoner.
+    pub(super) fn base_max_life(&self, id: i64) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return 0 };
+        if f.clone {
+            if let Some(owner) = f.summoner {
+                return self.base_max_life(owner);
+            }
+        }
+        let vitality: i64 = f.buffs.iter().filter(|b| b.effect == VITALITY_BUFF).map(|b| b.value).sum();
+        f.max_life - vitality + self.eroded.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Effect 672 (spec 43 R17): the punishment. One draw for all the targets; the damage depends on the caster's base
+    /// maximum life and on how much life it has left (most with half of it), and takes the neutral resistance and the 105
+    /// reduction of each target, with no armour.
+    pub(super) fn punishment_damage(
+        &mut self,
+        caster: i64,
+        targets: &[i64],
+        e: &Effect,
+        spell: u32,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let jet = self.on_hit_jet(caster, i64::MIN, e, roll(seed, 0x0672_0000));
+        let value = jet as f64 / 100.0;
+        let base = self.base_max_life(caster) as f64;
+        let (life, max_life) = self.fighters.iter().find(|f| f.id == caster).map_or((0, 0), |f| (f.life, f.max_life));
+        let left = life as f64 / max_life as f64;
+        let cosine = (2.0 * std::f64::consts::PI * (left - 0.5)).cos();
+        let rate = (cosine + 1.0).powi(2) / 4.0;
+        let damage = (rate * (value * base)) as i64;
+        let mut out = Vec::new();
+        for &target in targets {
+            let (target, redirect) = self.redirect_target(caster, target, spell, true, n);
+            out.extend(redirect);
+            let (mut dmg, hooks) = self.on_hit_buffs(caster, target, seed, n, spell, damage);
+            out.extend(hooks);
+            let neutral = self.total_stats(target).effect(214);
+            if neutral > 2 {
+                dmg -= dmg * neutral / 100;
+            }
+            if neutral < -2 {
+                dmg += (-dmg) * (-neutral) / 100;
+            }
+            let reduction = self
+                .fighters
+                .iter()
+                .find(|f| f.id == target)
+                .and_then(|f| f.buffs.iter().find(|b| b.effect == 105 && b.turns > 0));
+            if let Some(b) = reduction.filter(|_| !matches!(spell, 66 | 71 | 196 | 213 | 181 | 200)) {
+                let value = b.value;
+                out.push(ServerMessage::GameAction {
+                    action: None,
+                    kind: 105,
+                    fields: vec![caster.to_string(), format!("{target},{value}")],
+                });
+                dmg = (dmg - value).max(0);
+            }
+            let taken = self.take_life(target, dmg);
+            out.push(life_with_element(caster, target, &(-taken).to_string()));
+            out.extend(self.free_dead_carriers(n));
+        }
+        out
+    }
+
     /// Effect 109 with 0 turns (spec 43 R15): fixed neutral damage on the caster itself.
     pub(super) fn self_damage(
         &mut self,
@@ -115,7 +256,7 @@ impl Fight {
         n: u32,
     ) -> Vec<ServerMessage> {
         if e.turns > 0 {
-            return Vec::new();
+            return self.dormant_buff(caster, caster, e, spell);
         }
         let (raw, _) = self.damage_before_hit(caster, caster, e.id, roll_value);
         let (raw, mut out) = self.on_hit_buffs(caster, caster, seed, n, spell, raw);

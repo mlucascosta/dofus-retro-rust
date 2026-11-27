@@ -1147,23 +1147,7 @@ impl Fight {
     /// exactly one cell (the game's draw is undefined there); the fighter's own cell when the list is empty or the drawn
     /// cell is off the map.
     fn hidden_guess(&self, grid: &Grid, f: &Fighter, seed: u64, index: u64) -> Option<i32> {
-        let free = |c: i32| {
-            c >= 0
-                && grid.walkable(c, true)
-                && !self.fighters.iter().any(|o| o.cell == c && o.life > 0 && o.carried_by.is_none())
-                && !self.traps.iter().any(|t| t.cell == c)
-        };
-        let around = |c: i32| [1u8, 3, 5, 7].map(|d| grid.neighbor(c, d, true));
-        let cells: Vec<i32> = if f.mp == 1 {
-            around(f.cell).to_vec()
-        } else {
-            let first = around(f.cell);
-            let mut all: Vec<i32> = first.iter().copied().filter(|&c| free(c)).collect();
-            for c in first.into_iter().filter(|&c| c >= 0) {
-                all.extend(around(c).into_iter().filter(|&c| free(c)));
-            }
-            all
-        };
+        let cells = self.cells_around(grid, f.cell, f.mp == 1);
         match cells.len() {
             0 => Some(f.cell),
             1 => None,
@@ -1172,6 +1156,28 @@ impl Fight {
                 Some(if c < 0 { f.cell } else { c })
             }
         }
+    }
+
+    /// The cells the game lists around `cell` (spec 44 §89): with `once`, its four neighbours in the fight directions as
+    /// they are (-1 for one off the map); else the free neighbours (no fighter, walkable, no trap) and then the free
+    /// neighbours of each neighbour, repeats included.
+    pub(super) fn cells_around(&self, grid: &Grid, cell: i32, once: bool) -> Vec<i32> {
+        let free = |c: i32| {
+            c >= 0
+                && grid.walkable(c, true)
+                && !self.fighters.iter().any(|o| o.cell == c && o.life > 0 && o.carried_by.is_none())
+                && !self.traps.iter().any(|t| t.cell == c)
+        };
+        let around = |c: i32| [1u8, 3, 5, 7].map(|d| grid.neighbor(c, d, true));
+        if once {
+            return around(cell).to_vec();
+        }
+        let first = around(cell);
+        let mut all: Vec<i32> = first.iter().copied().filter(|&c| free(c)).collect();
+        for c in first.into_iter().filter(|&c| c >= 0) {
+            all.extend(around(c).into_iter().filter(|&c| free(c)));
+        }
+        all
     }
 
     /// The cell an attack of monster `id` on `goal` is launched at (spec 44 §41). A range-0
@@ -1411,6 +1417,9 @@ impl Fight {
             TONNEAU_IA => self.tonneau_turn(grid, table, id, n, out),
             HELPER_IA => self.helper_turn(grid, table, id, n, out),
             kraken::KRAKEN_IA => self.kraken_turn(grid, table, id, n, out),
+            glyphs::DISCIPLE_IA => self.disciple_turn(grid, table, id, n, out),
+            glyphs::KASKARGO_IA => self.kaskargo_turn(grid, table, id, n, out),
+            dopeuls::FIRST_DOPEUL_IA..=dopeuls::LAST_DOPEUL_IA => self.dopeul_turn(grid, table, id, n, out),
             _ => {}
         }
         out.push(self.states());
@@ -1816,6 +1825,12 @@ mod tests;
 #[cfg(test)]
 mod ia_models_tests;
 
+mod dopeuls;
+#[cfg(test)]
+mod dopeuls_tests;
+mod glyphs;
+#[cfg(test)]
+mod glyphs_tests;
 mod kraken;
 #[cfg(test)]
 mod kraken_tests;

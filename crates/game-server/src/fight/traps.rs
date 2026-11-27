@@ -7,8 +7,12 @@ use super::*;
 const END_OF_TURN_GLYPH: u32 = 476;
 /// The trap spell the game springs after all the others (spec 43 R14).
 const LAST_TRAP: u32 = 73;
-/// The glyph spells with a rule of their own, not ported (spec 43 R14).
-const ODD_EVEN_GLYPHS: [u32; 2] = [1072, 1073];
+/// The even and odd glyph spells (spec 43 R17): their glyphs kill, or hit the monster of number `ODD_EVEN_MONSTER`.
+const EVEN_GLYPH: u32 = 1072;
+const ODD_GLYPH: u32 = 1073;
+const ODD_EVEN_MONSTER: u32 = 1045;
+/// The cells the even glyph (effect 1000) never covers (spec 43 R17).
+const EVEN_GLYPH_SKIPPED: [i32; 16] = [28, 57, 86, 115, 144, 173, 202, 231, 260, 289, 318, 347, 376, 405, 434, 463];
 
 /// A trap on a cell (effect 400): visible to the team of its caster only, springs on a fighter within `size` of its cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,10 +89,15 @@ fn spring_packet(target: i64, text: String) -> ServerMessage {
 }
 
 impl Fight {
+    /// The level number of the spell inside a trap or a glyph (the number the game keeps), 0 when unknown (spec 43 R18).
+    fn inner_level(&self, inner: &(u32, SpellLevel)) -> u8 {
+        self.zone_levels.iter().find(|(k, l)| k.0 == inner.0 && **l == inner.1).map_or(0, |(k, _)| k.1)
+    }
+
     /// Keeps the levels of the spells that the effects 400 to 402 of `level` put in the fight (they come from the
     /// spell table, which the fight does not hold). Called by the cast before its effects apply.
     pub(super) fn remember_zone_levels(&mut self, table: &SpellTable, level: &SpellLevel) {
-        for e in level.effects.iter().filter(|e| (400..=402).contains(&e.id)) {
+        for e in level.effects.iter().filter(|e| (400..=402).contains(&e.id) || e.id == 1000 || e.id == 1001) {
             let key = (e.min as u32, e.max as u8);
             if let Some(l) = table.level(key.0, key.1) {
                 self.zone_levels.insert(key, l.clone());
@@ -167,6 +176,90 @@ impl Fight {
         }
     }
 
+    /// Effects 1000 and 1001 (spec 43 R17): a glyph of size 0 and 1 turn on each walkable cell of the group of cells that
+    /// the even (1000) or the odd (1001) effect covers. `size` and the duration are the game's fixed ones.
+    pub(super) fn place_odd_even(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        e: &Effect,
+        spell: u32,
+        placer: &SpellLevel,
+    ) -> Vec<ServerMessage> {
+        let key = (e.min as u32, e.max as u8);
+        // the spell inside is never cast by these glyphs; the placing level stands in when the table lacks it
+        let inner = (key.0, self.zone_levels.get(&key).cloned().unwrap_or_else(|| placer.clone()));
+        let color = glyph_color(spell);
+        let (mut count, mut short) = (0, false);
+        let mut out = Vec::new();
+        for cell in 0..grid.count() as i32 {
+            count += 1;
+            if count == 14 && short {
+                short = false;
+                count = 0;
+            }
+            if count == 15 {
+                short = true;
+                count = 0;
+            }
+            if short != (e.id == 1001) {
+                continue;
+            }
+            if e.id == 1000 && EVEN_GLYPH_SKIPPED.contains(&cell) {
+                continue;
+            }
+            if !grid.walkable(cell, true) {
+                continue;
+            }
+            self.glyphs.push(Glyph {
+                caster,
+                cell,
+                size: 0,
+                spell,
+                inner: inner.clone(),
+                duration: 1,
+                color,
+                placer_targets: placer.targets.clone(),
+            });
+            out.push(zone_packet(caster, format!("GDZ+{cell};0;{color}")));
+            out.push(zone_packet(caster, format!("GDC{cell};Haaaaaaaaa3005;")));
+        }
+        out
+    }
+
+    /// The spring of the even and odd glyphs (spec 43 R17): the monster 1045 loses 400 of two resistances for two turns,
+    /// anybody else dies at once.
+    fn spring_odd_even(&mut self, glyph: &Glyph, target: i64) -> Vec<ServerMessage> {
+        let n = self.next_action();
+        let mut out = Vec::new();
+        let boss = self.fighters.iter().any(|f| f.id == target && f.template == Some(ODD_EVEN_MONSTER));
+        if boss {
+            let (effects, shown): ([u32; 2], [u32; 2]) =
+                if glyph.spell == EVEN_GLYPH { ([217, 218], [217, 218]) } else { ([215, 216], [216, 215]) };
+            for effect in effects {
+                let b = self.add_buff(target, target, effect, 400, 2, 1077);
+                out.push(ServerMessage::FightBuff(gie_packet(&b, target, target, 1077, None)));
+            }
+            out.push(ServerMessage::GameAction {
+                action: None,
+                kind: 1077,
+                fields: vec![glyph.caster.to_string(), format!("{target},,1")],
+            });
+            for effect in shown {
+                out.push(ServerMessage::GameAction {
+                    action: None,
+                    kind: effect as i32,
+                    fields: vec!["-100".to_owned(), format!("{target},400,1")],
+                });
+            }
+        } else {
+            let life = self.fighters.iter().find(|f| f.id == target).map_or(0, |f| f.life);
+            self.take_life(target, life);
+            out.extend(self.free_dead_carriers(n));
+        }
+        out
+    }
+
     /// Whether a cast of `level` is refused for a trap already on its cell (spec 43 R14, `Im1229`).
     pub(super) fn trap_on_cell_refuses(&self, level: &SpellLevel, cell: i32) -> bool {
         level.effects.iter().any(|e| e.id == 400) && self.traps.iter().any(|t| t.cell == cell)
@@ -232,6 +325,8 @@ impl Fight {
         }
         let jet = (roll(seed, 0) % 100) as i64;
         let applies = spells::chance_bands(&level.effects, jet);
+        let inner_level = self.inner_level(&trap.inner);
+        let outer_level = std::mem::replace(&mut self.cast_level, inner_level);
         for (e, applies) in level.effects.iter().zip(applies) {
             if !applies {
                 continue;
@@ -251,6 +346,7 @@ impl Fight {
                 }
             }
         }
+        self.cast_level = outer_level;
         if let Some(f) = self.fighter_mut(trap.caster) {
             if f.cell == trap.cell {
                 f.cell = home;
@@ -300,9 +396,13 @@ impl Fight {
     }
 
     fn spring_glyph(&mut self, grid: &Grid, glyph: &Glyph, target: i64) -> Vec<ServerMessage> {
-        if ODD_EVEN_GLYPHS.contains(&glyph.spell) || !self.alive(glyph.caster) {
+        if !self.alive(glyph.caster) {
             return Vec::new();
         }
+        if glyph.spell == EVEN_GLYPH || glyph.spell == ODD_GLYPH {
+            return self.spring_odd_even(glyph, target);
+        }
+        let (inner_spell, level) = glyph.inner.clone();
         if target == glyph.caster && glyph.placer_targets.contains(&2) {
             return Vec::new();
         }
@@ -310,8 +410,10 @@ impl Fight {
         let n = self.next_action();
         let cell = self.cell_of(target);
         let seed = (u64::from(glyph.spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        let (inner_spell, level) = (glyph.inner.0, glyph.inner.1.clone());
+        let inner_level = self.inner_level(&glyph.inner);
+        let outer_level = std::mem::replace(&mut self.cast_level, inner_level);
         out.extend(self.apply_spell(grid, glyph.caster, cell, inner_spell, &level, seed, n));
+        self.cast_level = outer_level;
         out.extend(self.free_dead_carriers(n));
         out
     }

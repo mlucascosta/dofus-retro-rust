@@ -1467,3 +1467,86 @@ referência há a parada acima, então vale a nova.
    muda o fim de turno de quem morre; não portado aqui.
 5. Pesquisa da comunidade: a busca não trouxe a regra de parada do caminho nem a de empurrão perto de armadilha (só dizem que
    a armadilha dispara quando se entra na zona). Seguimos só o código.
+
+## R17 — Glifos 1072 e 1073 (efeitos 1000 e 1001) e efeito 672 (resolve as pendências 4 da R14 e 2 da R15; volta efx2-2 de 27/11)
+
+**Colocação (efeitos 1000 e 1001).** São os efeitos dos feitiços 1072 (glifo par, efeito 1000) e 1073 (glifo ímpar, efeito 1001). A linha traz,
+como a das armadilhas, o feitiço de dentro e o nível dele (o dado do feitiço de dentro só serve ao glifo comum; para estes dois não é
+usado). Agem uma vez por lançamento, não por alvo. Cada um põe um glifo de tamanho 0 e duração 1 turno em cada célula andável na luta de
+um grupo de células, e manda a todos, por célula, `GA;999;<lançador>;GDZ+<célula>;0;<cor>` e `GA;999;<lançador>;GDC<célula>;Haaaaaaaaa3005;`
+(a cor dos dois feitiços é 0). O grupo é escolhido contando as células do mapa na ordem do número, com um contador `n` e uma marca
+`curto` que começam em 0 e falso: a cada célula `n` sobe 1; se `n` vale 14 e `curto` está ligada, `curto` desliga e `n` volta a 0; se `n`
+vale 15, `curto` liga e `n` volta a 0. O glifo par (1000) usa as células em que `curto` está desligada ao fim dessa conta e, além disso,
+pula as células 28, 57, 86, 115, 144, 173, 202, 231, 260, 289, 318, 347, 376, 405, 434 e 463. O glifo ímpar (1001) usa as células em que
+`curto` está ligada (sem a lista de exceções). As duas listas se completam. Nenhum dos dois checa lutador na célula; basta ser andável na luta.
+O glifo é o mesmo da R14 (duração que desce no começo do turno do lançador, some ao chegar a 0, some com o lançador morto).
+
+**Disparo (feitiços 1072 e 1073).** Começa como o do glifo comum (no começo do turno do lutador, se este está a distância menor ou igual ao
+tamanho 0, isto é, na célula do glifo), mas sem o `GA;307` e sem lançar feitiço de dentro. (a) Se o alvo é o monstro de número 1045: no 1072
+ele recebe os buffs 217 e 218, no 1073 os buffs 215 e 216, todos de valor 400, 2 turnos, do feitiço 1077, postos por ele mesmo
+(a contagem de turnos de quem se auto-põe vale, como em `add_buff`); cada buff vai com o seu `GIE`; depois vão `GA;1077;<lançador>;<alvo>,,1`
+e, de cada buff, `GA;<efeito>;-100;<alvo>,400,1` (na ordem 217, 218 para o par; 216, 215 para o ímpar). (b) Qualquer outro alvo (personagem,
+outro monstro, invocação) morre na hora, por si mesmo, sem pacote de dano. Quem o lançador seja não muda nada (o 2 de "menos o lançador"
+da R14 não vale aqui: o glifo mata também o lançador que fique numa célula do grupo no turno de outro lutador; no turno do próprio lançador o
+glifo de duração 1 já acabou antes de disparar).
+
+**Efeito 672 (punição).** Age uma vez por alvo, sem olhar `turnos` (não vira buff). A conta, uma vez por lançamento: `val` é o sorteio da
+linha dividido por 100 (como `f64`; o mínimo se o lançador tem 781; o 782 do alvo não vale porque o jogo não passa alvo); `base` é a vida
+máxima de base do lançador (a vida máxima sem os buffs de vitalidade e somando de volta o que a erosão já tirou; para o clone, a do
+lançador dele); `p` é a vida atual dividida pela vida máxima atual do lançador; `taxa = ((cos(2π(p - 0,5)) + 1)^2) / 4`; o dano é
+`(taxa * val * base)` cortado para inteiro. Por alvo: passa pelos buffs de dano recebido (R9-79, R9-788, 606 a 611, como nos ramos
+85 a 89), depois sai a resistência percentual neutra do alvo (só o 214, sem a de personagem e sem resistência fixa): se for maior
+que 2, o dano perde `dano*res/100` (inteiro); se for menor que -2, ganha `dano*(-res)/100`. Se o alvo tem o buff 105 e o feitiço não é
+66, 71, 196, 213, 181 nem 200: vai `GA;105;<lançador>;<alvo>,<valor do 105>` e o dano perde o valor do primeiro buff 105 (mínimo 0). Corta
+na vida do alvo, tira a vida (com a erosão do personagem, como em 91 a 100) e vai `GA;100;<lançador>;<alvo>,-<dano>,0`. Sem armadura
+(os buffs 265 não entram). O desvio por sacrifício (765) e o retorno (106) que o jogo checa no 672 ficam para a volta efx2-3, com os outros ramos.
+Para a conta da vida máxima de base, a luta guarda a erosão já sofrida por lutador (`Fight::eroded`).
+
+**Pendências desta volta (R17):**
+
+1. Os feitiços 1072 e 1073 vêm de um chefe com IA própria no jogo; a IA deste chefe e os feitiços de dentro (1077) não existem aqui. Só portado
+   o que o glifo faz.
+2. O efeito 1002 (glifo "kaskargo": teleporta o lançador para a célula, com disparo das armadilhas, e põe um glifo de tamanho 0 com
+   100 turnos) não foi portado.
+3. O número 1045 é o do monstro cujo nome não consta na nossa tabela de monstros; usamos só o número (`Fighter::template`).
+4. O 672 com o lançador sem vida máxima (divisão por 0) dá dano 0, como a conversão do jogo.
+5. Pesquisa da comunidade: a busca não trouxe a descrição do glifo par e ímpar nem a conta do 672 (só guias de classe). Seguimos só o
+   código. Nota da conta: o cosseno de 2π(p - 0,5) vale 1 com metade da vida e -1 nos extremos, então a taxa é 1 com metade da vida
+   do lançador e 0 com a vida cheia ou perto de 0.
+
+## R18 — Ramos de dano com turnos acima de 0, sacrifício (765) e retorno de feitiço (106) (resolve as pendências 1, 3 e 4 da R15; volta efx2-3 de 27/11)
+
+**Turnos acima de 0.** Nos efeitos 82, 85 a 88, 89, 90, 109 e 671, uma linha com turnos acima de 0 não faz o dano agora: põe um buff do mesmo
+efeito (valor 0, os turnos da linha; só o 89 guarda o primeiro valor da linha), com `GIE` e sem `GA`. O buff do 82, 85 a 88 e 90 fica
+em cada alvo; o do 109 e o do 671 ficam no próprio lançador, uma vez por lançamento (o 109 e o 671 agem uma vez, não por alvo; o 90 age
+sobre os alvos que houver). A lista de efeitos que agem no começo do turno de quem tem o buff é, em ordem: 91 a 99, 89, 100, 108. Logo só o
+buff do 89 dispara no começo do turno (como um efeito direto do lançador sobre o dono do buff, com os turnos em 0 e os mesmos
+desvios de 765 e 106); os de 82, 85 a 88, 90, 109 e 671 ficam como buff parado que só some pela duração. A conta de turnos é a de
+`add_buff` (quem põe em si mesmo ganha mais um turno). O efeito 672 não olha turnos (R17).
+
+**Sacrifício (765).** Antes de qualquer dano dos ramos 82, 85 a 89, 91 a 100, 671 e 672, e para cada alvo: se o alvo tem um buff 765 com turnos
+acima de 0 e o lutador que o pôs (o sacrificado) não está morto, os dois trocam de célula (`GA;4;<alvo>;<alvo>,<célula do sacrificado>` e depois
+`GA;4;<sacrificado>;<sacrificado>,<célula do alvo>`), e o alvo passa a ser o sacrificado. A troca não ocorre (mas o alvo passa a ser o sacrificado)
+se algum dos dois carrega ou é carregado. Nenhuma armadilha é olhada pela troca.
+
+**Retorno de feitiço (106).** Depois do 765, e só nos ramos de feitiço (não na arma) de 82, 85 a 89, 91 a 100, 671 e 672: se o alvo tem um buff 106 com
+turnos acima de 0, a soma dos valores dos seus buffs 106 é maior ou igual ao nível do feitiço que está sendo lançado, e o feitiço
+não é um dos 66, 71, 164, 181, 196, 200 e 219 (os de veneno), vai `GA;106;<alvo>;<alvo>,1` e o alvo passa a ser o lançador. O resto do ramo
+(resistências, armadura, vida) usa o alvo final. O nível do feitiço de uma armadilha ou de um glifo é o do feitiço de dentro.
+
+**Como fica no servidor.** `apply_effect` passa a mandar o alvo por `redirect_target` (765, depois 106) quando o efeito é um destes ramos com turnos até
+0; `Fight::cast_level` guarda o nível do feitiço que está sendo lançado (o `cast` do personagem o põe; os disparos de armadilha e de glifo o
+tiram do feitiço de dentro). `OVER_TIME_EFFECTS` segue como a lista dos que viram buff com dado; a ordem do começo do turno ganha o 89.
+`Fight::dormant_buff` põe os buffs de turnos acima de 0 dos efeitos acima.
+
+**Pendências desta volta (R18):**
+
+1. A IA (`fight/ai.rs`) precisa pôr `cast_level` antes de `apply_spell`, como já faz com `remember_zone_levels`; sem isso o nível fica
+   0, tratado como 1 (um buff 106 de qualquer valor devolve o feitiço do monstro).
+2. Os buffs que disparam no começo do turno (o 89) usam o nível 0 (tratado como 1): o buff não guarda o nível do feitiço.
+3. O jogo sorteia o dano do 82 com o alvo antes do desvio do 106 e, nos ramos 85 a 89, depois dele; aqui o sorteio é o do alvo final nos
+   dois casos (só muda com os buffs 781 e 782, que escolhem o mínimo e o máximo).
+4. O limite de sorteio do 671 por uma função do feitiço (R15, pendência 3) segue sem leitura.
+5. No 82, 91 a 95 o lançador ganha metade do dano; com o desvio de 106 o lançador é o alvo e também quem se cura, como o jogo.
+6. Pesquisa da comunidade: a busca trouxe só guias de classe, sem descrição dos turnos acima de 0 desses efeitos nem da conta do sacrifício e
+   do retorno. Seguimos só o código.

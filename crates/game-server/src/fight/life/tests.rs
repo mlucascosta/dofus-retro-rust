@@ -111,3 +111,166 @@ fn the_life_steal_82_takes_neutral_damage_and_gives_half_back() {
     assert_eq!(before - life_of(&fight, MONSTER), 10, "{out:?}");
     assert_eq!(life_of(&fight, 1), 95);
 }
+
+#[test]
+fn the_punishment_hurts_most_with_half_the_life_and_not_at_all_with_all_of_it() {
+    // 672 draws 50 (1d1+49): half of the base maximum life of 1000 at the top rate
+    let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
+    {
+        let f = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        f.max_life = 1000;
+        f.life = 500;
+    }
+    set_max(&mut fight, MONSTER, 800);
+    let before = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(before - life_of(&fight, MONSTER), 500, "{out:?}");
+    assert_eq!(dmg_texts(&out), vec![format!("{MONSTER},-500,0")]);
+    // with the life full the rate is 0
+    let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().max_life = 1000;
+    set_max(&mut fight, 1, 1000);
+    set_max(&mut fight, MONSTER, 800);
+    let before = life_of(&fight, MONSTER);
+    fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(before, life_of(&fight, MONSTER));
+}
+
+#[test]
+fn the_punishment_takes_the_neutral_resistance_and_the_reduction_but_no_armour() {
+    let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
+    {
+        let f = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        f.max_life = 1000;
+        f.life = 500;
+    }
+    set_max(&mut fight, MONSTER, 800);
+    fight.add_buff(MONSTER, MONSTER, 214, 50, 3, 9);
+    fight.add_buff(MONSTER, MONSTER, 105, 30, 3, 9);
+    let before = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    // 500 less 50% = 250, less 30 = 220
+    assert_eq!(before - life_of(&fight, MONSTER), 220, "{out:?}");
+    assert!(out.iter().any(
+        |m| matches!(m, ServerMessage::GameAction { kind: 105, fields, .. } if fields[1] == format!("{MONSTER},30"))
+    ));
+}
+
+#[test]
+fn the_base_maximum_life_gives_back_the_erosion_and_leaves_the_vitality_out() {
+    let (_, mut fight) = started();
+    {
+        let f = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        f.max_life = 1000;
+        f.life = 1000;
+    }
+    fight.take_life(1, 200);
+    assert_eq!(fight.fighters.iter().find(|f| f.id == 1).unwrap().max_life, 980);
+    assert_eq!(fight.base_max_life(1), 1000);
+    fight.add_buff(1, 1, 125, 100, 3, 9);
+    assert_eq!(fight.base_max_life(1), 1000, "a vitality buff is not part of the base");
+}
+
+const OTHER: i64 = MONSTER - 1;
+
+fn kinds_of(out: &[ServerMessage], kind: i32) -> Vec<Vec<String>> {
+    out.iter()
+        .filter_map(|m| match m {
+            ServerMessage::GameAction { kind: k, fields, .. } if *k == kind => Some(fields.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_sacrifice_trades_cells_and_gives_the_damage_to_the_one_that_put_it() {
+    let (g, mut fight, table, known) = fight_with("100,10,10,0,0,1d1+9");
+    let far = along(&g, 200, 3, 3);
+    set_cell(&mut fight, OTHER, far);
+    fight.add_buff(MONSTER, OTHER, 765, 0, 3, 9);
+    let (mine, theirs) = (life_of(&fight, MONSTER), life_of(&fight, OTHER));
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(life_of(&fight, MONSTER), mine, "{out:?}");
+    assert!(life_of(&fight, OTHER) < theirs);
+    assert_eq!((fight.cell_of(MONSTER), fight.cell_of(OTHER)), (far, next_to(&g, 200)));
+    let trades: Vec<String> = kinds_of(&out, 4).iter().map(|f| f[1].clone()).collect();
+    assert_eq!(trades, vec![format!("{MONSTER},{far}"), format!("{OTHER},{}", next_to(&g, 200))]);
+}
+
+#[test]
+fn a_dead_sacrificer_or_a_carrying_link_does_not_trade() {
+    let (g, mut fight, table, known) = fight_with("100,10,10,0,0,1d1+9");
+    set_cell(&mut fight, OTHER, along(&g, 200, 3, 3));
+    fight.add_buff(MONSTER, OTHER, 765, 0, 3, 9);
+    set_life(&mut fight, OTHER, 0);
+    let mine = life_of(&fight, MONSTER);
+    fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert!(life_of(&fight, MONSTER) < mine, "the buff of a dead sacrificer does nothing");
+    // a carry link: the target changes, the cells do not
+    let (g, mut fight, table, known) = fight_with("100,10,10,0,0,1d1+9");
+    let far = along(&g, 200, 3, 3);
+    set_cell(&mut fight, OTHER, far);
+    fight.add_buff(MONSTER, OTHER, 765, 0, 3, 9);
+    fight.fighters.iter_mut().find(|f| f.id == OTHER).unwrap().carrying = Some(-2999);
+    let theirs = life_of(&fight, OTHER);
+    fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert!(life_of(&fight, OTHER) < theirs);
+    assert_eq!((fight.cell_of(MONSTER), fight.cell_of(OTHER)), (next_to(&g, 200), far));
+}
+
+#[test]
+fn the_return_of_spell_sends_the_damage_back_to_the_caster_when_its_level_is_enough() {
+    let (g, mut fight, table, known) = fight_with("100,10,10,0,0,1d1+9");
+    fight.add_buff(MONSTER, MONSTER, 106, 3, 3, 9);
+    let (mine, hero) = (life_of(&fight, MONSTER), life_of(&fight, 1));
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(life_of(&fight, MONSTER), mine, "{out:?}");
+    assert!(life_of(&fight, 1) < hero);
+    assert_eq!(kinds_of(&out, 106), vec![vec![MONSTER.to_string(), format!("{MONSTER},1")]]);
+    // a buff of 0 does not reach the level 1 of the cast
+    let (g, mut fight, table, known) = fight_with("100,10,10,0,0,1d1+9");
+    fight.add_buff(MONSTER, MONSTER, 106, 0, 3, 9);
+    let mine = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert!(life_of(&fight, MONSTER) < mine && kinds_of(&out, 106).is_empty());
+    // the spells of poison are never sent back
+    let (_, mut fight) = started();
+    fight.add_buff(MONSTER, MONSTER, 106, 9, 3, 9);
+    assert_eq!(fight.redirect_target(1, MONSTER, 66, true, 1).0, MONSTER);
+    assert_eq!(fight.redirect_target(1, MONSTER, 67, true, 1).0, 1);
+    assert_eq!(fight.redirect_target(1, MONSTER, 67, false, 1).0, MONSTER, "a branch without the return");
+}
+
+#[test]
+fn the_life_effects_with_turns_put_a_buff_and_only_the_89_acts_at_the_start_of_the_turn() {
+    for (id, on_caster) in [(82, false), (85, false), (88, false), (90, false), (109, true), (671, true)] {
+        let (g, mut fight, table, known) = fight_with(&format!("{id},0,0,3,0,1d1+9"));
+        set_max(&mut fight, 1, 250);
+        let (mine, theirs) = (life_of(&fight, 1), life_of(&fight, MONSTER));
+        let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+        assert_eq!((life_of(&fight, 1), life_of(&fight, MONSTER)), (mine, theirs), "{id}: no damage now");
+        let holder = if on_caster { 1 } else { MONSTER };
+        let held: Vec<(u32, i64)> = fight
+            .fighters
+            .iter()
+            .find(|f| f.id == holder)
+            .unwrap()
+            .buffs
+            .iter()
+            .filter(|b| b.effect == id)
+            .map(|b| (b.effect, b.value))
+            .collect();
+        assert_eq!(held, vec![(id, 0)], "{id} {out:?}");
+        assert_eq!(out.iter().filter(|m| matches!(m, ServerMessage::FightBuff(_))).count(), 1, "{id}");
+        let mut turn = Vec::new();
+        fight.begin_turn_effects(&g, holder, &mut turn);
+        assert!(turn.is_empty(), "{id}: the buff stays still");
+    }
+    let (g, mut fight, table, known) = fight_with("89,0,0,3,0,1d1+9");
+    set_max(&mut fight, 1, 250);
+    fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    let before = life_of(&fight, MONSTER);
+    let mut turn = Vec::new();
+    fight.begin_turn_effects(&g, MONSTER, &mut turn);
+    assert_eq!(before - life_of(&fight, MONSTER), 20, "250 / 100 = 2 times 10, at the start of the turn: {turn:?}");
+}

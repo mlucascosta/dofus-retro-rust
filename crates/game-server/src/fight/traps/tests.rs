@@ -267,3 +267,78 @@ fn a_push_ends_on_the_first_cell_of_a_trap_zone() {
     fight.traps.clear();
     assert_eq!(fight.slide(&g, victim, 3, 5), along(&g, 200, 3, 6));
 }
+
+fn odd_even_setup() -> (Grid, Fight, SpellTable, [Starting; 2]) {
+    let table = SpellTable::parse("1072:1:2:1:5:0:1000,1077,1\n1073:1:2:1:5:0:1001,1077,1\n")
+        .unwrap()
+        .with_targets("1072:1:Pb:0\n1073:1:Pb:0\n")
+        .unwrap();
+    let known = [Starting { spell: 1072, level: 1, place: 1 }, Starting { spell: 1073, level: 1, place: 2 }];
+    let (g, fight) = started();
+    (g, fight, table, known)
+}
+
+#[test]
+fn the_even_and_odd_glyphs_cover_two_groups_of_cells_of_size_0_and_one_turn() {
+    let (g, mut fight, table, known) = odd_even_setup();
+    let out = fight.cast(1, &g, 1072, far_cell(&g), &table, &known);
+    let even: Vec<i32> = fight.glyphs.iter().map(|g| g.cell).collect();
+    // the last cell of each short row is on the skipped list, which stops at 463: the cell 492 is not on it
+    let want: Vec<i32> = (0..510).filter(|c| c % 29 <= 13 || *c == 492).collect();
+    assert_eq!(even, want, "the cells 0 to 13 of each 29, never the last of a short row");
+    assert!(fight.glyphs.iter().all(|g| g.size == 0 && g.duration == 1 && g.color == 0 && g.spell == 1072));
+    assert!(texts(&out, 999).contains(&"GDZ+0;0;0".to_owned()), "{:?}", texts(&out, 999).len());
+    assert!(texts(&out, 999).contains(&"GDC0;Haaaaaaaaa3005;".to_owned()));
+
+    let (g, mut fight, table, known) = odd_even_setup();
+    fight.cast(1, &g, 1073, far_cell(&g), &table, &known);
+    let odd: Vec<i32> = fight.glyphs.iter().map(|g| g.cell).collect();
+    assert_eq!(odd, (0..510).filter(|c| (14..=27).contains(&(c % 29))).collect::<Vec<i32>>());
+    assert!(even.iter().all(|c| !odd.contains(c)), "the two groups do not meet");
+}
+
+#[test]
+fn a_fighter_on_an_even_or_odd_glyph_dies_at_the_start_of_its_turn_without_a_spring_packet() {
+    let (g, mut fight, table, known) = odd_even_setup();
+    fight.cast(1, &g, 1072, far_cell(&g), &table, &known);
+    set_cell(&mut fight, MONSTER, 29 * 3 + 5);
+    let out = fight.glyphs_at_turn_start(&g, MONSTER);
+    assert_eq!(life_of(&fight, MONSTER), 0, "{out:?}");
+    assert!(texts(&out, 307).is_empty());
+    // outside the group nothing happens
+    let (g, mut fight, table, known) = odd_even_setup();
+    fight.cast(1, &g, 1072, far_cell(&g), &table, &known);
+    set_cell(&mut fight, MONSTER, 29 * 3 + 20);
+    fight.glyphs_at_turn_start(&g, MONSTER);
+    assert!(life_of(&fight, MONSTER) > 0);
+}
+
+#[test]
+fn the_monster_1045_loses_resistances_on_the_even_and_odd_glyphs_instead_of_dying() {
+    let (g, mut fight, table, known) = odd_even_setup();
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().template = Some(1045);
+    fight.cast(1, &g, 1073, far_cell(&g), &table, &known);
+    set_cell(&mut fight, MONSTER, 29 * 3 + 20);
+    let out = fight.glyphs_at_turn_start(&g, MONSTER);
+    assert!(life_of(&fight, MONSTER) > 0, "{out:?}");
+    let buffs: Vec<(u32, i64, i32)> = fight
+        .fighters
+        .iter()
+        .find(|f| f.id == MONSTER)
+        .unwrap()
+        .buffs
+        .iter()
+        .map(|b| (b.effect, b.value, b.turns))
+        .collect();
+    assert_eq!(buffs, vec![(215, 400, 3), (216, 400, 3)], "two turns, one more for a buff put on oneself");
+    assert_eq!(out.iter().filter(|m| matches!(m, ServerMessage::FightBuff(_))).count(), 2);
+    assert_eq!(texts(&out, 1077), vec![format!("{MONSTER},,1")]);
+    let shown: Vec<i32> = out
+        .iter()
+        .filter_map(|m| match m {
+            ServerMessage::GameAction { kind, fields, .. } if fields[0] == "-100" => Some(*kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, vec![216, 215]);
+}

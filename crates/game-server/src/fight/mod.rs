@@ -237,6 +237,9 @@ pub struct Buff {
 /// not yet confirmed against the game: to be checked. In this order.
 const OVER_TIME_EFFECTS: [u32; 11] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 108];
 
+/// The order in which the buffs that act at the start of the holder's turn go (spec 43 R18): the 89 sits between 99 and 100.
+const BEGIN_TURN_ORDER: [u32; 12] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 89, 100, 108];
+
 /// Spells whose buffs the game counts as debuffable: their losses of AP or MP can be taken off.
 const DEBUFF_SPELLS: [u32; 31] = [
     1, 4, 5, 6, 7, 14, 18, 20, 45, 89, 99, 115, 126, 127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443,
@@ -297,6 +300,10 @@ pub struct Fight {
     pub(super) traps: Vec<Trap>,
     pub(super) glyphs: Vec<Glyph>,
     zone_levels: BTreeMap<(u32, u8), SpellLevel>,
+    /// The maximum life each character lost to erosion in this fight (spec 43 R17), kept to find its base maximum life.
+    eroded: BTreeMap<i64, i64>,
+    /// The level of the spell being cast, read by the return of spell (106, spec 43 R18); 0 when the caster did not set it.
+    pub cast_level: u8,
     /// Level and reward of each monster of the group that fights (the ones that got a cell).
     foes: Vec<(u32, crate::monsters::Reward)>,
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
@@ -629,6 +636,8 @@ impl Fight {
             traps: Vec::new(),
             glyphs: Vec::new(),
             zone_levels: BTreeMap::new(),
+            eroded: BTreeMap::new(),
+            cast_level: 0,
             foes,
             drops,
             seed,

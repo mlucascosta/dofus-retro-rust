@@ -2521,3 +2521,100 @@ item novo, `CastAt`, que leva a casa sorteada.
 2. Para o oculto, os feitiços de linha (efeito 6), de teleporte (4) e de alcance 0 têm regras próprias no jogo; ficam de fora.
 3. A prioridade baixa (andar até o oculto e lançar) também sorteia a casa; fica de fora (só os inimigos visíveis andam).
 4. O PM usado na soma é o atual do alvo (o jogo lê o campo de PM do lutador; não conferido se é o base).
+
+## 90. Discípulo (IA 18) e Kaskargo (IA 20) portados (rodada m, volta 2)
+
+Os dois usam o glifo do lutador (`glyphs`, já portado) e o lançamento com resultado (o lançamento "deu certo" ou "não
+deu"). Um lançamento que a checagem recusa, ou de feitiço que o monstro não tem, conta como "não deu".
+
+**Regra do jogo, IA 18 (contagem 4 por turno, uma IA nova a cada turno; as três marcas `par`, `ímpar` e `ok` e a parada
+recomeçam a cada turno).** Cada passo:
+1. Procura o Kimbo: o primeiro lutador do time do monstro cujo monstro é o 1045 (ordem do mapa do time). Se ele tem o estado
+   30, tira o estado dele, liga `par` e põe o estado 30 (1 turno) no discípulo; se tem o 29, o mesmo com `ímpar` e o 29.
+   Os dois estados são lidos nesta ordem, e a busca roda de novo a cada passo (o estado já tirado não volta).
+2. Se `ok` e o discípulo tem PM: anda até o Kimbo (sem Kimbo, ou ao lado dele, não anda); se andou, o turno acaba.
+3. Senão, com `par` lança o 1072 na própria casa; com `ímpar` (e sem `par`), o 1073. **O jogo liga `ok` quando o
+   lançamento não deu certo** (o resultado do lançamento é zero quando dá certo). Ao ligar `ok`, para cada glifo na casa do
+   discípulo, põe nele o buff 128 (valor 1, 1 turno, feitiço 1072) e manda o pacote de ação 78.
+4. A contagem cai um.
+
+**Regra do jogo, IA 20 (contagem 2 por turno, uma IA nova a cada turno; a marca `coop` recomeça em falso).** Cada passo:
+1. Acha o inimigo mais perto de 0 a 10 casas; sem ele, de 0 a 60 (a busca do §87).
+2. Anda até ele se puder (a regra de `move_near`).
+3. Sem `coop`: se a casa do monstro é a de algum glifo dele, refaz a busca de 0 a 10 e tenta lançar o 445 na casa do
+   inimigo. Sem inimigo conta como dado certo. Se não deu: anda até o inimigo, tenta o 445 de novo e `coop` vale o resultado
+   dessa segunda tentativa. Se deu, `coop` liga.
+4. Ataque com o 949: inimigo a até 1 casa: sorteia uma ordem das quatro vizinhas do inimigo (direções `f`, `d`, `b`, `h`) e
+   fica com a primeira sem lutador e andável (nenhuma: casa 0); sem lutador na casa, lança o 949 nela. Sem inimigo, nada.
+5. A contagem cai um.
+
+**Nosso.** O estado 30 ou 29 posto no discípulo usa 1 turno, como o jogo. O sorteio é semeado.
+
+**Pendências.**
+1. IA 20, ataque com o inimigo a mais de 1 casa: o jogo usa uma busca de caminho própria (com limite de distância 3), a
+   distância entre casas por passos de direção e a lista de casas em linha que repete a mesma vizinha; o resultado não é
+   regra clara. Fica de fora: sem ataque nesse caso.
+2. O pacote de ação 78 do passo 3 da IA 18: o formato (`id,,1`) não é o dos outros pacotes de PM; não portado (o buff entra).
+3. O efeito do buff 128 posto assim não dá PM na hora (só marca); como no jogo.
+4. O `par` e o `ímpar` do jogo ficam em estado da IA e só o estado 29/30 do Kimbo os liga; quem põe os estados no Kimbo não é
+   desta área.
+
+## 91. Dopeuls (IA 110 a 121) portados (rodada m, volta 3)
+
+**A máquina comum.** Os 12 modelos são a mesma máquina de fases, com contagem inicial própria (110 e 115: 5; os outros: 4;
+uma IA nova a cada turno, fase 0, tempo 0). Cada passo, enquanto a IA não parou e a contagem é maior que zero:
+1. Se o tempo guardado é 0 e o monstro está sem PA e sem PM, a IA para (mas o passo roda uma última vez).
+2. Roda a fase atual (abaixo); ela pode pôr a próxima fase, a contagem e o tempo (`próxima(fase, contagem, tempo)`); a fase
+   posta é a anterior à desejada, porque logo depois a fase sobe um.
+3. A fase sobe um; a contagem cai um. Uma fase fora das listadas não faz nada. O tempo guardado NÃO é zerado a cada passo.
+Nosso: sem espera (só o tempo igual a zero ou não importa), e uma guarda de 64 passos por turno (o jogo só para por PA e PM).
+
+**Peças usadas (todas já existentes).** "Alvo" é o inimigo mais perto (invocações incluídas, o mesmo do IA 1). "Lançar em X"
+é o lançamento com resultado (falta de feitiço, de alvo ou recusa pela checagem conta como não deu). "Andar até lançar" é a
+regra da §17; "andar para longe" é a da §14; "andar perto" é a do Chafer. "Invocador" é o lutador que invocou o dopeul.
+Quando o lançamento deu certo diz-se "ok".
+
+**Regras por modelo** (fase: efeito).
+- Pandawa (110): 0 anda até lançar o 1677 no invocador, se andou próxima(-1,6); senão lança nele (sem invocador, nada). 1: anda até
+  lançar o 1678 no alvo. 2: lança o 1676 em si. 3: lança o 1678 no alvo. 4: lança o 687 no alvo; ok: próxima(3,2); senão anda
+  para longe.
+- Feca (111): 0: 4 no invocador (anda: próxima(-1,5)). 1: 16 no invocador. 2: 2 no alvo (anda: próxima(1,3)). 3: 3 no alvo; ok
+  próxima(2,2); senão anda para longe.
+- Sacrieur (112): 0: 437 em si. 1: 434 no alvo; ok próxima(1,3); senão, o passo de ficar em frente não é portado. 2: 432 no
+  alvo, ok próxima(1,3). 3: 442 no alvo: andar até lançar (próxima(2,2)), senão lançar (próxima(2,2)), senão anda para longe.
+- Sadida (113): 0: 199 em si. 1: se o 193 ou o 182 passam na checagem de limites (sem alvo), anda perto do alvo. 3: 183 no alvo:
+  andar até lançar ou lançar, próxima(1,2); senão anda para longe. A fase 2 (invocação) não é portada.
+- Osamodas (114): 1: 22 no invocador (andar: próxima(0,4); ok: próxima(1,3)). 2: 29 no invocador (andar: próxima(1,3); ok:
+  próxima(2,2)). 3: 24 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. A fase 0 não é portada.
+- Enutrof (115): o tempo vira 200 a cada passo. 0: 55 no invocador (andar: próxima(-1,5)). 1: 52 em si. 2: 54 em si. 3 e 4: o
+  alvo "de lista" é o inimigo mais perto a 0 a 666 casas fora da lista de já lançados (esvazia a lista e busca de novo se não
+  há); se o alvo mais perto passa na checagem de limites e o 51 nele deu certo: próxima(2,2) e entra na lista; senão: andar até
+  lançar o 51 no alvo de lista, próxima(2,2); ou lançar nele, próxima(2,2) e entra na lista; senão anda para longe. A lista
+  vale pelo turno.
+- Sram (116): 0: 62 em si. 1: anda perto do alvo. 2: se há inimigo numa das quatro vizinhas (oculto incluído), lança o 68 em
+  si e, se ok, próxima(1,3); sem inimigo vizinho, sem PM o tempo vira 500, com PM próxima(0,4). 3: as casas livres em volta do
+  alvo (a lista da §89, dois anéis), sem as quatro vizinhas do monstro; sorteia uma (todas com a mesma chance, a lista inteira)
+  e lança o 65 nela; ok: próxima(2,2); senão, ou lista vazia: anda para longe. Sem alvo o jogo falha: fica de fora.
+- Xelor (117): 2: andar até lançar o 87 no alvo (próxima(1,3)), senão lançar (ok: tempo). 3: 83 no alvo, igual ao Feca 3
+  com próxima(2,2). 0 (invocação) não portada; 1 (lê o invocador) só com invocador.
+- Ecaflip (118): 2: 101 em si. 3: 109 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. 0 e 1 só com invocador.
+- Eniripsa (119): 1: 2021 em si. 2: 123 no alvo (andar: próxima(1,3)). 3: 122 no alvo (andar ou lançar: próxima(2,2); senão
+  longe). 0 só com invocador.
+- Iop (120): 0: 147 em si. 2: 148 em si. 3: se tem o 150, PA para ele e há alvo: lança nele, ok próxima(2,2); senão, se o alvo
+  não está numa reta diagonal à distância do alcance máximo, anda até lançar (próxima(2,2)); o ramo em reta usa o passo de
+  ficar em frente (não portado). Sem nada disso, anda para longe (o tempo vira o resultado). 1 só com invocador.
+- Cra (121): 0: se o 172 passa na checagem de limites sobre a própria casa, anda perto do invocador (sem invocador: não anda),
+  e se andou próxima(-1,5); senão lança o 172 em si. 2: se tem o 177, PA para ele e há alvo: lança nele (ok: próxima(1,3));
+  senão andar até lançar (próxima(1,3)). 3: 173 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. 1 só com
+  invocador.
+"Só com invocador": o jogo lê a casa do invocador sem checar; sem invocador falha (valor indefinido), então esses passos ficam
+de fora para o dopeul comum (que não tem invocador). Com invocador: a checagem de limites do feitiço sobre a casa dele e então
+andar até lançar ou lançar nele, como nas fases acima.
+
+**Pendências.**
+1. Passos que o jogo falha sem invocador: Osamodas 0, Xelor 1, Ecaflip 0 e 1, Eniripsa 0, Iop 1, Cra 1 (indefinido).
+2. Invocação (Sadida 2, Xelor 0): a regra de invocar do jogo é outra que a da IA 2 (escolhe casa entre inimigos); não portada.
+3. O passo de ficar em frente do alvo (Sacrieur 1 e Iop 3 em reta): não portado (precisa da busca de casa em linha).
+4. O andar até lançar não tem o passo de recuo (distância menor que o alcance mínimo) nem o ajuste de linha (§17).
+5. Sram 3 sem inimigo, e fases sem o feitiço no dopeul: o jogo falha; aqui o passo não faz nada.
+6. Pandawa 4 e outros "anda para longe": a regra simplificada da §14.
