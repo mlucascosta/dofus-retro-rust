@@ -427,6 +427,7 @@ impl Session {
             },
         ];
         messages.append(&mut self.pet_notices);
+        messages.extend(self.guild_welcome(world));
         Reply { messages, close: false }
     }
 

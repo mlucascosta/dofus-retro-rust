@@ -417,6 +417,16 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pet_is_made_with_no_characteristic_of_its_model_and_a_perfect_one_keeps_the_text() {
+        let items = ItemTable::parse("7000:18:1:0:5::7c#1#a#0#1d10+0\n").unwrap();
+        let mut list = Inventories::default();
+        let plain = list.create(&items, "Ana", 7000, 1, false, 5);
+        assert_eq!(list.of("Ana").into_iter().find(|i| i.id == plain).unwrap().effects, "");
+        let perfect = list.create(&items, "Bia", 7000, 1, true, 5);
+        assert_eq!(list.of("Bia").into_iter().find(|i| i.id == perfect).unwrap().effects, "7c#1#a#0#1d10+0");
+    }
+
+    #[test]
     fn a_bad_line_is_refused_and_comments_are_skipped() {
         assert!(parse("# c\nAna:1:9001:1::").unwrap().len() == 1);
         assert!(parse("Ana:1:9001:1:x:").unwrap_err().contains("position"));

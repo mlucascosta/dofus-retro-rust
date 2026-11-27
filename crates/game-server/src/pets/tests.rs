@@ -210,3 +210,13 @@ fn souls_are_counted_by_monster_and_give_points_by_the_quantity_of_each() {
     assert!(more.contains("2cd#20#0#6"), "{more}");
     assert_eq!(value_of(&more, 0x7c), Some(4), "7/5 + 6/2 = 4");
 }
+
+#[test]
+fn a_pet_made_without_effects_shows_only_its_state_and_gets_its_characteristics_from_meals() {
+    let state = PetState::new(7000, 1_700_000_000_000);
+    let shown = show("", &state);
+    assert_eq!(value_of(&shown, 0x7c), None, "no characteristic at birth");
+    assert!(shown.contains("320#a#0#a"), "life 10: {shown}");
+    assert!(shown.contains("326#0#0#0"), "no corpulence: {shown}");
+    assert!(shown.contains("328#"), "the date of the last meal: {shown}");
+}

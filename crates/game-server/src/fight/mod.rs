@@ -367,6 +367,8 @@ pub struct Who {
 pub struct Gain {
     pub xp: u64,
     pub kamas: u64,
+    /// The experience the character gave to its guild (spec 53 §2); it is not part of `xp`.
+    pub guild_xp: u64,
 }
 
 /// What one character gets at the end of a fight, for its own entry of `GE` (see `Fight::end_for`): its gain, its sheet
@@ -387,6 +389,9 @@ const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 
 /// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
 const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
+
+/// Salt of the draws of the collector's share of a fight (spec 53), apart from the others.
+const COLLECTOR_SALT: u64 = 0xC011_EC70_0000_0006;
 
 /// The salt of the tackle draws of a walk (spec 47 §16), apart from the others.
 const TACKLE_SALT: u64 = 0x7AC1_E000_0000_0004;
@@ -505,6 +510,18 @@ pub fn turn_order(heroes: &[(i64, i64)], monsters: &[(i64, i64)]) -> Vec<i64> {
 /// 0.9 to 1.1, its inverse when it is above 1, at least 0.01. No losers' levels (or no winner level) gives nothing.
 /// `group_factor` is the same factor of `Fight::gain` (the monsters' level spread).
 pub fn share_xp(group_xp: u64, group_factor: f64, winners: &[u32], losers_levels: u32) -> Vec<u64> {
+    share_xp_with(group_xp, group_factor, winners, losers_levels, None)
+}
+
+/// [`share_xp`] with the wisdom given (the same for every winner) instead of half the level: the collector of a guild
+/// has its own (spec 53 §3.4).
+pub fn share_xp_with(
+    group_xp: u64,
+    group_factor: f64,
+    winners: &[u32],
+    losers_levels: u32,
+    wisdom: Option<f64>,
+) -> Vec<u64> {
     if winners.is_empty() {
         return Vec::new();
     }
@@ -527,7 +544,7 @@ pub fn share_xp(group_xp: u64, group_factor: f64, winners: &[u32], losers_levels
     winners
         .iter()
         .map(|&level| {
-            let wisdom = f64::from(level) * 0.5;
+            let wisdom = wisdom.unwrap_or_else(|| f64::from(level) * 0.5);
             ((1.0 + wisdom / 100.0) * (1.0 + rapport) * group_factor * group_xp as f64 / size).floor() as u64
         })
         .collect()
@@ -833,9 +850,35 @@ impl Fight {
                         u64::from(reward.kamas_min) + roll(seed, i as u64) % span
                     })
                     .sum();
-                Gain { xp, kamas }
+                Gain { xp, kamas, guild_xp: 0 }
             })
             .collect()
+    }
+
+    /// What a collector on the map takes of a won fight against monsters (spec 53 §3.4): its experience (a tenth of what
+    /// a winner with its wisdom would get, `winners` being the levels of the characters), its kamas and its items.
+    /// `wisdom` is the wisdom of the collector and `prospecting` the one of its guild.
+    pub fn collector_share(&self, winners: &[u32], wisdom: f64, prospecting: u32) -> (u64, u64, Vec<(u32, u32)>) {
+        if self.outcome() != Some(0) || self.foes.is_empty() {
+            return (0, 0, Vec::new());
+        }
+        let group: u64 = self.foes.iter().map(|(_, reward)| reward.xp).sum();
+        let lowest = self.foes.iter().map(|(l, _)| *l).min().unwrap_or(1).max(1);
+        let highest = self.foes.iter().map(|(l, _)| *l).max().unwrap_or(1).max(1);
+        let ratio = f64::from(highest) / f64::from(lowest);
+        let group_factor = if ratio < 3.0 { 1.0 } else { (1.0 / ratio).clamp(0.0, 1.0) };
+        let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
+        let xp = share_xp_with(group, group_factor, winners, losers_levels, Some(wisdom)).first().copied().unwrap_or(0);
+        // the kamas: the game draws between the highest and the lowest total of the group, taking them in the order
+        // (lowest, highest) of a function that expects (highest, lowest): it adds one to the lowest and the draw falls
+        // from the highest down by a whole number below the difference
+        let low: u64 = self.foes.iter().map(|(_, r)| u64::from(r.kamas_min)).sum();
+        let high: u64 = self.foes.iter().map(|(_, r)| u64::from(r.kamas_max)).sum();
+        let unit = (roll(self.seed, COLLECTOR_SALT) % 1_000_000) as f64 / 1_000_000.0;
+        let kamas = ((unit * ((low as f64 + 1.0) - high as f64)) as i64 + high as i64).max(0) as u64;
+        let total_prospecting: i64 = self.prospects.iter().map(|(_, p)| *p).sum::<i64>().max(0);
+        let items = self.roll_items(roll(self.seed, COLLECTOR_SALT + 1), total_prospecting, u64::from(prospecting));
+        (xp / 10, kamas, items)
     }
 
     /// The items the won fight gives, as (model, quantity) in model order. Our reading of the game drop
@@ -855,13 +898,18 @@ impl Fight {
         }
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
-        let factor = u64::try_from(prospecting.max(100)).unwrap_or(100);
+        self.roll_items(seed, prospecting, u64::try_from(prospecting.max(100)).unwrap_or(100))
+    }
+
+    /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
+    /// `factor` over 100.
+    fn roll_items(&self, seed: u64, ceiling: i64, factor: u64) -> Vec<(u32, u32)> {
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2) || i64::from(rule.ceil) > prospecting || once.contains(&rule.model) {
+                if !matches!(rule.action, -1 | -2) || i64::from(rule.ceil) > ceiling || once.contains(&rule.model) {
                     continue;
                 }
                 let jet = roll(seed, index) % 100_000;
@@ -880,7 +928,7 @@ impl Fight {
 
     /// The end of the fight (`GE`, the game layout read in `retro_protocol::fight::read_fight_end`): the header
     /// `<time>|<character>|0|`, then one entry for the character, `2;<id>;<name>;<level>;<figure>;<dead 1/0>;<xp min>;
-    /// <xp>;<xp max>;<xp won>;;;<items>;<kamas won>|` (guild and mount experience are empty; the items are `model~quantity`
+    /// <xp>;<xp max>;<xp won>;;;<items>;<kamas won>|` (the guild experience is empty when the character gave none, the mount's always; the items are `model~quantity`
     /// separated by `,`). Time is our value: 1 s per action sequence. `who` is the character after the gain (its
     /// experience bar is the one of the level it has). `items` are the ones the character got (see `items_won`).
     pub fn end_for(&self, me: i64, endings: &[Ending]) -> ServerMessage {
@@ -893,7 +941,7 @@ impl Fight {
                     e.items.iter().map(|(model, quantity)| format!("{model}~{quantity}")).collect::<Vec<_>>().join(",");
                 let who = &e.who;
                 format!(
-                    "2;{id};{name};{level};{figure};{dead};{min};{xp};{max};{won};;;{items};{kamas}|",
+                    "2;{id};{name};{level};{figure};{dead};{min};{xp};{max};{won};{guild};;{items};{kamas}|",
                     id = e.hero,
                     name = who.name,
                     level = who.level,
@@ -902,6 +950,7 @@ impl Fight {
                     xp = who.xp,
                     max = who.xp_max,
                     won = e.gain.xp,
+                    guild = if e.gain.guild_xp == 0 { String::new() } else { e.gain.guild_xp.to_string() },
                     kamas = e.gain.kamas,
                 )
             })

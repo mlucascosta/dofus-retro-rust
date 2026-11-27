@@ -150,6 +150,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 won.push((model, quantity));
             }
         }
+        // a character in a guild gives it a part of the experience (spec 53 §2.1), before the mount takes its part
+        if !lost && !fight.has_left(hero) && gain.xp > 0 {
+            let (given, left) = super::guild::guild_after_fight(world, me, gain.xp);
+            gain.guild_xp = given;
+            gain.xp = left;
+        }
         // a character that won on its mount gives a part of the experience to it (spec 52 §2.6)
         if !lost && !fight.has_left(hero) && gain.xp > 0 {
             if let Some((owner, level)) = world.characters.get(me).map(|c| (c.name.clone(), c.level)) {
@@ -196,6 +202,8 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
     }
+    // the collector of a guild on the map takes its share of a won fight (spec 53 §3.4)
+    let collector_entry = super::collector::collector_after_fight(world, &fight);
     // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)
     if fight.outcome() == Some(0) && fight.group.is_some() {
         let next = world.dungeons.win_destination(fight.map).filter(|place| world.maps.get(place.0).is_some());
@@ -243,7 +251,11 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             key: MapKey(entry.key.clone()),
         });
         let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
-        theirs.push(fight.end_for(hero, &endings));
+        let mut end = fight.end_for(hero, &endings);
+        if let (Some(entry), ServerMessage::FightEnded { raw, .. }) = (&collector_entry, &mut end) {
+            raw.push_str(entry);
+        }
+        theirs.push(end);
         if deaths.contains(&hero) {
             theirs.extend(death_messages(world, hero, map, fight.cell_of(hero)));
         }

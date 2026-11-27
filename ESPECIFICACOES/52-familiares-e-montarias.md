@@ -132,9 +132,8 @@ valor maior que os pontos, mantém o valor. A característica passa a valer os p
 - P-F4: o jogo percorre as características de um familiar por uma tabela de espalhamento; o servidor as percorre em ordem
   crescente de número. Só importa quando uma comida aparece em duas características.
 - P-F5: a data da última refeição é mostrada em UTC (o jogo usa o relógio do servidor).
-- P-F7: a jogada inicial das características de um familiar novo (o jogo sorteia uma das jogadas do modelo e a escreve
-  nos efeitos) fica pendente: um familiar novo nasce só com o estado (vida 10, corpulência 0) mais os efeitos base do
-  modelo. A criação do item de familiar por outras vias (loja, drop) usa o estado inicial ao aparecer.
+- P-F7: (parte resolvida na seção 6) um familiar novo nasce sem as características do modelo; a criação perfeita pelo `jet` fica
+  pendente (P-F10).
 - P-F8: a luta perdida: o jogo gasta a vida do familiar em toda luta perdida que não é desafio, e também quando o
   personagem abandona a luta em que se perde energia; o servidor faz o mesmo nos dois casos (só lutas contra monstros
   existem hoje).
@@ -370,3 +369,22 @@ não existe.
 - P-S5: o jogo, ao abrir o estábulo pela ação 70, também confere se há filhote a nascer (`checkBaby`): é da criação (P-C2).
 - P-S6: o jogo cria a montaria de um certificado entregue como presente da conta (castrada e no máximo); presentes não existem
   aqui, então só vale o certificado de uma montaria que existe.
+
+## 6. O familiar novo (rodada 3, volta 3)
+
+Resolve a parte clara de P-F7. Ao criar um objeto de familiar (tipo 18) por qualquer caminho normal (loja, drop, ofício,
+presente de NPC), o jogo **não** copia o texto de efeitos do modelo: o objeto nasce sem nenhuma característica numérica;
+só o estado (vida 10, data 0, corpulência 0) existe, e o servidor o mostra ao primeiro uso (1.3). As características
+chegam com as refeições. Só a criação "perfeita" (o console, com o máximo) dá características ao nascer: o jogo as tira do
+campo `jet` do modelo (uma das opções separadas por `|`, com a mesma chance), no valor máximo de cada efeito. Essa parte
+fica pendente: o `jet` não está em `familiares.txt` (P-F10). O objeto perfeito mantém o texto do modelo, como antes.
+
+Pendências desta volta:
+
+- P-F10: o campo `jet` de `familiares.txt` (importador e criação perfeita, acima).
+- P-F2 e P-F3 continuam pendentes por razões que não são de familiar: a troca do fantasma com o NPC depende de uma ação de
+  diálogo de troca de item que o servidor não tem, e o uso de um item pelo menu (`OU`) não existe no servidor (só o
+  mover para a posição do familiar); a regra do jogo para a poção (marcar só o item, só se o item do familiar vestido
+  está nas condições do modelo da poção, e só fora de luta) é a da seção 1.7 e o menu de uso a reaproveitará.
+- P-M6 (a energia cair ao entrar em luta com cansaço alto) e P-M2 (o descanso do cansaço) seguem pendentes: não foram lidos
+  nesta rodada com o rigor das outras regras, e a luta e o relógio de montarias não existem aqui.

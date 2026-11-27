@@ -46,6 +46,9 @@ pub struct Loaded {
     pub banks: BankKamas,
     pub known_zaaps: HashMap<CharacterId, Vec<u32>>,
     pub accounts: Vec<store::Account>,
+    /// The guilds (spec 53).
+    pub guilds: crate::guilds::Guilds,
+    pub collectors: crate::collectors::Collectors,
 }
 
 /// Reads the store: characters (with their jobs), bags, banks and known zaaps.
@@ -62,6 +65,8 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
         accounts: state.accounts,
+        guilds: crate::guilds::Guilds::from_rows(&state.guilds),
+        collectors: crate::collectors::Collectors::from_rows(&state.collectors),
     })
 }
 
@@ -117,6 +122,17 @@ pub fn save(world: &World) {
         save_parts(world.characters, world.places, &world.gathering.jobs, world.inventories, &banks, world.known_zaaps)
     {
         eprintln!("game-server: the player state was not written: {error}");
+    }
+}
+
+/// Writes the guilds in one transaction, only the rows that changed (spec 53); nothing without a store. A failure is
+/// printed; the answer to the player stays.
+pub fn save_guilds(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_guilds(&world.presence.guilds.rows(), &world.presence.collectors.rows()) {
+        eprintln!("game-server: the guilds were not written: {error}");
     }
 }
 

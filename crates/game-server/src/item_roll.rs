@@ -134,6 +134,10 @@ impl StatMap {
 /// The effect text of a new object of an item of type `kind` whose model has the effect text `base`: each stat rolled
 /// (or its maximum with `perfect`), weapon effects kept. Types the game makes by their own rules keep `base`.
 pub fn roll_effects(kind: u32, base: &str, perfect: bool, rng: &mut ItemRng) -> String {
+    // a new pet has no characteristic of its model (spec 52 §6); only its state exists, shown at the first use
+    if kind == crate::pets::PET_KIND && !perfect {
+        return String::new();
+    }
     if base.is_empty() || OWN_RULES_TYPES.contains(&kind) {
         return base.to_owned();
     }
@@ -241,7 +245,10 @@ mod tests {
     fn the_resistance_text_of_a_weapon_comes_first_and_special_types_keep_the_model_text() {
         let t = roll_effects(6, "32c#7#0#0#0d0+7", false, &mut rng());
         assert!(t.starts_with("32c#0#0#0#7,"), "{t}");
-        assert_eq!(roll_effects(18, "7b#1#2#0#1d2+0", false, &mut rng()), "7b#1#2#0#1d2+0");
+        assert_eq!(roll_effects(24, "7b#1#2#0#1d2+0", false, &mut rng()), "7b#1#2#0#1d2+0");
+        // a new pet carries no characteristic of the model (spec 52 §6); a perfect one keeps the text for now
+        assert_eq!(roll_effects(18, "7b#1#2#0#1d2+0", false, &mut rng()), "");
+        assert_eq!(roll_effects(18, "7b#1#2#0#1d2+0", true, &mut rng()), "7b#1#2#0#1d2+0");
         assert_eq!(roll_effects(9, "", false, &mut rng()), "");
     }
 

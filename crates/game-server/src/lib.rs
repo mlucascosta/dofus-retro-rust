@@ -8,6 +8,7 @@
 
 pub mod bank;
 pub mod characters;
+pub mod collectors;
 pub mod commands;
 pub mod conditions;
 pub mod crafting;
@@ -20,6 +21,7 @@ pub mod fights;
 pub mod forgemagic;
 pub mod formulas;
 pub mod gather;
+pub mod guilds;
 pub mod inventories;
 pub mod item_roll;
 pub mod items;

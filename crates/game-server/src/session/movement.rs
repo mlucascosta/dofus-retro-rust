@@ -63,6 +63,7 @@ impl Session {
         changes.extend(others.into_iter().map(ActorChange::Enter));
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
+        changes.extend(super::collector::collector_actors(world, map));
         let mut messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),

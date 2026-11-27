@@ -199,6 +199,11 @@ fn main() {
     shared.inventories = Mutex::new(loaded.inventories);
     shared.banks = Mutex::new(loaded.banks);
     shared.known_zaaps = Mutex::new(loaded.known_zaaps);
+    {
+        let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
+        presence.guilds = loaded.guilds;
+        presence.collectors = loaded.collectors;
+    }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,
         Err(e) => {

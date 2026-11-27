@@ -122,6 +122,28 @@ pub enum ClientMessage {
     },
     /// `gK<name>`: takes that member out of the guild; with the own name, leaves it.
     GuildKick(String),
+    /// `gC<background>|<color>|<emblem>|<color>|<name>`: makes a guild (the four numbers are decimal).
+    GuildCreate {
+        emblem: [u32; 4],
+        name: String,
+    },
+    /// `gV`: closes the guild creation panel.
+    GuildPanelClose,
+    /// `gP<member>|<rank>|<experience share>|<rights>`: changes the rank, the experience share and the rights of a member.
+    GuildPromote {
+        member: i64,
+        rank: i32,
+        share: i32,
+        rights: i32,
+    },
+    /// `gB<what>`: spends a boost point on a characteristic (`p` prospecting, `x` wisdom, `o` pods, `k` collectors).
+    GuildBoost(char),
+    /// `gb<spell>`: spends boost points on a spell of the collector.
+    GuildBoostSpell(u32),
+    /// `gH`: puts a collector on the map of the character.
+    GuildPlaceCollector,
+    /// `gF<collector>`: takes the collector off its map.
+    GuildRemoveCollector(i64),
     /// `eU<emote>`: does an emote (the same one again undoes a held pose).
     UseEmote(u32),
     /// `eD<direction>`: turns the character (0 to 7).
@@ -256,6 +278,36 @@ impl ClientMessage {
             Some(M::GuildAnswer { accept: t.starts_with("gJK"), inviter: r.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("gK") {
             Some(M::GuildKick(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gC") {
+            let mut c = r.splitn(5, '|');
+            let mut emblem = [0u32; 4];
+            for slot in &mut emblem {
+                *slot = c.next()?.parse().ok()?;
+            }
+            Some(M::GuildCreate { emblem, name: c.next()?.to_owned() })
+        } else if t == "gV" {
+            Some(M::GuildPanelClose)
+        } else if let Some(r) = t.strip_prefix("gP") {
+            let n: Vec<&str> = r.split('|').collect();
+            let [member, rank, share, rights] = n[..] else { return None };
+            Some(M::GuildPromote {
+                member: member.parse().ok()?,
+                rank: rank.parse().ok()?,
+                share: share.parse().ok()?,
+                rights: rights.parse().ok()?,
+            })
+        } else if let Some(r) = t.strip_prefix("gB") {
+            let mut c = r.chars();
+            match (c.next(), c.next()) {
+                (Some(what), None) => Some(M::GuildBoost(what)),
+                _ => None,
+            }
+        } else if let Some(r) = t.strip_prefix("gb") {
+            Some(M::GuildBoostSpell(r.parse().ok()?))
+        } else if t == "gH" {
+            Some(M::GuildPlaceCollector)
+        } else if let Some(r) = t.strip_prefix("gF") {
+            Some(M::GuildRemoveCollector(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("eU") {
             Some(M::UseEmote(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("eD") {
@@ -481,6 +533,13 @@ impl ClientMessage {
             M::GuildInvite(name) => format!("gJR{name}"),
             M::GuildAnswer { accept, inviter } => format!("gJ{}{inviter}", if *accept { 'K' } else { 'E' }),
             M::GuildKick(name) => format!("gK{name}"),
+            M::GuildCreate { emblem: [a, b, c, d], name } => format!("gC{a}|{b}|{c}|{d}|{name}"),
+            M::GuildPanelClose => "gV".to_owned(),
+            M::GuildPromote { member, rank, share, rights } => format!("gP{member}|{rank}|{share}|{rights}"),
+            M::GuildBoost(what) => format!("gB{what}"),
+            M::GuildBoostSpell(spell) => format!("gb{spell}"),
+            M::GuildPlaceCollector => "gH".to_owned(),
+            M::GuildRemoveCollector(id) => format!("gF{id}"),
             M::UseEmote(e) => format!("eU{e}"),
             M::Turn(d) => format!("eD{d}"),
             M::PartyInvite(name) => format!("PI{name}"),

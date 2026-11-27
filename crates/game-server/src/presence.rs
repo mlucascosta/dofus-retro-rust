@@ -42,6 +42,10 @@ pub struct Presence {
     pub trades: Trades,
     /// Groups of players and their invitations (spec 41 §4w). A map change keeps them; a closed connection leaves them.
     pub parties: Parties,
+    /// The guilds and who invited whom to one (spec 53).
+    pub guilds: crate::guilds::Guilds,
+    /// The collectors of the guilds on the maps (spec 53 §3).
+    pub collectors: crate::collectors::Collectors,
     /// Characters in a fight and the connection each one plays through (see `join_fight`).
     fight_links: HashMap<i64, ConnId>,
     /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.

@@ -12,11 +12,13 @@
 
 mod bank;
 mod chat;
+mod collector;
 mod combat;
 mod console;
 mod dialog;
 mod dungeon;
 mod forge;
+mod guild;
 mod jobs;
 mod login;
 mod mount;
@@ -398,6 +400,19 @@ impl Session {
             ClientMessage::TradeReady if self.craft.is_some() => self.craft_ask(world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
+            ClientMessage::GuildCreate { emblem, name } => self.guild_create(emblem, &name, world),
+            ClientMessage::GuildPanelClose => Reply::default(),
+            ClientMessage::GuildInfo(what) => self.guild_info(what, world),
+            ClientMessage::GuildInvite(name) => self.guild_invite(&name, world),
+            ClientMessage::GuildAnswer { accept, inviter } => self.guild_answer(accept, inviter, world),
+            ClientMessage::GuildKick(name) => self.guild_kick(&name, world),
+            ClientMessage::GuildPromote { member, rank, share, rights } => {
+                self.guild_promote(member, rank, share, rights, world)
+            }
+            ClientMessage::GuildBoost(what) => self.guild_boost(Ok(what), world),
+            ClientMessage::GuildBoostSpell(spell) => self.guild_boost(Err(spell), world),
+            ClientMessage::GuildPlaceCollector => self.collector_place(world),
+            ClientMessage::GuildRemoveCollector(id) => self.collector_remove(id, world),
             ClientMessage::PartyInvite(name) => self.party_invite(&name, world),
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
@@ -417,6 +432,7 @@ impl Session {
     pub fn disconnected(&mut self, world: &mut World) {
         // the game keeps the character when its connection closes, fight or not (spec 45 §17): its jobs go to the file
         crate::persist::save(world);
+        self.guild_seen(world);
         let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
             return;
         };

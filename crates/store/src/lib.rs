@@ -5,6 +5,7 @@
 //! action of a player is saved whole or not at all.
 
 pub mod codec;
+pub mod guilds;
 pub mod password;
 
 use codec::{Reader, Writer};
@@ -13,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 8;
+pub const FORMAT: u32 = 9;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount.
@@ -165,6 +166,9 @@ pub struct State {
     pub players: Players,
     /// The next character number to hand out (never lowered, never reused).
     pub next_character: u64,
+    /// The guilds and the collectors on the maps (spec 53).
+    pub guilds: Vec<guilds::GuildRow>,
+    pub collectors: Vec<guilds::CollectorRow>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -602,6 +606,8 @@ impl Store {
             tx.open_table(ZAAPS).map_err(|e| db_err("zaaps", e))?;
             tx.open_table(PETS).map_err(|e| db_err("pets", e))?;
             tx.open_table(MOUNTS).map_err(|e| db_err("mounts", e))?;
+            tx.open_table(guilds::GUILDS).map_err(|e| db_err("guilds", e))?;
+            tx.open_table(guilds::COLLECTORS).map_err(|e| db_err("collectors", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -650,6 +656,16 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("mounts", e))? {
             let (_, v) = entry.map_err(|e| db_err("mounts", e))?;
             state.players.mounts.push(decode_mount(v.value())?);
+        }
+        let table = tx.open_table(guilds::GUILDS).map_err(|e| db_err("guilds", e))?;
+        for entry in table.iter().map_err(|e| db_err("guilds", e))? {
+            let (_, v) = entry.map_err(|e| db_err("guilds", e))?;
+            state.guilds.push(guilds::decode_guild(v.value())?);
+        }
+        let table = tx.open_table(guilds::COLLECTORS).map_err(|e| db_err("collectors", e))?;
+        for entry in table.iter().map_err(|e| db_err("collectors", e))? {
+            let (_, v) = entry.map_err(|e| db_err("collectors", e))?;
+            state.collectors.push(guilds::decode_collector(v.value())?);
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -711,6 +727,22 @@ impl Store {
             }
         }
         tx.commit().map_err(|e| db_err("commit", e))
+    }
+
+    /// Makes the guild and collector tables hold these rows, in ONE write transaction, writing only the rows that
+    /// changed (spec 53). Returns how many rows were written or removed.
+    pub fn put_guilds(
+        &self,
+        guilds_now: &[guilds::GuildRow],
+        collectors_now: &[guilds::CollectorRow],
+    ) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let guilds_new = guilds_now.iter().map(|g| (u64::from(g.id), guilds::encode_guild(g))).collect();
+        let collectors_new = collectors_now.iter().map(|c| (u64::from(c.id), guilds::encode_collector(c))).collect();
+        let changed = sync_numbers(&tx, "guilds", guilds::GUILDS, guilds_new)?
+            + sync_numbers(&tx, "collectors", guilds::COLLECTORS, collectors_new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
     }
 
     /// Makes the player tables hold `players`, in ONE write transaction, writing only the rows that changed. A failure

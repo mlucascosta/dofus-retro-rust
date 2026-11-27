@@ -248,6 +248,35 @@ fn emote_messages() {
 }
 
 #[test]
+fn guild_creation_boost_and_rights_messages() {
+    assert_eq!(
+        client_back("gC9|7|12|0|Bloco Novo"),
+        C::GuildCreate { emblem: [9, 7, 12, 0], name: "Bloco Novo".into() }
+    );
+    assert_eq!(client_back("gV"), C::GuildPanelClose);
+    assert_eq!(client_back("gP7|2|30|29694"), C::GuildPromote { member: 7, rank: 2, share: 30, rights: 29694 });
+    assert_eq!(client_back("gBp"), C::GuildBoost('p'));
+    assert_eq!(client_back("gb455"), C::GuildBoostSpell(455));
+    assert_eq!(client_back("gH"), C::GuildPlaceCollector);
+    assert_eq!(client_back("gF12"), C::GuildRemoveCollector(12));
+    assert_eq!(server_back("gn"), S::GuildPanelOpen);
+    assert_eq!(server_back("gCEan"), S::GuildCreateAnswer("Ean".into()));
+    assert_eq!(server_back("gV"), S::GuildPanelClose);
+    assert_eq!(
+        server_back("gIB0|0|100|1|1000|100|0|0|0|1010|451;0"),
+        S::GuildBoosts("0|0|100|1|1000|100|0|0|0|1010|451;0".into())
+    );
+    assert_eq!(server_back("gITMnull"), S::GuildCollectors("null".into()));
+    assert_eq!(
+        server_back("gITM+-10000;e,q,Mestre,1,,-1,2;5pv,5,-3;0;0;45000;7;"),
+        S::GuildCollectors("+-10000;e,q,Mestre,1,,-1,2;5pv,5,-3;0;0;45000;7;".into())
+    );
+    assert_eq!(server_back("gTSe,q|5pv|5|-3|Mestre"), S::GuildCollectorNotice("Se,q|5pv|5|-3|Mestre".into()));
+    // the one taken out hears only who did it
+    assert_eq!(server_back("gKKMestre"), S::GuildKicked { by: "Mestre".into(), who: String::new() });
+}
+
+#[test]
 fn guild_messages() {
     assert_eq!(client_back("gIG"), C::GuildInfo('G'));
     assert_eq!(client_back("gIM"), C::GuildInfo('M'));

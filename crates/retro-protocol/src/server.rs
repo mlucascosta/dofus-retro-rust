@@ -269,6 +269,19 @@ pub enum ServerMessage {
     },
     /// `gKE<reason>`: nobody left.
     GuildKickRefused(String),
+    /// `gn`: opens the guild creation panel.
+    GuildPanelOpen,
+    /// `gC<answer>`: the answer to a guild creation (`K` made; `Ea` already in a guild; `Ean` name refused; `Eae`
+    /// emblem in use).
+    GuildCreateAnswer(String),
+    /// `gV`: closes the guild creation panel.
+    GuildPanelClose,
+    /// `gIB<...>`: the boost panel, kept as it came (see `guilds::boost_panel`).
+    GuildBoosts(String),
+    /// `gITM<...>`: the collectors of the guild (`+<entry>|<entry>`, or `null`), kept as it came.
+    GuildCollectors(String),
+    /// `gT<...>`: a notice about a collector (`S` put, `R` taken off, `G` collected), kept as it came.
+    GuildCollectorNotice(String),
     /// `eUK<actor>|<emote>`: that actor does the emote (0: it stops the pose it was holding).
     EmoteUsed {
         actor: i64,
@@ -607,10 +620,23 @@ impl ServerMessage {
         } else if let Some(r) = t.strip_prefix("gJE") {
             Some(M::GuildInviteRefused(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("gKK") {
-            let (by, who) = r.split_once('|')?;
+            // the one who is taken out gets the name of who did it only
+            let (by, who) = r.split_once('|').unwrap_or((r, ""));
             Some(M::GuildKicked { by: by.to_owned(), who: who.to_owned() })
         } else if let Some(r) = t.strip_prefix("gKE") {
             Some(M::GuildKickRefused(r.to_owned()))
+        } else if t == "gn" {
+            Some(M::GuildPanelOpen)
+        } else if let Some(r) = t.strip_prefix("gC") {
+            Some(M::GuildCreateAnswer(r.to_owned()))
+        } else if t == "gV" {
+            Some(M::GuildPanelClose)
+        } else if let Some(r) = t.strip_prefix("gIB") {
+            Some(M::GuildBoosts(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gITM") {
+            Some(M::GuildCollectors(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gT") {
+            Some(M::GuildCollectorNotice(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("eUK") {
             let (actor, emote) = r.split_once('|')?;
             Some(M::EmoteUsed { actor: actor.parse().ok()?, emote: emote.parse().ok()? })
@@ -1273,7 +1299,14 @@ impl ServerMessage {
             M::GuildInvited { inviter, name, guild } => format!("gJr{inviter}|{name}|{guild}"),
             M::GuildInviteAccepted(d) => format!("gJK{d}"),
             M::GuildInviteRefused(r) => format!("gJE{r}"),
+            M::GuildKicked { by, who } if who.is_empty() => format!("gKK{by}"),
             M::GuildKicked { by, who } => format!("gKK{by}|{who}"),
+            M::GuildPanelOpen => "gn".to_owned(),
+            M::GuildCreateAnswer(answer) => format!("gC{answer}"),
+            M::GuildPanelClose => "gV".to_owned(),
+            M::GuildBoosts(panel) => format!("gIB{panel}"),
+            M::GuildCollectors(list) => format!("gITM{list}"),
+            M::GuildCollectorNotice(text) => format!("gT{text}"),
             M::GuildKickRefused(r) => format!("gKE{r}"),
             M::EmoteUsed { actor, emote } => format!("eUK{actor}|{emote}"),
             M::Turned { actor, direction } => format!("eD{actor}|{direction}"),
