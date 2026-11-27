@@ -26,7 +26,7 @@ use retro_protocol::fight::{
 use retro_protocol::ids::CellId;
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::ServerMessage;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Cells a team may be placed on, besides the one it starts from (our rule).
 const PLACES_PER_TEAM: usize = 7;
@@ -40,6 +40,8 @@ pub const KIND_MONSTERS: i32 = 4;
 const AWAY_TURNS: i32 = 20;
 /// Time of the turn of an away fighter before it passes by itself: the turn time and 2 seconds (spec 41 §7).
 const AWAY_TURN_MS: u64 = TURN_MS as u64 + 2_000;
+/// Disconnections of a character in the same fight before the next one makes it leave the fight (spec 41 §12).
+const ABANDON_AFTER: i32 = 5;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
 pub const FIRST_MONSTER_ID: i64 = -2000;
 /// The character's sheet for a fight: life now and at most, AP and MP of a turn (see `session`).
@@ -322,6 +324,9 @@ pub struct Fight {
     pub current: usize,
     /// Number of the next action sequence (`GA<n>`).
     actions: u32,
+    /// Number of the tackle draws taken so far in the fight: each draw takes the next one, so two draws on the same
+    /// action number differ (spec 47 §21). Tackles take no action number.
+    tackle_draws: u32,
     /// Level and reward of each monster of the group that fights (the ones that got a cell).
     foes: Vec<(u32, crate::monsters::Reward)>,
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
@@ -341,6 +346,19 @@ pub struct Fight {
     pub away: BTreeMap<i64, Away>,
     /// The away fighter whose turn the clock is counting, and the millisecond it began (spec 41 §7); None otherwise.
     away_since: Option<(i64, u64)>,
+    /// Disconnections of each character in this fight: a reconnection does not take them off (spec 41 §12).
+    disconnections: BTreeMap<i64, i32>,
+    /// Characters that left the fight dead, at zero in their count or by the sixth disconnection (spec 41 §11, §12).
+    left: BTreeSet<i64>,
+}
+
+/// What the clock of the fight did at one tick (spec 41 §7 and §11): the count message, and whether the turn of the away
+/// fighter has run its time (`due`) or its count is at zero (`gone`).
+#[derive(Debug, Default)]
+pub struct AwayTick {
+    pub messages: Vec<ServerMessage>,
+    pub due: bool,
+    pub gone: bool,
 }
 
 /// A character whose player is away in a fight (spec 41 §7): the turns left in its count, and its name for the
@@ -726,6 +744,7 @@ impl Fight {
             order,
             current: 0,
             actions: 1,
+            tackle_draws: 0,
             foes,
             drops,
             seed,
@@ -735,6 +754,8 @@ impl Fight {
             group: None,
             away: BTreeMap::new(),
             away_since: None,
+            disconnections: BTreeMap::new(),
+            left: BTreeSet::new(),
         })
     }
 
@@ -905,41 +926,85 @@ impl Fight {
 
     /// The player of the character `hero` is away (spec 41 §7): the character stays in the fight with its count at 20
     /// turns, and the others hear `Im1182` with its name and the count. When it is its turn, the turn passes at once, as
-    /// the game does. Nothing for a character outside the fight, one already away, or a finished fight.
+    /// the game does. Nothing for a character outside the fight, one already away, or a finished fight. From the sixth
+    /// disconnection in the same fight on, the character leaves the fight instead (spec 41 §12), once it has started.
     pub fn disconnect(&mut self, hero: i64, name: &str, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
         if self.outcome().is_some() || !self.heroes.contains(&hero) || self.away.contains_key(&hero) {
             return Vec::new();
         }
+        let marks = self.disconnections.get(&hero).copied().unwrap_or(0);
+        if self.started && marks >= ABANDON_AFTER {
+            return self.leave(hero, grid, table);
+        }
+        self.disconnections.insert(hero, marks + 1);
         self.away.insert(hero, Away { turns: AWAY_TURNS, name: name.to_owned() });
         let mut out = vec![info("1182", format!("{name}~{AWAY_TURNS}"))];
         out.extend(self.pass(hero, grid, table));
         out
     }
 
+    /// The character `hero` leaves the fight dead (spec 41 §11 and §12): its life goes to zero, its summons die with it,
+    /// and its count is taken off. When it was its turn, the turn passes; otherwise the others get the states, where the
+    /// death shows. It is no longer in the fight for a reconnection (see [`Fight::has_left`]).
+    pub fn leave(&mut self, hero: i64, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        if !self.heroes.contains(&hero) || self.left.contains(&hero) {
+            return Vec::new();
+        }
+        let was_its_turn = self.is_my_turn(hero);
+        self.away.remove(&hero);
+        if self.away_since.is_some_and(|(id, _)| id == hero) {
+            self.away_since = None;
+        }
+        self.left.insert(hero);
+        if let Some(f) = self.fighter_mut(hero) {
+            f.life = 0;
+        }
+        self.kill_summons(hero);
+        if was_its_turn {
+            return self.pass(hero, grid, table);
+        }
+        vec![self.states()]
+    }
+
+    /// The away fighter whose count is at zero leaves the fight (spec 41 §11): the fighter whose turn it is.
+    pub fn leave_away(&mut self, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        match self.order.get(self.current).copied() {
+            Some(hero) => self.leave(hero, grid, table),
+            None => Vec::new(),
+        }
+    }
+
+    /// True when the character `hero` left this fight dead (see [`Fight::leave`]).
+    pub fn has_left(&self, hero: i64) -> bool {
+        self.left.contains(&hero)
+    }
+
     /// The clock of the fight at `now_ms` (spec 41 §7). The turn of an away fighter that the clock sees start counts one
-    /// off, and `Im0162` tells what is left (none at 0: the removal of the count is not ported, spec 41 §9). Its turn
-    /// passes by itself once `AWAY_TURN_MS` has gone by: the second element is then true, and the caller calls
-    /// [`Fight::pass_away`].
-    pub fn away_clock(&mut self, now_ms: u64) -> (Vec<ServerMessage>, bool) {
+    /// off, and `Im0162` tells what is left. When the count reaches zero, the fighter leaves the fight (`gone`, spec 41
+    /// §11), with no message. Its turn passes by itself once `AWAY_TURN_MS` has gone by (`due`), and the caller then
+    /// calls [`Fight::pass_away`].
+    pub fn away_clock(&mut self, now_ms: u64) -> AwayTick {
         let live = self.started && self.outcome().is_none();
         let away_turn =
             if live { self.order.get(self.current).copied().filter(|id| self.away.contains_key(id)) } else { None };
         let Some(id) = away_turn else {
             self.away_since = None;
-            return (Vec::new(), false);
+            return AwayTick::default();
         };
         if let Some((since_id, since)) = self.away_since {
             if since_id == id {
-                return (Vec::new(), now_ms.saturating_sub(since) >= AWAY_TURN_MS);
+                return AwayTick { due: now_ms.saturating_sub(since) >= AWAY_TURN_MS, ..AwayTick::default() };
             }
         }
         self.away_since = Some((id, now_ms));
         let Some(away) = self.away.get_mut(&id) else {
-            return (Vec::new(), false);
+            return AwayTick::default();
         };
         away.turns = (away.turns - 1).max(0);
-        let message = (away.turns > 0).then(|| info("0162", format!("{}~{}", away.name, away.turns)));
-        (message.into_iter().collect(), false)
+        if away.turns == 0 {
+            return AwayTick { gone: true, ..AwayTick::default() };
+        }
+        AwayTick { messages: vec![info("0162", format!("{}~{}", away.name, away.turns))], ..AwayTick::default() }
     }
 
     /// Passes the turn of the away fighter whose time is up (see [`Fight::away_clock`]), and plays the turns after it.
@@ -1415,21 +1480,26 @@ impl Fight {
         let team = self.fighters.iter().find(|f| f.id == hero)?.team;
         let foes = self.enemy_fighter_around(grid, from, team, false).unwrap_or_default();
         let agility = self.total_stats(hero).effect(crate::items::effect::AGILITY);
-        let seed = self.seed ^ TACKLE_SALT ^ u64::from(self.actions);
-        let mut draws = 0;
         for foe in foes {
             if self.fighter_has_state(foe, ROOTED_STATE) || self.fighter_has_state(foe, CARRIED_STATE) {
                 continue;
             }
             let foe_agility = self.total_stats(foe).effect(crate::items::effect::AGILITY);
             let chance = formulas::tackle_chance(agility, foe_agility);
-            let draw = (roll(seed, draws) % 100) as i64;
-            draws += 1;
+            let draw = (roll(self.next_tackle_seed(), 0) % 100) as i64;
             if draw > chance {
                 return Some(self.tackled(hero, chance));
             }
         }
         None
+    }
+
+    /// The seed of the next tackle draw: the fight's seed, the action number and the tackle draw count (spec 47 §21). The
+    /// count goes up on every call, so a second draw on the same action number is another draw.
+    fn next_tackle_seed(&mut self) -> u64 {
+        let seed = self.seed ^ TACKLE_SALT ^ u64::from(self.actions) ^ (u64::from(self.tackle_draws) << 32);
+        self.tackle_draws += 1;
+        seed
     }
 
     /// The cut of a walk by a tackle that works (spec 47 §16), as the game sends it: `GA;104` (the tackle), then the MP of
@@ -3883,10 +3953,18 @@ impl Fight {
     }
 
     /// Walks the monster `id` along `steps` (cells next to each other, from where it stands): `GA<n>;1` and the MP spent.
-    /// Nothing when there are no steps.
+    /// Nothing when there are no steps. The walk leaves its cell through the tackle of the foes next to it, as the
+    /// character's walk does (spec 47 §21): a cut walk sends the tackle packets, does not move and returns false.
     fn walk_steps(&mut self, grid: &Grid, id: i64, n: u32, out: &mut Vec<ServerMessage>, steps: Vec<i32>) -> bool {
         let from = self.cell_of(id);
-        let Some(path) = (!steps.is_empty()).then(|| compress(grid, from, &steps, true)).flatten() else {
+        if steps.is_empty() {
+            return false;
+        }
+        if let Some(cut) = self.tackle_on_leaving(id, grid, from) {
+            out.extend(cut);
+            return false;
+        }
+        let Some(path) = compress(grid, from, &steps, true) else {
             return false;
         };
         let spent = steps.len() as i64;
@@ -4700,6 +4778,159 @@ mod tests {
         assert!(matches!(out[0], ServerMessage::GameAction { kind: 104, .. }), "{out:?}");
     }
 
+    /// A monster on the neighbour 3 of the character's cell (200), with the agility `walker` and the character's agility
+    /// `foe`; returns the grid, the fight, the monster's cell and a free cell next to the monster, away from the character.
+    fn monster_next_to_hero(walker: i64, foe: i64) -> (Grid, Fight, i32, i32) {
+        let (g, mut fight) = started();
+        let from = g.neighbor(200, 3, false);
+        set_cell(&mut fight, MONSTER, from);
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.stats = FightStats::default().with(crate::items::effect::AGILITY, walker);
+        let hero = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        hero.stats = FightStats::default().with(crate::items::effect::AGILITY, foe);
+        let away = (0..560)
+            .find(|&c| {
+                g.walkable(c, true)
+                    && g.distance(c, from) == 1
+                    && g.distance(c, 200) == 2
+                    && fight.fighters.iter().all(|f| f.cell != c)
+            })
+            .unwrap();
+        (g, fight, from, away)
+    }
+
+    fn monster_tackle_packet(kind: i32, text: &str) -> ServerMessage {
+        ServerMessage::GameAction { action: None, kind, fields: vec![MONSTER.to_string(), text.to_owned()] }
+    }
+
+    #[test]
+    fn a_monster_walk_away_from_a_foe_meets_the_same_sure_tackle() {
+        // monster agility 0 against the character's 30: the chance is -7, so every draw tackles (spec 47 §21)
+        let (g, mut fight, from, away) = monster_next_to_hero(0, 30);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ap = 50;
+        let mp = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().mp;
+        let mut out = Vec::new();
+        assert!(!fight.walk_steps(&g, MONSTER, 7, &mut out, vec![away]), "a cut walk is not a move");
+        assert_eq!(
+            out,
+            vec![
+                monster_tackle_packet(104, ""),
+                monster_tackle_packet(129, &format!("{MONSTER},-{mp}")),
+                monster_tackle_packet(102, &format!("{MONSTER},-3"))
+            ]
+        );
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!((m.cell, m.mp, m.ap), (from, 0, 47), "it does not move, its MP goes to 0, 50 AP less 3");
+    }
+
+    #[test]
+    fn a_monster_whose_tackle_chance_never_draws_walks_on() {
+        // monster agility 100 against 0: the chance is 150, above any draw of 0 to 99
+        let (g, mut fight, _from, away) = monster_next_to_hero(100, 0);
+        let mut out = Vec::new();
+        assert!(fight.walk_steps(&g, MONSTER, 7, &mut out, vec![away]));
+        assert!(matches!(out[0], ServerMessage::Movement { action: 7, actor: MONSTER, .. }), "{out:?}");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. })));
+    }
+
+    #[test]
+    fn a_monster_is_tackled_exactly_when_the_seeded_draw_passes_the_chance() {
+        // both agilities 0: the chance is 50, so a draw of 51 to 99 tackles and a draw of 0 to 50 does not
+        let (mut tackled, mut passed) = (0, 0);
+        for seed in 1..=60u64 {
+            let (g, mut fight, _from, away) = monster_next_to_hero(0, 0);
+            fight.seed = seed;
+            let draw = (roll(seed ^ TACKLE_SALT ^ u64::from(fight.actions), 0) % 100) as i64;
+            let mut out = Vec::new();
+            let moved = fight.walk_steps(&g, MONSTER, 7, &mut out, vec![away]);
+            let did_tackle = out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. }));
+            assert_eq!(did_tackle, draw > 50, "seed {seed}, draw {draw}");
+            assert_eq!(moved, !did_tackle, "seed {seed}");
+            if did_tackle {
+                tackled += 1;
+            } else {
+                passed += 1;
+            }
+        }
+        assert!(tackled > 0 && passed > 0, "both outcomes must come out of the seeds: {tackled} and {passed}");
+    }
+
+    #[test]
+    fn two_tackle_draws_on_the_same_action_number_are_two_draws() {
+        let (_g, mut fight) = started();
+        let first = fight.next_tackle_seed();
+        let second = fight.next_tackle_seed();
+        assert_eq!(first, fight.seed ^ TACKLE_SALT ^ u64::from(fight.actions), "the first draw keeps the §16 seed");
+        assert_ne!(first, second, "the second draw of the action takes the next count");
+    }
+
+    #[test]
+    fn a_rooted_monster_walks_without_any_draw() {
+        let (g, mut fight, _from, away) = monster_next_to_hero(0, 30);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().states.insert(ROOTED_STATE, 2);
+        let before = fight.tackle_draws;
+        let mut out = Vec::new();
+        assert!(fight.walk_steps(&g, MONSTER, 7, &mut out, vec![away]));
+        assert!(matches!(out[0], ServerMessage::Movement { action: 7, actor: MONSTER, .. }), "{out:?}");
+        assert_eq!(fight.tackle_draws, before, "no draw for a rooted walker");
+    }
+
+    #[test]
+    fn a_rooted_or_carried_foe_of_a_monster_is_not_drawn() {
+        for state in [ROOTED_STATE, CARRIED_STATE] {
+            let (g, mut fight, _from, away) = monster_next_to_hero(0, 30);
+            fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().states.insert(state, 2);
+            let mut out = Vec::new();
+            assert!(fight.walk_steps(&g, MONSTER, 7, &mut out, vec![away]), "state {state}: {out:?}");
+            assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. })), "state {state}");
+        }
+    }
+
+    #[test]
+    fn a_lapino_cut_once_in_its_turn_does_not_walk_or_draw_again() {
+        // the Lapino has no friend: it walks away from its foe, is cut at the first step and has no MP for the rest
+        let (g, mut fight, from, _away) = monster_next_to_hero(0, 30);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = LAPINO_IA;
+        let before = fight.tackle_draws;
+        let out = fight.pass(1, &g, &SpellTable::parse("").unwrap());
+        assert_eq!(out.iter().filter(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. })).count(), 1);
+        assert_eq!(fight.tackle_draws, before + 1, "one draw in the whole turn");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::Movement { actor: MONSTER, .. })));
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!((m.cell, m.mp), (from, 0));
+    }
+
+    #[test]
+    fn a_swap_cast_trades_only_with_the_first_target_of_its_area() {
+        // spell 445 (effect 8) with a circle of radius 2 around the target cell, foes only (target number 3)
+        let table =
+            SpellTable::parse("445:1:2:1:5:0:8,0,0,0,100,0d0+0\n").unwrap().with_targets("445:1:C2:3\n").unwrap();
+        let known = [Starting { spell: 445, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let (first, second) = (MONSTER, MONSTER - 1);
+        let target_cell = next_to(&g, 200);
+        set_cell(&mut fight, first, target_cell);
+        let second_cell = free_cell_at(&g, &fight, target_cell, 1);
+        set_cell(&mut fight, second, second_cell);
+        // the first of the two in the fight's order is the one the swap takes
+        let swapped = fight.fighters.iter().map(|f| f.id).find(|&id| id == first || id == second).unwrap();
+        let untouched = if swapped == first { second } else { first };
+        let (swapped_cell, untouched_cell) = (fight.cell_of(swapped), fight.cell_of(untouched));
+        let out = fight.cast(1, &g, 445, target_cell, &table, &known);
+        let swaps: Vec<_> = out.iter().filter(|m| matches!(m, ServerMessage::GameAction { kind: 4, .. })).collect();
+        assert_eq!(
+            swaps,
+            vec![
+                &game(None, FightAction::Displace { kind: 4, actor: 1, target: swapped, cell: CellId(200) }),
+                &game(None, FightAction::Displace { kind: 4, actor: 1, target: 1, cell: CellId(swapped_cell as u16) }),
+            ],
+            "two packets, for the first target only: {out:?}"
+        );
+        assert_eq!(fight.cell_of(1), swapped_cell, "the caster takes the cell of the first target");
+        assert_eq!(fight.cell_of(swapped), 200, "the first target goes to the caster's cell");
+        assert_eq!(fight.cell_of(untouched), untouched_cell, "the other foe of the area does not move");
+    }
+
     #[test]
     fn the_swap_trades_the_cells_and_sends_the_two_packets_in_order() {
         let (_g, mut fight) = started();
@@ -5029,6 +5260,10 @@ mod tests {
         let near = next_to(&g, hero_cell);
         set_cell(&mut fight, MONSTER, near);
         set_mp_ap(&mut fight, MONSTER, 3, 6);
+        // agility 100 against the character's 0: the tackle chance is 150 and never draws (spec 47 §21), so this test
+        // is about the walk and not about the tackle of the Lapino's first step
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats =
+            FightStats::default().with(crate::items::effect::AGILITY, 100);
         fight.pass(1, &g, &lapino_table());
         let after = fight.cell_of(MONSTER);
         assert!(after != near, "the Lapino stayed next to the character");
@@ -8295,13 +8530,80 @@ mod tests {
         fight.pass(1, &g, &table);
         assert_eq!(fight.order[fight.current], 2);
         let t0 = 1_000_000;
-        assert_eq!(fight.away_clock(t0), (vec![info_of("0162", "Beta~19")], false));
-        assert_eq!(fight.away_clock(t0 + 31_999), (Vec::new(), false), "not yet");
-        assert_eq!(fight.away_clock(t0 + 32_000), (Vec::new(), true), "its time is up");
+        let tick = fight.away_clock(t0);
+        assert_eq!((tick.messages, tick.due), (vec![info_of("0162", "Beta~19")], false));
+        let tick = fight.away_clock(t0 + 31_999);
+        assert_eq!((tick.messages, tick.due), (Vec::new(), false), "not yet");
+        let tick = fight.away_clock(t0 + 32_000);
+        assert_eq!((tick.messages, tick.due), (Vec::new(), true), "its time is up");
         let out = fight.pass_away(&g, &table);
         assert!(out.contains(&ServerMessage::TurnFinished(2)), "{out:?}");
         assert!(out.contains(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }), "{out:?}");
-        assert_eq!(fight.away_clock(t0 + 40_000), (Vec::new(), false), "the first character plays: nothing is counted");
+        let tick = fight.away_clock(t0 + 40_000);
+        assert_eq!((tick.messages, tick.due), (Vec::new(), false), "the first character plays: nothing is counted");
+    }
+
+    #[test]
+    fn the_count_of_an_away_character_reaches_zero_on_the_twentieth_turn_and_then_it_leaves_dead() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.disconnect(2, "Beta", &g, &table);
+        fight.pass(1, &g, &table);
+        let mut t = 1_000_000;
+        // one start of its turn per round: the count goes 19, 18, ..., 1 with a message, then 0 with the removal
+        for left in (0..20).rev() {
+            let tick = fight.away_clock(t);
+            if left == 0 {
+                assert!(tick.gone, "the count is at zero: it leaves the fight");
+                assert!(tick.messages.is_empty(), "no count message at zero");
+                let out = fight.leave_away(&g, &table);
+                assert!(!fight.is_alive(2), "it is dead");
+                assert!(fight.has_left(2) && !fight.away.contains_key(&2), "it is out of the fight");
+                assert!(out.contains(&ServerMessage::TurnFinished(2)), "its turn passed: {out:?}");
+                assert!(out.contains(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }), "{out:?}");
+                assert!(fight.outcome().is_none(), "the fight goes on: the first character and the monsters live");
+                return;
+            }
+            assert!(!tick.gone);
+            assert_eq!(tick.messages, vec![info_of("0162", &format!("Beta~{left}"))]);
+            t += 32_000;
+            assert!(fight.away_clock(t).due, "its time is up");
+            fight.pass_away(&g, &table);
+            fight.pass(1, &g, &table);
+            t += 1_000;
+        }
+        panic!("the count never reached zero");
+    }
+
+    #[test]
+    fn the_sixth_disconnection_in_the_same_fight_makes_the_character_leave_and_the_fifth_only_marks() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        for _ in 0..4 {
+            fight.disconnect(2, "Beta", &g, &table);
+            fight.rejoin(2);
+        }
+        // the fifth mark is an ordinary one: the count of 20 and the message
+        let fifth = fight.disconnect(2, "Beta", &g, &table);
+        assert_eq!(fifth[0], info_of("1182", "Beta~20"), "{fifth:?}");
+        assert!(fight.away.contains_key(&2) && !fight.has_left(2));
+        fight.rejoin(2);
+        // the sixth one: no message about the count, the character is dead and out
+        let sixth = fight.disconnect(2, "Beta", &g, &table);
+        assert!(!sixth.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "1182")), "{sixth:?}");
+        assert!(fight.has_left(2) && !fight.is_alive(2) && !fight.away.contains_key(&2));
+        assert!(sixth.contains(&fight.states()), "the others get the death in the states");
+        assert!(fight.outcome().is_none(), "the first character lives");
+    }
+
+    #[test]
+    fn a_character_that_left_the_fight_dead_is_not_found_in_it_by_the_registry() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.leave(2, &g, &table);
+        assert!(fight.has_left(2));
+        // the second leave of the same character says nothing
+        assert!(fight.leave(2, &g, &table).is_empty());
     }
 
     #[test]
@@ -9374,6 +9676,9 @@ mod tests {
         let (g, mut fight) = started();
         let c1 = next_to(&g, 200);
         set_cell(&mut fight, MONSTER, c1);
+        // agility 100 against the character's 0: the tackle never draws (spec 47 §21), so the walk is the question here
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats =
+            FightStats::default().with(crate::items::effect::AGILITY, 100);
         fight.add_buff(MONSTER, 1, 150, 0, 3, 9);
         let mut out = Vec::new();
         let step = g.neighbor(c1, 1, true);

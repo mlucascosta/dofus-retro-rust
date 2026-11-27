@@ -2359,3 +2359,43 @@ estados e de combate da comunidade não descrevem nenhum desses pontos em detalh
    tira o morto do mapa.
 6. A checagem de mapa na entrada (guarda nossa, no fim), e as checagens de IP e alinhamento, não portadas.
 7. Fora desta seção: a checagem de oculto na célula ao redor (§75) e a ordem dos candidatos do ataque (item 3 acima).
+
+## 85. Taclagem do monstro que anda (volta TK2)
+
+Regra do jogo: todo movimento do monstro, de qualquer IA, passa pela checagem de taclagem que o personagem também sofre
+(spec 47 §16 e §21). O monstro que sai de uma casa vizinha de inimigos vivos é sorteado contra eles, na ordem `b`, `d`,
+`f`, `h`, com a chance da agilidade dos dois. Quando a taclagem acontece, o monstro não anda, o PM dele vai a zero e
+a perda de PA sai com os pacotes da taclagem (sem número de ação, como no personagem). Sem taclagem, o caminho anda
+como antes.
+
+O que muda para a IA: a rotina que pediu o caminho recebe "não andou", como recebe quando o caminho é recusado. Os
+efeitos seguintes valem para os turnos de todas as IAs portadas:
+
+- o PM zero recusa qualquer nova tentativa de andar no turno, antes do sorteio: a aproximação e a volta em volta
+  conferem o PM antes de montar o caminho, e a fuga sem caminho devolve caminho vazio. Por isso um corte não se repete
+  no mesmo turno;
+- o turno segue pela próxima opção do monstro, com a contagem que já tinha (o passo do corte conta);
+- a volta em volta do alvo, quando a aproximação falha, tenta com PM zero e recusa: nenhum segundo sorteio.
+
+O sorteio é semeado (spec 47 §21): a semente é a da luta, o número da ação do monstro e um contador de checagens da luta.
+Assim duas checagens do mesmo turno usam números diferentes, e a primeira checagem da luta é a mesma do personagem.
+
+Não portado: a parada no meio do caminho ao lado de um inimigo e as armadilhas (spec 47 §18.2 e §23.4), que valem
+também para o monstro; e os desafios depois de uma taclagem (spec 47 §23.5).
+
+**Testes desta volta.** Em `crates/game-server/src/fight.rs`:
+
+- um monstro ao lado do personagem, com chance que sempre tacla: não anda, sai `GA;104`, `GA;129` e `GA;102`, e o PM
+  dele fica zero; no turno do Lapino (que tenta andar em todos os passos) há um só sorteio e um só pacote `GA;104`;
+- com chance que nunca tacla, o monstro anda e nenhum pacote de taclagem sai;
+- com sorteio semeado, a taclagem do monstro acontece exatamente quando o sorteio passa da chance (mesma conta do §16);
+- duas checagens no mesmo número de ação não repetem o sorteio;
+- o monstro enraizado anda sem sorteio; um inimigo enraizado ou carregado não é sorteado.
+
+**Pendente desta seção.**
+1. Sorteio (código de referência) contra o tacle determinístico que a comunidade descreve (devblog de 2011, de uma
+   versão posterior à de referência). Seguimos o código. Confirmar com um cliente real.
+2. O número de ação dos pacotes de taclagem do monstro: o código de referência o escreve como zero para a IA; nosso
+   protocolo não tem essa forma. Sai sem número. Confirmar com um cliente real.
+3. A taclagem do monstro invisível: a comunidade diz que o invisível não tacla; o código não tem essa exceção. Não
+   portado (efeito 150 é de outra volta).

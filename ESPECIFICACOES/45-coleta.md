@@ -444,3 +444,89 @@ mudar o diálogo, esta volta não aprende ofício. O motivo exato: o tipo `Actio
 - **Nível máximo de ofício**: a referência usa 100. A comunidade cita 200 (versão mais nova). Seguimos 100.
 - **Duração da colheita**: a comunidade cita 3 segundos; a tabela de §9 e a referência seguem outra conta (§12.8).
 - **Aprender o ofício**: §13.6.
+
+## 14. Volta fish2: pesca pelo `GA500` (mesmo caminho da coleta)
+
+**Por que.** A pesca usa a mesma ação de objeto da coleta (`GA500`, §12.4). Antes só a coleta comum passava por ele.
+As regras puras da pesca (§11) já existem em `jobs.rs`; esta volta as liga ao caminho da coleta.
+
+**Ordem de um `GA500` de pesca.** A mesma da coleta (§12.4), com estas diferenças:
+1. A perícia é de pesca (`fish` ou `fish-sure`, da tabela de perícias). O ofício precisa estar aprendido (nível acima
+   de 0) e chegar ao mínimo da perícia (§7).
+2. A vara: a arma na mão precisa estar na lista de varas da própria perícia. A perícia do pichon aceita só a vara
+   dela (o dado traz uma vara só). A lista de varas vem da tabela; sem lista própria, vale a ferramenta do ofício.
+3. Objeto pronto: como na coleta. Se não estiver pronto, nada é enviado.
+4. Sorteio de sucesso, no início da ação. A chance vem do nível do ofício e da hora (§11). A semente é a do instante de
+   início, do personagem e de um sal próprio da pesca.
+5. Duração: a cheia da pesca (16 s menos 100 ms por nível acima do mínimo) se falhar; a metade se acertar.
+6. O objeto vai a bloqueado e o pacote da ação sai com a célula e a duração, como em §12.4.
+
+**Fim da ação.**
+- Acerto: um item sorteado com a mesma chance entre a lista de itens da perícia; quantidade pela regra da coleta
+  (1 a `2 + diferença / 5`, com o nível do fim); XP fixo da perícia. Os pacotes são os de §13.1 e §13.2.
+- Falha: nada vai à bolsa, nada de XP. O objeto passa pelas mesmas duas mudanças de §12.5 (em uso, depois não pronto) e
+  reaparece no tempo da perícia (§12.6).
+
+**Hora.** A chance de pesca depende da hora do relógio do servidor. Esta volta usa a hora em UTC, obtida do relógio
+em milissegundos do servidor (§14, pendência 1).
+
+**Mensagem de falha.** A referência não envia mensagem quando a pesca falha, nem quando o objeto não está pronto ou a
+ferramenta está errada (os avisos ali são comentários de "a fazer"). Um guia da comunidade sobre a pesca também não
+descreve mensagem de falha. Por isso a falha não manda nada além da ação. Confirmar no jogo oficial.
+
+**Pendências desta volta**
+1. **Fuso da hora**: a referência lê a hora do computador onde o servidor roda (fuso local). Esta volta usa UTC. Falta
+   confirmar qual fuso o jogo oficial usava.
+2. **Peixe raro (10%)**: a referência declara a constante, mas não a usa (anotada como "a fazer"). Não portado.
+3. **Chances de 40% e de 66,6%**: a referência marca como "a achar a chance oficial". Os valores ficam como estão (§11).
+4. **Distância da vara**: continua pendente (§11, pendência 4).
+5. **Mensagem de falha**: a referência não manda; confirmar no jogo oficial (acima).
+6. **Duração**: a referência tem duas contas. A tabela de habilidades (§15) dá 12 s menos 100 ms por nível do personagem;
+   a regra de execução da pesca dá 16 s menos 100 ms por nível acima do mínimo. Seguimos a de execução (§13.7).
+
+## 15. Volta fish2: pacotes das habilidades de ofício (`JS`) e das opções (`JO`)
+
+**O que o jogo manda.** Três pacotes do ofício:
+- `JS`: as habilidades de cada ofício, com o nível atual. Cada entrada tem a habilidade, a quantidade mínima e máxima
+  (ou o número de vagas e 0, na criação), o tempo (ou a chance de acerto, na criação). No formato do jogo: `JS` seguido
+  de `|ofício;habilidade~a~b~0~d,...`.
+- `JX`: nível e XP de cada ofício (§13.2).
+- `JO`: opções e vagas públicas de um ofício, na posição (vaga) dele: `JO<vaga>|<opções>|<vagas>`.
+
+**Quando o jogo manda, pela referência.**
+- Ao entrar no jogo: `JS` com todos os ofícios que o personagem tem, depois `JX` e `JO` de cada um.
+- Ao subir de nível: `JS` só do ofício que subiu, depois `JN` (o aviso de nível), depois `STATS` e `Ow`, depois `JO` do
+  ofício. A ordem do XP (§13.2) continua com o `JX` no fim.
+
+**Lista de habilidades por nível (a conta do jogo).** Para cada ofício, a lista que o jogo monta depende do nível:
+- Colheita (lenhador, mineiro, alquimista, camponês): cada habilidade aparece a partir de um nível. A quantidade
+  mínima é 1, ou 6 no nível 100 (o jogo soma 5 ao mínimo no topo). A quantidade máxima é uma constante da habilidade
+  mais `nível / 5`. O tempo é 12 000 ms menos 100 por nível (no nível do personagem, não acima do mínimo).
+- Pesca: as habilidades aparecem em níveis fixos (ver §11). A quantidade é 0 a 1, e o pichon 1 a 1. O tempo é o mesmo
+  da colheita.
+- Criação (as perícias de "criar" do ofício, como a de esvaziar o peixe no pescador): vagas = 2 até o nível 9; depois
+  `nível / 20 + 3`; no nível 100, 9. A chance é 50 até o nível 9; depois `54 + (nível / 10 - 1) * 5`; no nível 100, 99.
+- Camponês tem uma perícia de "egrenar" com 1 vaga e chance de 100, sempre.
+
+**Ofícios cobertos.** Esta volta porta a lista de cinco ofícios: lenhador (2), mineiro (24), alquimista (26),
+camponês (28) e pescador (36). Ofício fora dessa lista não entra no `JS`, mas entra no `JX` e no `JO` (ver pendências).
+
+**Vaga do ofício (`JO`).** A referência põe cada ofício numa vaga. Para ofícios comuns a vaga é a menor livre entre
+0, 1 e 2. Para ofícios de magia (identificadores 43 a 50 e 62 a 64) é a menor livre entre 3, 4 e 5. A vaga é dada
+quando o ofício é aprendido e não muda depois.
+
+**Opções.** Esta volta manda `JO` com opções 0 e vagas públicas 0 (o padrão da referência). O jogo guarda essas opções
+por ofício e o cliente pode mudá-las (a referência responde a uma mudança de opção com `JO`). Não portado: sem
+persistência de opções.
+
+**Pendências desta volta**
+1. **Ofícios fora da lista**: o `JS` não traz os ofícios que ainda não têm lista portada (fabricação de ofícios de
+   armas, de ferramentas e outros). Eles aparecem no `JX` e no `JO`. Porta-se a lista deles em outra volta.
+2. **Nível que a lista mostra e o nível que a tabela de coleta exige**: a lista da referência começa algumas perícias
+   em outro nível do que a tabela do dado de scripts (§9). Exemplo: a perícia 55 do mineiro começa no nível 50 na
+   lista e no 40 na tabela. A execução segue a tabela (§12.4); o `JS` segue a lista. Divergência entre dados do jogo;
+   confirmar no jogo oficial.
+3. **Quantidade da colheita**: a lista dá mínimo 1 (6 no nível 100) e máximo pela constante mais `nível / 5`; a execução
+   (§12, §13.1) dá 1 a `2 + diferença / 5`. Seguimos a lista no `JS` e a execução na colheita. Confirmar.
+4. **Opções e vagas públicas**: sem persistência (acima).
+5. **`JX` no login**: a referência manda; esta volta também manda, no mesmo lugar do `JS`.

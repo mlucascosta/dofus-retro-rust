@@ -3,12 +3,15 @@
 //! ones of §12.2 to §12.6. Nothing here reads the clock: the caller gives the instant of each call.
 use crate::inventories::Inventories;
 use crate::items::ItemTable;
-use crate::jobs::{gather_quantity, gather_time_ms, meets_level, respawn_in, tool_matches, GatherTable};
+use crate::jobs::{
+    fish_catch, fish_start, gather_quantity, gather_time_ms, meets_level, respawn_in, tool_matches, GatherSkill,
+    GatherTable, SkillKind,
+};
 use crate::maps::MapIndex;
 use crate::objects::{Event, MapObjects, Phase};
 use crate::presence::Presence;
 use retro_protocol::ids::{CellId, CharacterId};
-use retro_protocol::inventory::{slot, JobProgress};
+use retro_protocol::inventory::{slot, JobProgress, JobSkill, JobSkills};
 use retro_protocol::map::{InteractiveState, ACTION_SKILL_USE};
 use retro_protocol::ServerMessage;
 use std::collections::{BTreeMap, HashMap};
@@ -30,6 +33,27 @@ pub struct JobBook {
 struct Job {
     level: u32,
     xp: u64,
+    /// The place of the job in the character's list (`JO`, spec 45 §15).
+    slot: u32,
+}
+
+/// Whether a job is a magic one (spec 45 §15): its place is among 3, 4 and 5, the others among 0, 1 and 2.
+fn is_mage_job(job: u32) -> bool {
+    (43..51).contains(&job) || (62..65).contains(&job)
+}
+
+/// The lowest free place of a new job of the character: 0 to 2, or 3 to 5 for a magic job. When all are taken (the
+/// game refuses a seventh job, which this book does not check), the first place of the group.
+fn free_slot(known: &BTreeMap<u32, Job>, job: u32) -> u32 {
+    let places = if is_mage_job(job) { 3..6 } else { 0..3 };
+    places.clone().find(|p| known.values().all(|j| j.slot != *p)).unwrap_or(places.start)
+}
+
+/// The progress of a job as the `JX` packet gives it: the floor of its level, its experience and the ceiling.
+fn progress(table: &GatherTable, job: u32, entry: Job) -> JobProgress {
+    let floor = table.job_xp(entry.level).unwrap_or(0);
+    let ceiling = table.job_xp(entry.level + 1).unwrap_or(floor);
+    JobProgress { job, level: entry.level, experience: (floor as i64, entry.xp as i64, ceiling as i64) }
 }
 
 /// What a gain of experience did to a job: the progress to send (`JX`) and whether the level went up (`JN`).
@@ -43,7 +67,12 @@ impl JobBook {
     /// Puts a job the character knows, at `level` with `xp`. Nothing gives a job to a character yet (spec 45 §12.8),
     /// so this is how a job gets there.
     pub fn learn(&mut self, character: i64, job: u32, level: u32, xp: u64) {
-        self.jobs.entry(character).or_default().insert(job, Job { level, xp });
+        let known = self.jobs.entry(character).or_default();
+        let slot = match known.get(&job) {
+            Some(j) => j.slot,
+            None => free_slot(known, job),
+        };
+        known.insert(job, Job { level, xp, slot });
     }
 
     /// The level of a job; 0 for a job the character does not know.
@@ -70,16 +99,33 @@ impl JobBook {
             }
             entry.level += 1;
         }
-        let floor = table.job_xp(entry.level).unwrap_or(0);
-        let ceiling = table.job_xp(entry.level + 1).unwrap_or(floor);
-        Some(Gain {
-            progress: JobProgress {
-                job,
-                level: entry.level,
-                experience: (floor as i64, entry.xp as i64, ceiling as i64),
-            },
-            levelled: entry.level != before,
-        })
+        Some(Gain { progress: progress(table, job, *entry), levelled: entry.level != before })
+    }
+
+    /// The `JO` packet of a job the character knows (spec 45 §15): its place, with no options and no public places
+    /// (the game's defaults; options are not kept, pending). None for a job the character does not know.
+    pub fn options_message(&self, character: i64, job: u32) -> Option<ServerMessage> {
+        let entry = self.jobs.get(&character)?.get(&job).filter(|j| j.level > 0)?;
+        Some(ServerMessage::JobOptions { position: entry.slot, options: 0, slots: 0 })
+    }
+
+    /// The job packets a character gets when it comes into the game (spec 45 §15): the skills (`JS`) of the jobs the
+    /// list covers, the progress (`JX`) of every job, and the options (`JO`) of every job. Empty for a character with
+    /// no job.
+    pub fn login_packets(&self, table: &GatherTable, character: i64) -> Vec<ServerMessage> {
+        let Some(known) = self.jobs.get(&character) else { return Vec::new() };
+        let known: Vec<(u32, Job)> = known.iter().filter(|(_, j)| j.level > 0).map(|(job, j)| (*job, *j)).collect();
+        if known.is_empty() {
+            return Vec::new();
+        }
+        let skills: Vec<JobSkills> = known.iter().filter_map(|(job, j)| job_skill_list(*job, j.level)).collect();
+        let mut out = Vec::new();
+        if !skills.is_empty() {
+            out.push(ServerMessage::JobSkills(skills));
+        }
+        out.push(ServerMessage::JobProgress(known.iter().map(|(job, j)| progress(table, *job, *j)).collect()));
+        out.extend(known.iter().filter_map(|(job, _)| self.options_message(character, *job)));
+        out
     }
 }
 
@@ -88,6 +134,8 @@ impl JobBook {
 pub struct Gathering {
     pub objects: MapObjects,
     pub jobs: JobBook,
+    /// The fishings in progress, by map and cell: whether each one works, decided when it starts (spec 45 §14).
+    fishing: HashMap<(u32, i32), bool>,
 }
 
 /// The read-only tables a gathering uses.
@@ -130,12 +178,18 @@ fn seed(at: u64, character: i64, salt: u64) -> u64 {
 
 const QUANTITY_SALT: u64 = 0x51;
 const RESPAWN_SALT: u64 = 0xA7;
+/// The salts of the fishing draws: whether it works (at the start), and which item it gives (at the end).
+const FISH_SALT: u64 = 0xF1;
+const FISH_ITEM_SALT: u64 = 0x1F;
 
-/// Whether the weapon in hand is the tool of the job of the skill (spec 45 §2, step 4). A job without a tool rule, or a
-/// job the tables do not list, is handled by the caller.
-fn tool_ok(env: &Env, who: &Gatherer, job: u32) -> bool {
-    let Some(tool) = env.table.job_tool(job) else { return false };
-    let Some(rule) = tool.rule() else { return true };
+/// Whether the weapon in hand is a tool the skill accepts (spec 45 §2, step 4; spec 45 §14 for the rods). A skill with a
+/// list of rods takes only those; otherwise the tool of its job. A job the tables do not list, with no rods, is refused.
+fn tool_ok(env: &Env, who: &Gatherer, gs: &GatherSkill) -> bool {
+    let job_tool = env.table.job_tool(gs.job);
+    if job_tool.is_none() && gs.rods.is_empty() {
+        return false;
+    }
+    let Some(rule) = gs.tool_rule(job_tool) else { return true };
     let weapon = env.inventories.of(who.owner).into_iter().find(|i| i.position == Some(slot::WEAPON));
     let (kind, id) = match weapon {
         Some(item) => (env.items.get(item.model).map(|m| m.kind), Some(item.model)),
@@ -144,9 +198,16 @@ fn tool_ok(env: &Env, who: &Gatherer, job: u32) -> bool {
     tool_matches(&rule, kind, id)
 }
 
+/// The hour of the day (0 to 23) of a server clock reading in milliseconds, in UTC (spec 45 §14, pending 1). It is the
+/// hour a fishing uses for its chance.
+pub fn server_hour(clock_ms: u64) -> u32 {
+    ((clock_ms / 3_600_000) % 24) as u32
+}
+
 /// Starts a gathering of the object of `cell` with `skill` (`GA500`). Returns the packets for everyone on the map, in
 /// order: the object goes to locked, then the actor's action. None (nothing is sent) when any check fails: the place
-/// of the skill, the level, the tool, or the object not ready.
+/// of the skill, the level, the tool, or the object not ready. `hour` is the hour of the server clock, which only a
+/// fishing uses (its chance) and a gathering ignores.
 pub fn start(
     g: &mut Gathering,
     env: &Env,
@@ -154,6 +215,7 @@ pub fn start(
     cell: i32,
     skill: u32,
     now: u64,
+    hour: u32,
 ) -> Option<Vec<ServerMessage>> {
     ensure_loaded(g, env.maps, who.map);
     let object = g.objects.get(who.map, cell)?;
@@ -161,10 +223,19 @@ pub fn start(
     let gs = env.table.skill(skill, animation.object)?;
     let (job, min_level) = (gs.job, gs.min_level);
     let level = g.jobs.level(who.character, job);
-    if !meets_level(level, min_level) || !tool_ok(env, who, job) || object.phase != Phase::Ready {
+    if !meets_level(level, min_level) || !tool_ok(env, who, gs) || object.phase != Phase::Ready {
         return None;
     }
-    let duration = gather_time_ms(level, min_level)?;
+    let (duration, works) = match gs.kind {
+        SkillKind::Gather => (gather_time_ms(level, min_level)?, None),
+        kind => {
+            let attempt = fish_start(kind, level, min_level, hour, seed(now, who.character, FISH_SALT))?;
+            (attempt.duration_ms, Some(attempt.success))
+        }
+    };
+    if let Some(works) = works {
+        g.fishing.insert((who.map, cell), works);
+    }
     g.objects.set_phase(who.map, cell, Phase::Locked);
     g.objects.timers.schedule(
         now + duration,
@@ -269,17 +340,32 @@ fn harvest(
         return;
     };
     let level = g.jobs.level(character, gs.job);
-    if let Some(quantity) = gather_quantity(level, gs.min_level, seed(at, character, QUANTITY_SALT)) {
-        let quantity = quantity as u32;
-        reward(character, owner, gs.item, quantity, inventories, presence, sheet);
-        if gs.xp > 0 {
-            if let Some(gain) = g.jobs.add_xp(table, character, gs.job, gs.xp) {
-                // the level-up packets come before the progress (spec 45 §13.2); the job list (`JS`) is pending
+    // a gathering gives its item at each end; a fishing gives one only when it worked (spec 45 §14)
+    let works = g.fishing.remove(&(map, cell)).unwrap_or(false);
+    let catch = match gs.kind {
+        SkillKind::Gather => {
+            gather_quantity(level, gs.min_level, seed(at, character, QUANTITY_SALT)).map(|q| (gs.item, q, gs.xp))
+        }
+        _ => fish_catch(gs, level, works, seed(at, character, FISH_ITEM_SALT), seed(at, character, QUANTITY_SALT))
+            .map(|c| (c.item, c.quantity, c.xp)),
+    };
+    if let Some((item, quantity, xp)) = catch {
+        reward(character, owner, item, quantity as u32, inventories, presence, sheet);
+        if xp > 0 {
+            if let Some(gain) = g.jobs.add_xp(table, character, gs.job, xp) {
+                // the order of the game (spec 45 §13.2, §15): the job skills, the level, the sheet, the options, then
+                // the progress
                 if gain.levelled {
+                    if let Some(skills) = job_skills_message(gs.job, gain.progress.level) {
+                        presence.send_to_player(CharacterId(character), skills);
+                    }
                     let up = ServerMessage::JobLevelUp { job: gs.job, level: gain.progress.level };
                     presence.send_to_player(CharacterId(character), up);
                     for message in sheet(character, true, inventories) {
                         presence.send_to_player(CharacterId(character), message);
+                    }
+                    if let Some(options) = g.jobs.options_message(character, gs.job) {
+                        presence.send_to_player(CharacterId(character), options);
                     }
                 }
                 presence.send_to_player(CharacterId(character), ServerMessage::JobProgress(vec![gain.progress]));
@@ -324,6 +410,170 @@ fn reward(
     for message in sent {
         presence.send_to_player(CharacterId(character), message);
     }
+}
+
+/// How an entry of a job's list gives its numbers (spec 45 §15).
+#[derive(Clone, Copy)]
+enum Rule {
+    /// A gathering: the quantity goes from the minimum (1, or 6 at the top level) to the constant plus `level / 5`.
+    Gather(i64),
+    /// A fishing: a fixed quantity range.
+    Fish(i64, i64),
+    /// A crafting: the places and the chance follow the level.
+    Craft,
+    /// A crafting with a fixed place count and chance.
+    CraftFixed(i64, i64),
+}
+
+/// One entry of the list of a job: the skill, the level it appears above (0: from the first level), and its rule.
+#[derive(Clone, Copy)]
+struct Listed {
+    skill: u32,
+    above: u32,
+    rule: Rule,
+}
+
+const fn listed(skill: u32, above: u32, rule: Rule) -> Listed {
+    Listed { skill, above, rule }
+}
+
+use Rule::{Craft, CraftFixed, Fish, Gather};
+
+const WOODCUTTER: &[Listed] = &[
+    listed(158, 99, Gather(-18)),
+    listed(35, 89, Gather(-16)),
+    listed(38, 79, Gather(-14)),
+    listed(155, 79, Gather(-14)),
+    listed(174, 74, Gather(-13)),
+    listed(34, 69, Gather(-12)),
+    listed(41, 59, Gather(-10)),
+    listed(33, 49, Gather(-8)),
+    listed(154, 49, Gather(-8)),
+    listed(37, 39, Gather(-6)),
+    listed(139, 34, Gather(-5)),
+    listed(141, 34, Gather(-5)),
+    listed(10, 29, Gather(-4)),
+    listed(40, 19, Gather(-2)),
+    listed(39, 9, Gather(0)),
+    listed(6, 0, Gather(2)),
+    listed(101, 0, Craft),
+];
+
+const MINER: &[Listed] = &[
+    listed(161, 99, Gather(-18)),
+    listed(30, 79, Gather(-14)),
+    listed(31, 69, Gather(-12)),
+    listed(29, 59, Gather(-10)),
+    listed(55, 49, Gather(-8)),
+    listed(162, 49, Gather(-8)),
+    listed(56, 39, Gather(-6)),
+    listed(28, 29, Gather(-4)),
+    listed(26, 19, Gather(-2)),
+    listed(25, 9, Gather(0)),
+    listed(24, 0, Gather(2)),
+    listed(32, 0, Craft),
+    listed(48, 0, Craft),
+];
+
+const ALCHEMIST: &[Listed] = &[
+    listed(160, 49, Gather(-8)),
+    listed(74, 49, Gather(-8)),
+    listed(73, 39, Gather(-6)),
+    listed(72, 29, Gather(-4)),
+    listed(71, 19, Gather(-2)),
+    listed(69, 9, Gather(0)),
+    listed(68, 0, Gather(2)),
+    listed(23, 0, Craft),
+];
+
+const FARMER: &[Listed] = &[
+    listed(54, 69, Gather(-12)),
+    listed(58, 59, Gather(-10)),
+    listed(159, 49, Gather(-8)),
+    listed(52, 49, Gather(-8)),
+    listed(50, 39, Gather(-6)),
+    listed(46, 29, Gather(-4)),
+    listed(57, 19, Gather(-2)),
+    listed(53, 9, Gather(0)),
+    listed(45, 0, Gather(2)),
+    listed(47, 0, Craft),
+    listed(122, 0, CraftFixed(1, 100)),
+];
+
+const FISHER: &[Listed] = &[
+    listed(131, 74, Fish(0, 1)),
+    listed(127, 69, Fish(0, 1)),
+    listed(130, 49, Fish(0, 1)),
+    listed(126, 39, Fish(0, 1)),
+    listed(129, 19, Fish(0, 1)),
+    listed(125, 9, Fish(0, 1)),
+    listed(140, 0, Fish(0, 1)),
+    listed(136, 0, Fish(1, 1)),
+    listed(124, 0, Fish(0, 1)),
+    listed(128, 0, Fish(0, 1)),
+    listed(133, 0, Craft),
+];
+
+/// The list of a job the packets cover (spec 45 §15): woodcutter, miner, alchemist, farmer and fisher. None for the others.
+fn list_of(job: u32) -> Option<&'static [Listed]> {
+    match job {
+        2 => Some(WOODCUTTER),
+        24 => Some(MINER),
+        26 => Some(ALCHEMIST),
+        28 => Some(FARMER),
+        36 => Some(FISHER),
+        _ => None,
+    }
+}
+
+/// The numbers of one entry at `level`, as the `JS` packet gives them: `[a, b, c, d]`. A gathering or a fishing gives
+/// the least, the most, 0 and the time; a crafting gives the places, 0, 0 and the chance.
+fn params(rule: Rule, level: u32) -> [i64; 4] {
+    let lvl = i64::from(level);
+    let time = 12_000 - 100 * lvl;
+    let bonus = if level == 100 { 5 } else { 0 };
+    match rule {
+        Gather(constant) => [1 + bonus, constant + lvl / 5, 0, time],
+        Fish(least, most) => [least, most, 0, time],
+        Craft => {
+            let places = if level < 10 {
+                2
+            } else if level == 100 {
+                9
+            } else {
+                lvl / 20 + 3
+            };
+            let chance = if level == 100 {
+                99
+            } else if level < 10 {
+                50
+            } else {
+                54 + (lvl / 10 - 1) * 5
+            };
+            [places, 0, 0, chance]
+        }
+        CraftFixed(places, chance) => [places, 0, 0, chance],
+    }
+}
+
+/// The skills of a job at `level` (spec 45 §15), in the order of the list. None for a job the list does not cover, and
+/// for level 0 (a job the character does not know).
+pub fn job_skill_list(job: u32, level: u32) -> Option<JobSkills> {
+    if level == 0 {
+        return None;
+    }
+    let list = list_of(job)?;
+    let skills = list
+        .iter()
+        .filter(|e| level > e.above)
+        .map(|e| JobSkill { skill: e.skill, params: params(e.rule, level) })
+        .collect();
+    Some(JobSkills { job, skills })
+}
+
+/// The `JS` packet of one job at a level after it went up, when the list covers the job.
+fn job_skills_message(job: u32, level: u32) -> Option<ServerMessage> {
+    job_skill_list(job, level).map(|skills| ServerMessage::JobSkills(vec![skills]))
 }
 
 #[cfg(test)]
@@ -377,5 +627,83 @@ mod tests {
         assert!(book.add_xp(&t, 1, 2, 10).is_none());
         book.learn(1, 2, 0, 0);
         assert!(book.add_xp(&t, 1, 2, 10).is_none(), "level 0 is not known");
+    }
+
+    #[test]
+    fn the_hour_of_the_server_clock_is_the_hour_of_the_day() {
+        assert_eq!(server_hour(0), 0);
+        assert_eq!(server_hour(12 * 3_600_000 + 5), 12);
+        assert_eq!(server_hour(25 * 3_600_000), 1, "the day wraps");
+    }
+
+    #[test]
+    fn a_new_job_takes_the_lowest_free_place_of_its_group() {
+        let mut book = JobBook::default();
+        book.learn(1, 2, 1, 0);
+        book.learn(1, 36, 1, 0);
+        assert_eq!(book.options_message(1, 2), Some(ServerMessage::JobOptions { position: 0, options: 0, slots: 0 }));
+        assert_eq!(book.options_message(1, 36), Some(ServerMessage::JobOptions { position: 1, options: 0, slots: 0 }));
+        book.learn(1, 44, 1, 0);
+        assert_eq!(book.options_message(1, 44), Some(ServerMessage::JobOptions { position: 3, options: 0, slots: 0 }));
+        book.learn(1, 36, 5, 9);
+        assert_eq!(book.options_message(1, 36), Some(ServerMessage::JobOptions { position: 1, options: 0, slots: 0 }));
+        assert_eq!(book.options_message(1, 99), None, "a job the character does not know");
+    }
+
+    #[test]
+    fn the_skill_list_of_a_job_follows_the_level_and_its_numbers_are_the_games() {
+        // the woodcutter at level 1: the gathering from the first level, and the crafting of the places and chance
+        let at_one = job_skill_list(2, 1).unwrap();
+        assert_eq!(at_one.job, 2);
+        assert_eq!(
+            at_one.skills,
+            vec![JobSkill { skill: 6, params: [1, 2, 0, 11_900] }, JobSkill { skill: 101, params: [2, 0, 0, 50] },]
+        );
+        // at level 100 the minimum is 6 (the top bonus) and the most is the constant plus 20
+        let top = job_skill_list(2, 100).unwrap();
+        assert_eq!(top.skills[0], JobSkill { skill: 158, params: [6, 2, 0, 2_000] });
+        assert_eq!(top.skills.last(), Some(&JobSkill { skill: 101, params: [9, 0, 0, 99] }));
+        // the miner at level 50: the entries from level 50 down, and the two crafts
+        let miner: Vec<u32> = job_skill_list(24, 50).unwrap().skills.iter().map(|s| s.skill).collect();
+        assert_eq!(miner, vec![55, 162, 56, 28, 26, 25, 24, 32, 48]);
+        assert_eq!(job_skill_list(24, 0), None, "a job the character does not know has no list");
+        assert_eq!(job_skill_list(7, 10), None, "a job the list does not cover");
+    }
+
+    #[test]
+    fn the_fishing_list_gives_0_to_1_and_the_pichon_1_and_a_craft_at_the_end() {
+        let at_thirty = job_skill_list(36, 30).unwrap();
+        let ids: Vec<u32> = at_thirty.skills.iter().map(|s| s.skill).collect();
+        assert_eq!(ids, vec![129, 125, 140, 136, 124, 128, 133], "from level 20 the sea fish, from level 10 the river");
+        assert_eq!(at_thirty.skills[3], JobSkill { skill: 136, params: [1, 1, 0, 9_000] });
+        assert_eq!(at_thirty.skills[0], JobSkill { skill: 129, params: [0, 1, 0, 9_000] });
+        let top = job_skill_list(36, 100).unwrap();
+        assert_eq!(top.skills.len(), 11, "every fish at the top level");
+        assert_eq!(top.skills[0], JobSkill { skill: 131, params: [0, 1, 0, 2_000] });
+        assert_eq!(top.skills[10], JobSkill { skill: 133, params: [9, 0, 0, 99] });
+    }
+
+    #[test]
+    fn the_farmer_has_a_craft_with_one_place_and_a_sure_chance() {
+        let farmer = job_skill_list(28, 1).unwrap();
+        assert_eq!(farmer.skills.last(), Some(&JobSkill { skill: 122, params: [1, 0, 0, 100] }));
+    }
+
+    #[test]
+    fn the_login_packets_are_the_skills_the_progress_and_the_options_of_the_known_jobs() {
+        let t = table();
+        let mut book = JobBook::default();
+        assert!(book.login_packets(&t, 1).is_empty(), "a character with no job gets nothing");
+        book.learn(1, 2, 1, 0);
+        book.learn(1, 36, 30, 0);
+        book.learn(1, 44, 0, 0);
+        let packets = book.login_packets(&t, 1);
+        let [ServerMessage::JobSkills(skills), ServerMessage::JobProgress(progress), ServerMessage::JobOptions { position: 0, .. }, ServerMessage::JobOptions { position: 1, .. }] =
+            &packets[..]
+        else {
+            panic!("the skills, the progress, then the options of each known job (a level-0 job is not known)");
+        };
+        assert_eq!(skills.iter().map(|j| j.job).collect::<Vec<_>>(), vec![2, 36]);
+        assert_eq!(progress.iter().map(|p| p.job).collect::<Vec<_>>(), vec![2, 36]);
     }
 }

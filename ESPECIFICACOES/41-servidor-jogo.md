@@ -944,3 +944,89 @@ Em `crates/game-server/src/session.rs`, com dois clientes sintéticos (dois pers
 
 - o cliente que cai deixa a luta marcada, o outro recebe o `Im1182`, e a luta segue;
 - o personagem que volta recebe os pacotes da luta na ordem da §8, e não recebe o mapa comum.
+
+## 11. Saída do personagem quando a contagem chega a zero (volta 126)
+
+Esta seção fecha o item 1 da §9 (a remoção no zero). Regra do código de referência, sem fonte da comunidade que a confirme
+ou a desminta (duas buscas em francês não acharam nada sobre isso):
+
+1. A contagem desce a cada vez que a vez do lutador começa (§7 item 4). Quando ela chega a zero nessa vez (a vigésima), o
+   jogo não manda o aviso `Im0162` com zero: ele tira o lutador da luta.
+2. O lutador morre: a vida vai a zero, e as invocações dele morrem com ele.
+3. Se a vez era dele, a vez passa, como no abandono da §12 (os monstros jogam, se for o caso).
+4. Se a luta acaba (uma equipe sem lutador vivo), a luta termina na forma da §13.
+5. O personagem sai do jogo: a conta é desligada depois da luta. Ao voltar, ele não entra mais na luta (a reconexão da §8
+   não o acha), e o servidor não o põe mais na luta.
+
+O que o servidor faz nesta volta: `Fight::leave` mata o lutador, passa a vez se era dele, marca-o como saído e tira a
+contagem; `Fight::away_clock` devolve um `AwayTick` com a marca `gone` quando a contagem chegou a zero, e o relógio chama
+`Fight::leave_away` (que usa `leave`) no lugar do passe por tempo. A luta que não acaba continua, e os demais lutadores
+recebem o estado dos lutadores (`GTM`, com o morto), ou a passagem da vez.
+
+Pendências desta seção:
+
+- A morte é mandada só pelo estado dos lutadores (`GTM`), como nas outras mortes: o pacote de ação de morte (`GA` 103) não
+  foi achado na tabela de ações, e não é mandado.
+- O personagem que sai recebe, no fim, a mesma ficha e o mesmo ganho que um lutador vencedor ou perdedor recebe (§4n,
+  §4r): o jogo não foi conferido nesse ponto com um cliente real.
+- Efeitos de perda de luta do jogo (energia gasta, desgaste de arma com a estatística de resistência, mascote e familiar)
+  são aplicados pelo jogo a todo perdedor, inclusive a quem caiu. Não portados: a energia não existe no servidor ainda.
+- O mapa de fim de luta (uma ação de fim de luta do mapa, por exemplo a de certos mapas de masmorra) não é aplicado.
+
+## 12. Abandono por desconexões na mesma luta (volta 126)
+
+Esta seção fecha o item 2 da §9. Regra do código de referência:
+
+1. O jogo conta as desconexões de cada personagem numa luta. Cada marca da §7 soma uma; a reconexão não tira a conta.
+2. Quando o personagem cai de novo e já tem cinco desconexões, o jogo não o marca: ele abandona a luta. A saída é a da §11
+   (ele morre, a vez passa se era dele, a luta acaba se for o caso, e a conta sai do jogo). Não há aviso `Im1182` nem
+   `Im0162` nessa vez.
+3. Assim, a sexta desconexão é a que faz o abandono. O texto que o jogo manda aos lutadores fala em "mais de 5 vezes", o
+   que bate com isso.
+4. O modo heroico do jogo tira essa regra. O servidor não tem modo heroico, então a regra vale sempre.
+
+O que o servidor faz nesta volta: `Fight::disconnect` conta as marcas (`disconnections`), e na sexta chama `Fight::leave`
+numa luta começada. Na colocação a regra não é portada (§12 pendência 1).
+
+Pendências desta seção:
+
+1. Abandono na colocação: o jogo tira o personagem da colocação por outro caminho (com o pacote de saída da colocação, que o
+   servidor ainda não tem). Não portado: na colocação, a sexta desconexão só marca como as outras.
+2. O texto do aviso que o jogo manda aos lutadores no abandono (uma mensagem de conversa, não um código `Im`) não é
+   portado: o texto não foi conferido com um cliente real.
+3. As buscas na comunidade não confirmaram nem desmentiram o número de cinco (ou seis) desconexões. Seguimos o código.
+
+## 13. Fim da luta sem ação de jogador (volta 126)
+
+Esta seção fecha o item 3 da §9. Quando a luta acaba por um passe de desconexão, por um passe do relógio, pelo abandono
+(§12) ou pela saída no zero (§11), o jogo termina a luta do mesmo jeito que ao fim de uma ação de jogador. Cada personagem
+conectado recebe o seu `GE` (o cabeçalho traz o nome de quem recebe, como na §4o), com o ganho, a ficha, os itens, e os
+pacotes de nível e de ficha, e depois o mapa para voltar. O personagem que está fora do jogo não recebe pacote, mas o ganho
+e a posição dele são guardados, como nas outras lutas.
+
+O que o servidor faz nesta volta: a parte de fim da luta de `Session::after_fight` foi tirada para uma função que serve aos
+dois casos (`conclude`). Um fim sem ação de jogador passa por `end_without_action`, que manda o `GE` a cada personagem
+conectado da luta (`Presence::send_to_character`). O relógio de `net.rs` passa a rodar com todas as travas do servidor (a
+mesma ordem de `with_world`), porque o fim precisa de personagens, inventários e mapas.
+
+Pendências desta seção:
+
+1. Colocação: a luta que acaba na colocação não é encerrada por este caminho (o jogo acaba a colocação por outro caminho).
+2. O `GE` com o tipo de perdedor ou vencedor (`getGE(1)` ou `getGE(2)` do código de referência) não é separado: o servidor
+   manda o mesmo formato a todos, como já fazia.
+
+## 14. Testes desta rodada (volta 126)
+
+Em `crates/game-server/src/fight.rs`:
+
+- a saída no zero: o lutador morre, a vez passa se era dele, e a luta segue sem ele (`find_by_hero` não o acha mais);
+- o abandono na sexta desconexão: a quinta ainda marca, a sexta tira o lutador da luta; a contagem da sexta não manda
+  aviso;
+- a contagem chega a zero só na vigésima vez que a vez começa (a décima nona ainda manda `Im0162` com 1).
+
+Em `crates/game-server/src/session.rs`, com clientes sintéticos:
+
+- a contagem de um personagem que cai chega a zero: ele sai da luta, o outro lutador recebe a passagem da vez, a luta segue,
+  e o personagem que volta não entra na luta (recebe o mapa comum);
+- o relógio que acaba a luta manda o `GE` ao personagem conectado;
+- a sexta desconexão que acaba a luta manda o `GE` ao personagem conectado, e a luta sai do registro.

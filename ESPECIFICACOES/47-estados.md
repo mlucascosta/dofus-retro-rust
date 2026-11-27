@@ -355,3 +355,64 @@ mudam por causa dela.
 
 **Pendências desta seção:** as da spec 43 R11 (efeito 202, feitiço 686, espectador, caminho para outros jogadores,
 cliente real).
+
+## 21. Taclagem do monstro que anda (volta TK2)
+
+Regra do jogo: o movimento do monstro passa pela mesma checagem de taclagem do §16 que o movimento do personagem. Não há
+caminho especial para o monstro: quando o caminho dele sai de uma casa com inimigos vivos nas diagonais, o jogo sorteia
+na mesma ordem (`b`, `d`, `f`, `h`), com a mesma chance de `formulas::tackle_chance` e com as mesmas quatro regras de
+quem não é sorteado (o lutador enraizado, o vizinho enraizado ou carregado).
+
+O que sai quando há taclagem é o mesmo do §16: `GA;104`, `GA;129` (o PM do monstro vai a zero) e `GA;102` (a perda de
+PA pela chance). Sem `GA;0` e sem pacote de movimento. O monstro não anda.
+
+Para a IA, o movimento cortado conta como movimento recusado: a rotina que pediu o caminho recebe "não andou". Com isso:
+
+- o PM do monstro fica zero, e as rotinas de movimento dele conferem o PM antes de montar o caminho (como o jogo faz);
+  então, no mesmo turno, uma nova tentativa de andar não sorteia de novo e não manda pacote;
+- a IA segue pela próxima opção do seu turno (o passo conta, a fase não muda pelo corte), como já fazia com o movimento
+  recusado;
+- o movimento que não é cortado segue como antes: um caminho vazio não entra na checagem.
+
+A ordem é a do §16: a taclagem vem antes da validação do caminho, e o PM só é conferido depois dela. As rotinas de
+aproximação e de volta em volta do alvo conferem o PM antes de montar o caminho, e isso fica antes do sorteio, como no
+código de referência.
+
+Sorteio: a semente é a da luta, o número da ação e a constante só da taclagem, como no §16. Cada checagem passa a usar
+também um contador de checagens da luta, para que duas checagens no mesmo número de ação (um monstro que anda duas vezes
+no mesmo turno) não repitam o mesmo sorteio. A primeira checagem da luta usa a mesma conta do §16, então nada muda para
+ela. O contador é só da taclagem; não ocupa número de ação.
+
+O que a comunidade descreve de outro jeito: um devblog de março de 2011, de uma versão do jogo posterior à de referência,
+diz que a taclagem passou a ser determinística (a perda é uma fração calculada de antemão) e que os monstros também são
+afetados pela nova regra. Não há sorteio nesse texto. Seguimos o código de referência, que sorteia (regra do autor). A
+diferença fica como pendência (§23).
+
+Não portado nesta volta:
+
+- o invisível: o texto da comunidade diz que o invisível não tacla; o código de referência não tem essa exceção na
+  checagem do movimento. Fica como pendência; o efeito 150 é de outra volta.
+
+## 22. Teste da troca pelo caminho de lançamento (volta TK2)
+
+O §17 diz que só o primeiro alvo da lista de alvos é trocado. Até aqui esse ponto era coberto só pela troca direta
+(`swap`), sem passar pelo lançamento. Esta volta prova o caminho real: `Fight::cast`, com uma tabela de feitiço
+com o efeito 8 e uma área que pega dois inimigos. O caso: dois inimigos na área, o primeiro na ordem da luta é trocado
+com o lançador e o segundo não se mexe. Nenhum pacote do segundo alvo sai.
+
+Nota: o pedido desta volta citava o "item 8 do §18". O §18 tem sete itens; o teste aqui é o que o §17 descreve e o
+§19 não cobria pelo lançamento.
+
+## 23. Pendências das voltas TK2 (taclagem do monstro e teste da troca)
+
+1. Sorteio da taclagem (também no monstro): o jogo sorteia (código de referência); a comunidade descreve um tacle
+   determinístico (devblog de 2011, versão posterior). Seguimos o código. Confirmar com um cliente real.
+2. Número de ação nos pacotes de taclagem do monstro: no código de referência o pacote leva o número da ação do
+   movimento, que é zero para a IA e um contador para o personagem. Nosso protocolo não tem a forma `GA;0;104`; todos os
+   pacotes de taclagem saem sem número, como no §16. Confirmar com um cliente real.
+3. Invisível e taclagem: a comunidade diz que o invisível não tacla; o código sorteia para qualquer lutador que anda.
+   Não portado (o efeito 150 é de outra volta).
+4. Parada no caminho do monstro ao lado de um inimigo e cortes por armadilha: não portados (mesma pendência do §18.2).
+5. Desafios: o jogo chama os desafios depois de uma taclagem que acontece. Não portado (mesma pendência do §18.5).
+6. Lutador que anda carregado (8) e taclagem: o monstro que anda carregado é sorteado como o personagem, pelo §16
+   (pendência 4 do §18 vale também para ele).
