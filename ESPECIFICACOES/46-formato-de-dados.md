@@ -764,3 +764,76 @@ Feito com o dump real do laboratório (raiz e as atualizações 05 a 09), fora d
 - **Linha de comando (§6.12).** Um comando escreve as cinco tabelas, com saída 0.
 - **Carga no servidor.** O teste de carga (`DOFUS_RETRO_SERVER_DATA_DUMP`) lê feitiços, níveis e monstros com os leitores do
   servidor. Os monstros são lidos sem `grupos-mapas.txt` (P-M1), por isso a parte de grupos fica de fora do teste.
+
+## 6.14 Grupos de monstros dos mapas (volta 1 do imp4)
+
+Fonte: a tabela `maps` do dump, lida depois das atualizações (§6.6). Ela dá, por mapa, o número de grupos (`numgroup`),
+o tamanho mínimo (`minSize`), o tamanho fixo (`fixSize`), o tamanho máximo (`maxSize`) e a lista de candidatos
+(`monsters`, pares `monstro,grau` separados por `|`). A numeração dos graus vem de `monstros.txt` (§6.10): o importador
+guarda, para cada grau escrito, o número de saída que ele recebeu.
+
+**Formato de saída** (o que o leitor do servidor já espera): uma linha por mapa,
+`mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau`. Os quatro números saem como estão no dump.
+
+Regras:
+- **Candidato.** Cada par de `monsters` vira `monstro,grau` com o número de saída do grau (não o do dump). Vazio e
+  espaços são ignorados. Par que não lê como dois números sai com aviso. Par cujo grau não foi escrito em `monstros.txt`
+  (por erro de grau, ou por ser acima de 12) sai com aviso e os outros ficam. A referência também deixa esse par de
+  fora, sem aviso, porque o monstro ou o grau não existe para ela.
+- **Mapa sem candidato.** Se nenhum par sobra, o mapa sai com aviso e sem linha. A referência também não cria grupo
+  nesse caso.
+- **Erro** (impede a escrita deste arquivo, §6.7): a tabela `maps` ou uma das colunas lidas não existe; `id`,
+  `numgroup`, `minSize`, `fixSize` ou `maxSize` que não é número inteiro; `id` repetido; a tabela de monstros tem erro
+  (sem ela não há numeração dos graus, e o relatório diz isso).
+- **Numeração de mapas.** A ordem das linhas é a do `id`, crescente.
+
+**Saída:** `grupos-mapas.txt`, uma linha por mapa com candidato. A tabela entra no `--only` como `groups`; sem `--only`,
+ela é escrita junto com `spells` e `monsters` quando há `--dump`. Ela precisa de `monsters` na mesma execução, para a
+numeração dos graus, mesmo que `monsters` não seja escrita nela.
+
+**Pendências desta volta**
+- **P-M1 (parte fechada).** O arquivo é escrito e o servidor o lê junto com `monstros.txt`. Ficam de fora os grupos
+  de posição fixa, que a tabela `mobgroups_fix` do dump dá (mapa, célula, composição por monstro,grau e nível, e tempo de
+  reaparecimento). O formato acima não tem campo de célula nem de composição fixa; isso pede uma extensão do formato,
+  com o servidor e com esta seção. Pendente como **P-G1**.
+- **P-G2.** Número de grupos zero ou `-1`. A referência não cria grupo quando o número é zero (e também não quando é
+  menor que um). O servidor, hoje, põe um grupo quando o número é menor que um. O importador escreve o número do dump
+  como está, e a decisão fica com o servidor. Divergência do servidor, para uma volta dele.
+- **P-G3.** Tamanho fixo. A referência sorteia o tamanho dos grupos que surgem nos mapas entre `minSize` e `maxSize`,
+  e não usa `fixSize` nesse sorteio. Além disso, o tamanho do grupo só é tomado como dado quando fica entre 1 e 8; fora
+  disso ela sorteia outro. O servidor usa `fixSize` sempre que ele é pelo menos um, até 12. Divergência do servidor,
+  para uma volta dele.
+- **P-G4.** Origem dos dados. A referência lê o número de grupos, o tamanho e a lista de candidatos dos scripts de
+  dados de mapa, não da tabela `maps` do dump. Este importador usa a tabela do
+  dump, que é o dado que o dono tem. Os dois podem diferir; confirmar com o dono do dado qual vale.
+- **P-G6.** Grau do candidato. No dump real, a segunda parte de cada candidato (`monstro,grau`) é a posição do grau
+  na lista do monstro em 19 560 dos 114 373 pares. Nos outros 94 813 o número não existe como grau: o monstro 287, por
+  exemplo, tem graus 1 a 5 e os candidatos dele são 60, 65, 70, 75 e 80, que são os níveis dos graus. A referência
+  também deixa esses pares de fora (o grau é a posição, a partir de 1), então a saída segue a referência. A
+  consequência é grande: 3 124 mapas ficam sem nenhum candidato e não têm linha, de 9 360 mapas do dump. Confirmar com o
+  dono do dado se a coluna guarda nível para esses monstros; se guardar, a conversão muda, e isso se resolve junto com
+  P-G4.
+- **P-G5.** Monstros extras. A referência acrescenta monstros ao grupo por sorteio, com chance por monstro, e esses
+  monstros não estão no dump. Fica de fora.
+
+**Resultado com o dump real (laboratório, fora do repositório).** Com o dump e as atualizações 05 a 09: 1594 mapas com
+linha e 19 560 candidatos escritos. Monstros: 1349 monstros e 6825 graus, como em §6.13. Os 114 373 pares do campo
+`monsters` dão 19 560 candidatos escritos e 94 813 deixados de fora (P-G6). A carga completa de monstros do servidor
+(`monstros.txt` com `grupos-mapas.txt`) passa no teste de carga com a saída real.
+
+## 6.15 Sabedoria do monstro e formas de resistência (volta 2 do imp4)
+
+**P-M4 (fechada).** A regra é a da referência: quando o grau tem resistências em forma de sete valores, a sabedoria do
+grau vale o sexto valor de resistência vezes três, e o valor que vinha da lista de características é trocado. O servidor
+já a aplica no cálculo dos atributos do grau (`FightStats::of_monster_grade`, no crate do servidor), vinda da volta de
+fichas de monstro. O importador continua escrevendo `c1..c5` e `r1..r7` como estão. O teste de
+`crates/game-server/src/monsters.rs` (ficha com características e números, e ficha sem os dois campos) confirma o valor:
+com o sexto valor igual a 6, a sabedoria dá 18, com ou sem característica.
+
+**P-M2 (fica pendente).** Campos de captura, de chefe, de arquimonstro e o tipo do monstro não entram no formato de
+`monstros.txt` (oito ou nove campos) e o servidor não os lê. Escrevê-los pede primeiro uma extensão do formato, com o
+servidor, e esta seção. Sem uso no servidor, não há o que escrever.
+
+**P-M5 (fica pendente).** A forma curta de resistência (uma, duas ou três entradas) não cabe no formato de sete valores
+do servidor, e a referência dá a essas entradas um sentido próprio que o servidor ainda não modela. Os três graus
+do dump que a usam continuam fora, como em §6.10, até o dono do dado confirmar o que eles são.

@@ -1159,3 +1159,65 @@ com o conjurador que o jogo usa.
 **Testes desta volta:** de luta: o ganho com a divisão (personagem = metade), o teto em duas batidas (o segundo
 ganho é cortado), o acúmulo guardado no lutador, a vida com teto no máximo, e os feitiços 213 e 66 que não
 disparam. Testes de 79 e 788 que não mudam o comportamento de 606 continuam verdes.
+
+## R11 — Invisibilidade (efeito 150): buff, oculto e quando o lutador aparece (rodada inv, volta 1)
+
+Esta volta porta o efeito 150 e o que o jogo faz com um lutador oculto. As cargas (efeitos 50 e 51) ficam para a volta 2,
+e a recusa de invisibilidade por carga entra junto com elas.
+
+**O que o jogo faz com o efeito 150 (lançamento).**
+
+1. Com turnos 0 na linha, nada acontece. Com turnos acima de 0, o efeito põe no alvo o buff 150 (valor 0) pelos turnos
+   da linha. O pacote é `GA;150;<lançador>;<alvo>,<turnos-1>`, mandado a todos da luta.
+2. Um alvo que já está oculto é pulado, sem pacote.
+3. Os feitiços 525, 546, 547 e 548 não miram alvo: põem o buff no próprio lançador por 3 turnos, com o pacote
+   `GA;150;<lançador>;<lançador>,2`.
+4. Oculto é o lutador que tem o buff 150. O buff é o próprio estado: o efeito 951 (spec 47) não o tira.
+
+**O que o jogo faz quando o lutador oculto age.** A volta confirma as regras abaixo no código de referência:
+
+- *Lançamento comum (feitiço diferente de 0, o golpe corpo a corpo).* O lançamento sai como sempre (`GA;300`). Depois
+  do lançamento, o jogo mostra a célula do lançador a todos com `Gf<lançador>|<célula>`, e o lutador continua oculto.
+  Nenhum outro efeito de revelação roda aqui.
+- *Golpe corpo a corpo (feitiço 0).* O lutador aparece: o jogo tira o buff e manda `GA;150;<lutador>;<lutador>,0` e a
+  posição real dele (`GIC`). Esse é o único caso em que o próprio lançamento tira o oculto.
+- *Efeitos de dano instantâneo (91 a 100).* Quando um efeito desses, com turnos 0, é aplicado pelo lançador oculto, o
+  jogo tira o buff antes de tratar os alvos, uma vez por efeito aplicado (mesmo sem alvo). Os feitiços 66, 71, 181, 196,
+  200 e 219 não revelam: a rotina de revelação sai logo para eles. Os efeitos com turnos acima de 0 (dano em dobro de
+  tempo) não revelam, porque não são lançados na hora.
+- *Desfazer (132) num alvo oculto.* O alvo é revelado antes do desfazer, com o mesmo pacote de quem aparece por si.
+- *Dano sofrido não revela.* Quem é atingido continua oculto.
+
+**O que o jogo faz quando o buff acaba.** No fim do turno do dono do buff, a contagem normal de buffs corre. Quando o
+buff chega a 0, ou quando quem o pôs morreu, o jogo tira o buff e manda `GA;150;<lançador do buff>;<lutador>,0` com a
+posição real do lutador (`GIC`). Note que aqui o ator do pacote é o lançador do buff, e na revelação do golpe corpo a
+corpo o ator é o próprio lutador.
+
+**O que os outros lutadores veem.**
+
+- A lista de estado da luta (`GTM`) manda célula `-1` para o lutador oculto. O `GM` da entrada não esconde (o jogo
+  também não esconde ali).
+- Caminhada de um lutador oculto: o jogo manda o caminho só para quem anda. Quando é um monstro oculto, nenhum caminho
+  sai (o ganho de MP sai normalmente). Nosso servidor manda o caminho do personagem só na resposta a quem anda; a
+  entrega aos outros jogadores da luta não distingue destinatário e fica como pendência.
+
+**Como fica no servidor.** `Fight::put_invisibility` põe o buff com o `add_buff` que já existe (a conta de turnos é a
+mesma dos outros buffs). `Fight::reveal` tira o buff 150, manda o `GA;150` (ator = o próprio lutador) e o `GIC`. Na
+volta, a revelação entra em quatro pontos: o lançamento (`cast`), o efeito de dano instantâneo (`apply_spell`), o
+desfazer (`unbewitch`) e o fim do buff (`end_turn_buffs`). A lista de estado (`states`) põe célula `None` para o oculto.
+Os alvos dos feitiços 525, 546, 547 e 548 são o próprio lançador (como os 180 e 181).
+
+**Pendências desta volta (seção 43 R11):**
+
+1. Efeito 202 (feitiços 113 e 64, que revelam o alvo oculto): o efeito 202 não está portado. Sem ele, esses feitiços não
+   tiram o oculto.
+2. Feitiço 686 (tira o oculto de um alvo): fica para depois, como na spec 47 §4.
+3. Entrada de espectador numa luta: o jogo manda `GA;150;<lutador>;<lutador>,4` para cada oculto. Não temos espectadores
+   nesta luta; não portado.
+4. Caminho do oculto para os outros jogadores da luta (ver acima): o roteamento da luta não separa destinatários.
+5. Cliente real: o formato `GA;150;<lançador>;...,0` na expiração (o ator é o lançador do buff) e o `GIC` com a célula
+   real no ato de aparecer não foram vistos num cliente de Dofus Retro. As regras são do código de referência.
+6. Pesquisa da comunidade: a busca de descrições de invisibilidade em combate Retro não trouxe a regra (as páginas
+   achadas são de outros jogos ou de estados novos). Seguimos só o código de referência.
+
+**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):** ver a seção 20 da spec 47 e os testes listados lá.

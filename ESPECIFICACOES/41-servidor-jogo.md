@@ -853,3 +853,94 @@ duas contas. Roteiro:
 - Personagens com equipamento e aparência real (S5).
 - Gravação do arquivo de personagens: o lugar (§4c), a criação e a remoção (§3b) já gravam; a gravação ainda não
   é feita com a lista travada (`Shared.characters`), uma conexão por vez; não há mais de um processo gravando.
+
+## 7. Desconexão numa luta
+
+Quando o jogador de um lutador cai no meio da luta, o jogo não tira o lutador da luta. O que o jogo faz (regra do código
+de referência; a pesquisa em fontes da comunidade não trouxe uma regra concreta sobre isso, então não há divergência
+a anotar):
+
+1. A luta segue. O lutador continua no mesmo lugar, com a vida e os buffs que tinha.
+2. Marca: o lutador fica desconectado com 20 turnos de contagem, e a luta recebe o aviso de desconexão (`Im1182`, com o
+   nome do personagem e `~20`). Só o primeiro aviso conta: uma segunda marca sem reconexão não manda aviso de novo.
+3. Se a vez era dele, o turno passa na hora, como se ele tivesse passado.
+4. Nas vezes seguintes, quando a vez dele começa, a contagem desce uma. Se ainda sobra turno, a luta recebe o aviso
+   `Im0162` com o nome e o que falta. A vez dura o tempo de turno do jogo mais 2 segundos (30 s e 2 s por padrão, ou
+   seja, 32 s), e depois passa sozinha, sem ação do lutador.
+5. Quando a contagem chega a zero na vez dele (a vigésima vez que a vez começa, cerca de 10 minutos com o tempo padrão),
+   o jogo tira o lutador da luta: ele morre, a equipe pode perder, e o personagem sai do jogo. Não portado (§9).
+6. Cinco desconexões na mesma luta fazem o lutador abandonar a luta (a saída é a de abandono, com a mensagem `1182`
+   para a luta). No modo heroico essa regra não vale. Não portado (§9).
+7. Se a desconexão acontece na colocação (a luta ainda não começou), o jogo só marca o lutador e avisa; não há vez para
+   passar. Quando a luta começa, a contagem vale como nas vezes acima.
+
+O que o servidor faz nesta rodada:
+
+- Itens 1 a 4 e 7: a marca, o aviso `Im1182` e a passagem da vez (`Fight::disconnect`); o aviso `Im0162` e o tempo de 32 s
+  da vez de um lutador desconectado, com o passe da vez pela luta (`Fight::away_tick`, chamado pelo relógio do servidor
+  a cada segundo). Os demais lutadores recebem os avisos pela ligação que cada um joga (`Presence::send_to_character`).
+- A ligação do personagem que cai é fechada. A luta não é encerrada e o personagem deixa de ouvir a luta
+  (`Presence::close` tira a ligação da luta), mas continua na luta até a reconexão (§8).
+
+## 8. Reconexão numa luta em andamento
+
+Quando o personagem entra de novo no jogo e ainda está numa luta, o jogo não manda o mapa comum. Manda a luta, só para
+ele, nesta ordem (regra do código de referência):
+
+1. O mapa está pronto (`GDK`, aqui `MapComplete`).
+2. O aviso de reconexão para a luta (`Im1184`, com o nome do personagem). Os outros lutadores recebem; ele não.
+3. O estado da luta: `GJK` com o estado 3 (luta ativa), ou com o estado 2 se a luta ainda está na colocação (aí vêm os
+   lugares, `GP`, e as posições, `GIC`).
+4. A ficha do personagem (`Stats`).
+5. Os lutadores (`GM` da luta, aqui `MapActors` com as linhas dos lutadores, com vida, célula e time).
+6. Na luta ativa: o início (`GS`, aqui `FightStarted`), a ordem dos turnos (`GTL`, aqui `TurnOrder`) e a vez de quem
+   joga agora (`GAMETURNSTART`, aqui `TurnStarted`).
+7. Os estados de cada lutador (`GA7;950` com `,1`, pelo helper `Fight::resent_states`, §12 de 47). A ordem é a dos times:
+   primeiro o time 1, depois o time 0.
+8. Os buffs de cada lutador: primeiro os dos personagens (time 0), depois os dos monstros (time 1); dentro de cada time, a
+   ordem dos lutadores e a dos buffs. Para cada buff sai, antes, o `GIE108` do aviso de chatiment (788 com o argumento
+   125), quando ele existe, e depois o `GIE` do buff com os turnos guardados (999 quando o buff dura a luta toda).
+
+A reconexão zera a contagem de desconexão do lutador e o tira da situação de desconectado: a partir daí a vez dele é
+dele de novo. A entrada de um personagem novo numa luta começada continua recusada (regra nossa, §12 de 47); só a
+reconexão é que volta à luta.
+
+O que o servidor faz nesta rodada: `Fight::rejoin` (os pacotes da luta, com `resent_states` e `resent_buffs`) e
+`Session::rejoin` (ligada ao `GI`, sem mandar o mapa comum nem pôr o personagem no mapa). O mapa comum não é mandado,
+porque o jogo também não o manda nesse caso.
+
+## 9. Pendências de desconexão e reconexão
+
+1. Remoção no zero (§7 item 5): o servidor não tira o lutador da luta. Quando a contagem chega a zero, a vez continua
+   passando pelo tempo de 32 s, sem fim. Falta: morte, perda da equipe e a saída do personagem do jogo.
+2. Cinco desconexões (§7 item 6): não portado; pede a saída de abandono, que ainda não existe no servidor sem o fim
+   da luta.
+3. Fim da luta causado por um passe de desconexão ou do relógio: o servidor não distribui o `GE` de fim (ganho, ficha,
+   itens). Hoje o fim distribuído só sai de uma ação de jogador. A luta fica encerrada no registro, sem o `GE`.
+4. Tempo de turno para os lutadores conectados: o servidor não tem tempo de turno para quem joga (o `GT` só vem do
+   jogador). Só o lutador desconectado tem o relógio de 32 s.
+5. Tempo no `GAMETURNSTART` da reconexão: o jogo manda o tempo já passado; o servidor manda o tempo de turno cheio.
+6. Pacote de time do personagem (`ADD_IN_TEAM`, a indicação do time na reconexão): não portado; o formato não está
+   conferido.
+7. Colocação com estados de porte (`GA 950` para os estados de porte, na reconexão durante a colocação): não portado,
+   pelas mesmas dúvidas da §11 de 47.
+8. Buffs 149 e 150 na reconexão (o jogo manda um `GA` com o alvo e o turno): não portados; o servidor ainda não tem
+   esses buffs na reconexão.
+9. Armadilhas e glifos: o servidor não tem nenhum, então a reconexão não manda nada deles.
+10. Desconectado não confirmado com um cliente real: o aviso `Im0162`, o tempo de 32 s e a ordem dos pacotes da reconexão
+    vêm do código de referência. Confirmar com um cliente real.
+
+## 10. Testes desta rodada
+
+Em `crates/game-server/src/fight.rs`:
+
+- a marca de desconexão de quem tem a vez passa a vez, e o aviso `Im1182` vai para a luta;
+- a contagem desce uma a cada vez do lutador desconectado; o aviso `Im0162` sai com o que falta;
+- o passe por relógio só vem depois de 32 s da vez, e não antes;
+- `resent_buffs` manda, por lutador, os buffs dos personagens antes dos monstros, com o `GIE108` antes do `GIE`;
+- `rejoin` numa luta ativa manda o estado 3, a ficha da luta, o início, a ordem, a vez e os estados; limpa a marca.
+
+Em `crates/game-server/src/session.rs`, com dois clientes sintéticos (dois personagens numa luta):
+
+- o cliente que cai deixa a luta marcada, o outro recebe o `Im1182`, e a luta segue;
+- o personagem que volta recebe os pacotes da luta na ordem da §8, e não recebe o mapa comum.

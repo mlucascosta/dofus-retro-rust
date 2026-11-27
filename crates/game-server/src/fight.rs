@@ -36,6 +36,10 @@ pub const PLACEMENT_MS: i64 = 45_000;
 pub const TURN_MS: i64 = 30_000;
 /// Fight kind of a fight against monsters on the game.
 pub const KIND_MONSTERS: i32 = 4;
+/// Turns in the count of a character whose player is away (spec 41 §7).
+const AWAY_TURNS: i32 = 20;
+/// Time of the turn of an away fighter before it passes by itself: the turn time and 2 seconds (spec 41 §7).
+const AWAY_TURN_MS: u64 = TURN_MS as u64 + 2_000;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
 pub const FIRST_MONSTER_ID: i64 = -2000;
 /// The character's sheet for a fight: life now and at most, AP and MP of a turn (see `session`).
@@ -127,6 +131,15 @@ const INVISIBILITY_EFFECT: u32 = 150;
 fn is_hidden(f: &Fighter) -> bool {
     f.buffs.iter().any(|b| b.effect == INVISIBILITY_EFFECT)
 }
+
+/// The spells that put the invisibility buff on their caster, not on a target: 525, 546, 547 and 548 (spec 43 R11).
+const SELF_INVISIBILITY_SPELLS: [u32; 4] = [525, 546, 547, 548];
+
+/// The turns the self-invisibility spells give the caster (spec 43 R11).
+const SELF_INVISIBILITY_TURNS: i32 = 3;
+
+/// The spells that do not reveal a hidden caster when they act (spec 43 R11).
+const NO_REVEAL_SPELLS: [u32; 6] = [66, 71, 181, 196, 200, 219];
 
 /// The spells of a monster in the order the game walks them (spec 44 R10, 5a): the game keeps them in a hash map keyed by
 /// the spell id, so the order is the one of [`hash_bucket_order`] over the ids. The first of equal influences wins.
@@ -323,6 +336,19 @@ pub struct Fight {
     /// that is not on a map (tests). The group comes back on its map when the fight is lost.
     pub map: u32,
     pub group: Option<i64>,
+    /// Characters whose player is away (disconnected) in this fight, with their count and name (spec 41 §7). Such a
+    /// character keeps its place and its turns; empty while every character is connected.
+    pub away: BTreeMap<i64, Away>,
+    /// The away fighter whose turn the clock is counting, and the millisecond it began (spec 41 §7); None otherwise.
+    away_since: Option<(i64, u64)>,
+}
+
+/// A character whose player is away in a fight (spec 41 §7): the turns left in its count, and its name for the
+/// messages about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Away {
+    pub turns: i32,
+    pub name: String,
 }
 
 /// The character as the end of a fight shows it: name, figure, level and its experience bar (`xp_min` where the level
@@ -525,6 +551,11 @@ fn refused() -> Vec<ServerMessage> {
     vec![ServerMessage::ActionRefused]
 }
 
+/// An `Im<code>;<params>` message of the fight (the game's information line about the fight).
+fn info(code: &str, params: String) -> ServerMessage {
+    ServerMessage::Info { code: code.to_owned(), params: Some(params) }
+}
+
 /// The rooted state (spec 47 §10): a rooted fighter is not pushed nor pulled.
 const ROOTED_STATE: i64 = 6;
 
@@ -702,6 +733,8 @@ impl Fight {
             ready: Vec::new(),
             map: 0,
             group: None,
+            away: BTreeMap::new(),
+            away_since: None,
         })
     }
 
@@ -784,7 +817,7 @@ impl Fight {
                             life: f.life,
                             ap: f.ap,
                             mp: f.mp,
-                            cell: Some(CellId(f.cell as u16)),
+                            cell: (!is_hidden(f)).then_some(CellId(f.cell as u16)),
                             max_life: f.max_life,
                         }
                     }
@@ -806,6 +839,116 @@ impl Fight {
             }
         }
         out
+    }
+
+    /// The buffs of the fighters for a character that comes back into the fight (spec 41 §8): the characters' first, then
+    /// the monsters', each fighter's buffs in their order. A buff whose line the game sends again (788 with 125) is
+    /// preceded by its `GIE108`, as at its application. A buff that lasts the whole fight is announced with 999 turns.
+    pub fn resent_buffs(&self) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        for team in [0u8, 1] {
+            for f in self.fighters.iter().filter(|f| f.team == team) {
+                for b in &f.buffs {
+                    if b.effect == REDUCTION_BUFF {
+                        continue;
+                    }
+                    let line = b.on_hit.as_ref().or(b.over_time.as_ref());
+                    if let Some(e) = line {
+                        out.extend(gie_side_packet(b, f.id, b.spell, e).map(ServerMessage::FightBuff));
+                    }
+                    out.push(ServerMessage::FightBuff(BuffPacket {
+                        effect: b.effect as i32,
+                        target: f.id,
+                        fields: gie_fields(b, b.spell, line).to_vec(),
+                        duration: if b.turns < 0 { 999 } else { i64::from(b.turns) },
+                        spell: b.spell,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// The packets of a character that comes back into this fight (spec 41 §8), after its map and before its sheet is
+    /// placed by the caller. In the placement: the join, the fighters and the places. In a fight in progress: the join
+    /// (state 3), the fighters, the start, the order of the turns, the turn of the fighter who plays, the states and the
+    /// buffs. The character is no longer away: its count is taken off.
+    pub fn rejoin(&mut self, hero: i64) -> Vec<ServerMessage> {
+        self.away.remove(&hero);
+        if self.away_since.is_some_and(|(id, _)| id == hero) {
+            self.away_since = None;
+        }
+        if !self.started {
+            return vec![self.join(), self.gm_packet(), self.places()];
+        }
+        const ACTIVE: i32 = 3;
+        let mut out = vec![
+            ServerMessage::FightJoined(FightJoin {
+                state: ACTIVE,
+                cancel_button: false,
+                duel: false,
+                spectator: false,
+                time_ms: 0,
+                kind: KIND_MONSTERS,
+            }),
+            self.gm_packet(),
+            ServerMessage::FightStarted,
+            ServerMessage::TurnOrder(self.order.clone()),
+        ];
+        if let Some(&id) = self.order.get(self.current) {
+            out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
+        }
+        out.extend(self.resent_states());
+        out.extend(self.resent_buffs());
+        out
+    }
+
+    /// The player of the character `hero` is away (spec 41 §7): the character stays in the fight with its count at 20
+    /// turns, and the others hear `Im1182` with its name and the count. When it is its turn, the turn passes at once, as
+    /// the game does. Nothing for a character outside the fight, one already away, or a finished fight.
+    pub fn disconnect(&mut self, hero: i64, name: &str, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        if self.outcome().is_some() || !self.heroes.contains(&hero) || self.away.contains_key(&hero) {
+            return Vec::new();
+        }
+        self.away.insert(hero, Away { turns: AWAY_TURNS, name: name.to_owned() });
+        let mut out = vec![info("1182", format!("{name}~{AWAY_TURNS}"))];
+        out.extend(self.pass(hero, grid, table));
+        out
+    }
+
+    /// The clock of the fight at `now_ms` (spec 41 §7). The turn of an away fighter that the clock sees start counts one
+    /// off, and `Im0162` tells what is left (none at 0: the removal of the count is not ported, spec 41 §9). Its turn
+    /// passes by itself once `AWAY_TURN_MS` has gone by: the second element is then true, and the caller calls
+    /// [`Fight::pass_away`].
+    pub fn away_clock(&mut self, now_ms: u64) -> (Vec<ServerMessage>, bool) {
+        let live = self.started && self.outcome().is_none();
+        let away_turn =
+            if live { self.order.get(self.current).copied().filter(|id| self.away.contains_key(id)) } else { None };
+        let Some(id) = away_turn else {
+            self.away_since = None;
+            return (Vec::new(), false);
+        };
+        if let Some((since_id, since)) = self.away_since {
+            if since_id == id {
+                return (Vec::new(), now_ms.saturating_sub(since) >= AWAY_TURN_MS);
+            }
+        }
+        self.away_since = Some((id, now_ms));
+        let Some(away) = self.away.get_mut(&id) else {
+            return (Vec::new(), false);
+        };
+        away.turns = (away.turns - 1).max(0);
+        let message = (away.turns > 0).then(|| info("0162", format!("{}~{}", away.name, away.turns)));
+        (message.into_iter().collect(), false)
+    }
+
+    /// Passes the turn of the away fighter whose time is up (see [`Fight::away_clock`]), and plays the turns after it.
+    pub fn pass_away(&mut self, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        let Some(id) = self.order.get(self.current).copied() else {
+            return Vec::new();
+        };
+        self.away_since = None;
+        self.pass(id, grid, table)
     }
 
     /// `Gp<cell>`: the character moves to a free cell of its team during the placement. Anything else is ignored (None).
@@ -1549,7 +1692,8 @@ impl Fight {
         } else {
             &spell_level
         };
-        let effect_messages = self.apply_spell(grid, me, cell, spell, shown, seed, n);
+        let mut effect_messages = self.cast_reveal(me, spell, n);
+        effect_messages.extend(self.apply_spell(grid, me, cell, spell, shown, seed, n));
         let cast = |critical: bool| FightAction::SpellCast {
             caster: me,
             spell,
@@ -1595,11 +1739,16 @@ impl Fight {
                 continue;
             }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
-            let mut targets = if e.id == 180 || e.id == 181 || e.id == spells::TELEPORT_EFFECT {
+            let self_buff = e.id == INVISIBILITY_EFFECT && SELF_INVISIBILITY_SPELLS.contains(&spell);
+            let mut targets = if e.id == 180 || e.id == 181 || e.id == spells::TELEPORT_EFFECT || self_buff {
                 vec![caster]
             } else {
                 self.effect_targets(grid, caster, cell, level.zone(num), level.target(num))
             };
+            // an instant damage effect of a hidden caster shows it, before any target is hit (spec 43 R11)
+            if (91..=100).contains(&e.id) && e.turns <= 0 {
+                out.extend(self.reveal(caster, spell, n));
+            }
             // the swap trades with the first target only (spec 47 §17)
             if e.id == SWAP_EFFECT {
                 targets.truncate(1);
@@ -1651,6 +1800,7 @@ impl Fight {
             id if e.turns > 0 && OVER_TIME_EFFECTS.contains(&id) => self.put_over_time(caster, target, e, roll, spell),
             181 => self.summon_effect(caster, e, cell, seed),
             950 => self.put_state(caster, target, e, roll, spell, n),
+            INVISIBILITY_EFFECT => self.put_invisibility(caster, target, e, spell, n),
             951 => self.take_state(caster, target, e, n),
             // the clone of a character (spec 43 R7-J2, R8-O3): `clone_hero` makes it, then its two messages go out
             180 => match self.clone_hero(caster, cell) {
@@ -1685,7 +1835,12 @@ impl Fight {
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
             spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
-            spells::UNBEWITCH => self.unbewitch(caster, target, n),
+            // a hidden target shows itself before the unbewitch (spec 43 R11)
+            spells::UNBEWITCH => {
+                let mut out = self.reveal(target, spell, n);
+                out.extend(self.unbewitch(caster, target, n));
+                out
+            }
             spells::AP_STEAL => self.steal_points(caster, target, roll, seed, n, false, e.turns, spell),
             spells::MP_STEAL => self.steal_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::HEAL_EFFECT => {
@@ -1695,6 +1850,53 @@ impl Fight {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// What a cast shows of a hidden caster (spec 43 R11): a spell 0 (the melee blow) reveals it; any other spell shows
+    /// the caster's cell to everyone (`Gf`) and the caster stays hidden. Empty for a caster that is not hidden.
+    fn cast_reveal(&mut self, caster: i64, spell: u32, n: u32) -> Vec<ServerMessage> {
+        if !self.fighters.iter().any(|f| f.id == caster && is_hidden(f)) {
+            return Vec::new();
+        }
+        if spell == 0 {
+            return self.reveal(caster, spell, n);
+        }
+        vec![ServerMessage::FighterPointed { fighter: caster, cell: self.cell_of(caster) as u16 }]
+    }
+
+    /// Takes the invisibility buff off `id` when `spell` reveals it (spec 43 R11): the fighter's own `GA;150` (actor and
+    /// target itself, 0 turns) and its real cell to everyone (`GIC`). Empty when it is not hidden or the spell does not
+    /// reveal (see [`NO_REVEAL_SPELLS`]).
+    fn reveal(&mut self, id: i64, spell: u32, n: u32) -> Vec<ServerMessage> {
+        if NO_REVEAL_SPELLS.contains(&spell) || !self.fighters.iter().any(|f| f.id == id && is_hidden(f)) {
+            return Vec::new();
+        }
+        if let Some(f) = self.fighter_mut(id) {
+            f.buffs.retain(|b| b.effect != INVISIBILITY_EFFECT);
+        }
+        vec![
+            game(Some(n), FightAction::Invisibility { actor: id, target: id, turns: 0 }),
+            ServerMessage::FightCells(vec![(id, CellId(self.cell_of(id) as u16))]),
+        ]
+    }
+
+    /// Puts the invisibility buff (effect 150, spec 43 R11) on `target`, with the line's turns and value 0. A line with 0
+    /// turns does nothing; the self-invisibility spells put it on the caster for three turns; a hidden fighter is
+    /// skipped. The packet is `GA;150` with the turns minus one, to everyone.
+    fn put_invisibility(&mut self, caster: i64, target: i64, e: &Effect, spell: u32, n: u32) -> Vec<ServerMessage> {
+        if e.turns == 0 {
+            return Vec::new();
+        }
+        let (holder, turns) = if SELF_INVISIBILITY_SPELLS.contains(&spell) {
+            (caster, SELF_INVISIBILITY_TURNS)
+        } else {
+            (target, e.turns)
+        };
+        if self.fighters.iter().any(|f| f.id == holder && is_hidden(f)) {
+            return Vec::new();
+        }
+        self.add_buff(holder, caster, INVISIBILITY_EFFECT, 0, turns, spell);
+        vec![game(Some(n), FightAction::Invisibility { actor: caster, target: holder, turns: i64::from(turns) - 1 })]
     }
 
     /// Puts the state that the line names (its third value) on `target` (effect 950, spec 47 §4). The state is kept with
@@ -2500,6 +2702,7 @@ impl Fight {
     /// Returns the packets of the states that the 950 buffs which went took off (spec 47 §5).
     pub fn end_turn_buffs(&mut self, id: i64) -> Vec<ServerMessage> {
         self.count_down_launches(id);
+        let hidden_by = self.fighter_buff_caster(id, INVISIBILITY_EFFECT);
         let mut lapsed = Vec::new();
         for f in &mut self.fighters {
             lapsed.extend(drop_buffs(f, |b| {
@@ -2521,10 +2724,26 @@ impl Fight {
             }));
         }
         // the game names the caster in both fields of this packet, not the fighter who lost the state (spec 47 §5)
-        lapsed
+        let mut out: Vec<ServerMessage> = lapsed
             .into_iter()
             .map(|(state, caster)| game(None, FightAction::State { caster, target: caster, state, on: false }))
-            .collect()
+            .collect();
+        // an invisibility that ends shows the fighter with the caster of the buff as actor (spec 43 R11)
+        if let Some(by) = hidden_by {
+            if !self.fighters.iter().any(|f| f.id == id && is_hidden(f)) {
+                out.push(game(None, FightAction::Invisibility { actor: by, target: id, turns: 0 }));
+                out.push(ServerMessage::FightCells(vec![(id, CellId(self.cell_of(id) as u16))]));
+            }
+        }
+        out
+    }
+
+    /// The caster of the buff `effect` the fighter `id` carries, if it carries one.
+    fn fighter_buff_caster(&self, id: i64, effect: u32) -> Option<i64> {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.buffs.iter().find(|b| b.effect == effect).map(|b| b.caster))
     }
 
     /// The fighters' indexes in the order the game walks its fight list (spec 44 R10, 5b): the monsters' team (team 1)
@@ -3157,7 +3376,8 @@ impl Fight {
         } else {
             l
         };
-        let effect_messages = self.apply_spell(grid, id, cell, spell, shown, seed, n);
+        let mut effect_messages = self.cast_reveal(id, spell, n);
+        effect_messages.extend(self.apply_spell(grid, id, cell, spell, shown, seed, n));
         self.record_monster_cast(id, spell, cell, l.cooldown);
         let cast = |critical: bool| FightAction::SpellCast {
             caster: id,
@@ -3671,12 +3891,16 @@ impl Fight {
         };
         let spent = steps.len() as i64;
         let last = steps[steps.len() - 1];
+        let hidden = self.fighters.iter().any(|f| f.id == id && is_hidden(f));
         if let Some(f) = self.fighter_mut(id) {
             f.cell = last;
             f.mp -= spent;
         }
         let notice = MovePath::read(&format!("a{}{path}", encode_cell(CellId(from as u16)))).unwrap_or_default();
-        out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
+        // a hidden monster's path goes to nobody (spec 43 R11); its MP change still goes out
+        if !hidden {
+            out.push(ServerMessage::Movement { action: n, actor: id, path: notice });
+        }
         out.push(game(None, FightAction::Mp { target: id, delta: -spent }));
         true
     }
@@ -8027,6 +8251,111 @@ mod tests {
         assert_eq!(fight.fighters[0].buffs[0].turns, 1);
     }
 
+    /// Two characters (1 and 2) in a fight that started: the first one plays first.
+    fn started_two() -> (Grid, Fight) {
+        let g = grid();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        assert!(fight.join_hero(2, hero()).is_some());
+        fight.set_ready(1, true);
+        fight.set_ready(2, true);
+        (g, fight)
+    }
+
+    fn info_of(code: &str, params: &str) -> ServerMessage {
+        ServerMessage::Info { code: code.to_owned(), params: Some(params.to_owned()) }
+    }
+
+    #[test]
+    fn a_disconnected_character_whose_turn_it_is_passes_it_and_the_fight_is_told() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        let out = fight.disconnect(1, "Alfa", &g, &table);
+        assert_eq!(out[0], info_of("1182", "Alfa~20"));
+        assert!(out.contains(&ServerMessage::TurnFinished(1)), "{out:?}");
+        assert!(out.contains(&ServerMessage::TurnStarted { id: 2, time_ms: TURN_MS }), "{out:?}");
+        assert_eq!(fight.away.get(&1).map(|a| a.turns), Some(20));
+        // a second mark of the same character says nothing
+        assert!(fight.disconnect(1, "Alfa", &g, &table).is_empty());
+    }
+
+    #[test]
+    fn a_disconnected_character_that_is_not_playing_only_gets_the_message() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        assert_eq!(fight.disconnect(2, "Beta", &g, &table), vec![info_of("1182", "Beta~20")]);
+        assert_eq!(fight.current, 0, "the first character still plays");
+    }
+
+    #[test]
+    fn the_turn_of_an_away_character_counts_down_and_passes_after_the_turn_time_and_two_seconds() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.disconnect(2, "Beta", &g, &table);
+        // the first character passes: the monsters play and the turn comes back to the away one
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.order[fight.current], 2);
+        let t0 = 1_000_000;
+        assert_eq!(fight.away_clock(t0), (vec![info_of("0162", "Beta~19")], false));
+        assert_eq!(fight.away_clock(t0 + 31_999), (Vec::new(), false), "not yet");
+        assert_eq!(fight.away_clock(t0 + 32_000), (Vec::new(), true), "its time is up");
+        let out = fight.pass_away(&g, &table);
+        assert!(out.contains(&ServerMessage::TurnFinished(2)), "{out:?}");
+        assert!(out.contains(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }), "{out:?}");
+        assert_eq!(fight.away_clock(t0 + 40_000), (Vec::new(), false), "the first character plays: nothing is counted");
+    }
+
+    #[test]
+    fn a_character_that_comes_back_takes_its_count_off_and_gets_the_fight_in_order() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.disconnect(2, "Beta", &g, &table);
+        let order = fight.order.clone();
+        let packets = fight.rejoin(2);
+        assert!(!fight.away.contains_key(&2));
+        assert_eq!(
+            packets[0],
+            ServerMessage::FightJoined(FightJoin {
+                state: 3,
+                cancel_button: false,
+                duel: false,
+                spectator: false,
+                time_ms: 0,
+                kind: KIND_MONSTERS,
+            })
+        );
+        assert!(matches!(packets[1], ServerMessage::MapActors(_)), "{packets:?}");
+        assert_eq!(packets[2], ServerMessage::FightStarted);
+        assert_eq!(packets[3], ServerMessage::TurnOrder(order));
+        assert_eq!(packets[4], ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS });
+    }
+
+    #[test]
+    fn a_character_that_comes_back_into_a_placement_gets_the_join_the_fighters_and_the_places() {
+        let g = grid();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        let packets = fight.rejoin(1);
+        assert!(matches!(packets[0], ServerMessage::FightJoined(FightJoin { state: 2, .. })), "{packets:?}");
+        assert!(matches!(packets[1], ServerMessage::MapActors(_)), "{packets:?}");
+        assert!(matches!(packets[2], ServerMessage::FightPlaces(_)), "{packets:?}");
+        assert_eq!(packets.len(), 3);
+    }
+
+    #[test]
+    fn the_buffs_of_the_characters_come_before_the_monsters_and_a_fight_long_buff_is_announced_with_999() {
+        let (_g, mut fight) = started_two();
+        fight.add_buff(FIRST_MONSTER_ID, 1, 126, 5, -1, 900);
+        fight.add_buff(2, 1, 126, 40, 2, 901);
+        let targets: Vec<(i64, i64)> = fight
+            .resent_buffs()
+            .into_iter()
+            .filter_map(|m| match m {
+                ServerMessage::FightBuff(b) => Some((b.target, b.duration)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(targets, vec![(2, 2), (FIRST_MONSTER_ID, 999)]);
+    }
+
     #[test]
     fn the_nearest_friend_that_is_no_summon_is_the_nearest_living_ally() {
         let (g, mut fight) = started();
@@ -8831,6 +9160,226 @@ mod tests {
         // one step on b then one on d: a straight cell of the screen, on none of the four diagonals from `a`
         let off = g.neighbor(g.neighbor(a, 1, true), 3, true);
         assert_eq!(diagonal_steps(&g, a, off), 0, "not on a diagonal");
+    }
+
+    /// Whether `id` carries the invisibility buff (spec 43 R11).
+    fn hidden(fight: &Fight, id: i64) -> bool {
+        fight.fighters.iter().any(|f| f.id == id && is_hidden(f))
+    }
+
+    /// The invisibility packet of `actor` on `target` with `turns` (the wire value), whatever its action number.
+    fn invisible(actor: i64, target: i64, turns: i64) -> ServerMessage {
+        let (kind, fields) = FightAction::Invisibility { actor, target, turns }.write();
+        ServerMessage::GameAction { action: None, kind, fields }
+    }
+
+    /// Whether the message `m` is the invisibility packet of `actor` on `target` with `turns`.
+    fn matches_invisible(m: &ServerMessage, actor: i64, target: i64, turns: i64) -> bool {
+        has_invisible(std::slice::from_ref(m), actor, target, turns)
+    }
+
+    /// Whether `out` holds the invisibility packet of `actor` on `target` with `turns`, with or without the cast number.
+    fn has_invisible(out: &[ServerMessage], actor: i64, target: i64, turns: i64) -> bool {
+        let want = invisible(actor, target, turns);
+        out.iter().any(|m| match (m, &want) {
+            (
+                ServerMessage::GameAction { kind: k1, fields: f1, .. },
+                ServerMessage::GameAction { kind: k2, fields: f2, .. },
+            ) => k1 == k2 && f1 == f2,
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn the_invisibility_puts_its_buff_on_the_target_and_the_packet_carries_the_turns_less_one() {
+        let table = SpellTable::parse("9:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(has_invisible(&out, 1, MONSTER, 1), "{out:?}");
+        assert!(hidden(&fight, MONSTER));
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert!(m.buffs.iter().any(|b| b.effect == 150 && b.value == 0 && b.turns == 2));
+    }
+
+    #[test]
+    fn an_invisibility_on_a_hidden_target_sends_nothing_and_adds_no_buff() {
+        let table = SpellTable::parse("9:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 150, .. })), "{out:?}");
+        let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(m.buffs.iter().filter(|b| b.effect == 150).count(), 1, "one buff only");
+    }
+
+    #[test]
+    fn an_invisibility_line_with_zero_turns_puts_nothing() {
+        let table = SpellTable::parse("9:1:2:1:1:0:150,0,0,0,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 150, .. })), "{out:?}");
+        assert!(!hidden(&fight, MONSTER));
+    }
+
+    #[test]
+    fn the_self_invisibility_spells_hide_the_caster_for_three_turns_without_a_target() {
+        for spell in [525, 546, 547, 548] {
+            let table = SpellTable::parse(&format!("{spell}:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n")).unwrap();
+            let known = [Starting { spell, level: 1, place: 1 }];
+            let (g, mut fight) = started();
+            let c1 = next_to(&g, 200);
+            let out = fight.cast(1, &g, spell, c1, &table, &known);
+            assert!(has_invisible(&out, 1, 1, 2), "spell {spell}: {out:?}");
+            assert!(hidden(&fight, 1), "spell {spell}");
+            let me = fight.fighters.iter().find(|f| f.id == 1).unwrap();
+            // the caster's own buff gets the count's extra turn, as the other buffs of the caster do (spec 43 group 4)
+            assert!(
+                me.buffs.iter().any(|b| b.effect == 150 && b.turns == SELF_INVISIBILITY_TURNS + 1),
+                "spell {spell}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hidden_caster_shows_only_its_cell_to_everyone_with_a_common_spell_and_stays_hidden() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n9:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }, Starting { spell: 9, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(out.contains(&ServerMessage::FighterPointed { fighter: 1, cell: 200 }), "{out:?}");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::FightCells(_))), "no real cell: {out:?}");
+        assert!(hidden(&fight, 1), "still hidden");
+    }
+
+    #[test]
+    fn a_hidden_caster_that_strikes_with_the_melee_blow_shows_itself_with_its_real_cell() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n0:1:2:1:1:0:150,0,0,0,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }, Starting { spell: 0, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        let out = fight.cast(1, &g, 0, next_to(&g, 200), &table, &known);
+        assert!(has_invisible(&out, 1, 1, 0), "{out:?}");
+        assert!(out.contains(&ServerMessage::FightCells(vec![(1, CellId(200))])), "{out:?}");
+        assert!(!hidden(&fight, 1));
+    }
+
+    #[test]
+    fn an_instant_damage_of_a_hidden_caster_shows_it_before_the_hit() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n9:1:2:1:1:0:96,4,4,0,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }, Starting { spell: 9, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        let reveal = out.iter().position(|m| matches_invisible(m, 1, 1, 0)).expect("the reveal");
+        let hit =
+            out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 100, .. })).expect("the damage");
+        assert!(reveal < hit, "{out:?}");
+        assert!(!hidden(&fight, 1));
+    }
+
+    #[test]
+    fn a_damage_spell_that_does_not_reveal_keeps_the_caster_hidden() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n66:1:2:1:1:0:96,4,4,0,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }, Starting { spell: 66, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 66, c1, &table, &known);
+        assert!(!has_invisible(&out, 1, 1, 0), "{out:?}");
+        assert!(hidden(&fight, 1));
+    }
+
+    #[test]
+    fn a_damage_over_time_does_not_show_a_hidden_caster() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n9:1:2:1:1:0:96,4,4,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }, Starting { spell: 9, level: 1, place: 2 }];
+        let (g, mut fight) = started();
+        fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(!has_invisible(&out, 1, 1, 0), "{out:?}");
+        assert!(hidden(&fight, 1));
+    }
+
+    #[test]
+    fn an_unbewitch_shows_a_hidden_target_before_it_acts() {
+        let table = SpellTable::parse("9:1:2:1:1:0:132,0,0,0,0,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.add_buff(MONSTER, 1, 150, 0, 3, 9);
+        let out = fight.cast(1, &g, 9, c1, &table, &known);
+        let reveal = out.iter().position(|m| matches_invisible(m, MONSTER, MONSTER, 0)).expect("the reveal");
+        let unbewitch =
+            out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 132, .. })).expect("the unbewitch");
+        assert!(reveal < unbewitch, "{out:?}");
+        assert!(!hidden(&fight, MONSTER));
+    }
+
+    #[test]
+    fn the_end_of_the_buff_shows_the_fighter_with_the_caster_of_the_buff_as_actor() {
+        let table = SpellTable::parse("9:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 9, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.cast(1, &g, 9, c1, &table, &known);
+        assert!(fight.end_turn_buffs(MONSTER).is_empty(), "still hidden after one turn");
+        assert!(hidden(&fight, MONSTER));
+        let out = fight.end_turn_buffs(MONSTER);
+        assert_eq!(
+            out,
+            vec![
+                game(None, FightAction::Invisibility { actor: 1, target: MONSTER, turns: 0 }),
+                ServerMessage::FightCells(vec![(MONSTER, CellId(c1 as u16))]),
+            ]
+        );
+        assert!(!hidden(&fight, MONSTER));
+    }
+
+    #[test]
+    fn the_fight_list_of_states_shows_no_cell_for_a_hidden_fighter() {
+        let (_, mut fight) = started();
+        fight.add_buff(MONSTER, 1, 150, 0, 3, 9);
+        let ServerMessage::FighterStates(states) = fight.states() else { panic!("the states packet") };
+        let cell_of = |id: i64| {
+            states.iter().find_map(|s| match s {
+                FighterTurnState::Alive { id: i, cell, .. } if *i == id => Some(*cell),
+                _ => None,
+            })
+        };
+        assert_eq!(cell_of(MONSTER), Some(None), "the hidden monster has no cell");
+        assert_eq!(cell_of(1), Some(Some(CellId(200))), "the character has its cell");
+    }
+
+    #[test]
+    fn a_hidden_monster_that_walks_sends_no_path_and_still_loses_its_mp() {
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        fight.add_buff(MONSTER, 1, 150, 0, 3, 9);
+        let mut out = Vec::new();
+        let step = g.neighbor(c1, 1, true);
+        assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, vec![step]));
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::Movement { .. })), "{out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 129, .. })), "{out:?}");
     }
 }
 

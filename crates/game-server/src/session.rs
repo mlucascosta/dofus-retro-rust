@@ -94,6 +94,27 @@ fn visible_groups(world: &World, map: u32) -> Vec<Group> {
         .collect()
 }
 
+/// The clock of the fights, at `now_ms` (spec 41 §7): the turn of a fighter whose player is away counts one off when it
+/// starts, and passes by itself when its time is up. The messages go to the characters of each fight.
+pub fn away_ticks(now_ms: u64, maps: &MapIndex, spells: &Spells, presence: &Presence, fights: &mut Fights) {
+    for id in fights.ids() {
+        let Some(fight) = fights.get_mut(id) else {
+            continue;
+        };
+        let (mut messages, due) = fight.away_clock(now_ms);
+        if due {
+            if let Some(grid) = maps.grid(fight.map) {
+                messages.extend(fight.pass_away(&grid, &spells.table));
+            }
+        }
+        for &hero in &fight.heroes {
+            for message in &messages {
+                presence.send_to_character(hero, message.clone());
+            }
+        }
+    }
+}
+
 /// Groups whose respawn time came (by `now`): they come back in their next composition, and the players on their map
 /// are told (`GM|+`). Returns them (map, group id). Called by the server's clock.
 pub fn respawn_groups(
@@ -483,6 +504,14 @@ impl Session {
         let Some(c) = world.characters.get(id) else {
             return Reply::default();
         };
+        let name = c.name.clone();
+        let stats = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories)));
+        if let Some(reply) = self.rejoin(id, &name, stats, world) {
+            return reply;
+        }
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
         let actor = Actor::character(
             c.id.0,
             &c.name,
@@ -514,6 +543,49 @@ impl Session {
             messages.insert(messages.len() - 1, ServerMessage::MapObjects(objects));
         }
         Reply { messages, close: false }
+    }
+
+    /// The character of this session comes back into the fight it was in (spec 41 §8): the map is ready, the fight is sent
+    /// to it alone (the sheet after the join, as the game does), and it fights through this connection, not on its map.
+    /// None when the character is in no fight in progress; the map is then sent as usual.
+    fn rejoin(&mut self, id: CharacterId, name: &str, stats: ServerMessage, world: &mut World) -> Option<Reply> {
+        let fight_id = world.fights.find_by_hero(id.0)?;
+        let fight = world.fights.get_mut(fight_id)?;
+        if fight.outcome().is_some() {
+            return None;
+        }
+        let mut packets = fight.rejoin(id.0);
+        let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != id.0).collect();
+        for hero in others {
+            let info = ServerMessage::Info { code: "1184".to_owned(), params: Some(name.to_owned()) };
+            world.presence.send_to_character(hero, info);
+        }
+        if let Some(conn) = self.link {
+            world.presence.leave(conn);
+            world.presence.join_fight(conn, id.0);
+        }
+        self.fight = Some(fight_id);
+        // the join is the first packet of the fight, and the sheet follows it, as in the game
+        packets.insert(1, stats);
+        let mut messages = vec![ServerMessage::MapComplete];
+        messages.extend(packets);
+        Some(Reply { messages, close: false })
+    }
+
+    /// The connection of this session closed: a character in a fight stays in it (spec 41 §7). Its turn passes when it
+    /// is its turn, and the others of the fight hear what happened. Nothing outside a fight.
+    pub fn disconnected(&mut self, world: &mut World) {
+        let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
+            return;
+        };
+        let Some(name) = world.characters.get(me).map(|c| c.name.clone()) else {
+            return;
+        };
+        let Some(fight) = world.fights.get_mut(fight_id) else {
+            return;
+        };
+        let messages = fight.disconnect(me.0, &name, grid, &world.spells.table);
+        self.tell_others(&messages, world);
     }
 
     /// `GA500<cell>;<skill>`: starts a gathering of the object of the cell (spec 45 §12.4). A failed check answers nothing.
@@ -2083,7 +2155,9 @@ mod tests {
         assert!(heard.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(GROUP_ID)])), "{heard:?}");
 
         // a character entering the map later gets no group
-        let mut s3 = log_in(&mut realm, 3);
+        // a second character, not in the fight (the first one comes back into it, spec 41 §8)
+        realm.characters = Characters::parse("conta:Bow:2:0:5:-1:-1:-1\nconta:Belle:2:0:5:-1:-1:-1\n").unwrap();
+        let mut s3 = log_in_as(&mut realm, 3, 2);
         let entered = realm.handle(&mut s3, "GI").messages;
         let [ServerMessage::MapActors(changes), ..] = &entered[..] else { panic!("{entered:?}") };
         assert!(!changes.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(GROUP_ID))));
@@ -2254,6 +2328,89 @@ mod tests {
         assert!(realm.place_of(1).is_some() && realm.place_of(2).is_some(), "both go back to the map");
         assert!(s2.fight.is_none(), "the second session leaves the fight");
         assert!(realm.fights.get(id).is_none());
+    }
+
+    fn info(code: &str, params: &str) -> ServerMessage {
+        ServerMessage::Info { code: code.to_owned(), params: Some(params.to_owned()) }
+    }
+
+    /// The connection of `s` closes, as the server does when its socket ends (spec 41 §7).
+    fn disconnect(realm: &mut Realm, s: &mut Session) {
+        let mut world = World {
+            characters: &mut realm.characters,
+            maps: &realm.maps,
+            npcs: &realm.npcs,
+            monsters: &realm.monsters,
+            now: realm.now,
+            dialogs: &realm.dialogs,
+            shops: &realm.shops,
+            spells: &realm.spells,
+            levels: &realm.levels,
+            start: realm.start,
+            places: &realm.places,
+            presence: &mut realm.presence,
+            items: &realm.items,
+            inventories: &mut realm.inventories,
+            fights: &mut realm.fights,
+            gathering: &mut realm.gathering,
+            gather: &realm.gather,
+            clock_ms: realm.clock_ms,
+        };
+        s.disconnected(&mut world);
+    }
+
+    #[test]
+    fn a_character_that_loses_its_connection_stays_in_the_fight_and_comes_back_into_it() {
+        let (mut realm, grid, from, group) = three_heroes();
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, _rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let mut s1 = log_in_as(&mut realm, 1, 1);
+        realm.handle(&mut s1, "GI");
+        let mut s2 = log_in_as(&mut realm, 2, 2);
+        realm.handle(&mut s2, "GI");
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+        realm.handle(&mut s1, "GKK1");
+        realm.handle(&mut s2, "GA903;1");
+        realm.handle(&mut s1, "GR1");
+        realm.handle(&mut s2, "GR1");
+        let id = realm.fights.find_by_hero(1).expect("the fight");
+        rx1.try_iter().count();
+
+        // the second character's connection closes while the first one plays: the fight goes on, and the first hears it
+        disconnect(&mut realm, &mut s2);
+        assert_eq!(realm.fights.find_by_hero(2), Some(id), "it stays in the fight");
+        let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+        assert!(heard.contains(&info("1182", "Belle~20")), "{heard:?}");
+
+        // its turn comes: the first character passes, then the clock counts the away turn and passes it
+        realm.handle(&mut s1, "Gt");
+        let t0 = 10_000_000;
+        away_ticks(t0, &realm.maps, &realm.spells, &realm.presence, &mut realm.fights);
+        assert!(rx1.try_iter().any(|m| m == info("0162", "Belle~19")));
+        away_ticks(t0 + 32_000, &realm.maps, &realm.spells, &realm.presence, &mut realm.fights);
+        assert!(rx1.try_iter().any(|m| m == ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }));
+
+        // it logs in again: the map is ready, then the fight in its order, and no map of its own
+        let (tx3, rx3) = std::sync::mpsc::channel();
+        realm.presence.open(3, tx3);
+        let mut s3 = log_in_as(&mut realm, 3, 2);
+        let back = realm.handle(&mut s3, "GI").messages;
+        let [ServerMessage::MapComplete, ServerMessage::FightJoined(join), ServerMessage::Stats(_), ServerMessage::MapActors(gm), ServerMessage::FightStarted, ServerMessage::TurnOrder(order), ServerMessage::TurnStarted { id: 1, .. }, ..] =
+            &back[..]
+        else {
+            panic!("the fight comes back in order, got {back:?}")
+        };
+        assert_eq!((join.state, join.kind), (3, 4), "a fight in progress");
+        assert_eq!(gm.len(), order.len(), "the fighters' lines: the characters and the monsters");
+        assert_eq!(s3.fight, Some(id), "the session is in the fight");
+        assert!(rx1.try_iter().any(|m| m == info("1184", "Belle")), "the first one hears it comes back");
+        assert!(realm.fights.get(id).unwrap().away.is_empty(), "its count is taken off");
+
+        // its connection hears the fight again: the first character's pass reaches it
+        realm.handle(&mut s1, "Gt");
+        assert!(rx3.try_iter().any(|m| m == ServerMessage::TurnStarted { id: 2, time_ms: 30_000 }));
     }
 
     #[test]

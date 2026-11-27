@@ -12,7 +12,7 @@ use crate::session::{respawn_groups, Places, Session, World};
 use retro_protocol::frame::{server_frame, Flow, FrameReader};
 use retro_protocol::ids::ServerId;
 use retro_protocol::ServerMessage;
-use server_common::SharedTickets;
+use server_common::{SharedTickets, TicketStore};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,6 +122,14 @@ fn gather_tick(shared: &Shared) {
     crate::gather::tick(now_millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
 }
 
+/// Passes the turns of the fighters whose player is away, when their time is up (spec 41 §7). Locks in the order of
+/// `connection`: presence, then the fights.
+fn fight_tick(shared: &Shared) {
+    let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut fights = shared.fights.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::session::away_ticks(now_millis(), &shared.maps, &shared.spells, &presence, &mut fights);
+}
+
 /// Accepts connections forever, one thread each.
 pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
     let clock = shared.clone();
@@ -129,6 +137,7 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
         std::thread::sleep(Duration::from_secs(1));
         respawn_tick(&clock);
         gather_tick(&clock);
+        fight_tick(&clock);
     });
     for stream in listener.incoming().flatten() {
         let shared = shared.clone();
@@ -141,14 +150,47 @@ fn connection(stream: TcpStream, shared: &Shared) {
     let conn: ConnId = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
     let (outbox, inbox) = channel();
     shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).open(conn, outbox);
-    lines(stream, shared, conn, &inbox);
+    let mut session = Session::linked(shared.server, conn);
+    lines(stream, shared, &mut session, &inbox);
+    with_world(shared, |world, _| session.disconnected(world));
     shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).close(conn);
 }
 
-fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<ServerMessage>) {
+/// Runs `f` with the state of the server, locked in the order of `connection`: tickets, characters, presence, bags, fights
+/// and gathering.
+fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -> T) -> T {
+    let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut inventories = shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut fights = shared.fights.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut gathering = shared.gathering.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut world = World {
+        characters: &mut characters,
+        maps: &shared.maps,
+        npcs: &shared.npcs,
+        monsters: &shared.monsters,
+        now: now_secs(),
+        dialogs: &shared.dialogs,
+        shops: &shared.shops,
+        spells: &shared.spells,
+        levels: &shared.levels,
+        start: shared.start,
+        places: &shared.places,
+        presence: &mut presence,
+        items: &shared.items,
+        inventories: &mut inventories,
+        fights: &mut fights,
+        gathering: &mut gathering,
+        gather: &shared.gather,
+        clock_ms: now_millis(),
+    };
+    f(&mut world, &mut tickets)
+}
+
+fn lines(mut stream: TcpStream, shared: &Shared, session: &mut Session, inbox: &Receiver<ServerMessage>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(TICK));
-    let mut session = Session::linked(shared.server, conn);
     if send(&mut stream, &session.greeting()).is_err() {
         return;
     }
@@ -164,36 +206,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                     return;
                 }
                 while let Some(line) = reader.next_message() {
-                    let reply = {
-                        let mut tickets = shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut inventories =
-                            shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut fights = shared.fights.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut gathering = shared.gathering.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut world = World {
-                            characters: &mut characters,
-                            maps: &shared.maps,
-                            npcs: &shared.npcs,
-                            monsters: &shared.monsters,
-                            now: now_secs(),
-                            dialogs: &shared.dialogs,
-                            shops: &shared.shops,
-                            spells: &shared.spells,
-                            levels: &shared.levels,
-                            start: shared.start,
-                            places: &shared.places,
-                            presence: &mut presence,
-                            items: &shared.items,
-                            inventories: &mut inventories,
-                            fights: &mut fights,
-                            gathering: &mut gathering,
-                            gather: &shared.gather,
-                            clock_ms: now_millis(),
-                        };
-                        session.handle(&line, &mut world, &mut tickets)
-                    };
+                    let reply = with_world(shared, |world, tickets| session.handle(&line, world, tickets));
                     for message in &reply.messages {
                         if send(&mut stream, message).is_err() {
                             return;

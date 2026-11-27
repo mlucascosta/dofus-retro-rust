@@ -4,6 +4,7 @@
 pub mod data_dir;
 pub mod experience;
 pub mod gathering;
+pub mod groups;
 pub mod monsters;
 pub mod scripts;
 pub mod spells;

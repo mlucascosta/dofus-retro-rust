@@ -331,3 +331,27 @@ Na troca (efeito 8):
 - a troca 438 só com aliado; a 445 só com inimigo; a 449 e as duas primeiras recusadas no alvo enraizado;
 - alvo com estado 3 ou 8 recusado para qualquer feitiço;
 - os dois pacotes saem na ordem do §17, e as casas trocam.
+
+## 20. Invisibilidade não é estado (rodada inv, volta 1)
+
+A invisibilidade (efeito 150) não entra na tabela de estados. É um buff com turnos, como os outros: o efeito 951 não a tira,
+e o efeito 950 não a põe. Quem é oculto é quem tem o buff 150 (spec 43 R11). O estado 6 e os estados de carga (3 e 8) não
+mudam por causa dela.
+
+**Testes desta volta (em `crates/game-server/src/fight.rs`):**
+
+- o efeito 150 com turnos põe o buff no alvo, e o pacote sai com `turnos-1`; o lutador passa a ser oculto;
+- o efeito 150 num alvo já oculto não manda pacote e não põe segundo buff;
+- o efeito 150 com turnos 0 não põe nada;
+- os feitiços 525, 546, 547 e 548 põem o buff no lançador por 3 turnos, sem alvo, com pacote `,2`;
+- o oculto que lança um feitiço comum recebe `Gf` com a célula dele e continua oculto;
+- o golpe corpo a corpo (feitiço 0) do oculto o revela: pacote `GA;150` com o próprio lutador e `GIC`;
+- o dano instantâneo (91 a 100) do oculto o revela antes do dano; o feitiço 66 não revela;
+- o dano com turnos acima de 0 não revela;
+- o desfazer (132) num alvo oculto o revela;
+- o fim do buff tira o oculto, com `GA;150` do lançador do buff e `GIC`;
+- a lista de estado (`GTM`) manda célula `-1` para o oculto;
+- o monstro oculto que anda não manda caminho (o MP sai).
+
+**Pendências desta seção:** as da spec 43 R11 (efeito 202, feitiço 686, espectador, caminho para outros jogadores,
+cliente real).

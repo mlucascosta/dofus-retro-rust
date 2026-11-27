@@ -5,8 +5,8 @@
 //! written, the other tables still are, and the command exits with code 1 when a table was refused.
 
 use importer::scripts::Script;
-use importer::{data_dir, experience, gathering, monsters, spells, store};
-use std::collections::HashSet;
+use importer::{data_dir, experience, gathering, groups, monsters, spells, store};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
 
 /// Every table the importer knows, and the input each one needs.
-const TABLES: &[&str] = &["spells", "monsters", "experience", "gathering"];
+const TABLES: &[&str] = &["spells", "monsters", "groups", "experience", "gathering"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -25,7 +25,7 @@ struct Options {
 }
 
 fn needs_dump(table: &str) -> bool {
-    matches!(table, "spells" | "monsters")
+    matches!(table, "spells" | "monsters" | "groups")
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -126,11 +126,14 @@ fn spell_levels(feiticos: &str) -> HashSet<(i64, i64)> {
         .collect()
 }
 
+/// Reads the monster table. The files are written only when `write` is set (the groups need the grade numbers either
+/// way), and the converted files are given back for the groups.
 fn monsters_step(
     store: &store::Store,
     converted: &Result<spells::SpellFiles, Vec<String>>,
     out: Option<&Path>,
-) -> Result<(), String> {
+    write: bool,
+) -> Result<monsters::MonsterFiles, String> {
     let Ok(spell_files) = converted else {
         return Err("monsters: the spell table has errors, so the spell pairs cannot be checked".to_string());
     };
@@ -144,6 +147,9 @@ fn monsters_step(
             return Err(format!("monsters: {} error(s), nothing written for monsters", errors.len()));
         }
     };
+    if !write {
+        return Ok(files);
+    }
     for warning in &files.warnings {
         println!("monsters: {warning}");
     }
@@ -158,6 +164,24 @@ fn monsters_step(
             ],
         )?;
         println!("monsters: written to {}", out.display());
+    }
+    Ok(files)
+}
+
+fn groups_step(store: &store::Store, grades: &BTreeMap<(i64, i64), u8>, out: Option<&Path>) -> Result<(), String> {
+    let files = groups::convert(store, grades).map_err(|errors| {
+        for e in &errors {
+            eprintln!("groups: {e}");
+        }
+        format!("groups: {} error(s), nothing written for groups", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("groups: {warning}");
+    }
+    println!("groups: {} maps, {} candidates", files.maps, files.candidates);
+    if let Some(out) = out {
+        write_files(out, &[("grupos-mapas.txt", &files.groups)])?;
+        println!("groups: written to {}", out.display());
     }
     Ok(())
 }
@@ -210,19 +234,37 @@ fn run(options: &Options) -> Result<(), String> {
         }
     };
 
-    if wants("spells") || wants("monsters") {
-        // The monsters check their spell pairs against the spell table, so both tables are read for them.
+    if wants("spells") || wants("monsters") || wants("groups") {
+        // The monsters check their spell pairs against the spell table, so both tables are read for them. The groups
+        // name the grades of the monsters, so the monster table is read for them too.
         let mut names = vec![spells::SPELL_TABLE];
-        if wants("monsters") {
+        if wants("monsters") || wants("groups") {
             names.push(monsters::MONSTER_TABLE);
+        }
+        if wants("groups") {
+            names.push(groups::MAP_TABLE);
         }
         let store = store::load(&options.dumps, &names)?;
         let converted = spells::convert(&store);
         if wants("spells") {
             report(spells_step(&converted, out));
         }
-        if wants("monsters") {
-            report(monsters_step(&store, &converted, out));
+        let monster_files = if wants("monsters") || wants("groups") {
+            match monsters_step(&store, &converted, out, wants("monsters")) {
+                Ok(files) => Some(files),
+                Err(e) => {
+                    report(Err(e));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if wants("groups") {
+            match monster_files {
+                Some(files) => report(groups_step(&store, &files.grade_numbers, out)),
+                None => report(Err("groups: the monster table has errors, so the grades cannot be numbered".into())),
+            }
         }
     }
 
@@ -276,16 +318,17 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters"]);
+        assert_eq!(dumps.only, ["spells", "monsters", "groups"]);
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
-        assert_eq!(both.only, ["spells", "monsters", "experience", "gathering"]);
+        assert_eq!(both.only, ["spells", "monsters", "groups", "experience", "gathering"]);
     }
 
     #[test]
     fn a_table_without_its_input_is_a_usage_error() {
         assert!(parse_args(&args(&["--scripts", "s", "--only", "monsters"])).is_err());
+        assert!(parse_args(&args(&["--scripts", "s", "--only", "groups"])).is_err());
         assert!(parse_args(&args(&["--dump", "d", "--only", "gathering"])).is_err());
         assert!(parse_args(&args(&["--dump", "d", "--only", "drops"])).is_err());
         assert!(parse_args(&args(&[])).is_err());

@@ -4,7 +4,7 @@
 //! A grade is item `n` of each per-grade list of the row. A grade with a missing item is an error. A grade above 12 is
 //! a warning: the server reads grades 1 to 12 only. Any error stops the three files of this table.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::sql::Value;
 use crate::store::{Store, Table};
@@ -24,6 +24,9 @@ pub struct MonsterFiles {
     pub monsters: usize,
     pub grades: usize,
     pub warnings: Vec<String>,
+    /// The number each written grade got in the files, by `(monster, grade)` where the grade is the item number of the
+    /// dump (from 1). The monster groups of the maps name grades this way (spec 46 §6.14).
+    pub grade_numbers: BTreeMap<(i64, i64), u8>,
 }
 
 /// The columns of the monster table that the importer reads, by position in the table.
@@ -181,6 +184,7 @@ fn write_monster(out: &mut MonsterFiles, monster: &Monster, spell_levels: &HashS
                 out.warnings.extend(warnings);
                 written += 1;
                 let number = written;
+                out.grade_numbers.insert((id, index as i64 + 1), number as u8);
                 let [c1, c2, c3] = &monster.colors;
                 let size = 90 + 5 * number as i64;
                 out.templates.push_str(&format!(
@@ -446,6 +450,27 @@ mod tests {
         );
         let files = convert_sql(&sql).expect("converts");
         assert!(files.sheets.ends_with(":10,20,30,40,50:0,0,0,1\n"), "{}", files.sheets);
+    }
+
+    #[test]
+    fn the_grade_numbers_map_each_dump_item_to_the_number_it_has_in_the_files() {
+        // Item 2 is left out (two stats), so dump item 3 is written as grade 2 and dump item 1 keeps grade 1.
+        let sql = format!(
+            "{CREATE}\n{}",
+            row(
+                9012,
+                "2@1;5;5;-9;-9;5;3|3@1;5;5;-9;-9;5;3|4@1;5;5;-9;-9;5;3",
+                "0,0,0,0,0|0,0|0,0,0,0,0",
+                "-1|-1|-1",
+                "100|130|160",
+                "5;2|5;2|5;2",
+                "265|285|305",
+                "0|0|0"
+            )
+        );
+        let files = convert_sql(&sql).expect("converts");
+        let numbers: Vec<((i64, i64), u8)> = files.grade_numbers.iter().map(|(k, v)| (*k, *v)).collect();
+        assert_eq!(numbers, [((9012, 1), 1), ((9012, 3), 2)]);
     }
 
     #[test]

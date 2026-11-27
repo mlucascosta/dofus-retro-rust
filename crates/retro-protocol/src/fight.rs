@@ -83,6 +83,10 @@ pub enum FightAction {
     Armour { caster: i64, target: i64, amount: i64 },
     /// `GA;950;<caster>;<target>,<state>,<1 or 0>`: a state put on the target (1) or taken off it (0), spec 47.
     State { caster: i64, target: i64, state: i64, on: bool },
+    /// `GA;150;<actor>;<target>,<turns>`: the invisibility buff (150) is put on the target for `turns` (the line's turns
+    /// minus one), or taken off with 0 turns. The actor is the caster of a put, the fighter itself when it shows up,
+    /// and the caster of the buff when the buff ends (spec 43 R11).
+    Invisibility { actor: i64, target: i64, turns: i64 },
 }
 
 impl FightAction {
@@ -126,6 +130,11 @@ impl FightAction {
                 amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
             }),
             132 => Some(FightAction::Unbewitch { caster: source, target: parts.first()?.parse().ok()? }),
+            150 => Some(FightAction::Invisibility {
+                actor: source,
+                target: parts.first()?.parse().ok()?,
+                turns: parts.get(1)?.parse().ok()?,
+            }),
             950 => Some(FightAction::State {
                 caster: source,
                 target: parts.first()?.parse().ok()?,
@@ -193,6 +202,9 @@ impl FightAction {
             }
             FightAction::State { caster, target, state, on } => {
                 (950, vec![caster.to_string(), format!("{target},{state},{}", u8::from(*on))])
+            }
+            FightAction::Invisibility { actor, target, turns } => {
+                (150, vec![actor.to_string(), format!("{target},{turns}")])
             }
             FightAction::Armour { caster, target, amount } => {
                 (105, vec![caster.to_string(), format!("{target},{amount}")])
@@ -578,6 +590,18 @@ pub fn read_hero_line(t: &str) -> Result<(char, HeroLine), ProtocolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_invisibility_action_is_written_and_read_back_as_the_game_sends_it() {
+        // `GA;150;<actor>;<target>,<turns>` (spec 43 R11): the put carries the turns minus one
+        let put = FightAction::Invisibility { actor: 1, target: -2000, turns: 1 };
+        let (kind, fields) = put.write();
+        assert_eq!((kind, fields.clone()), (150, vec!["1".to_string(), "-2000,1".to_string()]));
+        assert_eq!(FightAction::read(kind, &fields), Some(put));
+        let shown = FightAction::Invisibility { actor: 7, target: 7, turns: 0 };
+        let (kind, fields) = shown.write();
+        assert_eq!(FightAction::read(kind, &fields), Some(shown));
+    }
 
     #[test]
     fn life_heal_and_ap_actions_round_trip_through_write_and_read() {

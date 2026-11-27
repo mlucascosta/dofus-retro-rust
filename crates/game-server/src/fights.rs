@@ -23,6 +23,11 @@ impl Fights {
         self.last
     }
 
+    /// The ids of the fights in progress (the clock of the fights walks them).
+    pub fn ids(&self) -> Vec<FightId> {
+        self.fights.keys().copied().collect()
+    }
+
     /// The fight `id`, None once it is over (or never was).
     pub fn get(&self, id: FightId) -> Option<&Fight> {
         self.fights.get(&id)
