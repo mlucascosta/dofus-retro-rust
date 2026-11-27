@@ -967,3 +967,52 @@ O alinhamento vale só para o sorteio aleatório.
   sempre é o do grupo, então não há efeito hoje). Sem efeito enquanto só o neutro é sorteado.
 - **P-A3 (pendente).** Valor de alinhamento fora do conjunto que o jogo conhece (por exemplo `0`) não tem regra
   registrada aqui. Ele é guardado e não sorteia em grupo aleatório, porque só `-1` sorteia.
+
+## 6.19 Grupos fixos no mapa e tempo de volta (volta 2 do grp2)
+
+Esta seção fecha **P-G1** (a parte de dados e a de formato). A colocação no mapa está em `41-servidor-jogo.md` §17.
+
+**Fonte do tempo.** Um grupo fixo volta depois de vencido, em outra composição, quando passa o seu tempo de reaparecimento.
+O tempo vem da tabela `mobgroups_fix` do dump, coluna `Timer` (em milissegundos), pelo par (mapa, célula). Os scripts de
+mapa não trazem tempo. Quando o dump não tem linha para o par, o importador usa **30 000 ms**, que é o valor padrão da
+coluna `Timer` no esquema do jogo. Essa é a única fonte de tempo padrão que o jogo traz; ver P-G1c.
+- Tabela `mobgroups_fix` ausente no dump: aviso, e todo grupo fixo sai com 30 000 ms.
+- Coluna `mapid`, `cellid` ou `Timer` ausente, valor que não é número inteiro, ou `Timer` negativo: erro, e
+  `grupos-mapas.txt` não é escrito. A chave é (mapa, célula); a tabela tem a chave primária dela, então não há par repetido.
+
+**Formato.** O sétimo campo de `grupos-mapas.txt` ganha o tempo em cada item, depois da lista de monstros:
+
+`mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau:celula@monstro,grau,grau|monstro,grau!tempo;celula@...`
+
+- `!tempo` é o tempo do grupo em milissegundos, sempre escrito pelo importador.
+- Linha antiga, sem `!tempo`, continua lida: o servidor usa 30 000 ms.
+- Célula `-1` continua querendo dizer casa livre sorteada na colocação. Para ela não há linha em `mobgroups_fix` (o par
+  não existe), então sai com o padrão.
+- As regras de candidato, de grau e de monstro sem grau (§6.16) não mudam.
+
+**Regras que o servidor segue.**
+- **Limite de grupos.** O jogo soma os grupos fixos duas vezes ao conferir o limite do mapa: uma vez na lista de grupos
+  e outra na lista de grupos fixos. Com `F` grupos fixos colocados e `N` o número de grupos do mapa: se `2F` é pelo menos
+  `N`, o mapa não recebe grupo aleatório; senão, recebe `N` grupos aleatórios (até 50, como antes), sem conferir o limite de
+  novo. O total do mapa é o número de aleatórios mais `F`.
+- **Ordem.** O jogo põe os grupos fixos no carregamento, antes dos aleatórios. O servidor os sorteia primeiro, com as
+  células dadas ou sorteadas, e os aleatórios usam as casas que sobram.
+- **Grau de cada monstro.** Cada monstro sai com um dos graus da sua lista, cada um com a mesma chance.
+- **Orientação.** O grupo fixo recebe orientação ímpar (1, 3, 5 ou 7), sorteada; o mapa 11095 usa 3, como no jogo.
+- **Volta.** Vencido um grupo fixo, ele volta depois do tempo em outra composição (os graus são sorteados de novo), como o
+  jogo faz ao respawnar. Um grupo que não ficou com monstro não é colocado e não conta no limite.
+
+**Pendências desta volta**
+- **P-G1 (fechada).** Dados (tempo do dump, padrão de 30 000 ms) e formato (`!tempo`) estão aqui; a colocação e o limite
+  estão em `41-servidor-jogo.md` §17.
+- **P-G1b (pendente).** No jogo, o tempo de um grupo fixo de célula sorteada (`-1`) é procurado pela célula sorteada, que
+  não tem linha em `mobgroups_fix`. Pelo que o código do jogo faz, esse grupo não volta nunca. Aqui ele volta com o padrão
+  de 30 000 ms, porque o dono pediu o padrão do jogo quando o dado não traz o tempo. Confirmar com o dono.
+- **P-G1c (pendente).** O mesmo vale para um grupo de célula dada sem linha em `mobgroups_fix` (o caso dos scripts que não
+  têm par no dump): o jogo não acha tempo e não traz o grupo de volta. Aqui ele volta com 30 000 ms. Confirmar com o dono
+  se o padrão vale, ou se o grupo deve ficar vencido.
+- **P-G7 (pendente, do servidor).** A orientação dos grupos aleatórios hoje sorteia de 0 a 7; o jogo dá só ímpar. Os
+  grupos fixos já seguem o jogo; os aleatórios ficam para volta própria, para não mudar a saída de hoje sem teste.
+- **Casas distintas (regra do servidor, §4i).** O servidor não deixa dois grupos na mesma casa. O jogo não confere isso
+  na colocação; fica como regra nossa até o dono decidir.
+- **Alinhamento e guardas (P-A1, §6.18).** Os grupos de guarda bontariano e brakmariano continuam fora.

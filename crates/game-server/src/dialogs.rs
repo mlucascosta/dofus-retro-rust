@@ -30,7 +30,7 @@ pub enum Action {
     Items { model: u32, quantity: i64 },
     /// Adds kamas; a negative amount takes them.
     Kamas(i64),
-    /// Teleport to a map and cell. Not done yet: the session closes the dialog, as for a complex action.
+    /// Teleport to a map and cell: the dialog ends, then the character changes map (spec 18 §7).
     Teleport { map: u32, cell: i32 },
 }
 

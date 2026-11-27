@@ -176,13 +176,18 @@ fn monsters_step(
     Ok(files)
 }
 
-fn groups_step(scripts: Option<&Path>, grades: &BTreeMap<(i64, i64), u8>, out: Option<&Path>) -> Result<(), String> {
+fn groups_step(
+    scripts: Option<&Path>,
+    grades: &BTreeMap<(i64, i64), u8>,
+    times: &BTreeMap<(i64, i64), i64>,
+    out: Option<&Path>,
+) -> Result<(), String> {
     let dir = scripts.ok_or("the init file of the data scripts is missing")?;
     let (script, warnings) = data_dir::load(dir)?;
     for warning in &warnings {
         println!("scripts: {warning}");
     }
-    let files = groups::convert(&script, grades).map_err(|errors| {
+    let files = groups::convert(&script, grades, times).map_err(|errors| {
         for e in &errors {
             eprintln!("groups: {e}");
         }
@@ -254,8 +259,12 @@ fn run(options: &Options) -> Result<(), String> {
         if wants("monsters") || wants("groups") {
             names.push(monsters::MONSTER_TABLE);
         }
+        if wants("groups") {
+            names.push(groups::FIX_TABLE);
+        }
         let store = store::load(&options.dumps, &names)?;
         let converted = spells::convert(&store);
+        let respawn = groups::respawn_times(store.table(groups::FIX_TABLE));
         if wants("spells") {
             report(spells_step(&converted, out));
         }
@@ -271,9 +280,17 @@ fn run(options: &Options) -> Result<(), String> {
             None
         };
         if wants("groups") {
-            match monster_files {
-                Some(files) => report(groups_step(options.scripts.as_deref(), &files.grade_numbers, out)),
-                None => report(Err("groups: the monster table has errors, so the grades cannot be numbered".into())),
+            match (monster_files, respawn) {
+                (Some(files), Ok((times, notes))) => {
+                    for note in &notes {
+                        println!("groups: {note}");
+                    }
+                    report(groups_step(options.scripts.as_deref(), &files.grade_numbers, &times, out))
+                }
+                (Some(_), Err(e)) => report(Err(e)),
+                (None, _) => {
+                    report(Err("groups: the monster table has errors, so the grades cannot be numbered".into()))
+                }
             }
         }
     }

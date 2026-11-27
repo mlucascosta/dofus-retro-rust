@@ -123,10 +123,14 @@ fn gather_tick(shared: &Shared) {
 }
 
 /// Runs the clock of the fights: the counts of the fighters whose player is away (spec 41 §7), their removal when the count
-/// is at zero (§11), the passes when their time is up, and the end of the fights they finish (§13). Locks in the order of
-/// `connection` (see `with_world`).
+/// is at zero (§11), the turns of the connected fighters and the placement times (§18, §19), the passes when a turn is up,
+/// and the end of the fights they finish (§13). Locks in the order of `connection` (see `with_world`).
 fn fight_tick(shared: &Shared) {
-    with_world(shared, |world, _| crate::session::away_ticks(now_millis(), world));
+    with_world(shared, |world, _| {
+        let now = now_millis();
+        crate::session::away_ticks(now, world);
+        crate::session::connected_ticks(now, world);
+    });
 }
 
 /// Accepts connections forever, one thread each.

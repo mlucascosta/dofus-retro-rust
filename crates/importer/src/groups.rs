@@ -3,12 +3,12 @@
 //! not set; the dump's map table is not read for them. Each grade is the number the monster table gave to it (§6.10).
 //!
 //! A map line is `map:groups:minSize:fixSize:maxSize:monster,grade|monster,grade`, with an optional seventh field for
-//! the fixed groups: `cell@monster,grade,grade|monster,grade;cell@...`. `fixSize` is always `-1`: the scripts give no
-//! fixed size to a random group.
-
-use std::collections::{BTreeMap, HashSet};
-
+//! the fixed groups: `cell@monster,grade,grade|monster,grade!ms;cell@...`, where `ms` is the respawn time of the group
+//! (spec 46 §6.19), taken from the dump's fixed-group table. `fixSize` is always `-1`: the scripts give no fixed size to
+//! a random group.
 use crate::scripts::{Built, Script, Table, Value};
+use crate::store::Table as StoreTable;
+use std::collections::{BTreeMap, HashSet};
 
 /// The call that builds a map in the map scripts.
 pub const MAP_CALL: &str = "MapDef";
@@ -19,6 +19,10 @@ const DEFAULT_MIN_SIZE: i64 = 1;
 const DEFAULT_MAX_SIZE: i64 = 8;
 /// The fixed size written for every random group.
 const NO_FIXED_SIZE: i32 = -1;
+/// The table of the dump that gives the respawn time of a fixed group, by map and cell (spec 46 §6.19).
+pub const FIX_TABLE: &str = "mobgroups_fix";
+/// The respawn time written for a fixed group the dump gives none for: the default of the game's table (30 000 ms).
+pub const DEFAULT_RESPAWN_MS: i64 = 30_000;
 
 /// The groups file, the number of map lines, candidates and fixed groups written, and the warnings found on the way.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -39,9 +43,40 @@ struct MapLines {
     warnings: Vec<String>,
 }
 
+/// The respawn time of each fixed group, by `(map, cell)`.
+pub type RespawnTimes = BTreeMap<(i64, i64), i64>;
+
+/// The respawn times of the fixed groups, by `(map, cell)`, read from the dump's fixed-group table, with the notes for the
+/// report. A dump without the table gives none, with a note: every fixed group then gets the default time.
+pub fn respawn_times(table: Option<&StoreTable>) -> Result<(RespawnTimes, Vec<String>), String> {
+    let Some(table) = table else {
+        let note = format!("no {FIX_TABLE} table in the dump: every fixed group gets {DEFAULT_RESPAWN_MS} ms");
+        return Ok((BTreeMap::new(), vec![note]));
+    };
+    let (map, cell, timer) =
+        (table.column(FIX_TABLE, "mapid")?, table.column(FIX_TABLE, "cellid")?, table.column(FIX_TABLE, "Timer")?);
+    let mut times = BTreeMap::new();
+    for row in &table.rows {
+        let whole = |column: usize, name: &str| {
+            row[column].as_int().ok_or_else(|| format!("{FIX_TABLE} {name} is not a whole number"))
+        };
+        let timer = whole(timer, "Timer")?;
+        if timer < 0 {
+            return Err(format!("{FIX_TABLE} Timer {timer} is negative"));
+        }
+        times.insert((whole(map, "mapid")?, whole(cell, "cellid")?), timer);
+    }
+    Ok((times, Vec::new()))
+}
+
 /// Writes the groups file from the map scripts. `grades` maps each `(monster, grade)` of the dump to the grade number
-/// it has in `monstros.txt`. Any error stops this file; the warnings are kept for the report.
-pub fn convert(script: &Script, grades: &BTreeMap<(i64, i64), u8>) -> Result<GroupFiles, Vec<String>> {
+/// it has in `monstros.txt`, and `times` gives the respawn time of a fixed group by `(map, cell)`. Any error stops this
+/// file; the warnings are kept for the report.
+pub fn convert(
+    script: &Script,
+    grades: &BTreeMap<(i64, i64), u8>,
+    times: &BTreeMap<(i64, i64), i64>,
+) -> Result<GroupFiles, Vec<String>> {
     let mut errors = Vec::new();
     let mut maps: Vec<(i64, &Built)> = Vec::new();
     for built in script.built(MAP_CALL) {
@@ -62,7 +97,7 @@ pub fn convert(script: &Script, grades: &BTreeMap<(i64, i64), u8>) -> Result<Gro
             errors.push(format!("map {id} appears twice"));
             continue;
         }
-        match read_map(id, &built.fields, grades) {
+        match read_map(id, &built.fields, grades, times) {
             Ok(map) => {
                 out.warnings.extend(map.warnings);
                 if let Some(line) = map.line {
@@ -85,7 +120,12 @@ pub fn convert(script: &Script, grades: &BTreeMap<(i64, i64), u8>) -> Result<Gro
 
 /// Reads the fields of one map into its line. A field that is not a whole number, or a list that is not a list, is an
 /// error for the whole file.
-fn read_map(id: i64, fields: &Table, grades: &BTreeMap<(i64, i64), u8>) -> Result<MapLines, String> {
+fn read_map(
+    id: i64,
+    fields: &Table,
+    grades: &BTreeMap<(i64, i64), u8>,
+    times: &BTreeMap<(i64, i64), i64>,
+) -> Result<MapLines, String> {
     let groups = whole(fields, "mobGroupsCount", DEFAULT_GROUPS, id)?;
     let min_size = whole(fields, "mobGroupsMinSize", DEFAULT_MIN_SIZE, id)?;
     let max_size = whole(fields, "mobGroupsMaxSize", DEFAULT_MAX_SIZE, id)?;
@@ -93,7 +133,7 @@ fn read_map(id: i64, fields: &Table, grades: &BTreeMap<(i64, i64), u8>) -> Resul
     let mut warnings = Vec::new();
     let had_candidates = present(fields, "allowedMobGrades");
     let pairs = candidates(id, fields, grades, &mut warnings)?;
-    let fixed = fixed_groups(id, fields, grades, &mut warnings)?;
+    let fixed = fixed_groups(id, fields, grades, times, &mut warnings)?;
 
     if pairs.is_empty() && fixed.is_empty() {
         // A script without a candidate list is the default of the game (no group), not a fault.
@@ -162,12 +202,14 @@ fn candidates(
     Ok(pairs)
 }
 
-/// The fixed groups of the map as `cell@monster,grade,grade|monster,grade`, one item per group of the script. A member
-/// whose grades are all left out is dropped; a group with no member left is dropped; each with a warning.
+/// The fixed groups of the map as `cell@monster,grade,grade|monster,grade!ms`, one item per group of the script, the time
+/// from `times` (the default for a cell of `-1`, which has no row). A member whose grades are all left out is dropped; a
+/// group with no member left is dropped; each with a warning.
 fn fixed_groups(
     id: i64,
     fields: &Table,
     grades: &BTreeMap<(i64, i64), u8>,
+    times: &BTreeMap<(i64, i64), i64>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>, String> {
     let Some(list) = list_field(fields, "staticGroups", id)? else {
@@ -216,7 +258,11 @@ fn fixed_groups(
             warnings.push(format!("map {id}: static group at cell {cell} has no member left, left out"));
             continue;
         }
-        out.push(format!("{cell}@{}", parts.join("|")));
+        let timer = match cell {
+            -1 => DEFAULT_RESPAWN_MS,
+            _ => times.get(&(id, i64::from(cell))).copied().unwrap_or(DEFAULT_RESPAWN_MS),
+        };
+        out.push(format!("{cell}@{}!{timer}", parts.join("|")));
     }
     Ok(out)
 }
@@ -238,8 +284,13 @@ mod tests {
         [((9001, 2), 1), ((9002, 1), 2)].into_iter().collect()
     }
 
+    /// No dump time for any cell, unless a test gives one.
+    fn times() -> BTreeMap<(i64, i64), i64> {
+        BTreeMap::new()
+    }
+
     fn convert_source(source: &str) -> Result<GroupFiles, Vec<String>> {
-        convert(&script_of(source), &grades())
+        convert(&script_of(source), &grades(), &times())
     }
 
     #[test]
@@ -305,7 +356,7 @@ mod tests {
              local map = MapDef(5007)\nmap.staticGroups = { {295, g1}, {-1, { {9002, {1}} }} }\n",
         )
         .expect("converts");
-        assert_eq!(files.groups, "5007:3:1:-1:8::295@9001,1|9002,2;-1@9002,2\n");
+        assert_eq!(files.groups, "5007:3:1:-1:8::295@9001,1|9002,2!30000;-1@9002,2!30000\n");
         assert_eq!((files.maps, files.candidates, files.fixed), (1, 0, 2));
         assert_eq!(files.warnings.len(), 1, "grade 3 of 9002 is not in the table: {:?}", files.warnings);
     }
@@ -345,7 +396,59 @@ mod tests {
 
     #[test]
     fn scripts_without_any_map_call_are_an_error() {
-        let errors = convert(&script_of("Other = 1\n"), &grades()).unwrap_err();
+        let errors = convert(&script_of("Other = 1\n"), &grades(), &times()).unwrap_err();
         assert_eq!(errors, ["no MapDef call in the map scripts"]);
+    }
+
+    /// The fixed-group table of the dump, with three invented rows.
+    const FIX_CREATE: &str =
+        "CREATE TABLE `mobgroups_fix` (`mapid`, `cellid`, `groupData`, `Donjon`, `Salle`, `Timer`);";
+
+    fn fix_store(rows: &str) -> crate::store::Store {
+        let mut store = crate::store::Store::new(&[FIX_TABLE]);
+        let sql = format!("{FIX_CREATE}\n{rows}");
+        let mut reader = crate::sql::Reader::new(sql.as_bytes());
+        while let Some(statement) = reader.next_statement().expect("valid sql") {
+            store.apply(statement).expect("applies");
+        }
+        store
+    }
+
+    #[test]
+    fn a_fixed_group_takes_the_dump_time_of_its_map_and_cell_and_a_free_cell_the_default() {
+        let mut times = BTreeMap::new();
+        times.insert((5007, 295), 45_000);
+        times.insert((5007, -1), 9);
+        let files = convert(
+            &script_of(
+                "local g1 = { {9001, {2}} }\nlocal map = MapDef(5007)\nmap.staticGroups = { {295, g1}, {-1, g1} }\n",
+            ),
+            &grades(),
+            &times,
+        )
+        .expect("converts");
+        assert_eq!(files.groups, "5007:3:1:-1:8::295@9001,1!45000;-1@9001,1!30000\n");
+    }
+
+    #[test]
+    fn the_respawn_times_are_read_by_map_and_cell_and_a_missing_table_is_a_note() {
+        let store = fix_store(
+            "INSERT INTO `mobgroups_fix` VALUES (5007, 295, '9001,1,1', 'x', '0', 45000);\n\
+             INSERT INTO `mobgroups_fix` VALUES (5008, 295, '9001,1,1', 'x', '0', 600000);",
+        );
+        let (times, notes) = respawn_times(store.table(FIX_TABLE)).expect("reads");
+        assert_eq!(times.get(&(5007, 295)), Some(&45_000));
+        assert_eq!(times.get(&(5008, 295)), Some(&600_000));
+        assert_eq!(times.get(&(5007, 296)), None, "no row, no time");
+        assert!(notes.is_empty());
+        let (none, notes) = respawn_times(None).expect("reads");
+        assert!(none.is_empty());
+        assert_eq!(notes.len(), 1, "{notes:?}");
+    }
+
+    #[test]
+    fn a_negative_respawn_time_is_an_error() {
+        let store = fix_store("INSERT INTO `mobgroups_fix` VALUES (5007, 295, '9001,1,1', 'x', '0', -5);");
+        assert!(respawn_times(store.table(FIX_TABLE)).is_err());
     }
 }

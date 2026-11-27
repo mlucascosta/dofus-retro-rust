@@ -359,7 +359,7 @@ jogo faz para quem entra num mapa com objetos fora do estado inicial). As célul
   do ofício nem o estado de estatísticas de ofício.
 - **Bandeira interativa**: o `GDF` sai como `célula;quadro`, sem a bandeira do quadro. A tabela de animações não traz
   a bandeira de cada quadro. Confirmar no jogo se o cliente precisa dela.
-- **Aprender o ofício**: não existe no servidor. Os testes põem o ofício direto na tabela de ofícios do personagem.
+- **Aprender o ofício**: feito pelo diálogo (§16). Os testes de coleta ainda põem o ofício direto na tabela de ofícios.
 - **Estado fora da memória**: o estado das células e a fila vivem na memória. Reiniciar o servidor volta todas as
   células a pronto. O jogo não se pronunciou sobre isso.
 - **Precisão do disparo**: 1 segundo (§12.3).
@@ -575,4 +575,53 @@ ferramenta do ofício. Depois a pergunta de sucesso, se houver; senão o diálog
   manda nada). Seguimos o de respostas.
 - **Ofício de magia pelo caminho de respostas**: o caminho de respostas do jogo só aprende os básicos; o de magia está
   nos scripts. Aqui os dois valem, com as checagens de §16.2.
-- **Persistência**: o ofício aprendido fica na memória, como os demais ofícios do servidor (§12.8).
+- **Persistência**: feita na volta jobs; o ofício é gravado com o personagem (§17).
+
+## 17. Volta jobs: ofícios gravados com o personagem
+
+Fecha a pendência de persistência de §16.4 e a de §12.8 sobre o ofício que se perde. Regras do jogo, em palavras nossas.
+A referência grava os ofícios de cada personagem no momento em que o jogo guarda o personagem.
+
+### 17.1 O que o jogo guarda
+
+- Para cada ofício que o personagem conhece: o identificador do ofício e a experiência total dele. Nada mais.
+- O nível não é gravado. Ao entrar, o nível sai da experiência pela tabela de ofícios (§13.2): o jogo começa no nível 1
+  com 0 de experiência e soma a experiência gravada, subindo de nível quando ela alcança o piso do nível seguinte.
+- A vaga do ofício (§15) não é gravada. Ao entrar, os ofícios são aprendidos na ordem em que estavam, e cada um pega a
+  menor vaga livre do seu grupo (comuns 0 a 2, magia 3 a 5), como na aprendizagem.
+- As opções do ofício e as vagas públicas (`JO`, §15) não são gravadas. O jogo volta com o padrão (opção 0, vagas 0),
+  como o `JO` da entrada já manda hoje.
+
+### 17.2 Formato no arquivo de personagens
+
+- Um campo a mais, sempre o último da linha: `j<ofício>,<experiência>;<ofício>,<experiência>`. Campo começa por `j`,
+  o que o separa dos campos de lugar e de experiência, que são números.
+- Sem o campo, o personagem não tem ofício: as linhas antigas leem igual, e nenhuma linha antiga precisa mudar.
+- Com ou sem lugar e experiência, o campo vem depois deles. Uma linha sem lugar e com ofício fica
+  `...:cor3:j<ofício>,<experiência>`.
+- Os ofícios saem na ordem de vaga, para a leitura conservar as vagas.
+
+### 17.3 Quando grava
+
+- Quando a conexão do personagem fecha, luta ou não, o jogo grava o personagem nesse momento (a referência faz a
+  gravação na saída, também quando há luta).
+- Junto com as gravações que já existiam (troca de mapa, fim de caminhada, fim de luta, compra e venda). Cada uma
+  grava também os ofícios.
+
+### 17.4 Ao iniciar o servidor
+
+- Cada ofício lido é aprendido e recebe a experiência gravada pela mesma soma que o jogo faz ao carregar. Quando a
+  tabela de coleta não foi dada (`--gather` ausente), o nível fica 1 e a experiência fica guardada para quando a tabela
+  existir.
+
+### 17.5 Pendências desta volta
+
+- **Opções e vagas públicas não gravadas**: a referência não as grava; seguimos. O pedido de gravar opções fica em
+  aberto até o jogo oficial mostrar o contrário.
+- **Colheita que termina depois da saída**: a experiência do fim da colheita entra no ofício, mas só é gravada na
+  próxima gravação (por exemplo, a próxima troca de mapa). Não há gravação no fim da colheita.
+- **Limite de seis ofícios no arquivo escrito à mão**: a leitura não recusa um sétimo ofício; o jogo recusa a
+  aprendizagem, e o arquivo gravado pelo servidor nunca passa de seis.
+- **Ofício dado pelo comando de administrador**: entra no arquivo como os demais.
+- **Comunidade**: a busca de fontes de comunidade sobre o sistema de ofícios do Dofus Retro não trouxe o detalhe de
+  gravação; a regra segue só a referência.

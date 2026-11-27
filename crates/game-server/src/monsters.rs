@@ -7,9 +7,10 @@
 //!   without the alignment it is `-1`, neutral. Colors are hexadecimal, `-1` for none. The size is the scale of the
 //!   sprite in percent.
 //! - `grupos-mapas.txt`, one line per map: `map:groups:minSize:fixedSize:maxSize:monster,grade|monster,grade`, with an
-//!   optional seventh field for the fixed groups (spec 41 §11 and spec 46 §6.16). A map gets `groups` random groups
-//!   (none when that is zero or less, or when the map has no candidate); each group's size is drawn from `minSize` to
-//!   `maxSize`, and `fixedSize` is not used for random groups.
+//!   optional seventh field for the fixed groups, `cell@monster,grade,grade|monster,grade!ms`, the `!ms` being the
+//!   respawn time (spec 46 §6.19). A map gets `groups` random groups (none when that is zero or less, or when the map has
+//!   no neutral candidate), fewer when its fixed groups count twice against that number; each group's size is drawn from
+//!   `minSize` to `maxSize`, and `fixedSize` is not used for random groups.
 //!
 //! The groups of a map are generated from a fixed seed per map and generation (no clock): monsters drawn from the list
 //! of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
@@ -35,6 +36,8 @@ const SEED: u64 = 0x4D4F_4E53;
 const MAX_GROUPS: usize = 50;
 /// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
 pub const NEUTRAL: i32 = -1;
+/// The respawn time of a fixed group whose line gives none: 30 000 ms, the default of the game's table (spec 46 §6.19).
+pub const FIXED_RESPAWN_MS: u64 = 30_000;
 /// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The game
 /// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
 pub const RESPAWN_MIN_SECS: u64 = 120;
@@ -144,15 +147,23 @@ pub struct MapMonsters {
 pub struct FixedGroup {
     pub cell: i32,
     pub members: Vec<(u32, Vec<u8>)>,
+    /// Milliseconds before the group comes back after its fight is won (spec 46 §6.19).
+    pub respawn_ms: u64,
 }
 
-/// Reads the fixed groups of a map line: `cell@monster,grade,grade|monster,grade;cell@...`. Every grade must have a
-/// template. A bad item is an error with its text.
+/// Reads the fixed groups of a map line: `cell@monster,grade,grade|monster,grade!ms;cell@...`, the `!ms` (the respawn
+/// time) optional. Every grade must have a template. A bad item is an error with its text.
 fn fixed_groups(text: &str, templates: &BTreeMap<(u32, u8), Template>) -> Result<Vec<FixedGroup>, String> {
     let mut groups = Vec::new();
     for item in text.split(';').filter(|i| !i.is_empty()) {
-        let (cell, members) = item.split_once('@').ok_or("fixed group is cell@members")?;
+        let (cell, rest) = item.split_once('@').ok_or("fixed group is cell@members")?;
         let cell: i32 = cell.parse().map_err(|_| "fixed group cell is not a number".to_string())?;
+        let (members, respawn_ms) = match rest.rsplit_once('!') {
+            Some((members, ms)) => {
+                (members, ms.parse::<u64>().map_err(|_| "fixed group time is not a whole number".to_string())?)
+            }
+            None => (rest, FIXED_RESPAWN_MS),
+        };
         let mut parts = Vec::new();
         for member in members.split('|') {
             let mut numbers = member.split(',');
@@ -173,7 +184,7 @@ fn fixed_groups(text: &str, templates: &BTreeMap<(u32, u8), Template>) -> Result
             }
             parts.push((monster, grades));
         }
-        groups.push(FixedGroup { cell, members: parts });
+        groups.push(FixedGroup { cell, members: parts, respawn_ms });
     }
     Ok(groups)
 }
@@ -191,7 +202,14 @@ pub struct Table {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Monsters {
     table: Table,
-    by_map: BTreeMap<u32, usize>,
+    by_map: BTreeMap<u32, Counts>,
+}
+
+/// How many groups of each kind a map has: the random ones come first in the group ids, then the fixed ones.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Counts {
+    random: usize,
+    fixed: usize,
 }
 
 /// One group of a map in one generation: its id, cell, direction, members (monster, grade, sheet) and the actor the
@@ -211,10 +229,31 @@ fn neutral_candidates(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Templat
     map.candidates.iter().copied().filter(|key| templates.get(key).is_some_and(|t| t.align == NEUTRAL)).collect()
 }
 
-/// Random groups of a map: the number of its line, and none for a number of zero or less or for a map without a
-/// neutral candidate (the draw is from the neutral candidates only).
-fn group_count(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>) -> usize {
-    if map.groups < 1 || neutral_candidates(map, templates).is_empty() {
+/// The fixed groups of a map that are placed: a member keeps the grades that have a sheet, and a member or a group
+/// with none left is dropped, as the game leaves out a group with no monster.
+fn placed_fixed(map: &MapMonsters, sheets: &BTreeMap<(u32, u8), Sheet>) -> Vec<FixedGroup> {
+    map.fixed
+        .iter()
+        .filter_map(|group| {
+            let members: Vec<(u32, Vec<u8>)> = group
+                .members
+                .iter()
+                .filter_map(|(monster, grades)| {
+                    let kept: Vec<u8> =
+                        grades.iter().copied().filter(|g| sheets.contains_key(&(*monster, *g))).collect();
+                    (!kept.is_empty()).then_some((*monster, kept))
+                })
+                .collect();
+            (!members.is_empty()).then_some(FixedGroup { cell: group.cell, members, respawn_ms: group.respawn_ms })
+        })
+        .collect()
+}
+
+/// Random groups of a map: the number of its line, and none for a number of zero or less, for a map without a neutral
+/// candidate (the draw is from the neutral candidates only), or when its `fixed` groups count twice against that number
+/// (the game adds the fixed groups to its group list and to its fixed list, spec 46 §6.19).
+fn random_count(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>, fixed: usize) -> usize {
+    if map.groups < 1 || 2 * fixed >= map.groups as usize || neutral_candidates(map, templates).is_empty() {
         return 0;
     }
     (map.groups as usize).min(MAX_GROUPS)
@@ -570,18 +609,20 @@ impl Monsters {
             if free_cells(&grid, map.map, index, &taken).is_empty() {
                 continue;
             }
-            let count = group_count(map, &table.templates);
-            if count > 0 {
-                by_map.insert(map.map, count);
+            let fixed = placed_fixed(map, &table.sheets).len();
+            let counts = Counts { random: random_count(map, &table.templates, fixed), fixed };
+            if counts.random + counts.fixed > 0 {
+                by_map.insert(map.map, counts);
             }
         }
         Monsters { table: table.clone(), by_map }
     }
 
     /// Every group of `map` in `generation`, drawn from a fixed seed per (map, generation): the same generation always
-    /// gives the same groups, on distinct walkable cells. A later generation is a new composition (the respawn).
+    /// gives the same groups, on distinct walkable cells. A later generation is a new composition (the respawn). The
+    /// fixed groups are drawn first, as the game places them before any random group (spec 46 §6.19).
     fn generate(&self, map: u32, generation: u32, index: &MapIndex, npcs: &Npcs) -> Vec<Group> {
-        let (Some(&count), Some(pack), Some(grid)) =
+        let (Some(&counts), Some(pack), Some(grid)) =
             (self.by_map.get(&map), self.table.maps.iter().find(|m| m.map == map), index.grid(map))
         else {
             return Vec::new();
@@ -589,9 +630,38 @@ impl Monsters {
         let taken: HashSet<i32> = npcs.on(map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
         let mut cells = free_cells(&grid, map, index, &taken);
         let mut rng = Seeded(u64::from(map) ^ SEED ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let pool = neutral_candidates(pack, &self.table.templates);
         let mut groups = Vec::new();
-        for k in 0..count {
+        let pool = neutral_candidates(pack, &self.table.templates);
+        for (j, fixed) in placed_fixed(pack, &self.table.sheets).iter().enumerate() {
+            let cell = if fixed.cell == -1 {
+                if cells.is_empty() {
+                    break;
+                }
+                cells.remove(rng.below(cells.len()))
+            } else {
+                cells.retain(|c| *c != fixed.cell);
+                fixed.cell
+            };
+            let members: Vec<(u32, &Template, u8, Sheet)> = fixed
+                .members
+                .iter()
+                .filter_map(|(monster, grades)| {
+                    let grade = grades[rng.below(grades.len())];
+                    let t = self.table.templates.get(&(*monster, grade))?;
+                    self.table.sheets.get(&(*monster, grade)).map(|s| (*monster, t, grade, s.clone()))
+                })
+                .collect();
+            let direction = if map == 11095 { 3 } else { (rng.below(4) * 2 + 1) as u8 };
+            if members.is_empty() {
+                continue;
+            }
+            let shown: Vec<(u32, &Template, u8)> = members.iter().map(|(m, t, g, _)| (*m, *t, *g)).collect();
+            let id = group_id(counts.random + j);
+            let actor = Actor::read(&group_item(id, cell, direction, &shown));
+            let members = members.into_iter().map(|(m, _, g, s)| (m, g, s)).collect();
+            groups.push(Group { id, cell, direction, members, actor });
+        }
+        for k in 0..counts.random {
             let size = group_size(&mut rng, pack.min_size, pack.max_size);
             let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
                 .filter_map(|_| {
@@ -629,8 +699,28 @@ impl Monsters {
         self.table.sheets.clone()
     }
 
+    /// How many groups `map` is given: its random groups and its fixed groups (none for a map without any).
     pub fn count(&self, map: u32) -> usize {
-        self.by_map.get(&map).copied().unwrap_or(0)
+        self.by_map.get(&map).map_or(0, |c| c.random + c.fixed)
+    }
+
+    /// How many seconds group `group` of `map` waits after its fight was won, for the generation fought: a fixed group's
+    /// time (spec 46 §6.19), rounded up to whole seconds, or a random group's wait (`respawn_delay`, spec 41 §4p).
+    pub fn respawn_wait(&self, map: u32, group: i64, generation: u32) -> u64 {
+        let counts = self.by_map.get(&map).copied().unwrap_or_default();
+        let fixed = match usize::try_from(GROUP_ID - group).ok().and_then(|k| k.checked_sub(counts.random)) {
+            Some(j) => self
+                .table
+                .maps
+                .iter()
+                .find(|m| m.map == map)
+                .and_then(|m| placed_fixed(m, &self.table.sheets).get(j).map(|g| g.respawn_ms)),
+            None => None,
+        };
+        match fixed {
+            Some(ms) => ms.div_ceil(1000),
+            None => respawn_delay(map, group, generation),
+        }
     }
 
     /// Number of maps that get groups.
@@ -865,11 +955,20 @@ mod tests {
         let first = &table.maps[0];
         assert_eq!(first.candidates, [(9001, 1), (9002, 1)]);
         assert_eq!(first.fixed.len(), 2);
-        assert_eq!(first.fixed[0], FixedGroup { cell: 295, members: vec![(9001, vec![1, 2]), (9002, vec![1])] });
-        assert_eq!(first.fixed[1], FixedGroup { cell: -1, members: vec![(9002, vec![1])] });
+        assert_eq!(
+            first.fixed[0],
+            FixedGroup { cell: 295, members: vec![(9001, vec![1, 2]), (9002, vec![1])], respawn_ms: FIXED_RESPAWN_MS }
+        );
+        assert_eq!(
+            first.fixed[1],
+            FixedGroup { cell: -1, members: vec![(9002, vec![1])], respawn_ms: FIXED_RESPAWN_MS }
+        );
         let second = &table.maps[1];
         assert!(second.candidates.is_empty());
-        assert_eq!(second.fixed, [FixedGroup { cell: 281, members: vec![(9001, vec![2])] }]);
+        assert_eq!(
+            second.fixed,
+            [FixedGroup { cell: 281, members: vec![(9001, vec![2])], respawn_ms: FIXED_RESPAWN_MS }]
+        );
         assert_eq!(second.groups, 0, "the count is kept as the file gives it");
         for bad in [
             "5003:1:1:-1:1:9001,1:295\n",              // fixed group without members
@@ -1023,5 +1122,77 @@ mod tests {
             let err = Table::default().with_drops(bad).unwrap_err();
             assert!(err.starts_with("drops line 1:"), "{bad:?} gave {err}");
         }
+    }
+
+    /// Sheets for the fixed-group tests (invented): monster 9001 has grades 1 and 2, 9002 grade 1.
+    const FIXED_SHEETS: &str = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:\n9001:2:5:70:6:3:10:1,2,3,4,5,6,7:\n\
+        9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n";
+
+    fn placed(maps: &str, groups_text: &str) -> Monsters {
+        let table = Table::parse(groups_text, maps).unwrap().with_sheets(FIXED_SHEETS).unwrap();
+        Monsters::place(&table, &index(), &Npcs::default())
+    }
+
+    const FIXED_TEMPLATES: &str =
+        "9001:1:7001:100:a1120a:-1:501c1c:3\n9001:2:7001:90:-1:-1:-1:5\n9002:1:7002:120:ffffff:-1:-1:4\n";
+
+    #[test]
+    fn a_fixed_group_stands_on_its_cell_and_draws_a_grade_per_monster() {
+        // Map 5001 has three random groups; its fixed group is on cell 120, 9001 with grades 1 or 2, 9002 with grade 1.
+        let maps = "5001:3:3:-1:8:9002,1:120@9001,1,2|9002,1!45000\n";
+        let monsters = placed(maps, FIXED_TEMPLATES);
+        assert_eq!(monsters.count(5001), 4, "three random groups and the fixed one");
+        let mut grades_seen = HashSet::new();
+        for generation in 0..40 {
+            let fixed = monsters.group(5001, 3, generation, &index(), &Npcs::default()).expect("the fixed group");
+            assert_eq!(fixed.cell, 120);
+            assert_eq!(fixed.id, group_id(3));
+            assert_eq!(fixed.members.len(), 2);
+            assert_eq!((fixed.members[0].0, fixed.members[1].0), (9001, 9002));
+            assert_eq!(fixed.members[1].1, 1, "9002 has only grade 1");
+            grades_seen.insert(fixed.members[0].1);
+        }
+        assert_eq!(grades_seen, HashSet::from([1, 2]), "9001 takes either grade, over the generations");
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), 45, "45 000 ms, rounded up to seconds");
+    }
+
+    #[test]
+    fn a_fixed_group_with_no_cell_takes_a_free_one_and_a_line_without_time_waits_the_default() {
+        let maps = "5002:0:1:-1:8:9002,1:-1@9002,1\n";
+        let monsters = placed(maps, FIXED_TEMPLATES);
+        assert_eq!(monsters.count(5002), 1, "no random group, one fixed group");
+        let group = monsters.group(5002, 0, 0, &index(), &Npcs::default()).expect("the fixed group");
+        assert!(grid().cell(group.cell).is_some_and(|c| c.active && c.movement >= 1), "a walkable cell");
+        assert!(!grid().on_edge(group.cell));
+        assert_eq!(monsters.respawn_wait(5002, group_id(0), 0), FIXED_RESPAWN_MS / 1000, "the default of 30 s");
+    }
+
+    #[test]
+    fn a_fixed_group_counts_twice_against_the_group_limit_of_its_map() {
+        // One fixed group against a limit of 3: 2 < 3, so the three random groups come. Two fixed groups: 4 >= 3, so none.
+        let one = placed("5001:3:3:-1:8:9002,1:120@9002,1\n", FIXED_TEMPLATES);
+        assert_eq!(one.count(5001), 4);
+        let two = placed("5001:3:3:-1:8:9002,1:120@9002,1;130@9002,1\n", FIXED_TEMPLATES);
+        assert_eq!(two.count(5001), 2, "only the two fixed groups");
+        assert!(two.group(5001, 2, 0, &index(), &Npcs::default()).is_none());
+        let fixed_only = placed("5001:3:3:-1:8:9002,1:120@9002,1;130@9002,1\n", FIXED_TEMPLATES);
+        assert_eq!(fixed_only.group(5001, 1, 0, &index(), &Npcs::default()).map(|g| g.cell), Some(130));
+    }
+
+    #[test]
+    fn random_groups_keep_clear_of_the_cell_of_a_fixed_group() {
+        let maps = "5001:3:3:-1:8:9002,1:120@9002,1\n";
+        let monsters = placed(maps, FIXED_TEMPLATES);
+        let cells: HashSet<i32> =
+            (0..4).map(|k| monsters.group(5001, k, 0, &index(), &Npcs::default()).unwrap().cell).collect();
+        assert_eq!(cells.len(), 4, "no two groups share a cell, the fixed one included");
+    }
+
+    #[test]
+    fn a_random_group_wait_is_still_the_random_wait_and_a_bad_time_is_an_error() {
+        let monsters = placed("5001:3:3:-1:8:9002,1:120@9002,1!30000\n", FIXED_TEMPLATES);
+        assert_eq!(monsters.respawn_wait(5001, group_id(0), 0), respawn_delay(5001, group_id(0), 0));
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), 30);
+        assert!(Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1:120@9002,1!x\n").is_err());
     }
 }

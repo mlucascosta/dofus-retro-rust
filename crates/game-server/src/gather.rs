@@ -1,6 +1,7 @@
 //! Gathering on the server (spec 45 §12): the `GA500` action, its reward, the respawn of the object, and the tick that
 //! moves the objects by themselves. The rules are the ones of `jobs` (spec 45 §3); the phases and their order are the
 //! ones of §12.2 to §12.6. Nothing here reads the clock: the caller gives the instant of each call.
+use crate::characters::Character;
 use crate::inventories::Inventories;
 use crate::items::ItemTable;
 use crate::jobs::{
@@ -109,6 +110,25 @@ impl JobBook {
         Some(ServerMessage::JobOptions { position: entry.slot, options: 0, slots: 0 })
     }
 
+    /// The jobs of a character as the file keeps them (spec 45 §17): each job and its experience, in the order of the
+    /// places, so that a restart gives the same places. Empty for a character with no job.
+    pub fn saved(&self, character: i64) -> Vec<(u32, u64)> {
+        let Some(known) = self.jobs.get(&character) else { return Vec::new() };
+        let mut list: Vec<(u32, Job)> = known.iter().map(|(job, j)| (*job, *j)).collect();
+        list.sort_by_key(|(_, j)| j.slot);
+        list.into_iter().map(|(job, j)| (job, j.xp)).collect()
+    }
+
+    /// Gives a character the jobs of the file (spec 45 §17): each job is learned at level 1, then its experience is
+    /// added, as the game does when it loads a character, so the level comes out of the table. Without the table the
+    /// level stays 1 and the experience is kept.
+    pub fn restore(&mut self, table: &GatherTable, character: i64, saved: &[(u32, u64)]) {
+        for &(job, xp) in saved {
+            self.learn(character, job, 1, 0);
+            self.add_xp(table, character, job, xp);
+        }
+    }
+
     /// The job packets a character gets when it comes into the game (spec 45 §15): the skills (`JS`) of the jobs the
     /// list covers, the progress (`JX`) of every job, and the options (`JO`) of every job. Empty for a character with
     /// no job.
@@ -126,6 +146,13 @@ impl JobBook {
         out.push(ServerMessage::JobProgress(known.iter().map(|(job, j)| progress(table, *job, *j)).collect()));
         out.extend(known.iter().filter_map(|(job, _)| self.options_message(character, *job)));
         out
+    }
+}
+
+/// Gives the jobs of every character of the file to the job book at the start (spec 45 §17).
+pub fn restore_jobs<'a>(book: &mut JobBook, table: &GatherTable, characters: impl IntoIterator<Item = &'a Character>) {
+    for character in characters {
+        book.restore(table, character.id.0, &character.jobs);
     }
 }
 

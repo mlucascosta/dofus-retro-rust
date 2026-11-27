@@ -101,7 +101,7 @@ Cada resposta do diálogo pode fazer uma ação do jogo além de mostrar outra p
 | `J<ofício>[,<sucesso>[,<falha>]]` | aprende o ofício (§16 de `45-coleta.md`) | feita |
 | `G<item>,<quantidade>` | dá (quantidade acima de zero) ou tira (abaixo de zero) itens da bolsa | feita |
 | `K<quantia>` | soma kamas (negativo tira); sem kamas suficientes, recusa | feita |
-| `T<mapa>,<célula>` | teleporte | pendente: fecha como `X` |
+| `T<mapa>,<célula>` | troca de mapa, como uma saída (§7) | feita |
 
 Regras comuns, em palavras nossas:
 
@@ -113,9 +113,43 @@ Regras comuns, em palavras nossas:
 
 ### 6.1 Pendências desta volta
 
-- **Teleporte**: a tabela lê a linha, mas o servidor ainda não troca de mapa a partir de uma resposta; fecha como `X`.
+- **Teleporte**: feito na volta tp (§7).
 - **Banco e loja abertos por resposta**: não há ação para eles na tabela; o gerador deve escrever `X` para essas respostas.
 - **Tirar item sem ter a quantidade**: o jogo, pelo que se observa, tira o que houver e manda a mensagem com a quantidade
   pedida. Seguimos isso; confirmar no jogo oficial.
 - **Ações de outros tipos** (sorte, missão, montaria, combate, morfose e as outras): não lidas; a tabela recusa a linha
   com o número, como já acontece com o que não entende.
+
+## 7. Teleporte pela resposta (volta tp)
+
+Fecha a pendência de teleporte de §6.1. A ação `T<mapa>,<célula>` leva o personagem a outro mapa. Regras do jogo, em
+palavras nossas.
+
+### 7.1 O que acontece
+
+1. O diálogo termina primeiro: sai `DV`, como em toda resposta que não mostra outra pergunta.
+2. O personagem muda de mapa como numa saída do mapa: quem fica no mapa de origem é avisado da saída (`GM|-`), e o personagem recebe o mapa de destino
+   (`GDM`, com a data e a chave do mapa). O cliente pede o conteúdo (`GI`), que o põe na célula da resposta.
+3. A célula da resposta fica como lugar do personagem, na memória e no arquivo, como a célula de chegada de uma saída.
+
+### 7.2 Quando não muda de mapa
+
+- O personagem está em luta: o jogo não troca de mapa no meio dela.
+- O mapa não existe no nosso dado de mapas.
+- A célula não existe no mapa: quando o servidor tem a grade do mapa, a célula precisa estar nela; sem a grade, só
+  uma célula de número zero ou mais é aceita.
+
+Em qualquer caso o diálogo termina (`DV`) e o personagem fica onde estava.
+
+### 7.3 Pendências desta volta
+
+- **Pacote de ação do teleporte**: a referência manda um pacote de fim de ação (`GA2`) ao teleportar. O servidor não tem
+  esse pacote, e a saída por caminhada também não o manda. Não portado. Se o cliente precisa dele, confirmar no jogo
+  oficial.
+- **Ordem do `DV` e do mapa**: o `DV` sai antes do `GDM`. A referência não deixa a ordem clara neste ponto; escolhemos
+  a que fecha o diálogo antes de carregar o mapa. Confirmar no jogo oficial.
+- **Prisão**: a referência recusa a troca a quem está preso, salvo a partir de uma célula especial. O servidor não tem
+  estado de prisão; a checagem fica de fora.
+- **Teleporte com a grade ausente**: sem a grade do mapa, qualquer célula de número zero ou mais é aceita. O jogo
+  recusa a célula que o mapa não tem; a conferência fica para quando a grade estiver em todos os mapas.
+- **Comunidade**: não consultada nesta volta para o teleporte; a regra segue a referência.

@@ -1031,7 +1031,7 @@ Em `crates/game-server/src/session.rs`, com clientes sintéticos:
 - o relógio que acaba a luta manda o `GE` ao personagem conectado;
 - a sexta desconexão que acaba a luta manda o `GE` ao personagem conectado, e a luta sai do registro.
 
-## 11. Contagem e tamanho dos grupos do mapa (volta grp-2)
+## 14b. Contagem e tamanho dos grupos do mapa (volta grp-2)
 
 Esta seção muda a regra de §4i e §4p nos dois pontos abaixo. Ela segue o formato de `grupos-mapas.txt` de
 `46-formato-de-dados.md` §6.16. Fecha **P-G2** e **P-G3** daquela seção.
@@ -1154,3 +1154,112 @@ recebe grupo aleatório, e a contagem de grupos do mapa fica zero para esse caso
 **Testes sintéticos** (ids e valores inventados): candidato sem o campo de alinhamento conta como neutro; mapa com só
 candidato não neutro não tem grupo; mapa com candidato neutro e outro não neutro sorteia só o neutro; linha com oito e
 nove campos continua lida.
+
+## 17. Grupos fixos no mapa e limite de grupos (volta grp2, parte 2)
+
+Esta seção segue `46-formato-de-dados.md` §6.19 e fecha **P-G1** do servidor (colocação, limite e volta).
+
+**Colocação.** Um grupo fixo do mapa (sétimo campo de `grupos-mapas.txt`) é posto no mapa com a casa dada ou, para a
+casa `-1`, uma casa livre sorteada. Cada monstro sai com um grau sorteado entre os seus graus, com a mesma chance. Um
+monstro sem ficha, ou um grupo sem monstro, não entra. A colocação é feita antes dos grupos aleatórios do mesmo mapa.
+
+**Limite.** O número de grupos do mapa é `F` grupos fixos colocados mais os aleatórios. O aleatório só entra se `2F` é
+menor que o número de grupos da linha (o jogo soma os fixos duas vezes, §6.19); então entram `N` aleatórios, até 50.
+Um mapa com só grupos fixos (sem candidato neutro) fica com os fixos.
+
+**Volta.** Vencido um grupo fixo, ele volta depois do seu tempo (o de §6.19: o do dump, ou 30 s), em outra composição.
+O grupo aleatório segue §4p, com a espera de 120 a 300 s. A espera é do mapa e do grupo, e não muda pela luta.
+
+**Parte do servidor que muda.** O grupo fixo é um grupo do mapa como os outros: o cliente o vê, a luta é a mesma, e o
+identificador segue a ordem de §11 (os aleatórios primeiro, depois os fixos). A chamada da volta na luta passa a pedir
+a espera ao conjunto de grupos do mapa, que sabe qual é fixo.
+
+**Pendências desta parte**
+- **P-G1b e P-G1c** (tempo de célula sorteada e de célula sem linha no dump): em `46-formato-de-dados.md` §6.19.
+- **P-G7** (orientação dos aleatórios): em §6.19.
+- **Drops e tipo de grupo fixo** (o jogo dá o item do grupo fixo por casa, em outra tabela): fora desta parte.
+
+**Testes sintéticos** (ids e valores inventados): grupo fixo na casa dada com grau sorteado por monstro (os dois graus
+aparecem em gerações diferentes); casa `-1` cai numa casa livre e a espera é o padrão; limite com `2F < N` e `2F >= N`;
+os aleatórios não usam a casa de um grupo fixo; linha antiga sem tempo usa 30 s; tempo que não é número é erro.
+## 18. Relógio do turno para todo lutador (volta tt-1)
+
+Esta seção fecha o item 4 da §9 (tempo de turno para quem joga) e o item 5 (tempo no `GAMETURNSTART` da reconexão). Regra
+do código de referência; a pesquisa na comunidade (duas buscas e duas páginas de artigos sobre o Dofus 1.29) não trouxe
+os números do tempo de turno nem o que acontece quando ele acaba, então nada aqui foi confirmado por fonte da comunidade.
+
+1. Tempo de turno: 30 s (o padrão de configuração do jogo). O início da vez manda esse tempo cheio (30000 ms), para
+   qualquer lutador: personagem conectado, personagem desconectado ou monstro.
+2. Passagem por tempo: a vez de um lutador passa sozinha quando passam 30 s mais 2 s (32 s) desde o início dela, sem ação
+   do lutador. Vale para o personagem conectado, como já valia para o desconectado (§7 item 4). Para o monstro, a vez
+   também tem esse limite no jogo; o servidor já joga a vez do monstro de imediato, então o limite não chega a ser usado
+   (pendência 3).
+3. Ação depois do tempo: no código de referência, um movimento, um corpo a corpo ou um feitiço do personagem feito depois
+   de 30 s de vez (sem os 2 s) não é executado: a vez acaba no lugar da ação.
+4. Reconexão: o `GAMETURNSTART` que vai ao personagem que volta leva o tempo que ainda resta da vez, e não o tempo cheio.
+   O código de referência manda o tempo já passado, calculado a partir de uma hora de início da luta que o próprio jogo
+   zera ao começar a luta; o número que sai dali não é um tempo limpo. Por pedido do autor, o servidor manda o tempo que
+   resta (30 s menos o que já passou da vez, nunca menos que zero). Pendência 1.
+5. Colocação e início da luta: o relógio da colocação está na §19. Quando a luta começa, a primeira vez começa no mesmo
+   instante, e o relógio dela vale como nas demais.
+
+O que o servidor faz nesta volta:
+
+- `Fight` guarda quando começou a vez de cada lutador (o id do lutador e o instante em milissegundos), e a marca passa a
+  ser feita pela ligação do servidor depois de cada ação da luta e pelo relógio a cada segundo (`Fight::mark_clock`).
+- Com a vez de qualquer lutador acabada (32 s, `Fight::turn_over`), a vez passa (`Fight::pass_on_time`), com o mesmo
+  pacote de `Gt` (a vez do lutador termina e as dos demais correm). O relógio da luta (`session::connected_ticks`) chama
+  isso a cada segundo, depois da passagem do lutador desconectado (`away_ticks`).
+- A reconexão manda o `GAMETURNSTART` com `turn_time_left`, e não o tempo cheio (`Fight::rejoin` recebe o instante).
+- A ação de um personagem depois de 30 s de vez (item 3) passa a vez em vez de agir (`Fight::turn_expired`, usado pela
+  ligação antes de movimento e de feitiço; o corpo a corpo ainda não existe no servidor).
+
+Pendências desta seção:
+
+1. Tempo na reconexão (item 4): o jogo manda o tempo já passado, calculado a partir de uma hora que o próprio jogo zera
+   ao começar a luta; o servidor manda o tempo que resta. Não confirmado com um cliente real. Se o cliente conta
+   para trás a partir do valor recebido, o valor certo é o que resta; se não, o item 4 muda.
+2. Ação depois dos 30 s (item 3): a regra vem do código de referência; a comunidade não a confirmou. O corte é o de
+   30 s sem os 2 s da passagem, como no código de referência.
+3. Monstros: o servidor joga a vez do monstro de imediato; o jogo joga com atraso, e a vez do monstro também tem o
+   limite de 32 s. Não portado o atraso: não há como confirmar a ordem dos pacotes desse atraso sem um cliente real.
+4. Abandono e saída de quem está desconectado (§11, §12) seguem como estavam; esta volta só põe o relógio no lutador
+   conectado.
+
+## 19. Tempo de colocação (volta tt-2)
+
+Regra do código de referência (a comunidade não confirmou o número nem o início automático; ver a nota da §18):
+
+1. A colocação dura 45 s (o tempo que o jogo manda no pacote de entrada da luta, `GJK`). A contagem começa quando a luta
+   começa a existir (quando o grupo de monstros é tocado).
+2. Quando o tempo acaba e a luta ainda não começou, a luta começa sozinha, sem ação de nenhum jogador: as posições, o
+   início, a ordem dos turnos, os estados e a primeira vez, como quando todos estão prontos (§4z). Quem não se
+   posicionou fica na célula em que estava.
+3. Se a luta já começou (todos prontos antes do tempo), o relógio não faz nada.
+
+O que o servidor faz nesta volta: `Fight::start_placement` (chamado quando a luta é criada, com o instante), e
+`Fight::placement_over`. O relógio (`session::connected_ticks`) chama `Fight::start_on_time` quando o tempo acaba, e
+manda os pacotes de início aos personagens da luta. O início comum (todos prontos) e o início pelo relógio usam a
+mesma parte do `Fight` (`Fight::start_messages`).
+
+Pendências desta seção:
+
+1. Reconexão na colocação: o servidor manda o `GJK` com os 45 s cheios; o jogo pode mandar o tempo que resta. Não
+   confirmado; fica como está.
+2. O tempo da colocação em luta de vários personagens conta a partir da criação da luta, como no código de referência;
+   não confirmado com um cliente real.
+
+## 20. Testes desta rodada (volta tt-1 e tt-2)
+
+Em `crates/game-server/src/fight.rs`:
+
+- a vez de um personagem conectado passa sozinha 32 s depois de começar, e não antes; a vez de quem tem a vez passa com o
+  mesmo pacote de `Gt`;
+- a vez que começa com a ação de movimento depois de 30 s não executa a ação (`turn_expired`);
+- a reconexão manda o tempo que resta da vez (`rejoin` com o instante);
+- a colocação começa sozinha aos 45 s, e não antes; a luta começada não passa pelo relógio da colocação.
+
+Em `crates/game-server/src/session.rs`, com o relógio falso:
+
+- dois personagens numa luta; o que não age tem a vez passada aos 32 s, e o outro recebe a passagem;
+- uma luta com a colocação em aberto começa sozinha aos 45 s, e os dois personagens recebem os pacotes de início.

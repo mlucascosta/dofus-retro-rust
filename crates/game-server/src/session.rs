@@ -123,6 +123,35 @@ pub fn away_ticks(now_ms: u64, world: &mut World) {
     }
 }
 
+/// The clock of the fights for the characters who are connected, at `now_ms` (spec 41 §18 and §19): it marks the turn of
+/// the fighter who plays, starts a fight whose placement time is up, and passes a turn whose time is up. The messages go
+/// to the characters of the fight; a fight that ends this way gets its end (spec 41 §13). Runs after `away_ticks`.
+pub fn connected_ticks(now_ms: u64, world: &mut World) {
+    for id in world.fights.ids() {
+        let Some(fight) = world.fights.get_mut(id) else {
+            continue;
+        };
+        let messages = if fight.placement_over(now_ms) {
+            fight.start_on_time()
+        } else if fight.turn_over(now_ms) {
+            match world.maps.grid(fight.map) {
+                Some(grid) => fight.pass_on_time(&grid, &world.spells.table),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        // the turn that is now in play (a new one after a pass, or the first one) starts at `now_ms`
+        fight.mark_clock(now_ms);
+        for &hero in &fight.heroes {
+            for message in &messages {
+                world.presence.send_to_character(hero, message.clone());
+            }
+        }
+        end_without_action(world, id);
+    }
+}
+
 /// The end of `fight`, already out of the registry (spec 41 §4n to §4r, §13): every character of it gets its share of the
 /// win (experience, kamas, its drops), its level-ups and its entry of `GE` (the same message for all, its header names the
 /// one it is for), and the map it goes back to. A won fight takes its group off the map until it respawns; a lost one
@@ -198,7 +227,7 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
         let map = fight.map;
         if fight.outcome() == Some(0) {
             let generation = world.presence.group_generation(map, group);
-            let delay = crate::monsters::respawn_delay(map, group, generation);
+            let delay = world.monsters.respawn_wait(map, group, generation);
             world.presence.group_won(map, group, world.now, delay);
         } else if let Some(back) = world.monsters.group(
             map,
@@ -218,7 +247,7 @@ fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerMessage>)> {
             places.insert(CharacterId(hero), (map, fight.cell_of(hero)));
         }
     }
-    if let Err(error) = world.characters.save_places(world.places) {
+    if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
         eprintln!("game-server: the character file was not written: {error}");
     }
     let map_data = world.maps.get(map).map(|entry| ServerMessage::MapData {
@@ -293,7 +322,7 @@ fn save_shop(world: &World) {
     if let Err(message) = world.inventories.save() {
         eprintln!("game-server: {message}");
     }
-    if let Err(error) = world.characters.save_places(world.places) {
+    if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
         eprintln!("game-server: {error}");
     }
 }
@@ -773,7 +802,7 @@ impl Session {
         if fight.outcome().is_some() {
             return None;
         }
-        let mut packets = fight.rejoin(id.0);
+        let mut packets = fight.rejoin(id.0, world.clock_ms);
         let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != id.0).collect();
         for hero in others {
             let info = ServerMessage::Info { code: "1184".to_owned(), params: Some(name.to_owned()) };
@@ -794,6 +823,10 @@ impl Session {
     /// The connection of this session closed: a character in a fight stays in it (spec 41 §7). Its turn passes when it
     /// is its turn, and the others of the fight hear what happened. Nothing outside a fight.
     pub fn disconnected(&mut self, world: &mut World) {
+        // the game keeps the character when its connection closes, fight or not (spec 45 §17): its jobs go to the file
+        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
+            eprintln!("game-server: the character file was not written: {error}");
+        }
         let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
             return;
         };
@@ -843,6 +876,9 @@ impl Session {
         let refused = Reply { messages: vec![ServerMessage::ActionRefused], close: false };
         if self.trading(world) {
             return refused;
+        }
+        if self.turn_expired(world) {
+            return self.pass_turn(world);
         }
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
@@ -897,7 +933,7 @@ impl Session {
             }
             self.place = Some((map, end));
             world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (map, end));
-            if let Err(error) = world.characters.save_places(world.places) {
+            if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
                 eprintln!("game-server: the character file was not written: {error}");
             }
             if let Some(conn) = self.link {
@@ -937,6 +973,7 @@ impl Session {
         else {
             return nothing;
         };
+        fight.start_placement(world.clock_ms);
         let messages = vec![
             ServerMessage::MapActors(vec![ActorChange::Leave(group.id)]),
             fight.join(),
@@ -978,11 +1015,15 @@ impl Session {
         let messages =
             self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
         self.tell_others(&messages, world);
+        self.mark_turn(world);
         Reply { messages, close: false }
     }
 
     /// `GA300<spell>;<cell>` in a fight: the spell on a monster of the cell (see `Fight::cast`). Nothing outside a fight.
     fn cast(&mut self, spell: u32, cell: CellId, world: &mut World) -> Reply {
+        if self.turn_expired(world) {
+            return self.pass_turn(world);
+        }
         let known = self.selected.and_then(|id| world.characters.get(id)).map(|c| world.spells.classes.of(c.breed.0));
         let known = known.map_or_else(Vec::new, <[_]>::to_vec);
         let hero = self.hero();
@@ -991,6 +1032,21 @@ impl Session {
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
+    }
+
+    /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
+    /// Marks at the present moment the turn that is in play in the fight of this session (spec 41 §18): the clock of the
+    /// fights starts counting from the action that began it.
+    fn mark_turn(&self, world: &mut World) {
+        if let Some(fight) = self.fight.and_then(|id| world.fights.get_mut(id)) {
+            fight.mark_clock(world.clock_ms);
+        }
+    }
+
+    /// The turn of the character has run its time before this action: the turn ends in its place (spec 41 §18, item 3).
+    fn turn_expired(&self, world: &World) -> bool {
+        let hero = self.hero();
+        self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.turn_expired(hero, world.clock_ms))
     }
 
     /// `Gt`: the character passes its turn; the monsters play (see `Fight::pass`). Nothing outside a fight.
@@ -1072,6 +1128,7 @@ impl Session {
     /// own packets in its answer; it goes back to its cell of the map.
     fn after_fight(&mut self, mut messages: Vec<ServerMessage>, world: &mut World) -> Reply {
         self.tell_others(&messages, world);
+        self.mark_turn(world);
         let finished = self.fight.and_then(|id| world.fights.get(id)).is_some_and(|f| f.outcome().is_some());
         if !finished {
             return Reply { messages, close: false };
@@ -1116,7 +1173,7 @@ impl Session {
         self.direction = ENTRY_DIRECTION;
         self.grid = world.maps.grid(exit.map);
         world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
-        if let Err(error) = world.characters.save_places(world.places) {
+        if let Err(error) = world.characters.save_places(world.places, &world.gathering.jobs) {
             eprintln!("game-server: the character file was not written: {error}");
         }
         let message = ServerMessage::MapData {
@@ -1538,8 +1595,8 @@ impl Session {
 
     /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an
     /// answer that shows a question (`DQ`), learns a job, gives or takes items, or adds kamas; then the dialog goes on
-    /// with the question it leads to, or ends (`DV`). A complex action not done yet (and a teleport) ends it too, as does
-    /// an answer that the question on screen does not offer.
+    /// with the question it leads to, or ends (`DV`); a teleport ends it and changes the map. A complex action not done
+    /// yet ends it too, as does an answer that the question on screen does not offer.
     fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
         let offered = self.talk == Some(question)
             && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer));
@@ -1558,8 +1615,28 @@ impl Session {
                 let messages = self.dialog_kamas(amount, world);
                 self.dialog_next(None, messages, world)
             }
-            Action::Close | Action::Teleport { .. } => self.dialog_next(None, vec![], world),
+            Action::Teleport { map, cell } => self.dialog_teleport(map, cell, world),
+            Action::Close => self.dialog_next(None, vec![], world),
         }
+    }
+
+    /// An answer that teleports (spec 18 §7): the dialog ends first (`DV`), then the character changes map as it does
+    /// through an exit. Nothing moves when the character is in a fight, when the map is unknown or when the map has no
+    /// such cell; the dialog ends in every case.
+    fn dialog_teleport(&mut self, map: u32, cell: i32, world: &mut World) -> Reply {
+        let mut reply = self.dialog_next(None, vec![], world);
+        let Some(id) = self.selected.filter(|_| self.fight.is_none()) else {
+            return reply;
+        };
+        let cell_exists = match world.maps.grid(map) {
+            Some(grid) => usize::try_from(cell).is_ok_and(|c| c < grid.cells.len()),
+            None => cell >= 0,
+        };
+        if world.maps.get(map).is_none() || !cell_exists {
+            return reply;
+        }
+        reply.messages.extend(self.change_map(id, Exit { map, cell, side: None }, world).messages);
+        reply
     }
 
     /// Adds `messages`, then the question `next` (kept on the dialog) or the end of the dialog (`DV`).
@@ -2625,10 +2702,17 @@ mod tests {
         s.disconnected(&mut world);
     }
 
-    /// The clock of the fights at `now`, as the server's clock runs it (spec 41 §7, §11, §13).
+    /// The clock of the fights at `now`, as the server's clock runs it (spec 41 §7, §11, §13, §15, §16).
     fn clock(realm: &mut Realm, now: u64) {
         let mut world = world_of(realm);
         away_ticks(now, &mut world);
+        connected_ticks(now, &mut world);
+    }
+
+    /// The fighter who plays in fight `id`.
+    fn playing(realm: &Realm, id: FightId) -> i64 {
+        let fight = realm.fights.get(id).expect("the fight");
+        fight.order[fight.current]
     }
 
     #[test]
@@ -2764,6 +2848,64 @@ mod tests {
         assert_eq!(realm.fights.find_by_hero(1), Some(id), "the fight goes on");
         let heard: Vec<ServerMessage> = rx1.try_iter().collect();
         assert!(!heard.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "1182")), "{heard:?}");
+    }
+
+    #[test]
+    fn the_turn_of_a_connected_character_passes_by_itself_after_its_time_and_the_other_hears_it() {
+        let (mut realm, grid, from, group) = three_heroes();
+        realm.clock_ms = 10_000_000;
+        let (_s1, _s2, id, rx1) = fight_of_two(&mut realm, &grid, from, group);
+        rx1.try_iter().count();
+        let first = playing(&realm, id);
+        clock(&mut realm, 10_031_999);
+        assert_eq!(playing(&realm, id), first, "not yet");
+        clock(&mut realm, 10_032_000);
+        let heard: Vec<ServerMessage> = rx1.try_iter().collect();
+        assert!(heard.contains(&ServerMessage::TurnFinished(first)), "{heard:?}");
+        assert_ne!(playing(&realm, id), first, "the turn went on");
+    }
+
+    #[test]
+    fn a_character_that_comes_back_gets_the_time_left_of_its_turn() {
+        let (mut realm, grid, from, group) = three_heroes();
+        realm.clock_ms = 10_000_000;
+        let (_s1, mut s2, id, _rx1) = fight_of_two(&mut realm, &grid, from, group);
+        let playing_now = playing(&realm, id);
+        disconnect(&mut realm, &mut s2);
+        realm.clock_ms = 10_010_000;
+        clock(&mut realm, 10_010_000);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(12, tx);
+        let mut back = log_in_as(&mut realm, 12, 2);
+        let reply = realm.handle(&mut back, "GI");
+        assert!(
+            reply.messages.contains(&ServerMessage::TurnStarted { id: playing_now, time_ms: 20_000 }),
+            "{:?}",
+            reply.messages
+        );
+    }
+
+    #[test]
+    fn the_placement_starts_the_fight_by_itself_when_its_time_is_up() {
+        let (mut realm, grid, from, group) = three_heroes();
+        realm.clock_ms = 10_000_000;
+        let (mut s1, tx1_rx) = {
+            let (tx1, rx1) = std::sync::mpsc::channel();
+            realm.presence.open(1, tx1);
+            (log_in_as(&mut realm, 1, 1), rx1)
+        };
+        realm.handle(&mut s1, "GI");
+        realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+        realm.handle(&mut s1, "GKK1");
+        let id = realm.fights.find_by_hero(1).expect("the fight");
+        tx1_rx.try_iter().count();
+        clock(&mut realm, 10_044_999);
+        assert!(!realm.fights.get(id).unwrap().started, "not yet");
+        clock(&mut realm, 10_045_000);
+        assert!(realm.fights.get(id).unwrap().started, "the fight started by itself");
+        let heard: Vec<ServerMessage> = tx1_rx.try_iter().collect();
+        assert!(heard.contains(&ServerMessage::FightStarted), "{heard:?}");
+        assert!(heard.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "{heard:?}");
     }
 
     #[test]
@@ -3119,6 +3261,31 @@ mod tests {
     }
 
     #[test]
+    fn a_teleport_answer_ends_the_dialog_and_moves_the_character_as_an_exit_does() {
+        let (mut realm, mut s) = teaching();
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202;9203\nR9202:T1002,300\nR9203:T9999,5\n").unwrap();
+        let moved = answer_first(&mut realm, &mut s, 9202);
+        assert_eq!(moved.first(), Some(&ServerMessage::DialogEnded), "the dialog ends first: {moved:?}");
+        assert!(
+            moved.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)),
+            "the new map is sent: {moved:?}"
+        );
+        assert_eq!(moved.len(), 2, "nothing else: {moved:?}");
+        assert_eq!(realm.place_of(1), Some((1002, 300)), "the arrival cell is kept, as for an exit");
+        assert_eq!(s.talk, None, "no question is left on screen");
+    }
+
+    #[test]
+    fn a_teleport_to_an_unknown_map_ends_the_dialog_and_leaves_the_character_where_it_is() {
+        let (mut realm, mut s) = teaching();
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202;9203\nR9202:T1002,300\nR9203:T9999,5\n").unwrap();
+        let before = realm.place_of(1);
+        let refused = answer_first(&mut realm, &mut s, 9203);
+        assert_eq!(refused, vec![ServerMessage::DialogEnded], "{refused:?}");
+        assert_eq!(realm.place_of(1), before, "the character stays");
+    }
+
+    #[test]
     fn learning_a_job_from_an_answer_sends_the_packets_of_the_game_and_shows_the_success_question() {
         let (mut realm, mut s) = teaching();
         let learned = answer_first(&mut realm, &mut s, 9202);
@@ -3264,6 +3431,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
         assert_eq!(figure(&male), SpriteId(90));
@@ -3760,6 +3928,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            jobs: Vec::new(),
         };
         let worn = Bonus::default();
         let line = hero_of(&c, &worn).line;
@@ -3805,6 +3974,7 @@ mod tests {
             xp: None,
             kamas: 0,
             energy: energy::MAX_ENERGY,
+            jobs: Vec::new(),
         };
         let none = Bonus::default();
         assert_eq!(
@@ -4356,6 +4526,44 @@ mod tests {
         realm.presence.close(5);
         tick(&mut realm, 11_900);
         assert!(realm.inventories.of("Bow").iter().any(|i| i.model == 303), "the wood is in the bag");
+    }
+
+    #[test]
+    fn a_job_and_its_experience_are_back_after_a_log_out_and_a_new_start() {
+        let path = std::env::temp_dir().join(format!(
+            "game-server-metiers-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::write(&path, "conta:Bow:2:0:5:-1:-1:-1\n").unwrap();
+        let (mut realm, mut s, _rx) = woodcutter();
+        realm.characters = Characters::from_file(&path).unwrap();
+        realm.gathering.jobs = crate::gather::JobBook::default();
+        realm.gathering.jobs.learn(1, 2, 1, 0);
+        realm.handle(&mut s, "GA500200;6");
+        tick(&mut realm, 11_900);
+        let gathered = realm.gathering.jobs.saved(1);
+        assert!(gathered[0].1 > 0, "the harvest gives experience to the job");
+        disconnect(&mut realm, &mut s);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, format!("conta:Bow:2:0:5:-1:-1:-1:j2,{}\n", gathered[0].1));
+
+        // a new start reads the file: the job and its experience come back, and the game sends them on entering
+        let mut newer = Realm::new(&text);
+        newer.gather = woodcutting_tables();
+        newer.characters = Characters::from_file(&path).unwrap();
+        crate::gather::restore_jobs(&mut newer.gathering.jobs, &newer.gather, newer.characters.all());
+        assert_eq!(newer.gathering.jobs.saved(1), gathered);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        newer.presence.open(5, tx);
+        let mut s2 = log_in(&mut newer, 5);
+        let entering = newer.handle(&mut s2, "GI");
+        assert!(
+            entering.messages.iter().any(|m| matches!(m, ServerMessage::JobProgress(v)
+                if v.iter().any(|p| p.job == 2 && p.level == newer.gathering.jobs.level(1, 2) && p.experience.1 == gathered[0].1 as i64))),
+            "the progress of the job is sent on entering"
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

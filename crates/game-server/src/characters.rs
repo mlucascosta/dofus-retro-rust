@@ -2,11 +2,12 @@
 //! `account:name:breed:gender:level:color1:color2:color3`, optionally followed by `:map:cell` (where the character
 //! stands; without it the server's start place) and then `:xp:kamas:life` (experience, kamas and life left after the last
 //! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n), and then the energy (spec 41
-//! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Ids are the line numbers (from 1). The
-//! file stays outside the repository.
+//! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Last, once the character has a job,
+//! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1). The file stays outside the repository.
 
 use crate::energy::{self, MAX_ENERGY};
 use crate::experience::{Levels, MAX_LEVEL};
+use crate::gather::JobBook;
 use crate::session::Places;
 use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
 use retro_protocol::server::CreationRefusal;
@@ -73,6 +74,9 @@ pub struct Character {
     /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
     /// the maximum.
     pub energy: i64,
+    /// The jobs the line gives, as (job, experience) in the order of their places; empty for a line without them. The
+    /// job book takes them at the start (spec 45 §17).
+    pub jobs: Vec<(u32, u64)>,
 }
 
 /// The file the characters were read from, with its text: the places are written back into it.
@@ -95,7 +99,13 @@ impl Characters {
                 continue;
             }
             let at = |msg: &str| format!("line {}: {msg}", number + 1);
-            let fields: Vec<&str> = line.split(':').collect();
+            let mut fields: Vec<&str> = line.split(':').collect();
+            let jobs_field =
+                if fields.len() > 8 && fields.last().is_some_and(|f| f.starts_with('j')) { fields.pop() } else { None };
+            let jobs = match jobs_field {
+                Some(field) => jobs_of(&field[1..]).ok_or_else(|| at("jobs: job,experience pairs"))?,
+                None => Vec::new(),
+            };
             if !matches!(fields.len(), 8 | 10 | 13 | 14) {
                 return Err(at(
                     "expected account:name:breed:gender:level:color1:color2:color3[:map:cell[:xp:kamas:life[:energy]]]",
@@ -155,9 +165,15 @@ impl Characters {
                 xp: progress.map(|(xp, _, _)| xp),
                 kamas: progress.map_or(0, |(_, kamas, _)| kamas),
                 energy,
+                jobs,
             });
         }
         Ok(Characters(out, None))
+    }
+
+    /// Every character, in the order of the file.
+    pub fn all(&self) -> impl Iterator<Item = &Character> {
+        self.0.iter()
     }
 
     pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
@@ -178,8 +194,9 @@ impl Characters {
     /// Writes the characters back into the file they were read from: the other lines and their order stay. Each line
     /// of a character is written from its values (level included) with its place (from `stored`, else its line) and,
     /// once it has experience, `:xp:kamas:life`. A temporary file next to it is renamed over it, so a reader sees the
-    /// old file or the new one. Nothing is written for characters that were not read from a file.
-    pub fn save_places(&self, stored: &Places) -> Result<(), String> {
+    /// old file or the new one. The jobs of each character come from `jobs` (spec 45 §17). Nothing is written for
+    /// characters that were not read from a file.
+    pub fn save_places(&self, stored: &Places, jobs: &JobBook) -> Result<(), String> {
         let Some(source) = &self.1 else {
             return Ok(());
         };
@@ -216,6 +233,11 @@ impl Characters {
                     let life = character.life.unwrap_or(-1);
                     out.push_str(&format!(":{xp}:{}:{life}:{}", character.kamas, character.energy));
                 }
+            }
+            let known = jobs.saved(character.id.0);
+            if !known.is_empty() {
+                let pairs: Vec<String> = known.iter().map(|(job, xp)| format!("{job},{xp}")).collect();
+                out.push_str(&format!(":j{}", pairs.join(";")));
             }
             out.push('\n');
         }
@@ -274,6 +296,7 @@ impl Characters {
             xp: None,
             kamas: 0,
             energy: MAX_ENERGY,
+            jobs: Vec::new(),
         });
         self.commit(text, characters).map_err(|error| {
             eprintln!("game-server: the character file was not written: {error}");
@@ -389,6 +412,16 @@ impl Characters {
     }
 }
 
+/// The jobs of a line, without its `j`: `job,experience` pairs separated by `;`. None when one pair is not two numbers.
+fn jobs_of(text: &str) -> Option<Vec<(u32, u64)>> {
+    text.split(';')
+        .map(|pair| {
+            let (job, xp) = pair.split_once(',')?;
+            Some((job.parse().ok()?, xp.parse().ok()?))
+        })
+        .collect()
+}
+
 fn color(text: &str) -> Option<Color> {
     if text == "-1" {
         return Some(Color::NONE);
@@ -428,7 +461,7 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         let characters = Characters::from_file(&path).unwrap();
         let stored: Places = Mutex::new(HashMap::from([(CharacterId(1), (1002, 45))]));
-        characters.save_places(&stored).unwrap();
+        characters.save_places(&stored, &JobBook::default()).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "# topo\nconta:Bow:2:0:5:-1:-1:-1:1002:45\n\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n"
@@ -436,7 +469,7 @@ mod tests {
         assert!(!path.with_extension("txt.tmp").exists());
         std::fs::remove_file(&path).unwrap();
         // without a file nothing is written
-        Characters::parse(text).unwrap().save_places(&stored).unwrap();
+        Characters::parse(text).unwrap().save_places(&stored, &JobBook::default()).unwrap();
     }
 
     #[test]
@@ -481,7 +514,7 @@ mod tests {
         assert_eq!(c.progress(CharacterId(1), 40, 700, 25, &levels), Some((1, 3)));
         let places = Places::default();
         places.lock().unwrap().insert(CharacterId(1), (1001, 200));
-        c.save_places(&places).unwrap();
+        c.save_places(&places, &JobBook::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text, "# c\nconta:Bow:2:0:3:1:2:-1:1001:200:700:25:40:10000\nconta:Bolt:2:0:1:1:2:-1:4:5\n");
         let again = Characters::from_file(&path).unwrap();
@@ -508,7 +541,7 @@ mod tests {
         let mut c = Characters::from_file(&path).unwrap();
         assert_eq!(c.set_energy(CharacterId(1), 3950), Some(3950));
         assert_eq!(c.set_energy(CharacterId(9), 1), None);
-        c.save_places(&Places::default()).unwrap();
+        c.save_places(&Places::default(), &JobBook::default()).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "conta:Bow:2:0:5:1:2:-1:7:9:120:33:-1:3950\n");
         let again = Characters::from_file(&path).unwrap();
         assert_eq!(again.get(CharacterId(1)).unwrap().energy, 3950);
@@ -526,6 +559,38 @@ mod tests {
         assert_eq!(c.get(CharacterId(1)).unwrap().xp, Some(105));
         assert_eq!(c.progress(CharacterId(1), 50, 0, 0, &Levels::default()), Some((2, 2)));
         assert_eq!(c.progress(CharacterId(9), 50, 0, 0, &levels), None);
+    }
+
+    #[test]
+    fn jobs_are_read_last_and_an_old_line_has_none() {
+        let c = Characters::parse("conta:Bow:2:0:5:-1:-1:-1:j2,300;11,0\nconta:Bolt:2:0:1:-1:-1:-1:4:9:0:0:-1:j2,5\nconta:Bee:2:0:1:-1:-1:-1\n").unwrap();
+        assert_eq!(c.get(CharacterId(1)).unwrap().jobs, vec![(2, 300), (11, 0)]);
+        let bolt = c.get(CharacterId(2)).unwrap();
+        assert_eq!((bolt.place, bolt.xp, bolt.jobs.clone()), (Some((4, 9)), Some(0), vec![(2, 5)]));
+        assert!(c.get(CharacterId(3)).unwrap().jobs.is_empty());
+        assert!(Characters::parse("conta:Bow:2:0:5:-1:-1:-1:j2;11\n").is_err(), "a pair without its experience");
+    }
+
+    #[test]
+    fn saved_jobs_come_back_with_their_experience_and_the_places_of_the_jobs() {
+        let path = path_for("jobs");
+        std::fs::write(&path, "conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n").unwrap();
+        let mut book = JobBook::default();
+        book.learn(1, 13, 1, 0);
+        book.learn(1, 2, 1, 0);
+        book.learn(1, 43, 1, 0);
+        book.restore(&crate::jobs::GatherTable::default(), 1, &[(13, 40), (2, 7), (43, 0)]);
+        let c = Characters::from_file(&path).unwrap();
+        c.save_places(&Places::default(), &book).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text, "conta:Bow:2:0:5:-1:-1:-1:j13,40;2,7;43,0\nconta:Breeze:4:1:1:-1:-1:-1:1001:300\n",
+            "the jobs are written in the order of their places: 13 takes the first common place"
+        );
+        let again = Characters::from_file(&path).unwrap();
+        assert_eq!(again.get(CharacterId(1)).unwrap().jobs, vec![(13, 40), (2, 7), (43, 0)]);
+        assert!(again.get(CharacterId(2)).unwrap().jobs.is_empty());
+        std::fs::remove_file(&path).unwrap();
     }
 
     fn path_for(tag: &str) -> PathBuf {

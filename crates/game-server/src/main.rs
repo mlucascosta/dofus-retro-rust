@@ -196,6 +196,12 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let book = shared.gathering.get_mut().unwrap_or_else(|p| p.into_inner());
+    game_server::gather::restore_jobs(
+        &mut book.jobs,
+        &shared.gather,
+        shared.characters.get_mut().unwrap_or_else(|p| p.into_inner()).all(),
+    );
     game_server::serve(listener, Arc::new(shared));
 }
 

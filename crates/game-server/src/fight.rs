@@ -38,8 +38,8 @@ pub const TURN_MS: i64 = 30_000;
 pub const KIND_MONSTERS: i32 = 4;
 /// Turns in the count of a character whose player is away (spec 41 §7).
 const AWAY_TURNS: i32 = 20;
-/// Time of the turn of an away fighter before it passes by itself: the turn time and 2 seconds (spec 41 §7).
-const AWAY_TURN_MS: u64 = TURN_MS as u64 + 2_000;
+/// Time of a turn before it passes by itself, away fighter or not: the turn time and 2 seconds (spec 41 §7, §15).
+const TURN_LIMIT_MS: u64 = TURN_MS as u64 + 2_000;
 /// Disconnections of a character in the same fight before the next one makes it leave the fight (spec 41 §12).
 const ABANDON_AFTER: i32 = 5;
 /// Id of the first monster of a fight; the next ones count down (negative, so they never clash with a character).
@@ -356,6 +356,10 @@ pub struct Fight {
     disconnections: BTreeMap<i64, i32>,
     /// Characters that left the fight dead, at zero in their count or by the sixth disconnection (spec 41 §11, §12).
     left: BTreeSet<i64>,
+    /// Millisecond the placement began, when the fight was created (spec 41 §19); None until the caller sets it.
+    placement_since: Option<u64>,
+    /// The fighter whose turn the clock counts, and the millisecond its turn began (spec 41 §18); None between turns.
+    turn_since: Option<(i64, u64)>,
 }
 
 /// What the clock of the fight did at one tick (spec 41 §7 and §11): the count message, and whether the turn of the away
@@ -775,6 +779,8 @@ impl Fight {
             away_since: None,
             disconnections: BTreeMap::new(),
             left: BTreeSet::new(),
+            placement_since: None,
+            turn_since: None,
         })
     }
 
@@ -916,7 +922,7 @@ impl Fight {
     /// placed by the caller. In the placement: the join, the fighters and the places. In a fight in progress: the join
     /// (state 3), the fighters, the start, the order of the turns, the turn of the fighter who plays, the states and the
     /// buffs. The character is no longer away: its count is taken off.
-    pub fn rejoin(&mut self, hero: i64) -> Vec<ServerMessage> {
+    pub fn rejoin(&mut self, hero: i64, now_ms: u64) -> Vec<ServerMessage> {
         self.away.remove(&hero);
         if self.away_since.is_some_and(|(id, _)| id == hero) {
             self.away_since = None;
@@ -939,7 +945,7 @@ impl Fight {
             ServerMessage::TurnOrder(self.order.clone()),
         ];
         if let Some(&id) = self.order.get(self.current) {
-            out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
+            out.push(ServerMessage::TurnStarted { id, time_ms: self.turn_time_left(now_ms) });
         }
         out.extend(self.resent_states());
         out.extend(self.resent_buffs());
@@ -1003,7 +1009,7 @@ impl Fight {
 
     /// The clock of the fight at `now_ms` (spec 41 §7). The turn of an away fighter that the clock sees start counts one
     /// off, and `Im0162` tells what is left. When the count reaches zero, the fighter leaves the fight (`gone`, spec 41
-    /// §11), with no message. Its turn passes by itself once `AWAY_TURN_MS` has gone by (`due`), and the caller then
+    /// §11), with no message. Its turn passes by itself once `TURN_LIMIT_MS` has gone by (`due`), and the caller then
     /// calls [`Fight::pass_away`].
     pub fn away_clock(&mut self, now_ms: u64) -> AwayTick {
         let live = self.started && self.outcome().is_none();
@@ -1015,7 +1021,7 @@ impl Fight {
         };
         if let Some((since_id, since)) = self.away_since {
             if since_id == id {
-                return AwayTick { due: now_ms.saturating_sub(since) >= AWAY_TURN_MS, ..AwayTick::default() };
+                return AwayTick { due: now_ms.saturating_sub(since) >= TURN_LIMIT_MS, ..AwayTick::default() };
             }
         }
         self.away_since = Some((id, now_ms));
@@ -1070,15 +1076,92 @@ impl Fight {
         if !self.heroes.iter().all(|h| self.ready.contains(h)) {
             return messages;
         }
+        messages.extend(self.start_messages());
+        messages
+    }
+
+    /// Starts the fight: the positions, `GS`, the turn order, the states and the first turn (`GTS`). Used when every
+    /// character is ready and when the placement time is up (spec 41 §19).
+    fn start_messages(&mut self) -> Vec<ServerMessage> {
         self.started = true;
-        messages.push(self.positions());
-        messages.push(ServerMessage::FightStarted);
-        messages.push(ServerMessage::TurnOrder(self.order.clone()));
+        let mut messages =
+            vec![self.positions(), ServerMessage::FightStarted, ServerMessage::TurnOrder(self.order.clone())];
         messages.push(self.states());
         if let Some(first) = self.order.first() {
             messages.push(ServerMessage::TurnStarted { id: *first, time_ms: TURN_MS });
         }
         messages
+    }
+
+    /// Notes when the placement began, at `now_ms` (spec 41 §19): the fight was just created.
+    pub fn start_placement(&mut self, now_ms: u64) {
+        self.placement_since = Some(now_ms);
+    }
+
+    /// True when the placement time is up at `now_ms` and the fight has not started (spec 41 §19).
+    pub fn placement_over(&self, now_ms: u64) -> bool {
+        !self.started && self.placement_since.is_some_and(|since| now_ms.saturating_sub(since) >= PLACEMENT_MS as u64)
+    }
+
+    /// The fight starts by itself when its placement time is up (spec 41 §19); nothing once it has started.
+    pub fn start_on_time(&mut self) -> Vec<ServerMessage> {
+        if self.started {
+            return Vec::new();
+        }
+        self.start_messages()
+    }
+
+    /// Notes at `now_ms` the start of the turn of the fighter who plays, when the clock has not seen it yet (spec 41 §18).
+    /// Nothing before the fight starts or after it ends.
+    pub fn mark_clock(&mut self, now_ms: u64) {
+        if !self.started || self.outcome().is_some() {
+            self.turn_since = None;
+            return;
+        }
+        let Some(&id) = self.order.get(self.current) else {
+            return;
+        };
+        if !matches!(self.turn_since, Some((marked, _)) if marked == id) {
+            self.turn_since = Some((id, now_ms));
+        }
+    }
+
+    /// The fighter who plays has had its turn time, and the limit of the turn is up at `now_ms` (spec 41 §18): its turn
+    /// passes by itself (see [`Fight::pass_on_time`]).
+    pub fn turn_over(&self, now_ms: u64) -> bool {
+        self.turn_running(now_ms).is_some_and(|elapsed| elapsed >= TURN_LIMIT_MS)
+            && self.turn_since.is_some_and(|(id, _)| !self.away.contains_key(&id))
+    }
+
+    /// The time the turn of the fighter who plays has left at `now_ms`, in milliseconds (spec 41 §18, item 4); the full
+    /// turn time when the clock has not marked the turn yet.
+    pub fn turn_time_left(&self, now_ms: u64) -> i64 {
+        match self.turn_running(now_ms) {
+            Some(elapsed) => (TURN_MS - elapsed.min(TURN_MS as u64) as i64).max(0),
+            None => TURN_MS,
+        }
+    }
+
+    /// True when the turn of `hero` has run its turn time at `now_ms`: its action then ends the turn in place of the
+    /// action (spec 41 §18, item 3).
+    pub fn turn_expired(&self, hero: i64, now_ms: u64) -> bool {
+        self.is_my_turn(hero) && self.turn_running(now_ms).is_some_and(|elapsed| elapsed >= TURN_MS as u64)
+    }
+
+    /// Milliseconds since the turn of the fighter who plays began, when the clock marked it (spec 41 §18).
+    fn turn_running(&self, now_ms: u64) -> Option<u64> {
+        let (marked, since) = self.turn_since?;
+        (self.started && self.outcome().is_none() && self.order.get(self.current) == Some(&marked))
+            .then(|| now_ms.saturating_sub(since))
+    }
+
+    /// Passes the turn of the fighter who plays because its time is up (see [`Fight::turn_over`]); the others play as
+    /// after any pass.
+    pub fn pass_on_time(&mut self, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        match self.order.get(self.current).copied() {
+            Some(id) => self.pass(id, grid, table),
+            None => Vec::new(),
+        }
     }
 
     /// Cell of every fighter by id.
@@ -2700,6 +2783,7 @@ impl Fight {
     /// Plays the turns after the one that just ended: the next living fighter gets its AP and MP back and its turn starts;
     /// a monster plays its turn at once (`monster_turn`) and its turn ends. Stops at the character's turn or at the end.
     fn next_turn(&mut self, grid: &Grid, table: &SpellTable, out: &mut Vec<ServerMessage>) {
+        self.turn_since = None;
         loop {
             if self.outcome().is_some() {
                 return;
@@ -9015,6 +9099,90 @@ mod tests {
     }
 
     #[test]
+    fn the_turn_of_a_connected_character_passes_by_itself_after_the_turn_time_and_two_seconds() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        assert_eq!(fight.order[fight.current], 1);
+        let t0 = 1_000_000;
+        fight.mark_clock(t0);
+        assert!(!fight.turn_over(t0 + 31_999), "not yet");
+        assert!(fight.turn_over(t0 + 32_000), "its time is up");
+        let out = fight.pass_on_time(&g, &table);
+        assert!(out.contains(&ServerMessage::TurnFinished(1)), "{out:?}");
+        assert!(out.contains(&ServerMessage::TurnStarted { id: 2, time_ms: TURN_MS }), "{out:?}");
+        assert_eq!(fight.order[fight.current], 2);
+    }
+
+    #[test]
+    fn the_time_left_of_a_turn_counts_down_from_the_mark_and_goes_to_the_reconnection() {
+        let (_g, mut fight) = started_two();
+        let t0 = 1_000_000;
+        fight.mark_clock(t0);
+        assert_eq!(fight.turn_time_left(t0), TURN_MS);
+        assert_eq!(fight.turn_time_left(t0 + 10_000), 20_000);
+        assert_eq!(fight.turn_time_left(t0 + 40_000), 0, "never below zero");
+        let packets = fight.rejoin(2, t0 + 10_000);
+        assert!(packets.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 20_000 }), "{packets:?}");
+    }
+
+    #[test]
+    fn each_turn_is_marked_at_its_own_start_and_the_mark_of_the_last_turn_does_not_carry_over() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        let t0 = 1_000_000;
+        fight.mark_clock(t0);
+        fight.pass(1, &g, &table);
+        assert_eq!(fight.order[fight.current], 2);
+        fight.mark_clock(t0 + 5_000);
+        assert!(!fight.turn_over(t0 + 32_000), "the turn of character 2 began at +5 s");
+        assert!(fight.turn_over(t0 + 37_000));
+        fight.pass(2, &g, &table);
+        assert_eq!(fight.order[fight.current], 1, "the turns come back to character 1");
+        fight.mark_clock(t0 + 40_000);
+        assert!(!fight.turn_over(t0 + 71_999), "the new turn of character 1 began at +40 s");
+        assert!(fight.turn_over(t0 + 72_000));
+    }
+
+    #[test]
+    fn an_action_after_the_turn_time_ends_the_turn_in_place_of_the_action() {
+        let (_g, mut fight) = started_two();
+        let t0 = 1_000_000;
+        fight.mark_clock(t0);
+        assert!(!fight.turn_expired(1, t0 + 29_999));
+        assert!(fight.turn_expired(1, t0 + 30_000));
+        assert!(!fight.turn_expired(2, t0 + 30_000), "not its turn");
+    }
+
+    #[test]
+    fn the_placement_starts_the_fight_by_itself_when_its_time_is_up() {
+        let g = grid();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        let t0 = 1_000_000;
+        fight.start_placement(t0);
+        assert!(!fight.placement_over(t0 + 44_999), "not yet");
+        assert!(fight.placement_over(t0 + 45_000), "its time is up");
+        let started = fight.start_on_time();
+        assert!(started.contains(&ServerMessage::FightStarted), "{started:?}");
+        assert!(started.contains(&ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS }), "{started:?}");
+        assert!(fight.started);
+        assert!(!fight.placement_over(t0 + 60_000), "a started fight has no placement time");
+        assert!(fight.start_on_time().is_empty());
+    }
+
+    #[test]
+    fn a_fight_started_by_its_ready_characters_is_not_started_by_the_placement_clock() {
+        let g = grid();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        assert!(fight.join_hero(2, hero()).is_some());
+        let t0 = 1_000_000;
+        fight.start_placement(t0);
+        fight.set_ready(1, true);
+        fight.set_ready(2, true);
+        assert!(!fight.placement_over(t0 + 60_000));
+        assert!(fight.start_on_time().is_empty());
+    }
+
+    #[test]
     fn a_disconnected_character_whose_turn_it_is_passes_it_and_the_fight_is_told() {
         let (g, mut fight) = started_two();
         let table = SpellTable::default();
@@ -9095,13 +9263,13 @@ mod tests {
         let table = SpellTable::default();
         for _ in 0..4 {
             fight.disconnect(2, "Beta", &g, &table);
-            fight.rejoin(2);
+            fight.rejoin(2, 0);
         }
         // the fifth mark is an ordinary one: the count of 20 and the message
         let fifth = fight.disconnect(2, "Beta", &g, &table);
         assert_eq!(fifth[0], info_of("1182", "Beta~20"), "{fifth:?}");
         assert!(fight.away.contains_key(&2) && !fight.has_left(2));
-        fight.rejoin(2);
+        fight.rejoin(2, 0);
         // the sixth one: no message about the count, the character is dead and out
         let sixth = fight.disconnect(2, "Beta", &g, &table);
         assert!(!sixth.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "1182")), "{sixth:?}");
@@ -9126,7 +9294,7 @@ mod tests {
         let table = SpellTable::default();
         fight.disconnect(2, "Beta", &g, &table);
         let order = fight.order.clone();
-        let packets = fight.rejoin(2);
+        let packets = fight.rejoin(2, 0);
         assert!(!fight.away.contains_key(&2));
         assert_eq!(
             packets[0],
@@ -9149,7 +9317,7 @@ mod tests {
     fn a_character_that_comes_back_into_a_placement_gets_the_join_the_fighters_and_the_places() {
         let g = grid();
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
-        let packets = fight.rejoin(1);
+        let packets = fight.rejoin(1, 0);
         assert!(matches!(packets[0], ServerMessage::FightJoined(FightJoin { state: 2, .. })), "{packets:?}");
         assert!(matches!(packets[1], ServerMessage::MapActors(_)), "{packets:?}");
         assert!(matches!(packets[2], ServerMessage::FightPlaces(_)), "{packets:?}");
