@@ -1221,3 +1221,47 @@ Os alvos dos feitiços 525, 546, 547 e 548 são o próprio lançador (como os 18
    achadas são de outros jogos ou de estados novos). Seguimos só o código de referência.
 
 **Testes desta volta (luta, em `crates/game-server/src/fight.rs`):** ver a seção 20 da spec 47 e os testes listados lá.
+
+## R12 — Efeitos 50 (carregar) e 51 (jogar): alvo e pacotes (volta CA1)
+
+O efeito 50 põe um lutador sobre o lançador (o lançador carrega o alvo). O efeito 51 solta o carregado numa célula livre.
+Os dois são efeitos de célula: o jogo não usa a lista de alvos da zona do feitiço, só a célula do lançamento. As regras
+de estado, de vínculo e dos ganchos de andar, morte e teleporte estão na spec 47 §24 e §25.
+
+**Efeito 50.**
+
+1. O alvo é o primeiro lutador vivo que está na célula do lançamento e não é o lançador. Sem alvo, nada sai.
+2. O alvo com o estado 6 (enraizado) não é carregado. O alvo que é invocação estática não é carregado: os modelos de
+   invocação estática do jogo são 282, 556, 2750 e 7000. Nos dois casos nada sai.
+3. Se passa, o alvo vai para a célula do lançador. O lançador ganha o estado 3 e o alvo ganha o estado 8, e os dois
+   ficam ligados (spec 47 §24).
+4. Pacotes, nesta ordem: `GA;950;<lançador>;<lançador>,3,1`, `GA;950;<alvo>;<alvo>,8,1` e `GA;50;<lançador>;<alvo>`.
+5. Os estados de carga não viram buff: não têm turnos e não expiram sozinhos.
+
+**Efeito 51.**
+
+1. A célula do lançamento tem que ser andável na luta e não ter lutador vivo que esteja no chão (o carregado não conta,
+   o lançador conta se está nela). Sem isso, nada sai.
+2. Sem carregado, nada sai, e a checagem da célula vem antes.
+3. Se passa, o carregado vai para a célula, perde os estados 3 e 8 e o vínculo. Pacotes, nesta ordem:
+   `GA;950;<lançador>;<lançador>,3,0`, `GA;950;<alvo>;<alvo>,8,0` e `GA;51;<lançador>;<célula>` (a célula em número).
+4. O efeito 51 não confere o estado 6 do carregado: essa checagem está desligada no código de referência. A
+   comunidade diz que o estado "pesado" impede ser carregado; o código confere o estado 6 só no efeito 50. Fica a nota
+   (spec 47 §26).
+
+**O que o servidor faz nesta volta.** `Fight::apply_spell` manda o efeito 50 para o primeiro lutador da célula (sem a
+zona) e o efeito 51 para o próprio lançador, e a célula do lançamento vale nos dois. `Fight::carry` e `Fight::throw`
+fazem as regras acima. Lutador ligado não aparece nas buscas por célula (alvo de feitiço, zona e a checagem de célula
+livre do 51); a regra vem da spec 47 §24.
+
+**Pendências desta seção (R12):**
+
+1. Armadilhas ao cair: o jogo confere armadilhas no lugar onde o carregado cai (efeito 51). O servidor ainda não tem
+   armadilhas no movimento; não portado.
+2. Lançador que já carrega: o código de referência não confere se o lançador já está ligado ao lançar o 50. Porte
+   literal: o novo vínculo troca o antigo, e o carregado antigo fica com o estado 8 e com o vínculo para o lançador. Fica
+   como pendência a conferir.
+3. Lançador como primeiro lutador da própria célula: o código de referência liga o lançador a si mesmo. Não portado:
+   o servidor deixa o lançamento sem efeito nesse caso, e fica como pendência.
+4. Carregado morto: o código de referência não desfaz o vínculo quando o carregado morre (só a morte do carregador
+   libera). Fica como pendência na spec 47 §25.

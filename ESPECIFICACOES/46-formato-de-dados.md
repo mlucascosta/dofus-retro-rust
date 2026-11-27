@@ -837,3 +837,98 @@ servidor, e esta seção. Sem uso no servidor, não há o que escrever.
 **P-M5 (fica pendente).** A forma curta de resistência (uma, duas ou três entradas) não cabe no formato de sete valores
 do servidor, e a referência dá a essas entradas um sentido próprio que o servidor ainda não modela. Os três graus
 do dump que a usam continuam fora, como em §6.10, até o dono do dado confirmar o que eles são.
+
+## 6.16 Grupos pelos scripts de mapa (volta 3 do imp4)
+
+Esta seção fecha **P-G4**, **P-G6** e a parte de dados de **P-G1**; §6.14 fica como histórico. **P-G2** e **P-G3** são do
+servidor e estão em `41-servidor-jogo.md`, §11.
+
+**Fonte (P-G4).** Os grupos saem dos scripts de mapa carregados pelo arquivo de inicialização (`--scripts`), e não da
+tabela `maps` do dump. Cada mapa é um `MapDef(id, ...)` seguido de atribuições ao mesmo nome local, como
+`map.mobGroupsCount = 3`. O que o script não atribui vale o padrão do jogo para o mapa: **3** grupos, tamanho mínimo
+**1**, tamanho máximo **8**, nenhum candidato e nenhum grupo fixo. A tabela `maps` do dump continua no dump, mas o
+importador não a lê para grupos. Ela ainda é necessária para numerar os graus, pelos monstros (§6.10).
+
+**Regras que o importador segue** (o jogo faz assim):
+- **Número de grupos** (`mobGroupsCount`). Zero ou menos não cria grupo aleatório. O importador escreve o número como
+  está; o servidor decide (§11 de `41-servidor-jogo.md`).
+- **Candidatos** (`allowedMobGrades`, pares `monstro, grau`). O grau é o número que o jogo dá ao grau do monstro, que é a
+  posição do grau na lista do monstro, a partir de 1 (§6.10). Um par cujo grau não foi escrito em `monstros.txt` sai com
+  aviso e os outros ficam.
+- **Tamanho** (`mobGroupsMinSize`, `mobGroupsMaxSize`). Vai como está. Os scripts não têm tamanho fixo para grupo
+  aleatório: o campo `tamanhoFixo` sai `-1`.
+- **Grupo fixo** (`staticGroups`). Cada item é uma célula e uma lista de `monstro, {graus}`. Cada monstro entra com um
+  dos graus da sua lista, sorteado com a mesma chance para cada grau. Célula `-1` quer dizer casa livre sorteada
+  na carga. Um monstro sem grau escrito em `monstros.txt` sai com aviso; um grupo sem monstro sai com aviso.
+
+**Formato de saída.** A linha dos grupos aleatórios continua com seis campos. Foi acrescentado um sétimo campo, opcional,
+para os grupos fixos (quem lê sem ele trata o mapa como antes):
+
+`mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau[:grupos fixos]`
+
+- Grupos fixos: `celula@monstro,grau,grau|monstro,grau;celula@...`. Dentro de um grupo, cada monstro leva a lista de
+  graus (os números de saída); os grupos são separados por `;`, e cada um começa pela célula.
+- Mapa sem candidato e sem grupo fixo: sem linha, com aviso. Mapa com grupo fixo e sem candidato: linha com o sexto
+  campo vazio.
+
+**Erros** (impedem a escrita de `grupos-mapas.txt`): o arquivo de inicialização não se lê; um `MapDef` sem id
+numérico; um id repetido; nenhum `MapDef` nos scripts; `mobGroupsCount`, `mobGroupsMinSize` ou `mobGroupsMaxSize` que
+não é número inteiro; `allowedMobGrades` ou `staticGroups` que não é lista; um item de grupo fixo sem célula ou sem lista
+de monstros; a tabela de monstros tem erro (sem ela não há numeração de graus).
+
+**Leitura das pastas de scripts.** O carregamento de uma pasta (`loadPack`) passa também pelas subpastas, como o jogo.
+Antes, só os arquivos do topo entravam, e os 9 066 mapas (todos em subpastas) não eram lidos. Experiência e coleta
+saem iguais com a leitura nova (conferido com a saída anterior).
+
+**Grau do candidato (P-G6).** O número que os scripts dão ao grau é a posição do grau na lista do monstro (a partir de
+1), a mesma numeração do jogo (ele lê o grau com `get(grau)` sobre os graus numerados de 1 em diante). Os valores
+de nível do dump (60, 65, 70...) não aparecem nos scripts. Por isso o problema de P-G6 deixa de existir para a saída:
+a conversão feita a partir do dump é substituída pela leitura dos scripts. Resultado com os scripts reais: ver abaixo.
+
+**Pendências desta volta**
+- **P-G1 (parte aberta).** O formato lê e escreve o grupo fixo, mas o servidor ainda não o põe no mapa (fica na
+  próxima volta do servidor). Fica de fora o tempo de reaparecimento de grupo fixo, que os scripts não trazem.
+- **P-G5 (fica pendente).** Monstros extras do mapa não estão nos scripts de mapa; continuam fora.
+- **Alinhamento (pendente, nova).** O jogo só sorteia, para grupo aleatório, monstro de alinhamento neutro, e um grupo
+  sem nenhum candidato neutro fica vazio e não aparece. `monstros.txt` não traz o alinhamento; fica pendente até ele
+  entrar no formato, com esta seção.
+- **Grupo fixo no limite de grupos (pendente, nova).** Ao conferir o limite de grupos do mapa, o jogo soma os grupos
+  fixos duas vezes. O servidor não modela isso ainda; fica para a volta de grupo fixo no servidor.
+
+**Resultado com os scripts reais (laboratório, fora do repositório).** Scripts de mapa de 9 066 arquivos, com o dump
+(e as atualizações 05 a 09) para os monstros: 4 750 linhas, 136 652 candidatos e 40 grupos fixos em 25 linhas (7 campos).
+Ficam de fora 4 316 mapas sem candidato e sem grupo fixo (o script não os define). Entre as linhas: 15 mapas com
+número de grupos zero (o servidor não põe grupo neles, §11 de `41-servidor-jogo.md`); nenhuma com número negativo; todos
+os tamanhos ficam entre 1 e 8, e nenhum mínimo passa do máximo.
+
+**Graus dos scripts (P-G6, resposta).** Os graus de `allowedMobGrades` são posições na lista do monstro, de 1 a 5, com 20
+pares de grau 7. Não há nível (60, 65...) nesses pares. Saem 24 candidatos de fora, todos do monstro 2795: o dump dá a ele
+um só grau, e os scripts pedem os graus 2 a 5. O jogo também deixa esses fora, porque a lista de candidatos descarta o
+grau que não existe para o monstro. A saída com o dump antigo (1594 mapas, 19 560 candidatos) saía de outra lista, por
+isso a diferença grande.
+
+## 6.17 Ações das respostas de diálogo (volta 1 do dlg)
+
+Estende a linha `R` do arquivo `dialogos` (lista acima, em "dialogos"), sem mudar as linhas que já existem. Continuam válidas `R<resposta>:P<pergunta>`,
+`R<resposta>:F` e `R<resposta>:X`. A linha `R` tem `<resposta>:<ação>`; a ação é uma destas:
+
+| Ação | Formato | Campos opcionais | Efeito |
+|---|---|---|---|
+| mostrar pergunta | `P<pergunta>` | não | mostra a pergunta |
+| fechar | `F` | não | fecha |
+| ação complexa | `X` | não | fecha (ainda não feita) |
+| aprender ofício | `J<ofício>[,<sucesso>[,<falha>]]` | `sucesso` e `falha` são números de pergunta | §16 de `45-coleta.md` |
+| itens | `G<item>,<quantidade>` | não | dá (acima de zero) ou tira (abaixo de zero) |
+| kamas | `K<quantia>` | não | soma; negativo tira |
+| teleporte | `T<mapa>,<célula>` | não | pendente: fecha como `X` |
+
+Exemplos (números inventados): `R9201:J2` aprende o ofício 2 e fecha; `R9202:J14,9209,9210` aprende o 14 e mostra a
+pergunta 9209, ou mostra 9210 se o nível não basta; `R9203:G9101,3` dá 3 do item 9101; `R9204:G9101,-2` tira 2;
+`R9205:K-50` tira 50 kamas.
+
+Regras de leitura:
+
+- Um número de quantidade ou de quantia que não lê, ou uma quantidade igual a zero, recusa a linha com o número dela.
+- Uma ação `J`, `G` ou `K` sem campos obrigatórios recusa a linha.
+- Uma linha `R` com ação que não está na tabela acima é recusada com o número, como as outras linhas que não entende.
+- O gerador deve escrever `X` para as respostas que fazem banco, loja ou outra ação não listada.

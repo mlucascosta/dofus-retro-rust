@@ -129,11 +129,21 @@ impl Table {
     }
 }
 
+/// A table that a call built and that a file kept in a local, such as `local map = MapDef(...)`, with the fields the
+/// file sets on that local afterwards (`map.mobGroupsCount = 3`). The call is kept as it was read; the fields are the
+/// table's own, and a field the file never sets is absent from them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    pub call: Call,
+    pub fields: Table,
+}
+
 /// The state of a run of scripts: global values and every call read so far, in order.
 #[derive(Debug, Default)]
 pub struct Script {
     globals: BTreeMap<String, Value>,
     calls: Vec<Call>,
+    built: Vec<Built>,
     /// The top-level locals of every file read so far, by name (a later file with the same name replaces it). Other
     /// files never see these: this is for the caller that asks for them, such as a table kept in a local.
     locals: BTreeMap<String, Value>,
@@ -151,8 +161,10 @@ impl Script {
             toks: tokens,
             pos: 0,
             locals: BTreeMap::new(),
+            built_locals: BTreeMap::new(),
             globals: &mut self.globals,
             calls: &mut self.calls,
+            built: &mut self.built,
             skipped: Vec::new(),
         };
         parser.run();
@@ -184,6 +196,11 @@ impl Script {
     /// Every call with this name, in the order they were read.
     pub fn calls<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Call> + 'a {
         self.calls.iter().filter(move |c| c.name == name)
+    }
+
+    /// Every table built by a call with this name and kept in a local (see [`Built`]), in the order they were read.
+    pub fn built<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Built> + 'a {
+        self.built.iter().filter(move |b| b.call.name == name)
     }
 }
 
@@ -356,8 +373,11 @@ struct Parser<'a> {
     toks: Vec<Token>,
     pos: usize,
     locals: BTreeMap<String, Value>,
+    /// The locals that hold a table built by a call, by their index in `built`.
+    built_locals: BTreeMap<String, usize>,
     globals: &'a mut BTreeMap<String, Value>,
     calls: &'a mut Vec<Call>,
+    built: &'a mut Vec<Built>,
     skipped: Vec<Skipped>,
 }
 
@@ -495,6 +515,11 @@ impl Parser<'_> {
                 Value::Nil
             };
             self.check_command_end()?;
+            self.built_locals.remove(&name);
+            if let Value::Call(call) = &value {
+                self.built_locals.insert(name.clone(), self.built.len());
+                self.built.push(Built { call: call.clone(), fields: Table::default() });
+            }
             self.locals.insert(name, value);
             return Ok(());
         }
@@ -567,6 +592,17 @@ impl Parser<'_> {
     }
 
     fn assign(&mut self, base: &str, segs: &[Seg], value: Value) -> PResult<()> {
+        if let Some(index) = self.built_locals.get(base).copied() {
+            if !segs.is_empty() {
+                let mut root = Value::Table(std::mem::take(&mut self.built[index].fields));
+                let result = set_path(&mut root, segs, value);
+                if let Value::Table(fields) = root {
+                    self.built[index].fields = fields;
+                }
+                return result;
+            }
+            self.built_locals.remove(base);
+        }
         let root: &mut Value = if let Some(v) = self.locals.get_mut(base) {
             v
         } else if let Some(v) = self.globals.get_mut(base) {
@@ -796,6 +832,21 @@ mod tests {
         assert_eq!(num(s.global("A").unwrap()), 31.0);
         assert_eq!(num(s.global("B").unwrap()), 250.0);
         assert_eq!(num(s.global("C").unwrap()), 0.5);
+    }
+
+    #[test]
+    fn a_call_kept_in_a_local_collects_the_fields_the_file_sets_on_it() {
+        let mut s = Script::new();
+        let skipped = s
+            .run("local map = MapDef(7, 'x')\nmap.mobGroupsCount = 0\nmap.allowedMobGrades = { {1, 2} }\nmap.a.b = 1\n")
+            .unwrap();
+        assert_eq!(skipped.len(), 1, "only the nested field is refused: {skipped:?}");
+        let built: Vec<&Built> = s.built("MapDef").collect();
+        assert_eq!(built.len(), 1);
+        assert_eq!(built[0].call.args[0].as_int(), Some(7));
+        assert_eq!(built[0].fields.get("mobGroupsCount").and_then(Value::as_int), Some(0));
+        assert!(built[0].fields.get("allowedMobGrades").and_then(Value::as_table).is_some());
+        assert!(built[0].fields.get("mobGroupsMaxSize").is_none(), "unset fields are absent");
     }
 
     #[test]

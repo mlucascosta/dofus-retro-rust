@@ -89,3 +89,33 @@ efeito), efeitos e condições do item no visor, retrato do NPC, barra de carga,
 - Missões, trocas entre jogadores, banco e ofícios: próximas partes do C20.
 - Provado contra o servidor falso (diálogo de duas falas; loja com duas ofertas, compra, recusa, venda); contra o
   servidor real, não.
+
+## 6. Ações das respostas (volta dlg)
+
+Cada resposta do diálogo pode fazer uma ação do jogo além de mostrar outra pergunta. Tabela de formato em `46-formato-de-dados.md` §6.17.
+
+| Ação | O que o jogo faz | Estado |
+|---|---|---|
+| `P<pergunta>` | mostra a pergunta seguinte | feita |
+| `F`, `X` | fecha o diálogo (`X` é ação complexa ainda não feita) | feita |
+| `J<ofício>[,<sucesso>[,<falha>]]` | aprende o ofício (§16 de `45-coleta.md`) | feita |
+| `G<item>,<quantidade>` | dá (quantidade acima de zero) ou tira (abaixo de zero) itens da bolsa | feita |
+| `K<quantia>` | soma kamas (negativo tira); sem kamas suficientes, recusa | feita |
+| `T<mapa>,<célula>` | teleporte | pendente: fecha como `X` |
+
+Regras comuns, em palavras nossas:
+
+- Uma ação só roda se a resposta estiver na pergunta que está na tela (regra já existente).
+- Quando a ação termina sem mostrar outra pergunta, o diálogo fecha (`DV`).
+- Ação que mexe na bolsa ou nos kamas manda o que o jogo manda para isso: `Im` com o texto da mudança, `Ow` (peso e
+  pods) quando a bolsa muda, a ficha (`STATS`) quando os kamas mudam.
+- Quantidade zero não é uma linha válida da tabela.
+
+### 6.1 Pendências desta volta
+
+- **Teleporte**: a tabela lê a linha, mas o servidor ainda não troca de mapa a partir de uma resposta; fecha como `X`.
+- **Banco e loja abertos por resposta**: não há ação para eles na tabela; o gerador deve escrever `X` para essas respostas.
+- **Tirar item sem ter a quantidade**: o jogo, pelo que se observa, tira o que houver e manda a mensagem com a quantidade
+  pedida. Seguimos isso; confirmar no jogo oficial.
+- **Ações de outros tipos** (sorte, missão, montaria, combate, morfose e as outras): não lidas; a tabela recusa a linha
+  com o número, como já acontece com o que não entende.

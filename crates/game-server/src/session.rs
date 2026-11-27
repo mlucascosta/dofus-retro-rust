@@ -15,10 +15,10 @@ use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
 use crate::fight::{self, Ending, Fight, Hero, Who};
 use crate::fights::{FightId, Fights};
-use crate::gather::{self, Env, Gatherer, Gathering};
+use crate::gather::{self, Env, Gatherer, Gathering, JobBook};
 use crate::inventories::Inventories;
 use crate::items::{Bonus, ItemTable};
-use crate::jobs::GatherTable;
+use crate::jobs::{tool_matches, GatherTable};
 use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
@@ -31,7 +31,7 @@ use retro_game::grid::Grid;
 use retro_game::pathfinding::{check, PathCheck};
 use retro_protocol::fight::HeroLine;
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, MapDate, MapId, MapKey, ServerId, SpriteId};
-use retro_protocol::inventory::{CarriedItem, PartyMember, ShopOffer, TradeItem, EXCHANGE_PLAYER};
+use retro_protocol::inventory::{slot, CarriedItem, PartyMember, ShopOffer, TradeItem, EXCHANGE_PLAYER};
 use retro_protocol::map::{Actor, ActorChange, ChatMessage, LearnedSpell, Stats};
 use retro_protocol::path::{encode_cell, MovePath};
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter};
@@ -301,6 +301,84 @@ fn route(mine: Vec<ServerMessage>, other: ConnId, theirs: Vec<ServerMessage>, wo
 fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
     let q = dialogs.question(question)?;
     Some(ServerMessage::DialogQuestion { question, params: q.params.clone(), answers: q.answers.clone() })
+}
+
+/// The jobs an NPC answer can teach (spec 45 §16.1): the common ones, and the magic ones with the common job each needs.
+const COMMON_JOBS: [u32; 22] = [2, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 31, 36, 41, 56, 58, 60, 65];
+const MAGIC_JOBS: [(u32, u32); 11] =
+    [(43, 17), (44, 11), (45, 14), (46, 20), (47, 31), (48, 13), (49, 19), (50, 18), (62, 15), (63, 16), (64, 27)];
+const MAX_COMMON_JOBS: usize = 3;
+const MAX_MAGIC_JOBS: usize = 3;
+/// Every job the character knows must be at this level before a new one is learned (spec 45 §16.2).
+const MIN_LEVEL_FOR_NEW_JOB: u32 = 30;
+/// The common job a magic job needs must be at this level (spec 45 §16.2).
+const MIN_LEVEL_FOR_MAGIC_JOB: u32 = 65;
+
+/// Why a character cannot learn a job from an answer (spec 45 §16.2), in the order the game checks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobRefusal {
+    /// Not a job of the list: nothing is sent.
+    Unknown,
+    /// Already known (`Im111`).
+    Known,
+    /// Too many jobs of its kind (`Im19`).
+    Full,
+    /// A known job is below the level (the failure question, or `Im18;30`).
+    Level,
+    /// The common job of a magic job is missing or below its level (`Im111`).
+    BaseTooLow,
+}
+
+/// None when the character may learn `job` now; otherwise why not. The jobs are read from the gathering table, which
+/// keeps a job at level 0 out of the book, so the known ones are the ones with a level above zero.
+fn job_refusal(jobs: &JobBook, character: i64, job: u32) -> Option<JobRefusal> {
+    let base = MAGIC_JOBS.iter().find(|(magic, _)| *magic == job).map(|(_, base)| *base);
+    if base.is_none() && !COMMON_JOBS.contains(&job) {
+        return Some(JobRefusal::Unknown);
+    }
+    let level = |j: u32| jobs.level(character, j);
+    if level(job) > 0 {
+        return Some(JobRefusal::Known);
+    }
+    let known: Vec<u32> = COMMON_JOBS
+        .iter()
+        .copied()
+        .chain(MAGIC_JOBS.iter().map(|(magic, _)| *magic))
+        .filter(|j| level(*j) > 0)
+        .collect();
+    let common = known.iter().filter(|j| COMMON_JOBS.contains(j)).count();
+    if common >= MAX_COMMON_JOBS {
+        return Some(JobRefusal::Full);
+    }
+    if known.iter().any(|j| level(*j) < MIN_LEVEL_FOR_NEW_JOB) {
+        return Some(JobRefusal::Level);
+    }
+    if let Some(base) = base {
+        if known.len() - common >= MAX_MAGIC_JOBS {
+            return Some(JobRefusal::Full);
+        }
+        if level(base) < MIN_LEVEL_FOR_MAGIC_JOB {
+            return Some(JobRefusal::BaseTooLow);
+        }
+    }
+    None
+}
+
+/// Whether the weapon in hand is the tool of `job` (the same check the gathering makes).
+fn job_tool_in_hand(world: &World, owner: &str, job: u32) -> bool {
+    let Some(rule) = world.gather.job_tool(job).and_then(|tool| tool.rule()) else {
+        return false;
+    };
+    let Some(weapon) = world.inventories.of(owner).into_iter().find(|i| i.position == Some(slot::WEAPON)) else {
+        return false;
+    };
+    let kind = world.items.get(weapon.model).map(|m| m.kind);
+    tool_matches(&rule, kind, Some(weapon.model))
+}
+
+/// A message with a code and, optionally, its parameters (`Im<code>;<params>`).
+fn im_message(code: &str, params: Option<String>) -> ServerMessage {
+    ServerMessage::Info { code: code.to_owned(), params }
 }
 
 /// A walk asked and not yet acknowledged by `GKK`: action number, end cell, direction at the end.
@@ -1440,22 +1518,149 @@ impl Session {
         Reply { messages: vec![ServerMessage::DialogStarted(actor), shown], close: false }
     }
 
-    /// `DR<question>|<answer>`: an answer to the question on screen. An answer of that question with an action to another
-    /// question shows it (`DQ`). Any other answer closes the dialog (`DV`): one with no action, a complex action (not done
-    /// yet; it is noted in spec 41), and an answer that the question on screen does not offer.
-    fn dialog_answer(&mut self, question: u32, answer: u32, world: &World) -> Reply {
+    /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an
+    /// answer that shows a question (`DQ`), learns a job, gives or takes items, or adds kamas; then the dialog goes on
+    /// with the question it leads to, or ends (`DV`). A complex action not done yet (and a teleport) ends it too, as does
+    /// an answer that the question on screen does not offer.
+    fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
         let offered = self.talk == Some(question)
             && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer));
         self.talk = None;
-        if offered {
-            if let Action::Ask(next) = world.dialogs.action(answer) {
-                if let Some(shown) = question_message(world.dialogs, next) {
-                    self.talk = Some(next);
-                    return Reply { messages: vec![shown], close: false };
-                }
+        if !offered {
+            return self.dialog_next(None, vec![], world);
+        }
+        match world.dialogs.action(answer) {
+            Action::Ask(next) => self.dialog_next(Some(next), vec![], world),
+            Action::LearnJob { job, success, failure } => self.dialog_learn(job, success, failure, world),
+            Action::Items { model, quantity } => {
+                let messages = self.dialog_items(model, quantity, world);
+                self.dialog_next(None, messages, world)
+            }
+            Action::Kamas(amount) => {
+                let messages = self.dialog_kamas(amount, world);
+                self.dialog_next(None, messages, world)
+            }
+            Action::Close | Action::Teleport { .. } => self.dialog_next(None, vec![], world),
+        }
+    }
+
+    /// Adds `messages`, then the question `next` (kept on the dialog) or the end of the dialog (`DV`).
+    fn dialog_next(&mut self, next: Option<u32>, mut messages: Vec<ServerMessage>, world: &World) -> Reply {
+        let shown = next.and_then(|q| question_message(world.dialogs, q).map(|message| (q, message)));
+        match shown {
+            Some((q, message)) => {
+                self.talk = Some(q);
+                messages.push(message);
+            }
+            None => {
+                self.talk = None;
+                messages.push(ServerMessage::DialogEnded);
             }
         }
-        Reply { messages: vec![ServerMessage::DialogEnded], close: false }
+        Reply { messages, close: false }
+    }
+
+    /// `J`: learns the job of an answer when the character may (spec 45 §16). Learned: `Im02;<job>`, the skills of the
+    /// job at level 1 (`JS`), its progress (`JX`), its options (`JO`), `OT<job>` when the weapon in hand is its tool,
+    /// then the success question.
+    fn dialog_learn(&mut self, job: u32, success: Option<u32>, failure: Option<u32>, world: &mut World) -> Reply {
+        let Some((id, owner)) = self.selected.and_then(|id| world.characters.get(id).map(|c| (id, c.name.clone())))
+        else {
+            return self.dialog_next(None, vec![], world);
+        };
+        match job_refusal(&world.gathering.jobs, id.0, job) {
+            None => {}
+            Some(JobRefusal::Unknown) => return self.dialog_next(None, vec![], world),
+            Some(JobRefusal::Known | JobRefusal::BaseTooLow) => {
+                return self.dialog_next(None, vec![im_message("111", None)], world)
+            }
+            Some(JobRefusal::Full) => return self.dialog_next(None, vec![im_message("19", None)], world),
+            Some(JobRefusal::Level) => {
+                return match failure {
+                    Some(question) => self.dialog_next(Some(question), vec![], world),
+                    None => self.dialog_next(None, vec![im_message("18", Some("30".to_owned()))], world),
+                };
+            }
+        }
+        world.gathering.jobs.learn(id.0, job, 1, 0);
+        let mut messages = vec![im_message("02", Some(job.to_string()))];
+        if let Some(skills) = gather::job_skill_list(job, 1) {
+            messages.push(ServerMessage::JobSkills(vec![skills]));
+        }
+        if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id.0, job, 0) {
+            messages.push(ServerMessage::JobProgress(vec![gain.progress]));
+        }
+        messages.extend(world.gathering.jobs.options_message(id.0, job));
+        if job_tool_in_hand(world, &owner, job) {
+            messages.push(ServerMessage::JobTool(Some(job)));
+        }
+        self.dialog_next(success, messages, world)
+    }
+
+    /// `G`: gives items of a model (`quantity` above zero) or takes them (below zero), spec 46 §6.17. Given: the sheet of
+    /// the bag (`Ow`), `Im021;<quantity>~<model>`. Taken: each object of the model gives up units until the amount is
+    /// gone, as the bag changes (`OR` or `OQ`), `Ow`, `Im022;<quantity>~<model>`. A model with no line is nothing.
+    fn dialog_items(&mut self, model: u32, quantity: i64, world: &mut World) -> Vec<ServerMessage> {
+        let Some(owner) = self.selected.and_then(|id| world.characters.get(id)).map(|c| c.name.clone()) else {
+            return vec![];
+        };
+        if world.items.get(model).is_none() || quantity == 0 {
+            return vec![];
+        }
+        let mut messages = Vec::new();
+        if quantity > 0 {
+            let amount = u32::try_from(quantity).unwrap_or(u32::MAX);
+            let object = world.inventories.add(&owner, model, amount, "");
+            if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
+                messages.push(ServerMessage::ItemsAdded(vec![item]));
+            }
+        } else {
+            let mut left = u32::try_from(quantity.unsigned_abs()).unwrap_or(u32::MAX);
+            for carried in world.inventories.of(&owner).into_iter().filter(|i| i.model == model) {
+                if left == 0 {
+                    break;
+                }
+                let taken = left.min(carried.quantity);
+                left -= taken;
+                let Some(remaining) = world.inventories.take(&owner, carried.id, taken) else {
+                    continue;
+                };
+                messages.push(if remaining == 0 {
+                    ServerMessage::ItemRemoved(carried.id)
+                } else {
+                    ServerMessage::ItemQuantity { id: carried.id, quantity: remaining }
+                });
+            }
+        }
+        if let Some(c) = self.selected.and_then(|id| world.characters.get(id)) {
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        let text = format!("{}~{model}", quantity.unsigned_abs());
+        messages.push(im_message(if quantity > 0 { "021" } else { "022" }, Some(text)));
+        messages
+    }
+
+    /// `K`: adds kamas (a negative amount takes them), spec 46 §6.17. Refused (`Im182`) when the character would have
+    /// less than nothing. Done: `Im045;<amount>` (or `Im046;<amount>` when taken), then the sheet (`STATS`).
+    fn dialog_kamas(&mut self, amount: i64, world: &mut World) -> Vec<ServerMessage> {
+        let Some(id) = self.selected else {
+            return vec![];
+        };
+        let Some(c) = world.characters.get_mut(id) else {
+            return vec![];
+        };
+        let now = i64::try_from(c.kamas).unwrap_or(i64::MAX);
+        let next = now.saturating_add(amount);
+        let Ok(next) = u64::try_from(next) else {
+            return vec![im_message("182", None)];
+        };
+        c.kamas = next;
+        let code = if amount < 0 { "046" } else { "045" };
+        let mut messages = vec![im_message(code, Some(amount.unsigned_abs().to_string()))];
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))));
+        }
+        messages
     }
 
     /// The player of this session when it is in the game (a connection and a selected character).
@@ -2809,6 +3014,151 @@ mod tests {
         assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no table, no dialog");
     }
 
+    // Invented numbers: model 7004 is the teacher (actor -1). Its answers learn jobs, give and take items, and add kamas.
+    // 9202 learns the common job 2; 9203 the common 11 and shows 9212; 9204 the common 13 with failure 9213; 9205 the
+    // common 14; 9206 the magic 43 (base 17); 9207 takes 500 kamas; 9208 gives 2 of 9101; 9209 takes 1 of 9101; 9210
+    // learns 28; 9211 learns 65.
+    const TEACHING: &str = "N7004:9201\n\
+        Q9201::9202;9203;9204;9205;9206;9207;9208;9209;9210;9211\n\
+        Q9212::\n\
+        Q9213::\n\
+        R9202:J2\nR9203:J11,9212\nR9204:J13,9212,9213\nR9205:J14\nR9206:J43\nR9207:K-500\nR9208:G9101,2\n\
+        R9209:G9101,-1\nR9210:J28\nR9211:J65\n";
+
+    /// Bow (character 1) in front of the teacher, which is actor -1 on the synthetic map, with the dialog above.
+    fn teaching() -> (Realm, Session) {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse(TEACHING).unwrap();
+        let s = enter(&mut realm);
+        (realm, s)
+    }
+
+    /// Opens the dialog with the teacher and answers `answer` to the first question, as the player does.
+    fn answer_first(realm: &mut Realm, s: &mut Session, answer: u32) -> Vec<ServerMessage> {
+        if realm.handle(s, "DC-1").messages.is_empty() {
+            panic!("the dialog opens");
+        }
+        realm.handle(s, &format!("DR9201|{answer}")).messages
+    }
+
+    fn job_progress(job: u32, level: u32) -> ServerMessage {
+        ServerMessage::JobProgress(vec![retro_protocol::inventory::JobProgress { job, level, experience: (0, 0, 0) }])
+    }
+
+    #[test]
+    fn learning_a_job_from_an_answer_sends_the_packets_of_the_game_and_shows_the_success_question() {
+        let (mut realm, mut s) = teaching();
+        let learned = answer_first(&mut realm, &mut s, 9202);
+        assert_eq!(learned[0], im_message("02", Some("2".into())));
+        assert!(learned.contains(&job_progress(2, 1)), "{learned:?}");
+        assert!(matches!(learned[learned.len() - 2], ServerMessage::JobOptions { .. }), "{learned:?}");
+        assert_eq!(learned.last(), Some(&ServerMessage::DialogEnded));
+        assert_eq!(realm.gathering.jobs.level(1, 2), 1, "the job starts at level 1");
+        realm.handle(&mut s, "DV");
+        // a new job needs the known one at 30 or more; then the success question of 9203 is shown and the dialog goes on
+        realm.gathering.jobs.learn(1, 2, 30, 0);
+        let next = answer_first(&mut realm, &mut s, 9203);
+        assert_eq!(
+            next.last(),
+            Some(&ServerMessage::DialogQuestion { question: 9212, params: vec![], answers: vec![] })
+        );
+        assert_eq!(realm.gathering.jobs.level(1, 11), 1);
+    }
+
+    #[test]
+    fn a_job_already_known_or_a_full_kind_is_refused_with_the_game_message() {
+        let (mut realm, mut s) = teaching();
+        realm.gathering.jobs.learn(1, 2, 1, 0);
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9202),
+            vec![im_message("111", None), ServerMessage::DialogEnded],
+            "known"
+        );
+        realm.handle(&mut s, "DV");
+        realm.gathering.jobs.learn(1, 11, 1, 0);
+        realm.gathering.jobs.learn(1, 13, 1, 0);
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9205),
+            vec![im_message("19", None), ServerMessage::DialogEnded],
+            "three common"
+        );
+        assert_eq!(realm.gathering.jobs.level(1, 14), 0, "nothing learned");
+    }
+
+    #[test]
+    fn a_job_needs_every_known_job_at_level_30_or_the_failure_question_is_shown() {
+        let (mut realm, mut s) = teaching();
+        realm.gathering.jobs.learn(1, 2, 29, 0);
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9205),
+            vec![im_message("18", Some("30".into())), ServerMessage::DialogEnded],
+            "no failure question: the game says the level"
+        );
+        realm.handle(&mut s, "DV");
+        // 9204 has a failure question: the level is short, so the failure question is shown instead
+        let shown = answer_first(&mut realm, &mut s, 9204);
+        assert_eq!(shown, vec![ServerMessage::DialogQuestion { question: 9213, params: vec![], answers: vec![] }]);
+        realm.gathering.jobs.learn(1, 2, 30, 0);
+        realm.handle(&mut s, "DV");
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9205)[0],
+            im_message("02", Some("14".into())),
+            "level 30 is enough"
+        );
+    }
+
+    #[test]
+    fn a_magic_job_needs_its_common_job_at_65_and_at_most_three_magic_jobs() {
+        let (mut realm, mut s) = teaching();
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9206),
+            vec![im_message("111", None), ServerMessage::DialogEnded],
+            "no base"
+        );
+        realm.handle(&mut s, "DV");
+        realm.gathering.jobs.learn(1, 17, 64, 0);
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9206),
+            vec![im_message("111", None), ServerMessage::DialogEnded],
+            "base at 64"
+        );
+        realm.handle(&mut s, "DV");
+        realm.gathering.jobs.learn(1, 17, 65, 0);
+        let learned = answer_first(&mut realm, &mut s, 9206);
+        assert_eq!(learned[0], im_message("02", Some("43".into())));
+        assert_eq!(realm.gathering.jobs.level(1, 43), 1);
+        // a character with three magic jobs (at 30 or more) and one common job at 65 gets no fourth one
+        let (mut realm, mut s) = teaching();
+        realm.gathering.jobs.learn(1, 17, 65, 0);
+        realm.gathering.jobs.learn(1, 44, 30, 0);
+        realm.gathering.jobs.learn(1, 45, 30, 0);
+        realm.gathering.jobs.learn(1, 46, 30, 0);
+        assert_eq!(
+            answer_first(&mut realm, &mut s, 9206),
+            vec![im_message("19", None), ServerMessage::DialogEnded],
+            "three magic"
+        );
+    }
+
+    #[test]
+    fn answers_give_and_take_items_and_add_kamas_with_the_game_messages() {
+        let (mut realm, mut s) = teaching();
+        realm.items = ItemTable::parse("9101:10:1:1:40::\n").unwrap();
+        assert_eq!(realm.handle(&mut s, "DC-1").messages.len(), 2);
+        let refused = realm.handle(&mut s, "DR9201|9207").messages;
+        assert_eq!(refused, vec![im_message("182", None), ServerMessage::DialogEnded], "no kamas to take");
+        realm.handle(&mut s, "DC-1");
+        let given = realm.handle(&mut s, "DR9201|9208").messages;
+        assert!(given.contains(&im_message("021", Some("2~9101".into()))), "{given:?}");
+        assert_eq!(given.last(), Some(&ServerMessage::DialogEnded));
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2);
+        realm.handle(&mut s, "DC-1");
+        let taken = realm.handle(&mut s, "DR9201|9209").messages;
+        assert!(taken.contains(&im_message("022", Some("1~9101".into()))), "{taken:?}");
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 1);
+    }
+
     #[test]
     fn entering_the_game_sends_the_starting_spells_of_the_class_at_level_1_with_their_places() {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
@@ -3581,7 +3931,7 @@ mod tests {
         assert_eq!(realm.handle(&mut a, "ER1|2").messages, vec![ServerMessage::ExchangeRefused("E".into())]);
     }
 
-    /// Synthetic fishing tables (spec 45 §14): a river fish (skill 124, job 36, from level 0, rods 4001 and 4002, items
+    /// Synthetic fishing tables (spec 45 §16): a river fish (skill 124, job 36, from level 0, rods 4001 and 4002, items
     /// 1782 and 1844), the river fish of level 10 (skill 125, rod 4001), and the pichon (skill 136, always works, rod 2188
     /// only), all on object 1 (graphic 7500, 633 ms in use, readies in 1000 ms).
     fn fishing_tables() -> GatherTable {

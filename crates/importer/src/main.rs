@@ -28,6 +28,12 @@ fn needs_dump(table: &str) -> bool {
     matches!(table, "spells" | "monsters" | "groups")
 }
 
+/// The tables read from the data scripts. The groups take their numbers from the scripts and their grade numbers
+/// from the dump's monster table, so they need both.
+fn needs_scripts(table: &str) -> bool {
+    matches!(table, "experience" | "gathering" | "groups")
+}
+
 fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut options = Options::default();
     let mut rest = args.iter();
@@ -48,7 +54,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         // Every table whose input was given.
         options.only = TABLES
             .iter()
-            .filter(|t| if needs_dump(t) { !options.dumps.is_empty() } else { options.scripts.is_some() })
+            .filter(|t| {
+                (!needs_dump(t) || !options.dumps.is_empty()) && (!needs_scripts(t) || options.scripts.is_some())
+            })
             .map(|t| t.to_string())
             .collect();
     }
@@ -59,7 +67,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         if needs_dump(name) && options.dumps.is_empty() {
             return Err(format!("table {name} needs --dump"));
         }
-        if !needs_dump(name) && options.scripts.is_none() {
+        if needs_scripts(name) && options.scripts.is_none() {
             return Err(format!("table {name} needs --scripts"));
         }
     }
@@ -168,8 +176,13 @@ fn monsters_step(
     Ok(files)
 }
 
-fn groups_step(store: &store::Store, grades: &BTreeMap<(i64, i64), u8>, out: Option<&Path>) -> Result<(), String> {
-    let files = groups::convert(store, grades).map_err(|errors| {
+fn groups_step(scripts: Option<&Path>, grades: &BTreeMap<(i64, i64), u8>, out: Option<&Path>) -> Result<(), String> {
+    let dir = scripts.ok_or("the init file of the data scripts is missing")?;
+    let (script, warnings) = data_dir::load(dir)?;
+    for warning in &warnings {
+        println!("scripts: {warning}");
+    }
+    let files = groups::convert(&script, grades).map_err(|errors| {
         for e in &errors {
             eprintln!("groups: {e}");
         }
@@ -178,7 +191,7 @@ fn groups_step(store: &store::Store, grades: &BTreeMap<(i64, i64), u8>, out: Opt
     for warning in &files.warnings {
         println!("groups: {warning}");
     }
-    println!("groups: {} maps, {} candidates", files.maps, files.candidates);
+    println!("groups: {} maps, {} candidates, {} fixed groups", files.maps, files.candidates, files.fixed);
     if let Some(out) = out {
         write_files(out, &[("grupos-mapas.txt", &files.groups)])?;
         println!("groups: written to {}", out.display());
@@ -241,9 +254,6 @@ fn run(options: &Options) -> Result<(), String> {
         if wants("monsters") || wants("groups") {
             names.push(monsters::MONSTER_TABLE);
         }
-        if wants("groups") {
-            names.push(groups::MAP_TABLE);
-        }
         let store = store::load(&options.dumps, &names)?;
         let converted = spells::convert(&store);
         if wants("spells") {
@@ -262,7 +272,7 @@ fn run(options: &Options) -> Result<(), String> {
         };
         if wants("groups") {
             match monster_files {
-                Some(files) => report(groups_step(&store, &files.grade_numbers, out)),
+                Some(files) => report(groups_step(options.scripts.as_deref(), &files.grade_numbers, out)),
                 None => report(Err("groups: the monster table has errors, so the grades cannot be numbered".into())),
             }
         }
@@ -318,7 +328,7 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters", "groups"]);
+        assert_eq!(dumps.only, ["spells", "monsters"]);
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");

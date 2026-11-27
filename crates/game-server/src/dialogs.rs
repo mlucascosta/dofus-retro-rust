@@ -5,8 +5,10 @@
 //! - `N<model>:<question>`: the first question of the NPC model (the model is the actor's name on the map);
 //! - `Q<question>:<params>:<answers>`: the parameters of the question (numbers, comma separated, may be empty) and the
 //!   answers it offers (numbers, separated by `;`, may be empty: the player can only leave);
-//! - `R<answer>:<action>`: what the answer does. `P<question>` shows another question; `F` closes the dialog; `X` is a
-//!   complex action (give an item, teleport, mission) that is not done yet: it closes the dialog too.
+//! - `R<answer>:<action>`: what the answer does (spec 46 §6.17): `P<question>` shows another question; `F` closes the
+//!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
+//!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
+//!   teleport, not done yet (it closes the dialog).
 //!
 //! An answer with no line closes the dialog. Lines starting with `#` and empty lines are skipped; any other line that
 //! does not read is refused with its number, as the other tables do.
@@ -21,6 +23,15 @@ pub enum Action {
     Ask(u32),
     /// Closes the dialog (also a complex action, not done yet).
     Close,
+    /// Learns the job; `success` is shown when it is learned, `failure` when the character is not ready for it (spec 45
+    /// §16). Without a question the dialog closes.
+    LearnJob { job: u32, success: Option<u32>, failure: Option<u32> },
+    /// Gives the items of a model when `quantity` is above zero, takes them when it is below zero.
+    Items { model: u32, quantity: i64 },
+    /// Adds kamas; a negative amount takes them.
+    Kamas(i64),
+    /// Teleport to a map and cell. Not done yet: the session closes the dialog, as for a complex action.
+    Teleport { map: u32, cell: i32 },
 }
 
 /// A question: its parameters and the answers it offers.
@@ -67,11 +78,7 @@ impl Dialogs {
                 }
                 ('R', [answer, action]) => {
                     let answer: u32 = answer.parse().map_err(|_| at("answer is not a number"))?;
-                    let action = match action.chars().next() {
-                        Some('P') => Action::Ask(action[1..].parse().map_err(|_| at("question is not a number"))?),
-                        Some('F') | Some('X') if action.len() == 1 => Action::Close,
-                        _ => return Err(at("action is P<question>, F or X")),
-                    };
+                    let action = parse_action(action).map_err(|msg| at(&msg))?;
                     dialogs.actions.insert(answer, action);
                 }
                 _ => return Err(at("unknown record")),
@@ -114,6 +121,42 @@ impl Dialogs {
     /// Number of questions in the table.
     pub fn questions(&self) -> usize {
         self.questions.len()
+    }
+}
+
+/// Reads the action of an answer (spec 46 §6.17). Optional fields may be left out; a field that does not read refuses
+/// the whole action.
+fn parse_action(text: &str) -> Result<Action, String> {
+    let Some(kind) = text.chars().next() else {
+        return Err("action is empty".to_owned());
+    };
+    let args = &text[kind.len_utf8()..];
+    let fields: Vec<&str> = args.split(',').collect();
+    let id = |field: &str| field.parse::<u32>().map_err(|_| format!("{field:?} is not an id"));
+    let amount = |field: &str| field.parse::<i64>().map_err(|_| format!("{field:?} is not a number"));
+    match (kind, fields.as_slice()) {
+        ('P', [question]) => Ok(Action::Ask(id(question)?)),
+        ('F' | 'X', [""]) => Ok(Action::Close),
+        ('J', [job]) => Ok(Action::LearnJob { job: id(job)?, success: None, failure: None }),
+        ('J', [job, success]) => Ok(Action::LearnJob { job: id(job)?, success: Some(id(success)?), failure: None }),
+        ('J', [job, success, failure]) => {
+            Ok(Action::LearnJob { job: id(job)?, success: Some(id(success)?), failure: Some(id(failure)?) })
+        }
+        ('G', [model, quantity]) => {
+            let quantity = amount(quantity)?;
+            if quantity == 0 {
+                return Err("quantity is zero".to_owned());
+            }
+            Ok(Action::Items { model: id(model)?, quantity })
+        }
+        ('K', [amount_text]) => Ok(Action::Kamas(amount(amount_text)?)),
+        ('T', [map, cell]) => {
+            let cell = cell.parse::<i32>().map_err(|_| format!("{cell:?} is not a cell"))?;
+            Ok(Action::Teleport { map: id(map)?, cell })
+        }
+        _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount> or \
+                  T<map>,<cell>"
+            .to_owned()),
     }
 }
 
@@ -170,6 +213,45 @@ mod tests {
             ["X1:2\n", "N7001\n", "N7001:abc\n", "Q9001:a:\n", "Q9001::1;x\n", "R9101:Z\n", "R9101:P\n", "R9101:FF\n"]
         {
             let err = Dialogs::parse(&format!("N7000:9000\n{bad}")).unwrap_err();
+            assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
+    fn new_actions_are_read_and_their_optional_fields_may_be_left_out() {
+        // Invented numbers: the actions of spec 46 §6.17.
+        let d = Dialogs::parse(
+            "R1:J2\nR2:J14,9209\nR3:J14,9209,9210\nR4:G9101,3\nR5:G9101,-2\nR6:K-50\nR7:T1200,300\nR8:F\nR9:X\n",
+        )
+        .unwrap();
+        let learn = |job, success, failure| Action::LearnJob { job, success, failure };
+        assert_eq!(d.action(1), learn(2, None, None));
+        assert_eq!(d.action(2), learn(14, Some(9209), None));
+        assert_eq!(d.action(3), learn(14, Some(9209), Some(9210)));
+        assert_eq!(d.action(4), Action::Items { model: 9101, quantity: 3 });
+        assert_eq!(d.action(5), Action::Items { model: 9101, quantity: -2 });
+        assert_eq!(d.action(6), Action::Kamas(-50));
+        assert_eq!(d.action(7), Action::Teleport { map: 1200, cell: 300 });
+        assert_eq!((d.action(8), d.action(9)), (Action::Close, Action::Close));
+    }
+
+    #[test]
+    fn bad_new_actions_are_refused_with_their_number() {
+        for bad in [
+            "R1:J",
+            "R1:Jx",
+            "R1:J-2",
+            "R1:J2,9209,9210,9211",
+            "R1:J2,x",
+            "R1:G9101",
+            "R1:G9101,0",
+            "R1:Gx,1",
+            "R1:K",
+            "R1:Kx",
+            "R1:T1200",
+            "R1:T1200,x",
+        ] {
+            let err = Dialogs::parse(&format!("N7000:9000\n{bad}\n")).unwrap_err();
             assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");
         }
     }

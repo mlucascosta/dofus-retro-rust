@@ -5,12 +5,13 @@
 //!   optional ninth field `:ia` with the AI number of the grade (see `spec 44`). Without it the AI is `0`, which means
 //!   "not ported, keep the current behaviour". Colors are hexadecimal, `-1` for none. The size is the scale of the
 //!   sprite in percent.
-//! - `grupos-mapas.txt`, one line per map: `map:groups:minSize:fixedSize:maxSize:monster,grade|monster,grade`. The sizes
-//!   and the number of groups (`-1` when the dump has none) are kept for later; the server places one group only (see
-//!   [`Monsters::place`]).
+//! - `grupos-mapas.txt`, one line per map: `map:groups:minSize:fixedSize:maxSize:monster,grade|monster,grade`, with an
+//!   optional seventh field for the fixed groups (spec 41 §11 and spec 46 §6.16). A map gets `groups` random groups
+//!   (none when that is zero or less, or when the map has no candidate); each group's size is drawn from `minSize` to
+//!   `maxSize`, and `fixedSize` is not used for random groups.
 //!
-//! The group of a map is generated once, when the server starts, from a fixed seed per map (no clock): 1 to 3 monsters
-//! drawn from the list of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
+//! The groups of a map are generated from a fixed seed per map and generation (no clock): monsters drawn from the list
+//! of the map, on a walkable cell drawn from the grid, with a direction drawn from the eight. The
 //! group is an actor of kind `-3` (see `retro_protocol::map::ActorKind::MonsterGroup`) with id `-1000`, so it never
 //! clashes with an NPC (ids `-1`, `-2`,...). A character that walks next to the group
 //! starts a fight with it (see `fight`); the group then leaves the map (`Presence::take_group`).
@@ -31,8 +32,6 @@ const MAX_NPCS: usize = 999;
 const SEED: u64 = 0x4D4F_4E53;
 /// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
 const MAX_GROUPS: usize = 50;
-/// Most monsters of one group, whatever the dump says.
-const MAX_MEMBERS: usize = 12;
 /// Shortest wait, in seconds, before a group whose fight was won comes back in a new composition. The game
 /// server draws its wait from 120 000 to 300 000 ms in its source (not a setting; spec 41 §4p).
 pub const RESPAWN_MIN_SECS: u64 = 120;
@@ -122,7 +121,7 @@ pub struct Sheet {
     pub ia: u8,
 }
 
-/// The monsters a map may have: candidates as (monster, grade) pairs.
+/// The monsters a map may have: candidates as (monster, grade) pairs, and its fixed groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapMonsters {
     pub map: u32,
@@ -131,6 +130,47 @@ pub struct MapMonsters {
     pub fixed_size: i32,
     pub max_size: i32,
     pub candidates: Vec<(u32, u8)>,
+    pub fixed: Vec<FixedGroup>,
+}
+
+/// A fixed group of a map: its cell (`-1` for a free cell drawn when the group is placed) and its members, each with
+/// the grades it can take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedGroup {
+    pub cell: i32,
+    pub members: Vec<(u32, Vec<u8>)>,
+}
+
+/// Reads the fixed groups of a map line: `cell@monster,grade,grade|monster,grade;cell@...`. Every grade must have a
+/// template. A bad item is an error with its text.
+fn fixed_groups(text: &str, templates: &BTreeMap<(u32, u8), Template>) -> Result<Vec<FixedGroup>, String> {
+    let mut groups = Vec::new();
+    for item in text.split(';').filter(|i| !i.is_empty()) {
+        let (cell, members) = item.split_once('@').ok_or("fixed group is cell@members")?;
+        let cell: i32 = cell.parse().map_err(|_| "fixed group cell is not a number".to_string())?;
+        let mut parts = Vec::new();
+        for member in members.split('|') {
+            let mut numbers = member.split(',');
+            let monster: u32 = numbers
+                .next()
+                .and_then(|m| m.parse().ok())
+                .ok_or_else(|| "fixed group member has no monster number".to_string())?;
+            let mut grades = Vec::new();
+            for grade in numbers {
+                let grade: u8 = grade.parse().map_err(|_| "fixed group grade is not a number".to_string())?;
+                if !templates.contains_key(&(monster, grade)) {
+                    return Err("fixed group grade has no template in monstros.txt".into());
+                }
+                grades.push(grade);
+            }
+            if grades.is_empty() {
+                return Err("fixed group member has no grade".into());
+            }
+            parts.push((monster, grades));
+        }
+        groups.push(FixedGroup { cell, members: parts });
+    }
+    Ok(groups)
 }
 
 /// The parsed tables: the templates by (monster, grade) and the candidates of each map, in file order.
@@ -160,27 +200,30 @@ pub struct Group {
     pub actor: Actor,
 }
 
-/// Groups of a map: the number of the dump, at least one (one when the dump has none).
+/// Random groups of a map: the number of its line, and none for a number of zero or less or for a map without a
+/// candidate (the draw is from the candidates only).
 fn group_count(map: &MapMonsters) -> usize {
-    if map.groups < 1 {
-        return 1;
+    if map.groups < 1 || map.candidates.is_empty() {
+        return 0;
     }
     (map.groups as usize).min(MAX_GROUPS)
 }
 
-/// Monsters of a group: the fixed size of the dump, else the range from its minimum to its maximum (1 to 3 when the
-/// dump has neither).
-fn size_range(map: &MapMonsters) -> (usize, usize) {
-    if map.fixed_size >= 1 {
-        let n = (map.fixed_size as usize).min(MAX_MEMBERS);
-        return (n, n);
+/// Monsters of a random group, as the game draws them: a number from the minimum to the maximum of the map (both
+/// included; zero when the range is empty). A number from 1 to 8 is the size. Any other number gives a size from a
+/// normal curve (mean zero, deviation one) cut to -4..4 by drawing again, mapped to 1..9 and rounded.
+fn group_size(rng: &mut Seeded, min: i32, max: i32) -> usize {
+    let drawn = if max < min { 0 } else { min as i64 + rng.below((max as i64 - min as i64 + 1) as usize) as i64 };
+    if (1..=8).contains(&drawn) {
+        return drawn as usize;
     }
-    if map.min_size < 1 && map.max_size < 1 {
-        return (1, 3);
-    }
-    let low = map.min_size.max(1) as usize;
-    let high = (map.max_size.max(low as i32) as usize).min(MAX_MEMBERS);
-    (low.min(high), high)
+    let curve = loop {
+        let x = rng.normal();
+        if (-4.0..=4.0).contains(&x) {
+            break x;
+        }
+    };
+    (5.0 + curve).round() as usize
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str, at: impl Fn(&str) -> String) -> Result<T, String> {
@@ -233,8 +276,13 @@ impl Table {
             }
             let at = |msg: &str| format!("grupos-mapas line {}: {msg}", number_of + 1);
             let fields: Vec<&str> = line.split(':').collect();
-            let [map, groups, min_size, fixed_size, max_size, list] = fields[..] else {
-                return Err(at("expected 6 fields"));
+            let (base, fixed_text) = match fields.len() {
+                6 => (&fields[..], None),
+                7 => (&fields[..6], Some(fields[6])),
+                _ => return Err(at("expected 6 or 7 fields")),
+            };
+            let [map, groups, min_size, fixed_size, max_size, list] = base[..] else {
+                return Err(at("expected 6 or 7 fields"));
             };
             let map: u32 = number(map, "map", at)?;
             let groups: i32 = number(groups, "groups", at)?;
@@ -242,7 +290,7 @@ impl Table {
             let fixed_size: i32 = number(fixed_size, "fixed size", at)?;
             let max_size: i32 = number(max_size, "maximum size", at)?;
             let mut candidates = Vec::new();
-            for pair in list.split('|') {
+            for pair in list.split('|').filter(|p| !p.is_empty()) {
                 let [monster, grade] = pair.split(',').collect::<Vec<_>>()[..] else {
                     return Err(at("candidate is monster,grade"));
                 };
@@ -253,10 +301,14 @@ impl Table {
                 }
                 candidates.push((monster, grade));
             }
-            if candidates.is_empty() {
-                return Err(at("no candidate"));
+            let fixed = match fixed_text.filter(|t| !t.is_empty()) {
+                Some(text) => fixed_groups(text, &table.templates).map_err(|e| at(&e))?,
+                None => Vec::new(),
+            };
+            if candidates.is_empty() && fixed.is_empty() {
+                return Err(at("no candidate and no fixed group"));
             }
-            table.maps.push(MapMonsters { map, groups, min_size, fixed_size, max_size, candidates });
+            table.maps.push(MapMonsters { map, groups, min_size, fixed_size, max_size, candidates, fixed });
         }
         Ok(table)
     }
@@ -438,6 +490,18 @@ impl Seeded {
     fn below(&mut self, n: usize) -> usize {
         (self.next_u64() % n as u64) as usize
     }
+
+    /// A number from 0 (included) to 1 (excluded).
+    fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A standard normal number (Box-Muller).
+    fn normal(&mut self) -> f64 {
+        let u1 = 1.0 - self.unit();
+        let u2 = self.unit();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
 }
 
 /// The item of the group, in the field order of the protocol (as `Actor::monster_group` writes it): cell, direction, 0,
@@ -493,7 +557,10 @@ impl Monsters {
             if free_cells(&grid, map.map, index, &taken).is_empty() {
                 continue;
             }
-            by_map.insert(map.map, group_count(map));
+            let count = group_count(map);
+            if count > 0 {
+                by_map.insert(map.map, count);
+            }
         }
         Monsters { table: table.clone(), by_map }
     }
@@ -509,10 +576,9 @@ impl Monsters {
         let taken: HashSet<i32> = npcs.on(map).iter().filter_map(|a| a.cell()).map(|c| c.0 as i32).collect();
         let mut cells = free_cells(&grid, map, index, &taken);
         let mut rng = Seeded(u64::from(map) ^ SEED ^ u64::from(generation).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let (low, high) = size_range(pack);
         let mut groups = Vec::new();
         for k in 0..count {
-            let size = low + rng.below(high - low + 1);
+            let size = group_size(&mut rng, pack.min_size, pack.max_size);
             let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
                 .filter_map(|_| {
                     let (monster, grade) = pack.candidates[rng.below(pack.candidates.len())];
@@ -628,6 +694,42 @@ mod tests {
     }
 
     #[test]
+    fn a_map_with_zero_or_negative_groups_has_no_group() {
+        let maps = "5001:0:1:-1:8:9001,1\n5002:-1:1:-1:8:9001,2\n";
+        let table = Table::parse(TEMPLATES, maps).unwrap().with_sheets(SHEETS).unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        assert_eq!((monsters.count(5001), monsters.count(5002), monsters.len()), (0, 0, 0));
+        assert!(monsters.group(5001, 0, 0, &index(), &Npcs::default()).is_none());
+        assert!(monsters.group(5002, 0, 0, &index(), &Npcs::default()).is_none());
+    }
+
+    #[test]
+    fn a_random_group_takes_its_size_from_the_range_and_ignores_the_fixed_size() {
+        // Range 2 to 3, with a fixed size of 5 that must not be used for a random group.
+        let table = Table::parse(TEMPLATES, "5001:1:2:5:3:9001,1|9001,2\n").unwrap().with_sheets(SHEETS).unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        let sizes: HashSet<usize> = (0..200)
+            .map(|generation| {
+                monsters.group(5001, 0, generation, &index(), &Npcs::default()).expect("a group").members.len()
+            })
+            .collect();
+        assert_eq!(sizes, HashSet::from([2, 3]), "only the sizes of the range");
+    }
+
+    #[test]
+    fn a_random_size_from_one_to_eight_is_the_draw_and_other_draws_use_the_curve() {
+        let mut rng = Seeded(7);
+        let inside: HashSet<usize> = (0..2000).map(|_| group_size(&mut rng, 1, 8)).collect();
+        assert_eq!(inside, (1..=8).collect(), "a range of 1 to 8 gives every size from 1 to 8");
+        for (min, max) in [(3, 1), (1, 12), (9, 12)] {
+            let sizes: Vec<usize> = (0..2000).map(|_| group_size(&mut rng, min, max)).collect();
+            assert!(sizes.iter().all(|s| (1..=9).contains(s)), "{min}..{max} gave {sizes:?}");
+        }
+        let middle = (0..2000).filter(|_| (4..=6).contains(&group_size(&mut rng, 1, 12))).count();
+        assert!(middle > 1000, "the curve puts most sizes in the middle, got {middle} of 2000");
+    }
+
+    #[test]
     fn the_respawn_wait_is_between_the_two_bounds_and_the_same_every_time() {
         let mut seen = HashSet::new();
         for map in 1..=40u32 {
@@ -708,6 +810,32 @@ mod tests {
         let table = Table::parse(TEMPLATES, MAPS).unwrap().with_sheets(SHEETS).unwrap();
         let index = MapIndex::with(&[(5002, "synthetic", "ab")]);
         assert!(Monsters::place(&table, &index, &Npcs::default()).is_empty());
+    }
+
+    #[test]
+    fn a_map_line_may_have_fixed_groups_after_the_candidates_or_without_them() {
+        let templates = "9001:1:7001:100:-1:-1:-1:3\n9001:2:7001:100:-1:-1:-1:4\n9002:1:7002:100:-1:-1:-1:4\n";
+        let maps = "5001:2:1:-1:3:9001,1|9002,1:295@9001,1,2|9002,1;-1@9002,1\n5002:0:1:-1:8::281@9001,2\n";
+        let table = Table::parse(templates, maps).expect("parses");
+        let first = &table.maps[0];
+        assert_eq!(first.candidates, [(9001, 1), (9002, 1)]);
+        assert_eq!(first.fixed.len(), 2);
+        assert_eq!(first.fixed[0], FixedGroup { cell: 295, members: vec![(9001, vec![1, 2]), (9002, vec![1])] });
+        assert_eq!(first.fixed[1], FixedGroup { cell: -1, members: vec![(9002, vec![1])] });
+        let second = &table.maps[1];
+        assert!(second.candidates.is_empty());
+        assert_eq!(second.fixed, [FixedGroup { cell: 281, members: vec![(9001, vec![2])] }]);
+        assert_eq!(second.groups, 0, "the count is kept as the file gives it");
+        for bad in [
+            "5003:1:1:-1:1:9001,1:295\n",              // fixed group without members
+            "5003:1:1:-1:1::295@9001\n",               // fixed member without grade
+            "5003:1:1:-1:1::x@9001,1\n",               // cell not a number
+            "5003:1:1:-1:1::295@9001,9\n",             // grade 9 has no template
+            "5003:1:1:-1:1:9001,1:295@9001,1:extra\n", // eight fields
+        ] {
+            let err = Table::parse(templates, bad).unwrap_err();
+            assert!(err.starts_with("grupos-mapas line 1:"), "{bad:?} gave {err}");
+        }
     }
 
     #[test]

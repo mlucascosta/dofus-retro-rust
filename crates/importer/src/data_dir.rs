@@ -62,14 +62,20 @@ fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The `.lua` files of a folder, sorted by file name.
+/// The `.lua` files of a folder and of all its subfolders, sorted by path. The game walks the folder and its subfolders
+/// in the order the file system gives; the sort only fixes that order here.
 fn lua_files(folder: &Path) -> Result<Vec<std::path::PathBuf>, String> {
-    let entries = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut files = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(|e| format!("{}: {e}", folder.display()))?.path();
-        if path.extension().is_some_and(|ext| ext == "lua") {
-            files.push(path);
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "lua") {
+                files.push(path);
+            }
         }
     }
     files.sort();
@@ -108,6 +114,25 @@ mod tests {
         assert_eq!(script.global("B").and_then(Value::as_int), Some(1));
         assert_eq!(script.global("C").and_then(Value::as_int), Some(2));
         assert_eq!(script.global("D").and_then(Value::as_int), Some(3));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_is_read_with_its_subfolders() {
+        let dir = folder(
+            "subfolders",
+            &[
+                (INIT_FILE, "loadPack(\"packs\")\n"),
+                ("packs/top.lua", "A = 1\n"),
+                ("packs/unsorted/deep.lua", "B = 2\n"),
+                ("packs/unsorted/notes.txt", "C = 3\n"),
+            ],
+        );
+        let (script, warnings) = load(&dir.join(INIT_FILE)).expect("loads");
+        assert_eq!(script.global("A").and_then(Value::as_int), Some(1));
+        assert_eq!(script.global("B").and_then(Value::as_int), Some(2));
+        assert!(script.global("C").is_none(), "only .lua files are read");
         assert!(warnings.is_empty(), "{warnings:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }

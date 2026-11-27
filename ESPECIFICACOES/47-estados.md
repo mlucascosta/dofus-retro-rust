@@ -416,3 +416,53 @@ Nota: o pedido desta volta citava o "item 8 do §18". O §18 tem sete itens; o t
 5. Desafios: o jogo chama os desafios depois de uma taclagem que acontece. Não portado (mesma pendência do §18.5).
 6. Lutador que anda carregado (8) e taclagem: o monstro que anda carregado é sorteado como o personagem, pelo §16
    (pendência 4 do §18 vale também para ele).
+
+## 24. Estados de carga e o vínculo de carregar (volta CA1)
+
+Carregar (efeito 50) põe dois estados, e o jogo também guarda um vínculo entre os dois lutadores. O estado do carregador
+é o 3 e o do carregado é o 8. Os números são os da tabela da §2; o vínculo não é estado, é o que liga um ao outro (é
+o que o efeito 51 e os ganchos de andar, morte e teleporte usam).
+
+**Regras desta volta.**
+
+1. Os dois estados são postos com turnos 1 (a tabela guarda só a presença). Eles não são buffs: não entram na lista de
+   buffs de 950 e não expiram sozinhos. Só saem pelo efeito 51, pelos ganchos da §25, ou pelo efeito 951.
+2. O vínculo liga um carregador a um carregado. Um lutador carregado não tem vínculo de carregador, e um carregador não
+   tem vínculo de carregado enquanto não carrega.
+3. Carregado fica na célula do carregador, mas não entra na lista de lutadores de célula: não é alvo de feitiço por
+   célula, não conta na zona de um feitiço e não conta na checagem de célula livre. Quando sai do carregar, volta a
+   contar.
+4. O efeito 951 tira o estado (3 ou 8) e não mexe no vínculo, como no código de referência. Por isso o estado e o
+   vínculo podem ficar diferentes depois de um 951. Nesta volta o servidor segue a mesma regra.
+5. O efeito 50 e o 51 seguem a spec 43 R12: quem põe, o pacote de cada um e as checagens do alvo.
+
+**O que o carregado faz na lista de estados.** Os estados 3 e 8 vão na lista de estados (`GTM`) como os outros estados
+(a checagem de tabela da §3 vale). Não há nenhum buff a mais.
+
+**Como fica no servidor.** `Fighter` ganha `carrying` (o carregado de quem carrega) e `carried_by` (o carregador de
+quem é carregado), e `template` (o modelo do monstro, para a checagem de invocação estática). `Fight::carry` põe os
+estados e o vínculo; `Fight::throw` os tira e põe o carregado na célula. Os dois são chamados por `apply_spell`.
+
+**Testes desta volta (luta, em `crates/game-server/src/fight.rs`):**
+
+- o efeito 50 põe o estado 3 no lançador e o 8 no alvo, leva o alvo para a célula do lançador e manda os três pacotes
+  na ordem da R12;
+- o efeito 50 sem alvo na célula não manda nada;
+- o efeito 50 num alvo com o estado 6 não manda nada e não liga ninguém;
+- o efeito 50 num alvo que é invocação estática (modelo 282) não manda nada e não liga ninguém;
+- o carregado não aparece na busca de alvo por célula nem na zona de um feitiço (a checagem de célula livre também o
+  ignora);
+- o efeito 51 na célula livre e andável solta o carregado, tira os estados e manda os dois pacotes de tirar e o `GA;51`
+  com a célula em número;
+- o efeito 51 numa célula ocupada por um lutador vivo, ou sem célula andável, não manda nada e não solta;
+- o efeito 51 sem carregado não manda nada;
+- o efeito 951 num carregador tira o estado 3 e o vínculo fica (regra 4).
+
+**Pendências desta seção:**
+
+1. Estado "pesado" (a comunidade diz que impede ser carregado): o código confere o estado 6 e não o estado "pesado";
+   fica a nota. O servidor segue o código.
+2. Os pontos da R12 (armadilhas, lançador já ligado, lançador na própria célula, carregado morto) ficam como pendências
+   daquela seção.
+3. Efeitos de deslocamento (empurrar e puxar) num carregador: o código de referência solta o carregado. Não portado
+   nesta volta (fica para a volta CA2 ou depois).

@@ -1030,3 +1030,39 @@ Em `crates/game-server/src/session.rs`, com clientes sintéticos:
   e o personagem que volta não entra na luta (recebe o mapa comum);
 - o relógio que acaba a luta manda o `GE` ao personagem conectado;
 - a sexta desconexão que acaba a luta manda o `GE` ao personagem conectado, e a luta sai do registro.
+
+## 11. Contagem e tamanho dos grupos do mapa (volta grp-2)
+
+Esta seção muda a regra de §4i e §4p nos dois pontos abaixo. Ela segue o formato de `grupos-mapas.txt` de
+`46-formato-de-dados.md` §6.16. Fecha **P-G2** e **P-G3** daquela seção.
+
+**Contagem (P-G2, fechada).** O número de grupos aleatórios de um mapa é o campo `grupos` da linha. Zero ou menos (o
+`-1` que o dump antigo dava) quer dizer nenhum grupo: o mapa não recebe grupo, e não entra na lista de mapas com grupo.
+Um mapa sem candidato também não recebe grupo, porque o sorteio só tira monstro da lista de candidatos. Até 50 grupos,
+como antes. A regra antiga (sem valor ou menor que um, um grupo) sai. O jogo não cria grupo com número zero ou menor.
+
+**Tamanho (P-G3, fechada).** O tamanho de cada grupo aleatório é sorteado entre o `tamanhoMín` e o `tamanhoMáx` da
+linha, com a mesma chance para cada número do intervalo (os dois inclusive). O campo `tamanhoFixo` não entra nesse
+sorteio: grupo aleatório não tem tamanho fixo no jogo, e o campo sai `-1` no arquivo dos scripts. O servidor lê o campo
+para manter o formato, e não o usa.
+
+Quando o sorteio não cai de 1 a 8 (o intervalo vazio, com mínimo maior que máximo, dá zero; um máximo acima de 8 dá
+números de 9 para cima), o jogo não usa esse número. Ele sorteia o tamanho de outra forma: uma curva normal (média zero,
+desvio um) cortada entre -4 e 4 por novo sorteio, e o tamanho é o arredondamento de 5 mais esse valor, que sai de 1 a 9.
+O servidor faz o mesmo. Os scripts reais dão intervalos de 1 a 8, então essa curva não aparece nos dados atuais; ela
+fica para quando um dado a pedir.
+
+**Grupo fixo (parte do servidor, pendente).** O arquivo já traz os grupos fixos de cada mapa (campo opcional de
+`46-formato-de-dados.md` §6.16), e o servidor os lê e guarda. Ainda não os põe no mapa: a colocação (casa dada ou
+sorteada, um grau sorteado por monstro, e o tempo de reaparecimento) fica para a próxima volta do servidor.
+
+**Pendências desta volta**
+- **Alinhamento (pendente).** O jogo só sorteia, para grupo aleatório, monstro de alinhamento neutro, e um grupo sem
+  candidato neutro sai vazio. `monstros.txt` não traz o alinhamento; o servidor ainda sorteia qualquer candidato.
+- **Grupo fixo no limite (pendente).** O jogo soma os grupos fixos duas vezes ao conferir o limite de grupos do mapa.
+  O servidor ainda não tem grupo fixo no mapa, então nada disso se aplica.
+- **Monstros extras (P-G5, pendente).** Continuam fora, como em §4i.
+
+**Testes sintéticos** (ids e valores inventados): contagem zero e -1 não põe grupo; o tamanho fica no intervalo, e o
+campo de tamanho fixo não muda o sorteio; intervalo vazio cai na curva e fica entre 1 e 9; linha com grupo fixo e sem
+candidato, e linha com grupo fixo depois dos candidatos, são lidas com a célula e os graus.

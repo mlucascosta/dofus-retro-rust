@@ -530,3 +530,49 @@ persistência de opções.
    (§12, §13.1) dá 1 a `2 + diferença / 5`. Seguimos a lista no `JS` e a execução na colheita. Confirmar.
 4. **Opções e vagas públicas**: sem persistência (acima).
 5. **`JX` no login**: a referência manda; esta volta também manda, no mesmo lugar do `JS`.
+
+## 16. Aprender o ofício pelo diálogo (volta dlg)
+
+Fecha a pendência §13.6. O ofício é aprendido por uma resposta de diálogo com ação `J` (tabela em `46-formato-de-dados.md`
+§6.16). Regras do jogo, em palavras nossas:
+
+### 16.1 Quais ofícios
+
+- Ofícios básicos: 2, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 31, 36, 41, 56, 58, 60, 65.
+- Ofícios de magia (especialização), com o ofício base de cada um: 43 (17), 44 (11), 45 (14), 46 (20), 47 (31), 48 (13),
+  49 (19), 50 (18), 62 (15), 63 (16), 64 (27).
+- Um ofício fora dessas listas não é aprendido pelo diálogo; nada é mandado. O servidor não lê a tabela de ofícios do
+  jogo, então a lista é a do próprio jogo.
+
+### 16.2 Checagens, na ordem
+
+1. **Já conhece** o ofício: `Im111`, o diálogo fecha.
+2. **Teto de ofícios básicos**: com três ofícios básicos, `Im19`, fecha. A checagem vale para qualquer ofício, inclusive o de
+   magia (é o que o jogo faz).
+3. **Nível**: todos os ofícios que o personagem tem, básicos e de magia, precisam estar em 30 ou mais. Abaixo disso:
+   se a resposta tem pergunta de falha, ela é mostrada; se não tem, `Im18;30` e o diálogo fecha.
+4. **Ofício de magia**: com três ofícios de magia, `Im19`, fecha. O ofício base precisa estar aprendido e em 65 ou mais;
+   senão `Im111`, fecha.
+5. **Aprende**: entra no nível 1 com 0 de experiência. A posição no personagem é a do jogo: básicos nas posições 0 a 2,
+   magia nas posições 3 a 5 (o teto de seis).
+
+O teto é seis no total: três básicos e três de magia. Um guia da comunidade sobre o Dofus Retro 1.29 descreve o mesmo
+teto; o nível 30 e o 65 não aparecem nele.
+
+### 16.3 Pacotes de um ofício aprendido
+
+Na ordem: `Im02;<ofício>`, `JS` (habilidades do ofício no nível 1, pela lista de §15), `JX<ofício>;1;<piso>;0;<teto>` (o
+progresso, pela tabela de experiência), `JO` (a posição do ofício, sem opções), e `OT<ofício>` só se a arma na mão é a
+ferramenta do ofício. Depois a pergunta de sucesso, se houver; senão o diálogo fecha.
+
+### 16.4 Pendências desta volta
+
+- **Ofício fora da lista**: um ofício que o administrador deu pelo comando entra na conta do nível mínimo do jogo, mas não
+  é visto pelo diálogo; a checagem de nível só olha os ofícios da lista (§16.1).
+- **Ofício de magia com três básicos**: o jogo, pelo que a referência mostra, recusa com `Im19`; a comunidade não cita
+  isso. Seguimos a referência e deixamos a divergência em aberto.
+- **Nível 30 sem pergunta de falha**: a referência tem dois caminhos (o de respostas manda `Im18;30`; o de scripts não
+  manda nada). Seguimos o de respostas.
+- **Ofício de magia pelo caminho de respostas**: o caminho de respostas do jogo só aprende os básicos; o de magia está
+  nos scripts. Aqui os dois valem, com as checagens de §16.2.
+- **Persistência**: o ofício aprendido fica na memória, como os demais ofícios do servidor (§12.8).
