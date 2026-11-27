@@ -4,7 +4,7 @@
 //! stands; without it the server's start place) and then `:xp:kamas:life` (experience, kamas and life left after the last
 //! fight, `-1` for full life; written once a fight has given experience, see spec 41 §4n), and then the energy (spec 41
 //! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Last, once the character has a job,
-//! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1), and the numbers of the store rows.
+//! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1) for text, and the permanent numbers of the store rows.
 
 use crate::energy::{self, MAX_ENERGY};
 use crate::experience::{Levels, MAX_LEVEL};
@@ -76,7 +76,7 @@ pub struct Character {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Characters(Vec<Character>, StoreHandle);
+pub struct Characters(Vec<Character>, StoreHandle, i64);
 
 impl Characters {
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -165,7 +165,8 @@ impl Characters {
                 jobs,
             });
         }
-        Ok(Characters(out, StoreHandle::default()))
+        let next = out.len() as i64 + 1;
+        Ok(Characters(out, StoreHandle::default(), next))
     }
 
     /// Every character, in the order of the file.
@@ -174,8 +175,8 @@ impl Characters {
     }
 
     /// The characters of the store rows (`jobs` by character number), written back to `store` from now on.
-    pub fn from_rows(store: Arc<Store>, rows: &[CharacterRow], jobs: &[(u64, Vec<(u32, u64)>)]) -> Self {
-        let characters = rows
+    pub fn from_rows(store: Arc<Store>, rows: &[CharacterRow], jobs: &[(u64, Vec<(u32, u64)>)], next: u64) -> Self {
+        let characters: Vec<Character> = rows
             .iter()
             .map(|row| Character {
                 id: CharacterId(row.number as i64),
@@ -194,7 +195,8 @@ impl Characters {
                 jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
             })
             .collect();
-        Characters(characters, StoreHandle::new(store))
+        let next = (next as i64).max(characters.iter().map(|c| c.id.0 + 1).max().unwrap_or(1));
+        Characters(characters, StoreHandle::new(store), next)
     }
 
     /// Writes to `store` from now on (the characters given as text have none).
@@ -247,7 +249,7 @@ impl Characters {
 
     /// Adds a character of level 1 to `account` (its row to the store, when there is one). Refusals: name used on
     /// the server, in any account (`NameTaken`); name or class not valid, or an account without a name (`Failed`);
-    /// `MAX_PER_ACCOUNT` characters already (`AccountFull`). Returns the new id (the last line).
+    /// `MAX_PER_ACCOUNT` characters already (`AccountFull`). Returns the new id (the next of the counter, which never goes back).
     pub fn create(
         &mut self,
         account: &str,
@@ -265,7 +267,7 @@ impl Characters {
         if self.of_account(account).count() >= MAX_PER_ACCOUNT {
             return Err(CreationRefusal::AccountFull);
         }
-        let id = CharacterId(self.0.len() as i64 + 1);
+        let id = CharacterId(self.2);
         let character = Character {
             id,
             account: account.into(),
@@ -289,11 +291,12 @@ impl Characters {
             })?;
         }
         self.0.push(character);
+        self.2 += 1;
         Ok(id)
     }
 
-    /// Deletes a character of `account`: its row leaves the store, and the characters after it take the id one less
-    /// (ids are the places in the list). Their places in `places` move the same way. Refused (false) when the character is not
+    /// Deletes a character of `account`: its row, jobs, zaaps and bag leave the store and nothing is renumbered (the id
+    /// is permanent and never handed out again). Its place in `places` is forgotten. Refused (false) when the character is not
     /// of the account, is level `SECRET_ANSWER_LEVEL` or more, or the store cannot be written.
     pub fn delete(&mut self, account: &str, id: CharacterId, places: &Places) -> bool {
         let Some(level) = self.get(id).filter(|c| c.account == account).map(|c| c.level) else {
@@ -308,25 +311,8 @@ impl Characters {
                 return false;
             }
         }
-        self.0 = self
-            .0
-            .iter()
-            .filter(|c| c.id != id)
-            .map(|c| {
-                let mut c = c.clone();
-                if c.id.0 > id.0 {
-                    c.id = CharacterId(c.id.0 - 1);
-                }
-                c
-            })
-            .collect();
-        let mut stored = places.lock().unwrap_or_else(|p| p.into_inner());
-        let moved: Vec<_> = stored
-            .drain()
-            .filter(|(key, _)| *key != id)
-            .map(|(key, place)| (if key.0 > id.0 { CharacterId(key.0 - 1) } else { key }, place))
-            .collect();
-        stored.extend(moved);
+        self.0.retain(|c| c.id != id);
+        places.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
         true
     }
 
@@ -647,17 +633,23 @@ mod tests {
     }
 
     #[test]
-    fn deleted_row_leaves_the_store_and_later_ids_move_back_with_their_places() {
+    fn deleting_renumbers_nothing_and_the_number_is_not_given_again() {
         let (mut characters, store) = stored(ORIGINAL);
-        let places: Places = Mutex::new(HashMap::from([(CharacterId(2), (1002, 7))]));
+        let places: Places = Mutex::new(HashMap::from([(CharacterId(1), (1001, 1)), (CharacterId(2), (1002, 7))]));
         assert!(characters.delete("acct1", CharacterId(1), &places));
         let reread = reload(&store).characters;
         assert_eq!(reread.all().count(), 1);
-        assert_eq!(reread.get(CharacterId(1)).unwrap().name, "Breeze");
-        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Breeze");
-        assert_eq!(characters.get(CharacterId(2)), None);
-        assert_eq!(places.lock().unwrap().get(&CharacterId(1)), Some(&(1002, 7)));
+        assert_eq!(reread.get(CharacterId(2)).unwrap().name, "Breeze");
+        assert_eq!(characters.get(CharacterId(2)).unwrap().name, "Breeze");
+        assert_eq!(characters.get(CharacterId(1)), None);
+        assert_eq!(places.lock().unwrap().get(&CharacterId(2)), Some(&(1002, 7)));
         assert_eq!(places.lock().unwrap().len(), 1);
+        let id = characters.create("acct1", "Tester", BreedId(3), Gender::Female, NO_COLORS).unwrap();
+        assert_eq!(id, CharacterId(3), "numbers 1 and 2 are not reused");
+        assert!(characters.delete("acct1", id, &places));
+        let again = characters.create("acct1", "Other", BreedId(3), Gender::Female, NO_COLORS).unwrap();
+        assert_eq!(again, CharacterId(4), "not even the last number comes back");
+        assert_eq!(reload(&store).characters.get(again).unwrap().name, "Other");
     }
 
     #[test]
@@ -670,6 +662,6 @@ mod tests {
         assert!(!characters.delete("acct2", CharacterId(1), &places));
         assert_eq!(characters.of_account("acct1").count(), 1);
         assert!(characters.delete("acct1", CharacterId(1), &places));
-        assert_eq!(characters.get(CharacterId(1)).unwrap().name, "Breeze");
+        assert_eq!(characters.get(CharacterId(2)).unwrap().name, "Breeze");
     }
 }

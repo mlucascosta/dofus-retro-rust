@@ -84,7 +84,7 @@ para 3, e assim por diante; com 1 peça o bônus é vazio; mais peças que grupo
 conjunto vestidas e soma o bônus uma vez por conjunto, junto com as características dos objetos: entra na ficha (`As`),
 nos pods (força) e nas lutas. Posições 35 a 48 não contam para a característica, mas contam na contagem de peças.
 O servidor lê `conjuntos.txt` ao lado da tabela de itens; a conta é feita ao montar a ficha, então vale em todo lugar
-que a ficha e as lutas usam. A informação `OS` (janela do conjunto) é pendência.
+que a ficha e as lutas usam. A informação `OS` (janela do conjunto) está na §7.
 
 ## 5. Dados
 
@@ -97,7 +97,27 @@ repositório guarda só o formato.
 
 1. Condições que precisam de estado que ainda não existe (§3).
 2. Se tirar item cuja condição deixou de valer deve ser recusado: o jogo faz, mas é efeito colateral; ficou como no jogo.
-3. A janela de conjunto (`OS`) e o texto do conjunto na lista de objetos.
+3. O texto do conjunto na lista de objetos (a janela `OS` está na §7).
 4. Itens de classe (conjuntos 81 a 92: bônus em feitiço) e dos obvijevans, mascotes e montarias: fora desta rodada.
 5. Forjamagia (rúnicas): fora desta rodada.
 6. Divergência com a comunidade: não foi encontrada fonte para conferir a ordem das regras da §2.
+
+## 7. Janela do conjunto (`OS`)
+
+O jogo manda `OS` ao cliente para cada conjunto cujas peças mudam. Forma: `OS+<conjunto>|<modelos vestidos>|<bônus>`
+quando há ao menos uma peça vestida, ou `OS-<conjunto>` quando não sobrou nenhuma. Os modelos vestidos são os do
+conjunto, na ordem em que o conjunto os lista, separados por `;`, só os que o personagem tem vestidos (uma posição que
+não seja a bolsa). O bônus é o do número de peças vestidas (§4), cada efeito escrito `efeito#valor#0#0` com efeito e
+valor em hexadecimal, separados por vírgula; com uma só peça (ou mais peças que grupos) o bônus fica vazio (o pacote
+termina em `|`). Valor negativo sai em complemento de dois de 32 bits (`fffffffd` para -3). Efeitos repetidos no mesmo
+grupo se somam.
+
+Quando é mandado:
+- Ao pôr ou tirar um objeto de um conjunto (`OM`): depois do `OM` e da ficha, `OS` do conjunto do objeto movido. Se o
+  objeto pôs outro para fora da posição, o `OS` do conjunto do que saiu vem logo depois do `OM` dele (antes do `OM` do
+  novo). Objeto sem conjunto não gera `OS`.
+- Ao entrar no jogo (mapa): um `OS+` para cada conjunto que tenha ao menos uma peça vestida, em ordem de número, depois
+  da ficha e dos pods e antes das informações de ofício. Conjunto sem peça vestida não gera nada.
+
+Pendências desta seção: a ordem dos efeitos dentro do bônus (o jogo usa um mapa sem ordem garantida; escrevemos em ordem
+crescente de efeito).

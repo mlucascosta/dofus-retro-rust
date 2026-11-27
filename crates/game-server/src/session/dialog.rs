@@ -540,12 +540,30 @@ mod tests {
         assert_eq!(realm.handle(&mut s, "AD2|").messages, [ServerMessage::DeletionRefused]);
         assert_eq!(realm.handle(&mut s, "AD99|").messages, [ServerMessage::DeletionRefused]);
         assert_eq!(realm.handle(&mut s, "ADx|").messages, [ServerMessage::DeletionRefused]);
-        // Bow goes; the ids after it move back, and so does Breeze's stored place
+        // Bow goes; the ids of the others stay, and so does Breeze's stored place
         let reply = realm.handle(&mut s, "AD1|");
         assert_eq!(names(&reply.messages), ["Dani", "Chris"]);
-        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().name, "Dani");
-        assert_eq!(realm.place_of(1), Some((1002, 7)));
-        assert_eq!(realm.place_of(2), None);
+        assert_eq!(realm.characters.get(CharacterId(3)).unwrap().name, "Dani");
+        assert_eq!(realm.characters.get(CharacterId(4)).unwrap().name, "Chris");
+        assert_eq!(realm.place_of(2), Some((1002, 7)));
+        assert_eq!(realm.place_of(1), None);
+    }
+
+    #[test]
+    fn deleting_a_character_takes_its_bag_and_leaves_the_others_untouched() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n");
+        realm.inventories.give("Bow", 7, 1, "");
+        let kept = realm.inventories.give("Breeze", 8, 3, "");
+        realm.gathering.jobs.learn(1, 2, 1, 0);
+        realm.gathering.jobs.learn(2, 11, 1, 0);
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        assert!(!realm.handle(&mut s, "AD1|").messages.contains(&ServerMessage::DeletionRefused));
+        assert!(realm.inventories.of("Bow").is_empty());
+        assert_eq!(realm.inventories.of("Breeze").iter().map(|i| i.id).collect::<Vec<_>>(), [kept]);
+        assert!(realm.gathering.jobs.saved(1).is_empty());
+        assert_eq!(realm.gathering.jobs.saved(2).len(), 1, "the job of the other character stays under its number");
     }
 
     #[test]

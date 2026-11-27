@@ -110,6 +110,41 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
     bonus
 }
 
+/// The set window (`OS`, spec 48 §7) of one set: the worn models of the set and the bonus of their number, or the
+/// removal when none is worn. `None` for a set the table does not know.
+pub(super) fn set_window(owner: &str, set: u32, inventories: &Inventories, items: &ItemTable) -> Option<ServerMessage> {
+    let found = items.sets().get(set)?;
+    let worn: Vec<u32> = inventories.of(owner).into_iter().filter(|i| i.worn()).map(|i| i.model).collect();
+    let pieces: Vec<u32> = found.models.iter().copied().filter(|m| worn.contains(m)).collect();
+    if pieces.is_empty() {
+        return Some(ServerMessage::ItemSet { set, worn: None });
+    }
+    // the bonus counts the worn objects of the set, as the sheet does
+    let count = worn.iter().filter(|m| items.get(**m).is_some_and(|m| m.set == set)).count();
+    let mut merged: Vec<(u32, i64)> = Vec::new();
+    for (effect, value) in found.bonus(count) {
+        match merged.iter_mut().find(|(e, _)| e == effect) {
+            Some(entry) => entry.1 += value,
+            None => merged.push((*effect, *value)),
+        }
+    }
+    merged.sort_unstable_by_key(|(effect, _)| *effect);
+    let effects: Vec<String> =
+        merged.iter().map(|(effect, value)| format!("{effect:x}#{:x}#0#0", *value as i32)).collect();
+    Some(ServerMessage::ItemSet { set, worn: Some((pieces, effects.join(","))) })
+}
+
+/// The `OS` of every set with a piece worn, in the order of the set numbers (sent when the game is entered).
+pub(super) fn set_windows(owner: &str, inventories: &Inventories, items: &ItemTable) -> Vec<ServerMessage> {
+    items
+        .sets()
+        .numbers()
+        .into_iter()
+        .filter_map(|set| set_window(owner, set, inventories, items))
+        .filter(|m| matches!(m, ServerMessage::ItemSet { worn: Some(_), .. }))
+        .collect()
+}
+
 /// What the conditions of the items ask about the character (spec 48 §3).
 pub(super) fn facts_of(c: &Character, worn: &Bonus, inventories: &Inventories) -> conditions::Facts {
     let owned = inventories.of(&c.name);
@@ -195,26 +230,21 @@ impl Session {
 
     /// `AD<id>|<answer>`: removes the character and answers with the list; `ADE` when it cannot be removed. The answer
     /// is not read: a character of level 20 or more is refused (no secret answer is kept yet). Refused once a
-    /// character is chosen, as the ids after it move back, and while the character is in the game on another
-    /// connection.
+    /// character is chosen, and while the character is in the game on another connection. Ids are permanent: no other
+    /// character, job, zaap or object changes.
     pub(super) fn delete(&mut self, account: &str, id: CharacterId, world: &mut World) -> Reply {
+        let name = world.characters.get(id).map(|c| c.name.clone());
         if self.selected.is_some()
             || world.presence.is_playing(id)
             || !world.characters.delete(account, id, world.places)
         {
             return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
         }
-        // the zaaps the deleted character knew go with it, and the later characters keep theirs under the new number
-        {
-            let mut known = world.known_zaaps.lock().unwrap_or_else(|p| p.into_inner());
-            known.remove(&id);
-            let mut moved: Vec<_> = known.keys().copied().filter(|k| k.0 > id.0).collect();
-            moved.sort_by_key(|k| k.0);
-            for key in moved {
-                if let Some(maps) = known.remove(&key) {
-                    known.insert(CharacterId(key.0 - 1), maps);
-                }
-            }
+        // what the deleted character had goes with it; nothing of the others is renumbered (ids are permanent)
+        world.known_zaaps.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+        world.gathering.jobs.forget(id.0);
+        if let Some(name) = name {
+            world.inventories.remove_owner(&name);
         }
         Reply { messages: vec![self.list(world.characters, account)], close: false }
     }
@@ -336,8 +366,11 @@ impl Session {
         let mut messages = Vec::new();
         if let Some(p) = wanted {
             for other in world.inventories.worn_at(&owner, p).into_iter().filter(|other| *other != id) {
+                let other_model = world.inventories.of(&owner).iter().find(|i| i.id == other).map(|i| i.model);
                 world.inventories.set_position(&owner, other, None);
                 messages.push(ServerMessage::ItemMoved { id: other, position: None });
+                let other_set = other_model.and_then(|m| world.items.get(m)).map_or(0, |m| m.set);
+                messages.extend(set_window(&owner, other_set, world.inventories, world.items));
             }
         }
         world.inventories.set_position(&owner, id, wanted);
@@ -346,6 +379,8 @@ impl Session {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));
         }
+        let set = world.items.get(current.model).map_or(0, |m| m.set);
+        messages.extend(set_window(&owner, set, world.inventories, world.items));
         crate::persist::save(world);
         Reply { messages, close: false }
     }
@@ -794,6 +829,35 @@ mod tests {
         assert_eq!(hero.stats.get(118), 5);
         item_messages(&mut realm, &mut s, &format!("OM{ring}|-1"));
         assert_eq!(strength(&realm), (0, 0, 0), "taking a piece off takes the bonus off");
+    }
+
+    #[test]
+    fn the_set_window_follows_the_pieces_worn() {
+        let (mut realm, mut s) = rule_realm();
+        realm.items = ItemTable::parse(RULE_ITEMS)
+            .unwrap()
+            .with_rules("9101:7:0:\n9105:7:0:\n")
+            .unwrap()
+            .with_sets(crate::sets::ItemSets::parse("7:9101,9105:118:5,110:10;118:7,119:-3\n").unwrap());
+        let hat = realm.inventories.give("Bow", 9101, 1, "");
+        let ring = realm.inventories.give("Bow", 9105, 1, "");
+        let windows = |messages: Vec<ServerMessage>| -> Vec<ServerMessage> {
+            messages.into_iter().filter(|m| matches!(m, ServerMessage::ItemSet { .. })).collect()
+        };
+        assert!(set_windows("Bow", &realm.inventories, &realm.items).is_empty(), "nothing worn, nothing sent");
+        let one = windows(realm.handle(&mut s, &format!("OM{hat}|6")).messages);
+        assert_eq!(one, vec![ServerMessage::ItemSet { set: 7, worn: Some((vec![9101], String::new())) }]);
+        let two = windows(realm.handle(&mut s, &format!("OM{ring}|2")).messages);
+        assert_eq!(
+            two,
+            vec![ServerMessage::ItemSet { set: 7, worn: Some((vec![9101, 9105], "6e#a#0#0,76#5#0#0".into())) }]
+        );
+        assert_eq!(set_windows("Bow", &realm.inventories, &realm.items), two, "entering the game sends the same");
+        let off = windows(realm.handle(&mut s, &format!("OM{hat}|-1")).messages);
+        assert_eq!(off, vec![ServerMessage::ItemSet { set: 7, worn: Some((vec![9105], String::new())) }]);
+        let last = windows(realm.handle(&mut s, &format!("OM{ring}|-1")).messages);
+        assert_eq!(last, vec![ServerMessage::ItemSet { set: 7, worn: None }]);
+        assert!(set_windows("Bow", &realm.inventories, &realm.items).is_empty());
     }
 
     #[test]

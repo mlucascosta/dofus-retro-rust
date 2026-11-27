@@ -8,16 +8,18 @@ pub mod codec;
 
 use codec::{Reader, Writer};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 const NEWEST: u8 = 1;
 
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 const ACCOUNT: TableDefinition<&str, &[u8]> = TableDefinition::new("account");
 const CHARACTER: TableDefinition<u64, &[u8]> = TableDefinition::new("character");
 const JOBS: TableDefinition<u64, &[u8]> = TableDefinition::new("jobs");
+/// Keyed by the object number (format 2; format 1 keyed it by the place in the list).
 const ITEM: TableDefinition<u64, &[u8]> = TableDefinition::new("item");
 const BANK: TableDefinition<&str, &[u8]> = TableDefinition::new("bank");
 const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
@@ -73,15 +75,131 @@ pub struct Players {
     pub zaaps: Vec<(u64, Vec<u32>)>,
 }
 
+/// How many rows one save wrote or removed in each table (rows that were already equal are not counted).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub characters: usize,
+    pub jobs: usize,
+    pub items: usize,
+    pub banks: usize,
+    pub zaaps: usize,
+}
+
+impl Changes {
+    /// Rows touched in all the tables.
+    pub fn total(&self) -> usize {
+        self.characters + self.jobs + self.items + self.banks + self.zaaps
+    }
+}
+
 /// Everything the database holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     pub accounts: Vec<Account>,
     pub players: Players,
+    /// The next character number to hand out (never lowered, never reused).
+    pub next_character: u64,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
     format!("store: {what}: {e}")
+}
+
+const NEXT_CHARACTER: &str = "next_character";
+
+/// Raises the counter of character numbers to at least `at_least`, inside the transaction `tx`.
+fn raise_next_character(tx: &redb::WriteTransaction, at_least: u64) -> Result<(), String> {
+    let mut meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
+    let current = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
+        Some(v) => decode_counter(v.value())?,
+        None => 1,
+    };
+    if at_least > current {
+        let mut w = Writer::new(NEWEST);
+        w.u64(at_least);
+        meta.insert(NEXT_CHARACTER, w.finish().as_slice()).map_err(|e| db_err("meta", e))?;
+    }
+    Ok(())
+}
+
+fn decode_counter(bytes: &[u8]) -> Result<u64, String> {
+    let (mut r, _) = Reader::new("meta", bytes, NEWEST)?;
+    let n = r.u64()?;
+    r.done("meta")?;
+    Ok(n)
+}
+
+/// Migration 1 to 2: the `item` rows were keyed by their place in the list; now by the object number.
+fn rekey_items_by_number(tx: &redb::WriteTransaction) -> Result<(), String> {
+    let table = tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
+    let mut rows = Vec::new();
+    for entry in table.iter().map_err(|e| db_err("item", e))? {
+        let (_, v) = entry.map_err(|e| db_err("item", e))?;
+        let bytes = v.value().to_vec();
+        rows.push((u64::from(decode_item(&bytes)?.id), bytes));
+    }
+    drop(table);
+    tx.delete_table(ITEM).map_err(|e| db_err("item", e))?;
+    let mut table = tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
+    for (id, bytes) in rows {
+        if table.insert(id, bytes.as_slice()).map_err(|e| db_err("item", e))?.is_some() {
+            return Err(format!("store: two objects have the number {id}; the file is corrupted"));
+        }
+    }
+    Ok(())
+}
+
+/// Makes the table hold exactly `new`: equal rows are left alone, new or different ones are written, the others are
+/// removed. Returns how many rows were written or removed.
+fn sync_numbers(
+    tx: &redb::WriteTransaction,
+    name: &str,
+    def: TableDefinition<u64, &[u8]>,
+    new: Vec<(u64, Vec<u8>)>,
+) -> Result<usize, String> {
+    let mut table = tx.open_table(def).map_err(|e| db_err(name, e))?;
+    let mut old: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    for entry in table.iter().map_err(|e| db_err(name, e))? {
+        let (k, v) = entry.map_err(|e| db_err(name, e))?;
+        old.insert(k.value(), v.value().to_vec());
+    }
+    let mut changed = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    for (key, bytes) in new {
+        if !seen.insert(key) {
+            return Err(format!("store: {name}: the number {key} appears twice"));
+        }
+        if old.remove(&key).as_deref() != Some(bytes.as_slice()) {
+            table.insert(key, bytes.as_slice()).map_err(|e| db_err(name, e))?;
+            changed += 1;
+        }
+    }
+    for key in old.keys() {
+        table.remove(*key).map_err(|e| db_err(name, e))?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+fn sync_banks(tx: &redb::WriteTransaction, new: Vec<(String, Vec<u8>)>) -> Result<usize, String> {
+    let mut table = tx.open_table(BANK).map_err(|e| db_err("bank", e))?;
+    let mut old: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for entry in table.iter().map_err(|e| db_err("bank", e))? {
+        let (k, v) = entry.map_err(|e| db_err("bank", e))?;
+        old.insert(k.value().to_owned(), v.value().to_vec());
+    }
+    let mut changed = 0;
+    for (key, bytes) in new {
+        if old.remove(&key).as_deref() != Some(bytes.as_slice()) {
+            table.insert(key.as_str(), bytes.as_slice()).map_err(|e| db_err("bank", e))?;
+            changed += 1;
+        }
+    }
+    for key in old.keys() {
+        table.remove(key.as_str()).map_err(|e| db_err("bank", e))?;
+        changed += 1;
+    }
+    Ok(changed)
 }
 
 fn encode_account(a: &Account) -> Vec<u8> {
@@ -235,20 +353,28 @@ impl Store {
         {
             let mut meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
             let found = meta.get("format").map_err(|e| db_err("meta", e))?.map(|v| v.value().to_vec());
-            match found {
+            let old_format = match &found {
                 Some(bytes) => {
-                    let (mut r, _) = Reader::new("meta", &bytes, NEWEST)?;
+                    let (mut r, _) = Reader::new("meta", bytes, NEWEST)?;
                     let format = r.u32()?;
                     if format > FORMAT {
                         return Err(format!("store: file format {format} is newer than this build ({FORMAT})"));
                     }
+                    format
                 }
-                None => {
-                    let mut w = Writer::new(NEWEST);
-                    w.u32(FORMAT);
-                    meta.insert("format", w.finish().as_slice()).map_err(|e| db_err("meta", e))?;
-                }
+                None => FORMAT,
+            };
+            if found.is_none() || old_format < FORMAT {
+                let mut w = Writer::new(NEWEST);
+                w.u32(FORMAT);
+                meta.insert("format", w.finish().as_slice()).map_err(|e| db_err("meta", e))?;
             }
+            if old_format < 2 {
+                drop(meta);
+                rekey_items_by_number(&tx)?;
+            }
+        }
+        {
             tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
             tx.open_table(CHARACTER).map_err(|e| db_err("character", e))?;
             tx.open_table(JOBS).map_err(|e| db_err("jobs", e))?;
@@ -294,6 +420,13 @@ impl Store {
             let (k, v) = entry.map_err(|e| db_err("zaaps", e))?;
             state.players.zaaps.push((k.value(), decode_zaaps(v.value())?));
         }
+        let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
+        let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
+            Some(v) => decode_counter(v.value())?,
+            None => 1,
+        };
+        let after_last = state.players.characters.iter().map(|c| c.number + 1).max().unwrap_or(1);
+        state.next_character = stored.max(after_last);
         Ok(state)
     }
 
@@ -316,33 +449,41 @@ impl Store {
             let mut table = tx.open_table(CHARACTER).map_err(|e| db_err("character", e))?;
             table.insert(row.number, encode_character(row).as_slice()).map_err(|e| db_err("character", e))?;
         }
+        raise_next_character(&tx, row.number + 1)?;
         tx.commit().map_err(|e| db_err("commit", e))
     }
 
-    /// Deletes the character `number`, in one transaction: its row, its jobs and its zaaps go, and every character
-    /// after it (rows, jobs, zaaps) takes the number one less, as the list of the server does.
+    /// Deletes the character `number`, in one transaction: its row, its jobs, its zaaps and the objects of its bag
+    /// (owner = its name) go. Nothing is renumbered: numbers are permanent. The bank of the account stays.
     pub fn delete_character(&self, number: u64) -> Result<(), String> {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
-        for (name, table) in [("character", CHARACTER), ("jobs", JOBS), ("zaaps", ZAAPS)] {
-            let mut table = tx.open_table(table).map_err(|e| db_err(name, e))?;
-            let mut after = Vec::new();
-            for entry in table.range(number..).map_err(|e| db_err(name, e))? {
-                let (k, v) = entry.map_err(|e| db_err(name, e))?;
-                after.push((k.value(), v.value().to_vec()));
-            }
-            for (key, bytes) in after {
-                table.remove(key).map_err(|e| db_err(name, e))?;
-                if key > number {
-                    table.insert(key - 1, bytes.as_slice()).map_err(|e| db_err(name, e))?;
+        {
+            let mut table = tx.open_table(CHARACTER).map_err(|e| db_err("character", e))?;
+            let removed = table.remove(number).map_err(|e| db_err("character", e))?.map(|v| v.value().to_vec());
+            let Some(bytes) = removed else {
+                return Err(format!("store: character {number} does not exist"));
+            };
+            let name = decode_character(number, &bytes)?.name;
+            tx.open_table(JOBS).map_err(|e| db_err("jobs", e))?.remove(number).map_err(|e| db_err("jobs", e))?;
+            tx.open_table(ZAAPS).map_err(|e| db_err("zaaps", e))?.remove(number).map_err(|e| db_err("zaaps", e))?;
+            let mut items = tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
+            let mut mine = Vec::new();
+            for entry in items.iter().map_err(|e| db_err("item", e))? {
+                let (k, v) = entry.map_err(|e| db_err("item", e))?;
+                if decode_item(v.value())?.owner == name {
+                    mine.push(k.value());
                 }
+            }
+            for key in mine {
+                items.remove(key).map_err(|e| db_err("item", e))?;
             }
         }
         tx.commit().map_err(|e| db_err("commit", e))
     }
 
-    /// Replaces the player tables with `players`, in ONE write transaction. A failure aborts it and leaves the tables
-    /// as they were.
-    pub fn save_players(&self, players: &Players) -> Result<(), String> {
+    /// Makes the player tables hold `players`, in ONE write transaction, writing only the rows that changed. A failure
+    /// aborts it and leaves the tables as they were.
+    pub fn save_players(&self, players: &Players) -> Result<Changes, String> {
         self.write_players(players, |_| Ok(()))
     }
 
@@ -352,17 +493,17 @@ impl Store {
         &self,
         players: &Players,
         check: impl FnOnce(&Players) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<Changes, String> {
         self.write_all(&[], players, check)
     }
 
-    /// The one-time import: adds or replaces `accounts` and replaces the player tables, in ONE transaction. Refused
+    /// The one-time import: adds or replaces `accounts` and writes the player tables, in ONE transaction. Refused
     /// (nothing written) when the store already has characters, so a second import never overwrites played state.
     pub fn import(&self, accounts: &[Account], players: &Players) -> Result<(), String> {
         if !self.load()?.players.characters.is_empty() {
             return Err("store: it already has characters; the import does not overwrite them".into());
         }
-        self.write_all(accounts, players, |_| Ok(()))
+        self.write_all(accounts, players, |_| Ok(())).map(|_| ())
     }
 
     fn write_all(
@@ -370,7 +511,7 @@ impl Store {
         accounts: &[Account],
         players: &Players,
         check: impl FnOnce(&Players) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<Changes, String> {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         {
             let mut table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
@@ -378,37 +519,24 @@ impl Store {
                 table.insert(a.name.as_str(), encode_account(a).as_slice()).map_err(|e| db_err("account", e))?;
             }
         }
-        for (name, table) in [("character", CHARACTER), ("jobs", JOBS), ("item", ITEM), ("zaaps", ZAAPS)] {
-            tx.delete_table(table).map_err(|e| db_err(name, e))?;
-        }
-        tx.delete_table(BANK).map_err(|e| db_err("bank", e))?;
-        {
-            let mut table = tx.open_table(CHARACTER).map_err(|e| db_err("character", e))?;
-            for c in &players.characters {
-                table.insert(c.number, encode_character(c).as_slice()).map_err(|e| db_err("character", e))?;
-            }
-            let mut table = tx.open_table(JOBS).map_err(|e| db_err("jobs", e))?;
-            for (number, jobs) in players.jobs.iter().filter(|(_, jobs)| !jobs.is_empty()) {
-                table.insert(*number, encode_jobs(jobs).as_slice()).map_err(|e| db_err("jobs", e))?;
-            }
-            let mut table = tx.open_table(ITEM).map_err(|e| db_err("item", e))?;
-            for (order, item) in players.items.iter().enumerate() {
-                table.insert(order as u64, encode_item(item).as_slice()).map_err(|e| db_err("item", e))?;
-            }
-            let mut table = tx.open_table(BANK).map_err(|e| db_err("bank", e))?;
-            for (account, kamas) in players.banks.iter().filter(|(_, kamas)| *kamas > 0) {
-                table.insert(account.as_str(), encode_bank(*kamas).as_slice()).map_err(|e| db_err("bank", e))?;
-            }
-            let mut table = tx.open_table(ZAAPS).map_err(|e| db_err("zaaps", e))?;
-            for (number, maps) in players.zaaps.iter().filter(|(_, maps)| !maps.is_empty()) {
-                table.insert(*number, encode_zaaps(maps).as_slice()).map_err(|e| db_err("zaaps", e))?;
-            }
-        }
+        let mut changes = Changes::default();
+        let characters = players.characters.iter().map(|c| (c.number, encode_character(c))).collect();
+        changes.characters = sync_numbers(&tx, "character", CHARACTER, characters)?;
+        let jobs = players.jobs.iter().filter(|(_, jobs)| !jobs.is_empty());
+        changes.jobs = sync_numbers(&tx, "jobs", JOBS, jobs.map(|(n, jobs)| (*n, encode_jobs(jobs))).collect())?;
+        let items = players.items.iter().map(|i| (u64::from(i.id), encode_item(i))).collect();
+        changes.items = sync_numbers(&tx, "item", ITEM, items)?;
+        let banks = players.banks.iter().filter(|(_, kamas)| *kamas > 0);
+        changes.banks = sync_banks(&tx, banks.map(|(a, kamas)| (a.clone(), encode_bank(*kamas))).collect())?;
+        let zaaps = players.zaaps.iter().filter(|(_, maps)| !maps.is_empty());
+        changes.zaaps = sync_numbers(&tx, "zaaps", ZAAPS, zaaps.map(|(n, maps)| (*n, encode_zaaps(maps))).collect())?;
+        raise_next_character(&tx, players.characters.iter().map(|c| c.number + 1).max().unwrap_or(1))?;
         if let Err(e) = check(players) {
             let _ = tx.abort();
             return Err(e);
         }
-        tx.commit().map_err(|e| db_err("commit", e))
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changes)
     }
 }
 
@@ -452,8 +580,8 @@ mod tests {
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
             items: vec![
-                ItemRow { owner: "Bow".into(), id: 9, model: 7, quantity: 2, position: None, effects: "7d#1#2".into() },
                 ItemRow { owner: "@conta".into(), id: 3, model: 8, quantity: 1, position: Some(1), effects: "".into() },
+                ItemRow { owner: "Bow".into(), id: 9, model: 7, quantity: 2, position: None, effects: "7d#1#2".into() },
             ],
             banks: vec![("conta".into(), 500)],
             zaaps: vec![(1, vec![1001, 1100, 900])],
@@ -461,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn every_record_round_trips_and_order_is_kept() {
+    fn every_record_round_trips_and_objects_come_back_by_number() {
         let store = Store::in_memory().unwrap();
         store.save_players(&sample()).unwrap();
         assert_eq!(store.load().unwrap().players, sample());
@@ -480,6 +608,87 @@ mod tests {
         assert_eq!(store.load().unwrap().players, Players { jobs: sample().jobs, ..smaller });
     }
 
+    fn item(owner: &str, id: u32) -> ItemRow {
+        ItemRow { owner: owner.into(), id, model: 1, quantity: 1, position: None, effects: "".into() }
+    }
+
+    #[test]
+    fn saving_the_same_snapshot_again_writes_nothing() {
+        let store = Store::in_memory().unwrap();
+        let first = store.save_players(&sample()).unwrap();
+        assert_eq!(first, Changes { characters: 2, jobs: 1, items: 2, banks: 1, zaaps: 1 });
+        assert_eq!(store.save_players(&sample()).unwrap().total(), 0);
+    }
+
+    #[test]
+    fn an_action_of_one_character_writes_only_its_rows() {
+        let store = Store::in_memory().unwrap();
+        let mut players = sample();
+        players.items.push(item("Ação", 20));
+        store.save_players(&players).unwrap();
+        // Bow earns kamas, learns a zaap and loses an object: Ação's rows are not part of the write
+        players.characters[0].kamas += 5;
+        players.zaaps[0].1.push(77);
+        players.items.retain(|i| i.id != 9);
+        let changes = store.save_players(&players).unwrap();
+        assert_eq!(changes, Changes { characters: 1, jobs: 0, items: 1, banks: 0, zaaps: 1 });
+        assert_eq!(store.load().unwrap().players, players);
+        // a new object for Ação touches one object row and nothing of Bow
+        players.items.push(item("Ação", 21));
+        let changes = store.save_players(&players).unwrap();
+        assert_eq!(changes, Changes { items: 1, ..Changes::default() });
+    }
+
+    #[test]
+    fn a_row_missing_from_the_snapshot_is_removed_and_a_duplicate_object_number_is_refused() {
+        let store = Store::in_memory().unwrap();
+        store.save_players(&sample()).unwrap();
+        let mut players = sample();
+        players.characters.pop();
+        players.banks.clear();
+        let changes = store.save_players(&players).unwrap();
+        assert_eq!(changes, Changes { characters: 1, banks: 1, ..Changes::default() });
+        assert_eq!(store.load().unwrap().players, Players { jobs: sample().jobs, ..players.clone() });
+        let mut twice = players.clone();
+        twice.items.push(item("Bow", 9));
+        let error = store.save_players(&twice).unwrap_err();
+        assert!(error.contains("appears twice"), "{error}");
+        assert_eq!(store.load().unwrap().players.items, players.items, "the refused save left the old state");
+    }
+
+    #[test]
+    fn a_format_1_file_gets_its_objects_rekeyed_by_number() {
+        let path = std::env::temp_dir().join(format!("store-migrate-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(1);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+                let mut items = tx.open_table(ITEM).unwrap();
+                // the old key was the place in the list
+                items.insert(0, encode_item(&item("Bow", 9)).as_slice()).unwrap();
+                items.insert(1, encode_item(&item("Bow", 3)).as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let ids: Vec<u32> = store.load().unwrap().players.items.iter().map(|i| i.id).collect();
+        assert_eq!(ids, vec![3, 9]);
+        assert_eq!(
+            store
+                .save_players(&Players { items: vec![item("Bow", 3), item("Bow", 9)], ..Default::default() })
+                .unwrap()
+                .items,
+            0
+        );
+        drop(store);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn a_failed_transaction_leaves_the_old_state() {
         let store = Store::in_memory().unwrap();
@@ -490,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn put_and_delete_character_keep_the_numbers_contiguous() {
+    fn delete_character_renumbers_nothing_and_removes_its_own_rows() {
         let store = Store::in_memory().unwrap();
         let mut players = sample();
         let mut third = players.characters[0].clone();
@@ -499,15 +708,52 @@ mod tests {
         players.characters.push(third.clone());
         players.jobs.push((3, vec![(11, 5)]));
         players.zaaps.push((3, vec![1001]));
+        players.items.push(ItemRow {
+            owner: "Terceiro".into(),
+            id: 11,
+            model: 1,
+            quantity: 1,
+            position: None,
+            effects: "".into(),
+        });
+        players.items.push(ItemRow {
+            owner: "Ação".into(),
+            id: 12,
+            model: 1,
+            quantity: 1,
+            position: None,
+            effects: "".into(),
+        });
         store.save_players(&Players { characters: players.characters[..2].to_vec(), ..players.clone() }).unwrap();
         store.put_character(&third).unwrap();
         store.delete_character(2).unwrap();
-        let state = store.load().unwrap().players;
-        let names: Vec<_> = state.characters.iter().map(|c| (c.number, c.name.as_str())).collect();
-        assert_eq!(names, vec![(1, "Bow"), (2, "Terceiro")]);
-        assert_eq!(state.jobs, vec![(1, vec![(2, 10), (24, 0)]), (2, vec![(11, 5)])]);
-        assert_eq!(state.zaaps, vec![(1, vec![1001, 1100, 900]), (2, vec![1001])]);
-        assert_eq!(state.items, players.items, "objects are kept under names and do not move");
+        let state = store.load().unwrap();
+        let names: Vec<_> = state.players.characters.iter().map(|c| (c.number, c.name.as_str())).collect();
+        assert_eq!(names, vec![(1, "Bow"), (3, "Terceiro")]);
+        assert_eq!(state.players.jobs, vec![(1, vec![(2, 10), (24, 0)]), (3, vec![(11, 5)])]);
+        assert_eq!(state.players.zaaps, vec![(1, vec![1001, 1100, 900]), (3, vec![1001])]);
+        let owners: Vec<_> = state.players.items.iter().map(|i| i.owner.as_str()).collect();
+        assert_eq!(owners, vec!["@conta", "Bow", "Terceiro"], "only the bag of the deleted one went");
+        assert_eq!(state.next_character, 4);
+        assert!(store.delete_character(2).unwrap_err().contains("does not exist"));
+    }
+
+    #[test]
+    fn the_counter_never_goes_down_not_even_after_deleting_the_last_one() {
+        let path = std::env::temp_dir().join(format!("store-counter-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.load().unwrap().next_character, 1);
+            store.save_players(&sample()).unwrap();
+            assert_eq!(store.load().unwrap().next_character, 3);
+            store.delete_character(2).unwrap();
+            assert_eq!(store.load().unwrap().next_character, 3, "number 2 is not handed out again");
+        }
+        let again = Store::open(&path).unwrap();
+        assert_eq!(again.load().unwrap().next_character, 3);
+        drop(again);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -52,9 +52,10 @@ pub struct Loaded {
 pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
     let state = store.load()?;
     let players = state.players;
+    let next = state.next_character;
     let known_zaaps = players.zaaps.iter().map(|(number, maps)| (CharacterId(*number as i64), maps.clone())).collect();
     Ok(Loaded {
-        characters: Characters::from_rows(store, &players.characters, &players.jobs),
+        characters: Characters::from_rows(store, &players.characters, &players.jobs, next),
         inventories: Inventories::from_rows(&players.items),
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
@@ -84,7 +85,7 @@ pub fn snapshot(
     Players { characters: rows, jobs, items: inventories.rows(), banks: banks.rows(), zaaps }
 }
 
-/// Writes the state in one transaction; nothing without a store. Returns the error text for the caller to print.
+/// Writes the state in one transaction, only the rows that changed; nothing without a store. Returns the error text for the caller to print.
 pub fn save_parts(
     characters: &Characters,
     places: &Places,
@@ -92,9 +93,9 @@ pub fn save_parts(
     inventories: &Inventories,
     banks: &BankKamas,
     known: &KnownZaaps,
-) -> Result<(), String> {
+) -> Result<store::Changes, String> {
     let Some(store) = characters.store() else {
-        return Ok(());
+        return Ok(store::Changes::default());
     };
     store.save_players(&snapshot(characters, places, jobs, inventories, banks, known))
 }
@@ -115,7 +116,29 @@ pub fn save_shared(shared: &crate::net::Shared) -> Result<(), String> {
     let inventories = shared.inventories.lock().unwrap_or_else(|p| p.into_inner());
     let banks = shared.banks.lock().unwrap_or_else(|p| p.into_inner());
     let gathering = shared.gathering.lock().unwrap_or_else(|p| p.into_inner());
-    save_parts(&characters, &shared.places, &gathering.jobs, &inventories, &banks, &shared.known_zaaps)
+    save_parts(&characters, &shared.places, &gathering.jobs, &inventories, &banks, &shared.known_zaaps).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_action_of_one_character_writes_only_its_own_rows() {
+        let (mut characters, _store) =
+            testing::stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Ana:2:0:5:-1:-1:-1\nconta:Cid:2:0:5:-1:-1:-1\n");
+        let mut inventories = Inventories::default();
+        inventories.give("Ana", 7, 1, "");
+        inventories.give("Cid", 8, 1, "");
+        let (places, jobs, banks, known) =
+            (Places::default(), JobBook::default(), BankKamas::default(), KnownZaaps::default());
+        save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        // Bow gets an energy change and an object; Ana and Cid are not part of the write
+        characters.set_energy(CharacterId(1), 3000);
+        inventories.give("Bow", 9, 1, "");
+        let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        assert_eq!(changes, store::Changes { characters: 1, items: 1, ..Default::default() });
+    }
 }
 
 /// Helpers of the tests that read the state back from the store.

@@ -119,3 +119,51 @@ personagens/inventários passam a ler o banco; zaaps conhecidos sobrevivem a rea
 - P6. O livro de ofícios do jogo não renumera ao apagar um personagem (comportamento que já existia nos arquivos); só os
   registros do banco acompanham a renumeração.
 - P4. Cópia de segurança do arquivo e migração para a versão 2 do formato quando houver campos novos.
+
+## 10. Número permanente do personagem (P2, P6)
+
+O jogo dá a cada personagem um número no momento da criação, tirado de um contador que só sobe; o número nunca é
+reaproveitado e nunca muda, mesmo que outros personagens sejam apagados. É esse número que o cliente recebe na lista de
+personagens e devolve ao escolher ou apagar. Esta seção **substitui** os trechos das seções 3, 6 e 9 que falavam em
+renumerar ao apagar.
+
+- A tabela `meta` ganha a chave `next_character` (u64): o próximo número a dar. Sobe junto, na mesma transação, de toda
+  gravação que cria ou escreve uma linha de personagem (nunca desce). Ao abrir, o servidor usa o maior entre esse valor e
+  (maior número existente + 1); assim o número de um personagem apagado, mesmo o último, não volta.
+- `Characters::create` usa o contador; `Characters::parse` (texto) continua numerando pelas linhas e começa o contador
+  depois da última.
+- Apagar um personagem numa só transação: some a linha de `character`, a de `jobs`, a de `zaaps` e os objetos da bolsa
+  dele (dono = nome do personagem; o jogo apaga os objetos do personagem junto). Nada é renumerado: nem personagens, nem
+  ofícios, nem zaaps, nem objetos. O banco da conta não é tocado. Na memória, o livro de ofícios, os zaaps conhecidos, a
+  bolsa e o lugar guardado do personagem apagado são esquecidos; os demais não se mexem (P6 resolvida).
+- O nome de um personagem apagado pode ser usado de novo, e o novo personagem começa com a bolsa vazia (antes herdava
+  objetos que ficavam órfãos).
+- Arquivos já gravados continuam válidos (as chaves de `character` já eram números); o contador é calculado do maior
+  número na primeira abertura.
+- Testes: o número do personagem criado depois de apagar o último é novo; apagar o primeiro não muda o número dos outros
+  (linha, ofícios, zaaps, lugar); os objetos do apagado somem e os dos outros ficam; o contador sobrevive a reabrir o
+  arquivo.
+
+## 11. Gravar só o que mudou (P1)
+
+Cada ação continua sendo **uma** transação, mas ela agora só escreve as linhas que mudaram. Esta seção substitui o
+parágrafo "Por que reescrever as tabelas inteiras" da seção 5.
+
+- `Store::save_players` recebe a fotografia do servidor como antes, e dentro da transação compara com o que o banco já
+  tem, tabela por tabela: linha igual (mesmos bytes) não é tocada; linha nova ou diferente é gravada; linha que sumiu da
+  fotografia é apagada. As tabelas não são mais apagadas e recriadas.
+- A comparação lê as tabelas na própria transação de escrita (o arquivo é de um processo só, então ninguém muda as linhas
+  no meio). O custo de ler é pequeno perto de reescrever; o ganho é que as páginas do arquivo de outros personagens não
+  são mexidas e a ação de um personagem não regrava a bolsa de ninguém.
+- A resposta é um resumo `Changes` (linhas gravadas e apagadas por tabela) para os testes e para o servidor registrar.
+- **Formato 2 da tabela `item`:** a chave passa a ser o **número do objeto** (único no mundo), e não a ordem na lista.
+  Com a ordem como chave, tirar um objeto do meio deslocava e regravava todos os seguintes, de todos os donos. Ao ler, os
+  objetos vêm em ordem crescente de número. A ordem dentro da bolsa, que antes era a da lista, passa a ser a do número;
+  isso só difere quando um objeto de número menor entrou depois de um maior (troca, por exemplo). É pendência P7 se o jogo
+  mostrar outra ordem.
+- Migração: ao abrir um arquivo de formato 1, a tabela `item` é relida na ordem antiga e regravada com a chave nova, na
+  mesma transação que troca `formato` para 2. Dois objetos com o mesmo número recusam a abertura (arquivo corrompido).
+- Testes: gravar de novo a mesma fotografia não muda nenhuma linha; mudar os kamas de um personagem muda exatamente uma
+  linha de `character` e nenhuma de `jobs`, `item`, `bank`, `zaaps`; tirar um objeto de um personagem não toca nos
+  objetos do outro; uma linha que sumiu é apagada; migração do formato 1 para o 2 preserva os objetos; a ação de um
+  personagem no servidor não mexe nas linhas do outro (resumo `Changes`).

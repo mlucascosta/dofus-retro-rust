@@ -55,10 +55,10 @@ Com o pacote real o banco é desenhado pelo molde `UI_Storage` (o painel de rese
 
 ## 4. Servidor (porte S12)
 
-Regras do jogo que o servidor segue. O banco é da conta: os kamas ficam em `banco.txt`, ao lado do arquivo de
-personagens (`conta:kamas`, uma linha por conta com kamas), e os itens ficam no arquivo de inventários, em nome de um
-dono especial `@<conta>` (nenhum personagem tem esse nome; os números de objeto continuam únicos no mundo). Tudo é
-gravado a cada mudança e lido na partida do servidor; um arquivo ausente é um banco vazio.
+Regras do jogo que o servidor segue. O banco é da conta: os kamas ficam na tabela `bank` e os itens na tabela `item`, em
+nome de um dono especial `@<conta>` (nenhum personagem tem esse nome; os números de objeto continuam únicos no mundo).
+Desde 27/11 tudo isso vive no banco embutido (spec 49, `--store`); antes era texto (`banco.txt` e o arquivo de
+inventários). Cada ação do banco é uma transação de escrita (spec 49, §2), e a conta sem linha tem banco vazio.
 
 ### 4.1 Abrir
 

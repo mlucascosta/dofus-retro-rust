@@ -99,6 +99,11 @@ impl Inventories {
         self.objects.is_empty()
     }
 
+    /// Drops every object of `owner` (a deleted character).
+    pub fn remove_owner(&mut self, owner: &str) {
+        self.objects.retain(|o| o.owner != owner);
+    }
+
     /// The objects of a character, in file order.
     pub fn of(&self, owner: &str) -> Vec<CarriedItem> {
         self.objects.iter().filter(|o| o.owner == owner).map(|o| o.item.clone()).collect()

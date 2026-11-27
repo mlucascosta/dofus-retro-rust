@@ -165,17 +165,20 @@ dele é pendência (§5).
 
 ### 1.2 Estado gravado pelo servidor (não é dado do jogo)
 
-Estes arquivos são lidos e gravados pelo servidor durante a partida. Ficam na pasta de dados, mas não vêm do gerador.
+Estes dados não vêm do gerador. Desde 27/11 o estado dos jogadores (contas, personagens, ofícios, bolsas, banco de kamas
+e de itens, zaaps conhecidos) vive no banco embutido do `--store` (redb, spec 49), e o servidor não o lê nem o grava como
+texto. Os textos abaixo só entram pelo `server --import-text DIR`, uma vez (spec 49, §7); não há mais gravação neles.
 
-**Contas** — `Accounts::parse` (`crates/login-server/src/config.rs:20`), via `--accounts`. `conta:senha:apelido`.
+**Contas** (`accounts.txt`) — `Accounts::parse` (`crates/login-server/src/config.rs`). `conta:senha:apelido`. No banco:
+tabela `account`.
 
-**Personagens** (`--characters`) — `characters.rs:84`. Oito, dez ou treze campos:
-`conta:nome:classe:sexo:nível:cor1:cor2:cor3`, e opcionalmente `:mapa:célula` e `:xp:kamas:vida`. Gravado de volta
-(`characters.rs:49` a `:50`; lugares guardados em `:159`).
+**Personagens** (`characters.txt`) — `Characters::parse` (`crates/game-server/src/characters.rs`). Oito, dez ou treze campos:
+`conta:nome:classe:sexo:nível:cor1:cor2:cor3`, e opcionalmente `:mapa:célula` e `:xp:kamas:vida`. No banco: tabelas
+`character` e `jobs`.
 
-**Inventário** (`inventarios.txt`, ao lado dos personagens) — `Inventories::parse` (`crates/game-server/src/inventories.rs:28`),
-carregado em `:60` e gravado em `:152`. Seis campos: `dono`, `id do objeto`, `modelo`, `quantidade`, `posição`
-(vazio para nenhuma) e `efeitos`.
+**Inventário e banco** (`inventarios.txt` e `banco.txt`, opcionais) — `Inventories::parse_text` e `BankKamas::parse_text`
+(`crates/game-server/src/inventories.rs` e `bank.rs`). Seis campos por objeto: `dono`, `id do objeto`, `modelo`, `quantidade`,
+`posição` (vazio para nenhuma) e `efeitos`; o dono `@<conta>` é o banco da conta. No banco: tabelas `item` e `bank`.
 
 ### 1.3 Campos que o leitor tem e o gerador ainda não preenche
 

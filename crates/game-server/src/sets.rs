@@ -64,6 +64,13 @@ impl ItemSets {
         self.0.get(&set)
     }
 
+    /// The set numbers in ascending order.
+    pub fn numbers(&self) -> Vec<u32> {
+        let mut numbers: Vec<u32> = self.0.keys().copied().collect();
+        numbers.sort_unstable();
+        numbers
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }

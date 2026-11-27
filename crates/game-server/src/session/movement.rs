@@ -69,6 +69,7 @@ impl Session {
             pods_of(c, world.items, world.inventories),
             learned(world, c),
         ];
+        messages.extend(set_windows(&c.name, world.inventories, world.items));
         messages.extend(state_messages(c));
         // the jobs of the character, as the game sends them on entering (spec 45 §15)
         messages.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));

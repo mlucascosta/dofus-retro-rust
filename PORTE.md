@@ -201,7 +201,7 @@ que o servidor em Rust usa de número próprio está marcado "nosso" nas linhas 
 | S17 | Alinhamento, conquista, PvP, prismas | agressão e honra | a fazer (o alinhamento do monstro já filtra o sorteio, spec 46 §6.18) |
 | S18 | Masmorras | entrar e sair de uma masmorra | a fazer |
 | S19 | Comandos de administrador e de jogador | comandos usados no canteiro | a fazer |
-| S20 | Gravação (substituir MyISAM sem transação) | queda no meio não deixa estado parcial | a fazer |
+| S20 | Gravação (substituir MyISAM sem transação) | queda no meio não deixa estado parcial | **feito** (spec 49): banco embutido redb em `--store FILE`, uma transação por ação; teste `a_failed_transaction_leaves_the_old_state`. Pendências P1 a P4 e P6 na spec 49 §9 |
 | S21 | Importador dos dados do jogo (`crates/importer`) | tabelas lidas do dump e gravadas nos arquivos do servidor | parcial: lê o dump MySQL em fluxo; grava feitiços, monstros e graus, experiência, coleta e pesca, grupos de monstros dos mapas (inclusive os fixos, pelos scripts de mapa), ações de diálogo, alinhamento e sabedoria (spec 46 §6). Falta: nível exigido do personagem (P-S1), drops e grupos de perícia de coleta (P-S4), gerador do arquivo de saídas (P6), cor `-1` (P2) (spec 46 §5, §6.9) |
 
 ## Primeira janela jogável (19/11/2026)

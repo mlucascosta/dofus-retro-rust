@@ -15,7 +15,7 @@ Não há código do servidor real aqui.
 
 - Fila de espera de verdade: `Af` responde na hora.
 - Apelido novo (`AlEr`), pergunta secreta (`AQ`), banimento (`b`, `k`), conta já conectada (`d`).
-- Banco de contas: é um arquivo de texto. Nada de banco agora.
+- Banco de contas: as contas ficam no banco embutido (spec 49, tabela `account`). Entram por `--import-text` (uma vez, a partir do texto antigo) ou por `Store::put_accounts`.
 - Personagens por servidor: a contagem em `AxK` é sempre 1.
 - Estado dos servidores: sempre 1 (disponível) e sempre pode entrar.
 - Versão regional (`AV`) e expiração de bilhete.
@@ -34,7 +34,7 @@ Não há código do servidor real aqui.
 | 1 | (conexão) | `HC<chave>` | |
 | 2 | versão, sem prefixo | nada | diferente da configurada: anota recusa `v` |
 | 3 | conta, sem prefixo | nada | guarda o nome |
-| 4 | senha `#1...`, sem prefixo | nada | decifra com a chave da conexão e compara com a senha do arquivo; errada ou conta inexistente: anota recusa `f` |
+| 4 | senha `#1...`, sem prefixo | nada | decifra com a chave da conexão e compara com a senha guardada na conta (banco, spec 49); errada ou conta inexistente: anota recusa `f` |
 | 5 | `Af` | com recusa: `AlE<motivo>` e fecha. Sem recusa: `Ad<apelido>`, `Ac0`, `AH<id;1;0;1>...`, `AlK0` | a recusa sai aqui porque o cliente espera a resposta a `Af` |
 | 6 | `Ax` | `AxK0\|<id>,1...` | só depois de entrar; sem entrada, nada |
 | 7 | `AX<id>` | com id da lista: `AYK<host>:<porta>;<bilhete>`; sem: `AXEr` | o bilhete é gravado com a conta e o servidor |
@@ -43,14 +43,15 @@ Linhas que não se entendem no estado atual não têm resposta. Linha de mais de
 
 ## 5. Cifra da senha
 
-A senha chega cifrada com a chave da conexão (`retro-protocol::cipher`). A verificação decifra e compara com o texto
-do arquivo. A chave tem 32 símbolos: senha com mais de 32 caracteres não cabe e vira recusa `f`. Decifrar com chave
+A senha chega cifrada com a chave da conexão (`retro-protocol::cipher`). A verificação decifra e compara com a senha guardada
+na conta (banco, spec 49). A chave tem 32 símbolos: senha com mais de 32 caracteres não cabe e vira recusa `f`. Decifrar com chave
 errada pode dar lixo; o que vale é a comparação final.
 
 ## 6. Arquivos de configuração
 
-- `--accounts ARQUIVO`: uma conta por linha, `conta:senha:apelido`. Linhas vazias e as que começam com `#` são
-  ignoradas. A senha não pode conter `:`. O arquivo fica fora do repositório.
+- `--store ARQUIVO` (obrigatório): o banco embutido de onde o login lê as contas (spec 49). Antes (até 27/11) era
+  `--accounts ARQUIVO`, um texto `conta:senha:apelido` por linha; esse texto só entra pelo `--import-text` do `server`.
+  `Accounts::parse` (a leitura do texto) fica para testes e para a importação.
 - `--game ID@HOST:PORTA`: servidor oferecido. Repetível; pelo menos um.
 - `--version`: versão aceita (padrão `1.39.8`).
 

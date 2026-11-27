@@ -31,23 +31,26 @@ Antes do bilhete aceito, nenhuma linha recebe resposta.
 - Escolhido por ser o mais simples que funciona: os dois servidores estão no mesmo processo nesta fase. Se virarem
   processos separados, o bilhete passa a ser um registro com validade e a troca vai para um canal (fase posterior).
 
-Para rodar os dois juntos: `crates/server` (binário `server`), com `--accounts`, `--characters`, `--server`,
-`--login-port` (450) e `--game-port` (5555). O `game-server` sozinho aceita a porta e o arquivo de personagens, mas
-sem login nenhum a lista de bilhetes fica vazia e todo bilhete é recusado.
+Para rodar os dois juntos: `crates/server` (binário `server`), com `--store ARQUIVO` (obrigatório, spec 49), `--server`,
+`--login-port` (450) e `--game-port` (5555). Para trazer os textos antigos para o banco, uma vez: `--import-text DIR`
+(spec 49, §7). O `game-server` sozinho aceita a porta e `--store`, mas sem login nenhum a lista de bilhetes fica vazia e
+todo bilhete é recusado.
 
 ## 3. Personagens
 
-Arquivo de texto fora do repositório (`--characters ARQUIVO`), uma linha por personagem:
+Os personagens ficam no banco embutido (`--store`, tabela `character`, spec 49). Só o `--import-text` lê o texto antigo
+(`characters.txt`), uma linha por personagem:
 
 `conta:nome:classe:sexo:nivel:cor1:cor2:cor3`, ou com o lugar no fim: `conta:nome:classe:sexo:nivel:cor1:cor2:cor3:mapa:casa`
 (sem o lugar, vale `--start MAPA:CASA`; padrão `10295:300`). Linha com nove ou onze campos é recusada.
 
 - Classe é o número da classe (`BreedId`). Sexo `0` ou `1`. Nível de 1 para cima. Cores em decimal, `-1` é sem cor.
-- Nomes não repetem em nenhuma conta. Linhas vazias e as que começam com `#` são ignoradas.
-- O id do personagem é o número da linha (a partir de 1).
+- Nomes não repetem em nenhuma conta. Linhas vazias e as que começam com `#` são ignoradas no texto antigo.
+- O id do personagem é o número dele no banco (spec 49, §3), que segue a posição na lista. Na importação, é o número da
+  linha (a partir de 1).
 - A aparência (figura) sai da classe e do sexo: classe vezes dez, mais um para a mulher (regra do próprio cliente, na
   tela de criação). Ver §3c.
-- Equipamento e inventário ficam vazios. Nada disso é lido do arquivo ainda.
+- Equipamento e inventário vêm do banco (tabela `item`, spec 49), não do texto antigo (`inventarios.txt`).
 
 ### 3c. Aparência e ficha (volta 88)
 
@@ -72,18 +75,19 @@ Criar (`AA<nome>|<classe>|<sexo>|<cor1>|<cor2>|<cor3>`, cores em decimal, `-1` s
   é número não leem: também `AAEF`, para o cliente não ficar esperando.
 - Nome: de 3 a 20 letras sem acento e hífens, no máximo seis hífens, sem três letras iguais seguidas e sem as palavras
   proibidas da lista do código. Classe de 1 a 12.
-- Aceito: a linha nova vai para o fim do arquivo (nível 1, sem lugar; começa no `--start`), o arquivo é reescrito
-  com temporário e troca atômica, e o servidor responde `AAK` seguido da lista (`ALK`).
+- Aceito: o personagem novo entra no banco (nível 1, sem lugar; começa no `--start`), numa transação que grava só a
+  linha nova (spec 49, §6), e o servidor responde `AAK` seguido da lista (`ALK`).
 - Recusado enquanto um personagem está escolhido nesta conexão (`AAEF`): a criação é da tela de lista, antes da
   escolha.
 
 Apagar (`AD<id>|<resposta>`):
 
-- Só personagem da própria conta, de nível abaixo de 20. A resposta secreta não é lida: o arquivo não guarda
-  resposta, então o personagem de nível 20 ou mais fica (`ADE`). Id desconhecido, de outra conta, linha que não lê,
-  ou personagem escolhido nesta conexão: `ADE`.
-- Aceito: a linha sai do arquivo (mesma escrita atômica), os ids depois dele descem um (são número de linha) e os lugares
-  guardados na memória descem junto. Responde a lista (`ALK`); não há mensagem de confirmação própria.
+- Só personagem da própria conta, de nível abaixo de 20. A resposta secreta não é lida: o banco não guarda
+  resposta, então o personagem de nível 20 ou mais fica (`ADE`). Id desconhecido, de outra conta, ou personagem
+  escolhido nesta conexão: `ADE`.
+- Aceito: o personagem sai do banco e os ids depois dele descem um (spec 49, §3). A mesma transação renumera
+  `character`, `jobs` e `zaaps`, e os lugares e zaaps guardados na memória descem junto. Responde a lista (`ALK`); não
+  há mensagem de confirmação própria.
 - Falta: saber se o personagem está ligado em outra conexão (o servidor ainda não tem registro de conexões); hoje
   apagar um personagem ligado em outra conexão é aceito.
 
@@ -134,12 +138,10 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - `GKK<ação>` só fecha o andar pendente com o mesmo número; outro número não move nada. A casa final vira a casa da
   sessão e a casa guardada do personagem.
 - Casa guardada: `Places` (no `Shared`, por personagem). Uma conexão nova, com o mesmo personagem, entra na última casa
-  (`GC1`/`GI`). Cada `GKK` que muda a casa regrava o arquivo de personagens (`--characters`): a casa vai no fim da linha
-  (`:mapa:casa`, ou troca a que a linha já tinha), as outras linhas, comentários e a ordem ficam como estavam. A escrita
-  é num arquivo temporário ao lado (`<arquivo>.tmp`) renomeado por cima, feita sob a mesma trava da casa. Sem arquivo
-  (personagens só em memória, como nos testes) nada é gravado. Erro de escrita sai no stderr e não derruba a conexão.
-  Teste: `walk_end_is_written_to_the_character_file_and_a_new_server_starts_there` (arquivo temporário, andar, reabrir,
-  nova sessão entra na casa gravada) e `saved_places_keep_the_other_lines_and_their_order`.
+  (`GC1`/`GI`). Cada `GKK` que muda a casa grava a casa no banco (spec 49, §2: a transação da ação, na linha de
+  `character`), feita sob a mesma trava da casa. Sem `--store` (personagens só em memória, como nos testes) nada é
+  gravado. Erro de escrita sai no stderr e não derruba a conexão.
+  Teste: `saved_places_go_to_the_store_and_the_other_characters_stay` (`characters.rs`).
 - Grid: lido do arquivo do pacote do mapa em `GC1`, a cada conexão. Mapa sem arquivo legível: nada anda (`GA;0`).
 - Falta: ações de célula (S4 segunda parte; a troca de mapa pelas saídas está em §4e); a sonda de passo comparada com o servidor real. Os outros jogadores do mapa já veem o andar (§4d).
 
@@ -183,7 +185,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
   movimento, definida no script de cada mapa; ao chegar nela, o script manda o personagem para outro mapa e casa
   (`teleport`), e o cliente recebe o `GDM` do mapa novo. Nosso servidor não roda scripts: a tabela vem de fora.
 - **Troca** (`GKK` de um passo que termina em saída, `session/movement.rs`, `change_map`): o personagem sai do mapa antigo
-  (quem está nele recebe `GM|-`), a casa e o mapa dele passam para a chegada (na memória e no arquivo de personagens,
+  (quem está nele recebe `GM|-`), a casa e o mapa dele passam para a chegada (na memória e no banco,
   como em §4c) e a resposta é o `GDM` do mapa novo, com a data e a chave dele. Ainda não entra no mapa novo: quando o
   cliente pede `GI`, a conexão entra no mapa novo (`GM|+` aos de lá, como em §4d) e chega o `GDK`. Caminho que para
   antes da saída não troca. Uma conexão nova do personagem começa na casa de chegada do mapa novo.
@@ -411,7 +413,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   primeiro (a iniciativa dele não é conhecida).
 - **Personagem**: vida do nível = 50 + 5 por nível acima de 1, PA 6 (7 a partir do nível 100), PM 3. Conferido com o comportamento do jogo: vida máxima = (nível - 1) * 5 + 50, PA 6 e PM 3 no novo personagem, +1 PA no nível 100. O jogo não tem vida base por classe; as 12 classes têm a mesma regra. (Há uma regra antiga com base 55; não foi usada.) A ficha vai no `As` ao entrar.
 - **Vida guardada**: a vida do personagem fica na memória do servidor (`Character::life`) depois de cada luta; ao entrar
-  de novo no mapa, a ficha mostra essa vida. Morrer na luta deixa 1 de vida (regra nossa; a morte não foi conferida no servidor real). Não vai para o arquivo de personagens: some ao reiniciar o servidor.
+  de novo no mapa, a ficha mostra essa vida. Morrer na luta deixa 1 de vida (regra nossa; a morte não foi conferida no servidor real). Vai para o banco com o personagem (spec 49, campo vida), então sobrevive ao reinício.
 - **Não feito**: resistências, linha de visão do monstro, iniciativa do personagem, e vencer com o nível 1 da prova (ver
   registro da volta 105).
 - **Testes**: sintéticos (tabelas inventadas, sem id real): ficha lida e recusa de linha ruim (`monsters.rs`); monstro que
@@ -433,9 +435,9 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   regra de kamas do Retro (pode ser por grau, não por monstro).
 - Fim (`GE`): formato da volta 107 (§4o). Depois do `GE`: `AN<nível>` para cada nível ganho, e a ficha (`As`) com o nível
   e os kamas novos. A volta 107 põe o `GE` no formato do jogo.
-- Arquivo de personagens: linhas de 8 campos (antigas) e de 10 (com `:mapa:célula`) continuam lidas. Linha com ganhos
-  de luta tem 13: `...:mapa:célula:xp:kamas:vida` (vida `-1` = cheia). A gravação reescreve nível, cores e lugar de
-  cada linha de arquivo lido. XP sem linha: começa no piso do nível. O nível nunca desce.
+- Texto antigo de personagens (`--import-text`): linhas de 8 campos (antigas) e de 10 (com `:mapa:célula`) continuam
+  lidas. Linha com ganhos de luta tem 13: `...:mapa:célula:xp:kamas:vida` (vida `-1` = cheia). A gravação no banco leva
+  nível, cores e lugar (spec 49). XP sem linha: começa no piso do nível. O nível nunca desce.
 - Fora desta volta: drops de itens (depois).
 
 ### 4o. Fim da luta no formato do Retro e na tela (volta 107)
@@ -485,10 +487,11 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - Modelos de item: `itens.txt` na pasta de dados, fora do repositório, gerado por um gerador fora do repositório do
   dump (`item_template`, mais as `UPDATE` do `05-`). Uma linha por modelo: `modelo:tipo:nivel:peso:preco:posicoes:efeitos`.
   As posições saem do tipo (spec 17 §3); o nome não entra. Opção `--items FILE` (os dois servidores).
-- Objetos dos personagens: `inventarios.txt`, ao lado do arquivo de personagens, uma linha por objeto:
-  `personagem:objeto:modelo:quantidade:posicao:efeitos` (decimal; posição vazia na bolsa). O dono é o nome do personagem
-  (o id muda quando um é apagado). Gravação inteira e atômica, como a de personagens. Arquivo ausente = lista vazia.
-- `ASK`: o campo de objetos sai de `inventarios.txt`, no formato da spec 17 §3 (`id~modelo~quantidade~posição~efeitos`, em
+- Objetos dos personagens: tabela `item` do banco (spec 49). Uma linha por objeto, com o dono (o nome do personagem, ou
+  `@<conta>` para o banco da conta), o número do objeto, modelo, quantidade, posição (vazia na bolsa) e efeitos. Cada
+  ação grava numa transação só, junto com o resto do estado. O texto antigo (`inventarios.txt`, `personagem:objeto:
+  modelo:quantidade:posicao:efeitos`, decimal) só é lido pelo `--import-text`.
+- `ASK`: o campo de objetos sai da tabela `item`, no formato da spec 17 §3 (`id~modelo~quantidade~posição~efeitos`, em
   hexadecimal, `;` depois de cada um).
 - `OM<objeto>|<posição>` (cliente): vestir numa posição ou `-1` para tirar. Aceito quando o tipo do modelo tem a posição e
   o nível do personagem chega ao do modelo. Recusado: o servidor responde `OM<objeto>|<posição atual>` (o protocolo não tem
@@ -501,7 +504,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   (`inventario+vestir:MODELO:6`), nessa ordem.
 - Não feito na volta 110 (feito na volta 114, §4s): efeitos na ficha, `As` depois de vestir. Feito na volta 118 (§4u): `Ow` e `Od`. Ainda não feito: `OU`, largar no chão.
 - `--give PERSONAGEM:MODELO:QUANTIDADE` (repetível, nos dois servidores): só para prova; o modelo precisa estar em `--items`,
-  e o objeto vai para a bolsa com o próximo id, gravado em `inventarios.txt` antes de subir.
+  e o objeto vai para a bolsa com o próximo id, gravado no banco antes de subir.
 - Prova real (volta 110): servidor release 4510/4511 com `--items` e três `--give` (um chapéu, uma espada e três poções,
   modelos da tabela real), conta sintética `sint110`, personagem `Prova110`; o cliente headless entrou no mapa 25 (`Game`, 63
   quadros em `~/quadros/volta110`). O cliente não tem janela de inventário no modo headless nem passo de roteiro para abri-la:
@@ -535,8 +538,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   prospecção). Sorteio determinístico: semente da luta (personagem e casa do grupo, `roll`), uma rolagem por drop
   sorteável, em milésimos de porcento (0 a 99,999).
 - Itens ganhos vão para a bolsa do personagem (`Inventories::add`): modelo sem efeitos empilha no objeto da bolsa de mesmo
-  modelo sem efeitos; modelo com efeitos vira um objeto por unidade, com os efeitos base do modelo (`itens.txt`). Gravados em
-  `inventarios.txt` na hora do fim.
+  modelo sem efeitos; modelo com efeitos vira um objeto por unidade, com os efeitos base do modelo (`itens.txt`). Gravados no
+  banco na hora do fim (spec 49).
 - GE: o campo de itens (depois da guilda e da montaria, 12º campo da entrada do personagem) sai como `modelo~quantidade`
   separado por `,`, como o jogo escreve. O cliente lê com `retro_protocol::fight::read_items` e escreve no
   registro: `Objetos ganhos: <nome> x<quantidade>` (nome do pacote de idioma, ou `objeto <modelo>`).
@@ -554,7 +557,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 
 ### 4s. Efeitos de característica na ficha (volta 114)
 
-- Texto de efeitos do objeto (`inventarios.txt` e `itens.txt`): entradas separadas por `,`; cada uma `id#a#b#c#d` em
+- Texto de efeitos do objeto (campo `efeitos` da tabela `item` e de `itens.txt`): entradas separadas por `,`; cada uma `id#a#b#c#d` em
   hexadecimal. Lido assim: o valor é o quarto campo quando não é zero
   (valor já fixado no objeto); senão, o segundo (mínimo do jato `1d5+10`). Entrada com número que não lê, ou id que não é
   de característica, não soma. Código: `items::Bonus::of_effects`.
@@ -609,8 +612,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   Vendido: sai o `OR` (saco zerado) ou `OQ` (sobra), kamas somadas, ficha (`As`) e `ESK`. Recusado (`ESE`): objeto que não
   está no saco, sem preço, quantidade zero. Qualquer modelo com preço pode ser vendido (a loja não recusa por tipo).
 - `EV` fecha: `EV` de volta, sem nada depois. Sem loja aberta, nada é respondido.
-- Gravação: a cada compra ou venda, inventário (`inventarios.txt`) e personagens (kamas, em `:xp:kamas:life`) são
-  gravados; falha de gravação sai no terminal e a resposta fica.
+- Gravação: a cada compra ou venda, inventário e personagens (kamas) vão para o banco numa transação só (spec 49, §2);
+  falha de gravação sai no terminal e a resposta fica.
 - Testes sintéticos (tabela inventada, ids de modelo de 9101 a 9103 e NPC 7001, nenhum id real): abrir com ofertas com
   preço, outro NPC e segunda loja recusados, comprar com kamas (cobra e põe no saco), sem kamas ou sem preço (recusa e nada
   muda), vender (preço/10 por unidade, objeto some ou perde unidades), vestido e quantidade zero recusados, fechar.
@@ -759,7 +762,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - **Integração por rede** (volta 126, `crates/server/tests/group_fight.rs`): duas contas sintéticas no mapa sintético com
   um grupo de dois monstros fracos (tabelas no diretório temporário; monstros sem PM e de vida 1). Arco ataca o grupo,
   Brisa manda `GA903;<Arco>` e entra, os dois ficam prontos, turnos (lançar e passar) até vencer; cada um recebe `GE`
-  com duas entradas, volta ao mapa (`GDM`) e o arquivo de personagens guarda o XP e as kamas de cada um. Em outro teste,
+  com duas entradas, volta ao mapa (`GDM`) e o banco guarda o XP e as kamas de cada um. Em outro teste,
   com duas contas, `GA903` depois do começo é recusado (`GA;0`) e Brisa segue no mapa.
 - **Não feito**: prova com dois clientes (passo `juntar:NOME` no cliente não escrito); código de erro do `GA903` no jogo; monstro que mira o mais perto.
 
@@ -770,9 +773,9 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   com a lista; recusas de criação com o motivo (nome repetido sem maiúscula, classe 0 e 13, cor inválida, conta
   cheia, personagem já escolhido); apagar aceito com ids e lugares remanejados; apagar recusado (nível 20, outra
   conta, id inexistente, linha inválida).
-- Unidade, `crates/game-server/src/characters.rs`: leitura de linhas, ids, cores, erros com número da linha; criação
-  acrescenta a linha e mantém as outras (arquivo temporário, sem resto); recusas de nome, classe e conta cheia;
-  apagar tira a linha, mantém comentário e ordem, desce os ids e os lugares.
+- Unidade, `crates/game-server/src/characters.rs`: leitura do texto antigo (linhas, ids, cores, erros com número da
+  linha); criação grava a linha nova no banco e mantém as outras; recusas de nome, classe e conta cheia; apagar tira o
+  personagem do banco, desce os ids e os lugares.
 - Unidade, `crates/game-server/src/session/` (entrada): `GC1` só depois de escolher; o mapa e a data vêm do índice;
   o personagem é o ator na casa dele; mapa do próprio lugar vence o inicial; mapa fora do pacote não tem resposta.
 - Unidade, `crates/game-server/src/session/` (andar): caminho válido respondido, casa final só depois do `GKK` e
@@ -801,17 +804,17 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 ## 5b. Prova ponta a ponta (volta 83)
 
 Teste `crates/server/tests/end_to_end.rs` (`create_enter_walk_reconnect_and_delete`): sobe o login e o jogo em portas
-livres do próprio processo, como o binário `server`, com o diretório temporário para contas e personagens e um pacote
+livres do próprio processo, como o binário `server`, com um banco temporário (`--store`) e um pacote
 sintético (dados inventados, feitos no teste). Dirige a conversa com o `headless-client` (biblioteca, para o login e
 os tipos) e com as mensagens do `retro-protocol`. Roteiro coberto, nesta ordem:
 
 1. Login e escolha do servidor; lista vazia (`AL` → `ALK` sem personagem).
-2. Criação (`AA` → `AAK`) e lista com o personagem (`ALK`); a linha entra no arquivo.
+2. Criação (`AA` → `AAK`) e lista com o personagem (`ALK`); o personagem entra no banco.
 3. Escolha (`AS` → `ASK`), entrada (`GC1` → `GDM`, `GI` → `GDK`) e personagem na célula de partida.
-4. Um passo (`GA001` → `GA`), confirmado pelo servidor e enviado com `GKK`; a célula final fica no arquivo de
-   personagens, na mesma linha. A conferência é um `GI` depois do `GKK`, que só responde depois do fim do passo.
+4. Um passo (`GA001` → `GA`), confirmado pelo servidor e enviado com `GKK`; a célula final fica gravada no banco,
+   no mesmo personagem. A conferência é um `GI` depois do `GKK`, que só responde depois do fim do passo.
 5. Nova conexão (novo bilhete): entra na célula guardada.
-6. Apagar (`AD` → `ALK` vazia) de conexão que não escolheu o personagem; a linha sai do arquivo; apagar de novo
+6. Apagar (`AD` → `ALK` vazia) de conexão que não escolheu o personagem; o personagem sai do banco; apagar de novo
    responde `ADE`.
 
 Não coberto: resposta secreta e saídas de mapa (os outros jogadores e o apagar de personagem ligado estão no §5c).
@@ -839,20 +842,19 @@ duas contas. Roteiro:
 2. Arco anda até a casa de saída e o cliente acaba o passo (`GKK`): a resposta é o `GDM` do mapa de destino.
 3. Brisa recebe `GM|-` de Arco.
 4. Arco pede o conteúdo (`GI`): está na casa de chegada do mapa de destino.
-5. Nova conexão de `alfa`: entra no mapa de destino, na casa de chegada; o arquivo de personagens tem `:mapa:casa` com
-   esses valores.
+5. Nova conexão de `alfa`: entra no mapa de destino, na casa de chegada; o banco tem o mapa e a casa com esses valores.
 
 ## 6. O que falta do S2
 
-- Apagar com resposta secreta (nível 20 ou mais): depende de guardar a resposta no arquivo ou no banco. (O registro de
+- Apagar com resposta secreta (nível 20 ou mais): depende de guardar a resposta no banco (a tabela `character` não a tem, spec 49 §3). (O registro de
   conexões e a recusa de apagar personagem ligado estão feitos, §4d.)
 - Criação com aparência, equipamento e nome de classe reais (S5).
 - Mensagens depois de entrar: tudo que o cliente manda na tela de jogo (`GI` de novo, `BD`, pedidos de informação)
   é ignorado sem resposta. Ações de célula (S4), outros atores (os NPCs já entram, §4g) e objetos (S3, S5). Saídas de mapa feitas (§4e), mas
   só com a tabela de `--exits`; nenhuma carga de saídas do pacote, porque o pacote não as traz.
 - Personagens com equipamento e aparência real (S5).
-- Gravação do arquivo de personagens: o lugar (§4c), a criação e a remoção (§3b) já gravam; a gravação ainda não
-  é feita com a lista travada (`Shared.characters`), uma conexão por vez; não há mais de um processo gravando.
+- Gravação no banco: o lugar (§4c), a criação e a remoção (§3b) já gravam (spec 49, §6). A gravação ainda é feita com a
+  lista travada (`Shared.characters`), uma conexão por vez; não há mais de um processo gravando (o redb trava o arquivo).
 
 ## 7. Desconexão numa luta
 
@@ -1074,8 +1076,8 @@ Uma busca na comunidade (um guia de combate em francês) confirmou duas delas: a
 personagem vira fantasma. Onde a comunidade fala de outro fator (o nível de alinhamento), seguimos o código de referência
 e anotamos a diferença nas pendências.
 
-1. Campo. O personagem tem energia de 0 a 10000. Personagem novo começa com 10000. Linha do arquivo sem energia (formato
-   antigo, 8, 10 ou 13 campos) vale 10000. Na ficha (`As`), a energia sai como `atual,máximo`, com o máximo 10000; uma
+1. Campo. O personagem tem energia de 0 a 10000. Personagem novo começa com 10000. Linha do texto antigo sem energia (8,
+   10 ou 13 campos) vale 10000. Na ficha (`As`), a energia sai como `atual,máximo`, com o máximo 10000; uma
    energia de morto (abaixo) sai como ela é guardada.
 2. Perda numa luta perdida. Cada personagem da equipe que perdeu perde `10 × nível` de energia, com o nível que tem antes
    do fim. Quem saiu da luta morto (§11) também perde, e a perda é a mesma; o servidor ainda faz essa perda no fim da luta,
@@ -1090,8 +1092,8 @@ e anotamos a diferença nas pendências.
 6. Zero. Quando a perda deixa a energia em zero, o jogo põe o personagem no estado de morto: a energia guardada vira `-1`,
    que é o valor do código de referência para esse estado. O servidor guarda o `-1`, e nada mais do estado (pendência 1).
 7. Ficha. Cada fim de luta manda a ficha de cada personagem (`As`, como já mandava) com a energia nova.
-8. Gravação. Com o ganho da luta, a energia vai para o arquivo de personagens: a linha ganha um 14º campo,
-   `:xp:kamas:vida:energia`. Linhas de 8, 10 e 13 campos continuam valendo, com energia máxima. A energia só muda no fim de
+8. Gravação. Com o ganho da luta, a energia vai para o banco (tabela `character`, spec 49 §3). No texto antigo ela era o
+   14º campo, `:xp:kamas:vida:energia`; linhas de 8, 10 e 13 campos (texto antigo) continuam valendo, com energia máxima. A energia só muda no fim de
    uma luta, e esse fim sempre grava o `xp`, então a energia nunca precisa de uma linha sem `xp`.
 
 O que o servidor faz nesta volta: o módulo `energy` tem as regras puras (valor máximo, perda por nível, o que a perda deixa,
@@ -1130,10 +1132,10 @@ Testes desta seção:
 - `energy.rs`: a perda é `10 × nível`; a energia não passa de zero; a perda que leva a zero vira `-1`; a energia máxima é
   10000.
 - `characters.rs`: linha de 8, 10 e 13 campos lê energia máxima; a linha de 14 campos lê a energia; energia fora de
-  `-1..=10000` é recusada; a gravação escreve o 14º campo e lê de volta igual.
+  `-1..=10000` é recusada; a gravação escreve a energia (no texto antigo, o 14º campo) e lê de volta igual.
 - `retro-protocol`: `Stats::with_energy` põe a energia e o máximo no par do `As`.
 - `session/`, com clientes sintéticos: a luta perdida manda `Im034` com a perda antes do `GE`, o personagem perdedor com
-  energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o arquivo, e a perda que leva a zero deixa a
+  energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o banco, e a perda que leva a zero deixa a
   energia em `-1`.
 
 ## 16. Alinhamento no sorteio dos grupos (volta grp2, parte 1)
@@ -1325,7 +1327,7 @@ casa.
 Cada personagem tem um ponto de salvamento: um mapa e uma célula. O personagem novo ganha o ponto de início do servidor
 (`--start`). Regras do jogo de referência, conferidas no código de referência (leitura):
 
-1. Campo. O ponto é guardado no próprio personagem. No arquivo ele vem depois da energia, em dois campos:
+1. Campo. O ponto é guardado no próprio personagem (banco, spec 49 §3). No texto antigo ele vinha depois da energia, em dois campos:
    `...:vida:energia:mapa_salvo:célula_salva`. Uma linha com 16 campos (sem contar a lista de ofícios, que vem no fim)
    tem o ponto. Uma linha sem esses dois campos (formato antigo, de 8, 10, 13 ou 14 campos) não tem ponto gravado, e
    vale o ponto de início do servidor (`--start`), o mesmo que o personagem novo ganha. Um ponto só é gravado quando
@@ -1345,7 +1347,7 @@ Cada personagem tem um ponto de salvamento: um mapa e uma célula. O personagem 
    mapa e na célula que estão na tabela de lugares, então o servidor copia o lugar da tabela para a sessão antes de
    entrar (a sessão de quem não ganhou nem perdeu com a própria ação não sabe do novo mapa sem isso).
 7. Mapa sem dados (o servidor não tem o mapa do ponto): o personagem fica na célula da luta. É uma escolha nossa para o
-   caso de arquivo com ponto de um mapa que não existe; o jogo não tem esse caso.
+   caso de ponto gravado de um mapa que não existe; o jogo não tem esse caso.
 
 O que o servidor faz nesta volta: `Character` ganha `save_point: Option<(u32, i32)>` (None para linha sem ponto);
 `characters.rs` lê e grava os dois campos e tem `set_save_point` (para o zaap e a estátua, quando existirem) e
@@ -1361,7 +1363,7 @@ Pendências desta seção:
    mapas trouxer o zaap, a ação de gravar entra junto com esta tabela.
 2. Ação de script que grava ponto: não portada (o servidor não roda scripts do jogo).
 3. Ponto de início por classe: o jogo dá a cada classe o seu mapa de início; o servidor dá o `--start` a todas (é o que
-   o arquivo de personagens já fazia com a posição de início).
+   o texto de personagens já fazia com a posição de início).
 4. Ordem dos pacotes de entrada: o jogo manda a mudança de mapa como ação de fim de luta, depois do `GE`; o servidor
    manda o `GDM` no mesmo pacote de fim de luta, depois do `GE`. Diferença de tempo pequena, não observada com cliente
    real ainda.
@@ -1374,7 +1376,7 @@ Testes desta seção:
   campos e lê de volta igual, `save_point` com o ponto de início para linha sem ponto.
 - `session/`, com clientes sintéticos: o perdedor com energia recebe o `GDM` do mapa do ponto e, depois do `GI`, entra
   nele na célula do ponto; o que ganhou fica na célula da luta; o perdedor sem energia fica na célula da luta; o
-  ponto gravado sobrevive a um novo servidor que lê o arquivo.
+  ponto gravado sobrevive a um novo servidor que reabre o banco.
 
 ## 23. Morte por energia, fantasma e volta à vida (volta gh)
 
@@ -1391,8 +1393,8 @@ perdida, o personagem morre; depois ele pode virar fantasma e voltar à vida por
    é ignorado; com zero ou `-1` vira fantasma: energia `0`, aparência `8004`, bloqueio de orientação (`AR6bk`) e a
    aparência nova aos outros do mapa. Lentidão de fantasma (-40) e a sua ida ao cemitério da área não entram ainda (pendência 2).
 3. Entrar no jogo. Ao entrar no mapa (`GI`), o personagem com energia `-1` recebe o estado de morto (`AR3K` e `M112`) e
-   o com energia `0` recebe o de fantasma (`AR6bk` e aparência `8004`). A energia guardada é a que decide; a linha do
-   arquivo já aceita os dois valores (§15).
+   o com energia `0` recebe o de fantasma (`AR6bk` e aparência `8004`). A energia guardada é a que decide; o banco já
+   aceita os dois valores (§15).
 4. Volta à vida. O fantasma usa a estátua de fênix: no jogo de referência, é o objeto da célula `252` do mapa `8534`, e o
    uso sem habilidade (`GA500` com habilidade `0`) é que a aciona. Se o personagem é fantasma, a energia vai a `1000`
    (o máximo de volta do jogo), a vida a `1`, a aparência volta a ser a normal (`GM|~` aos outros) e a ficha sai com a
@@ -1474,14 +1476,13 @@ com zaap tem uma célula de zaap (no script do mapa) e as coordenadas e a super�
 O que o servidor faz nesta volta: a tabela `zaaps.txt` é lida (`game-server/src/zaaps.rs`, spec 46 §11.4) e entra no
 estado do servidor. Os zaaps conhecidos ficam numa tabela do processo, por personagem, na ordem em que foram aprendidos
 (a lista segue essa ordem). O uso do objeto e a lista (itens 1 a 6) saem com `session/zaap.rs`; a gravação do ponto usa
-`set_save_point` (§22) e grava o arquivo como a viagem de mapa. Os protocolos novos são `WC`, `WV` (dos dois lados),
+`set_save_point` (§22) e grava no banco como a viagem de mapa. Os protocolos novos são `WC`, `WV` (dos dois lados),
 `WU` e `WUE`, no `retro-protocol`.
 
 Pendências desta seção:
 
-1. Zaaps conhecidos não são gravados no arquivo do personagem. O jogo grava; o servidor não. A lista começa vazia a
-   cada início do servidor e a cada conexão nova. Gravar pede campo novo no arquivo do personagem (decisão do dono, por
-   causa do formato já fixado em §22).
+1. Zaaps conhecidos são gravados no banco (tabela `zaaps`, spec 49, §3 e §6): entram na lista ao serem aprendidos e
+   sobrevivem ao reinício do servidor. Nesta volta ficavam só em memória; a gravação entrou depois, sem campo novo no texto.
 2. Zaapi (objeto pequeno de alinhamento, gráficos 7030 e 7031, habilidade 157, tabela `zaapi`): não portado. Seus
    destinos e o custo fixo dele ficam para outra volta.
 3. Conta de assinante: o jogo cobra 10 kamas em qualquer distância para a conta assinante. O servidor não tem conta

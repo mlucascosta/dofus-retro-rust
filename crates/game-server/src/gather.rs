@@ -110,6 +110,11 @@ impl JobBook {
         Some(ServerMessage::JobOptions { position: entry.slot, options: 0, slots: 0 })
     }
 
+    /// Forgets the jobs of a deleted character.
+    pub fn forget(&mut self, character: i64) {
+        self.jobs.remove(&character);
+    }
+
     /// The jobs of a character as the file keeps them (spec 45 §17): each job and its experience, in the order of the
     /// places, so that a restart gives the same places. Empty for a character with no job.
     pub fn saved(&self, character: i64) -> Vec<(u32, u64)> {

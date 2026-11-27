@@ -249,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn a_learned_zaap_persists_in_the_store_and_follows_a_deletion() {
+    fn a_learned_zaap_persists_in_the_store_and_survives_a_deletion_of_another_character() {
         let mut t = setup(500, 300);
         let (characters, store) =
             crate::persist::testing::stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Ana:2:0:5:-1:-1:-1\n");
@@ -258,7 +258,7 @@ mod tests {
         assert!(has(&messages, |m| matches!(m, ServerMessage::Info { code, .. } if code == "024")), "learned");
         let loaded = crate::persist::testing::reload(&store);
         assert_eq!(loaded.known_zaaps.get(&CharacterId(1)), Some(&vec![t.here]), "back after a new start");
-        // Ana learns one too; then Bow (number 1) is deleted from another connection and Ana takes number 1
+        // Ana learns one too; then Bow (number 1) is deleted from another connection; Ana keeps number 2
         learn(&t.realm, CharacterId(2), &[t.far]);
         crate::persist::save(&world_of(&mut t.realm));
         let mut other = Session::new(SERVER);
@@ -267,9 +267,10 @@ mod tests {
         let reply = t.realm.handle(&mut other, "AD1|x");
         assert!(!matches!(reply.messages[..], [ServerMessage::DeletionRefused]), "{reply:?}");
         let moved = crate::persist::testing::reload(&store);
-        assert_eq!(moved.known_zaaps.get(&CharacterId(1)), Some(&vec![t.far]), "Ana's zaaps follow her number");
-        assert_eq!(moved.known_zaaps.len(), 1);
-        assert_eq!(t.realm.known_zaaps.lock().unwrap().get(&CharacterId(1)), Some(&vec![t.far]));
+        assert_eq!(moved.known_zaaps.get(&CharacterId(2)), Some(&vec![t.far]), "Ana's zaaps stay under her number");
+        assert_eq!(moved.known_zaaps.len(), 1, "Bow's went with him");
+        assert_eq!(t.realm.known_zaaps.lock().unwrap().get(&CharacterId(2)), Some(&vec![t.far]));
+        assert_eq!(t.realm.known_zaaps.lock().unwrap().len(), 1);
     }
 
     #[test]
