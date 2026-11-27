@@ -92,12 +92,18 @@ impl Session {
             .iter()
             .find(|npc| npc.id() == Some(actor))
             .and_then(|npc| npc.name().parse::<u32>().ok());
-        let Some(question) = model.and_then(|m| world.dialogs.start(m)) else {
+        let opening =
+            model.and_then(|m| world.dungeons.start_question(m)).or_else(|| model.and_then(|m| world.dialogs.start(m)));
+        let Some(question) = opening else {
             return refused;
         };
-        let Some(mut shown) = question_message(world.dialogs, question) else {
+        self.keeper = model.and_then(|m| world.dungeons.keeper(m));
+        let Some(mut shown) = question_message(world.dialogs, question).or_else(|| self.keeper_question(question))
+        else {
+            self.keeper = None;
             return refused;
         };
+        self.keeper_answers(&mut shown, question, world);
         self.banker = model.is_some_and(|m| crate::bank::BANKERS.contains(&m));
         if self.banker {
             self.bank_price_param(&mut shown, world);
@@ -111,11 +117,18 @@ impl Session {
     /// with the question it leads to, or ends (`DV`); a teleport ends it and changes the map. A complex action not done
     /// yet ends it too, as does an answer that the question on screen does not offer.
     pub(super) fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
+        let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)
-            && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer));
+            && (keeper_answer.is_some()
+                || (!self.keeper.is_some_and(|k| k.question == question)
+                    && world.dialogs.question(question).is_some_and(|q| q.answers.contains(&answer))));
         self.talk = None;
+        if let Some(entrance) = keeper_answer.filter(|_| offered) {
+            return self.dungeon_enter(entrance, answer, world);
+        }
         if !offered {
             self.banker = false;
+            self.keeper = None;
             return self.dialog_next(None, vec![], world);
         }
         if self.banker && answer == crate::bank::OPEN_ANSWER {
@@ -159,7 +172,11 @@ impl Session {
 
     /// Adds `messages`, then the question `next` (kept on the dialog) or the end of the dialog (`DV`).
     pub(super) fn dialog_next(&mut self, next: Option<u32>, mut messages: Vec<ServerMessage>, world: &World) -> Reply {
-        let shown = next.and_then(|q| question_message(world.dialogs, q).map(|message| (q, message)));
+        let shown = next.and_then(|q| {
+            let mut message = question_message(world.dialogs, q)?;
+            self.keeper_answers(&mut message, q, world);
+            Some((q, message))
+        });
         match shown {
             Some((q, message)) => {
                 self.talk = Some(q);
@@ -168,6 +185,7 @@ impl Session {
             None => {
                 self.talk = None;
                 self.banker = false;
+                self.keeper = None;
                 messages.push(ServerMessage::DialogEnded);
             }
         }

@@ -822,7 +822,9 @@ impl Fight {
         };
         let mut effect_messages = self.cast_reveal(id, spell, n);
         self.remember_zone_levels(table, shown);
+        self.cast_level = level;
         effect_messages.extend(self.apply_spell(grid, id, cell, spell, shown, seed, n));
+        self.cast_level = 0;
         self.record_monster_cast(id, spell, cell, l.cooldown);
         let cast = |critical: bool| FightAction::SpellCast {
             caster: id,

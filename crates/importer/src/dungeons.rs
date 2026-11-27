@@ -1,0 +1,370 @@
+//! The dungeons (spec 50): `masmorras.txt`, with the entrances (the door keeper, the key and where it leads), the rooms
+//! (where the winners of a fight are taken) and the fixed group of each room, which goes to the groups file.
+//!
+//! Three kinds of script give it: the one that creates each dungeon (key, question, the two answers and the first room),
+//! the scripts of the NPCs (the model of the door keeper and the dungeon it opens) and one script per dungeon (a local
+//! table of rooms: the destination after a win, and the cell and members of the fixed group).
+use crate::scripts::{Key, Script, Table, Value};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::Path;
+
+/// The script that creates the dungeons, relative to the folder of the init file.
+const CREATION_FILE: &str = "data/Dungeons.lua";
+/// The folder of the NPC scripts and the folder of the dungeon scripts, relative to the folder of the init file.
+const NPC_FOLDER: &str = "data/npcs";
+const DUNGEON_FOLDER: &str = "data/dungeons";
+
+/// Everything the dungeons read: the creation script and the sources of the NPC and dungeon scripts, as
+/// `(file name for the report, source)`.
+#[derive(Debug, Default)]
+pub struct Sources {
+    pub creation: Script,
+    pub npcs: Vec<(String, String)>,
+    pub dungeons: Vec<(String, String)>,
+}
+
+/// Reads the scripts of the dungeons from the folder of the init file. A file that is not text is read with the bad bytes
+/// replaced (only names and numbers matter here).
+pub fn read_sources(init_path: &Path) -> Result<Sources, String> {
+    let dir = init_path.parent().unwrap_or(Path::new("."));
+    let text = |path: &Path| -> Result<String, String> {
+        std::fs::read(path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut sources = Sources::default();
+    let creation = dir.join(CREATION_FILE);
+    sources
+        .creation
+        .run(&text(&creation)?)
+        .map_err(|e| format!("{}: line {}: {}", creation.display(), e.line, e.message))?;
+    for (folder, into) in [(NPC_FOLDER, &mut sources.npcs), (DUNGEON_FOLDER, &mut sources.dungeons)] {
+        for file in crate::data_dir::lua_files(&dir.join(folder))? {
+            let shown = file.strip_prefix(dir).unwrap_or(&file).display().to_string();
+            into.push((shown, text(&file)?));
+        }
+    }
+    Ok(sources)
+}
+
+/// Gives each map of the dungeon scripts its fixed group, as the scripts do when they load (the group of a room replaces
+/// the map's own list). The groups file then has them. Returns how many maps got one; a map with no map script is
+/// reported.
+pub fn inject_groups(script: &mut Script, dungeons: &[(String, String)], warnings: &mut Vec<String>) -> usize {
+    let mut count = 0;
+    for (file, source) in dungeons {
+        let rooms = match rooms_of(source) {
+            Ok(rooms) => rooms,
+            Err(e) => {
+                warnings.push(format!("{file}: {e}, no group injected"));
+                continue;
+            }
+        };
+        for room in rooms {
+            let Some((cell, members)) = &room.group else { continue };
+            if script.set_built_field(crate::groups::MAP_CALL, room.map, "staticGroups", static_groups(*cell, members))
+            {
+                count += 1;
+            } else {
+                warnings.push(format!("{file}: map {} has no map script, its fixed group is left out", room.map));
+            }
+        }
+    }
+    count
+}
+
+/// The call that creates a dungeon in the scripts.
+pub const DUNGEON_CALL: &str = "Dungeon";
+/// The local table of rooms of a dungeon script.
+const ROOMS_LOCAL: &str = "mapInfos";
+/// The text that marks a door keeper of the standard form in an NPC script.
+const KEEPER_MARK: &str = ":onTalkToGateKeeper(";
+/// The call that creates an NPC in its script.
+const NPC_CALL: &str = "Npc(";
+
+/// A dungeon, as its creation call gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entrance {
+    pub key: i64,
+    pub question: i64,
+    pub keychain_answer: i64,
+    pub key_answer: i64,
+    pub map: i64,
+    pub cell: i64,
+}
+
+/// One room of a dungeon script: where a win leads, and the fixed group of the room.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Room {
+    pub map: i64,
+    pub dest: Option<(i64, i64)>,
+    /// The cell and the members (`{monster, {grades}}` items, as the script wrote them) of the fixed group.
+    pub group: Option<(i64, Table)>,
+}
+
+/// The text of `masmorras.txt`, its counts, and what was left out.
+#[derive(Debug, Default, PartialEq)]
+pub struct DungeonFiles {
+    pub text: String,
+    pub entrances: usize,
+    pub rooms: usize,
+    pub warnings: Vec<String>,
+}
+
+/// The dungeons of the creation scripts, by the name of the global that holds each.
+pub fn entrances(script: &Script, warnings: &mut Vec<String>) -> BTreeMap<String, Entrance> {
+    let mut out = BTreeMap::new();
+    for (name, call) in script.globals_of_call(DUNGEON_CALL) {
+        let n = |i: usize| call.args.get(i).and_then(Value::as_int);
+        let dest = call.args.get(4).and_then(Value::as_table);
+        let at = |i: i64| dest.and_then(|t| t.index(i)).and_then(Value::as_int);
+        match (n(0), n(1), n(2), n(3), at(1), at(2)) {
+            (Some(key), Some(question), Some(keychain_answer), Some(key_answer), Some(map), Some(cell)) => {
+                out.insert(name.to_owned(), Entrance { key, question, keychain_answer, key_answer, map, cell });
+            }
+            _ => warnings.push(format!("dungeon {name}: the creation call does not read, left out")),
+        }
+    }
+    out
+}
+
+/// The text of the preamble form of a keeper: the dungeon is kept in a local of the script.
+const LOCAL_MARK: &str = "local dungeon = ";
+
+/// A door keeper found in an NPC script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keeper {
+    pub model: i64,
+    /// The name of the global that holds the dungeon the NPC opens.
+    pub dungeon: String,
+    /// True when the first question of the NPC is already the one of the dungeon (the standard form); false when the
+    /// NPC opens with a question of its own and one of its answers leads to the dungeon's.
+    pub direct: bool,
+}
+
+/// The name made of the letters, digits and `_` that end (`before`) or start (`after`) the text.
+fn name_before(text: &str) -> String {
+    let rev: String = text.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    rev.chars().rev().collect()
+}
+
+fn name_after(text: &str) -> String {
+    text.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+}
+
+/// The door keeper of an NPC script: the model of the NPC and the dungeon it opens. The standard form calls the
+/// dungeon's talk method; the other form keeps the dungeon in a local and uses its key and keychain answers itself.
+pub fn keeper_of(source: &str) -> Option<Keeper> {
+    let after = &source[source.find(NPC_CALL)? + NPC_CALL.len()..];
+    let digits: String = after.trim_start().chars().take_while(char::is_ascii_digit).collect();
+    let model: i64 = digits.parse().ok()?;
+    if let Some(mark) = source.find(KEEPER_MARK) {
+        let name = name_before(&source[..mark]);
+        return (!name.is_empty()).then_some(Keeper { model, dungeon: name, direct: true });
+    }
+    let at = source.find(LOCAL_MARK)?;
+    let name = name_after(&source[at + LOCAL_MARK.len()..]);
+    let uses_answers = source.contains("dungeon.keyResponseID");
+    (!name.is_empty() && uses_answers).then_some(Keeper { model, dungeon: name, direct: false })
+}
+
+/// The rooms of one dungeon script. The file is read alone, because every dungeon script names its table the same.
+pub fn rooms_of(source: &str) -> Result<Vec<Room>, String> {
+    let mut script = Script::new();
+    script.run(source).map_err(|e| format!("line {}: {}", e.line, e.message))?;
+    let Some(table) = script.local(ROOMS_LOCAL).and_then(Value::as_table) else {
+        return Ok(Vec::new());
+    };
+    let mut rooms = Vec::new();
+    for (key, value) in &table.entries {
+        let (Key::Int(map), Some(fields)) = (key, value.as_table()) else {
+            return Err(format!("{ROOMS_LOCAL} has an entry that is not a map number with a table"));
+        };
+        let dest = match fields.get("winDest").and_then(Value::as_table) {
+            Some(t) => match (t.index(1).and_then(Value::as_int), t.index(2).and_then(Value::as_int)) {
+                (Some(m), Some(c)) => Some((m, c)),
+                _ => return Err(format!("map {map}: winDest is not a map and a cell")),
+            },
+            None => None,
+        };
+        let group =
+            match (fields.get("groupCell").and_then(Value::as_int), fields.get("group").and_then(Value::as_table)) {
+                (Some(cell), Some(members)) => Some((cell, members.clone())),
+                _ => None,
+            };
+        rooms.push(Room { map: *map, dest, group });
+    }
+    Ok(rooms)
+}
+
+/// The `staticGroups` value a room's fixed group makes: a list with one item, `{cell, {members}}`.
+pub fn static_groups(cell: i64, members: &Table) -> Value {
+    let item = Table {
+        entries: vec![(Key::Int(1), Value::Number(cell as f64)), (Key::Int(2), Value::Table(members.clone()))],
+    };
+    Value::Table(Table { entries: vec![(Key::Int(1), Value::Table(item))] })
+}
+
+/// Writes `masmorras.txt` from the dungeon creation script, the sources of the NPC scripts and the rooms of the dungeon
+/// scripts (each given as `(name for the report, source)`). A dungeon that a keeper names but the script lacks and a
+/// script that does not read are reported; a model that is a keeper twice is refused. A map that two dungeon scripts
+/// both give a room to gets the room of the script read last (the files are read in name order), with a warning.
+pub fn convert(
+    script: &Script,
+    npcs: &[(String, String)],
+    dungeons: &[(String, String)],
+) -> Result<DungeonFiles, Vec<String>> {
+    let mut out = DungeonFiles::default();
+    let by_name = entrances(script, &mut out.warnings);
+    if by_name.is_empty() {
+        return Err(vec![format!("no {DUNGEON_CALL} call in the scripts")]);
+    }
+    let mut errors = Vec::new();
+    let mut lines = String::new();
+    let mut seen_models = BTreeMap::new();
+    for (file, source) in npcs {
+        let Some(keeper) = keeper_of(source) else { continue };
+        let Some(e) = by_name.get(&keeper.dungeon) else {
+            out.warnings
+                .push(format!("{file}: the keeper opens {}, which no script creates, left out", keeper.dungeon));
+            continue;
+        };
+        if let Some(other) = seen_models.insert(keeper.model, file) {
+            errors.push(format!("{file}: model {} is a keeper in {other} too", keeper.model));
+            continue;
+        }
+        let _ = writeln!(
+            lines,
+            "E{}:{}:{}:{}:{}:{}:{}:{}",
+            keeper.model,
+            e.question,
+            e.key,
+            e.key_answer,
+            e.keychain_answer,
+            e.map,
+            e.cell,
+            u8::from(keeper.direct)
+        );
+        out.entrances += 1;
+    }
+    let mut rooms: BTreeMap<i64, (String, (i64, i64))> = BTreeMap::new();
+    for (file, source) in dungeons {
+        match rooms_of(source) {
+            Ok(found) => {
+                for room in found {
+                    let Some(dest) = room.dest else { continue };
+                    if let Some((other, _)) = rooms.insert(room.map, (file.clone(), dest)) {
+                        out.warnings
+                            .push(format!("{file}: map {} is a room in {other} too, this one is kept", room.map));
+                    }
+                }
+            }
+            Err(e) => out.warnings.push(format!("{file}: {e}, left out")),
+        }
+    }
+    for (map, (_, (dest_map, dest_cell))) in &rooms {
+        let _ = writeln!(lines, "S{map}:{dest_map}:{dest_cell}");
+        out.rooms += 1;
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    out.text = lines;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CREATION: &str =
+        "FooDungeon = Dungeon(100, 200, 300, 400, {5000, 10})\nBarDungeon = Dungeon(101, 201, 301, 401, {6000, 20})\n";
+
+    fn creation() -> Script {
+        let mut script = Script::new();
+        script.run(CREATION).expect("lexes");
+        script
+    }
+
+    #[test]
+    fn creation_calls_give_the_entrances() {
+        let mut warnings = Vec::new();
+        let found = entrances(&creation(), &mut warnings);
+        assert!(warnings.is_empty());
+        assert_eq!(
+            found["FooDungeon"],
+            Entrance { key: 100, question: 200, keychain_answer: 300, key_answer: 400, map: 5000, cell: 10 }
+        );
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn a_keeper_is_the_npc_model_and_the_dungeon_it_opens() {
+        let source = "local npc = Npc(707, 9075)\nfunction npc:onTalk(p, answer)\n    FooDungeon:onTalkToGateKeeper(p, answer)\nend\n";
+        assert_eq!(keeper_of(source), Some(Keeper { model: 707, dungeon: "FooDungeon".to_owned(), direct: true }));
+        assert_eq!(keeper_of("local npc = Npc(1, 2)\nfunction npc:onTalk(p, a) p:ask(1, {}) end"), None);
+        let other = "local npc = Npc(772, 30)\nlocal dungeon = BarDungeon\nfunction npc:onTalk(p, a)\n if a == dungeon.keyResponseID then end end";
+        assert_eq!(keeper_of(other), Some(Keeper { model: 772, dungeon: "BarDungeon".to_owned(), direct: false }));
+    }
+
+    #[test]
+    fn rooms_give_the_destination_and_the_fixed_group() {
+        let source = "local g1 = {{134, {1, 2}}, {149, {3}}}\nlocal mapInfos = {\n [2073] = {groupCell = 270, group = g1, winDest = {2074, 409}},\n [2074] = {winDest = {2075, 12}},\n [2075] = {groupCell = 5, group = g1}\n}\n";
+        let rooms = rooms_of(source).expect("reads");
+        assert_eq!(rooms.len(), 3);
+        assert_eq!(rooms[0].dest, Some((2074, 409)));
+        assert_eq!(rooms[0].group.as_ref().map(|g| g.0), Some(270));
+        assert_eq!(rooms[1].group, None);
+        assert_eq!(rooms[2].dest, None);
+    }
+
+    #[test]
+    fn convert_writes_keeper_entrances_and_rooms() {
+        let npc = ("a.lua".to_owned(), "local npc = Npc(707, 1)\nBarDungeon:onTalkToGateKeeper(p, answer)".to_owned());
+        let room = ("r.lua".to_owned(), "local mapInfos = {[1] = {winDest = {2, 3}}}".to_owned());
+        let files = convert(&creation(), &[npc], &[room]).expect("converts");
+        assert_eq!(files.text, "E707:201:101:401:301:6000:20:1\nS1:2:3\n");
+        assert_eq!((files.entrances, files.rooms), (1, 1));
+    }
+
+    #[test]
+    fn unknown_dungeon_and_repeated_rooms_are_reported_and_a_repeated_keeper_is_refused() {
+        let npc =
+            |f: &str| (f.to_owned(), "local npc = Npc(7, 1)\nNopeDungeon:onTalkToGateKeeper(p, answer)".to_owned());
+        let files = convert(&creation(), &[npc("a.lua")], &[]).expect("converts");
+        assert_eq!(files.entrances, 0);
+        assert_eq!(files.warnings.len(), 1);
+        let room = |f: &str, dest: &str| (f.to_owned(), format!("local mapInfos = {{[1] = {{winDest = {dest}}}}}"));
+        let files = convert(&creation(), &[], &[room("a.lua", "{2, 3}"), room("b.lua", "{4, 5}")]).expect("converts");
+        assert_eq!(files.text, "S1:4:5\n");
+        assert_eq!(files.warnings.len(), 1);
+        let keeper =
+            |f: &str| (f.to_owned(), "local npc = Npc(7, 1)\nFooDungeon:onTalkToGateKeeper(p, answer)".to_owned());
+        assert!(convert(&creation(), &[keeper("a.lua"), keeper("b.lua")], &[]).is_err());
+    }
+
+    #[test]
+    fn room_groups_are_injected_into_the_map_scripts_and_reach_the_groups_file() {
+        let mut script = Script::new();
+        script.run("local map = MapDef(2073, 'd', 'k')\nmap.mobGroupsCount = 0\n").expect("lexes");
+        let room = "local g = {{134, {1, 2}}}\nlocal mapInfos = {[2073] = {groupCell = 270, group = g, winDest = {1, 2}}, [9] = {groupCell = 1, group = g}}\n";
+        let mut notes = Vec::new();
+        let count = inject_groups(&mut script, &[("r.lua".to_owned(), room.to_owned())], &mut notes);
+        assert_eq!(count, 1);
+        assert_eq!(notes.len(), 1, "map 9 has no map script");
+        let grades = [((134, 1), 1u8), ((134, 2), 2u8)].into_iter().collect();
+        let files = crate::groups::convert(&script, &grades, &BTreeMap::new()).expect("converts");
+        assert_eq!(files.fixed, 1);
+        assert!(files.groups.contains("270@134,1,2!30000"), "{}", files.groups);
+    }
+
+    #[test]
+    fn a_room_group_becomes_a_static_groups_value() {
+        let members = Table { entries: vec![(Key::Int(1), Value::Number(1.0))] };
+        let value = static_groups(9, &members);
+        let item = value.as_table().and_then(|t| t.index(1)).and_then(Value::as_table).expect("an item");
+        assert_eq!(item.index(1).and_then(Value::as_int), Some(9));
+        assert_eq!(item.index(2).and_then(Value::as_table), Some(&members));
+    }
+}

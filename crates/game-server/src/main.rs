@@ -213,6 +213,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    shared.dungeons = match game_server::dungeons::Dungeons::load(args.gather.as_deref()) {
+        Ok(dungeons) => dungeons,
+        Err(e) => {
+            eprintln!("game-server: --gather (dungeons): {e}");
+            std::process::exit(1);
+        }
+    };
     shared.zaaps = match game_server::zaaps::Zaaps::load(args.gather.as_deref()) {
         Ok(zaaps) => zaaps,
         Err(e) => {

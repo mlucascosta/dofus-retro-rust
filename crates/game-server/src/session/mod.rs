@@ -14,6 +14,7 @@ mod bank;
 mod chat;
 mod combat;
 mod dialog;
+mod dungeon;
 mod forge;
 mod jobs;
 mod login;
@@ -130,6 +131,8 @@ pub struct World<'a> {
     pub fights: &'a mut Fights,
     /// Gathering: the objects of the maps, their queue, and the jobs of the characters (spec 45 §12).
     pub gathering: &'a mut Gathering,
+    /// The dungeons (spec 50); empty without a file.
+    pub dungeons: &'a crate::dungeons::Dungeons,
     /// The zaaps of the maps (spec 46 §11); empty without a file.
     pub zaaps: &'a Zaaps,
     /// The zaaps each character has learned (spec 41 §24).
@@ -208,6 +211,8 @@ pub struct Session {
     bank: bool,
     /// The dialog on screen is with a banker (its answer 259 opens the bank).
     banker: bool,
+    /// The dungeon the door keeper of the dialog on screen opens (spec 50 §2).
+    keeper: Option<crate::dungeons::Entrance>,
 }
 
 /// The figure of a ghost (spec 41 §23).
@@ -271,6 +276,7 @@ impl Session {
             zaap: false,
             bank: false,
             banker: false,
+            keeper: None,
         }
     }
 
@@ -337,6 +343,7 @@ impl Session {
             ClientMessage::DialogEnd => {
                 self.talk = None;
                 self.banker = false;
+                self.keeper = None;
                 Reply::default()
             }
             ClientMessage::Place(cell) => self.place_fighter(cell, world),

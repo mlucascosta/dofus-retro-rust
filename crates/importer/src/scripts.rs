@@ -178,6 +178,14 @@ impl Script {
         self.globals.get(name)
     }
 
+    /// The globals whose value is a call with this name, as `(global name, call)`, in name order.
+    pub fn globals_of_call<'a>(&'a self, call_name: &'a str) -> impl Iterator<Item = (&'a str, &'a Call)> + 'a {
+        self.globals.iter().filter_map(move |(name, v)| match v {
+            Value::Call(c) if c.name == call_name => Some((name.as_str(), c)),
+            _ => None,
+        })
+    }
+
     /// A top-level local of a file read earlier, by name (see the field of the same name).
     pub fn local(&self, name: &str) -> Option<&Value> {
         self.locals.get(name)
@@ -196,6 +204,22 @@ impl Script {
     /// Every call with this name, in the order they were read.
     pub fn calls<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Call> + 'a {
         self.calls.iter().filter(move |c| c.name == name)
+    }
+
+    /// Sets a field of the table that the call `call_name(map, ...)` built (the one whose first argument is `map`), as a
+    /// script would after building it. Returns false when no such table was read.
+    pub fn set_built_field(&mut self, call_name: &str, map: i64, field: &str, value: Value) -> bool {
+        let found = self
+            .built
+            .iter_mut()
+            .find(|b| b.call.name == call_name && b.call.args.first().and_then(Value::as_int) == Some(map));
+        match found {
+            Some(built) => {
+                built.fields.set(Key::Str(field.to_owned()), value);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Every table built by a call with this name and kept in a local (see [`Built`]), in the order they were read.

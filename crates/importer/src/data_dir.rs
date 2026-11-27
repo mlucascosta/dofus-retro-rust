@@ -64,7 +64,7 @@ fn read(path: &Path) -> Result<String, String> {
 
 /// The `.lua` files of a folder and of all its subfolders, sorted by path. The game walks the folder and its subfolders
 /// in the order the file system gives; the sort only fixes that order here.
-fn lua_files(folder: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+pub fn lua_files(folder: &Path) -> Result<Vec<std::path::PathBuf>, String> {
     let mut files = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
     while let Some(dir) = pending.pop() {

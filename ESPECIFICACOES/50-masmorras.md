@@ -1,0 +1,109 @@
+# 50 — Masmorras (dungeons)
+
+Uma masmorra é uma fila de salas. Cada sala tem um grupo de monstros fixo; vencê-lo leva o grupo vencedor para a sala
+seguinte; a última sala tem o chefe. Esta seção trata de: a entrada (o guardião da porta, a chave e o chaveiro), a
+passagem de sala em sala depois da vitória, o que acontece com quem perde ou morre lá dentro, e as tabelas que o
+importador escreve para isso.
+
+**Estado: regras não provadas contra o servidor real rodando.** O que está aqui foi conferido na descrição das regras
+do jogo e na leitura dos scripts de dados; ainda não foi visto num cliente de Dofus Retro.
+
+## 1. O que a comunidade descreve
+
+Uma fonte da comunidade (artigo de guia sobre masmorras, em francês) diz que a masmorra se entra de graça, com uma
+chave ou chaveiro, com um item específico ou por uma missão; que a maioria das chaves cai do chefe ou de monstros fora
+da masmorra; que o chaveiro, entregue pelo NPC do templo da classe, abre todas as masmorras menos uma, uma vez por
+semana; e que a masmorra é uma série de salas em que se vence o grupo da sala para avançar. A fonte não diz se a chave
+é gasta na entrada, nem o que acontece ao sair, perder ou morrer. Para isso vale o jogo (as regras abaixo).
+
+## 2. Entrada: o guardião e a chave
+
+Cada masmorra tem: o item da chave, a pergunta do guardião, a resposta "usar a chave", a resposta "usar o chaveiro" e o
+destino (mapa e célula da primeira sala). Regras do jogo:
+
+1. Ao falar com o guardião, a pergunta da masmorra é mostrada. As respostas oferecidas **não** são as da tabela de
+   diálogos: são calculadas na hora. A resposta da chave só aparece se o personagem leva pelo menos 1 do item da chave;
+   a resposta do chaveiro só aparece se o chaveiro do personagem guarda a chave desta masmorra. Sem nenhuma das duas, a
+   pergunta aparece sem respostas (o jogador só pode sair).
+2. Responder "usar a chave" tira 1 do item da chave e, se tirou, leva o personagem ao destino. Se não tinha a chave,
+   nada acontece. Nos dois casos o diálogo termina.
+3. Responder "usar o chaveiro" tira esta chave do chaveiro e, se tirou, leva ao destino. O chaveiro guarda chaves como
+   efeitos de texto do tipo 814 (`32e###<número da chave em hexadecimal minúsculo>`, um efeito por chave); usar a
+   chave tira todos os efeitos iguais àquele número. O item do chaveiro é o modelo 10207. Se a chave não estava lá, nada
+   acontece. O diálogo termina.
+4. A chave é gasta **na entrada**, ao responder; o teletransporte é o mesmo de uma resposta de diálogo que teletransporta
+   (spec 18 §7).
+5. Não há nenhuma outra condição de entrada (nível, grupo, missão) nesse caminho do jogo.
+
+Há guardiões em duas formas nos scripts: a forma padrão (a primeira pergunta do NPC já é a da masmorra) e uma forma
+com pergunta de abertura (o NPC abre com uma pergunta fixa, e uma resposta dela leva à da masmorra; são poucos NPCs).
+Nas duas, a pergunta da masmorra recebe as respostas calculadas (regra 1) e as respostas da chave e do chaveiro fazem o
+que dizem as regras 2 e 3. Na forma padrão a primeira pergunta do NPC é a da masmorra, sem olhar a tabela de diálogos;
+na forma com abertura a primeira pergunta e a passagem para a da masmorra continuam as da tabela de diálogos (P-M1).
+Duas masmorras têm a mesma pergunta mas respostas e chaves diferentes, por isso o registro é por modelo de NPC: o
+guardião que fala decide qual masmorra vale.
+
+## 3. De sala em sala
+
+- O grupo de cada sala é **fixo**: tem célula e composição definidas no script da masmorra, cada monstro com a lista de
+  graus possíveis (o grau é sorteado entre os da lista, com a mesma chance, quando o grupo é montado). Esses grupos
+  entram na tabela de grupos dos mapas (`grupos-mapas.txt`, spec 46 §6.16) como grupos fixos, com o tempo de volta da
+  tabela de grupos fixos do dump (spec 46 §6.19).
+- Cada sala tem um destino de vitória (mapa e célula da sala seguinte). Quando uma luta contra monstros **numa dessas
+  salas** termina com vitória do personagem, ele é levado ao destino. Só os vencedores são levados; quem perdeu não é.
+  Vale para toda luta contra monstros naquele mapa (não só contra o grupo fixo). Salas sem grupo fixo (só o destino)
+  também têm essa regra.
+- No jogo o teletransporte acontece quando o cliente pede as informações do mapa depois da tela de fim de luta; para um
+  personagem desconectado, na hora. No servidor o efeito é o mesmo: o fim da luta (`GE`) já deixa o personagem na célula
+  do destino e manda os dados do novo mapa, como já se faz com quem volta ao ponto de salvamento.
+- A última sala dá, ao vencer, num destino que já é a sala do tesouro ou a saída: é só mais um destino da tabela.
+
+## 4. Perder, morrer e sair
+
+O jogo não tem regra própria de masmorra para isso: vale a regra comum de luta (spec 41 §22 e §23). Quem perde perde
+energia; com energia sobrando volta ao ponto de salvamento, sem energia morre. O grupo fixo da sala que venceu continua
+no mapa. O personagem que perde ou morre **não** vai para o destino de vitória. Sair andando por uma célula de saída
+do mapa vale a regra comum de saídas (tabela de saídas); essas saídas não são desta seção (P-M2).
+
+## 5. Tabela `masmorras.txt` (formato)
+
+O importador escreve `masmorras.txt` (um registro por linha; linhas vazias e as que começam com `#` são puladas; linha
+que não lê recusa o arquivo todo, com o número da linha):
+
+- `E<modelo do NPC>:<pergunta>:<chave>:<resp-chave>:<resp-chaveiro>:<mapa>:<célula>:<direta>` — o guardião: a pergunta
+  da masmorra, o item da chave, a resposta da chave, a resposta do chaveiro, o destino, e `direta` = 1 na forma padrão
+  (o NPC abre na pergunta da masmorra) ou 0 na forma com abertura. Um modelo aparece uma vez só.
+- `S<mapa>:<mapa destino>:<célula destino>` — a sala: vencer uma luta contra monstros neste mapa leva o vencedor ao
+  destino. Um mapa aparece uma vez só.
+
+O servidor lê `masmorras.txt` da pasta dos textos de coleta (`--gather`), como `zaaps.txt`. Sem a pasta ou sem o
+arquivo, não há masmorras (nada muda). Os grupos fixos das salas vão em `grupos-mapas.txt`, não neste arquivo: o passo
+dos grupos do importador lê, além dos mapas, os scripts das masmorras e dá a cada sala o seu grupo fixo (o do script
+da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carregar).
+
+## 6. Importador (`--only dungeons`, só precisa dos scripts)
+
+- As masmorras vêm do script que as cria (as chamadas com os cinco dados: chave, pergunta, resposta do chaveiro,
+  resposta da chave, destino, cada uma guardada numa variável com o nome da masmorra) e dos scripts dos NPCs (o modelo
+  do NPC e o nome da masmorra que o guardião abre).
+- As salas vêm de cada script de masmorra (a tabela local de mapas: destino de vitória, célula e composição do grupo).
+  Cada arquivo é lido sozinho (a tabela tem o mesmo nome em todos). Um mapa que dois scripts dão como sala fica com o
+  do script lido por último (os arquivos são lidos em ordem de nome), com um aviso: no jogo vale o último carregado, e
+  a ordem de carga do jogo não é conhecida (P-M6).
+- Um guardião cuja masmorra não está no script, ou um script de masmorra que não lê, entra como aviso; um modelo que é
+  guardião em dois scripts recusa o arquivo.
+
+## 7. Pendências
+
+- **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
+  vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
+- **P-M2.** Saídas de masmorra por célula, objetos interativos (portas, alavancas, animações) e eventos de fim de
+  masmorra com tratamento próprio ficam de fora; o jogo os faz em scripts de mapa individuais.
+- **P-M3.** Masmorras que mudam o personagem (transformação, reset de nível) e as de "sem perda de chave" (teletransporte
+  que só confere o item) não estão feitas.
+- **P-M4.** O tempo de volta do grupo fixo de uma sala depois de vencido vem do dump; se o jogo reinicia o mapa quando
+  todos saem, isso não está feito.
+- **P-M5.** O texto da mensagem de "sem chave" e de "mapa errado" das ações antigas de teletransporte de masmorra não
+  entra: o caminho dos scripts atuais não manda mensagem.
+- **P-M6.** Dois scripts de masmorra dão sala ao mesmo mapa; o jogo usa o carregado por último, que depende da ordem do
+  sistema de arquivos. Aqui vale o último por nome.

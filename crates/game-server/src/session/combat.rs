@@ -170,6 +170,15 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
     }
+    // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)
+    if fight.outcome() == Some(0) && fight.group.is_some() {
+        let next = world.dungeons.win_destination(fight.map).filter(|place| world.maps.get(place.0).is_some());
+        if let Some(place) = next {
+            for &hero in fight.heroes.iter().filter(|&&hero| !fight.has_left(hero)) {
+                returns.insert(hero, place);
+            }
+        }
+    }
     if let Some(group) = fight.group {
         let map = fight.map;
         if fight.outcome() == Some(0) {

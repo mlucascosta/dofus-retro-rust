@@ -11,6 +11,7 @@ pub mod characters;
 pub mod conditions;
 pub mod crafting;
 pub mod dialogs;
+pub mod dungeons;
 pub mod energy;
 pub mod experience;
 pub mod fight;

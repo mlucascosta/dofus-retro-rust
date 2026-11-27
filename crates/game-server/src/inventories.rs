@@ -189,6 +189,13 @@ impl Inventories {
         Some(o.item.quantity)
     }
 
+    /// Replaces the effects of the object `id` of `owner`; returns the object as it is now (None when there is no such one).
+    pub fn set_effects(&mut self, owner: &str, id: u32, effects: &str) -> Option<CarriedItem> {
+        let o = self.objects.iter_mut().find(|o| o.owner == owner && o.item.id == id)?;
+        o.item.effects = effects.to_owned();
+        Some(o.item.clone())
+    }
+
     /// Puts an existing object (keeping its id) in the bag of `owner`.
     pub fn insert(&mut self, owner: &str, item: CarriedItem) {
         self.objects.push(Owned { owner: owner.to_owned(), item });
