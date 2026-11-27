@@ -26,6 +26,8 @@ pub struct MapEntry {
     file: Option<PathBuf>,
     /// Grid given in memory (tests only).
     grid: Option<Grid>,
+    /// Interactive cells given in memory (tests only): cell and graphic.
+    interactive: Option<Vec<(i32, u32)>>,
 }
 
 /// Side of a map where an exit leads, as the exits file gives it (the pack has no coordinates to work it out).
@@ -75,7 +77,8 @@ impl MapIndex {
         for name in entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()) {
             let Some((id, date)) = parse_name(&name) else { continue };
             let key = keys.get(&id).cloned().unwrap_or_default();
-            let entry = MapEntry { date: date.to_owned(), key, file: Some(dir.join(&name)), grid: None };
+            let entry =
+                MapEntry { date: date.to_owned(), key, file: Some(dir.join(&name)), grid: None, interactive: None };
             if out.insert(id, entry).is_some() {
                 return Err(format!("map {id} has more than one file in {}", dir.display()));
             }
@@ -86,11 +89,20 @@ impl MapIndex {
     /// Index of the given (map, date, key) entries, for tests.
     #[cfg(test)]
     pub fn with(entries: &[(u32, &str, &str)]) -> Self {
-        let entry = |d: &str, k: &str| MapEntry { date: d.into(), key: k.into(), file: None, grid: None };
+        let entry =
+            |d: &str, k: &str| MapEntry { date: d.into(), key: k.into(), file: None, grid: None, interactive: None };
         MapIndex {
             maps: entries.iter().map(|(m, d, k)| (*m, entry(d, k))).collect(),
             exits: BTreeMap::new(),
             discarded_exits: 0,
+        }
+    }
+
+    /// Gives a map of the index its interactive cells (cell and graphic) in memory, for tests.
+    #[cfg(test)]
+    pub fn set_interactive(&mut self, map: u32, cells: Vec<(i32, u32)>) {
+        if let Some(entry) = self.maps.get_mut(&map) {
+            entry.interactive = Some(cells);
         }
     }
 
@@ -162,6 +174,26 @@ impl MapIndex {
         let text = std::fs::read_to_string(entry.file.as_ref()?).ok()?;
         let plain = PlainMap::read(&text).ok()?;
         Some(Grid::from_cells(plain.width, plain.height, &plain.cells))
+    }
+
+    /// The interactive cells of a map, with the graphic of each (`object2` of the cell): what the objects of the map are.
+    /// Empty for a map that cannot be read.
+    pub fn interactive_cells(&self, map: u32) -> Vec<(i32, u32)> {
+        let Some(entry) = self.maps.get(&map) else { return Vec::new() };
+        if let Some(cells) = &entry.interactive {
+            return cells.clone();
+        }
+        let Some(file) = entry.file.as_ref() else { return Vec::new() };
+        let Some(plain) = std::fs::read_to_string(file).ok().and_then(|t| PlainMap::read(&t).ok()) else {
+            return Vec::new();
+        };
+        plain
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.fields().interactive)
+            .map(|(i, c)| (i as i32, u32::from(c.fields().object2)))
+            .collect()
     }
 
     pub fn len(&self) -> usize {

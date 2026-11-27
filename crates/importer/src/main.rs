@@ -1,20 +1,31 @@
-//! `retro-importer`: reads MySQL dumps of the server's own data, in order, and writes the lab's data tables.
+//! `retro-importer`: reads MySQL dumps of the server's own data and the game's data scripts, in order, and writes the
+//! lab's data tables.
 //!
-//! Without `--out` it only checks: it reads the dump and reports what it would write. A table with any error is not
-//! written, and the errors are printed.
+//! Without `--out` it only checks: it reads the input and reports what it would write. A table with any error is not
+//! written, the other tables still are, and the command exits with code 1 when a table was refused.
 
-use importer::{spells, store};
+use importer::scripts::Script;
+use importer::{data_dir, experience, gathering, monsters, spells, store};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: retro-importer --dump FILE [--dump FILE ...] [--out DIR] [--only spells]";
+const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts DIR] [--out DIR] [--only LIST]";
 
-#[derive(Debug, Default)]
+/// Every table the importer knows, and the input each one needs.
+const TABLES: &[&str] = &["spells", "monsters", "experience", "gathering"];
+
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     dumps: Vec<PathBuf>,
+    scripts: Option<PathBuf>,
     out: Option<PathBuf>,
     only: Vec<String>,
+}
+
+fn needs_dump(table: &str) -> bool {
+    matches!(table, "spells" | "monsters")
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -24,77 +35,216 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         let mut value = |flag: &str| rest.next().cloned().ok_or_else(|| format!("{flag} needs a value\n{USAGE}"));
         match arg.as_str() {
             "--dump" => options.dumps.push(PathBuf::from(value("--dump")?)),
+            "--scripts" => options.scripts = Some(PathBuf::from(value("--scripts")?)),
             "--out" => options.out = Some(PathBuf::from(value("--out")?)),
             "--only" => options.only.extend(value("--only")?.split(',').map(|s| s.trim().to_string())),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    if options.dumps.is_empty() {
-        return Err(format!("no dump given\n{USAGE}"));
+    if options.dumps.is_empty() && options.scripts.is_none() {
+        return Err(format!("no dump or scripts folder given\n{USAGE}"));
     }
     if options.only.is_empty() {
-        options.only.push("spells".to_string());
+        // Every table whose input was given.
+        options.only = TABLES
+            .iter()
+            .filter(|t| if needs_dump(t) { !options.dumps.is_empty() } else { options.scripts.is_some() })
+            .map(|t| t.to_string())
+            .collect();
     }
     for name in &options.only {
-        if name != "spells" {
-            return Err(format!("table {name} is not supported yet"));
+        if !TABLES.contains(&name.as_str()) {
+            return Err(format!("table {name} is not supported"));
+        }
+        if needs_dump(name) && options.dumps.is_empty() {
+            return Err(format!("table {name} needs --dump"));
+        }
+        if !needs_dump(name) && options.scripts.is_none() {
+            return Err(format!("table {name} needs --scripts"));
         }
     }
     Ok(options)
 }
 
-fn write_spells(dir: &Path, files: &spells::SpellFiles) -> Result<(), String> {
+/// Writes each file of a table into the folder, creating the folder when it is missing.
+fn write_files(dir: &Path, files: &[(&str, &str)]) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let outputs = [
-        ("feiticos.txt", &files.feiticos),
-        ("feiticos-criticos.txt", &files.criticos),
-        ("feiticos-alvos.txt", &files.alvos),
-        ("feiticos-tipos.txt", &files.tipos),
-        // The server reads this file too. No class-to-spell table is in the dump (spec 46, P-S2), so it is empty.
-        ("feiticos-classe.txt", &String::new()),
-    ];
-    for (name, text) in outputs {
+    for (name, text) in files {
         let path = dir.join(name);
         fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
 }
 
-fn run(options: &Options) -> Result<(), String> {
-    for name in &options.only {
-        match name.as_str() {
-            "spells" => {
-                let store = store::load(&options.dumps, &[spells::SPELL_TABLE])?;
-                let files = match spells::convert(&store) {
-                    Ok(files) => files,
-                    Err(errors) => {
-                        for e in &errors {
-                            eprintln!("spells: {e}");
-                        }
-                        return Err(format!("spells: {} error(s), nothing written for spells", errors.len()));
-                    }
-                };
-                for skipped in &files.skipped {
-                    println!("spells: left out (pending, spec 46 P-S6): {skipped}");
-                }
-                println!(
-                    "spells: {} spells, {} levels (feiticos.txt {} lines, feiticos-criticos.txt {}, feiticos-alvos.txt {}, feiticos-tipos.txt {})",
-                    files.spells,
-                    files.levels,
-                    files.feiticos.lines().count(),
-                    files.criticos.lines().count(),
-                    files.alvos.lines().count(),
-                    files.tipos.lines().count()
-                );
-                if let Some(out) = &options.out {
-                    write_spells(out, &files)?;
-                    println!("spells: written to {}", out.display());
-                }
+fn spells_step(converted: &Result<spells::SpellFiles, Vec<String>>, out: Option<&Path>) -> Result<(), String> {
+    let files = match converted {
+        Ok(files) => files,
+        Err(errors) => {
+            for e in errors {
+                eprintln!("spells: {e}");
             }
-            other => return Err(format!("table {other} is not supported yet")),
+            return Err(format!("spells: {} error(s), nothing written for spells", errors.len()));
         }
+    };
+    for skipped in &files.skipped {
+        println!("spells: left out (pending, spec 46 P-S6): {skipped}");
+    }
+    println!(
+        "spells: {} spells, {} levels (feiticos.txt {} lines, feiticos-criticos.txt {}, feiticos-alvos.txt {}, feiticos-tipos.txt {})",
+        files.spells,
+        files.levels,
+        files.feiticos.lines().count(),
+        files.criticos.lines().count(),
+        files.alvos.lines().count(),
+        files.tipos.lines().count()
+    );
+    if let Some(out) = out {
+        // The server reads the class file too. No class-to-spell table is in the dump (spec 46, P-S2), so it is empty.
+        write_files(
+            out,
+            &[
+                ("feiticos.txt", &files.feiticos),
+                ("feiticos-criticos.txt", &files.criticos),
+                ("feiticos-alvos.txt", &files.alvos),
+                ("feiticos-tipos.txt", &files.tipos),
+                ("feiticos-classe.txt", ""),
+            ],
+        )?;
+        println!("spells: written to {}", out.display());
     }
     Ok(())
+}
+
+/// The `(spell, level)` pairs of the spell files: the pairs a monster may carry (spec 46 §6.10).
+fn spell_levels(feiticos: &str) -> HashSet<(i64, i64)> {
+    feiticos
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(':');
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+fn monsters_step(
+    store: &store::Store,
+    converted: &Result<spells::SpellFiles, Vec<String>>,
+    out: Option<&Path>,
+) -> Result<(), String> {
+    let Ok(spell_files) = converted else {
+        return Err("monsters: the spell table has errors, so the spell pairs cannot be checked".to_string());
+    };
+    let known = spell_levels(&spell_files.feiticos);
+    let files = match monsters::convert(store, &known) {
+        Ok(files) => files,
+        Err(errors) => {
+            for e in &errors {
+                eprintln!("monsters: {e}");
+            }
+            return Err(format!("monsters: {} error(s), nothing written for monsters", errors.len()));
+        }
+    };
+    for warning in &files.warnings {
+        println!("monsters: {warning}");
+    }
+    println!("monsters: {} monsters, {} grades", files.monsters, files.grades);
+    if let Some(out) = out {
+        write_files(
+            out,
+            &[
+                ("monstros.txt", &files.templates),
+                ("monstros-fichas.txt", &files.sheets),
+                ("monstros-recompensas.txt", &files.rewards),
+            ],
+        )?;
+        println!("monsters: written to {}", out.display());
+    }
+    Ok(())
+}
+
+fn experience_step(script: &Script, out: Option<&Path>) -> Result<(), String> {
+    let text = experience::render(script).map_err(|e| format!("experience: {e}"))?;
+    println!("experience: {} levels", text.lines().count());
+    if let Some(out) = out {
+        write_files(out, &[("experiencia.txt", &text)])?;
+        println!("experience: written to {}", out.display());
+    }
+    Ok(())
+}
+
+fn gathering_step(script: &Script, out: Option<&Path>) -> Result<(), String> {
+    let tables = gathering::render(script).map_err(|e| format!("gathering: {e}"))?;
+    for warning in &tables.warnings {
+        println!("gathering: {warning}");
+    }
+    println!(
+        "gathering: {} skill rows, {} job tools, {} animations, {} job levels",
+        tables.skills.lines().count(),
+        tables.tools.lines().count(),
+        tables.animations.lines().count(),
+        tables.job_xp.lines().count()
+    );
+    if let Some(out) = out {
+        write_files(
+            out,
+            &[
+                ("coleta-pericias.txt", &tables.skills),
+                ("ferramentas-oficios.txt", &tables.tools),
+                ("animacoes-coleta.txt", &tables.animations),
+                ("experiencia-oficios.txt", &tables.job_xp),
+            ],
+        )?;
+        println!("gathering: written to {}", out.display());
+    }
+    Ok(())
+}
+
+fn run(options: &Options) -> Result<(), String> {
+    let wants = |name: &str| options.only.iter().any(|o| o == name);
+    let out = options.out.as_deref();
+    let mut refused = 0;
+    let mut report = |result: Result<(), String>| {
+        if let Err(e) = result {
+            eprintln!("{e}");
+            refused += 1;
+        }
+    };
+
+    if wants("spells") || wants("monsters") {
+        // The monsters check their spell pairs against the spell table, so both tables are read for them.
+        let mut names = vec![spells::SPELL_TABLE];
+        if wants("monsters") {
+            names.push(monsters::MONSTER_TABLE);
+        }
+        let store = store::load(&options.dumps, &names)?;
+        let converted = spells::convert(&store);
+        if wants("spells") {
+            report(spells_step(&converted, out));
+        }
+        if wants("monsters") {
+            report(monsters_step(&store, &converted, out));
+        }
+    }
+
+    if wants("experience") || wants("gathering") {
+        let dir = options.scripts.as_deref().ok_or("the scripts folder is missing")?;
+        let (script, warnings) = data_dir::load(dir)?;
+        for warning in &warnings {
+            println!("scripts: {warning}");
+        }
+        if wants("experience") {
+            report(experience_step(&script, out));
+        }
+        if wants("gathering") {
+            report(gathering_step(&script, out));
+        }
+    }
+
+    if refused == 0 {
+        Ok(())
+    } else {
+        Err(format!("{refused} table(s) refused, see above"))
+    }
 }
 
 fn main() -> ExitCode {
@@ -112,5 +262,41 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn without_a_list_every_table_whose_input_is_given_is_chosen() {
+        let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
+        assert_eq!(dumps.only, ["spells", "monsters"]);
+        let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
+        assert_eq!(scripts.only, ["experience", "gathering"]);
+        let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
+        assert_eq!(both.only, ["spells", "monsters", "experience", "gathering"]);
+    }
+
+    #[test]
+    fn a_table_without_its_input_is_a_usage_error() {
+        assert!(parse_args(&args(&["--scripts", "s", "--only", "monsters"])).is_err());
+        assert!(parse_args(&args(&["--dump", "d", "--only", "gathering"])).is_err());
+        assert!(parse_args(&args(&["--dump", "d", "--only", "drops"])).is_err());
+        assert!(parse_args(&args(&[])).is_err());
+    }
+
+    #[test]
+    fn the_lists_and_the_folders_are_read_from_the_arguments() {
+        let parsed = parse_args(&args(&["--dump", "a.sql", "--dump", "b.sql", "--out", "o", "--only", "monsters"]))
+            .expect("parses");
+        assert_eq!(parsed.dumps.len(), 2);
+        assert_eq!(parsed.out.as_deref(), Some(Path::new("o")));
+        assert_eq!(parsed.only, ["monsters"]);
     }
 }

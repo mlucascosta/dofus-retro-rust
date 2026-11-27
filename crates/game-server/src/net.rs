@@ -62,6 +62,10 @@ pub struct Shared {
     pub presence: Mutex<Presence>,
     /// The fights in progress, by id (a session keeps the id of its fight).
     pub fights: Mutex<crate::fights::Fights>,
+    /// The gathering tables (spec 45 §9; empty without `--gather`).
+    pub gather: crate::jobs::GatherTable,
+    /// The objects of the maps, their queue, and the jobs of the characters (spec 45 §12). Locked after the others.
+    pub gathering: Mutex<crate::gather::Gathering>,
 }
 
 impl Shared {
@@ -83,6 +87,8 @@ impl Shared {
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
             fights: Mutex::new(crate::fights::Fights::default()),
+            gather: crate::jobs::GatherTable::default(),
+            gathering: Mutex::new(crate::gather::Gathering::default()),
         }
     }
 }
@@ -92,10 +98,24 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Milliseconds of the server clock (the gathering counts them).
+fn now_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Brings back the monster groups whose respawn time came, and tells the players of their maps (see `respawn_groups`).
 fn respawn_tick(shared: &Shared) {
     let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     respawn_groups(now_secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+}
+
+/// Brings the objects of the maps whose change is due (a gathering ends, an object is ready again), and tells the
+/// players of their maps. Locks in the order of `connection`: presence, bags, then the gathering.
+fn gather_tick(shared: &Shared) {
+    let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut inventories = shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut gathering = shared.gathering.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::gather::tick(now_millis(), &shared.gather, &mut gathering, &mut inventories, &presence);
 }
 
 /// Accepts connections forever, one thread each.
@@ -104,6 +124,7 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         respawn_tick(&clock);
+        gather_tick(&clock);
     });
     for stream in listener.incoming().flatten() {
         let shared = shared.clone();
@@ -146,6 +167,7 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                         let mut inventories =
                             shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut fights = shared.fights.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut gathering = shared.gathering.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let mut world = World {
                             characters: &mut characters,
                             maps: &shared.maps,
@@ -162,6 +184,9 @@ fn lines(mut stream: TcpStream, shared: &Shared, conn: ConnId, inbox: &Receiver<
                             items: &shared.items,
                             inventories: &mut inventories,
                             fights: &mut fights,
+                            gathering: &mut gathering,
+                            gather: &shared.gather,
+                            clock_ms: now_millis(),
                         };
                         session.handle(&line, &mut world, &mut tickets)
                     };

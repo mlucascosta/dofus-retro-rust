@@ -15,8 +15,10 @@ use crate::dialogs::{Action, Dialogs};
 use crate::experience::Levels;
 use crate::fight::{self, Ending, Fight, Hero, Who};
 use crate::fights::{FightId, Fights};
+use crate::gather::{self, Env, Gatherer, Gathering};
 use crate::inventories::Inventories;
 use crate::items::{Bonus, ItemTable};
+use crate::jobs::GatherTable;
 use crate::maps::{Exit, MapIndex};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 use crate::npcs::Npcs;
@@ -72,6 +74,12 @@ pub struct World<'a> {
     pub inventories: &'a mut Inventories,
     /// The fights in progress, by id: the session of a character names the one it is in.
     pub fights: &'a mut Fights,
+    /// Gathering: the objects of the maps, their queue, and the jobs of the characters (spec 45 §12).
+    pub gathering: &'a mut Gathering,
+    /// The gathering tables (empty without a directory).
+    pub gather: &'a GatherTable,
+    /// Milliseconds of the server clock: the gathering counts them (tests give their own).
+    pub clock_ms: u64,
 }
 
 /// The groups of `map` that are on it now: each one in the generation the presence has for it, left out while it is in a
@@ -288,6 +296,7 @@ impl Session {
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
+            ClientMessage::UseSkill { cell, skill } => self.gather(cell, skill, world),
             _ => Reply::default(),
         }
     }
@@ -493,13 +502,43 @@ impl Session {
         changes.extend(others.into_iter().map(ActorChange::Enter));
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
-        let messages = vec![
+        let mut messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories))),
             pods_of(c, world.items, world.inventories),
             learned(world, c),
             ServerMessage::MapComplete,
         ];
+        let objects = gather::map_states(world.gathering, world.maps, map);
+        if !objects.is_empty() {
+            messages.insert(messages.len() - 1, ServerMessage::MapObjects(objects));
+        }
+        Reply { messages, close: false }
+    }
+
+    /// `GA500<cell>;<skill>`: starts a gathering of the object of the cell (spec 45 §12.4). A failed check answers nothing.
+    /// The packets go to everyone on the map, the actor included, in the order of the game.
+    fn gather(&mut self, cell: CellId, skill: u32, world: &mut World) -> Reply {
+        let (Some(id), Some((map, _))) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        if self.fight.is_some() {
+            return Reply::default();
+        }
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return Reply::default();
+        };
+        let who = Gatherer { character: id.0, owner: &owner, map };
+        let env = Env { table: world.gather, maps: world.maps, items: world.items, inventories: &*world.inventories };
+        let Some(messages) = gather::start(world.gathering, &env, &who, i32::from(cell.0), skill, world.clock_ms)
+        else {
+            return Reply::default();
+        };
+        if let Some(conn) = self.link {
+            for message in &messages {
+                world.presence.send_to_others(conn, message.clone());
+            }
+        }
         Reply { messages, close: false }
     }
 
@@ -1710,6 +1749,9 @@ mod tests {
         start: (u32, i32),
         levels: Levels,
         now: u64,
+        gathering: Gathering,
+        gather: GatherTable,
+        clock_ms: u64,
     }
 
     impl Realm {
@@ -1732,6 +1774,9 @@ mod tests {
                 store: TicketStore::default(),
                 rng: Random::with_seed(5),
                 start: (1001, 200),
+                gathering: Gathering::default(),
+                gather: GatherTable::default(),
+                clock_ms: 0,
                 now: 0,
             }
         }
@@ -1753,6 +1798,9 @@ mod tests {
                 items: &self.items,
                 inventories: &mut self.inventories,
                 fights: &mut self.fights,
+                gathering: &mut self.gathering,
+                gather: &self.gather,
+                clock_ms: self.clock_ms,
             };
             s.handle(line, &mut world, &mut self.store)
         }
@@ -3169,5 +3217,159 @@ mod tests {
         let (mut realm, mut a, _b, _rx_a, _rx_b) = two_traders(500);
         realm.presence.leave(2);
         assert_eq!(realm.handle(&mut a, "ER1|2").messages, vec![ServerMessage::ExchangeRefused("E".into())]);
+    }
+
+    /// Synthetic gathering tables (spec 45 §12): a tree (object 1, graphic 7500) that the woodcutter (job 2) takes with
+    /// skill 6 from level 0 (item 303, 10 XP, respawn 6000 to 10000 ms). The woodcutter needs an axe (tool type 19). The
+    /// tree is in use for 633 ms and readies in 1000 ms.
+    fn woodcutting_tables() -> GatherTable {
+        GatherTable::parse(
+            "6:2:1:0:303:10:6000:10000\n",
+            "2:type:19\n",
+            "7500:1:633:1000\n",
+            "1:0\n2:100\n3:300\n4:600\n",
+        )
+        .unwrap()
+    }
+
+    /// Bow (character 1) at woodcutting level 1 with an axe in hand, in the game on map 1001 with the tree on cell 200,
+    /// through connection 5. Returns the realm, the session and what connection 5 hears.
+    fn woodcutter() -> (Realm, Session, std::sync::mpsc::Receiver<ServerMessage>) {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.gather = woodcutting_tables();
+        realm.items = ItemTable::parse("2001:19:1:1:1:1:\n2002:20:1:1:1:1:\n").unwrap();
+        realm.maps.set_interactive(1001, vec![(200, 7500)]);
+        realm.gathering.jobs.learn(1, 2, 1, 0);
+        let axe = realm.inventories.give("Bow", 2001, 1, "");
+        assert!(realm.inventories.set_position("Bow", axe, Some(retro_protocol::inventory::slot::WEAPON)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(5, tx);
+        let mut s = log_in(&mut realm, 5);
+        realm.handle(&mut s, "GI");
+        (realm, s, rx)
+    }
+
+    /// Moves the clock of the realm to `ms` and brings the due changes of the objects, as the server does each second.
+    fn tick(realm: &mut Realm, ms: u64) {
+        realm.clock_ms = ms;
+        crate::gather::tick(ms, &realm.gather, &mut realm.gathering, &mut realm.inventories, &realm.presence);
+    }
+
+    /// The frames of the object packets, in order.
+    fn frames(messages: &[ServerMessage]) -> Vec<u32> {
+        messages
+            .iter()
+            .filter_map(|m| match m {
+                ServerMessage::MapObjects(v) => v.first().map(|o| o.state),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tree_frame(state: u32) -> ServerMessage {
+        ServerMessage::MapObjects(vec![retro_protocol::map::InteractiveState {
+            cell: CellId(200),
+            state,
+            interactive: None,
+        }])
+    }
+
+    #[test]
+    fn a_woodcutter_with_an_axe_cuts_the_tree_gets_the_wood_and_the_tree_comes_back() {
+        let (mut realm, mut s, rx) = woodcutter();
+        let start = realm.handle(&mut s, "GA500200;6").messages;
+        assert_eq!(
+            start,
+            vec![
+                tree_frame(2),
+                ServerMessage::GameAction { action: Some(0), kind: 501, fields: vec!["1".into(), "200,11900".into()] },
+            ],
+            "locked, then the action of 11.9 s (level 1, minimum 0)"
+        );
+        assert!(heard(&rx).is_empty(), "the actor hears its own packets from the reply, not from the map");
+        assert!(realm.handle(&mut s, "GA500200;6").messages.is_empty(), "the tree is locked now");
+
+        tick(&mut realm, 11_899);
+        assert!(heard(&rx).is_empty(), "nothing before the duration");
+        tick(&mut realm, 11_900);
+        let got = heard(&rx);
+        let quantity = got
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::QuantityGained { actor: 1, quantity } => Some(*quantity),
+                _ => None,
+            })
+            .expect("the gain is shown on the map");
+        assert!((1..=2).contains(&quantity), "1 to 2 + difference / 5 with difference 1");
+        assert!(got.contains(&ServerMessage::JobProgress(vec![retro_protocol::inventory::JobProgress {
+            job: 2,
+            level: 1,
+            experience: (0, 10, 100),
+        }])));
+        assert_eq!(frames(&got), vec![3], "in use after the reward");
+        let wood = realm.inventories.of("Bow").into_iter().find(|i| i.model == 303).map(|i| i.quantity);
+        assert_eq!(wood, Some(quantity), "the wood is in the bag");
+
+        tick(&mut realm, 12_532);
+        assert!(heard(&rx).is_empty());
+        tick(&mut realm, 12_533);
+        assert_eq!(frames(&heard(&rx)), vec![4], "not ready after the animation of 633 ms");
+
+        // the respawn is drawn from 6000 to 10000 ms after the reward; then the tree readies for 1000 ms
+        let mut seen = Vec::new();
+        for ms in 12_534..=23_000 {
+            tick(&mut realm, ms);
+            seen.extend(frames(&heard(&rx)).into_iter().map(|f| (ms, f)));
+        }
+        let [(readying_at, 5), (ready_at, 1)] = seen[..] else { panic!("readying then ready, got {seen:?}") };
+        assert!((17_900..=21_900).contains(&readying_at), "respawn of 6000 to 10000 ms after the reward at 11900");
+        assert_eq!(ready_at, readying_at + 1000);
+
+        let again = realm.handle(&mut s, "GA500200;6").messages;
+        assert_eq!(again.first(), Some(&tree_frame(2)), "the tree can be cut again");
+    }
+
+    #[test]
+    fn the_gathering_needs_an_axe_a_job_a_skill_an_object_and_a_ready_cell() {
+        let (mut realm, mut s, rx) = woodcutter();
+        let axe = realm.inventories.of("Bow").into_iter().find(|i| i.model == 2001).unwrap().id;
+
+        assert!(realm.inventories.set_position("Bow", axe, None));
+        assert!(realm.handle(&mut s, "GA500200;6").messages.is_empty(), "no axe in hand");
+        assert!(realm.inventories.set_position("Bow", axe, Some(retro_protocol::inventory::slot::WEAPON)));
+
+        realm.gathering.jobs = crate::gather::JobBook::default();
+        assert!(realm.handle(&mut s, "GA500200;6").messages.is_empty(), "the job is not known");
+        realm.gathering.jobs.learn(1, 2, 0, 0);
+        assert!(realm.handle(&mut s, "GA500200;6").messages.is_empty(), "level 0 is not known either");
+        realm.gathering.jobs.learn(1, 2, 1, 0);
+
+        assert!(realm.handle(&mut s, "GA500200;7").messages.is_empty(), "a skill the object does not take");
+        assert!(realm.handle(&mut s, "GA500201;6").messages.is_empty(), "a cell without an object");
+        assert!(heard(&rx).is_empty(), "a refusal sends nothing to anyone");
+
+        assert!(!realm.handle(&mut s, "GA500200;6").messages.is_empty(), "all the checks pass now");
+    }
+
+    #[test]
+    fn a_wrong_tool_is_refused_and_a_character_entering_the_map_is_told_the_objects_out_of_ready() {
+        let (mut realm, mut s, _rx) = woodcutter();
+        let axe = realm.inventories.of("Bow").into_iter().find(|i| i.model == 2001).unwrap().id;
+        assert!(realm.inventories.set_position("Bow", axe, None));
+        let pick = realm.inventories.give("Bow", 2002, 1, "");
+        assert!(realm.inventories.set_position("Bow", pick, Some(retro_protocol::inventory::slot::WEAPON)));
+        assert!(realm.handle(&mut s, "GA500200;6").messages.is_empty(), "a pickaxe does not cut wood");
+
+        assert!(realm.inventories.set_position("Bow", pick, None));
+        assert!(realm.inventories.set_position("Bow", axe, Some(retro_protocol::inventory::slot::WEAPON)));
+        assert!(!realm.handle(&mut s, "GA500200;6").messages.is_empty());
+
+        let mut again = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut again, &format!("AT{ticket}"));
+        realm.handle(&mut again, "AS1");
+        realm.handle(&mut again, "GC1");
+        let entered = realm.handle(&mut again, "GI").messages;
+        assert!(entered.contains(&tree_frame(2)), "the locked tree comes in the map content");
     }
 }

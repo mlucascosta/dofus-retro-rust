@@ -1,6 +1,10 @@
-//! Importer of the server's own data: reads a MySQL dump and writes the lab's data tables (see spec 46, section 6).
+//! Importer of the server's own data: reads a MySQL dump and the game's data scripts, and writes the lab's data tables
+//! (see spec 46, section 6).
 
+pub mod data_dir;
+pub mod experience;
 pub mod gathering;
+pub mod monsters;
 pub mod scripts;
 pub mod spells;
 pub mod sql;

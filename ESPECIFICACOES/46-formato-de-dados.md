@@ -485,11 +485,11 @@ relatório como erro.
 - `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. O `xp` vem da lista de experiência do grau; kamas
   vêm do monstro. Mínimo maior que máximo é erro.
 
-### 6.5 Experiência (volta 4, pendente)
+### 6.5 Experiência (volta 4)
 
 A tabela de experiência do personagem não está no dump: o script de atualização que a removia (`DROP TABLE`) a
-substituiu por uma regra de script. A curva fica no código do servidor, e o importador não a lê hoje. Decisão de
-produto pendente (P-S3): calcular a curva com a regra do jogo, ou exigir a tabela de outra origem.
+substituiu por uma tabela nos dados de script. A volta 4 a lê dali (§6.11, que fecha P-S3). A experiência de ofício
+já sai pela mesma leitura, em `experiencia-oficios.txt` (§8).
 
 ### 6.6 Aplicação das atualizações
 
@@ -510,15 +510,16 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
 |---|---|---|
 | 1 | Leitor SQL genérico com testes sintéticos (§6.2) | feita |
 | 2 | Feitiços: `feiticos*.txt` com `feiticos-classe.txt` vazio (§6.3) | feita; o servidor carrega a saída real |
-| 3 | Monstros e graus, com recompensas (§6.4) | pendente |
-| 4 | Experiência (§6.5) | pendente, depende de P-S3 |
+| 3 | Monstros e graus, com recompensas (§6.4 e §6.10) | feita no imp3; o servidor carrega a saída real, menos o grupo de mapas (P-S4) |
+| 4 | Experiência do personagem (§6.5 e §6.11) | feita no imp3; fecha P-S3 |
+| 5 | Linha de comando com tabelas de script (§6.12) | feita no imp3 |
 
 ### 6.9 Pendências
 
 - **P-S1.** O nível exigido do personagem (índice 18 do texto de nível) não tem campo em §1.1. Decidir se entra em
   `feiticos.txt` como campo novo no fim da linha (§2.2 permite) ou se fica de fora.
 - **P-S2.** Achar a tabela que liga classe a feitiço, para escrever `feiticos-classe.txt`.
-- **P-S3.** Experiência: decidir a origem da curva (ver §6.5).
+- **P-S3 (resolvida).** Experiência: a curva do personagem é lida da tabela literal dos dados de script, sem fórmula (§6.11).
 - **P-S4.** Drops, grupos de mapa e perícias de coleta (§1.1 e §1.3) não estão nesta rodada. Serão voltas próprias.
 - **P-S6.** Níveis com texto de forma desconhecida (campo 16 diferente de `-1`, ou menos de 20 campos) são deixados
   de fora e listados no relatório. No dump de referência do laboratório são 57 níveis, em que os efeitos têm vírgula
@@ -609,3 +610,157 @@ separados por `:`, sem espaço.
 - **P14.** Nomes de objeto que não batem com a lista de perícias (spec 45, §9, pendência 6). O gerador segue a lista do
   objeto e avisa cada caso; a tabela só deve ser usada depois da conferência no jogo.
 - **P15.** Objeto sem tempo de animação (spec 45, §9, pendência 7): o gerador avisa.
+
+## 9. Pesca no formato de coleta (volta 1 do pescador)
+
+**P12 (§8) fechada no formato.** O pescador entra em `coleta-pericias.txt`, na mesma tabela da coleta, com um tipo de
+regra próprio. Assim a pesca não fica num arquivo à parte.
+
+**Campos a mais, opcionais, em `coleta-pericias.txt`.** A pesca tem regras que a linha de 8 campos não guarda (lista de
+itens, lista de varas e o tipo de regra). Em vez de um arquivo novo, a linha ganha três campos no fim. As linhas
+antigas, com 8 campos, continuam valendo: o leitor aceita de 8 a 11 campos.
+
+`skill:job:object:min_level:item:xp:respawn_min:respawn_max[:kind[:items[:rods]]]`
+- `kind`: `fish` (pesca comum: chance de acerto, tempo pela metade no acerto) ou `fish-sure` (pesca que sempre acerta,
+  o pichon). Sem o campo, a linha é de coleta (regra da spec 45 §2 a §3).
+- `items`: lista de ids de item separada por vírgula, sem espaço; é a lista que o jogo sorteia. Sem o campo, ou com o
+  campo vazio, vale o `item` da linha. Na linha de pesca, o campo `item` traz o primeiro da lista.
+- `rods`: lista de ids de vara separada por vírgula. Uma linha de pesca precisa dela. Nas linhas de coleta, sem o campo,
+  a ferramenta vem do ofício (`ferramentas-oficios.txt`).
+- O leitor recusa uma linha `fish` ou `fish-sure` sem `rods`, e um `kind` que não seja um dos três.
+
+**Escrita pelo importador.** O importador escreve os campos novos só nas linhas de pesca. As linhas de coleta saem com
+8 campos, como antes, e os testes da §8 seguem valendo.
+
+**Pendências desta volta**
+- **P16.** Ordem de leitura do dado. Os arquivos de pesca e de coleta usam nomes locais iguais (a lista de perícias e a
+  de varas). A leitura guarda só o último valor de cada nome, então o arquivo da pesca tem que ser o último entre os
+  que definem esses nomes. O importador confere pelo campo do dado e avisa se a pesca não aparecer. Ajustar quando a
+  leitura tiver escopo por arquivo.
+- **P17.** A linha de pesca usa a hora do relógio do servidor (spec 45 §11, pendência 1). Fuso fica para o relógio do jogo.
+- **P18.** A constante de peixe raro do dado não é usada. Não portada (spec 45 §11, pendência 3).
+- **P19.** Distância da vara (spec 45 §11, pendência 4). A linha não traz distância; fica para depois.
+- **P20.** Tabela de peixes por nível: o dado traz a lista de itens, sem nível do peixe. Segue o dado.
+- **P21.** A regra de acerto certo do pichon (perícia 136) está no corpo de uma função de chance, que o leitor da §7 não
+  lê. O importador marca `fish-sure` por esse número, à mão. Se a regra mudar no dado, a marca tem que mudar junto.
+- **P22.** Dois objetos de pesca não têm animação no dado: o objeto 100 (pichon, gráfico 7544) e o objeto 99 (sombra
+  estranha, gráfico 7543). Não há animação registrada para esses gráficos; o importador avisa (como P15). Sem o tempo,
+  a troca não volta sozinha: pendente o que o jogo faz.
+
+**Leitura real (conferida em 27/11).** O importador leu o dado de scripts do jogo, com os arquivos de animação, de
+ofícios e de objetos, e a pesca por último. Saíram 10 linhas de pesca (nove `fish`, uma `fish-sure`), cada uma com a
+lista de itens e de varas do dado; o leitor de coleta do servidor abriu os quatro arquivos sem erro. Os avisos de
+pesca são só os de P22; o objeto 39 segue com o aviso de P15.
+
+## 6.10 Monstros, graus, fichas e recompensas (volta 3 do imp3)
+
+Fonte: a tabela de monstros, lida do dump e das atualizações na ordem de `--dump` (§6.6). Lê estas colunas: `id`,
+`gfxID`, `grades`, `colors`, `stats`, `statsInfos`, `spells`, `pdvs`, `points`, `inits`, `minKamas`, `maxKamas`,
+`exps` e `AI_Type`. Não são lidas `name`, `align`, `capturable`, `type`, `aggroDistance`, `isBoss` e `isArchmonster`
+(P-M2).
+
+**Itens e graus.** Cada lista por grau tem um item por grau, separados por `|`. O item `n` (de 1 a 12) de `grades`
+é `nível@r1;…;r7`; o item `n` de `stats`, `spells`, `pdvs`, `points`, `inits` e `exps` é o resto do grau `n`. Itens
+além do 12º são ignorados.
+
+As regras abaixo são as da referência (leitura por item, com os mesmos valores de reserva), porque o dump real tem
+graus mal formados e o servidor de referência os lê assim:
+- **Grau deixado de fora** (aviso no relatório, sem erro): o item de `grades` tem `@` e está errado, ou não tem `@`
+  e não é vazio (por exemplo `-1`, que é só a marca de grau inexistente e sai sem aviso); o nível não é
+  número inteiro não negativo; há menos de sete resistências (quatro a seis também são deixadas de fora, porque a
+  referência falha nelas); `stats` do item não tem cinco números (o que vem depois do quinto é ignorado); a lista
+  `spells` não tem o item (exceto quando a coluna é vazia, `-1` ou `||||`, caso em que o grau não tem feitiço).
+- **Feitiço fora da tabela de feitiços**: o par `spell@nível` só fica se a tabela de feitiços (§6.3) tem esse feitiço
+  nesse nível. O par que não existe sai do grau com aviso, e os outros ficam. A referência também os deixa de fora, sem
+  aviso, porque o feitiço ou o nível não existe para ela. Par que não lê como dois números sai também, com aviso.
+  Vazio ou `-1` é sem feitiço. Como a tabela de feitiços deixa de fora os níveis de P-S6, um par desses sai aqui
+  também (P-M6).
+- **Valor de reserva** (aviso no relatório): `pdvs` não lê, então vida e iniciativa valem `1`; a iniciativa só é
+  lida quando a vida é lida. `points` não lê, então PA e PM valem `3` e a experiência vale `10`; a experiência só é
+  lida quando PA e PM são lidos, e ela vale `10` quando não lê.
+- **Erro** (impede a escrita dos três arquivos de monstro, §6.7): `id` ou `gfxID` que não é número; `id` repetido;
+  `AI_Type` fora de 0 a 255; cor que não é hexadecimal nem `-1`; mínimo de kamas maior que o máximo; `statsInfos` com
+  menos de quatro números (quatro valores são lidos, o que vier depois é ignorado).
+
+**Numeração.** O grau que sai no arquivo é contado a partir de 1 entre os graus escritos, sem buraco: um grau deixado
+de fora não ocupa número, e o seguinte pega o número dele. Isso é a regra da referência. Assim o grau de saída não é
+necessariamente o item de origem.
+
+**Saídas** (uma linha por grau escrito):
+- `monstros.txt`: `monstro:grau:gfxID:tamanho:cor1:cor2:cor3:nível:ia`. Tamanho é `90 + 5 × grau`, com o grau de
+  saída. `ia` é `AI_Type` do monstro.
+- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1,…,r7:spells:c1,…,c5:i1,…,i4`. `spells` sai
+  como `spell@nível,…`. Os números `i1..i4` vêm de `statsInfos`: dano, dano percentual, cura, invocação.
+- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. Kamas vêm do monstro.
+
+Os três arquivos saem juntos ou não saem. Um monstro sem grau escrito não entra em nenhum deles.
+
+**Pendências desta volta**
+- **P-M1.** O servidor ainda exige `grupos-mapas.txt` ao carregar `monstros.txt`. Ele não é escrito nesta rodada (P-S4).
+  O teste de carga lê os três arquivos de monstro com os leitores de partes, sem esse arquivo, e diz isso.
+- **P-M2.** Campos de captura, de chefe, de arquimonstro e o tipo do monstro (`type`) não são escritos.
+- **P-M6.** Pares de feitiço de monstro que apontam para níveis de feitiço deixados de fora pela §6.3 (P-S6) também saem
+  por falta de feitiço; quando P-S6 for resolvida, esses pares voltam sem mudança de código.
+- **P-M4.** A referência troca a sabedoria do monstro pelo sexto valor de resistência vezes três, quando há sete
+  resistências. O importador escreve `c1..c5` e `r1..r7` como estão; a regra fica para a volta do servidor que aplica
+  os atributos de monstro.
+- **P-M5.** A referência tem uma forma curta de resistência (uma, duas ou três entradas, com vírgulas e com efeitos
+  próprios). A forma de sete valores da §6.10 não a representa; os graus que a usam são deixados de fora. Confirmar
+  com o dono do dado o que esses graus são.
+
+## 6.11 Experiência do personagem (volta 4 do imp3)
+
+Fonte: a tabela `PlayerLevelExp` dos dados de script, que é uma lista literal de valores. Essa é a origem da curva
+(P-S3, fechada): o importador lê os valores e não calcula fórmula alguma.
+
+Regras:
+- o item `n` da lista é a experiência total que o nível `n` exige. O nível 1 vale o primeiro item (zero). A
+  convenção é a mesma de `experiencia.txt` (§1.1);
+- a lista tem de ter o mesmo tamanho que `MaxPlayerLevel` (200 no jogo); qualquer outro tamanho é erro;
+- cada valor é inteiro, sem sinal de menos, e nunca cai em relação ao anterior; a queda é erro;
+- sem a tabela, ou com ela sem ser lista, é erro.
+
+Saída: `experiencia.txt`, uma linha `nível:xp` por nível, de 1 até o máximo. Ela é escrita só se todas as regras
+passarem.
+
+## 6.12 Linha de comando com as tabelas de script (volta 5 do imp3)
+
+**Entrada nova: `--scripts PASTA`.** A pasta é a de scripts da cópia do jogo, com o arquivo de inicialização dos dados
+na raiz. O importador lê esse arquivo e segue a ordem dele:
+- cada carga de um arquivo (`requireReload`) lê esse arquivo;
+- cada carga de pasta (`loadPack`) lê todos os arquivos `.lua` da pasta, por ordem de nome (P-I1);
+- as chamadas do arquivo de inicialização são dados, não são executadas (§7).
+
+**Tabelas.** `--only` aceita `spells`, `monsters`, `experience` e `gathering`. Sem `--only`, escreve todas as que têm
+entrada: `--dump` dá `spells` e `monsters`; `--scripts` dá `experience` e `gathering`. Pedir uma tabela sem a entrada
+dela é erro de uso.
+
+- `experience`: `experiencia.txt` (§6.11).
+- `gathering`: `coleta-pericias.txt`, `ferramentas-oficios.txt`, `animacoes-coleta.txt` e `experiencia-oficios.txt`
+  (§8). A experiência de ofício é a tabela `JobLevelExp` do mesmo leitor.
+
+**Erros.** Cada tabela é escrita ou recusada por conta própria. Uma tabela com erro não grava nenhum dos arquivos dela,
+mas as outras continuam. Se alguma tabela teve erro, o comando sai com código `1`.
+
+**Pendências desta volta**
+- **P-I1.** A ordem dos arquivos de uma pasta carregada inteira (`loadPack`) é a de nome. Confirmar com o jogo; a
+  ordem de `requireReload` é a do arquivo de inicialização.
+- **P-I2.** O comando não aceita escolher a origem da experiência: a tabela de script é a única. Se outra origem for
+  preciso, nova volta.
+
+## 6.13 Relatório das voltas do imp3
+
+Feito com o dump real do laboratório (raiz e as atualizações 05 a 09), fora do repositório:
+
+- **Monstros (§6.10).** 1349 monstros e 6825 graus escritos. Sem erro. Avisos (129): 89 pares de feitiço que a tabela de
+  feitiços não tem (18 feitiços distintos, quase todos sem o nível pedido); 22 graus sem item de atributos; 11 sem item
+  de feitiços; 4 com iniciativa de reserva (monstros 242 a 245, lista de iniciativa com cinco valores); 3 na forma curta
+  de resistência (P-M5).
+- **Atualizações (§6.6).** A saída do dump sozinho e a do dump mais as atualizações são idênticas nos três arquivos de
+  monstro. As atualizações de monstro do dump real não mudam a saída.
+- **Experiência (§6.11).** 200 níveis, de 0 a 7407232000, sem queda.
+- **Ofícios (§8).** 42 linhas de perícia, 4 ferramentas, 39 animações, 100 níveis de ofício. Avisos do próprio dado:
+  perícias repetidas, objetos sem animação e objetos que a lista nomeia de outro jeito; ficam para a conferência de §8.
+- **Linha de comando (§6.12).** Um comando escreve as cinco tabelas, com saída 0.
+- **Carga no servidor.** O teste de carga (`DOFUS_RETRO_SERVER_DATA_DUMP`) lê feitiços, níveis e monstros com os leitores do
+  servidor. Os monstros são lidos sem `grupos-mapas.txt` (P-M1), por isso a parte de grupos fica de fora do teste.

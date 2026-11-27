@@ -28,7 +28,21 @@ struct Gather {
     xp: i64,
     respawn_min: i64,
     respawn_max: i64,
+    /// Set only for a fishing skill: its kind, its list of items and its rods (spec 46 §9).
+    fishing: Option<Fishing>,
 }
+
+/// The fields a fishing row adds (spec 46 §9): `fish` or `fish-sure`, the items it draws from, and the rods it accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fishing {
+    kind: &'static str,
+    items: Vec<i64>,
+    rods: Vec<i64>,
+}
+
+/// The fishing skill that always works. The game's chance rule is a function the reader skips, so this one is marked
+/// here, by its skill number, as the rule says (spec 46 §9, P21).
+const SURE_FISHING_SKILL: i64 = 136;
 
 /// Renders the four tables from a script that has the data files loaded.
 pub fn render(script: &Script) -> Result<Tables, String> {
@@ -97,6 +111,13 @@ pub fn render(script: &Script) -> Result<Tables, String> {
         }
     }
 
+    // Fishing skills of the fisher's own list. They use the same rows and the same objects as the gathering ones.
+    for (skill, gather) in read_fishing(script, &mut warnings) {
+        if gathers.insert(skill, gather).is_some() {
+            warnings.push(format!("perícia {skill} de pesca também é de coleta; vale a pesca"));
+        }
+    }
+
     // Skill rows: one per (skill, resource object) pair the object's own list gives.
     let mut skill_rows = String::new();
     let mut used_objects: BTreeSet<i64> = BTreeSet::new();
@@ -118,10 +139,16 @@ pub fn render(script: &Script) -> Result<Tables, String> {
         }
         for object in objects {
             used_objects.insert(object);
-            skill_rows.push_str(&format!(
-                "{skill}:{}:{object}:{}:{}:{}:{}:{}\n",
+            let base = format!(
+                "{skill}:{}:{object}:{}:{}:{}:{}:{}",
                 gather.job, gather.min_level, gather.item, gather.xp, gather.respawn_min, gather.respawn_max
-            ));
+            );
+            match &gather.fishing {
+                None => skill_rows.push_str(&format!("{base}\n")),
+                Some(f) => {
+                    skill_rows.push_str(&format!("{base}:{}:{}:{}\n", f.kind, csv(&f.items), csv(&f.rods)));
+                }
+            }
         }
     }
 
@@ -203,8 +230,98 @@ fn read_gather(job: i64, entry: &Table) -> Result<(i64, Gather), String> {
             xp: int("xp")?,
             respawn_min: min,
             respawn_max: max,
+            fishing: None,
         },
     ))
+}
+
+/// The fishing skills of the fisher's list, read from its file's top-level locals. The fisher's file must be the last
+/// one that defines `gatherSkills` and `toolIDs` (spec 46 §9, P16): otherwise the locals are another job's, and the
+/// rows that carry `fishes` are missing, which is a warning.
+fn read_fishing(script: &Script, warnings: &mut Vec<String>) -> Vec<(i64, Gather)> {
+    let Some(list) = script.local("gatherSkills").and_then(Value::as_table) else {
+        warnings.push("pesca: falta a lista gatherSkills do arquivo da pesca (ver spec 46 P16)".into());
+        return Vec::new();
+    };
+    let fishing_entries: Vec<&Table> = list
+        .positional()
+        .into_iter()
+        .filter_map(Value::as_table)
+        .filter(|entry| entry.get("fishes").is_some())
+        .collect();
+    if fishing_entries.is_empty() {
+        warnings.push("pesca: gatherSkills não traz perícias de pesca (ler o arquivo da pesca por último)".into());
+        return Vec::new();
+    }
+    let Some(job) = script.global("FishermanJob").and_then(Value::as_int) else {
+        warnings.push("pesca: falta FishermanJob (ler o arquivo de ofícios antes)".into());
+        return Vec::new();
+    };
+    let default_rods = script.local("toolIDs").and_then(Value::as_table).map(|t| int_values(t.positional()));
+    let mut out = Vec::new();
+    for entry in fishing_entries {
+        match read_fish_skill(job, entry, default_rods.as_deref()) {
+            Ok(row) => out.push(row),
+            Err(message) => warnings.push(format!("pesca: {message}")),
+        }
+    }
+    out
+}
+
+fn read_fish_skill(job: i64, entry: &Table, default_rods: Option<&[i64]>) -> Result<(i64, Gather), String> {
+    let named_object = entry.get("obj").and_then(Value::as_call).and_then(|c| c.args.first()).and_then(Value::as_int);
+    let int = |key: &str| -> Result<i64, String> {
+        entry.get(key).and_then(Value::as_int).ok_or_else(|| format!("perícia de pesca sem {key} numérico"))
+    };
+    let skill = int("id")?;
+    let respawn = entry
+        .get("respawn")
+        .and_then(Value::as_table)
+        .ok_or_else(|| format!("perícia {skill} sem reaparecimento"))?
+        .positional();
+    let (Some(min), Some(max)) = (respawn.first().and_then(|v| v.as_int()), respawn.get(1).and_then(|v| v.as_int()))
+    else {
+        return Err(format!("perícia {skill}: reaparecimento sem dois números"));
+    };
+    let raw = entry.get("fishes").and_then(Value::as_table).map(Table::positional).unwrap_or_default();
+    let items = int_values(raw.clone());
+    if items.len() != raw.len() {
+        return Err(format!("perícia {skill}: lista de peixes com valor que não é número"));
+    }
+    let Some(&first) = items.first() else {
+        return Err(format!("perícia {skill} sem peixes"));
+    };
+    let rods = match entry.get("toolID") {
+        Some(v) => vec![v.as_int().ok_or_else(|| format!("perícia {skill}: vara que não é número"))?],
+        None => default_rods.map(<[i64]>::to_vec).unwrap_or_default(),
+    };
+    if rods.is_empty() {
+        return Err(format!("perícia {skill} sem vara (sem toolID e sem toolIDs)"));
+    }
+    let kind = if skill == SURE_FISHING_SKILL { "fish-sure" } else { "fish" };
+    Ok((
+        skill,
+        Gather {
+            named_object,
+            job,
+            min_level: int("minLvl")?,
+            item: first,
+            xp: int("xp")?,
+            respawn_min: min,
+            respawn_max: max,
+            fishing: Some(Fishing { kind, items, rods }),
+        },
+    ))
+}
+
+/// The integer values of a list, leaving out the ones that are not whole numbers.
+fn int_values(values: Vec<&Value>) -> Vec<i64> {
+    values.into_iter().filter_map(Value::as_int).collect()
+}
+
+/// A list of numbers as the text files write it: separated by commas, with no spaces.
+fn csv(values: &[i64]) -> String {
+    values.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// The duration of one state of an animation table (`duration`), when the state has one.
@@ -396,5 +513,83 @@ JobLevelExp = { 0, 50, 140 }
         let t = render(&s).expect("renders");
         assert!(t.warnings.iter().any(|w| w.contains("objeto 1 definido duas vezes")), "{:?}", t.warnings);
         assert!(!t.skills.contains(":77:") && t.skills.contains("6:2:1:"), "{}", t.skills);
+    }
+
+    /// Two fishing objects: a snapper (skill 136) and a small fish (skill 124). Invented numbers only.
+    const FISHING_OBJECTS: &str = "
+Objects.Snapper = RegisterIODef(100, ResourceObjectType, {136})
+Objects.SmallFish = RegisterIODef(75, ResourceObjectType, {124})
+";
+
+    /// The fisher's list, with its own rods list. It is run after the other jobs, so its locals are the ones read.
+    const FISHER: &str = "
+FishermanJob = 36
+local toolIDs = {596, 1860}
+local gatherSkills = {
+    {id=136, obj=Objects.Snapper,   xp=5,  minLvl=0, respawn={6000, 10000}, fishes={2187}, toolID = 2188 },
+    {id=124, obj=Objects.SmallFish, xp=10, minLvl=0, respawn={6000, 10000}, fishes={1782, 1844, 603} },
+}
+";
+
+    /// A fisher's list without a rods list and without the rod of the first skill: the second skill has no rod.
+    const FISHER_NO_RODS: &str = "
+FishermanJob = 36
+local gatherSkills = {
+    {id=136, obj=Objects.Snapper,   xp=5,  minLvl=0, respawn={6000, 10000}, fishes={2187}, toolID = 2188 },
+    {id=124, obj=Objects.SmallFish, xp=10, minLvl=0, respawn={6000, 10000}, fishes={1782} },
+}
+";
+
+    #[test]
+    fn fishing_rows_follow_the_object_lists_and_carry_their_items_and_rods() {
+        let t = render(&script(&[FISHING_OBJECTS, FISHER])).expect("renders");
+        assert!(t.skills.contains("124:36:75:0:1782:10:6000:10000:fish:1782,1844,603:596,1860\n"), "{}", t.skills);
+        // The snapper always works, and its only rod is its own.
+        assert!(t.skills.contains("136:36:100:0:2187:5:6000:10000:fish-sure:2187:2188\n"), "{}", t.skills);
+        // Gathering rows keep their eight fields.
+        assert!(t.skills.contains("6:2:1:0:303:10:6000:10000\n"), "{}", t.skills);
+        assert!(!t.warnings.iter().any(|w| w.starts_with("pesca")), "{:?}", t.warnings);
+    }
+
+    #[test]
+    fn the_fishing_rows_are_read_back_by_the_game_table_reader() {
+        let t = render(&script(&[FISHING_OBJECTS, FISHER])).expect("renders");
+        let table = game_server::jobs::GatherTable::parse(&t.skills, "", "", "").expect("the rows read");
+        let fish = table.skill(124, 75).expect("the small fish row");
+        assert_eq!(fish.kind, game_server::jobs::SkillKind::Fish);
+        assert_eq!(fish.items, vec![1782, 1844, 603]);
+        assert_eq!(fish.rods, vec![596, 1860]);
+        let sure = table.skill(136, 100).expect("the snapper row");
+        assert_eq!(sure.kind, game_server::jobs::SkillKind::FishSure);
+        assert_eq!(sure.rods, vec![2188]);
+        assert!(table.skill(6, 1).expect("the gathering row").rods.is_empty());
+    }
+
+    #[test]
+    fn a_fishing_skill_without_any_rod_is_left_out_with_a_warning() {
+        let t = render(&script(&[FISHING_OBJECTS, FISHER_NO_RODS])).expect("renders");
+        assert!(
+            t.warnings.iter().any(|w| w == "pesca: perícia 124 sem vara (sem toolID e sem toolIDs)"),
+            "{:?}",
+            t.warnings
+        );
+        assert!(!t.skills.contains("124:36:"), "{}", t.skills);
+        assert!(t.skills.contains("136:36:100:0:2187:5:6000:10000:fish-sure:2187:2188\n"), "{}", t.skills);
+    }
+
+    #[test]
+    fn a_fisher_list_that_is_not_the_last_one_read_gives_no_fishing_rows_and_a_warning() {
+        // The gathering list runs after the fisher's file, so its locals replace the fisher's.
+        let t = render(&script(&[FISHING_OBJECTS, FISHER, GATHER])).expect("renders");
+        assert!(t.warnings.iter().any(|w| w.contains("gatherSkills não traz perícias de pesca")), "{:?}", t.warnings);
+        assert!(!t.skills.contains(":fish"), "{}", t.skills);
+    }
+
+    #[test]
+    fn a_fisher_file_without_the_job_id_gives_no_fishing_rows_and_a_warning() {
+        let without_job = FISHER_NO_RODS.replace("FishermanJob = 36", "");
+        let t = render(&script(&[FISHING_OBJECTS, without_job.as_str()])).expect("renders");
+        assert!(t.warnings.iter().any(|w| w.contains("falta FishermanJob")), "{:?}", t.warnings);
+        assert!(!t.skills.contains(":fish"), "{}", t.skills);
     }
 }

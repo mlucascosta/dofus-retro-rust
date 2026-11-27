@@ -207,3 +207,164 @@ nível); a regra de ferramenta com `none`.
   itens 5 e 6 acima.
 - Pescador (spec 46 §8, P12).
 - As pendências da spec 45 §9 (nomes de objeto, animação ausente, alquimista).
+
+## 11. Pesca (volta 1 do pescador): regras puras
+
+**Por que é outra regra.** O pescador (ofício 36) não segue a coleta comum das §2 e §3. Cada perícia de pesca tem
+tempo base, sorte, escolha de item e ferramenta próprios. A coleta comum continua igual.
+
+**O que o jogo faz (nossas palavras).**
+- **Tempo base**: 16 segundos, menos 100 ms por nível acima do mínimo da perícia. (A coleta comum usa 12 s.)
+- **Sorte**: no início da ação o jogo sorteia se a pesca dá certo. A chance, em porcentagem:
+  - 100% na perícia do pichon (a única que não erra);
+  - 40% quando o ofício está abaixo do nível 30;
+  - 100% em certas horas do relógio do servidor: das 23h às 2h59, das 6h às 8h59 e das 18h às 20h59;
+  - 66,6% no resto.
+- **Tempo com acerto**: o tempo cai pela metade. Sem acerto, o tempo fica cheio e vai de 6 s a 16 s; com acerto, vai de
+  3 s a 8 s.
+- **Falha**: a ação dura o tempo cheio e termina sem item e sem XP.
+- **Acerto, item**: o jogo escolhe ao acaso, com a mesma chance para cada item, entre a lista de itens da perícia.
+- **Acerto, quantidade**: a mesma da coleta comum (§3): de 1 a `2 + diferença / 5`, com o nível do fim da ação.
+- **Acerto, XP**: fixo por perícia.
+- **Ferramenta**: a vara. As perícias de pesca usam a lista de varas do jogo; a perícia do pichon aceita só uma vara.
+  Sem vara, a ação não passa (como na §2, passo 4).
+- **Nível**: o ofício precisa estar aprendido e chegar ao mínimo da perícia (§7).
+- **Reaparecimento**: 6 a 10 s, como na §3.
+- **Sorteio**: a sorte é sorteada no início da ação e o item e a quantidade no fim, com as sementes de quem chama.
+
+**Pesquisa em fontes da comunidade.** O guia de pescador consultado descreve a tabela de peixes por nível (goujon no
+nível 1, truta no 20, enguia no 100, poisskaille no 200), com raros que caem em 0,5% dos recursos protegidos. Diverge do
+dado do jogo em três pontos, e vale o dado do jogo: (a) o guia diz que pescar não pede ferramenta, e o dado pede vara;
+(b) os níveis dos peixes são outros; (c) o guia não descreve a chance de acerto nem as horas, e por isso essas regras
+vêm só do dado do jogo. O guia não descreve o tempo com acerto.
+
+**Pendências desta volta** (não confirmadas no jogo; ficam de fora ou seguem o dado com aviso):
+1. **Hora do servidor**: o dado lê o relógio do computador onde o servidor roda, no fuso desse computador. Não sabemos
+   qual fuso o jogo oficial usava. A regra recebe a hora de quem chama; o fuso fica para a volta do relógio do jogo.
+2. **Chance de 40% e de 66,6%**: o dado traz um aviso de "achar a chance oficial". Os valores saem como estão.
+3. **Peixe raro (0,5% na comunidade)**: o dado declara a constante, mas não a usa. Não portado.
+4. **Distância da vara**: um caminho antigo do jogo confere se o pescador está a até uma certa distância da célula, pelo
+   tipo da vara. A §2 dizia que não há checagem de distância; o caminho que traz as perícias de pesca não confere. Não
+   portado: a distância fica para depois de confirmar qual caminho vale.
+5. **Tabela de peixes por nível**: o dado e o guia não batem (ver acima). Vale o dado.
+6. **Mensagem de falha**: pendente (igual à §2, passo 4).
+7. **Ordem de leitura do dado**: a tabela de pesca usa nomes locais que outros ofícios também usam. O importador
+   (spec 46 §9) só lê a pesca se o arquivo dela vier por último entre os que definem os mesmos nomes; ver spec 46 P16.
+## 12. Volta 4 (g1): estado do objeto por célula, temporizador e `GA500` no servidor
+
+Estado em 27/11/2026. Esta volta liga a coleta no servidor: o objeto de cada célula tem um estado, um temporizador
+do mapa troca esse estado sozinho e manda `GDF` a quem está no mapa, e `GA500` roda do início ao fim (item, XP,
+reaparecimento). Regras do jogo, em palavras nossas; onde o jogo não está claro, fica na lista de pendências (§12.8).
+
+### 12.1 Partes
+
+- `timers.rs`: fila de eventos por instante, em milissegundos. Recebe o instante de quem chama (relógio do
+  servidor ou relógio falso dos testes). Sai em ordem de instante e, em empate, na ordem de entrada.
+- `objects.rs`: estado de cada célula interativa de cada mapa (a fase, o gráfico, e os tempos da animação do gráfico).
+  Não sabe de pacotes: devolve os eventos que pediu.
+- `gather.rs`: as checagens de `GA500`, a recompensa, a XP por ofício (tabela de `GatherTable`), a fila e a troca de fases
+  com os pacotes. Usa `jobs.rs` só pelas funções de regra (`meets_level`, `gather_time_ms`, `gather_quantity`,
+  `respawn_ms`, `tool_matches`).
+- `session.rs`: `GA500` chama `gather.rs`; o mapa, ao ser pedido (`GI`), manda o `GDF` das células fora de pronto.
+- `net.rs`: uma tarefa de 1 em 1 segundo chama o disparo da fila com o relógio do servidor (como faz com os grupos).
+- `main.rs`: a opção `--gather DIR` carrega as quatro tabelas da coleta (fora do repositório, §9). Sem a opção, as
+  tabelas ficam vazias e `GA500` não acha nenhuma perícia: nenhuma coleta acontece.
+
+### 12.2 Máquina de estados do objeto
+
+Fases, com o número do quadro do `GDF` (`retro-protocol`, `object_state`):
+
+| Fase | Quadro | Quando |
+|---|---|---|
+| pronto (`READY`) | 1 | estado inicial de toda célula interativa |
+| bloqueado (`LOCKED`) | 2 | o início da coleta foi aceito |
+| em uso (`IN_USE`) | 3 | a coleta terminou e deu a recompensa |
+| não pronto (`NOT_READY`) | 4 | o tempo `in_use` do gráfico passou (sozinho) |
+| reaparecendo (`READYING`) | 5 | o reaparecimento sorteado passou, e a célula ainda está não pronta |
+
+Transições (todas sozinhas, sem pedido do cliente, exceto a primeira):
+
+1. pronto -> bloqueado: `GA500` aceito (§12.4).
+2. bloqueado -> em uso: fim da duração da coleta; a recompensa sai antes da troca (§12.5).
+3. em uso -> não pronto: `in_use_ms` do gráfico depois da recompensa.
+4. não pronto -> reaparecendo: o reaparecimento sorteado (6000 a 10000 ms) contado da recompensa. Só troca se a
+   célula ainda estiver não pronta; se não estiver, nada acontece.
+5. reaparecendo -> pronto: `readying_ms` do gráfico depois da troca para reaparecendo.
+
+Cada troca manda `GDF` a todos do mapa. O tempo de cada quadro vem da linha de animação do gráfico
+(`animacoes-coleta.txt`, §9). Sem essa linha o gráfico não tem tempo e a célula não coleta (§12.4, item 2).
+
+### 12.3 Temporizador
+
+- A fila é uma só no servidor e cada evento leva o mapa e a célula. Assim o tempo fica por mapa sem uma fila por mapa.
+- Eventos: `Frame` (troca de quadro do objeto), `Harvest` (fim da duração, com a recompensa) e `Respawn` (fim do
+  reaparecimento sorteado).
+- O disparo acontece em instantes de 1 segundo no servidor, como o reaparecimento dos grupos: um evento pode atrasar
+  até 1 segundo. O jogo usa relógio de milissegundos; a precisão fica na pendência §12.8.
+- Os testes usam um relógio falso: o instante é passado a cada chamada, então o resultado é o mesmo a cada execução.
+
+### 12.4 `GA500` aceito (ordem dos pacotes)
+
+Quando o cliente manda `GA500<célula>;<perícia>`, o servidor só aceita se tudo abaixo vale. Qualquer falha: nenhum
+pacote (pendência §6, recusa).
+
+1. O personagem tem lugar (mapa e célula) e não está em luta.
+2. A célula tem objeto interativo cujo gráfico tem linha de animação, e o objeto dessa linha tem a perícia na tabela
+   `coleta-pericias.txt` (par perícia, objeto).
+3. O ofício é conhecido (nível maior que zero) e o nível atinge o mínimo da perícia (`meets_level`).
+4. A ferramenta confere com o ofício (`tool_matches`; ofício sem checagem não pede ferramenta).
+5. A célula está pronta. Se não, nenhum pacote (o jogo registra "OBJECT NOT READY" e sai).
+
+Aceito: a duração sai da regra de §3 com o nível do início (`gather_time_ms`). Então, nesta ordem:
+
+1. A célula vai para bloqueado e o servidor manda `GDF|<célula>;2` a todos do mapa, o ator incluso.
+2. O servidor manda `GA0;501;<ator>;<célula>,<duração>` a todos do mapa, o ator incluso.
+3. Agenda o `Harvest` para depois da duração.
+
+O `GKK` que o cliente manda depois do `GA501` não tem efeito nesta volta (o jogo também não faz nada nele, §6).
+
+### 12.5 Fim da duração (recompensa, nesta ordem)
+
+1. A quantidade sai da regra de §3 com o nível do fim da ação (`gather_quantity`), e o item vai para a bolsa do
+   personagem (`Inventories::add`). `IQ<ator>|<quantidade>` vai a todos do mapa.
+2. Se a perícia dá XP, ela soma ao ofício. `JX` vai ao personagem sempre que a XP é maior que zero; se o nível subiu,
+   `JN<ofício>|<nível>` também.
+3. A célula vai para em uso: `GDF|<célula>;3` a todos do mapa.
+4. Agenda `Frame` para não pronto, depois de `in_use_ms`; e agenda `Respawn`, depois de `respawn_ms` sorteado.
+
+Sobre a XP do ofício: o nível sobe enquanto a XP for maior ou igual ao limiar do nível seguinte da tabela
+`experiencia-oficios.txt` (§9), e para no fim da tabela. O limiar do nível atual é a base da barra em `JX`; no último
+nível o teto é o próprio limiar.
+
+### 12.6 Reaparecimento
+
+- `Respawn` disparado: se a célula não estiver em não pronto, nada. Se estiver, vai para reaparecendo (`GDF|<célula>;5`)
+  e agenda o `Frame` para pronto depois de `readying_ms`.
+- `Frame` para pronto: `GDF|<célula>;1` a todos do mapa.
+
+### 12.7 Mapa que o personagem entra
+
+Quando o personagem recebe o conteúdo do mapa, o servidor manda `GDF` com as células que não estão prontas (como o
+jogo faz para quem entra num mapa com objetos fora do estado inicial). As células prontas não entram no pacote.
+
+### 12.8 Pendências desta volta
+
+- **Interrupção e saída do mapa**: `GKE` e a troca de mapa no meio da coleta não são tratados. A recompensa sai mesmo
+  assim, e o pacote só chega a quem estiver no mapa.
+- **Inventário cheio**: o jogo não dá a recompensa quando não há peso livre (dado de comunidade, não confirmado no
+  jogo oficial). Não tratado aqui; hoje a recompensa entra sem checagem.
+- **Pacote do item novo**: o servidor só põe o item na bolsa. O pacote que o cliente usa para mostrar o objeto novo
+  (`OAKO` ou outro, §6) não é mandado.
+- **Subida de nível**: `JS`, `STATS`, `Ow` e `JO` (§2, passo 10) não são mandados; o servidor não tem as habilidades
+  do ofício nem o estado de estatísticas de ofício.
+- **Bandeira interativa**: o `GDF` sai como `célula;quadro`, sem a bandeira do quadro. A tabela de animações não traz
+  a bandeira de cada quadro. Confirmar no jogo se o cliente precisa dela.
+- **Aprender o ofício**: não existe no servidor. Os testes põem o ofício direto na tabela de ofícios do personagem.
+- **Estado fora da memória**: o estado das células e a fila vivem na memória. Reiniciar o servidor volta todas as
+  células a pronto. O jogo não se pronunciou sobre isso.
+- **Precisão do disparo**: 1 segundo (§12.3).
+- **Comunidade**: fontes de comunidade dizem que a coleta leva 3 segundos e que a ferramenta não é exigida no
+  lenhador, e não falam de esgotamento ou reaparecimento. Seguimos a tabela, como em §9. A divergência continua
+  pendente de confirmação no jogo oficial.
+- **Gráfico sem linha de animação** (§9, item 7): recusado, sem pacote, como o jogo faz (sem animação não há estado
+  para trocar).

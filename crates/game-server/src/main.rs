@@ -11,6 +11,8 @@
 //! `--monsters` gives the monster groups of the maps (outside the repository, a directory with `monstros.txt` and
 //! `grupos-mapas.txt`, see `monsters`): one group per map of the pack that has candidates.
 //! `--start` is the place of a character whose line has none.
+//! `--gather` gives the gathering tables (outside the repository, a directory with the four texts of spec 46 §8; see
+//! `jobs::GatherTable`).
 //! `--items` gives the item models (outside the repository, see `items`; the generator writes `itens.txt`). The objects
 //! the characters carry are read from `inventarios.txt`, next to the characters file (see `inventories`).
 //! `--give CHARACTER:MODEL:QUANTITY` (repeatable) puts an object in the bag of a character when the server starts,
@@ -36,6 +38,7 @@ struct Args {
     monsters: Option<PathBuf>,
     start: (u32, i32),
     items: Option<PathBuf>,
+    gather: Option<PathBuf>,
     gives: Vec<String>,
 }
 
@@ -53,6 +56,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         monsters: None,
         start: game_server::DEFAULT_START,
         items: None,
+        gather: None,
         gives: Vec::new(),
     };
     let mut has_characters = false;
@@ -74,6 +78,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
             "--items" => args.items = Some(value()?.into()),
+            "--gather" => args.gather = Some(value()?.into()),
             "--give" => args.gives.push(value()?),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -184,6 +189,13 @@ fn main() {
     println!("game-server: {} item models, {} objects in the inventory file", items.len(), inventories.len());
     shared.items = items;
     shared.inventories = Mutex::new(inventories);
+    shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
+        Ok(table) => table,
+        Err(e) => {
+            eprintln!("game-server: --gather: {e}");
+            std::process::exit(1);
+        }
+    };
     game_server::serve(listener, Arc::new(shared));
 }
 

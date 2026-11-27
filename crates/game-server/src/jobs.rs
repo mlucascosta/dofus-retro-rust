@@ -14,6 +14,16 @@ pub const GATHER_STEP_MS: u64 = 100;
 pub const RESPAWN_MIN_MS: u64 = 6_000;
 /// Longest respawn of a gathered resource, counted from the reward.
 pub const RESPAWN_MAX_MS: u64 = 10_000;
+/// Fishing time when the character is at the minimum of the skill: 16 seconds (gathering takes 12).
+pub const FISH_BASE_MS: u64 = 16_000;
+
+/// What a skill does when it is used: a common gathering, a fishing skill that can fail, or a fishing skill that always works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillKind {
+    Gather,
+    Fish,
+    FishSure,
+}
 
 /// Whether a character can use a skill that needs `min_level`. A job the character does not know (level 0) is refused,
 /// even when the skill needs nothing: the game refuses it before it checks the level.
@@ -44,7 +54,96 @@ pub fn gather_quantity(job_level: u32, min_level: u32, seed: u64) -> Option<i64>
 /// Milliseconds until a gathered resource is back: a whole number from [`RESPAWN_MIN_MS`] to [`RESPAWN_MAX_MS`], both
 /// ends included, drawn with `seed`.
 pub fn respawn_ms(seed: u64) -> u64 {
-    between(RESPAWN_MIN_MS as i64, RESPAWN_MAX_MS as i64, seed) as u64
+    respawn_in(RESPAWN_MIN_MS, RESPAWN_MAX_MS, seed)
+}
+
+/// Milliseconds until a resource is back when its skill gives its own range: a whole number from `min` to `max`, both
+/// ends included, drawn with `seed` (the table gives the range of each skill, spec 45 §9).
+pub fn respawn_in(min: u64, max: u64, seed: u64) -> u64 {
+    between(min as i64, max as i64, seed) as u64
+}
+
+/// The chance, in percent, that a fishing attempt works. Gathering has no such roll, so it has no chance (`None`).
+/// `hour` is the hour of the day on the server clock, from 0 to 23. The game checks the level first, then the hour.
+pub fn fish_chance(kind: SkillKind, job_level: u32, hour: u32) -> Option<f64> {
+    match kind {
+        SkillKind::Gather => None,
+        SkillKind::FishSure => Some(100.0),
+        SkillKind::Fish if job_level < 30 => Some(40.0),
+        SkillKind::Fish if fish_sure_hour(hour) => Some(100.0),
+        SkillKind::Fish => Some(66.6),
+    }
+}
+
+/// The hours in which fishing always works: 23h to 2h59, 6h to 8h59 and 18h to 20h59.
+fn fish_sure_hour(hour: u32) -> bool {
+    !(3..23).contains(&hour) || (6..9).contains(&hour) || (18..21).contains(&hour)
+}
+
+/// Whether a roll with `seed` works for a chance in percent. The roll is a number from 0 up to 100, not included, and
+/// it works when it is not above the chance: a chance of 100 always works.
+pub fn fish_succeeds(chance: f64, seed: u64) -> bool {
+    let fraction = (mix(seed) >> 11) as f64 / (1u64 << 53) as f64;
+    fraction * 100.0 <= chance
+}
+
+/// Milliseconds a fishing takes, or None when the level is not enough. It is the fishing base less 100 ms for each
+/// level above the minimum, and it is cut in half when the attempt works. The base is even, so the half is whole.
+pub fn fish_time_ms(job_level: u32, min_level: u32, success: bool) -> Option<u64> {
+    if !meets_level(job_level, min_level) {
+        return None;
+    }
+    let diff = u64::from(job_level - min_level);
+    let full = FISH_BASE_MS.saturating_sub(GATHER_STEP_MS * diff);
+    Some(if success { full / 2 } else { full })
+}
+
+/// One item of a fishing list, drawn with `seed`: every item has the same chance. None for an empty list.
+pub fn fish_item(items: &[u32], seed: u64) -> Option<u32> {
+    if items.is_empty() {
+        return None;
+    }
+    let index = between(0, items.len() as i64 - 1, seed) as usize;
+    Some(items[index])
+}
+
+/// What a fishing attempt decides when it starts: whether it works (a roll with `seed`) and how long it takes.
+/// None for a gathering skill, or when the level is not enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FishStart {
+    pub success: bool,
+    pub duration_ms: u64,
+}
+
+pub fn fish_start(kind: SkillKind, job_level: u32, min_level: u32, hour: u32, seed: u64) -> Option<FishStart> {
+    let chance = fish_chance(kind, job_level, hour)?;
+    let success = fish_succeeds(chance, seed);
+    Some(FishStart { success, duration_ms: fish_time_ms(job_level, min_level, success)? })
+}
+
+/// What a successful attempt gives when it ends: one item of the list, a quantity, and the experience of the skill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FishCatch {
+    pub item: u32,
+    pub quantity: i64,
+    pub xp: u64,
+}
+
+/// The reward of a fishing attempt. The item is drawn with `seed_item` and the quantity with `seed_quantity`, and the
+/// quantity uses the level at the end of the action. None when the attempt failed, or the skill has no item.
+pub fn fish_catch(
+    skill: &GatherSkill,
+    job_level_at_end: u32,
+    success: bool,
+    seed_item: u64,
+    seed_quantity: u64,
+) -> Option<FishCatch> {
+    if !success {
+        return None;
+    }
+    let item = fish_item(&skill.items, seed_item)?;
+    let quantity = gather_quantity(job_level_at_end, skill.min_level, seed_quantity)?;
+    Some(FishCatch { item, quantity, xp: skill.xp })
 }
 
 /// The tool a gathering needs: a kind of tool (the tool type of the job), or one of a list of item ids.
@@ -68,16 +167,21 @@ fn between(low: i64, high: i64, seed: u64) -> i64 {
     if high <= low {
         return low;
     }
+    let span = (high - low + 1) as u64;
+    low + (mix(seed) % span) as i64
+}
+
+/// The 64-bit finaliser the draws use: the same seed always gives the same value.
+fn mix(seed: u64) -> u64 {
     let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    let span = (high - low + 1) as u64;
-    low + (z % span) as i64
+    z ^ (z >> 31)
 }
 
-/// One gathering skill of one resource object: what a character gets from it (`coleta-pericias.txt`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One gathering skill of one resource object: what a character gets from it (`coleta-pericias.txt`). The last three
+/// fields are the fishing ones; a gathering row has `kind` gather, the item as its only item, and no rods.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatherSkill {
     pub job: u32,
     pub min_level: u32,
@@ -85,6 +189,22 @@ pub struct GatherSkill {
     pub xp: u64,
     pub respawn_min: u64,
     pub respawn_max: u64,
+    pub kind: SkillKind,
+    /// The items a fishing draws from. A gathering row has just `item`.
+    pub items: Vec<u32>,
+    /// The rods a fishing skill accepts. Empty for gathering, which checks the tool of its job.
+    pub rods: Vec<u32>,
+}
+
+impl GatherSkill {
+    /// The tool the skill checks: its own rods when it has a list, otherwise the tool of its job. `None` means no check.
+    pub fn tool_rule(&self, job_tool: Option<&JobTool>) -> Option<ToolRule> {
+        if self.rods.is_empty() {
+            job_tool.and_then(JobTool::rule)
+        } else {
+            Some(ToolRule::Ids(self.rods.clone()))
+        }
+    }
 }
 
 /// How a job checks its tool when gathering (`ferramentas-oficios.txt`): a tool type, or no check at all.
@@ -143,17 +263,44 @@ impl GatherTable {
     pub fn parse(skills: &str, tools: &str, animations: &str, job_xp: &str) -> Result<GatherTable, String> {
         let mut table = GatherTable::default();
         for (number, line) in content_lines(skills) {
-            let [skill, job, object, min_level, item, xp, respawn_min, respawn_max] =
-                fields::<8>(line, "coleta-pericias.txt", number)?;
+            let parts = skill_fields(line, number)?;
+            let [skill, job, object, min_level, item, xp, respawn_min, respawn_max]: [&str; 8] =
+                parts[..8].try_into().map_err(|_| format!("coleta-pericias.txt:{number}: campos a menos"))?;
             let key =
                 (num(skill, "coleta-pericias.txt", number)? as u32, num(object, "coleta-pericias.txt", number)? as u32);
+            let kind = match parts.get(8).copied() {
+                None => SkillKind::Gather,
+                Some("fish") => SkillKind::Fish,
+                Some("fish-sure") => SkillKind::FishSure,
+                Some(other) => {
+                    return Err(format!(
+                        "coleta-pericias.txt:{number}: tipo '{other}' desconhecido (fish ou fish-sure)"
+                    ))
+                }
+            };
+            let item = num(item, "coleta-pericias.txt", number)? as u32;
+            // An empty list field counts as absent, so a fishing row can give the rods and leave the items to its item.
+            let items = match parts.get(9).copied() {
+                None | Some("") => vec![item],
+                Some(list) => id_list(list, "coleta-pericias.txt", number)?,
+            };
+            let rods = match parts.get(10).copied() {
+                None | Some("") => Vec::new(),
+                Some(list) => id_list(list, "coleta-pericias.txt", number)?,
+            };
+            if kind != SkillKind::Gather && rods.is_empty() {
+                return Err(format!("coleta-pericias.txt:{number}: perícia de pesca sem vara"));
+            }
             let gather = GatherSkill {
                 job: num(job, "coleta-pericias.txt", number)? as u32,
                 min_level: num(min_level, "coleta-pericias.txt", number)? as u32,
-                item: num(item, "coleta-pericias.txt", number)? as u32,
+                item,
                 xp: num(xp, "coleta-pericias.txt", number)?,
                 respawn_min: num(respawn_min, "coleta-pericias.txt", number)?,
                 respawn_max: num(respawn_max, "coleta-pericias.txt", number)?,
+                kind,
+                items,
+                rods,
             };
             if gather.respawn_max < gather.respawn_min {
                 return Err(format!("coleta-pericias.txt:{number}: reaparecimento máximo menor que o mínimo"));
@@ -201,8 +348,8 @@ impl GatherTable {
     }
 
     /// The skill of `object` for the gathering skill `skill`, when the object takes it.
-    pub fn skill(&self, skill: u32, object: u32) -> Option<GatherSkill> {
-        self.skills.get(&(skill, object)).copied()
+    pub fn skill(&self, skill: u32, object: u32) -> Option<&GatherSkill> {
+        self.skills.get(&(skill, object))
     }
 
     /// The tool check of `job`, or `None` when the table does not list the job.
@@ -231,6 +378,21 @@ fn content_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 fn fields<'a, const N: usize>(line: &'a str, file: &str, number: usize) -> Result<[&'a str; N], String> {
     let parts: Vec<&str> = line.split(':').collect();
     <[&str; N]>::try_from(parts).map_err(|p| format!("{file}:{number}: esperados {N} campos, vieram {}", p.len()))
+}
+
+/// The fields of a skill row: eight, and up to three more for fishing. Fewer than eight is an error.
+fn skill_fields(line: &str, number: usize) -> Result<Vec<&str>, String> {
+    let parts: Vec<&str> = line.split(':').collect();
+    if (8..=11).contains(&parts.len()) {
+        Ok(parts)
+    } else {
+        Err(format!("coleta-pericias.txt:{number}: esperados de 8 a 11 campos, vieram {}", parts.len()))
+    }
+}
+
+/// A list of item or rod ids separated by commas, with no empty item.
+fn id_list(text: &str, file: &str, number: usize) -> Result<Vec<u32>, String> {
+    text.split(',').map(|id| num(id, file, number).map(|v| v as u32)).collect()
 }
 
 fn num(text: &str, file: &str, number: usize) -> Result<u64, String> {
@@ -321,6 +483,117 @@ mod tests {
         assert!(!tool_matches(&by_id, Some(19), Some(999)));
         assert!(!tool_matches(&by_id, None, None));
     }
+
+    /// A fishing skill with invented numbers: the list of items and the rods are the ones of the test.
+    fn fish_skill(min_level: u32, items: &[u32]) -> GatherSkill {
+        GatherSkill {
+            job: 9,
+            min_level,
+            item: items[0],
+            xp: 35,
+            respawn_min: 6_000,
+            respawn_max: 10_000,
+            kind: SkillKind::Fish,
+            items: items.to_vec(),
+            rods: vec![4_001],
+        }
+    }
+
+    #[test]
+    fn the_fishing_chance_follows_skill_level_and_the_hour() {
+        assert_eq!(fish_chance(SkillKind::Gather, 50, 12), None, "gathering has no roll");
+        assert_eq!(fish_chance(SkillKind::FishSure, 0, 12), Some(100.0));
+        assert_eq!(fish_chance(SkillKind::Fish, 29, 12), Some(40.0));
+        assert_eq!(fish_chance(SkillKind::Fish, 30, 12), Some(66.6));
+        for hour in [23, 0, 1, 2, 6, 7, 8, 18, 19, 20] {
+            assert_eq!(fish_chance(SkillKind::Fish, 30, hour), Some(100.0), "hour {hour}");
+        }
+        for hour in [3, 4, 5, 9, 10, 17, 21, 22] {
+            assert_eq!(fish_chance(SkillKind::Fish, 30, hour), Some(66.6), "hour {hour}");
+        }
+        // The level check comes first: below level 30 the hour does not help.
+        assert_eq!(fish_chance(SkillKind::Fish, 29, 0), Some(40.0));
+    }
+
+    #[test]
+    fn a_roll_with_a_full_chance_always_works_and_a_partial_one_is_near_its_chance() {
+        assert!((0..20_000u64).all(|seed| fish_succeeds(100.0, seed)));
+        let hits = (0..20_000u64).filter(|seed| fish_succeeds(40.0, *seed)).count();
+        // 40% of 20 000 is 8 000; the draw is fixed by the seeds, so the count is always the same.
+        assert!((7_800..=8_200).contains(&hits), "{hits}");
+        let hits = (0..20_000u64).filter(|seed| fish_succeeds(66.6, *seed)).count();
+        assert!((13_100..=13_500).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn the_fishing_time_is_16_seconds_less_100_ms_a_level_and_halved_on_success() {
+        assert_eq!(fish_time_ms(0, 0, false), None, "a character who does not know the job");
+        assert_eq!(fish_time_ms(9, 10, true), None);
+        assert_eq!(fish_time_ms(10, 10, false), Some(16_000));
+        assert_eq!(fish_time_ms(10, 10, true), Some(8_000));
+        assert_eq!(fish_time_ms(100, 0, false), Some(6_000));
+        assert_eq!(fish_time_ms(100, 0, true), Some(3_000));
+        assert_eq!(fish_time_ms(100, 75, false), Some(13_500));
+        assert_eq!(fish_time_ms(100, 75, true), Some(6_750));
+    }
+
+    #[test]
+    fn an_item_is_drawn_from_the_list_with_the_same_chance_for_each() {
+        assert_eq!(fish_item(&[], 3), None);
+        assert_eq!(fish_item(&[77], 3), Some(77));
+        let mut counts = [0u32; 3];
+        for seed in 0..30_000u64 {
+            let item = fish_item(&[10, 20, 30], seed).expect("a list with items");
+            counts[[10, 20, 30].iter().position(|i| *i == item).expect("from the list")] += 1;
+        }
+        for c in counts {
+            assert!((9_500..=10_500).contains(&c), "{counts:?}");
+        }
+    }
+
+    #[test]
+    fn fishing_start_decides_the_success_and_the_time_together() {
+        assert_eq!(fish_start(SkillKind::Gather, 50, 0, 12, 1), None);
+        assert_eq!(fish_start(SkillKind::Fish, 9, 10, 12, 1), None);
+        let sure = fish_start(SkillKind::FishSure, 50, 0, 12, 1).expect("a fishing");
+        assert!(sure.success);
+        assert_eq!(sure.duration_ms, fish_time_ms(50, 0, true).unwrap());
+        for seed in 0..200u64 {
+            let start = fish_start(SkillKind::Fish, 50, 0, 12, seed).expect("a fishing");
+            assert_eq!(start.duration_ms, fish_time_ms(50, 0, start.success).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_failed_fishing_gives_nothing_and_a_working_one_gives_an_item_and_its_xp() {
+        let skill = fish_skill(0, &[1_782, 1_844]);
+        assert_eq!(fish_catch(&skill, 9, false, 1, 1), None);
+        let catch = fish_catch(&skill, 9, true, 5, 5).expect("a catch");
+        assert!([1_782, 1_844].contains(&catch.item));
+        assert_eq!(catch.xp, 35);
+        // quantity: 1 to 2 + 9 / 5 = 3 at level 9 with no minimum
+        assert!((1..=3).contains(&catch.quantity));
+        let empty = GatherSkill { items: Vec::new(), ..fish_skill(0, &[1]) };
+        assert_eq!(fish_catch(&empty, 9, true, 5, 5), None);
+    }
+
+    #[test]
+    fn a_fishing_row_with_a_full_chance_catches_at_every_seed() {
+        let skill = GatherSkill { kind: SkillKind::FishSure, ..fish_skill(0, &[2_187]) };
+        assert!((0..500u64).all(|seed| {
+            let start = fish_start(skill.kind, 1, skill.min_level, 12, seed).expect("starts");
+            fish_catch(&skill, 1, start.success, seed, seed).is_some()
+        }));
+    }
+
+    #[test]
+    fn a_skill_uses_its_own_rods_or_the_job_tool() {
+        let fish = fish_skill(0, &[1]);
+        assert_eq!(fish.tool_rule(Some(&JobTool::Kind(19))), Some(ToolRule::Ids(vec![4_001])));
+        let gather = GatherSkill { kind: SkillKind::Gather, rods: Vec::new(), ..fish_skill(0, &[1]) };
+        assert_eq!(gather.tool_rule(Some(&JobTool::Kind(19))), Some(ToolRule::Kind(19)));
+        assert_eq!(gather.tool_rule(Some(&JobTool::NoCheck)), None);
+    }
 }
 
 #[cfg(test)]
@@ -382,7 +655,7 @@ mod table_tests {
     #[test]
     fn a_row_with_a_missing_field_is_refused_with_its_line() {
         let err = GatherTable::parse("9201:7:9301:1:9401:10:30\n", "", "", "").unwrap_err();
-        assert_eq!(err, "coleta-pericias.txt:1: esperados 8 campos, vieram 7");
+        assert_eq!(err, "coleta-pericias.txt:1: esperados de 8 a 11 campos, vieram 7");
     }
 
     #[test]
@@ -426,5 +699,50 @@ mod table_tests {
         let err = GatherTable::load(Some(&dir)).unwrap_err();
         assert!(err.contains("coleta-pericias.txt"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_row_of_eight_fields_is_a_gathering_row_with_its_item_as_the_only_item() {
+        let t = table();
+        let s = t.skill(9201, 9301).expect("row");
+        assert_eq!(s.kind, SkillKind::Gather);
+        assert_eq!(s.items, vec![9401]);
+        assert!(s.rods.is_empty());
+    }
+
+    #[test]
+    fn a_fishing_row_reads_its_kind_items_and_rods() {
+        let t = GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish:1782,1844,603:4001,4002\n", "", "", "")
+            .expect("reads");
+        let s = t.skill(9301, 9401).expect("row");
+        assert_eq!((s.job, s.min_level, s.item, s.xp), (36, 0, 1782, 5));
+        assert_eq!(s.kind, SkillKind::Fish);
+        assert_eq!(s.items, vec![1782, 1844, 603]);
+        assert_eq!(s.rods, vec![4001, 4002]);
+        assert_eq!(s.tool_rule(None), Some(ToolRule::Ids(vec![4001, 4002])));
+    }
+
+    #[test]
+    fn a_fishing_row_without_a_list_of_items_uses_its_item_and_the_sure_kind_is_read() {
+        let t = GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish-sure::4001\n", "", "", "").expect("reads");
+        let s = t.skill(9301, 9401).expect("row");
+        assert_eq!(s.kind, SkillKind::FishSure);
+        assert_eq!(s.items, vec![1782]);
+    }
+
+    #[test]
+    fn a_fishing_row_without_rods_or_with_an_unknown_kind_is_refused_with_its_line() {
+        let no_rods = GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish\n", "", "", "").unwrap_err();
+        assert_eq!(no_rods, "coleta-pericias.txt:1: perícia de pesca sem vara");
+        let kind = GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:boat:1782:4001\n", "", "", "").unwrap_err();
+        assert_eq!(kind, "coleta-pericias.txt:1: tipo 'boat' desconhecido (fish ou fish-sure)");
+    }
+
+    #[test]
+    fn an_empty_or_broken_list_and_more_than_eleven_fields_are_refused() {
+        assert!(GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish:1782,:4001\n", "", "", "").is_err());
+        assert!(GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish:1782:4001,x\n", "", "", "").is_err());
+        let extra = GatherTable::parse("9301:36:9401:0:1782:5:6000:10000:fish:1782:4001:9\n", "", "", "").unwrap_err();
+        assert_eq!(extra, "coleta-pericias.txt:1: esperados de 8 a 11 campos, vieram 12");
     }
 }

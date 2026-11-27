@@ -203,7 +203,8 @@ impl Presence {
         self.links.iter().filter_map(move |(id, l)| l.on_map.as_ref().filter(|on| on.map == map).map(|on| (*id, on)))
     }
 
-    fn send_to_map(&self, map: u32, except: Option<ConnId>, message: ServerMessage) {
+    /// Sends `message` to every connection with a character on `map`, but `except`.
+    pub fn send_to_map(&self, map: u32, except: Option<ConnId>, message: ServerMessage) {
         for (id, _) in self.players(map) {
             if Some(id) != except {
                 if let Some(link) = self.links.get(&id) {
