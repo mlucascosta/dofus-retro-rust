@@ -259,13 +259,16 @@ impl GameState {
                 retro_protocol::fight::FightAction::read(*kind, fields)
             {
                 let from = self.actors.get(&caster).map_or(i32::from(cell.0), |a| a.cell);
-                self.effects.push(crate::effects::ActiveEffect::new(
-                    spell,
-                    animation,
-                    from,
-                    i32::from(cell.0),
-                    self.now_ms,
-                ));
+                // A negative animation (-1) is a cast without an animation.
+                if let Ok(animation) = u32::try_from(animation) {
+                    self.effects.push(crate::effects::ActiveEffect::new(
+                        spell,
+                        animation,
+                        from,
+                        i32::from(cell.0),
+                        self.now_ms,
+                    ));
+                }
             }
         }
         if let S::GameAction { action, kind, fields } = m {

@@ -131,3 +131,99 @@ Os testes ficam em `crates/game-server/src/fight.rs` (lutas) e `crates/game-serv
 - a leitura de `feiticos-alvos.txt` com doze campos aceita os dois conjuntos; com quatro ou dez, os conjuntos ficam vazios.
 - a checagem recusa o lançamento do personagem que não tem o estado necessário, ou que tem o proibido, sem gastar PA;
 - a escolha do monstro não lança o feitiço com o estado proibido e lança com o necessário, quando o tem.
+
+## 10. Enraizado (6) no empurrão e no puxão
+
+Regra do jogo (efeitos 5, empurrão, e 6, puxão): o alvo que tem o estado 6 com turnos diferentes de 0 não se move.
+Quando o alvo está enraizado, o jogo não calcula a casa de destino e não manda pacote; o lançamento continua gastando o
+que já gasta (PA e a ação), e os outros alvos da mesma área são tratados normalmente.
+
+Este é o único ponto do estado 6 que portamos nesta rodada. Os dois efeitos já existiam, e a checagem entra antes do
+cálculo de direção e de casa, para o lutador enraizado não sair do lugar nem gerar `GA;5`.
+
+O puxão do jogo também deixa de fora um monstro de modelo fixo (modelo 556), além do enraizado. Esse modelo não é
+portado: fica na pendência §14.
+
+### O que o jogo faz com o enraizado que a comunidade não descreve igual
+
+A comunidade descreve o enraizado como estado que impede o personagem de se mover e de ser taclado. Conferido no código
+de referência, o jogo faz outra coisa na caminhada:
+
+- o jogo não bloqueia a caminhada de um lutador enraizado. A checagem de taclagem (que para quem sai de perto de um
+  inimigo) só é pulada quando o próprio lutador que anda está enraizado; quem está enraizado ou carregado não tacla o
+  outro. A taclagem não está portada no servidor (não há checagem de taclagem em `walk`), então hoje o enraizado anda
+  livremente, como qualquer lutador;
+- a regra de movimento que a comunidade descreve não aparece no código de referência. Seguimos o código (regra do autor)
+  e a diferença fica como pendência (§14).
+
+## 11. Troca de lugar, teleporte e estados de carga (o que o jogo confere)
+
+Esta seção só registra o que o código de referência confere. Nada disso está portado: não existe troca de lugar
+(efeito 8) no servidor, e o teleporte (efeito 4) não tem vínculo de carga. Quando a troca for portada, estes são os
+pontos a checar, na ordem:
+
+1. Troca (efeito 8): o jogo não troca se o alvo tem o estado 3 (carrega) ou o estado 8 (é carregado). Isso é uma
+   checagem por estado sobre o alvo; o estado do lançador não é lido.
+2. Troca: o jogo também não troca se o lançador ou o alvo estão ligados por carga (quem carrega, quem é carregado). Esse
+   vínculo é outra coisa que o estado: é o que o efeito 50 (carregar) põe. Não portado.
+3. Troca dos feitiços 438 (troca com aliado, só do mesmo time), 445 (troca com inimigo, só de outro time) e 449 (desvio):
+   o jogo não troca se o alvo está enraizado (6). Nos outros feitiços do efeito 8 o enraizado não impede a troca.
+4. Teleporte (efeito 4): o código de referência não lê estado nenhum para o teleporte. Ele só recusa quando o lançador
+   está ligado por carga (carregando ou carregado), e quando o turno do efeito é maior que 1. Como o vínculo de carga não
+   está portado, o teleporte do servidor não recusa por carga, e isso é pendência (§14).
+5. Pesanteur (7): o código de referência define a constante, mas não há nenhuma checagem que a leia. Pela regra do autor
+   não se cria regra: o estado 7 segue só guardado (§2).
+
+## 12. Estados na entrada numa luta em andamento
+
+No código de referência, um personagem que volta a uma luta em andamento (reconexão) recebe, só ele, a lista de estados
+de cada lutador da luta. A ordem é a dos times: primeiro o time 1 (monstros), depois o time 0 (personagens), e dentro de
+cada time a ordem da lista. Para cada estado que o lutador tem, o pacote sai com o número de ação 7, o lançador igual ao
+próprio lutador, o alvo igual ao lutador e o estado com `,1`: `GA7;950;<lutador>;<lutador>,<estado>,1`.
+
+No servidor, o mesmo pacote sai pelo helper `Fight::resent_states`, que devolve as mensagens só para quem entra. Ele
+ainda não é chamado: hoje o servidor recusa qualquer entrada numa luta já começada (`JoinRefusal::Started`), e não há
+reconexão. Essa recusa é regra nossa, não do jogo (o código de referência aceita a reconexão numa luta ativa). Ligar o
+helper a uma reconexão, ou tirar a recusa, fica como pendência (§14).
+
+## 13. Ramo 950 para os estados 31 a 34 (pendente)
+
+O código de referência tem um ramo para os estados 31, 32, 33 e 34: põe o estado em todos os lutadores do time 1,
+qualquer que seja o time de quem lança, e ignora os alvos do feitiço. Põe também um buff de 950 em cada um, com os
+turnos da linha, mesmo quando os turnos são 0 (no ramo comum o buff só existe com turnos acima de 0).
+
+Não portamos este ramo, porque duas coisas não estão claras e, pela regra do autor, a dúvida fica de fora:
+
+1. Se o time 1 é sempre o dos monstros, ou se o significado do time depende de quem lança. A referência só lê o time 1,
+   então a regra literal seria aplicar a todos os monstros, mesmo quando um personagem lança. Não sabemos se o jogo faz
+   isso ou se é um atalho do código.
+2. Um buff com 0 turnos: o ramo comum do 950 não cria buff com 0 turnos. Não sabemos se o buff de 0 turnos, no motor de
+   buffs do servidor, dura o mesmo que no jogo.
+
+O ramo 31 a 34 fica como pendência (§14), com essas duas dúvidas.
+
+## 14. Pendências desta rodada
+
+1. Enraizado (6) e caminhada: o código de referência não bloqueia a caminhada do enraizado; a comunidade diz que ele não
+   anda. Seguimos o código: o servidor não bloqueia. Confirmar com um cliente real.
+2. Enraizado (6) e taclagem: a checagem de taclagem não está portada. Quando for, o lutador enraizado não é taclado, e
+   quem está enraizado ou carregado não tacla ninguém (regra do código de referência).
+3. Puxão e o modelo 556: o código de referência também não puxa um monstro de modelo 556. Não portado.
+4. Troca (efeito 8) inteira: não portada. Regras em §11, mais a ordem dos alvos e as armadilhas que a troca dispara.
+   Não portamos a troca nesta rodada porque ela é um movimento novo, não só uma checagem de estado.
+5. Vínculo de carga (efeito 50, carregar): não portado. Sem ele, o teleporte e a troca não podem recusar por carga.
+6. Pesanteur (7): a comunidade diz que impede teleporte e troca; o código de referência não lê o estado 7. Seguimos o
+   código (sem regra). Confirmar com um cliente real.
+7. Ramo 950 de 31 a 34: pendente (§13).
+8. Entrada numa luta em andamento: o helper `Fight::resent_states` existe, mas não é ligado; falta a reconexão, e a
+   recusa de entrada numa luta começada é regra nossa (§12).
+
+## 15. Testes desta rodada
+
+Em `crates/game-server/src/fight.rs`:
+
+- o empurrão não move o alvo enraizado, e não manda pacote;
+- o puxão não move o alvo enraizado, e não manda pacote;
+- o empurrão e o puxão continuam a mover um alvo que não está enraizado (já cobertos pelos testes de empurrão e puxão);
+- o helper de entrada manda, para cada lutador, um `GA7;950` com `,1` por estado, na ordem do time 1 e depois do time 0;
+  com nenhum estado, não manda nada.

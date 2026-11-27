@@ -150,7 +150,7 @@ pub struct Outcome {
     /// Whether a failure ends the caster's turn.
     pub failure_ends_turn: bool,
     /// The sprite of the cast (the `GA;300` animation field).
-    pub sprite: u32,
+    pub sprite: i32,
     /// The text of the cast's infos (the `GA;300` last field); empty when none.
     pub sprite_infos: String,
     /// The target number of each critical effect (`-` in the file: none).
@@ -164,7 +164,12 @@ impl SpellLevel {
     /// area of critical effect `num` is at `(normal effects + num) × 2`). The rest of the level is kept.
     pub fn critical_level(&self) -> SpellLevel {
         let normal = self.effects.len() * 2;
-        let area = self.area.chars().skip(normal).collect();
+        let mut area: String = self.area.chars().skip(normal).collect();
+        // a level with an area too short for its critical effects: keep a non-empty, too-short area so that the
+        // critical effects count as having no zone (an empty area means "no area given", the target cell only)
+        if area.is_empty() && !self.area.is_empty() {
+            area.push('-');
+        }
         SpellLevel {
             effects: self.outcome.critical_effects.clone(),
             targets: self.outcome.critical_targets.clone(),
@@ -176,6 +181,12 @@ impl SpellLevel {
     /// The zone of effect `num`: shape and size. Without the area of the level, one cell (the target only).
     pub fn zone(&self, num: usize) -> (ZoneShape, u32) {
         sight::read_zone(&self.area, num * 2).unwrap_or((ZoneShape::TargetOnly('P'), 0))
+    }
+
+    /// Whether effect `num` has its two characters in the area. A level without an area (synthetic tables) counts as
+    /// having them all: its effects hit the target cell only.
+    pub fn has_zone(&self, num: usize) -> bool {
+        self.area.is_empty() || self.area.chars().count() >= num * 2 + 2
     }
 
     /// The target number of effect `num`; 0 when not given (every fighter of the area).
@@ -298,7 +309,7 @@ impl SpellTable {
     /// Reads the text of `feiticos-criticos.txt` (optional), one line per level: `spell:level:critical_rate:failure_rate:
     /// failure_ends_turn:sprite:sprite_infos:critical_targets:critical_effects` (spec 43, critical and failure). Only the
     /// first eight colons split the line, so the critical effects may hold `:` lists. A level the table does not have,
-    /// a flag that is not 1 or 0, more targets than critical effects or a bad effect are refused with the line number.
+    /// a flag that is not 1 or 0 or a bad effect are refused (targets beyond the last critical effect are dropped) with the line number.
     /// Call it before [`SpellTable::with_targets`], whose area counts the critical effects too.
     pub fn with_criticals(mut self, text: &str) -> Result<SpellTable, String> {
         for (number, line) in text.lines().enumerate() {
@@ -330,14 +341,14 @@ impl SpellTable {
                 f[7].split(',').map(|t| count(t, "critical target")).collect::<Result<_, _>>()?
             };
             let critical_effects = parse_effects(f[8], at)?;
-            if critical_targets.len() > critical_effects.len() {
-                return Err(at("more critical targets than critical effects"));
-            }
+            // The game reads a target per effect by position; targets beyond the last effect are never read.
+            let mut critical_targets = critical_targets;
+            critical_targets.truncate(critical_effects.len());
             entry.outcome = Outcome {
                 critical_rate: count(f[2], "critical rate")?,
                 failure_rate: count(f[3], "failure rate")?,
                 failure_ends_turn: flag,
-                sprite: count(f[5], "sprite")?,
+                sprite: f[5].parse().map_err(|_| at("sprite is not a number"))?,
                 sprite_infos,
                 critical_targets,
                 critical_effects,
@@ -348,7 +359,7 @@ impl SpellTable {
 
     /// Reads the text of `feiticos-alvos.txt` (optional): `spell:level:area:targets` for a level of the table. `area` has
     /// two characters per effect (`-` for none); `targets` has one number per effect, separated by `,` (`-` for none; a
-    /// missing number is 0). A level the table does not have, an area of the wrong size or more targets than effects
+    /// missing number is 0). A level the table does not have
     /// are refused with the number of the line.
     pub fn with_targets(mut self, text: &str) -> Result<SpellTable, String> {
         for (number, line) in text.lines().enumerate() {
@@ -369,11 +380,9 @@ impl SpellTable {
             };
             let effects = entry.effects.len();
             let area = if area == "-" { String::new() } else { area.to_string() };
-            let all = effects + entry.outcome.critical_effects.len();
-            if !area.is_empty() && area.chars().count() != 2 * all {
-                return Err(at("area is not two characters per effect, critical ones included"));
-            }
-            let targets: Vec<u32> = if targets == "-" {
+            // Two characters per effect, critical ones included. The game reads them by position: unused characters are
+            // never read, and effects past the end of a short area are skipped (`SpellLevel::has_zone`).
+            let mut targets: Vec<u32> = if targets == "-" {
                 Vec::new()
             } else {
                 targets
@@ -381,9 +390,8 @@ impl SpellTable {
                     .map(|t| t.parse().map_err(|_| at("target is not a number")))
                     .collect::<Result<_, _>>()?
             };
-            if targets.len() > effects {
-                return Err(at("more targets than effects"));
-            }
+            // The game reads a target per effect by position; targets beyond the last effect are never read.
+            targets.truncate(effects);
             let flag = |value: &str| match value {
                 "1" => Ok(true),
                 "0" => Ok(false),
@@ -441,9 +449,7 @@ impl SpellTable {
             }
             let spell: u32 = f[0].parse().map_err(|_| at("spell is not a number"))?;
             let kind: u8 = f[1].parse().map_err(|_| at("type is not a number from 0 to 255"))?;
-            if !self.levels.keys().any(|(s, _)| *s == spell) {
-                return Err(at("no level of this spell in feiticos.txt"));
-            }
+            // a type for a spell without levels is kept: it is never asked for
             if self.types.insert(spell, kind).is_some() {
                 return Err(at("spell given twice"));
             }
@@ -526,8 +532,11 @@ fn parse_effects(text: &str, at: impl Fn(&str) -> String) -> Result<Vec<Effect>,
             }
         };
         let (min_list, max_list) = (list(min, &at, "minimum")?, list(max, &at, "maximum")?);
-        let mut effect =
-            Effect::new(id.parse().map_err(|_| at("effect id is not a number"))?, min_list[0], max_list[0]);
+        // A negative id is an effect the game does not apply: it keeps its place in the line (the areas and targets
+        // of the later effects are counted by position) and does nothing, as id 0.
+        let id: i64 = id.parse().map_err(|_| at("effect id is not a number"))?;
+        let id = u32::try_from(id).unwrap_or(0);
+        let mut effect = Effect::new(id, min_list[0], max_list[0]);
         if min_list.len() > 1 || max_list.len() > 1 {
             effect.min_list = min_list;
             effect.max_list = max_list;
@@ -633,10 +642,19 @@ mod tests {
     #[test]
     fn a_bad_targets_line_is_refused_with_its_number() {
         let base = SpellTable::parse(TABLE).unwrap();
-        for bad in ["1:2:Cc:1,32\n", "1:2:CcXb:1,32,4\n", "9:1:-:-\n", "1:2:CcXb:x\n", "1:2:CcXb\n"] {
+        for bad in ["9:1:-:-\n", "1:2:CcXb:x\n", "1:2:CcXb\n"] {
             let err = base.clone().with_targets(bad).unwrap_err();
             assert!(err.starts_with("feiticos-alvos.txt line 1:"), "{bad:?} gave {err}");
         }
+    }
+
+    #[test]
+    fn extra_targets_are_dropped_and_a_short_area_leaves_the_last_effects_without_a_zone() {
+        let t = SpellTable::parse(TABLE).unwrap().with_targets("1:2:Cc:1,32,4\n").unwrap();
+        let l = t.level(1, 2).unwrap();
+        assert_eq!(l.targets.len(), l.effects.len());
+        assert!(l.has_zone(0));
+        assert_eq!(l.has_zone(1), l.effects.len() < 2);
     }
 
     #[test]
@@ -718,7 +736,6 @@ mod tests {
             ("x:0\n", "spell is not a number"),
             ("1:x\n", "type is not a number from 0 to 255"),
             ("1:256\n", "type is not a number from 0 to 255"),
-            ("9:1\n", "no level of this spell in feiticos.txt"),
             ("1:0\n1:2\n", "spell given twice"),
         ] {
             let err = table.clone().with_types(bad).unwrap_err();
@@ -890,6 +907,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sprite_of_minus_one_and_a_negative_effect_id_are_read() {
+        // -1 is a cast without an animation; a negative effect id is an effect the game does not apply, read as id 0
+        // so that the later effects keep their place.
+        let t = SpellTable::parse(TABLE).unwrap().with_criticals("1:1:0:0:0:-1:-:1,2:-100,5,9|100,3,4\n").unwrap();
+        let o = &t.level(1, 1).unwrap().outcome;
+        assert_eq!(o.sprite, -1);
+        let ids: Vec<u32> = o.critical_effects.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [0, 100]);
+    }
+
+    #[test]
     fn a_bad_criticals_line_is_refused_with_its_number() {
         let table = SpellTable::parse(TABLE).unwrap();
         let bad = [
@@ -897,7 +925,6 @@ mod tests {
             "1:2:10:4:2:77:x:-:-",
             "1:2:x:4:1:77:x:-:-",
             "9:1:10:4:1:77:x:-:-",
-            "1:2:10:4:1:77:x:1,2,3:100,5,9",
             "1:2:10:4:1:77:x:1,2:100,5,9|bad",
         ];
         for line in bad {
@@ -910,8 +937,11 @@ mod tests {
     fn the_area_counts_the_critical_effects_after_the_normal_ones() {
         let t = SpellTable::parse(TABLE).unwrap().with_criticals(CRITICALS).unwrap();
         // level 2 has 2 normal effects and 2 critical ones: 8 area characters
-        assert!(t.clone().with_targets("1:2:CcXbCc-b:1,32\n").is_ok());
-        assert!(t.with_targets("1:2:CcXb:1,32\n").is_err());
+        let full = t.clone().with_targets("1:2:CcXbCc-b:1,32\n").unwrap();
+        assert!(full.level(1, 2).unwrap().critical_level().has_zone(1));
+        // an area of 4 characters leaves the critical effects without a zone: the game skips them
+        let short = t.with_targets("1:2:CcXb:1,32\n").unwrap();
+        assert!(!short.level(1, 2).unwrap().critical_level().has_zone(0));
     }
 
     #[test]

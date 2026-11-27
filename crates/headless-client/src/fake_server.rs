@@ -315,7 +315,7 @@ pub const MONSTER_LIFE: i64 = 20;
 /// Item model each won fight leaves in the bag (one at a time).
 pub const FIGHT_LOOT: u32 = 9;
 /// Animation number the fake server sends with every spell cast (the synthetic pack has `feiticos/900`).
-pub const SPELL_ANIMATION: u32 = 900;
+pub const SPELL_ANIMATION: i32 = 900;
 
 /// State of the game connection.
 struct Session {

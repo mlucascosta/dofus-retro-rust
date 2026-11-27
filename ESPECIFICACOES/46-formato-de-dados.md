@@ -509,7 +509,7 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
 | Volta | Escopo | Status |
 |---|---|---|
 | 1 | Leitor SQL genérico com testes sintéticos (§6.2) | feita |
-| 2 | Feitiços: `feiticos*.txt` com `feiticos-classe.txt` vazio (§6.3) | feita; carga do servidor bloqueada por P-S8 |
+| 2 | Feitiços: `feiticos*.txt` com `feiticos-classe.txt` vazio (§6.3) | feita; o servidor carrega a saída real |
 | 3 | Monstros e graus, com recompensas (§6.4) | pendente |
 | 4 | Experiência (§6.5) | pendente, depende de P-S3 |
 
@@ -525,9 +525,11 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
   entre grupos. Decidir se a forma passa a ser lida ou se esses feitiços ficam fora.
 - **P-S7.** Tipo negativo do feitiço (há `-1` e `-2` no dump) é tratado como "sem tipo". O código de referência guarda o
   tipo mas nenhuma regra desta tabela o lê. Confirmar.
-- **P-S8.** O leitor do servidor recusa dois valores que o dump traz: sprite `-1` em `feiticos-criticos.txt` (o leitor
-  é sem sinal) e efeitos de id negativo (por exemplo `-100` nos efeitos críticos). Decidir se o formato aceita valor
-  negativo nesses campos (o servidor muda) ou se o importador escreve outro valor. Até lá a carga real falha.
+- **P-S8 (resolvida).** O formato aceita sprite negativo (`-1` = lançamento sem animação) e efeito de id negativo (um
+  efeito que o jogo não aplica: o servidor o lê como id 0 e ele guarda a posição, porque zona e alvo de cada efeito
+  são contados pela posição). Alvos além do último efeito são ignorados; uma zona curta deixa os últimos efeitos sem
+  zona, e o jogo os pula; um tipo de feitiço sem níveis é guardado e nunca consultado. Com isso, o servidor carrega a
+  saída real do importador.
 - **P-S5.** A pasta de checagem local (fora do repositório) recebe a saída do dump real. O teste de carga do servidor
   roda só com a variável `DOFUS_RETRO_SERVER_DATA_DUMP` definida e nunca entra no conjunto padrão de testes.
 

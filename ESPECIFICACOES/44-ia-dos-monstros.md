@@ -2277,3 +2277,85 @@ influência; não há o que confirmar fora do código de referência. Vale a con
 - O jet do efeito 108 no pacote de dados: confirmar se o gerador exporta o jet da cura (o `0d0+0` atual faz o ramo sem
   jet valer a média). Quando o pacote trouxer o jet de toda cura, o ramo sem jet sai.
 - O desempate do melhor feitiço de cura (§15) e a ordem do conjunto do jogo continuam como estão.
+
+## R10 — Entrada na luta, Lapino, oculto, `friend` e ordem de iteração (rodada ours2, volta única)
+
+Esta seção fecha os cinco itens de `fight.rs` que ainda estavam marcados como escolhas nossas (§40). Para cada um: o que o
+jogo faz, o que era nosso, como fica, o que a pesquisa na comunidade trouxe e o que ficou pendente. Pesquisa: os artigos de
+estados e de combate da comunidade não descrevem nenhum desses pontos em detalhe; a regra vem do código de referência.
+
+**1. Ordem das checagens de entrada na luta.**
+- *O que o jogo faz.* Um pedido de entrada é recusado, nesta ordem: se quem entra já está numa luta ou está morto; se a luta
+  já começou (com aviso ao quem entra); nas lutas de ataque e de conquista, se há outro lutador do mesmo IP; se o time já tem
+  oito lutadores ou não há casa de posicionamento livre (recusa silenciosa).
+- *O que era nosso.* `join_refusal` testava primeiro o mapa, depois o início e por último o time cheio.
+- *Como fica.* Início e time cheio seguem a ordem do jogo. A checagem de mapa passa para o fim e continua nossa: o pedido
+  de entrada do jogo não traz mapa, e não achamos checagem de mapa nesse caminho. Quando o pedido vem de outro mapa, a
+  resposta ao cliente é a mesma (`GA;0`); só muda o motivo que a função devolve.
+- *Pendente.* A checagem de IP e a de alinhamento não são portadas (nosso personagem não tem esses dados na luta). Não há
+  estado de morto no personagem, então a recusa por morto não existe. Se o jogo aceita entrada de outro mapa, nosso guarda
+  está errado; não confirmado.
+
+**2. Lapino: filtros do buff e alcance sem linha de visão.**
+- *Filtros do buff.* O jogo não filtra a escolha do buff por PA, por aliado que já tem o buff nem por alcance; a checagem de
+  lançar vem depois, no lançamento. Isso já era assim (§65). Nada muda.
+- *Alcance e visão.* No lançamento do buff e da cura, o jogo confere o alcance mínimo e máximo e a linha de visão quando o
+  nível a exige (a mesma checagem de lançamento da §43). Nossa checagem de alcance já usa o sinal de visão do nível. Os
+  comentários que diziam "sem linha de visão" estavam errados; o comportamento já batia com o jogo.
+- *Como fica.* Sem mudança de regra. Um teste novo fixa o caso: um buff que exige visão, com um lutador entre o Lapino e o
+  aliado, não é lançado sem PM para andar; sem o lutador no meio, é lançado.
+
+**3. Estado oculto como filtro de alvo da IA.**
+- *O que o jogo faz.* Um lutador está oculto quando tem o buff de invisibilidade (buff 150). O efeito 150 põe esse buff no
+  alvo pela duração do feitiço, e não põe em quem já está oculto ou segurado; os feitiços 525, 546, 547 e 548 põem o
+  buff no próprio lançador por três turnos.
+- *Onde o jogo exclui os ocultos.* Candidatos de buff da IA 1 (aliados vivos) e de ataque da IA 1 (aliados e inimigos
+  vivos); inimigo mais próximo; aliado mais próximo (exceto invocação); inimigo de menor PDV (§56). Não exclui o aliado mais
+  próximo do Lapino: a busca dele não olha o oculto.
+- *O que era nosso.* Nenhum filtro; o comentário dizia que nossa luta não tinha ocultos.
+- *Como fica.* Os filtros entram, com o oculto lido como o buff 150 do lutador. O efeito 150 ainda não é aplicado pelo motor
+  de feitiços; por isso, na luta de hoje, os filtros não mudam nada. Os testes põem o buff à mão.
+- *Pendente.* O efeito 150 no motor de feitiços (§43 e spec 43). A checagem de célula ao redor (§75) segue sem oculto.
+
+**4. Modo `friend` da IA 1 sobre aliados.**
+- *O que o jogo faz.* Já confirmado na §55: com o sinal ligado, a lista de ataque pula os aliados; o sinal liga quando o alvo
+  é nulo ou do mesmo time. A repetição do alvo guardado não olha o sinal.
+- *Como fica.* Igual ao que já estava portado. O comentário órfão que falava do modo `friend` saiu na §55. Nada muda.
+- *Pendente.* Só a duração do sinal (turno ou luta), que é a pendência 1 da §58.
+
+**5. Ordem dos feitiços e dos lutadores onde a IA percorre.**
+- *5a. Feitiços.* O jogo guarda os feitiços do monstro num mapa de hash com chave o id do feitiço. As escolhas de buff, de
+  cura, a lista de tipos da IA 1 e a escolha do feitiço por alvo percorrem esse mapa; com influência igual, vence o primeiro.
+  A ordem do mapa segue os buckets: 16 no início, dobra quando passa de 12 entradas; cada feitiço vai ao bucket do seu id
+  (com o bit alto misturado), e dentro do bucket fica a ordem de inserção. Isso resolve a pendência 2 da §29.
+- *5b. Lutadores nas buscas de mais próximo.* O jogo percorre a lista da luta com os monstros (time 1) primeiro e depois os
+  do time 0, cada time na ordem do mapa de hash pelo id. Nas buscas de inimigo mais próximo, de aliado mais próximo e de
+  aliado sem invocação, vence o primeiro de menor distância (comparação estrita). Nossa busca passa a seguir essa ordem.
+- *5c. Empate dos candidatos da IA 1.* O jogo monta os candidatos de ataque e de buff num conjunto sem ordem reproduzível
+  (a ordem depende da identidade do objeto). Não há regra a copiar; fica a ordem da lista de lutadores. Isso é a pendência 3
+  da §29, agora com o motivo.
+- *5d. Inimigos de menor PDV.* Já usam a ordem do mapa (§56); passam a montar o mapa na ordem da luta do jogo, o que muda só
+  o desempate dentro de um mesmo bucket.
+
+**Testes desta volta.**
+- Entrada: com a luta começada e o lutador de outro mapa, o motivo é `Started`, não `OtherMap` (falha no código antigo).
+- Lapino com buff que exige visão: caso com visão livre e caso com lutador no meio (passam nos dois códigos: fixam o
+  comportamento já batido).
+- Oculto: um aliado com o buff 150 sai da busca de aliado mais próximo, do inimigo mais próximo, do inimigo de menor PDV e
+  da lista de candidatos da IA 1 (falham no código antigo). O aliado oculto continua na busca do Lapino (teste que passa nos
+  dois códigos).
+- Ordem dos feitiços: o Lapino com dois buffs de mesma influência, `42` antes de `40` na lista do monstro, escolhe `40`
+  (falha no código antigo, que escolhe `42`).
+- Ordem dos lutadores: três monstros, `-2000` (Lapino), `-2001` e `-2002` à mesma distância; o Lapino escolhe `-2001` (falha
+  no antigo, que escolhe `-2002` pelo menor id). Com a lista trocada, a busca de aliado mais próximo também escolhe `-2001`.
+
+**Pendente desta seção.**
+1. O efeito 150 (invisibilidade) no motor de feitiços: sem ele, o oculto nunca é verdadeiro na luta.
+2. A duração do sinal `friend` (§58, pendência 1).
+3. O empate dos candidatos da IA 1 (conjunto sem ordem reproduzível): fica a ordem da lista.
+4. Os ids dos lutadores: supomos que, para a ordem do mapa, nossos ids são os do jogo (monstros negativos); não conferido
+   com o pacote de dados.
+5. O tamanho do mapa do time: usamos os lutadores do time que a luta tem agora (com os mortos); não conferido se o jogo
+   tira o morto do mapa.
+6. A checagem de mapa na entrada (guarda nossa, no fim), e as checagens de IP e alinhamento, não portadas.
+7. Fora desta seção: a checagem de oculto na célula ao redor (§75) e a ordem dos candidatos do ataque (item 3 acima).

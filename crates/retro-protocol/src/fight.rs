@@ -54,7 +54,7 @@ pub const STAT_BUFFS: &[i32] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FightAction {
     /// `GA;300;<caster>;<spell>,<cell>,<sprite>,<level>,<sprite info>` (301: the same, critical hit).
-    SpellCast { caster: i64, spell: u32, cell: CellId, animation: u32, level: u8, critical: bool, infos: String },
+    SpellCast { caster: i64, spell: u32, cell: CellId, animation: i32, level: u8, critical: bool, infos: String },
     /// `GA;302;<caster>;<spell>`: the cast failed (the game's failure of a spell): nothing applies.
     SpellFailed { caster: i64, spell: u32 },
     /// `GA;100;<source>;<target>,<delta>`: life change (negative = damage).

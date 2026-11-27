@@ -104,7 +104,8 @@ enum Ia1Item {
 /// The order in which the game's hash map walks `keys` (inserted in the order given), as indexes into `keys`
 /// (spec 44 §56). The table starts at 16 buckets and doubles when the entries pass 75% of it; a bucket index is
 /// `hash & (buckets - 1)` with `hash = h ^ (h >>> 16)` and `h` the key as a 32-bit `int`; inside a bucket the entries keep
-/// their insertion order. Ours: the trees of a crowded bucket (eight or more entries) are not reproduced.
+/// their insertion order. The trees of a crowded bucket (eight or more entries) are not reproduced: a table this small
+/// never gets one (spec 44 R10, 5a).
 fn hash_bucket_order(keys: &[i64]) -> Vec<usize> {
     let mut buckets = 16usize;
     while keys.len() > buckets * 3 / 4 {
@@ -117,6 +118,21 @@ fn hash_bucket_order(keys: &[i64]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..keys.len()).collect();
     order.sort_by_key(|&i| bucket(keys[i]));
     order
+}
+
+/// The effect of the invisibility buff: a fighter that carries its buff is hidden (spec 44 R10, 3).
+const INVISIBILITY_EFFECT: u32 = 150;
+
+/// Whether a fighter is hidden: it carries the invisibility buff. The game's test for a hidden fighter (spec 44 R10, 3).
+fn is_hidden(f: &Fighter) -> bool {
+    f.buffs.iter().any(|b| b.effect == INVISIBILITY_EFFECT)
+}
+
+/// The spells of a monster in the order the game walks them (spec 44 R10, 5a): the game keeps them in a hash map keyed by
+/// the spell id, so the order is the one of [`hash_bucket_order`] over the ids. The first of equal influences wins.
+fn spells_in_game_order(spells: &[(u32, u8)]) -> Vec<(u32, u8)> {
+    let ids: Vec<i64> = spells.iter().map(|&(spell, _)| i64::from(spell)).collect();
+    hash_bucket_order(&ids).into_iter().map(|k| spells[k]).collect()
 }
 
 /// The base prospection of the character (`STATS_ADD_PROS`): 100, the base of the Retro. The worn objects add to it
@@ -506,6 +522,9 @@ fn refused() -> Vec<ServerMessage> {
     vec![ServerMessage::ActionRefused]
 }
 
+/// The rooted state (spec 47 §10): a rooted fighter is not pushed nor pulled.
+const ROOTED_STATE: i64 = 6;
+
 /// Whether the fighter has every state the level needs and none of the states it forbids (spec 47 §8).
 fn states_allow(f: &Fighter, l: &SpellLevel) -> bool {
     l.needed_states.iter().all(|s| f.states.contains_key(s))
@@ -755,6 +774,21 @@ impl Fight {
                 })
                 .collect(),
         )
+    }
+
+    /// The states of every fighter, for a character that comes into a fight already started (spec 47 §12): the monsters'
+    /// team first, then the characters', and for each state a `GA7;950` with `,1` naming the fighter as caster and
+    /// target. Empty when no fighter has a state. Not sent yet: the server refuses a join into a started fight.
+    pub fn resent_states(&self) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        for team in [1u8, 0] {
+            for f in self.fighters.iter().filter(|f| f.team == team) {
+                for &state in f.states.keys() {
+                    out.push(game(Some(7), FightAction::State { caster: f.id, target: f.id, state, on: true }));
+                }
+            }
+        }
+        out
     }
 
     /// `Gp<cell>`: the character moves to a free cell of its team during the placement. Anything else is ignored (None).
@@ -1441,7 +1475,8 @@ impl Fight {
         let applies = spells::chance_bands(&level.effects, jet);
         let mut out = Vec::new();
         for (num, (e, applies)) in level.effects.iter().zip(applies).enumerate() {
-            if !applies {
+            // an area too short for this effect: the game fails to read the effect's zone and skips the effect
+            if !applies || !level.has_zone(num) {
                 continue;
             }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
@@ -1824,6 +1859,10 @@ impl Fight {
         pull: bool,
         n: u32,
     ) -> Vec<ServerMessage> {
+        // a rooted target does not move, by push or by pull (spec 47 §10): no cell is worked out, no packet goes out
+        if self.fighters.iter().any(|f| f.id == target && f.states.contains_key(&ROOTED_STATE)) {
+            return Vec::new();
+        }
         let origin = self.cell_of(caster);
         let from = self.cell_of(target);
         // the game's direction rule (spec 44 §66): no straight line from the origin, no direction, no move
@@ -2368,14 +2407,32 @@ impl Fight {
             .collect()
     }
 
-    /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it:
-    /// the game walks the fighters of the fight in order and keeps one only when it is strictly nearer, so on a tie
-    /// the first one in the fight's list wins. IA 1 walks towards it and attacks it (spec 44 §2, phase 3).
+    /// The fighters' indexes in the order the game walks its fight list (spec 44 R10, 5b): the monsters' team (team 1)
+    /// first, then the characters' (team 0), each team in the order of the hash map of its ids.
+    fn game_walk(&self) -> Vec<usize> {
+        let mut walk = Vec::with_capacity(self.fighters.len());
+        for team in [1u8, 0u8] {
+            let idx: Vec<usize> = (0..self.fighters.len()).filter(|&i| self.fighters[i].team == team).collect();
+            let ids: Vec<i64> = idx.iter().map(|&i| self.fighters[i].id).collect();
+            walk.extend(hash_bucket_order(&ids).into_iter().map(|k| idx[k]));
+        }
+        walk.extend((0..self.fighters.len()).filter(|&i| self.fighters[i].team > 1));
+        walk
+    }
+
+    /// The living enemy nearest to monster `id`, summons included, as IA 1 asks for it: the game walks its fight list
+    /// (see `game_walk`) and keeps one only when it is strictly nearer, so on a tie the first one walked wins. A hidden
+    /// fighter is no candidate (spec 44 R10, 3). IA 1 walks towards it and attacks it (spec 44 §2, phase 3).
     fn nearest_foe(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell) = (me.team, me.cell);
         let mut best: Option<(i32, i64)> = None;
-        for f in self.fighters.iter().filter(|f| f.team != team && f.life > 0) {
+        for f in self
+            .game_walk()
+            .into_iter()
+            .map(|i| &self.fighters[i])
+            .filter(|f| f.team != team && f.life > 0 && !is_hidden(f))
+        {
             let d = grid.distance(cell, f.cell);
             if best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, f.id));
@@ -2384,14 +2441,18 @@ impl Fight {
         best.map(|(_, foe)| foe)
     }
 
-    /// The living foes of fighter `id` (spec 44 §21 and §56). The game picks them by life,
-    /// lowest first, the first of the map wins a tie, and returns them in a hash map keyed by id: its callers walk that
-    /// map, so they see the bucket order of the game's map, which [`hash_bucket_order`] reproduces. Our fights have no hidden
-    /// fighters, so that filter is not needed.
+    /// The living foes of fighter `id`, not hidden (spec 44 §21, §56 and R10, 3). The game picks them by life,
+    /// lowest first, the first of the walk wins a tie, and returns them in a hash map keyed by id: its callers walk that
+    /// map, so they see the bucket order of the game's map, which [`hash_bucket_order`] reproduces.
     fn foes_low_life_first(&self, id: i64) -> Vec<i64> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
         let team = me.team;
-        let foes: Vec<&Fighter> = self.fighters.iter().filter(|f| f.team != team && f.life > 0).collect();
+        let foes: Vec<&Fighter> = self
+            .game_walk()
+            .into_iter()
+            .map(|i| &self.fighters[i])
+            .filter(|f| f.team != team && f.life > 0 && !is_hidden(f))
+            .collect();
         let ids: Vec<i64> = foes.iter().map(|f| f.id).collect();
         // the walk over the `ennemy` map, in its own order
         let mut left: Vec<usize> = hash_bucket_order(&ids);
@@ -2435,29 +2496,40 @@ impl Fight {
     }
 
     /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (
-    /// spec 44 §13). Ours: a summon is a fighter with a summoner; ties go to the smaller id, as in `nearest_foe`.
+    /// spec 44 §13). The game walks its fight list (see `game_walk`) and keeps the first of the nearest, and it does
+    /// not look at the hidden fighters here (spec 44 R10, 3 and 5b).
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
     fn nearest_friend_no_summon(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell) = (me.team, me.cell);
-        self.fighters
-            .iter()
+        let mut best: Option<(i32, i64)> = None;
+        for f in self
+            .game_walk()
+            .into_iter()
+            .map(|i| &self.fighters[i])
             .filter(|f| f.id != id && f.team == team && f.life > 0 && f.summoner.is_none())
-            .min_by_key(|f| (grid.distance(cell, f.cell), f.id))
-            .map(|f| f.id)
+        {
+            let d = grid.distance(cell, f.cell);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, f.id));
+            }
+        }
+        best.map(|(_, friend)| friend)
     }
 
     /// The living ally nearest to fighter `id` as counts it (spec 44 §41): a summon counts only when
-    /// the fighter itself is a summon. Ours: the game's hidden-fighter test is skipped, since our fights have no
-    /// hidden fighters; ties keep the first fighter of the list, as the game's strict `<` does.
+    /// the fighter itself is a summon, and a hidden one does not count (spec 44 R10, 3). The fight's list is walked in
+    /// the game's order (`game_walk`), and the first of the nearest wins, as the game's strict `<` does.
     fn nearest_friend(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell, requester_is_summon) = (me.team, me.cell, me.summoner.is_some());
         let mut best: Option<(i32, i64)> = None;
         for f in self
-            .fighters
-            .iter()
+            .game_walk()
+            .into_iter()
+            .map(|i| &self.fighters[i])
             .filter(|f| f.id != id && f.team == team && f.life > 0 && (f.summoner.is_none() || requester_is_summon))
+            .filter(|f| !is_hidden(f))
         {
             let d = grid.distance(cell, f.cell);
             if best.is_none_or(|(bd, _)| d < bd) {
@@ -2731,7 +2803,7 @@ impl Fight {
     /// middle value of the heal (ours: the mean of min and max). The first of the best ones wins, as in the game.
     fn best_heal(&self, grid: &Grid, table: &SpellTable, me: &Fighter, cell: i32) -> Option<(u32, u8)> {
         let mut best: Option<((u32, u8), i64)> = None;
-        for &(spell, level) in &me.spells {
+        for (spell, level) in spells_in_game_order(&me.spells) {
             let Some(l) = table.level(spell, level) else { continue };
             // the heals are the spells of type 3 (spec 44 §28 and §34); their influence still ranks them (spec 44 §15)
             if table.spell_type(spell) != Some(3)
@@ -2987,15 +3059,14 @@ impl Fight {
     /// The spells of monster `id` of the type `kind` in the table (spec 44 §28), in the monster's own order.
     fn ia1_spells(&self, table: &SpellTable, id: i64, kind: u8) -> Vec<(u32, u8)> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
-        me.spells
-            .iter()
-            .copied()
+        spells_in_game_order(&me.spells)
+            .into_iter()
             .filter(|&(spell, level)| table.level(spell, level).is_some() && table.spell_type(spell) == Some(kind))
             .collect()
     }
 
-    /// The living fighters IA 1 looks at, shortest path first (spec 44 §29): with `allies_only`, the fighters of the
-    /// monster's team (itself included); else all of them. The path is from the monster and avoids the other fighters;
+    /// The living fighters IA 1 looks at, shortest path first (spec 44 §29 and R10, 3): with `allies_only`, the fighters of
+    /// the monster's team (itself included); else all of them. The hidden ones are left out. The path is from the monster and avoids the other fighters;
     /// no path counts 999, and the monster itself counts 0. Ties keep the fight's list order.
     fn ia1_ranked(&self, grid: &Grid, id: i64, allies_only: bool) -> Vec<i64> {
         let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return Vec::new() };
@@ -3003,7 +3074,7 @@ impl Fight {
         let mut ranked: Vec<(i32, i64)> = self
             .fighters
             .iter()
-            .filter(|f| f.life > 0 && (!allies_only || f.team == team))
+            .filter(|f| f.life > 0 && !is_hidden(f) && (!allies_only || f.team == team))
             .map(|f| (self.path_length(grid, id, f.id), f.id))
             .collect();
         ranked.sort_by_key(|&(d, _)| d);
@@ -3598,13 +3669,13 @@ impl Fight {
     /// of the highest influence (it starts at -1500000 and the first of the best wins). No filter on
     /// the AP, the reach or a buff the ally already carries: the game does not check them here, and the step
     /// checks the cast after the choice, so a best buff that does not fit gives no cast and no other buff.
-    /// Ours: the spell order of the monster (the game's map order is not read).
+    /// The spells are walked in the game's order (spec 44 R10, 5a).
     fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let same_team = self.fighters.iter().find(|f| f.id == friend).is_some_and(|f| f.team == me.team);
         let mut influence = -1_500_000;
         let mut best = None;
-        for &(spell, level) in &me.spells {
+        for (spell, level) in spells_in_game_order(&me.spells) {
             let Some(l) = table.level(spell, level) else { continue };
             // the buffs of an ally are the spells of type 1 (spec 44 §28 and §34)
             if table.spell_type(spell) != Some(1) {
@@ -3628,7 +3699,7 @@ impl Fight {
         let same_team = self.fighters.iter().find(|f| f.id == target).is_some_and(|f| f.team == me.team);
         let mut influence = -1_500_000;
         let mut best = None;
-        for &(spell, level) in &me.spells {
+        for (spell, level) in spells_in_game_order(&me.spells) {
             let Some(l) = table.level(spell, level) else { continue };
             if table.spell_type(spell) != Some(1) {
                 continue;
@@ -3700,8 +3771,8 @@ impl Fight {
         ss
     }
 
-    /// Whether fighter `id` can cast `l` at `cell` from where it stands: its AP pays and the distance is in the range
-    /// (ours: no line of sight, as in `best_heal`).
+    /// Whether fighter `id` can cast `l` at `cell` from where it stands: its AP pays, the distance is in the range and,
+    /// when the level asks for it, the sight is clear (spec 44 R10, 2).
     fn reaches_from(&self, grid: &Grid, id: i64, cell: i32, l: &spells::SpellLevel) -> bool {
         self.fighters
             .iter()
@@ -3712,7 +3783,7 @@ impl Fight {
     /// Walks monster `id` towards fighter `goal` until its spell `spell` reaches the goal (with
     ///, spec 44 §17). Nothing when it has no MP, cannot pay the spell, already reaches the goal from its cell,
     /// stands next to the goal, or has no way there. Otherwise it walks the shortest path, cut at the first cell where
-    /// the spell reaches or at its MP. Ours: the reach has no line of sight, and is the AP test.
+    /// the spell reaches or at its MP. The reach is the one of `reach_ok`, sight included (spec 44 R10, 2).
     /// Returns whether it walked.
     #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §17); the tests use it now
     fn move_to_cast(
@@ -3901,15 +3972,16 @@ pub enum JoinRefusal {
     TeamFull,
 }
 
-/// Whether a character may join a fight (our rule, the order of the checks is ours): another map first, then a fight
-/// already started, then a full team. None when it may join.
+/// Whether a character may join a fight: a fight already started refuses it first, then a full team (the game's
+/// order, spec 44 R10). The map check comes last: the game's join request carries no map, so it is a guard of this
+/// server and not a rule of the game (pending, spec 44 R10). None when it may join.
 pub fn join_refusal(started: bool, team_size: usize, same_map: bool) -> Option<JoinRefusal> {
-    if !same_map {
-        Some(JoinRefusal::OtherMap)
-    } else if started {
+    if started {
         Some(JoinRefusal::Started)
     } else if team_size >= TEAM_MAX {
         Some(JoinRefusal::TeamFull)
+    } else if !same_map {
+        Some(JoinRefusal::OtherMap)
     } else {
         None
     }
@@ -3970,10 +4042,11 @@ mod group_rules_tests {
     use super::*;
 
     #[test]
-    fn a_joiner_is_refused_on_another_map_then_after_the_start_then_when_the_team_is_full() {
-        assert_eq!(join_refusal(false, 1, false), Some(JoinRefusal::OtherMap));
-        assert_eq!(join_refusal(true, 1, false), Some(JoinRefusal::OtherMap));
+    fn a_joiner_is_refused_after_the_start_then_when_the_team_is_full_then_from_another_map() {
+        assert_eq!(join_refusal(true, 1, false), Some(JoinRefusal::Started), "the start comes before the map");
         assert_eq!(join_refusal(true, 1, true), Some(JoinRefusal::Started));
+        assert_eq!(join_refusal(false, TEAM_MAX, false), Some(JoinRefusal::TeamFull), "the team comes before the map");
+        assert_eq!(join_refusal(false, 1, false), Some(JoinRefusal::OtherMap));
         assert_eq!(join_refusal(false, TEAM_MAX, true), Some(JoinRefusal::TeamFull));
         assert_eq!(join_refusal(false, TEAM_MAX - 1, true), None);
         assert_eq!(join_refusal(false, 1, true), None);
@@ -4477,6 +4550,110 @@ mod tests {
         assert!(g.distance(after, hero_cell) > g.distance(near, hero_cell));
     }
 
+    /// The Lapino's buff that needs sight (spec 44 R10, 2): with a fighter between the Lapino and its ally, and no MP to
+    /// walk, it casts nothing; with the sight clear, it casts the buff on the ally.
+    #[test]
+    fn the_lapino_buff_that_needs_sight_is_not_cast_through_a_fighter() {
+        let table = SpellTable::parse("40:1:2:1:3:1:118,5,5,3,100,0d0+0\n").unwrap().with_types("40:1\n").unwrap();
+        for blocked in [true, false] {
+            let (g, mut fight) = open_sight();
+            make_lapino(&mut fight);
+            let ally = MONSTER - 1;
+            let lapino = fight.cell_of(MONSTER);
+            let middle = along(&g, lapino, 1, 1);
+            set_cell(&mut fight, ally, along(&g, lapino, 1, 2));
+            set_cell(&mut fight, 1, if blocked { middle } else { along(&g, lapino, 5, 3) });
+            set_mp_ap(&mut fight, MONSTER, 0, 6);
+            fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1)];
+            let mut out = Vec::new();
+            fight.lapino_turn(&g, &table, MONSTER, 1, &mut out);
+            let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
+            assert_eq!(a.buffs.is_empty(), blocked, "sight through a fighter: blocked is {blocked}");
+        }
+    }
+
+    /// A hidden fighter (the invisibility buff, effect 150) is no candidate of the monsters' searches for the nearest foe or
+    /// ally, of the lowest-life foes, nor of IA 1's list (spec 44 R10, 3). The Lapino's own ally search keeps it, as
+    /// the game's does.
+    #[test]
+    fn a_hidden_fighter_is_no_candidate_of_the_ai_searches_but_the_lapino_friend_search_keeps_it() {
+        let hidden = |id: i64, fight: &mut Fight| {
+            let buff = Buff {
+                effect: INVISIBILITY_EFFECT,
+                value: 0,
+                turns: 2,
+                caster: id,
+                spell: 0,
+                debuffable: true,
+                over_time: None,
+                on_hit: None,
+                state: None,
+            };
+            fight.fighters.iter_mut().find(|f| f.id == id).unwrap().buffs.push(buff);
+        };
+        let (g, mut fight) = started();
+        let ally = MONSTER - 1;
+        assert_eq!(fight.nearest_friend(&g, MONSTER), Some(ally));
+        assert_eq!(fight.nearest_foe(&g, MONSTER), Some(1));
+        assert!(fight.ia1_ranked(&g, MONSTER, true).contains(&ally));
+        hidden(ally, &mut fight);
+        hidden(1, &mut fight);
+        assert_eq!(fight.nearest_friend(&g, MONSTER), None, "the hidden ally is not the nearest friend");
+        assert_eq!(fight.nearest_foe(&g, MONSTER), None, "the hidden character is no foe to walk to");
+        assert!(fight.foes_low_life_first(MONSTER).is_empty());
+        assert!(!fight.ia1_ranked(&g, MONSTER, true).contains(&ally));
+        assert!(!fight.ia1_ranked(&g, MONSTER, false).contains(&1));
+        assert_eq!(
+            fight.nearest_friend_no_summon(&g, MONSTER),
+            Some(ally),
+            "the Lapino's search does not look at hidden"
+        );
+    }
+
+    /// The Lapino takes the first of two buffs of equal influence in the game's walk of the spell map, which goes by
+    /// the spell id: 40 before 42, whatever the order of the monster's list (spec 44 R10, 5a).
+    #[test]
+    fn the_lapino_takes_the_first_of_equal_buffs_in_the_game_order_of_the_spell_ids() {
+        let table = SpellTable::parse("40:1:2:1:2:0:118,5,5,3,100,0d0+0\n42:1:2:1:2:0:118,5,5,3,100,0d0+0\n")
+            .unwrap()
+            .with_types("40:1\n42:1\n")
+            .unwrap();
+        let (_, mut fight) = started();
+        let ally = FIRST_MONSTER_ID - 1;
+        set_cell(&mut fight, ally, cells().into_iter().find(|&c| c != 200).unwrap());
+        let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        f.ia = LAPINO_IA;
+        f.spells = vec![(42, 1), (40, 1)];
+        f.ap = 6;
+        assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
+    }
+
+    /// On a tie the nearest ally is the first one of the game's walk, which lists the monsters' team and orders each
+    /// team by the id hash: of -2001 and -2002 at the same distance, -2001 (spec 44 R10, 5b). The list order of our
+    /// fight does not change it.
+    #[test]
+    fn the_nearest_ally_on_a_tie_is_the_first_one_of_the_game_walk() {
+        let (g, mut fight) = started();
+        let mut third = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().clone();
+        third.id = FIRST_MONSTER_ID - 2;
+        fight.fighters.push(third);
+        let lapino = fight.cell_of(MONSTER);
+        let free: Vec<i32> = (0..8u8)
+            .map(|d| g.neighbor(lapino, d, true))
+            .filter(|&c| c >= 0 && fight.fighters.iter().all(|f| f.cell != c))
+            .take(2)
+            .collect();
+        assert_eq!(free.len(), 2, "two free cells next to the Lapino");
+        set_cell(&mut fight, FIRST_MONSTER_ID - 1, free[0]);
+        set_cell(&mut fight, FIRST_MONSTER_ID - 2, free[1]);
+        assert_eq!(fight.nearest_friend_no_summon(&g, MONSTER), Some(FIRST_MONSTER_ID - 1));
+        assert_eq!(fight.nearest_friend(&g, MONSTER), Some(FIRST_MONSTER_ID - 1));
+        let last = fight.fighters.len() - 1;
+        let other = fight.fighters.iter().position(|f| f.id == FIRST_MONSTER_ID - 1).unwrap();
+        fight.fighters.swap(other, last);
+        assert_eq!(fight.nearest_friend(&g, MONSTER), Some(FIRST_MONSTER_ID - 1), "the list order is not the game's");
+    }
+
     /// The cell `steps` cells away from `from` in the diagonal direction `d` (the test grid has no walls).
     fn along(g: &Grid, from: i32, d: u8, steps: u32) -> i32 {
         (0..steps).fold(from, |c, _| g.neighbor(c, d, true))
@@ -4515,7 +4692,7 @@ mod tests {
 
     /// The damage spell 7 with a critical rate of 1 (a character's rate is then 2: half of the casts), its critical
     /// effect 100 of 10 against 4 for the normal one, and a sprite and infos on its level.
-    fn critical_table(sprite: u32, infos: &str) -> SpellTable {
+    fn critical_table(sprite: i32, infos: &str) -> SpellTable {
         SpellTable::parse("7:1:3:1:3:0:100,4,4\n")
             .unwrap()
             .with_criticals(&format!("7:1:1:0:0:{sprite}:{infos}:-:100,10,10\n"))
@@ -6718,6 +6895,56 @@ mod tests {
             Some(1),
             FightAction::Displace { kind: 5, actor: 1, target: MONSTER, cell: CellId(near as u16) }
         )));
+    }
+
+    /// Gives the fighter `id` the rooted state (6) with two turns, as a 950 put would (spec 47 §10).
+    fn root(fight: &mut Fight, id: i64) {
+        fight.fighters.iter_mut().find(|f| f.id == id).unwrap().states.insert(ROOTED_STATE, 2);
+    }
+
+    #[test]
+    fn a_rooted_target_is_not_pushed_and_the_cast_still_costs_its_ap() {
+        let table = SpellTable::parse("7:1:2:1:1:0:5,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let c1 = next_to(&g, 200);
+        set_cell(&mut fight, MONSTER, c1);
+        root(&mut fight, MONSTER);
+        let ap = ap_of(&fight, 1);
+        let out = fight.cast(1, &g, 7, c1, &table, &known);
+        assert!(ap_of(&fight, 1) < ap, "the cast was refused");
+        assert_eq!(fight.cell_of(MONSTER), c1, "a rooted target was pushed");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
+    }
+
+    #[test]
+    fn a_rooted_target_is_not_pulled_and_sends_nothing() {
+        let table = SpellTable::parse("7:1:2:1:2:0:6,1,1\n").unwrap();
+        let known = [Starting { spell: 7, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        let near = next_to(&g, 200);
+        let c2 = step(&g, near, 1);
+        set_cell(&mut fight, MONSTER, c2);
+        root(&mut fight, MONSTER);
+        let out = fight.cast(1, &g, 7, c2, &table, &known);
+        assert_eq!(fight.cell_of(MONSTER), c2, "a rooted target was pulled");
+        assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
+    }
+
+    #[test]
+    fn a_joiner_gets_the_states_of_every_fighter_monsters_first() {
+        let (_g, mut fight) = started();
+        assert!(fight.resent_states().is_empty(), "no state, no packet");
+        root(&mut fight, MONSTER);
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().states.insert(8, 1);
+        let sent = fight.resent_states();
+        assert_eq!(
+            sent,
+            vec![
+                game(Some(7), FightAction::State { caster: MONSTER, target: MONSTER, state: 6, on: true }),
+                game(Some(7), FightAction::State { caster: 1, target: 1, state: 8, on: true }),
+            ]
+        );
     }
 
     #[test]
