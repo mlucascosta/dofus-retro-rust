@@ -7,8 +7,82 @@ const WEAPON_EFFECTS: [i64; 12] = [91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
 const KEPT_AND_ROLLED: [i64; 4] = [110, 139, 605, 614];
 /// The id the game folds 112 into (damage).
 const DAMAGE: i64 = 121;
-/// The text stat a weapon of type 1 to 8 keeps from its model.
+/// The text stat a weapon of type 1 to 8 keeps from its model (spec 48 §9). A lost fight spends it (spec 41 §15).
 const RESISTANCE: i64 = 812;
+
+/// What a lost fight does to the resistance text of a worn weapon.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResistanceWear {
+    /// The text has no resistance entry, so the weapon stays as it is.
+    Untouched,
+    /// One resistance was taken off. The string is the effect text afterwards.
+    Lowered(String),
+    /// The resistance reached zero, so the weapon is gone.
+    Broken,
+}
+
+/// The shape of the resistance text the object stores.
+enum ResistanceShape {
+    /// `32c#0#0#0#value`, the text a new weapon keeps.
+    Stored,
+    /// `32c#value#0#0#0#value`, the text named in spec 48 §9.
+    Named,
+}
+
+/// The resistance value of one effect entry, when it is the resistance text and not a rolled stat.
+fn resistance_entry(entry: &str) -> Option<(i64, ResistanceShape)> {
+    let fields: Vec<&str> = entry.split('#').collect();
+    let id = i64::from_str_radix(fields.first()?, 16).ok()?;
+    if id != RESISTANCE {
+        return None;
+    }
+    let hex = |text: &str| i64::from_str_radix(text, 16).ok();
+    if fields.len() == 5
+        && fields[1] == "0"
+        && fields[2] == "0"
+        && fields[3] == "0"
+        && !fields[4].contains('d')
+        && !fields[4].contains('+')
+    {
+        return Some((hex(fields[4])?, ResistanceShape::Stored));
+    }
+    if fields.len() == 6 && fields[2] == "0" && fields[3] == "0" && fields[4] == "0" && fields[1] == fields[5] {
+        return Some((hex(fields[1])?, ResistanceShape::Named));
+    }
+    None
+}
+
+fn write_resistance(shape: ResistanceShape, value: i64) -> String {
+    match shape {
+        ResistanceShape::Stored => format!("32c#0#0#0#{value:x}"),
+        ResistanceShape::Named => format!("32c#{value:x}#0#0#0#{value:x}"),
+    }
+}
+
+/// Takes one off the resistance text of `effects` (effect 812). At 1 or less the weapon breaks. A rolled stat of the
+/// same id, and every other effect, stay. No resistance text leaves the object untouched (spec 41 §15, spec 48 §11).
+pub fn wear_resistance(effects: &str) -> ResistanceWear {
+    let parts: Vec<&str> = effects.split(',').filter(|part| !part.is_empty()).collect();
+    let Some(at) = parts.iter().position(|part| resistance_entry(part).is_some()) else {
+        return ResistanceWear::Untouched;
+    };
+    let Some((value, shape)) = resistance_entry(parts[at]) else {
+        return ResistanceWear::Untouched;
+    };
+    if value <= 1 {
+        return ResistanceWear::Broken;
+    }
+    let next = write_resistance(shape, value - 1);
+    let mut out = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
+        if index == at {
+            out.push(next.clone());
+        } else {
+            out.push((*part).to_owned());
+        }
+    }
+    ResistanceWear::Lowered(out.join(","))
+}
 
 /// Item types the game creates by their own rules (pets, certificates, soul stones, breeding and living items,
 /// quests): their text stays the one of the model (spec 48 §11).
@@ -258,6 +332,32 @@ mod tests {
         let t = roll_effects(9, "7d#0#0#0#0d0+1,7b#0#0#0#0d0+1,76#0#0#0#0d0+1", false, &mut rng());
         let ids: Vec<&str> = t.split(',').map(|p| p.split('#').next().unwrap()).collect();
         assert_eq!(ids, ["76", "7b", "7d"]);
+    }
+
+    #[test]
+    fn a_lost_fight_spends_one_resistance_and_zero_breaks_the_weapon() {
+        assert_eq!(
+            wear_resistance("32c#0#0#0#7,32c#7#0#0#0d0+7"),
+            ResistanceWear::Lowered("32c#0#0#0#6,32c#7#0#0#0d0+7".into()),
+            "the stored text goes down; the rolled stat stays"
+        );
+        assert_eq!(
+            wear_resistance("76#5#0#0#0d0+5,32c#0#0#0#a"),
+            ResistanceWear::Lowered("76#5#0#0#0d0+5,32c#0#0#0#9".into())
+        );
+        assert_eq!(
+            wear_resistance("32c#10#0#0#0#10"),
+            ResistanceWear::Lowered("32c#f#0#0#0#f".into()),
+            "hex, the named form"
+        );
+        assert_eq!(wear_resistance("32c#0#0#0#1,76#5#0#0#0d0+5"), ResistanceWear::Broken);
+        assert_eq!(wear_resistance("32c#0#0#0#0"), ResistanceWear::Broken);
+        assert_eq!(
+            wear_resistance("32c#7#0#0#0d0+7"),
+            ResistanceWear::Untouched,
+            "a rolled stat is not the resistance text"
+        );
+        assert_eq!(wear_resistance("76#5#0#0#0d0+5"), ResistanceWear::Untouched);
     }
 
     #[test]

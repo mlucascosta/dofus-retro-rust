@@ -1256,8 +1256,9 @@ livre do 51); a regra vem da spec 47 §24.
 
 **Pendências desta seção (R12):**
 
-1. Armadilhas ao cair: o jogo confere armadilhas no lugar onde o carregado cai (efeito 51). O servidor ainda não tem
-   armadilhas no movimento; não portado.
+1. Armadilhas ao cair: o jogo confere armadilhas no lugar onde o carregado cai. O efeito 51 já conferia (R14). O
+   empurrão e o puxão de um carregador, que soltam o carregado na célula antiga (spec 47 §27), conferem do mesmo
+   jeito: depois do `GA;51`, as armadilhas da célula da queda disparam no carregado.
 2. Lançador que já carrega: o código de referência não confere se o lançador já está ligado ao lançar o 50. Porte
    literal: o novo vínculo troca o antigo, e o carregado antigo fica com o estado 8 e com o vínculo para o lançador. Fica
    como pendência a conferir.
@@ -1543,14 +1544,16 @@ não é um dos 66, 71, 164, 181, 196, 200 e 219 (os de veneno), vai `GA;106;<alv
 
 **Como fica no servidor.** `apply_effect` passa a mandar o alvo por `redirect_target` (765, depois 106) quando o efeito é um destes ramos com turnos até
 0; `Fight::cast_level` guarda o nível do feitiço que está sendo lançado (o `cast` do personagem o põe; os disparos de armadilha e de glifo o
-tiram do feitiço de dentro). `OVER_TIME_EFFECTS` segue como a lista dos que viram buff com dado; a ordem do começo do turno ganha o 89.
+tiram do feitiço de dentro). O buff que age no começo do turno guarda esse nível (`Buff::spell_level`) e o disparo o repõe em `cast_level`
+antes de aplicar o efeito, para o retorno (106) comparar com o nível do feitiço que pôs o buff. Sem nível guardado (0), a conta segue
+tratando como 1. `OVER_TIME_EFFECTS` segue como a lista dos que viram buff com dado; a ordem do começo do turno ganha o 89.
 `Fight::dormant_buff` põe os buffs de turnos acima de 0 dos efeitos acima.
 
 **Pendências desta volta (R18):**
 
 1. A IA (`fight/ai.rs`) precisa pôr `cast_level` antes de `apply_spell`, como já faz com `remember_zone_levels`; sem isso o nível fica
    0, tratado como 1 (um buff 106 de qualquer valor devolve o feitiço do monstro).
-2. Os buffs que disparam no começo do turno (o 89) usam o nível 0 (tratado como 1): o buff não guarda o nível do feitiço.
+2. Feito: o buff que dispara no começo do turno guarda o nível do feitiço (`Buff::spell_level`) e o disparo o usa na conta do retorno (106). Um buff sem nível guardado (0) segue tratado como 1.
 3. O jogo sorteia o dano do 82 com o alvo antes do desvio do 106 e, nos ramos 85 a 89, depois dele; aqui o sorteio é o do alvo final nos
    dois casos (só muda com os buffs 781 e 782, que escolhem o mínimo e o máximo).
 4. O limite de sorteio do 671 por uma função do feitiço (R15, pendência 3) segue sem leitura.

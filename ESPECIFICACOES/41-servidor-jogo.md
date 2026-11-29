@@ -796,10 +796,10 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 
 - `Od<objeto>|<quantidade>` (cliente): tira a quantidade da bolsa; o objeto sai quando não sobra nenhum, e quantidade acima do que há tira tudo (como o jogo). Recusado com `OdE` quando o objeto não é do personagem, está vestido (posição 0 a 15), a quantidade é 0, o personagem está em luta ou o objeto não existe. Aceito: `OR<objeto>` (saiu) ou `OQ<objeto>|<restante>`, depois `As` e `Ow`. Gravado em `inventarios.txt`. Código: `session::destroy_item`.
 - Peso (`Ow<usado>|<máximo>`): usado = soma, sobre os objetos da bolsa e os vestidos, do peso do modelo (`itens.txt`) vezes a quantidade. Máximo = 1000 mais 5 por ponto de força dos objetos vestidos, nunca abaixo de 1000, mais 9000, como o jogo soma. Constantes `POD_BASE` e `POD_EXTRA` em `session/`; código `session::pods_of`. Ainda fora da conta: força base (o servidor não guarda a característica base), PODS dos objetos e ofícios.
-- `Ow` sai ao entrar no mapa (`GI`, depois de `As`) e depois de cada mudança do inventário: `OM` (vestir e tirar), compra, venda e destruição. Não sai ainda depois de ganho de luta (falta).
+- `Ow` sai ao entrar no mapa (`GI`, depois de `As`) e depois de cada mudança do inventário: `OM` (vestir e tirar), compra, venda, destruição e a luta vencida que põe itens na bolsa (o peso, depois do `GE`).
 - Cliente: o `Ow` já era lido (`S::Pods`, `state.rs`) e a barra de carga já era preenchida. A janela de inventário escreve `usado/máximo` no rótulo do peso (`Label#2`, `ui_roles::text::PODS`). O rótulo fixo "Peso" saiu da janela: ele pintava por cima do número (prova real: a primeira volta mostrou "Pods" e nenhum número; sem o rótulo, `4/10000`). A palavra Pods não aparece mais no rótulo.
-- Testes sintéticos: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantidade, objeto inteiro, as recusas, peso e força do cinto de 3 de força); os testes de compra, venda, entrada e movimento passaram a aceitar o `Ow` novo; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` prova o rótulo.
-- Não feito: `OU`, largar no chão, `Ow` depois de ganho de luta, força base e PODS na conta do máximo.
+- Testes sintéticos: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantidade, objeto inteiro, as recusas, peso e força do cinto de 3 de força); os testes de compra, venda, entrada e movimento passaram a aceitar o `Ow` novo; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` prova o rótulo; `session::combat::tests::a_won_fight_that_gives_an_item_sends_the_new_weight` prova o `Ow` da luta vencida.
+- Não feito: `OU`, largar no chão, força base e PODS na conta do máximo.
 
 ## 5b. Prova ponta a ponta (volta 83)
 
@@ -1113,8 +1113,10 @@ Pendências desta seção:
 3. Ponto de salvamento: o perdedor com energia volta ao ponto de salvamento (o jogo o manda para lá, com a vida em 1). O
    servidor ainda não guarda ponto de salvamento. O personagem fica na célula da luta, no mapa da luta, como na §13.
 4. Desgaste da arma: o jogo tira 1 de resistência da arma (estatística de resistência, código 812 no código de referência)
-   a cada luta perdida, e a arma com zero some (aviso `Im160`). Não portado: o servidor não guarda a resistência como efeito
-   de objeto ainda, e o mexer no inventário fica para outra volta.
+   a cada luta perdida, e a arma com zero some (aviso `Im160`). O servidor faz isso na arma vestida (tipos 1 a 8) quando a
+   luta é perdida: o texto de resistência (spec 48 §9, `32c#0#0#0#valor` ou `32c#valor#0#0#0#valor`) desce um; em 1 ou
+   menos a arma sai (`OR`) e vai `Im160`. Arma sem esse texto, objeto na bolsa e luta ganha não mudam. O aviso sai depois
+   do `GE`, com os outros avisos do objeto.
 5. Mascote e familiar: o jogo tira o mascote do personagem que perde e manda o familiar para o `looseFight`. O servidor não
    tem mascote nem familiar.
 6. Saída no meio da luta: a perda de quem sai (§11) é feita no fim da luta, não na hora da saída. Com o mesmo valor, mas a
@@ -1136,7 +1138,7 @@ Testes desta seção:
 - `retro-protocol`: `Stats::with_energy` põe a energia e o máximo no par do `As`.
 - `session/`, com clientes sintéticos: a luta perdida manda `Im034` com a perda antes do `GE`, o personagem perdedor com
   energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o banco, e a perda que leva a zero deixa a
-  energia em `-1`.
+  energia em `-1`. A arma vestida com texto de resistência desce um (`OCO`); em zero sai (`OR` e `Im160`); a da bolsa fica.
 
 ## 16. Alinhamento no sorteio dos grupos (volta grp2, parte 1)
 

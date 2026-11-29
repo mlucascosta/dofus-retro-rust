@@ -274,3 +274,48 @@ fn the_life_effects_with_turns_put_a_buff_and_only_the_89_acts_at_the_start_of_t
     fight.begin_turn_effects(&g, MONSTER, &mut turn);
     assert_eq!(before - life_of(&fight, MONSTER), 20, "250 / 100 = 2 times 10, at the start of the turn: {turn:?}");
 }
+
+/// A buff that acts at the start of the turn keeps the level of the spell that put it, and the return of spell
+/// compares against that level (spec 43 R18). A sum under the level leaves the damage on the holder.
+#[test]
+fn a_turn_start_buff_keeps_the_spell_level_for_the_return_of_spell() {
+    for id in [89, 96] {
+        let (lost_caster, lost_holder, out, stored) = turn_start_return(id, 4);
+        assert_eq!(stored, 5, "{id} keeps the level 5 of the cast");
+        assert_eq!(lost_caster, 0, "{id} of level 5 is not sent back by a return of 4: {out:?}");
+        assert!(lost_holder > 0, "{id} still hits the holder");
+        assert!(kinds_of(&out, 106).is_empty(), "{id}");
+        let (lost_caster, lost_holder, out, _) = turn_start_return(id, 5);
+        assert!(lost_caster > 0, "{id} of level 5 is sent back by a return of 5: {out:?}");
+        assert_eq!(lost_holder, 0, "{id}");
+        assert_eq!(kinds_of(&out, 106), vec![vec![MONSTER.to_string(), format!("{MONSTER},1")]]);
+    }
+}
+
+/// Casts spell 8 at level 5, the line `id` with 3 turns, then the return of spell of value `ret` on the monster,
+/// and plays the monster's turn-start effects. Returns the life the caster lost, the life the monster lost, the
+/// messages and the level the buff kept.
+fn turn_start_return(id: u32, ret: i64) -> (i64, i64, Vec<ServerMessage>, u8) {
+    let line = format!("{id},0,0,3,0,1d1+9");
+    let table = SpellTable::parse(&format!("8:5:2:1:5:0:{line}\n")).unwrap().with_targets("8:5:Pa:0\n").unwrap();
+    let (g, mut fight) = started();
+    set_cell(&mut fight, MONSTER, next_to(&g, 200));
+    set_max(&mut fight, 1, 250);
+    set_max(&mut fight, MONSTER, 250);
+    fight.cast(1, &g, 8, next_to(&g, 200), &table, &[Starting { spell: 8, level: 5, place: 1 }]);
+    let stored = fight
+        .fighters
+        .iter()
+        .find(|f| f.id == MONSTER)
+        .unwrap()
+        .buffs
+        .iter()
+        .find(|b| b.effect == id)
+        .map(|b| b.spell_level)
+        .unwrap();
+    fight.add_buff(MONSTER, MONSTER, 106, ret, 3, 9);
+    let (caster, holder) = (life_of(&fight, 1), life_of(&fight, MONSTER));
+    let mut out = Vec::new();
+    fight.begin_turn_effects(&g, MONSTER, &mut out);
+    (caster - life_of(&fight, 1), holder - life_of(&fight, MONSTER), out, stored)
+}

@@ -243,6 +243,6 @@ relógio do servidor misturado com o próximo número de objeto.
 ## 11. Pendências da criação
 
 1. Os tipos especiais da §9.
-2. O texto de resistência (812) só vale para armas; quem usa isso (durabilidade) ainda não existe.
+2. O texto de resistência (812) só vale para armas. A luta perdida gasta um e, em zero, a arma some (spec 41 §15).
 3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
 4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.

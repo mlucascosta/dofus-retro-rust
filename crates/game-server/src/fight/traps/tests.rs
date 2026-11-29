@@ -167,6 +167,39 @@ fn the_colours_follow_the_tables() {
 }
 
 #[test]
+fn a_carried_fighter_set_down_by_a_push_springs_the_trap_on_the_cell_it_falls_on() {
+    // spec 43 R12, spec 47 §27: a push (and a pull, the same path) sets the carried one down, then the traps there spring
+    let table = SpellTable::parse(&format!("{TABLE}7:1:2:1:1:0:5,1,1\n")).unwrap().with_targets(AREAS).unwrap();
+    let known = [Starting { spell: 65, level: 1, place: 1 }, Starting { spell: 7, level: 1, place: 2 }];
+    let (g, mut fight) = started();
+    let cell = along(&g, 200, 3, 1);
+    set_cell(&mut fight, MONSTER, cell);
+    set_cell(&mut fight, MONSTER - 1, cell);
+    link_carry(&mut fight, MONSTER, MONSTER - 1);
+    fight.zone_levels.insert((70, 1), table.level(70, 1).unwrap().clone());
+    fight.traps.push(Trap {
+        caster: 1,
+        cell,
+        size: 0,
+        spell: 65,
+        inner: (70, table.level(70, 1).unwrap().clone()),
+        color: 7,
+        revealed_to: None,
+    });
+    let life = life_of(&fight, MONSTER - 1);
+    let carrier_life = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 7, cell, &table, &known);
+    assert_eq!(fight.cell_of(MONSTER), along(&g, 200, 3, 2), "the carrier left the cell");
+    assert_eq!(fight.cell_of(MONSTER - 1), cell, "the carried one fell where the carrier stood");
+    assert!(fight.traps.is_empty(), "{out:?}");
+    assert!(life_of(&fight, MONSTER - 1) < life, "the trap hit the one who fell");
+    assert_eq!(life_of(&fight, MONSTER), carrier_life, "the carrier had already left the cell");
+    let throw_at = out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 51, .. })).unwrap();
+    let spring_at = out.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 307, .. })).unwrap();
+    assert!(throw_at < spring_at, "the trap springs after the fall");
+}
+
+#[test]
 fn a_push_that_ends_in_the_zone_of_a_trap_springs_it() {
     let table = SpellTable::parse(&format!("{TABLE}3:1:2:1:5:0:5,3,3\n"))
         .unwrap()

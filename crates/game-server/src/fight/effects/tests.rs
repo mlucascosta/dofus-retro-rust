@@ -448,6 +448,7 @@ fn a_gie_duration_keeps_the_local_change_and_a_damage_with_turns_announces_its_p
         turns: 3,
         caster: 1,
         spell: 900,
+        spell_level: 0,
         debuffable: true,
         over_time: None,
         on_hit: None,

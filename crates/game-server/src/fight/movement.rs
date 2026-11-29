@@ -398,7 +398,12 @@ impl Fight {
         let actor = if pull { caster } else { target };
         let mut out = vec![game(Some(n), FightAction::Displace { kind: 5, actor, target, cell: CellId(to as u16) })];
         // a carrier that moves sets the one it carries down on the cell it left (spec 47 §27)
+        let carried = self.fighters.iter().find(|f| f.id == target).and_then(|f| f.carrying);
         out.extend(self.set_down(target, from, n));
+        // the fall checks the traps of that cell, as a throw does (spec 43 R12)
+        if let Some(c) = carried.filter(|c| self.fighters.iter().any(|f| f.id == *c && f.carried_by.is_none())) {
+            out.extend(self.after_move(grid, c));
+        }
         out
     }
 

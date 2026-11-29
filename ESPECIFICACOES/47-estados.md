@@ -566,7 +566,8 @@ Esta volta fecha três pontos do vínculo de carregar que estavam pendentes na �
    conferia antes.
 
 **O que muda no servidor.** `Fight::displace_target` (empurrão e puxão) solta o carregado depois do movimento, pelo
-mesmo caminho do efeito 51 (`Fight::set_down`, que o efeito 51 também passa a usar). `Fight::swap` recusa pelo vínculo
+mesmo caminho do efeito 51 (`Fight::set_down`, que o efeito 51 também passa a usar), e em seguida confere as armadilhas
+da célula da queda no carregado (spec 43 R12). `Fight::swap` recusa pelo vínculo
 dos dois lutadores, além dos estados. A busca de inimigo por célula (`Fight::enemy_fighter_around`) e as outras buscas
 de célula da IA pulam o lutador que está carregado.
 
@@ -579,7 +580,9 @@ de célula da IA pulam o lutador que está carregado.
 - a busca de inimigo por célula não acha o carregado (o lutador achado é o carregador, ou nenhum);
 - a troca é recusada quando o lançador carrega, quando o lançador está carregado, e quando o alvo carregava e perdeu
   o estado num 951 (o vínculo ainda existe);
-- os testes antigos da troca com o estado 3 ou 8 e sem vínculo continuam valendo.
+- os testes antigos da troca com o estado 3 ou 8 e sem vínculo continuam valendo;
+- o empurrão de um carregador solta o carregado numa célula com armadilha, e a armadilha dispara nele depois do `GA;51`
+  (o carregador, que já saiu da célula, não leva o golpe).
 
 **Pendências desta seção:**
 
@@ -592,6 +595,6 @@ de célula da IA pulam o lutador que está carregado.
    Segue pendente.
 4. Carregado morto (§25, regra 4 e pendência 1): o código não desfaz o vínculo; o carregador segue ligado a um morto, e o
    morto é solto na célula quando o carregador morre. Não é claro o bastante para portar; segue pendente.
-5. Armadilhas na célula de queda (spec 43 R12, pendência 1) e a nota do estado "pesado" (§26): seguem como estão.
+5. Armadilhas na célula de queda: feitas (spec 43 R12). A nota do estado "pesado" (§26) segue como está.
 6. Carregado como alvo de empurrão ou puxão: não acontece no servidor, porque o alvo de zona e o de célula pulam o
    carregado. Não há regra a portar.

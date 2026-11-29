@@ -699,3 +699,88 @@ fn a_random_group_that_comes_back_never_stands_on_the_cell_of_a_group_present_an
         assert_eq!(back.actor.cell().map(|c| c.0 as i32), Some(back.cell), "the actor is on that cell");
     }
 }
+
+/// Bow loses a group fight wearing a sword (type 6) whose effects are `worn`, and keeping `bag` in the bag.
+fn lost_fight_with_sword(worn: &str, bag: &str) -> (Realm, u32, u32, Vec<ServerMessage>) {
+    let (mut realm, grid, from, group) = group_realm();
+    realm.items = ItemTable::parse("8001:6:1:1:10:1:\n").unwrap();
+    let weapon = realm.inventories.give("Bow", 8001, 1, worn);
+    assert!(realm.inventories.set_position("Bow", weapon, Some(slot::WEAPON)));
+    let spare = realm.inventories.give("Bow", 8001, 1, bag);
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    realm.characters.set_energy(realm.characters.named("Bow").unwrap().id, energy::MAX_ENERGY);
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    realm.handle(&mut s1, "GKK1");
+    let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+    let me = fight.heroes[0];
+    for fighter in fight.fighters.iter_mut().filter(|fighter| fighter.id == me) {
+        fighter.life = 0;
+    }
+    let ended = realm.handle(&mut s1, "Gt").messages;
+    (realm, weapon, spare, ended)
+}
+
+#[test]
+fn a_lost_fight_spends_one_resistance_of_the_worn_weapon_and_leaves_the_bag_alone() {
+    let (realm, weapon, spare, ended) = lost_fight_with_sword("32c#0#0#0#2,76#5#0#0#0d0+5", "32c#0#0#0#5");
+    let objects = realm.inventories.of("Bow");
+    let worn = objects.iter().find(|item| item.id == weapon).expect("the sword stays");
+    assert_eq!(worn.effects, "32c#0#0#0#1,76#5#0#0#0d0+5");
+    assert_eq!(worn.position, Some(slot::WEAPON));
+    assert_eq!(objects.iter().find(|item| item.id == spare).unwrap().effects, "32c#0#0#0#5");
+    assert!(ended.iter().any(
+        |message| matches!(message, ServerMessage::ItemsChanged(items) if items.iter().any(|item| item.id == weapon))
+    ));
+    assert!(!ended.iter().any(|message| matches!(message, ServerMessage::Info { code, .. } if code == "160")));
+}
+
+#[test]
+fn a_weapon_whose_resistance_reaches_zero_leaves_with_the_notice() {
+    let (realm, weapon, spare, ended) = lost_fight_with_sword("32c#0#0#0#1", "32c#0#0#0#4");
+    assert!(realm.inventories.of("Bow").iter().all(|item| item.id != weapon), "the sword is gone");
+    assert_eq!(realm.inventories.of("Bow").iter().find(|item| item.id == spare).unwrap().effects, "32c#0#0#0#4");
+    assert!(ended.contains(&ServerMessage::ItemRemoved(weapon)), "{ended:?}");
+    assert!(ended.contains(&ServerMessage::Info { code: "160".into(), params: None }), "{ended:?}");
+}
+
+#[test]
+fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
+    let (mut realm, grid, from, _) = group_realm();
+    let map = realm.start.0;
+    let table = crate::monsters::Table::parse(
+        "9001:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
+        &format!("{map}:3:3:-1:8:9001,1|9002,1\n"),
+    )
+    .unwrap()
+    .with_sheets("9001:1:3:50:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+    .unwrap()
+    .with_rewards("9001:1:200:50:70\n9002:1:300:10:10\n")
+    .unwrap()
+    .with_drops("9001:9101:-1::100:100,0,0,0,0\n")
+    .unwrap();
+    realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &Npcs::default());
+    realm.items = ItemTable::parse("9101:12:1:7:1::\n").unwrap();
+    let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).unwrap().cell;
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    realm.handle(&mut s1, "GKK1");
+    let fight = realm.fights.get_mut(s1.fight.expect("the fight goes on")).expect("the fight goes on");
+    for fighter in fight.fighters.iter_mut().filter(|fighter| fighter.team == 1) {
+        fighter.life = 0;
+    }
+    let ended = realm.handle(&mut s1, "Gt").messages;
+    let bag = realm.inventories.of("Bow");
+    let quantity: u32 = bag.iter().filter(|item| item.model == 9101).map(|item| item.quantity).sum();
+    assert!(quantity >= 1, "the drop is in the bag");
+    let used = i64::from(quantity) * 7;
+    let pods =
+        ended.iter().position(|message| matches!(message, ServerMessage::Pods { used: u, max: 10000 } if *u == used));
+    let ge = ended.iter().position(|message| matches!(message, ServerMessage::FightEnded { .. }));
+    assert!(ge.is_some_and(|end| pods.is_some_and(|weight| weight > end)), "{ended:?}");
+}

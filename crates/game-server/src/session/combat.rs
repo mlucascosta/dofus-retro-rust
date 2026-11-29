@@ -90,6 +90,42 @@ pub fn connected_ticks(now_ms: u64, world: &mut World) {
     }
 }
 
+/// A lost fight takes one resistance (effect 812) off the weapon worn by `hero`. At zero the weapon leaves (`OR`) and
+/// the client hears `Im160`. A weapon with no resistance text, and an object that is not a weapon, stay (spec 41 §15).
+fn weapon_loses_fight(world: &mut World, hero: CharacterId) -> Vec<ServerMessage> {
+    let Some(owner) = world.characters.get(hero).map(|c| c.name.clone()) else {
+        return Vec::new();
+    };
+    let Some(&id) = world.inventories.worn_at(&owner, slot::WEAPON).first() else {
+        return Vec::new();
+    };
+    let Some(item) = world.inventories.of(&owner).into_iter().find(|object| object.id == id) else {
+        return Vec::new();
+    };
+    let kind = world.items.get(item.model).map(|model| model.kind);
+    if !matches!(kind, Some(kind) if (1..=8).contains(&kind)) {
+        return Vec::new();
+    }
+    match crate::item_roll::wear_resistance(&item.effects) {
+        crate::item_roll::ResistanceWear::Untouched => Vec::new(),
+        crate::item_roll::ResistanceWear::Lowered(text) => world
+            .inventories
+            .set_effects(&owner, id, &text)
+            .map(|now| ServerMessage::ItemsChanged(vec![now]))
+            .into_iter()
+            .collect(),
+        crate::item_roll::ResistanceWear::Broken => {
+            world.inventories.take(&owner, id, item.quantity);
+            let mut out =
+                vec![ServerMessage::ItemRemoved(id), ServerMessage::Info { code: "160".to_owned(), params: None }];
+            if let Some(c) = world.characters.get(hero) {
+                out.push(pods_of(c, world.items, world.inventories));
+            }
+            out
+        }
+    }
+}
+
 /// The end of `fight`, already out of the registry (spec 41 §4n to §4r, §13): every character of it gets its share of the
 /// win (experience, kamas, its drops), its level-ups and its entry of `GE` (the same message for all, its header names the
 /// one it is for), and the map it goes back to. A won fight takes its group off the map until it respawns; a lost one
@@ -121,6 +157,10 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         if lost || fight.has_left(hero) {
             // the pet worn by a loser loses one life point (spec 52 §1.8)
             pet_messages = super::pet::pet_loses_fight(world, me, super::pet::unix_ms());
+            // a lost fight spends one resistance of the worn weapon (spec 41 §15)
+            if lost {
+                pet_messages.extend(weapon_loses_fight(world, me));
+            }
             let loss = energy::loss(level_of(world, hero));
             let before = world.characters.get(me).map_or(energy::MAX_ENERGY, |c| c.energy);
             let left = energy::after_loss(before, loss);
@@ -209,6 +249,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
                 own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+            }
+        }
+        // a won fight that puts items in the bag tells the new weight (spec 41 §4u)
+        if !won.is_empty() {
+            if let Some(c) = world.characters.get(me) {
+                own.push(pods_of(c, world.items, world.inventories));
             }
         }
         after.push((hero, loss_message, own));

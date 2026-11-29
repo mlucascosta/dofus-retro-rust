@@ -224,6 +224,9 @@ pub struct Buff {
     pub turns: i32,
     pub caster: i64,
     pub spell: u32,
+    /// The level of the spell that put this buff, for one that acts again at the start of the holder's turn
+    /// (spec 43 R18). 0 when nothing stored it; the return of spell then counts the level as 1.
+    pub spell_level: u8,
     /// Whether an unbewitch (132) takes it off: false for the 101 and 127 losses put by
     /// a spell that is not in [`DEBUFF_SPELLS`], and for the effect 293.
     pub debuffable: bool,

@@ -63,8 +63,10 @@ impl Fight {
         spell: u32,
     ) -> Vec<ServerMessage> {
         let b = self.add_buff(target, caster, e.id, roll, e.turns, spell);
+        let level = self.cast_level;
         if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
             last.over_time = Some(e.clone());
+            last.spell_level = level;
         }
         // the game's `addBuff(..., sendGA = false, sendGIE = true)` on a damage with turns: the packet only
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
@@ -76,8 +78,10 @@ impl Fight {
         let value = if e.id == 89 { e.min } else { 0 };
         let b = self.add_buff(holder, caster, e.id, value, e.turns, spell);
         if e.id == 89 {
+            let level = self.cast_level;
             if let Some(last) = self.fighter_mut(holder).and_then(|f| f.buffs.last_mut()) {
                 last.over_time = Some(e.clone());
+                last.spell_level = level;
             }
         }
         vec![ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, Some(e)))]
@@ -245,9 +249,10 @@ impl Fight {
         }
     }
 
-    /// The over-time effects of fighter `id` at the start of its turn, in the order of [`OVER_TIME_EFFECTS`] and then of
+    /// The over-time effects of fighter `id` at the start of its turn, in the order of [`BEGIN_TURN_ORDER`] and then of
     /// its buffs. Each is applied once more as an immediate effect from its caster (the same path as a cast, so the armour
-    /// and the messages are the same). The loop stops when the holder dies, so a dead fighter does not play.
+    /// and the messages are the same), with the spell level the buff kept. The loop stops when the holder dies, so a dead
+    /// fighter does not play.
     pub(super) fn begin_turn_effects(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
         for effect in BEGIN_TURN_ORDER {
             let held: Vec<Buff> = self
@@ -265,7 +270,10 @@ impl Fight {
                 let n = self.next_action();
                 let cell = self.cell_of(id);
                 let seed = (u64::from(b.spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
+                let outer = self.cast_level;
+                self.cast_level = b.spell_level;
                 out.extend(self.apply_effect(grid, b.caster, id, cell, &once, b.spell, seed, n));
+                self.cast_level = outer;
             }
         }
     }
@@ -627,7 +635,18 @@ impl Fight {
             && (DEBUFF_SPELLS.contains(&spell)
                 || matches!(effect, 606 | 607 | 608 | 609 | 611 | 125 | 114)
                 || !matches!(effect, 101 | 127));
-        let b = Buff { effect, value, turns: d, caster, spell, debuffable, over_time: None, on_hit: None, state: None };
+        let b = Buff {
+            effect,
+            value,
+            turns: d,
+            caster,
+            spell,
+            spell_level: 0,
+            debuffable,
+            over_time: None,
+            on_hit: None,
+            state: None,
+        };
         if let Some(f) = self.fighter_mut(holder) {
             f.buffs.push(b.clone());
             if effect == VITALITY_BUFF {
