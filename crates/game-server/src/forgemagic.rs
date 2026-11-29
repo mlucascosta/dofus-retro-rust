@@ -252,6 +252,10 @@ fn chances(runes: &Runes, rune: &Rune, original: &[Original], actual: &Stats) ->
     let concerned = original.iter().rev().find(|o| o.id == characteristic);
     let j = actual.get(characteristic);
     let (min, max) = concerned.map_or((0, 1), |o| (o.min, o.max));
+    // the game divides by this maximum; 0 aborts the forge and the item stays as it is (spec 48 §8)
+    if concerned.is_some() && max == 0 {
+        return None;
+    }
     let p = rune.weight();
     let bonus = rune.bonus;
     let (mut g_min, mut g_max, mut g_actual, mut exotic) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -653,6 +657,20 @@ mod tests {
         assert_eq!(chances_of(3, "76#f###0d0+15"), Chances { critical: 46, neutral: 50, failure: 4 });
         // a heavy exotic rune is almost sure to fail
         assert_eq!(chances_of(4, "76#f###0d0+15"), Chances { critical: 1, neutral: 0, failure: 99 });
+    }
+
+    #[test]
+    fn an_original_effect_whose_maximum_is_zero_stops_the_forge() {
+        // spec 48 §8: the game divides by the maximum of the rune's own effect and aborts at 0
+        let r = Runes::from_list(vec![(1, Rune::new(118, 1.0, 1)), (2, Rune::new(118, 10.0, 1))]);
+        let base = "76#0#0#0#0d0+0";
+        let effects = "76#0###0d0+0";
+        assert!(forge(&r, &r.get(1).unwrap(), base, effects, 4, &mut scripted(&[0])).is_none());
+        assert!(forge(&r, &r.get(2).unwrap(), base, effects, 4, &mut scripted(&[0])).is_none());
+        // a maximum of 0 on another effect does not stop a rune of a different characteristic
+        let other = Runes::from_list(vec![(3, Rune::new(125, 1.0, 1))]);
+        let out = forge(&other, &other.get(3).unwrap(), base, effects, 0, &mut scripted(&[0])).unwrap();
+        assert_eq!(out.kind, Kind::Critical);
     }
 
     #[test]

@@ -34,6 +34,47 @@ fn is_poison(spell: u32) -> bool {
 }
 
 impl Fight {
+    /// The buffs of effect `effect` held by `id`.
+    fn held(&self, id: i64, effect: u32) -> Vec<Buff> {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.buffs.iter().filter(|b| b.effect == effect).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The target after the sacrifice (765), and the cell-trade messages (spec 43 R18). Effect 82 rolls on this target,
+    /// before the return of spell.
+    pub(super) fn sacrifice_target(&mut self, target: i64, n: u32) -> (i64, Vec<ServerMessage>) {
+        let Some(sacrificed) = self.held(target, SACRIFICE_BUFF).iter().find(|b| b.turns > 0).map(|b| b.caster) else {
+            return (target, Vec::new());
+        };
+        if !self.alive(sacrificed) {
+            return (target, Vec::new());
+        }
+        let out = self.sacrifice_swap(sacrificed, target, n);
+        (sacrificed, out)
+    }
+
+    /// The target after the return of spell (106), and its `GA;106` (spec 43 R18). The effects 85 to 89 roll on this
+    /// target. A poison spell is never sent back.
+    pub(super) fn spell_return_target(&mut self, caster: i64, target: i64, spell: u32) -> (i64, Vec<ServerMessage>) {
+        if is_poison(spell) {
+            return (target, Vec::new());
+        }
+        let buffs = self.held(target, RETURN_BUFF);
+        let sum: i64 = buffs.iter().map(|b| b.value).sum();
+        if buffs.iter().any(|b| b.turns > 0) && sum >= i64::from(self.cast_level.max(1)) {
+            let out = vec![ServerMessage::GameAction {
+                action: None,
+                kind: 106,
+                fields: vec![target.to_string(), format!("{target},1")],
+            }];
+            return (caster, out);
+        }
+        (target, Vec::new())
+    }
+
     /// The target a damage branch really hits (spec 43 R18): the sacrifice (765) gives it to the one that put the buff,
     /// then the return of spell (106) gives it back to the caster. `spell_return` is false for the branches without the
     /// return. Returns the final target and the messages (the cell trade and `GA;106`).
@@ -45,32 +86,11 @@ impl Fight {
         spell_return: bool,
         n: u32,
     ) -> (i64, Vec<ServerMessage>) {
-        let mut target = target;
-        let mut out = Vec::new();
-        let held = |s: &Self, id: i64, effect: u32| {
-            s.fighters
-                .iter()
-                .find(|f| f.id == id)
-                .map(|f| f.buffs.iter().filter(|b| b.effect == effect).cloned().collect())
-                .unwrap_or_else(Vec::<Buff>::new)
-        };
-        if let Some(sacrificed) = held(self, target, SACRIFICE_BUFF).iter().find(|b| b.turns > 0).map(|b| b.caster) {
-            if self.alive(sacrificed) {
-                out.extend(self.sacrifice_swap(sacrificed, target, n));
-                target = sacrificed;
-            }
-        }
-        if spell_return && !is_poison(spell) {
-            let buffs = held(self, target, RETURN_BUFF);
-            let sum: i64 = buffs.iter().map(|b| b.value).sum();
-            if buffs.iter().any(|b| b.turns > 0) && sum >= i64::from(self.cast_level.max(1)) {
-                out.push(ServerMessage::GameAction {
-                    action: None,
-                    kind: 106,
-                    fields: vec![target.to_string(), format!("{target},1")],
-                });
-                target = caster;
-            }
+        let (target, mut out) = self.sacrifice_target(target, n);
+        if spell_return {
+            let (target, returned) = self.spell_return_target(caster, target, spell);
+            out.extend(returned);
+            return (target, out);
         }
         (target, out)
     }

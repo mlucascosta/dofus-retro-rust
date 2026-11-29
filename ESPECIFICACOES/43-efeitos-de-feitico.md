@@ -1547,15 +1547,17 @@ não é um dos 66, 71, 164, 181, 196, 200 e 219 (os de veneno), vai `GA;106;<alv
 tiram do feitiço de dentro). O buff que age no começo do turno guarda esse nível (`Buff::spell_level`) e o disparo o repõe em `cast_level`
 antes de aplicar o efeito, para o retorno (106) comparar com o nível do feitiço que pôs o buff. Sem nível guardado (0), a conta segue
 tratando como 1. `OVER_TIME_EFFECTS` segue como a lista dos que viram buff com dado; a ordem do começo do turno ganha o 89.
-`Fight::dormant_buff` põe os buffs de turnos acima de 0 dos efeitos acima.
+`Fight::dormant_buff` põe os buffs de turnos acima de 0 dos efeitos acima. O efeito 82 sorteia depois do 765 e antes do 106
+(`roll_of_82`: o 782 do alvo daquele momento pede o máximo, o 781 do lançador pede o mínimo); os ramos 85 a 89 sorteiam
+depois dos dois desvios, no alvo final.
 
 **Pendências desta volta (R18):**
 
 1. A IA (`fight/ai.rs`) precisa pôr `cast_level` antes de `apply_spell`, como já faz com `remember_zone_levels`; sem isso o nível fica
    0, tratado como 1 (um buff 106 de qualquer valor devolve o feitiço do monstro).
 2. Feito: o buff que dispara no começo do turno guarda o nível do feitiço (`Buff::spell_level`) e o disparo o usa na conta do retorno (106). Um buff sem nível guardado (0) segue tratado como 1.
-3. O jogo sorteia o dano do 82 com o alvo antes do desvio do 106 e, nos ramos 85 a 89, depois dele; aqui o sorteio é o do alvo final nos
-   dois casos (só muda com os buffs 781 e 782, que escolhem o mínimo e o máximo).
+3. Feito: o 82 sorteia com o alvo de antes do 106 (depois do 765) e os ramos 85 a 89 sorteiam com o alvo de depois. A diferença
+   só aparece com os buffs 781 (mínimo, no lançador) e 782 (máximo, no alvo do sorteio).
 4. O limite de sorteio do 671 por uma função do feitiço (R15, pendência 3) segue sem leitura.
 5. No 82, 91 a 95 o lançador ganha metade do dano; com o desvio de 106 o lançador é o alvo e também quem se cura, como o jogo.
 6. Pesquisa da comunidade: a busca trouxe só guias de classe, sem descrição dos turnos acima de 0 desses efeitos nem da conta do sacrifício e

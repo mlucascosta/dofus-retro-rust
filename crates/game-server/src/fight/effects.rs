@@ -378,13 +378,58 @@ impl Fight {
         seed: u64,
         n: u32,
     ) -> Vec<ServerMessage> {
-        // the damage branches give their target to the sacrifice and to the return of spell first (spec 43 R18)
+        // the damage branches give their target to the sacrifice and to the return of spell first (spec 43 R18).
+        // Effect 82 rolls on the target after the sacrifice and before the return; 85 to 89 roll after both.
         let hits = e.turns <= 0 && matches!(e.id, 82 | 85..=89 | 91..=100 | 671);
         if !hits {
             return self.apply_effect_to(grid, caster, target, cell, e, spell, seed, n);
         }
+        if e.id == 82 {
+            let (mid, mut out) = self.sacrifice_target(target, n);
+            let roll = self.roll_of_82(caster, mid, e, seed);
+            let (target, returned) = self.spell_return_target(caster, mid, spell);
+            out.extend(returned);
+            out.extend(self.steal_life(caster, target, e.id, roll, spell, seed, n));
+            return out;
+        }
         let (target, mut out) = self.redirect_target(caster, target, spell, true, n);
         out.extend(self.apply_effect_to(grid, caster, target, cell, e, spell, seed, n));
+        out
+    }
+
+    /// The roll of effect 82 (spec 43 R18): the maximum when `target` (the one before the spell return) has 782, the
+    /// minimum when the caster has 781, otherwise the same draw as the other steals.
+    fn roll_of_82(&self, caster: i64, target: i64, e: &Effect, seed: u64) -> i64 {
+        let has = |id: i64, effect: u32| {
+            self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.buffs.iter().any(|b| b.effect == effect))
+        };
+        if has(target, 782) || has(caster, 781) {
+            self.on_hit_jet(caster, target, e, seed)
+        } else {
+            spells::draw(e.clone(), seed)
+        }
+    }
+
+    /// A life steal (82 and 91 to 95): `roll` comes off the target, and the caster gains half of what was taken.
+    #[allow(clippy::too_many_arguments)] // the steal needs the caster, the target, the effect, the roll, the spell, the seed and the action
+    fn steal_life(
+        &mut self,
+        caster: i64,
+        target: i64,
+        effect: u32,
+        roll: i64,
+        spell: u32,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let (raw, armour) = self.damage_before_hit(caster, target, effect, roll);
+        let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
+        let v = self.take_life(target, raw);
+        let heal = self.heal_target(caster, v / 2);
+        out.extend(armour_message(caster, target, armour, n));
+        out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
+        out.extend(self.free_dead_carriers(n));
+        out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
         out
     }
 
@@ -459,17 +504,7 @@ impl Fight {
                 out.extend(self.free_dead_carriers(n));
                 out
             }
-            82 | 91..=95 => {
-                let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
-                let (raw, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, raw);
-                let v = self.take_life(target, raw);
-                let heal = self.heal_target(caster, v / 2);
-                out.extend(armour_message(caster, target, armour, n));
-                out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
-                out.extend(self.free_dead_carriers(n));
-                out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
-                out
-            }
+            82 | 91..=95 => self.steal_life(caster, target, e.id, roll, spell, seed, n),
             id if is_buff(id) => self.buff_effect(caster, target, e, roll, spell, n),
             spells::TELEPORT_EFFECT => {
                 let mut out = self.teleport(grid, caster, cell, n);

@@ -57,9 +57,13 @@ impl Session {
         let Some(forged) = forged else { return Reply::default() };
 
         let mut messages = Vec::new();
-        if forged.kind != Kind::Failure {
-            let xp = forgemagic::experience(level, rune.weight());
-            messages.extend(job_experience(world, id.0, window.job, xp));
+        let xp = forgemagic::experience(level, rune.weight());
+        let job = window.job;
+        if forged.kind == Kind::Critical {
+            messages.extend(job_experience(world, id.0, job, xp));
+        } else if forged.kind == Kind::Neutral {
+            // the experience is kept; the game sends no job packet for a neutral result (spec 48 §8)
+            world.gathering.jobs.add_xp(world.gather, id.0, job, xp);
         }
         let bag_change = |world: &mut World, item: u32| match world.inventories.take(owner, item, 1) {
             Some(left) if left > 0 => ServerMessage::ItemQuantity { id: item, quantity: left },
@@ -67,10 +71,23 @@ impl Session {
         };
         messages.push(bag_change(world, rune_item.id));
         messages.push(bag_change(world, object.id));
-        let new_id = world.inventories.give(owner, object.model, 1, &forged.effects);
-        world.inventories.set_well(new_id, forged.well);
+        // An unworn bag item of the same model and the same effect text takes the new one (spec 48 §8). Its well
+        // stays; the well of this forge is kept only on an object that did not exist yet.
+        let joined = world.inventories.similar(owner, object.model, &forged.effects).map(|item| item.id);
+        let new_id = if let Some(id) = joined {
+            world.inventories.grow(owner, id, 1);
+            id
+        } else {
+            let id = world.inventories.give(owner, object.model, 1, &forged.effects);
+            world.inventories.set_well(id, forged.well);
+            id
+        };
         if let Some(item) = world.inventories.of(owner).into_iter().find(|i| i.id == new_id) {
-            messages.push(ServerMessage::ItemsAdded(vec![item]));
+            if joined.is_some() {
+                messages.push(ServerMessage::ItemQuantity { id: new_id, quantity: item.quantity });
+            } else {
+                messages.push(ServerMessage::ItemsAdded(vec![item]));
+            }
         }
         messages.extend(gather_sheet(world.characters, world.items, id.0, false, &*world.inventories));
         let other = TradeItem {
@@ -199,6 +216,47 @@ mod tests {
     }
 
     #[test]
+    fn a_neutral_result_keeps_the_job_experience_and_sends_no_job_packet() {
+        let mut seen = std::collections::HashSet::new();
+        for clock in 0..400u64 {
+            if seen.len() == 3 {
+                break;
+            }
+            let (mut realm, mut s, _dagger, _rune) = smith(clock * 7919);
+            let before = job_xp(&realm);
+            let done = realm.craft_after_wait(&mut s).messages;
+            let after = job_xp(&realm);
+            let told = done.iter().any(|m| {
+                matches!(
+                    m,
+                    ServerMessage::JobProgress(_)
+                        | ServerMessage::JobLevelUp { .. }
+                        | ServerMessage::JobSkills(_)
+                        | ServerMessage::JobOptions { .. }
+                )
+            });
+            if done.contains(&ServerMessage::CraftResult(CraftResult::Made(9201))) {
+                seen.insert("critical");
+                assert!(after > before, "a critical success gives experience");
+                assert!(told, "and the job packet goes out");
+            } else if done.contains(&ServerMessage::Info { code: "0194".into(), params: None }) {
+                seen.insert("neutral");
+                assert!(after > before, "a neutral result gives the same experience");
+                assert!(!told, "the game sends no job packet for it");
+            } else {
+                seen.insert("failure");
+                assert_eq!(after, before, "a failure gives no experience");
+                assert!(!told);
+            }
+        }
+        assert_eq!(seen.len(), 3, "each result happens: {seen:?}");
+    }
+
+    fn job_xp(realm: &Realm) -> u64 {
+        realm.gathering.jobs.saved(1).into_iter().find(|(job, _)| *job == 43).map(|(_, xp)| xp).unwrap_or(0)
+    }
+
+    #[test]
     fn a_critical_success_keeps_the_well_on_the_new_item_and_the_others_set_it_from_the_loss_left() {
         let mut kinds = std::collections::HashMap::new();
         for clock in 0..400u64 {
@@ -212,5 +270,31 @@ mod tests {
         }
         assert_eq!(kinds.get(&true), Some(&5), "a critical success keeps the well");
         assert_eq!(kinds.get(&false), Some(&0), "the loss was paid by the stats, so nothing is left");
+    }
+
+    #[test]
+    fn a_forged_item_joins_the_unworn_bag_item_of_the_same_model_and_the_same_effects() {
+        // spec 48 §8: the new object stacks with an equal one; the well of the one already there stays
+        let mut found = false;
+        for clock in 0..400u64 {
+            let (mut realm, mut s, _dagger, _rune) = smith(clock * 7919);
+            let spare = realm.inventories.give("Bow", 9201, 1, "76#10###0d0+16,7d#3###0d0+3");
+            realm.inventories.set_well(spare, 4);
+            let done = realm.craft_after_wait(&mut s).messages;
+            if !done.contains(&ServerMessage::CraftResult(CraftResult::Made(9201))) {
+                continue;
+            }
+            found = true;
+            let daggers: Vec<_> = realm.inventories.of("Bow").into_iter().filter(|i| i.model == 9201).collect();
+            assert_eq!(daggers.len(), 1, "the result joined the equal dagger");
+            assert_eq!(daggers[0].id, spare);
+            assert_eq!(daggers[0].quantity, 2);
+            assert_eq!(realm.inventories.well(spare), 4, "the well of the item that was already there stays");
+            assert!(done.contains(&ServerMessage::ItemQuantity { id: spare, quantity: 2 }));
+            assert!(!done.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))));
+            assert_eq!(s.craft.as_ref().unwrap().put.get(&spare), Some(&1));
+            break;
+        }
+        assert!(found, "a critical success happened");
     }
 }

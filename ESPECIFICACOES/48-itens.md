@@ -147,7 +147,8 @@ volta; negativo vira 0). Para a runa de peso `P` e bônus `B` (a runa "r" do jog
   o valor. `PWRexotico`: soma, sobre as atuais que não existem no original, do mesmo (peso 1 se não há runa base).
 - `EstadoJet = 0` se máx-mín <= 0, senão `(((j+B)-mín)*100)/(máx-mín)` em divisão inteira; mínimo 60.
   `EstadoObjeto = 0` se `PWRGmax-PWRGmin <= 0`, senão `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; mínimo 15.
-  Fator do jogo para `j/máx` é divisão inteira de `short` (só vale 1 quando `j >= máx`).
+  Fator do jogo para `j/máx` é divisão inteira de `short` (só vale 1 quando `j >= máx`). Quando o efeito
+  original da característica da runa tem máximo 0, essa divisão estoura e a forja para: o objeto não muda.
 - Três casos: exótico (sem efeito original), "acima do máximo" (`PWRatual+P > PWRmax` e `< 101`) e normal. Cada um tem
   fatores (jet/objeto 47/50, 40/54 se `P<50` no exótico, 60/54 no acima do máximo; nível 5), ajustes de `EstadoJet`
   (150, 300, 200 conforme `j/máx` e `P<=3`) e cortes (sucesso crítico mínimo 15 no normal; 25/25/50 e 1/22/77 no acima
@@ -171,21 +172,22 @@ nem XP; mensagem `Im0117`.
   (k = 20 se `P>50`, 50 se `10<=P<=50`, 100 abaixo), e se passar a característica sai da lista até o fim; na falha (e
   no neutro, quando não passou) perde `sorteio(1, ceil(perda/PWRJet))`, `perda -= (PWRGjet - peso*novoValor)`, e se o
   valor foi abaixo de 0 `perda += -velho*peso`. Valor <= 0 some do objeto.
-- O objeto é sempre trocado por um novo (número novo, quantidade 1) que volta à janela com a runa que sobrou.
+- O objeto trabalhado sai. O resultado (texto novo, quantidade 1) volta à janela com a runa que sobrou. Se a bolsa já tem
+  um objeto não vestido do mesmo modelo e do mesmo texto de efeitos, a quantidade soma nele, o número é o desse objeto
+  e o poço dele não muda. Sem esse objeto, entra um novo, com número novo, e o poço calculado fica nele.
 
 **Mensagens** (conferidas no jogo): sucesso `EmKO+<novo>|1|<modelo>|<efeitos>`, `IO<personagem>|+<modelo>`, `EcK;<modelo>`,
 `EMKO+<novo>|1`, e `EMKO+<runa>|<resto>` se sobrou; neutro e falha: `Im0194`/`Im0117`, `EmKO+...`, `IO...|-<modelo>`,
 `EMKO-<velho>|1`, `EMKO+<novo>|1`, `EMKO+<runa>|<resto>` ou `EMKO-<runa>`.
+O resultado neutro ganha o mesmo XP do crítico e não manda pacote de ofício (`JX`, `JN`, `JS`, `JO`); o crítico manda.
 
 **Oficinas na lista do ofício** (`JS`): perícia 1 do ofício 43; 113 do 44; 116 do 45; 117 do 46; 115 do 47; 118 do 48;
 119 do 49; 120 do 50; 163 e 164 do 62; 169 e 168 do 63; 165, 166 e 167 do 64; cada uma com 3 lugares e o nível do
 ofício como chance (`3;0;0;nível`). O servidor abre a janela da oficina mágica com a perícia e o ofício conhecido, e o
 `EK` (com a espera de meio segundo da §18 do spec 45) faz a conta desta seção.
 
-**Pendências da §8:** o jogo manda o XP do neutro sem pacote de ofício e o servidor aqui manda o pacote igual ao do
-crítico (a diferença é só de aviso ao cliente); no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; o poço não é guardado no armazém (perde-se ao reiniciar) até a
-coluna existir; as contas de `getEffect` com esquiva e sabedoria; objeto de caso `máx = 0` (o jogo dá erro: aqui nada
-acontece); empilhar o objeto novo com igual; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
+**Pendências da §8:** no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; o poço não é guardado no armazém (perde-se ao reiniciar) até a
+coluna existir; as contas de `getEffect` com esquiva e sabedoria; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
 
 Divergência com a comunidade (§8): as descrições públicas da forjamagia falam de chance por peso total e estado do objeto em
 tabelas próprias; não achei fonte que reproduza as contas acima. Seguimos o jogo de referência; conferir em jogo depois.

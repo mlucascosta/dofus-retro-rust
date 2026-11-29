@@ -113,6 +113,31 @@ fn the_life_steal_82_takes_neutral_damage_and_gives_half_back() {
 }
 
 #[test]
+fn the_steal_82_rolls_before_the_spell_return_and_the_percent_rolls_after() {
+    // the monster has 782 (the maximum) and sends the spell back; the caster has 781 (the minimum).
+    // Effect 82 rolls on the monster, before the return, so the roll is 10: the caster loses 10 and gains 5 back.
+    let (g, mut fight, table, known) = fight_with("82,1,10,0,0,1d10+0");
+    set_max(&mut fight, 1, 200);
+    fight.add_buff(MONSTER, MONSTER, 782, 0, 3, 9);
+    fight.add_buff(MONSTER, MONSTER, 106, 3, 3, 9);
+    fight.add_buff(1, 1, 781, 0, 3, 9);
+    let monster = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(life_of(&fight, 1), 195, "{out:?}");
+    assert_eq!(life_of(&fight, MONSTER), monster, "the damage went back to the caster");
+    // Effects 85 to 89 roll after the return, on the caster, so 781 gives the minimum: 200 / 100 * 1 = 2.
+    let (g, mut fight, table, known) = fight_with("85,1,10,0,0,1d10+0");
+    set_max(&mut fight, 1, 200);
+    fight.add_buff(MONSTER, MONSTER, 782, 0, 3, 9);
+    fight.add_buff(MONSTER, MONSTER, 106, 3, 3, 9);
+    fight.add_buff(1, 1, 781, 0, 3, 9);
+    let monster = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(life_of(&fight, 1), 198, "{out:?}");
+    assert_eq!(life_of(&fight, MONSTER), monster);
+}
+
+#[test]
 fn the_punishment_hurts_most_with_half_the_life_and_not_at_all_with_all_of_it() {
     // 672 draws 50 (1d1+49): half of the base maximum life of 1000 at the top rate
     let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
