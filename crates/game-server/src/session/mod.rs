@@ -12,6 +12,7 @@
 
 mod bank;
 mod chat;
+mod chest;
 mod collector;
 mod combat;
 mod console;
@@ -397,6 +398,10 @@ impl Session {
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
             ClientMessage::AttackCollector(actor) => self.collector_attack(actor, world),
             ClientMessage::ExchangeRequest { kind: 8, target } => self.collector_open(target, world),
+            ClientMessage::TradeItem { add, item, quantity } if self.house.chest.is_some() => {
+                self.chest_item(add, item, quantity, world)
+            }
+            ClientMessage::TradeKamas(kamas) if self.house.chest.is_some() => self.chest_kamas(kamas, world),
             ClientMessage::TradeItem { add, item, quantity } if self.collecting.is_some() => {
                 self.collector_item(add, item, quantity, world)
             }
@@ -441,6 +446,8 @@ impl Session {
             ClientMessage::HouseSell(price) => self.house_sell(price, world),
             ClientMessage::HouseClose => Reply::default(),
             ClientMessage::HouseExpel(who) => self.house_expel(who, world),
+            ClientMessage::HouseGuild(text) => self.house_guild(&text, world),
+            ClientMessage::GuildHouseTeleport(house) => self.guild_house_teleport(house, world),
             ClientMessage::HousePanel(skill) => self.house_panel(skill, world),
             ClientMessage::CodeClose => self.code_close(),
             ClientMessage::CodeEnter(code) => self.code_enter(&code, world),
@@ -460,6 +467,7 @@ impl Session {
         if let Some(number) = self.collecting.take() {
             world.presence.collectors.set_exchanging(number, false);
         }
+        self.chest_closed(world);
         let (Some(fight_id), Some(me), Some(grid)) = (self.fight, self.selected, self.grid.as_ref()) else {
             return;
         };

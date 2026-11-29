@@ -8,6 +8,7 @@
 
 pub mod bank;
 pub mod characters;
+pub mod chests;
 pub mod collectors;
 pub mod commands;
 pub mod conditions;

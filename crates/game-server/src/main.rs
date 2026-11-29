@@ -210,6 +210,13 @@ fn main() {
                 std::process::exit(1);
             }
         };
+        presence.chests = match game_server::chests::Chests::load(args.gather.as_deref()) {
+            Ok(chests) => chests.with_rows(&loaded.chest_rows),
+            Err(e) => {
+                eprintln!("game-server: --gather (chests): {e}");
+                std::process::exit(1);
+            }
+        };
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,

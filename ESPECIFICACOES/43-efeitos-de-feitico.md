@@ -1375,7 +1375,7 @@ pacotes de armadilha de um monstro não saem.
 1. Lançamento da IA: `fight/ai.rs` precisa chamar `remember_zone_levels(table, nivel)` antes de `apply_spell`, senão um
    monstro que lança 400 a 402 não coloca nada.
 2. Efeitos 4 (teletransporte), 783 e 1002 mandam olhar armadilhas; dos efeitos de movimento, nossos 4/5/6/8/51 estão
-   ligados; o 783 e o 1002 não existem no servidor.
+   ligados. O 1002 está na R17. O 783 não existe no servidor.
 3. A caminhada do monstro não para cedo por armadilha (o jogo corta o caminho do personagem; o do monstro não foi lido).
 4. O disparo em quem é carregado e o glifo 1072/1073 (par e ímpar) não foram portados.
 5. A revelação de armadilha ao time do lançador do efeito 202 (R13): o jogo guarda o time que a revelou e manda a ele os
@@ -1502,12 +1502,19 @@ na vida do alvo, tira a vida (com a erosão do personagem, como em 91 a 100) e v
 (os buffs 265 não entram). O desvio por sacrifício (765) e o retorno (106) que o jogo checa no 672 ficam para a volta efx2-3, com os outros ramos.
 Para a conta da vida máxima de base, a luta guarda a erosão já sofrida por lutador (`Fight::eroded`).
 
+**Efeito 1002 (glifo do Kaskargo).** Age uma vez por lançamento, na célula do lançamento. Célula que não é andável na luta: não faz nada.
+Célula andável: teleporta o lançador com `GA;4` no número de ação do lançamento e, se a célula dele mudou, olha as armadilhas. Célula com
+lutador vivo: o teletransporte não sai e as armadilhas não são olhadas; o glifo ainda é posto. Quem carrega ou é carregado também não
+teleporta (spec 47 §25); o glifo ainda é posto. Se o lançador segue vivo, põe um glifo de tamanho 0 e duração 100 (fixa, não os turnos da
+linha), do feitiço lançado, cor de `glyph_color` (949, 1072, 1073 e 476 valem 0), com `GDZ+<célula>;0;<cor>` e
+`GDC<célula>;Haaaaaaaaa3005;`. O feitiço de dentro é vazio: um disparo depois manda `GA;307` e não aplica efeito. Lançador morto pelas
+armadilhas: nenhum glifo.
+
 **Pendências desta volta (R17):**
 
 1. Os feitiços 1072 e 1073 vêm de um chefe com IA própria no jogo; a IA deste chefe e os feitiços de dentro (1077) não existem aqui. Só portado
    o que o glifo faz.
-2. O efeito 1002 (glifo "kaskargo": teleporta o lançador para a célula, com disparo das armadilhas, e põe um glifo de tamanho 0 com
-   100 turnos) não foi portado.
+2. O efeito 1002 (glifo do Kaskargo) foi portado: ver a seção acima.
 3. O número 1045 é o do monstro cujo nome não consta na nossa tabela de monstros; usamos só o número (`Fighter::template`).
 4. O 672 com o lançador sem vida máxima (divisão por 0) dá dano 0, como a conversão do jogo.
 5. Pesquisa da comunidade: a busca não trouxe a descrição do glifo par e ímpar nem a conta do 672 (só guias de classe). Seguimos só o

@@ -148,6 +148,7 @@ impl Session {
                 Some(panel) => panel,
                 None => return Reply::default(),
             },
+            'H' => ServerMessage::GuildHouses(super::house::guild_house_list(world, guild.id)),
             _ => return Reply::default(),
         };
         Self::guild_reply(vec![message])
@@ -247,7 +248,8 @@ impl Session {
             if guild.members.get(&target).is_some_and(|m| m.rank == guilds::RANK_LEADER) {
                 return Reply::default();
             }
-            world.presence.guilds.remove_member(target);
+            let gone = world.presence.guilds.remove_member(target).is_some();
+            super::house::guild_house_left(world, target, their_guild, gone);
             crate::persist::save_guilds(world);
             world
                 .presence
@@ -257,7 +259,10 @@ impl Session {
         if mine.rank == guilds::RANK_LEADER && guild.members.len() > 1 {
             return Reply::default();
         }
-        if let Some(gone) = world.presence.guilds.remove_member(me) {
+        let guild_id = guild.id;
+        let left = world.presence.guilds.remove_member(me);
+        super::house::guild_house_left(world, me, guild_id, left.is_some());
+        if let Some(gone) = left {
             super::collector::collectors_of_a_gone_guild(world, gone);
         }
         crate::persist::save_guilds(world);

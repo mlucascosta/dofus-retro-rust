@@ -6,8 +6,8 @@
 
 use importer::scripts::Script;
 use importer::{
-    data_dir, dungeons, experience, gathering, groups, houses, items, monsters, paddocks, pets, recipes, spells, store,
-    zaaps,
+    chests, data_dir, dungeons, experience, gathering, groups, houses, items, monsters, paddocks, pets, recipes,
+    spells, store, zaaps,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -30,6 +30,7 @@ const TABLES: &[&str] = &[
     "pets",
     "paddocks",
     "houses",
+    "chests",
 ];
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -41,7 +42,10 @@ struct Options {
 }
 
 fn needs_dump(table: &str) -> bool {
-    matches!(table, "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps" | "pets" | "paddocks" | "houses")
+    matches!(
+        table,
+        "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps" | "pets" | "paddocks" | "houses" | "chests"
+    )
 }
 
 /// The tables read from the data scripts. The groups take their numbers from the scripts and their grade numbers
@@ -272,6 +276,25 @@ fn houses_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+fn chests_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, &[chests::CHEST_TABLE])?;
+    let files = chests::convert(&store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("chests: {e}");
+        }
+        format!("chests: {} error(s), nothing written for chests", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("chests: {warning}");
+    }
+    println!("chests: {} chests", files.lines);
+    if let Some(out) = out {
+        write_files(out, &[("baus.txt", &files.text)])?;
+        println!("chests: written to {}", out.display());
+    }
+    Ok(())
+}
+
 fn paddocks_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     let store = store::load(dumps, &[paddocks::PADDOCK_TABLE])?;
     let files = paddocks::convert(&store).map_err(|errors| {
@@ -475,6 +498,9 @@ fn run(options: &Options) -> Result<(), String> {
     if wants("houses") {
         report(houses_step(&options.dumps, out));
     }
+    if wants("chests") {
+        report(chests_step(&options.dumps, out));
+    }
     if wants("pets") {
         report(pets_step(&options.dumps, out));
     }
@@ -540,7 +566,7 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters", "recipes", "items", "pets", "paddocks", "houses"]);
+        assert_eq!(dumps.only, ["spells", "monsters", "recipes", "items", "pets", "paddocks", "houses", "chests"]);
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering", "dungeons"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
@@ -558,7 +584,8 @@ mod tests {
                 "dungeons",
                 "pets",
                 "paddocks",
-                "houses"
+                "houses",
+                "chests"
             ]
         );
     }

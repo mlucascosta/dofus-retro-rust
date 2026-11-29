@@ -10,16 +10,22 @@ use crate::houses::{self, State};
 #[derive(Debug, Default)]
 pub(super) struct HouseUse {
     /// The house of the last door the character used (the game keeps it until the character reaches that door's map).
-    at: Option<u32>,
+    pub(super) at: Option<u32>,
     /// The code window that is open for the character.
-    prompt: Option<Prompt>,
+    pub(super) prompt: Option<Prompt>,
+    /// The chest the character has open (spec 54 §2).
+    pub(super) chest: Option<u32>,
 }
 
 /// Which code window is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Prompt {
+pub(super) enum Prompt {
     /// Setting the code of the house.
     Lock(u32),
+    /// Setting the code of the chest.
+    LockChest(u32),
+    /// Typing the code of the chest.
+    Chest(u32),
 }
 
 /// The text of the code window that asks for the code (`0`) or sets it (`1`).
@@ -29,6 +35,38 @@ fn code_window(kind: u8) -> ServerMessage {
 
 fn close_code() -> ServerMessage {
     ServerMessage::Code("V".to_owned())
+}
+
+/// The houses of the guild with their rights above zero, as the guild panel lists them (spec 54 §3.3).
+pub(super) fn guild_house_list(world: &World, guild: u32) -> String {
+    let entries: Vec<String> = world
+        .presence
+        .houses
+        .of_guild(guild)
+        .into_iter()
+        .filter_map(|id| {
+            let state = world.presence.houses.state(id)?;
+            (state.rights > 0).then(|| format!("{id};{};;0;{}", state.owner.as_deref().unwrap_or(""), state.rights))
+        })
+        .collect();
+    format!("+{}", entries.join("|"))
+}
+
+/// A member left the guild (or the guild is gone): the houses let go of it (spec 54 §3.5).
+pub(super) fn guild_house_left(world: &mut World, who: CharacterId, guild: u32, gone: bool) {
+    if gone {
+        world.presence.houses.free_guild(guild);
+    } else if let Some(account) = world.characters.get(who).map(|c| c.account.clone()) {
+        if let Some(house) = world.presence.houses.owned_by(&account) {
+            world.presence.houses.update(house, |s| {
+                if s.guild == guild {
+                    s.guild = 0;
+                    s.rights = 0;
+                }
+            });
+        }
+    }
+    crate::persist::save_houses(world);
 }
 
 /// Whether the cell of the map holds the door object of a house.
@@ -94,6 +132,8 @@ impl Session {
     /// the bank, the stable, the zaap list or a code window.
     fn house_busy(&self, world: &World) -> bool {
         self.fight.is_some()
+            || self.collecting.is_some()
+            || self.house.chest.is_some()
             || self.talk.is_some()
             || self.shop.is_some()
             || self.craft.is_some()
@@ -104,9 +144,17 @@ impl Session {
             || self.link.is_some_and(|conn| world.presence.trades.busy(conn))
     }
 
+    /// The same as `house_busy`, for the chest module.
+    pub(super) fn house_is_busy(&self, world: &World) -> bool {
+        self.house_busy(world)
+    }
+
     /// `GA500<cell>;<skill>` on a house door (spec 54 §1.3). None when the cell is not a door object or the skill is not
     /// one of a house: the other uses go on as before.
     pub(super) fn use_house_object(&mut self, cell: CellId, skill: u32, world: &mut World) -> Option<Reply> {
+        if matches!(skill, crate::chests::SKILL_OPEN | crate::chests::SKILL_LOCK) {
+            return self.use_chest_object(cell, skill, world);
+        }
         if !matches!(
             skill,
             houses::SKILL_LOCK | houses::SKILL_ENTER | houses::SKILL_BUY | houses::SKILL_SELL | houses::SKILL_PRICE
@@ -229,12 +277,19 @@ impl Session {
         if self.fight.is_some() {
             return Reply::default();
         }
+        if let Some(Prompt::Chest(id)) = self.house.prompt {
+            return self.chest_code(id, code, world);
+        }
         self.house_try_code(code, world)
     }
 
     /// `KK1|<code>`: sets the code of the house when the character owns it; the window closes either way.
     pub(super) fn code_set(&mut self, code: &str, world: &mut World) -> Reply {
-        let Some(Prompt::Lock(house)) = self.house.prompt else { return Reply::default() };
+        let house = match self.house.prompt {
+            Some(Prompt::Lock(house)) => house,
+            Some(Prompt::LockChest(chest)) => return self.chest_set_code(chest, code, world),
+            _ => return Reply::default(),
+        };
         let Some((_, account, _)) = self.house_me(world) else { return Reply::default() };
         let owner = world.presence.houses.state(house).is_some_and(|s| s.owner.as_deref() == Some(account.as_str()));
         if owner {
@@ -305,10 +360,27 @@ impl Session {
         if let Some(c) = world.characters.get_mut(id) {
             c.kamas = kamas - price;
         }
+        // the chests of the house: their objects go to the bank of the old owner, their kamas with the price
+        let mut kamas_in_chests = 0u64;
+        for chest in world.presence.chests.of_house(house) {
+            if let Some(seller) = &state.owner {
+                super::chest::move_all_objects(
+                    world.inventories,
+                    &crate::chests::owner_name(chest),
+                    &crate::bank::owner(seller),
+                );
+            }
+            if let Some(c) = world.presence.chests.get_mut(chest) {
+                kamas_in_chests += std::mem::take(&mut c.kamas);
+                c.key = houses::NO_CODE.to_owned();
+                c.owner = Some(account.clone());
+            }
+        }
         if let Some(seller) = state.owner.clone() {
             let mut bank = world.banks.lock().unwrap_or_else(|p| p.into_inner());
             let held = bank.get(&seller);
-            bank.set(&seller, held.saturating_add(i64::try_from(price).unwrap_or(i64::MAX)));
+            let income = price.saturating_add(kamas_in_chests);
+            bank.set(&seller, held.saturating_add(i64::try_from(income).unwrap_or(i64::MAX)));
             drop(bank);
             let text = format!("A house of yours was sold for {price} kamas.");
             let sellers: Vec<CharacterId> = world
@@ -354,6 +426,91 @@ impl Session {
         messages.extend(house_messages(world, map, id, &account));
         self.house_refresh_others(map, world);
         Reply { messages, close: false }
+    }
+
+    /// `hG[<text>]`: the guild panel of the house (spec 54 §3.2).
+    pub(super) fn house_guild(&mut self, text: &str, world: &mut World) -> Reply {
+        let (Some((me, account, _)), Some(house)) = (self.house_me(world), self.house.at) else {
+            return Reply::default();
+        };
+        let Some(my_guild) = world.presence.guilds.of(me).map(|g| (g.id, g.level, g.members.len())) else {
+            return Reply::default();
+        };
+        let Some(state) = world.presence.houses.state(house) else { return Reply::default() };
+        let panel = |world: &World| -> Reply {
+            let state = world.presence.houses.state(house);
+            let text = match state
+                .as_ref()
+                .filter(|s| s.guild != 0)
+                .and_then(|s| world.presence.guilds.get(s.guild).map(|g| (s, g)))
+            {
+                Some((s, g)) => format!("G{house};{};{};{}", g.name, g.emblem, s.rights),
+                None => format!("G{house}"),
+            };
+            Reply { messages: vec![ServerMessage::House(text)], close: false }
+        };
+        if text.is_empty() {
+            return panel(world);
+        }
+        if state.owner.as_deref() != Some(account.as_str()) {
+            return Reply::default();
+        }
+        let (gid, level, members) = my_guild;
+        match text.chars().next() {
+            Some('+') => {
+                let free = gid <= houses::FREE_GUILDS;
+                if !free && world.presence.houses.of_guild(gid).len() >= (level / 10) as usize {
+                    return Reply { messages: vec![im_message("1151", None)], close: false };
+                }
+                if !free && members < houses::MIN_GUILD_MEMBERS {
+                    return Reply::default();
+                }
+                world.presence.houses.update(house, |s| {
+                    s.guild = gid;
+                    s.rights = 0;
+                });
+            }
+            Some('-') => {
+                world.presence.houses.update(house, |s| {
+                    s.guild = 0;
+                    s.rights = 0;
+                });
+            }
+            _ => {
+                let Ok(number) = text.parse::<u32>() else { return Reply::default() };
+                world.presence.houses.update(house, |s| s.rights = houses::clean_rights(number));
+                crate::persist::save_houses(world);
+                return Reply::default();
+            }
+        }
+        crate::persist::save_houses(world);
+        panel(world)
+    }
+
+    /// `gh<house>`: goes to a guild house (spec 54 §3.4).
+    pub(super) fn guild_house_teleport(&mut self, house: u32, world: &mut World) -> Reply {
+        let Some((me, _, name)) = self.house_me(world) else { return Reply::default() };
+        let refuse = |code: &str| Reply { messages: vec![im_message(code, None)], close: false };
+        let Some(my_guild) = world.presence.guilds.of(me).map(|g| g.id) else { return refuse("1135") };
+        if self.house_busy(world) {
+            return Reply::default();
+        }
+        let Some(state) = world.presence.houses.state(house) else { return Reply::default() };
+        if state.guild != my_guild {
+            return refuse("1135");
+        }
+        if !state.allows(houses::GUILD_TELEPORT) {
+            return refuse("1136");
+        }
+        let Some(potion) = world.inventories.of(&name).into_iter().find(|o| o.model == houses::GUILD_POTION) else {
+            return refuse("1137");
+        };
+        world.inventories.take(&name, potion.id, 1);
+        let mut reply = self.house_go_in(house, world);
+        let gone = im_message("022", Some(format!("1~{}", houses::GUILD_POTION)));
+        reply.messages.insert(0, gone);
+        crate::persist::save(world);
+        reply
     }
 
     /// `hQ<character>`: the owner sends a character on the same map out of the house (spec 54 §1.10).
@@ -672,5 +829,143 @@ mod tests {
         let mut world = world_of(&mut realm);
         let _ = a.house_notices(1001, &mut world);
         assert_eq!(a.house.at, None);
+    }
+
+    /// A guild with the number 3 (the first two are not bound by the limits) led by Ana, with Bia and `more` others as
+    /// members, at the level `level`.
+    fn guild_of_ana_and_bia(realm: &mut Realm, more: i64, level: u32) -> u32 {
+        realm.presence.guilds.create(CharacterId(50), "Um", [5, 5, 5, 5], 0).unwrap();
+        realm.presence.guilds.create(CharacterId(51), "Dois", [6, 6, 6, 6], 0).unwrap();
+        let gid = realm.presence.guilds.create(CharacterId(1), "Bloco", [1, 2, 3, 4], 0).unwrap();
+        let guild = realm.presence.guilds.get_mut(gid).unwrap();
+        guild.level = level;
+        guild.add_member(CharacterId(2), 0);
+        for n in 0..more {
+            guild.add_member(CharacterId(100 + n), 0);
+        }
+        gid
+    }
+
+    #[test]
+    fn the_owner_puts_the_house_in_the_guild_sets_the_rights_and_takes_it_out_with_the_panel_each_time() {
+        let (mut realm, mut a, ..) = two();
+        own(&mut realm, "ana");
+        let gid = guild_of_ana_and_bia(&mut realm, 8, 10);
+        let emblem = realm.presence.guilds.get(gid).unwrap().emblem.clone();
+        realm.handle(&mut a, "GA500250;84");
+        assert_eq!(realm.handle(&mut a, "hG").messages, vec![house("G1")]);
+        assert_eq!(realm.handle(&mut a, "hG+").messages, vec![house(&format!("G1;Bloco;{emblem};0"))]);
+        assert_eq!(realm.presence.houses.state(1).unwrap().guild, gid);
+        assert_eq!(realm.handle(&mut a, "hG2058").messages, Vec::<ServerMessage>::new());
+        let state = realm.presence.houses.state(1).unwrap();
+        assert_eq!(state.rights, 2 | 8, "the bits that are not rights are dropped");
+        assert_eq!(realm.handle(&mut a, "hG").messages, vec![house(&format!("G1;Bloco;{emblem};10"))]);
+        assert_eq!(realm.handle(&mut a, "hG-").messages, vec![house("G1")]);
+        let state = realm.presence.houses.state(1).unwrap();
+        assert_eq!((state.guild, state.rights), (0, 0));
+    }
+
+    #[test]
+    fn the_panel_is_refused_to_a_stranger_to_the_house_and_to_a_character_without_a_guild() {
+        let (mut realm, mut a, mut b, ..) = two();
+        own(&mut realm, "ana");
+        realm.handle(&mut a, "GA500250;84");
+        assert_eq!(realm.handle(&mut a, "hG"), Reply::default(), "no guild");
+        let gid = guild_of_ana_and_bia(&mut realm, 8, 10);
+        realm.handle(&mut b, "GA500250;84");
+        assert_eq!(realm.handle(&mut b, "hG+"), Reply::default(), "Bia is in the guild but is not the owner");
+        assert_eq!(realm.presence.houses.state(1).unwrap().guild, 0);
+        assert_eq!(realm.handle(&mut b, "hG5"), Reply::default());
+        assert_eq!(realm.presence.houses.state(1).unwrap().rights, 0);
+        let _ = gid;
+    }
+
+    #[test]
+    fn a_small_guild_gets_nothing_and_a_guild_with_no_room_for_a_house_gets_the_message() {
+        let (mut realm, mut a, ..) = two();
+        own(&mut realm, "ana");
+        let gid = guild_of_ana_and_bia(&mut realm, 3, 10);
+        realm.handle(&mut a, "GA500250;84");
+        assert_eq!(realm.handle(&mut a, "hG+"), Reply::default(), "five members are not ten");
+        assert_eq!(realm.presence.houses.state(1).unwrap().guild, 0);
+        for n in 0..5 {
+            realm.presence.guilds.get_mut(gid).unwrap().add_member(CharacterId(200 + n), 0);
+        }
+        realm.presence.guilds.get_mut(gid).unwrap().level = 9;
+        assert_eq!(
+            realm.handle(&mut a, "hG+").messages,
+            vec![ServerMessage::Info { code: "1151".into(), params: None }]
+        );
+        realm.presence.guilds.get_mut(gid).unwrap().level = 10;
+        assert_eq!(realm.handle(&mut a, "hG+").messages.len(), 1);
+        assert_eq!(realm.presence.houses.state(1).unwrap().guild, gid);
+    }
+
+    #[test]
+    fn the_guild_panel_lists_the_houses_with_rights_and_the_session_answers_gih() {
+        let (mut realm, mut a, ..) = two();
+        own(&mut realm, "ana");
+        let gid = guild_of_ana_and_bia(&mut realm, 8, 10);
+        realm.presence.houses.update(1, |s| s.guild = gid);
+        assert_eq!(
+            realm.handle(&mut a, "gIH").messages,
+            vec![ServerMessage::GuildHouses("+".into())],
+            "no rights, not listed"
+        );
+        realm.presence.houses.update(1, |s| s.rights = houses::GUILD_NO_CODE | houses::GUILD_TELEPORT);
+        assert_eq!(realm.handle(&mut a, "gIH").messages, vec![ServerMessage::GuildHouses("+1;ana;;0;136".into())]);
+    }
+
+    #[test]
+    fn the_guild_teleport_checks_the_guild_the_right_and_the_potion_and_spends_it() {
+        let (mut realm, mut a, mut b, ..) = two();
+        own(&mut realm, "ana");
+        realm.items = ItemTable::parse("8883:10:1:1:1::\n").unwrap();
+        let info = |code: &str| vec![ServerMessage::Info { code: code.into(), params: None }];
+        assert_eq!(realm.handle(&mut b, "gh1").messages, info("1135"), "no guild");
+        let gid = guild_of_ana_and_bia(&mut realm, 8, 10);
+        assert_eq!(realm.handle(&mut b, "gh1").messages, info("1135"), "the house is of no guild");
+        assert_eq!(realm.handle(&mut b, "gh9"), Reply::default(), "no such house");
+        realm.presence.houses.update(1, |s| s.guild = gid);
+        assert_eq!(realm.handle(&mut b, "gh1").messages, info("1136"), "no right");
+        realm.presence.houses.update(1, |s| s.rights = houses::GUILD_TELEPORT);
+        assert_eq!(realm.handle(&mut b, "gh1").messages, info("1137"), "no potion");
+        realm.inventories.give("Bia", 8883, 2, "");
+        let gone = realm.handle(&mut b, "gh1").messages;
+        assert_eq!(gone[0], ServerMessage::Info { code: "022".into(), params: Some("1~8883".into()) });
+        assert!(matches!(gone[1], ServerMessage::MapData { .. }));
+        assert_eq!(realm.inventories.of("Bia")[0].quantity, 1);
+        assert!(inside(&realm, 2));
+        let _ = &mut a;
+    }
+
+    #[test]
+    fn a_member_who_leaves_takes_the_own_house_out_of_the_guild_and_a_gone_guild_frees_every_house() {
+        let (mut realm, ..) = two();
+        own(&mut realm, "ana");
+        realm.presence.houses = Houses::parse("1:1001:250:1002:100:5000\n2:1001:260:1002:101:10\n").unwrap();
+        realm.presence.houses.update(1, |s| *s = State { guild: 3, rights: 8, ..State::bought_by("ana") });
+        realm.presence.houses.update(2, |s| *s = State { guild: 3, rights: 2, ..State::bought_by("bia") });
+        let mut world = world_of(&mut realm);
+        guild_house_left(&mut world, CharacterId(1), 3, false);
+        assert_eq!(world.presence.houses.state(1).unwrap().guild, 0);
+        assert_eq!(world.presence.houses.state(1).unwrap().rights, 0);
+        assert_eq!(world.presence.houses.state(2).unwrap().guild, 3, "the house of another one stays");
+        guild_house_left(&mut world, CharacterId(2), 3, true);
+        assert_eq!(world.presence.houses.state(2).unwrap().guild, 0);
+    }
+
+    #[test]
+    fn a_member_kicked_from_the_guild_frees_the_house_through_the_guild_messages() {
+        let (mut realm, mut a, ..) = two();
+        own(&mut realm, "bia");
+        let gid = guild_of_ana_and_bia(&mut realm, 8, 10);
+        realm.presence.houses.update(1, |s| {
+            s.guild = gid;
+            s.rights = 8;
+        });
+        let reply = realm.handle(&mut a, "gKBia");
+        assert!(!reply.messages.is_empty());
+        assert_eq!(realm.presence.houses.state(1).unwrap().guild, 0);
     }
 }

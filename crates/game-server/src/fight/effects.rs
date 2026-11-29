@@ -281,6 +281,11 @@ impl Fight {
                 out.extend(self.place_odd_even(grid, caster, e, spell, level));
                 continue;
             }
+            // the Kaskargo glyph teleports the caster and puts one glyph, once (spec 43 R17)
+            if e.id == 1002 {
+                out.extend(self.place_kaskargo(grid, caster, cell, spell, n));
+                continue;
+            }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
             let self_buff = e.id == INVISIBILITY_EFFECT && SELF_INVISIBILITY_SPELLS.contains(&spell);
             // the carry takes the first fighter of the cell, the zone and the target number do not count (spec 43 R12)

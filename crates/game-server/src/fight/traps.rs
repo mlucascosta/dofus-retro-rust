@@ -176,6 +176,44 @@ impl Fight {
         }
     }
 
+    /// Effect 1002 (spec 43 R17): teleports the caster to `cell` and then looks at the traps, and puts a glyph of size 0
+    /// that lasts 100 turns. A cell that is not walkable in the fight does nothing. A cell a living fighter holds does
+    /// not move the caster and does not look at traps; the glyph is still put. A caster the traps kill leaves no glyph.
+    pub(super) fn place_kaskargo(
+        &mut self,
+        grid: &Grid,
+        caster: i64,
+        cell: i32,
+        spell: u32,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        if !grid.walkable(cell, true) {
+            return Vec::new();
+        }
+        let before = self.cell_of(caster);
+        let mut out = self.teleport(grid, caster, cell, n);
+        if self.cell_of(caster) != before {
+            out.extend(self.after_move(grid, caster));
+        }
+        if !self.alive(caster) {
+            return out;
+        }
+        let color = glyph_color(spell);
+        self.glyphs.push(Glyph {
+            caster,
+            cell,
+            size: 0,
+            spell,
+            inner: (0, empty_level()),
+            duration: 100,
+            color,
+            placer_targets: Vec::new(),
+        });
+        out.push(zone_packet(caster, format!("GDZ+{cell};0;{color}")));
+        out.push(zone_packet(caster, format!("GDC{cell};Haaaaaaaaa3005;")));
+        out
+    }
+
     /// Effects 1000 and 1001 (spec 43 R17): a glyph of size 0 and 1 turn on each walkable cell of the group of cells that
     /// the even (1000) or the odd (1001) effect covers. `size` and the duration are the game's fixed ones.
     pub(super) fn place_odd_even(
@@ -480,6 +518,28 @@ impl Fight {
         let mut out = self.check_traps(grid, fighter);
         out.extend(self.drop_zones_of_dead());
         out
+    }
+}
+
+/// A spell level with no effects: the glyph of effect 1002 has no spell inside it (spec 43 R17).
+fn empty_level() -> SpellLevel {
+    SpellLevel {
+        ap: 0,
+        min_range: 0,
+        max_range: 0,
+        line_of_sight: false,
+        effects: Vec::new(),
+        area: String::new(),
+        targets: Vec::new(),
+        line_only: false,
+        needs_empty: false,
+        per_turn: 0,
+        per_target: 0,
+        cooldown: 0,
+        modifiable_range: false,
+        outcome: spells::Outcome::default(),
+        needed_states: Vec::new(),
+        forbidden_states: Vec::new(),
     }
 }
 

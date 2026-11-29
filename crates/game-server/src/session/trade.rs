@@ -237,6 +237,9 @@ impl Session {
         if self.collecting.is_some() {
             return self.collector_close(world);
         }
+        if self.house.chest.is_some() {
+            return self.chest_leave(world);
+        }
         if self.bank {
             return self.bank_leave();
         }

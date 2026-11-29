@@ -17,6 +17,9 @@ pub const SKILL_BUY: u32 = 97;
 pub const SKILL_SELL: u32 = 98;
 pub const SKILL_PRICE: u32 = 108;
 
+/// The model of the object a guild house teleport spends (spec 54 §3.4).
+pub const GUILD_POTION: u32 = 8883;
+
 /// How many digits the code has (what the client is told).
 pub const CODE_DIGITS: u32 = 8;
 

@@ -98,7 +98,7 @@ Os direitos são bits: 2 mostrar o brasão aos membros da guilda, 4 mostrar o br
 sem código, 16 ninguém entra pelo código (entrada proibida aos de fora), 32 membros da guilda abrem os baús sem código,
 64 baús proibidos aos de fora, 128 membros da guilda se teleportam para a casa, 256 repouso (o jogo não usa este bit em
 nada; pendência). O valor 1 e os bits acima de 256 não são direitos da casa (o jogo cai num erro com eles; aqui são
-descartados). Fica para a volta 3 quem muda esses direitos e como a casa entra e sai da guilda.
+descartados). Quem muda esses direitos e como a casa entra e sai da guilda está na seção 3.
 
 ### 1.10 Expulsar
 
@@ -113,3 +113,123 @@ para o mapa e a célula da porta, e recebe `Im018;<nome do dono>`. O que não é
 3. O jogo não confere preço 0 na compra; aqui recusamos (ver 1.6). O autor decide.
 4. Teleportes para a própria casa por item (ações de item "ir para casa") ficam com a volta dos itens.
 5. Divergências da comunidade (1.1): imposto sobre venda e casa abandonada.
+
+## 2. Baús: tabela, abrir, código, itens e kamas
+
+### 2.1 O que a comunidade descreve
+
+Guias da comunidade dizem que cada casa tem baús, que o baú abre com um código que o dono escolhe, que o dono e os
+membros de guilda autorizados abrem sem código, que o baú guarda itens e kamas sem limite de peso e que dois jogadores
+podem olhar o mesmo baú ao mesmo tempo. Isso bate com o jogo. Divergência, que fica como pendência: a comunidade diz que
+qualquer pessoa que sabe o código abre o baú; no jogo daqui isso só vale para membros da guilda da casa (ver 2.4).
+
+### 2.2 A tabela dos baús
+
+Cada baú tem número, casa, mapa e célula. O importador escreve `baus.txt`, uma linha por baú: `número:casa:mapa:célula`,
+a partir da tabela do despejo `world_base_trunks` (colunas `id`, `id_house`, `mapid`, `cellid`); linha que não lê fica de fora
+e é avisada; número repetido: vale o primeiro. O que muda é guardado por baú: casa, mapa e célula (para o baú que o jogo
+cria sozinho, ver 2.3), dono (a conta, ou ninguém), código (`-` quando não há) e kamas. O estado vai para o armazenamento
+(tabela `chests`, formato 10). Os itens do baú são objetos do inventário em nome de `#<número do baú>`, como os do banco
+são em nome de `@<conta>`; os números dos objetos continuam únicos no mundo.
+
+### 2.3 Objetos e habilidades
+
+O baú é um objeto interativo de gráfico 7350, 7351 ou 7353 numa célula do mapa de dentro da casa. As habilidades são 104
+abrir e 105 pôr o código. Abrir só vale com o personagem "na casa" (1.4). Quando a célula não tem baú na tabela, o jogo cria
+um: da casa em que o personagem está, nesse mapa e nessa célula, com o dono da casa, código `-` e zero kamas, com o número
+seguinte ao maior. Aqui o baú só é criado quando o mapa é o de dentro da casa (o jogo não confere; ver pendências).
+
+### 2.4 Abrir
+
+Habilidade 104; em luta ou ocupado: nada. Se o dono da casa é o personagem (mesma conta) e o dono do baú é outro, o baú
+passa a ser dele. Depois:
+
+1. O dono do baú, ou membro da guilda da casa quando a casa dá o direito "baús sem código" (1.9): abre sem código.
+2. Membro da guilda da casa sem esse direito: recebe o pedido de código `KCK0|8`, e o `KK0|<código>` seguinte vale para o
+   baú: abre quando o código é igual ao do baú; senão `KKE`, `KV`, e o pedido acaba. Não confere o direito "baús proibidos
+   aos de fora".
+3. Quem não tem guilda e a casa dá o direito "baús proibidos aos de fora": recebe o texto "este baú só abre para
+   membros da guilda" e nada mais.
+4. Baú com dono (de quem não é do caso 1 a 3): recebe o pedido `KCK0|8`, mas o jogo não marca o pedido como de baú, então o
+   `KK0|<código>` seguinte é lido como o código da porta da casa (1.4). Na prática um visitante sem guilda não abre o baú
+   (ver pendências).
+5. Baú sem dono: nada acontece.
+
+Abrir é: `ECK5`, `EL<conteúdo>` (a lista como a do banco, objetos `O<objeto>;` e `G<kamas>` quando há) e `KV`; o personagem
+fica com o baú aberto. Vários personagens podem ter o mesmo baú aberto. `EV` fecha.
+
+### 2.5 Código do baú
+
+Habilidade 105 (o dono não é conferido): o personagem recebe `KCK1|8` e fica "pondo o código do baú". `KK1|<código>` troca o
+código só quando o dono do baú é a conta do personagem; a janela fecha (`KV`) em qualquer caso.
+
+### 2.6 Itens e kamas
+
+Valem as regras do banco (spec 21 §4) com estas diferenças. `EMO+<objeto>|<quantidade>` põe do saco no baú, `EMO-` tira.
+Quantidade 0 ou negativa não faz nada; mais do que há, leva o que há. Objeto equipado, ou objeto que já tem dono gravado (o
+efeito 987), não entra no baú. O baú não passa de 10000 objetos diferentes; passando, nada entra (o jogo manda um texto que
+não está claro; ver pendências). Um objeto igual ao que já está no baú soma a quantidade nele. Quem move recebe os pacotes
+do saco e os de `EsK` do baú, e os outros que estão com o mesmo baú aberto recebem os de `EsK` (`EsKO+<objeto>|<quantidade>|
+<modelo>|<efeitos>`, `EsKO-<objeto>`, `EsKG<kamas>`). `EMG<kamas>` põe kamas no baú (positivo, cortado ao que o personagem tem)
+ou tira (negativo, cortado ao que o baú tem); quem move recebe a ficha (`As`).
+
+### 2.7 Comprar uma casa e os baús
+
+Na compra (1.6): se a casa tinha dono, os itens de cada baú vão para o banco do dono antigo; os kamas de cada baú vão para o
+banco dele junto com o preço; os baús ficam com zero kamas, código `-` e o comprador como dono. Sem dono antigo os itens
+ficam onde estão e os kamas dos baús somem.
+
+### 2.8 Pendências desta seção
+
+1. Um visitante sem guilda não consegue abrir o baú com o código (o código vai para a porta). O jogo parece não ter
+   querido isso; o autor decide se o código passa a valer para o baú.
+2. O jogo, quando a casa em que o personagem está é a dele e o baú é de outro dono, compara o número do personagem com o da
+   conta; aqui só vale a regra de 2.4 (o dono da casa vira dono do baú ao abri-lo).
+3. Os textos do baú cheio e do baú só para guilda não estão claros; vão como avisos simples.
+4. O baú criado sozinho só em mapa de dentro da casa (2.3) e os itens com dono gravado (2.6) são cuidados daqui, não do jogo.
+5. A habilidade 153 (lixeira) abre um baú; fica fora.
+
+## 3. Casas de guilda: pôr na guilda, direitos, lista e teleporte
+
+### 3.1 O que a comunidade descreve
+
+Guias da comunidade dizem que o dono de uma casa pode pôr a casa na guilda dele, que a guilda precisa de pelo menos dez
+membros e que o número de casas da guilda cresce com o nível dela (uma a cada dez níveis). Dizem que o dono escolhe o que a
+guilda pode: ver o brasão na porta, entrar sem código, abrir os baús sem código, se teleportar para a casa com a poção de
+guilda. Isso bate com o jogo. Divergência, que fica como pendência: a comunidade fala em limite de uma casa por guilda a
+partir do nível 10 e em direito de repouso; o jogo daqui limita a nível dividido por dez e não usa o direito de repouso.
+
+### 3.2 O painel de guilda da casa
+
+`hG` (sem texto), com o personagem em uma casa (1.4) e numa guilda: o servidor responde `hG<casa>` quando a casa não tem
+guilda, ou `hG<casa>;<nome da guilda>;<brasão>;<direitos>` quando tem. `hG+` põe a casa na guilda do personagem, com direitos 0
+e `hG-` tira a casa da guilda (direitos 0); depois dos dois o servidor manda o painel de novo. `hG<número>` guarda os direitos
+(só os bits de 1.9 ficam). `hG+` é recusado em silêncio quando a guilda tem menos de 10 membros (e número maior que 2) e com
+`Im1151` quando a guilda já tem casas demais: o nível da guilda dividido por dez (e número maior que 2). O jogo não confere
+quem é o personagem; aqui só o dono da casa (mesma conta) faz isso (ver pendências).
+
+### 3.3 A lista de casas no painel da guilda
+
+`gIH` (do painel da guilda): o servidor responde `gIH+` seguido, para cada casa da guilda com direitos maiores que 0, de
+`<casa>;<dono>;<x,y>;0;<direitos>`, separadas por `|`. O dono é o nome da conta e o `x,y` seria a coordenada do mapa de dentro
+da casa; o servidor daqui não tem a coordenada dos mapas e deixa o campo vazio (ver pendências).
+
+### 3.4 Teleporte para a casa da guilda
+
+`gh<casa>`: sem guilda, `Im1135`; em luta ou ocupado, nada; casa inexistente, nada; casa de outra guilda, `Im1135`; casa
+sem o direito de teleporte (128), `Im1136`; sem o item de modelo 8883 no saco, `Im1137`. Com tudo isso: gasta um item 8883
+(`Im022;1~8883`) e o personagem vai para o mapa e a célula de dentro da casa.
+
+### 3.5 Sair da guilda e fim da guilda
+
+Quando o dono de uma casa sai da guilda ou é expulso, a casa dele deixa a guilda (guilda 0, direitos 0). Quando a guilda
+acaba (o último membro saiu), todas as casas dela deixam a guilda.
+
+### 3.6 Pendências desta seção
+
+1. O jogo deixa qualquer membro de guilda numa casa pôr a casa na guilda e mudar os direitos; aqui só o dono. O autor decide.
+2. A coordenada do mapa na lista (3.3) e o apelido do dono dependem de dados que o servidor daqui ainda não tem.
+3. O direito de repouso (256) fica guardado e não faz nada, como no jogo.
+4. Quando a guilda perde membros e fica com menos de 10, a casa só sai dela quando alguém vê o mapa da porta (1.8), como no jogo.
+5. O jogo, ao sair um membro, solta a casa dele se a guilda tem qualquer casa; aqui solta a casa dele quando ela é da guilda.
+6. Quem chega à casa pelo teleporte de guilda não fica "na casa" (1.4), como no jogo; por isso não abre baús até passar pela porta.

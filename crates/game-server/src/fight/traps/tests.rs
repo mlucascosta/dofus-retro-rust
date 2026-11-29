@@ -342,3 +342,42 @@ fn the_monster_1045_loses_resistances_on_the_even_and_odd_glyphs_instead_of_dyin
         .collect();
     assert_eq!(shown, vec![216, 215]);
 }
+
+#[test]
+fn the_kaskargo_glyph_teleports_the_caster_springs_a_trap_and_lasts_100_turns() {
+    let (g, mut fight, table, known) = setup();
+    let cell = far_cell(&g);
+    fight.cast(1, &g, 65, cell, &table, &known);
+    assert_eq!(fight.traps.len(), 1);
+    let life = life_of(&fight, 1);
+    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    assert_eq!(fight.cell_of(1), cell);
+    assert!(fight.traps.is_empty(), "the trap on the landing cell sprang");
+    assert!(life_of(&fight, 1) < life);
+    assert_eq!(fight.glyphs.len(), 1);
+    assert_eq!(
+        (fight.glyphs[0].size, fight.glyphs[0].duration, fight.glyphs[0].color, fight.glyphs[0].cell),
+        (0, 100, 0, cell)
+    );
+    assert!(texts(&out, 4).iter().any(|t| t.contains(&format!("1,{cell}"))));
+    assert!(texts(&out, 999).contains(&format!("GDZ+{cell};0;0")));
+    assert!(texts(&out, 999).contains(&format!("GDC{cell};Haaaaaaaaa3005;")));
+
+    // a held cell does not move the caster; the glyph is still put
+    let (g, mut fight, _, _) = setup();
+    let cell = far_cell(&g);
+    set_cell(&mut fight, MONSTER, cell);
+    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    assert_eq!(fight.cell_of(1), 200);
+    assert!(texts(&out, 4).is_empty());
+    assert_eq!((fight.glyphs.len(), fight.glyphs[0].size, fight.glyphs[0].duration), (1, 0, 100));
+
+    // a cell that is not walkable does nothing
+    let (mut g, mut fight, _, _) = setup();
+    let cell = far_cell(&g);
+    g.cells[cell as usize].movement = 0;
+    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    assert!(out.is_empty());
+    assert!(fight.glyphs.is_empty());
+    assert_eq!(fight.cell_of(1), 200);
+}

@@ -147,7 +147,7 @@ pub fn save_houses(world: &World) {
     let Some(store) = world.characters.store() else {
         return;
     };
-    if let Err(error) = store.put_houses(&world.presence.houses.rows(), &[]) {
+    if let Err(error) = store.put_houses(&world.presence.houses.rows(), &world.presence.chests.rows()) {
         eprintln!("game-server: the houses were not written: {error}");
     }
 }
