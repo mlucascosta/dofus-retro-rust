@@ -25,6 +25,8 @@ const MOUNT_VERSION: u8 = 3;
 const CHARACTER_VERSION: u8 = 3;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
 const ACCOUNT_VERSION: u8 = 2;
+/// Version 1 of an item record ended at the effect text. Version 2 adds the forge well (spec 48 §8, spec 49).
+const ITEM_VERSION: u8 = 2;
 
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 const ACCOUNT: TableDefinition<&str, &[u8]> = TableDefinition::new("account");
@@ -79,6 +81,8 @@ pub struct ItemRow {
     pub quantity: u32,
     pub position: Option<u8>,
     pub effects: String,
+    /// The forge well of the object (spec 48 §8). 0 when it has none. Absent on a version 1 record.
+    pub well: i32,
 }
 
 /// The state of one pet object (spec 52 §1.3), by the number of the object.
@@ -407,17 +411,17 @@ fn decode_jobs(bytes: &[u8]) -> Result<Vec<(u32, u64)>, String> {
 }
 
 fn encode_item(i: &ItemRow) -> Vec<u8> {
-    let mut w = Writer::new(NEWEST);
+    let mut w = Writer::new(ITEM_VERSION);
     w.text(&i.owner).u32(i.id).u32(i.model).u32(i.quantity);
     w.option(i.position, |w, p| {
         w.u8(p);
     });
-    w.text(&i.effects);
+    w.text(&i.effects).i32(i.well);
     w.finish()
 }
 
 fn decode_item(bytes: &[u8]) -> Result<ItemRow, String> {
-    let (mut r, _) = Reader::new("item", bytes, NEWEST)?;
+    let (mut r, version) = Reader::new("item", bytes, ITEM_VERSION)?;
     let item = ItemRow {
         owner: r.text()?,
         id: r.u32()?,
@@ -425,6 +429,8 @@ fn decode_item(bytes: &[u8]) -> Result<ItemRow, String> {
         quantity: r.u32()?,
         position: r.option(|r| r.u8())?,
         effects: r.text()?,
+        // a record written before the column existed has no well (spec 49)
+        well: if version >= 2 { r.i32()? } else { 0 },
     };
     r.done("item")?;
     Ok(item)
@@ -885,8 +891,24 @@ mod tests {
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
             items: vec![
-                ItemRow { owner: "@conta".into(), id: 3, model: 8, quantity: 1, position: Some(1), effects: "".into() },
-                ItemRow { owner: "Bow".into(), id: 9, model: 7, quantity: 2, position: None, effects: "7d#1#2".into() },
+                ItemRow {
+                    owner: "@conta".into(),
+                    id: 3,
+                    model: 8,
+                    quantity: 1,
+                    position: Some(1),
+                    effects: "".into(),
+                    well: 0,
+                },
+                ItemRow {
+                    owner: "Bow".into(),
+                    id: 9,
+                    model: 7,
+                    quantity: 2,
+                    position: None,
+                    effects: "7d#1#2".into(),
+                    well: 4,
+                },
             ],
             banks: vec![("conta".into(), 500)],
             zaaps: vec![(1, vec![1001, 1100, 900])],
@@ -929,6 +951,27 @@ mod tests {
         let store = Store::in_memory().unwrap();
         store.save_players(&sample()).unwrap();
         assert_eq!(store.load().unwrap().players, sample());
+    }
+
+    #[test]
+    fn an_item_record_of_version_1_has_no_well_and_version_2_keeps_it() {
+        let mut w = Writer::new(1);
+        w.text("Bow").u32(9).u32(7).u32(2);
+        w.option(None::<u8>, |w, p| {
+            w.u8(p);
+        });
+        w.text("7d#1#2");
+        let old = decode_item(&w.finish()).unwrap();
+        assert_eq!(old.well, 0, "a record written before the column existed has no well");
+        assert_eq!(old.effects, "7d#1#2");
+        let mut kept = old;
+        kept.well = 4;
+        assert_eq!(decode_item(&encode_item(&kept)).unwrap(), kept);
+        kept.well = -3;
+        assert_eq!(decode_item(&encode_item(&kept)).unwrap().well, -3, "the column is a signed number");
+        let mut newer = encode_item(&kept);
+        newer[0] = 3;
+        assert!(decode_item(&newer).unwrap_err().contains("unknown record version"));
     }
 
     #[test]
@@ -994,7 +1037,7 @@ mod tests {
     }
 
     fn item(owner: &str, id: u32) -> ItemRow {
-        ItemRow { owner: owner.into(), id, model: 1, quantity: 1, position: None, effects: "".into() }
+        ItemRow { owner: owner.into(), id, model: 1, quantity: 1, position: None, effects: "".into(), well: 0 }
     }
 
     #[test]
@@ -1226,6 +1269,7 @@ mod tests {
             quantity: 1,
             position: None,
             effects: "".into(),
+            well: 0,
         });
         players.items.push(ItemRow {
             owner: "Ação".into(),
@@ -1234,6 +1278,7 @@ mod tests {
             quantity: 1,
             position: None,
             effects: "".into(),
+            well: 0,
         });
         store.save_players(&Players { characters: players.characters[..2].to_vec(), ..players.clone() }).unwrap();
         store.put_character(&third).unwrap();

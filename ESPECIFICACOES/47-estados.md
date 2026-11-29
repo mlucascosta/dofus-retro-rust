@@ -342,6 +342,7 @@ mudam por causa dela.
 
 - o efeito 150 com turnos põe o buff no alvo, e o pacote sai com `turnos-1`; o lutador passa a ser oculto;
 - o efeito 150 num alvo já oculto não manda pacote e não põe segundo buff;
+- o efeito 150 num alvo segurado não manda pacote e não põe o buff; quem carrega ainda recebe o feitiço em si;
 - o efeito 150 com turnos 0 não põe nada;
 - os feitiços 525, 546, 547 e 548 põem o buff no lançador por 3 turnos, sem alvo, com pacote `,2`;
 - o oculto que lança um feitiço comum recebe `Gf` com a célula dele e continua oculto;

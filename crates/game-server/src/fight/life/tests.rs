@@ -182,6 +182,36 @@ fn the_punishment_takes_the_neutral_resistance_and_the_reduction_but_no_armour()
 }
 
 #[test]
+fn the_punishment_grows_when_the_neutral_resistance_is_negative() {
+    // 672 draws 50: half of the base maximum life of 1000 is 500 before resistance
+    let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
+    {
+        let f = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        f.max_life = 1000;
+        f.life = 500;
+    }
+    set_max(&mut fight, MONSTER, 800);
+    fight.add_buff(MONSTER, MONSTER, 214, -50, 3, 9);
+    let before = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    // 500 plus 50% = 750
+    assert_eq!(before - life_of(&fight, MONSTER), 750, "{out:?}");
+    assert_eq!(dmg_texts(&out), vec![format!("{MONSTER},-750,0")]);
+    // -2 is not below the line, so the damage stays 500
+    let (g, mut fight, table, known) = fight_with("672,0,0,0,0,1d1+49");
+    {
+        let f = fight.fighters.iter_mut().find(|f| f.id == 1).unwrap();
+        f.max_life = 1000;
+        f.life = 500;
+    }
+    set_max(&mut fight, MONSTER, 800);
+    fight.add_buff(MONSTER, MONSTER, 214, -2, 3, 9);
+    let before = life_of(&fight, MONSTER);
+    let out = fight.cast(1, &g, 8, next_to(&g, 200), &table, &known);
+    assert_eq!(before - life_of(&fight, MONSTER), 500, "{out:?}");
+}
+
+#[test]
 fn the_base_maximum_life_gives_back_the_erosion_and_leaves_the_vitality_out() {
     let (_, mut fight) = started();
     {

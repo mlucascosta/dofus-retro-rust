@@ -68,8 +68,8 @@ impl Fight {
     }
 
     /// Puts the invisibility buff (effect 150, spec 43 R11) on `target`, with the line's turns and value 0. A line with 0
-    /// turns does nothing; the self-invisibility spells put it on the caster for three turns; a hidden fighter is
-    /// skipped. The packet is `GA;150` with the turns minus one, to everyone.
+    /// turns does nothing; the self-invisibility spells put it on the caster for three turns; a hidden fighter and a
+    /// carried fighter are skipped (spec 44 R10). The packet is `GA;150` with the turns minus one, to everyone.
     pub(super) fn put_invisibility(
         &mut self,
         caster: i64,
@@ -86,7 +86,7 @@ impl Fight {
         } else {
             (target, e.turns)
         };
-        if self.fighters.iter().any(|f| f.id == holder && is_hidden(f)) {
+        if self.fighters.iter().any(|f| f.id == holder && (is_hidden(f) || f.carried_by.is_some())) {
             return Vec::new();
         }
         self.add_buff(holder, caster, INVISIBILITY_EFFECT, 0, turns, spell);
@@ -312,6 +312,26 @@ mod tests {
         let out = fight.cast(1, &g, 9, c1, &table, &known);
         assert!(!out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 150, .. })), "{out:?}");
         assert!(!hidden(&fight, MONSTER));
+    }
+
+    #[test]
+    fn a_carried_fighter_gets_no_invisibility_and_the_carrier_still_does() {
+        let table = SpellTable::parse("525:1:2:1:1:0:150,0,0,0,2,0,0d0+0\n").unwrap();
+        let known = [Starting { spell: 525, level: 1, place: 1 }];
+        let (g, mut fight) = started();
+        set_cell(&mut fight, MONSTER, next_to(&g, 200));
+        link_carry(&mut fight, MONSTER, 1);
+        let out = fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300, .. })), "{out:?}");
+        assert!(!has_invisible(&out, 1, 1, 2), "{out:?}");
+        assert!(!hidden(&fight, 1));
+
+        let (g, mut fight) = started();
+        set_cell(&mut fight, MONSTER, next_to(&g, 200));
+        link_carry(&mut fight, 1, MONSTER);
+        let out = fight.cast(1, &g, 525, next_to(&g, 200), &table, &known);
+        assert!(has_invisible(&out, 1, 1, 2), "{out:?}");
+        assert!(hidden(&fight, 1));
     }
 
     #[test]

@@ -238,11 +238,9 @@ impl Fight {
             let (mut dmg, hooks) = self.on_hit_buffs(caster, target, seed, n, spell, damage);
             out.extend(hooks);
             let neutral = self.total_stats(target).effect(214);
-            if neutral > 2 {
+            // Outside -2..=2 the percent applies with its sign, so a negative resistance raises the damage (spec 43 R17).
+            if !(-2..=2).contains(&neutral) {
                 dmg -= dmg * neutral / 100;
-            }
-            if neutral < -2 {
-                dmg += (-dmg) * (-neutral) / 100;
             }
             let reduction = self
                 .fighters

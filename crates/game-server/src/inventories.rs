@@ -18,7 +18,7 @@ pub struct Owned {
 #[derive(Debug, Default, Clone)]
 pub struct Inventories {
     objects: Vec<Owned>,
-    /// The well of the objects a magic workshop worked (spec 48 §8), by object id. Kept in memory only for now.
+    /// The well of the objects a magic workshop worked (spec 48 §8), by object id. Written on the item record.
     wells: std::collections::HashMap<u32, i32>,
     /// The state of the pet objects (spec 52 §1.3), by object id.
     pets: std::collections::BTreeMap<u32, crate::pets::PetState>,
@@ -68,25 +68,31 @@ impl Inventories {
         })
     }
 
-    /// The list of the store rows.
+    /// The list of the store rows. A well of 0 or less is none (spec 48 §8).
     pub fn from_rows(rows: &[ItemRow]) -> Self {
+        let mut wells = std::collections::HashMap::new();
         let objects = rows
             .iter()
-            .map(|r| Owned {
-                owner: r.owner.clone(),
-                item: CarriedItem {
-                    id: r.id,
-                    model: r.model,
-                    quantity: r.quantity,
-                    position: r.position,
-                    effects: r.effects.clone(),
-                },
+            .map(|r| {
+                if r.well > 0 {
+                    wells.insert(r.id, r.well);
+                }
+                Owned {
+                    owner: r.owner.clone(),
+                    item: CarriedItem {
+                        id: r.id,
+                        model: r.model,
+                        quantity: r.quantity,
+                        position: r.position,
+                        effects: r.effects.clone(),
+                    },
+                }
             })
             .collect();
-        Inventories { objects, wells: Default::default(), pets: Default::default(), mounts: Default::default() }
+        Inventories { objects, wells, pets: Default::default(), mounts: Default::default() }
     }
 
-    /// The store rows of the list, in order.
+    /// The store rows of the list, in order. The well is the one kept for that object, or 0.
     pub fn rows(&self) -> Vec<ItemRow> {
         self.objects
             .iter()
@@ -97,6 +103,7 @@ impl Inventories {
                 quantity: o.item.quantity,
                 position: o.item.position,
                 effects: o.item.effects.clone(),
+                well: self.well(o.item.id),
             })
             .collect()
     }
@@ -162,7 +169,8 @@ impl Inventories {
     /// The creation of an object from its model, the one every path uses (drops, crafting, shops, NPC and quest gifts,
     /// the console): the stats are rolled once for the whole `quantity` (spec 48 §9), with their maximum when `perfect`.
     /// `salt` (the server clock) is mixed with the next object number to seed the roll. A model that the table does
-    /// not know is created with no effects. Returns the id of the object that holds it.
+    /// not know is created with no effects. A class item (sets 81 to 92) keeps the model's effect text, with no roll.
+    /// Returns the id of the object that holds it.
     pub fn create(
         &mut self,
         items: &ItemTable,
@@ -173,6 +181,9 @@ impl Inventories {
         salt: u64,
     ) -> u32 {
         let effects = items.get(model).map_or_else(String::new, |m| {
+            if crate::item_roll::CLASS_ITEM_SETS.contains(&m.set) {
+                return m.effects.clone();
+            }
             let seed = salt ^ u64::from(self.next_id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
             crate::item_roll::roll_effects(m.kind, &m.effects, perfect, &mut crate::item_roll::ItemRng::seeded(seed))
         });
@@ -374,6 +385,21 @@ mod tests {
     }
 
     #[test]
+    fn the_well_of_a_forged_object_goes_to_the_store_rows_and_comes_back() {
+        let mut inv = Inventories::default();
+        let id = inv.give("Ana", 9001, 1, "7b#1#0#0");
+        inv.set_well(id, 5);
+        inv.set_well(99, 3);
+        let again = Inventories::from_rows(&inv.rows());
+        assert_eq!(again.well(id), 5);
+        assert_eq!(again.well(99), 0, "a well of an object that is gone is not written");
+        inv.set_well(id, 0);
+        assert_eq!(Inventories::from_rows(&inv.rows()).well(id), 0);
+        inv.set_well(id, -2);
+        assert_eq!(inv.well(id), 0, "a well of 0 or less is none");
+    }
+
+    #[test]
     fn give_is_name_model_and_quantity() {
         assert_eq!(parse_give("Ana:9001:2").unwrap(), Give { name: "Ana".into(), model: 9001, quantity: 2 });
         assert!(parse_give("Ana:9001").is_err());
@@ -414,6 +440,27 @@ mod tests {
         assert_eq!(list.of("Bia").into_iter().find(|i| i.id == perfect).unwrap().effects, "7b#a#0#0#0d0+10");
         let unknown = list.create(&items, "Ana", 5, 1, false, 5);
         assert_eq!(list.of("Ana").into_iter().find(|i| i.id == unknown).unwrap().effects, "");
+    }
+
+    #[test]
+    fn a_class_item_keeps_the_model_text_and_the_sets_beside_it_are_rolled() {
+        // spec 48 §9: sets 81 to 92 keep the model's effect text, the perfect option included
+        let items = ItemTable::parse(
+            "9401:9:1:0:5::7b#1#a#0#1d10+0\n9402:9:1:0:5::7b#1#a#0#1d10+0\n9403:9:1:0:5::7b#1#a#0#1d10+0\n9404:9:1:0:5::7b#1#a#0#1d10+0\n",
+        )
+        .unwrap()
+        .with_rules("9401:81:0:\n9402:92:0:\n9403:80:0:\n9404:93:0:\n")
+        .unwrap();
+        let mut list = Inventories::default();
+        let low = list.create(&items, "Ana", 9401, 1, true, 5);
+        let high = list.create(&items, "Ana", 9402, 1, false, 5);
+        let below = list.create(&items, "Bia", 9403, 1, true, 5);
+        let above = list.create(&items, "Bia", 9404, 1, true, 5);
+        let text = |owner: &str, id: u32| list.of(owner).into_iter().find(|i| i.id == id).unwrap().effects;
+        assert_eq!(text("Ana", low), "7b#1#a#0#1d10+0");
+        assert_eq!(text("Ana", high), "7b#1#a#0#1d10+0");
+        assert_eq!(text("Bia", below), "7b#a#0#0#0d0+10");
+        assert_eq!(text("Bia", above), "7b#a#0#0#0d0+10");
     }
 
     #[test]

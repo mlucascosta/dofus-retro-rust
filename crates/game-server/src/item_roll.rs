@@ -87,6 +87,8 @@ pub fn wear_resistance(effects: &str) -> ResistanceWear {
 /// Item types the game creates by their own rules (pets, certificates, soul stones, breeding and living items,
 /// quests): their text stays the one of the model (spec 48 §11).
 const OWN_RULES_TYPES: [u32; 8] = [18, 24, 77, 83, 85, 93, 97, 113];
+/// Class item sets: the object keeps the effect text of the model, with no roll (spec 48 §9).
+pub const CLASS_ITEM_SETS: std::ops::RangeInclusive<u32> = 81..=92;
 
 /// A small seeded source for the rolls of a creation (splitmix64).
 #[derive(Debug, Clone)]

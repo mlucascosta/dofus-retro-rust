@@ -1169,7 +1169,8 @@ e a recusa de invisibilidade por carga entra junto com elas.
 
 1. Com turnos 0 na linha, nada acontece. Com turnos acima de 0, o efeito põe no alvo o buff 150 (valor 0) pelos turnos
    da linha. O pacote é `GA;150;<lançador>;<alvo>,<turnos-1>`, mandado a todos da luta.
-2. Um alvo que já está oculto é pulado, sem pacote.
+2. Um alvo que já está oculto é pulado, sem pacote. Um alvo segurado (carregado por outro lutador) também é pulado,
+   sem pacote e sem buff (spec 44 R10).
 3. Os feitiços 525, 546, 547 e 548 não miram alvo: põem o buff no próprio lançador por 3 turnos, com o pacote
    `GA;150;<lançador>;<lançador>,2`.
 4. Oculto é o lutador que tem o buff 150. O buff é o próprio estado: o efeito 951 (spec 47) não o tira.
@@ -1202,7 +1203,7 @@ corpo o ator é o próprio lutador.
   entrega aos outros jogadores da luta não distingue destinatário e fica como pendência.
 
 **Como fica no servidor.** `Fight::put_invisibility` põe o buff com o `add_buff` que já existe (a conta de turnos é a
-mesma dos outros buffs). `Fight::reveal` tira o buff 150, manda o `GA;150` (ator = o próprio lutador) e o `GIC`. Na
+mesma dos outros buffs). Quem está segurado (`carried_by`) não recebe o buff nem o pacote. `Fight::reveal` tira o buff 150, manda o `GA;150` (ator = o próprio lutador) e o `GIC`. Na
 volta, a revelação entra em quatro pontos: o lançamento (`cast`), o efeito de dano instantâneo (`apply_spell`), o
 desfazer (`unbewitch`) e o fim do buff (`end_turn_buffs`). A lista de estado (`states`) põe célula `None` para o oculto.
 Os alvos dos feitiços 525, 546, 547 e 548 são o próprio lançador (como os 180 e 181).

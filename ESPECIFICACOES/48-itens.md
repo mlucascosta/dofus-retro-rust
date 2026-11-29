@@ -165,7 +165,9 @@ nem XP; mensagem `Im0117`.
   se `puit > 0` ainda: `puit = round(puit - perda)` de novo (o jogo subtrai duas vezes). Atenção: quando o poço cobre
   o peso, `perda` continua sendo `P` (o poço não a reduz). Nos resultados 1 (sem cancelar) e 2 o poço do objeto novo é
   `-ceil(perda que sobrou do laço)` cortado em 0, o que apaga o valor calculado acima; só no neutro cancelado e no crítico
-  o poço novo é o calculado (crítico: o antigo). O jogo guarda o poço no objeto.
+  o poço novo é o calculado (crítico: o antigo). O jogo guarda o poço no objeto. O servidor grava o mesmo número no
+  registro do item, versão 2, como i32 depois dos efeitos (spec 49). Um registro da versão 1 entra com poço 0. Poço 0
+  ou menor não fica na lista.
 - Laço de perda: enquanto `perda > 0` e a lista não vazia, escolhe ao acaso uma característica da lista (a "alta" se
   houver: não existem no original ou passam do máximo; senão a "baixa"; só as que têm runa, sem a da própria runa no
   neutro) e, com a runa base dela (`PWRJet = peso*bônus`): no neutro sorteia 1 a 100 contra `quebra = round(10 + P*k/PWRJet)`
@@ -186,8 +188,7 @@ O resultado neutro ganha o mesmo XP do crítico e não manda pacote de ofício (
 ofício como chance (`3;0;0;nível`). O servidor abre a janela da oficina mágica com a perícia e o ofício conhecido, e o
 `EK` (com a espera de meio segundo da §18 do spec 45) faz a conta desta seção.
 
-**Pendências da §8:** no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; o poço não é guardado no armazém (perde-se ao reiniciar) até a
-coluna existir; as contas de `getEffect` com esquiva e sabedoria; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
+**Pendências da §8:** no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; as contas de `getEffect` com esquiva e sabedoria; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
 
 Divergência com a comunidade (§8): as descrições públicas da forjamagia falam de chance por peso total e estado do objeto em
 tabelas próprias; não achei fonte que reproduza as contas acima. Seguimos o jogo de referência; conferir em jogo depois.
@@ -227,8 +228,10 @@ texto de efeitos; senão fica como objeto novo. O jogo compara as característic
 
 **Fora desta rodada (pendências).** Os tipos que o jogo trata à parte ficam com o texto base do modelo, sem sorteio:
 mascote (18), certificado de montaria (97), certificado de chanil (77), pedra da alma (83 e 85), objeto de criação (93),
-objeto vivo (113), armas de encarnação, certificados dopeuls e itens de quest do tipo 24; os feitiços dos itens de
-classe (conjuntos 81 a 92); o "mimibiote". Mascotes e montarias serão criados por outra função.
+objeto vivo (113), armas de encarnação, certificados dopeuls e itens de quest do tipo 24; o "mimibiote". Os feitiços
+dos itens de classe (conjuntos 81 a 92) também ficam com o texto do modelo, sem sorteio, inclusive na opção perfeito.
+Mascotes e montarias serão criados por outra função. Armas de encarnação, certificados dopeuls e o mimibiote não têm
+número nesta spec.
 Divergência com a comunidade: as páginas públicas falam em "jet entre mín e máx" para cada característica; o jogo faz o
 sorteio do dado, que quase sempre dá o mesmo intervalo, mas com a soma de dados quando `N > 1`. Seguimos o jogo.
 
@@ -244,7 +247,7 @@ relógio do servidor misturado com o próximo número de objeto.
 
 ## 11. Pendências da criação
 
-1. Os tipos especiais da §9.
+1. Os tipos especiais da §9 ainda sem número: armas de encarnação, certificados dopeuls e o mimibiote. Os conjuntos 81 a 92 ficam com o texto do modelo.
 2. O texto de resistência (812) só vale para armas. A luta perdida gasta um e, em zero, a arma some (spec 41 §15).
 3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
 4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.
