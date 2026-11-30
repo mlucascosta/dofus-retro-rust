@@ -1703,4 +1703,19 @@ que a spec não registra é um substituto (o cliente só o repete na `QS`). O te
 conferiu a tabela; o teste de sessão `the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` começa a 172
 por uma resposta e marca o objetivo de falar com 843.
 
+**Fala da etapa (voltas qst-18 a qst-21).** A tabela do §3 da spec 31 registra a pergunta de diálogo com que cada missão abre; a
+etapa guarda esse número e a `QS` o repete no campo `fala` (spec 19 §1). A volta qst-18 semeia a fala das duas primeiras
+missões: a 172 abre na pergunta 3540 e a 173, na primeira etapa, na 3567 (a segunda etapa, de descobrir o mapa, não tem
+fala). A volta qst-19 semeia a fala das duas seguintes: a 174 abre na pergunta 3573 e a 179, na 3636. A volta qst-20
+semeia a fala da 180 (pergunta 3637) e da 181 (pergunta 3646). A volta qst-21 semeia a fala das quatro últimas: a 183 abre
+na pergunta 3706, a 184 na 3710, a 185 na 3718 e a 188 na 3771. O teste
+`the_incarnam_catalog_holds_the_first_eleven_quests` confere as falas; o teste de sessão
+`the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` abre o diálogo do 843 na pergunta 3540, começa a 172
+e marca o objetivo de falar, com a `QS` a repetir `...|||3540`; o teste `the_seeded_incarnam_catalog_starts_174_with_its_dialogue_question`
+abre o diálogo do 847 na pergunta 3573, começa a 174 e a `QS` repete `...|||3573`; o teste
+`the_seeded_incarnam_catalog_starts_181_with_its_dialogue_question` abre o diálogo do 856 na pergunta 3646, começa a 181 e a
+`QS` repete `...|||3646`; os testes `the_seeded_incarnam_catalog_starts_183_with_its_dialogue_question` e
+`the_seeded_incarnam_catalog_starts_184_with_its_dialogue_question` abrem os diálogos do 868 (pergunta 3706) e do 869
+(pergunta 3710), começam a 183 e a 184 e a `QS` repete `...|||3706` e `...|||3710`.
+
 Fora destas voltas: NPC que anda. A condição da pergunta de diálogo (`cond`, `ifFalse`) está na §4h.

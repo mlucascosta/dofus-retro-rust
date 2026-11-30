@@ -525,7 +525,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3540),
                 reward: Reward { xp: 105, kamas: 0, items: vec![] },
             }],
         },
@@ -545,7 +545,7 @@ pub fn incarnam() -> Vec<Quest> {
                     }],
                     previous: None,
                     next: Some(1730),
-                    question: None,
+                    question: Some(3567),
                     reward: Reward { xp: 120, kamas: 150, items: vec![] },
                 },
                 Step {
@@ -575,7 +575,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3573),
                 reward: Reward { xp: 370, kamas: 0, items: vec![RewardItem { model: 8536, quantity: 1 }] },
             }],
         },
@@ -596,7 +596,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3636),
                 reward: Reward { xp: 230, kamas: 0, items: vec![] },
             }],
         },
@@ -617,7 +617,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3637),
                 reward: Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] },
             }],
         },
@@ -636,7 +636,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3646),
                 reward: Reward { xp: 50, kamas: 75, items: vec![] },
             }],
         },
@@ -671,7 +671,7 @@ pub fn incarnam() -> Vec<Quest> {
                 objectives: vec![Objective { id: 1831, kind: ObjectiveKind::Talk(868) }],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3706),
                 reward: Reward { xp: 20, kamas: 0, items: vec![] },
             }],
         },
@@ -690,7 +690,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3710),
                 reward: Reward {
                     xp: 250,
                     kamas: 0,
@@ -710,7 +710,7 @@ pub fn incarnam() -> Vec<Quest> {
                 objectives: vec![Objective { id: 1851, kind: ObjectiveKind::Bring { npc: 870, model: 311, count: 4 } }],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3718),
                 reward: Reward { xp: 75, kamas: 25, items: vec![] },
             }],
         },
@@ -729,7 +729,7 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3771),
                 reward: Reward { xp: 25, kamas: 0, items: vec![] },
             }],
         },
@@ -1097,6 +1097,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3540));
         assert_eq!(step.reward, Reward { xp: 105, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 973, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(843)));
@@ -1106,10 +1107,12 @@ mod tests {
         assert_eq!(quest.steps.len(), 2);
         let first = table.step(173, 173).expect("step 173");
         assert_eq!(first.next, Some(1730));
+        assert_eq!(first.question, Some(3567));
         assert_eq!(first.reward, Reward { xp: 120, kamas: 150, items: vec![] });
         assert!(first.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 846, model: 384, count: 3 }));
         let second = table.step(173, 1730).expect("step 1730");
         assert_eq!((second.previous, second.next), (Some(173), None));
+        assert_eq!(second.question, None);
         assert_eq!(second.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(second.objectives.iter().any(|o| o.kind == ObjectiveKind::Discover(10307)));
 
@@ -1119,6 +1122,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3573));
         assert_eq!(step.reward, Reward { xp: 370, kamas: 0, items: vec![RewardItem { model: 8536, quantity: 1 }] });
         for model in [976, 974, 971, 980] {
             assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model, count: 1 }));
@@ -1128,6 +1132,7 @@ mod tests {
         let quest = table.get(179).expect("quest 179");
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
+        assert_eq!(step.question, Some(3636));
         assert_eq!(step.reward, Reward { xp: 230, kamas: 0, items: vec![] });
         for npc in [860, 861, 862, 855] {
             assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
@@ -1139,6 +1144,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3637));
         assert_eq!(step.reward, Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] });
         for npc in [858, 859, 848, 855] {
             assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
@@ -1150,6 +1156,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3646));
         assert_eq!(step.reward, Reward { xp: 50, kamas: 75, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(857)));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 }));
@@ -1169,6 +1176,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3706));
         assert_eq!(step.reward, Reward { xp: 20, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(868)));
 
@@ -1178,6 +1186,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3710));
         assert_eq!(
             step.reward,
             Reward {
@@ -1195,6 +1204,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3718));
         assert_eq!(step.reward, Reward { xp: 75, kamas: 25, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 870, model: 311, count: 4 }));
 
@@ -1204,6 +1214,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.question, Some(3771));
         assert_eq!(step.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 999, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(876)));

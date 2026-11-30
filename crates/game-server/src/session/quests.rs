@@ -640,7 +640,7 @@ mod tests {
     fn the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective() {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         realm.npcs = crate::npcs::Npcs::parse("1001:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
-        realm.dialogs = Dialogs::parse("N843:9001\nQ9001::9101\nR9101:M172\n").unwrap();
+        realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
         let mut bow = enter(&mut realm);
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
@@ -649,14 +649,14 @@ mod tests {
         // The accept answer starts quest 172 on its first step.
         realm.handle(&mut bow, "DC-1");
         assert_eq!(
-            realm.handle(&mut bow, "DR9001|9101").messages,
+            realm.handle(&mut bow, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
 
         // Talking to 843 marks the talk objective; the defeat one stays open.
-        let speech = ServerMessage::DialogQuestion { question: 9001, params: vec![], answers: vec![9101] };
+        let speech = ServerMessage::DialogQuestion { question: 3540, params: vec![], answers: vec![9101] };
         assert_eq!(
             realm.handle(&mut bow, "DC-1").messages,
             vec![
@@ -666,6 +666,86 @@ mod tests {
             ]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,1||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,1|||3540");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_starts_174_with_its_dialogue_question() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = crate::npcs::Npcs::parse("1001:250:2:847:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N847:3573\nQ3573::9101\nR9101:M174\n").unwrap();
+        let mut bow = enter(&mut realm);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // The accept answer starts quest 174 on its first step.
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3573|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("174".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_starts_181_with_its_dialogue_question() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = crate::npcs::Npcs::parse("1001:250:2:856:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N856:3646\nQ3646::9101\nR9101:M181\n").unwrap();
+        let mut bow = enter(&mut realm);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // The accept answer starts quest 181 on its first step.
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3646|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_starts_183_with_its_dialogue_question() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = crate::npcs::Npcs::parse("1001:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N868:3706\nQ3706::9101\nR9101:M183\n").unwrap();
+        let mut bow = enter(&mut realm);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // The accept answer starts quest 183 on its first step.
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3706|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,0|||3706");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_starts_184_with_its_dialogue_question() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = crate::npcs::Npcs::parse("1001:250:2:869:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N869:3710\nQ3710::9101\nR9101:M184\n").unwrap();
+        let mut bow = enter(&mut realm);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // The accept answer starts quest 184 on its first step.
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3710|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
     }
 }
