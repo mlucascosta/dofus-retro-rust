@@ -394,6 +394,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         save_point: c.save_point,
         group: c.group,
         mount_share: c.mount_share,
+        quests: Vec::new(),
     }
 }
 
@@ -447,7 +448,8 @@ mod tests {
     /// Writes the characters the way an action does (one transaction) and reads them back from the store.
     fn save_and_reload(c: &Characters, places: &Places, jobs: &JobBook) -> Characters {
         let none = (&Inventories::default(), &BankKamas::default(), &KnownZaaps::default());
-        crate::persist::save_parts(c, places, jobs, none.0, none.1, none.2).unwrap();
+        crate::persist::save_parts(c, places, jobs, none.0, none.1, none.2, &crate::quests::QuestBooks::default())
+            .unwrap();
         crate::persist::load(c.store().unwrap().clone()).unwrap().characters
     }
 
@@ -468,6 +470,7 @@ mod tests {
             &Inventories::default(),
             &BankKamas::default(),
             &KnownZaaps::default(),
+            &crate::quests::QuestBooks::default(),
         )
         .unwrap();
     }

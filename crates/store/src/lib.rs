@@ -21,8 +21,8 @@ const NEWEST: u8 = 1;
 /// character); version 3 ends with the map of the paddock whose stable holds the mount.
 const MOUNT_VERSION: u8 = 3;
 /// Version 1 of a character record had no administration group; version 2 ends with it; version 3 adds the percent of
-/// the experience given to the mount.
-const CHARACTER_VERSION: u8 = 3;
+/// the experience given to the mount; version 4 adds the quest book (spec 41 §26).
+const CHARACTER_VERSION: u8 = 4;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
 const ACCOUNT_VERSION: u8 = 2;
 /// Version 1 of an item record ended at the effect text. Version 2 adds the forge well (spec 48 §8, spec 49).
@@ -50,6 +50,17 @@ pub struct Account {
     pub nickname: String,
 }
 
+/// Where one character is in one quest (spec 41 §26). The catalog stays out of the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestProgressRow {
+    pub quest: u32,
+    pub step: u32,
+    /// Objective ids already done, in ascending order.
+    pub done: Vec<u32>,
+    /// 0 or 1 on the wire. True when the quest is finished.
+    pub finished: bool,
+}
+
 /// A character row (`number` is its place in the list, from 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterRow {
@@ -70,6 +81,8 @@ pub struct CharacterRow {
     pub group: i32,
     /// The percent (0 to 90) of the fight experience the character gives to its mount (spec 52 §4).
     pub mount_share: u32,
+    /// Quests this character has, in quest id order. Empty on a record older than version 4.
+    pub quests: Vec<QuestProgressRow>,
 }
 
 /// One object of an owner (a character name, or `@account` for the bank of the account).
@@ -367,6 +380,13 @@ fn encode_character(c: &CharacterRow) -> Vec<u8> {
     w.i64(c.energy);
     w.option(c.save_point, put_place);
     w.i32(c.group).u32(c.mount_share);
+    w.list(&c.quests, |w, quest| {
+        w.u32(quest.quest).u32(quest.step);
+        w.list(&quest.done, |w, id| {
+            w.u32(*id);
+        });
+        w.u8(u8::from(quest.finished));
+    });
     w.finish()
 }
 
@@ -390,6 +410,19 @@ fn decode_character(number: u64, bytes: &[u8]) -> Result<CharacterRow, String> {
         save_point: r.option(place)?,
         group: if version >= 2 { r.i32()? } else { -1 },
         mount_share: if version >= 3 { r.u32()? } else { 0 },
+        // a record written before the quest book existed has none (spec 41 §26)
+        quests: if version >= 4 {
+            r.list(|r| {
+                Ok(QuestProgressRow {
+                    quest: r.u32()?,
+                    step: r.u32()?,
+                    done: r.list(|r| r.u32())?,
+                    finished: r.u8()? == 1,
+                })
+            })?
+        } else {
+            Vec::new()
+        },
     };
     r.done(what)?;
     Ok(row)
@@ -870,6 +903,7 @@ mod tests {
                     save_point: Some((1002, 5)),
                     group: 2,
                     mount_share: 35,
+                    quests: Vec::new(),
                 },
                 CharacterRow {
                     number: 2,
@@ -887,6 +921,7 @@ mod tests {
                     save_point: None,
                     group: -1,
                     mount_share: 0,
+                    quests: Vec::new(),
                 },
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
@@ -1132,9 +1167,9 @@ mod tests {
                 let mut w = Writer::new(NEWEST);
                 w.u32(3);
                 meta.insert("format", w.finish().as_slice()).unwrap();
-                // a version 1 record: the version 2 bytes without the group and with the old version byte
+                // a version 1 record: drop the group, the mount percent and the empty quest list (version 4)
                 let mut old = encode_character(&row);
-                old.truncate(old.len() - 8);
+                old.truncate(old.len() - 12);
                 old[0] = 1;
                 tx.open_table(CHARACTER).unwrap().insert(row.number, old.as_slice()).unwrap();
             }
@@ -1213,11 +1248,11 @@ mod tests {
                 let mut w = Writer::new(NEWEST);
                 w.u32(6);
                 meta.insert("format", w.finish().as_slice()).unwrap();
-                // version 1 records: the character without the percent, the mount with it at its end
+                // version 2 records: the character without the percent or the quest list; the mount with the percent at its end
                 let mut table = tx.open_table(CHARACTER).unwrap();
                 for row in [&carrier, &other] {
                     let mut old = encode_character(row);
-                    old.truncate(old.len() - 4);
+                    old.truncate(old.len() - 8);
                     old[0] = 2;
                     table.insert(row.number, old.as_slice()).unwrap();
                 }
@@ -1241,6 +1276,25 @@ mod tests {
         assert!(loaded.mounts.contains(&worn) && loaded.mounts.contains(&stabled));
         drop(store);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_version_4_character_keeps_its_quests_and_a_version_3_one_has_none() {
+        let mut row = sample().characters[0].clone();
+        row.quests = vec![
+            QuestProgressRow { quest: 1, step: 10, done: vec![100], finished: false },
+            QuestProgressRow { quest: 9, step: 11, done: vec![102], finished: true },
+        ];
+        let store = Store::in_memory().unwrap();
+        store.save_players(&Players { characters: vec![row.clone()], ..Default::default() }).unwrap();
+        assert_eq!(store.load().unwrap().players.characters, vec![row.clone()]);
+
+        let mut bare = row.clone();
+        bare.quests.clear();
+        let mut old = encode_character(&bare);
+        old.truncate(old.len() - 4);
+        old[0] = 3;
+        assert_eq!(decode_character(bare.number, &old).unwrap(), bare, "version 3 has no quest book");
     }
 
     #[test]

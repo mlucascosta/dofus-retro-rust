@@ -255,9 +255,9 @@ Fluxo, pelas mensagens já existentes do protocolo. `DC<ator>` abre o diálogo: 
 (`DQ`). Ator que não está no mapa do personagem, modelo sem pergunta na tabela ou diálogo já aberto recebe `DCE`.
 `DR<pergunta>|<resposta>`: se a pergunta é a que está na tela, a resposta é oferecida por ela e a ação é `P`, o servidor
 mostra a próxima `DQ`; qualquer outro caso recebe `DV` e o diálogo fecha. `DV` vindo do cliente encerra o diálogo sem
-resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, começar ou avançar missão), as
+resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, avançar missão), as
 condições `cond` e `ifFalse` das perguntas (a tabela não as testa), e NPC que anda. O livro em si (estado, `QL` e `QS`)
-está na §26.
+está na §26. A volta qst-5 começa a missão por `M<missão>` (§26).
 
 Gerador (volta 94, a partir do dump): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
 pergunta, 27 respostas sem ação (fecham), 363 ações complexas (fecham), 145 modelos sem pergunta válida e 10 perguntas
@@ -1558,8 +1558,10 @@ na casa dele; a presença guarda a casa, e o ator anunciado traz essa casa.
 
 O livro de missões no servidor de jogo. As mensagens são as da spec 19 §1, já lidas pelo protocolo. A volta qst-1 fixou
 o estado do personagem e a forma da tabela, sem código. A volta qst-2 põe os tipos e a tabela em memória
-(`crates/game-server/src/quests.rs`). Começar a missão, cumprir objetivo, entregar a recompensa, missão que exige outra
-e gravação no store ficam para as voltas seguintes.
+(`crates/game-server/src/quests.rs`). A volta qst-3 guarda esse progresso e responde `QL` e `QS`. A volta qst-4 grava o
+progresso no registro do personagem. A volta qst-5 começa a missão por uma resposta de diálogo. A volta qst-6 cumpre o
+objetivo de falar com um NPC. Entregar item, vencer monstro, descobrir mapa, entregar a recompensa e missão que exige
+outra ficam para as voltas seguintes.
 
 **Estado por personagem.** Cada missão que o personagem tem guarda a etapa em que está, quais objetivos dessa etapa já
 foram feitos e se a missão está concluída. `concluída` e `feito` são 0 ou 1. Personagem novo não tem missão. `QL` lista
@@ -1588,5 +1590,31 @@ etapa 10 com o 100 feito: `QL+1;0;;0;0` e `QS1;0;0|10|100,1;101,0||11`. Concluí
 
 O teste da tabela usa o exemplo acima e uma recompensa inventada na etapa 11 (40 de experiência, 10 kamas, um item 700).
 
-Fora destas voltas: estado por personagem, respostas `QL` e `QS`, ações de missão no diálogo (§4h), cumprir objetivo,
-entregar a recompensa, missão que exige outra, gravação, condições da tabela e NPC que anda.
+**No servidor (volta qst-3).** O progresso fica em memória, por personagem, separado da tabela. Sem personagem escolhido
+não há resposta. `QL` lista as missões que ele tem e que a tabela conhece, na ordem do id; uma missão sem linha na
+tabela fica de fora. `QS` não responde quando ele não tem a missão ou a etapa não está na tabela. O outro personagem da
+mesma conta não vê a missão. O teste de sessão usa o exemplo acima.
+
+**Gravação (volta qst-4).** O progresso vai no registro do personagem (spec 49), versão 4, depois da porcentagem da
+montaria: uma lista, na ordem do id da missão, de missão, etapa, objetivos feitos e concluída. `concluída` é 0 ou 1.
+Os objetivos feitos são os ids, na ordem crescente. Personagem sem missão grava a lista vazia. Um registro da versão 3,
+ou anterior, lê lista vazia. A tabela de missões não é gravada: é dado do servidor. O teste de sessão grava o exemplo
+da etapa 10 e, ao ler de novo, `QL` e `QS` respondem como antes.
+
+**Começar (volta qst-5).** Uma resposta de diálogo `M<missão>` (spec 46 §6.17) começa a missão na primeira etapa, a que
+não tem anterior. Os objetivos dessa etapa começam por fazer e a missão não está concluída. O servidor manda
+`Im054;<missão>` (o aviso da spec 31 §9) e o diálogo fecha (`DV`). Missão que a tabela não tem, etapa sem uma primeira,
+ou missão que o personagem já tem: o progresso não muda e não sai `Im054`; o diálogo fecha do mesmo jeito. O progresso
+é o mesmo que a volta qst-4 grava. O teste de sessão usa o exemplo acima: a resposta começa a missão 1 na etapa 10,
+`QL` responde `QL+1;0;;0;0` e `QS` responde `QS1;0;0|10|100,0;101,0||11`.
+
+**Falar (volta qst-6).** Um objetivo pode ser do tipo 1 (spec 19 §2): falar com um NPC, pelo número do modelo. Os
+outros objetivos continuam só com o id; falar não os cumpre. Abrir o diálogo com esse modelo (`DC` aceito: `DCK` e a
+pergunta) marca o objetivo da etapa atual como feito e manda `Im055;<missão>` depois da fala, uma vez por missão que
+ganhou um objetivo. A etapa não avança, a missão não fica concluída e a recompensa não sai. Diálogo recusado, outro
+modelo, objetivo já feito, objetivo de outra etapa ou missão já concluída: o progresso não muda e não sai `Im055`.
+O teste de sessão parte do exemplo da etapa 10, com o objetivo 100 pedindo o modelo 7001: depois do `DC` desse NPC,
+`QS` responde `QS1;0;0|10|100,1;101,0||11` e `QL` continua `QL+1;0;;0;0`.
+
+Fora destas voltas: avançar a missão pelo diálogo, entregar item, vencer monstro sozinho, descobrir mapa, entregar a
+recompensa, missão que exige outra, condições da tabela e NPC que anda.

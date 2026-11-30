@@ -38,6 +38,7 @@ pub(super) struct Realm {
     pub(super) zaaps: Zaaps,
     pub(super) known_zaaps: KnownZaaps,
     pub(super) banks: crate::bank::Banks,
+    pub(super) quest_books: crate::quests::QuestBooks,
     pub(super) clock_ms: u64,
 }
 
@@ -70,6 +71,7 @@ impl Realm {
             zaaps: Zaaps::default(),
             known_zaaps: KnownZaaps::default(),
             banks: Default::default(),
+            quest_books: Default::default(),
             clock_ms: 0,
             now: 0,
         }
@@ -101,6 +103,7 @@ impl Realm {
             zaaps: &self.zaaps,
             known_zaaps: &self.known_zaaps,
             banks: &self.banks,
+            quest_books: &self.quest_books,
             clock_ms: self.clock_ms,
         };
         s.handle(line, &mut world, &mut self.store)
@@ -266,6 +269,7 @@ pub(super) fn world_of(realm: &mut Realm) -> World<'_> {
         zaaps: &realm.zaaps,
         known_zaaps: &realm.known_zaaps,
         banks: &realm.banks,
+        quest_books: &realm.quest_books,
         clock_ms: realm.clock_ms,
     }
 }

@@ -278,7 +278,16 @@ mod tests {
             crate::zaaps::KnownZaaps::default(),
         );
         characters.get_mut(CharacterId(1)).unwrap().mount_share = 20;
-        let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        let changes = save_parts(
+            &characters,
+            &places,
+            &jobs,
+            &inventories,
+            &banks,
+            &known,
+            &crate::quests::QuestBooks::default(),
+        )
+        .unwrap();
         assert_eq!(changes.mounts, 1);
         let loaded = load(store).unwrap();
         assert_eq!(loaded.characters.named("Bow").unwrap().mount_share, 20);

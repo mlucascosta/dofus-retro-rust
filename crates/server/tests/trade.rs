@@ -116,6 +116,7 @@ fn setup(name: &str, map: u32, cell: i32) -> (PathBuf, Arc<Store>, Characters, I
         &inventories,
         &Default::default(),
         &Default::default(),
+        &game_server::quests::QuestBooks::default(),
     )
     .unwrap();
     (dir, store, characters, inventories, object)

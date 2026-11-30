@@ -1,11 +1,13 @@
 //! Writing the player state to the store (`ESPECIFICACOES/49-gravacao.md`). Every action of a player that changes
-//! something calls [`save`] once: the characters, their jobs, the bags, the bank and the known zaaps go to the store in
+//! something calls [`save`] once: the characters (with the quest book), their jobs, the bags, the bank and the known
+//! zaaps go to the store in
 //! ONE write transaction, so a crash never leaves half of an action.
 
 use crate::bank::BankKamas;
 use crate::characters::Characters;
 use crate::gather::JobBook;
 use crate::inventories::Inventories;
+use crate::quests::QuestBooks;
 use crate::session::{Places, World};
 use crate::zaaps::KnownZaaps;
 use retro_protocol::ids::CharacterId;
@@ -52,6 +54,8 @@ pub struct Loaded {
     /// What the store kept of the houses and of the chests (spec 54).
     pub house_rows: Vec<store::houses::HouseRow>,
     pub chest_rows: Vec<store::houses::ChestRow>,
+    /// Quest progress of each character (spec 41 §26). The catalog is not stored.
+    pub quest_books: QuestBooks,
 }
 
 /// Reads the store: characters (with their jobs), bags, banks and known zaaps.
@@ -60,6 +64,8 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
     let players = state.players;
     let next = state.next_character;
     let known_zaaps = players.zaaps.iter().map(|(number, maps)| (CharacterId(*number as i64), maps.clone())).collect();
+    let quest_books = QuestBooks::default();
+    quest_books.restore(&players.characters);
     Ok(Loaded {
         characters: Characters::from_rows(store, &players.characters, &players.jobs, next),
         inventories: Inventories::from_rows(&players.items)
@@ -72,6 +78,7 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         collectors: crate::collectors::Collectors::from_rows(&state.collectors),
         house_rows: state.houses,
         chest_rows: state.chests,
+        quest_books,
     })
 }
 
@@ -83,8 +90,12 @@ pub fn snapshot(
     inventories: &Inventories,
     banks: &BankKamas,
     known: &KnownZaaps,
+    quests: &QuestBooks,
 ) -> Players {
-    let rows = characters.rows(places);
+    let mut rows = characters.rows(places);
+    for row in &mut rows {
+        row.quests = quests.saved(CharacterId(row.number as i64));
+    }
     let jobs = rows
         .iter()
         .map(|row| (row.number, jobs.saved(row.number as i64)))
@@ -113,19 +124,26 @@ pub fn save_parts(
     inventories: &Inventories,
     banks: &BankKamas,
     known: &KnownZaaps,
+    quests: &QuestBooks,
 ) -> Result<store::Changes, String> {
     let Some(store) = characters.store() else {
         return Ok(store::Changes::default());
     };
-    store.save_players(&snapshot(characters, places, jobs, inventories, banks, known))
+    store.save_players(&snapshot(characters, places, jobs, inventories, banks, known, quests))
 }
 
 /// The one write of an action of a player: see the module. A failure is printed; the answer to the player stays.
 pub fn save(world: &World) {
     let banks = world.banks.lock().unwrap_or_else(|p| p.into_inner());
-    if let Err(error) =
-        save_parts(world.characters, world.places, &world.gathering.jobs, world.inventories, &banks, world.known_zaaps)
-    {
+    if let Err(error) = save_parts(
+        world.characters,
+        world.places,
+        &world.gathering.jobs,
+        world.inventories,
+        &banks,
+        world.known_zaaps,
+        world.quest_books,
+    ) {
         eprintln!("game-server: the player state was not written: {error}");
     }
 }
@@ -158,7 +176,16 @@ pub fn save_shared(shared: &crate::net::Shared) -> Result<(), String> {
     let inventories = shared.inventories.lock().unwrap_or_else(|p| p.into_inner());
     let banks = shared.banks.lock().unwrap_or_else(|p| p.into_inner());
     let gathering = shared.gathering.lock().unwrap_or_else(|p| p.into_inner());
-    save_parts(&characters, &shared.places, &gathering.jobs, &inventories, &banks, &shared.known_zaaps).map(|_| ())
+    save_parts(
+        &characters,
+        &shared.places,
+        &gathering.jobs,
+        &inventories,
+        &banks,
+        &shared.known_zaaps,
+        &shared.quest_books,
+    )
+    .map(|_| ())
 }
 
 #[cfg(test)]
@@ -177,7 +204,8 @@ mod tests {
         inventories.set_pet(99, crate::pets::PetState::new(7000, 1));
         let (places, jobs, banks, known) =
             (Places::default(), JobBook::default(), BankKamas::default(), KnownZaaps::default());
-        let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        let changes =
+            save_parts(&characters, &places, &jobs, &inventories, &banks, &known, &QuestBooks::default()).unwrap();
         assert_eq!(changes.pets, 1);
         let loaded = load(store).unwrap();
         assert_eq!(loaded.inventories.pet(pet), Some(&state));
@@ -193,11 +221,12 @@ mod tests {
         inventories.give("Cid", 8, 1, "");
         let (places, jobs, banks, known) =
             (Places::default(), JobBook::default(), BankKamas::default(), KnownZaaps::default());
-        save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        save_parts(&characters, &places, &jobs, &inventories, &banks, &known, &QuestBooks::default()).unwrap();
         // Bow gets an energy change and an object; Ana and Cid are not part of the write
         characters.set_energy(CharacterId(1), 3000);
         inventories.give("Bow", 9, 1, "");
-        let changes = save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        let changes =
+            save_parts(&characters, &places, &jobs, &inventories, &banks, &known, &QuestBooks::default()).unwrap();
         assert_eq!(changes, store::Changes { characters: 1, items: 1, ..Default::default() });
     }
 }
@@ -218,6 +247,7 @@ pub(crate) mod testing {
             &Inventories::default(),
             &BankKamas::default(),
             &KnownZaaps::default(),
+            &QuestBooks::default(),
         )
         .expect("writes");
         (characters, store)

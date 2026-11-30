@@ -461,7 +461,8 @@ mod tests {
             crate::bank::BankKamas::default(),
             crate::zaaps::KnownZaaps::default(),
         );
-        save_parts(&characters, &places, &jobs, &inventories, &banks, &known).unwrap();
+        save_parts(&characters, &places, &jobs, &inventories, &banks, &known, &crate::quests::QuestBooks::default())
+            .unwrap();
         assert_eq!(load(store).unwrap().inventories.mounts().get(4), Some(&m));
     }
 }

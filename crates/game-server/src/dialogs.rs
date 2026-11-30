@@ -8,7 +8,8 @@
 //! - `R<answer>:<action>`: what the answer does (spec 46 §6.17): `P<question>` shows another question; `F` closes the
 //!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
 //!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
-//!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5).
+//!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5); `M<quest>` starts that
+//!   quest (spec 41 §26).
 //!
 //! An answer with no line closes the dialog. Lines starting with `#` and empty lines are skipped; any other line that
 //! does not read is refused with its number, as the other tables do.
@@ -36,6 +37,8 @@ pub enum Action {
     Stable,
     /// Opens the guild creation panel (spec 53 §6.1); the dialog ends.
     GuildPanel,
+    /// Starts this quest on its first step; the dialog ends (spec 41 §26).
+    StartQuest(u32),
 }
 
 /// A question: its parameters and the answers it offers.
@@ -160,8 +163,9 @@ fn parse_action(text: &str) -> Result<Action, String> {
             let cell = cell.parse::<i32>().map_err(|_| format!("{cell:?} is not a cell"))?;
             Ok(Action::Teleport { map: id(map)?, cell })
         }
+        ('M', [quest]) => Ok(Action::StartQuest(id(quest)?)),
         _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount>, \
-                  T<map>,<cell> or S"
+                  T<map>,<cell>, S or M<quest>"
             .to_owned()),
     }
 }
@@ -227,7 +231,8 @@ mod tests {
     fn new_actions_are_read_and_their_optional_fields_may_be_left_out() {
         // Invented numbers: the actions of spec 46 §6.17.
         let d = Dialogs::parse(
-            "R1:J2\nR2:J14,9209\nR3:J14,9209,9210\nR4:G9101,3\nR5:G9101,-2\nR6:K-50\nR7:T1200,300\nR8:F\nR9:X\n",
+            "R1:J2\nR2:J14,9209\nR3:J14,9209,9210\nR4:G9101,3\nR5:G9101,-2\nR6:K-50\nR7:T1200,300\nR8:F\nR9:X\n\
+             R10:M1\n",
         )
         .unwrap();
         let learn = |job, success, failure| Action::LearnJob { job, success, failure };
@@ -239,6 +244,7 @@ mod tests {
         assert_eq!(d.action(6), Action::Kamas(-50));
         assert_eq!(d.action(7), Action::Teleport { map: 1200, cell: 300 });
         assert_eq!((d.action(8), d.action(9)), (Action::Close, Action::Close));
+        assert_eq!(d.action(10), Action::StartQuest(1));
     }
 
     #[test]
@@ -256,6 +262,9 @@ mod tests {
             "R1:Kx",
             "R1:T1200",
             "R1:T1200,x",
+            "R1:M",
+            "R1:Mx",
+            "R1:M1,2",
         ] {
             let err = Dialogs::parse(&format!("N7000:9000\n{bad}\n")).unwrap_err();
             assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");

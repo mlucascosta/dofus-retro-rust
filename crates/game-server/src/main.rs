@@ -199,6 +199,7 @@ fn main() {
     shared.inventories = Mutex::new(loaded.inventories);
     shared.banks = Mutex::new(loaded.banks);
     shared.known_zaaps = Mutex::new(loaded.known_zaaps);
+    shared.quest_books = loaded.quest_books;
     {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
         presence.guilds = loaded.guilds;

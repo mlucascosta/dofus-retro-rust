@@ -60,6 +60,8 @@ Sem biblioteca de serialização: um escritor e um leitor de poucas linhas, em `
 
 Registros: `account` = senha, apelido. `character` = conta, nome, classe u16, sexo u8, nível u32, cores 3×i32, lugar
 opt(u32 mapa, i32 casa), experiência opt(u64), kamas u64, vida opt(i64), energia i64, ponto de salvamento opt(u32, i32).
+A versão 4 do registro do personagem acrescenta, no fim, o livro de missões: lista de (missão u32, etapa u32, lista de
+objetivos feitos u32, concluída u8). Um registro sem esse fim (versão 3 ou anterior) lê livro vazio (spec 41 §26).
 `jobs` = lista(u32 ofício, u64 experiência). `item` = dono texto, objeto u32, modelo u32, quantidade u32, posição opt(u8), efeitos texto.
 A versão 2 do registro do item acrescenta o poço da forjamagia (i32) depois dos efeitos; a versão 1 lê poço 0 (spec 48 §8).
 `bank` = i64. `zaaps` = lista(u32).

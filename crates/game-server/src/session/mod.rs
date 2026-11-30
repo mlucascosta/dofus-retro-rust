@@ -27,6 +27,7 @@ mod mount;
 mod movement;
 mod party;
 mod pet;
+mod quests;
 mod shop;
 mod stable;
 #[cfg(test)]
@@ -151,6 +152,8 @@ pub struct World<'a> {
     pub known_zaaps: &'a KnownZaaps,
     /// The kamas the banks of the accounts hold (spec 21 §4).
     pub banks: &'a crate::bank::Banks,
+    /// Quest catalog and each character's progress (spec 41 §26). The progress is written with the character.
+    pub quest_books: &'a crate::quests::QuestBooks,
     /// The gathering tables (empty without a directory).
     pub gather: &'a GatherTable,
     /// The recipes of the workshops (spec 46 §10); empty without a file.
@@ -454,6 +457,8 @@ impl Session {
             ClientMessage::CodeSet(code) => self.code_set(&code, world),
             ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
             ClientMessage::ZaapLeave => self.zaap_leave(),
+            ClientMessage::QuestList => self.quest_list(world),
+            ClientMessage::QuestSteps(quest) => self.quest_status(quest, world),
             _ => Reply::default(),
         }
     }

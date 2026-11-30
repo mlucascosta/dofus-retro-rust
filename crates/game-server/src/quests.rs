@@ -1,10 +1,16 @@
-//! The quest catalog in memory (spec 41 §26). Names and sentences stay in the client language.
+//! The quest catalog in memory and the progress of each character (spec 41 §26). Names and sentences stay in the client
+//! language.
 //!
 //! A quest keeps whether it belongs to the account, whether it can be done again, and its place in the list (empty when
 //! the table does not set one). A step keeps its objectives, the neighbouring steps, the dialogue question when it has
-//! one, and the reward. Progress, `QL` and `QS`, starting a quest and granting the reward are later turns.
+//! one, and the reward. `QL` and `QS` read the progress kept here. That progress is written on the character record
+//! (spec 49). A dialogue answer starts a quest on its first step (spec 41 §26). Opening the dialog with the NPC of a
+//! type-1 objective marks that objective done. The other kinds, the reward and moving to the next step are later turns.
 
-use std::collections::{BTreeMap, BTreeSet};
+use retro_protocol::ids::CharacterId;
+use retro_protocol::inventory::{QuestEntry, QuestStatus};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 
 /// What a finished step gives. Empty means the step gives nothing. Granting it is a later turn (spec 19 §2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -21,10 +27,20 @@ pub struct RewardItem {
     pub quantity: u32,
 }
 
-/// One objective of a step. The table keeps the id; the kind is a later turn.
+/// How an objective is met. Only talking to an NPC is met now (spec 19 §2, type 1). The other kinds wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectiveKind {
+    /// Not one of the kinds this turn meets. Talking does not complete it.
+    Later,
+    /// Type 1: talk to the NPC of this model.
+    Talk(u32),
+}
+
+/// One objective of a step. `QS` sends the id. `kind` says how it is met.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Objective {
     pub id: u32,
+    pub kind: ObjectiveKind,
 }
 
 /// One step of a quest.
@@ -115,6 +131,169 @@ impl QuestTable {
     }
 }
 
+/// Where one character is in one quest. The catalog stays in the table; this is only the progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestProgress {
+    pub step: u32,
+    /// Objectives of the current step that are already done.
+    pub done: BTreeSet<u32>,
+    pub finished: bool,
+}
+
+/// The catalog plus the progress of each character. A new character has none. Progress stays on the character even when
+/// the catalog marks the quest as belonging to the account (spec 41 §26).
+#[derive(Debug, Default)]
+pub struct QuestBooks {
+    table: QuestTable,
+    progress: Mutex<HashMap<CharacterId, BTreeMap<u32, QuestProgress>>>,
+}
+
+impl QuestBooks {
+    pub fn table_mut(&mut self) -> &mut QuestTable {
+        &mut self.table
+    }
+
+    /// The progress of `character`, in quest id order, as the store keeps it (spec 49).
+    pub fn saved(&self, character: CharacterId) -> Vec<store::QuestProgressRow> {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(have) = progress.get(&character) else {
+            return Vec::new();
+        };
+        have.iter()
+            .map(|(quest, prog)| store::QuestProgressRow {
+                quest: *quest,
+                step: prog.step,
+                done: prog.done.iter().copied().collect(),
+                finished: prog.finished,
+            })
+            .collect()
+    }
+
+    /// Puts back the progress a character record held. The catalog is left as it is. An empty list clears that character.
+    pub fn restore(&self, rows: &[store::CharacterRow]) {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for row in rows {
+            let id = CharacterId(row.number as i64);
+            if row.quests.is_empty() {
+                progress.remove(&id);
+                continue;
+            }
+            let book = progress.entry(id).or_default();
+            book.clear();
+            for quest in &row.quests {
+                book.insert(
+                    quest.quest,
+                    QuestProgress {
+                        step: quest.step,
+                        done: quest.done.iter().copied().collect(),
+                        finished: quest.finished,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Starts `quest` for `character` on the first step (the one with no previous neighbour). Objectives of that step
+    /// start undone. A quest the catalog does not know, one with no such step, or one the character already has, does
+    /// nothing. Returns the step when the quest started (spec 41 §26).
+    pub fn begin(&self, character: CharacterId, quest_id: u32) -> Option<u32> {
+        let step = self.table.get(quest_id)?.steps.iter().find(|step| step.previous.is_none())?.id;
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let book = progress.entry(character).or_default();
+        if book.contains_key(&quest_id) {
+            return None;
+        }
+        book.insert(quest_id, QuestProgress { step, done: BTreeSet::new(), finished: false });
+        Some(step)
+    }
+
+    /// Marks every current-step objective that asks to talk to `npc` as done. Returns the quest ids that gained one,
+    /// in id order, each once. A finished quest, an objective already done, another kind, another step, or a quest the
+    /// catalog does not know, stays as it was. The step does not advance and the quest does not finish (spec 41 §26).
+    pub fn talk(&self, character: CharacterId, npc: u32) -> Vec<u32> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get_mut(&character) else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for (quest_id, prog) in book.iter_mut() {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            let mut gained = false;
+            for objective in &step.objectives {
+                if objective.kind == ObjectiveKind::Talk(npc) && prog.done.insert(objective.id) {
+                    gained = true;
+                }
+            }
+            if gained {
+                marked.push(*quest_id);
+            }
+        }
+        marked
+    }
+
+    /// Records `progress` for `quest` on `character`. A later set for the same quest replaces it.
+    pub fn set(&self, character: CharacterId, quest: u32, progress: QuestProgress) {
+        self.progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(character)
+            .or_default()
+            .insert(quest, progress);
+    }
+
+    /// `QL` rows for `character`, in quest id order. A quest the catalog does not know is left out.
+    pub fn entries(&self, character: CharacterId) -> Vec<QuestEntry> {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(have) = progress.get(&character) else {
+            return Vec::new();
+        };
+        have.iter()
+            .filter_map(|(id, prog)| {
+                let quest = self.table.get(*id)?;
+                let order = quest.order.map(|n| n.to_string()).unwrap_or_default();
+                Some(QuestEntry {
+                    id: *id,
+                    finished: prog.finished,
+                    rest: format!("{order};{};{}", u8::from(quest.account), u8::from(quest.repeatable)),
+                })
+            })
+            .collect()
+    }
+
+    /// `QS` for `quest` when `character` has it and the step is in the catalog. None otherwise: the server stays quiet.
+    pub fn status(&self, character: CharacterId, quest_id: u32) -> Option<QuestStatus> {
+        let prog = {
+            let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            progress.get(&character)?.get(&quest_id)?.clone()
+        };
+        let quest = self.table.get(quest_id)?;
+        let step = self.table.step(quest_id, prog.step)?;
+        let mut rest = vec![
+            step.previous.map(|id| id.to_string()).unwrap_or_default(),
+            step.next.map(|id| id.to_string()).unwrap_or_default(),
+        ];
+        if let Some(question) = step.question {
+            rest.push(question.to_string());
+        }
+        Some(QuestStatus {
+            quest: quest_id,
+            flags: format!("{};{}", u8::from(quest.account), u8::from(quest.repeatable)),
+            step: prog.step,
+            objectives: step
+                .objectives
+                .iter()
+                .map(|objective| (objective.id, prog.done.contains(&objective.id)))
+                .collect(),
+            rest,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,7 +308,10 @@ mod tests {
             steps: vec![
                 Step {
                     id: 10,
-                    objectives: vec![Objective { id: 100 }, Objective { id: 101 }],
+                    objectives: vec![
+                        Objective { id: 100, kind: ObjectiveKind::Later },
+                        Objective { id: 101, kind: ObjectiveKind::Later },
+                    ],
                     previous: None,
                     next: Some(11),
                     question: None,
@@ -137,7 +319,7 @@ mod tests {
                 },
                 Step {
                     id: 11,
-                    objectives: vec![Objective { id: 102 }],
+                    objectives: vec![Objective { id: 102, kind: ObjectiveKind::Later }],
                     previous: Some(10),
                     next: None,
                     question: Some(500),
@@ -167,7 +349,7 @@ mod tests {
         assert_eq!(first.reward, Reward::default());
 
         let second = table.step(1, 11).expect("step 11");
-        assert_eq!(second.objectives, vec![Objective { id: 102 }]);
+        assert_eq!(second.objectives, vec![Objective { id: 102, kind: ObjectiveKind::Later }]);
         assert_eq!(second.previous, Some(10));
         assert_eq!(second.next, None);
         assert_eq!(second.question, Some(500));
@@ -189,7 +371,7 @@ mod tests {
 
         let mut twice = sample();
         twice.id = 2;
-        twice.steps[0].objectives.push(Objective { id: 100 });
+        twice.steps[0].objectives.push(Objective { id: 100, kind: ObjectiveKind::Later });
         let err = table.insert(twice).unwrap_err();
         assert!(err.contains("objective 100"), "{err}");
 
@@ -199,5 +381,50 @@ mod tests {
         let err = table.insert(missing).unwrap_err();
         assert!(err.contains("next 99"), "{err}");
         assert!(table.get(3).is_none());
+    }
+
+    #[test]
+    fn begin_puts_the_character_on_the_first_step() {
+        let mut books = QuestBooks::default();
+        books.table_mut().insert(sample()).expect("quest");
+        let who = CharacterId(1);
+        assert_eq!(books.begin(who, 1), Some(10));
+        let status = books.status(who, 1).expect("started");
+        assert_eq!(status.step, 10);
+        assert_eq!(status.objectives, vec![(100, false), (101, false)]);
+        assert!(!books.entries(who)[0].finished);
+        assert_eq!(books.begin(who, 1), None, "already started");
+        assert_eq!(books.status(who, 1).expect("still there").step, 10);
+        assert_eq!(books.begin(who, 9), None, "not in the table");
+
+        let mut cycle = sample();
+        cycle.id = 2;
+        cycle.steps[0].previous = Some(11);
+        books.table_mut().insert(cycle).expect("quest");
+        assert_eq!(books.begin(who, 2), None, "no step without a previous neighbour");
+        assert!(books.status(who, 2).is_none());
+    }
+
+    #[test]
+    fn talking_to_the_npc_marks_only_that_objective() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Talk(7001);
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Talk(7001);
+        books.table_mut().insert(quest).expect("quest");
+        let who = CharacterId(1);
+        assert!(books.talk(who, 7001).is_empty(), "no quest yet");
+        books.begin(who, 1);
+
+        assert!(books.talk(who, 7002).is_empty(), "another npc");
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
+        assert_eq!(books.talk(who, 7001), vec![1]);
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert_eq!(books.saved(who)[0].done, vec![100], "the same npc on the next step stays open");
+        assert!(books.talk(who, 7001).is_empty(), "already done");
+
+        books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
+        assert!(books.talk(who, 7001).is_empty(), "a finished quest stays as it was");
+        assert!(books.saved(who)[0].done.is_empty());
     }
 }

@@ -1,4 +1,4 @@
-//! NPC dialogs: questions, answers and their actions (teleport, learning a job, items, kamas).
+//! NPC dialogs: questions, answers and their actions (teleport, learning a job, items, kamas, starting a quest).
 
 use super::*;
 
@@ -77,7 +77,8 @@ pub(super) fn im_message(code: &str, params: Option<String>) -> ServerMessage {
 impl Session {
     /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
     /// a first question in the table, and no other dialog may be open; otherwise the dialog is refused (`DCE`). Opened:
-    /// `DCK<actor>`, then the first question (`DQ`).
+    /// `DCK<actor>`, then the first question (`DQ`). A current objective that asks to talk to this model is marked done
+    /// and `Im055;<quest>` follows the question, once per quest (spec 41 §26). A refused dialog marks nothing.
     pub(super) fn dialog_start(&mut self, actor: i64, world: &World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::DialogRefused], close: false };
         let Some((map, _)) = self.place else {
@@ -109,13 +110,21 @@ impl Session {
             self.bank_price_param(&mut shown, world);
         }
         self.talk = Some(question);
-        Reply { messages: vec![ServerMessage::DialogStarted(actor), shown], close: false }
+        let mut messages = vec![ServerMessage::DialogStarted(actor), shown];
+        if let Some(id) = self.selected {
+            if let Some(model) = model {
+                for quest in world.quest_books.talk(id, model) {
+                    messages.push(im_message("055", Some(quest.to_string())));
+                }
+            }
+        }
+        Reply { messages, close: false }
     }
 
     /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an
-    /// answer that shows a question (`DQ`), learns a job, gives or takes items, or adds kamas; then the dialog goes on
-    /// with the question it leads to, or ends (`DV`); a teleport ends it and changes the map. A complex action not done
-    /// yet ends it too, as does an answer that the question on screen does not offer.
+    /// answer that shows a question (`DQ`), learns a job, gives or takes items, adds kamas, or starts a quest; then the
+    /// dialog goes on with the question it leads to, or ends (`DV`); a teleport ends it and changes the map. A complex
+    /// action not done yet ends it too, as does an answer that the question on screen does not offer.
     pub(super) fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
         let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)
@@ -157,8 +166,24 @@ impl Session {
                 reply.messages.extend(self.guild_panel_open(world));
                 reply
             }
+            Action::StartQuest(quest) => {
+                let messages = self.dialog_begin_quest(quest, world);
+                self.dialog_next(None, messages, world)
+            }
             Action::Close => self.dialog_next(None, vec![], world),
         }
+    }
+
+    /// `M`: starts the quest on its first step (spec 41 §26). Started: `Im054;<quest>`, then the dialog ends. A quest
+    /// the catalog does not know, or one the character already has, changes nothing; the dialog still ends.
+    pub(super) fn dialog_begin_quest(&mut self, quest: u32, world: &mut World) -> Vec<ServerMessage> {
+        let Some(id) = self.selected else {
+            return vec![];
+        };
+        if world.quest_books.begin(id, quest).is_none() {
+            return vec![];
+        }
+        vec![im_message("054", Some(quest.to_string()))]
     }
 
     /// An answer that teleports (spec 18 §7): the dialog ends first (`DV`), then the character changes map as it does

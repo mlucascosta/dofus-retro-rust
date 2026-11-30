@@ -924,14 +924,15 @@ Estende a linha `R` do arquivo `dialogos` (lista acima, em "dialogos"), sem muda
 | itens | `G<item>,<quantidade>` | não | dá (acima de zero) ou tira (abaixo de zero) |
 | kamas | `K<quantia>` | não | soma; negativo tira |
 | teleporte | `T<mapa>,<célula>` | não | pendente: fecha como `X` |
+| começar missão | `M<missão>` | não | começa na primeira etapa (`Im054;<missão>`) e fecha (spec 41 §26) |
 
 Exemplos (números inventados): `R9201:J2` aprende o ofício 2 e fecha; `R9202:J14,9209,9210` aprende o 14 e mostra a
 pergunta 9209, ou mostra 9210 se o nível não basta; `R9203:G9101,3` dá 3 do item 9101; `R9204:G9101,-2` tira 2;
-`R9205:K-50` tira 50 kamas.
+`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1.
 
 Regras de leitura:
 
-- Um número de quantidade ou de quantia que não lê, ou uma quantidade igual a zero, recusa a linha com o número dela.
+- Um número de quantidade, de quantia ou de missão que não lê, ou uma quantidade igual a zero, recusa a linha com o número dela.
 - Uma ação `J`, `G` ou `K` sem campos obrigatórios recusa a linha.
 - Uma linha `R` com ação que não está na tabela acima é recusada com o número, como as outras linhas que não entende.
 - O gerador deve escrever `X` para as respostas que fazem banco, loja ou outra ação não listada.

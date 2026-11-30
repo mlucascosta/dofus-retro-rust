@@ -78,6 +78,8 @@ pub struct Shared {
     pub known_zaaps: crate::zaaps::KnownZaaps,
     /// The kamas the banks of the accounts hold (spec 21 §4); the items are in the inventories.
     pub banks: crate::bank::Banks,
+    /// Quest catalog and each character's progress (spec 41 §26). The progress is written with the character.
+    pub quest_books: crate::quests::QuestBooks,
     /// The objects of the maps, their queue, and the jobs of the characters (spec 45 §12). Locked after the others.
     pub gathering: Mutex<crate::gather::Gathering>,
 }
@@ -109,6 +111,7 @@ impl Shared {
             zaaps: crate::zaaps::Zaaps::default(),
             known_zaaps: Default::default(),
             banks: Default::default(),
+            quest_books: Default::default(),
             gathering: Mutex::new(crate::gather::Gathering::default()),
         }
     }
@@ -215,6 +218,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         zaaps: &shared.zaaps,
         known_zaaps: &shared.known_zaaps,
         banks: &shared.banks,
+        quest_books: &shared.quest_books,
         clock_ms: now_millis(),
     };
     f(&mut world, &mut tickets)
