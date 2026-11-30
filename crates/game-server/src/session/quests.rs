@@ -1,6 +1,90 @@
 //! Quest book of one character (spec 41 §26): `QL` lists the quests the character has, `QS` says the step.
+//! Completing a step pays its reward and, on the last step, finishes the quest.
 
 use super::*;
+
+use crate::experience::MAX_LEVEL;
+use crate::quests::{QuestGain, Reward};
+
+/// `Im055` for each quest that just gained an objective, then the step reward when that completed the step.
+/// A last step sends `Im056` before the reward (spec 41 §26).
+pub(super) fn quest_notices(world: &mut World, id: CharacterId, gains: Vec<QuestGain>) -> Vec<ServerMessage> {
+    let mut by_quest = std::collections::BTreeMap::new();
+    for gain in gains {
+        let quest = gain.quest;
+        let have = by_quest.entry(quest).or_insert(QuestGain { quest, reward: None, finished: false });
+        if gain.reward.is_some() {
+            have.reward = gain.reward;
+        }
+        have.finished |= gain.finished;
+    }
+    let mut messages = Vec::new();
+    for (quest, gain) in by_quest {
+        messages.push(ServerMessage::Info { code: "055".to_owned(), params: Some(quest.to_string()) });
+        if gain.finished {
+            messages.push(ServerMessage::Info { code: "056".to_owned(), params: Some(quest.to_string()) });
+        }
+        if let Some(reward) = gain.reward {
+            messages.extend(pay_reward(world, id, &reward));
+        }
+    }
+    messages
+}
+
+/// Experience (`Im08`), levels (`AN`), kamas (`Im045`) and items (`OAKO`, `Ow`, `Im021`) of one step reward.
+/// A zero amount, an empty reward, or an item model the table lacks, sends nothing for that part.
+fn pay_reward(world: &mut World, id: CharacterId, reward: &Reward) -> Vec<ServerMessage> {
+    let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+        return Vec::new();
+    };
+    let mut messages = Vec::new();
+    if reward.xp > 0 || reward.kamas > 0 {
+        let (before, xp_now) = world.characters.get(id).map(|c| (c.level, c.xp)).unwrap_or((1, None));
+        let xp = xp_now.unwrap_or_else(|| world.levels.floor_xp(before)).saturating_add(reward.xp);
+        let level = world.levels.level_for(xp).max(before).min(MAX_LEVEL);
+        if let Some(c) = world.characters.get_mut(id) {
+            if reward.xp > 0 {
+                c.xp = Some(xp);
+                c.level = level;
+            }
+            if reward.kamas > 0 {
+                c.kamas = c.kamas.saturating_add(reward.kamas);
+            }
+        }
+        if reward.xp > 0 {
+            messages.push(ServerMessage::Info { code: "08".to_owned(), params: Some(reward.xp.to_string()) });
+            messages.extend((before + 1..=level).map(ServerMessage::LevelUp));
+        }
+        if reward.kamas > 0 {
+            messages.push(ServerMessage::Info { code: "045".to_owned(), params: Some(reward.kamas.to_string()) });
+        }
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+        }
+    }
+    for item in &reward.items {
+        messages.extend(give_reward_item(world, &owner, item.model, item.quantity));
+    }
+    messages
+}
+
+/// One reward item, the same packets as a dialog that gives an item. Quantity zero, or a model with no line, gives
+/// nothing.
+fn give_reward_item(world: &mut World, owner: &str, model: u32, quantity: u32) -> Vec<ServerMessage> {
+    if world.items.get(model).is_none() || quantity == 0 {
+        return Vec::new();
+    }
+    let mut messages = Vec::new();
+    let object = world.inventories.create(world.items, owner, model, quantity, false, world.clock_ms);
+    if let Some(item) = world.inventories.of(owner).into_iter().find(|i| i.id == object) {
+        messages.push(ServerMessage::ItemsAdded(vec![item]));
+    }
+    if let Some(c) = world.characters.named(owner) {
+        messages.push(pods_of(c, world.items, world.inventories));
+    }
+    messages.push(ServerMessage::Info { code: "021".to_owned(), params: Some(format!("{quantity}~{model}")) });
+    messages
+}
 
 impl Session {
     /// `QL`: the quests of the chosen character. An empty book is `QL+`. Nothing before a character is chosen.
@@ -27,6 +111,7 @@ impl Session {
 mod tests {
     use super::*;
 
+    use crate::items::ItemTable;
     use crate::quests::{Objective, ObjectiveKind, Quest, QuestProgress, Reward, RewardItem, Step};
     use crate::session::test_support::*;
     use std::collections::BTreeSet;
@@ -38,6 +123,7 @@ mod tests {
             account: false,
             repeatable: false,
             order: None,
+            requires: None,
             steps: vec![
                 Step {
                     id: 10,
@@ -194,5 +280,292 @@ mod tests {
         assert!(realm.handle(&mut bow, "DV").messages.is_empty());
         assert_eq!(realm.handle(&mut bow, "DC-1").messages, vec![ServerMessage::DialogStarted(-1), speech]);
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+    }
+
+    #[test]
+    fn delivering_the_items_to_the_npc_marks_the_objective() {
+        let (mut realm, mut bow) = talking();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Bring { npc: 7001, model: 9101, count: 3 };
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.begin(bow_id, 1), Some(10));
+        realm.items = ItemTable::parse("9101:10:1:1:40::\n").unwrap();
+        realm.inventories.give("Bow", 9101, 2, "");
+
+        assert_eq!(realm.handle(&mut bow, "DC-2").messages, vec![ServerMessage::DialogRefused]);
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2);
+
+        let speech =
+            ServerMessage::DialogQuestion { question: 9001, params: vec!["5".into()], answers: vec![9101, 9102, 9103] };
+        assert_eq!(
+            realm.handle(&mut bow, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), speech.clone()],
+            "two is short of three: the bag stays and the objective stays open"
+        );
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0;101,0||11");
+
+        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        realm.inventories.give("Bow", 9101, 1, "");
+        let delivered = realm.handle(&mut bow, "DC-1").messages;
+        assert!(
+            delivered.contains(&ServerMessage::Info { code: "022".into(), params: Some("3~9101".into()) }),
+            "{delivered:?}"
+        );
+        assert_eq!(delivered.last(), Some(&ServerMessage::Info { code: "055".into(), params: Some("1".into()) }));
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+
+        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        realm.inventories.give("Bow", 9101, 3, "");
+        assert_eq!(realm.handle(&mut bow, "DC-1").messages, vec![ServerMessage::DialogStarted(-1), speech]);
+        assert_eq!(
+            realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(),
+            3,
+            "already done: the bag stays"
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+    }
+
+    #[test]
+    fn winning_the_fight_alone_marks_the_monster_objective() {
+        let (mut realm, grid, from, group) = group_realm();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Defeat { model: 9001, count: 1 };
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Defeat { model: 9001, count: 1 };
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+        let mut bow = log_in(&mut realm, 1);
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.begin(bow_id, 1), Some(10));
+        realm.handle(&mut bow, "GI");
+        realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut bow, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .expect("the cells of the team");
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
+        realm.handle(&mut bow, &format!("Gp{mine}"));
+        realm.handle(&mut bow, "GR1");
+
+        let monster_cell = grid.neighbor(mine, 1, true);
+        let fight = realm.fights.get_mut(bow.fight.expect("the fight goes on")).expect("the fight goes on");
+        for fighter in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+            fighter.life = 0;
+        }
+        let target = fight.fighters.iter_mut().find(|f| f.template == Some(9001)).expect("the monster");
+        target.cell = monster_cell;
+        target.life = 10;
+
+        let won = realm.handle(&mut bow, &format!("GA3007;{monster_cell}")).messages;
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        let ge = won.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("GE");
+        let notice = at(&ServerMessage::Info { code: "055".into(), params: Some("1".into()) }).expect("Im055");
+        let map = won.iter().position(|m| matches!(m, ServerMessage::MapData { .. })).expect("the map");
+        assert!(ge < notice && notice < map, "{won:?}");
+        assert!(bow.fight.is_none(), "the fight is over");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+    }
+
+    /// Walks from `from` to `to` and finishes the walk (`GKK`). The answer is the map change, when `to` is an exit.
+    fn finish_walk(realm: &mut Realm, bow: &mut Session, grid: &Grid, from: i32, to: i32) -> Reply {
+        let walk = realm.handle(bow, &ClientMessage::RequestMove(walk_to(grid, from, to)).write());
+        let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
+        let action = *action;
+        realm.handle(bow, &ClientMessage::ActionFinished(action).write())
+    }
+
+    /// A walkable cell and a walkable neighbour, neither of them `avoid`, so a character can land and leave.
+    fn landing(grid: &Grid, avoid: i32) -> (i32, i32) {
+        for cell in 0..grid.count() as i32 {
+            if cell == avoid || !grid.walkable(cell, false) {
+                continue;
+            }
+            if let Some(next) = neighbours(grid, cell).into_iter().find(|n| n.2 && n.1 != avoid).map(|n| n.1) {
+                return (cell, next);
+            }
+        }
+        panic!("synthetic map has no walkable pair");
+    }
+
+    #[test]
+    fn arriving_on_the_map_marks_the_discover_objective() {
+        let (mut realm, grid, from) = walking();
+        let here = realm.start.0;
+        let other = 1002;
+        let (_, away, _) = neighbours(&grid, from).into_iter().find(|n| n.2).expect("a cell to leave by");
+        let (land, hop) = landing(&grid, away);
+        let mut index = MapIndex::with(&[(here, "synthetic", "ab"), (other, "other", "cd")]);
+        index.set_grid(here, grid.clone());
+        index.set_grid(other, grid.clone());
+        let exits = crate::maps::parse_exits(&format!(
+            "{here}:{away}>{other}:{land}\n{other}:{hop}>{here}:{land}\n{here}:{hop}>{other}:{land}\n"
+        ))
+        .unwrap();
+        realm.maps = index.with_exits(exits).unwrap();
+
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Discover(here);
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Discover(here);
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+
+        let mut bow = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut bow, &format!("AT{ticket}"));
+        realm.handle(&mut bow, "AS1");
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.begin(bow_id, 1), Some(10));
+        let created = realm.handle(&mut bow, "GC1").messages;
+        assert!(
+            !created.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "creating the game on the map does not discover it: {created:?}"
+        );
+        realm.handle(&mut bow, "GI");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0;101,0||11");
+
+        let left = finish_walk(&mut realm, &mut bow, &grid, from, away);
+        assert_eq!(
+            left.messages,
+            vec![ServerMessage::MapData { map: MapId(other), data: MapDate("other".into()), key: MapKey("cd".into()) }]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0;101,0||11");
+
+        let found = finish_walk(&mut realm, &mut bow, &grid, land, hop);
+        assert_eq!(
+            found.messages,
+            vec![
+                ServerMessage::MapData {
+                    map: MapId(here),
+                    data: MapDate("synthetic".into()),
+                    key: MapKey("ab".into())
+                },
+                ServerMessage::Info { code: "055".into(), params: Some("1".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+
+        let left_again = finish_walk(&mut realm, &mut bow, &grid, land, hop);
+        assert!(
+            !left_again.messages.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "{left_again:?}"
+        );
+        let again = finish_walk(&mut realm, &mut bow, &grid, land, hop);
+        assert_eq!(
+            again.messages,
+            vec![ServerMessage::MapData {
+                map: MapId(here),
+                data: MapDate("synthetic".into()),
+                key: MapKey("ab".into())
+            }]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
+    }
+
+    /// One step and no neighbour, so completing it finishes the quest.
+    fn lone(id: u32, step: u32, objective: Objective, reward: Reward, requires: Option<u32>) -> Quest {
+        Quest {
+            id,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires,
+            steps: vec![Step {
+                id: step,
+                objectives: vec![objective],
+                previous: None,
+                next: None,
+                question: None,
+                reward,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_step_reward_is_paid_when_its_last_objective_is_done_and_a_later_quest_waits() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101;9102\nR9101:M1\nR9102:M2\n").unwrap();
+        realm.items = ItemTable::parse("9101:10:1:1:40::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:10\n3:20\n4:30\n5:40\n6:80\n").unwrap();
+        let reward = Reward {
+            xp: 40,
+            kamas: 10,
+            items: vec![
+                RewardItem { model: 9101, quantity: 1 },
+                RewardItem { model: 9102, quantity: 0 },
+                RewardItem { model: 700, quantity: 1 },
+            ],
+        };
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(1, 10, Objective { id: 100, kind: ObjectiveKind::Talk(7001) }, reward, None))
+            .expect("quest 1");
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(2, 20, Objective { id: 200, kind: ObjectiveKind::Later }, Reward::default(), Some(1)))
+            .expect("quest 2");
+
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(realm.handle(&mut bow, "DR9001|9102").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+", "quest 2 waits until quest 1 is finished");
+
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR9001|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("1".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0||");
+
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let notices: Vec<String> = paid
+            .iter()
+            .filter_map(|m| match m {
+                ServerMessage::Info { code, params } => Some(format!("{code};{}", params.as_deref().unwrap_or(""))),
+                ServerMessage::LevelUp(level) => Some(format!("AN{level}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            vec![
+                "055;1".to_owned(),
+                "056;1".into(),
+                "08;40".into(),
+                "AN6".into(),
+                "045;10".into(),
+                "021;1~9101".into()
+            ]
+        );
+        assert!(
+            paid.iter().any(|m| matches!(m, ServerMessage::Stats(_))),
+            "the sheet follows the experience and the kamas"
+        );
+        assert!(paid.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))), "the item enters the bag");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!((hero.xp, hero.level, hero.kamas, hero.life), (Some(80), 6, 10, None));
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
+        assert_eq!(bag, vec![(9101, 1)], "a quantity of zero and a model with no line give nothing");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1||");
+
+        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        let again = realm.handle(&mut bow, "DC-1").messages;
+        assert!(!again.iter().any(|m| matches!(m, ServerMessage::Info { .. })), "already paid: {again:?}");
+        assert_eq!(
+            realm.handle(&mut bow, "DR9001|9102").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("2".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0|2;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS2")), "QS2;0;0|20|200,0||");
     }
 }

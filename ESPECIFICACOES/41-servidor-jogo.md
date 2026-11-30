@@ -1560,8 +1560,9 @@ O livro de missões no servidor de jogo. As mensagens são as da spec 19 §1, j�
 o estado do personagem e a forma da tabela, sem código. A volta qst-2 põe os tipos e a tabela em memória
 (`crates/game-server/src/quests.rs`). A volta qst-3 guarda esse progresso e responde `QL` e `QS`. A volta qst-4 grava o
 progresso no registro do personagem. A volta qst-5 começa a missão por uma resposta de diálogo. A volta qst-6 cumpre o
-objetivo de falar com um NPC. Entregar item, vencer monstro, descobrir mapa, entregar a recompensa e missão que exige
-outra ficam para as voltas seguintes.
+objetivo de falar com um NPC. A volta qst-7 entrega o item que o objetivo pede. A volta qst-8 cumpre o objetivo de
+vencer um monstro sozinho. A volta qst-9 cumpre o objetivo de descobrir um mapa. A volta qst-10 entrega a recompensa
+da etapa e faz a missão que exige outra esperar. Avançar a missão pelo diálogo fica para uma volta seguinte.
 
 **Estado por personagem.** Cada missão que o personagem tem guarda a etapa em que está, quais objetivos dessa etapa já
 foram feitos e se a missão está concluída. `concluída` e `feito` são 0 ou 1. Personagem novo não tem missão. `QL` lista
@@ -1616,5 +1617,52 @@ modelo, objetivo já feito, objetivo de outra etapa ou missão já concluída: o
 O teste de sessão parte do exemplo da etapa 10, com o objetivo 100 pedindo o modelo 7001: depois do `DC` desse NPC,
 `QS` responde `QS1;0;0|10|100,1;101,0||11` e `QL` continua `QL+1;0;;0;0`.
 
-Fora destas voltas: avançar a missão pelo diálogo, entregar item, vencer monstro sozinho, descobrir mapa, entregar a
-recompensa, missão que exige outra, condições da tabela e NPC que anda.
+**Entregar (volta qst-7).** Um objetivo pode pedir uma quantidade de um modelo de item a um NPC (o número do modelo do
+NPC). Os outros objetivos continuam só com o id; abrir o diálogo não os cumpre e não tira item. Abrir o diálogo com
+esse NPC (`DC` aceito: `DCK` e a pergunta), quando a bolsa tem pelo menos essa quantidade, tira essa quantidade (a bolsa
+muda, `Ow`, `Im022;<quantidade>~<modelo>`) e marca o objetivo da etapa atual como feito. `Im055;<missão>` sai depois
+desses avisos, uma vez por missão que ganhou um objetivo. A etapa não avança, a missão não fica concluída e a recompensa
+não sai. Diálogo recusado, outro NPC, quantidade a menos (a bolsa não muda), modelo sem linha na tabela de itens,
+objetivo já feito, objetivo de outra etapa ou missão já concluída: o progresso não muda e não sai `Im022` nem `Im055`.
+O teste de sessão parte do exemplo da etapa 10, com o objetivo 100 pedindo 3 do modelo 9101 ao NPC 7001: com 2 na bolsa
+o `DC` não marca; com 3, `QS` responde `QS1;0;0|10|100,1;101,0||11` e `QL` continua `QL+1;0;;0;0`.
+
+**Vencer (volta qst-8).** Um objetivo pode pedir vencer, sozinho, uma quantidade de um modelo de monstro. Os outros
+objetivos continuam só com o id; vencer não os cumpre. Uma luta vencida contra um grupo, em que o personagem é o único
+da luta e não a abandonou, e em que os monstros do grupo trazem pelo menos essa quantidade desse modelo, marca o
+objetivo da etapa atual como feito. `Im055;<missão>` sai depois do `GE` e antes do mapa, uma vez por missão que ganhou
+um objetivo. A etapa não avança, a missão não fica concluída e a recompensa não sai. Uma quantidade maior do que a luta
+trouxe não marca e não guarda o que faltou para a luta seguinte. Luta perdida, luta sem grupo, luta com outro
+personagem, personagem que saiu da luta, quantidade zero, outro modelo, objetivo já feito, objetivo de outra etapa ou
+missão já concluída: o progresso não muda e não sai `Im055`. O teste de sessão parte do exemplo da etapa 10, com o
+objetivo 100 pedindo 1 do modelo 9001: depois da luta vencida sozinho contra o grupo que tem esse modelo, `QS` responde
+`QS1;0;0|10|100,1;101,0||11` e `QL` continua `QL+1;0;;0;0`.
+
+**Descobrir (volta qst-9).** Um objetivo pode pedir descobrir um mapa, pelo número do mapa. Os outros objetivos
+continuam só com o id; chegar a um mapa não os cumpre. Uma troca de mapa para esse número (a resposta `GDM` da troca)
+marca o objetivo da etapa atual como feito. `Im055;<missão>` sai depois do `GDM`, uma vez por missão que ganhou um
+objetivo. A etapa não avança, a missão não fica concluída e a recompensa não sai. Criar o jogo já nesse mapa (`GC1`)
+não marca e não sai `Im055`. Outro mapa, objetivo já feito, objetivo de outra etapa ou missão já concluída: o progresso
+não muda e não sai `Im055`. O teste de sessão parte do exemplo da etapa 10, com o objetivo 100 pedindo o mapa de onde
+o personagem entra: o `GC1` não marca; andar até uma saída que leva a outro mapa também não; ao voltar para o mapa
+pedido, `QS` responde `QS1;0;0|10|100,1;101,0||11` e `QL` continua `QL+1;0;;0;0`. Chegar de novo não manda `Im055`.
+
+**Recompensa (volta qst-10).** Enquanto falta objetivo na etapa, continua o que as voltas qst-6 a qst-9 dizem: a etapa
+não avança, a missão não fica concluída e a recompensa não sai. Quando a marca deixa todos os objetivos da etapa atual
+feitos, a recompensa dessa etapa sai uma vez. Experiência acima de zero soma na do personagem (`Im08;<experiência>`),
+o nível sobe pelo que a tabela de experiência alcança, sem nunca descer (`AN<nível>`, uma vez por nível ganho) e a
+ficha (`As`) sai. Kamas acima de zero somam (`Im045;<kamas>`), na mesma ficha. Cada item com quantidade acima de zero
+e linha na tabela de itens entra na bolsa (`OAKO`), com o peso (`Ow`) e `Im021;<quantidade>~<modelo>`. Quantidade zero,
+ou modelo sem linha, não dá nada e não avisa. Recompensa vazia não manda esses avisos. A etapa não avança. Sem etapa
+seguinte, a missão fica concluída e `Im056;<missão>` sai depois do `Im055` e antes da recompensa. Com etapa seguinte,
+a missão não fica concluída e não sai `Im056`. Objetivo já feito ou missão já concluída: a recompensa não sai de novo.
+O teste de sessão usa uma etapa só, objetivo 100 de falar com o NPC 7001, recompensa de 40 de experiência, 10 kamas e
+um item 9101 (mais um item de quantidade zero e um modelo sem linha): o `DC` marca e saem `Im055`, `Im056`, `Im08;40`,
+`AN`, `Im045;10` e `Im021;1~9101`. `QL` responde `QL+1;1;;0;0` e `QS` responde `QS1;0;0|10|100,1||`. A vida não muda.
+
+**Exige outra (volta qst-10).** Uma missão pode nomear outra que precisa estar concluída no livro desse personagem.
+Sem isso, a resposta `M` não começa, não sai `Im054` e o diálogo fecha. O outro personagem da conta não conta. O teste
+de sessão tenta a missão 2, que exige a 1, antes dela concluída: `QL` continua `QL+`. Depois da 1 concluída, a mesma
+resposta começa a 2 (`Im054;2`) e `QL` responde `QL+1;1;;0;0|2;0;;0;0`.
+
+Fora destas voltas: avançar a missão pelo diálogo, condições da tabela e NPC que anda.

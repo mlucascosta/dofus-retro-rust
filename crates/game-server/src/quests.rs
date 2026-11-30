@@ -5,14 +5,19 @@
 //! the table does not set one). A step keeps its objectives, the neighbouring steps, the dialogue question when it has
 //! one, and the reward. `QL` and `QS` read the progress kept here. That progress is written on the character record
 //! (spec 49). A dialogue answer starts a quest on its first step (spec 41 §26). Opening the dialog with the NPC of a
-//! type-1 objective marks that objective done. The other kinds, the reward and moving to the next step are later turns.
+//! type-1 objective marks that objective done. Opening it with the NPC of a deliver-item objective, when the bag holds
+//! enough, marks that objective too. Winning a fight alone against enough monsters of a model marks that objective
+//! too. Arriving on the map an objective asks to discover marks that objective too. Completing every objective of the
+//! step grants its reward, and the last step finishes the quest. A quest can name another that must be finished first.
+//! The other kinds and moving to the next step are later turns.
 
 use retro_protocol::ids::CharacterId;
 use retro_protocol::inventory::{QuestEntry, QuestStatus};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 
-/// What a finished step gives. Empty means the step gives nothing. Granting it is a later turn (spec 19 §2).
+/// What a finished step gives. Empty means the step gives nothing. It is granted once, when every objective of the
+/// step is done (spec 41 §26).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reward {
     pub xp: u64,
@@ -27,13 +32,30 @@ pub struct RewardItem {
     pub quantity: u32,
 }
 
-/// How an objective is met. Only talking to an NPC is met now (spec 19 §2, type 1). The other kinds wait.
+/// How an objective is met. Talking, delivering, defeating a monster alone and discovering a map are met now
+/// (spec 41 §26). The other kinds wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectiveKind {
-    /// Not one of the kinds this turn meets. Talking does not complete it.
+    /// Not one of the kinds this turn meets. Talking, delivering, winning a fight and arriving on a map do not
+    /// complete it.
     Later,
-    /// Type 1: talk to the NPC of this model.
+    /// Type 1: talk to the NPC of this model (spec 19 §2).
     Talk(u32),
+    /// Deliver `count` of `model` to the NPC of this model.
+    Bring { npc: u32, model: u32, count: u32 },
+    /// Defeat `count` monsters of `model` while the character is the only one in the fight.
+    Defeat { model: u32, count: u32 },
+    /// Arrive on this map by a map change. Creating the game there does not meet it.
+    Discover(u32),
+}
+
+/// One deliver-item objective the current step still asks of an NPC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DueItem {
+    pub quest: u32,
+    pub objective: u32,
+    pub model: u32,
+    pub count: u32,
 }
 
 /// One objective of a step. `QS` sends the id. `kind` says how it is met.
@@ -66,6 +88,8 @@ pub struct Quest {
     pub repeatable: bool,
     /// Place in the list. None leaves the `QL` order field empty.
     pub order: Option<u32>,
+    /// Another quest this character must already have finished. None starts freely (spec 41 §26).
+    pub requires: Option<u32>,
     pub steps: Vec<Step>,
 }
 
@@ -131,6 +155,16 @@ impl QuestTable {
     }
 }
 
+/// One quest that just gained an objective (spec 41 §26).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestGain {
+    pub quest: u32,
+    /// The reward of the current step, when this gain completed every objective of it.
+    pub reward: Option<Reward>,
+    /// The quest is now finished: that step has no next neighbour.
+    pub finished: bool,
+}
+
 /// Where one character is in one quest. The catalog stays in the table; this is only the progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestProgress {
@@ -194,11 +228,20 @@ impl QuestBooks {
     }
 
     /// Starts `quest` for `character` on the first step (the one with no previous neighbour). Objectives of that step
-    /// start undone. A quest the catalog does not know, one with no such step, or one the character already has, does
-    /// nothing. Returns the step when the quest started (spec 41 §26).
+    /// start undone. A quest the catalog does not know, one with no such step, one the character already has, or one
+    /// that names another quest this character has not finished, does nothing. Returns the step when the quest started
+    /// (spec 41 §26).
     pub fn begin(&self, character: CharacterId, quest_id: u32) -> Option<u32> {
-        let step = self.table.get(quest_id)?.steps.iter().find(|step| step.previous.is_none())?.id;
+        let quest = self.table.get(quest_id)?;
+        let step = quest.steps.iter().find(|step| step.previous.is_none())?.id;
+        let requires = quest.requires;
         let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(need) = requires {
+            let ready = progress.get(&character).and_then(|book| book.get(&need)).is_some_and(|prog| prog.finished);
+            if !ready {
+                return None;
+            }
+        }
         let book = progress.entry(character).or_default();
         if book.contains_key(&quest_id) {
             return None;
@@ -207,10 +250,11 @@ impl QuestBooks {
         Some(step)
     }
 
-    /// Marks every current-step objective that asks to talk to `npc` as done. Returns the quest ids that gained one,
-    /// in id order, each once. A finished quest, an objective already done, another kind, another step, or a quest the
-    /// catalog does not know, stays as it was. The step does not advance and the quest does not finish (spec 41 §26).
-    pub fn talk(&self, character: CharacterId, npc: u32) -> Vec<u32> {
+    /// Marks every current-step objective that asks to talk to `npc` as done. Returns one gain per quest that gained
+    /// an objective, in id order. When that leaves every objective of the step done, the gain carries the reward, and
+    /// a step with no next neighbour finishes the quest. The step does not advance. A finished quest, an objective
+    /// already done, another kind, another step, or a quest the catalog does not know, stays as it was (spec 41 §26).
+    pub fn talk(&self, character: CharacterId, npc: u32) -> Vec<QuestGain> {
         let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(book) = progress.get_mut(&character) else {
             return Vec::new();
@@ -230,7 +274,132 @@ impl QuestBooks {
                 }
             }
             if gained {
-                marked.push(*quest_id);
+                let (reward, finished) = reward_of(step, prog);
+                marked.push(QuestGain { quest: *quest_id, reward, finished });
+            }
+        }
+        marked
+    }
+
+    /// Deliver-item objectives of the current step that ask `npc` and are not done yet, in quest id order and then the
+    /// order of the step. A finished quest, a count of zero, another NPC, another kind, or another step is left out
+    /// (spec 41 §26).
+    pub fn due_items(&self, character: CharacterId, npc: u32) -> Vec<DueItem> {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get(&character) else {
+            return Vec::new();
+        };
+        let mut due = Vec::new();
+        for (quest_id, prog) in book {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            for objective in &step.objectives {
+                if prog.done.contains(&objective.id) {
+                    continue;
+                }
+                if let ObjectiveKind::Bring { npc: wanted, model, count } = objective.kind {
+                    if wanted == npc && count > 0 {
+                        due.push(DueItem { quest: *quest_id, objective: objective.id, model, count });
+                    }
+                }
+            }
+        }
+        due
+    }
+
+    /// Marks the deliver-item objective `objective` of the current step of `quest` when it asks `npc`. Returns the gain
+    /// when it was still open. When that leaves every objective of the step done, the gain carries the reward, and a
+    /// step with no next neighbour finishes the quest. The step does not advance. A finished quest, another kind,
+    /// another step, another NPC, a count of zero, or an objective already done stays as it was (spec 41 §26).
+    pub fn deliver(&self, character: CharacterId, quest: u32, npc: u32, objective: u32) -> Option<QuestGain> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prog = progress.get_mut(&character).and_then(|book| book.get_mut(&quest))?;
+        if prog.finished {
+            return None;
+        }
+        let step = self.table.step(quest, prog.step)?;
+        let asks = step.objectives.iter().any(|o| {
+            o.id == objective
+                && matches!(o.kind, ObjectiveKind::Bring { npc: wanted, count, .. } if wanted == npc && count > 0)
+        });
+        if !asks || !prog.done.insert(objective) {
+            return None;
+        }
+        let (reward, finished) = reward_of(step, prog);
+        Some(QuestGain { quest, reward, finished })
+    }
+
+    /// Marks every current-step objective that asks to defeat at least as many of a model as `killed` lists, when
+    /// `alone` is true. `killed` is `(model, count)` of the monsters of the won fight. Returns one gain per quest that
+    /// gained an objective, in id order. When that leaves every objective of the step done, the gain carries the
+    /// reward, and a step with no next neighbour finishes the quest. The step does not advance. A fight with another
+    /// character, a count of zero, a short count (nothing is kept for the next fight), another model, a finished quest,
+    /// an objective already done, another kind, or another step stays as it was (spec 41 §26).
+    pub fn defeat(&self, character: CharacterId, alone: bool, killed: &[(u32, u32)]) -> Vec<QuestGain> {
+        if !alone {
+            return Vec::new();
+        }
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get_mut(&character) else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for (quest_id, prog) in book.iter_mut() {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            let mut gained = false;
+            for objective in &step.objectives {
+                let ObjectiveKind::Defeat { model, count } = objective.kind else {
+                    continue;
+                };
+                let enough = count > 0 && killed.iter().any(|&(killed_model, n)| killed_model == model && n >= count);
+                if enough && prog.done.insert(objective.id) {
+                    gained = true;
+                }
+            }
+            if gained {
+                let (reward, finished) = reward_of(step, prog);
+                marked.push(QuestGain { quest: *quest_id, reward, finished });
+            }
+        }
+        marked
+    }
+
+    /// Marks every current-step objective that asks to arrive on `map` as done. Returns one gain per quest that gained
+    /// an objective, in id order. When that leaves every objective of the step done, the gain carries the reward, and
+    /// a step with no next neighbour finishes the quest. The step does not advance. A finished quest, an objective
+    /// already done, another kind, another map, another step, or a quest the catalog does not know, stays as it was
+    /// (spec 41 §26).
+    pub fn discover(&self, character: CharacterId, map: u32) -> Vec<QuestGain> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get_mut(&character) else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for (quest_id, prog) in book.iter_mut() {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            let mut gained = false;
+            for objective in &step.objectives {
+                if objective.kind == ObjectiveKind::Discover(map) && prog.done.insert(objective.id) {
+                    gained = true;
+                }
+            }
+            if gained {
+                let (reward, finished) = reward_of(step, prog);
+                marked.push(QuestGain { quest: *quest_id, reward, finished });
             }
         }
         marked
@@ -294,9 +463,28 @@ impl QuestBooks {
     }
 }
 
+/// The reward of `step` when `prog` just completed every objective of it. A step with no next neighbour finishes the
+/// quest. An open objective, an empty step, or a quest already finished pays nothing (spec 41 §26).
+fn reward_of(step: &Step, prog: &mut QuestProgress) -> (Option<Reward>, bool) {
+    if prog.finished || step.objectives.is_empty() {
+        return (None, false);
+    }
+    if step.objectives.iter().any(|objective| !prog.done.contains(&objective.id)) {
+        return (None, false);
+    }
+    let finished = step.next.is_none();
+    prog.finished = finished;
+    (Some(step.reward.clone()), finished)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gain that marked an objective and did not complete the step.
+    fn open(quest: u32) -> QuestGain {
+        QuestGain { quest, reward: None, finished: false }
+    }
 
     /// The synthetic quest of spec 41 §26, plus an invented reward on step 11.
     fn sample() -> Quest {
@@ -305,6 +493,7 @@ mod tests {
             account: false,
             repeatable: false,
             order: None,
+            requires: None,
             steps: vec![
                 Step {
                     id: 10,
@@ -418,7 +607,7 @@ mod tests {
 
         assert!(books.talk(who, 7002).is_empty(), "another npc");
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
-        assert_eq!(books.talk(who, 7001), vec![1]);
+        assert_eq!(books.talk(who, 7001), vec![open(1)]);
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
         assert_eq!(books.saved(who)[0].done, vec![100], "the same npc on the next step stays open");
         assert!(books.talk(who, 7001).is_empty(), "already done");
@@ -426,5 +615,169 @@ mod tests {
         books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
         assert!(books.talk(who, 7001).is_empty(), "a finished quest stays as it was");
         assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    #[test]
+    fn delivering_items_marks_only_that_objective() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Bring { npc: 7001, model: 9101, count: 3 };
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Bring { npc: 7001, model: 9101, count: 3 };
+        books.table_mut().insert(quest).expect("quest");
+        let who = CharacterId(1);
+        assert!(books.due_items(who, 7001).is_empty(), "no quest yet");
+        assert!(books.deliver(who, 1, 7001, 100).is_none());
+        books.begin(who, 1);
+
+        assert!(books.talk(who, 7001).is_empty(), "delivering is not talking");
+        assert!(books.due_items(who, 7002).is_empty(), "another npc");
+        assert_eq!(books.due_items(who, 7001), vec![DueItem { quest: 1, objective: 100, model: 9101, count: 3 }]);
+        assert_eq!(books.deliver(who, 1, 7001, 100), Some(open(1)));
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert!(books.due_items(who, 7001).is_empty(), "the next step stays open");
+        assert!(books.deliver(who, 1, 7001, 100).is_none(), "already done");
+        assert!(books.deliver(who, 1, 7001, 102).is_none(), "another step");
+
+        books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
+        assert!(books.due_items(who, 7001).is_empty(), "a finished quest stays as it was");
+        assert!(books.deliver(who, 1, 7001, 100).is_none());
+        assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    #[test]
+    fn defeating_the_monsters_alone_marks_only_that_objective() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Defeat { model: 9001, count: 2 };
+        quest.steps[0].objectives[1].kind = ObjectiveKind::Defeat { model: 9001, count: 0 };
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Defeat { model: 9001, count: 1 };
+        books.table_mut().insert(quest).expect("quest");
+        let who = CharacterId(1);
+        let two = [(9001, 2)];
+        assert!(books.defeat(who, true, &two).is_empty(), "no quest yet");
+        books.begin(who, 1);
+
+        assert!(books.defeat(who, false, &two).is_empty(), "another character was in the fight");
+        assert!(books.defeat(who, true, &[(9002, 2)]).is_empty(), "another model");
+        assert!(books.defeat(who, true, &[(9001, 1)]).is_empty(), "one is short of two, and nothing is kept");
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
+
+        assert_eq!(books.defeat(who, true, &two), vec![open(1)]);
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert_eq!(books.saved(who)[0].done, vec![100], "a count of zero and the next step stay open");
+        assert!(books.defeat(who, true, &two).is_empty(), "already done");
+
+        books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
+        assert!(books.defeat(who, true, &two).is_empty(), "a finished quest stays as it was");
+        assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    #[test]
+    fn discovering_the_map_marks_only_that_objective() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::Discover(1003);
+        quest.steps[1].objectives[0].kind = ObjectiveKind::Discover(1003);
+        books.table_mut().insert(quest).expect("quest");
+        let who = CharacterId(1);
+        assert!(books.discover(who, 1003).is_empty(), "no quest yet");
+        books.begin(who, 1);
+
+        assert!(books.discover(who, 1002).is_empty(), "another map");
+        assert!(books.talk(who, 1003).is_empty(), "arriving is not talking");
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
+
+        assert_eq!(books.discover(who, 1003), vec![open(1)]);
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert_eq!(books.saved(who)[0].done, vec![100], "the same map on the next step stays open");
+        assert_eq!(books.saved(who)[0].step, 10);
+        assert!(!books.entries(who)[0].finished);
+        assert!(books.discover(who, 1003).is_empty(), "already done");
+
+        books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
+        assert!(books.discover(who, 1003).is_empty(), "a finished quest stays as it was");
+        assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    /// One step, no neighbour, so completing it finishes the quest.
+    fn lone(id: u32, objective: Objective, reward: Reward, requires: Option<u32>) -> Quest {
+        Quest {
+            id,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires,
+            steps: vec![Step {
+                id: 10,
+                objectives: vec![objective],
+                previous: None,
+                next: None,
+                question: None,
+                reward,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_reward_is_paid_when_the_step_is_completed_and_the_last_step_finishes_the_quest() {
+        let mut books = QuestBooks::default();
+        let reward = Reward { xp: 40, kamas: 10, items: vec![RewardItem { model: 700, quantity: 1 }] };
+        let mut ongoing = sample();
+        ongoing.steps[0].objectives = vec![
+            Objective { id: 100, kind: ObjectiveKind::Talk(7001) },
+            Objective { id: 101, kind: ObjectiveKind::Talk(7002) },
+        ];
+        ongoing.steps[0].reward = reward.clone();
+        books.table_mut().insert(ongoing).expect("quest");
+        let who = CharacterId(1);
+        books.begin(who, 1);
+
+        assert_eq!(books.talk(who, 7001), vec![open(1)], "one objective left: no reward");
+        assert!(!books.entries(who)[0].finished);
+        let paid = books.talk(who, 7002);
+        assert_eq!(paid, vec![QuestGain { quest: 1, reward: Some(reward.clone()), finished: false }]);
+        assert_eq!(books.saved(who)[0].step, 10, "a step with a neighbour does not advance");
+        assert!(!books.saved(who)[0].finished);
+        assert!(books.talk(who, 7002).is_empty(), "the reward is not paid again");
+
+        books.set(who, 1, QuestProgress { step: 11, done: BTreeSet::new(), finished: false });
+        let last = books.talk(who, 7001);
+        assert!(last.is_empty(), "step 11 does not ask to talk to 7001");
+        let mut last_step = sample();
+        last_step.id = 3;
+        last_step.steps[1].objectives[0].kind = ObjectiveKind::Talk(7001);
+        last_step.steps[1].reward = Reward { xp: 5, kamas: 0, items: vec![] };
+        books.table_mut().insert(last_step).expect("quest 3");
+        assert_eq!(books.begin(who, 3), Some(10));
+        books.set(who, 3, QuestProgress { step: 11, done: BTreeSet::new(), finished: false });
+        assert_eq!(
+            books.talk(who, 7001),
+            vec![QuestGain { quest: 3, reward: Some(Reward { xp: 5, kamas: 0, items: vec![] }), finished: true }]
+        );
+        assert!(books.entries(who).iter().any(|entry| entry.id == 3 && entry.finished));
+        assert_eq!(books.saved(who).iter().find(|row| row.quest == 3).expect("quest 3").step, 11);
+        assert!(books.talk(who, 7001).is_empty(), "a finished quest pays nothing more");
+    }
+
+    #[test]
+    fn a_quest_starts_only_after_the_one_it_requires_is_finished() {
+        let mut books = QuestBooks::default();
+        let talk = Objective { id: 100, kind: ObjectiveKind::Talk(7001) };
+        books.table_mut().insert(lone(1, talk, Reward::default(), None)).expect("quest 1");
+        books
+            .table_mut()
+            .insert(lone(2, Objective { id: 200, kind: ObjectiveKind::Later }, Reward::default(), Some(1)))
+            .expect("quest 2");
+        let who = CharacterId(1);
+        let other = CharacterId(2);
+
+        assert_eq!(books.begin(who, 2), None, "the required quest is not finished");
+        assert!(books.status(who, 2).is_none());
+        assert_eq!(books.begin(who, 1), Some(10));
+        assert_eq!(books.begin(who, 2), None, "started is not finished");
+        assert!(books.talk(who, 7001)[0].finished, "the only step has no neighbour");
+        assert_eq!(books.begin(other, 2), None, "another character does not count");
+        assert_eq!(books.begin(who, 2), Some(10));
+        assert_eq!(books.begin(who, 2), None, "already started");
     }
 }

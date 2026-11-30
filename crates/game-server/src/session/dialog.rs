@@ -77,9 +77,11 @@ pub(super) fn im_message(code: &str, params: Option<String>) -> ServerMessage {
 impl Session {
     /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
     /// a first question in the table, and no other dialog may be open; otherwise the dialog is refused (`DCE`). Opened:
-    /// `DCK<actor>`, then the first question (`DQ`). A current objective that asks to talk to this model is marked done
-    /// and `Im055;<quest>` follows the question, once per quest (spec 41 §26). A refused dialog marks nothing.
-    pub(super) fn dialog_start(&mut self, actor: i64, world: &World) -> Reply {
+    /// `DCK<actor>`, then the first question (`DQ`). A current objective that asks to talk to this model is marked done.
+    /// A current objective that asks to deliver items to this model, when the bag holds enough, takes them (`Im022`) and
+    /// is marked done. `Im055;<quest>` follows, once per quest. Completing the step pays its reward, and the last step
+    /// finishes the quest (`Im056`, spec 41 §26). A refused dialog marks nothing and takes nothing.
+    pub(super) fn dialog_start(&mut self, actor: i64, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::DialogRefused], close: false };
         let Some((map, _)) = self.place else {
             return refused;
@@ -112,13 +114,78 @@ impl Session {
         self.talk = Some(question);
         let mut messages = vec![ServerMessage::DialogStarted(actor), shown];
         if let Some(id) = self.selected {
+            let mut gains = Vec::new();
             if let Some(model) = model {
-                for quest in world.quest_books.talk(id, model) {
-                    messages.push(im_message("055", Some(quest.to_string())));
-                }
+                gains.extend(world.quest_books.talk(id, model));
+                messages.extend(self.deliver_quest_items(id, model, world, &mut gains));
             }
+            messages.extend(super::quests::quest_notices(world, id, gains));
         }
         Reply { messages, close: false }
+    }
+
+    /// Takes the items a current deliver objective asks of `npc`, when the bag holds the whole count, and records the
+    /// gain. The bag changes (`OR` or `OQ`), then `Ow` and `Im022;<count>~<model>`. Short a count, another model, or a
+    /// model the item table lacks: the bag stays and that objective stays open (spec 41 §26).
+    fn deliver_quest_items(
+        &mut self,
+        id: retro_protocol::ids::CharacterId,
+        npc: u32,
+        world: &mut World,
+        gains: &mut Vec<crate::quests::QuestGain>,
+    ) -> Vec<ServerMessage> {
+        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+            return Vec::new();
+        };
+        let due = world.quest_books.due_items(id, npc);
+        let mut messages = Vec::new();
+        for item in due {
+            let Some(taken) = self.take_model(&owner, item.model, item.count, world) else {
+                continue;
+            };
+            messages.extend(taken);
+            if let Some(gain) = world.quest_books.deliver(id, item.quest, npc, item.objective) {
+                gains.push(gain);
+            }
+        }
+        messages
+    }
+
+    /// Takes exactly `count` of `model` from `owner`. None when the item table lacks the model, the count is zero, or
+    /// the bag holds less: nothing is removed in those cases.
+    fn take_model(&mut self, owner: &str, model: u32, count: u32, world: &mut World) -> Option<Vec<ServerMessage>> {
+        if world.items.get(model).is_none() || count == 0 {
+            return None;
+        }
+        let held: u32 = world.inventories.of(owner).iter().filter(|i| i.model == model).map(|i| i.quantity).sum();
+        if held < count {
+            return None;
+        }
+        let mut left = count;
+        let mut messages = Vec::new();
+        for carried in world.inventories.of(owner).into_iter().filter(|i| i.model == model) {
+            if left == 0 {
+                break;
+            }
+            let taken = left.min(carried.quantity);
+            let Some(remaining) = world.inventories.take(owner, carried.id, taken) else {
+                continue;
+            };
+            left -= taken;
+            messages.push(if remaining == 0 {
+                ServerMessage::ItemRemoved(carried.id)
+            } else {
+                ServerMessage::ItemQuantity { id: carried.id, quantity: remaining }
+            });
+        }
+        if left != 0 {
+            return None;
+        }
+        if let Some(c) = self.selected.and_then(|id| world.characters.get(id)) {
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        messages.push(im_message("022", Some(format!("{count}~{model}"))));
+        Some(messages)
     }
 
     /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an

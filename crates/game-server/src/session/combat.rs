@@ -244,6 +244,10 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             }
             own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::unix_ms()));
+            // defeating that many of a model, alone, marks the objective (spec 41 §26)
+            let alone = fight.heroes.len() == 1;
+            let gains = world.quest_books.defeat(me, alone, &killed);
+            own.extend(super::quests::quest_notices(world, me, gains));
         }
         if let Some((before, after_level)) = progress {
             own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));

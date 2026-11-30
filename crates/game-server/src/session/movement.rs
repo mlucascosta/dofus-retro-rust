@@ -192,7 +192,8 @@ impl Session {
     }
 
     /// The walk ended on an exit: the character leaves its map (the others there are told `GM|-`) and the answer is the
-    /// map it leads to (`GDM`). The client then asks for the content (`GI`), which enters it on the arrival cell. The
+    /// map it leads to (`GDM`). Arriving on a map a current objective asks to discover marks it (`Im055` after the
+    /// `GDM`, spec 41 §26). The client then asks for the content (`GI`), which enters it on the arrival cell. The
     /// arrival cell is the place kept in memory and in the characters file, so a new connection starts there too.
     pub(super) fn change_map(&mut self, id: CharacterId, exit: Exit, world: &mut World) -> Reply {
         let Some(entry) = world.maps.get(exit.map) else {
@@ -206,12 +207,16 @@ impl Session {
         self.grid = world.maps.grid(exit.map);
         world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
         crate::persist::save(world);
-        let message = ServerMessage::MapData {
-            map: MapId(exit.map),
+        let map = exit.map;
+        let mut messages = vec![ServerMessage::MapData {
+            map: MapId(map),
             data: MapDate(entry.date.clone()),
             key: MapKey(entry.key.clone()),
-        };
-        Reply { messages: vec![message], close: false }
+        }];
+        // arriving on the map a current objective asks for marks it (spec 41 §26)
+        let gains = world.quest_books.discover(id, map);
+        messages.extend(super::quests::quest_notices(world, id, gains));
+        Reply { messages, close: false }
     }
 }
 
