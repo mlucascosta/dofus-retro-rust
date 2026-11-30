@@ -1287,4 +1287,257 @@ mod tests {
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(20), 1), "the 20 XP of the reward is added");
     }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_184_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // one NPC on the start map, in file order: 869 (-1) (spec 31 §3, §19)
+        realm.npcs = Npcs::parse("1001:250:2:869:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // 869 starts the quest (question 3710, answer 9101) and answers with a speech and no answers afterwards
+        realm.dialogs = Dialogs::parse("N869:3710\nQ3710::9101\nR9101:M184\n").unwrap();
+        // the two bring items and the two reward items the table needs to hand back
+        realm.items = ItemTable::parse("289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+
+        // the accept answer at 869 starts quest 184 on its first step
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3710|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
+
+        // talking to 869 with both items in the bag takes them, completes the step, finishes the quest and pays
+        // 250 XP + 2 of 6897 + 1 of 8537
+        realm.inventories.give("Bow", 289, 6, "");
+        realm.inventories.give("Bow", 421, 6, "");
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~289".into()) }), "{paid:?}");
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~421".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("250".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "021".into(), params: Some("2~6897".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "021".into(), params: Some("1~8537".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut bow, "DV");
+        let mut bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
+        bag.sort();
+        assert_eq!(bag, vec![(6897, 2), (8537, 1)], "the bring items are gone and the reward items are in the bag");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,1;1842,1|||3710");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!((hero.xp, hero.level), (Some(250), 2), "the 250 XP of the reward is added");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_185_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // one NPC on the start map, in file order: 870 (-1) (spec 31 §3, §19)
+        realm.npcs = Npcs::parse("1001:250:2:870:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // 870 starts the quest (question 3718, answer 3258) and answers with a speech and no answers afterwards
+        realm.dialogs = Dialogs::parse("N870:3718\nQ3718::3258\nR3258:M185\n").unwrap();
+        // the bring item the table needs to take
+        realm.items = ItemTable::parse("311:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+
+        // the accept answer at 870 starts quest 185 on its first step
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3718|3258").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("185".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|185|1851,0|||3718");
+
+        // talking to 870 with four items in the bag takes them, completes the step, finishes the quest and pays
+        // 75 XP + 25 kamas
+        realm.inventories.give("Bow", 311, 4, "");
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("4~311".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("185".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("185".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut bow, "DV");
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|185|1851,1|||3718");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!(
+            (hero.xp, hero.level, hero.kamas),
+            (Some(75), 1, 25),
+            "the 75 XP and 25 kamas of the reward are added"
+        );
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_188_to_the_end() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // a monster group that includes model 999, the monster of quest 188 (spec 31 §3, §18)
+        let table = crate::monsters::Table::parse(
+            "999:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
+            &format!("{map}:3:3:-1:8:999,1|9002,1\n"),
+        )
+        .unwrap()
+        .with_sheets("999:1:3:50:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_rewards("999:1:200:50:70\n9002:1:300:10:10\n")
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+
+        // start 188 on its first step (the accept answer is covered by the seeded-start test)
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,0;188,0|||3771");
+
+        // win the fight alone against model 999
+        realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut bow, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
+        realm.handle(&mut bow, &format!("Gp{mine}"));
+        realm.handle(&mut bow, "GR1");
+        let monster_cell = grid.neighbor(mine, 1, true);
+        let fight = realm.fights.get_mut(bow.fight.expect("the fight goes on")).expect("the fight goes on");
+        for fighter in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+            fighter.life = 0;
+        }
+        let target = fight.fighters.iter_mut().find(|f| f.template == Some(999)).expect("the monster");
+        target.cell = monster_cell;
+        target.life = 10;
+        let won = realm.handle(&mut bow, &format!("GA3007;{monster_cell}")).messages;
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "defeating 999 alone marks the objective: {won:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert!(bow.fight.is_none(), "the fight is over");
+
+        // NPC 876 joins the map; talking to it marks the talk objective, completes the step and pays 25 XP
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let xp_before = realm.characters.named("Bow").expect("Bow").xp.unwrap_or(0);
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,1|||3771");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_184_to_the_end_by_gathering() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        // one NPC on the start map, in file order: 869 (-1) (spec 31 §3, §19)
+        realm.npcs = Npcs::parse("1001:250:2:869:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // 869 starts the quest (question 3710, answer 9101) and answers with a speech and no answers afterwards
+        realm.dialogs = Dialogs::parse("N869:3710\nQ3710::9101\nR9101:M184\n").unwrap();
+        // the two bring items and the two reward items the table needs to hand back
+        realm.items = ItemTable::parse("289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        // two gathering skills of job 2: skill 6 on object 1 (graphic 7500) gives 289, skill 7 on object 2 (graphic
+        // 7501) gives 421; no tool is needed and the object comes back after 6 to 10 s (spec 45 §12)
+        realm.gather = crate::jobs::GatherTable::parse(
+            "6:2:1:0:289:10:6000:10000\n7:2:2:0:421:10:6000:10000\n",
+            "2:none\n",
+            "7500:1:633:1000\n7501:2:633:1000\n",
+            "1:0\n2:100\n3:300\n4:600\n5:1000\n6:1500\n7:2000\n8:2500\n9:3000\n10:3500\n11:4000\n",
+        )
+        .unwrap();
+        realm.maps.set_interactive(1001, vec![(200, 7500), (201, 7501)]);
+        realm.gathering.jobs.learn(1, 2, 10, 0);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+
+        // the accept answer at 869 starts quest 184 on its first step
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3710|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;0;;0;0");
+
+        // gather at least the six of 289 and the six of 421 the step asks for, instead of getting them from the
+        // console; a gathering gives one or two at a time, so the last one may go past six
+        let gathered = |realm: &Realm, model: u32| {
+            realm.inventories.of("Bow").iter().find(|i| i.model == model).map_or(0, |i| i.quantity)
+        };
+        let mut now = 0u64;
+        for (cell, skill, model) in [(200, 6, 289), (201, 7, 421)] {
+            let mut tries = 0;
+            while gathered(&realm, model) < 6 {
+                realm.handle(&mut bow, &format!("GA500{cell};{skill}"));
+                now += 15_000;
+                tick(&mut realm, now);
+                now += 15_000;
+                tick(&mut realm, now);
+                tries += 1;
+                assert!(tries < 20, "the object of {model} keeps giving: {}", gathered(&realm, model));
+            }
+        }
+        let before = (gathered(&realm, 289), gathered(&realm, 421));
+        assert!(before.0 >= 6 && before.1 >= 6, "the bag holds at least the six of each: {before:?}");
+
+        // talking to 869 with both items in the bag takes six of each, completes the step, finishes the quest and pays
+        // 250 XP + 2 of 6897 + 1 of 8537
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~289".into()) }), "{paid:?}");
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~421".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("250".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "021".into(), params: Some("2~6897".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "021".into(), params: Some("1~8537".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut bow, "DV");
+        // the six of each are gone and the reward items are in the bag; any extra gathered units stay
+        assert_eq!(gathered(&realm, 289), before.0 - 6, "six of 289 are taken");
+        assert_eq!(gathered(&realm, 421), before.1 - 6, "six of 421 are taken");
+        let reward: Vec<(u32, u32)> = realm
+            .inventories
+            .of("Bow")
+            .iter()
+            .filter(|i| i.model == 6897 || i.model == 8537)
+            .map(|i| (i.model, i.quantity))
+            .collect();
+        assert_eq!(reward, vec![(6897, 2), (8537, 1)], "the reward items are in the bag");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;1;;0;0");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!(hero.xp, Some(250), "the 250 XP of the reward is added");
+        assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
+    }
 }
