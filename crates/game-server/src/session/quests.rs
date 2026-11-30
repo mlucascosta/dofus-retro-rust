@@ -1055,4 +1055,236 @@ mod tests {
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(230), 2), "the 230 XP of the reward is added");
     }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_180_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // four NPCs on the start map, in file order: 858 (-1), 859 (-2), 848 (-3) and 855 (-4) (spec 31 §3, §16)
+        realm.npcs = Npcs::parse(
+            "1001:250:2:858:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:251:2:859:7102:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:252:2:848:7103:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:253:2:855:7104:100:1:-1:-1:-1:,,,,:-1\n",
+        )
+        .unwrap();
+        // 855 starts the quest (question 3637, answer 3209); the three others answer with a speech and no answers
+        realm.dialogs = Dialogs::parse(
+            "N858:9001\nN859:9002\nN848:9003\nN855:3637\n\
+             Q9001::\nQ9002::\nQ9003::\nQ3637::3209\nR3209:M180\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("8535:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+
+        // 180 requires 179 finished: the accept answer at 855 does nothing while 179 is still open
+        realm.handle(&mut bow, "DC-4");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3637|3209").messages,
+            vec![ServerMessage::DialogEnded],
+            "the required quest is not finished"
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+", "no quest started");
+        assert!(realm.handle(&mut bow, "QS180").messages.is_empty());
+
+        // 179 is now finished, so the accept answer at 855 starts quest 180 on its first step
+        realm.quest_books.set(
+            bow_id,
+            179,
+            QuestProgress { step: 179, done: BTreeSet::from([1791, 1792, 1793, 1794]), finished: true },
+        );
+        realm.handle(&mut bow, "DC-4");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3637|3209").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("180".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0|180;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637");
+
+        // each of 858, 859 and 848 marks its talk objective; the dialog has no answer, so the player leaves it (DV)
+        let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        let notice = ServerMessage::Info { code: "055".into(), params: Some("180".into()) };
+        assert_eq!(
+            realm.handle(&mut bow, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
+        realm.handle(&mut bow, "DV");
+
+        assert_eq!(
+            realm.handle(&mut bow, "DC-2").messages,
+            vec![ServerMessage::DialogStarted(-2), ask(9002), notice.clone()]
+        );
+        realm.handle(&mut bow, "DV");
+
+        assert_eq!(realm.handle(&mut bow, "DC-3").messages, vec![ServerMessage::DialogStarted(-3), ask(9003), notice]);
+        realm.handle(&mut bow, "DV");
+
+        // back to 855: the last talk objective completes the step, finishes the quest and pays 150 XP + item 8535
+        let paid = realm.handle(&mut bow, "DC-4").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("180".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("180".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("150".into()) }).is_some(), "{paid:?}");
+        assert!(
+            paid.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))),
+            "the reward item enters the bag: {paid:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0|180;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,1;1802,1;1803,1;1804,1|||3637");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
+        assert_eq!(bag, vec![(8535, 1)], "the reward item 8535 is in the bag");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_181_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // three NPCs on the start map, in file order: 856 (-1), 857 (-2) and 858 (-3) (spec 31 §3, §17)
+        realm.npcs = Npcs::parse(
+            "1001:250:2:856:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:251:2:857:7102:100:1:-1:-1:-1:,,,,:-1\n\
+             1001:252:2:858:7103:100:1:-1:-1:-1:,,,,:-1\n",
+        )
+        .unwrap();
+        // 856 starts the quest (question 3646, answer 9101); 857 and 858 answer with a speech and no answers
+        realm.dialogs = Dialogs::parse(
+            "N856:3646\nN857:3655\nN858:3656\n\
+             Q3646::9101\nQ3655::\nQ3656::\nR9101:M181\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("8528:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+
+        // the accept answer at 856 starts quest 181 on its first step
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3646|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+
+        // talking to 857 marks the talk objective; the dialog has no answer, so the player leaves it (DV)
+        let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        assert_eq!(
+            realm.handle(&mut bow, "DC-2").messages,
+            vec![
+                ServerMessage::DialogStarted(-2),
+                ask(3655),
+                ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,1;1812,0|||3646");
+        realm.handle(&mut bow, "DV");
+
+        // talking to 858 with the recipe in the bag takes it, completes the step, finishes the quest and pays 50 XP + 75 kamas
+        realm.inventories.give("Bow", 8528, 1, "");
+        let paid = realm.handle(&mut bow, "DC-3").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8528".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut bow, "DV");
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,1;1812,1|||3646");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!(
+            (hero.xp, hero.level, hero.kamas),
+            (Some(50), 1, 75),
+            "the 50 XP and 75 kamas of the reward are added"
+        );
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_182_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // one NPC on the start map, in file order: 859 (-1) (spec 31 §3, §19)
+        realm.npcs = Npcs::parse("1001:250:2:859:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // 859 receives the item and answers with a speech and no answers
+        realm.dialogs = Dialogs::parse("N859:3666\nQ3666::\n").unwrap();
+        realm.items = ItemTable::parse("8529:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+
+        // 182 requires 181 finished: it does not start while 181 is still open
+        assert_eq!(realm.quest_books.begin(bow_id, 182), None, "the required quest is not finished");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+");
+        assert!(realm.handle(&mut bow, "QS182").messages.is_empty());
+
+        // 181 is now finished, so 182 starts on its first step
+        realm.quest_books.set(
+            bow_id,
+            181,
+            QuestProgress { step: 181, done: BTreeSet::from([1811, 1812]), finished: true },
+        );
+        assert_eq!(realm.quest_books.begin(bow_id, 182), Some(182));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|182|1821,0||");
+
+        // talking to 859 with the item in the bag takes it, completes the step, finishes the quest and pays 150 XP
+        realm.inventories.give("Bow", 8529, 1, "");
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8529".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("182".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("182".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("150".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut bow, "DV");
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|182|1821,1||");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_plays_183_to_the_end() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        // one NPC on the start map, in file order: 868 (-1) (spec 31 §3, §18)
+        realm.npcs = Npcs::parse("1001:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // 868 starts the quest (question 3706, answer 3248) and answers with a speech and no answers afterwards
+        realm.dialogs = Dialogs::parse("N868:3706\nQ3706::3248\nR3248:M183\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+
+        // the accept answer at 868 starts quest 183 on its first step
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3706|3248").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,0|||3706");
+
+        // talking to 868 again marks the talk objective, completes the step, finishes the quest and pays 20 XP
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("20".into()) }).is_some(), "{paid:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,1|||3706");
+        let hero = realm.characters.named("Bow").expect("Bow");
+        assert_eq!((hero.xp, hero.level), (Some(20), 1), "the 20 XP of the reward is added");
+    }
 }
