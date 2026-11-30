@@ -1,10 +1,22 @@
-//! NPC dialogs: questions, answers and their actions (teleport, learning a job, items, kamas, starting a quest).
+//! NPC dialogs: questions, answers and their actions (teleport, learning a job, items, kamas, starting a quest,
+//! advancing a quest step).
 
 use super::*;
+use crate::conditions;
 
 pub(super) fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
     let q = dialogs.question(question)?;
     Some(ServerMessage::DialogQuestion { question, params: q.params.clone(), answers: q.answers.clone() })
+}
+
+/// The question this character is shown (spec 41 §4h). A character who is not chosen meets nothing, so a condition
+/// fails and the other question is used.
+fn shown_question(session: &Session, question: u32, world: &World) -> Option<u32> {
+    let facts = match session.selected.and_then(|id| world.characters.get(id)) {
+        Some(c) => facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories),
+        None => conditions::Facts::default(),
+    };
+    world.dialogs.shown(question, &facts)
 }
 
 /// Why a character cannot learn a job from an answer (spec 45 §16.2), in the order the game checks them.
@@ -77,7 +89,8 @@ pub(super) fn im_message(code: &str, params: Option<String>) -> ServerMessage {
 impl Session {
     /// `DC<actor>`: opens the dialog with an NPC of the character's map. The NPC must be on that map, its model must have
     /// a first question in the table, and no other dialog may be open; otherwise the dialog is refused (`DCE`). Opened:
-    /// `DCK<actor>`, then the first question (`DQ`). A current objective that asks to talk to this model is marked done.
+    /// `DCK<actor>`, then the question the character's condition leaves (`DQ`, spec 41 §4h). A question with no other
+    /// one is refused. A current objective that asks to talk to this model is marked done.
     /// A current objective that asks to deliver items to this model, when the bag holds enough, takes them (`Im022`) and
     /// is marked done. `Im055;<quest>` follows, once per quest. Completing the step pays its reward, and the last step
     /// finishes the quest (`Im056`, spec 41 §26). A refused dialog marks nothing and takes nothing.
@@ -97,7 +110,7 @@ impl Session {
             .and_then(|npc| npc.name().parse::<u32>().ok());
         let opening =
             model.and_then(|m| world.dungeons.start_question(m)).or_else(|| model.and_then(|m| world.dialogs.start(m)));
-        let Some(question) = opening else {
+        let Some(question) = opening.and_then(|q| shown_question(self, q, world)) else {
             return refused;
         };
         self.keeper = model.and_then(|m| world.dungeons.keeper(m));
@@ -189,9 +202,10 @@ impl Session {
     }
 
     /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an
-    /// answer that shows a question (`DQ`), learns a job, gives or takes items, adds kamas, or starts a quest; then the
-    /// dialog goes on with the question it leads to, or ends (`DV`); a teleport ends it and changes the map. A complex
-    /// action not done yet ends it too, as does an answer that the question on screen does not offer.
+    /// answer that shows a question (`DQ`), learns a job, gives or takes items, adds kamas, starts a quest, or moves a
+    /// completed step to the next one; then the dialog goes on with the question it leads to, or ends (`DV`); a
+    /// teleport ends it and changes the map. A complex action not done yet ends it too, as does an answer that the
+    /// question on screen does not offer.
     pub(super) fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
         let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)
@@ -237,6 +251,10 @@ impl Session {
                 let messages = self.dialog_begin_quest(quest, world);
                 self.dialog_next(None, messages, world)
             }
+            Action::AdvanceQuest(quest) => {
+                self.dialog_advance_quest(quest, world);
+                self.dialog_next(None, vec![], world)
+            }
             Action::Close => self.dialog_next(None, vec![], world),
         }
     }
@@ -251,6 +269,17 @@ impl Session {
             return vec![];
         }
         vec![im_message("054", Some(quest.to_string()))]
+    }
+
+    /// `A`: moves the quest to the next step when the current one is already done (spec 41 §26). The dialog ends
+    /// either way. No notice: the reward already left when the step was completed, and the quest stays unfinished.
+    /// A quest the character does not have, an objective still open, a step with no next neighbour, or a finished
+    /// quest changes nothing.
+    pub(super) fn dialog_advance_quest(&mut self, quest: u32, world: &mut World) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        world.quest_books.advance(id, quest);
     }
 
     /// An answer that teleports (spec 18 §7): the dialog ends first (`DV`), then the character changes map as it does
@@ -274,7 +303,7 @@ impl Session {
 
     /// Adds `messages`, then the question `next` (kept on the dialog) or the end of the dialog (`DV`).
     pub(super) fn dialog_next(&mut self, next: Option<u32>, mut messages: Vec<ServerMessage>, world: &World) -> Reply {
-        let shown = next.and_then(|q| {
+        let shown = next.and_then(|q| shown_question(self, q, world)).and_then(|q| {
             let mut message = question_message(world.dialogs, q)?;
             self.keeper_answers(&mut message, q, world);
             Some((q, message))
@@ -460,6 +489,46 @@ mod tests {
         realm.handle(&mut s, "DV");
         realm.dialogs = Dialogs::default();
         assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no table, no dialog");
+    }
+
+    /// Invented questions. The first asks class 1, else the one that asks class 8, else the common one. The common
+    /// answer asks a question for class 8, which otherwise shows 9403. 9500 asks class 8 and has no other question.
+    const CLASS_DIALOGS: &str = "N7001:9400\n\
+        Q9400::9410:9404:PG=1\n\
+        Q9404::9414:9401:PG=8\n\
+        Q9401::9411\n\
+        Q9402::9412:9403:PG=8\n\
+        Q9403::\n\
+        R9411:P9402\n";
+
+    fn class_talk(breed: u16) -> (Realm, Session) {
+        let mut realm = Realm::new(&format!("conta:Bow:{breed}:0:1:-1:-1:-1\n"));
+        realm.npcs = Npcs::parse("1001:250:2:7001:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse(CLASS_DIALOGS).unwrap();
+        let s = enter(&mut realm);
+        (realm, s)
+    }
+
+    #[test]
+    fn the_class_sees_the_question_its_condition_meets() {
+        let ask = |question, answers| ServerMessage::DialogQuestion { question, params: vec![], answers };
+        let (mut realm, mut s) = class_talk(8);
+        assert_eq!(
+            realm.handle(&mut s, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), ask(9404, vec![9414])],
+            "class 8"
+        );
+        let (mut realm, mut s) = class_talk(2);
+        assert_eq!(
+            realm.handle(&mut s, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), ask(9401, vec![9411])],
+            "another class"
+        );
+        assert_eq!(realm.handle(&mut s, "DR9401|9411").messages, vec![ask(9403, vec![])]);
+        assert_eq!(s.talk, Some(9403), "the question on screen is the one the condition left");
+        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        realm.dialogs = Dialogs::parse("N7001:9500\nQ9500::::PG=8\n").unwrap();
+        assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no other question");
     }
 
     #[test]

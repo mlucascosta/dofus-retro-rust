@@ -255,9 +255,19 @@ Fluxo, pelas mensagens já existentes do protocolo. `DC<ator>` abre o diálogo: 
 (`DQ`). Ator que não está no mapa do personagem, modelo sem pergunta na tabela ou diálogo já aberto recebe `DCE`.
 `DR<pergunta>|<resposta>`: se a pergunta é a que está na tela, a resposta é oferecida por ela e a ação é `P`, o servidor
 mostra a próxima `DQ`; qualquer outro caso recebe `DV` e o diálogo fecha. `DV` vindo do cliente encerra o diálogo sem
-resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, avançar missão), as
-condições `cond` e `ifFalse` das perguntas (a tabela não as testa), e NPC que anda. O livro em si (estado, `QL` e `QS`)
-está na §26. A volta qst-5 começa a missão por `M<missão>` (§26).
+resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, avançar missão) e NPC que anda. As condições `cond` e
+`ifFalse` das perguntas estão no parágrafo seguinte. O livro em si (estado, `QL` e `QS`)
+está na §26. A volta qst-5 começa a missão por `M<missão>` (§26). A volta qst-11 avança a etapa por `A<missão>` (§26).
+
+**Condição da pergunta.** A linha `Q` pode terminar em `:<ifFalse>:<condição>`. Sem esses dois campos, a pergunta vale
+para todo personagem, como antes. Os dois vêm juntos: um só recusa a linha com o número dela. `ifFalse` é o número de
+outra pergunta, ou vazio (o campo fica: `Q9500::::PG=8`). `condição` é o texto da spec 48 §3 e pode ter `:`; vazia sempre vale. Ao abrir o diálogo
+(`DC`) e ao mostrar a pergunta de uma resposta (`P`), o servidor mostra esta pergunta quando a condição vale para o
+personagem. Quando não vale, mostra a `ifFalse`, e segue assim. A pergunta que fica na tela é essa, e é a que o `DR`
+responde. Sem `ifFalse`, ou quando a cadeia repete, o `DC` recebe `DCE` e a resposta recebe `DV`. Uma pergunta que a
+tabela não tem continua igual (o porteiro da masmorra). O teste de sessão usa números inventados: a primeira pede
+`PG=1` e senão a que pede `PG=8`, e senão a comum. A classe 8 vê a do `PG=8`. Outra classe vê a comum; a resposta dela
+que pede uma pergunta `PG=8` mostra a pergunta seguinte dessa. Uma pergunta `PG=8` sem outra é recusada para essa classe.
 
 Gerador (volta 94, a partir do dump): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
 pergunta, 27 respostas sem ação (fecham), 363 ações complexas (fecham), 145 modelos sem pergunta válida e 10 perguntas
@@ -1562,7 +1572,7 @@ o estado do personagem e a forma da tabela, sem código. A volta qst-2 põe os t
 progresso no registro do personagem. A volta qst-5 começa a missão por uma resposta de diálogo. A volta qst-6 cumpre o
 objetivo de falar com um NPC. A volta qst-7 entrega o item que o objetivo pede. A volta qst-8 cumpre o objetivo de
 vencer um monstro sozinho. A volta qst-9 cumpre o objetivo de descobrir um mapa. A volta qst-10 entrega a recompensa
-da etapa e faz a missão que exige outra esperar. Avançar a missão pelo diálogo fica para uma volta seguinte.
+da etapa e faz a missão que exige outra esperar. A volta qst-11 avança a etapa por uma resposta de diálogo.
 
 **Estado por personagem.** Cada missão que o personagem tem guarda a etapa em que está, quais objetivos dessa etapa já
 foram feitos e se a missão está concluída. `concluída` e `feito` são 0 ou 1. Personagem novo não tem missão. `QL` lista
@@ -1665,4 +1675,26 @@ Sem isso, a resposta `M` não começa, não sai `Im054` e o diálogo fecha. O ou
 de sessão tenta a missão 2, que exige a 1, antes dela concluída: `QL` continua `QL+`. Depois da 1 concluída, a mesma
 resposta começa a 2 (`Im054;2`) e `QL` responde `QL+1;1;;0;0|2;0;;0;0`.
 
-Fora destas voltas: avançar a missão pelo diálogo, condições da tabela e NPC que anda.
+**Avançar (volta qst-11).** Uma resposta de diálogo `A<missão>` (spec 46 §6.17) passa o personagem da etapa atual para a
+seguinte, só quando todos os objetivos da etapa atual já estão feitos e a etapa tem vizinha. Os objetivos da seguinte
+começam por fazer. A missão não fica concluída, a recompensa não sai de novo e não sai `Im`. O diálogo fecha (`DV`).
+Missão que a tabela não tem, missão que o personagem não tem, objetivo ainda por fazer, etapa sem seguinte ou missão
+já concluída: o progresso não muda; o diálogo fecha do mesmo jeito. O outro personagem da conta não avança. O teste
+de sessão usa o exemplo, com o objetivo 100 pedindo falar com o NPC 7001 e sem o 101. A resposta `A` está no NPC 7002.
+Antes da missão, ela deixa o livro vazio (`QL+`). A resposta `M` começa na etapa 10. Com o 100 ainda por fazer, `A`
+deixa `QS` em `QS1;0;0|10|100,0||11`. Abrir o diálogo com o 7001 marca o 100 (`Im055`) e a etapa continua a 10
+(`QS1;0;0|10|100,1||11`). A mesma resposta `A` passa para a etapa 11, sem `Im`: `QS` responde
+`QS1;0;0|11|102,0|10||500` e `QL` continua `QL+1;0;;0;0`. O objetivo 102 também pede o 7001: abrir o diálogo marca,
+conclui (`Im055`, `Im056`) e `QL` responde `QL+1;1;;0;0`. A resposta `A` depois de concluída não muda.
+
+**Catálogo de Incarnam (voltas qst-12 e qst-13).** A tabela não é gravada (é dado do servidor); o servidor semeia a cadeia de
+Incarnam da spec 31 §3 no começo. `quests::incarnam()` dá as missões, uma ou duas por volta. A volta qst-12 põe a 172
+(uma etapa: vencer a classe sozinho e falar com 843; 105 de experiência) e a 173 (duas etapas: entregar 3 do item 384 a
+846 com 120 de experiência e 150 kamas, depois descobrir o mapa 10307 com 25 de experiência). A volta qst-13 acrescenta
+a 174 (uma etapa: vencer sozinho 976, 974, 971 e 980; 370 de experiência e o item 8536) e a 179 (uma etapa: falar com
+860, 861, 862 e voltar a 855; 230 de experiência). O id do objetivo que a
+spec não registra é um substituto (o cliente só o repete na `QS`). O teste `the_incarnam_catalog_holds_the_first_four_quests`
+conferiu a tabela; o teste de sessão `the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` começa a 172
+por uma resposta e marca o objetivo de falar com 843.
+
+Fora destas voltas: NPC que anda. A condição da pergunta de diálogo (`cond`, `ifFalse`) está na §4h.

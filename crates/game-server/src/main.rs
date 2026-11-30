@@ -200,6 +200,9 @@ fn main() {
     shared.banks = Mutex::new(loaded.banks);
     shared.known_zaaps = Mutex::new(loaded.known_zaaps);
     shared.quest_books = loaded.quest_books;
+    for quest in game_server::quests::incarnam() {
+        shared.quest_books.table_mut().insert(quest).expect("Incarnam quest is well formed");
+    }
     {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
         presence.guilds = loaded.guilds;

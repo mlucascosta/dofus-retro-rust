@@ -3,17 +3,21 @@
 //! the texts of the questions and of the answers are in the language pack of the client. One line per record:
 //!
 //! - `N<model>:<question>`: the first question of the NPC model (the model is the actor's name on the map);
-//! - `Q<question>:<params>:<answers>`: the parameters of the question (numbers, comma separated, may be empty) and the
-//!   answers it offers (numbers, separated by `;`, may be empty: the player can only leave);
+//! - `Q<question>:<params>:<answers>[:<ifFalse>:<condition>]`: the parameters of the question (numbers, comma separated,
+//!   may be empty) and the answers it offers (numbers, separated by `;`, may be empty: the player can only leave).
+//!   `ifFalse` is another question, or empty. `condition` is the text of spec 48 §3 (it may contain `:`); empty always
+//!   holds. Both fields come together. A character who does not meet the condition is shown `ifFalse` instead
+//!   (spec 41 §4h);
 //! - `R<answer>:<action>`: what the answer does (spec 46 §6.17): `P<question>` shows another question; `F` closes the
 //!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
 //!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
 //!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5); `M<quest>` starts that
-//!   quest (spec 41 §26).
+//!   quest and `A<quest>` moves a completed step on to the next one (spec 41 §26).
 //!
 //! An answer with no line closes the dialog. Lines starting with `#` and empty lines are skipped; any other line that
 //! does not read is refused with its number, as the other tables do.
 
+use crate::conditions::{self, Facts};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -39,13 +43,19 @@ pub enum Action {
     GuildPanel,
     /// Starts this quest on its first step; the dialog ends (spec 41 §26).
     StartQuest(u32),
+    /// Moves this quest to the next step when the current one is done; the dialog ends (spec 41 §26).
+    AdvanceQuest(u32),
 }
 
-/// A question: its parameters and the answers it offers.
+/// A question: its parameters, the answers it offers, and who may see it (spec 41 §4h).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub params: Vec<String>,
     pub answers: Vec<u32>,
+    /// Another question, shown when `condition` does not hold. None means there is no other question.
+    pub if_false: Option<u32>,
+    /// The condition text (spec 48 §3). Empty holds for every character.
+    pub condition: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -73,7 +83,7 @@ impl Dialogs {
                     let question: u32 = question.parse().map_err(|_| at("question is not a number"))?;
                     dialogs.starts.insert(model, question);
                 }
-                ('Q', [question, params, answers]) => {
+                ('Q', [question, params, answers, rest @ ..]) => {
                     let question: u32 = question.parse().map_err(|_| at("question is not a number"))?;
                     let params = split_list(params, ",")
                         .map(|p| p.parse::<i64>().map(|_| p.to_owned()).map_err(|_| at("parameter is not a number")))
@@ -81,7 +91,15 @@ impl Dialogs {
                     let answers = split_list(answers, ";")
                         .map(|a| a.parse::<u32>().map_err(|_| at("answer is not a number")))
                         .collect::<Result<Vec<_>, _>>()?;
-                    dialogs.questions.insert(question, Question { params, answers });
+                    if !rest.is_empty() && rest.len() < 2 {
+                        return Err(at("question condition needs ifFalse and the condition"));
+                    }
+                    let if_false = match rest.first().map(|s| s.is_empty()) {
+                        None | Some(true) => None,
+                        Some(false) => Some(rest[0].parse::<u32>().map_err(|_| at("ifFalse is not a number"))?),
+                    };
+                    let condition = if rest.is_empty() { String::new() } else { rest[1..].join(":") };
+                    dialogs.questions.insert(question, Question { params, answers, if_false, condition });
                 }
                 ('R', [answer, action]) => {
                     let answer: u32 = answer.parse().map_err(|_| at("answer is not a number"))?;
@@ -113,6 +131,27 @@ impl Dialogs {
     /// The question with this number.
     pub fn question(&self, question: u32) -> Option<&Question> {
         self.questions.get(&question)
+    }
+
+    /// The question to put on screen (spec 41 §4h). This one, when its condition holds for `facts`. Otherwise the
+    /// question `ifFalse` names, and so on. A question the table does not have is returned as it is, so a dungeon
+    /// keeper stays. None when the chain has no question left, or when it repeats.
+    pub fn shown(&self, question: u32, facts: &Facts) -> Option<u32> {
+        let mut question = question;
+        let mut seen = Vec::new();
+        loop {
+            if seen.contains(&question) {
+                return None;
+            }
+            let Some(row) = self.questions.get(&question) else {
+                return seen.is_empty().then_some(question);
+            };
+            if conditions::holds(&row.condition, facts) {
+                return Some(question);
+            }
+            seen.push(question);
+            question = row.if_false?;
+        }
     }
 
     /// What the answer does. An answer with no line closes the dialog.
@@ -164,8 +203,9 @@ fn parse_action(text: &str) -> Result<Action, String> {
             Ok(Action::Teleport { map: id(map)?, cell })
         }
         ('M', [quest]) => Ok(Action::StartQuest(id(quest)?)),
+        ('A', [quest]) => Ok(Action::AdvanceQuest(id(quest)?)),
         _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount>, \
-                  T<map>,<cell>, S or M<quest>"
+                  T<map>,<cell>, S, M<quest> or A<quest>"
             .to_owned()),
     }
 }
@@ -200,8 +240,8 @@ mod tests {
         assert_eq!(d.start(7999), None);
         let q = d.question(9001).unwrap();
         assert_eq!(
-            (q.params.clone(), q.answers.clone()),
-            (vec!["5".to_owned(), "12".to_owned()], vec![9101, 9102, 9103])
+            (q.params.clone(), q.answers.clone(), q.if_false, q.condition.as_str()),
+            (vec!["5".to_owned(), "12".to_owned()], vec![9101, 9102, 9103], None, "")
         );
         assert_eq!(d.question(9102).unwrap().answers, Vec::<u32>::new(), "no answer: only leaving");
         assert_eq!(d.action(9101), Action::Ask(9102));
@@ -219,9 +259,18 @@ mod tests {
 
     #[test]
     fn bad_lines_are_refused_with_their_number() {
-        for bad in
-            ["X1:2\n", "N7001\n", "N7001:abc\n", "Q9001:a:\n", "Q9001::1;x\n", "R9101:Z\n", "R9101:P\n", "R9101:FF\n"]
-        {
+        for bad in [
+            "X1:2\n",
+            "N7001\n",
+            "N7001:abc\n",
+            "Q9001:a:\n",
+            "Q9001::1;x\n",
+            "Q9001::1:2\n",
+            "Q9001::1:x:PG=1\n",
+            "R9101:Z\n",
+            "R9101:P\n",
+            "R9101:FF\n",
+        ] {
             let err = Dialogs::parse(&format!("N7000:9000\n{bad}")).unwrap_err();
             assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");
         }
@@ -232,7 +281,7 @@ mod tests {
         // Invented numbers: the actions of spec 46 §6.17.
         let d = Dialogs::parse(
             "R1:J2\nR2:J14,9209\nR3:J14,9209,9210\nR4:G9101,3\nR5:G9101,-2\nR6:K-50\nR7:T1200,300\nR8:F\nR9:X\n\
-             R10:M1\n",
+             R10:M1\nR11:A1\n",
         )
         .unwrap();
         let learn = |job, success, failure| Action::LearnJob { job, success, failure };
@@ -245,6 +294,28 @@ mod tests {
         assert_eq!(d.action(7), Action::Teleport { map: 1200, cell: 300 });
         assert_eq!((d.action(8), d.action(9)), (Action::Close, Action::Close));
         assert_eq!(d.action(10), Action::StartQuest(1));
+        assert_eq!(d.action(11), Action::AdvanceQuest(1));
+    }
+
+    #[test]
+    fn a_question_the_facts_do_not_meet_shows_the_other_one() {
+        // Invented numbers. 9400 is for class 1, else 9404; 9404 is for class 8, else 9401. 9500 has no other question.
+        // 9600 and 9601 send each other.
+        let d = Dialogs::parse(
+            "Q9400::9410:9404:PG=1\nQ9404::9414:9401:PG=8\nQ9401::9411\nQ9500::::PG=8\n\
+             Q9600:::9601:PG=8\nQ9601:::9600:PG=8\n",
+        )
+        .unwrap();
+        let class = |class| Facts { class, ..Facts::default() };
+        assert_eq!(d.shown(9400, &class(1)), Some(9400));
+        assert_eq!(d.shown(9400, &class(8)), Some(9404));
+        assert_eq!(d.shown(9400, &class(2)), Some(9401));
+        assert_eq!(d.shown(9500, &class(8)), Some(9500));
+        assert_eq!(d.shown(9500, &class(2)), None, "no other question");
+        assert_eq!(d.shown(9600, &class(2)), None, "a cycle is not a question");
+        assert_eq!(d.shown(9999, &class(2)), Some(9999), "a question the table does not have stays");
+        assert_eq!(d.question(9404).unwrap().condition, "PG=8");
+        assert_eq!(d.question(9500).unwrap().if_false, None);
     }
 
     #[test]
@@ -265,6 +336,9 @@ mod tests {
             "R1:M",
             "R1:Mx",
             "R1:M1,2",
+            "R1:A",
+            "R1:Ax",
+            "R1:A1,2",
         ] {
             let err = Dialogs::parse(&format!("N7000:9000\n{bad}\n")).unwrap_err();
             assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");

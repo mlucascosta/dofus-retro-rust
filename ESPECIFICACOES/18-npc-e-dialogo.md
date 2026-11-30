@@ -103,6 +103,7 @@ Cada resposta do diálogo pode fazer uma ação do jogo além de mostrar outra p
 | `K<quantia>` | soma kamas (negativo tira); sem kamas suficientes, recusa | feita |
 | `T<mapa>,<célula>` | troca de mapa, como uma saída (§7) | feita |
 | `M<missão>` | começa a missão na primeira etapa e manda `Im054;<missão>` (spec 41 §26) | feita |
+| `A<missão>` | passa para a etapa seguinte quando os objetivos da atual estão feitos (spec 41 §26) | feita |
 
 Regras comuns, em palavras nossas:
 
@@ -118,7 +119,7 @@ Regras comuns, em palavras nossas:
 - **Banco e loja abertos por resposta**: não há ação para eles na tabela; o gerador deve escrever `X` para essas respostas.
 - **Tirar item sem ter a quantidade**: o jogo, pelo que se observa, tira o que houver e manda a mensagem com a quantidade
   pedida. Seguimos isso; confirmar no jogo oficial.
-- **Ações de outros tipos** (sorte, avançar missão, montaria, combate, morfose e as outras): não lidas; a tabela recusa a linha
+- **Ações de outros tipos** (sorte, montaria, combate, morfose e as outras): não lidas; a tabela recusa a linha
   com o número, como já acontece com o que não entende.
 
 ## 7. Teleporte pela resposta (volta tp)

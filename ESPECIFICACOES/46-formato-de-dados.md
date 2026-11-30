@@ -145,7 +145,7 @@ base, sem tradução). Não há nome: o nome vem do pacote de idioma do cliente.
 **`dialogos`** — `Dialogs::parse` (`crates/game-server/src/dialogs.rs:42`), via `--dialogs`. Só ids; os textos estão no
 pacote de idioma. Três tipos de linha, com `#` para comentário:
 - `N<modelo>:<pergunta>`: primeira pergunta do modelo de NPC;
-- `Q<pergunta>:<parâmetros>:<respostas>`: parâmetros separados por `,` (podem ficar vazios), respostas separadas por `;`;
+- `Q<pergunta>:<parâmetros>:<respostas>[:<ifFalse>:<condição>]`: parâmetros separados por `,` (podem ficar vazios), respostas separadas por `;`. `ifFalse` e `condição` vêm juntos (spec 41 §4h); a condição é a da spec 48 §3 e pode ter `:`;
 - `R<resposta>:<ação>`: `P<pergunta>` mostra outra pergunta, `F` fecha, `X` é ação complexa ainda não feita (fecha também).
 
 **`mapas/<id>_<data>.txt`** (pacote de mapas, `--pack DIR`) — `Resources::map` (`crates/retro-game/src/resources.rs:148`),
@@ -925,10 +925,11 @@ Estende a linha `R` do arquivo `dialogos` (lista acima, em "dialogos"), sem muda
 | kamas | `K<quantia>` | não | soma; negativo tira |
 | teleporte | `T<mapa>,<célula>` | não | pendente: fecha como `X` |
 | começar missão | `M<missão>` | não | começa na primeira etapa (`Im054;<missão>`) e fecha (spec 41 §26) |
+| avançar missão | `A<missão>` | não | passa para a etapa seguinte quando os objetivos da atual estão feitos; fecha, sem `Im` (spec 41 §26) |
 
 Exemplos (números inventados): `R9201:J2` aprende o ofício 2 e fecha; `R9202:J14,9209,9210` aprende o 14 e mostra a
 pergunta 9209, ou mostra 9210 se o nível não basta; `R9203:G9101,3` dá 3 do item 9101; `R9204:G9101,-2` tira 2;
-`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1.
+`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1; `R9207:A1` avança a missão 1 para a etapa seguinte.
 
 Regras de leitura:
 

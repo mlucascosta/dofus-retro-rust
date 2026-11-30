@@ -568,4 +568,104 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0|2;0;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS2")), "QS2;0;0|20|200,0||");
     }
+
+    #[test]
+    fn an_answer_advances_the_quest_to_the_next_step() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs =
+            Dialogs::parse("N7001:9001\nN7002:9002\nQ9001::9101\nQ9002::9102\nR9101:M1\nR9102:A1\n").unwrap();
+        let mut quest = sample();
+        quest.steps[0].objectives = vec![Objective { id: 100, kind: ObjectiveKind::Talk(7001) }];
+        quest.steps[0].reward = Reward::default();
+        quest.steps[1].objectives = vec![Objective { id: 102, kind: ObjectiveKind::Talk(7001) }];
+        quest.steps[1].reward = Reward::default();
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+
+        let ask = |question, answers| ServerMessage::DialogQuestion { question, params: vec![], answers };
+
+        realm.handle(&mut bow, "DC-2");
+        assert_eq!(realm.handle(&mut bow, "DR9002|9102").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+", "no quest yet: the answer changes nothing");
+
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR9001|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("1".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0||11");
+
+        realm.handle(&mut bow, "DC-2");
+        assert_eq!(
+            realm.handle(&mut bow, "DR9002|9102").messages,
+            vec![ServerMessage::DialogEnded],
+            "the objective is still open"
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0||11");
+
+        assert_eq!(
+            realm.handle(&mut bow, "DC-1").messages,
+            vec![
+                ServerMessage::DialogStarted(-1),
+                ask(9001, vec![9101]),
+                ServerMessage::Info { code: "055".into(), params: Some("1".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1||11", "the step does not advance yet");
+        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+
+        realm.handle(&mut bow, "DC-2");
+        assert_eq!(realm.handle(&mut bow, "DR9002|9102").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,0|10||500");
+
+        assert_eq!(
+            realm.handle(&mut bow, "DC-1").messages,
+            vec![
+                ServerMessage::DialogStarted(-1),
+                ask(9001, vec![9101]),
+                ServerMessage::Info { code: "055".into(), params: Some("1".into()) },
+                ServerMessage::Info { code: "056".into(), params: Some("1".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,1|10||500");
+        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+
+        realm.handle(&mut bow, "DC-2");
+        assert_eq!(realm.handle(&mut bow, "DR9002|9102").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,1|10||500", "a finished quest stays");
+    }
+
+    #[test]
+    fn the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = crate::npcs::Npcs::parse("1001:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N843:9001\nQ9001::9101\nR9101:M172\n").unwrap();
+        let mut bow = enter(&mut realm);
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // The accept answer starts quest 172 on its first step.
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR9001|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,0||");
+
+        // Talking to 843 marks the talk objective; the defeat one stays open.
+        let speech = ServerMessage::DialogQuestion { question: 9001, params: vec![], answers: vec![9101] };
+        assert_eq!(
+            realm.handle(&mut bow, "DC-1").messages,
+            vec![
+                ServerMessage::DialogStarted(-1),
+                speech,
+                ServerMessage::Info { code: "055".into(), params: Some("172".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,1||");
+    }
 }

@@ -9,7 +9,7 @@
 //! enough, marks that objective too. Winning a fight alone against enough monsters of a model marks that objective
 //! too. Arriving on the map an objective asks to discover marks that objective too. Completing every objective of the
 //! step grants its reward, and the last step finishes the quest. A quest can name another that must be finished first.
-//! The other kinds and moving to the next step are later turns.
+//! A dialogue answer moves a completed step on to the next one. The other kinds are later turns.
 
 use retro_protocol::ids::CharacterId;
 use retro_protocol::inventory::{QuestEntry, QuestStatus};
@@ -250,6 +250,34 @@ impl QuestBooks {
         Some(step)
     }
 
+    /// Moves `character` from the current step of `quest` to the next one, when every objective of the current step is
+    /// already done and the step has a next neighbour. The next step's objectives start undone and the quest stays
+    /// unfinished. Nothing is paid again. A quest the catalog does not know, one the character does not have, an
+    /// objective still open, an empty step, a step with no next neighbour, or a finished quest stays as it was
+    /// (spec 41 §26). Returns the step moved to.
+    pub fn advance(&self, character: CharacterId, quest_id: u32) -> Option<u32> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prog = progress.get_mut(&character)?.get_mut(&quest_id)?;
+        if prog.finished {
+            return None;
+        }
+        let next = {
+            let step = self.table.step(quest_id, prog.step)?;
+            let next = step.next?;
+            let open = step.objectives.is_empty()
+                || step.objectives.iter().any(|objective| !prog.done.contains(&objective.id));
+            if open {
+                None
+            } else {
+                Some(next)
+            }
+        }?;
+        self.table.step(quest_id, next)?;
+        prog.step = next;
+        prog.done.clear();
+        Some(next)
+    }
+
     /// Marks every current-step objective that asks to talk to `npc` as done. Returns one gain per quest that gained
     /// an objective, in id order. When that leaves every objective of the step done, the gain carries the reward, and
     /// a step with no next neighbour finishes the quest. The step does not advance. A finished quest, an objective
@@ -475,6 +503,105 @@ fn reward_of(step: &Step, prog: &mut QuestProgress) -> (Option<Reward>, bool) {
     let finished = step.next.is_none();
     prog.finished = finished;
     (Some(step.reward.clone()), finished)
+}
+
+/// The Incarnam quest chain of spec 31 §3, as the server seeds its catalog at startup. The table keeps no text, so the
+/// client language names the quests; the numbers are the ones the spec records. An objective id the spec does not
+/// record is a stand-in (the client only echoes it in `QS`). Only the first four quests of the chain are here; the
+/// others come in later turns.
+pub fn incarnam() -> Vec<Quest> {
+    vec![
+        // 172: defeat the class monster alone, then talk to 843; 105 XP (spec 31 §3, §11).
+        Quest {
+            id: 172,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 172,
+                objectives: vec![
+                    Objective { id: 7130, kind: ObjectiveKind::Defeat { model: 973, count: 1 } },
+                    Objective { id: 713, kind: ObjectiveKind::Talk(843) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 105, kamas: 0, items: vec![] },
+            }],
+        },
+        // 173: deliver 3 of 384 to 846 (120 XP + 150 kamas), then discover 10307 (25 XP) (spec 31 §3, §13).
+        Quest {
+            id: 173,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![
+                Step {
+                    id: 173,
+                    objectives: vec![Objective {
+                        id: 1731,
+                        kind: ObjectiveKind::Bring { npc: 846, model: 384, count: 3 },
+                    }],
+                    previous: None,
+                    next: Some(1730),
+                    question: None,
+                    reward: Reward { xp: 120, kamas: 150, items: vec![] },
+                },
+                Step {
+                    id: 1730,
+                    objectives: vec![Objective { id: 1732, kind: ObjectiveKind::Discover(10307) }],
+                    previous: Some(173),
+                    next: None,
+                    question: None,
+                    reward: Reward { xp: 25, kamas: 0, items: vec![] },
+                },
+            ],
+        },
+        // 174: defeat 1 each of 976, 974, 971 and 980 alone; 370 XP + item 8536 (spec 31 §3, §14).
+        Quest {
+            id: 174,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 174,
+                objectives: vec![
+                    Objective { id: 1741, kind: ObjectiveKind::Defeat { model: 976, count: 1 } },
+                    Objective { id: 1742, kind: ObjectiveKind::Defeat { model: 974, count: 1 } },
+                    Objective { id: 1743, kind: ObjectiveKind::Defeat { model: 971, count: 1 } },
+                    Objective { id: 1744, kind: ObjectiveKind::Defeat { model: 980, count: 1 } },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 370, kamas: 0, items: vec![RewardItem { model: 8536, quantity: 1 }] },
+            }],
+        },
+        // 179: talk to 860, 861, 862 and back to 855; 230 XP (spec 31 §3, §14).
+        Quest {
+            id: 179,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 179,
+                objectives: vec![
+                    Objective { id: 1791, kind: ObjectiveKind::Talk(860) },
+                    Objective { id: 1792, kind: ObjectiveKind::Talk(861) },
+                    Objective { id: 1793, kind: ObjectiveKind::Talk(862) },
+                    Objective { id: 1794, kind: ObjectiveKind::Talk(855) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 230, kamas: 0, items: vec![] },
+            }],
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -779,5 +906,99 @@ mod tests {
         assert_eq!(books.begin(other, 2), None, "another character does not count");
         assert_eq!(books.begin(who, 2), Some(10));
         assert_eq!(books.begin(who, 2), None, "already started");
+    }
+
+    #[test]
+    fn an_answer_advances_only_a_completed_step_that_has_a_next() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives = vec![
+            Objective { id: 100, kind: ObjectiveKind::Talk(7001) },
+            Objective { id: 101, kind: ObjectiveKind::Talk(7002) },
+        ];
+        books.table_mut().insert(quest).expect("quest");
+        let who = CharacterId(1);
+        let other = CharacterId(2);
+
+        assert_eq!(books.advance(who, 1), None, "the character has no quest");
+        assert_eq!(books.advance(who, 9), None, "the catalog has no such quest");
+        assert_eq!(books.begin(who, 1), Some(10));
+        assert_eq!(books.advance(who, 1), None, "both objectives are still open");
+        books.talk(who, 7001);
+        assert_eq!(books.advance(who, 1), None, "one objective is still open");
+        assert_eq!(books.saved(who)[0].step, 10);
+        books.talk(who, 7002);
+        assert_eq!(books.saved(who)[0].step, 10, "completing the step does not advance it");
+        assert_eq!(books.advance(other, 1), None, "another character does not move this one");
+        assert_eq!(books.advance(who, 1), Some(11));
+        assert_eq!(books.saved(who)[0].step, 11);
+        assert!(books.saved(who)[0].done.is_empty(), "the next step starts undone");
+        assert!(!books.saved(who)[0].finished);
+        assert_eq!(books.advance(who, 1), None, "the next step is still open");
+
+        books.set(who, 1, QuestProgress { step: 11, done: BTreeSet::from([102]), finished: true });
+        assert_eq!(books.advance(who, 1), None, "a finished quest stays");
+        assert_eq!(books.saved(who)[0].step, 11);
+
+        books
+            .table_mut()
+            .insert(lone(2, Objective { id: 200, kind: ObjectiveKind::Later }, Reward::default(), None))
+            .expect("quest 2");
+        books.set(who, 2, QuestProgress { step: 10, done: BTreeSet::from([200]), finished: false });
+        assert_eq!(books.advance(who, 2), None, "a step with no next neighbour stays");
+        assert!(!books.saved(who).iter().find(|row| row.quest == 2).expect("quest 2").finished);
+    }
+
+    #[test]
+    fn the_incarnam_catalog_holds_the_first_four_quests() {
+        let mut table = QuestTable::default();
+        for quest in incarnam() {
+            table.insert(quest).expect("quest");
+        }
+        assert_eq!(table.len(), 4);
+
+        // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
+        let quest = table.get(172).expect("quest 172");
+        assert!(!quest.account);
+        assert!(!quest.repeatable);
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 105, kamas: 0, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 973, count: 1 }));
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(843)));
+
+        // 173: deliver 3 of 384 to 846 (120 XP + 150 kamas), then discover 10307 (25 XP).
+        let quest = table.get(173).expect("quest 173");
+        assert_eq!(quest.steps.len(), 2);
+        let first = table.step(173, 173).expect("step 173");
+        assert_eq!(first.next, Some(1730));
+        assert_eq!(first.reward, Reward { xp: 120, kamas: 150, items: vec![] });
+        assert!(first.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 846, model: 384, count: 3 }));
+        let second = table.step(173, 1730).expect("step 1730");
+        assert_eq!((second.previous, second.next), (Some(173), None));
+        assert_eq!(second.reward, Reward { xp: 25, kamas: 0, items: vec![] });
+        assert!(second.objectives.iter().any(|o| o.kind == ObjectiveKind::Discover(10307)));
+
+        // 174: one step, defeat 976, 974, 971 and 980 alone, 370 XP + item 8536.
+        let quest = table.get(174).expect("quest 174");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 370, kamas: 0, items: vec![RewardItem { model: 8536, quantity: 1 }] });
+        for model in [976, 974, 971, 980] {
+            assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model, count: 1 }));
+        }
+
+        // 179: one step, talk to 860, 861, 862 and back to 855, 230 XP.
+        let quest = table.get(179).expect("quest 179");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!(step.reward, Reward { xp: 230, kamas: 0, items: vec![] });
+        for npc in [860, 861, 862, 855] {
+            assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
+        }
     }
 }
