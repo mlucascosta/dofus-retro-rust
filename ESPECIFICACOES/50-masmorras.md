@@ -58,6 +58,11 @@ guardião que fala decide qual masmorra vale.
   do destino e manda os dados do novo mapa, como já se faz com quem volta ao ponto de salvamento.
 - A última sala dá, ao vencer, num destino que já é a sala do tesouro ou a saída: é só mais um destino da tabela.
 
+**No servidor em Rust (30/11):** um teste de sessão (`crates/game-server/src/session/dungeon.rs`) joga a primeira
+masmorra do começo ao fim com dados sintéticos — entra pela resposta da chave do guardião, vence a luta da primeira
+sala e é levado à segunda, vence a sala do chefe e chega ao tesouro —, encadeando a entrada (§2) e a passagem de sala
+em sala desta seção.
+
 ## 4. Perder, morrer e sair
 
 O jogo não tem regra própria de masmorra para isso: vale a regra comum de luta (spec 41 §22 e §23). Quem perde perde

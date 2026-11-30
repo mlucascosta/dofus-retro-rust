@@ -255,6 +255,130 @@ mod room_tests {
         assert_eq!(realm.place_of(id.0), Some((1002, 77)));
     }
 
+    /// Bow (already in the game) wins a fight against the fixed group on a room map: he walks to it, starts the
+    /// fight, places, and kills the monster of `model`. Returns the messages of the blow that ends the fight, which
+    /// carry the move to the next room when the map is a room (spec 50 §3).
+    fn win_room_fight(
+        realm: &mut Realm,
+        s: &mut Session,
+        grid: &retro_game::grid::Grid,
+        from: i32,
+        group: i32,
+        model: u32,
+    ) -> Vec<ServerMessage> {
+        let walked = realm.handle(s, &format!("GA001{}", walk_to(grid, from, group)));
+        let action = walked
+            .messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Movement { action, .. } => Some(*action),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the walk is accepted: {walked:?} (from {from}, group {group})"));
+        let fought = realm.handle(s, &format!("GKK{action}")).messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                panic!("the cells of the team: {fought:?} (walk {walked:?}, from {from}, group {group})")
+            });
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
+        realm.handle(s, &format!("Gp{mine}"));
+        realm.handle(s, "GR1");
+        let monster_cell = grid.neighbor(mine, 1, true);
+        let fight = realm.fights.get_mut(s.fight.expect("the fight goes on")).expect("the fight goes on");
+        for fighter in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+            fighter.life = 0;
+        }
+        let target = fight.fighters.iter_mut().find(|f| f.template == Some(model)).expect("the monster");
+        target.cell = monster_cell;
+        target.life = 10;
+        realm.handle(s, &format!("GA3007;{monster_cell}")).messages
+    }
+
+    #[test]
+    fn the_first_dungeon_is_played_from_the_keeper_through_two_rooms_to_the_treasure() {
+        const KEY: u32 = 9400;
+        let (mut realm, grid, _) = walking();
+        let start = realm.start.0;
+        let (room1, room2, treasure) = (1002, 1003, 1004);
+        // the four maps share the one synthetic grid, so the character can walk on each
+        realm.maps = MapIndex::with(&[
+            (start, "synthetic", "ab"),
+            (room1, "synthetic", ""),
+            (room2, "synthetic", ""),
+            (treasure, "synthetic", ""),
+        ]);
+        for map in [start, room1, room2, treasure] {
+            realm.maps.set_grid(map, grid.clone());
+        }
+        // four distinct, pairwise non-adjacent walkable cells: the entry and the fixed group of each of the two rooms
+        // (a group on a neighbouring cell would make the walk to it have no step, and be refused)
+        let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let mut chosen: Vec<i32> = Vec::new();
+        for cell in cells {
+            if chosen.iter().all(|&p| !adjacent(p, cell)) {
+                chosen.push(cell);
+            }
+            if chosen.len() == 4 {
+                break;
+            }
+        }
+        let (entry1, group1, entry2, group2) = (chosen[0], chosen[1], chosen[2], chosen[3]);
+        // one fixed group of the invented monsters on each room map (spec 50 §3)
+        let table = crate::monsters::Table::parse(
+            "9001:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
+            &format!("{room1}:0:0:0:0::{group1}@9001,1|9002,1\n{room2}:0:0:0:0::{group2}@9001,1|9002,1\n"),
+        )
+        .unwrap()
+        .with_sheets("9001:1:3:50:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_rewards("9001:1:200:50:70\n9002:1:300:10:10\n")
+        .unwrap();
+        realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
+        let first = realm.monsters.group(room1, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
+        let second = realm.monsters.group(room2, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
+        // the keeper (standard form) on the start map opens on question 9301 and leads to the first room
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
+            "E7004:9301:{KEY}:9311:9312:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
+        ))
+        .unwrap();
+        realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+        let id = realm.characters.named("Bow").unwrap().id;
+
+        // the key answer takes one key and goes to the first room
+        realm.inventories.add("Bow", KEY, 1, "");
+        realm.handle(&mut bow, "DC-1");
+        let entered = realm.handle(&mut bow, "DR9301|9311").messages;
+        assert!(
+            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room1)),
+            "{entered:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((room1, entry1)));
+        assert!(realm.inventories.of("Bow").is_empty(), "the key is spent");
+        realm.handle(&mut bow, "GI");
+
+        // winning the first room's fight takes the character to the second room
+        let won1 = win_room_fight(&mut realm, &mut bow, &grid, entry1, first, 9001);
+        assert!(won1.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room2)), "{won1:?}");
+        assert_eq!(realm.place_of(id.0), Some((room2, entry2)));
+        realm.handle(&mut bow, "GI");
+
+        // winning the second room's fight (the boss) takes the character to the treasure
+        let won2 = win_room_fight(&mut realm, &mut bow, &grid, entry2, second, 9001);
+        assert!(won2.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)), "{won2:?}");
+        assert_eq!(realm.place_of(id.0), Some((treasure, entry2)));
+    }
+
     #[test]
     fn a_win_outside_a_room_or_a_loss_inside_one_does_not_move_to_the_next_room() {
         let (realm, id, ended) = fight_in_room(false, true);
