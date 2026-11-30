@@ -1687,13 +1687,19 @@ deixa `QS` em `QS1;0;0|10|100,0||11`. Abrir o diálogo com o 7001 marca o 100 (`
 `QS1;0;0|11|102,0|10||500` e `QL` continua `QL+1;0;;0;0`. O objetivo 102 também pede o 7001: abrir o diálogo marca,
 conclui (`Im055`, `Im056`) e `QL` responde `QL+1;1;;0;0`. A resposta `A` depois de concluída não muda.
 
-**Catálogo de Incarnam (voltas qst-12 e qst-13).** A tabela não é gravada (é dado do servidor); o servidor semeia a cadeia de
+**Catálogo de Incarnam (voltas qst-12 a qst-17).** A tabela não é gravada (é dado do servidor); o servidor semeia a cadeia de
 Incarnam da spec 31 §3 no começo. `quests::incarnam()` dá as missões, uma ou duas por volta. A volta qst-12 põe a 172
 (uma etapa: vencer a classe sozinho e falar com 843; 105 de experiência) e a 173 (duas etapas: entregar 3 do item 384 a
 846 com 120 de experiência e 150 kamas, depois descobrir o mapa 10307 com 25 de experiência). A volta qst-13 acrescenta
 a 174 (uma etapa: vencer sozinho 976, 974, 971 e 980; 370 de experiência e o item 8536) e a 179 (uma etapa: falar com
-860, 861, 862 e voltar a 855; 230 de experiência). O id do objetivo que a
-spec não registra é um substituto (o cliente só o repete na `QS`). O teste `the_incarnam_catalog_holds_the_first_four_quests`
+860, 861, 862 e voltar a 855; 230 de experiência). A volta qst-14 acrescenta a 180 (uma etapa: falar com 858, 859, 848 e
+voltar a 855; 150 de experiência e o item 8535; exige a 179) e a 181 (uma etapa: falar com 857 e entregar 1 do item 8528 a
+858; 50 de experiência e 75 kamas). A volta qst-15 acrescenta a 182 (uma etapa: entregar 1 do item 8529 a 859; 150 de
+experiência; exige a 181) e a 183 (uma etapa: falar com 868; 20 de experiência). A volta qst-16 acrescenta a 184 (uma
+etapa: entregar 6 do item 289 e 6 do item 421 a 869; 250 de experiência, 2 do item 6897 e 1 do item 8537) e a 185 (uma
+etapa: entregar 4 do item 311 a 870; 75 de experiência e 25 kamas). A volta qst-17 acrescenta a 188 (uma etapa: vencer
+sozinho 1 do modelo 999 e falar com 876; 25 de experiência), com que a cadeia da spec 31 §3 fica inteira. O id do objetivo
+que a spec não registra é um substituto (o cliente só o repete na `QS`). O teste `the_incarnam_catalog_holds_the_first_eleven_quests`
 conferiu a tabela; o teste de sessão `the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` começa a 172
 por uma resposta e marca o objetivo de falar com 843.
 

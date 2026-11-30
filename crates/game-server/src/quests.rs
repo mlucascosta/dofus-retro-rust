@@ -507,8 +507,7 @@ fn reward_of(step: &Step, prog: &mut QuestProgress) -> (Option<Reward>, bool) {
 
 /// The Incarnam quest chain of spec 31 §3, as the server seeds its catalog at startup. The table keeps no text, so the
 /// client language names the quests; the numbers are the ones the spec records. An objective id the spec does not
-/// record is a stand-in (the client only echoes it in `QS`). Only the first four quests of the chain are here; the
-/// others come in later turns.
+/// record is a stand-in (the client only echoes it in `QS`). The whole chain of the section is here.
 pub fn incarnam() -> Vec<Quest> {
     vec![
         // 172: defeat the class monster alone, then talk to 843; 105 XP (spec 31 §3, §11).
@@ -599,6 +598,139 @@ pub fn incarnam() -> Vec<Quest> {
                 next: None,
                 question: None,
                 reward: Reward { xp: 230, kamas: 0, items: vec![] },
+            }],
+        },
+        // 180: talk to 858, 859 and 848, then back to 855; 150 XP + item 8535. Requires 179 (spec 31 §3, §16).
+        Quest {
+            id: 180,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: Some(179),
+            steps: vec![Step {
+                id: 180,
+                objectives: vec![
+                    Objective { id: 1801, kind: ObjectiveKind::Talk(858) },
+                    Objective { id: 1802, kind: ObjectiveKind::Talk(859) },
+                    Objective { id: 1803, kind: ObjectiveKind::Talk(848) },
+                    Objective { id: 1804, kind: ObjectiveKind::Talk(855) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] },
+            }],
+        },
+        // 181: talk to 857, then deliver 1 of 8528 to 858; 50 XP + 75 kamas (spec 31 §3, §17).
+        Quest {
+            id: 181,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 181,
+                objectives: vec![
+                    Objective { id: 1811, kind: ObjectiveKind::Talk(857) },
+                    Objective { id: 1812, kind: ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 } },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 50, kamas: 75, items: vec![] },
+            }],
+        },
+        // 182: deliver 1 of 8529 to 859; 150 XP. Requires 181 (spec 31 §3, §19).
+        Quest {
+            id: 182,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: Some(181),
+            steps: vec![Step {
+                id: 182,
+                objectives: vec![Objective {
+                    id: 1821,
+                    kind: ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 },
+                }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 150, kamas: 0, items: vec![] },
+            }],
+        },
+        // 183: talk to 868; 20 XP (spec 31 §3, §18).
+        Quest {
+            id: 183,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 183,
+                objectives: vec![Objective { id: 1831, kind: ObjectiveKind::Talk(868) }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 20, kamas: 0, items: vec![] },
+            }],
+        },
+        // 184: deliver 6 of 289 and 6 of 421 to 869; 250 XP + 2 of 6897 + 1 of 8537 (spec 31 §3, §19).
+        Quest {
+            id: 184,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 184,
+                objectives: vec![
+                    Objective { id: 1841, kind: ObjectiveKind::Bring { npc: 869, model: 289, count: 6 } },
+                    Objective { id: 1842, kind: ObjectiveKind::Bring { npc: 869, model: 421, count: 6 } },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward {
+                    xp: 250,
+                    kamas: 0,
+                    items: vec![RewardItem { model: 6897, quantity: 2 }, RewardItem { model: 8537, quantity: 1 }],
+                },
+            }],
+        },
+        // 185: deliver 4 of 311 to 870; 75 XP + 25 kamas (spec 31 §3, §19).
+        Quest {
+            id: 185,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 185,
+                objectives: vec![Objective { id: 1851, kind: ObjectiveKind::Bring { npc: 870, model: 311, count: 4 } }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 75, kamas: 25, items: vec![] },
+            }],
+        },
+        // 188: defeat 1 of 999 alone, then talk to 876; 25 XP (spec 31 §3, §18).
+        Quest {
+            id: 188,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 188,
+                objectives: vec![
+                    Objective { id: 1881, kind: ObjectiveKind::Defeat { model: 999, count: 1 } },
+                    Objective { id: 188, kind: ObjectiveKind::Talk(876) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 25, kamas: 0, items: vec![] },
             }],
         },
     ]
@@ -950,12 +1082,12 @@ mod tests {
     }
 
     #[test]
-    fn the_incarnam_catalog_holds_the_first_four_quests() {
+    fn the_incarnam_catalog_holds_the_first_eleven_quests() {
         let mut table = QuestTable::default();
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 4);
+        assert_eq!(table.len(), 11);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1000,5 +1132,80 @@ mod tests {
         for npc in [860, 861, 862, 855] {
             assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
         }
+
+        // 180: one step, talk to 858, 859, 848 and back to 855, 150 XP + item 8535; requires 179.
+        let quest = table.get(180).expect("quest 180");
+        assert_eq!(quest.requires, Some(179));
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] });
+        for npc in [858, 859, 848, 855] {
+            assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
+        }
+
+        // 181: one step, talk to 857 then deliver 1 of 8528 to 858, 50 XP + 75 kamas.
+        let quest = table.get(181).expect("quest 181");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 50, kamas: 75, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(857)));
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 }));
+
+        // 182: one step, deliver 1 of 8529 to 859, 150 XP; requires 181.
+        let quest = table.get(182).expect("quest 182");
+        assert_eq!(quest.requires, Some(181));
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 150, kamas: 0, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 }));
+
+        // 183: one step, talk to 868, 20 XP.
+        let quest = table.get(183).expect("quest 183");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 20, kamas: 0, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(868)));
+
+        // 184: one step, deliver 6 of 289 and 6 of 421 to 869, 250 XP + 2 of 6897 + 1 of 8537.
+        let quest = table.get(184).expect("quest 184");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(
+            step.reward,
+            Reward {
+                xp: 250,
+                kamas: 0,
+                items: vec![RewardItem { model: 6897, quantity: 2 }, RewardItem { model: 8537, quantity: 1 },],
+            }
+        );
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 869, model: 289, count: 6 }));
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 869, model: 421, count: 6 }));
+
+        // 185: one step, deliver 4 of 311 to 870, 75 XP + 25 kamas.
+        let quest = table.get(185).expect("quest 185");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 75, kamas: 25, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 870, model: 311, count: 4 }));
+
+        // 188: one step, defeat 999 alone and talk to 876, 25 XP.
+        let quest = table.get(188).expect("quest 188");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!(step.reward, Reward { xp: 25, kamas: 0, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 999, count: 1 }));
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(876)));
     }
 }
