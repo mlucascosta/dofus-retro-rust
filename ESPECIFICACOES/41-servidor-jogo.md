@@ -255,8 +255,9 @@ Fluxo, pelas mensagens já existentes do protocolo. `DC<ator>` abre o diálogo: 
 (`DQ`). Ator que não está no mapa do personagem, modelo sem pergunta na tabela ou diálogo já aberto recebe `DCE`.
 `DR<pergunta>|<resposta>`: se a pergunta é a que está na tela, a resposta é oferecida por ela e a ação é `P`, o servidor
 mostra a próxima `DQ`; qualquer outro caso recebe `DV` e o diálogo fecha. `DV` vindo do cliente encerra o diálogo sem
-resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, missão), as condições `cond` e
-`ifFalse` das perguntas (a tabela não as testa), e NPC que anda.
+resposta do servidor. Ficam fora, anotados: ações complexas (dar item, teleporte, começar ou avançar missão), as
+condições `cond` e `ifFalse` das perguntas (a tabela não as testa), e NPC que anda. O livro em si (estado, `QL` e `QS`)
+está na §26.
 
 Gerador (volta 94, a partir do dump): 618 modelos com pergunta inicial, 964 perguntas, 472 respostas que abrem outra
 pergunta, 27 respostas sem ação (fecham), 363 ações complexas (fecham), 145 modelos sem pergunta válida e 10 perguntas
@@ -1552,3 +1553,40 @@ Para o servidor isto quer dizer:
 nunca cai na casa de um grupo presente, em muitas gerações; o grupo que está em luta ou vencido não ocupa a casa; a
 casa sorteada é a mesma ao pedir de novo; dois pedidos com as mesmas casas ocupadas dão a mesma casa; o grupo fixo volta
 na casa dele; a presença guarda a casa, e o ator anunciado traz essa casa.
+
+## 26. Missões
+
+O livro de missões no servidor de jogo. As mensagens são as da spec 19 §1, já lidas pelo protocolo. A volta qst-1 fixou
+o estado do personagem e a forma da tabela, sem código. A volta qst-2 põe os tipos e a tabela em memória
+(`crates/game-server/src/quests.rs`). Começar a missão, cumprir objetivo, entregar a recompensa, missão que exige outra
+e gravação no store ficam para as voltas seguintes.
+
+**Estado por personagem.** Cada missão que o personagem tem guarda a etapa em que está, quais objetivos dessa etapa já
+foram feitos e se a missão está concluída. `concluída` e `feito` são 0 ou 1. Personagem novo não tem missão. `QL` lista
+só as que ele tem; a lista vazia é `QL+`. `QS` só responde para missão que ele tem (spec 19 §1); missão que ele não tem
+fica sem resposta. O progresso fica no personagem mesmo quando a tabela marca a missão como da conta.
+
+**Mensagens**, no formato da spec 19 §1:
+
+- `QL` → `QL+<missão>;<concluída>;<ordem>;<conta>;<repetível>|...`
+- `QS<missão>` → `QS<missão>;<conta>;<repetível>|<etapa>|<objetivo>,<feito>;...|<anterior>|<próxima>[|<fala>]`
+
+`ordem` pode vir vazia. `conta` e `repetível` saem da tabela (0 ou 1), não do progresso. `anterior` e `próxima` saem
+sempre, vazias quando a etapa não tem vizinha. `fala` (a pergunta de diálogo da etapa) só sai quando a etapa tem uma.
+
+**Tabela em memória.** Missão, etapa, objetivo e recompensa, com números inventados nos testes. Uma missão tem id, se é
+da conta, se é repetível e a ordem na lista (vazia quando a tabela não põe). Uma etapa tem id, os objetivos dela (o
+idioma não diz isso; spec 19 §2), a etapa anterior, a próxima, a pergunta de diálogo, se houver, e a recompensa. Um
+objetivo tem id. A recompensa da etapa é experiência, kamas e itens (modelo e quantidade); vazia não dá nada e não sai
+em `QL` nem em `QS`. A tabela não carrega texto: nome e frase ficam no idioma do cliente. Um id repetido, ou uma etapa
+vizinha que não é outra etapa da mesma missão, recusa a missão inteira.
+
+Exemplo sintético. Missão 1, não é da conta, não é repetível, ordem vazia. Etapa 10 com os objetivos 100 e 101, sem
+anterior, próxima 11, sem pergunta. Etapa 11 com o objetivo 102, anterior 10, sem próxima, pergunta 500. Personagem na
+etapa 10 com o 100 feito: `QL+1;0;;0;0` e `QS1;0;0|10|100,1;101,0||11`. Concluída na etapa 11, objetivo feito:
+`QL+1;1;;0;0` e `QS1;0;0|11|102,1|10||500`.
+
+O teste da tabela usa o exemplo acima e uma recompensa inventada na etapa 11 (40 de experiência, 10 kamas, um item 700).
+
+Fora destas voltas: estado por personagem, respostas `QL` e `QS`, ações de missão no diálogo (§4h), cumprir objetivo,
+entregar a recompensa, missão que exige outra, gravação, condições da tabela e NPC que anda.

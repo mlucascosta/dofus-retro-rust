@@ -1443,7 +1443,11 @@ busca: em cada trecho reto do caminho, menos o primeiro, se a célula onde o tre
 menor ou igual ao tamanho de alguma armadilha (de qualquer time), o caminho acaba ali e só se gasta MP até ali. O monstro usa a mesma
 regra: o personagem já tinha (R14); agora a caminhada do monstro (`walk_steps`, usada por toda a IA) corta o caminho do mesmo
 jeito. O corte vem depois do golpe de saída (agarre) e antes de gastar MP. Os trechos são os do caminho comprimido, como o jogo
-escreve o caminho do monstro (um trecho por direção).
+escreve o caminho do monstro (um trecho por direção). A mesma validação também acaba o caminho na primeira célula do meio de um
+trecho reto (uma célula do trecho que não é o fim dele) que está a essa distância de alguma armadilha. O caminho anunciado acaba
+nessa célula e o MP desce pelo número de células andadas. O fim do trecho continua sendo pisado: a armadilha dispara depois do
+movimento. Um trecho de uma célula não tem célula do meio. O custo com sinal negativo que o jogo devolve, e que faria o MP subir,
+fica de fora.
 
 **Empurrão e puxão perto de armadilha.** Em cada passo de um empurrão (5) ou puxão (6), depois de entrar numa célula livre e andável,
 se essa célula está na zona de alguma armadilha (distância menor ou igual ao tamanho), o deslocamento termina ali, mesmo faltando
@@ -1458,9 +1462,9 @@ referência há a parada acima, então vale a nova.
 
 **Pendências desta volta (R16):**
 
-1. A parada dentro de um trecho (célula do meio de um trecho reto na zona de uma armadilha, ou ao lado de um inimigo): o jogo corta
-   o caminho nela, mas devolve o custo com sinal negativo, e o chamador subtrai esse valor do MP; o efeito sobre o MP (subir em vez
-   de descer) é duvidoso e a parada ao lado de inimigo também não está portada. Fica de fora.
+1. A parada na primeira célula do meio de um trecho que está na zona de uma armadilha está portada (29/11): o caminho anunciado
+   acaba nela e o MP desce pelas células andadas. O jogo devolve esse custo com sinal negativo e o chamador subtrai, o que faria o
+   MP subir; esse sinal fica de fora. A parada ao lado de um inimigo no meio do trecho também fica de fora.
 2. A busca de caminho da IA (escolha dos passos, em `fight/ai.rs`) também evita células com armadilha e olha os glifos; isso é do agente
    da IA: o que mudou aqui é só o corte do caminho já escolhido.
 3. A célula a mais do empurrão (célula não checada pelo jogo) só é usada quando livre e andável; o jogo anda no máximo uma célula

@@ -39,10 +39,9 @@ impl Fight {
         if let Some(cut) = self.tackle_on_leaving(hero, grid, from) {
             return cut;
         }
-        // a walk that is in the zone of a trap at the start of a stretch (not the first) ends there (spec 43 R14, R16)
-        let cut_path = MovePath(path.0[..self.trap_cut(grid, path)].to_vec());
-        let path = &cut_path;
-        let Some(cells) = expand(grid, from, path, true) else { return refused() };
+        // a walk ends at a stretch start inside a trap zone, or on the first middle cell of a stretch that is (spec 43 R14, R16)
+        let path = self.trap_limited(grid, from, path);
+        let Some(cells) = expand(grid, from, &path, true) else { return refused() };
         let Some(&last) = cells.last() else { return refused() };
         let mp = self.fighters.iter().find(|f| f.id == hero).map_or(0, |f| f.mp);
         let spent = cells.len() as i64;
@@ -66,15 +65,50 @@ impl Fight {
         out
     }
 
-    /// How many stretches of `path` a walk keeps (spec 43 R14, R16): it ends at the start of a stretch (not the first) that is
-    /// in the zone of a trap of either team. The game checks every fight path, the character's and the monster's, this way.
-    pub(super) fn trap_cut(&self, grid: &Grid, path: &MovePath) -> usize {
-        (1..path.0.len())
-            .find(|&i| {
-                let at = path.0[i - 1].cell.0 as i32;
-                self.traps.iter().any(|t| grid.distance(t.cell, at) <= t.size as i32)
-            })
-            .unwrap_or(path.0.len())
+    /// Whether `cell` is within the size of a trap of either team (spec 43 R14, R16).
+    fn in_trap_zone(&self, grid: &Grid, cell: i32) -> bool {
+        self.traps.iter().any(|t| grid.distance(t.cell, cell) <= t.size as i32)
+    }
+
+    /// The path a walk keeps (spec 43 R14, R16). It ends at the start of a stretch (not the first) that is already in a
+    /// trap zone, and on the first cell in the middle of a straight stretch that is in a trap zone. The announced path
+    /// ends on that cell. MP spent is the cells walked. The game's negative movement cost is not used. The stop beside
+    /// an enemy is not part of this cut.
+    pub(super) fn trap_limited(&self, grid: &Grid, from: i32, path: &MovePath) -> MovePath {
+        let mut kept = Vec::new();
+        let mut at = from;
+        for (i, step) in path.0.iter().enumerate() {
+            if i > 0 && self.in_trap_zone(grid, at) {
+                break;
+            }
+            let target = i32::from(step.cell.0);
+            let mut current = at;
+            let mut stop = None;
+            for _ in 0..64 {
+                if current == target {
+                    break;
+                }
+                let next = grid.neighbor(current, step.direction.number(), true);
+                if next < 0 {
+                    break;
+                }
+                // the end of the stretch is still walked onto; a later stretch start is cut above
+                if next != target && self.in_trap_zone(grid, next) {
+                    stop = Some(next);
+                    break;
+                }
+                current = next;
+            }
+            if let Some(cell) = stop {
+                let mut shortened = *step;
+                shortened.cell = CellId(cell as u16);
+                kept.push(shortened);
+                break;
+            }
+            kept.push(*step);
+            at = target;
+        }
+        MovePath(kept)
     }
 
     /// The tackle of a walk that leaves `from` (spec 47 §16). The walker is drawn against each living foe on the diagonal
@@ -442,15 +476,15 @@ impl Fight {
         let Some(path) = compress(grid, from, &steps, true) else {
             return false;
         };
-        // the path ends at a stretch inside the zone of a trap, as for the character (spec 43 R16)
-        let keep = self.trap_cut(grid, &path);
-        let (path, steps) = if keep < path.0.len() {
-            let cut = MovePath(path.0[..keep].to_vec());
-            let Some(cells) = expand(grid, from, &cut, true) else { return false };
-            (cut, cells)
+        // the path ends at a stretch start inside a trap zone, or on the first middle cell of one, as for the character (spec 43 R16)
+        let limited = self.trap_limited(grid, from, &path);
+        let steps = if limited == path {
+            steps
         } else {
-            (path, steps)
+            let Some(cells) = expand(grid, from, &limited, true) else { return false };
+            cells
         };
+        let path = limited;
         let spent = steps.len() as i64;
         let last = steps[steps.len() - 1];
         let hidden = self.fighters.iter().any(|f| f.id == id && is_hidden(f));

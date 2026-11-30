@@ -42,7 +42,8 @@ Ordem em que o jogo confere; a primeira que falha encerra:
 7. Se havia objeto na posição, ele volta à bolsa (o servidor manda o `OM` dele com posição vazia) e o novo é vestido.
    Depois, o servidor manda `As` e `Ow`.
 
-Estado: as regras 2 a 7 estão no servidor. Antes o servidor respondia com o `OM` da posição de antes quando recusava
+Estado: as regras 1 a 7 estão no servidor. A regra 1: a colocação da luta ainda permite vestir e tirar; a luta já
+começada e a troca aberta não mudam nada. Antes o servidor respondia com o `OM` da posição de antes quando recusava
 (posição errada ou nível); o jogo não responde assim, então agora a posição errada não tem resposta e o nível responde
 `OAEL`. O arquivo de regras fica ao lado da tabela de itens (`itens-regras.txt`), sem ele nenhum modelo tem conjunto,
 duas mãos ou condição.

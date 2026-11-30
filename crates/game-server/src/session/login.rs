@@ -297,8 +297,9 @@ impl Session {
     /// answered), the conditions of the model hold (else `Im119|44;<model>`), a weapon and a shield do not go together
     /// when the weapon takes two hands (the piece worn is taken off and `Im119|44` says so), the level is enough (else
     /// `OAEL`), and no second object of the same model is worn when the model is of a set or a dofus (nothing is
-    /// answered). What wore the position before goes to the bag, and the server says so with its own `OM`. Not during
-    /// a fight. The quantity of the client is not used: a worn object is one object. The objects are written to their file.
+    /// answered). What wore the position before goes to the bag, and the server says so with its own `OM`. A started
+    /// fight and an open trade leave the request unanswered; the placement phase still allows the move. The quantity
+    /// of the client is not used: a worn object is one object. The objects are written to their file.
     pub(super) fn move_item(&mut self, id: u32, position: i32, world: &mut World) -> Reply {
         let Some(c) = self.selected.and_then(|s| world.characters.get(s)) else {
             return Reply::default();
@@ -320,9 +321,11 @@ impl Session {
                 Err(_) => return Reply::default(),
             },
         };
+        // Placement still allows the move. A started fight, and an open trade, do not (spec 48 §2).
+        let started = self.fight.and_then(|id| world.fights.get(id)).is_some_and(|fight| fight.started);
+        let trading = self.link.is_some_and(|conn| world.presence.trades.is_open(conn));
         let model = world.items.get(current.model);
-        if self.fight.is_some()
-            || (wanted.is_some() && model.is_none_or(|m| !m.positions.contains(&wanted.unwrap_or(0))))
+        if started || trading || (wanted.is_some() && model.is_none_or(|m| !m.positions.contains(&wanted.unwrap_or(0))))
         {
             return Reply::default();
         }
@@ -885,6 +888,45 @@ mod tests {
     fn a_negative_set_value_is_subtracted() {
         let bonus = Bonus::of_pairs(&[(119, -3), (111, 1)]);
         assert_eq!((bonus.traits[4], bonus.ap), (-3, 1));
+    }
+
+    /// Spec 48 §2: placement still wears and removes; a started fight and an open trade change nothing.
+    #[test]
+    fn placement_still_wears_and_a_started_fight_or_an_open_trade_does_not() {
+        let (mut realm, grid, from, group) = group_realm();
+        realm.items = ItemTable::parse(ITEMS).unwrap();
+        let hat = realm.inventories.give("Bow", 9001, 1, "");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut s = log_in(&mut realm, 1);
+        realm.handle(&mut s, "GI");
+        realm.handle(&mut s, &format!("GA001{}", walk_to(&grid, from, group)));
+        let joined = realm.handle(&mut s, "GKK1").messages;
+        assert!(joined.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{joined:?}");
+        let fight = s.fight.expect("placement");
+        assert!(!realm.fights.get(fight).expect("the fight").started);
+        let worn = realm.handle(&mut s, &format!("OM{hat}|6")).messages;
+        assert!(
+            worn.iter().any(|m| matches!(m, ServerMessage::ItemMoved { id, position: Some(6) } if *id == hat)),
+            "{worn:?}"
+        );
+        realm.handle(&mut s, "GR1");
+        assert!(realm.fights.get(fight).expect("the fight").started);
+        assert!(realm.handle(&mut s, &format!("OM{hat}|-1")).messages.is_empty(), "a started fight answers nothing");
+        assert!(realm.inventories.of("Bow").iter().any(|i| i.id == hat && i.position == Some(6)));
+
+        let (mut realm, mut a, mut b, _rx_a, _rx_b) = two_traders(0);
+        realm.items = ItemTable::parse(ITEMS).unwrap();
+        let hat = realm.inventories.give("Bow", 9001, 1, "");
+        invited(&mut realm, &mut a, &mut b);
+        assert!(realm.handle(&mut a, &format!("OM{hat}|6")).messages.is_empty(), "an open trade answers nothing");
+        assert!(realm.inventories.of("Bow").iter().any(|i| i.id == hat && i.position.is_none()));
+        realm.handle(&mut a, "EV");
+        let worn = realm.handle(&mut a, &format!("OM{hat}|6")).messages;
+        assert!(
+            worn.iter().any(|m| matches!(m, ServerMessage::ItemMoved { id, position: Some(6) } if *id == hat)),
+            "after the trade the same move works: {worn:?}"
+        );
     }
 
     #[test]

@@ -86,6 +86,55 @@ fn the_walk_of_the_character_ends_at_a_stretch_inside_a_trap_zone() {
     assert!(fight.traps.is_empty(), "the trap sprang at the end of the walk");
 }
 
+/// A trap of size 0: only its own cell is the zone. The inner spell is the hit of the table.
+fn size_zero_trap(fight: &mut Fight, table: &SpellTable, cell: i32) {
+    fight.zone_levels.insert((70, 1), table.level(70, 1).unwrap().clone());
+    fight.traps.push(Trap {
+        caster: 1,
+        cell,
+        size: 0,
+        spell: 65,
+        inner: (70, table.level(70, 1).unwrap().clone()),
+        color: 7,
+        revealed_to: None,
+    });
+}
+
+#[test]
+fn the_walk_stops_on_the_first_middle_cell_of_a_stretch_inside_a_trap_zone() {
+    let (g, mut fight, table, _known) = setup();
+    let stop = along(&g, 200, 3, 2);
+    let far = along(&g, 200, 3, 4);
+    let path = compress(&g, 200, &[along(&g, 200, 3, 1), stop, along(&g, 200, 3, 3), far], true).unwrap();
+    assert_eq!(path.0.len(), 1, "one straight stretch has a middle cell");
+    size_zero_trap(&mut fight, &table, stop);
+    set_mp_ap(&mut fight, 1, 6, 6);
+    let life = life_of(&fight, 1);
+    let out = fight.walk(1, &g, &path);
+    assert_eq!(fight.cell_of(1), stop, "{out:?}");
+    assert_eq!(mp_of(&fight, 1), 4, "two cells walked, the four of the stretch were not");
+    assert!(texts(&out, 129).contains(&"1,-2".to_string()));
+    assert!(fight.traps.is_empty(), "the trap sprang on the cell where the walk stopped");
+    assert!(life_of(&fight, 1) < life);
+    let ServerMessage::Movement { path: announced, .. } = &out[0] else { panic!("{out:?}") };
+    assert_eq!(announced.destination().map(|c| i32::from(c.0)), Some(stop));
+}
+
+#[test]
+fn the_walk_still_enters_the_last_cell_of_a_stretch_that_holds_a_trap() {
+    let (g, mut fight, table, _known) = setup();
+    let far = along(&g, 200, 3, 4);
+    let path =
+        compress(&g, 200, &[along(&g, 200, 3, 1), along(&g, 200, 3, 2), along(&g, 200, 3, 3), far], true).unwrap();
+    assert_eq!(path.0.len(), 1);
+    size_zero_trap(&mut fight, &table, far);
+    set_mp_ap(&mut fight, 1, 6, 6);
+    let out = fight.walk(1, &g, &path);
+    assert_eq!(fight.cell_of(1), far, "{out:?}");
+    assert_eq!(mp_of(&fight, 1), 2, "the end of the stretch is walked onto");
+    assert!(fight.traps.is_empty());
+}
+
 #[test]
 fn a_glyph_is_put_for_everybody_lasts_its_turns_and_hits_whoever_stands_in_it_at_the_start_of_a_turn() {
     let (g, mut fight, table, known) = setup();
@@ -271,6 +320,26 @@ fn the_walk_of_a_monster_ends_at_a_stretch_inside_a_trap_zone() {
     assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, steps));
     assert_eq!(fight.cell_of(MONSTER), first_end, "{out:?}");
     assert!(fight.traps.is_empty(), "the trap sprang at the end of the cut walk");
+}
+
+#[test]
+fn the_walk_of_a_monster_stops_on_the_first_middle_cell_of_a_stretch_inside_a_trap_zone() {
+    let (g, mut fight, table, _known) = setup();
+    let start = along(&g, 200, 3, 0);
+    let stop = along(&g, start, 3, 2);
+    let far = along(&g, start, 3, 4);
+    set_cell(&mut fight, MONSTER, start);
+    set_mp_ap(&mut fight, MONSTER, 6, 6);
+    size_zero_trap(&mut fight, &table, stop);
+    let life = life_of(&fight, MONSTER);
+    let steps = vec![along(&g, start, 3, 1), stop, along(&g, start, 3, 3), far];
+    let mut out = Vec::new();
+    assert!(fight.walk_steps(&g, MONSTER, 1, &mut out, steps));
+    assert_eq!(fight.cell_of(MONSTER), stop, "{out:?}");
+    assert_eq!(mp_of(&fight, MONSTER), 4);
+    assert!(texts(&out, 129).contains(&format!("{MONSTER},-2")));
+    assert!(fight.traps.is_empty());
+    assert!(life_of(&fight, MONSTER) < life);
 }
 
 #[test]
