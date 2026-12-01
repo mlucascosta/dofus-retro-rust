@@ -35,6 +35,14 @@ Aqui entram só números (mapa, casa, NPC, missão, objetivo, monstro, item) e o
 
 Os NPC 857, 859 e 860 não estão na lista de mapas de Incarnam do roteiro; o mapa deles será lido do banco na volta que chegar a eles.
 
+No servidor em Rust o começo desse caminho já é jogado num teste de sessão: um personagem recém-criado (`AA`) nasce no mapa de Incarnam, começa a missão 172 pelo diálogo de classe (pergunta 3540), vence sozinho o monstro 973 da classe com o feitiço de classe de nível baixo (dois lançamentos de 3 PA, sem reescrever a vida do monstro) e, ao voltar ao NPC 843, conclui a missão e sobe de nível (spec 41 §26, spec 43).
+
+A missão que exige outra também é jogada de ponta a ponta nesse servidor: num teste de sessão a 181 é concluída de verdade (começa no 856, fala com o 857, entrega 1 do item 8528 ao 858) e só então a 182, que exige a 181, começa no 859, entrega 1 do item 8529 e conclui — a corrente de pré-requisito é provada sem forçar o progresso (spec 41 §26, spec 31 §3).
+
+A luta da 172 também é provada contra um monstro que joga de verdade: num teste de sessão o 973 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §11; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_172_fight_against_a_monster_that_fights_back`).
+
+A luta da 188 também é provada contra um monstro que joga de verdade: num teste de sessão o 999 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §18; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_188_fight_against_a_monster_that_fights_back`).
+
 ## 4. Protocolo usado em cada passo
 
 - Criar personagem: `AA` (já no cliente). Entrar: `AS`, `GC1`.
