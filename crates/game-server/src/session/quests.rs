@@ -2982,7 +2982,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newborn_character_chains_the_first_three_incarnam_quests() {
+    fn a_newborn_character_chains_the_first_seven_incarnam_quests() {
         let (mut realm, grid, from) = walking();
         let here = realm.start.0;
         let other = 10307;
@@ -3262,5 +3262,222 @@ mod tests {
         assert!(hero.level >= 3, "the newborn reaches level 3: {}", hero.level);
         let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
         assert_eq!(bag, vec![(8536, 1)], "the reward item 8536 is in the bag");
+
+        // quest 179: with 174 finished, the newborn reaches the fourth link — the three guards and 855 stand on
+        // 10307, where the newborn is. 855 (the fourth NPC in file order) starts the quest (question 3636, answer
+        // 3208); each guard answers with a speech and no answers, and talking marks its objective (spec 31 §3, §14;
+        // spec 41 §26)
+        realm.npcs = Npcs::parse(&format!(
+            "{other}:250:2:860:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:251:2:861:7102:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:252:2:862:7103:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:253:2:855:7104:100:1:-1:-1:-1:,,,,:-1\n"
+        ))
+        .unwrap();
+        realm.dialogs = Dialogs::parse(
+            "N860:9001\nN861:9002\nN862:9003\nN855:3636\n\
+             Q9001::\nQ9002::\nQ9003::\nQ3636::3208\nR3208:M179\n",
+        )
+        .unwrap();
+
+        // the accept answer at 855 starts 179 on its first step
+        realm.handle(&mut eden, "DC-4");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3636|3208").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("179".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,0;1792,0;1793,0;1794,0|||3636");
+
+        // each guard marks its talk objective; the dialog has no answer, so the newborn leaves it (DV)
+        let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        let notice = ServerMessage::Info { code: "055".into(), params: Some("179".into()) };
+        assert_eq!(
+            realm.handle(&mut eden, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
+        realm.handle(&mut eden, "DV");
+        assert_eq!(
+            realm.handle(&mut eden, "DC-2").messages,
+            vec![ServerMessage::DialogStarted(-2), ask(9002), notice.clone()]
+        );
+        realm.handle(&mut eden, "DV");
+        assert_eq!(realm.handle(&mut eden, "DC-3").messages, vec![ServerMessage::DialogStarted(-3), ask(9003), notice]);
+        realm.handle(&mut eden, "DV");
+
+        // back to 855: the last talk objective completes the step, finishes 179 and pays 230 XP
+        let xp_179 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-4").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("179".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("179".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("230".into()) }).is_some(), "{paid:?}");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,1;1792,1;1793,1;1794,1|||3636");
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_179 + 230), "the newborn's 230 XP of the 179 reward is added");
+        assert!(hero.level >= 3, "the newborn is still at least level 3: {}", hero.level);
+
+        // quest 180: with 179 finished, the newborn reaches the fifth link — 180 requires 179 and is accepted at
+        // 855 (question 3637, answer 3240), where the newborn stands on 10307. The three people to visit (858,
+        // 859, 848) answer with a speech and no answers; talking marks each objective, and back at 855 the last
+        // objective completes the step, finishes 180 and pays 150 XP + item 8535 (spec 31 §3, §16; spec 41 §26)
+        // close the 855 dialog left open by 179 before starting 180 at the same NPC
+        realm.handle(&mut eden, "DV");
+        realm.items = ItemTable::parse("384:10:1:1:0::\n8536:10:1:1:0::\n8535:10:1:1:0::\n").unwrap();
+        realm.npcs = Npcs::parse(&format!(
+            "{other}:250:2:858:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:251:2:859:7102:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:252:2:848:7103:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:253:2:855:7104:100:1:-1:-1:-1:,,,,:-1\n"
+        ))
+        .unwrap();
+        realm.dialogs = Dialogs::parse(
+            "N858:9001\nN859:9002\nN848:9003\nN855:3637\n\
+             Q9001::\nQ9002::\nQ9003::\nQ3637::3240\nR3240:M180\n",
+        )
+        .unwrap();
+
+        // the accept answer at 855 starts 180 on its first step
+        realm.handle(&mut eden, "DC-4");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3637|3240").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("180".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637");
+
+        // each visited person marks its talk objective; the dialog has no answer, so the newborn leaves it (DV)
+        let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        let notice = ServerMessage::Info { code: "055".into(), params: Some("180".into()) };
+        assert_eq!(
+            realm.handle(&mut eden, "DC-1").messages,
+            vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
+        realm.handle(&mut eden, "DV");
+        assert_eq!(
+            realm.handle(&mut eden, "DC-2").messages,
+            vec![ServerMessage::DialogStarted(-2), ask(9002), notice.clone()]
+        );
+        realm.handle(&mut eden, "DV");
+        assert_eq!(realm.handle(&mut eden, "DC-3").messages, vec![ServerMessage::DialogStarted(-3), ask(9003), notice]);
+        realm.handle(&mut eden, "DV");
+
+        // back to 855: the last talk objective completes the step, finishes 180 and pays 150 XP + item 8535
+        let xp_180 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-4").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("180".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("180".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("150".into()) }).is_some(), "{paid:?}");
+        assert!(
+            paid.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))),
+            "the reward item enters the bag: {paid:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0");
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_180 + 150), "the newborn's 150 XP of the 180 reward is added");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert!(bag.contains(&(8535, 1)), "the reward item 8535 is in the bag: {bag:?}");
+
+        // quest 181: with 180 finished, the newborn reaches the sixth link — 181 starts at 856 (question 3646,
+        // answer 9101), talks to 857, then delivers 1 of 8528 to 858 for 50 XP + 75 kamas (spec 31 §3, §17)
+        // close the 855 dialog left open by 180 before starting 181 at another NPC
+        realm.handle(&mut eden, "DV");
+        realm.items =
+            ItemTable::parse("384:10:1:1:0::\n8536:10:1:1:0::\n8535:10:1:1:0::\n8528:10:1:1:0::\n8529:10:1:1:0::\n")
+                .unwrap();
+        realm.npcs = Npcs::parse(&format!(
+            "{other}:250:2:856:7101:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:251:2:857:7102:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:252:2:858:7103:100:1:-1:-1:-1:,,,,:-1\n\
+             {other}:253:2:859:7104:100:1:-1:-1:-1:,,,,:-1\n"
+        ))
+        .unwrap();
+        realm.dialogs = Dialogs::parse(
+            "N856:3646\nN857:3655\nN858:3656\nN859:3666\n\
+             Q3646::9101\nQ3655::\nQ3656::\nQ3666::\nR9101:M181\n",
+        )
+        .unwrap();
+
+        // the accept answer at 856 starts 181 on its first step
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3646|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+
+        // talking to 857 marks the talk objective; the dialog has no answer, so the newborn leaves it (DV)
+        let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        assert_eq!(
+            realm.handle(&mut eden, "DC-2").messages,
+            vec![
+                ServerMessage::DialogStarted(-2),
+                ask(3655),
+                ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
+            ]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|181|1811,1;1812,0|||3646");
+        realm.handle(&mut eden, "DV");
+
+        // talking to 858 with the recipe in the bag finishes 181 and pays 50 XP + 75 kamas
+        realm.inventories.give("Eden", 8528, 1, "");
+        let xp_181 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let kamas_181 = realm.characters.named("Eden").expect("Eden").kamas;
+        let paid = realm.handle(&mut eden, "DC-3").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8528".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut eden, "DV");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert!(!bag.contains(&(8528, 1)), "the recipe 8528 is taken: {bag:?}");
+        assert!(bag.contains(&(8535, 1)) && bag.contains(&(8536, 1)), "the earlier reward items stay: {bag:?}");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(
+            (hero.xp, hero.kamas),
+            (Some(xp_181 + 50), kamas_181 + 75),
+            "the 50 XP and 75 kamas of the 181 reward are added"
+        );
+
+        // quest 182: with 181 finished, the seventh link unlocks by play — 182 requires 181 and starts on its
+        // first step; the newborn delivers 1 of 8529 to 859 (the fourth NPC) for 150 XP (spec 31 §3, §19)
+        assert_eq!(realm.quest_books.begin(eden_id, 182), Some(182));
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|182|1821,0||");
+
+        // talking to 859 with the item in the bag finishes 182 and pays 150 XP
+        realm.inventories.give("Eden", 8529, 1, "");
+        let xp_182 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-4").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8529".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("182".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("182".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("150".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut eden, "DV");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_182 + 150), "the 150 XP of the 182 reward is added");
+        assert!(hero.level >= 3, "the newborn has climbed the first seven quests: {}", hero.level);
     }
 }
