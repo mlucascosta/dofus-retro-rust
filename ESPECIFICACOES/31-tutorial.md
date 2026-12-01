@@ -43,7 +43,11 @@ A luta da 172 também é provada contra um monstro que joga de verdade: num test
 
 A luta da 188 também é provada contra um monstro que joga de verdade: num teste de sessão o 999 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §18; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_188_fight_against_a_monster_that_fights_back`).
 
+A luta da 172 também é provada com o feitiço de nível baixo da classe de teste do roteiro (breed 8, spec 31 §2): num teste de sessão um personagem de breed 8 nasce, começa a 172, vence sozinho o 973 (vida real 9) com três lançamentos de 3 PA do seu feitiço de classe (3 de dano cada, da tabela populada, sem reescrever a vida do monstro) e, ao voltar ao NPC 843, conclui a missão e sobe de nível — o caminho da classe é dirigido pela raça do personagem e pelo feitiço dela, não pela raça 2 usada nos outros testes (spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_172_fight_with_the_test_class_spell`).
+
 A luta de grupo da 174 também é provada contra monstros que jogam de verdade: num teste de sessão os quatro (976, 974, 971 e 980) têm IA real (ia 1) e tomam o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive aos turnos dos monstros e derruba um por turno com o feitiço de classe, sem reescrever a vida dos monstros (spec 31 §3, §14; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_174_fight_against_monsters_that_fight_back`).
+
+A cadeia também é provada de ponta a ponta num só personagem recém-nascido: num teste de sessão um personagem novo (AA) nasce em Incarnam, começa a 172 pelo diálogo de classe, vence o 973 sozinho com o feitiço de classe real (sem reescrever a vida), conclui a 172 subindo de nível e, na mesma sessão, começa a 173 no NPC 846, entrega 3 do item 384 (120 XP + 150 kamas), passa para a etapa seguinte e descobre o 10307 a pé, concluindo a 173; ainda na mesma sessão, já no 10307, começa a 174 no NPC 847 (resposta de aceita, `Im054`), provando que a corrente de missões continua de verdade num só personagem, sem forçar o progresso (spec 31 §3, §11, §13, §14; spec 41 §26; teste `a_newborn_character_chains_the_first_three_incarnam_quests`).
 
 ## 4. Protocolo usado em cada passo
 

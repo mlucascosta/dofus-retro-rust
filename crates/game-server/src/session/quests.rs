@@ -999,6 +999,126 @@ mod tests {
     }
 
     #[test]
+    fn the_seeded_incarnam_catalog_wins_the_172_fight_with_the_test_class_spell() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // the spec's test class is 8 (spec 31 §2): a breed-8 character, not the breed-2 stand-in of the other tests, so
+        // the class path is shown to be driven by the character's breed and its own starting spell
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        // the class monster of quest 172 (973) carries a real 9 life the class spell has to take down in three casts,
+        // instead of a state override (spec 31 §3, §11). Its AI is the blank one (0), so it does nothing on its turn
+        let table =
+            crate::monsters::Table::parse("973:1:7001:100:a1120a:-1:501c1c:0\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
+                .unwrap()
+                .with_sheets("973:1:3:9:6:3:10:0,0,0,0,0,0,0:\n")
+                .unwrap()
+                .with_rewards("973:1:200:50:70\n")
+                .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        // the low-level starting spell of breed 8 (the test class), read from a populated table: 3 AP, range 1 to 6,
+        // 3 of neutral damage — not the empty-table fallback of 10 — so the 9-life monster needs three casts (spec 43)
+        realm.spells.table = crate::spells::SpellTable::parse("15:1:3:1:6:0:100,3,3\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:15:1:1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+
+        let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
+        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(172));
+
+        // start the fight and take a place in it
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        // the monster is next to the character; each class cast takes 3 of its real 9 life, so two casts leave it alive
+        let monster_cell = grid.neighbor(mine, 1, true);
+        let monster_life = |realm: &Realm, fight: FightId| {
+            realm
+                .fights
+                .get(fight)
+                .expect("the fight goes on")
+                .fighters
+                .iter()
+                .find(|f| f.template == Some(973))
+                .map(|f| f.life)
+                .expect("the monster")
+        };
+        let fight_id = warrior.fight.expect("the fight goes on");
+        {
+            let fight = realm.fights.get_mut(fight_id).expect("the fight goes on");
+            let target = fight.fighters.iter_mut().find(|f| f.template == Some(973)).expect("the monster");
+            target.cell = monster_cell;
+        }
+        let first = realm.handle(&mut warrior, &format!("GA30015;{monster_cell}")).messages;
+        assert!(
+            !first.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the 3-damage class spell leaves the 9-life monster alive: {first:?}"
+        );
+        assert_eq!(monster_life(&realm, fight_id), 6, "the class spell took 3 of the monster's 9 life: {first:?}");
+
+        // the turn passes (the blank-AI monster does nothing) and comes back with its AP restored
+        let passed = realm.handle(&mut warrior, "Gt").messages;
+        assert!(
+            passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == 1)),
+            "the turn comes back to the character: {passed:?}"
+        );
+
+        let second = realm.handle(&mut warrior, &format!("GA30015;{monster_cell}")).messages;
+        assert!(
+            !second.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the second class spell still leaves the monster alive: {second:?}"
+        );
+        assert_eq!(monster_life(&realm, fight_id), 3, "two casts took 6 of the monster's 9 life: {second:?}");
+
+        let passed = realm.handle(&mut warrior, "Gt").messages;
+        assert!(
+            passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == 1)),
+            "the turn comes back again: {passed:?}"
+        );
+
+        // the third class cast takes the last 3 life: the fight ends (GE) with no override of the monster's life
+        let won = realm.handle(&mut warrior, &format!("GA30015;{monster_cell}")).messages;
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the third class spell wins the fight: {won:?}"
+        );
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "defeating 973 alone marks the objective: {won:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert!(warrior.fight.is_none(), "the fight is over");
+
+        // talking to 843 completes the quest and pays the 105 XP
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let xp_before = realm.characters.named("Warrior").expect("Warrior").xp.unwrap_or(0);
+        let paid = realm.handle(&mut warrior, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("172".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("105".into()) }).is_some(), "{paid:?}");
+        let hero = realm.characters.named("Warrior").expect("Warrior");
+        assert_eq!(hero.xp, Some(xp_before + 105), "the 105 XP of the reward is added");
+    }
+
+    #[test]
     fn the_seeded_incarnam_catalog_wins_the_172_fight_against_a_monster_that_fights_back() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
@@ -2859,5 +2979,288 @@ mod tests {
         );
         assert_eq!(realm.place_of(eden_id.0), Some((room, from)), "the newborn stands in the first room");
         assert!(realm.inventories.of("Eden").is_empty(), "the key is spent");
+    }
+
+    #[test]
+    fn a_newborn_character_chains_the_first_three_incarnam_quests() {
+        let (mut realm, grid, from) = walking();
+        let here = realm.start.0;
+        let other = 10307;
+        // a cell to leave by and a walkable pair on the far map, so the newborn discovers 10307 on foot (quest 173)
+        let (_, away, _) = neighbours(&grid, from).into_iter().find(|n| n.2).expect("a cell to leave by");
+        let (land, hop) = landing(&grid, away);
+        let mut index = MapIndex::with(&[(here, "synthetic", "ab"), (other, "other", "cd")]);
+        index.set_grid(here, grid.clone());
+        index.set_grid(other, grid.clone());
+        let exits = crate::maps::parse_exits(&format!(
+            "{here}:{away}>{other}:{land}\n{other}:{hop}>{here}:{land}\n{here}:{hop}>{other}:{land}\n"
+        ))
+        .unwrap();
+        realm.maps = index.with_exits(exits).unwrap();
+        // one fixed group with model 973, the class monster of quest 172, carrying a real low life of 4 the class
+        // spell takes down in one cast, instead of a state override; its AI is blank (0), so the newborn is not hit
+        let table = crate::monsters::Table::parse(
+            "973:1:7001:100:a1120a:-1:501c1c:0\n",
+            &format!("{here}:0:0:0:0::-1@973,1\n"),
+        )
+        .unwrap()
+        .with_sheets("973:1:3:4:6:3:10:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_rewards("973:1:200:50:70\n")
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(here, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        // the low-level starting spell of breed 2: 3 AP, range 1 to 6, 4 of neutral damage (spec 43)
+        realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
+        // the class dialogue of 172 (NPC 843), the delivery dialogue of 173 (NPC 846) and the accept dialogue of 174
+        // (NPC 847) (spec 31 §3, §11, §13, §14)
+        realm.dialogs = Dialogs::parse(
+            "N843:3540\nQ3540::9101\nR9101:M172\nN846:3567\nQ3567::9103;9104\nR9103:M173\nR9104:A173\n\
+             N847:3573\nQ3573::9105\nR9105:M174\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("384:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+
+        // a brand-new character is created and born on the Incarnam start map
+        let mut eden = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut eden, &format!("AT{ticket}"));
+        let created = realm.handle(&mut eden, &create_line("Eden", 2)).messages;
+        let [ServerMessage::CreationAccepted, _list] = &created[..] else { panic!("{created:?}") };
+        let eden_id = realm.characters.named("Eden").expect("Eden").id;
+        realm.handle(&mut eden, &format!("AS{}", eden_id.0));
+        realm.handle(&mut eden, "GC1");
+        let born = realm.handle(&mut eden, "GI").messages;
+        assert!(
+            born.iter().any(|m| matches!(m, ServerMessage::MapComplete)),
+            "the newborn enters the Incarnam map: {born:?}"
+        );
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(eden_id.0 as u64, tx);
+
+        // quest 172: the accept answer of the class dialogue starts it on its first step
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{here}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3540|9101").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
+        );
+        // clear the map for the walk to the group, win the fight alone with one real class cast, no life override
+        realm.npcs = crate::npcs::Npcs::default();
+        realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut eden, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
+        realm.handle(&mut eden, &format!("Gp{mine}"));
+        realm.handle(&mut eden, "GR1");
+        let monster_cell = grid.neighbor(mine, 1, true);
+        {
+            let fight = realm.fights.get_mut(eden.fight.expect("the fight goes on")).expect("the fight goes on");
+            let target = fight.fighters.iter_mut().find(|f| f.template == Some(973)).expect("the monster");
+            target.cell = monster_cell;
+        }
+        let won = realm.handle(&mut eden, &format!("GA3007;{monster_cell}")).messages;
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the class spell wins the 172 fight: {won:?}"
+        );
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "defeating 973 alone marks the objective: {won:?}"
+        );
+        assert!(eden.fight.is_none(), "the fight is over");
+
+        // talking to 843 completes 172 and pays the 105 XP: the newborn reaches level 2
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{here}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let xp_172 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        assert!(
+            paid.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "056")),
+            "completing 172 sends Im056: {paid:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0");
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_172 + 105), "the newborn's 105 XP of the reward is added");
+        assert!(hero.level >= 2, "the newborn reaches level 2: {}", hero.level);
+        realm.handle(&mut eden, "DV");
+
+        // quest 173: the accept answer of NPC 846 starts it on the same map, after 172 is finished
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{here}:250:2:846:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3567|9103").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("173".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;0;;0;0");
+
+        // talking again with 846 takes the three items, marks the objective and pays 120 XP + 150 kamas
+        realm.inventories.give("Eden", 384, 3, "");
+        let xp_173 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let kamas_173 = realm.characters.named("Eden").expect("Eden").kamas;
+        let delivered = realm.handle(&mut eden, "DC-1").messages;
+        assert!(
+            delivered.contains(&ServerMessage::Info { code: "022".into(), params: Some("3~384".into()) }),
+            "{delivered:?}"
+        );
+        assert!(
+            delivered.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "08")),
+            "{delivered:?}"
+        );
+        assert!(
+            delivered.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "045")),
+            "{delivered:?}"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!((hero.xp, hero.kamas), (Some(xp_173 + 120), kamas_173 + 150), "120 XP + 150 kamas");
+
+        // the other answer moves the finished step to the next one (discover 10307)
+        assert_eq!(realm.handle(&mut eden, "DR3567|9104").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS173")), "QS173;0;0|1730|1732,0|173|");
+
+        // arriving on 10307 on foot marks the discover objective, finishes 173 and pays the last 25 XP. The newborn
+        // is not on its first cell after the 172 fight, so the walk starts from where it actually stands.
+        let xp_173b = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let (map_now, cell_now) = realm.place_of(eden_id.0).expect("the newborn stands on the map");
+        assert_eq!(map_now, here, "the newborn is still on the Incarnam map");
+        let arrived = finish_walk(&mut realm, &mut eden, &grid, cell_now, away);
+        assert_eq!(
+            arrived.messages[0],
+            ServerMessage::MapData { map: MapId(other), data: MapDate("other".into()), key: MapKey("cd".into()) },
+            "{arrived:?}"
+        );
+        assert!(
+            arrived.messages.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "056")),
+            "finishing 173 sends Im056: {arrived:?}"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0");
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_173b + 25), "the last 25 XP of 173 is added");
+        assert!(hero.level >= 2, "the newborn has climbed the first two quests: {}", hero.level);
+
+        // quest 174: with 173 finished, the newborn reaches the third link of the chain — the accept answer of NPC 847
+        // (which stands on 10307, where 173 ended) starts 174 on its first step (spec 31 §3, §14; spec 41 §26)
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{other}:250:2:847:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3573|9105").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("174".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573");
+
+        // finish the third quest: the newborn stands on 10307, where 174 was accepted. A fixed group of its four
+        // monsters stands on a walkable cell there, each with a real low life of 4 the class spell takes down in one
+        // cast (no life override); their AI is blank (0), so the newborn is not hit back (spec 31 §3, §14)
+        realm.npcs = crate::npcs::Npcs::default();
+        realm.items = ItemTable::parse("384:10:1:1:0::\n8536:10:1:1:0::\n").unwrap();
+        let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let group_cell =
+            cells.into_iter().find(|c| *c != land && !adjacent(*c, land)).expect("a walkable cell for the group");
+        let table = crate::monsters::Table::parse(
+            "976:1:7001:100:a1120a:-1:501c1c:0\n974:1:7002:120:ffffff:-1:-1:0\n971:1:7003:120:ffffff:-1:-1:0\n980:1:7004:120:ffffff:-1:-1:0\n",
+            &format!("{other}:0:0:0:0::{group_cell}@976,1|974,1|971,1|980,1\n"),
+        )
+        .unwrap()
+        .with_sheets(
+            "976:1:3:4:6:3:10:0,0,0,0,0,0,0:\n974:1:4:4:6:3:5:0,0,0,0,0,0,0:\n971:1:4:4:6:3:5:0,0,0,0,0,0,0:\n980:1:4:4:6:3:5:0,0,0,0,0,0,0:\n",
+        )
+        .unwrap()
+        .with_rewards("976:1:200:50:70\n974:1:300:10:10\n971:1:300:10:10\n980:1:300:10:10\n")
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+
+        // walk from where the newborn actually stands to the group, start the fight and take a place in it
+        let (_, cell_now) = realm.place_of(eden_id.0).expect("the newborn stands on the map");
+        let walked = realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, cell_now, group_cell)));
+        let action = walked
+            .messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Movement { action, .. } => Some(*action),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the walk is accepted: {walked:?} (from {cell_now}, group {group_cell})"));
+        let fought = realm.handle(&mut eden, &format!("GKK{action}")).messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group_cell).expect("a cell of the team");
+        realm.handle(&mut eden, &format!("Gp{mine}"));
+        realm.handle(&mut eden, "GR1");
+
+        // the four monsters stand on four cells within the class spell's reach, nearest first
+        let near = |n: usize| -> Vec<i32> {
+            let mut cells: Vec<i32> = (0..grid.count() as i32)
+                .filter(|c| *c != mine && grid.walkable(*c, false) && grid.distance(mine, *c) <= 6)
+                .collect();
+            cells.sort_by_key(|c| grid.distance(mine, *c));
+            cells.truncate(n);
+            cells
+        };
+        let spots = near(4);
+        assert_eq!(spots.len(), 4, "four cells in reach: {spots:?}");
+        {
+            let fight = realm.fights.get_mut(eden.fight.expect("the fight goes on")).expect("the fight goes on");
+            for (fighter, spot) in fight.fighters.iter_mut().filter(|f| f.team == 1).zip(spots.iter()) {
+                fighter.cell = *spot;
+            }
+        }
+
+        // turn 1: two class casts (6 AP / 3 AP each) take two monsters down; the turn passes and the blank-AI
+        // monsters do nothing before the turn comes back to the newborn
+        realm.handle(&mut eden, &format!("GA3007;{}", spots[0]));
+        let first = realm.handle(&mut eden, &format!("GA3007;{}", spots[1])).messages;
+        assert!(
+            !first.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "two monsters are still up: {first:?}"
+        );
+        let passed = realm.handle(&mut eden, "Gt").messages;
+        assert!(
+            passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == eden_id.0)),
+            "the turn comes back to the newborn: {passed:?}"
+        );
+
+        // turn 2: two more class casts finish the last two monsters and the fight ends (GE) with no life override
+        realm.handle(&mut eden, &format!("GA3007;{}", spots[2]));
+        let won = realm.handle(&mut eden, &format!("GA3007;{}", spots[3])).messages;
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the class spells win the 174 fight: {won:?}"
+        );
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("174".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("174".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("370".into()) }).is_some(), "{won:?}");
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))),
+            "the reward item enters the bag: {won:?}"
+        );
+        assert!(eden.fight.is_none(), "the fight is over");
+
+        // the newborn has finished the first three quests, reached level 3 and holds the reward item
+        assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert!(hero.xp >= Some(620), "the newborn's XP is at least the sum of the three quest rewards: {:?}", hero.xp);
+        assert!(hero.level >= 3, "the newborn reaches level 3: {}", hero.level);
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert_eq!(bag, vec![(8536, 1)], "the reward item 8536 is in the bag");
     }
 }
