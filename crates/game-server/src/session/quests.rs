@@ -1545,6 +1545,467 @@ mod tests {
     }
 
     #[test]
+    fn the_test_class_walks_the_fight_grid_to_the_974_and_marks_174() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // grade 1 of 974, the second monster of quest 174, and the level-1 spell of breed 8, as the tables write them
+        // (spec 31 §3, §14; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0.
+        // Map 10288 lists 974,1 among the candidates and does not fix the cell. The character walks the fight grid.
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse("974:1:1572:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@974,1\n"))
+            .unwrap()
+            .with_sheets("974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n")
+            .unwrap()
+            .with_rewards("974:1:80:50:70\n")
+            .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.spells.table =
+            crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n325:1:3:1:1:1:97,1,5\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+
+        let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = warrior.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(974))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        assert_eq!(foe.1, 10, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (3, 5, 0), "3 AP, 5 MP, and no AI field on the monster line");
+        assert_eq!(foe.5, vec![(325, 1)], "the spell of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(974)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut walked = false;
+        for _ in 0..80 {
+            if warrior.fight.is_none() {
+                break;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut warrior, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
+                if warrior.fight.is_none() {
+                    assert!(
+                        cast.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+                        "the last cast ends the fight: {cast:?}"
+                    );
+                    break;
+                }
+                let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
+                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+            }
+            if warrior.fight.is_some() {
+                realm.handle(&mut warrior, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(warrior.fight.is_none(), "the fight is over");
+        assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
+
+        let marked = realm.handle(&mut warrior, "QS174");
+        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,1;1743,0;1744,0|||3573");
+    }
+
+    #[test]
+    fn the_test_class_walks_the_fight_grid_to_the_971_and_marks_174() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // grade 1 of 971, the third monster of quest 174, and the level-1 spell of breed 8, as the tables write them
+        // (spec 31 §3, §14; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0.
+        // Map 10277 lists 971,1 among the candidates and does not fix the cell. The character walks the fight grid.
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse("971:1:1566:100:-1:-1:-1:3\n", &format!("{map}:0:0:0:0::-1@971,1\n"))
+            .unwrap()
+            .with_sheets("971:1:3:20:5:3:10:0,0,0,0,0,1,1:247@1\n")
+            .unwrap()
+            .with_rewards("971:1:100:50:70\n")
+            .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.spells.table =
+            crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n247:1:3:1:1:1:97,1,4\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+
+        let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = warrior.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(971))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        assert_eq!(foe.1, 20, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (5, 3, 0), "5 AP, 3 MP, and no AI field on the monster line");
+        assert_eq!(foe.5, vec![(247, 1)], "the spell of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(971)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut walked = false;
+        for _ in 0..80 {
+            if warrior.fight.is_none() {
+                break;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut warrior, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
+                if warrior.fight.is_none() {
+                    assert!(
+                        cast.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+                        "the last cast ends the fight: {cast:?}"
+                    );
+                    break;
+                }
+                let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
+                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+            }
+            if warrior.fight.is_some() {
+                realm.handle(&mut warrior, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(warrior.fight.is_none(), "the fight is over");
+        assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
+
+        let marked = realm.handle(&mut warrior, "QS174");
+        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,0;1743,1;1744,0|||3573");
+    }
+
+    #[test]
+    fn the_test_class_walks_the_fight_grid_to_the_980_and_marks_174() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // grade 1 of 980, the fourth monster of quest 174, and the level-1 spell of breed 8, as the tables write them
+        // (spec 31 §3, §14; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0.
+        // Map 10303 lists 980,1 among the candidates and does not fix the cell. The character walks the fight grid.
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse("980:1:1561:100:-1:-1:-1:4\n", &format!("{map}:0:0:0:0::-1@980,1\n"))
+            .unwrap()
+            .with_sheets("980:1:4:10:4:3:10:5,-10,5,-10,5,0,0:220@1,219@1\n")
+            .unwrap()
+            .with_rewards("980:1:150:50:70\n")
+            .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n220:1:4:1:1:1:100,2,5|101,1,-1|127,1,-1\n219:1:4:1:3:1:97,3,-1\n",
+        )
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+
+        let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = warrior.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(980))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        assert_eq!(foe.1, 10, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (4, 3, 0), "4 AP, 3 MP, and no AI field on the monster line");
+        assert_eq!(foe.5, vec![(220, 1), (219, 1)], "the spells of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(980)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut walked = false;
+        for _ in 0..80 {
+            if warrior.fight.is_none() {
+                break;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut warrior, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
+                if warrior.fight.is_none() {
+                    assert!(
+                        cast.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+                        "the last cast ends the fight: {cast:?}"
+                    );
+                    break;
+                }
+                let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
+                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+            }
+            if warrior.fight.is_some() {
+                realm.handle(&mut warrior, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(warrior.fight.is_none(), "the fight is over");
+        assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
+
+        let marked = realm.handle(&mut warrior, "QS174");
+        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,1|||3573");
+    }
+
+    #[test]
+    fn the_test_class_walks_the_fight_grid_to_the_999_and_marks_188() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // grade 1 of 999, the monster of quest 188, and the level-1 spell of breed 8, as the tables write them
+        // (spec 31 §3, §18; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0.
+        // The sheet has 10 life, 0 AP, 0 MP and no spells. Map 10327 is not in grupos-mapas.txt. The character walks.
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse("999:1:1219:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@999,1\n"))
+            .unwrap()
+            .with_sheets("999:1:1:10:0:0:0:0,0,0,0,0,0,0:\n")
+            .unwrap()
+            .with_rewards("999:1:0:0:0\n")
+            .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.spells.table = crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+
+        let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
+        assert_eq!(realm.quest_books.begin(warrior_id, 188), Some(188));
+
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = warrior.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(999))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        assert_eq!(foe.1, 10, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (0, 0, 0), "0 AP, 0 MP, and no AI field on the monster line");
+        assert!(foe.5.is_empty(), "the grade lists no spells");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(999)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut walked = false;
+        for _ in 0..80 {
+            if warrior.fight.is_none() {
+                break;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut warrior, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
+                if warrior.fight.is_none() {
+                    assert!(
+                        cast.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+                        "the last cast ends the fight: {cast:?}"
+                    );
+                    break;
+                }
+                let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
+                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+            }
+            if warrior.fight.is_some() {
+                realm.handle(&mut warrior, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(warrior.fight.is_none(), "the fight is over");
+        assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
+
+        let marked = realm.handle(&mut warrior, "QS188");
+        assert_eq!(wrote(&marked), "QS188;0;0|188|1881,1;188,0|||3771");
+    }
+
+    #[test]
     fn the_seeded_incarnam_catalog_wins_the_172_fight_against_a_monster_that_fights_back() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
