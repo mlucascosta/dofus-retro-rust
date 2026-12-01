@@ -64,6 +64,12 @@ sala e é levado à segunda, vence a sala do chefe e chega ao tesouro —, encad
 em sala desta seção. As duas lutas de sala são vencidas com feitiços reais (dois lançamentos do feitiço de nível
 baixo, 3 PA cada, derrubam os dois monstros da sala), sem reescrever a vida dos monstros.
 
+**No servidor em Rust (01/12):** um teste de sessão joga a primeira masmorra do guardião ao tesouro contra um monstro
+de IA real (ia 1) que toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do
+monstro e o derruba com o feitiço de classe (dois lançamentos de 3 PA tiram 4 e depois 2 da vida real de 6), sem
+reescrever a vida do monstro, e a vitória o leva à sala do tesouro (teste
+`the_first_dungeon_is_played_to_the_treasure_against_a_monster_that_fights_back`).
+
 ## 4. Perder, morrer e sair
 
 O jogo não tem regra própria de masmorra para isso: vale a regra comum de luta (spec 41 §22 e §23). Quem perde perde

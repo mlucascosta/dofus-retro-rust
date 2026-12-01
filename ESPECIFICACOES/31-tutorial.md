@@ -43,6 +43,8 @@ A luta da 172 também é provada contra um monstro que joga de verdade: num test
 
 A luta da 188 também é provada contra um monstro que joga de verdade: num teste de sessão o 999 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §18; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_188_fight_against_a_monster_that_fights_back`).
 
+A luta de grupo da 174 também é provada contra monstros que jogam de verdade: num teste de sessão os quatro (976, 974, 971 e 980) têm IA real (ia 1) e tomam o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive aos turnos dos monstros e derruba um por turno com o feitiço de classe, sem reescrever a vida dos monstros (spec 31 §3, §14; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_174_fight_against_monsters_that_fight_back`).
+
 ## 4. Protocolo usado em cada passo
 
 - Criar personagem: `AA` (já no cliente). Entrar: `AS`, `GC1`.
