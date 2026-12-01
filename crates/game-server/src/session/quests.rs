@@ -2982,7 +2982,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newborn_character_chains_the_first_seven_incarnam_quests() {
+    fn a_newborn_character_chains_the_first_eleven_incarnam_quests() {
         let (mut realm, grid, from) = walking();
         let here = realm.start.0;
         let other = 10307;
@@ -3479,5 +3479,250 @@ mod tests {
         let hero = realm.characters.named("Eden").expect("Eden");
         assert_eq!(hero.xp, Some(xp_182 + 150), "the 150 XP of the 182 reward is added");
         assert!(hero.level >= 3, "the newborn has climbed the first seven quests: {}", hero.level);
+
+        // quest 183: with 182 finished, the newborn reaches the eighth link — 183 requires nothing and is
+        // accepted at 868 (question 3706, answer 3248), where the newborn stands on 10307; talking to 868
+        // again marks the talk objective, finishes 183 and pays 20 XP (spec 31 §3, §18; spec 41 §26)
+        realm.dialogs = Dialogs::parse("N868:3706\nQ3706::3248\nR3248:M183\n").unwrap();
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3706|3248").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS183")), "QS183;0;0|183|1831,0|||3706");
+
+        // talking to 868 again marks the talk objective, finishes 183 and pays 20 XP
+        let xp_183 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("20".into()) }).is_some(), "{paid:?}");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_183 + 20), "the 20 XP of the 183 reward is added");
+        assert!(hero.level >= 3, "the newborn has climbed the first eight quests: {}", hero.level);
+
+        // quest 184: with 183 finished, the newborn reaches the ninth link — 184 requires nothing and is
+        // accepted at 869 (question 3710, answer 3250), where the newborn stands on 10307; talking to 869
+        // again with 6 of 289 and 6 of 421 in the bag takes both, marks both objectives, finishes 184 and
+        // pays 250 XP + 2 of 6897 + 1 of 8537 (spec 31 §3, §19; spec 41 §26)
+        realm.handle(&mut eden, "DV");
+        realm.items = ItemTable::parse(
+            "384:10:1:1:0::\n8536:10:1:1:0::\n8535:10:1:1:0::\n8528:10:1:1:0::\n8529:10:1:1:0::\n\
+             289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n",
+        )
+        .unwrap();
+        realm.dialogs = Dialogs::parse("N869:3710\nQ3710::3250\nR3250:M184\n").unwrap();
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:869:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3710|3250").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
+
+        // talking to 869 again with both items in the bag takes the six of each, marks both objectives,
+        // finishes 184 and pays 250 XP + 2 of 6897 + 1 of 8537
+        realm.inventories.give("Eden", 289, 6, "");
+        realm.inventories.give("Eden", 421, 6, "");
+        let xp_184 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~289".into()) }), "{paid:?}");
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("6~421".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("184".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("250".into()) }).is_some(), "{paid:?}");
+        assert!(
+            paid.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))),
+            "the reward items enter the bag: {paid:?}"
+        );
+        realm.handle(&mut eden, "DV");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_184 + 250), "the 250 XP of the 184 reward is added");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert!(
+            bag.contains(&(6897, 2)) && bag.contains(&(8537, 1)),
+            "the reward items 6897 and 8537 are in the bag: {bag:?}"
+        );
+        assert!(!bag.contains(&(289, 6)) && !bag.contains(&(421, 6)), "the delivered items are taken: {bag:?}");
+        assert!(hero.level >= 3, "the newborn has climbed the first nine quests: {}", hero.level);
+
+        // quest 185: with 184 finished, the newborn reaches the tenth link — 185 requires nothing and is
+        // accepted at 870 (question 3718, answer 3258), where the newborn stands on 10307; talking to 870
+        // again with 4 of 311 in the bag takes them, marks the objective, finishes 185 and pays 75 XP +
+        // 25 kamas (spec 31 §3, §19; spec 41 §26)
+        realm.handle(&mut eden, "DV");
+        realm.items = ItemTable::parse(
+            "384:10:1:1:0::\n8536:10:1:1:0::\n8535:10:1:1:0::\n8528:10:1:1:0::\n8529:10:1:1:0::\n\
+             289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n311:10:1:1:0::\n",
+        )
+        .unwrap();
+        realm.dialogs = Dialogs::parse("N870:3718\nQ3718::3258\nR3258:M185\n").unwrap();
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:870:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3718|3258").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("185".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS185")), "QS185;0;0|185|1851,0|||3718");
+
+        // talking to 870 again with four items in the bag takes them, marks the objective, finishes 185
+        // and pays 75 XP + 25 kamas
+        realm.inventories.give("Eden", 311, 4, "");
+        let xp_185 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let kamas_185 = realm.characters.named("Eden").expect("Eden").kamas;
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("4~311".into()) }), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("185".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("185".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        realm.handle(&mut eden, "DV");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert!(!bag.contains(&(311, 4)), "the delivered items are taken: {bag:?}");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(
+            (hero.xp, hero.kamas),
+            (Some(xp_185 + 75), kamas_185 + 25),
+            "the 75 XP and 25 kamas of the 185 reward are added"
+        );
+        assert!(hero.level >= 3, "the newborn has climbed the first ten quests: {}", hero.level);
+
+        // quest 188: with 185 finished, the newborn reaches the eleventh and last link — 188 requires nothing
+        // and is accepted at 876 (question 3771, answer 9110), where the newborn stands on 10307; it then wins a
+        // fight alone against model 999 with one real class cast (no life override) and talks to 876 again,
+        // finishing 188 and paying the last 25 XP (spec 31 §3, §18; spec 41 §26)
+        realm.handle(&mut eden, "DV");
+        realm.items = ItemTable::parse(
+            "384:10:1:1:0::\n8536:10:1:1:0::\n8535:10:1:1:0::\n8528:10:1:1:0::\n8529:10:1:1:0::\n\
+             289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n311:10:1:1:0::\n",
+        )
+        .unwrap();
+        realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9110\nR9110:M188\n").unwrap();
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3771|9110").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("188".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;0;;0;0"
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|188|1881,0;188,0|||3771");
+
+        // clear the map and place a fixed group with model 999 on a walkable cell, carrying a real low life of 4 the
+        // class spell takes down in one cast (no life override); its AI is blank (0), so the newborn is not hit back
+        realm.npcs = crate::npcs::Npcs::default();
+        let (map_now, cell_now) = realm.place_of(eden_id.0).expect("the newborn stands on the map");
+        assert_eq!(map_now, other, "the newborn is on 10307 before the 188 fight");
+        // the 174 win left group 0 of this map gone; bring the gone groups back so a fresh one shows (spec 41 §25)
+        realm.presence.respawn_due(u64::MAX);
+        // a fixed group keeps its explicit cell across generations, so the newborn walks to a chosen free cell
+        let cells: Vec<i32> = (0..grid.count() as i32)
+            .filter(|c| grid.walkable(*c, false) && realm.maps.exit(other, *c).is_none())
+            .collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let group_cell = cells
+            .into_iter()
+            .find(|c| *c != cell_now && !adjacent(*c, cell_now))
+            .expect("a walkable cell for the 999 group");
+        let table = crate::monsters::Table::parse(
+            "999:1:7001:100:a1120a:-1:501c1c:0\n",
+            &format!("{other}:0:0:0:0::{group_cell}@999,1\n"),
+        )
+        .unwrap()
+        .with_sheets("999:1:3:4:6:3:10:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_rewards("999:1:200:50:70\n")
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+
+        // walk from where the newborn actually stands to the group, start the fight and take a place in it
+        let walked = realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, cell_now, group_cell)));
+        let action = walked
+            .messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Movement { action, .. } => Some(*action),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the walk is accepted: {walked:?} (from {cell_now}, group {group_cell})"));
+        let fought = realm.handle(&mut eden, &format!("GKK{action}")).messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                panic!("the cells of the team: {fought:?}, walked {walked:?}, from {cell_now}, group {group_cell}")
+            });
+        let mine = join_places(&places).into_iter().find(|cell| *cell != group_cell).expect("a cell of the team");
+        realm.handle(&mut eden, &format!("Gp{mine}"));
+        realm.handle(&mut eden, "GR1");
+
+        // the monster is next to the newborn and the class spell takes its real 4 life down in one cast: the fight
+        // ends (GE) with no override of the monster's life, and defeating 999 alone marks the objective
+        let monster_cell = grid.neighbor(mine, 1, true);
+        {
+            let fight = realm.fights.get_mut(eden.fight.expect("the fight goes on")).expect("the fight goes on");
+            let target = fight.fighters.iter_mut().find(|f| f.template == Some(999)).expect("the monster");
+            target.cell = monster_cell;
+        }
+        let won = realm.handle(&mut eden, &format!("GA3007;{monster_cell}")).messages;
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the class spell wins the 188 fight: {won:?}"
+        );
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "defeating 999 alone marks the objective: {won:?}"
+        );
+        assert!(eden.fight.is_none(), "the fight is over");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+
+        // talking to 876 again completes 188 and pays the last 25 XP: the newborn has finished the whole chain
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let xp_188 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        assert_eq!(
+            wrote(&realm.handle(&mut eden, "QL")),
+            "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;1;;0;0"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.xp, Some(xp_188 + 25), "the 25 XP of the 188 reward is added");
+        assert!(hero.level >= 3, "the newborn has climbed all eleven quests: {}", hero.level);
     }
 }

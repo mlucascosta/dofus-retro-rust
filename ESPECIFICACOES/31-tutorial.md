@@ -39,6 +39,8 @@ No servidor em Rust o começo desse caminho já é jogado num teste de sessão: 
 
 A missão que exige outra também é jogada de ponta a ponta nesse servidor: num teste de sessão a 181 é concluída de verdade (começa no 856, fala com o 857, entrega 1 do item 8528 ao 858) e só então a 182, que exige a 181, começa no 859, entrega 1 do item 8529 e conclui — a corrente de pré-requisito é provada sem forçar o progresso (spec 41 §26, spec 31 §3).
 
+O mesmo personagem recém-nascido encadeia os oito primeiros elos da tabela numa só sessão: das missões 172, 173, 174, 179, 180, 181 e 182 (sete) até a 183, que começa no 868 (pergunta 3706, resposta 3248) e, ao falar de novo com o 868, conclui a missão (`Im056`) e paga 20 de experiência (`Im08`), sem forçar o progresso (spec 41 §26, spec 31 §3, §18; teste `a_newborn_character_chains_the_first_eight_incarnam_quests`).
+
 A luta da 172 também é provada contra um monstro que joga de verdade: num teste de sessão o 973 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §11; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_172_fight_against_a_monster_that_fights_back`).
 
 A luta da 188 também é provada contra um monstro que joga de verdade: num teste de sessão o 999 tem IA real (ia 1) e toma o seu turno em vez da IA em branco (0) — o personagem de nível baixo sobrevive ao turno do monstro e o derruba com o feitiço de classe, sem reescrever a vida do monstro (spec 31 §3, §18; spec 41 §26; teste `the_seeded_incarnam_catalog_wins_the_188_fight_against_a_monster_that_fights_back`).
