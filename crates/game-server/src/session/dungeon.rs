@@ -255,16 +255,15 @@ mod room_tests {
         assert_eq!(realm.place_of(id.0), Some((1002, 77)));
     }
 
-    /// Bow (already in the game) wins a fight against the fixed group on a room map: he walks to it, starts the
-    /// fight, places, and kills the monster of `model`. Returns the messages of the blow that ends the fight, which
-    /// carry the move to the next room when the map is a room (spec 50 §3).
+    /// Bow (already in the game) wins a fight against the fixed group on a room map with real spells: he walks to it,
+    /// starts the fight, places, and brings both monsters down with the low-level spell. Returns the messages of the
+    /// blow that ends the fight, which carry the move to the next room when the map is a room (spec 50 §3).
     fn win_room_fight(
         realm: &mut Realm,
         s: &mut Session,
         grid: &retro_game::grid::Grid,
         from: i32,
         group: i32,
-        model: u32,
     ) -> Vec<ServerMessage> {
         let walked = realm.handle(s, &format!("GA001{}", walk_to(grid, from, group)));
         let action = walked
@@ -288,15 +287,23 @@ mod room_tests {
         let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
         realm.handle(s, &format!("Gp{mine}"));
         realm.handle(s, "GR1");
-        let monster_cell = grid.neighbor(mine, 1, true);
-        let fight = realm.fights.get_mut(s.fight.expect("the fight goes on")).expect("the fight goes on");
-        for fighter in fight.fighters.iter_mut().filter(|f| f.team == 1) {
-            fighter.life = 0;
+        // the two monsters of the room stand on two cells within the low-level spell's reach, each with a real low life
+        // the spell takes down in one cast (the empty table's fallback does SPELL_DAMAGE at 3 AP, spec 50 §3)
+        let mut spots: Vec<i32> = (0..grid.count() as i32)
+            .filter(|c| *c != mine && grid.walkable(*c, false) && grid.distance(mine, *c) <= 6)
+            .collect();
+        spots.sort_by_key(|c| grid.distance(mine, *c));
+        spots.truncate(2);
+        assert_eq!(spots.len(), 2, "two cells in reach: {spots:?}");
+        {
+            let fight = realm.fights.get_mut(s.fight.expect("the fight goes on")).expect("the fight goes on");
+            for (fighter, spot) in fight.fighters.iter_mut().filter(|f| f.team == 1).zip(spots.iter()) {
+                fighter.cell = *spot;
+            }
         }
-        let target = fight.fighters.iter_mut().find(|f| f.template == Some(model)).expect("the monster");
-        target.cell = monster_cell;
-        target.life = 10;
-        realm.handle(s, &format!("GA3007;{monster_cell}")).messages
+        // two real casts (3 AP each) take both monsters down and the fight ends, moving to the next room
+        realm.handle(s, &format!("GA3007;{}", spots[0]));
+        realm.handle(s, &format!("GA3007;{}", spots[1])).messages
     }
 
     #[test]
@@ -335,7 +342,7 @@ mod room_tests {
             &format!("{room1}:0:0:0:0::{group1}@9001,1|9002,1\n{room2}:0:0:0:0::{group2}@9001,1|9002,1\n"),
         )
         .unwrap()
-        .with_sheets("9001:1:3:50:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .with_sheets("9001:1:3:5:6:3:10:0,0,0,0,0,0,0:\n9002:1:4:5:6:3:5:0,0,0,0,0,0,0:\n")
         .unwrap()
         .with_rewards("9001:1:200:50:70\n9002:1:300:10:10\n")
         .unwrap();
@@ -368,13 +375,13 @@ mod room_tests {
         realm.handle(&mut bow, "GI");
 
         // winning the first room's fight takes the character to the second room
-        let won1 = win_room_fight(&mut realm, &mut bow, &grid, entry1, first, 9001);
+        let won1 = win_room_fight(&mut realm, &mut bow, &grid, entry1, first);
         assert!(won1.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room2)), "{won1:?}");
         assert_eq!(realm.place_of(id.0), Some((room2, entry2)));
         realm.handle(&mut bow, "GI");
 
         // winning the second room's fight (the boss) takes the character to the treasure
-        let won2 = win_room_fight(&mut realm, &mut bow, &grid, entry2, second, 9001);
+        let won2 = win_room_fight(&mut realm, &mut bow, &grid, entry2, second);
         assert!(won2.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)), "{won2:?}");
         assert_eq!(realm.place_of(id.0), Some((treasure, entry2)));
     }

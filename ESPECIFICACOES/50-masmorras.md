@@ -61,7 +61,8 @@ guardião que fala decide qual masmorra vale.
 **No servidor em Rust (30/11):** um teste de sessão (`crates/game-server/src/session/dungeon.rs`) joga a primeira
 masmorra do começo ao fim com dados sintéticos — entra pela resposta da chave do guardião, vence a luta da primeira
 sala e é levado à segunda, vence a sala do chefe e chega ao tesouro —, encadeando a entrada (§2) e a passagem de sala
-em sala desta seção.
+em sala desta seção. As duas lutas de sala são vencidas com feitiços reais (dois lançamentos do feitiço de nível
+baixo, 3 PA cada, derrubam os dois monstros da sala), sem reescrever a vida dos monstros.
 
 ## 4. Perder, morrer e sair
 
