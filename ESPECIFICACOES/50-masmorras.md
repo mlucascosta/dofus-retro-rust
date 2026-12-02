@@ -70,6 +70,16 @@ monstro e o derruba com o feitiço de classe (dois lançamentos de 3 PA tiram 4 
 reescrever a vida do monstro, e a vitória o leva à sala do tesouro (teste
 `the_first_dungeon_is_played_to_the_treasure_against_a_monster_that_fights_back`).
 
+**No servidor em Rust (01/12, de verdade):** um teste de sessão joga a sala da primeira masmorra contra um monstro de
+Incarnam de verdade — o 973 da classe do tutorial (spec 31 §3, §11), com IA real (o nono campo, ia 1, spec 44 §1) e a
+ficha real (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; spec 31 §52). Fontes, grau 1: `monstros.txt`
+`973:1:1571:100:-1:-1:-1:1:1`; `monstros-fichas.txt` `973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1`;
+`feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (o feitiço de nível baixo da classe 8, 4 PA, alcance 1, 1 a 2 de dano
+neutro), `250:1:4:1:2:1:127,1,-1` (drena PA) e `259:1:3:1:1:0:100,1,5` (1 a 5 de dano). O personagem de breed 8
+anda, **na grade da luta**, até a casa em que o 973 foi colocado (a casa do monstro **não** é reescrita, nada de
+`target.cell =`) e o derruba com o 143, sem reescrever a vida; a vitória o leva à sala do tesouro (teste
+`the_first_dungeon_room_is_won_by_walking_to_a_real_monster_that_fights_back`).
+
 ## 4. Perder, morrer e sair
 
 O jogo não tem regra própria de masmorra para isso: vale a regra comum de luta (spec 41 §22 e §23). Quem perde perde

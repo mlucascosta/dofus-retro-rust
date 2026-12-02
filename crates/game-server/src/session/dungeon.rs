@@ -645,4 +645,205 @@ mod room_tests {
         assert_eq!(realm.place_of(id.0), Some((treasure, treasure_entry)), "the character reaches the treasure");
         assert!(bow.fight.is_none(), "the fight is over");
     }
+
+    /// One fight step toward `foe` that the character can pay with `mp`, closer than `from` (spec 41 §4k).
+    fn fight_step(
+        grid: &retro_game::grid::Grid,
+        occupied: &std::collections::HashSet<i32>,
+        from: i32,
+        foe: i32,
+        mp: i64,
+    ) -> Option<MovePath> {
+        if mp <= 0 {
+            return None;
+        }
+        let now = grid.distance(from, foe);
+        let mut best: Option<(i32, usize, Vec<i32>)> = None;
+        for cell in 0..grid.count() as i32 {
+            if cell == from || occupied.contains(&cell) || !grid.walkable(cell, true) {
+                continue;
+            }
+            let dist = grid.distance(cell, foe);
+            if dist >= now {
+                continue;
+            }
+            let options = retro_game::pathfinding::PathOptions {
+                in_fight: true,
+                occupied: occupied.clone(),
+                max_steps: Some(mp as usize),
+            };
+            let Some(cells) = retro_game::pathfinding::find_path(grid, from, cell, &options) else { continue };
+            let steps = cells.len();
+            let take = match &best {
+                None => true,
+                Some((d, s, _)) => dist < *d || (dist == *d && steps < *s),
+            };
+            if take {
+                best = Some((dist, steps, cells));
+            }
+        }
+        let (_, _, cells) = best?;
+        retro_game::pathfinding::compress(grid, from, &cells, true)
+    }
+
+    #[test]
+    fn the_first_dungeon_room_is_won_by_walking_to_a_real_monster_that_fights_back() {
+        const KEY: u32 = 9400;
+        let (mut realm, grid, _from) = walking();
+        let start = realm.start.0;
+        let (room, treasure) = (1002, 1003);
+        // the three maps share the one synthetic grid, so the character walks on each (spec 50 §2, §3)
+        realm.maps =
+            MapIndex::with(&[(start, "synthetic", "ab"), (room, "synthetic", ""), (treasure, "synthetic", "")]);
+        for map in [start, room, treasure] {
+            realm.maps.set_grid(map, grid.clone());
+        }
+        // three distinct, pairwise non-adjacent walkable cells: the keeper's landing, the room's fixed group, the
+        // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
+        let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let mut chosen: Vec<i32> = Vec::new();
+        for cell in cells {
+            if chosen.iter().all(|&p| !adjacent(p, cell)) {
+                chosen.push(cell);
+            }
+            if chosen.len() == 3 {
+                break;
+            }
+        }
+        let (entry, group_cell, treasure_entry) = (chosen[0], chosen[1], chosen[2]);
+        // grade 1 of 973, the class monster of the tutorial (spec 31 §3, §11), with a real AI (the ninth field, ia 1,
+        // spec 44 §1) so it moves and casts on its turn, and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at
+        // level 1 (spec 31 §52). Nothing here is a number chosen in the test.
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse(
+            "973:1:1571:100:-1:-1:-1:1:1\n",
+            &format!("{room}:0:0:0:0::{group_cell}@973,1\n"),
+        )
+        .unwrap()
+        .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
+        .unwrap()
+        .with_rewards("973:1:50:50:70\n")
+        .unwrap();
+        realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
+        let group = realm.monsters.group(room, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
+        // the keeper (standard form) on the start map leads to the room; winning the room's fight leads to the treasure
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
+            "E7004:9301:{KEY}:9311:9312:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+        ))
+        .unwrap();
+        realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
+        // the level-1 spell of breed 8 (the test class, spec 31 §2): 4 AP, range 1, 1 to 2 of neutral damage, and the
+        // monster's own two spells (250 drains AP, 259 does 1 to 5), all as the tables write them (spec 31 §52)
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n",
+        )
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+        let id = realm.characters.named("Warrior").unwrap().id;
+
+        // the key answer takes one key and goes to the room
+        realm.inventories.add("Warrior", KEY, 1, "");
+        realm.handle(&mut warrior, "DC-1");
+        let entered = realm.handle(&mut warrior, "DR9301|9311").messages;
+        assert!(
+            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
+            "{entered:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((room, entry)));
+        realm.handle(&mut warrior, "GI");
+
+        // walk to the room's group and start the fight
+        realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, entry, group)));
+        let fought = realm.handle(&mut warrior, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = warrior.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(973))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        assert_eq!(foe.1, 15, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (4, 2, 1), "4 AP, 2 MP, and the real AI (ia 1)");
+        assert_eq!(foe.5, vec![(250, 1), (259, 1)], "the two spells of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut warrior, &format!("Gp{mine}"));
+        realm.handle(&mut warrior, "GR1");
+
+        // the character walks the fight grid to the monster (its cell is never rewritten) and casts the level-1 spell
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(973)).expect("the monster");
+            let occupied: std::collections::HashSet<i32> =
+                fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let life_before = realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(i64::MAX);
+        let mut walked = false;
+        let mut won: Vec<ServerMessage> = Vec::new();
+        for _ in 0..80 {
+            if warrior.fight.is_none() {
+                break;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut warrior, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = warrior.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                won = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
+                if warrior.fight.is_none() {
+                    break;
+                }
+                let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
+                assert!(now < life, "spell 143 takes life off the sheet's monster: {won:?}");
+            }
+            if warrior.fight.is_some() {
+                realm.handle(&mut warrior, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(warrior.fight.is_none(), "the fight is over");
+        let life_after = realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(i64::MAX);
+        assert!(life_after > 0, "the low-level character survives the monster's turns ({life_before} -> {life_after})");
+        // the win moves the character to the treasure (spec 50 §3)
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)),
+            "the win takes the character to the treasure: {won:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((treasure, treasure_entry)), "the character reaches the treasure");
+    }
 }
