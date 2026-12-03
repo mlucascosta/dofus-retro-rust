@@ -438,6 +438,30 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`). Num teste de sessão um personagem de breed 7 nasce, anda pela
   grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 125, sem
   reescrever a vida (spec 31 §3, §52; teste `the_breed_seven_newborn_walks_to_the_real_973_and_wins_172`).
+- **Classe 9 (Cra), nível 1:** `feiticos-classe.txt` `9:161:1:1`, `9:169:1:2`, `9:164:1:3` (os três feitiços iniciais, posições 1 a 3);
+  `feiticos.txt` `161:1:4:1:7:1:99,9,11|320,1,-1` (4 PA, alcance 1 a 7, 9 a 11 de dano de fogo — o feitiço de dano da classe),
+  `169:1:4:1:3:1:98,11,14|5,3,-1` (4 PA, alcance 1 a 3, 11 a 14 de dano de ar e um efeito 5) e `164:1:4:2:5:1:100,2,3` (4 PA, alcance 2 a 5, 2 a 3 de dano neutro).
+  Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`). Num teste de sessão um personagem de breed 9 nasce, anda pela
+  grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 161, sem
+  reescrever a vida (spec 31 §3, §52; teste `the_breed_nine_newborn_walks_to_the_real_973_and_wins_172`).
+- **Classe 10 (Sadida), nível 1:** `feiticos-classe.txt` `10:183:1:1`, `10:200:1:2`, `10:193:1:3` (os três feitiços iniciais, posições 1 a 3);
+  `feiticos.txt` `183:1:5:1:6:1:97,4,6` (5 PA, alcance 1 a 6, 4 a 6 de dano de terra — o feitiço de dano da classe),
+  `200:1:3:1:2:1:131,1,1` (3 PA, alcance 1 a 2, efeito 131) e `193:1:6:1:1:0:181,115,1` (6 PA, alcance 1, efeito 181).
+  Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`). Num teste de sessão um personagem de breed 10 nasce, anda pela
+  grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 183, sem
+  reescrever a vida (spec 31 §3, §52; teste `the_breed_ten_newborn_walks_to_the_real_973_and_wins_172`).
+- **Classe 11 (Sacrieur), nível 1:** `feiticos-classe.txt` `11:432:1:1`, `11:431:1:2`, `11:434:1:3` (os três feitiços iniciais, posições 1 a 3);
+  `feiticos.txt` `432:1:4:1:1:1:97,5,9|268,5,-1` (4 PA, alcance 1, 5 a 9 de dano de terra — o feitiço de dano da classe),
+  `431:1:3:0:0:0:788,118,60|776,5,-1` (3 PA, alcance 0, efeitos 788 e 776) e `434:1:3:2:9:1:6,2,-1` (3 PA, alcance 2 a 9, efeito 6).
+  Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`); o nome é o da spec 44 (Sacrieur, feitiços 432 e 434). Num teste de sessão um personagem de breed 11 nasce, anda pela
+  grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 432, sem
+  reescrever a vida (spec 31 §3, §52; teste `the_breed_eleven_newborn_walks_to_the_real_973_and_wins_172`).
+- **Classe 12 (Pandawa), nível 1:** `feiticos-classe.txt` `12:686:1:1`, `12:692:1:2`, `12:687:1:3` (os três feitiços iniciais, posições 1 a 3);
+  `feiticos.txt` `687:1:5:1:1:1:99,7,11` (5 PA, alcance 1, 7 a 11 de dano de fogo — o feitiço de dano da classe),
+  `692:1:6:1:1:1:97,7,11` (6 PA, alcance 1, 7 a 11 de dano de terra) e `686:1:5:0:0:1:169,1,-1|212,5,-1|211,5,-1|213,5,-1|214,5,-1|210,5,-1|149,1,-1|950,-1,-1` (5 PA, alcance 0, efeitos 169, 212, 211, 213, 214, 210, 149 e 950).
+  Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`); o nome é o da spec 44 §91 (Pandawa, feitiço 687). Num teste de sessão um personagem de breed 12 nasce, anda pela
+  grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 687, sem
+  reescrever a vida (spec 31 §3, §52; teste `the_breed_twelve_newborn_walks_to_the_real_973_and_wins_172`).
 - **Servidor**: `--spells DIR` (no `game-server` e no `server`) lê as duas tabelas (`crates/game-server/src/spells.rs`);
   sem a pasta, as tabelas ficam vazias e vale a regra antiga (§4k). Ao entrar no mapa (`GI`) o servidor manda `SL` com
   os feitiços iniciais da classe, nível 1 e posição na barra em hexadecimal (`id~nível~posição`).
