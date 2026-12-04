@@ -58,6 +58,14 @@ guardião que fala decide qual masmorra vale.
   do destino e manda os dados do novo mapa, como já se faz com quem volta ao ponto de salvamento.
 - A última sala dá, ao vencer, num destino que já é a sala do tesouro ou a saída: é só mais um destino da tabela.
 
+**Primeira sala (mapa, grupo e ficha grau 1):** o mapa e a célula da primeira sala são o `destino` do guardião
+(spec 50 §2), fixado pelo script da masmorra (spec 50 §6); o teste de sessão usa um mapa de sala sintético, porque esse
+mapa não vem numa linha de ficha do pacote. O grupo fixo da sala é **um 973**, o monstro da classe do tutorial
+(spec 31 §3, §11), grau 1. Linhas grau 1 do pacote de dados: `monstros.txt` `973:1:1571:100:-1:-1:-1:1:1`;
+`monstros-fichas.txt` `973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1` (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no
+nível 1); `feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (o feitiço de nível baixo da classe 8, 4 PA, alcance 1, 1 a 2 de
+dano neutro), `250:1:4:1:2:1:127,1,-1` (drena PA) e `259:1:3:1:1:0:100,1,5` (1 a 5 de dano).
+
 **No servidor em Rust (30/11):** um teste de sessão (`crates/game-server/src/session/dungeon.rs`) joga a primeira
 masmorra do começo ao fim com dados sintéticos — entra pela resposta da chave do guardião, vence a luta da primeira
 sala e é levado à segunda, vence a sala do chefe e chega ao tesouro —, encadeando a entrada (§2) e a passagem de sala
@@ -79,6 +87,17 @@ neutro), `250:1:4:1:2:1:127,1,-1` (drena PA) e `259:1:3:1:1:0:100,1,5` (1 a 5 de
 anda, **na grade da luta**, até a casa em que o 973 foi colocado (a casa do monstro **não** é reescrita, nada de
 `target.cell =`) e o derruba com o 143, sem reescrever a vida; a vitória o leva à sala do tesouro (teste
 `the_first_dungeon_room_is_won_by_walking_to_a_real_monster_that_fights_back`).
+
+**No servidor em Rust (01/12, sala do chefe):** um teste de sessão joga a sala do chefe da primeira masmorra contra o
+chefe de verdade — o 1002 (figura 20, nível 10; o monstro que o NPC 880 enfrenta na missão 191, spec 31 §20), com a
+ficha real (vida 70, 1 PA, 1 PM, feitiços 35 e 34 no nível 1; spec 31 §52). Fontes, grau 1: `monstros.txt`
+`1002:1:20:100:-1:-1:-1:10` (8 campos, sem IA: a IA fica 0); `monstros-fichas.txt`
+`1002:1:10:70:1:1:0:5,5,5,5,5,2,2:35@1,34@1`; `feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (o feitiço de
+nível baixo da classe 8, 4 PA, alcance 1, 1 a 2 de dano neutro), `34:1:5:1:1:1:181,43,1` e `35:1:6:1:1:1:181,36,1`
+(os dois feitiços do chefe, 5 e 6 PA, efeito 181 de invocação). O personagem de breed 8 anda, **na grade da luta**,
+até a casa em que o 1002 foi colocado (a casa do monstro **não** é reescrita, nada de `target.cell =`) e o derruba
+com o 143, sem reescrever a vida; a vitória o leva à sala do tesouro (teste
+`the_first_dungeon_boss_room_is_won_by_walking_to_a_real_boss`).
 
 ## 4. Perder, morrer e sair
 

@@ -64,6 +64,10 @@ pub struct Character {
     pub xp: Option<u64>,
     /// Kamas won in the fights (0 at first).
     pub kamas: u64,
+    /// Unspent characteristic points. A level just gained adds the points of spec 42 §3. A line does not keep them.
+    pub capital: u32,
+    /// Unspent spell points. A level just gained adds the points of spec 42 §3. A line does not keep them.
+    pub spell_points: u32,
     /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
     /// the maximum.
     pub energy: i64,
@@ -174,6 +178,8 @@ impl Characters {
                 life: progress.and_then(|(_, _, life)| (life >= 0).then_some(life)),
                 xp: progress.map(|(xp, _, _)| xp),
                 kamas: progress.map_or(0, |(_, kamas, _)| kamas),
+                capital: 0,
+                spell_points: 0,
                 energy,
                 save_point,
                 jobs,
@@ -206,6 +212,8 @@ impl Characters {
                 life: row.life.filter(|life| *life >= 0),
                 xp: row.xp,
                 kamas: row.kamas,
+                capital: 0,
+                spell_points: 0,
                 energy: row.energy,
                 save_point: row.save_point,
                 group: row.group,
@@ -298,6 +306,8 @@ impl Characters {
             life: None,
             xp: None,
             kamas: 0,
+            capital: 0,
+            spell_points: 0,
             energy: MAX_ENERGY,
             save_point: None,
             jobs: Vec::new(),
@@ -373,7 +383,21 @@ impl Characters {
         c.kamas = c.kamas.saturating_add(kamas_won);
         c.life = Some(life);
         c.level = levels.level_for(xp).max(before).min(MAX_LEVEL);
+        c.grant_level_points(before);
         Some((before, c.level))
+    }
+}
+
+impl Character {
+    /// Adds the characteristic and spell points of the levels just gained (spec 42 §3).
+    pub fn grant_level_points(&mut self, before: u32) {
+        let gained = self.level.saturating_sub(before);
+        if gained == 0 {
+            return;
+        }
+        let (capital, spells) = crate::formulas::level_points(gained);
+        self.capital = self.capital.saturating_add(capital);
+        self.spell_points = self.spell_points.saturating_add(spells);
     }
 }
 

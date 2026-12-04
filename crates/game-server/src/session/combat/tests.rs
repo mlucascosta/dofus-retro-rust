@@ -628,6 +628,8 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
         life: None,
         xp: None,
         kamas: 0,
+        capital: 0,
+        spell_points: 0,
         energy: energy::MAX_ENERGY,
         save_point: None,
         group: -1,

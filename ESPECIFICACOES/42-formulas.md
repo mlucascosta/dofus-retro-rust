@@ -44,6 +44,7 @@ armadilhas (225, 226). Entram com os efeitos de feitiço (S7).
 | Chance de travar | `300 × (agilidade de quem trava + 25) / (soma das duas agilidades + 50) − 100` |
 | PA/PM perdidos | um sorteio de 0 a 100 por ponto; perde se `arredondar(pontos restantes / pontos do turno × esquiva de quem lança / esquiva do alvo × 0,5 × 100)` ≥ sorteio; esquivas ≤ 0 contam 1 |
 | Custo de subir feitiço | pontos de feitiço até o nível `n`: 1 + 2 + … + (n − 1) |
+| Pontos ao subir de nível | cada nível ganho dá 5 pontos de característica (capital, grupo 2 da ficha `As`) e 1 ponto de feitiço (grupo 3). Fonte: spec 51, pendência do comando `LEVEL` (o jogo dá 5 pontos de capital e 1 ponto de feitiço) |
 
 ## 4. Diferença conhecida
 

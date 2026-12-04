@@ -554,6 +554,13 @@ impl Stats {
         self
     }
 
+    /// Puts the unspent characteristic points and spell points on the sheet (spec 42 §3, groups 2 and 3).
+    pub fn with_points(mut self, capital: i64, spell_points: i64) -> Self {
+        self.put(group::CAPITAL, capital.to_string());
+        self.put(group::SPELL_POINTS, spell_points.to_string());
+        self
+    }
+
     /// Adds the equipment to a sheet made by `minimal`: AP and MP keep their base and show the equipment and the total;
     /// initiative and prospecting are sent as base plus equipment (they are single numbers); each trait shows its
     /// equipment part.

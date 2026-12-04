@@ -173,6 +173,7 @@ pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
     Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, i64::try_from(c.kamas).unwrap_or(i64::MAX))
         .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
+        .with_points(i64::from(c.capital), i64::from(c.spell_points))
 }
 
 /// `Ow<used>|<max>`: the weight the character carries (the weight of each model times its quantity, `itens.txt`) and
@@ -549,6 +550,8 @@ mod tests {
             life: None,
             xp: None,
             kamas: 0,
+            capital: 0,
+            spell_points: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,
@@ -1047,6 +1050,8 @@ mod tests {
             life: Some(40),
             xp: None,
             kamas: 0,
+            capital: 0,
+            spell_points: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,

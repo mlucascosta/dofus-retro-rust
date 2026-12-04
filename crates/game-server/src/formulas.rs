@@ -375,6 +375,16 @@ pub fn spell_cost(level: i64) -> i64 {
     (1..level).sum()
 }
 
+/// Characteristic points (capital) one gained level gives (spec 42 §3).
+pub const CAPITAL_PER_LEVEL: u32 = 5;
+/// Spell points one gained level gives (spec 42 §3).
+pub const SPELL_POINTS_PER_LEVEL: u32 = 1;
+
+/// Characteristic points and spell points for `gained` levels (spec 42 §3).
+pub fn level_points(gained: u32) -> (u32, u32) {
+    (gained.saturating_mul(CAPITAL_PER_LEVEL), gained.saturating_mul(SPELL_POINTS_PER_LEVEL))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
