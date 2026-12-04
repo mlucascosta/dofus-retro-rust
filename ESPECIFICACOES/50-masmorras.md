@@ -66,6 +66,16 @@ mapa não vem numa linha de ficha do pacote. O grupo fixo da sala é **um 973**,
 nível 1); `feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (o feitiço de nível baixo da classe 8, 4 PA, alcance 1, 1 a 2 de
 dano neutro), `250:1:4:1:2:1:127,1,-1` (drena PA) e `259:1:3:1:1:0:100,1,5` (1 a 5 de dano).
 
+**Sala seguinte (mapa, grupo e ficha grau 1):** o mapa e a célula da sala seguinte são o destino de vitória da
+primeira sala (spec 50 §3), fixado pelo script da masmorra (spec 50 §6); o teste de sessão usa um mapa de sala
+sintético, porque esse mapa não vem numa linha de ficha do pacote. O grupo fixo da sala é **um 1002**, o chefe da
+primeira masmorra (figura 20, nível 10; o monstro que o NPC 880 enfrenta na missão 191, spec 31 §20), grau 1. Linhas
+grau 1 do pacote de dados: `monstros.txt` `1002:1:20:100:-1:-1:-1:10` (8 campos, sem IA: a IA fica 0);
+`monstros-fichas.txt` `1002:1:10:70:1:1:0:5,5,5,5,5,2,2:35@1,34@1` (vida 70, 1 PA, 1 PM, feitiços 35 e 34 no nível 1);
+`feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (o feitiço de nível baixo da classe 8, 4 PA, alcance 1, 1 a 2 de dano
+neutro), `34:1:5:1:1:1:181,43,1` e `35:1:6:1:1:1:181,36,1` (os dois feitiços do chefe, 5 e 6 PA, efeito 181 de
+invocação).
+
 **No servidor em Rust (30/11):** um teste de sessão (`crates/game-server/src/session/dungeon.rs`) joga a primeira
 masmorra do começo ao fim com dados sintéticos — entra pela resposta da chave do guardião, vence a luta da primeira
 sala e é levado à segunda, vence a sala do chefe e chega ao tesouro —, encadeando a entrada (§2) e a passagem de sala

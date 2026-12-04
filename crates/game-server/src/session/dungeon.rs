@@ -192,6 +192,28 @@ mod tests {
     }
 
     #[test]
+    fn without_the_key_the_character_stays_out_with_the_key_it_enters_and_the_key_is_spent() {
+        let (mut realm, mut s) = keeper(true);
+        let id = realm.characters.named("Bow").unwrap().id;
+        // the keeper's question is shown with no answer (no key, no keychain)
+        realm.handle(&mut s, "DC-1");
+        // the key's answer without the key only ends the dialog: the character does not enter
+        let refused = realm.handle(&mut s, "DR9301|9311").messages;
+        assert_eq!(refused, vec![ServerMessage::DialogEnded]);
+        assert_ne!(realm.place_of(id.0).map(|p| p.0), Some(1002), "no key, no entry");
+        // with one key the same answer takes it and goes to the first room (spec 50 §2, rules 2 and 4)
+        realm.inventories.add("Bow", KEY, 1, "");
+        realm.handle(&mut s, "DC-1");
+        let entered = realm.handle(&mut s, "DR9301|9311").messages;
+        assert!(
+            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)),
+            "{entered:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((1002, 300)));
+        assert!(realm.inventories.of("Bow").is_empty(), "the key is spent");
+    }
+
+    #[test]
     fn a_keeper_with_an_opening_question_gets_the_answers_on_the_question_of_the_dungeon() {
         let (mut realm, mut s) = keeper(false);
         realm.inventories.add("Bow", KEY, 1, "");
@@ -397,7 +419,7 @@ mod room_tests {
     }
 
     #[test]
-    fn the_first_dungeon_room_fight_is_won_against_a_monster_that_fights_back() {
+    fn the_first_dungeon_room_fight_is_played_against_the_real_973_sheet() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
         let room = 1002;
@@ -406,25 +428,25 @@ mod room_tests {
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room, "synthetic", "")]);
         realm.maps.set_grid(map, grid.clone());
         realm.maps.set_grid(room, grid.clone());
-        // one monster in the room with a real AI (ia 1) and a real low life of 6: it takes its turn instead of the
-        // blank one (0), and the low-level class spell has to take its life down in two casts (spec 50 §3; spec 44)
-        let table = crate::monsters::Table::parse(
-            "9001:1:7001:100:a1120a:-1:501c1c:1\n",
-            &format!("{map}:0:0:0:0::-1@9001,1\n"),
-        )
-        .unwrap()
-        .with_sheets("9001:1:3:6:6:3:10:0,0,0,0,0,0,0:8@1\n")
-        .unwrap()
-        .with_rewards("9001:1:200:50:70\n")
-        .unwrap();
+        // grade 1 of 973, the class monster of the tutorial (spec 31 §3, §11), with a real AI (the ninth field, ia 1,
+        // spec 44 §1) and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at level 1 (spec 31 §52). Nothing
+        // here is a number chosen in the test (spec 50 §3).
+        let table =
+            crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
+                .unwrap()
+                .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
+                .unwrap()
+                .with_rewards("973:1:50:50:70\n")
+                .unwrap();
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the low-level starting spell of breed 2 (Bow's class), 3 AP, range 1 to 6, 4 of neutral damage, and the
-        // monster's own spell that does 1 of damage, so the low-level character is not brought to 0 (spec 43)
-        realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n8:1:3:1:6:0:100,1,1\n")
-            .unwrap()
-            .with_types("7:0\n8:0\n")
-            .unwrap();
+        // monster's own two spells (250 drains PA, 259 does 1 to 5), as the tables write them (spec 31 §52)
+        realm.spells.table =
+            crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n")
+                .unwrap()
+                .with_types("7:0\n250:0\n259:0\n")
+                .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
         // the map is a room of the first dungeon: winning its fight takes the character to the next room (spec 50 §3)
@@ -444,57 +466,77 @@ mod room_tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
-        let mine = join_places(&places).into_iter().find(|cell| *cell != group).expect("a cell of the team");
-        realm.handle(&mut bow, &format!("Gp{mine}"));
-        realm.handle(&mut bow, "GR1");
-
-        // the monster is next to the character; the first class cast takes 4 of its real 6 life, so it survives
-        let monster_cell = grid.neighbor(mine, 1, true);
-        let life_before = realm.characters.named("Bow").expect("Bow").life.unwrap_or(i64::MAX);
-        {
-            let fight = realm.fights.get_mut(bow.fight.expect("the fight goes on")).expect("the fight goes on");
-            let target = fight.fighters.iter_mut().find(|f| f.template == Some(9001)).expect("the monster");
-            target.cell = monster_cell;
-        }
-        let first = realm.handle(&mut bow, &format!("GA3007;{monster_cell}")).messages;
-        assert!(
-            !first.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
-            "the 4-damage class spell leaves the 6-life monster alive: {first:?}"
-        );
-        let life = realm
+        let fight_id = bow.fight.expect("the fight goes on");
+        let foe = realm
             .fights
-            .get(bow.fight.expect("the fight goes on"))
+            .get(fight_id)
             .expect("the fight goes on")
             .fighters
             .iter()
-            .find(|f| f.template == Some(9001))
-            .map(|f| f.life)
+            .find(|f| f.template == Some(973))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
             .expect("the monster");
-        assert_eq!(life, 2, "the class spell took 4 of the monster's 6 life: {first:?}");
+        assert_eq!(foe.1, 15, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (4, 2, 1), "4 AP, 2 MP, and the real AI (ia 1)");
+        assert_eq!(foe.5, vec![(250, 1), (259, 1)], "the two spells of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(&mut bow, &format!("Gp{mine}"));
+        realm.handle(&mut bow, "GR1");
 
-        // the monster plays on its own (ia 1); the turn comes back to the low-level character, still unharmed
-        let passed = realm.handle(&mut bow, "Gt").messages;
-        assert!(
-            passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id != 1)),
-            "the monster took its turn: {passed:?}"
-        );
-        assert!(
-            passed.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == 1)),
-            "the turn comes back to the character after the monster plays: {passed:?}"
-        );
+        // the character walks the fight grid to the monster (its cell is never rewritten) and casts the level-1 spell
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(973)).expect("the monster");
+            let occupied: std::collections::HashSet<i32> =
+                fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let life_before = realm.characters.named("Bow").expect("Bow").life.unwrap_or(i64::MAX);
+        let mut walked = false;
+        let mut won: Vec<ServerMessage> = Vec::new();
+        for _ in 0..80 {
+            if bow.fight.is_none() {
+                break;
+            }
+            let fight_id = bow.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut bow, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = bow.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                won = realm.handle(&mut bow, &format!("GA3007;{foe}")).messages;
+                if bow.fight.is_none() {
+                    break;
+                }
+                let now = snapshot(&realm, bow.fight.expect("the fight goes on")).3;
+                assert!(now < life, "spell 7 takes life off the sheet's monster: {won:?}");
+            }
+            if bow.fight.is_some() {
+                realm.handle(&mut bow, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(bow.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Bow").expect("Bow").life.unwrap_or(i64::MAX);
-        assert!(
-            life_after >= life_before && life_after > 0,
-            "the low-level character survives the monster's turn ({life_before} -> {life_after})"
-        );
-
-        // the second class cast takes the last 2 life: the fight ends (GE) with no override of the monster's life,
-        // and the win moves the character to the next room
-        let won = realm.handle(&mut bow, &format!("GA3007;{monster_cell}")).messages;
-        assert!(
-            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
-            "the second class spell wins the fight: {won:?}"
-        );
+        assert!(life_after > 0, "the low-level character survives the monster's turns ({life_before} -> {life_after})");
+        // the win moves the character to the next room (spec 50 §3)
         assert!(
             won.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "the win takes the character to the next room: {won:?}"
@@ -502,6 +544,182 @@ mod room_tests {
         assert!(bow.fight.is_none(), "the fight is over");
         let id = realm.characters.named("Bow").unwrap().id;
         assert_eq!(realm.place_of(id.0), Some((room, 77)), "the character stands in the next room");
+    }
+
+    /// Walks to the room's fixed group of `template`, starts the fight, places, and brings the monster down by walking
+    /// the fight grid to it (its cell is never rewritten) and casting the level-1 class spell 143. Asserts the monster
+    /// carries its real grade-1 sheet (spec 50 §3). Returns the messages of the blow that ends the fight, which carry
+    /// the move to the next room when the map is a room.
+    fn win_room_by_walking(
+        realm: &mut Realm,
+        s: &mut Session,
+        grid: &retro_game::grid::Grid,
+        from: i32,
+        group: i32,
+        template: u32,
+    ) -> Vec<ServerMessage> {
+        let walked = realm.handle(s, &format!("GA001{}", walk_to(grid, from, group)));
+        let action = walked
+            .messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Movement { action, .. } => Some(*action),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the walk is accepted: {walked:?} (from {from}, group {group})"));
+        let fought = realm.handle(s, &format!("GKK{action}")).messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = s.fight.expect("the fight goes on");
+        let foe = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(template))
+            .map(|f| (f.cell, f.life, f.ap, f.mp, f.ia, f.spells.clone()))
+            .expect("the monster");
+        let (life, ap, mp, ia, spells): (i64, i64, i64, u8, Vec<(u32, u8)>) = match template {
+            973 => (15, 4, 2, 1, vec![(250, 1), (259, 1)]),
+            1002 => (70, 1, 1, 0, vec![(35, 1), (34, 1)]),
+            _ => panic!("no grade-1 sheet for {template}"),
+        };
+        assert_eq!(foe.1, life, "the sheet's life, not a life chosen in the test");
+        assert_eq!((foe.2, foe.3, foe.4), (ap, mp, ia), "the sheet's AP, MP and AI");
+        assert_eq!(foe.5, spells, "the spells of the grade");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe.0)
+            .max_by_key(|cell| grid.distance(*cell, foe.0))
+            .expect("a cell of the team");
+        realm.handle(s, &format!("Gp{mine}"));
+        realm.handle(s, "GR1");
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(template)).expect("the monster");
+            let occupied: std::collections::HashSet<i32> =
+                fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut walked = false;
+        let mut won: Vec<ServerMessage> = Vec::new();
+        for _ in 0..200 {
+            if s.fight.is_none() {
+                break;
+            }
+            let fight_id = s.fight.expect("the fight goes on");
+            let (mine, mp, foe, life, occupied) = snapshot(realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                let path = fight_step(grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(s, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+                walked = true;
+            }
+            let fight_id = s.fight.expect("the fight goes on");
+            let (mine, _, foe, life, _) = snapshot(realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                won = realm.handle(s, &format!("GA300143;{foe}")).messages;
+                if s.fight.is_none() {
+                    break;
+                }
+                let now = snapshot(realm, s.fight.expect("the fight goes on")).3;
+                assert!(now < life, "spell 143 takes life off the sheet's monster: {won:?}");
+            }
+            if s.fight.is_some() {
+                realm.handle(s, "Gt");
+            }
+        }
+        assert!(walked, "the character reached the monster by walking");
+        assert!(s.fight.is_none(), "the fight is over");
+        won
+    }
+
+    #[test]
+    fn the_next_dungeon_room_fight_is_played_against_the_real_1002_sheet() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        let (room2, treasure) = (1002, 1003);
+        // the first room, the next room and the treasure share the one synthetic grid, so the character walks on each
+        // and the win of the first room can drop it on a walkable cell of the next (spec 50 §3)
+        realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room2, "synthetic", ""), (treasure, "synthetic", "")]);
+        for m in [map, room2, treasure] {
+            realm.maps.set_grid(m, grid.clone());
+        }
+        // three distinct, pairwise non-adjacent walkable cells: the next room's landing, its fixed group and the
+        // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
+        let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let mut chosen: Vec<i32> = Vec::new();
+        for cell in cells {
+            if chosen.iter().all(|&p| !adjacent(p, cell)) {
+                chosen.push(cell);
+            }
+            if chosen.len() == 3 {
+                break;
+            }
+        }
+        let (entry2, group2, entry3) = (chosen[0], chosen[1], chosen[2]);
+        // grade 1 of 973 in the first room (spec 31 §3, §11, §52) and grade 1 of 1002, the boss, in the next
+        // (spec 31 §20, §52), both as the data pack writes them; nothing here is a number chosen in the test
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        let table = crate::monsters::Table::parse(
+            "973:1:1571:100:-1:-1:-1:1:1\n1002:1:20:100:-1:-1:-1:10\n",
+            &format!("{map}:0:0:0:0::-1@973,1\n{room2}:0:0:0:0::{group2}@1002,1\n"),
+        )
+        .unwrap()
+        .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n1002:1:10:70:1:1:0:5,5,5,5,5,2,2:35@1,34@1\n")
+        .unwrap()
+        .with_rewards("973:1:50:50:70\n1002:1:2000:0:0\n")
+        .unwrap();
+        realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
+        let group1 = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
+        // the level-1 spell of breed 8 (the test class, spec 31 §2), the 973's own two spells (250 drains PA, 259 does
+        // 1 to 5) and the boss's own two (34 and 35, both the effect 181 of invocation), as the tables write them
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n34:1:5:1:1:1:181,43,1\n35:1:6:1:1:1:181,36,1\n",
+        )
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        // winning the first room's fight moves the character to the next room; winning the next room's moves it to the
+        // treasure (spec 50 §3)
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{room2}:{entry2}\nS{room2}:{treasure}:{entry3}\n")).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+        let id = realm.characters.named("Warrior").unwrap().id;
+
+        // win the first room against the real 973, walking to it, and the win moves the character to the next room
+        let won1 = win_room_by_walking(&mut realm, &mut warrior, &grid, from, group1, 973);
+        assert!(
+            won1.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room2)),
+            "the win takes the character to the next room: {won1:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((room2, entry2)), "the character stands in the next room");
+        realm.handle(&mut warrior, "GI");
+
+        // win the next room against the real 1002 boss, walking to it, and reach the treasure
+        let won2 = win_room_by_walking(&mut realm, &mut warrior, &grid, entry2, group2, 1002);
+        assert!(
+            won2.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)),
+            "the win takes the character to the treasure: {won2:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((treasure, entry3)), "the character reaches the treasure");
     }
 
     /// Bow (already in the game, dropped on the room map by the keeper) wins the room's fight against one monster that
