@@ -43,6 +43,7 @@ armadilhas (225, 226). Entram com os efeitos de feitiço (S7).
 | Cura de feitiço (corrigida na volta de S7, spec 43 §Grupo 1) | `sorteio × (100 + inteligência) / 100 + curas / 2`; inteligência negativa conta 0. A cura de item é `sorteio × (100 + inteligência) / 100 + curas`, ainda sem uso |
 | Chance de travar | `300 × (agilidade de quem trava + 25) / (soma das duas agilidades + 50) − 100` |
 | PA/PM perdidos | um sorteio de 0 a 100 por ponto; perde se `arredondar(pontos restantes / pontos do turno × esquiva de quem lança / esquiva do alvo × 0,5 × 100)` ≥ sorteio; esquivas ≤ 0 contam 1 |
+| Custo da vitalidade | `AB11` gasta 1 ponto de capital por 1 ponto de vitalidade base (`formulas::VITALITY_COST`); a vida máxima e a atual sobem 1 e a `As` nova mostra o capital menor. Fonte: regra do jogo, tabela de custo de característica por classe (spec 17 §1), a linha de todas as classes menos o Sacrieur; o Sacrieur e as outras características (custo por faixa) ficam para outra volta, sem resposta. Código: `session::login::boost_stat` |
 | Custo de subir feitiço | pontos de feitiço até o nível `n`: 1 + 2 + … + (n − 1) |
 | Pontos ao subir de nível | cada nível ganho dá 5 pontos de característica (capital, grupo 2 da ficha `As`) e 1 ponto de feitiço (grupo 3). Fonte: spec 51, pendência do comando `LEVEL` (o jogo dá 5 pontos de capital e 1 ponto de feitiço) |
 

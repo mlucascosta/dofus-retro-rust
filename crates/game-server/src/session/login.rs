@@ -190,6 +190,31 @@ pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventorie
 }
 
 impl Session {
+    /// `AB<stat>` (spec 17 §1, spec 42 §3): spends characteristic points on base vitality and answers a new sheet. Only
+    /// vitality is spent for now; without the points, in a fight or for another stat or class nothing comes back.
+    pub(super) fn boost_stat(&mut self, stat: retro_protocol::inventory::BaseStat, world: &mut World) -> Reply {
+        let (Some(id), Some(_)) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        let Some(c) = world.characters.get_mut(id) else {
+            return Reply::default();
+        };
+        let sacrieur = c.breed.0 == 11;
+        if self.fight.is_some() || stat != retro_protocol::inventory::BaseStat::Vitality || sacrieur {
+            return Reply::default();
+        }
+        if c.capital < crate::formulas::VITALITY_COST {
+            return Reply::default();
+        }
+        c.capital -= crate::formulas::VITALITY_COST;
+        c.vitality += 1;
+        // the life now rises with the life at most, as the game's boost does
+        c.life = c.life.map(|life| life + 1);
+        let c = &*c;
+        let worn = worn_bonus(c, world.inventories, world.items);
+        Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false }
+    }
+
     /// The list of the account's characters, the answer to `AL` and to a creation or deletion.
     pub(super) fn list(&self, characters: &Characters, account: &str) -> ServerMessage {
         ServerMessage::CharacterList {
@@ -552,6 +577,7 @@ mod tests {
             kamas: 0,
             capital: 0,
             spell_points: 0,
+            vitality: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,
@@ -1037,6 +1063,40 @@ mod tests {
     }
 
     #[test]
+    fn boosting_vitality_spends_one_capital_point_and_raises_the_life() {
+        let (mut realm, ..) = walking();
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        // spec 42 §3: the points of level 2 are 5 characteristic points; spec 17 §1: `AB11` spends them on vitality
+        realm.characters.get_mut(id).expect("Bow").level = 2;
+        realm.characters.get_mut(id).expect("Bow").grant_level_points(1);
+        let max_life_of = |m: &[ServerMessage]| -> (i64, Option<i64>, Option<i64>) {
+            let found = m.iter().find_map(|m| match m {
+                ServerMessage::Stats(st) => Some(st.clone()),
+                _ => None,
+            });
+            let st = found.expect("a new sheet");
+            (st.life().expect("life").1, st.capital(), st.spell_points())
+        };
+        let before = realm.characters.get(id).expect("Bow").capital;
+        assert_eq!(before, 5, "spec 42 §3: five points a level");
+        let base = 50 + 5;
+        let first = realm.handle(&mut s, "AB11").messages;
+        // spec 42 §3: one capital point buys one vitality point, and the life at most follows it
+        assert_eq!(max_life_of(&first), (base + 1, Some(4), Some(1)), "{first:?}");
+        for _ in 0..4 {
+            realm.handle(&mut s, "AB11");
+        }
+        assert_eq!(realm.characters.get(id).expect("Bow").capital, 0);
+        let again = realm.handle(&mut s, "AB11").messages;
+        assert!(again.is_empty(), "no points, no answer: {again:?}");
+        let c = realm.characters.get(id).expect("Bow");
+        assert_eq!(hero_of(c, &Bonus::default()).max_life, base + 5, "five vitality points of capital");
+        let other = realm.handle(&mut s, "AB10").messages;
+        assert!(other.is_empty(), "only vitality is spent for now: {other:?}");
+    }
+
+    #[test]
     fn the_hero_line_carries_the_record_and_leaves_the_unknown_parts_at_zero() {
         let c = Character {
             id: CharacterId(7),
@@ -1052,6 +1112,7 @@ mod tests {
             kamas: 0,
             capital: 0,
             spell_points: 0,
+            vitality: 0,
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,

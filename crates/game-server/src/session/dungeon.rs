@@ -1225,4 +1225,52 @@ mod room_tests {
         );
         assert_eq!(realm.place_of(id.0), Some((treasure, treasure_entry)), "the character reaches the treasure");
     }
+
+    #[test]
+    fn losing_a_dungeon_room_takes_the_levels_energy_and_returns_to_the_save_point() {
+        let (mut realm, grid, from, group) = group_realm();
+        let map = realm.start.0;
+        let (save, treasure) = (1002, 1003);
+        // the start map, the save point map and the treasure share the one synthetic grid, so the character walks on
+        // each and the win of the room could drop it on a walkable cell of the next (spec 50 §3, §4)
+        realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (save, "synthetic", ""), (treasure, "synthetic", "")]);
+        for m in [map, save, treasure] {
+            realm.maps.set_grid(m, grid.clone());
+        }
+        // the start map is a room of the dungeon whose victory leads to the treasure; losing it does not (spec 50 §4)
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{treasure}:77\n")).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut s = log_in(&mut realm, 1);
+        realm.handle(&mut s, "GI");
+        let id = realm.characters.named("Bow").unwrap().id;
+        // the save point is another map of the realm; a loser with energy returns to it (spec 41 §22, spec 50 §4)
+        realm.characters.set_save_point(id, (save, 77));
+        realm.characters.set_energy(id, energy::MAX_ENERGY);
+        // walk to the room's group and start the fight
+        realm.handle(&mut s, &format!("GA001{}", walk_to(&grid, from, group)));
+        realm.handle(&mut s, "GKK1");
+        let fight = realm.fights.get_mut(s.fight.expect("the fight goes on")).expect("the fight goes on");
+        let me = fight.heroes[0];
+        for f in fight.fighters.iter_mut().filter(|f| f.id == me) {
+            f.life = 0;
+        }
+        let ended = realm.handle(&mut s, "Gt").messages;
+        // the loss takes ten energy for each level (Bow is level 5) and says so before the end (spec 41 §15)
+        let loss = ended.iter().position(|m| *m == info("034", "50")).expect("the loss is said");
+        let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end");
+        assert!(loss < end, "the loss comes before the end: {ended:?}");
+        assert_eq!(realm.characters.get(id).unwrap().energy, 9_950);
+        assert_eq!(sheet_of(&ended).life().map(|(now, _)| now), Some(1), "a loser with energy keeps one point of life");
+        // the loser goes back to its save point, not to the room's victory destination (spec 50 §4, spec 41 §22)
+        assert!(
+            ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == save)),
+            "the map of the save point is sent: {ended:?}"
+        );
+        assert!(
+            !ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)),
+            "the loser is not taken to the next room: {ended:?}"
+        );
+        assert_eq!(realm.place_of(id.0), Some((save, 77)), "the loser stands on its save point");
+    }
 }

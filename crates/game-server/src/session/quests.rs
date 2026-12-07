@@ -2675,6 +2675,144 @@ mod tests {
     }
 
     #[test]
+    fn the_chain_end_character_walks_the_fight_grid_to_the_10295_group_and_loses() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // the same four monsters of map 10295, grade 1, with IA 1 on the reference server
+        // (spec 31 §3, §15; spec 41 §4l, §4m; spec 44 §1). Map 10295 does not fix the cell.
+        // The character is the one that ends the eleven-quest chain: breed 8, level 3, the 50
+        // life left from its level-1 first fight and 6 PA (spec 31 §3; spec 41 §4m, §4n) — a
+        // level-up does not refill life and PA only rises at level 100, so it fights with the
+        // same 50 life and 6 PA it had at level 1.
+        realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
+        let eden = realm.characters.named("Eden").expect("Eden").id;
+        realm.characters.get_mut(eden).unwrap().life = Some(50);
+        let table = crate::monsters::Table::parse(
+            "974:1:1572:100:-1:-1:-1:1:1\n973:1:1571:100:-1:-1:-1:1:1\n972:1:1570:100:-1:-1:-1:1:1\n982:1:1564:100:-1:-1:-1:1:1\n",
+            &format!("{map}:0:0:0:0::-1@974,1|973,1|972,1|982,1\n"),
+        )
+        .unwrap()
+        .with_sheets(
+            "974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n972:1:1:15:4:2:15:2,1,-5,-5,1,0,0:249@1,259@1\n982:1:1:10:4:3:0:-10,1,1,-5,2,2,2:213@1\n",
+        )
+        .unwrap()
+        .with_rewards("974:1:50:50:70\n973:1:50:50:70\n972:1:50:50:70\n982:1:50:50:70\n")
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group =
+            realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n325:1:3:1:1:1:97,1,5\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n249:1:4:1:2:1:101,1,-1\n213:1:3:1:1:1:97,2,4\n",
+        )
+        .unwrap()
+        .with_types("325:0\n250:0\n259:0\n249:0\n213:0\n")
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut eden = log_in(&mut realm, 1);
+        realm.handle(&mut eden, "GI");
+
+        realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut eden, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = eden.fight.expect("the fight goes on");
+        // the four monsters, with the life of their sheets (not a life chosen in the test)
+        let lives: Vec<(u32, i64)> = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .filter(|f| f.team == 1)
+            .map(|f| (f.template.expect("a monster"), f.life))
+            .collect();
+        assert_eq!(lives.len(), 4, "the four monsters of the group: {lives:?}");
+        assert_eq!(lives.iter().find(|(m, _)| *m == 974).map(|(_, l)| *l), Some(10), "the 974's sheet life");
+        assert_eq!(lives.iter().find(|(m, _)| *m == 973).map(|(_, l)| *l), Some(15), "the 973's sheet life");
+        assert_eq!(lives.iter().find(|(m, _)| *m == 972).map(|(_, l)| *l), Some(15), "the 972's sheet life");
+        assert_eq!(lives.iter().find(|(m, _)| *m == 982).map(|(_, l)| *l), Some(10), "the 982's sheet life");
+        // the character takes the placement cell farthest from the group (the monsters' cells are not rewritten)
+        let mine = join_places(&places)
+            .into_iter()
+            .max_by_key(|cell| grid.distance(*cell, group))
+            .expect("a cell of the team");
+        realm.handle(&mut eden, &format!("Gp{mine}"));
+        realm.handle(&mut eden, "GR1");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monsters: Vec<i32> =
+                fight.fighters.iter().filter(|f| f.team == 1 && f.life > 0).map(|f| f.cell).collect();
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monsters, occupied)
+        };
+        let mut walked = false;
+        let mut ended: Vec<ServerMessage> = Vec::new();
+        for _ in 0..400 {
+            if eden.fight.is_none() {
+                break;
+            }
+            {
+                let fight_id = eden.fight.expect("the fight goes on");
+                let (mine, mp, monsters, occupied) = snapshot(&realm, fight_id);
+                if monsters.is_empty() {
+                    break;
+                }
+                let target =
+                    monsters.iter().copied().min_by_key(|cell| grid.distance(mine, *cell)).expect("a living monster");
+                if grid.distance(mine, target) != 1 {
+                    if let Some(path) = fight_step(&grid, &occupied, mine, target, mp) {
+                        let moved = realm.handle(&mut eden, &format!("GA001{path}")).messages;
+                        assert!(
+                            moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                            "the character walks the fight grid: {moved:?}"
+                        );
+                        walked = true;
+                    }
+                }
+            }
+            if eden.fight.is_none() {
+                break;
+            }
+            {
+                let fight_id = eden.fight.expect("the fight goes on");
+                let (mine, _, monsters, _) = snapshot(&realm, fight_id);
+                if let Some(target) = monsters
+                    .iter()
+                    .copied()
+                    .filter(|cell| grid.distance(mine, *cell) == 1)
+                    .min_by_key(|cell| grid.distance(mine, *cell))
+                {
+                    ended = realm.handle(&mut eden, &format!("GA300143;{target}")).messages;
+                }
+            }
+            if eden.fight.is_some() {
+                ended = realm.handle(&mut eden, "Gt").messages;
+            }
+        }
+        assert!(walked, "the character reached the monsters by walking");
+        assert!(eden.fight.is_none(), "the fight is over");
+        // the level-3 character lost: the loss took the thirty energy of its level and left it one life (spec 41 §15)
+        assert!(ended.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "the fight ended: {ended:?}");
+        assert!(
+            ended.iter().any(|m| *m == ServerMessage::Info { code: "034".into(), params: Some("30".into()) }),
+            "the loss is said: {ended:?}"
+        );
+        let hero = realm.characters.named("Eden").expect("Eden");
+        assert_eq!(hero.energy, 9970, "the lost fight took the thirty energy of level 3");
+        assert_eq!(hero.life, Some(1), "a loser with energy keeps one point of life");
+    }
+
+    #[test]
     fn the_seeded_incarnam_catalog_wins_the_172_fight_against_a_monster_that_fights_back() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
@@ -5420,7 +5558,17 @@ mod tests {
         );
         let hero = realm.characters.named("Eden").expect("Eden");
         assert_eq!(hero.xp, Some(xp_188 + 25), "the 25 XP of the 188 reward is added");
-        assert!(hero.level >= 3, "the newborn has climbed all eleven quests: {}", hero.level);
+        // spec 41 §4n: the level comes from the accumulated experience; the table tops at level 3, so the chain ends at level 3
+        assert_eq!(hero.level, 3, "the newborn ends the eleven quests at level 3 (spec 41 §4n)");
+        // spec 41 §4m: the sheet's life at most = 50 + 5 per level above 1 = 60 at level 3, and 6 PA (7 from level 100);
+        // the stored life is the one left after the first fight, won at level 1 (max 50), and a level-up does not refill it
+        let sheet = combat::hero_of(hero, &Default::default());
+        assert_eq!(sheet.max_life, 60, "the level-3 maximum life is 60 (spec 41 §4m)");
+        assert_eq!(
+            sheet.life, 50,
+            "the newborn finishes at the life left from its level-1 first fight, 50 (spec 41 §4m)"
+        );
+        assert_eq!(sheet.ap, 6, "the newborn has 6 PA (spec 41 §4m)");
     }
 
     #[test]

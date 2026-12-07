@@ -68,6 +68,8 @@ pub struct Character {
     pub capital: u32,
     /// Unspent spell points. A level just gained adds the points of spec 42 §3. A line does not keep them.
     pub spell_points: u32,
+    /// Base vitality bought with characteristic points (spec 42 §3). It adds to the life at most. A line does not keep it.
+    pub vitality: u32,
     /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
     /// the maximum.
     pub energy: i64,
@@ -180,6 +182,7 @@ impl Characters {
                 kamas: progress.map_or(0, |(_, kamas, _)| kamas),
                 capital: 0,
                 spell_points: 0,
+                vitality: 0,
                 energy,
                 save_point,
                 jobs,
@@ -214,6 +217,7 @@ impl Characters {
                 kamas: row.kamas,
                 capital: 0,
                 spell_points: 0,
+                vitality: 0,
                 energy: row.energy,
                 save_point: row.save_point,
                 group: row.group,
@@ -308,6 +312,7 @@ impl Characters {
             kamas: 0,
             capital: 0,
             spell_points: 0,
+            vitality: 0,
             energy: MAX_ENERGY,
             save_point: None,
             jobs: Vec::new(),

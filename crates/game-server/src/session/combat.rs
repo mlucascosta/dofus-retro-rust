@@ -389,7 +389,7 @@ pub(super) fn unready_messages(ready: &[bool], players: &[Player; 2]) -> Vec<Ser
 pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     let level = i64::from(c.level.max(1));
     // Vitality adds to the life at most, as the game does (its fighter: base life plus the vitality stat).
-    let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1];
+    let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1] + i64::from(c.vitality);
     let ap = base_ap(c) + worn.ap;
     let life = c.life.unwrap_or(max_life).min(max_life);
     Hero {
