@@ -4556,10 +4556,11 @@ mod tests {
 
     #[test]
     fn a_newborn_character_finishes_the_first_quest_and_enters_the_first_dungeon() {
-        const KEY: u32 = 9400;
+        // real key and dungeon line of spec 50 §2; the guardian NPC model 7004 is a stand-in (no `E` line gives it)
+        const KEY: u32 = 8545;
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
-        let room = 1002;
+        let room = 10360;
         // the start map and the first dungeon room share the one synthetic grid, so the newborn walks on the start map
         // and the keeper can drop it on a walkable cell of the room (spec 31 §3, §11; spec 50 §2)
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room, "synthetic", "")]);
@@ -4582,11 +4583,11 @@ mod tests {
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         // the class dialogue of quest 172 (NPC 843) and the keeper of the first dungeon (model 7004, direct form)
         realm.dialogs = Dialogs::parse(
-            "N843:3540\nQ3540::9101\nR9101:M172\nN7004:9201\nQ9201::9202\nR9202:P9301\nQ9301:7:9500;9501\n",
+            "N843:3540\nQ3540::9101\nR9101:M172\nN7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n",
         )
         .unwrap();
         realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E7004:9301:{KEY}:9311:9312:{room}:{from}:1\n")).unwrap();
+            crate::dungeons::Dungeons::parse(&format!("E7004:3828:{KEY}:3359:3358:{room}:{from}:1\n")).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
         realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
         for quest in crate::quests::incarnam() {
@@ -4676,11 +4677,11 @@ mod tests {
             opened.iter().any(|m| matches!(
                 m,
                 ServerMessage::DialogQuestion { question, answers, .. }
-                    if *question == 9301 && answers == &vec![9311u32]
+                    if *question == 3828 && answers == &vec![3359u32]
             )),
             "the keeper offers the key answer: {opened:?}"
         );
-        let entered = realm.handle(&mut eden, "DR9301|9311").messages;
+        let entered = realm.handle(&mut eden, "DR3828|3359").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "the newborn enters the first room: {entered:?}"
@@ -5586,23 +5587,24 @@ mod tests {
 
         // spec 50 §2: the door keeper of the first dungeon offers the key answer only to who carries the key item, and
         // none of the eleven quests (spec 31 §3) pays that key, so the newborn stands in front of the keeper without
-        // one and stays out. The key model, the question and the destination are invented stand-ins for the table's.
-        const KEY: u32 = 9400;
-        let room = 1002;
-        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P9301\nQ9301:7:9500;9501\n").unwrap();
+        // one and stays out. Key 8545, question 3828, answers 3359/3358 and room 10360 are the real line quoted in spec 50 §2;
+        // only the guardian NPC model (7004) is a stand-in, since the table has no `E` line for it.
+        const KEY: u32 = 8545;
+        let room = 10360;
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
         realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E7004:9301:{KEY}:9311:9312:{room}:{land}:1\n")).unwrap();
+            crate::dungeons::Dungeons::parse(&format!("E7004:3828:{KEY}:3359:3358:{room}:{land}:1\n")).unwrap();
         realm.handle(&mut eden, "DV");
         realm.npcs = Npcs::parse(&format!("{other}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         let opened = realm.handle(&mut eden, "DC-1").messages;
         assert!(
             opened.iter().any(|m| matches!(
                 m,
-                ServerMessage::DialogQuestion { question, answers, .. } if *question == 9301 && answers.is_empty()
+                ServerMessage::DialogQuestion { question, answers, .. } if *question == 3828 && answers.is_empty()
             )),
             "no key, no answer offered: {opened:?}"
         );
-        let refused = realm.handle(&mut eden, "DR9301|9311").messages;
+        let refused = realm.handle(&mut eden, "DR3828|3359").messages;
         assert_eq!(refused, vec![ServerMessage::DialogEnded], "the key answer without the key only ends the dialog");
         let (map_end, _) = realm.place_of(eden_id.0).expect("the newborn stands on a map");
         assert_eq!(

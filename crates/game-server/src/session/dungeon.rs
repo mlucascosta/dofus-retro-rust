@@ -98,16 +98,18 @@ mod tests {
     use crate::session::dialog::im_message;
     use crate::session::test_support::*;
 
-    const KEY: u32 = 9400;
+    const KEY: u32 = 8545;
 
-    /// Bow in front of a door keeper (model 7004, actor -1) of the standard form: question 9301, key answer 9311,
-    /// keychain answer 9312, first room at map 1002 cell 300. The table of dialogs lists other answers for the question,
-    /// which the game does not use.
+    /// Bow in front of a door keeper (model 7004, actor -1) with the real first-dungeon line of spec 50 §2: key 8545,
+    /// question 3828, key answer 3359, keychain answer 3358, first room at map 10360 cell 364. Only the keeper NPC model
+    /// (7004) is a stand-in (P-M0). The table of dialogs lists other answers for the question, which the game does not use.
     fn keeper(direct: bool) -> (Realm, Session) {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        // map 10360 without a grid: only its id and the entry cell 364 are real (spec 50 §2)
+        realm.maps = crate::maps::MapIndex::with(&[(1001, "synthetic", "ab"), (10360, "synthetic", "")]);
         realm.npcs = Npcs::parse("1001:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n").unwrap();
-        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P9301\nQ9301:7:9500;9501\n").unwrap();
-        let text = format!("E7004:9301:{KEY}:9311:9312:1002:300:{}\n", u8::from(direct));
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
+        let text = format!("E7004:3828:{KEY}:3359:3358:10360:364:{}\n", u8::from(direct));
         realm.dungeons = crate::dungeons::Dungeons::parse(&text).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n{KEYCHAIN_MODEL}:10:1:1:40::\n")).unwrap();
         let s = enter(&mut realm);
@@ -135,13 +137,13 @@ mod tests {
         assert_eq!(question_answers(&opened), Vec::<u32>::new(), "no key, no keychain");
         realm.handle(&mut s, "DV");
         realm.inventories.add("Bow", KEY, 1, "");
-        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![9311]);
+        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3359]);
         realm.handle(&mut s, "DV");
         realm.inventories.add("Bow", KEYCHAIN_MODEL, 1, &hex_entry(KEY));
-        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![9311, 9312]);
+        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3359, 3358]);
         realm.handle(&mut s, "DV");
         realm.inventories.take("Bow", realm.inventories.of("Bow")[0].id, 1);
-        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![9312], "the keychain alone");
+        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3358], "the keychain alone");
         let shown = realm.handle(&mut s, "DV");
         assert_eq!(shown, Reply::default());
         realm.inventories.set_effects("Bow", realm.inventories.of("Bow")[0].id, &hex_entry(KEY + 1));
@@ -153,13 +155,13 @@ mod tests {
         let (mut realm, mut s) = keeper(true);
         realm.inventories.add("Bow", KEY, 2, "");
         realm.handle(&mut s, "DC-1");
-        let done = realm.handle(&mut s, "DR9301|9311").messages;
+        let done = realm.handle(&mut s, "DR3828|3359").messages;
         assert!(done.contains(&im_message("022", Some(format!("1~{KEY}")))), "{done:?}");
         assert!(done.contains(&ServerMessage::DialogEnded), "{done:?}");
-        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{done:?}");
+        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{done:?}");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 1, "one key is left");
         let id = realm.characters.named("Bow").unwrap().id;
-        assert_eq!(realm.place_of(id.0), Some((1002, 300)));
+        assert_eq!(realm.place_of(id.0), Some((10360, 364)));
     }
 
     #[test]
@@ -169,26 +171,26 @@ mod tests {
         realm.inventories.add("Bow", KEYCHAIN_MODEL, 1, &both);
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut s, "DC-1");
-        let done = realm.handle(&mut s, "DR9301|9312").messages;
+        let done = realm.handle(&mut s, "DR3828|3358").messages;
         let chain = realm.inventories.of("Bow").into_iter().find(|i| i.model == KEYCHAIN_MODEL).unwrap();
         assert_eq!(chain.effects, hex_entry(KEY + 1), "the other key stays");
         assert!(done.contains(&ServerMessage::ItemsChanged(vec![chain])), "{done:?}");
         assert!(realm.inventories.of("Bow").iter().any(|i| i.model == KEY), "the key item is not touched");
-        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{done:?}");
+        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{done:?}");
     }
 
     #[test]
     fn an_answer_the_character_cannot_use_only_ends_the_dialog() {
         let (mut realm, mut s) = keeper(true);
         realm.handle(&mut s, "DC-1");
-        let done = realm.handle(&mut s, "DR9301|9311").messages;
+        let done = realm.handle(&mut s, "DR3828|3359").messages;
         assert_eq!(done, vec![ServerMessage::DialogEnded]);
         realm.handle(&mut s, "DC-1");
-        assert_eq!(realm.handle(&mut s, "DR9301|9312").messages, vec![ServerMessage::DialogEnded], "no keychain");
+        assert_eq!(realm.handle(&mut s, "DR3828|3358").messages, vec![ServerMessage::DialogEnded], "no keychain");
         realm.handle(&mut s, "DC-1");
-        assert_eq!(realm.handle(&mut s, "DR9301|9500").messages, vec![ServerMessage::DialogEnded], "a table answer");
+        assert_eq!(realm.handle(&mut s, "DR3828|9500").messages, vec![ServerMessage::DialogEnded], "a table answer");
         let id = realm.characters.named("Bow").unwrap().id;
-        assert_ne!(realm.place_of(id.0).map(|p| p.0), Some(1002));
+        assert_ne!(realm.place_of(id.0).map(|p| p.0), Some(10360));
     }
 
     #[test]
@@ -198,18 +200,18 @@ mod tests {
         // the keeper's question is shown with no answer (no key, no keychain)
         realm.handle(&mut s, "DC-1");
         // the key's answer without the key only ends the dialog: the character does not enter
-        let refused = realm.handle(&mut s, "DR9301|9311").messages;
+        let refused = realm.handle(&mut s, "DR3828|3359").messages;
         assert_eq!(refused, vec![ServerMessage::DialogEnded]);
-        assert_ne!(realm.place_of(id.0).map(|p| p.0), Some(1002), "no key, no entry");
+        assert_ne!(realm.place_of(id.0).map(|p| p.0), Some(10360), "no key, no entry");
         // with one key the same answer takes it and goes to the first room (spec 50 §2, rules 2 and 4)
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut s, "DC-1");
-        let entered = realm.handle(&mut s, "DR9301|9311").messages;
+        let entered = realm.handle(&mut s, "DR3828|3359").messages;
         assert!(
-            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)),
+            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)),
             "{entered:?}"
         );
-        assert_eq!(realm.place_of(id.0), Some((1002, 300)));
+        assert_eq!(realm.place_of(id.0), Some((10360, 364)));
         assert!(realm.inventories.of("Bow").is_empty(), "the key is spent");
     }
 
@@ -226,10 +228,10 @@ mod tests {
         let next = realm.handle(&mut s, "DR9201|9202").messages;
         assert_eq!(
             next,
-            vec![ServerMessage::DialogQuestion { question: 9301, params: vec!["7".into()], answers: vec![9311] }]
+            vec![ServerMessage::DialogQuestion { question: 3828, params: vec!["7".into()], answers: vec![3359] }]
         );
-        let done = realm.handle(&mut s, "DR9301|9311").messages;
-        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{done:?}");
+        let done = realm.handle(&mut s, "DR3828|3359").messages;
+        assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{done:?}");
         assert!(realm.inventories.of("Bow").is_empty(), "the key is taken");
     }
 }
@@ -330,7 +332,7 @@ mod room_tests {
 
     #[test]
     fn the_first_dungeon_is_played_from_the_keeper_through_two_rooms_to_the_treasure() {
-        const KEY: u32 = 9400;
+        const KEY: u32 = 8545;
         let (mut realm, grid, _) = walking();
         let start = realm.start.0;
         let (room1, room2, treasure) = (1002, 1003, 1004);
@@ -371,10 +373,10 @@ mod room_tests {
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let first = realm.monsters.group(room1, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         let second = realm.monsters.group(room2, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
-        // the keeper (standard form) on the start map opens on question 9301 and leads to the first room
+        // the keeper (standard form) on the start map opens on question 3828 and leads to the first room
         realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:9301:{KEY}:9311:9312:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
+            "E7004:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -387,7 +389,7 @@ mod room_tests {
         // the key answer takes one key and goes to the first room
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut bow, "DC-1");
-        let entered = realm.handle(&mut bow, "DR9301|9311").messages;
+        let entered = realm.handle(&mut bow, "DR3828|3359").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room1)),
             "{entered:?}"
@@ -847,7 +849,7 @@ mod room_tests {
 
     #[test]
     fn the_first_dungeon_is_played_to_the_treasure_against_a_monster_that_fights_back() {
-        const KEY: u32 = 9400;
+        const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
         let (room, treasure) = (1002, 1003);
@@ -884,11 +886,11 @@ mod room_tests {
         .unwrap();
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(room, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
-        // the keeper (standard form) on the start map opens on question 9301 and leads to the room; winning the room's
+        // the keeper (standard form) on the start map opens on question 3828 and leads to the room; winning the room's
         // fight leads to the treasure (spec 50 §2, §3)
         realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:9301:{KEY}:9311:9312:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -908,7 +910,7 @@ mod room_tests {
         // the key answer takes one key and goes to the room
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut bow, "DC-1");
-        let entered = realm.handle(&mut bow, "DR9301|9311").messages;
+        let entered = realm.handle(&mut bow, "DR3828|3359").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"
@@ -966,7 +968,7 @@ mod room_tests {
 
     #[test]
     fn the_first_dungeon_room_is_won_by_walking_to_a_real_monster_that_fights_back() {
-        const KEY: u32 = 9400;
+        const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
         let (room, treasure) = (1002, 1003);
@@ -1008,7 +1010,7 @@ mod room_tests {
         // the keeper (standard form) on the start map leads to the room; winning the room's fight leads to the treasure
         realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:9301:{KEY}:9311:9312:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1029,7 +1031,7 @@ mod room_tests {
         // the key answer takes one key and goes to the room
         realm.inventories.add("Warrior", KEY, 1, "");
         realm.handle(&mut warrior, "DC-1");
-        let entered = realm.handle(&mut warrior, "DR9301|9311").messages;
+        let entered = realm.handle(&mut warrior, "DR3828|3359").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"
@@ -1127,7 +1129,7 @@ mod room_tests {
 
     #[test]
     fn the_first_dungeon_boss_room_is_won_by_walking_to_a_real_boss() {
-        const KEY: u32 = 9400;
+        const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
         let (room, treasure) = (1002, 1003);
@@ -1169,7 +1171,7 @@ mod room_tests {
         // the keeper (standard form) on the start map leads to the boss room; winning the fight leads to the treasure
         realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:9301:{KEY}:9311:9312:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1190,7 +1192,7 @@ mod room_tests {
         // the key answer takes one key and goes to the boss room
         realm.inventories.add("Warrior", KEY, 1, "");
         realm.handle(&mut warrior, "DC-1");
-        let entered = realm.handle(&mut warrior, "DR9301|9311").messages;
+        let entered = realm.handle(&mut warrior, "DR3828|3359").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"

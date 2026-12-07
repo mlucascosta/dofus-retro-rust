@@ -35,6 +35,13 @@ destino (mapa e célula da primeira sala). Regras do jogo:
    (spec 18 §7).
 5. Não há nenhuma outra condição de entrada (nível, grupo, missão) nesse caminho do jogo.
 
+**Linha da primeira masmorra (a do mapa 10360, onde está o grupo fixo do 973; tabela gerada em 07/12 pelo importador
+`--only dungeons` sobre os scripts do servidor de referência):** a criação da masmorra no script dá a chave **8545**, a
+pergunta **3828**, a resposta do chaveiro **3358**, a resposta da chave **3359** e o destino **mapa 10360, célula 364**;
+a sala vem como `S10360:10361:379` (vencer no 10360 leva ao 10361, célula 379). Nenhum script de NPC usa essa masmorra,
+então `masmorras.txt` **não tem linha `E`** para ela (nem modelo de NPC do guardião): o modelo do guardião tem de vir de
+outro dado do jogo.
+
 Há guardiões em duas formas nos scripts: a forma padrão (a primeira pergunta do NPC já é a da masmorra) e uma forma
 com pergunta de abertura (o NPC abre com uma pergunta fixa, e uma resposta dela leva à da masmorra; são poucos NPCs).
 Nas duas, a pergunta da masmorra recebe as respostas calculadas (regra 1) e as respostas da chave e do chaveiro fazem o
@@ -151,6 +158,9 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   onze missões a paga e a spec não diz de onde ela vem. Pela regra de entrada (§2, regras 1 e 2) o guardião não oferece
   a resposta e a resposta da chave só encerra o diálogo; o personagem fica fora. Falta achar a origem da chave (dado do
   jogo); sem ela as salas (973, 1002, chefe) são jogadas nos testes de masmorra com a chave dada à mão.
+  **Atualização de 07/12 (tabela existe).** A `masmorras.txt` agora existe em `~/DofusDados/servidor/` (23 entradas, 318
+  salas), gerada pelo importador; a chave da primeira masmorra é o item 8545 (linha na §2). Falta achar o guardião (sem
+  linha `E` para ela) e de onde vem o item 8545 em `drops.txt` ou `lojas.txt`.
   **Busca de 07/12 (sem achado).** No pacote de dados (`~/DofusDados/servidor/`: `chaves-mapas`, `dialogos`, `drops`,
   `experiencia`, `feiticos-classe`, `feiticos`, `grupos-mapas`, `itens`, `lojas`, `monstros-fichas`,
   `monstros-recompensas`, `monstros`, `npcs`, `saidas`) **não existe `masmorras.txt`**: ele só sai do importador
@@ -161,6 +171,25 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   sala 1002) seguem como substitutos e o teste não muda; resolver exige rodar o importador de masmorras sobre os
   scripts e então ler a linha `E` do guardião (modelo de NPC, chave, pergunta, destino) e achar a chave em `drops.txt`
   ou `lojas.txt`.
+  **Atualização de 07/12 (valores reais nos testes).** O teste da cadeia e o da entrada na primeira masmorra usam agora
+  os números da linha da §2 (chave 8545, pergunta 3828, respostas 3359 e 3358, sala 10360). **P-M0 reduzida:** falta só
+  o modelo de NPC do guardião (sem linha `E`), que os testes ainda trazem como substituto (7004), e a origem do item 8545.
+  **Origem da chave (busca de 07/12, achada).** Procurado: `drops.txt`, `lojas.txt`, `itens.txt`, `npcs.txt`,
+  `dialogos.txt`, `monstros-recompensas.txt` e `masmorras.txt` do pacote, e os scripts do servidor de referência (só
+  leitura; nada copiado). Linhas numéricas que dão o item 8545 (formato `monstro:item:...:chances`):
+  - `drops.txt:12778`: `973:8545:-1::0:1,1,1,1,1` (monstro 973, o do grupo fixo da sala 10360); o mesmo item cai, com a
+    mesma linha, de 18 monstros no total (970 a 984, 996, 998, 1001 nas linhas 12708 a 13230, e 2781 na linha 22462
+    com chances `100,100,100,100,100`). As chances `1,1,1,1,1` valem as da spec 46 (1 por mil); a do 2781 é 100.
+  - `itens.txt:7717`: `8545:84:1:1:10::` (o modelo existe).
+  - A missão 193 (spec 31 §20; NPC 884, mapa 10332) paga **55 de XP e 1 item 8545** ao terminar; o pacote de dados não
+    tem tabela de missões, por isso a recompensa vem só do script da missão e o teste da cadeia ainda não a paga.
+  - `lojas.txt` **não** tem o 8545 (0 linhas); o script de uma loja de chaves (NPC 786) o lista, mas esse NPC não está
+    em `lojas.txt`.
+  Como o jogador consegue a chave: (a) terminando a missão 193, a única que a dá de graça; (b) derrubando monstros da
+  lista acima (chance de 1 por mil por morte); (c) a loja do NPC 786, se ela entrar no pacote. **Guardião:** o script
+  do NPC 886 usa a chave 8545, a pergunta 3828, as respostas 3358 e 3359 e o destino 10360, célula 364; em `npcs.txt:746`
+  ele está no mapa 10352, célula 255 (`10352:255:1:886:...`). Logo o guardião é o modelo **886**, não o 7004 dos testes.
+  **P-M0 agora:** falta só a cadeia pagar a recompensa da 193 (item 8545) e usar o 886 nos testes.
 - **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
   vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
 - **P-M2.** Saídas de masmorra por célula, objetos interativos (portas, alavancas, animações) e eventos de fim de
