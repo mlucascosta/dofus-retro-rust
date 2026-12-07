@@ -438,6 +438,12 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   Fontes: as duas tabelas do pacote (`~/DofusDados/servidor/`). Num teste de sessão um personagem de breed 7 nasce, anda pela
   grade da luta até o 973 da ficha (vida 15, 4 PA, 2 PM, feitiços 250 e 259 no nível 1; §4m) e o derruba com o 125, sem
   reescrever a vida (spec 31 §3, §52; teste `the_breed_seven_newborn_walks_to_the_real_973_and_wins_172`).
+- **Classe 8, feitiço 143, subida ao nível 2 (`SB143`):** `feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (nível 1: 4 PA, alcance 1,
+  1 a 2 de dano neutro) e `143:2:4:1:1:1:100,2,3|5,2,-1` (nível 2: os mesmos 4 PA e alcance, 2 a 3 de dano neutro). Fonte: a
+  tabela do pacote (`~/DofusDados/servidor/`). Custo e mensagem: spec 17 §1 (subir do nível *n* custa *n* pontos, aqui 1; aceito
+  é `SUK143~2` e uma `As` com um ponto de feitiço a menos; sem os pontos, `SUE`). O personagem ganha o ponto ao chegar ao
+  nível 2 (spec 42 §3). O nível novo vale na lista `SL` e no lançamento em luta; não é gravado na ficha ainda (teste
+  `boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line`).
 - **Classe 9 (Cra), nível 1:** `feiticos-classe.txt` `9:161:1:1`, `9:169:1:2`, `9:164:1:3` (os três feitiços iniciais, posições 1 a 3);
   `feiticos.txt` `161:1:4:1:7:1:99,9,11|320,1,-1` (4 PA, alcance 1 a 7, 9 a 11 de dano de fogo — o feitiço de dano da classe),
   `169:1:4:1:3:1:98,11,14|5,3,-1` (4 PA, alcance 1 a 3, 11 a 14 de dano de ar e um efeito 5) e `164:1:4:2:5:1:100,2,3` (4 PA, alcance 2 a 5, 2 a 3 de dano neutro).
@@ -629,6 +635,12 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - Caminho dos itens na prova: cópia das tabelas no scratchpad (não no repositório nem em `~/DofusDados`) com drop de 100 % para
   todo monstro, o modelo 51 (com efeitos) e o 40 (ação -2). Vitória com GE `...;40~1,51~6;202|`; `inventarios.txt` com o
   objeto 40 e seis objetos 51 de uma unidade cada; quadro final com a linha `Objetos ganhos` no registro.
+- Drops do monstro 973 (volta de Incarnam, ficha de `31-tutorial.md` §3/§15): linhas reais de `drops.txt` (`~/DofusDados/servidor`),
+  grau 1 em primeiro lugar: `973:385:-1::0:19,20,21,22,25`, `973:884:-1::0:60,65,70,75,80`, `973:885:-1::0:70,71,72,73,74`,
+  `973:2428:-1::100:0.5,...`, `973:2460:-1::200:1,...`, `973:8545:-1::0:1,...` (mais 678 e 679 a 0,001 %). Teste de sessão
+  (`session::dungeon::room_tests::the_first_dungeon_room_fight_is_played_against_the_real_973_sheet`): o personagem anda até o
+  grupo fixo da sala, vence o 973 com a semente fixa da luta e a bolsa fica só com o objeto 884 (60 %); o 2460 não rola
+  (teto 200 acima da prospecção 100) e os demais erram o sorteio dessa semente.
 - Não feito: drops por profissão (ação 1, modelo do caçador; nível de caçador vem na coluna `level` do dump), drops com condição (ações 2 a 5), taxa de drop do servidor,
   prospecção por atributo, semente com o id do grupo do mapa.
 

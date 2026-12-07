@@ -517,8 +517,11 @@ impl Session {
         if self.turn_expired(world) {
             return self.pass_turn(world);
         }
-        let known = self.selected.and_then(|id| world.characters.get(id)).map(|c| world.spells.classes.of(c.breed.0));
-        let known = known.map_or_else(Vec::new, <[_]>::to_vec);
+        let known = self
+            .selected
+            .and_then(|id| world.characters.get(id))
+            .map(|c| c.known_spells(world.spells.classes.of(c.breed.0)));
+        let known = known.unwrap_or_default();
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
             (Some(fight), Some(grid)) => fight.cast(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known),

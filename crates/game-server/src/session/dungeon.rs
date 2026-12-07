@@ -437,6 +437,15 @@ mod room_tests {
                 .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
                 .unwrap()
                 .with_rewards("973:1:50:50:70\n")
+                .unwrap()
+                // the real drop lines of 973 from the data pack (spec 41 §4r), with the item lines they point to
+                .with_drops(
+                    "973:385:-1::0:19,20,21,22,25\n973:884:-1::0:60,65,70,75,80\n973:885:-1::0:70,71,72,73,74\n\
+                     973:2428:-1::100:0.5,0.5,0.5,0.5,0.5\n973:2460:-1::200:1,1,1,1,1\n973:8545:-1::0:1,1,1,1,1\n",
+                )
+                .unwrap();
+        realm.items =
+            ItemTable::parse("385:15:9:1:1::\n884:56:2:1:1::\n885:57:2:1:1::\n2428:1:1:1:1::\n8545:1:1:1:1::\n")
                 .unwrap();
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
@@ -544,6 +553,11 @@ mod room_tests {
         assert!(bow.fight.is_none(), "the fight is over");
         let id = realm.characters.named("Bow").unwrap().id;
         assert_eq!(realm.place_of(id.0), Some((room, 77)), "the character stands in the next room");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
+        // the fight seed is fixed (the character and the group's cell, spec 41 §4r), so the roll is the same every run:
+        // of the six real lines only 884 (grade 1, 60 %) lands; 2460 stays out because its ceil 200 passes the
+        // prospecting of 100, and the 0.5 % and 1 % lines and 385 (19 %) miss on the seed's rolls
+        assert_eq!(bag, vec![(884, 1)], "the one drop that the seed's roll lets through");
     }
 
     /// Walks to the room's fixed group of `template`, starts the fight, places, and brings the monster down by walking

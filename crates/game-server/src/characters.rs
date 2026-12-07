@@ -70,6 +70,9 @@ pub struct Character {
     pub spell_points: u32,
     /// Base vitality bought with characteristic points (spec 42 §3). It adds to the life at most. A line does not keep it.
     pub vitality: u32,
+    /// Levels of the spells raised with spell points (spec 41 §4l): `(spell, level)`; the others stay at the class level. A
+    /// line does not keep it.
+    pub spell_levels: Vec<(u32, u8)>,
     /// Energy (spec 41 §15): 0 to `MAX_ENERGY`, or `energy::DEAD` for a character dead by energy. A line without it has
     /// the maximum.
     pub energy: i64,
@@ -183,6 +186,7 @@ impl Characters {
                 capital: 0,
                 spell_points: 0,
                 vitality: 0,
+                spell_levels: Vec::new(),
                 energy,
                 save_point,
                 jobs,
@@ -218,6 +222,7 @@ impl Characters {
                 capital: 0,
                 spell_points: 0,
                 vitality: 0,
+                spell_levels: Vec::new(),
                 energy: row.energy,
                 save_point: row.save_point,
                 group: row.group,
@@ -313,6 +318,7 @@ impl Characters {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            spell_levels: Vec::new(),
             energy: MAX_ENERGY,
             save_point: None,
             jobs: Vec::new(),
@@ -394,6 +400,12 @@ impl Characters {
 }
 
 impl Character {
+    /// The class's starting spells with the levels raised by spell points (spec 41 §4l).
+    pub fn known_spells(&self, base: &[crate::spells::Starting]) -> Vec<crate::spells::Starting> {
+        let raised = |spell| self.spell_levels.iter().find(|(s, _)| *s == spell).map(|(_, level)| *level);
+        base.iter().map(|k| crate::spells::Starting { level: raised(k.spell).unwrap_or(k.level), ..*k }).collect()
+    }
+
     /// Adds the characteristic and spell points of the levels just gained (spec 42 §3).
     pub fn grant_level_points(&mut self, before: u32) {
         let gained = self.level.saturating_sub(before);

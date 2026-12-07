@@ -35,10 +35,8 @@ pub(super) fn selected(c: &Character, inventories: &Inventories) -> SelectedChar
 /// `SL`: the spells the character knows when it enters the game, at level 1 (the starting spells of its class, with
 /// their places on the bar). Empty without a spell folder.
 pub(super) fn learned(world: &World, c: &Character) -> ServerMessage {
-    let spells = world
-        .spells
-        .classes
-        .of(c.breed.0)
+    let spells = c
+        .known_spells(world.spells.classes.of(c.breed.0))
         .iter()
         .map(|s| LearnedSpell { id: s.spell, level: s.level, position: format!("{:x}", s.place) })
         .collect();
@@ -213,6 +211,41 @@ impl Session {
         let c = &*c;
         let worn = worn_bonus(c, world.inventories, world.items);
         Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false }
+    }
+
+    /// `SB<spell>` (spec 17 §1, spec 41 §4l): raises a known spell one level for as many spell points as its level (at most
+    /// level 6) and answers `SUK<spell>~<level>` and a new sheet; `SUE` when it is not known, is at the top or the points
+    /// fall short. Nothing in a fight.
+    pub(super) fn boost_spell(&mut self, spell: u32, world: &mut World) -> Reply {
+        let (Some(id), Some(_)) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        let refused = Reply { messages: vec![ServerMessage::SpellUpgradeRefused], close: false };
+        let Some(c) = world.characters.get_mut(id) else {
+            return Reply::default();
+        };
+        if self.fight.is_some() {
+            return Reply::default();
+        }
+        let known = c.known_spells(world.spells.classes.of(c.breed.0));
+        let Some(level) = known.iter().find(|k| k.spell == spell).map(|k| k.level) else {
+            return refused;
+        };
+        if level >= 6 || c.spell_points < u32::from(level) {
+            return refused;
+        }
+        c.spell_points -= u32::from(level);
+        c.spell_levels.retain(|(s, _)| *s != spell);
+        c.spell_levels.push((spell, level + 1));
+        let c = &*c;
+        let worn = worn_bonus(c, world.inventories, world.items);
+        Reply {
+            messages: vec![
+                ServerMessage::SpellUpgraded { spell, level: level + 1 },
+                ServerMessage::Stats(sheet(c, &worn)),
+            ],
+            close: false,
+        }
     }
 
     /// The list of the account's characters, the answer to `AL` and to a creation or deletion.
@@ -578,6 +611,7 @@ mod tests {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            spell_levels: Vec::new(),
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,
@@ -693,6 +727,36 @@ mod tests {
         assert_eq!(bare.life().map(|(_, max)| max), Some(base_life));
         assert_eq!(bare.ap().map(|a| a.value()), Some(START_AP));
         assert_eq!(bare.traits()[0].value(), 0);
+    }
+
+    #[test]
+    fn the_174_reward_item_8536_is_worn_on_position_3_and_leaves_the_sheet_unchanged() {
+        // Spec 31 §3: the data-pack line of model 8536 is `8536:10:1:1:1:3:e1#1#0#0#0d0+1` (type 10, level 1,
+        // position 3 = belt). Spec 48 §1: only the listed characteristic effects change the sheet, and the id
+        // 0xe1 (225) is not one of them; so wearing it is accepted but adds nothing to the sheet.
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.items = ItemTable::parse("8536:10:1:1:1:3:e1#1#0#0#0d0+1\n").unwrap();
+        let reward = realm.inventories.give("Bow", 8536, 1, "e1#1#0#0#0d0+1");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        realm.handle(&mut s, "AS1");
+        let sheets = |messages: &[ServerMessage]| -> Vec<Stats> {
+            messages
+                .iter()
+                .filter_map(|m| match m {
+                    ServerMessage::Stats(st) => Some(st.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let wear = realm.handle(&mut s, &format!("OM{reward}|3")).messages;
+        assert!(matches!(wear.first(), Some(ServerMessage::ItemMoved { .. })), "the move comes first: {wear:?}");
+        let worn = sheets(&wear);
+        assert_eq!(worn.len(), 1, "one As after OM: {wear:?}");
+        let off = sheets(&realm.handle(&mut s, &format!("OM{reward}|-1")).messages);
+        assert_eq!(off.len(), 1, "one As after taking it off");
+        assert_eq!(worn[0], off[0], "effect 0xe1 is not a sheet characteristic (spec 48 §1): the sheet is the same");
     }
 
     #[test]
@@ -1097,6 +1161,37 @@ mod tests {
     }
 
     #[test]
+    fn boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line() {
+        let (mut realm, ..) = walking();
+        // spec 41 §4l: the two lines of `feiticos.txt` for spell 143, and `8:143:1:1` of `feiticos-classe.txt`
+        realm.spells = crate::spells::Spells {
+            table: crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n143:2:4:1:1:1:100,2,3|5,2,-1\n")
+                .unwrap(),
+            classes: crate::spells::ClassSpells::parse("2:143:1:1\n").unwrap(),
+        };
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        // spec 42 §3: level 2 gives one spell point; spec 17 §1: level 1 to 2 costs 1 point
+        realm.characters.get_mut(id).expect("Bow").level = 2;
+        realm.characters.get_mut(id).expect("Bow").grant_level_points(1);
+        let refused = realm.handle(&mut s, "SB9999").messages;
+        assert_eq!(refused, vec![ServerMessage::SpellUpgradeRefused], "an unknown spell");
+        let done = realm.handle(&mut s, "SB143").messages;
+        let [ServerMessage::SpellUpgraded { spell: 143, level: 2 }, ServerMessage::Stats(st)] = &done[..] else {
+            panic!("{done:?}")
+        };
+        assert_eq!(st.spell_points(), Some(0), "the point is spent");
+        let c = realm.characters.get(id).expect("Bow");
+        let known = c.known_spells(realm.spells.classes.of(c.breed.0));
+        assert_eq!(known[0].level, 2);
+        // the line of level 2 gives 2 to 3 of damage (the `100` effect), not the 1 to 2 of level 1
+        let line = realm.spells.table.level(143, known[0].level).expect("the level 2 line");
+        assert_eq!((line.effects[0].id, line.effects[0].min, line.effects[0].max), (100, 2, 3));
+        let again = realm.handle(&mut s, "SB143").messages;
+        assert_eq!(again, vec![ServerMessage::SpellUpgradeRefused], "level 2 to 3 costs 2 points and none are left");
+    }
+
+    #[test]
     fn the_hero_line_carries_the_record_and_leaves_the_unknown_parts_at_zero() {
         let c = Character {
             id: CharacterId(7),
@@ -1113,6 +1208,7 @@ mod tests {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            spell_levels: Vec::new(),
             energy: energy::MAX_ENERGY,
             save_point: None,
             group: -1,

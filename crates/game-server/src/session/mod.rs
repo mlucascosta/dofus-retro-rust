@@ -431,6 +431,7 @@ impl Session {
                 self.guild_promote(member, rank, share, rights, world)
             }
             ClientMessage::BoostStat(stat) => self.boost_stat(stat, world),
+            ClientMessage::BoostSpell(spell) => self.boost_spell(spell, world),
             ClientMessage::GuildBoost(what) => self.guild_boost(Ok(what), world),
             ClientMessage::GuildBoostSpell(spell) => self.guild_boost(Err(spell), world),
             ClientMessage::GuildPlaceCollector => self.collector_place(world),
