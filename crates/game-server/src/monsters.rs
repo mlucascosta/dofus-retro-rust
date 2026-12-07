@@ -706,8 +706,8 @@ impl Monsters {
     }
 
     /// The cell a random group `group` of `map` takes when it comes back in `generation` (spec 41 §25): a free cell drawn
-    /// now, with every cell in `present` (the groups on the map at this moment) left out as the NPC cells are. None for a
-    /// fixed group, which comes back on its own cell, and for a map with no free cell.
+    /// now, with every cell in `present` (the groups and characters on the map at this moment) left out as the NPC cells are.
+    /// None for a fixed group with a given cell, which comes back on it, and for a map with no free cell.
     pub fn respawn_cell(
         &self,
         map: u32,
@@ -718,7 +718,17 @@ impl Monsters {
         present: &[i32],
     ) -> Option<i32> {
         let counts = self.by_map.get(&map).copied()?;
-        if usize::try_from(GROUP_ID - group).ok().is_none_or(|k| k >= counts.random) {
+        let k = usize::try_from(GROUP_ID - group).ok()?;
+        // A fixed group whose map line leaves the cell to the draw (`-1`) draws it like a random one.
+        let drawn = k < counts.random
+            || self
+                .table
+                .maps
+                .iter()
+                .find(|m| m.map == map)
+                .and_then(|m| placed_fixed(m, &self.table.sheets).get(k - counts.random).map(|g| g.cell == -1))
+                .unwrap_or(false);
+        if !drawn {
             return None;
         }
         let grid = index.grid(map)?;

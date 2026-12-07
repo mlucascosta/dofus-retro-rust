@@ -769,7 +769,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -844,7 +844,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -921,7 +921,7 @@ mod tests {
         realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -1024,7 +1024,7 @@ mod tests {
         realm.spells.table = crate::spells::SpellTable::parse("15:1:3:1:6:0:100,3,3\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:15:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -1147,7 +1147,7 @@ mod tests {
             .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:15:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -1325,7 +1325,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -1429,21 +1429,20 @@ mod tests {
     }
 
     #[test]
-    fn the_level_3_character_climbs_to_level_4_by_beating_the_973_nine_times() {
+    fn the_level_3_character_climbs_to_level_4_by_beating_the_973_eleven_times() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
         // Same sheet, spell and table lines as the walk to the 973 above (spec 31 §2, §3, §52; spec 41 §4l, §4m).
-        // The level table is the sample one, with level 4 at 1000 (spec 46 §1.1 shows 1:0, 2:100, 3:300; the chain tests
-        // add 4:1000). Spec 41 §4n: experience = floor((1 + wisdom/100) x (1 + 0,6) x group factor x group XP), with
+        // The level table is the real one (spec 41 §4n: level 3 at 650, level 4 at 1500). Spec 41 §4n: experience = floor((1 + wisdom/100) x (1 + 0,6) x group factor x group XP), with
         // wisdom = level/2, group factor 1 for one monster, and 50 XP for the 973 (`973:1:50:50:70`). At level 3:
-        // (1 + 1,5/100) x 1,6 x 1 x 50 = 81,2, floored to 81 XP a fight. From the 300 XP of level 3 to the 1000 of
-        // level 4 is 700 XP: 8 fights give 648 (still level 3), 9 give 729 (1029 XP, level 4). So exactly 9 fights.
+        // (1 + 1,5/100) x 1,6 x 1 x 50 = 81,2, floored to 81 XP a fight. From the 650 XP of level 3 to the 1500 of
+        // level 4 is 850 XP: 10 fights give 810 (1460 XP, still level 3), 11 give 891 (1541 XP, level 4). So exactly 11 fights.
         // The map line fixes the group on cell -1 with no time, so by spec 41 §21 it never comes back on its own. Between
         // fights the test puts it back by calling the server's respawn at the end of time (`respawn_groups`); the cell is
         // drawn by the server, not by the test.
         realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
         let eden = realm.characters.named("Eden").expect("Eden").id;
-        realm.characters.get_mut(eden).unwrap().xp = Some(300);
+        realm.characters.get_mut(eden).unwrap().xp = Some(650);
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
             .unwrap()
             .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
@@ -1456,7 +1455,7 @@ mod tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut eden_session = log_in(&mut realm, 1);
@@ -1472,18 +1471,16 @@ mod tests {
         };
         let mut fights = 0;
         while realm.characters.named("Eden").expect("Eden").level < 4 {
-            assert!(fights < 9, "the ninth fight is the last one");
+            assert!(fights < 11, "the eleventh fight is the last one");
+            // The cell the group came back on is the one the server kept (spec 41 §25).
             let group = realm
-                .monsters
-                .group(
-                    map,
-                    0,
-                    realm.presence.group_generation(map, crate::monsters::GROUP_ID),
-                    &realm.maps,
-                    &crate::npcs::Npcs::default(),
-                )
-                .map(|g| g.cell)
-                .or_else(|| realm.presence.group_cell(map, crate::monsters::GROUP_ID))
+                .presence
+                .group_cell(map, crate::monsters::GROUP_ID)
+                .or_else(|| {
+                    let generation = realm.presence.group_generation(map, crate::monsters::GROUP_ID);
+                    let npcs = crate::npcs::Npcs::default();
+                    realm.monsters.group(map, 0, generation, &realm.maps, &npcs).map(|g| g.cell)
+                })
                 .expect("the group is on the map");
             let now_cell = realm.place_of(eden.0).map_or(from, |place| place.1);
             realm.handle(&mut eden_session, &format!("GA001{}", walk_to(&grid, now_cell, group)));
@@ -1524,25 +1521,26 @@ mod tests {
             assert!(eden_session.fight.is_none(), "fight {} is over", fights + 1);
             fights += 1;
             let xp = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
-            assert_eq!(xp, 300 + 81 * fights, "81 XP for each of the {fights} wins");
+            assert_eq!(xp, 650 + 81 * fights, "81 XP for each of the {fights} wins");
             let npcs = crate::npcs::Npcs::default();
             let back = respawn_groups(u64::MAX, &realm.monsters, &realm.maps, &npcs, &mut realm.presence);
             assert_eq!(back, vec![(map, crate::monsters::GROUP_ID)], "the group is put back on the map");
         }
-        assert_eq!(fights, 9, "9 fights of 81 XP: 729 XP above 300 is over the 1000 of level 4, 648 is not");
+        assert_eq!(fights, 11, "11 fights of 81 XP: 891 XP above 650 is over the 1500 of level 4, 810 is not");
         assert_eq!(realm.characters.named("Eden").expect("Eden").level, 4);
     }
 
     /// Levels a fresh level-3 breed-8 character by solo 973 fights (the XP rule of spec 41 §4n), spends the capital on
     /// vitality (`AB11`, spec 42 §3) and one spell point on spell 143 (`SB143`, spec 41 §4l), then fights the four-monster
     /// group of map 10295 (spec 31 §3, §15; spec 41 §4l, §4m; spec 44 §1). Returns whether the character won it.
-    /// The level table past level 4 is a sample of the test (the pack's table is not quoted in the specs).
+    /// The level table is the pack's real one, levels 1 to 8 of `experiencia.txt` (spec 41 §4n); the character starts at the
+    /// 650 XP floor of level 3.
     fn wins_the_10295_group_at_level(target: u32) -> Option<bool> {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
         realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
         let eden = realm.characters.named("Eden").expect("Eden").id;
-        realm.characters.get_mut(eden).unwrap().xp = Some(300);
+        realm.characters.get_mut(eden).unwrap().xp = Some(650);
         let sheets = "974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n972:1:1:15:4:2:15:2,1,-5,-5,1,0,0:249@1,259@1\n982:1:1:10:4:3:0:-10,1,1,-5,2,2,2:213@1\n";
         let rewards = "974:1:50:50:70\n973:1:50:50:70\n972:1:50:50:70\n982:1:50:50:70\n";
         let solo =
@@ -1563,7 +1561,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.levels =
-            crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n5:1500\n6:2200\n7:3000\n8:4000\n").unwrap();
+            crate::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n5:2800\n6:4800\n7:7300\n8:10500\n").unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut eden_session = log_in(&mut realm, 1);
@@ -1579,17 +1577,16 @@ mod tests {
         };
         // Fights the group on the map until the fight ends; the character takes the placement cell farthest from it.
         let fight_group = |realm: &mut Realm, session: &mut Session, number: u32| -> Vec<ServerMessage> {
+            // The cell the group came back on is the one the server kept (spec 41 §25); the generation's own cell only
+            // stands before it was ever won.
             let group = realm
-                .monsters
-                .group(
-                    map,
-                    0,
-                    realm.presence.group_generation(map, crate::monsters::GROUP_ID),
-                    &realm.maps,
-                    &crate::npcs::Npcs::default(),
-                )
-                .map(|g| g.cell)
-                .or_else(|| realm.presence.group_cell(map, crate::monsters::GROUP_ID))
+                .presence
+                .group_cell(map, crate::monsters::GROUP_ID)
+                .or_else(|| {
+                    let generation = realm.presence.group_generation(map, crate::monsters::GROUP_ID);
+                    let npcs = crate::npcs::Npcs::default();
+                    realm.monsters.group(map, 0, generation, &realm.maps, &npcs).map(|g| g.cell)
+                })
                 .expect("the group is on the map");
             let now_cell = realm.place_of(eden.0).map_or(from, |place| place.1);
             realm.handle(session, &format!("GA001{}", walk_to(&grid, now_cell, group)));
@@ -1637,9 +1634,11 @@ mod tests {
             fights += 1;
             let ended = fight_group(&mut realm, &mut eden_session, fights);
             if ended.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "034")) {
-                // life is never restored between fights (the server has no passive regeneration), so the climb stops
+                // a fight lost during the climb stops it
                 return None;
             }
+            // the character recovers between the fights by the rule of spec 41 §15b: ten minutes standing (600 000 ms)
+            realm.clock_ms += 600_000;
             let npcs = crate::npcs::Npcs::default();
             respawn_groups(u64::MAX, &realm.monsters, &realm.maps, &npcs, &mut realm.presence);
         }
@@ -1667,12 +1666,17 @@ mod tests {
     fn the_minimum_level_that_beats_the_10295_group_is_4() {
         // Level 3 loses the group (the test above). From level 4 up, the character that fought its way up by the 973 (spec 41
         // §4n), spent its 5 capital points on vitality and its spell point on 143 (spec 42 §3; spec 41 §4l) beats it: the
-        // first level tried wins, so the minimum is 4 (spec 31 §15). Life and cells are never rewritten and the server has
-        // no passive life regeneration, so the life the climb cost stays: levels 5 and 6 lose and 7 cannot even be reached.
+        // first level tried wins, so the minimum is 4 (spec 31 §15). Life and cells are never rewritten: between the fights
+        // the character recovers by the rule of spec 41 §15b (the clock advances), so levels 5 to 8 win it too. The
+        // group respawns on a free cell, never under the character (spec 41 §25).
         let results: Vec<(u32, Option<bool>)> =
             (4..=8).map(|level| (level, wins_the_10295_group_at_level(level))).collect();
         assert_eq!(results.iter().find(|(_, won)| *won == Some(true)).map(|(level, _)| *level), Some(4), "{results:?}");
-        assert_eq!(results[1..], [(5, Some(false)), (6, Some(false)), (7, None), (8, None)], "{results:?}");
+        assert_eq!(
+            results,
+            [(4, Some(true)), (5, Some(true)), (6, Some(true)), (7, Some(true)), (8, Some(true))],
+            "{results:?}"
+        );
     }
 
     #[test]
@@ -1701,7 +1705,7 @@ mod tests {
         .with_types("259:0\n")
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -1790,7 +1794,7 @@ mod tests {
                 realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
             realm.spells.table = crate::spells::SpellTable::parse(spells).unwrap().with_types(types).unwrap();
             realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-            realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+            realm.levels = crate::experience::real_levels_1_to_20();
             let (tx, _rx) = std::sync::mpsc::channel();
             realm.presence.open(1, tx);
             let mut warrior = log_in(&mut realm, 1);
@@ -1893,7 +1897,7 @@ mod tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -2008,7 +2012,7 @@ mod tests {
         realm.spells.table =
             crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n325:1:3:1:1:1:97,1,5\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -2123,7 +2127,7 @@ mod tests {
         realm.spells.table =
             crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n247:1:3:1:1:1:97,1,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -2240,7 +2244,7 @@ mod tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -2357,7 +2361,7 @@ mod tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -2463,7 +2467,7 @@ mod tests {
         realm.spells.table =
             crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n213:1:3:1:1:1:97,2,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -2572,7 +2576,7 @@ mod tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -2678,7 +2682,7 @@ mod tests {
         realm.spells.table = crate::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -2817,7 +2821,7 @@ mod tests {
         .with_types("325:0\n250:0\n259:0\n249:0\n213:0\n")
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -2955,7 +2959,7 @@ mod tests {
         .with_types("325:0\n250:0\n259:0\n249:0\n213:0\n")
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         // the save point is another map of the realm (Incarnam, outside any dungeon): the loser goes back to it
         // (spec 41 §22, item 3, with the energy of §15)
         let save = map + 1;
@@ -3097,7 +3101,7 @@ mod tests {
             .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3209,7 +3213,7 @@ mod tests {
         realm.npcs = crate::npcs::Npcs::parse(&format!("{here}:250:2:846:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dialogs = Dialogs::parse("N846:3567\nQ3567::9101;9102\nR9101:M173\nR9102:A173\n").unwrap();
         realm.items = ItemTable::parse("384:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3300,7 +3304,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.items = ItemTable::parse("8536:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3373,7 +3377,7 @@ mod tests {
              Q9001::\nQ9002::\nQ9003::\nQ3636::3208\nR3208:M179\n",
         )
         .unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3437,7 +3441,7 @@ mod tests {
         )
         .unwrap();
         realm.items = ItemTable::parse("8535:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3522,7 +3526,7 @@ mod tests {
         )
         .unwrap();
         realm.items = ItemTable::parse("8528:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3579,7 +3583,7 @@ mod tests {
         // 859 receives the item and answers with a speech and no answers
         realm.dialogs = Dialogs::parse("N859:3666\nQ3666::\n").unwrap();
         realm.items = ItemTable::parse("8529:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3635,7 +3639,7 @@ mod tests {
         )
         .unwrap();
         realm.items = ItemTable::parse("8528:10:1:1:0::\n8529:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3707,7 +3711,7 @@ mod tests {
         realm.npcs = Npcs::parse("1001:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
         // 868 starts the quest (question 3706, answer 3248) and answers with a speech and no answers afterwards
         realm.dialogs = Dialogs::parse("N868:3706\nQ3706::3248\nR3248:M183\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3743,7 +3747,7 @@ mod tests {
         realm.dialogs = Dialogs::parse("N869:3710\nQ3710::9101\nR9101:M184\n").unwrap();
         // the two bring items and the two reward items the table needs to hand back
         realm.items = ItemTable::parse("289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3790,7 +3794,7 @@ mod tests {
         realm.dialogs = Dialogs::parse("N870:3718\nQ3718::3258\nR3258:M185\n").unwrap();
         // the bring item the table needs to take
         realm.items = ItemTable::parse("311:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3845,7 +3849,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -3912,7 +3916,7 @@ mod tests {
         realm.dialogs = Dialogs::parse("N869:3710\nQ3710::9101\nR9101:M184\n").unwrap();
         // the two bring items and the two reward items the table needs to hand back
         realm.items = ItemTable::parse("289:10:1:1:0::\n421:10:1:1:0::\n6897:10:1:1:0::\n8537:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         // two gathering skills of job 2: skill 6 on object 1 (graphic 7500) gives 289, skill 7 on object 2 (graphic
         // 7501) gives 421; no tool is needed and the object comes back after 6 to 10 s (spec 45 §12)
         realm.gather = crate::jobs::GatherTable::parse(
@@ -3983,7 +3987,7 @@ mod tests {
         assert_eq!(reward, vec![(6897, 2), (8537, 1)], "the reward items are in the bag");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;1;;0;0");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!(hero.xp, Some(250), "the 250 XP of the reward is added");
+        assert_eq!(hero.xp, Some(2800 + 250), "the 250 XP of the reward is added to the 2800 floor of level 5");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
     }
 
@@ -4004,7 +4008,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4081,7 +4085,7 @@ mod tests {
         realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4184,7 +4188,7 @@ mod tests {
             .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N876:3771\nQ3771::9101\nR9101:M188\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4298,7 +4302,7 @@ mod tests {
         let group =
             realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).map(|g| g.cell).unwrap();
         realm.items = ItemTable::parse("8536:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4418,7 +4422,7 @@ mod tests {
         realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.items = ItemTable::parse("8536:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4559,7 +4563,7 @@ mod tests {
             .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.items = ItemTable::parse("8536:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4718,7 +4722,7 @@ mod tests {
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
         // NPC 843 (the class teacher of quest 172) stands on the Incarnam map, actor -1
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4836,7 +4840,7 @@ mod tests {
         realm.dungeons =
             crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3359:3358:{room}:{from}:1\n")).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -4987,7 +4991,7 @@ mod tests {
         )
         .unwrap();
         realm.items = ItemTable::parse("384:10:1:1:0::\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -5821,12 +5825,13 @@ mod tests {
         );
         let hero = realm.characters.named("Eden").expect("Eden");
         assert_eq!(hero.xp, Some(xp_188 + 25), "the 25 XP of the 188 reward is added");
-        // spec 41 §4n: the level comes from the accumulated experience; the table tops at level 3, so the chain ends at level 3
-        assert_eq!(hero.level, 3, "the newborn ends the eleven quests at level 3 (spec 41 §4n)");
-        // spec 41 §4m: the sheet's life at most = 50 + 5 per level above 1 = 60 at level 3, and 6 PA (7 from level 100);
+        // spec 41 §4n: the level comes from the accumulated experience; with the real table the 2005 XP of the chain sit
+        // between the 1500 of level 4 and the 2800 of level 5, so the chain ends at level 4
+        assert_eq!(hero.level, 4, "the newborn ends the eleven quests at level 4 (spec 41 §4n)");
+        // spec 41 §4m: the sheet's life at most = 50 + 5 per level above 1 = 65 at level 4, and 6 PA (7 from level 100);
         // the stored life is the one left after the first fight, won at level 1 (max 50), and a level-up does not refill it
         let sheet = combat::hero_of(hero, &Default::default());
-        assert_eq!(sheet.max_life, 60, "the level-3 maximum life is 60 (spec 41 §4m)");
+        assert_eq!(sheet.max_life, 65, "the level-4 maximum life is 65 (spec 41 §4m)");
         assert_eq!(
             sheet.life, 50,
             "the newborn finishes at the life left from its level-1 first fight, 50 (spec 41 §4m)"
@@ -5980,7 +5985,7 @@ mod tests {
              1001:256:2:848:7107:100:1:-1:-1:-1:,,,,:-1\n",
         )
         .unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6065,7 +6070,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6233,7 +6238,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("1:3:1:1\n1:6:1:2\n1:17:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6388,7 +6393,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:34:1:1\n2:21:1:2\n2:23:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6543,7 +6548,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("3:51:1:1\n3:43:1:2\n3:41:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6698,7 +6703,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("4:61:1:1\n4:72:1:2\n4:65:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -6853,7 +6858,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("5:82:1:1\n5:81:1:2\n5:83:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7008,7 +7013,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("6:102:1:1\n6:103:1:2\n6:105:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7163,7 +7168,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("7:125:1:1\n7:128:1:2\n7:121:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7318,7 +7323,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("9:161:1:1\n9:169:1:2\n9:164:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7473,7 +7478,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("10:183:1:1\n10:200:1:2\n10:193:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7628,7 +7633,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("11:432:1:1\n11:431:1:2\n11:434:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -7784,7 +7789,7 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("12:686:1:1\n12:692:1:2\n12:687:1:3\n").unwrap();
         realm.dialogs = Dialogs::parse("N843:3540\nQ3540::9101\nR9101:M172\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
         }

@@ -12,7 +12,7 @@ use crate::persist::StoreHandle;
 use crate::session::Places;
 use retro_protocol::ids::{BreedId, CharacterId, Color, Gender};
 use retro_protocol::server::CreationRefusal;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use store::{CharacterRow, Store};
 
@@ -89,7 +89,29 @@ pub struct Character {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Characters(Vec<Character>, StoreHandle, i64);
+pub struct Characters(Vec<Character>, StoreHandle, i64, HashMap<CharacterId, Regen>);
+
+/// Milliseconds for one life point outside a fight, standing (spec 41 §15b).
+pub const REGEN_STANDING_MS: u64 = 2000;
+/// Milliseconds for one life point outside a fight, sitting (spec 41 §15b).
+pub const REGEN_SITTING_MS: u64 = 1000;
+
+/// Where the life regeneration of a character stands: the server clock (ms) it counts from and whether it sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Regen {
+    pub since: u64,
+    pub sitting: bool,
+}
+
+impl Regen {
+    pub fn interval(self) -> u64 {
+        if self.sitting {
+            REGEN_SITTING_MS
+        } else {
+            REGEN_STANDING_MS
+        }
+    }
+}
 
 impl Characters {
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -195,7 +217,7 @@ impl Characters {
             });
         }
         let next = out.len() as i64 + 1;
-        Ok(Characters(out, StoreHandle::default(), next))
+        Ok(Characters(out, StoreHandle::default(), next, HashMap::new()))
     }
 
     /// Every character, in the order of the file.
@@ -231,7 +253,7 @@ impl Characters {
             })
             .collect();
         let next = (next as i64).max(characters.iter().map(|c| c.id.0 + 1).max().unwrap_or(1));
-        Characters(characters, StoreHandle::new(store), next)
+        Characters(characters, StoreHandle::new(store), next, HashMap::new())
     }
 
     /// Writes to `store` from now on (the characters given as text have none).
@@ -265,6 +287,45 @@ impl Characters {
         let c = self.0.iter_mut().find(|c| c.id == id)?;
         c.life = Some(life);
         Some(life)
+    }
+
+    /// The life regeneration of a character, None before the first count.
+    pub fn regen_of(&self, id: CharacterId) -> Option<Regen> {
+        self.3.get(&id).copied()
+    }
+
+    /// Starts the life regeneration of a character at `now_ms`, standing (spec 41 §15b): after a fight or a revive.
+    pub fn start_regen(&mut self, id: CharacterId, now_ms: u64) {
+        self.3.insert(id, Regen { since: now_ms, sitting: false });
+    }
+
+    /// Gives the life points the time since the last count earned, up to `max_life` (spec 41 §15b). A character that
+    /// never fought (life None) or has no count is full or untouched. Returns the points gained.
+    pub fn regain_life(&mut self, id: CharacterId, max_life: i64, now_ms: u64) -> i64 {
+        let Some(regen) = self.3.get(&id).copied() else { return 0 };
+        let Some(c) = self.0.iter_mut().find(|c| c.id == id) else { return 0 };
+        let Some(life) = c.life else { return 0 };
+        let steps = i64::try_from(now_ms.saturating_sub(regen.since) / regen.interval()).unwrap_or(i64::MAX);
+        let gained = steps.min((max_life - life).max(0));
+        c.life = Some(life + gained);
+        // the count starts again at each reading: the part of an interval not yet complete is lost
+        self.3.insert(id, Regen { since: now_ms, ..regen });
+        gained
+    }
+
+    /// Sits or stands the character (spec 41 §15b), after counting what the old way earned. Returns the points gained
+    /// and the new interval in ms; None when the character does not exist or already is so.
+    pub fn set_sitting(&mut self, id: CharacterId, sitting: bool, max_life: i64, now_ms: u64) -> Option<(i64, u64)> {
+        self.get(id)?;
+        let was = self.3.get(&id).is_some_and(|r| r.sitting);
+        if was == sitting {
+            return None;
+        }
+        self.3.entry(id).or_insert(Regen { since: now_ms, sitting: false });
+        let gained = self.regain_life(id, max_life, now_ms);
+        let regen = self.3.get_mut(&id)?;
+        regen.sitting = sitting;
+        Some((gained, regen.interval()))
     }
 
     /// Sets the energy of a character (spec 41 §15), kept in memory until the next `save_places`. Returns the energy

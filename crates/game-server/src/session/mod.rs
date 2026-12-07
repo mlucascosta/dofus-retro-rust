@@ -391,6 +391,7 @@ impl Session {
             }
             ClientMessage::Place(cell) => self.place_fighter(cell, world),
             ClientMessage::Ready(ready) => self.ready(ready, world),
+            ClientMessage::UseEmote(1) => self.sit(world),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
             ClientMessage::Release => self.release(world),

@@ -276,6 +276,11 @@ impl Presence {
         self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Enter(actor)]));
     }
 
+    /// The cells the characters standing on `map` are on.
+    pub fn player_cells(&self, map: u32) -> Vec<i32> {
+        self.players(map).filter_map(|(_, on)| on.actor.cell()).map(|c| i32::from(c.0)).collect()
+    }
+
     /// The connections on `map`, with their character.
     fn players(&self, map: u32) -> impl Iterator<Item = (ConnId, &OnMap)> + '_ {
         self.links.iter().filter_map(move |(id, l)| l.on_map.as_ref().filter(|on| on.map == map).map(|on| (*id, on)))

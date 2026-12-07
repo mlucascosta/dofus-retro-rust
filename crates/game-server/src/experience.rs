@@ -65,6 +65,16 @@ impl Levels {
     }
 }
 
+/// Test helper: the real level table, levels 1 to 20 of `experiencia.txt` (spec 41 section 4n).
+#[cfg(test)]
+pub(crate) fn real_levels_1_to_20() -> Levels {
+    Levels::parse(
+        "1:0\n2:110\n3:650\n4:1500\n5:2800\n6:4800\n7:7300\n8:10500\n9:14500\n10:19200\n11:25200\n12:32600\n\
+         13:41000\n14:50500\n15:61000\n16:75000\n17:91000\n18:115000\n19:142000\n20:171000\n",
+    )
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

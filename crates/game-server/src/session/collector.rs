@@ -431,6 +431,7 @@ impl Session {
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
         };
         let candidates = fight::placement_cells(grid, blocked);
+        super::combat::recover_life(world, me);
         let Some(hero) =
             world.characters.get(me).map(|c| super::combat::hero_of(c, &worn_bonus(c, world.inventories, world.items)))
         else {

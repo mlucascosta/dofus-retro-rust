@@ -218,6 +218,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         }
         let life = life_left.unwrap_or_else(|| fight.hero_life(hero).max(1));
         let progress = world.characters.progress(me, life, gain.xp, gain.kamas, world.levels);
+        world.characters.start_regen(me, world.clock_ms);
         // the entry shows the experience bar after the gain, at the level the character has now
         let who = world.characters.get(me).map_or_else(
             || Who { name: String::new(), figure: 0, level: 1, xp_min: 0, xp: 0, xp_max: 0 },
@@ -359,11 +360,13 @@ pub fn respawn_groups(
     for &(map, group) in &due {
         let generation = presence.group_generation(map, group);
         // A random group draws its cell now, among the free ones: the groups on the map at this moment are left out.
-        let present: Vec<i32> = visible_groups_of(monsters, maps, npcs, presence, map)
+        let mut present: Vec<i32> = visible_groups_of(monsters, maps, npcs, presence, map)
             .iter()
             .filter(|g| g.id != group)
             .map(|g| g.cell)
             .collect();
+        // The characters on the map stand on cells too (spec 41 §25): a group never comes back under one.
+        present.extend(presence.player_cells(map));
         if let Some(cell) = monsters.respawn_cell(map, group, generation, maps, npcs, &present) {
             presence.set_group_cell(map, group, cell);
         }
@@ -382,6 +385,16 @@ pub(super) fn unready_messages(ready: &[bool], players: &[Player; 2]) -> Vec<Ser
         .filter(|(was, _)| **was)
         .map(|(_, p)| ServerMessage::TradeReady { ready: false, player: p.character.0 })
         .collect()
+}
+
+/// Gives the character the life its time outside fights earned (spec 41 §15b), before a sheet is made from it.
+pub(super) fn recover_life(world: &mut World, id: CharacterId) -> i64 {
+    let Some(max) =
+        world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)).max_life)
+    else {
+        return 0;
+    };
+    world.characters.regain_life(id, max, world.clock_ms)
 }
 
 /// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
@@ -457,6 +470,7 @@ impl Session {
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
         };
         let candidates = fight::placement_cells(grid, blocked);
+        recover_life(world, id);
         let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)))
         else {
             return Reply::default();

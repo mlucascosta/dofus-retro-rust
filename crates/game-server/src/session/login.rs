@@ -532,7 +532,30 @@ impl Session {
         }
         world.characters.set_energy(id, REVIVE_ENERGY);
         world.characters.set_life(id, 1);
+        world.characters.start_regen(id, world.clock_ms);
         self.state_changed(id, cell, world)
+    }
+
+    /// The sit emote (spec 41 §15b): the character sits, or stands when it already sits. What the old way earned is
+    /// counted first; the character gets `ILF` with the points when there are some, then `ILS` with the new interval.
+    pub(super) fn sit(&mut self, world: &mut World) -> Reply {
+        let (Some(me), None) = (self.selected, self.fight) else { return Reply::default() };
+        let Some(max) =
+            world.characters.get(me).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)).max_life)
+        else {
+            return Reply::default();
+        };
+        let sitting = !world.characters.regen_of(me).is_some_and(|r| r.sitting);
+        let Some((gained, interval)) = world.characters.set_sitting(me, sitting, max, world.clock_ms) else {
+            return Reply::default();
+        };
+        let mut messages = Vec::new();
+        if gained >= 1 {
+            messages.push(ServerMessage::LifeRegained(u32::try_from(gained).unwrap_or(u32::MAX)));
+        }
+        messages.push(ServerMessage::LifeRegenInterval(u32::try_from(interval).unwrap_or(u32::MAX)));
+        messages.push(ServerMessage::EmoteUsed { actor: me.0, emote: u32::from(sitting) });
+        Reply { messages, close: false }
     }
 
     /// The ticket works once: it is taken out of the store whatever the answer. It must be for this server.
@@ -1189,6 +1212,49 @@ mod tests {
         assert_eq!((line.effects[0].id, line.effects[0].min, line.effects[0].max), (100, 2, 3));
         let again = realm.handle(&mut s, "SB143").messages;
         assert_eq!(again, vec![ServerMessage::SpellUpgradeRefused], "level 2 to 3 costs 2 points and none are left");
+    }
+
+    #[test]
+    fn life_comes_back_with_the_clock_one_point_per_two_seconds_standing_and_per_second_sitting() {
+        // spec 41 §15b: 1 life point every 2000 ms standing, every 1000 ms sitting (`eU1` sits and stands up)
+        let (mut realm, _grid, _from, _group) = three_heroes();
+        let mut s = log_in_as(&mut realm, 1, 1);
+        let id = s.selected.expect("a chosen character");
+        // the life of a level-5 character at most is 50 + 5 * 4; it starts with 1, as after a revive
+        let max = 70;
+        realm.clock_ms = 100_000;
+        realm.characters.set_life(id, 1);
+        realm.characters.start_regen(id, realm.clock_ms);
+        let life = |realm: &Realm| realm.characters.get(id).and_then(|c| c.life);
+        // 4 s standing: 2 points, told with ILF when the character sits (ILS with the new interval)
+        realm.clock_ms += 4_000;
+        let sat = realm.handle(&mut s, "eU1").messages;
+        assert_eq!(
+            sat,
+            vec![
+                ServerMessage::LifeRegained(2),
+                ServerMessage::LifeRegenInterval(1000),
+                ServerMessage::EmoteUsed { actor: id.0, emote: 1 }
+            ]
+        );
+        assert_eq!(life(&realm), Some(3));
+        // 5 s sitting: 5 points, and the interval goes back to 2000 when it stands up
+        realm.clock_ms += 5_000;
+        let stood = realm.handle(&mut s, "eU1").messages;
+        assert_eq!(stood[0], ServerMessage::LifeRegained(5));
+        assert_eq!(stood[1], ServerMessage::LifeRegenInterval(2000));
+        assert_eq!(life(&realm), Some(8));
+        // an odd 3 s standing gives 1 point and loses the 1 s over (the count starts again at each reading)
+        realm.clock_ms += 3_000;
+        realm.handle(&mut s, "eU1");
+        assert_eq!(life(&realm), Some(9));
+        realm.clock_ms += 500;
+        realm.handle(&mut s, "eU1");
+        assert_eq!(life(&realm), Some(9), "500 ms sitting is not a point");
+        // never above the life at most
+        realm.clock_ms += 10_000_000;
+        realm.handle(&mut s, "eU1");
+        assert_eq!(life(&realm), Some(max));
     }
 
     #[test]

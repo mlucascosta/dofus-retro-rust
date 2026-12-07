@@ -704,6 +704,50 @@ fn a_random_group_that_comes_back_never_stands_on_the_cell_of_a_group_present_an
     }
 }
 
+#[test]
+fn a_random_group_that_comes_back_never_stands_on_the_cell_of_a_character_on_the_map() {
+    use retro_game::grid::{Grid, GridCell};
+    // two walkable cells and one random group: a character on one of them leaves the other as the only free cell
+    let mut cells = vec![GridCell { active: false, movement: 0, ..Default::default() }; 510];
+    for c in [120, 121] {
+        cells[c] = GridCell { active: true, movement: 2, ..Default::default() };
+    }
+    let mut maps = MapIndex::with(&[(5001, "synthetic", "ab")]);
+    maps.set_grid(5001, Grid { width: 15, height: 17, cells });
+    let table = crate::monsters::Table::parse("9002:1:7002:120:ffffff:-1:-1:4\n", "5001:1:1:-1:8:9002,1\n")
+        .unwrap()
+        .with_sheets("9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap();
+    let npcs = Npcs::default();
+    let monsters = Monsters::place(&table, &maps, &npcs);
+    let mut presence = Presence::default();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    presence.open(77, tx);
+    for stand in [120, 121] {
+        let hero = retro_protocol::map::Actor::character(
+            9,
+            "Hero",
+            2,
+            0,
+            CellId(stand),
+            1,
+            retro_protocol::ids::SpriteId(2),
+            [Color::NONE; 3],
+            &[],
+        );
+        presence.enter(77, 5001, CharacterId(9), hero);
+        let mut now = 100;
+        for round in 0..20 {
+            presence.group_won(5001, GROUP_ID, now, 10);
+            now += 10;
+            respawn_groups(now, &monsters, &maps, &npcs, &mut presence);
+            let back = visible_groups_of(&monsters, &maps, &npcs, &presence, 5001);
+            assert_eq!(back.len(), 1, "round {round}: the group is back");
+            assert_ne!(back[0].cell, i32::from(stand), "round {round}: the group is not under the character");
+        }
+    }
+}
+
 /// Bow loses a group fight wearing a sword (type 6) whose effects are `worn`, and keeping `bag` in the bag.
 fn lost_fight_with_sword(worn: &str, bag: &str) -> (Realm, u32, u32, Vec<ServerMessage>) {
     let (mut realm, grid, from, group) = group_realm();

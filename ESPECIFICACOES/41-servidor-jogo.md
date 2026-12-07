@@ -512,6 +512,9 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   das colunas `exps`, `minKamas` e `maxKamas` do dump; a faixa de kamas é por monstro, repetida em cada grau). Tabela de
   níveis: `experiencia.txt` (`nível:experiência acumulada`, 200 níveis). Sem o arquivo
   o monstro dá zero e o nível não sobe.
+  Níveis 1 a 20 (`~/DofusDados/servidor/experiencia.txt`, linhas 2 a 21, a linha 1 é o comentário):
+  1:0, 2:110, 3:650, 4:1500, 5:2800, 6:4800, 7:7300, 8:10500, 9:14500, 10:19200, 11:25200, 12:32600, 13:41000, 14:50500, 15:61000,
+  16:75000, 17:91000, 18:115000, 19:142000, 20:171000. Os testes de sessão que afirmam nível, subida de nível ou número de lutas usam estes níveis 1 a 20 (ajudante de teste `real_levels_1_to_20`): do piso de 650 do nível 3 aos 1500 do nível 4 são 850 XP, 11 lutas de 81 XP contra o 973 (10 dão 1460 e ainda é nível 3); a cadeia das onze missões de Incarnam termina com 2005 XP, no nível 4.
 - Só vence a luta do personagem (time 0). Experiência para um personagem sozinho, em palavras nossas: (1 + sabedoria/100)
   x (1 + 0,6) x fator do grupo x soma da experiência dos monstros que lutaram. Sabedoria = nível / 2 (o personagem não
   tem atributo de sabedoria ainda). Fator do grupo: 1 se o maior nível do grupo for menor que três vezes o menor; senão
@@ -1232,6 +1235,25 @@ Testes desta seção:
   energia fica com 1 de vida na ficha, a energia nova vai para a ficha e para o banco, e a perda que leva a zero deixa a
   energia em `-1`. A arma vestida com texto de resistência desce um (`OCO`); em zero sai (`OR` e `Im160`); a da bolsa fica.
 
+## 15b. Vida fora da luta (volta vida)
+
+Regra do jogo, tirada do código de referência (só os números): fora da luta o personagem recupera **1 ponto de vida a cada
+2000 ms em pé** e **1 ponto a cada 1000 ms sentado**, sem passar da vida máxima. O aviso de intervalo é `ILS<ms>`
+(2000 em pé, 1000 sentado) e o de pontos ganhos é `ILF<pontos>`; o jogo manda `ILS2000` na entrada e `ILF0` na luta. O
+emote 1 (`eU1`) senta o personagem e, repetido, o levanta. Ao sentar ou levantar, o jogo conta antes o que o jeito antigo
+rendeu (se rendeu ao menos 1 ponto, manda `ILF` com ele) e depois manda `ILS` com o novo intervalo. A contagem recomeça a cada
+leitura: o pedaço de intervalo que não completou se perde. Em luta não há recuperação.
+
+O servidor faz assim: o fim da luta (e o retorno de um fantasma, com vida 1) começa a contagem em pé no relógio do servidor
+(em milissegundos); a vida é posta em dia antes de a ficha do personagem entrar numa luta (grupo de monstros ou coletor)
+e ao sentar ou levantar (`eU1`, fora de luta; a resposta é `ILF` se houve ganho, `ILS` e `eUK<id>|1` ao sentar ou
+`eUK<id>|0` ao levantar). Personagem que nunca lutou tem vida cheia e nada recupera. Não portado: o aviso `ILF` fora do
+sentar, o eco do emote para os outros do mapa e o `ILS2000` na entrada no jogo.
+
+Testes desta seção: `login.rs`, o teste de vida que volta com o relógio (4 s em pé dão 2 pontos, 5 s sentado dão 5, o resto de
+intervalo se perde, nunca passa da vida máxima); `quests.rs`, o nível mínimo do 10295 (spec 31 §15) com a vida recuperada
+entre as lutas.
+
 ## 16. Alinhamento no sorteio dos grupos (volta grp2, parte 1)
 
 Esta seção segue `46-formato-de-dados.md` §6.18. Ela acrescenta a regra de alinhamento ao sorteio de §11, que não a
@@ -1627,7 +1649,10 @@ Para o servidor isto quer dizer:
 - as casas excluídas são as dos NPCs e as dos grupos que estão no mapa agora, cada um na casa em que está hoje (a casa
   guardada, quando o grupo já voltou uma vez); entram nesse conjunto os grupos fixos e os aleatórios, e o próprio grupo
   que volta não conta;
-- só o grupo aleatório sorteia casa: o grupo fixo que volta usa a casa dele, como antes;
+- só o grupo aleatório e o fixo de casa `-1` (casa deixada ao sorteio) sorteiam casa; o grupo fixo de casa dada volta
+  na casa dele, como antes;
+- a casa de cada personagem que está no mapa também sai do sorteio: o grupo nunca volta em cima de um personagem (regra
+  do jogo para casa livre, §25 acima: "sem jogador"; antes o servidor não olhava os personagens);
 - a composição, o tamanho, a orientação e o tempo de espera seguem como estavam (a geração decide); só a casa muda de
   regra;
 - o grupo que perde a luta de volta volta ao mesmo lugar em que estava, com a casa guardada.
@@ -1637,12 +1662,12 @@ Para o servidor isto quer dizer:
   usa a casa que a geração dá, sem conferir se está ocupada. Fica para conferir.
 - **P-G11 (limite do mapa).** O jogo não cria o grupo se o mapa já tem o número máximo de grupos; o servidor não conta
   isso na volta. Fica para conferir.
-- **P-G9** continua como em §21: jogador e casa com ação ao entrar ficam de fora do sorteio nosso só em parte (o
-  servidor não olha a casa dos jogadores neste sorteio).
+- **P-G9** continua como em §21 só para a casa com ação ao entrar; a casa dos jogadores já sai do sorteio da volta.
 
 **Testes sintéticos** (ids e valores inventados): num mapa com três grupos aleatórios e poucas casas, um grupo que volta
 nunca cai na casa de um grupo presente, em muitas gerações; o grupo que está em luta ou vencido não ocupa a casa; a
-casa sorteada é a mesma ao pedir de novo; dois pedidos com as mesmas casas ocupadas dão a mesma casa; o grupo fixo volta
+casa sorteada é a mesma ao pedir de novo; um grupo que volta nunca cai na casa de um personagem do mapa (sessão, 20 voltas
+em cada uma das duas casas livres); o 10295 do nível 4 ao 8 vence (sessão); dois pedidos com as mesmas casas ocupadas dão a mesma casa; o grupo fixo volta
 na casa dele; a presença guarda a casa, e o ator anunciado traz essa casa.
 
 ## 26. Missões

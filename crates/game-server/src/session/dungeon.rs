@@ -459,7 +459,7 @@ mod room_tests {
                 .with_types("7:0\n250:0\n259:0\n")
                 .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         // the map is a room of the first dungeon: winning its fight takes the character to the next room (spec 50 §3)
         realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:77\n")).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -691,7 +691,7 @@ mod room_tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:77\n")).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
@@ -756,7 +756,7 @@ mod room_tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         // winning the first room's fight moves the character to the next room; winning the next room's moves it to the
         // treasure (spec 50 §3)
         realm.dungeons = Dungeons::parse(&format!("S{map}:{room2}:{entry2}\nS{room2}:{treasure}:{entry3}\n")).unwrap();
@@ -900,7 +900,7 @@ mod room_tests {
             .with_types("7:0\n8:0\n")
             .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut bow = log_in(&mut realm, 1);
@@ -1021,7 +1021,7 @@ mod room_tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -1182,7 +1182,7 @@ mod room_tests {
         )
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
