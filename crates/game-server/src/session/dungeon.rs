@@ -563,7 +563,7 @@ mod room_tests {
     /// Walks to the room's fixed group of `template`, starts the fight, places, and brings the monster down by walking
     /// the fight grid to it (its cell is never rewritten) and casting the level-1 class spell 143. Asserts the monster
     /// carries its real grade-1 sheet (spec 50 §3). Returns the messages of the blow that ends the fight, which carry
-    /// the move to the next room when the map is a room.
+    /// the move to the next room when the map is a room, and the life each earlier cast took off the monster.
     fn win_room_by_walking(
         realm: &mut Realm,
         s: &mut Session,
@@ -571,7 +571,7 @@ mod room_tests {
         from: i32,
         group: i32,
         template: u32,
-    ) -> Vec<ServerMessage> {
+    ) -> (Vec<ServerMessage>, Vec<i64>) {
         let walked = realm.handle(s, &format!("GA001{}", walk_to(grid, from, group)));
         let action = walked
             .messages
@@ -624,6 +624,7 @@ mod room_tests {
         };
         let mut walked = false;
         let mut won: Vec<ServerMessage> = Vec::new();
+        let mut damage: Vec<i64> = Vec::new();
         for _ in 0..200 {
             if s.fight.is_none() {
                 break;
@@ -652,6 +653,7 @@ mod room_tests {
                 }
                 let now = snapshot(realm, s.fight.expect("the fight goes on")).3;
                 assert!(now < life, "spell 143 takes life off the sheet's monster: {won:?}");
+                damage.push(life - now);
             }
             if s.fight.is_some() {
                 realm.handle(s, "Gt");
@@ -659,7 +661,51 @@ mod room_tests {
         }
         assert!(walked, "the character reached the monster by walking");
         assert!(s.fight.is_none(), "the fight is over");
-        won
+        (won, damage)
+    }
+
+    #[test]
+    fn the_level_two_spell_143_is_cast_in_a_real_fight_against_the_973_sheet() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        let room = 1002;
+        realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room, "synthetic", "")]);
+        realm.maps.set_grid(map, grid.clone());
+        realm.maps.set_grid(room, grid.clone());
+        realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
+        // grade 1 of 973 as in the first room (spec 31 §3, §11, §52)
+        let table =
+            crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
+                .unwrap()
+                .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
+                .unwrap()
+                .with_rewards("973:1:50:50:70\n")
+                .unwrap();
+        realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
+        let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
+        // spec 41 §4l: both lines of spell 143 as the data pack writes them (level 2 is `143:2:4:1:1:1:100,2,3|5,2,-1`)
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n143:2:4:1:1:1:100,2,3|5,2,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n",
+        )
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:77\n")).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut warrior = log_in(&mut realm, 1);
+        realm.handle(&mut warrior, "GI");
+        // the character earns its spell point (spec 42 §3) and raises 143 to level 2 for 1 point (spec 17 §1)
+        let id = realm.characters.named("Warrior").unwrap().id;
+        realm.characters.get_mut(id).expect("Warrior").grant_level_points(1);
+        let done = realm.handle(&mut warrior, "SB143").messages;
+        assert!(matches!(done[0], ServerMessage::SpellUpgraded { spell: 143, level: 2 }), "{done:?}");
+        assert_eq!(realm.characters.get(id).expect("Warrior").spell_levels, vec![(143, 2)]);
+
+        // spec 41 §4l: the level 2 line takes 2 to 3 of life off the 973 per cast (level 1 would take 1 to 2)
+        let (_, damage) = win_room_by_walking(&mut realm, &mut warrior, &grid, from, group, 973);
+        assert!(!damage.is_empty(), "at least one cast that left the monster alive");
+        assert!(damage.iter().all(|d| (2..=3).contains(d)), "level 2 deals 2 to 3 per cast: {damage:?}");
     }
 
     #[test]
@@ -719,7 +765,7 @@ mod room_tests {
         let id = realm.characters.named("Warrior").unwrap().id;
 
         // win the first room against the real 973, walking to it, and the win moves the character to the next room
-        let won1 = win_room_by_walking(&mut realm, &mut warrior, &grid, from, group1, 973);
+        let (won1, _) = win_room_by_walking(&mut realm, &mut warrior, &grid, from, group1, 973);
         assert!(
             won1.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room2)),
             "the win takes the character to the next room: {won1:?}"
@@ -728,7 +774,7 @@ mod room_tests {
         realm.handle(&mut warrior, "GI");
 
         // win the next room against the real 1002 boss, walking to it, and reach the treasure
-        let won2 = win_room_by_walking(&mut realm, &mut warrior, &grid, entry2, group2, 1002);
+        let (won2, _) = win_room_by_walking(&mut realm, &mut warrior, &grid, entry2, group2, 1002);
         assert!(
             won2.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)),
             "the win takes the character to the treasure: {won2:?}"

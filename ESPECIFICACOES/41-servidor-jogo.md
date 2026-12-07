@@ -442,8 +442,11 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   1 a 2 de dano neutro) e `143:2:4:1:1:1:100,2,3|5,2,-1` (nível 2: os mesmos 4 PA e alcance, 2 a 3 de dano neutro). Fonte: a
   tabela do pacote (`~/DofusDados/servidor/`). Custo e mensagem: spec 17 §1 (subir do nível *n* custa *n* pontos, aqui 1; aceito
   é `SUK143~2` e uma `As` com um ponto de feitiço a menos; sem os pontos, `SUE`). O personagem ganha o ponto ao chegar ao
-  nível 2 (spec 42 §3). O nível novo vale na lista `SL` e no lançamento em luta; não é gravado na ficha ainda (teste
-  `boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line`).
+  nível 2 (spec 42 §3). O nível novo vale na lista `SL` e no lançamento em luta (teste
+  `boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line`) e é gravado no registro do personagem: o
+  registro passa à versão 5 do `store`, com a lista (feitiço, nível) ao fim; um registro de versão 4 ou menor lê sem
+  nenhum nível subido. Numa luta real contra a ficha do 973, o 143 de nível 2 tira 2 a 3 de vida por lançamento (teste
+  `the_level_two_spell_143_is_cast_in_a_real_fight_against_the_973_sheet`).
 - **Classe 9 (Cra), nível 1:** `feiticos-classe.txt` `9:161:1:1`, `9:169:1:2`, `9:164:1:3` (os três feitiços iniciais, posições 1 a 3);
   `feiticos.txt` `161:1:4:1:7:1:99,9,11|320,1,-1` (4 PA, alcance 1 a 7, 9 a 11 de dano de fogo — o feitiço de dano da classe),
   `169:1:4:1:3:1:98,11,14|5,3,-1` (4 PA, alcance 1 a 3, 11 a 14 de dano de ar e um efeito 5) e `164:1:4:2:5:1:100,2,3` (4 PA, alcance 2 a 5, 2 a 3 de dano neutro).

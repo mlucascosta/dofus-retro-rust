@@ -2709,9 +2709,18 @@ mod tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
+        // the save point is another map of the realm (Incarnam, outside any dungeon): the loser goes back to it
+        // (spec 41 §22, item 3, with the energy of §15)
+        let save = map + 1;
+        realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (save, "synthetic", "")]);
+        for m in [map, save] {
+            realm.maps.set_grid(m, grid.clone());
+        }
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut eden = log_in(&mut realm, 1);
+        let eden_id = realm.characters.named("Eden").expect("Eden").id;
+        realm.characters.set_save_point(eden_id, (save, 77));
         realm.handle(&mut eden, "GI");
 
         realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -2810,6 +2819,11 @@ mod tests {
         let hero = realm.characters.named("Eden").expect("Eden");
         assert_eq!(hero.energy, 9970, "the lost fight took the thirty energy of level 3");
         assert_eq!(hero.life, Some(1), "a loser with energy keeps one point of life");
+        assert!(
+            ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == save)),
+            "the map of the save point is sent: {ended:?}"
+        );
+        assert_eq!(realm.place_of(eden_id.0), Some((save, 77)), "the loser stands on its save point");
     }
 
     #[test]
@@ -5569,6 +5583,32 @@ mod tests {
             "the newborn finishes at the life left from its level-1 first fight, 50 (spec 41 §4m)"
         );
         assert_eq!(sheet.ap, 6, "the newborn has 6 PA (spec 41 §4m)");
+
+        // spec 50 §2: the door keeper of the first dungeon offers the key answer only to who carries the key item, and
+        // none of the eleven quests (spec 31 §3) pays that key, so the newborn stands in front of the keeper without
+        // one and stays out. The key model, the question and the destination are invented stand-ins for the table's.
+        const KEY: u32 = 9400;
+        let room = 1002;
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P9301\nQ9301:7:9500;9501\n").unwrap();
+        realm.dungeons =
+            crate::dungeons::Dungeons::parse(&format!("E7004:9301:{KEY}:9311:9312:{room}:{land}:1\n")).unwrap();
+        realm.handle(&mut eden, "DV");
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let opened = realm.handle(&mut eden, "DC-1").messages;
+        assert!(
+            opened.iter().any(|m| matches!(
+                m,
+                ServerMessage::DialogQuestion { question, answers, .. } if *question == 9301 && answers.is_empty()
+            )),
+            "no key, no answer offered: {opened:?}"
+        );
+        let refused = realm.handle(&mut eden, "DR9301|9311").messages;
+        assert_eq!(refused, vec![ServerMessage::DialogEnded], "the key answer without the key only ends the dialog");
+        let (map_end, _) = realm.place_of(eden_id.0).expect("the newborn stands on a map");
+        assert_eq!(
+            map_end, other,
+            "the newborn gets as far as the door of the first dungeon and stays out (spec 50 §7)"
+        );
     }
 
     #[test]

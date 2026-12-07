@@ -222,7 +222,7 @@ impl Characters {
                 capital: 0,
                 spell_points: 0,
                 vitality: 0,
-                spell_levels: Vec::new(),
+                spell_levels: row.spells.clone(),
                 energy: row.energy,
                 save_point: row.save_point,
                 group: row.group,
@@ -436,6 +436,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         group: c.group,
         mount_share: c.mount_share,
         quests: Vec::new(),
+        spells: c.spell_levels.clone(),
     }
 }
 

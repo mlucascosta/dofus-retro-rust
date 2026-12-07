@@ -146,6 +146,21 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
 
 ## 7. Pendências
 
+- **P-M0 (07/12).** Até onde chega o recém-nascido: o teste `a_newborn_character_chains_the_first_eleven_incarnam_quests`
+  (spec 31 §3) faz as onze missões e chega à porta da primeira masmorra no nível 3, mas **sem a chave**: nenhuma das
+  onze missões a paga e a spec não diz de onde ela vem. Pela regra de entrada (§2, regras 1 e 2) o guardião não oferece
+  a resposta e a resposta da chave só encerra o diálogo; o personagem fica fora. Falta achar a origem da chave (dado do
+  jogo); sem ela as salas (973, 1002, chefe) são jogadas nos testes de masmorra com a chave dada à mão.
+  **Busca de 07/12 (sem achado).** No pacote de dados (`~/DofusDados/servidor/`: `chaves-mapas`, `dialogos`, `drops`,
+  `experiencia`, `feiticos-classe`, `feiticos`, `grupos-mapas`, `itens`, `lojas`, `monstros-fichas`,
+  `monstros-recompensas`, `monstros`, `npcs`, `saidas`) **não existe `masmorras.txt`**: ele só sai do importador
+  `--only dungeons` (§6), que lê os scripts do jogo, e esses scripts não estão no pacote. Sem ele não há o modelo da
+  chave, a pergunta do guardião, as respostas nem o destino; as demais tabelas não ligam uma chave a uma masmorra (o
+  `drops.txt` e o `lojas.txt` listam itens por monstro e por loja, sem dizer qual é a chave), e a pasta `idioma` só
+  traz textos de nomes. Por isso os valores do teste da cadeia (chave 9400, pergunta 9301, respostas 9311 e 9312,
+  sala 1002) seguem como substitutos e o teste não muda; resolver exige rodar o importador de masmorras sobre os
+  scripts e então ler a linha `E` do guardião (modelo de NPC, chave, pergunta, destino) e achar a chave em `drops.txt`
+  ou `lojas.txt`.
 - **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
   vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
 - **P-M2.** Saídas de masmorra por célula, objetos interativos (portas, alavancas, animações) e eventos de fim de
