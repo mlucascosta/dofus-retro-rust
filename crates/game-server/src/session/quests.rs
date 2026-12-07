@@ -227,6 +227,20 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_several_actions_runs_them_in_order_and_ends_on_the_last() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101\nQ9002::\nR9101:M1+P9002\n").unwrap();
+        realm.quest_books.table_mut().insert(sample()).expect("quest");
+
+        realm.handle(&mut bow, "DC-1");
+        let reply = realm.handle(&mut bow, "DR9001|9101").messages;
+        assert_eq!(reply.first(), Some(&ServerMessage::Info { code: "054".into(), params: Some("1".into()) }));
+        assert_eq!(reply.len(), 2, "the notice, then the next question");
+        assert!(!reply.contains(&ServerMessage::DialogEnded), "the question keeps the dialog open: {reply:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
+    }
+
+    #[test]
     fn an_answer_starts_the_quest_on_its_first_step() {
         let (mut realm, mut bow) = talking();
         realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101;9102\nR9101:M1\nR9102:M9\n").unwrap();

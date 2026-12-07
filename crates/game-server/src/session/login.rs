@@ -159,6 +159,7 @@ pub(super) fn facts_of(
 ) -> conditions::Facts {
     let owned = inventories.of(&c.name);
     let (quests_open, quests_done) = quests.states(c.id);
+    let quest_steps = quests.open_steps(c.id);
     conditions::Facts {
         level: i64::from(c.level),
         kamas: i64::try_from(c.kamas).unwrap_or(i64::MAX),
@@ -169,6 +170,7 @@ pub(super) fn facts_of(
         owned: owned.iter().map(|i| i.model).collect(),
         quests_open,
         quests_done,
+        quest_steps,
     }
 }
 

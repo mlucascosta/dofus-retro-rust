@@ -17,6 +17,8 @@ pub struct Facts {
     pub quests_open: Vec<u32>,
     /// Quests the character has finished.
     pub quests_done: Vec<u32>,
+    /// The current step of each quest in progress (not yet validated).
+    pub quest_steps: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +27,9 @@ enum Token {
     Number(i64),
     Eq,
     Ne,
+    /// The two-character `==` and `!=` (quest facts take only these).
+    Eq2,
+    Ne2,
     Lt,
     Gt,
     And,
@@ -47,6 +52,14 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
         let c = chars[i];
         match c {
             c if c.is_whitespace() => i += 1,
+            '=' if chars.get(i + 1) == Some(&'=') => {
+                out.push(Token::Eq2);
+                i += 2;
+            }
+            '!' if chars.get(i + 1) == Some(&'=') => {
+                out.push(Token::Ne2);
+                i += 2;
+            }
             '=' | '~' => {
                 out.push(Token::Eq);
                 i += 1;
@@ -65,11 +78,11 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
             }
             '&' => {
                 out.push(Token::And);
-                i += 1;
+                i += if chars.get(i + 1) == Some(&'&') { 2 } else { 1 };
             }
             '|' => {
                 out.push(Token::Or);
-                i += 1;
+                i += if chars.get(i + 1) == Some(&'|') { 2 } else { 1 };
             }
             '(' => {
                 out.push(Token::Open);
@@ -133,15 +146,15 @@ impl Parser<'_> {
     fn compare(&mut self) -> Option<Value> {
         let left = self.atom()?;
         let op = match self.peek() {
-            Some(t @ (Token::Eq | Token::Ne | Token::Lt | Token::Gt)) => t.clone(),
+            Some(t @ (Token::Eq | Token::Ne | Token::Eq2 | Token::Ne2 | Token::Lt | Token::Gt)) => t.clone(),
             _ => return Some(left),
         };
         self.at += 1;
         let right = self.atom()?;
         let (Value::Number(a), Value::Number(b)) = (left, right) else { return None };
         Some(Value::Bool(match op {
-            Token::Eq => a == b,
-            Token::Ne => a != b,
+            Token::Eq | Token::Eq2 => a == b,
+            Token::Ne | Token::Ne2 => a != b,
             Token::Lt => a < b,
             _ => a > b,
         }))
@@ -183,16 +196,13 @@ impl Parser<'_> {
             "Qa" | "QE" | "QT" => {
                 // Written `QE==179` or `QT!=179`: the operator is two characters and the table is not a plain negation.
                 let eq = match self.peek() {
-                    Some(Token::Eq) => true,
-                    Some(Token::Ne) => false,
+                    Some(Token::Eq2) => true,
+                    Some(Token::Ne2) => false,
                     _ => return None,
                 };
-                if self.tokens.get(self.at + 1) != Some(&Token::Eq) {
-                    return None;
-                }
-                let Some(Token::Number(n)) = self.tokens.get(self.at + 2) else { return None };
+                let Some(Token::Number(n)) = self.tokens.get(self.at + 1) else { return None };
                 let m = u32::try_from(*n).ok();
-                self.at += 3;
+                self.at += 2;
                 let done = m.is_some_and(|m| f.quests_done.contains(&m));
                 let had = done || m.is_some_and(|m| f.quests_open.contains(&m));
                 Some(Value::Bool(match (name, had) {
@@ -204,8 +214,19 @@ impl Parser<'_> {
                     (_, true) => !done || !eq,
                 }))
             }
+            "QEt" => {
+                // The character is at this step of a quest in progress; only `==` can hold.
+                let eq = match self.peek() {
+                    Some(Token::Eq2) => true,
+                    Some(Token::Ne2) => false,
+                    _ => return None,
+                };
+                let Some(Token::Number(n)) = self.tokens.get(self.at + 1) else { return None };
+                self.at += 2;
+                Some(Value::Bool(eq && u32::try_from(*n).is_ok_and(|n| f.quest_steps.contains(&n))))
+            }
             "PO" | "Pj" => {
-                let Some(Token::Eq | Token::Ne) = self.peek() else { return None };
+                let Some(Token::Eq | Token::Ne | Token::Eq2 | Token::Ne2) = self.peek() else { return None };
                 let Some(Token::Number(n)) = self.tokens.get(self.at + 1) else { return None };
                 let n = *n;
                 let has = u32::try_from(n).is_ok_and(|m| match name {
@@ -264,6 +285,7 @@ mod tests {
             owned: vec![12805],
             quests_open: vec![179],
             quests_done: vec![174],
+            quest_steps: vec![745],
         }
     }
 
@@ -322,6 +344,31 @@ mod tests {
         assert!(holds("QT!=179&PL>59", &f));
         assert!(!holds("QT=179", &f), "the old one-character form does not read");
         assert!(!holds("QE!179", &f));
+    }
+
+    #[test]
+    fn two_character_operators_and_doubled_connectives() {
+        let f = facts();
+        assert!(holds("PG==12", &f));
+        assert!(!holds("PG!=12", &f));
+        assert!(holds("PL>59&&PG==12", &f));
+        assert!(holds("PG==11||PL>59", &f));
+        assert!(!holds("PG==11&&(PL>1||PL>59)", &f));
+        assert!(holds("PO==12805", &f));
+        assert!(holds("PO!=1", &f));
+        assert!(holds("QT!=179&&PL>59", &f));
+    }
+
+    #[test]
+    fn the_step_in_progress() {
+        let f = facts();
+        assert!(holds("QEt==745", &f));
+        assert!(!holds("QEt==746", &f));
+        assert!(!holds("QEt!=746", &f), "only == can hold");
+        assert!(!holds("QEt!=745", &f));
+        assert!(!holds("QEt=745", &f), "the one-character form does not read");
+        assert!(holds("QEt==745&&PL>59", &f));
+        assert!(!holds("QEt==745&&QEt==746", &f));
     }
 
     #[test]

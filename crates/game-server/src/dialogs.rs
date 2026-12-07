@@ -12,7 +12,8 @@
 //!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
 //!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
 //!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5); `M<quest>` starts that
-//!   quest and `A<quest>` moves a completed step on to the next one (spec 41 §26).
+//!   quest and `A<quest>` moves a completed step on to the next one (spec 41 §26). Several actions are joined by `+` and
+//!   run in order; the last one decides how the dialog goes on.
 //!
 //! An answer with no line closes the dialog. Lines starting with `#` and empty lines are skipped; any other line that
 //! does not read is refused with its number, as the other tables do.
@@ -62,7 +63,7 @@ pub struct Question {
 pub struct Dialogs {
     starts: BTreeMap<u32, u32>,
     questions: BTreeMap<u32, Question>,
-    actions: BTreeMap<u32, Action>,
+    actions: BTreeMap<u32, Vec<Action>>,
 }
 
 impl Dialogs {
@@ -103,8 +104,11 @@ impl Dialogs {
                 }
                 ('R', [answer, action]) => {
                     let answer: u32 = answer.parse().map_err(|_| at("answer is not a number"))?;
-                    let action = parse_action(action).map_err(|msg| at(&msg))?;
-                    dialogs.actions.insert(answer, action);
+                    let actions = action
+                        .split('+')
+                        .map(|part| parse_action(part).map_err(|msg| at(&msg)))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    dialogs.actions.insert(answer, actions);
                 }
                 _ => return Err(at("unknown record")),
             }
@@ -154,9 +158,15 @@ impl Dialogs {
         }
     }
 
-    /// What the answer does. An answer with no line closes the dialog.
+    /// What the answer does, when it has one action (the last one, when it has several). An answer with no line closes
+    /// the dialog.
     pub fn action(&self, answer: u32) -> Action {
-        self.actions.get(&answer).copied().unwrap_or(Action::Close)
+        self.actions(answer).last().copied().unwrap_or(Action::Close)
+    }
+
+    /// All the actions of the answer, in the order they run (spec 46 §6.17). Empty for an answer with no line.
+    pub fn actions(&self, answer: u32) -> &[Action] {
+        self.actions.get(&answer).map_or(&[], Vec::as_slice)
     }
 
     /// Number of NPC models with a first question.
@@ -295,6 +305,26 @@ mod tests {
         assert_eq!((d.action(8), d.action(9)), (Action::Close, Action::Close));
         assert_eq!(d.action(10), Action::StartQuest(1));
         assert_eq!(d.action(11), Action::AdvanceQuest(1));
+    }
+
+    #[test]
+    fn several_actions_of_one_answer_are_read_in_order() {
+        let d = Dialogs::parse("R1:M182+P3664\nR2:G7,2+K5+J3\nR3:P9\n").unwrap();
+        assert_eq!(d.actions(1), [Action::StartQuest(182), Action::Ask(3664)]);
+        assert_eq!(
+            d.actions(2),
+            [
+                Action::Items { model: 7, quantity: 2 },
+                Action::Kamas(5),
+                Action::LearnJob { job: 3, success: None, failure: None }
+            ]
+        );
+        assert_eq!(d.action(1), Action::Ask(3664), "the last one decides");
+        assert_eq!(d.actions(3), [Action::Ask(9)]);
+        assert!(d.actions(99).is_empty());
+        for bad in ["R1:M1+", "R1:+M1", "R1:M1+Z"] {
+            assert!(Dialogs::parse(bad).unwrap_err().starts_with("dialogs line 1:"), "{bad}");
+        }
     }
 
     #[test]

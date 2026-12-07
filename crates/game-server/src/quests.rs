@@ -454,6 +454,14 @@ impl QuestBooks {
         (open.into_iter().map(|(id, _)| *id).collect(), done.into_iter().map(|(id, _)| *id).collect())
     }
 
+    /// The current step of each quest `character` has in progress, in quest id order (the `QEt` fact).
+    pub fn open_steps(&self, character: CharacterId) -> Vec<u32> {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        progress
+            .get(&character)
+            .map_or_else(Vec::new, |have| have.values().filter(|prog| !prog.finished).map(|prog| prog.step).collect())
+    }
+
     /// `QL` rows for `character`, in quest id order. A quest the catalog does not know is left out.
     pub fn entries(&self, character: CharacterId) -> Vec<QuestEntry> {
         let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

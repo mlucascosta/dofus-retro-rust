@@ -225,7 +225,31 @@ impl Session {
             self.banker = false;
             return self.bank_open(world);
         }
-        match world.dialogs.action(answer) {
+        // Several actions (spec 46 §6.17): the effects before the last one run first, their notices go ahead of the
+        // reply, and the last one decides how the dialog goes on.
+        let actions = world.dialogs.actions(answer);
+        let (last, earlier) = actions.split_last().map_or((Action::Close, &[][..]), |(l, e)| (*l, e));
+        let mut before = Vec::new();
+        for &action in earlier {
+            let action = match action {
+                Action::LearnJob { job, .. } => Action::LearnJob { job, success: None, failure: None },
+                Action::Items { .. } | Action::Kamas(_) | Action::StartQuest(_) | Action::AdvanceQuest(_) => action,
+                _ => continue,
+            };
+            let mut messages = self.dialog_action(action, world).messages;
+            if messages.last() == Some(&ServerMessage::DialogEnded) {
+                messages.pop();
+            }
+            before.extend(messages);
+        }
+        let mut reply = self.dialog_action(last, world);
+        reply.messages.splice(0..0, before);
+        reply
+    }
+
+    /// One action of an answer (see `dialog_answer`).
+    fn dialog_action(&mut self, action: Action, world: &mut World) -> Reply {
+        match action {
             Action::Ask(next) => self.dialog_next(Some(next), vec![], world),
             Action::LearnJob { job, success, failure } => self.dialog_learn(job, success, failure, world),
             Action::Items { model, quantity } => {
