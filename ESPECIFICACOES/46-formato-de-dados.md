@@ -937,6 +937,7 @@ Regras de leitura:
 - Uma ação `J`, `G` ou `K` sem campos obrigatórios recusa a linha.
 - Uma linha `R` com ação que não está na tabela acima é recusada com o número, como as outras linhas que não entende.
 - O gerador deve escrever `X` para as respostas que fazem banco, loja ou outra ação não listada.
+- Mapeamento do gerador (da ação de origem da resposta, com o primeiro campo antes de `;`): dar objeto `id,quantidade` vira `G<id>,<quantidade>`; kamas vira `K<quantia>`; aprender ofício vira `J<ofício>`; começar missão vira `M<missão>`; avançar etapa de missão (`missão;etapa`) vira `A<missão>`. Quantidade ou quantia zero, ou que não lê, e qualquer outro tipo (teleporte, masmorra, loja, banco...) ficam `X`. Quando a resposta tem mais de uma ação de origem, vale a última linha. Pacote real: 363 respostas `X` antes, 301 depois.
 
 ## 6.18 Alinhamento do monstro (volta 1 do grp2)
 
