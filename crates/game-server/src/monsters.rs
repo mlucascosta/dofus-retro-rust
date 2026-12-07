@@ -754,6 +754,11 @@ impl Monsters {
         self.generate(map, generation, index, npcs).into_iter().find(|g| g.id == id)
     }
 
+    /// The sheet of one grade of a monster, when the table has it.
+    pub fn sheet(&self, monster: u32, grade: u8) -> Option<&Sheet> {
+        self.table.sheets.get(&(monster, grade))
+    }
+
     /// How many groups `map` is given (none for a map without one).
     /// The sheets of every grade of the table, for the summons of a fight (effect 181).
     pub fn sheets(&self) -> BTreeMap<(u32, u8), Sheet> {

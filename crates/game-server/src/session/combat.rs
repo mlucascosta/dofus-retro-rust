@@ -235,7 +235,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             },
         );
         let mut own = pet_messages;
-        if fight.outcome() == Some(0) && fight.group.is_some() && !fight.has_left(hero) {
+        if fight.outcome() == Some(0) && (fight.group.is_some() || fight.scripted) && !fight.has_left(hero) {
             // a pet that eats souls eats those of the monsters of the group (spec 52 §1.9)
             let mut killed: Vec<(u32, u32)> = Vec::new();
             for monster in fight.fighters.iter().filter(|f| f.team == 1).filter_map(|f| f.template) {
@@ -501,6 +501,51 @@ impl Session {
             world.presence.join_fight(conn, id.0);
         }
         Reply { messages, close: false }
+    }
+
+    /// An NPC script starts a fight against one monster of `grade` (spec 41 §4h2): the group is not on the map, so
+    /// nothing is taken off it and nothing comes back on a loss. The foe is placed on the placement cell farthest from
+    /// the character; the answer is the join, the placement cells and the fighters' cells, as `meet_group`. Nothing when
+    /// the character is already in a fight or has no place, or the table has no sheet for the grade.
+    pub(super) fn scripted_fight(&mut self, monster: u32, grade: u8, world: &mut World) -> Vec<ServerMessage> {
+        let (Some(id), Some((map, end)), None, Some(grid)) =
+            (self.selected, self.place, self.fight, self.grid.as_ref())
+        else {
+            return Vec::new();
+        };
+        let Some(sheet) = world.monsters.sheet(monster, grade).cloned() else {
+            return Vec::new();
+        };
+        let blocked = |c: i32| {
+            world.maps.exit(map, c).is_some()
+                || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
+        };
+        let candidates = fight::placement_cells(grid, blocked);
+        let foe_cell = candidates.iter().copied().max_by_key(|&c| grid.distance(end, c)).unwrap_or(end);
+        recover_life(world, id);
+        let Some(hero) = world.characters.get(id).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)))
+        else {
+            return Vec::new();
+        };
+        let Some(mut fight) = Fight::new(grid, id.0, end, foe_cell, hero, &[(monster, grade, sheet)], &candidates)
+            .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+        else {
+            return Vec::new();
+        };
+        fight.start_placement(world.clock_ms);
+        let messages = vec![fight.join(), fight.places(), fight.gm_packet(), fight.positions()];
+        let conn = self.link;
+        if let Some(conn) = conn {
+            world.presence.leave(conn);
+        }
+        fight.map = map;
+        fight.scripted = true;
+        let fight_id = world.fights.create(fight);
+        self.fight = Some(fight_id);
+        if let Some(conn) = conn {
+            world.presence.join_fight(conn, id.0);
+        }
+        messages
     }
 
     /// `Gp<cell>`: the character picks its placement cell in its team (refused silently otherwise).

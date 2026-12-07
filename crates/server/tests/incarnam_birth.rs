@@ -1027,16 +1027,13 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
 
 /// Quests 179 and 180 played over real sockets, after the birth chain (spec 31 sections 3, 14, 16): NPC 855 on map 10307
 /// (cell 251) starts 179 (question 3636, answer 3208); the character talks to 860 (10317), 861 (10281) and 862 (10341)
-/// along the 22 real map changes of the section 14 route, each one a speech with no answers (3675, 3692, 3693, notice
+/// along the 22 real map changes of the section 14 route, each one a speech with no answers (3674, 3690, 3691, notice
 /// 055), and back at 855 the quest ends (056, 230 XP). 855 then starts 180 (3637, 3240); the speeches of 858 (10286,
-/// 3658), 859 (10317, 3665) and 848 (10302, 3588) and the last one at 855 end it (056, 150 XP, item 8535, notice 021).
+/// 3683), 859 (10317, 3682) and 848 (10302, 3683) and the last one at 855 end it (056, 150 XP, item 8535, notice 021).
 /// The grids are synthetic, but the exit and arrival cells of every hop are the real ones of `saidas.txt`, and the map
-/// numbers and the route follow the real exits. The pack holds the 855 question
-/// 3636 with no answer and has no 3637 and no 3208/3240 rows: they come from the spec, and 3636 carries the
-/// quest-state condition `QT!=179` (spec 41 §26: true with no 179 and with 179 in progress, false once it is finished;
-/// `QT!179`-style negation does not exist, and `QT==179` would be false before the quest starts) with 3637 as the
-/// other question, so the test shows 3637 once 179 is done. The pack gives 848
-/// one speech (3588); the spec says two in a row, the second is not in the pack.
+/// numbers and the route follow the real exits. The NPCs run their real script rules (roteiros-npc.txt): the speeches
+/// of 860, 861, 862, 858, 859 and 848 that mark a talk objective are the pack questions 3674, 3690, 3691, 3683, 3682
+/// and 3683, and the last talk at 855 shows 3635 (179) and 3638 (180); starting 180 shows 3681 after the answer 3240.
 #[test]
 fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
     let dir = std::env::temp_dir().join(format!("server-quest179-{}", std::process::id()));
@@ -1101,10 +1098,36 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
              10302:220:1:848:111:100:1:-1:-1:-1:,,,,:-1\n",
         )
         .unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse(
-            "N855:3636\nN860:3675\nN861:3692\nN862:3693\nN858:3658\nN859:3665\nN848:3588\n\
-             Q3636::3208:3637:QT!=179\nQ3637::3240\nQ3675::\nQ3692::\nQ3693::\nQ3658::\nQ3665::\nQ3588::\n\
-             R3208:M179\nR3240:M180\n",
+        // the real script rules of NPCs 855, 858, 859, 860, 861, 862 and 848 for quests 179 and 180 (roteiros-npc.txt)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "855|avail:179|0|ask:3636:3208,3209\n\
+             855|avail:179|3209|ask:3640\n\
+             855|avail:179|3208|quest:179;end\n\
+             855|avail:180|0|ask:3637:3240,3239\n\
+             855|avail:180|3239|ask:3680\n\
+             855|avail:180|3240|quest:180;ask:3681\n\
+             855|open:179+todo:179:1794+has:179:1791+has:179:1792+has:179:1793|-|obj:179:1794;ask:3635\n\
+             855|open:179|-|ask:3688\n\
+             855|open:180+todo:180:1804+has:180:1801+has:180:1802+has:180:1803|-|obj:180:1804;ask:3638\n\
+             855|open:180|-|ask:3688\n\
+             855|-|-|ask:3639\n\
+             858|open:180+todo:180:1801|-|obj:180:1801;ask:3683\n\
+             858|-|-|ask:3658\n\
+             859|open:180+todo:180:1802|-|obj:180:1802;ask:3682\n\
+             859|-|0|ask:3665\n\
+             860|open:179+todo:179:1791|-|obj:179:1791;ask:3674\n\
+             860|open:179|0|ask:3675\n\
+             860|-|0|ask:3675\n\
+             861|open:179+todo:179:1792|-|obj:179:1792;ask:3690\n\
+             861|open:179|0|ask:3692\n\
+             861|-|0|ask:3692\n\
+             862|open:179+todo:179:1793|-|obj:179:1793;ask:3691\n\
+             862|open:179|0|ask:3693\n\
+             862|-|0|ask:3693\n\
+             848|open:180+todo:180:1803|0|obj:180:1803;ask:3683\n\
+             848|open:180|0|ask:3588\n\
+             848|-|0|ask:3588\n\
+             848|open:180+todo:180:1803|-|obj:180:1803;ask:3683\n",
         )
         .unwrap();
         for quest in game_server::quests::incarnam() {
@@ -1156,7 +1179,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
 
     // 860 on 10317, 861 on 10281, 862 on 10341: the 22 real map changes of the route (spec 31 section 14)
     let to_860 = [step(10307, 10308), step(10308, 10309), step(10309, 10314), step(10314, 10317)];
-    cell = visit(&mut game, cell, &to_860, -1, 3675, 179);
+    cell = visit(&mut game, cell, &to_860, -1, 3674, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
     let to_861 = [
         step(10317, 10314),
@@ -1166,7 +1189,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         step(10307, 10306),
         step(10306, 10281),
     ];
-    cell = visit(&mut game, cell, &to_861, -1, 3692, 179);
+    cell = visit(&mut game, cell, &to_861, -1, 3690, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,0;1794,0|||3636");
     let to_862 = [
         step(10281, 10306),
@@ -1176,7 +1199,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         step(10332, 10333),
         step(10333, 10341),
     ];
-    cell = visit(&mut game, cell, &to_862, -1, 3693, 179);
+    cell = visit(&mut game, cell, &to_862, -1, 3691, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,1;1794,0|||3636");
 
     // back at 855 the last talk objective ends 179: notice 056 and 230 XP (notice 08), level 2
@@ -1191,7 +1214,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();
-    listen(&mut game, -1, 3636);
+    listen(&mut game, -1, 3635);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -1202,16 +1225,23 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
 
     // 179 is finished by play: 855 now shows 3637 and starts 180 (3240)
     game.seen.clear();
-    talk(&mut game, 3637, 3240);
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(matches!(asked, S::DialogQuestion { question: 3637, .. }), "{asked:?}");
+    game.send(&[C::DialogAnswer { question: 3637, answer: 3240 }]).unwrap();
+    // the rule `quest:180;ask:3681` shows the question 3681 after the start
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(matches!(asked, S::DialogQuestion { question: 3681, .. }), "{asked:?}");
+    game.send(&[C::DialogEnd]).unwrap();
     assert!(game.seen.contains(&notice("054", "180")), "{:?}", game.seen);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637", "180 starts open");
 
     // 858 on 10286, 848 on 10302, 859 on 10317 (actor -2: 860 stands before it), then 855 again
     let to_858 = [step(10307, 10306), step(10306, 10281), step(10281, 10282), step(10282, 10286)];
-    cell = visit(&mut game, cell, &to_858, -1, 3658, 180);
+    cell = visit(&mut game, cell, &to_858, -1, 3683, 180);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
     let to_848 = [step(10286, 10290), step(10290, 10291), step(10291, 10293), step(10293, 10302)];
-    cell = visit(&mut game, cell, &to_848, -1, 3588, 180);
+    cell = visit(&mut game, cell, &to_848, -1, 3683, 180);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,1;1804,0|||3637");
     let to_859 = [step(10302, 10312), step(10312, 10311), step(10311, 10306), step(10306, 10307)];
     for (exit_cell, to) in
@@ -1220,7 +1250,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();
-    listen(&mut game, -2, 3665);
+    listen(&mut game, -2, 3682);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,1;1803,1;1804,0|||3637");
     assert!(game.seen.contains(&notice("055", "180")), "{:?}", game.seen);
 
@@ -1229,7 +1259,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();
-    listen(&mut game, -1, 3637);
+    listen(&mut game, -1, 3638);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -1246,9 +1276,9 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
 /// Quest 181 over real sockets (spec 31 sections 3, 17): NPC 856 on 10295 (cell 214) runs the real seven-question chain
 /// (3646 -> 3213, 3647 -> 3216, 3648 -> 3217, 3649 -> 3218, 3650 -> 3219, 3651 -> 3221, 3652 -> 3222) and the last
 /// answer starts the quest; 857 on 10297 (cell 220) runs 3655 -> 3223, 3656 -> 3224, 3657 -> 3226 and hands the recipe
-/// (item 8528); 858 on 10286 (cell 269) takes it, ends the quest and pays 50 XP and 75 kamas. The pack has `X` on the
-/// answers 3222 and 3226 (complex actions not done by the table): the test stands in `M181` and `G8528,1` there, as the
-/// 179 test does with `M179`. The grids are synthetic; the numbers and the exit and arrival cells are the real ones.
+/// (item 8528); 858 on 10286 (cell 269) takes it, ends the quest and pays 50 XP and 75 kamas. The NPCs run their real
+/// script rules (roteiros-npc.txt: `quest:181` after 3222, `give:8528:1` after 3226, and 858 shows 3659 after the
+/// delivery). The grids are synthetic; the numbers and the exit and arrival cells are the real ones.
 #[test]
 fn newborn_breed_8_plays_quest_181_to_the_end_over_sockets() {
     let dir = std::env::temp_dir().join(format!("server-quest181-{}", std::process::id()));
@@ -1272,12 +1302,35 @@ fn newborn_breed_8_plays_quest_181_to_the_end_over_sockets() {
              10286:269:1:858:31:100:1:ffaa0d:3e2734:ffef99:,9e3,9e4,,1ba4:-1\n",
         )
         .unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse(
-            "N856:3646\nN857:3655\nN858:3658\n\
-             Q3646::3214;3215;3213\nQ3647::3216\nQ3648::3217\nQ3649::3218\nQ3650::3220;3219\nQ3651::3221\nQ3652::3222\n\
-             Q3655::3223\nQ3656::3224;3225\nQ3657::3226\nQ3658::\n\
-             R3213:P3647\nR3216:P3648\nR3217:P3649\nR3218:P3650\nR3219:P3651\nR3221:P3652\nR3222:M181\n\
-             R3223:P3656\nR3224:P3657\nR3226:G8528,1\n",
+        // the real script rules of NPCs 856, 857 and 858 for quest 181 (roteiros-npc.txt)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "856|avail:181|0|ask:3646:3213,3215,3214\n\
+             856|avail:181|3213|ask:3647:3216\n\
+             856|avail:181|3214|ask:3647:3216\n\
+             856|avail:181|3215|ask:3647:3216\n\
+             856|avail:181|3216|ask:3648:3217\n\
+             856|avail:181|3217|ask:3649:3218\n\
+             856|avail:181|3218|ask:3650:3219,3220\n\
+             856|avail:181|3219|ask:3651:3221\n\
+             856|avail:181|3221|ask:3652:3222\n\
+             856|avail:181|3222|quest:181;compass:1:3;end\n\
+             856|avail:181|3220|end\n\
+             856|open:181|-|ask:3644\n\
+             856|done:181|-|ask:3673\n\
+             857|avail:181|-|ask:3654\n\
+             857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653\n\
+             857|open:181+has:181:1811|0|compass:1:1;ask:3653\n\
+             857|open:181|0|ask:3655:3223\n\
+             857|open:181|3223|ask:3656:3224,3225\n\
+             857|open:181|3224|obj:181:1811;ask:3657:3226\n\
+             857|open:181|3225|end\n\
+             857|open:181+!item:8528|3226|obj:181:1811;give:8528:1;end\n\
+             857|open:181|3226|obj:181:1811;end\n\
+             857|-|0|ask:3654\n\
+             858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659\n\
+             858|open:181+has:181:1811|0|ask:3658\n\
+             858|open:180+todo:180:1801|-|obj:180:1801;ask:3683\n\
+             858|-|-|ask:3658\n",
         )
         .unwrap();
         for quest in game_server::quests::incarnam() {
@@ -1328,7 +1381,7 @@ fn newborn_breed_8_plays_quest_181_to_the_end_over_sockets() {
         cell = arrive(&mut game, id, to).expect("my cell");
     }
     game.seen.clear();
-    listen(&mut game, -1, 3658);
+    listen(&mut game, -1, 3659);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -1346,12 +1399,10 @@ fn newborn_breed_8_plays_quest_181_to_the_end_over_sockets() {
 
 /// Quest 182 played to the end over real sockets, after 181 (spec 31 sections 3, 19): 181 is played as in its own test,
 /// then the character walks back to 857 (10286 -> 10290 -> 10297) and the dialog 3660 -> 3227, 3661 -> 3229, 3662 ->
-/// 3230, 3663 -> 3231 starts 182 (it needs the finished 181: `QT!=181` on 3655 swaps the question). The route to 859 is
+/// 3230, 3663 -> 3231 starts 182 (it needs the finished 181: the script rule `done:181` swaps the question). The route to 859 is
 /// the real one, 10297 -> 10344 -> 10343 -> 10338 -> 10332 -> 10319 -> 10317, and 859 (cell 208) takes the item 8529
-/// (022), ends the quest (056) and pays 150 XP (08). The dialog rows are the pack's: the questions 3660 to 3664, the
-/// answers 3227 to 3231 (3231 starts 182 and shows 3664, `M182+P3664`), and the question 3665 for 859 (spec 31 says
-/// 3666). The pack has no giver for the item 8529 (in the game it comes from the world), so the test adds `G8529,1` to
-/// the answer 3231 to have it in the bag.
+/// (022), ends the quest (056) and pays 150 XP (08) and shows 3666. The NPCs run their real script rules
+/// (roteiros-npc.txt): the answer 3231 starts 182, hands over the item 8529 and ends the dialog.
 #[test]
 fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
     let dir = std::env::temp_dir().join(format!("server-quest182-{}", std::process::id()));
@@ -1389,14 +1440,47 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
              10317:208:1:859:9079:100:1:6464e6:-1:ffffff:,9aa,1b04,,:-1\n",
         )
         .unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse(
-            "N856:3646\nN857:3655\nN858:3658\nN859:3665\n\
-             Q3646::3214;3215;3213\nQ3647::3216\nQ3648::3217\nQ3649::3218\nQ3650::3220;3219\nQ3651::3221\nQ3652::3222\n\
-             Q3655::3223:3660:QT!=181\nQ3656::3224;3225\nQ3657::3226\nQ3658::\n\
-             Q3660::3228;3227\nQ3661::3229\nQ3662::3230\nQ3663::3231\nQ3664::\nQ3665::\n\
-             R3213:P3647\nR3216:P3648\nR3217:P3649\nR3218:P3650\nR3219:P3651\nR3221:P3652\nR3222:M181\n\
-             R3223:P3656\nR3224:P3657\nR3226:G8528,1\n\
-             R3228:X\nR3227:P3661\nR3229:P3662\nR3230:P3663\nR3231:M182+G8529,1+P3664\n",
+        // the real script rules of NPCs 856, 857, 858 and 859 for quests 181 and 182 (roteiros-npc.txt)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "856|avail:181|0|ask:3646:3213,3215,3214\n\
+             856|avail:181|3213|ask:3647:3216\n\
+             856|avail:181|3214|ask:3647:3216\n\
+             856|avail:181|3215|ask:3647:3216\n\
+             856|avail:181|3216|ask:3648:3217\n\
+             856|avail:181|3217|ask:3649:3218\n\
+             856|avail:181|3218|ask:3650:3219,3220\n\
+             856|avail:181|3219|ask:3651:3221\n\
+             856|avail:181|3221|ask:3652:3222\n\
+             856|avail:181|3222|quest:181;compass:1:3;end\n\
+             856|avail:181|3220|end\n\
+             856|open:181|-|ask:3644\n\
+             856|done:181|-|ask:3673\n\
+             857|done:182|0|ask:3654\n\
+             857|avail:181|-|ask:3654\n\
+             857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653\n\
+             857|open:181+has:181:1811|0|compass:1:1;ask:3653\n\
+             857|open:181|0|ask:3655:3223\n\
+             857|open:181|3223|ask:3656:3224,3225\n\
+             857|open:181|3224|obj:181:1811;ask:3657:3226\n\
+             857|open:181|3225|end\n\
+             857|open:181+!item:8528|3226|obj:181:1811;give:8528:1;end\n\
+             857|open:181|3226|obj:181:1811;end\n\
+             857|done:182|-|ask:3654\n\
+             857|done:181|0|ask:3660:3228,3227\n\
+             857|done:181|3228|end\n\
+             857|done:181|3227|ask:3661:3229\n\
+             857|done:181|3229|ask:3662:3230\n\
+             857|done:181|3230|ask:3663:3231\n\
+             857|done:181+!item:8529+!done:182+!open:182|3231|give:8529:1;quest:182;end\n\
+             857|done:181+!item:8529|3231|give:8529:1;end\n\
+             857|done:181+!done:182+!open:182|3231|quest:182;end\n\
+             857|done:181|3231|end\n\
+             857|-|0|ask:3654\n\
+             858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659\n\
+             858|open:181+has:181:1811|0|ask:3658\n\
+             858|open:180+todo:180:1801|-|obj:180:1801;ask:3683\n\
+             858|-|-|ask:3658\n\
+             859|open:182|-|take:8529:1;obj:182:1821;ask:3666:3233,3232;else;end\n",
         )
         .unwrap();
         for quest in game_server::quests::incarnam() {
@@ -1437,7 +1521,7 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
         cell = arrive(&mut game, id, to).expect("my cell");
     }
     game.seen.clear();
-    listen(&mut game, -1, 3658);
+    listen(&mut game, -1, 3659);
     game.send(&[C::QuestList]).unwrap();
     game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap();
     assert!(game.seen.contains(&notice("056", "181")), "{:?}", game.seen);
@@ -1456,10 +1540,9 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
         assert!(matches!(asked, S::DialogQuestion { question: q, .. } if q == question), "{asked:?}");
         game.send(&[C::DialogAnswer { question, answer }]).unwrap();
     }
-    // the last answer has several actions in order: start 182 (054), the hand-over of 8529 (021), then the question 3664
-    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
-    assert!(matches!(asked, S::DialogQuestion { question: 3664, .. }), "{asked:?}");
-    game.send(&[C::DialogEnd]).unwrap();
+    // the rule `done:181+!item:8529+!done:182+!open:182|3231|give:8529:1;quest:182;end` starts 182 (054), hands over
+    // the item 8529 (021) and ends the dialog
+    game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
     assert!(game.seen.contains(&notice("054", "182")), "{:?}", game.seen);
     assert_eq!(steps(&mut game, 182), "182;0;0|182|1821,0||", "182 starts open");
     assert!(game.seen.contains(&notice("021", "1~8529")), "{:?}", game.seen);
@@ -1479,7 +1562,7 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
 
     // 859 on 10317: the item leaves the bag (022), the quest ends (056) with 150 XP (08)
     game.seen.clear();
-    listen(&mut game, -1, 3665);
+    listen(&mut game, -1, 3666);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -1584,9 +1667,8 @@ fn newborn_breed_8_plays_quest_183_to_the_end_over_sockets() {
 
 /// Quest 184 over real sockets (spec 31 sections 3, 19): the newborn walks the real eastern route 10295 -> 10297 ->
 /// 10290 -> 10286 -> 10282 (exits of saidas.txt) to NPC 869 (cell 433, npcs.txt). The pack has the question 3710 with
-/// the answers 3262 and 3260 (`R3262:P3724`), but its rows for 3724 and 3723 are cut short (`Q3724::3265;326`,
-/// `Q3723::3264;326`) and none of its answers holds `M184`, so the accept chain is synthetic and follows spec 31
-/// section 19: 3710 -> 3262, 3724 -> 3269, 3723 -> 3263, 3725 -> 3266, the last one `M184` (054). The bag is filled
+/// the answers 3262 and 3260; the script rules of 869 (roteiros-npc.txt) chain 3710 -> 3262, 3724 -> 3269, 3723 -> 3263,
+/// 3725 -> 3266, the last one `quest:184` (054). The bag is filled
 /// before the character exists with the two bring items (6 of 289 and 6 of 421, harvested in the real game; the
 /// console that gives items needs an administration group a newborn does not have); talking to 869 again takes them
 /// (022), ends the quest (055, 056) and pays 250 XP (08), 2 of 6897 and 1 of 8537 (021). The item rows are the real
@@ -1615,11 +1697,13 @@ fn newborn_breed_8_plays_quest_184_to_the_end_over_sockets() {
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         // the real NPC row (npcs.txt line 698)
         game.npcs = game_server::npcs::Npcs::parse("10282:433:1:869:1212:100:1:9e9d3:-1:ffffff:,,,,:4\n").unwrap();
-        // the pack rows N869:3710, Q3710::3262;3260 and R3262:P3724 are real; the rest of the chain is the spec 31
-        // section 19 stand-in described above
-        game.dialogs = game_server::dialogs::Dialogs::parse(
-            "N869:3710\nQ3710::3262;3260\nQ3724::3269\nQ3723::3263\nQ3725::3266\n\
-             R3262:P3724\nR3269:P3723\nR3263:P3725\nR3266:M184\n",
+        // the real script rules of NPC 869 (roteiros-npc.txt lines 151-160)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "869|avail:184|0|ask:3710:3260,3262\n869|avail:184|3265|ask:3710:3260,3262\n\
+             869|avail:184|3262|ask:3724:3269,3265\n869|avail:184|3269|ask:3723:3264,3263\n\
+             869|avail:184|3260|ask:3723:3264,3263\n869|avail:184|3264|end\n869|avail:184|3263|ask:3725:3266\n\
+             869|avail:184|3266|quest:184;end\n869|open:184|-|bring:184;ask:3722;else;ask:3712\n\
+             869|done:184|-|ask:3711\n",
         )
         .unwrap();
         for quest in game_server::quests::incarnam() {
@@ -1666,7 +1750,7 @@ fn newborn_breed_8_plays_quest_184_to_the_end_over_sockets() {
     // talking to 869 again with both items in the bag takes them (022), ends the quest (055, 056) and pays 250 XP (08)
     // and the reward items (021)
     game.seen.clear();
-    listen(&mut game, -1, 3710);
+    listen(&mut game, -1, 3722);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -1691,11 +1775,9 @@ fn newborn_breed_8_plays_quest_184_to_the_end_over_sockets() {
 
 /// Quest 185 played to the end over real sockets (spec 31 sections 3, 19): NPC 870 on map 10258 (cell 271, npcs.txt line
 /// 688) starts it (answer 3258 = `R3258:M185`, notice 054), asks for 4 of the item 311 and, when the bag has them,
-/// takes them (022), ends the quest (055, 056) and pays 75 XP and 25 kamas (08, 045). Stand-ins: the pack question
-/// `Q3718::3258;3257:3720:QE!=185` shows the accept answers only once 185 is done (`QE!=` is false for a quest never
-/// had, spec 41 section 26), so it cannot start the quest; the test uses `Q3718::3258;3257` without the condition and
-/// the pack rows `N870:3718` and `R3258:M185` (dialogos.txt lines 536, 2355). The pack rows 3719 (answer 3259, `X`) and
-/// 3720 (`PO!=311`) are not reached. The bag is filled by the console because the harvest is not played (spec 31
+/// takes them (022), ends the quest (055, 056) and pays 75 XP and 25 kamas (08, 045). The NPC runs its real script rules
+/// (roteiros-npc.txt: 3718 with the answer 3258 starts the quest, then 3719 once the items are handed over). The bag is
+/// filled by the console because the harvest is not played (spec 31
 /// section 19). Item row 311 is itens.txt line 188.
 #[test]
 fn newborn_breed_8_plays_quest_185_to_the_end_over_sockets() {
@@ -1715,7 +1797,12 @@ fn newborn_breed_8_plays_quest_185_to_the_end_over_sockets() {
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         // the real NPC row (npcs.txt line 688)
         game.npcs = game_server::npcs::Npcs::parse("10258:271:1:870:9044:100:1:-1:-1:-1:,,,,:4\n").unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse("N870:3718\nQ3718::3258;3257\nR3258:M185\n").unwrap();
+        // the real script rules of NPC 870 (roteiros-npc.txt lines 161-166)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "870|avail:185|0|ask:3718:3258,3257\n870|avail:185|3257|end\n870|avail:185|3258|quest:185;end\n\
+             870|open:185|-|bring:185;ask:3719:3259;else;ask:3720\n870|-|3259|end\n870|done:185|-|ask:3721\n",
+        )
+        .unwrap();
         for quest in game_server::quests::incarnam() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
@@ -1753,7 +1840,7 @@ fn newborn_breed_8_plays_quest_185_to_the_end_over_sockets() {
 
     // talking again takes the 4 items (022), ends the quest (055, 056) and pays 75 XP (08) and 25 kamas (045)
     game.seen.clear();
-    listen(&mut game, -1, 3718);
+    listen(&mut game, -1, 3719);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::conditions;
+use crate::scripts::Step;
 
 pub(super) fn question_message(dialogs: &Dialogs, question: u32) -> Option<ServerMessage> {
     let q = dialogs.question(question)?;
@@ -17,6 +18,26 @@ fn shown_question(session: &Session, question: u32, world: &World) -> Option<u32
         None => conditions::Facts::default(),
     };
     world.dialogs.shown(question, &facts)
+}
+
+/// Whether a script rule's quest state holds for the character (spec 41 §4h2).
+fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crate::scripts::State) -> bool {
+    use crate::scripts::State;
+    let (open, done) = world.quest_books.states(id);
+    match state {
+        State::Any => true,
+        State::Available(q) => world.quest_books.available(id, q),
+        State::Open(q) => open.contains(&q),
+        State::Done(q) => done.contains(&q),
+        State::Todo(q, o) => world.quest_books.objective_is(id, q, o, false),
+        State::Has(q, o) => world.quest_books.objective_is(id, q, o, true),
+        State::AtStep(q, step) => world.quest_books.step_of(id, q) == Some(step),
+        State::Breed(b) => world.characters.get(id).is_some_and(|c| u32::from(c.breed.0) == b),
+        State::Holds(model) => world
+            .characters
+            .get(id)
+            .is_some_and(|c| world.inventories.of(&c.name).iter().any(|item| item.model == model)),
+    }
 }
 
 /// Why a character cannot learn a job from an answer (spec 45 §16.2), in the order the game checks them.
@@ -108,6 +129,12 @@ impl Session {
             .iter()
             .find(|npc| npc.id() == Some(actor))
             .and_then(|npc| npc.name().parse::<u32>().ok());
+        self.script = None;
+        if let Some(npc) = model.filter(|m| world.dialogs.scripts.has(*m)) {
+            if let Some(reply) = self.script_start(actor, npc, world) {
+                return reply;
+            }
+        }
         let opening =
             model.and_then(|m| world.dungeons.start_question(m)).or_else(|| model.and_then(|m| world.dialogs.start(m)));
         let Some(question) = opening.and_then(|q| shown_question(self, q, world)) else {
@@ -130,11 +157,112 @@ impl Session {
             let mut gains = Vec::new();
             if let Some(model) = model {
                 gains.extend(world.quest_books.talk(id, model));
-                messages.extend(self.deliver_quest_items(id, model, world, &mut gains));
+                messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
             }
             messages.extend(super::quests::quest_notices(world, id, gains));
         }
         Reply { messages, close: false }
+    }
+
+    /// Opens a dialog with an NPC that has a script (spec 41 §4h2): the first rule for answer 0 decides. None when no
+    /// rule matches, so the question table is used.
+    fn script_start(&mut self, actor: i64, npc: u32, world: &mut World) -> Option<Reply> {
+        let id = self.selected?;
+        world.dialogs.scripts.pick(npc, 0, |state| script_holds(world, id, state))?;
+        let mut messages = vec![ServerMessage::DialogStarted(actor)];
+        // The rule is chosen before the talk objective is marked, so `todo` still sees it open on the first visit.
+        messages.extend(self.script_run(npc, 0, world).messages);
+        let gains = world.quest_books.talk(id, npc);
+        messages.extend(super::quests::quest_notices(world, id, gains));
+        Some(Reply { messages, close: false })
+    }
+
+    /// Runs the first rule of `npc` that fits the quest states and `answer`. Nothing fits: the dialog ends.
+    fn script_run(&mut self, npc: u32, answer: u32, world: &mut World) -> Reply {
+        let Some(id) = self.selected else {
+            return self.dialog_next(None, vec![], world);
+        };
+        let Some(rule) = world.dialogs.scripts.pick(npc, answer, |state| script_holds(world, id, state)).cloned()
+        else {
+            return self.dialog_next(None, vec![], world);
+        };
+        let mut messages = Vec::new();
+        let mut gains = Vec::new();
+        let mut steps = rule.steps.iter();
+        let mut moved = None;
+        let mut fought = None;
+        while let Some(step) = steps.next() {
+            match step {
+                Step::Ask { question, answers } | Step::AskNamed { question, answers } => {
+                    let params = match step {
+                        Step::AskNamed { .. } => world.characters.get(id).map(|c| c.name.clone()).into_iter().collect(),
+                        _ => vec![],
+                    };
+                    self.talk = Some(*question);
+                    self.script = Some((npc, answers.clone()));
+                    messages.push(ServerMessage::DialogQuestion {
+                        question: *question,
+                        params,
+                        answers: answers.clone(),
+                    });
+                    messages.extend(super::quests::quest_notices(world, id, gains));
+                    return Reply { messages, close: false };
+                }
+                Step::Quest(quest) => messages.extend(self.dialog_begin_quest(*quest, world)),
+                Step::Bring(quest) => {
+                    let owed = |world: &World| world.quest_books.due_items(id, npc).iter().any(|d| d.quest == *quest);
+                    let tried = owed(world);
+                    messages.extend(self.deliver_quest_items(id, npc, world, &mut gains, Some(*quest)));
+                    if !tried || owed(world) {
+                        steps = rule.otherwise.iter();
+                    }
+                }
+                Step::End => break,
+                Step::Complete { quest, objective } => gains.extend(world.quest_books.complete(id, *quest, *objective)),
+                Step::Take { model, count } => {
+                    let owner = world.characters.get(id).map(|c| c.name.clone()).unwrap_or_default();
+                    match self.take_model(&owner, *model, *count, world) {
+                        Some(taken) => messages.extend(taken),
+                        None => steps = rule.otherwise.iter(),
+                    }
+                }
+                Step::Xp(xp) => {
+                    messages.extend(super::quests::pay_reward(
+                        world,
+                        id,
+                        &crate::quests::Reward { xp: *xp, ..Default::default() },
+                    ));
+                }
+                Step::Teleport { map, cell } => {
+                    moved = Some((*map, *cell));
+                    break;
+                }
+                Step::Give { model, count } => {
+                    let reward = crate::quests::Reward {
+                        items: vec![crate::quests::RewardItem { model: *model, quantity: *count }],
+                        ..Default::default()
+                    };
+                    messages.extend(super::quests::pay_reward(world, id, &reward));
+                }
+                Step::Compass { x, y } => messages.push(ServerMessage::Compass(Some((*x, *y)))),
+                Step::Fight { monster, grade } => {
+                    fought = Some((*monster, *grade));
+                    break;
+                }
+            }
+        }
+        let mut reply = self.dialog_next(None, messages, world);
+        let notices = super::quests::quest_notices(world, id, gains);
+        let end = reply.messages.pop();
+        reply.messages.extend(notices);
+        reply.messages.extend(end);
+        if let Some((map, cell)) = moved {
+            reply.messages.extend(self.teleport_messages(map, cell, world));
+        }
+        if let Some((monster, grade)) = fought {
+            reply.messages.extend(self.scripted_fight(monster, grade, world));
+        }
+        reply
     }
 
     /// Takes the items a current deliver objective asks of `npc`, when the bag holds the whole count, and records the
@@ -146,11 +274,12 @@ impl Session {
         npc: u32,
         world: &mut World,
         gains: &mut Vec<crate::quests::QuestGain>,
+        only: Option<u32>,
     ) -> Vec<ServerMessage> {
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Vec::new();
         };
-        let due = world.quest_books.due_items(id, npc);
+        let due = world.quest_books.due_items(id, npc).into_iter().filter(|d| only.is_none_or(|q| q == d.quest));
         let mut messages = Vec::new();
         for item in due {
             let Some(taken) = self.take_model(&owner, item.model, item.count, world) else {
@@ -207,6 +336,14 @@ impl Session {
     /// teleport ends it and changes the map. A complex action not done yet ends it too, as does an answer that the
     /// question on screen does not offer.
     pub(super) fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
+        if let Some((npc, answers)) = self.script.take() {
+            let offered = self.talk == Some(question) && answers.contains(&answer);
+            self.talk = None;
+            if !offered {
+                return self.dialog_next(None, vec![], world);
+            }
+            return self.script_run(npc, answer, world);
+        }
         let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)
             && (keeper_answer.is_some()
@@ -311,18 +448,23 @@ impl Session {
     /// such cell; the dialog ends in every case.
     pub(super) fn dialog_teleport(&mut self, map: u32, cell: i32, world: &mut World) -> Reply {
         let mut reply = self.dialog_next(None, vec![], world);
+        reply.messages.extend(self.teleport_messages(map, cell, world));
+        reply
+    }
+
+    /// The map change of a teleport; empty when the character is in a fight, the map is unknown or has no such cell.
+    fn teleport_messages(&mut self, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
         let Some(id) = self.selected.filter(|_| self.fight.is_none()) else {
-            return reply;
+            return Vec::new();
         };
         let cell_exists = match world.maps.grid(map) {
             Some(grid) => usize::try_from(cell).is_ok_and(|c| c < grid.cells.len()),
             None => cell >= 0,
         };
         if world.maps.get(map).is_none() || !cell_exists {
-            return reply;
+            return Vec::new();
         }
-        reply.messages.extend(self.change_map(id, Exit { map, cell, side: None }, world).messages);
-        reply
+        self.change_map(id, Exit { map, cell, side: None }, world).messages
     }
 
     /// Adds `messages`, then the question `next` (kept on the dialog) or the end of the dialog (`DV`).
@@ -568,6 +710,19 @@ mod tests {
         assert_eq!(moved.len(), 2, "nothing else: {moved:?}");
         assert_eq!(realm.place_of(1), Some((1002, 300)), "the arrival cell is kept, as for an exit");
         assert_eq!(s.talk, None, "no question is left on screen");
+    }
+
+    #[test]
+    fn a_script_teleport_step_ends_the_dialog_and_moves_the_character() {
+        let (mut realm, mut s) = teaching();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("7004|-|0|ask:9300:9301\n7004|-|9301|tp:1002:300\n7004|-|9302|tp:9999:5\n")
+                .unwrap();
+        realm.handle(&mut s, "DC-1");
+        let moved = realm.handle(&mut s, "DR9300|9301").messages;
+        assert_eq!(moved.first(), Some(&ServerMessage::DialogEnded), "{moved:?}");
+        assert!(moved.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{moved:?}");
+        assert_eq!(realm.place_of(1), Some((1002, 300)));
     }
 
     #[test]

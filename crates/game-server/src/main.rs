@@ -35,6 +35,7 @@ struct Args {
     exits: Option<PathBuf>,
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
+    scripts: Option<PathBuf>,
     shops: Option<PathBuf>,
     monsters: Option<PathBuf>,
     start: (u32, i32),
@@ -53,6 +54,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         exits: None,
         npcs: None,
         dialogs: None,
+        scripts: None,
         shops: None,
         monsters: None,
         start: game_server::DEFAULT_START,
@@ -75,6 +77,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--exits" => args.exits = Some(value()?.into()),
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
+            "--scripts" => args.scripts = Some(value()?.into()),
             "--shops" => args.shops = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
@@ -153,6 +156,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut dialogs = dialogs;
+    match game_server::scripts::Scripts::load(args.scripts.as_deref()) {
+        Ok(scripts) => dialogs.scripts = scripts,
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
+    }
     let left_out = npcs.keep_maps_of(&index);
     let table = match MonsterTable::load(args.monsters.as_deref()) {
         Ok(table) => table,

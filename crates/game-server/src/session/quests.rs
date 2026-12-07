@@ -33,7 +33,7 @@ pub(super) fn quest_notices(world: &mut World, id: CharacterId, gains: Vec<Quest
 
 /// Experience (`Im08`), levels (`AN`), kamas (`Im045`) and items (`OAKO`, `Ow`, `Im021`) of one step reward.
 /// A zero amount, an empty reward, or an item model the table lacks, sends nothing for that part.
-fn pay_reward(world: &mut World, id: CharacterId, reward: &Reward) -> Vec<ServerMessage> {
+pub(super) fn pay_reward(world: &mut World, id: CharacterId, reward: &Reward) -> Vec<ServerMessage> {
     let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
         return Vec::new();
     };
@@ -3846,6 +3846,137 @@ mod tests {
     }
 
     #[test]
+    fn an_npc_script_drives_quest_185_through_its_four_states() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:870:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        // the script of 870 (spec 46 §27); the question table has nothing for it
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "870|avail:185|0|ask:3718:3258,3257\n870|avail:185|3257|end\n870|avail:185|3258|quest:185;end\n\
+                 870|open:185|-|bring:185;ask:3719:3259;else;ask:3720\n870|-|3259|end\n870|done:185|-|ask:3721\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("311:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+        let question =
+            |n: u32, answers: Vec<u32>| ServerMessage::DialogQuestion { question: n, params: vec![], answers };
+
+        // available: the offer, with its two answers; declining ends the dialog and starts nothing
+        let opened = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(opened, vec![ServerMessage::DialogStarted(-1), question(3718, vec![3258, 3257])]);
+        assert_eq!(realm.handle(&mut bow, "DR3718|3257").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+");
+        // an answer the question does not offer ends the dialog
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(realm.handle(&mut bow, "DR3718|1").messages, vec![ServerMessage::DialogEnded]);
+
+        // accepting starts 185
+        realm.handle(&mut bow, "DC-1");
+        assert_eq!(
+            realm.handle(&mut bow, "DR3718|3258").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("185".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;0;;0;0");
+
+        // in progress without the items: the failure question, which offers nothing
+        let waiting = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(waiting, vec![ServerMessage::DialogStarted(-1), question(3720, vec![])]);
+        realm.handle(&mut bow, "DV");
+
+        // in progress with the items: they are taken, the quest finishes, the thanks question offers 3259
+        realm.inventories.give("Bow", 311, 4, "");
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        assert!(paid.contains(&question(3719, vec![3259])), "{paid:?}");
+        assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("4~311".into()) }), "{paid:?}");
+        assert!(paid.contains(&ServerMessage::Info { code: "056".into(), params: Some("185".into()) }), "{paid:?}");
+        assert_eq!(realm.handle(&mut bow, "DR3719|3259").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;1;;0;0");
+
+        // finished: the last rule
+        let after = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(after, vec![ServerMessage::DialogStarted(-1), question(3721, vec![])]);
+    }
+
+    #[test]
+    fn an_npc_script_completes_objectives_takes_items_and_gives_experience() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:900:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "900|avail:900|0|ask:3600:3601\n900|avail:900|3601|quest:900;end\n\
+             900|open:900+todo:900:9001|0|obj:900:9001;ask:3683\n\
+             900|open:900+has:900:9001+!has:900:9002|0|take:311:2;obj:900:9002;ask:3684;else;ask:3685\n\
+             900|step:900:12+breed:2|0|xp:5;obj:900:9003;end\n900|step:900:12|0|end\n\
+             900|done:900+!breed:2|0|ask:3686\n900|done:900|0|ask:3687\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("311:10:1:1:0::\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
+        let step = |id, previous, next, objectives: Vec<u32>, xp| Step {
+            id,
+            objectives: objectives.into_iter().map(|id| Objective { id, kind: ObjectiveKind::Later }).collect(),
+            previous,
+            next,
+            question: None,
+            reward: Reward { xp, kamas: 0, items: vec![] },
+        };
+        let quest = Quest {
+            id: 900,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![step(11, None, Some(12), vec![9001, 9002], 10), step(12, Some(11), None, vec![9003], 0)],
+        };
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+        let mut bow = enter(&mut realm);
+        let hero = bow.selected.expect("chosen");
+        let question =
+            |n: u32, answers: Vec<u32>| ServerMessage::DialogQuestion { question: n, params: vec![], answers };
+        let info = |code: &str, params: &str| ServerMessage::Info { code: code.into(), params: Some(params.into()) };
+
+        realm.handle(&mut bow, "DC-1");
+        realm.handle(&mut bow, "DR3600|3601");
+        assert_eq!(realm.quest_books.step_of(hero, 900), Some(11));
+
+        // the objective is open: the step completes it, the notice follows the question
+        let first = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(first, vec![ServerMessage::DialogStarted(-1), question(3683, vec![]), info("055", "900")]);
+        assert!(realm.quest_books.objective_is(hero, 900, 9001, true));
+        realm.handle(&mut bow, "DV");
+
+        // without the two items the take fails and the else question is shown; nothing is completed
+        let short = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(short, vec![ServerMessage::DialogStarted(-1), question(3685, vec![])]);
+        assert!(!realm.quest_books.objective_is(hero, 900, 9002, true));
+        realm.handle(&mut bow, "DV");
+
+        // with them: taken, the objective is completed, the step reward is paid and the quest moves to step 12
+        realm.inventories.give("Bow", 311, 2, "");
+        let paid = realm.handle(&mut bow, "DC-1").messages;
+        assert!(paid.contains(&info("022", "2~311")), "{paid:?}");
+        assert!(paid.contains(&question(3684, vec![])), "{paid:?}");
+        assert!(paid.contains(&info("08", "10")), "{paid:?}");
+        assert_eq!(realm.quest_books.step_of(hero, 900), Some(12));
+        realm.handle(&mut bow, "DV");
+
+        // step 12 for an Osamodas: 5 XP at once, then the last objective finishes the quest and the dialog ends
+        let last = realm.handle(&mut bow, "DC-1").messages;
+        assert!(last.contains(&info("08", "5")), "{last:?}");
+        assert!(last.contains(&info("056", "900")), "{last:?}");
+        assert_eq!(last.last(), Some(&ServerMessage::DialogEnded), "{last:?}");
+        assert_eq!(realm.quest_books.step_of(hero, 900), None);
+        assert_eq!(realm.characters.named("Bow").map(|c| c.xp), Some(Some(15)));
+        realm.handle(&mut bow, "DV");
+
+        // finished: the Osamodas rule (the negated breed rule does not hold)
+        let after = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(after, vec![ServerMessage::DialogStarted(-1), question(3687, vec![])]);
+    }
+
+    #[test]
     fn the_seeded_incarnam_catalog_plays_188_to_the_end() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
@@ -3919,6 +4050,89 @@ mod tests {
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
+    }
+
+    #[test]
+    fn a_script_gives_an_item_once_points_the_compass_and_asks_with_the_name() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:900:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "900|!item:8528|0|give:8528:2;compass:1:3;ask:3653\n900|-|0|ask:3766:3397:name\n900|-|3397|end\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("8528:10:1:1:0::\n").unwrap();
+        let mut bow = enter(&mut realm);
+        let first = realm.handle(&mut bow, "DC-1").messages;
+        assert!(first.contains(&ServerMessage::Compass(Some((1, 3)))), "{first:?}");
+        assert!(
+            first.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(items) if items[0].model == 8528)),
+            "{first:?}"
+        );
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2);
+        assert_eq!(
+            first.last(),
+            Some(&ServerMessage::DialogQuestion { question: 3653, params: vec![], answers: vec![] })
+        );
+        realm.handle(&mut bow, "DV");
+        // holding the item, the next rule answers and the question carries the name of the character
+        let again = realm.handle(&mut bow, "DC-1").messages;
+        assert_eq!(
+            again.last(),
+            Some(&ServerMessage::DialogQuestion { question: 3766, params: vec!["Bow".into()], answers: vec![3397] })
+        );
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2, "nothing more is given");
+    }
+
+    #[test]
+    fn a_script_fight_step_ends_the_dialog_starts_the_fight_and_a_win_marks_the_defeat_objective() {
+        let (mut realm, _grid, _from, _group) = group_realm();
+        let map = realm.start.0;
+        let table =
+            crate::monsters::Table::parse("999:1:7001:100:a1120a:-1:501c1c:3\n", &format!("{map}:0:0:-1:8:999,1\n"))
+                .unwrap()
+                .with_sheets("999:1:3:50:6:3:10:0,0,0,0,0,0,0:\n")
+                .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        realm.npcs = Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("876|-|0|ask:3771:9101\n876|-|9101|fight:999:1\n").unwrap();
+        realm.levels = crate::experience::real_levels_1_to_20();
+        for quest in crate::quests::incarnam() {
+            realm.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        realm.handle(&mut bow, "DC-1");
+        let started = realm.handle(&mut bow, "DR3771|9101").messages;
+        assert_eq!(started.first(), Some(&ServerMessage::DialogEnded), "{started:?}");
+        let places = started
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the placement cells: {started:?}"));
+        assert!(bow.fight.is_some());
+        assert_eq!(realm.fights.get(bow.fight.unwrap()).map(|f| (f.group, f.scripted)), Some((None, true)));
+        let mine = join_places(&places).into_iter().next().expect("a cell of the team");
+        realm.handle(&mut bow, &format!("Gp{mine}"));
+        realm.handle(&mut bow, "GR1");
+        // the monster falls (no fighter moves) and the fight ends by the clock path, as when the last one dies
+        let fight = realm.fights.get_mut(bow.fight.expect("the fight goes on")).expect("the fight goes on");
+        let target = fight.fighters.iter_mut().find(|f| f.template == Some(999)).expect("the monster");
+        target.life = 0;
+        let _ = rx.try_iter().count();
+        crate::session::combat::connected_ticks(1, &mut world_of(&mut realm));
+        let won: Vec<ServerMessage> = rx.try_iter().collect();
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
+            "defeating 999 alone marks the objective: {won:?}"
+        );
+        assert!(realm.fights.get(bow.fight.unwrap()).is_none(), "the fight is over");
     }
 
     #[test]

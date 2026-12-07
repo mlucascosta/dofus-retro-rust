@@ -41,6 +41,7 @@ pub mod persist;
 pub mod pets;
 pub mod presence;
 pub mod quests;
+pub mod scripts;
 pub mod session;
 pub mod sets;
 pub mod shops;

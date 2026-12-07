@@ -64,6 +64,8 @@ pub struct Dialogs {
     starts: BTreeMap<u32, u32>,
     questions: BTreeMap<u32, Question>,
     actions: BTreeMap<u32, Vec<Action>>,
+    /// NPC scripts (spec 41 §4h2); an NPC with rules here does not use the table above.
+    pub scripts: crate::scripts::Scripts,
 }
 
 impl Dialogs {

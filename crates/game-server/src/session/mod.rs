@@ -212,6 +212,8 @@ pub struct Session {
     next_action: u32,
     /// Question on screen of the dialog with an NPC, None when no dialog is open.
     talk: Option<u32>,
+    /// The NPC model whose script asked the question on screen and the answers it offers (spec 41 §4h2).
+    script: Option<(u32, Vec<u32>)>,
     /// NPC model whose shop is open (its items are the offers), None outside a shop.
     shop: Option<u32>,
     /// Fight of the character with a monster group (placement and start), None outside a fight.
@@ -292,6 +294,7 @@ impl Session {
             pending: None,
             next_action: 1,
             talk: None,
+            script: None,
             shop: None,
             fight: None,
             craft: None,

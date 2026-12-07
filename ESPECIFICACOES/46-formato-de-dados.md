@@ -1135,3 +1135,35 @@ Amostra (sintética, sem dado real):
   algum mapa, a diferença fica para conferir.
 - **P-Z-T2.** Zaapis (objeto pequeno com alinhamento, tabela `zaapi`) não entram nesta tabela. Ficam fora (spec 41,
   §24, pendência 2).
+
+## 27. Roteiros de NPC (volta T058)
+
+Arquivo opcional `roteiros-npc.txt`, lido por `scripts::Scripts::parse` (`crates/game-server/src/scripts.rs`) via `--scripts FILE` (nos binários `game-server` e `server`). Arquivo ausente: sem roteiros. Linha com erro de forma: o servidor sai com erro e o número da linha. Linhas vazias e linhas iniciadas por `#` são ignoradas. Semântica na spec 41 §4h2.
+
+Uma linha por regra, quatro campos separados por `|`, só números e as palavras abaixo. As regras do mesmo NPC valem na ordem do arquivo.
+
+```
+<npc>|<estado>|<resposta>|<passos>
+```
+
+| Campo | Valores |
+|---|---|
+| `npc` | modelo do NPC (o nome numérico do NPC, como em `N<modelo>` de `dialogos`) |
+| `estado` | `-` (qualquer), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (a bolsa tem ao menos um); várias condições juntas por `+` (todas valem) e `!` na frente de uma nega (`open:181+has:181:1811+!has:181:1812`) |
+| `resposta` | `-` (qualquer), `0` (conversa recém-aberta) ou o número da resposta clicada |
+| `passos` | lista separada por `;` de `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>`, `ask:<pergunta>:<resp>,...:name`, `end`, e no máximo um `else` (só depois de um `bring` ou `take`), cujos passos seguintes rodam se ele falhar |
+
+Os números de objetivo e de etapa são os do catálogo de missões do servidor (`quests::incarnam`), que usa números próprios em vários casos; o gerador traduz os do jogo de referência por uma tabela. Exemplo com os estados e passos novos (volta T061): `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completa o objetivo e mostra a fala de agradecimento; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` tira o item, completa e fala, ou só fala se faltar; `868|open:183|3250|xp:5;obj:183:1831;end` dá experiência, completa e encerra; `872|-|3286|tp:10302:296` encerra e leva ao mapa.
+
+Primitivas da volta T062: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` põe o item na bolsa (só quando ela ainda não o tem, pelo estado `!item`), aponta a bússola do cliente para as coordenadas do mundo (`IC<x>|<y>`) e fala; `880|-|3333|fight:1002:2` encerra o diálogo e começa a luta contra um monstro do grau dado; `875|-|0|ask:3766:3397,7659:name` mostra a pergunta com o nome do personagem como parâmetro (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` é a forma sem respostas). A bússola leva coordenadas porque o servidor não tem posição de mapa; o gerador as lê do idioma `maps`.
+
+Exemplo (NPC 870, missão 185):
+
+```
+870|avail:185|0|ask:3718:3258,3257
+870|avail:185|3257|end
+870|avail:185|3258|quest:185;end
+870|open:185|-|bring:185;ask:3719:3259;else;ask:3720
+870|-|3259|end
+870|done:185|-|ask:3721
+```

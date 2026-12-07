@@ -34,6 +34,7 @@ struct Args {
     exits: Option<PathBuf>,
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
+    scripts: Option<PathBuf>,
     monsters: Option<PathBuf>,
     spells: Option<PathBuf>,
     start: (u32, i32),
@@ -54,6 +55,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         exits: None,
         npcs: None,
         dialogs: None,
+        scripts: None,
         monsters: None,
         spells: None,
         items: None,
@@ -80,6 +82,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--exits" => args.exits = Some(value()?.into()),
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
+            "--scripts" => args.scripts = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--spells" => args.spells = Some(value()?.into()),
             "--items" => args.items = Some(value()?.into()),
@@ -122,7 +125,8 @@ fn main() {
             .unwrap_or_else(|m| fail(m));
     let mut npcs = Npcs::load(args.npcs.as_deref()).unwrap_or_else(|m| fail(m));
     npcs.keep_maps_of(&index);
-    let dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
+    let mut dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
+    dialogs.scripts = game_server::scripts::Scripts::load(args.scripts.as_deref()).unwrap_or_else(|m| fail(m));
     let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
     let spells = game_server::spells::load(args.spells.as_deref()).unwrap_or_else(|m| fail(m));
     let shops = game_server::Shops::load(args.shops.as_deref()).unwrap_or_else(|m| fail(m));

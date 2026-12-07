@@ -326,6 +326,9 @@ pub struct Fight {
     /// that is not on a map (tests). The group comes back on its map when the fight is lost.
     pub map: u32,
     pub group: Option<i64>,
+    /// The fight was started by an NPC script, not by meeting a group on the map: it has no group to put back, but a
+    /// won fight still counts for the quest objectives that ask to defeat a monster.
+    pub scripted: bool,
     /// Characters whose player is away (disconnected) in this fight, with their count and name (spec 41 §7). Such a
     /// character keeps its place and its turns; empty while every character is connected.
     pub away: BTreeMap<i64, Away>,
@@ -672,6 +675,7 @@ impl Fight {
             ready: Vec::new(),
             map: 0,
             group: None,
+            scripted: false,
             away: BTreeMap::new(),
             away_since: None,
             disconnections: BTreeMap::new(),

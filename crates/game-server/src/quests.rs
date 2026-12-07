@@ -433,6 +433,46 @@ impl QuestBooks {
         marked
     }
 
+    /// Completes `objective` of the current step of `quest` for `character` (a script step, spec 41 §4h2), whatever its
+    /// kind. When that leaves every objective of the step done the gain carries the reward, a step with no next
+    /// neighbour finishes the quest, and any other moves the quest to its next step. A quest the character does not
+    /// have, a finished one, an objective that is not in the current step, or one already done changes nothing.
+    pub fn complete(&self, character: CharacterId, quest: u32, objective: u32) -> Option<QuestGain> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prog = progress.get_mut(&character)?.get_mut(&quest)?;
+        if prog.finished {
+            return None;
+        }
+        let step = self.table.step(quest, prog.step)?;
+        if !step.objectives.iter().any(|o| o.id == objective) || !prog.done.insert(objective) {
+            return None;
+        }
+        let (reward, finished) = reward_of(step, prog);
+        if reward.is_some() && !finished {
+            if let Some(next) = step.next.filter(|next| self.table.step(quest, *next).is_some()) {
+                prog.step = next;
+                prog.done.clear();
+            }
+        }
+        Some(QuestGain { quest, reward, finished })
+    }
+
+    /// For a quest in progress: whether `objective` is in its current step and is done (`done` true) or still open.
+    pub fn objective_is(&self, character: CharacterId, quest: u32, objective: u32, done: bool) -> bool {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(prog) = progress.get(&character).and_then(|book| book.get(&quest)).filter(|p| !p.finished) else {
+            return false;
+        };
+        let listed = self.table.step(quest, prog.step).is_some_and(|s| s.objectives.iter().any(|o| o.id == objective));
+        listed && prog.done.contains(&objective) == done
+    }
+
+    /// The current step of `quest` when `character` has it in progress.
+    pub fn step_of(&self, character: CharacterId, quest: u32) -> Option<u32> {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        progress.get(&character)?.get(&quest).filter(|p| !p.finished).map(|p| p.step)
+    }
+
     /// Records `progress` for `quest` on `character`. A later set for the same quest replaces it.
     pub fn set(&self, character: CharacterId, quest: u32, progress: QuestProgress) {
         self.progress
@@ -452,6 +492,21 @@ impl QuestBooks {
         };
         let (done, open): (Vec<_>, Vec<_>) = have.iter().partition(|(_, prog)| prog.finished);
         (open.into_iter().map(|(id, _)| *id).collect(), done.into_iter().map(|(id, _)| *id).collect())
+    }
+
+    /// True when `begin` would start `quest` for `character` now: the catalog knows it, it has a first step, the
+    /// character neither has nor finished it, and the quest it requires (if any) is finished (spec 41 §4h2).
+    pub fn available(&self, character: CharacterId, quest_id: u32) -> bool {
+        let Some(quest) = self.table.get(quest_id) else {
+            return false;
+        };
+        if !quest.steps.iter().any(|step| step.previous.is_none()) {
+            return false;
+        }
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let book = progress.get(&character);
+        let finished = |id: u32| book.and_then(|b| b.get(&id)).is_some_and(|prog| prog.finished);
+        !book.is_some_and(|b| b.contains_key(&quest_id)) && quest.requires.is_none_or(finished)
     }
 
     /// The current step of each quest `character` has in progress, in quest id order (the `QEt` fact).
@@ -750,6 +805,39 @@ pub fn incarnam() -> Vec<Quest> {
                 next: None,
                 question: Some(3771),
                 reward: Reward { xp: 25, kamas: 0, items: vec![] },
+            }],
+        },
+        // 191: one step (363), defeat 1 of 1002 alone (the fight NPC 880 starts); 500 XP + item 8534. The minimum
+        // level of the game is not checked (spec 31 §20).
+        Quest {
+            id: 191,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 363,
+                objectives: vec![Objective { id: 786, kind: ObjectiveKind::Defeat { model: 1002, count: 1 } }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] },
+            }],
+        },
+        // 200: one step (373); the script of NPC 891 marks the talk objective after its answers; 10 XP (spec 31 §20).
+        Quest {
+            id: 200,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 373,
+                objectives: vec![Objective { id: 811, kind: ObjectiveKind::Later }],
+                previous: None,
+                next: None,
+                question: Some(3854),
+                reward: Reward { xp: 10, kamas: 0, items: vec![] },
             }],
         },
         // 193: defeat 1 of 984 alone, then talk to 884; 55 XP + item 8545, the first dungeon key (spec 31 §3, §20; spec 50 §2).
@@ -1125,7 +1213,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 12);
+        assert_eq!(table.len(), 14);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1269,5 +1357,20 @@ mod tests {
             .iter()
             .any(|o| o.id == 793 && o.kind == ObjectiveKind::Defeat { model: 984, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.id == 794 && o.kind == ObjectiveKind::Talk(884)));
+
+        // 191: one step (363), defeat 1002 alone; 500 XP + item 8534.
+        let quest = table.get(191).expect("quest 191");
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question), (363, None));
+        assert_eq!(step.reward, Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] });
+        assert_eq!(step.objectives, vec![Objective { id: 786, kind: ObjectiveKind::Defeat { model: 1002, count: 1 } }]);
+
+        // 200: one step (373) with the objective 811 that only the script of NPC 891 completes; 10 XP.
+        let quest = table.get(200).expect("quest 200");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question), (373, Some(3854)));
+        assert_eq!(step.reward, Reward { xp: 10, kamas: 0, items: vec![] });
+        assert_eq!(step.objectives, vec![Objective { id: 811, kind: ObjectiveKind::Later }]);
     }
 }
