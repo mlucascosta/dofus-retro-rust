@@ -1429,6 +1429,253 @@ mod tests {
     }
 
     #[test]
+    fn the_level_3_character_climbs_to_level_4_by_beating_the_973_nine_times() {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        // Same sheet, spell and table lines as the walk to the 973 above (spec 31 §2, §3, §52; spec 41 §4l, §4m).
+        // The level table is the sample one, with level 4 at 1000 (spec 46 §1.1 shows 1:0, 2:100, 3:300; the chain tests
+        // add 4:1000). Spec 41 §4n: experience = floor((1 + wisdom/100) x (1 + 0,6) x group factor x group XP), with
+        // wisdom = level/2, group factor 1 for one monster, and 50 XP for the 973 (`973:1:50:50:70`). At level 3:
+        // (1 + 1,5/100) x 1,6 x 1 x 50 = 81,2, floored to 81 XP a fight. From the 300 XP of level 3 to the 1000 of
+        // level 4 is 700 XP: 8 fights give 648 (still level 3), 9 give 729 (1029 XP, level 4). So exactly 9 fights.
+        // The map line fixes the group on cell -1 with no time, so by spec 41 §21 it never comes back on its own. Between
+        // fights the test puts it back by calling the server's respawn at the end of time (`respawn_groups`); the cell is
+        // drawn by the server, not by the test.
+        realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
+        let eden = realm.characters.named("Eden").expect("Eden").id;
+        realm.characters.get_mut(eden).unwrap().xp = Some(300);
+        let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
+            .unwrap()
+            .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
+            .unwrap()
+            .with_rewards("973:1:50:50:70\n")
+            .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n",
+        )
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut eden_session = log_in(&mut realm, 1);
+        realm.handle(&mut eden_session, "GI");
+        assert_eq!(realm.characters.named("Eden").expect("Eden").level, 3);
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(973)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut fights = 0;
+        while realm.characters.named("Eden").expect("Eden").level < 4 {
+            assert!(fights < 9, "the ninth fight is the last one");
+            let group = realm
+                .monsters
+                .group(
+                    map,
+                    0,
+                    realm.presence.group_generation(map, crate::monsters::GROUP_ID),
+                    &realm.maps,
+                    &crate::npcs::Npcs::default(),
+                )
+                .map(|g| g.cell)
+                .or_else(|| realm.presence.group_cell(map, crate::monsters::GROUP_ID))
+                .expect("the group is on the map");
+            let now_cell = realm.place_of(eden.0).map_or(from, |place| place.1);
+            realm.handle(&mut eden_session, &format!("GA001{}", walk_to(&grid, now_cell, group)));
+            let fought = realm.handle(&mut eden_session, &format!("GKK{}", fights + 1)).messages;
+            let places = fought
+                .iter()
+                .find_map(|m| match m {
+                    ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+            let fight_id = eden_session.fight.expect("the fight goes on");
+            let foe_cell = snapshot(&realm, fight_id).2;
+            let mine = join_places(&places)
+                .into_iter()
+                .filter(|cell| *cell != foe_cell)
+                .max_by_key(|cell| grid.distance(*cell, foe_cell))
+                .expect("a cell of the team");
+            realm.handle(&mut eden_session, &format!("Gp{mine}"));
+            realm.handle(&mut eden_session, "GR1");
+            for _ in 0..40 {
+                let Some(fight_id) = eden_session.fight else { break };
+                let (mine, mp, foe, _, occupied) = snapshot(&realm, fight_id);
+                if grid.distance(mine, foe) != 1 {
+                    let path = fight_step(&grid, &occupied, mine, foe, mp)
+                        .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                    realm.handle(&mut eden_session, &format!("GA001{path}"));
+                }
+                let Some(fight_id) = eden_session.fight else { break };
+                let (mine, _, foe, _, _) = snapshot(&realm, fight_id);
+                if grid.distance(mine, foe) == 1 {
+                    realm.handle(&mut eden_session, &format!("GA300143;{foe}"));
+                }
+                if eden_session.fight.is_some() {
+                    realm.handle(&mut eden_session, "Gt");
+                }
+            }
+            assert!(eden_session.fight.is_none(), "fight {} is over", fights + 1);
+            fights += 1;
+            let xp = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+            assert_eq!(xp, 300 + 81 * fights, "81 XP for each of the {fights} wins");
+            let npcs = crate::npcs::Npcs::default();
+            let back = respawn_groups(u64::MAX, &realm.monsters, &realm.maps, &npcs, &mut realm.presence);
+            assert_eq!(back, vec![(map, crate::monsters::GROUP_ID)], "the group is put back on the map");
+        }
+        assert_eq!(fights, 9, "9 fights of 81 XP: 729 XP above 300 is over the 1000 of level 4, 648 is not");
+        assert_eq!(realm.characters.named("Eden").expect("Eden").level, 4);
+    }
+
+    /// Levels a fresh level-3 breed-8 character by solo 973 fights (the XP rule of spec 41 §4n), spends the capital on
+    /// vitality (`AB11`, spec 42 §3) and one spell point on spell 143 (`SB143`, spec 41 §4l), then fights the four-monster
+    /// group of map 10295 (spec 31 §3, §15; spec 41 §4l, §4m; spec 44 §1). Returns whether the character won it.
+    /// The level table past level 4 is a sample of the test (the pack's table is not quoted in the specs).
+    fn wins_the_10295_group_at_level(target: u32) -> Option<bool> {
+        let (mut realm, grid, from, _group) = group_realm();
+        let map = realm.start.0;
+        realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
+        let eden = realm.characters.named("Eden").expect("Eden").id;
+        realm.characters.get_mut(eden).unwrap().xp = Some(300);
+        let sheets = "974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n972:1:1:15:4:2:15:2,1,-5,-5,1,0,0:249@1,259@1\n982:1:1:10:4:3:0:-10,1,1,-5,2,2,2:213@1\n";
+        let rewards = "974:1:50:50:70\n973:1:50:50:70\n972:1:50:50:70\n982:1:50:50:70\n";
+        let solo =
+            crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
+                .unwrap()
+                .with_sheets(
+                    sheets.split_inclusive('\n').filter(|l| l.starts_with("973:")).collect::<String>().as_str(),
+                )
+                .unwrap()
+                .with_rewards("973:1:50:50:70\n")
+                .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&solo, &realm.maps, &crate::npcs::Npcs::default());
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n143:2:4:1:1:1:100,2,3|5,2,-1\n325:1:3:1:1:1:97,1,5\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n249:1:4:1:2:1:101,1,-1\n213:1:3:1:1:1:97,2,4\n",
+        )
+        .unwrap()
+        .with_types("325:0\n250:0\n259:0\n249:0\n213:0\n")
+        .unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        realm.levels =
+            crate::experience::Levels::parse("1:0\n2:100\n3:300\n4:1000\n5:1500\n6:2200\n7:3000\n8:4000\n").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut eden_session = log_in(&mut realm, 1);
+        realm.handle(&mut eden_session, "GI");
+
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monsters: Vec<i32> =
+                fight.fighters.iter().filter(|f| f.team == 1 && f.life > 0).map(|f| f.cell).collect();
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monsters, occupied)
+        };
+        // Fights the group on the map until the fight ends; the character takes the placement cell farthest from it.
+        let fight_group = |realm: &mut Realm, session: &mut Session, number: u32| -> Vec<ServerMessage> {
+            let group = realm
+                .monsters
+                .group(
+                    map,
+                    0,
+                    realm.presence.group_generation(map, crate::monsters::GROUP_ID),
+                    &realm.maps,
+                    &crate::npcs::Npcs::default(),
+                )
+                .map(|g| g.cell)
+                .or_else(|| realm.presence.group_cell(map, crate::monsters::GROUP_ID))
+                .expect("the group is on the map");
+            let now_cell = realm.place_of(eden.0).map_or(from, |place| place.1);
+            realm.handle(session, &format!("GA001{}", walk_to(&grid, now_cell, group)));
+            let fought = realm.handle(session, &format!("GKK{number}")).messages;
+            let places = fought
+                .iter()
+                .find_map(|m| match m {
+                    ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+            let mine = join_places(&places)
+                .into_iter()
+                .max_by_key(|cell| grid.distance(*cell, group))
+                .expect("a cell of the team");
+            realm.handle(session, &format!("Gp{mine}"));
+            realm.handle(session, "GR1");
+            let mut ended: Vec<ServerMessage> = Vec::new();
+            for _ in 0..400 {
+                let Some(fight_id) = session.fight else { break };
+                let (mine, mp, monsters, occupied) = snapshot(realm, fight_id);
+                let Some(target) = monsters.iter().copied().min_by_key(|cell| grid.distance(mine, *cell)) else {
+                    break;
+                };
+                if grid.distance(mine, target) != 1 {
+                    if let Some(path) = fight_step(&grid, &occupied, mine, target, mp) {
+                        realm.handle(session, &format!("GA001{path}"));
+                    }
+                }
+                let Some(fight_id) = session.fight else { break };
+                let (mine, _, monsters, _) = snapshot(realm, fight_id);
+                if let Some(target) = monsters.iter().copied().find(|cell| grid.distance(mine, *cell) == 1) {
+                    ended = realm.handle(session, &format!("GA300143;{target}")).messages;
+                }
+                if session.fight.is_some() {
+                    ended = realm.handle(session, "Gt").messages;
+                }
+            }
+            assert!(session.fight.is_none(), "the fight is over");
+            ended
+        };
+        let mut fights = 0;
+        while realm.characters.named("Eden").expect("Eden").level < target {
+            assert!(fights < 200, "the climb to level {target} is bounded");
+            fights += 1;
+            let ended = fight_group(&mut realm, &mut eden_session, fights);
+            if ended.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "034")) {
+                // life is never restored between fights (the server has no passive regeneration), so the climb stops
+                return None;
+            }
+            let npcs = crate::npcs::Npcs::default();
+            respawn_groups(u64::MAX, &realm.monsters, &realm.maps, &npcs, &mut realm.presence);
+        }
+        // all the capital on vitality, one spell point on 143 (level 2 is the only second line quoted for it)
+        while realm.characters.named("Eden").expect("Eden").capital > 0 {
+            realm.handle(&mut eden_session, "AB11");
+        }
+        realm.handle(&mut eden_session, "SB143");
+        let group_table = crate::monsters::Table::parse(
+            "974:1:1572:100:-1:-1:-1:1:1\n973:1:1571:100:-1:-1:-1:1:1\n972:1:1570:100:-1:-1:-1:1:1\n982:1:1564:100:-1:-1:-1:1:1\n",
+            &format!("{map}:0:0:0:0::-1@974,1|973,1|972,1|982,1\n"),
+        )
+        .unwrap()
+        .with_sheets(sheets)
+        .unwrap()
+        .with_rewards(rewards)
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&group_table, &realm.maps, &crate::npcs::Npcs::default());
+        let ended = fight_group(&mut realm, &mut eden_session, fights + 1);
+        assert!(ended.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "the fight ended: {ended:?}");
+        Some(!ended.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "034")))
+    }
+
+    #[test]
+    fn the_minimum_level_that_beats_the_10295_group_is_4() {
+        // Level 3 loses the group (the test above). From level 4 up, the character that fought its way up by the 973 (spec 41
+        // §4n), spent its 5 capital points on vitality and its spell point on 143 (spec 42 §3; spec 41 §4l) beats it: the
+        // first level tried wins, so the minimum is 4 (spec 31 §15). Life and cells are never rewritten and the server has
+        // no passive life regeneration, so the life the climb cost stays: levels 5 and 6 lose and 7 cannot even be reached.
+        let results: Vec<(u32, Option<bool>)> =
+            (4..=8).map(|level| (level, wins_the_10295_group_at_level(level))).collect();
+        assert_eq!(results.iter().find(|(_, won)| *won == Some(true)).map(|(level, _)| *level), Some(4), "{results:?}");
+        assert_eq!(results[1..], [(5, Some(false)), (6, Some(false)), (7, None), (8, None)], "{results:?}");
+    }
+
+    #[test]
     fn the_sheet_973_takes_its_turn_and_casts_259() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
@@ -4556,7 +4803,7 @@ mod tests {
 
     #[test]
     fn a_newborn_character_finishes_the_first_quest_and_enters_the_first_dungeon() {
-        // real key and dungeon line of spec 50 §2; the guardian NPC model 7004 is a stand-in (no `E` line gives it)
+        // real key and dungeon line of spec 50 §2; the keeper is the real NPC model 886 (spec 50 §2)
         const KEY: u32 = 8545;
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
@@ -4581,13 +4828,13 @@ mod tests {
         // the low-level starting spell of breed 2 (the newborn's class): 3 AP, range 1 to 6, 4 of neutral damage (spec 43)
         realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n").unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
-        // the class dialogue of quest 172 (NPC 843) and the keeper of the first dungeon (model 7004, direct form)
+        // the class dialogue of quest 172 (NPC 843) and the keeper of the first dungeon (model 886, direct form)
         realm.dialogs = Dialogs::parse(
-            "N843:3540\nQ3540::9101\nR9101:M172\nN7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n",
+            "N843:3540\nQ3540::9101\nR9101:M172\nN886:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n",
         )
         .unwrap();
         realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E7004:3828:{KEY}:3359:3358:{room}:{from}:1\n")).unwrap();
+            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3359:3358:{room}:{from}:1\n")).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
         realm.levels = crate::experience::Levels::parse("1:0\n2:100\n3:300\n").unwrap();
         for quest in crate::quests::incarnam() {
@@ -4668,9 +4915,9 @@ mod tests {
         );
         assert!(realm.handle(&mut eden, "DV").messages.is_empty(), "close the class dialog");
 
-        // the newborn reaches the first dungeon: the keeper (model 7004) offers the key answer, takes the key and goes
+        // the newborn reaches the first dungeon: the keeper (model 886) offers the key answer, takes the key and goes
         // to the first room (spec 50 §2)
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.inventories.add("Eden", KEY, 1, "");
         let opened = realm.handle(&mut eden, "DC-1").messages;
         assert!(
@@ -4701,9 +4948,10 @@ mod tests {
         // a cell to leave by and a walkable pair on the far map, so the newborn discovers 10307 on foot (quest 173)
         let (_, away, _) = neighbours(&grid, from).into_iter().find(|n| n.2).expect("a cell to leave by");
         let (land, hop) = landing(&grid, away);
-        let mut index = MapIndex::with(&[(here, "synthetic", "ab"), (other, "other", "cd")]);
+        let mut index = MapIndex::with(&[(here, "synthetic", "ab"), (other, "other", "cd"), (10360, "room", "")]);
         index.set_grid(here, grid.clone());
         index.set_grid(other, grid.clone());
+        index.set_grid(10360, grid.clone());
         let exits = crate::maps::parse_exits(&format!(
             "{here}:{away}>{other}:{land}\n{other}:{hop}>{here}:{land}\n{here}:{hop}>{other}:{land}\n"
         ))
@@ -5585,32 +5833,136 @@ mod tests {
         );
         assert_eq!(sheet.ap, 6, "the newborn has 6 PA (spec 41 §4m)");
 
-        // spec 50 §2: the door keeper of the first dungeon offers the key answer only to who carries the key item, and
-        // none of the eleven quests (spec 31 §3) pays that key, so the newborn stands in front of the keeper without
-        // one and stays out. Key 8545, question 3828, answers 3359/3358 and room 10360 are the real line quoted in spec 50 §2;
-        // only the guardian NPC model (7004) is a stand-in, since the table has no `E` line for it.
+        // quest 193 (spec 31 §3 row 12, §20): NPC 884 (question 3813, accept answer 3349) starts it; the newborn then
+        // wins alone against model 984 by walking to its real sheet (spec 31 §20, the grade-1 lines of the monster,
+        // sheet, spell and reward tables) and talks to 884 again for the reward, 55 XP + the key 8545 (spec 50 §2)
         const KEY: u32 = 8545;
-        let room = 10360;
-        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
-        realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E7004:3828:{KEY}:3359:3358:{room}:{land}:1\n")).unwrap();
         realm.handle(&mut eden, "DV");
-        realm.npcs = Npcs::parse(&format!("{other}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
+        realm.dialogs = Dialogs::parse("N884:3813\nQ3813::3349\nR3349:M193\n").unwrap();
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:884:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.handle(&mut eden, "DC-1");
+        assert_eq!(
+            realm.handle(&mut eden, "DR3813|3349").messages,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("193".into()) }, ServerMessage::DialogEnded]
+        );
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,0;794,0|||3813");
+
+        realm.npcs = crate::npcs::Npcs::default();
+        let (_, cell_984) = realm.place_of(eden_id.0).expect("the newborn stands on the map");
+        realm.presence.respawn_due(u64::MAX);
+        let cells: Vec<i32> = (0..grid.count() as i32)
+            .filter(|c| grid.walkable(*c, false) && realm.maps.exit(other, *c).is_none())
+            .collect();
+        let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
+        let cell_984_group = cells
+            .into_iter()
+            .filter(|c| *c != cell_984 && !adjacent(*c, cell_984))
+            .max_by_key(|c| (0..8u8).filter(|d| grid.walkable(grid.neighbor(*c, *d, false), true)).count())
+            .expect("a walkable cell for the 984 group");
+        let table = crate::monsters::Table::parse(
+            "984:1:1573:100:-1:-1:-1:10\n",
+            &format!("{other}:0:0:0:0::{cell_984_group}@984,1\n"),
+        )
+        .unwrap()
+        .with_sheets("984:1:10:80:6:4:35:2,2,-10,-10,2,32,32:202@1,253@1\n")
+        .unwrap()
+        .with_rewards("984:1:900:50:90\n")
+        .unwrap();
+        realm.spells.table = crate::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n202:1:4:1:1:1:100,4,9\n253:1:3:1:5:1:112,6,15\n",
+        )
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let walked = realm.handle(&mut eden, &format!("GA001{}", walk_to(&grid, cell_984, cell_984_group)));
+        let action = walked
+            .messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::Movement { action, .. } => Some(*action),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the walk to the 984 is accepted: {walked:?}"));
+        let fought = realm.handle(&mut eden, &format!("GKK{action}")).messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let mine = join_places(&places).into_iter().find(|cell| *cell != cell_984_group).expect("a cell of the team");
+        realm.handle(&mut eden, &format!("Gp{mine}"));
+        realm.handle(&mut eden, "GR1");
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(984)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, monster.life, occupied)
+        };
+        let mut won: Vec<ServerMessage> = Vec::new();
+        for _ in 0..400 {
+            let Some(fight_id) = eden.fight else { break };
+            let (mine, mp, foe, life, occupied) = snapshot(&realm, fight_id);
+            if life <= 0 {
+                break;
+            }
+            if grid.distance(mine, foe) != 1 {
+                if let Some(path) = fight_step(&grid, &occupied, mine, foe, mp) {
+                    realm.handle(&mut eden, &format!("GA001{path}"));
+                }
+            }
+            let Some(fight_id) = eden.fight else { break };
+            let (mine, _, foe, _, _) = snapshot(&realm, fight_id);
+            if grid.distance(mine, foe) == 1 {
+                won = realm.handle(&mut eden, &format!("GA300143;{foe}")).messages;
+                if eden.fight.is_none() {
+                    break;
+                }
+            }
+            won = realm.handle(&mut eden, "Gt").messages;
+        }
+        assert!(
+            won.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
+            "the class spell wins the 984 fight: {won:?}"
+        );
+        assert!(eden.fight.is_none(), "the 984 fight is over");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,1;794,0|||3813");
+
+        // talking to 884 again completes 193: 55 XP and the key 8545 through the reward, no inventory shortcut
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:884:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        let xp_193 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        let paid = realm.handle(&mut eden, "DC-1").messages;
+        assert!(paid.contains(&ServerMessage::Info { code: "056".into(), params: Some("193".into()) }), "{paid:?}");
+        assert_eq!(realm.characters.named("Eden").expect("Eden").xp, Some(xp_193 + 55), "the 55 XP of 193 are added");
+        let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
+        assert!(bag.contains(&(KEY, 1)), "the reward of 193 puts the first dungeon key in the bag: {bag:?}");
+
+        // spec 50 §2: the keeper (NPC 886, question 3828, answers 3359/3358, room 10360) takes the key and sends the
+        // newborn into the first dungeon room
+        let room = 10360;
+        realm.dialogs = Dialogs::parse("N886:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
+        realm.dungeons =
+            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3359:3358:{room}:{land}:1\n")).unwrap();
+        realm.handle(&mut eden, "DV");
+        realm.npcs = Npcs::parse(&format!("{other}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         let opened = realm.handle(&mut eden, "DC-1").messages;
         assert!(
             opened.iter().any(|m| matches!(
                 m,
-                ServerMessage::DialogQuestion { question, answers, .. } if *question == 3828 && answers.is_empty()
+                ServerMessage::DialogQuestion { question, answers, .. }
+                    if *question == 3828 && answers == &vec![3359u32]
             )),
-            "no key, no answer offered: {opened:?}"
+            "the keeper offers the key answer: {opened:?}"
         );
-        let refused = realm.handle(&mut eden, "DR3828|3359").messages;
-        assert_eq!(refused, vec![ServerMessage::DialogEnded], "the key answer without the key only ends the dialog");
-        let (map_end, _) = realm.place_of(eden_id.0).expect("the newborn stands on a map");
-        assert_eq!(
-            map_end, other,
-            "the newborn gets as far as the door of the first dungeon and stays out (spec 50 §7)"
+        let entered = realm.handle(&mut eden, "DR3828|3359").messages;
+        assert!(
+            entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
+            "the newborn enters the first dungeon room: {entered:?}"
         );
+        assert_eq!(realm.place_of(eden_id.0), Some((room, land)), "the newborn stands inside the first dungeon");
+        assert!(realm.inventories.of("Eden").iter().all(|i| i.model != KEY), "the key is spent");
     }
 
     #[test]

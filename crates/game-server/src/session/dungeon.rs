@@ -100,16 +100,16 @@ mod tests {
 
     const KEY: u32 = 8545;
 
-    /// Bow in front of a door keeper (model 7004, actor -1) with the real first-dungeon line of spec 50 §2: key 8545,
-    /// question 3828, key answer 3359, keychain answer 3358, first room at map 10360 cell 364. Only the keeper NPC model
-    /// (7004) is a stand-in (P-M0). The table of dialogs lists other answers for the question, which the game does not use.
+    /// Bow in front of a door keeper (model 886, map 10352 cell 255 in the pack, actor -1) with the real first-dungeon line of spec 50 §2: key 8545,
+    /// question 3828, key answer 3359, keychain answer 3358, first room at map 10360 cell 364. The keeper NPC model 886 is the
+    /// real one (spec 50 §2, `npcs.txt:746`). The table of dialogs lists other answers for the question, which the game does not use.
     fn keeper(direct: bool) -> (Realm, Session) {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         // map 10360 without a grid: only its id and the entry cell 364 are real (spec 50 §2)
         realm.maps = crate::maps::MapIndex::with(&[(1001, "synthetic", "ab"), (10360, "synthetic", "")]);
-        realm.npcs = Npcs::parse("1001:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n").unwrap();
-        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
-        let text = format!("E7004:3828:{KEY}:3359:3358:10360:364:{}\n", u8::from(direct));
+        realm.npcs = Npcs::parse("1001:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N886:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
+        let text = format!("E886:3828:{KEY}:3359:3358:10360:364:{}\n", u8::from(direct));
         realm.dungeons = crate::dungeons::Dungeons::parse(&text).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n{KEYCHAIN_MODEL}:10:1:1:40::\n")).unwrap();
         let s = enter(&mut realm);
@@ -374,9 +374,9 @@ mod room_tests {
         let first = realm.monsters.group(room1, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         let second = realm.monsters.group(room2, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the keeper (standard form) on the start map opens on question 3828 and leads to the first room
-        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
+            "E886:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -888,9 +888,9 @@ mod room_tests {
         let group = realm.monsters.group(room, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the keeper (standard form) on the start map opens on question 3828 and leads to the room; winning the room's
         // fight leads to the treasure (spec 50 §2, §3)
-        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1008,9 +1008,9 @@ mod room_tests {
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(room, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the keeper (standard form) on the start map leads to the room; winning the room's fight leads to the treasure
-        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1169,9 +1169,9 @@ mod room_tests {
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(room, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the keeper (standard form) on the start map leads to the boss room; winning the fight leads to the treasure
-        realm.npcs = Npcs::parse(&format!("{start}:250:2:7004:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E7004:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();

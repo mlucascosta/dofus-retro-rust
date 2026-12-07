@@ -189,7 +189,7 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   lista acima (chance de 1 por mil por morte); (c) a loja do NPC 786, se ela entrar no pacote. **Guardião:** o script
   do NPC 886 usa a chave 8545, a pergunta 3828, as respostas 3358 e 3359 e o destino 10360, célula 364; em `npcs.txt:746`
   ele está no mapa 10352, célula 255 (`10352:255:1:886:...`). Logo o guardião é o modelo **886**, não o 7004 dos testes.
-  **P-M0 agora:** falta só a cadeia pagar a recompensa da 193 (item 8545) e usar o 886 nos testes.
+  **P-M0 agora:** a missão 193 está semeada (spec 31 §3, linha 12) e os testes de sessão usam o guardião 886; falta só a cadeia do recém-nascido jogar a luta contra o 984 e receber a chave.
 - **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
   vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
 - **P-M2.** Saídas de masmorra por célula, objetos interativos (portas, alavancas, animações) e eventos de fim de

@@ -733,6 +733,25 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 25, kamas: 0, items: vec![] },
             }],
         },
+        // 193: defeat 1 of 984 alone, then talk to 884; 55 XP + item 8545, the first dungeon key (spec 31 §3, §20; spec 50 §2).
+        Quest {
+            id: 193,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 365,
+                objectives: vec![
+                    Objective { id: 793, kind: ObjectiveKind::Defeat { model: 984, count: 1 } },
+                    Objective { id: 794, kind: ObjectiveKind::Talk(884) },
+                ],
+                previous: None,
+                next: None,
+                question: Some(3813),
+                reward: Reward { xp: 55, kamas: 0, items: vec![RewardItem { model: 8545, quantity: 1 }] },
+            }],
+        },
     ]
 }
 
@@ -1082,12 +1101,12 @@ mod tests {
     }
 
     #[test]
-    fn the_incarnam_catalog_holds_the_first_eleven_quests() {
+    fn the_incarnam_catalog_holds_the_first_twelve_quests() {
         let mut table = QuestTable::default();
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 11);
+        assert_eq!(table.len(), 12);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1218,5 +1237,18 @@ mod tests {
         assert_eq!(step.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 999, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(876)));
+
+        // 193: one step (365), defeat 984 alone and talk to 884, 55 XP + 1 of the first dungeon key 8545 (spec 31 §20, spec 50 §2).
+        let quest = table.get(193).expect("quest 193");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.previous, step.next, step.question), (365, None, None, Some(3813)));
+        assert_eq!(step.reward, Reward { xp: 55, kamas: 0, items: vec![RewardItem { model: 8545, quantity: 1 }] });
+        assert!(step
+            .objectives
+            .iter()
+            .any(|o| o.id == 793 && o.kind == ObjectiveKind::Defeat { model: 984, count: 1 }));
+        assert!(step.objectives.iter().any(|o| o.id == 794 && o.kind == ObjectiveKind::Talk(884)));
     }
 }
