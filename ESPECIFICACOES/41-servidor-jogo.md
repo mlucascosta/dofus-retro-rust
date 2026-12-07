@@ -1685,6 +1685,25 @@ foram feitos e se a missão está concluída. `concluída` e `feito` são 0 ou 1
 só as que ele tem; a lista vazia é `QL+`. `QS` só responde para missão que ele tem (spec 19 §1); missão que ele não tem
 fica sem resposta. O progresso fica no personagem mesmo quando a tabela marca a missão como da conta.
 
+**Condição de estado da missão.** Três códigos, escritos com operador de dois caracteres e o número da missão: `QE==179`,
+`QT!=179` (nem `=` nem `!` sozinhos: esses não leem). Os operadores não são a negação um do outro; a tabela abaixo é
+exata (V = a condição vale, F = não vale):
+
+| Código | Operador | Nunca teve | Em andamento | Concluída |
+|---|---|---|---|---|
+| `QE` | `==` | V | F | V |
+| `QE` | `!=` | F | F | V |
+| `QT` | `==` | F | V | F |
+| `QT` | `!=` | V | V | F |
+| `Qa` | `==` | F | V | F |
+| `Qa` | `!=` | V | V | V |
+
+Em palavras: `QE` sem a missão vale só com `==`, e com ela vale quando concluída (nos dois operadores); `QT` sem a missão
+vale só com `!=`, e com ela vale quando NÃO concluída; `Qa` sem a missão vale só com `!=`, e com ela vale se não
+concluída ou se o operador é `!=`. Para "mostrar a pergunta A antes de concluir a 179 e a B depois", a condição da A é
+`QT!=179`. Valem na condição de uma pergunta de diálogo (`Q<pergunta>:<parâmetros>:<respostas>:<seFalso>:<condição>`)
+e nas condições de item, e se combinam com `&` e `|`.
+
 **Mensagens**, no formato da spec 19 §1:
 
 - `QL` → `QL+<missão>;<concluída>;<ordem>;<conta>;<repetível>|...`

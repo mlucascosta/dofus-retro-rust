@@ -151,8 +151,14 @@ pub(super) fn set_windows(owner: &str, inventories: &Inventories, items: &ItemTa
 }
 
 /// What the conditions of the items ask about the character (spec 48 §3).
-pub(super) fn facts_of(c: &Character, worn: &Bonus, inventories: &Inventories) -> conditions::Facts {
+pub(super) fn facts_of(
+    c: &Character,
+    worn: &Bonus,
+    inventories: &Inventories,
+    quests: &crate::quests::QuestBooks,
+) -> conditions::Facts {
     let owned = inventories.of(&c.name);
+    let (quests_open, quests_done) = quests.states(c.id);
     conditions::Facts {
         level: i64::from(c.level),
         kamas: i64::try_from(c.kamas).unwrap_or(i64::MAX),
@@ -161,6 +167,8 @@ pub(super) fn facts_of(c: &Character, worn: &Bonus, inventories: &Inventories) -
         total: worn.traits,
         jobs: c.jobs.iter().map(|(job, _)| *job).collect(),
         owned: owned.iter().map(|i| i.model).collect(),
+        quests_open,
+        quests_done,
     }
 }
 
@@ -364,7 +372,7 @@ impl Session {
             return Reply::default();
         };
         let (owner, level) = (c.name.clone(), c.level);
-        let facts = facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories);
+        let facts = facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories, world.quest_books);
         let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
             return Reply::default();
         };

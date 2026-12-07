@@ -13,7 +13,7 @@ pub(super) fn question_message(dialogs: &Dialogs, question: u32) -> Option<Serve
 /// fails and the other question is used.
 fn shown_question(session: &Session, question: u32, world: &World) -> Option<u32> {
     let facts = match session.selected.and_then(|id| world.characters.get(id)) {
-        Some(c) => facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories),
+        Some(c) => facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories, world.quest_books),
         None => conditions::Facts::default(),
     };
     world.dialogs.shown(question, &facts)

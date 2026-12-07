@@ -72,9 +72,10 @@ Variáveis que um item usa (as que esta rodada conhece):
 | `Cs Cv Cw Cc Ca Ci` | característica de base (o servidor não guarda a base: 0) |
 | `PO` | `PO=<modelo>`: o personagem tem o modelo na bolsa ou vestido; `PO!<modelo>`: não tem |
 | `Pj` | `Pj=<ofício>`: o personagem tem o ofício |
+| `Qa`, `QE`, `QT` | `==<missão>` ou `!=<missão>`; estado da missão (nunca teve, em andamento, concluída), tabela exata na spec 41 §26 |
 
 Uma variável que o servidor não conhece deixa a condição não satisfeita. Pendências: `PB` (subárea), `SI` (mapa), `PJ`,
-`PN`, `JOB`, `RA`, `RO`, `Qa`, `QE`, `QT`, `PX`, `PR`, `PW`, `CM`, `MA`, `Mph`, `Ti`, `Ce` (precisam de estado que o
+`PN`, `JOB`, `RA`, `RO`, `PX`, `PR`, `PW`, `CM`, `MA`, `Mph`, `Ti`, `Ce` (precisam de estado que o
 servidor ainda não tem). `PO` com `&` ou `|` seguem a mesma regra de comparação: tem = o número igual a si mesmo.
 
 ## 4. Conjuntos (panóplias)

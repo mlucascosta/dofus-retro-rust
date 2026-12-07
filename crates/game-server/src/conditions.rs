@@ -13,6 +13,10 @@ pub struct Facts {
     pub jobs: Vec<u32>,
     /// Every model the character has, in the bag or worn.
     pub owned: Vec<u32>,
+    /// Quests the character has and has not finished (spec 41 §26).
+    pub quests_open: Vec<u32>,
+    /// Quests the character has finished.
+    pub quests_done: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,15 +180,38 @@ impl Parser<'_> {
             "CC" => trait_of(3),
             "CA" => trait_of(4),
             "CI" => trait_of(5),
+            "Qa" | "QE" | "QT" => {
+                // Written `QE==179` or `QT!=179`: the operator is two characters and the table is not a plain negation.
+                let eq = match self.peek() {
+                    Some(Token::Eq) => true,
+                    Some(Token::Ne) => false,
+                    _ => return None,
+                };
+                if self.tokens.get(self.at + 1) != Some(&Token::Eq) {
+                    return None;
+                }
+                let Some(Token::Number(n)) = self.tokens.get(self.at + 2) else { return None };
+                let m = u32::try_from(*n).ok();
+                self.at += 3;
+                let done = m.is_some_and(|m| f.quests_done.contains(&m));
+                let had = done || m.is_some_and(|m| f.quests_open.contains(&m));
+                Some(Value::Bool(match (name, had) {
+                    ("QE", false) => eq,
+                    ("QE", true) => done,
+                    ("QT", false) => !eq,
+                    ("QT", true) => !done,
+                    (_, false) => !eq,
+                    (_, true) => !done || !eq,
+                }))
+            }
             "PO" | "Pj" => {
                 let Some(Token::Eq | Token::Ne) = self.peek() else { return None };
                 let Some(Token::Number(n)) = self.tokens.get(self.at + 1) else { return None };
                 let n = *n;
-                let has = if name == "PO" {
-                    u32::try_from(n).is_ok_and(|m| f.owned.contains(&m))
-                } else {
-                    u32::try_from(n).is_ok_and(|j| f.jobs.contains(&j))
-                };
+                let has = u32::try_from(n).is_ok_and(|m| match name {
+                    "PO" => f.owned.contains(&m),
+                    _ => f.jobs.contains(&m),
+                });
                 Some(Value::Number(if has { n } else { 0 }))
             }
             _ => None,
@@ -235,6 +262,8 @@ mod tests {
             total: [150, 10, 0, 20, 114, 40],
             jobs: vec![43],
             owned: vec![12805],
+            quests_open: vec![179],
+            quests_done: vec![174],
         }
     }
 
@@ -273,6 +302,26 @@ mod tests {
         assert!(holds("PO!1", &f));
         assert!(holds("Pj=43|Pj=44", &f));
         assert!(!holds("Pj=44", &f));
+    }
+
+    #[test]
+    fn quest_state() {
+        // 180 never had, 179 in progress, 174 finished; each row is (code, none, in progress, finished) for `==` then `!=`.
+        let f = facts();
+        let table = [
+            ("QE", [true, false, true], [false, false, true]),
+            ("QT", [false, true, false], [true, true, false]),
+            ("Qa", [false, true, false], [true, true, true]),
+        ];
+        for (code, eq, ne) in table {
+            for (i, quest) in [180, 179, 174].into_iter().enumerate() {
+                assert_eq!(holds(&format!("{code}=={quest}"), &f), eq[i], "{code}=={quest}");
+                assert_eq!(holds(&format!("{code}!={quest}"), &f), ne[i], "{code}!={quest}");
+            }
+        }
+        assert!(holds("QT!=179&PL>59", &f));
+        assert!(!holds("QT=179", &f), "the old one-character form does not read");
+        assert!(!holds("QE!179", &f));
     }
 
     #[test]

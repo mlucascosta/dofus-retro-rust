@@ -34,6 +34,71 @@ const NPC_843: (u32, i32) = (10295, 427);
 /// Real arrival cell on map 10295: the last hop of the tutorial chain, 10258 cell 463 to 10295 cell 218 (spec 31 section 3,
 /// exits table of the pack). The test collapses the chain 10294, 10327, 10273, 10337, 10258 into one exit to this cell.
 const ARRIVAL_10295: i32 = 218;
+
+/// The real exit lines (`saidas.txt`, `<map>:<cell>><map>:<cell>`, line numbers in the comments) of every map change the
+/// tests take: (map, exit cell, destination map, arrival cell). Where a test collapses a chain into one hop, the row has
+/// the real first exit cell and the real last arrival cell of the chain.
+const REAL_EXITS: [(u32, i32, u32, i32); 45] = [
+    (10294, 405, 10295, 218), // collapsed: 10294:405>10327:349 (line 20632) and 10258:463>10295:218 (line 20580)
+    (10295, 26, 10288, 461),  // line 20633
+    (10295, 26, 10290, 117),  // collapsed: 10295:26>10288:461 (line 20633) and 10288:115>10290:117 (line 20614)
+    (10288, 115, 10290, 117), // line 20614
+    (10290, 24, 10286, 445),  // line 20617
+    (10290, 260, 10291, 233), // line 20619
+    (10286, 115, 10282, 117), // line 20607
+    (10286, 459, 10290, 38),  // line 20610
+    (10286, 247, 10287, 274), // line 20609
+    (10287, 460, 10288, 40),  // line 20612
+    (10282, 231, 10281, 233), // line 20602
+    (10282, 102, 10286, 129), // line 20601
+    (10281, 405, 10306, 378), // line 20597
+    (10281, 218, 10282, 245), // line 20596
+    (10306, 260, 10307, 233), // line 20663
+    (10306, 392, 10281, 419), // line 20664
+    (10306, 455, 10311, 35),  // line 20665
+    (10307, 19, 10304, 440),  // line 20666
+    (10307, 376, 10308, 378), // line 20669
+    (10307, 247, 10306, 245), // line 20667
+    (10304, 305, 10303, 332), // line 20658
+    (10303, 334, 10280, 361), // line 20656
+    (10280, 305, 10278, 303), // line 20590
+    (10278, 218, 10277, 245), // line 20586
+    (10277, 460, 10286, 40),  // line 20585
+    (10291, 318, 10293, 189), // line 20623
+    (10293, 453, 10302, 32),  // line 20631
+    (10302, 458, 10338, 38),  // line 20654
+    (10302, 376, 10312, 349), // line 20653
+    (10308, 455, 10309, 34),  // line 20672
+    (10308, 363, 10307, 390), // line 20671
+    (10309, 453, 10314, 33),  // line 20675
+    (10309, 20, 10308, 440),  // line 20673
+    (10314, 451, 10317, 31),  // line 20694
+    (10314, 18, 10309, 439),  // line 20692
+    (10317, 16, 10314, 437),  // line 20697
+    (10311, 456, 10312, 34),  // line 20683
+    (10311, 20, 10306, 440),  // line 20680
+    (10312, 19, 10311, 441),  // line 20684
+    (10312, 453, 10332, 32),  // line 20687
+    (10332, 18, 10312, 438),  // line 20728
+    (10332, 452, 10333, 32),  // line 20731
+    (10333, 17, 10332, 438),  // line 20732
+    (10333, 457, 10341, 36),  // line 20735
+    (10341, 22, 10333, 442),  // line 20757
+];
+
+/// Exit cell on `from` and arrival cell on `to` of the real map change `from` -> `to`.
+fn real_exit(from: u32, to: u32) -> (i32, i32) {
+    REAL_EXITS
+        .iter()
+        .find(|e| e.0 == from && e.2 == to)
+        .map(|e| (e.1, e.3))
+        .unwrap_or_else(|| panic!("no real exit from {from} to {to}"))
+}
+
+/// The real map change `from` -> `to` as a step of a walk: (exit cell, destination map).
+fn step(from: u32, to: u32) -> (i32, u32) {
+    (real_exit(from, to).0, to)
+}
 const QUESTION: u32 = 3540;
 const ANSWER: u32 = 3135;
 
@@ -136,8 +201,11 @@ fn seed_pack(pack: &Path, numbers: &[u32]) -> String {
         .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{first}_")))
         .expect("the synthetic pack has the first map");
     let date = source.file_stem().unwrap().to_string_lossy().split_once('_').unwrap().1.to_owned();
+    // the grid stays synthetic, but every real exit and arrival cell of the table is walkable on it
+    let cells: Vec<i32> = REAL_EXITS.iter().flat_map(|e| [e.1, e.3]).collect();
+    let open = synthetic::first_map_with_open_cells(&cells);
     for number in numbers {
-        std::fs::copy(&source, maps_dir.join(format!("{number}_{date}.txt"))).unwrap();
+        std::fs::write(maps_dir.join(format!("{number}_{date}.txt")), &open).unwrap();
     }
     date
 }
@@ -194,9 +262,8 @@ fn newborn_breed_8_starts_quest_172_through_npc_843_over_sockets() {
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
     let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0]);
-    // the exit of the synthetic map (its walkable east edge) leads from the birth map to the map of the NPC, arriving on
-    // the real cell 218 (walkable on the synthetic grid too)
-    let (exit_cell, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
+    // the real first exit cell of the birth map (405) leads to the map of the NPC, arriving on the real cell 218
+    let (exit_cell, _) = real_exit(BIRTH.0, NPC_843.0);
     let exits =
         BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: ARRIVAL_10295, side: None })]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
@@ -257,6 +324,8 @@ fn newborn_breed_8_starts_quest_172_through_npc_843_over_sockets() {
 }
 
 thread_local! {
+    /// The `Im` notices `play_fight` read while the fight ran (the fight loop consumes them).
+    static FIGHT_NOTICES: std::cell::RefCell<Vec<S>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The raw `GE` message of the last fight `play_fight` saw end.
     static LAST_FIGHT_END: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
@@ -276,6 +345,9 @@ fn play_fight(game: &mut Connection, fs: &mut FightState, grid: &retro_game::gri
             let Ok(m) = game.wait_for("fight", TIMEOUT, |_| true) else { return Some(turn) };
             clock += 1;
             fs.apply(&m, clock);
+            if matches!(m, S::Info { .. }) {
+                FIGHT_NOTICES.with(|slot| slot.borrow_mut().push(m.clone()));
+            }
             let stop = until(&m);
             match m {
                 S::Movement { action, .. } => game.send(&[C::ActionFinished(action)]).unwrap(),
@@ -357,7 +429,7 @@ fn newborn_breed_8_wins_the_973_fight_of_quest_172_over_sockets() {
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
     let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0]);
-    let (exit_cell, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
+    let (exit_cell, _) = real_exit(BIRTH.0, NPC_843.0);
     let exits =
         BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: ARRIVAL_10295, side: None })]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
@@ -524,7 +596,20 @@ fn win_fight_loot(
     map: u32,
 ) -> (Option<i32>, u32) {
     game.seen.clear();
-    walk(game, grid, id, from, group_cell);
+    if from == group_cell {
+        // the cell the character stands on after a fight can be the one of the next group: a one-step move request
+        // starts the fight with no movement of its own
+        let near = [from + 1, from - 1, from + 14, from + 15, from - 14, from - 15]
+            .into_iter()
+            .find_map(|c| find_path(grid, from, c, &PathOptions::default()).filter(|p| p.len() == 1))
+            .expect("a walkable neighbour");
+        game.send(&[C::RequestMove(compress(grid, from, &near, false).expect("a path"))]).unwrap();
+        let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
+        let S::Movement { action, .. } = moved else { unreachable!("{moved:?}") };
+        game.send(&[C::ActionFinished(action)]).unwrap();
+    } else {
+        walk(game, grid, id, from, group_cell);
+    }
     let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
         unreachable!()
     };
@@ -567,7 +652,13 @@ fn win_fight_loot(
     game.seen.clear();
     game.send(&[C::CreateGame(1)]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == map)).unwrap();
-    (read_content(game, id), wool)
+    // the notices of the fight end (quest reward notices 056, 08, 021) are read in the fight loop or before the map
+    // data; keep them for the caller, since `read_content` clears `seen`
+    let mut notices = FIGHT_NOTICES.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+    notices.extend(game.seen.iter().filter(|m| matches!(m, S::Info { .. })).cloned());
+    let cell = read_content(game, id);
+    game.seen.extend(notices);
+    (cell, wool)
 }
 
 /// Follows a map change: waits for GDM of `map`, then reads the content; returns the character's cell.
@@ -606,8 +697,10 @@ fn talk_chain(game: &mut Connection, steps: &[(u32, u32)]) {
     game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
 }
 
-/// Fights against the 971 groups of map 10286 needed for three wools with the fixed seed (quest 173).
-const WOOL_FIGHTS: u32 = 4;
+/// Fights against the 971 groups of map 10286 needed for three wools with the fixed seed (quest 173); the seed of each
+/// roll comes from the cell of the group, and the cells come from the grid and the real exit cells, so the six groups
+/// of the test table are what the real cells need.
+const WOOL_FIGHTS: u32 = 6;
 
 /// Quest 173 played to the end over real sockets, after 172 (spec 31 sections 3, 13): NPC 846 on map 10290 starts it
 /// (questions 3567 -> 3568 -> 3569 with the answers 3150, 3152, 3154, spec 31 section 3), the character fights groups
@@ -615,7 +708,7 @@ const WOOL_FIGHTS: u32 = 4;
 /// `971:384:-1::0:60,65,70,75,80`, grade 1 = 60 %, spec 31 section 13), delivers them to 846 (120 XP and 150 kamas;
 /// notices 022, 08, 045), takes the advance answer to the discover step and walks the real chain 10290 -> 10286 ->
 /// 10282 -> 10281 -> 10306 -> 10307 (spec 31 section 13; no direct exit from 10290; notice 056 for 173, then the last
-/// 25 XP). The grids are synthetic; only numbers and rules come from the specs. The advance answer 9102 has no real
+/// 25 XP). The grids are synthetic; the numbers, the rules and the exit and arrival cells (`saidas.txt`) are the real ones. The advance answer 9102 has no real
 /// id (the reference moves the finished step without a dialog answer): it only stands for the `A173` action.
 #[test]
 fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
@@ -629,22 +722,19 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     let (m846, m971, m307) = (10290u32, 10286u32, 10307u32);
     let (m282, m281, m306) = (10282u32, 10281u32, 10306u32);
     let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0, m846, m971, m282, m281, m306, m307]);
-    let (east, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
-    // a second exit cell on 10286 for the way back to 10290: the west exit cell of the second synthetic map
-    let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
-    let exit = |map: u32, cell: i32, to: u32| {
-        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+    let exit = |map: u32, to: u32| {
+        let (cell, arrival) = real_exit(map, to);
         ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
     };
     let exits = BTreeMap::from([
-        exit(BIRTH.0, east, NPC_843.0),
-        exit(NPC_843.0, east, m846),
-        exit(m846, east, m971),
-        exit(m971, east, m282),
-        exit(m282, east, m281),
-        exit(m281, east, m306),
-        exit(m306, east, m307),
-        exit(m971, west, m846),
+        exit(BIRTH.0, NPC_843.0),
+        exit(NPC_843.0, m846),
+        exit(m846, m971),
+        exit(m971, m282),
+        exit(m282, m281),
+        exit(m281, m306),
+        exit(m306, m307),
+        exit(m971, m846),
     ]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         game.npcs = game_server::npcs::Npcs::parse(&format!(
@@ -664,7 +754,10 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
         // sections 4l, 4m); the 971 drops the wool 384 (spec 31 section 13), groups of it stand on 10286
         let table = game_server::monsters::Table::parse(
             "973:1:1571:100:-1:-1:-1:1\n971:1:1566:100:-1:-1:-1:3\n",
-            &format!("{}:0:0:0:0::-1@973,1\n{m971}:0:0:0:0::-1@971,1;-1@971,1;-1@971,1;-1@971,1\n", NPC_843.0),
+            &format!(
+                "{}:0:0:0:0::-1@973,1\n{m971}:0:0:0:0::-1@971,1;-1@971,1;-1@971,1;-1@971,1;-1@971,1;-1@971,1\n",
+                NPC_843.0
+            ),
         )
         .unwrap()
         .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n971:1:3:20:5:3:10:0,0,0,0,0,1,1:247@1\n")
@@ -688,7 +781,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
 
     // quest 172 first, as in the previous test: dialog, the 973 fight, the talk objective
-    walk(&mut game, &grid, id, BIRTH.1, east);
+    walk(&mut game, &grid, id, BIRTH.1, real_exit(BIRTH.0, NPC_843.0).0);
     arrive(&mut game, id, NPC_843.0);
     talk(&mut game, QUESTION, ANSWER);
     let (_, group) = *monster_groups(&game.seen).first().expect("the 973 group");
@@ -698,7 +791,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     assert!(game.seen.contains(&S::Info { code: "056".into(), params: Some("172".into()) }), "172 done");
 
     // map 10290: NPC 846 starts quest 173 with the accept answer
-    walk(&mut game, &grid, id, cell, east);
+    walk(&mut game, &grid, id, cell, real_exit(NPC_843.0, m846).0);
     arrive(&mut game, id, m846);
     game.seen.clear();
     talk_chain(&mut game, &[(3567, 3150), (3568, 3152), (3569, 3154)]);
@@ -715,7 +808,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
 
     // map 10286: fights against groups with the 971 until the bag holds three wools; each 971 drops a wool with the
     // real 60 % chance of grade 1, so the number of fights comes from the fixed seed of the drop draw
-    walk(&mut game, &grid, id, BIRTH.1, east);
+    walk(&mut game, &grid, id, real_exit(NPC_843.0, m846).1, real_exit(m846, m971).0);
     let mut cell = arrive(&mut game, id, m971).expect("my cell");
     let (mut wool, mut fights) = (0, 0);
     while wool < 3 {
@@ -729,7 +822,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     assert_eq!((wool, fights), (3, WOOL_FIGHTS), "the seed fixes how many 971 fights give the three wools");
 
     // back on 10290: the next talk takes the wools and pays the first reward (spec 31 section 3)
-    walk(&mut game, &grid, id, cell, west);
+    walk(&mut game, &grid, id, cell, real_exit(m971, m846).0);
     arrive(&mut game, id, m846);
     game.seen.clear();
     talk_chain(&mut game, &[(3567, 3150), (3568, 3152), (3569, 9102)]);
@@ -745,11 +838,13 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
 
     // discovering map 10307 on foot through the real chain ends the quest and pays the last 25 XP
     game.seen.clear();
+    let mut at = (m846, real_exit(m971, m846).1);
     for next in [m971, m282, m281, m306] {
-        walk(&mut game, &grid, id, BIRTH.1, east);
+        walk(&mut game, &grid, id, at.1, real_exit(at.0, next).0);
         arrive(&mut game, id, next);
+        at = (next, real_exit(at.0, next).1);
     }
-    walk(&mut game, &grid, id, BIRTH.1, east);
+    walk(&mut game, &grid, id, at.1, real_exit(m306, m307).0);
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map, .. } if map.0 == m307)).unwrap();
     let done = game.wait_for("Im056", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "056")).unwrap();
     assert_eq!(done, S::Info { code: "056".into(), params: Some("173".into()) }, "173 done: {:?}", game.seen);
@@ -772,7 +867,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
 /// 10338 (`saidas.txt`, spec 31 section 15). The fourth win finishes the quest: 370 XP and the item 8536 (spec 31
 /// section 3). Quest 174 has no prerequisite (`requires: None`), so 172 and 173 are not replayed: the character walks
 /// the real chain 10294 -> 10295 -> 10288 -> 10290 -> 10286 -> 10282 -> 10281 -> 10306 -> 10307 to the NPC. Stand-ins:
-/// the grids are synthetic (one east and one west exit cell per map), each fight map holds one group with just the
+/// the grids are synthetic (the exit and arrival cells are the real ones), each fight map holds one group with just the
 /// quest monster (the real group tables list many candidates without a cell, spec 31 section 3), and no drop table is
 /// loaded. Monster rows, sheets, spells and the four XP rewards of grade 1 are the real ones.
 #[test]
@@ -789,33 +884,31 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
         10291, 10293, 10302, 10338,
     ];
     let date = seed_pack(&pack, &all_maps);
-    let (east, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
-    let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
-    let exit = |map: u32, cell: i32, to: u32| {
-        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+    let exit = |map: u32, to: u32| {
+        let (cell, arrival) = real_exit(map, to);
         ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
     };
     let exits = BTreeMap::from([
-        exit(BIRTH.0, east, 10295),
-        exit(10295, east, 10288),
-        exit(10288, east, 10290),
-        exit(10290, east, 10286),
-        exit(10290, west, 10291),
-        exit(10286, east, 10282),
-        exit(10286, west, 10287),
-        exit(10282, east, 10281),
-        exit(10281, east, 10306),
-        exit(10306, east, 10307),
-        exit(10307, east, 10304),
-        exit(10304, east, 10303),
-        exit(10303, east, 10280),
-        exit(10280, east, 10278),
-        exit(10278, east, 10277),
-        exit(10277, east, 10286),
-        exit(10287, east, 10288),
-        exit(10291, east, 10293),
-        exit(10293, east, 10302),
-        exit(10302, east, 10338),
+        exit(BIRTH.0, 10295),
+        exit(10295, 10288),
+        exit(10288, 10290),
+        exit(10290, 10286),
+        exit(10290, 10291),
+        exit(10286, 10282),
+        exit(10286, 10287),
+        exit(10282, 10281),
+        exit(10281, 10306),
+        exit(10306, 10307),
+        exit(10307, 10304),
+        exit(10304, 10303),
+        exit(10303, 10280),
+        exit(10280, 10278),
+        exit(10278, 10277),
+        exit(10277, 10286),
+        exit(10287, 10288),
+        exit(10291, 10293),
+        exit(10293, 10302),
+        exit(10302, 10338),
     ]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         game.npcs = game_server::npcs::Npcs::parse("10307:294:1:847:111:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
@@ -864,8 +957,10 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
 
     // the real chain to the NPC, then the accept dialog (3573 -> 3156)
     let mut cell = BIRTH.1;
+    let mut at = BIRTH.0;
     for to in [10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307] {
-        cell = hop(&mut game, cell, east, to);
+        cell = hop(&mut game, cell, real_exit(at, to).0, to);
+        at = to;
     }
     game.seen.clear();
     talk(&mut game, 3573, 3156);
@@ -880,11 +975,11 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
     // 1741 = 976) and the others stay open until the fourth
     type Leg<'a> = (&'a [(i32, u32)], u32, &'a str);
     let legs: [Leg; 4] = [
-        (&[(east, 10304), (east, 10303)], 10303, "1741,0;1742,0;1743,0;1744,1"),
-        (&[(east, 10280), (east, 10278), (east, 10277)], 10277, "1741,0;1742,0;1743,1;1744,1"),
-        (&[(east, 10286), (west, 10287), (east, 10288)], 10288, "1741,0;1742,1;1743,1;1744,1"),
+        (&[step(10307, 10304), step(10304, 10303)], 10303, "1741,0;1742,0;1743,0;1744,1"),
+        (&[step(10303, 10280), step(10280, 10278), step(10278, 10277)], 10277, "1741,0;1742,0;1743,1;1744,1"),
+        (&[step(10277, 10286), step(10286, 10287), step(10287, 10288)], 10288, "1741,0;1742,1;1743,1;1744,1"),
         (
-            &[(east, 10290), (west, 10291), (east, 10293), (east, 10302), (east, 10338)],
+            &[step(10288, 10290), step(10290, 10291), step(10291, 10293), step(10293, 10302), step(10302, 10338)],
             10338,
             "1741,1;1742,1;1743,1;1744,1",
         ),
@@ -904,6 +999,10 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
         "the reward item is carried: {:?}",
         game.seen
     );
+    // the quest end notices (spec 31 section 3): 056 for the quest and 08 for the 370 XP
+    let has = |wanted: S| game.seen.contains(&wanted);
+    assert!(has(S::Info { code: "056".into(), params: Some("174".into()) }), "174 done: {:?}", game.seen);
+    assert!(has(S::Info { code: "08".into(), params: Some("370".into()) }), "370 XP: {:?}", game.seen);
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -918,11 +1017,12 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
 /// along the 22 real map changes of the section 14 route, each one a speech with no answers (3675, 3692, 3693, notice
 /// 055), and back at 855 the quest ends (056, 230 XP). 855 then starts 180 (3637, 3240); the speeches of 858 (10286,
 /// 3658), 859 (10317, 3665) and 848 (10302, 3588) and the last one at 855 end it (056, 150 XP, item 8535, notice 021).
-/// The grids are synthetic, so every map offers at most three exit cells (east, west and the map entry cell) and the
-/// arrival cell is the birth cell; the map numbers and the route follow the real exits. The pack holds the 855 question
-/// 3636 with no answer and has no 3637 and no 3208/3240 rows: they come from the spec, and 3636 stands in for the
-/// question state (the reference picks the question from the quest state, the table has no such condition), so the
-/// test shows 3637 once the character is level 2 (`PL<2` condition; the 230 XP of 179 make level 2). The pack gives 848
+/// The grids are synthetic, but the exit and arrival cells of every hop are the real ones of `saidas.txt`, and the map
+/// numbers and the route follow the real exits. The pack holds the 855 question
+/// 3636 with no answer and has no 3637 and no 3208/3240 rows: they come from the spec, and 3636 carries the
+/// quest-state condition `QT!=179` (spec 41 §26: true with no 179 and with 179 in progress, false once it is finished;
+/// `QT!179`-style negation does not exist, and `QT==179` would be false before the quest starts) with 3637 as the
+/// other question, so the test shows 3637 once 179 is done. The pack gives 848
 /// one speech (3588); the spec says two in a row, the second is not in the pack.
 #[test]
 fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
@@ -938,50 +1038,46 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         10332, 10333, 10341, 10291, 10293, 10302,
     ];
     let date = seed_pack(&pack, &all_maps);
-    let first = synthetic::maps().remove(0);
-    let (east, _) = first.exits.into_iter().next().expect("an exit");
-    let entry = first.input;
-    let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
-    let exit = |map: u32, cell: i32, to: u32| {
-        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+    let exit = |map: u32, to: u32| {
+        let (cell, arrival) = real_exit(map, to);
         ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
     };
     let exits = BTreeMap::from([
-        exit(BIRTH.0, east, 10295),
-        exit(10295, east, 10288),
-        exit(10288, east, 10290),
-        exit(10290, east, 10286),
-        exit(10290, west, 10291),
-        exit(10286, east, 10282),
-        exit(10286, west, 10290),
-        exit(10282, east, 10281),
-        exit(10282, west, 10286),
-        exit(10281, east, 10306),
-        exit(10281, west, 10282),
-        exit(10306, east, 10307),
-        exit(10306, west, 10281),
-        exit(10306, entry, 10311),
-        exit(10307, east, 10308),
-        exit(10307, west, 10306),
-        exit(10308, east, 10309),
-        exit(10308, west, 10307),
-        exit(10309, east, 10314),
-        exit(10309, west, 10308),
-        exit(10314, east, 10317),
-        exit(10314, west, 10309),
-        exit(10317, west, 10314),
-        exit(10311, east, 10312),
-        exit(10311, west, 10306),
-        exit(10312, east, 10332),
-        exit(10312, west, 10311),
-        exit(10332, east, 10333),
-        exit(10332, west, 10312),
-        exit(10333, east, 10341),
-        exit(10333, west, 10332),
-        exit(10341, west, 10333),
-        exit(10291, east, 10293),
-        exit(10293, east, 10302),
-        exit(10302, east, 10312),
+        exit(BIRTH.0, 10295),
+        exit(10295, 10288),
+        exit(10288, 10290),
+        exit(10290, 10286),
+        exit(10290, 10291),
+        exit(10286, 10282),
+        exit(10286, 10290),
+        exit(10282, 10281),
+        exit(10282, 10286),
+        exit(10281, 10306),
+        exit(10281, 10282),
+        exit(10306, 10307),
+        exit(10306, 10281),
+        exit(10306, 10311),
+        exit(10307, 10308),
+        exit(10307, 10306),
+        exit(10308, 10309),
+        exit(10308, 10307),
+        exit(10309, 10314),
+        exit(10309, 10308),
+        exit(10314, 10317),
+        exit(10314, 10309),
+        exit(10317, 10314),
+        exit(10311, 10312),
+        exit(10311, 10306),
+        exit(10312, 10332),
+        exit(10312, 10311),
+        exit(10332, 10333),
+        exit(10332, 10312),
+        exit(10333, 10341),
+        exit(10333, 10332),
+        exit(10341, 10333),
+        exit(10291, 10293),
+        exit(10293, 10302),
+        exit(10302, 10312),
     ]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         // the real NPC cells (spec 31 section 3); 860 comes before 859 on 10317, so they are the actors -1 and -2
@@ -994,7 +1090,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
         .unwrap();
         game.dialogs = game_server::dialogs::Dialogs::parse(
             "N855:3636\nN860:3675\nN861:3692\nN862:3693\nN858:3658\nN859:3665\nN848:3588\n\
-             Q3636::3208:3637:PL<2\nQ3637::3240\nQ3675::\nQ3692::\nQ3693::\nQ3658::\nQ3665::\nQ3588::\n\
+             Q3636::3208:3637:QT!=179\nQ3637::3240\nQ3675::\nQ3692::\nQ3693::\nQ3658::\nQ3665::\nQ3588::\n\
              R3208:M179\nR3240:M180\n",
         )
         .unwrap();
@@ -1035,8 +1131,10 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
 
     // the birth chain to 855, then the accept dialog (3636 -> 3208)
     let mut cell = BIRTH.1;
+    let mut at = BIRTH.0;
     for to in [10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307] {
-        cell = hop(&mut game, cell, east, to);
+        cell = hop(&mut game, cell, real_exit(at, to).0, to);
+        at = to;
     }
     game.seen.clear();
     talk(&mut game, 3636, 3208);
@@ -1044,18 +1142,39 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,0;1792,0;1793,0;1794,0|||3636", "179 starts open");
 
     // 860 on 10317, 861 on 10281, 862 on 10341: the 22 real map changes of the route (spec 31 section 14)
-    let to_860 = [(east, 10308), (east, 10309), (east, 10314), (east, 10317)];
+    let to_860 = [step(10307, 10308), step(10308, 10309), step(10309, 10314), step(10314, 10317)];
     cell = visit(&mut game, cell, &to_860, -1, 3675, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
-    let to_861 = [(west, 10314), (west, 10309), (west, 10308), (west, 10307), (west, 10306), (west, 10281)];
+    let to_861 = [
+        step(10317, 10314),
+        step(10314, 10309),
+        step(10309, 10308),
+        step(10308, 10307),
+        step(10307, 10306),
+        step(10306, 10281),
+    ];
     cell = visit(&mut game, cell, &to_861, -1, 3692, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,0;1794,0|||3636");
-    let to_862 = [(east, 10306), (entry, 10311), (east, 10312), (east, 10332), (east, 10333), (east, 10341)];
+    let to_862 = [
+        step(10281, 10306),
+        step(10306, 10311),
+        step(10311, 10312),
+        step(10312, 10332),
+        step(10332, 10333),
+        step(10333, 10341),
+    ];
     cell = visit(&mut game, cell, &to_862, -1, 3693, 179);
     assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,1;1794,0|||3636");
 
     // back at 855 the last talk objective ends 179: notice 056 and 230 XP (notice 08), level 2
-    for (exit_cell, to) in [(west, 10333), (west, 10332), (west, 10312), (west, 10311), (west, 10306), (east, 10307)] {
+    for (exit_cell, to) in [
+        step(10341, 10333),
+        step(10333, 10332),
+        step(10332, 10312),
+        step(10312, 10311),
+        step(10311, 10306),
+        step(10306, 10307),
+    ] {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();
@@ -1075,14 +1194,16 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637", "180 starts open");
 
     // 858 on 10286, 848 on 10302, 859 on 10317 (actor -2: 860 stands before it), then 855 again
-    let to_858 = [(west, 10306), (west, 10281), (west, 10282), (west, 10286)];
+    let to_858 = [step(10307, 10306), step(10306, 10281), step(10281, 10282), step(10282, 10286)];
     cell = visit(&mut game, cell, &to_858, -1, 3658, 180);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
-    let to_848 = [(west, 10290), (west, 10291), (east, 10293), (east, 10302)];
+    let to_848 = [step(10286, 10290), step(10290, 10291), step(10291, 10293), step(10293, 10302)];
     cell = visit(&mut game, cell, &to_848, -1, 3588, 180);
     assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,1;1804,0|||3637");
-    let to_859 = [(east, 10312), (west, 10311), (west, 10306), (east, 10307)];
-    for (exit_cell, to) in to_859.into_iter().chain([(east, 10308), (east, 10309), (east, 10314), (east, 10317)]) {
+    let to_859 = [step(10302, 10312), step(10312, 10311), step(10311, 10306), step(10306, 10307)];
+    for (exit_cell, to) in
+        to_859.into_iter().chain([step(10307, 10308), step(10308, 10309), step(10309, 10314), step(10314, 10317)])
+    {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();
@@ -1091,7 +1212,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
     assert!(game.seen.contains(&notice("055", "180")), "{:?}", game.seen);
 
     // back at 855: notice 056, 150 XP (08) and the reward item 8535 (notice 021, one pod in the bag)
-    for (exit_cell, to) in [(west, 10314), (west, 10309), (west, 10308), (west, 10307)] {
+    for (exit_cell, to) in [step(10317, 10314), step(10314, 10309), step(10309, 10308), step(10308, 10307)] {
         cell = hop(&mut game, cell, exit_cell, to);
     }
     game.seen.clear();

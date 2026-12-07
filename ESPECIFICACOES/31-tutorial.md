@@ -142,7 +142,7 @@ A cadeia também é provada de ponta a ponta num só personagem recém-nascido: 
 
 ## 14. Missões 174 (aceita) e 179 (concluída)
 
-- 174: NPC 847 (10307, casa 294), pergunta 3573 → resposta 3158 → pergunta 3575 → resposta 3159; o servidor confirma (`Im054;174`). As quatro lutas (monstros 976, 974, 971 e 980, cada um sozinho) ficam para outra volta.
+- 174: NPC 847 (10307, casa 294), pergunta 3573 → resposta 3156 (o pacote de dados só tem esse par; 3158, 3575 e 3159 não constam); o servidor confirma (`Im054;174`). As quatro lutas (monstros 976, 974, 971 e 980, cada um sozinho) ficam para outra volta.
 - 179: NPC 855 (10307, casa 251), pergunta 3636 → resposta 3208. Guardas: 860 no mapa 10317 (casa 183), 861 no 10281 (casa 401), 862 no 10341 (casa 52); cada um responde com uma fala sem respostas e cumpre o objetivo (`Im055;179`); de volta ao 855, a missão termina (`Im056;179`). Rotas: 10307 → 10308 (376) → 10309 (455) → 10314 (453) → 10317 (451); volta 10317 → 10314 (16) → 10309 (18) → 10308 (20) → 10307 (363) → 10306 (247) → 10281 (392); 10281 → 10306 (405) → 10311 (455) → 10312 (456) → 10332 (453) → 10333 (452) → 10341 (457); volta 10341 → 10333 (22) → 10332 (17) → 10312 (18) → 10311 (19) → 10306 (20) → 10307 (260).
 - **Provado contra o servidor real (23/11):** as 22 trocas de mapa, as quatro conversas e a missão 179 concluída; a 174 aceita.
 - **Erro do roteiro corrigido:** uma resposta contava como dada sem diálogo aberto (com a conversa anterior pulada, as respostas "passavam" em 0 ms). Agora só conta depois do clique nela.

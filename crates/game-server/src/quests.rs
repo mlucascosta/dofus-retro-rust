@@ -443,6 +443,17 @@ impl QuestBooks {
             .insert(quest, progress);
     }
 
+    /// The quests `character` has in progress and the ones it has finished, in quest id order (the facts of the
+    /// dialog conditions, spec 41 §26).
+    pub fn states(&self, character: CharacterId) -> (Vec<u32>, Vec<u32>) {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(have) = progress.get(&character) else {
+            return (Vec::new(), Vec::new());
+        };
+        let (done, open): (Vec<_>, Vec<_>) = have.iter().partition(|(_, prog)| prog.finished);
+        (open.into_iter().map(|(id, _)| *id).collect(), done.into_iter().map(|(id, _)| *id).collect())
+    }
+
     /// `QL` rows for `character`, in quest id order. A quest the catalog does not know is left out.
     pub fn entries(&self, character: CharacterId) -> Vec<QuestEntry> {
         let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

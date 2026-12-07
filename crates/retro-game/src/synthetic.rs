@@ -520,6 +520,20 @@ fn lang(folder: &Path, name: &str, variables: Value) -> std::io::Result<()> {
     std::fs::write(folder.join(format!("{name}_pt.json")), v.to_string())
 }
 
+/// The text of the first synthetic map with `cells` made walkable (movement 4, no object on them), for tests that need
+/// cell numbers of a real map on the synthetic grid.
+pub fn first_map_with_open_cells(cells: &[i32]) -> String {
+    let mut map = maps().remove(0);
+    for &c in cells {
+        let mut fields = map.plain.cells[c as usize].fields();
+        fields.movement = 4;
+        fields.object1 = 0;
+        fields.object2 = 0;
+        map.plain.cells[c as usize] = Cell::build(&fields);
+    }
+    map.plain.write()
+}
+
 /// Writes the whole synthetic pack into `root`.
 pub fn write_pack(root: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(root)?;
