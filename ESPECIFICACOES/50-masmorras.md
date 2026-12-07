@@ -38,7 +38,7 @@ destino (mapa e célula da primeira sala). Regras do jogo:
 **Linha da primeira masmorra (a do mapa 10360, onde está o grupo fixo do 973; tabela gerada em 07/12 pelo importador
 `--only dungeons` sobre os scripts do servidor de referência):** a criação da masmorra no script dá a chave **8545**, a
 pergunta **3828**, a resposta do chaveiro **3358**, a resposta da chave **3359** e o destino **mapa 10360, célula 364**;
-a sala vem como `S10360:10361:379` (vencer no 10360 leva ao 10361, célula 379). Nenhum script de NPC usa essa masmorra,
+a sala vem como `S10360:10361:379` (vencer no 10360 leva ao 10361, célula 379). as salas seguintes da tabela são `S10361:10362:320`, `S10362:10363:305` e `S10363:10364:305`; as células de grupo dessas salas não estão no pacote de dados. Nenhum script de NPC usa essa masmorra,
 então `masmorras.txt` **não tem linha `E`** para ela (nem modelo de NPC do guardião): o modelo do guardião tem de vir de
 outro dado do jogo.
 

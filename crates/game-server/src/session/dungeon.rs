@@ -249,10 +249,10 @@ mod room_tests {
     fn fight_in_room(room: bool, won: bool) -> (Realm, retro_protocol::ids::CharacterId, Vec<ServerMessage>) {
         let (mut realm, grid, from, group) = group_realm();
         let map = realm.start.0;
-        realm.maps = MapIndex::with(&[(1001, "synthetic", "ab"), (1002, "synthetic", "")]);
+        realm.maps = MapIndex::with(&[(1001, "synthetic", "ab"), (10360, "synthetic", "")]);
         realm.maps.set_grid(1001, grid.clone());
         if room {
-            realm.dungeons = Dungeons::parse(&format!("S{map}:1002:77\n")).unwrap();
+            realm.dungeons = Dungeons::parse(&format!("S{map}:10360:364\n")).unwrap();
         }
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
@@ -275,8 +275,8 @@ mod room_tests {
     #[test]
     fn the_winner_of_a_fight_in_a_room_is_taken_to_the_next_room() {
         let (realm, id, ended) = fight_in_room(true, true);
-        assert!(ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{ended:?}");
-        assert_eq!(realm.place_of(id.0), Some((1002, 77)));
+        assert!(ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{ended:?}");
+        assert_eq!(realm.place_of(id.0), Some((10360, 364)));
     }
 
     /// Bow (already in the game) wins a fight against the fixed group on a room map with real spells: he walks to it,
@@ -335,7 +335,7 @@ mod room_tests {
         const KEY: u32 = 8545;
         let (mut realm, grid, _) = walking();
         let start = realm.start.0;
-        let (room1, room2, treasure) = (1002, 1003, 1004);
+        let (room1, room2, treasure) = (10360, 10361, 10362);
         // the four maps share the one synthetic grid, so the character can walk on each
         realm.maps = MapIndex::with(&[
             (start, "synthetic", "ab"),
@@ -350,16 +350,18 @@ mod room_tests {
         // (a group on a neighbouring cell would make the walk to it have no step, and be refused)
         let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
         let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
-        let mut chosen: Vec<i32> = Vec::new();
+        // the landings are the real cells (spec 50 §2, §3: 364, 379, 320); only the two groups are chosen, the real
+        // group cells of these rooms not being in the data pack
+        let mut chosen: Vec<i32> = vec![364, 379, 320];
         for cell in cells {
             if chosen.iter().all(|&p| !adjacent(p, cell)) {
                 chosen.push(cell);
             }
-            if chosen.len() == 4 {
+            if chosen.len() == 5 {
                 break;
             }
         }
-        let (entry1, group1, entry2, group2) = (chosen[0], chosen[1], chosen[2], chosen[3]);
+        let (entry1, group1, entry2, group2, treasure_entry) = (364, chosen[3], 379, chosen[4], 320);
         // one fixed group of the invented monsters on each room map (spec 50 §3)
         let table = crate::monsters::Table::parse(
             "9001:1:7001:100:a1120a:-1:501c1c:3\n9002:1:7002:120:ffffff:-1:-1:4\n",
@@ -376,7 +378,7 @@ mod room_tests {
         // the keeper (standard form) on the start map opens on question 3828 and leads to the first room
         realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E886:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{entry2}\n"
+            "E886:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -407,16 +409,16 @@ mod room_tests {
         // winning the second room's fight (the boss) takes the character to the treasure
         let won2 = win_room_fight(&mut realm, &mut bow, &grid, entry2, second);
         assert!(won2.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)), "{won2:?}");
-        assert_eq!(realm.place_of(id.0), Some((treasure, entry2)));
+        assert_eq!(realm.place_of(id.0), Some((treasure, treasure_entry)));
     }
 
     #[test]
     fn a_win_outside_a_room_or_a_loss_inside_one_does_not_move_to_the_next_room() {
         let (realm, id, ended) = fight_in_room(false, true);
-        assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{ended:?}");
+        assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{ended:?}");
         assert_eq!(realm.place_of(id.0).map(|p| p.0), Some(realm.start.0));
         let (realm, id, ended) = fight_in_room(true, false);
-        assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{ended:?}");
+        assert!(!ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{ended:?}");
         assert_eq!(realm.place_of(id.0).map(|p| p.0), Some(realm.start.0), "the loser stays or goes to its save point");
     }
 
@@ -424,7 +426,7 @@ mod room_tests {
     fn the_first_dungeon_room_fight_is_played_against_the_real_973_sheet() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
-        let room = 1002;
+        let room = 10360;
         // the start map and the first dungeon room share the one synthetic grid, so the character walks to the room's
         // fixed group and the win can drop it on a walkable cell of the next room (spec 50 §3)
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room, "synthetic", "")]);
@@ -461,7 +463,7 @@ mod room_tests {
         realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
         realm.levels = crate::experience::real_levels_1_to_20();
         // the map is a room of the first dungeon: winning its fight takes the character to the next room (spec 50 §3)
-        realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:77\n")).unwrap();
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:364\n")).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut bow = log_in(&mut realm, 1);
@@ -554,7 +556,7 @@ mod room_tests {
         );
         assert!(bow.fight.is_none(), "the fight is over");
         let id = realm.characters.named("Bow").unwrap().id;
-        assert_eq!(realm.place_of(id.0), Some((room, 77)), "the character stands in the next room");
+        assert_eq!(realm.place_of(id.0), Some((room, 364)), "the character stands in the next room");
         let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
         // the fight seed is fixed (the character and the group's cell, spec 41 §4r), so the roll is the same every run:
         // of the six real lines only 884 (grade 1, 60 %) lands; 2460 stays out because its ceil 200 passes the
@@ -670,7 +672,7 @@ mod room_tests {
     fn the_level_two_spell_143_is_cast_in_a_real_fight_against_the_973_sheet() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
-        let room = 1002;
+        let room = 10360;
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room, "synthetic", "")]);
         realm.maps.set_grid(map, grid.clone());
         realm.maps.set_grid(room, grid.clone());
@@ -692,7 +694,7 @@ mod room_tests {
         .unwrap();
         realm.spells.classes = crate::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         realm.levels = crate::experience::real_levels_1_to_20();
-        realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:77\n")).unwrap();
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{room}:364\n")).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut warrior = log_in(&mut realm, 1);
@@ -714,7 +716,7 @@ mod room_tests {
     fn the_next_dungeon_room_fight_is_played_against_the_real_1002_sheet() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
-        let (room2, treasure) = (1002, 1003);
+        let (room2, treasure) = (10361, 10362);
         // the first room, the next room and the treasure share the one synthetic grid, so the character walks on each
         // and the win of the first room can drop it on a walkable cell of the next (spec 50 §3)
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (room2, "synthetic", ""), (treasure, "synthetic", "")]);
@@ -725,7 +727,8 @@ mod room_tests {
         // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
         let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
         let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
-        let mut chosen: Vec<i32> = Vec::new();
+        // the landings are real cells (spec 50 §2, §3); only the group cell is chosen
+        let mut chosen: Vec<i32> = vec![379, 320];
         for cell in cells {
             if chosen.iter().all(|&p| !adjacent(p, cell)) {
                 chosen.push(cell);
@@ -734,7 +737,7 @@ mod room_tests {
                 break;
             }
         }
-        let (entry2, group2, entry3) = (chosen[0], chosen[1], chosen[2]);
+        let (entry2, group2, entry3) = (379, chosen[2], 320);
         // grade 1 of 973 in the first room (spec 31 §3, §11, §52) and grade 1 of 1002, the boss, in the next
         // (spec 31 §20, §52), both as the data pack writes them; nothing here is a number chosen in the test
         realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
@@ -852,7 +855,7 @@ mod room_tests {
         const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
-        let (room, treasure) = (1002, 1003);
+        let (room, treasure) = (10360, 10361);
         // the three maps share the one synthetic grid, so the character walks on each (spec 50 §2, §3)
         realm.maps =
             MapIndex::with(&[(start, "synthetic", "ab"), (room, "synthetic", ""), (treasure, "synthetic", "")]);
@@ -863,7 +866,8 @@ mod room_tests {
         // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
         let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
         let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
-        let mut chosen: Vec<i32> = Vec::new();
+        // the landings are real cells (spec 50 §2, §3); only the group cell is chosen
+        let mut chosen: Vec<i32> = vec![364, 379];
         for cell in cells {
             if chosen.iter().all(|&p| !adjacent(p, cell)) {
                 chosen.push(cell);
@@ -872,7 +876,7 @@ mod room_tests {
                 break;
             }
         }
-        let (entry, group_cell, treasure_entry) = (chosen[0], chosen[1], chosen[2]);
+        let (entry, group_cell, treasure_entry) = (364, chosen[2], 379);
         // one monster in the room with a real AI (ia 1), a real low life of 6 and its own 1-damage spell, so it takes
         // its turn and the low-level character wins while it fights back (spec 50 §3; spec 44)
         let table = crate::monsters::Table::parse(
@@ -971,7 +975,7 @@ mod room_tests {
         const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
-        let (room, treasure) = (1002, 1003);
+        let (room, treasure) = (10360, 10361);
         // the three maps share the one synthetic grid, so the character walks on each (spec 50 §2, §3)
         realm.maps =
             MapIndex::with(&[(start, "synthetic", "ab"), (room, "synthetic", ""), (treasure, "synthetic", "")]);
@@ -982,7 +986,8 @@ mod room_tests {
         // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
         let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
         let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
-        let mut chosen: Vec<i32> = Vec::new();
+        // the landings are real cells (spec 50 §2, §3); only the group cell is chosen
+        let mut chosen: Vec<i32> = vec![364, 379];
         for cell in cells {
             if chosen.iter().all(|&p| !adjacent(p, cell)) {
                 chosen.push(cell);
@@ -991,7 +996,7 @@ mod room_tests {
                 break;
             }
         }
-        let (entry, group_cell, treasure_entry) = (chosen[0], chosen[1], chosen[2]);
+        let (entry, group_cell, treasure_entry) = (364, chosen[2], 379);
         // grade 1 of 973, the class monster of the tutorial (spec 31 §3, §11), with a real AI (the ninth field, ia 1,
         // spec 44 §1) so it moves and casts on its turn, and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at
         // level 1 (spec 31 §52). Nothing here is a number chosen in the test.
@@ -1132,7 +1137,7 @@ mod room_tests {
         const KEY: u32 = 8545;
         let (mut realm, grid, _from) = walking();
         let start = realm.start.0;
-        let (room, treasure) = (1002, 1003);
+        let (room, treasure) = (10360, 10361);
         // the three maps share the one synthetic grid, so the character walks on each (spec 50 §2, §3)
         realm.maps =
             MapIndex::with(&[(start, "synthetic", "ab"), (room, "synthetic", ""), (treasure, "synthetic", "")]);
@@ -1143,7 +1148,8 @@ mod room_tests {
         // treasure landing (a group on a neighbouring cell would make the walk to it have no step, and be refused)
         let cells: Vec<i32> = (0..grid.count() as i32).filter(|c| grid.walkable(*c, false)).collect();
         let adjacent = |a: i32, b: i32| (0..8u8).any(|d| grid.neighbor(a, d, false) == b);
-        let mut chosen: Vec<i32> = Vec::new();
+        // the landings are real cells (spec 50 §2, §3); only the group cell is chosen
+        let mut chosen: Vec<i32> = vec![364, 379];
         for cell in cells {
             if chosen.iter().all(|&p| !adjacent(p, cell)) {
                 chosen.push(cell);
@@ -1152,7 +1158,7 @@ mod room_tests {
                 break;
             }
         }
-        let (entry, group_cell, treasure_entry) = (chosen[0], chosen[1], chosen[2]);
+        let (entry, group_cell, treasure_entry) = (364, chosen[2], 379);
         // grade 1 of 1002, the boss of the first dungeon (figure 20, level 10; the monster NPC 880 fights in
         // quest 191, spec 31 §20), with its real sheet: life 70, 1 PA, 1 PM, spells 35 and 34 at level 1
         // (spec 31 §52). Nothing here is chosen in the test.
@@ -1292,7 +1298,7 @@ mod room_tests {
     fn losing_a_dungeon_room_takes_the_levels_energy_and_returns_to_the_save_point() {
         let (mut realm, grid, from, group) = group_realm();
         let map = realm.start.0;
-        let (save, treasure) = (1002, 1003);
+        let (save, treasure) = (10360, 10361);
         // the start map, the save point map and the treasure share the one synthetic grid, so the character walks on
         // each and the win of the room could drop it on a walkable cell of the next (spec 50 §3, §4)
         realm.maps = MapIndex::with(&[(map, "synthetic", "ab"), (save, "synthetic", ""), (treasure, "synthetic", "")]);
@@ -1300,14 +1306,14 @@ mod room_tests {
             realm.maps.set_grid(m, grid.clone());
         }
         // the start map is a room of the dungeon whose victory leads to the treasure; losing it does not (spec 50 §4)
-        realm.dungeons = Dungeons::parse(&format!("S{map}:{treasure}:77\n")).unwrap();
+        realm.dungeons = Dungeons::parse(&format!("S{map}:{treasure}:379\n")).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(1, tx);
         let mut s = log_in(&mut realm, 1);
         realm.handle(&mut s, "GI");
         let id = realm.characters.named("Bow").unwrap().id;
         // the save point is another map of the realm; a loser with energy returns to it (spec 41 §22, spec 50 §4)
-        realm.characters.set_save_point(id, (save, 77));
+        realm.characters.set_save_point(id, (save, 364));
         realm.characters.set_energy(id, energy::MAX_ENERGY);
         // walk to the room's group and start the fight
         realm.handle(&mut s, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -1333,6 +1339,6 @@ mod room_tests {
             !ended.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == treasure)),
             "the loser is not taken to the next room: {ended:?}"
         );
-        assert_eq!(realm.place_of(id.0), Some((save, 77)), "the loser stands on its save point");
+        assert_eq!(realm.place_of(id.0), Some((save, 364)), "the loser stands on its save point");
     }
 }
