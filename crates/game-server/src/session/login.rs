@@ -554,7 +554,12 @@ impl Session {
             messages.push(ServerMessage::LifeRegained(u32::try_from(gained).unwrap_or(u32::MAX)));
         }
         messages.push(ServerMessage::LifeRegenInterval(u32::try_from(interval).unwrap_or(u32::MAX)));
-        messages.push(ServerMessage::EmoteUsed { actor: me.0, emote: u32::from(sitting) });
+        let echo = ServerMessage::EmoteUsed { actor: me.0, emote: u32::from(sitting) };
+        // spec 41 §15b: the emote echo `eUK<id>|<emote>` also goes to the others on the map
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, echo.clone());
+        }
+        messages.push(echo);
         Reply { messages, close: false }
     }
 
@@ -1212,6 +1217,26 @@ mod tests {
         assert_eq!((line.effects[0].id, line.effects[0].min, line.effects[0].max), (100, 2, 3));
         let again = realm.handle(&mut s, "SB143").messages;
         assert_eq!(again, vec![ServerMessage::SpellUpgradeRefused], "level 2 to 3 costs 2 points and none are left");
+    }
+
+    #[test]
+    fn the_sit_emote_echo_reaches_the_others_on_the_map() {
+        // spec 41 §15b: `eUK<id>|1` when the character sits, also told to the others on the map
+        let (mut realm, _grid, _from, _group) = three_heroes();
+        let (tx_a, _rx_a) = std::sync::mpsc::channel();
+        let (tx_b, rx_b) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx_a);
+        realm.presence.open(2, tx_b);
+        let mut a = log_in_as(&mut realm, 1, 1);
+        let mut b = log_in_as(&mut realm, 2, 2);
+        realm.handle(&mut a, "GI");
+        realm.handle(&mut b, "GI");
+        while rx_b.try_recv().is_ok() {}
+        let id = a.selected.expect("a chosen character");
+        let sat = realm.handle(&mut a, "eU1").messages;
+        assert!(sat.contains(&ServerMessage::EmoteUsed { actor: id.0, emote: 1 }));
+        let heard: Vec<_> = rx_b.try_iter().collect();
+        assert_eq!(heard, vec![ServerMessage::EmoteUsed { actor: id.0, emote: 1 }]);
     }
 
     #[test]

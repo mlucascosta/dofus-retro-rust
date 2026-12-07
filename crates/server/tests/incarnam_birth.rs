@@ -31,6 +31,9 @@ const BREED: BreedId = BreedId(8);
 const BIRTH: (u32, i32) = (10294, 309);
 /// NPC 843 of quest 172: map 10295, cell 427 (spec 31 section 3). The class question is 3540, answer 3135 (same row).
 const NPC_843: (u32, i32) = (10295, 427);
+/// Real arrival cell on map 10295: the last hop of the tutorial chain, 10258 cell 463 to 10295 cell 218 (spec 31 section 3,
+/// exits table of the pack). The test collapses the chain 10294, 10327, 10273, 10337, 10258 into one exit to this cell.
+const ARRIVAL_10295: i32 = 218;
 const QUESTION: u32 = 3540;
 const ANSWER: u32 = 3135;
 
@@ -191,10 +194,11 @@ fn newborn_breed_8_starts_quest_172_through_npc_843_over_sockets() {
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
     let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0]);
-    // the exit of the synthetic map (its walkable east edge) leads from the birth map to the map of the NPC; the arrival
-    // cell is one known to be walkable on the same synthetic grid
+    // the exit of the synthetic map (its walkable east edge) leads from the birth map to the map of the NPC, arriving on
+    // the real cell 218 (walkable on the synthetic grid too)
     let (exit_cell, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
-    let exits = BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: BIRTH.1, side: None })]);
+    let exits =
+        BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: ARRIVAL_10295, side: None })]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         game.npcs =
             game_server::npcs::Npcs::parse(&format!("{}:{}:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n", NPC_843.0, NPC_843.1))
@@ -354,7 +358,8 @@ fn newborn_breed_8_wins_the_973_fight_of_quest_172_over_sockets() {
     let pack = dir.join("pack");
     let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0]);
     let (exit_cell, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
-    let exits = BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: BIRTH.1, side: None })]);
+    let exits =
+        BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: ARRIVAL_10295, side: None })]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         game.npcs =
             game_server::npcs::Npcs::parse(&format!("{}:{}:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n", NPC_843.0, NPC_843.1))
@@ -410,7 +415,7 @@ fn newborn_breed_8_wins_the_973_fight_of_quest_172_over_sockets() {
     let groups = monster_groups(&game.seen);
     let (_, group_cell) = *groups.first().expect("the 973 group stands on the map");
     game.seen.clear();
-    go(&mut game, BIRTH.1, group_cell);
+    go(&mut game, ARRIVAL_10295, group_cell);
     let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
         unreachable!()
     };
@@ -581,6 +586,15 @@ fn talk(game: &mut Connection, question: u32, answer: u32) {
     game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
 }
 
+/// Opens the dialog with the NPC `actor` of the map, checks the question it shows and leaves by the close button (the
+/// speech has no answers, or its answer is not taken: spec 31 sections 14, 16). The server sends nothing to a leave.
+fn listen(game: &mut Connection, actor: i64, question: u32) {
+    game.send(&[C::DialogStart(actor)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(matches!(asked, S::DialogQuestion { question: q, .. } if q == question), "{asked:?}");
+    game.send(&[C::DialogEnd]).unwrap();
+}
+
 /// Opens the dialog with the NPC and takes each `(question, answer)` in turn; the dialog ends after the last answer.
 fn talk_chain(game: &mut Connection, steps: &[(u32, u32)]) {
     game.send(&[C::DialogStart(-1)]).unwrap();
@@ -618,7 +632,10 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     let (east, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
     // a second exit cell on 10286 for the way back to 10290: the west exit cell of the second synthetic map
     let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
-    let exit = |map: u32, cell: i32, to: u32| ((map, cell), maps::Exit { map: to, cell: BIRTH.1, side: None });
+    let exit = |map: u32, cell: i32, to: u32| {
+        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+        ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
+    };
     let exits = BTreeMap::from([
         exit(BIRTH.0, east, NPC_843.0),
         exit(NPC_843.0, east, m846),
@@ -675,7 +692,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
     arrive(&mut game, id, NPC_843.0);
     talk(&mut game, QUESTION, ANSWER);
     let (_, group) = *monster_groups(&game.seen).first().expect("the 973 group");
-    let cell = win_fight(&mut game, &grid, id, BIRTH.1, group, NPC_843.0).expect("my cell");
+    let cell = win_fight(&mut game, &grid, id, ARRIVAL_10295, group, NPC_843.0).expect("my cell");
     game.seen.clear();
     talk(&mut game, QUESTION, ANSWER);
     assert!(game.seen.contains(&S::Info { code: "056".into(), params: Some("172".into()) }), "172 done");
@@ -743,6 +760,351 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
         unreachable!()
     };
     assert!(list.iter().any(|q| q.id == 173 && q.finished), "173 is finished: {list:?}");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 174 played to the end over real sockets (spec 31 sections 3, 14, 15): NPC 847 on map 10307 starts it
+/// (question 3573 with the real answer 3156 of the data pack; the `M174` start action stands for the pack's complex
+/// action `X`, as `M173` does above), then the character, alone, beats one group each of the 980 (map 10303), the 971
+/// (10277), the 974 (10288) and the 976 (10338), walking the real exit chain between those maps
+/// 10307 -> 10304 -> 10303 -> 10280 -> 10278 -> 10277 -> 10286 -> 10287 -> 10288 -> 10290 -> 10291 -> 10293 -> 10302 ->
+/// 10338 (`saidas.txt`, spec 31 section 15). The fourth win finishes the quest: 370 XP and the item 8536 (spec 31
+/// section 3). Quest 174 has no prerequisite (`requires: None`), so 172 and 173 are not replayed: the character walks
+/// the real chain 10294 -> 10295 -> 10288 -> 10290 -> 10286 -> 10282 -> 10281 -> 10306 -> 10307 to the NPC. Stand-ins:
+/// the grids are synthetic (one east and one west exit cell per map), each fight map holds one group with just the
+/// quest monster (the real group tables list many candidates without a cell, spec 31 section 3), and no drop table is
+/// loaded. Monster rows, sheets, spells and the four XP rewards of grade 1 are the real ones.
+#[test]
+fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-quest174-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let all_maps = [
+        BIRTH.0, 10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307, 10304, 10303, 10280, 10278, 10277, 10287,
+        10291, 10293, 10302, 10338,
+    ];
+    let date = seed_pack(&pack, &all_maps);
+    let (east, _) = synthetic::maps().remove(0).exits.into_iter().next().expect("an exit");
+    let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
+    let exit = |map: u32, cell: i32, to: u32| {
+        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+        ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
+    };
+    let exits = BTreeMap::from([
+        exit(BIRTH.0, east, 10295),
+        exit(10295, east, 10288),
+        exit(10288, east, 10290),
+        exit(10290, east, 10286),
+        exit(10290, west, 10291),
+        exit(10286, east, 10282),
+        exit(10286, west, 10287),
+        exit(10282, east, 10281),
+        exit(10281, east, 10306),
+        exit(10306, east, 10307),
+        exit(10307, east, 10304),
+        exit(10304, east, 10303),
+        exit(10303, east, 10280),
+        exit(10280, east, 10278),
+        exit(10278, east, 10277),
+        exit(10277, east, 10286),
+        exit(10287, east, 10288),
+        exit(10291, east, 10293),
+        exit(10293, east, 10302),
+        exit(10302, east, 10338),
+    ]);
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        game.npcs = game_server::npcs::Npcs::parse("10307:294:1:847:111:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        game.dialogs = game_server::dialogs::Dialogs::parse("N847:3573\nQ3573::3156\nR3156:M174\n").unwrap();
+        for quest in game_server::quests::incarnam() {
+            game.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        game.items = game_server::items::ItemTable::parse("8536:10:1:1:1:3:e1#1#0#0#0d0+1\n").unwrap();
+        // grade 1 rows, sheets, spells and rewards of the four monsters (spec 31 section 3, spec 41 sections 4l, 4m)
+        let table = game_server::monsters::Table::parse(
+            "976:1:1567:100:-1:-1:-1:5\n974:1:1572:100:-1:-1:-1:1\n971:1:1566:100:-1:-1:-1:3\n980:1:1561:100:-1:-1:-1:4\n",
+            "10303:0:0:0:0::-1@980,1\n10277:0:0:0:0::-1@971,1\n10288:0:0:0:0::-1@974,1\n10338:0:0:0:0::-1@976,1\n",
+        )
+        .unwrap()
+        .with_sheets(
+            "976:1:5:25:4:2:20:5,-9,-9,10,1,0,0:212@1,213@1\n974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n971:1:3:20:5:3:10:0,0,0,0,0,1,1:247@1\n980:1:4:10:4:3:10:5,-10,5,-10,5,0,0:220@1,219@1\n",
+        )
+        .unwrap()
+        .with_rewards("976:1:200:50:70\n974:1:80:50:70\n971:1:100:50:70\n980:1:150:50:70\n")
+        .unwrap();
+        game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
+        game.spells.table = game_server::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n212:1:3:1:5:1:101,1,-1|96,1,2\n213:1:3:1:1:1:97,2,4\n325:1:3:1:1:1:97,1,5\n247:1:3:1:1:1:97,1,4\n220:1:4:1:1:1:100,2,5|101,1,-1|127,1,-1\n219:1:4:1:3:1:97,3,-1\n",
+        )
+        .unwrap();
+        game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+    });
+
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    // walks to the exit cell and follows the map change; returns the character's cell on the next map
+    let hop = |game: &mut Connection, cell: i32, exit_cell: i32, to: u32| {
+        walk(game, &grid, id, cell, exit_cell);
+        arrive(game, id, to).expect("my cell")
+    };
+    let steps = |game: &mut Connection| {
+        game.send(&[C::QuestSteps(174)]).unwrap();
+        let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
+            unreachable!()
+        };
+        status.write()
+    };
+
+    // the real chain to the NPC, then the accept dialog (3573 -> 3156)
+    let mut cell = BIRTH.1;
+    for to in [10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307] {
+        cell = hop(&mut game, cell, east, to);
+    }
+    game.seen.clear();
+    talk(&mut game, 3573, 3156);
+    assert!(game.seen.contains(&S::Info { code: "054".into(), params: Some("174".into()) }), "{:?}", game.seen);
+    assert_eq!(
+        steps(&mut game),
+        "174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573",
+        "174 starts open (spec 31 section 3)"
+    );
+
+    // one fight each, in the order of the route; each win marks its objective (1744 = 980, 1743 = 971, 1742 = 974,
+    // 1741 = 976) and the others stay open until the fourth
+    type Leg<'a> = (&'a [(i32, u32)], u32, &'a str);
+    let legs: [Leg; 4] = [
+        (&[(east, 10304), (east, 10303)], 10303, "1741,0;1742,0;1743,0;1744,1"),
+        (&[(east, 10280), (east, 10278), (east, 10277)], 10277, "1741,0;1742,0;1743,1;1744,1"),
+        (&[(east, 10286), (west, 10287), (east, 10288)], 10288, "1741,0;1742,1;1743,1;1744,1"),
+        (
+            &[(east, 10290), (west, 10291), (east, 10293), (east, 10302), (east, 10338)],
+            10338,
+            "1741,1;1742,1;1743,1;1744,1",
+        ),
+    ];
+    for (path, fight_map, objectives) in legs {
+        for &(exit_cell, to) in path {
+            cell = hop(&mut game, cell, exit_cell, to);
+        }
+        let (_, group) = *monster_groups(&game.seen).first().expect("the quest monster group");
+        cell = win_fight(&mut game, &grid, id, cell, group, fight_map).expect("my cell");
+        assert_eq!(steps(&mut game), format!("174;0;0|174|{objectives}|||3573"), "after the fight on {fight_map}");
+    }
+    // the map reload after the last fight lists the pods used: nothing else was picked up, so the one pod is the
+    // reward item 8536 (a bag that was empty before; spec 31 section 3)
+    assert!(
+        game.seen.iter().any(|m| matches!(m, S::Pods { used: 1, .. })),
+        "the reward item is carried: {:?}",
+        game.seen
+    );
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    assert!(list.iter().any(|q| q.id == 174 && q.finished), "174 is finished: {list:?}");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quests 179 and 180 played over real sockets, after the birth chain (spec 31 sections 3, 14, 16): NPC 855 on map 10307
+/// (cell 251) starts 179 (question 3636, answer 3208); the character talks to 860 (10317), 861 (10281) and 862 (10341)
+/// along the 22 real map changes of the section 14 route, each one a speech with no answers (3675, 3692, 3693, notice
+/// 055), and back at 855 the quest ends (056, 230 XP). 855 then starts 180 (3637, 3240); the speeches of 858 (10286,
+/// 3658), 859 (10317, 3665) and 848 (10302, 3588) and the last one at 855 end it (056, 150 XP, item 8535, notice 021).
+/// The grids are synthetic, so every map offers at most three exit cells (east, west and the map entry cell) and the
+/// arrival cell is the birth cell; the map numbers and the route follow the real exits. The pack holds the 855 question
+/// 3636 with no answer and has no 3637 and no 3208/3240 rows: they come from the spec, and 3636 stands in for the
+/// question state (the reference picks the question from the quest state, the table has no such condition), so the
+/// test shows 3637 once the character is level 2 (`PL<2` condition; the 230 XP of 179 make level 2). The pack gives 848
+/// one speech (3588); the spec says two in a row, the second is not in the pack.
+#[test]
+fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-quest179-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let all_maps = [
+        BIRTH.0, 10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307, 10308, 10309, 10314, 10317, 10311, 10312,
+        10332, 10333, 10341, 10291, 10293, 10302,
+    ];
+    let date = seed_pack(&pack, &all_maps);
+    let first = synthetic::maps().remove(0);
+    let (east, _) = first.exits.into_iter().next().expect("an exit");
+    let entry = first.input;
+    let (west, _) = synthetic::maps().remove(1).exits.into_iter().find(|(c, _)| *c != east).expect("a second exit");
+    let exit = |map: u32, cell: i32, to: u32| {
+        let arrival = if to == NPC_843.0 { ARRIVAL_10295 } else { BIRTH.1 };
+        ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
+    };
+    let exits = BTreeMap::from([
+        exit(BIRTH.0, east, 10295),
+        exit(10295, east, 10288),
+        exit(10288, east, 10290),
+        exit(10290, east, 10286),
+        exit(10290, west, 10291),
+        exit(10286, east, 10282),
+        exit(10286, west, 10290),
+        exit(10282, east, 10281),
+        exit(10282, west, 10286),
+        exit(10281, east, 10306),
+        exit(10281, west, 10282),
+        exit(10306, east, 10307),
+        exit(10306, west, 10281),
+        exit(10306, entry, 10311),
+        exit(10307, east, 10308),
+        exit(10307, west, 10306),
+        exit(10308, east, 10309),
+        exit(10308, west, 10307),
+        exit(10309, east, 10314),
+        exit(10309, west, 10308),
+        exit(10314, east, 10317),
+        exit(10314, west, 10309),
+        exit(10317, west, 10314),
+        exit(10311, east, 10312),
+        exit(10311, west, 10306),
+        exit(10312, east, 10332),
+        exit(10312, west, 10311),
+        exit(10332, east, 10333),
+        exit(10332, west, 10312),
+        exit(10333, east, 10341),
+        exit(10333, west, 10332),
+        exit(10341, west, 10333),
+        exit(10291, east, 10293),
+        exit(10293, east, 10302),
+        exit(10302, east, 10312),
+    ]);
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        // the real NPC cells (spec 31 section 3); 860 comes before 859 on 10317, so they are the actors -1 and -2
+        game.npcs = game_server::npcs::Npcs::parse(
+            "10307:251:1:855:111:100:1:-1:-1:-1:,,,,:-1\n10317:183:1:860:111:100:1:-1:-1:-1:,,,,:-1\n\
+             10317:208:1:859:111:100:1:-1:-1:-1:,,,,:-1\n10281:401:1:861:111:100:1:-1:-1:-1:,,,,:-1\n\
+             10341:52:1:862:111:100:1:-1:-1:-1:,,,,:-1\n10286:269:1:858:111:100:1:-1:-1:-1:,,,,:-1\n\
+             10302:220:1:848:111:100:1:-1:-1:-1:,,,,:-1\n",
+        )
+        .unwrap();
+        game.dialogs = game_server::dialogs::Dialogs::parse(
+            "N855:3636\nN860:3675\nN861:3692\nN862:3693\nN858:3658\nN859:3665\nN848:3588\n\
+             Q3636::3208:3637:PL<2\nQ3637::3240\nQ3675::\nQ3692::\nQ3693::\nQ3658::\nQ3665::\nQ3588::\n\
+             R3208:M179\nR3240:M180\n",
+        )
+        .unwrap();
+        for quest in game_server::quests::incarnam() {
+            game.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        game.items = game_server::items::ItemTable::parse("8535:11:1:1:1:5:f4#1#0#0#0d0+1\n").unwrap();
+        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+    });
+
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let hop = |game: &mut Connection, cell: i32, exit_cell: i32, to: u32| {
+        walk(game, &grid, id, cell, exit_cell);
+        arrive(game, id, to).expect("my cell")
+    };
+    let steps = |game: &mut Connection, quest: u32| {
+        game.send(&[C::QuestSteps(quest)]).unwrap();
+        let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
+            unreachable!()
+        };
+        status.write()
+    };
+    let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
+    // follows the map changes `path` from `cell`, then listens to the speech of `actor`; the quest notice must follow
+    let visit = |game: &mut Connection, mut cell: i32, path: &[(i32, u32)], actor: i64, question: u32, quest: u32| {
+        for &(exit_cell, to) in path {
+            cell = hop(game, cell, exit_cell, to);
+        }
+        game.seen.clear();
+        listen(game, actor, question);
+        steps(game, quest);
+        assert!(game.seen.contains(&notice("055", &quest.to_string())), "objective notice: {:?}", game.seen);
+        cell
+    };
+
+    // the birth chain to 855, then the accept dialog (3636 -> 3208)
+    let mut cell = BIRTH.1;
+    for to in [10295, 10288, 10290, 10286, 10282, 10281, 10306, 10307] {
+        cell = hop(&mut game, cell, east, to);
+    }
+    game.seen.clear();
+    talk(&mut game, 3636, 3208);
+    assert!(game.seen.contains(&notice("054", "179")), "{:?}", game.seen);
+    assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,0;1792,0;1793,0;1794,0|||3636", "179 starts open");
+
+    // 860 on 10317, 861 on 10281, 862 on 10341: the 22 real map changes of the route (spec 31 section 14)
+    let to_860 = [(east, 10308), (east, 10309), (east, 10314), (east, 10317)];
+    cell = visit(&mut game, cell, &to_860, -1, 3675, 179);
+    assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
+    let to_861 = [(west, 10314), (west, 10309), (west, 10308), (west, 10307), (west, 10306), (west, 10281)];
+    cell = visit(&mut game, cell, &to_861, -1, 3692, 179);
+    assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,0;1794,0|||3636");
+    let to_862 = [(east, 10306), (entry, 10311), (east, 10312), (east, 10332), (east, 10333), (east, 10341)];
+    cell = visit(&mut game, cell, &to_862, -1, 3693, 179);
+    assert_eq!(steps(&mut game, 179), "179;0;0|179|1791,1;1792,1;1793,1;1794,0|||3636");
+
+    // back at 855 the last talk objective ends 179: notice 056 and 230 XP (notice 08), level 2
+    for (exit_cell, to) in [(west, 10333), (west, 10332), (west, 10312), (west, 10311), (west, 10306), (east, 10307)] {
+        cell = hop(&mut game, cell, exit_cell, to);
+    }
+    game.seen.clear();
+    listen(&mut game, -1, 3636);
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    assert!(game.seen.contains(&notice("056", "179")), "{:?}", game.seen);
+    assert!(game.seen.contains(&notice("08", "230")), "{:?}", game.seen);
+    assert!(list.iter().any(|q| q.id == 179 && q.finished), "179 is finished: {list:?}");
+
+    // 179 is finished by play: 855 now shows 3637 and starts 180 (3240)
+    game.seen.clear();
+    talk(&mut game, 3637, 3240);
+    assert!(game.seen.contains(&notice("054", "180")), "{:?}", game.seen);
+    assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637", "180 starts open");
+
+    // 858 on 10286, 848 on 10302, 859 on 10317 (actor -2: 860 stands before it), then 855 again
+    let to_858 = [(west, 10306), (west, 10281), (west, 10282), (west, 10286)];
+    cell = visit(&mut game, cell, &to_858, -1, 3658, 180);
+    assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
+    let to_848 = [(west, 10290), (west, 10291), (east, 10293), (east, 10302)];
+    cell = visit(&mut game, cell, &to_848, -1, 3588, 180);
+    assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,0;1803,1;1804,0|||3637");
+    let to_859 = [(east, 10312), (west, 10311), (west, 10306), (east, 10307)];
+    for (exit_cell, to) in to_859.into_iter().chain([(east, 10308), (east, 10309), (east, 10314), (east, 10317)]) {
+        cell = hop(&mut game, cell, exit_cell, to);
+    }
+    game.seen.clear();
+    listen(&mut game, -2, 3665);
+    assert_eq!(steps(&mut game, 180), "180;0;0|180|1801,1;1802,1;1803,1;1804,0|||3637");
+    assert!(game.seen.contains(&notice("055", "180")), "{:?}", game.seen);
+
+    // back at 855: notice 056, 150 XP (08) and the reward item 8535 (notice 021, one pod in the bag)
+    for (exit_cell, to) in [(west, 10314), (west, 10309), (west, 10308), (west, 10307)] {
+        cell = hop(&mut game, cell, exit_cell, to);
+    }
+    game.seen.clear();
+    listen(&mut game, -1, 3637);
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    assert!(game.seen.contains(&notice("056", "180")), "{:?}", game.seen);
+    assert!(game.seen.contains(&notice("08", "150")), "{:?}", game.seen);
+    assert!(game.seen.contains(&notice("021", "1~8535")), "{:?}", game.seen);
+    assert!(list.iter().any(|q| q.id == 180 && q.finished), "180 is finished: {list:?}");
+    let _ = cell;
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

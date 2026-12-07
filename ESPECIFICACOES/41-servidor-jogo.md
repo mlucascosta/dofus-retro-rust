@@ -1247,8 +1247,8 @@ leitura: o pedaço de intervalo que não completou se perde. Em luta não há re
 O servidor faz assim: o fim da luta (e o retorno de um fantasma, com vida 1) começa a contagem em pé no relógio do servidor
 (em milissegundos); a vida é posta em dia antes de a ficha do personagem entrar numa luta (grupo de monstros ou coletor)
 e ao sentar ou levantar (`eU1`, fora de luta; a resposta é `ILF` se houve ganho, `ILS` e `eUK<id>|1` ao sentar ou
-`eUK<id>|0` ao levantar). Personagem que nunca lutou tem vida cheia e nada recupera. Não portado: o aviso `ILF` fora do
-sentar, o eco do emote para os outros do mapa e o `ILS2000` na entrada no jogo.
+`eUK<id>|0` ao levantar). Personagem que nunca lutou tem vida cheia e nada recupera. O eco `eUK<id>|<emote>` também vai aos outros do mapa. Não portado: o aviso `ILF` fora do
+sentar e o `ILS2000` na entrada no jogo (as respostas da entrada são testadas com lista exata).
 
 Testes desta seção: `login.rs`, o teste de vida que volta com o relógio (4 s em pé dão 2 pontos, 5 s sentado dão 5, o resto de
 intervalo se perde, nunca passa da vida máxima); `quests.rs`, o nível mínimo do 10295 (spec 31 §15) com a vida recuperada

@@ -105,6 +105,7 @@ A cadeia também é provada de ponta a ponta num só personagem recém-nascido: 
 - `client --headless SEG --enter --character NOME --script tutorial --record PASTA`: joga como jogador, só com cliques (casa do mapa, NPC, caixa da resposta no balão), uma tentativa a cada 2 s no máximo, 30 s por passo. Registra cada tentativa, cada passo cumprido e todo o tráfego (`>` enviado, `<` recebido); no fim, as mensagens não entendidas.
 - Retoma de onde o personagem está: no mapa de uma saída, começa nela; no mapa a que uma saída leva, depois dela.
 - O começo do tutorial (classe 8): saídas 10294 (casa 405) → 10327 (434) → 10273 (459) → 10337 (447) → 10258 (463) → 10295; falar com o NPC 843; responder 3135 à pergunta 3540 e 3120 à 3557; o diálogo fecha.
+- Chegada real no mapa 10295: casa 218 (saída 10258 casa 463; tabela de saídas do pacote).
 - **Provado contra o servidor real (23/11):** as cinco trocas de mapa e o diálogo inteiro; o servidor respondeu `Im054;172` (missão 172 começada) e tirou a marca de missão do NPC (`GX-|<ator>`).
 - **Achado:** o mapa 10295 tem grupos de monstros (entre eles o modelo 973, alvo da missão da classe 8). Os monstros não aparecem em todos os mapas, mas aparecem neste; a luta do passo 1 é possível (a §5 vale para os mapas sem grupos).
 
