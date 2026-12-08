@@ -63,6 +63,36 @@ fn a_won_group_comes_back_after_the_respawn_time_as_a_new_composition_and_the_ma
 }
 
 #[test]
+fn a_won_fixed_group_from_the_pack_comes_back_on_its_own_cell_after_its_own_time() {
+    let (mut realm, _grid, _from, _group) = group_realm();
+    let map = realm.start.0;
+    let table = crate::monsters::Table::parse("9002:1:7002:120:ffffff:-1:-1:4\n", "")
+        .unwrap()
+        .with_sheets("9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n")
+        .unwrap()
+        .with_fixed_groups(&format!("{map}:238:9002,1:90000\n"))
+        .unwrap();
+    let npcs = Npcs::default();
+    realm.monsters = Monsters::place(&table, &realm.maps, &npcs);
+    assert_eq!(realm.monsters.count(map), 1);
+    let group = GROUP_ID;
+    let wait = realm.monsters.respawn_wait(map, group, 0).expect("the line gives a time");
+    assert_eq!(wait, 90, "90 000 ms");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    realm.presence.open(77, tx);
+    realm.presence.group_won(map, group, 1_000, wait);
+    assert!(realm.presence.group_hidden(map, group));
+    assert!(respawn_groups(1_000 + wait - 1, &realm.monsters, &realm.maps, &npcs, &mut realm.presence).is_empty());
+    assert_eq!(
+        respawn_groups(1_000 + wait, &realm.monsters, &realm.maps, &npcs, &mut realm.presence),
+        vec![(map, group)]
+    );
+    assert!(!realm.presence.group_hidden(map, group));
+    let back = realm.monsters.group(map, 0, 1, &realm.maps, &npcs).expect("the group");
+    assert_eq!(back.cell, 238, "a fixed group with a real cell stays on it");
+}
+
+#[test]
 fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group() {
     let (mut realm, grid, from, group) = group_realm();
     // a table where the win of this fight takes the character up a level (Bow is level 5, with 40 experience)

@@ -57,7 +57,7 @@ pub use inventories::Inventories;
 pub use items::ItemTable;
 pub use maps::{MapIndex, DEFAULT_START};
 pub use monsters::{Monsters, Table as MonsterTable};
-pub use net::{serve, Shared};
+pub use net::{serve, Clock, Shared};
 pub use npcs::Npcs;
 pub use presence::Presence;
 pub use session::{Reply, Session, World};

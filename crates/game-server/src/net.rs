@@ -29,9 +29,34 @@ const TICK: Duration = Duration::from_millis(50);
 
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 
+/// The server clock: the system time plus an offset that only `advance` moves (tests use it to let time pass). Clones
+/// share the offset.
+#[derive(Debug, Clone, Default)]
+pub struct Clock(Arc<AtomicU64>);
+
+impl Clock {
+    /// Milliseconds since the epoch, plus the advance.
+    pub fn millis(&self) -> u64 {
+        let system = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        system.saturating_add(self.0.load(Ordering::Relaxed))
+    }
+
+    /// Seconds since the epoch, plus the advance.
+    pub fn secs(&self) -> u64 {
+        self.millis() / 1000
+    }
+
+    /// Moves the clock forward by `ms` milliseconds, for every clone.
+    pub fn advance(&self, ms: u64) {
+        self.0.fetch_add(ms, Ordering::Relaxed);
+    }
+}
+
 /// What all connections share.
 pub struct Shared {
     pub server: ServerId,
+    /// The time the server counts (see `Clock`).
+    pub clock: Clock,
     /// The characters. A creation or a deletion changes them, and the file they are read from.
     pub characters: Mutex<Characters>,
     /// Tickets handed out by the login. Shared with the login when both run in the same process.
@@ -88,6 +113,7 @@ impl Shared {
     pub fn new(server: ServerId, characters: Characters, tickets: SharedTickets) -> Self {
         Shared {
             server,
+            clock: Clock::default(),
             characters: Mutex::new(characters),
             tickets,
             maps: MapIndex::default(),
@@ -117,20 +143,10 @@ impl Shared {
     }
 }
 
-/// Seconds of the server clock (the respawn of the monster groups counts them).
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Milliseconds of the server clock (the gathering counts them).
-fn now_millis() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
 /// Brings back the monster groups whose respawn time came, and tells the players of their maps (see `respawn_groups`).
 fn respawn_tick(shared: &Shared) {
     let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    respawn_groups(now_secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+    respawn_groups(shared.clock.secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
 }
 
 /// Brings the objects of the maps whose change is due (a gathering ends, an object is ready again), and tells the
@@ -143,7 +159,7 @@ fn gather_tick(shared: &Shared) {
     let sheet = |id: i64, stats: bool, inv: &crate::inventories::Inventories| {
         crate::session::gather_sheet(&characters, &shared.items, id, stats, inv)
     };
-    crate::gather::tick(now_millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
+    crate::gather::tick(shared.clock.millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
 }
 
 /// Runs the clock of the fights: the counts of the fighters whose player is away (spec 41 §7), their removal when the count
@@ -151,7 +167,7 @@ fn gather_tick(shared: &Shared) {
 /// and the end of the fights they finish (§13). Locks in the order of `connection` (see `with_world`).
 fn fight_tick(shared: &Shared) {
     with_world(shared, |world, _| {
-        let now = now_millis();
+        let now = shared.clock.millis();
         crate::session::away_ticks(now, world);
         crate::session::connected_ticks(now, world);
     });
@@ -198,7 +214,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         maps: &shared.maps,
         npcs: &shared.npcs,
         monsters: &shared.monsters,
-        now: now_secs(),
+        now: shared.clock.secs(),
         dialogs: &shared.dialogs,
         shops: &shared.shops,
         spells: &shared.spells,
@@ -219,7 +235,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         known_zaaps: &shared.known_zaaps,
         banks: &shared.banks,
         quest_books: &shared.quest_books,
-        clock_ms: now_millis(),
+        clock_ms: shared.clock.millis(),
     };
     f(&mut world, &mut tickets)
 }
@@ -293,4 +309,20 @@ fn lines(mut stream: TcpStream, shared: &Shared, session: &mut Session, inbox: &
 
 fn send(stream: &mut TcpStream, message: &ServerMessage) -> std::io::Result<()> {
     stream.write_all(&server_frame(&message.write()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+
+    #[test]
+    fn clock_advance_moves_every_clone_and_both_units() {
+        let clock = Clock::default();
+        let other = clock.clone();
+        let (ms, secs) = (clock.millis(), clock.secs());
+        other.advance(30_000);
+        assert!(clock.millis() >= ms + 30_000, "the clone advanced the shared clock");
+        assert!(clock.secs() >= secs + 30);
+        assert!(clock.millis() < ms + 30_000 + 5_000, "only the advance and the real time passed");
+    }
 }

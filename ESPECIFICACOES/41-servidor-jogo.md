@@ -1437,9 +1437,11 @@ um grupo que já está lá. Corrigir pede guardar a casa de cada grupo que volta
 área; fica para decisão do dono.
 
 **Pendências desta volta**
-- **P-G1d (casa sorteada com linha no dump).** O jogo procura o tempo pela casa real do grupo. Se a casa sorteada de um
-  grupo `-1` por acaso tem linha em `mobgroups_fix`, o grupo volta com o tempo dessa linha e com a composição dela. O
-  servidor não tem as linhas do dump que não estão nos scripts, então não reproduz esse caso.
+- **P-G1d (tempo de um grupo fixo de casa real; fechada na volta T081).** O jogo procura o tempo pela casa real do
+  grupo. As linhas de `mobgroups_fix` agora chegam inteiras em `grupos-fixos.txt` (`46-formato-de-dados.md` §6.20): cada
+  grupo fica na casa real da linha e volta depois do tempo dela, com a composição dela. O pacote atual não tem grupo de
+  casa `-1` nos scripts, então o caso do grupo sorteado cair numa casa com linha não aparece; se aparecer, o grupo sem
+  linha na casa sorteada continua sem voltar. Teste de sessão: `a_won_fixed_group_from_the_pack_comes_back_on_its_own_cell_after_its_own_time`.
 - **P-G8 (casa de grupo que volta).** Descrita acima; fechada em §25.
 - **P-G9 (casas livres).** O sorteio de casa livre do jogo exclui jogador, objeto e casa com ação ao entrar; nosso
   servidor exclui também a borda e as saídas, e não confere objeto. O jogo não mostra borda e saída como exclusão nas

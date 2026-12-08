@@ -11,6 +11,8 @@
 //!   respawn time (spec 46 §6.19). A map gets `groups` random groups (none when that is zero or less, or when the map has
 //!   no neutral candidate), fewer when its fixed groups count twice against that number; each group's size is drawn from
 //!   `minSize` to `maxSize`, and `fixedSize` is not used for random groups.
+//! - `grupos-fixos.txt` (optional), one fixed group per line on its real cell: `map:cell:monster,grade,grade|...:ms`
+//!   (spec 46 §6.20); it joins the fixed groups of its map.
 //!
 //! The groups of a map are generated from a fixed seed per map and generation (no clock): monsters drawn from the list
 //! of the map, on a walkable cell drawn from the grid, with a direction drawn from the four odd ones (3 on map 11095;
@@ -402,7 +404,48 @@ impl Table {
         if let Ok(text) = read("drops.txt") {
             table = table.with_drops(&text)?;
         }
+        // The fixed groups with their real cells are optional: without the file the maps keep the groups they have.
+        if let Ok(text) = read("grupos-fixos.txt") {
+            table = table.with_fixed_groups(&text)?;
+        }
         Ok(table)
+    }
+
+    /// Reads `grupos-fixos.txt`: `map:cell:monster,grade,grade|monster,grade:ms`, one fixed group on its real cell with
+    /// its respawn time. The group joins the fixed groups of its map (a map with no line gets one with no random
+    /// group); a group already on that cell of that map is replaced. A bad line is refused with its number.
+    pub fn with_fixed_groups(mut self, text: &str) -> Result<Table, String> {
+        for (number_of, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |msg: &str| format!("grupos-fixos line {}: {msg}", number_of + 1);
+            let [map, cell, members, ms] = line.split(':').collect::<Vec<_>>()[..] else {
+                return Err(at("needs 4 fields"));
+            };
+            let map: u32 = number(map, "map", at)?;
+            let _: u64 = number(ms, "respawn time", at)?;
+            let group = fixed_groups(&format!("{}@{members}!{}", cell.trim(), ms.trim()), &self.templates)
+                .map_err(|e| at(&e))?
+                .remove(0);
+            match self.maps.iter_mut().find(|m| m.map == map) {
+                Some(found) => {
+                    found.fixed.retain(|g| g.cell != group.cell);
+                    found.fixed.push(group);
+                }
+                None => self.maps.push(MapMonsters {
+                    map,
+                    groups: 0,
+                    min_size: -1,
+                    fixed_size: -1,
+                    max_size: -1,
+                    candidates: Vec::new(),
+                    fixed: vec![group],
+                }),
+            }
+        }
+        Ok(self)
     }
 
     /// Reads `monstros-recompensas.txt`: `monster:grade:xp:kamas-min:kamas-max`, for the grades that have a sheet (a
@@ -1223,6 +1266,27 @@ mod tests {
         }
         assert_eq!(grades_seen, HashSet::from([1, 2]), "9001 takes either grade, over the generations");
         assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), Some(45), "45 000 ms, rounded up to seconds");
+    }
+
+    #[test]
+    fn fixed_group_lines_join_their_map_on_their_real_cell_with_their_time() {
+        let table = Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1:120@9001,1\n").unwrap();
+        let text = "# header\n5001:120:9002,1|9001,1,2:45000\n5001:121:9002,1:30000\n5002:200:9001,2:600000\n";
+        let table = table.with_fixed_groups(text).unwrap();
+        assert_eq!(table.maps.len(), 2, "map 5002 had no line");
+        let first = &table.maps[0];
+        assert_eq!(first.fixed.len(), 2, "cell 120 is replaced, cell 121 is added");
+        assert_eq!(first.fixed[1], FixedGroup { cell: 121, members: vec![(9002, vec![1])], respawn_ms: Some(30_000) });
+        assert_eq!(first.fixed[0].respawn_ms, Some(45_000));
+        let second = &table.maps[1];
+        assert_eq!((second.groups, second.candidates.len()), (0, 0));
+        assert_eq!(second.fixed, [FixedGroup { cell: 200, members: vec![(9001, vec![2])], respawn_ms: Some(600_000) }]);
+        for bad in
+            ["5001:120:9002,1\n", "5001:x:9002,1:1\n", "5001:120:9002,7:1\n", "5001:120:9002,1:x\n", "x:1:9002,1:1\n"]
+        {
+            let err = Table::default().with_fixed_groups(bad).unwrap_err();
+            assert!(err.starts_with("grupos-fixos line 1:"), "{bad:?} gave {err}");
+        }
     }
 
     #[test]

@@ -1025,6 +1025,32 @@ coluna `Timer` no esquema do jogo. Essa é a única fonte de tempo padrão que o
   na colocação; fica como regra nossa até o dono decidir.
 - **Alinhamento e guardas (P-A1, §6.18).** Os grupos de guarda bontariano e brakmariano continuam fora.
 
+## 6.20 Grupos fixos com casa real (`grupos-fixos.txt`, volta T081)
+
+Os scripts de mapa (§6.16) não trazem os grupos fixos das salas de masmorra (por exemplo 10360 a 10363, spec 50 §3). A
+tabela `mobgroups_fix` do dump os traz, com a casa, a composição e o tempo de volta. O gerador das tabelas do servidor
+(`gerar_tabelas_servidor.py`, fora do repositório) escreve esses grupos em um arquivo à parte, **opcional**: sem ele o
+servidor se comporta como antes.
+
+**Formato.** Uma linha por (mapa, casa), só números: `mapa:casa:monstro,grau,grau|monstro,grau:tempo`.
+- `casa` é a casa real do grupo (nunca `-1`); `tempo` é o tempo de volta em milissegundos (coluna `Timer` do dump).
+- A coluna de composição do dump é `monstro,nivelMin,nivelMax` por monstro. O gerador troca cada monstro pelos graus dele
+  cujo nível (`monstros.txt`) cai na faixa. Monstro sem grau na faixa fica de fora; grupo sem monstro, também.
+- Todo `monstro,grau` precisa ter linha em `monstros.txt` (mesma verificação do §6.19).
+- Resultado com o dump atual: 386 grupos. Salas 10360 a 10363 (a 10364 é o tesouro e não tem grupo):
+
+```
+10360:238:978,1|982,1,2,3|975,1,2|974,1,2,3:30000
+10361:256:981,1,2|998,1,2,3|979,1,2|971,1|970,1|980,1:30000
+10362:373:983,1|977,2,3|976,1,2|984,1,2,3|972,3,4:30000
+10363:213:971,1,2|996,1|1001,1,2,3,4,5|983,1|978,1|981,1|980,1,2:30000
+```
+
+**O servidor** (`Table::with_fixed_groups`) lê as linhas depois de `grupos-mapas.txt` e põe cada grupo entre os grupos
+fixos do mapa, na casa dada e com o tempo dado. Mapa sem linha em `grupos-mapas.txt` ganha uma só com os grupos fixos
+(zero grupos aleatórios, sem candidatos). Grupo já existente na mesma casa do mesmo mapa é trocado pelo do arquivo. Linha
+que não lê é recusada com o número dela (`grupos-fixos line N`). A volta segue §6.19 e `41-servidor-jogo.md` §21.
+
 ## 10. Receitas de ofício (volta craft)
 
 A criação de objetos (spec 45, §18) lê as receitas de um arquivo de texto. O importador o escreve a partir das tabelas
