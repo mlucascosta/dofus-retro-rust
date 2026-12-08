@@ -22,6 +22,7 @@ pub mod fight;
 pub mod fights;
 pub mod forgemagic;
 pub mod formulas;
+pub mod friends;
 pub mod gather;
 pub mod guilds;
 pub mod houses;

@@ -1205,7 +1205,7 @@ Uma linha por regra, quatro campos separados por `|`, só números e as palavras
 | Campo | Valores |
 |---|---|
 | `npc` | modelo do NPC (o nome numérico do NPC, como em `N<modelo>` de `dialogos`) |
-| `estado` | `-` (qualquer), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (a bolsa tem ao menos um); várias condições juntas por `+` (todas valem) e `!` na frente de uma nega (`open:181+has:181:1811+!has:181:1812`) |
+| `estado` | `-` (qualquer), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (a bolsa tem ao menos um), `friends:<n>` (a conta do personagem tem ao menos `n` amigos, spec 23 §4); várias condições juntas por `+` (todas valem) e `!` na frente de uma nega (`open:181+has:181:1811+!has:181:1812`) |
 | `resposta` | `-` (qualquer), `0` (conversa recém-aberta) ou o número da resposta clicada |
 | `passos` | lista separada por `;` de `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>`, `ask:<pergunta>:<resp>,...:name`, `end`, e no máximo um `else` (só depois de um `bring` ou `take`), cujos passos seguintes rodam se ele falhar |
 

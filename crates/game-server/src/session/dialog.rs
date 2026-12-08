@@ -37,6 +37,9 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
             .characters
             .get(id)
             .is_some_and(|c| world.inventories.of(&c.name).iter().any(|item| item.model == model)),
+        State::Friends(n) => {
+            world.characters.get(id).is_some_and(|c| world.presence.friends.of(&c.account).len() >= n as usize)
+        }
     }
 }
 

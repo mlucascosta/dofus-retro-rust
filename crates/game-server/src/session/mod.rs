@@ -19,6 +19,7 @@ mod console;
 mod dialog;
 mod dungeon;
 mod forge;
+mod friends;
 mod guild;
 mod house;
 mod jobs;
@@ -465,6 +466,8 @@ impl Session {
             ClientMessage::CodeSet(code) => self.code_set(&code, world),
             ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
             ClientMessage::ZaapLeave => self.zaap_leave(),
+            ClientMessage::FriendList { enemy: false } => self.friend_list(world),
+            ClientMessage::FriendAdd { enemy: false, name } => self.friend_add(&name, world),
             ClientMessage::QuestList => self.quest_list(world),
             ClientMessage::QuestSteps(quest) => self.quest_status(quest, world),
             _ => Reply::default(),

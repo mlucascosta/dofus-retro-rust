@@ -54,6 +54,8 @@ pub struct Loaded {
     /// What the store kept of the houses and of the chests (spec 54).
     pub house_rows: Vec<store::houses::HouseRow>,
     pub chest_rows: Vec<store::houses::ChestRow>,
+    /// The friends of the accounts (spec 23 §4).
+    pub friends: crate::friends::Friends,
     /// Quest progress of each character (spec 41 §26). The catalog is not stored.
     pub quest_books: QuestBooks,
 }
@@ -78,6 +80,7 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         collectors: crate::collectors::Collectors::from_rows(&state.collectors),
         house_rows: state.houses,
         chest_rows: state.chests,
+        friends: crate::friends::Friends::from_rows(&state.friends),
         quest_books,
     })
 }
@@ -167,6 +170,17 @@ pub fn save_houses(world: &World) {
     };
     if let Err(error) = store.put_houses(&world.presence.houses.rows(), &world.presence.chests.rows()) {
         eprintln!("game-server: the houses were not written: {error}");
+    }
+}
+
+/// Writes the friends of the accounts, only the rows that changed (spec 23 §4); nothing without a store. A failure is
+/// printed; the answer to the player stays.
+pub fn save_friends(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_friends(&world.presence.friends.rows()) {
+        eprintln!("game-server: the friends were not written: {error}");
     }
 }
 

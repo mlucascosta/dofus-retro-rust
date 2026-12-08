@@ -63,3 +63,11 @@ do botão.
 - Adicionar digitando o nome no painel de reserva (lá não há campo de texto; no molde há).
 - Aviso de amigo que conecta, cônjuge (`FS`), mensagem privada a partir da lista.
 - Provado contra o servidor falso; contra o servidor real, não.
+
+## 4. No servidor em Rust (volta T112)
+
+- A lista é da conta e fica no banco embutido (tabela `friends`, chave a conta, valor a lista de contas amigas na ordem em que entraram; spec 49); `game_server::friends::Friends` guarda em memória (em `Presence`) e `persist::save_friends` grava só as linhas que mudaram.
+- `FL` responde `FL|<entrada>|...`. A entrada traz só o nome da conta (o servidor ainda não guarda apelido) e nunca os detalhes de quem está conectado.
+- `FA%<nome>` procura o personagem pelo nome (qualquer um da lista de personagens, conectado ou não): sem personagem ou de uma conta que é a mesma da lista, `FAEf`; já na lista, `FAEa`; senão grava e responde `FAK<entrada>`. A amizade vale num sentido só.
+- O estado `friends:<n>` dos roteiros de NPC (spec 46 §27) vale quando a conta do personagem tem ao menos `n` amigos.
+- Falta: inimigos (`iL`, `iA%`), `FA*` (por apelido), `FD*` (tirar), `FO`, detalhes de conexão e nível.

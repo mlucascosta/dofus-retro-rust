@@ -36,6 +36,8 @@ const JOBS: TableDefinition<u64, &[u8]> = TableDefinition::new("jobs");
 const ITEM: TableDefinition<u64, &[u8]> = TableDefinition::new("item");
 const BANK: TableDefinition<&str, &[u8]> = TableDefinition::new("bank");
 const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
+/// Keyed by the account: the accounts it has as friends (spec 23 §4).
+const FRIENDS: TableDefinition<&str, &[u8]> = TableDefinition::new("friends");
 /// Keyed by the object number of the pet (format 5).
 const PETS: TableDefinition<u64, &[u8]> = TableDefinition::new("pets");
 /// Keyed by the number of the mount (format 6).
@@ -195,6 +197,8 @@ pub struct State {
     /// What changed in the houses and the chests inside them (spec 54).
     pub houses: Vec<houses::HouseRow>,
     pub chests: Vec<houses::ChestRow>,
+    /// The friends of each account: (account, friend accounts in the order added).
+    pub friends: Vec<(String, Vec<String>)>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -332,21 +336,31 @@ fn sync_numbers(
 }
 
 fn sync_banks(tx: &redb::WriteTransaction, new: Vec<(String, Vec<u8>)>) -> Result<usize, String> {
-    let mut table = tx.open_table(BANK).map_err(|e| db_err("bank", e))?;
+    sync_texts(tx, "bank", BANK, new)
+}
+
+/// Like [`sync_numbers`], for a table keyed by text.
+fn sync_texts(
+    tx: &redb::WriteTransaction,
+    name: &str,
+    def: TableDefinition<&str, &[u8]>,
+    new: Vec<(String, Vec<u8>)>,
+) -> Result<usize, String> {
+    let mut table = tx.open_table(def).map_err(|e| db_err(name, e))?;
     let mut old: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for entry in table.iter().map_err(|e| db_err("bank", e))? {
-        let (k, v) = entry.map_err(|e| db_err("bank", e))?;
+    for entry in table.iter().map_err(|e| db_err(name, e))? {
+        let (k, v) = entry.map_err(|e| db_err(name, e))?;
         old.insert(k.value().to_owned(), v.value().to_vec());
     }
     let mut changed = 0;
     for (key, bytes) in new {
         if old.remove(&key).as_deref() != Some(bytes.as_slice()) {
-            table.insert(key.as_str(), bytes.as_slice()).map_err(|e| db_err("bank", e))?;
+            table.insert(key.as_str(), bytes.as_slice()).map_err(|e| db_err(name, e))?;
             changed += 1;
         }
     }
     for key in old.keys() {
-        table.remove(key.as_str()).map_err(|e| db_err("bank", e))?;
+        table.remove(key.as_str()).map_err(|e| db_err(name, e))?;
         changed += 1;
     }
     Ok(changed)
@@ -512,6 +526,21 @@ fn decode_zaaps(bytes: &[u8]) -> Result<Vec<u32>, String> {
     Ok(maps)
 }
 
+fn encode_friends(friends: &[String]) -> Vec<u8> {
+    let mut w = Writer::new(NEWEST);
+    w.list(friends, |w, f| {
+        w.text(f);
+    });
+    w.finish()
+}
+
+fn decode_friends(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let (mut r, _) = Reader::new("friends", bytes, NEWEST)?;
+    let friends = r.list(|r| r.text())?;
+    r.done("friends")?;
+    Ok(friends)
+}
+
 fn encode_pet(p: &PetRow) -> Vec<u8> {
     let mut w = Writer::new(NEWEST);
     w.u32(p.item).u32(p.model).i64(p.last_meal).u32(p.meals).i64(i64::from(p.life)).i64(i64::from(p.corpulence));
@@ -668,6 +697,7 @@ impl Store {
             tx.open_table(guilds::COLLECTORS).map_err(|e| db_err("collectors", e))?;
             tx.open_table(houses::HOUSES).map_err(|e| db_err("houses", e))?;
             tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
+            tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -736,6 +766,11 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("chests", e))? {
             let (_, v) = entry.map_err(|e| db_err("chests", e))?;
             state.chests.push(houses::decode_chest(v.value())?);
+        }
+        let table = tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
+        for entry in table.iter().map_err(|e| db_err("friends", e))? {
+            let (k, v) = entry.map_err(|e| db_err("friends", e))?;
+            state.friends.push((k.value().to_owned(), decode_friends(v.value())?));
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -827,6 +862,16 @@ impl Store {
         let chests_new = chests_now.iter().map(|c| (u64::from(c.id), houses::encode_chest(c))).collect();
         let changed = sync_numbers(&tx, "houses", houses::HOUSES, houses_new)?
             + sync_numbers(&tx, "chests", houses::CHESTS, chests_new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the friends table hold these rows (account, friend accounts), writing only the rows that changed (spec 23
+    /// §4). Returns how many rows were written or removed.
+    pub fn put_friends(&self, rows: &[(String, Vec<String>)]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().filter(|(_, f)| !f.is_empty()).map(|(a, f)| (a.clone(), encode_friends(f))).collect();
+        let changed = sync_texts(&tx, "friends", FRIENDS, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }
@@ -1026,6 +1071,17 @@ mod tests {
         let mut newer = encode_item(&kept);
         newer[0] = 3;
         assert!(decode_item(&newer).unwrap_err().contains("unknown record version"));
+    }
+
+    #[test]
+    fn friends_are_written_per_account_and_read_back() {
+        let store = Store::in_memory().unwrap();
+        let rows = vec![("ana".to_owned(), vec!["bia".to_owned(), "caio".to_owned()])];
+        assert_eq!(store.put_friends(&rows).unwrap(), 1);
+        assert_eq!(store.load().unwrap().friends, rows);
+        assert_eq!(store.put_friends(&rows).unwrap(), 0, "equal rows are not written");
+        assert_eq!(store.put_friends(&[("ana".to_owned(), vec![])]).unwrap(), 1, "an empty list removes the row");
+        assert!(store.load().unwrap().friends.is_empty());
     }
 
     #[test]

@@ -894,6 +894,124 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] },
             }],
         },
+        // 196: one step (369), defeat 1 each of 976, 977 and 975 alone (objectives 801 to 803) and talk to 854 (objective
+        // 804), 195 XP, no kamas or items, no question. The pack names no giver (`Q196:0`) and no dialog action starts it.
+        Quest {
+            id: 196,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 369,
+                objectives: vec![
+                    Objective { id: 801, kind: ObjectiveKind::Defeat { model: 976, count: 1 } },
+                    Objective { id: 802, kind: ObjectiveKind::Defeat { model: 977, count: 1 } },
+                    Objective { id: 803, kind: ObjectiveKind::Defeat { model: 975, count: 1 } },
+                    Objective { id: 804, kind: ObjectiveKind::Talk(854) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 195, kamas: 0, items: vec![] },
+            }],
+        },
+        // 197: one step (370), defeat 996 twice (objective 805) and talk to 854 (objective 806), 195 XP, no kamas or items,
+        // no question. The pack names no giver (`Q197:0`) and no dialog action starts it.
+        Quest {
+            id: 197,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 370,
+                objectives: vec![
+                    Objective { id: 805, kind: ObjectiveKind::Defeat { model: 996, count: 2 } },
+                    Objective { id: 806, kind: ObjectiveKind::Talk(854) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 195, kamas: 0, items: vec![] },
+            }],
+        },
+        // 198: one step (371), defeat 1001 once alone (objective 808) and talk to 886 (objective 809), question 3830, no
+        // reward. The pack names giver 886 (`Q198:886`), but the reference script of the quest is empty.
+        Quest {
+            id: 198,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 371,
+                objectives: vec![
+                    Objective { id: 808, kind: ObjectiveKind::Defeat { model: 1001, count: 1 } },
+                    Objective { id: 809, kind: ObjectiveKind::Talk(886) },
+                ],
+                previous: None,
+                next: None,
+                question: Some(3830),
+                reward: Reward::default(),
+            }],
+        },
+        // 199: one step (372), deliver 2 of item 884 to NPC 887 (objective 810), 75 XP and 75 kamas, no question. NPC 887
+        // starts it by its real script rules.
+        Quest {
+            id: 199,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 372,
+                objectives: vec![Objective { id: 810, kind: ObjectiveKind::Bring { npc: 887, model: 884, count: 2 } }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 75, kamas: 75, items: vec![] },
+            }],
+        },
+        // 195: one step (368), defeat 1 each of 979, 980 and 981 alone (objectives 797 to 799) and talk to 854 (objective
+        // 800), 195 XP, no kamas or items, no question. The pack names no giver (`Q195:0`) and no dialog action starts it.
+        Quest {
+            id: 195,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 368,
+                objectives: vec![
+                    Objective { id: 797, kind: ObjectiveKind::Defeat { model: 979, count: 1 } },
+                    Objective { id: 798, kind: ObjectiveKind::Defeat { model: 980, count: 1 } },
+                    Objective { id: 799, kind: ObjectiveKind::Defeat { model: 981, count: 1 } },
+                    Objective { id: 800, kind: ObjectiveKind::Talk(854) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 195, kamas: 0, items: vec![] },
+            }],
+        },
+        // 189: one step (361), 20 XP, started by the answers of NPC 879. The objective 782 (the pack: talk to 879) is Later:
+        // only the script of 879 completes it, when the account has a friend (spec 31 §20, spec 23 §4).
+        Quest {
+            id: 189,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 361,
+                objectives: vec![Objective { id: 782, kind: ObjectiveKind::Later }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 20, kamas: 0, items: vec![] },
+            }],
+        },
         // 192: one step (364), deliver five item stacks to NPC 874 (objectives 787 to 791), no reward. The pack names no
         // giver and no dialog starts it.
         Quest {
@@ -1488,7 +1606,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 17);
+        assert_eq!(table.len(), 23);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1677,12 +1795,91 @@ mod tests {
             vec![Objective { id: 796, kind: ObjectiveKind::Bring { npc: 878, model: 8543, count: 1 } }]
         );
 
+        // 195: one step (368), defeat 979, 980 and 981 once each, talk to 854; 195 XP.
+        let quest = table.get(195).expect("quest 195");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, step.next), (368, None, None));
+        assert_eq!(step.reward, Reward { xp: 195, kamas: 0, items: vec![] });
+        assert_eq!(
+            step.objectives,
+            vec![
+                Objective { id: 797, kind: ObjectiveKind::Defeat { model: 979, count: 1 } },
+                Objective { id: 798, kind: ObjectiveKind::Defeat { model: 980, count: 1 } },
+                Objective { id: 799, kind: ObjectiveKind::Defeat { model: 981, count: 1 } },
+                Objective { id: 800, kind: ObjectiveKind::Talk(854) },
+            ]
+        );
+
+        // 196: one step (369), defeat 976, 977 and 975 once each, talk to 854; 195 XP.
+        let quest = table.get(196).expect("quest 196");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, step.next), (369, None, None));
+        assert_eq!(step.reward, Reward { xp: 195, kamas: 0, items: vec![] });
+        assert_eq!(
+            step.objectives,
+            vec![
+                Objective { id: 801, kind: ObjectiveKind::Defeat { model: 976, count: 1 } },
+                Objective { id: 802, kind: ObjectiveKind::Defeat { model: 977, count: 1 } },
+                Objective { id: 803, kind: ObjectiveKind::Defeat { model: 975, count: 1 } },
+                Objective { id: 804, kind: ObjectiveKind::Talk(854) },
+            ]
+        );
+
+        // 197: one step (370), defeat 996 twice, talk to 854; 195 XP.
+        let quest = table.get(197).expect("quest 197");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, step.next), (370, None, None));
+        assert_eq!(step.reward, Reward { xp: 195, kamas: 0, items: vec![] });
+        assert_eq!(
+            step.objectives,
+            vec![
+                Objective { id: 805, kind: ObjectiveKind::Defeat { model: 996, count: 2 } },
+                Objective { id: 806, kind: ObjectiveKind::Talk(854) },
+            ]
+        );
+
+        // 198: one step (371), defeat 1001 alone, talk to 886; question 3830, no reward.
+        let quest = table.get(198).expect("quest 198");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, step.next), (371, Some(3830), None));
+        assert_eq!(step.reward, Reward::default());
+        assert_eq!(
+            step.objectives,
+            vec![
+                Objective { id: 808, kind: ObjectiveKind::Defeat { model: 1001, count: 1 } },
+                Objective { id: 809, kind: ObjectiveKind::Talk(886) },
+            ]
+        );
+
+        // 199: one step (372), deliver 2 of item 884 to 887; 75 XP and 75 kamas.
+        let quest = table.get(199).expect("quest 199");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, step.next), (372, None, None));
+        assert_eq!(step.reward, Reward { xp: 75, kamas: 75, items: vec![] });
+        assert_eq!(
+            step.objectives,
+            vec![Objective { id: 810, kind: ObjectiveKind::Bring { npc: 887, model: 884, count: 2 } }]
+        );
+
         // 191: one step (363), defeat 1002 alone; 500 XP + item 8534.
         let quest = table.get(191).expect("quest 191");
         let step = &quest.steps[0];
         assert_eq!((step.id, step.question), (363, None));
         assert_eq!(step.reward, Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] });
         assert_eq!(step.objectives, vec![Objective { id: 786, kind: ObjectiveKind::Defeat { model: 1002, count: 1 } }]);
+
+        // 189: one step (361) with the objective 782 that only the script of NPC 879 completes; 20 XP.
+        let quest = table.get(189).expect("quest 189");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question), (361, None));
+        assert_eq!(step.reward, Reward { xp: 20, kamas: 0, items: vec![] });
+        assert_eq!(step.objectives, vec![Objective { id: 782, kind: ObjectiveKind::Later }]);
 
         // 200: one step (373) with the objective 811 that only the script of NPC 891 completes; 10 XP.
         let quest = table.get(200).expect("quest 200");

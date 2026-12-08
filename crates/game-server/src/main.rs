@@ -240,6 +240,7 @@ fn main() {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
         presence.guilds = loaded.guilds;
         presence.collectors = loaded.collectors;
+        presence.friends = loaded.friends;
         presence.houses = match game_server::houses::Houses::load(args.gather.as_deref()) {
             Ok(houses) => houses.with_rows(&loaded.house_rows),
             Err(e) => {

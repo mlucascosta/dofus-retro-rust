@@ -208,7 +208,7 @@ A luta de grupo do mapa 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972
 
 ## 20. Últimas missões da ilha
 
-- 189: NPC 879 (10354, casa 241): 3791 → 3328, 3792 → 3330 (aceita, `Im054;189`); o objetivo é ter um amigo na conta. O pedido de amizade a um personagem da mesma conta é recusado (`FAEf`) e o NPC responde 3795; **não fecha** no canteiro sem uma segunda conta.
+- 189: NPC 879 (10354, casa 241): 3791 → 3328, 3792 → 3330 (aceita, `Im054;189`); o objetivo é ter um amigo na conta. O pedido de amizade a um personagem da mesma conta é recusado (`FAEf`) e o NPC responde 3795; **não fecha** no canteiro sem uma segunda conta. No servidor em Rust (volta T112): uma etapa (361, objetivo 782 `Later`, 20 de XP, sem pergunta); a resposta 3330 começa a missão sem exigir amigo (como o script de referência) e o diálogo seguinte, com `friends:1` (regra `open:189+friends:1`), marca o objetivo e mostra 3793; sem amigo mostra 3795 e a missão fica aberta. Teste de socket com duas contas: `newborn_breed_8_plays_quest_189_with_a_friend_over_sockets`.
 - 191: NPC 880 (10303, casa 225): 3798 → 3335, 3801 → 3333; o próprio NPC começa a luta contra o 1002. Vencida; `Im056;191`. No catálogo do servidor (volta T062): uma etapa (363) com o objetivo 786, vencer um 1002 sozinho, 500 de XP e o item 8534; o nível mínimo do jogo não é verificado.
 - 193: NPC 884 (10332, casa 387): 3813 → 3349; o NPC começa a luta contra o 984. Vencida; ao falar de novo (3815), `Im056;193`.
 - 198: vazia no servidor (marcada como a fazer); fora.

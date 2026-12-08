@@ -26,6 +26,8 @@ pub enum State {
     Breed(u32),
     /// The bag holds at least one of this item model.
     Holds(u32),
+    /// The account of the character has at least this many friends (spec 23 §4).
+    Friends(u32),
 }
 
 /// What a rule does, in order.
@@ -152,6 +154,7 @@ fn parse_state(text: &str) -> Result<(State, bool), String> {
         ["step", q, n] => State::AtStep(number(q)?, number(n)?),
         ["breed", b] => State::Breed(number(b)?),
         ["item", m] => State::Holds(number(m)?),
+        ["friends", n] => State::Friends(number(n)?),
         _ => return Err(format!("unknown state {text}")),
     };
     Ok((state, not))
@@ -250,6 +253,18 @@ mod tests {
         assert!(scripts.pick(5, 9, |s| s == State::Todo(180, 754)).is_some());
         assert!(scripts.pick(5, 9, |s| matches!(s, State::AtStep(173, 346) | State::Breed(8))).is_some());
         assert!(scripts.pick(5, 9, |s| s == State::AtStep(173, 346)).is_none());
+    }
+
+    #[test]
+    fn the_friends_state_reads_and_joins_other_states() {
+        let scripts = Scripts::parse("9|open:189+friends:1|0|obj:189:782;ask:3793\n9|open:189|0|ask:3795\n").unwrap();
+        let both = |s: State| matches!(s, State::Open(189) | State::Friends(1));
+        assert_eq!(
+            scripts.pick(9, 0, both).unwrap().steps.last(),
+            Some(&Step::Ask { question: 3793, answers: vec![] })
+        );
+        let alone = |s: State| s == State::Open(189);
+        assert_eq!(scripts.pick(9, 0, alone).unwrap().steps, vec![Step::Ask { question: 3795, answers: vec![] }]);
     }
 
     #[test]

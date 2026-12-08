@@ -42,6 +42,7 @@ Chaves e valores do redb. Os valores são bytes no formato da seção 4.
 | `item` | ordem na lista (u64, de 0; guarda a ordem das bolsas) | dono, número do objeto, modelo, quantidade, posição (opcional), efeitos. O dono é o nome do personagem, ou `@<conta>` para o banco da conta |
 | `bank` | conta | kamas do banco (i64, sempre positivo; sem linha = zero) |
 | `zaaps` | número do personagem | lista de mapas dos zaaps conhecidos, na ordem em que foram aprendidos |
+| `friends` | conta | lista de contas amigas, na ordem em que entraram (spec 23 §4; sem linha = lista vazia) |
 
 O número do personagem segue o comportamento atual (a posição na lista): apagar um personagem renumera os seguintes, e a
 gravação do mesmo ato reescreve `character`, `jobs`, `zaaps` já renumerados. Os itens ficam sob o **nome**, que não muda.
