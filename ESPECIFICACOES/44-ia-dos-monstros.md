@@ -2476,7 +2476,7 @@ O sorteio é semeado.
 
 ## 88. Modelos que faltam e o que cada um pede (rodada l, volta 3, sem código)
 
-Portados: 1, 2, 3, 11, 23, 100, 102, 107 e o do clone. A leitura desta volta dos que sobram mostra, para cada grupo, o que
+Portados: 1, 2, 3, 10 (ver o item 3), 11, 23, 100, 102, 107 e o do clone. A leitura desta volta dos que sobram mostra, para cada grupo, o que
 falta antes de portar (nada foi inventado; nenhum código novo):
 
 1. **Modelos 18 (4 monstros) e 20 (4):** dependem das glifos do lutador (casa de glifo, tamanho e feitiço de cada uma, e o
@@ -2485,8 +2485,20 @@ falta antes de portar (nada foi inventado; nenhum código novo):
    espera por fase). Pedem a busca de casa em linha com o alvo (volta em frente) e a regra de mover-se para lançar com a
    distância mínima; usam também o invocador do lutador, que o dopeul normal não tem: o jogo lê um valor nulo em vários passos
    (Osamodas fase 0, Xelor fase 1), e o resultado aí não é regra. Pendente: decidir esse caso.
-3. **Modelos 10 (1 monstro), 17 (1) e 22 (1):** pedem peças próprias (as "mentes" de buff, invocação e ataque do 10; o salto
-   e o círculo em volta e as invocações longe do 17; a vulnerabilidade, o teletransporte e a invocação do 22).
+3. **Modelos 10 (1 monstro), 17 (1) e 22 (1):** o 10 está portado (abaixo); o 17 e o 22 ainda pedem peças próprias (o
+   salto e o círculo em volta e as invocações longe do 17; a vulnerabilidade, o teletransporte e a invocação do 22).
+   Nenhum dos três aparece nas casas de Incarnam nem nas quatro salas da masmorra (10360 a 10363).
+
+   **Regra do jogo, modelo 10 (Kralamour gigante, contagem 4 por turno, uma IA nova a cada turno, fase inicial 0).** Cada
+   passo roda a fase do estado e depois soma 1 à fase e tira 1 da contagem; a fase 0 e as acima de 4 não fazem nada. Nunca
+   anda e não repete o último lançamento. Fase 1 (precisa de PA): a lista de buff do modelo 1 (alta prioridade, senão
+   baixa); se agiu, volta à fase 0 com contagem 5. Fase 2 (precisa de PA): a invocação do modelo 2, mas sem os feitiços
+   1107, 1108, 1109 e 1110 cujo monstro (424, 1092, 1091 e 1090, nesta ordem) já está vivo na luta; se invocou, tira o
+   estado do primeiro desses monstros que está vivo (38 para o 1092, 37 para o 1091, 36 para o 1090, 35 para o 424, nesta
+   ordem de busca) e volta à fase 1 com contagem 4. Fase 3 (precisa de PA): o ataque sem andar do modelo 2 (primeiro
+   item); se agiu, volta à fase 2 com contagem 3. Fase 4 (precisa de PA): o buff da fase 1; se agiu, volta à fase 3 com
+   contagem 2. Nossa: o estado vale só no turno. A busca de monstro vivo lê o número do monstro gravado no lutador invocado. O monstro 422 (o único do modelo) não tem os feitiços 1107 a 1110 na ficha: na prática ele
+   só ataca e faz buff.
 4. **Modelo 15, 16, 30 e 52 (1 a 2 monstros cada):** estão nos dados, mas o jogo não os tem na seleção de modelos; recebem
    o modelo vazio (o monstro não faz nada), como os desconhecidos já recebem (§80).
 5. **Modelo 0 (84 monstros):** idem, sem modelo no jogo; fica com o modelo vazio.

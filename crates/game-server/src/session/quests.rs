@@ -3623,7 +3623,7 @@ mod tests {
         realm.quest_books.set(bow_id, 181, QuestProgress { step: 342, done: BTreeSet::from([744]), finished: true });
         assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0|||3666");
 
         // talking to 859 with the item in the bag takes it, completes the step, finishes the quest and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -3636,7 +3636,7 @@ mod tests {
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,1||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,1|||3666");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
     }
@@ -3718,7 +3718,7 @@ mod tests {
         // 181 is now finished, so 182 starts on its first step (the chain unlocks by play, not by a set)
         assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0|||3666");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -5811,7 +5811,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|344|746,0||");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|344|746,0|||3666");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Eden", 8529, 1, "");

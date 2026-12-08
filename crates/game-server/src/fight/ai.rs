@@ -660,12 +660,28 @@ impl Fight {
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) -> bool {
+        self.summon_step_except(grid, table, id, n, out, &[])
+    }
+
+    /// [`Fight::summon_step`] with the spells of `skip` taken off the summon list first (IA 10, spec 44 §88).
+    pub(super) fn summon_step_except(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+        skip: &[u32],
+    ) -> bool {
         let alive = self.fighters.iter().filter(|f| f.summoner == Some(id) && f.life > 0).count() as i64;
         if alive >= self.summon_limit(id) {
             return false;
         }
         for (spell, level, cell) in self.summon_items(grid, table, id, n) {
             let Some(l) = table.level(spell, level) else { continue };
+            if skip.contains(&spell) {
+                continue;
+            }
             let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
             // the failure (spec 43, volta 8): nothing is summoned and nothing recorded; the AP are spent
             if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
@@ -1419,6 +1435,7 @@ impl Fight {
             TONNEAU_IA => self.tonneau_turn(grid, table, id, n, out),
             HELPER_IA => self.helper_turn(grid, table, id, n, out),
             kraken::KRAKEN_IA => self.kraken_turn(grid, table, id, n, out),
+            kralamour::KRALAMOUR_IA => self.kralamour_turn(grid, table, id, n, out),
             glyphs::DISCIPLE_IA => self.disciple_turn(grid, table, id, n, out),
             glyphs::KASKARGO_IA => self.kaskargo_turn(grid, table, id, n, out),
             dopeuls::FIRST_DOPEUL_IA..=dopeuls::LAST_DOPEUL_IA => self.dopeul_turn(grid, table, id, n, out),
@@ -1836,3 +1853,6 @@ mod glyphs_tests;
 mod kraken;
 #[cfg(test)]
 mod kraken_tests;
+mod kralamour;
+#[cfg(test)]
+mod kralamour_tests;

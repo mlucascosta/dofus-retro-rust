@@ -781,7 +781,7 @@ pub fn incarnam() -> Vec<Quest> {
                 objectives: vec![Objective { id: 746, kind: ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 } }],
                 previous: None,
                 next: None,
-                question: None,
+                question: Some(3666),
                 reward: Reward { xp: 150, kamas: 0, items: vec![] },
             }],
         },
@@ -950,6 +950,37 @@ pub fn incarnam() -> Vec<Quest> {
                 question: Some(3815),
                 reward: Reward { xp: 55, kamas: 0, items: vec![RewardItem { model: 8545, quantity: 1 }] },
             }],
+        },
+        // 194: talk to 872 (step 366, objective 795, 15 XP and 10 kamas, question 3814), then deliver 1 of 8543 to 878 (step
+        // 367, objective 796, question 3817, no reward), as in the pack. The pack starts it by the dialog action `M194` (answer
+        // 3347, reached through question 3788, the other question of 3786 of NPC 878).
+        Quest {
+            id: 194,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![
+                Step {
+                    id: 366,
+                    objectives: vec![Objective { id: 795, kind: ObjectiveKind::Talk(872) }],
+                    previous: None,
+                    next: Some(367),
+                    question: Some(3814),
+                    reward: Reward { xp: 15, kamas: 10, items: vec![] },
+                },
+                Step {
+                    id: 367,
+                    objectives: vec![Objective {
+                        id: 796,
+                        kind: ObjectiveKind::Bring { npc: 878, model: 8543, count: 1 },
+                    }],
+                    previous: Some(366),
+                    next: None,
+                    question: Some(3817),
+                    reward: Reward::default(),
+                },
+            ],
         },
     ]
 }
@@ -1457,7 +1488,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 16);
+        assert_eq!(table.len(), 17);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1630,6 +1661,21 @@ mod tests {
             .iter()
             .any(|o| o.id == 793 && o.kind == ObjectiveKind::Defeat { model: 984, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.id == 794 && o.kind == ObjectiveKind::Talk(884)));
+
+        // 194: two steps, talk to 872 (366, 15 XP and 10 kamas) then deliver 1 of 8543 to 878 (367, no reward).
+        let quest = table.get(194).expect("quest 194");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 2);
+        let (first, second) = (&quest.steps[0], &quest.steps[1]);
+        assert_eq!((first.id, first.previous, first.next, first.question), (366, None, Some(367), Some(3814)));
+        assert_eq!(first.reward, Reward { xp: 15, kamas: 10, items: vec![] });
+        assert_eq!(first.objectives, vec![Objective { id: 795, kind: ObjectiveKind::Talk(872) }]);
+        assert_eq!((second.id, second.previous, second.next, second.question), (367, Some(366), None, Some(3817)));
+        assert_eq!(second.reward, Reward::default());
+        assert_eq!(
+            second.objectives,
+            vec![Objective { id: 796, kind: ObjectiveKind::Bring { npc: 878, model: 8543, count: 1 } }]
+        );
 
         // 191: one step (363), defeat 1002 alone; 500 XP + item 8534.
         let quest = table.get(191).expect("quest 191");
