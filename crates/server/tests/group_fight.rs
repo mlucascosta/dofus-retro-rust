@@ -304,3 +304,122 @@ fn a_join_after_the_start_of_the_fight_is_refused() {
     expect(&mut bravo, "GA;0", |m| matches!(m, S::ActionRefused));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_character_that_drops_in_the_fight_comes_back_to_it_in_its_place_and_finishes_it() {
+    let synth = synthetic::maps().remove(0);
+    let map = synth.plain.id;
+    let dir = setup("reconnect", map, synth.input);
+    let (login_address, group, grid, _store) = start(&dir, map, synth.input);
+
+    let (mut alfa, list) = open_game(&login_address, "alfa");
+    let bow = id_of(&list, "Bow");
+    enter(&mut alfa, bow);
+    let (mut bravo, list) = open_game(&login_address, "bravo");
+    let breeze = id_of(&list, "Breeze");
+    enter(&mut bravo, breeze);
+    let monsters = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
+    assert_eq!(monsters.len(), 2);
+
+    let (own_cell, own_life) = match expect(&mut bravo, "GTM", |m| matches!(m, S::FighterStates(_))) {
+        S::FighterStates(states) => states
+            .iter()
+            .find_map(|s| match s {
+                FighterTurnState::Alive { id, cell: Some(cell), life, .. } if *id == breeze.0 => {
+                    Some((i32::from(cell.0), *life))
+                }
+                _ => None,
+            })
+            .expect("Breeze's own state"),
+        other => unreachable!("{other:?}"),
+    };
+
+    // Breeze's line drops in the middle of the fight: Bow hears the warning and the fight goes on
+    drop(bravo);
+    expect(&mut alfa, "Im1182", |m| matches!(m, S::Info { code, .. } if code == "1182"));
+
+    // it logs in again with the same character: the map is ready, then the fight in progress, for it alone
+    let (mut bravo, list) = open_game(&login_address, "bravo");
+    assert_eq!(id_of(&list, "Breeze"), breeze);
+    bravo.send(&[C::SelectCharacter(breeze)]).unwrap();
+    bravo.wait_for("ASK/ASE", TIMEOUT, |m| matches!(m, S::SelectedCharacter(_) | S::SelectionRefused)).unwrap();
+    bravo.send(&[C::CreateGame(1)]).unwrap();
+    expect(&mut bravo, "GDM", |m| matches!(m, S::MapData { .. }));
+    bravo.send(&[C::RequestMapContent]).unwrap();
+    expect(&mut bravo, "GDK", |m| matches!(m, S::MapComplete));
+    match expect(&mut bravo, "GJK", |m| matches!(m, S::FightJoined(_))) {
+        S::FightJoined(join) => assert_eq!(join.state, 3, "a fight in progress"),
+        other => unreachable!("{other:?}"),
+    }
+    match expect(&mut bravo, "Gt", |m| matches!(m, S::FightTeamMember { .. })) {
+        S::FightTeamMember { id, leader, .. } => assert_eq!((id, leader), (breeze.0, bow.0), "Breeze is in Bow's team"),
+        other => unreachable!("{other:?}"),
+    }
+    expect(&mut bravo, "Stats", |m| matches!(m, S::Stats(_)));
+    let lines = match expect(&mut bravo, "GM of the fight", |m| matches!(m, S::MapActors(_))) {
+        S::MapActors(lines) => lines,
+        other => unreachable!("{other:?}"),
+    };
+    let own = lines
+        .iter()
+        .find_map(|l| match l {
+            retro_protocol::map::ActorChange::Enter(actor) if actor.name() == "Breeze" => Some(actor),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Breeze is in the fighters of the fight: {lines:?}"));
+    assert_eq!(lines.len(), 4, "two characters and two monsters: {lines:?}");
+    assert_eq!(own.cell().map(|c| i32::from(c.0)), Some(own_cell), "Breeze is back in its cell: {own:?}");
+    assert!(own_life > 0 && own.fields.iter().any(|f| f == &own_life.to_string()), "same life: {own:?}");
+    expect(&mut bravo, "GS", |m| matches!(m, S::FightStarted));
+    expect(&mut bravo, "GTL", |m| matches!(m, S::TurnOrder(_)));
+    expect(&mut alfa, "Im1184", |m| matches!(m, S::Info { code, .. } if code == "1184"));
+
+    // the fight finishes with both: each casts on a monster and passes on its turn
+    let mut hit: Vec<i32> = Vec::new();
+    let mut ended = (false, false);
+    // Bow's first turn began while the test was still waiting for the warnings: it is among the messages seen
+    let mut bow_turn_seen = alfa.seen.iter().any(|m| matches!(m, S::TurnStarted { id, .. } if *id == bow.0));
+    'fight: for _ in 0..ROUNDS {
+        for (me, hero) in [(0u8, bow), (1, breeze)] {
+            let game = if me == 0 { &mut alfa } else { &mut bravo };
+            let turn = if me == 0 && std::mem::take(&mut bow_turn_seen) {
+                S::TurnStarted { id: bow.0, time_ms: 0 }
+            } else {
+                game.wait_for("TUR or GE", TIMEOUT, |m| {
+                    matches!(m, S::FightEnded { .. }) || matches!(m, S::TurnStarted { id, .. } if *id == hero.0)
+                })
+                .unwrap()
+            };
+            if matches!(turn, S::FightEnded { .. }) {
+                if me == 0 {
+                    ended.0 = true
+                } else {
+                    ended.1 = true
+                }
+                break 'fight;
+            }
+            let target = monsters.iter().copied().find(|c| !hit.contains(c)).unwrap_or(monsters[0]);
+            game.seen.clear();
+            game.send(&[C::CastSpell { spell: SPELL, cell: CellId(target as u16) }, C::PassTurn]).unwrap();
+            let after = game
+                .wait_for("GE or the end of the turn", TIMEOUT, |m| {
+                    matches!(m, S::FightEnded { .. }) || matches!(m, S::TurnFinished(id) if *id == hero.0)
+                })
+                .unwrap();
+            if !game.seen.iter().any(|m| matches!(m, S::ActionRefused)) {
+                hit.push(target);
+            }
+            if matches!(after, S::FightEnded { .. }) {
+                if me == 0 {
+                    ended.0 = true
+                } else {
+                    ended.1 = true
+                }
+                break 'fight;
+            }
+        }
+    }
+    assert!(ended.0 || ended.1, "the group is beaten within the rounds");
+    assert!(monsters.iter().all(|c| hit.contains(c)), "every monster was hit: {hit:?} of {monsters:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

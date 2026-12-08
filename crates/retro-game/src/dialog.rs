@@ -202,6 +202,8 @@ pub struct Gathering {
     pub cell: u16,
     pub action: u32,
     pub until_ms: u64,
+    /// How long the skill takes in all (what the server said when it started).
+    pub duration_ms: u64,
 }
 
 /// An open workbench: the skill in use, how many ingredients fit, what was put, the last item made and the result

@@ -130,7 +130,7 @@ ligados) manda o GIE depois do `GA` do próprio buff, como o jogo.
 1. Corpos que dependem dos argumentos do feitiço (79, 91 a 165, 108, 606 a 611, 788, 950): não portados; o nosso
    `Effect` não guarda a lista de argumentos. Ficam sem GIE até termos o dado.
 2. Efeito 788 com argumento 125 (pacote à parte `GIE108`): não portado.
-3. Ramo de reconexão (efeitos 149 e 150, `GA` ao jogador que volta): não portado.
+3. Ramo de reconexão (efeitos 149 e 150, `GA` ao jogador que volta): portado, ver §8 de 41.
 4. Caminho de reinício (750 ms depois, com `turn - 1`): não portado; usa a variável de fora do método, provavelmente um
    erro do jogo. Não copiamos.
 5. Lutador preso (armadilha) no desconto da função de buff: não temos o estado; o cálculo assume que não está preso.

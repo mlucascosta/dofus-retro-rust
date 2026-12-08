@@ -87,6 +87,9 @@ pub enum FightAction {
     /// minus one), or taken off with 0 turns. The actor is the caster of a put, the fighter itself when it shows up,
     /// and the caster of the buff when the buff ends (spec 43 R11).
     Invisibility { actor: i64, target: i64, turns: i64 },
+    /// `GA;149;<caster>;<target>,<figure>,<value>,<turns>`: the look-change buff (149) of the target, sent again to a
+    /// character that comes back into the fight (spec 41 §8 item 9).
+    Morph { caster: i64, target: i64, figure: i32, value: i64, turns: i64 },
 }
 
 impl FightAction {
@@ -130,6 +133,13 @@ impl FightAction {
                 amount: parts.get(1)?.trim_start_matches('+').parse().ok()?,
             }),
             132 => Some(FightAction::Unbewitch { caster: source, target: parts.first()?.parse().ok()? }),
+            149 => Some(FightAction::Morph {
+                caster: source,
+                target: parts.first()?.parse().ok()?,
+                figure: parts.get(1)?.parse().ok()?,
+                value: parts.get(2)?.parse().ok()?,
+                turns: parts.get(3)?.parse().ok()?,
+            }),
             150 => Some(FightAction::Invisibility {
                 actor: source,
                 target: parts.first()?.parse().ok()?,
@@ -202,6 +212,9 @@ impl FightAction {
             }
             FightAction::State { caster, target, state, on } => {
                 (950, vec![caster.to_string(), format!("{target},{state},{}", u8::from(*on))])
+            }
+            FightAction::Morph { caster, target, figure, value, turns } => {
+                (149, vec![caster.to_string(), format!("{target},{figure},{value},{turns}")])
             }
             FightAction::Invisibility { actor, target, turns } => {
                 (150, vec![actor.to_string(), format!("{target},{turns}")])
@@ -601,6 +614,14 @@ mod tests {
         let shown = FightAction::Invisibility { actor: 7, target: 7, turns: 0 };
         let (kind, fields) = shown.write();
         assert_eq!(FightAction::read(kind, &fields), Some(shown));
+    }
+
+    #[test]
+    fn the_look_change_action_is_written_and_read_back() {
+        let morph = FightAction::Morph { caster: 3, target: 5, figure: 40, value: 7, turns: 2 };
+        let (kind, fields) = morph.write();
+        assert_eq!((kind, fields.clone()), (149, vec!["3".to_string(), "5,40,7,2".to_string()]));
+        assert_eq!(FightAction::read(kind, &fields), Some(morph));
     }
 
     #[test]

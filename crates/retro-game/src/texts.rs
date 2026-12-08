@@ -872,6 +872,15 @@ pub fn skill_started(object: &str, duration_ms: u64) -> String {
     }
 }
 
+pub const GATHER_READY: &str = "Pronto para uso";
+pub const GATHER_IN_USE: &str = "Em uso";
+pub const GATHER_SPENT: &str = "Esgotado, aguarde";
+
+/// A line of the menu of an object: the skill, the job it belongs to and the level the character has in it.
+pub fn gather_skill_row(skill: &str, job: &str, level: u32) -> String {
+    format!("{skill} ({job}, nível {level})")
+}
+
 /// What a skill gave when it ended.
 pub fn quantity_gained(quantity: u32) -> String {
     format!("Você obteve +{quantity}.")
@@ -893,6 +902,16 @@ pub const IN_THE_BAG: &str = "--- Na bolsa ---";
 /// The heading of the workbench: the skill and how many ingredients are in.
 pub fn craft_heading(skill: &str, used: usize, slots: u32) -> String {
     format!("{skill}: {used} de {slots} ingredientes")
+}
+
+/// One ingredient of a recipe: the quantity and the name.
+pub fn craft_ingredient(name: &str, quantity: u32) -> String {
+    format!("{quantity} {name}")
+}
+
+/// A recipe of the workbench: what it makes and what it asks for.
+pub fn craft_recipe_line(item: &str, ingredients: &str) -> String {
+    format!("{item}: {ingredients}")
 }
 
 /// What the ingredients on the workbench make, by the recipes of the lang.

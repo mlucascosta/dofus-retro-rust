@@ -33,6 +33,20 @@ impl Fight {
                     if let Some(e) = line {
                         out.extend(gie_side_packet(b, f.id, b.spell, e).map(ServerMessage::FightBuff));
                     }
+                    let reconnect = match b.effect {
+                        149 => Some(FightAction::Morph {
+                            caster: b.caster,
+                            target: f.id,
+                            figure: self.default_figure(f.id),
+                            value: b.value,
+                            turns: i64::from(b.turns),
+                        }),
+                        150 => {
+                            Some(FightAction::Invisibility { actor: b.caster, target: f.id, turns: i64::from(b.turns) })
+                        }
+                        _ => None,
+                    };
+                    out.extend(reconnect.map(|a| game(None, a)));
                     out.push(ServerMessage::FightBuff(BuffPacket {
                         effect: b.effect as i32,
                         target: f.id,
@@ -46,6 +60,32 @@ impl Fight {
         out
     }
 
+    /// The figure a fighter has without any look-change buff: a character's, or the monster's.
+    pub(super) fn default_figure(&self, id: i64) -> i32 {
+        self.hero_lines
+            .get(&id)
+            .map(|h| h.figure)
+            .or_else(|| self.monster_looks.get(&id).map(|l| l.figure as i32))
+            .unwrap_or(0)
+    }
+
+    /// `Gt<leader>|+<id>;<name>;<level>`: the character `hero` in the team of its leader, the first character of the
+    /// fight (spec 41 §8 item 3). None when the fight has no line for it.
+    fn team_packet(&self, hero: i64) -> Option<ServerMessage> {
+        let line = self.hero_lines.get(&hero)?;
+        let leader = *self.heroes.first()?;
+        Some(ServerMessage::FightTeamMember { leader, id: hero, name: line.name.clone(), level: line.level })
+    }
+
+    /// The two porting states (carried 8, carrier 3) taken off the character during the placement, sent to every
+    /// fighter when it comes back (spec 41 §8 item 3): `GA;950;<id>;<id>,<state>,0`.
+    pub fn placement_states(&self, hero: i64) -> Vec<ServerMessage> {
+        [8, 3]
+            .into_iter()
+            .map(|state| game(None, FightAction::State { caster: hero, target: hero, state, on: false }))
+            .collect()
+    }
+
     /// The packets of a character that comes back into this fight (spec 41 §8), after its map and before its sheet is
     /// placed by the caller. In the placement: the join, the fighters and the places. In a fight in progress: the join
     /// (state 3), the fighters, the start, the order of the turns, the turn of the fighter who plays, the states and the
@@ -56,22 +96,23 @@ impl Fight {
             self.away_since = None;
         }
         if !self.started {
-            return vec![self.join(), self.gm_packet(), self.places()];
+            let mut out = vec![self.join()];
+            out.extend(self.team_packet(hero));
+            out.extend([self.gm_packet(), self.places()]);
+            out.extend(self.placement_states(hero));
+            return out;
         }
         const ACTIVE: i32 = 3;
-        let mut out = vec![
-            ServerMessage::FightJoined(FightJoin {
-                state: ACTIVE,
-                cancel_button: false,
-                duel: false,
-                spectator: false,
-                time_ms: 0,
-                kind: self.kind(),
-            }),
-            self.gm_packet(),
-            ServerMessage::FightStarted,
-            ServerMessage::TurnOrder(self.order.clone()),
-        ];
+        let mut out = vec![ServerMessage::FightJoined(FightJoin {
+            state: ACTIVE,
+            cancel_button: false,
+            duel: false,
+            spectator: false,
+            time_ms: 0,
+            kind: self.kind(),
+        })];
+        out.extend(self.team_packet(hero));
+        out.extend([self.gm_packet(), ServerMessage::FightStarted, ServerMessage::TurnOrder(self.order.clone())]);
         if let Some(&id) = self.order.get(self.current) {
             out.push(ServerMessage::TurnStarted { id, time_ms: self.turn_time_left(now_ms) });
         }

@@ -4467,3 +4467,336 @@ fn graphical_client_models_follow_a_real_session_over_sockets() {
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The graphical client gathers on an object against the real servers, headless (C20c, quest 184 style): a tree on the
+/// birth map, the lumberjack job known before the character exists. The models show the menu of the tree (skill, job,
+/// level), the walk and the request of the chosen skill, the skill waiting, the reward in the bag, the job experience
+/// and the spent tree.
+#[test]
+fn graphical_client_gathers_on_an_object_over_sockets() {
+    use retro_data::destination::PlainMap;
+    use retro_data::map::Cell;
+    use retro_game::gather_panel::{GatherPanel, ObjectStatus};
+    use retro_game::state::Output;
+    use retro_protocol::map::object_state;
+
+    let dir = std::env::temp_dir().join(format!("server-gathering-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let date = seed_pack(&pack, &[BIRTH.0]);
+
+    // a tree (graphic 10 of the lang, interactive) a few steps from the birth cell, on a free cell
+    let file = pack.join("mapas").join(format!("{}_{date}.txt", BIRTH.0));
+    let mut plain = PlainMap::read(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let tree = (0..plain.cells.len() as i32)
+        .filter(|c| (3..=5).contains(&grid.distance(BIRTH.1, *c)) && grid.walkable(*c, false))
+        .filter(|c| REAL_EXITS.iter().all(|e| e.1 != *c && e.3 != *c))
+        .find(|c| plain.cells[*c as usize].fields().object2 == 0)
+        .expect("a free cell near the start");
+    let mut fields = plain.cells[tree as usize].fields();
+    (fields.object2, fields.interactive, fields.movement) = (10, true, 0);
+    plain.cells[tree as usize] = Cell::build(&fields);
+    std::fs::write(&file, plain.write()).unwrap();
+
+    let mut clock = None;
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, BTreeMap::new(), |game| {
+        clock = Some(game.clock.clone());
+        game.items = game_server::items::ItemTable::parse("289:34:1:2:0::\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
+        // skill 6 of job 2 on object 1 (graphic 10) gives 289; the first character of the store knows the job
+        game.gather = game_server::jobs::GatherTable::parse(
+            "6:2:1:0:289:10:6000:10000\n",
+            "2:none\n",
+            "10:1:633:1000\n",
+            "1:0\n2:100\n3:300\n4:600\n5:1000\n6:1500\n7:2000\n8:2500\n9:3000\n10:3500\n11:4000\n",
+        )
+        .unwrap();
+        game.gathering.lock().unwrap().jobs.learn(1, 2, 10, 0);
+    });
+    let clock = clock.expect("the clock handle");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    TAP.with(|t| *t.borrow_mut() = Some(tx));
+    let rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let mut ui = Ui {
+        state: retro_game::state::GameState::new(7),
+        rec,
+        rx,
+        map_number: None,
+        placement_checks: 0,
+        turn_checks: 0,
+    };
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((id.0, map, from), (1, BIRTH.0, Some(BIRTH.1)), "the first character is the one that knows the job");
+    ui.pump();
+
+    // the jobs (JS, JX) reach the state and the menu of the tree lists the skill with its job and level
+    let menu = |ui: &Ui| GatherPanel::build(&ui.state, tree, &ui.rec.lang);
+    assert_eq!(ui.state.jobs[&2].level, 10, "the job came with the entry");
+    let panel = menu(&ui).expect("the tree offers a skill of my job");
+    assert_eq!((panel.object.as_str(), panel.status, panel.waiting), ("Árvore de Blocos", ObjectStatus::Ready, None));
+    assert_eq!(panel.skills.len(), 1);
+    let row = &panel.skills[0];
+    assert_eq!((row.skill, row.job, row.job_level), (6, 2, 10));
+    assert_eq!(row.text(), "Cortar bloco (Lenhador de Blocos, nível 10)");
+    let xp_before = row.job_experience.1;
+
+    // choosing the skill walks next to the tree; the request waits for the end of the walk
+    let sent = panel.choose(&mut ui.state, 0);
+    let [Output::Send(walk_message @ C::RequestMove(_))] = &sent[..] else { panic!("a walk first: {sent:?}") };
+    assert_eq!(ui.state.pending_skill, Some((tree as u16, 6)));
+    assert!(panel.choose(&mut ui.state, 1).is_empty(), "no such row");
+    game.send(std::slice::from_ref(walk_message)).unwrap();
+    let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
+    let S::Movement { action, .. } = moved else { unreachable!() };
+    ui.pump();
+    let later = ui.state.now_ms + 120_000;
+    let ended: Vec<Output> =
+        ui.state.advance(&mut ui.rec, later).into_iter().filter(|o| matches!(o, Output::Send(_))).collect();
+    assert_eq!(
+        ended,
+        vec![
+            Output::Send(C::ActionFinished(action)),
+            Output::Send(C::UseSkill { cell: retro_protocol::ids::CellId(tree as u16), skill: 6 })
+        ],
+        "the walk ends, then the skill is asked for"
+    );
+    assert!(ui.state.pending_skill.is_none());
+    assert_eq!(grid.distance(ui.state.own_actor().expect("me").cell, tree), 1, "I stand next to the tree");
+    for out in ended {
+        let Output::Send(m) = out else { continue };
+        game.send(&[m]).unwrap();
+    }
+
+    // GA501: the object is locked and the skill is waiting its time
+    let started = game.wait_for("GA501", TIMEOUT, |m| matches!(m, S::GameAction { kind: 501, .. })).unwrap();
+    let S::GameAction { fields, .. } = started else { unreachable!() };
+    let duration: u64 = fields[1].split(',').nth(1).unwrap().parse().unwrap();
+    ui.pump();
+    let panel = menu(&ui).expect("the menu while in use");
+    assert_eq!(panel.status, ObjectStatus::InUse);
+    assert_eq!(ui.state.objects[&(tree as u16)].state, object_state::LOCKED);
+    let waiting = panel.waiting.expect("the skill is waiting");
+    assert_eq!(waiting.total_ms, duration);
+    assert!(waiting.remaining_ms <= duration && waiting.fraction() < 1.0, "{waiting:?}");
+    assert!(ui.state.infos.iter().any(|i| i.starts_with("Árvore de Blocos: usando")), "{:?}", ui.state.infos);
+    assert!(panel.choose(&mut ui.state, 0).is_empty(), "nothing to choose while the skill runs");
+    assert!(ui.state.click_cell(BIRTH.1).is_empty(), "the character does not walk while the skill runs");
+
+    // the time passes on the server: the reward, the experience, then the stump
+    clock.advance(duration + 1_000);
+    game.wait_for("JX", TIMEOUT, |m| matches!(m, S::JobProgress(_))).unwrap();
+    game.wait_for(
+        "GDF",
+        TIMEOUT,
+        |m| matches!(m, S::MapObjects(v) if v.iter().any(|o| o.state == object_state::NOT_READY)),
+    )
+    .unwrap();
+    ui.pump();
+    let gained: u32 = ui.state.items.values().filter(|i| i.model == 289).map(|i| i.quantity).sum();
+    assert!(gained >= 1, "the harvest is in the bag: {:?}", ui.state.items);
+    assert!(ui.state.infos.iter().any(|i| i == &format!("Você obteve +{gained}.")), "{:?}", ui.state.infos);
+    assert!(ui.state.jobs[&2].experience.1 > xp_before, "the job got experience: {:?}", ui.state.jobs[&2]);
+    let panel = menu(&ui).expect("the menu of the stump");
+    assert_eq!(panel.status, ObjectStatus::Spent);
+    assert_eq!(panel.skills[0].job_experience.1, ui.state.jobs[&2].experience.1);
+    assert!(panel.choose(&mut ui.state, 0).is_empty(), "a spent object is not asked again");
+
+    // the client finishes the action when its own time is over
+    let end = ui.state.now_ms + duration + 1_000;
+    let outs = ui.state.advance(&mut ui.rec, end);
+    assert!(
+        outs.contains(&Output::Send(C::ActionFinished(0)))
+            || outs.iter().any(|o| matches!(o, Output::Send(C::ActionFinished(_))))
+    );
+    assert!(ui.state.gathering.is_none());
+    assert!(menu(&ui).expect("the menu").waiting.is_none());
+
+    TAP.with(|t| *t.borrow_mut() = None);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The graphical client crafts at a workbench against the real servers, headless (C20d): the lumberjack saw (skill 101)
+/// on a bench cell of the birth map, a real recipe of the lang (item 459 from 20 of the item 303), a character that
+/// knows the job at level 10. The pack lang is the real one, copied to a temporary folder (the real pack is only read).
+/// The models show the menu of the bench, the places and the recipes, the ingredients put, the matching recipe, the
+/// request, the result, the bag and the experience.
+#[test]
+fn graphical_client_crafts_at_a_workbench_over_sockets() {
+    use retro_data::destination::PlainMap;
+    use retro_data::map::Cell;
+    use retro_game::craft_panel::CraftPanel;
+    use retro_game::gather_panel::GatherPanel;
+    use retro_game::state::Output;
+    use retro_protocol::inventory::CraftResult;
+
+    let Some(real) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let dir = std::env::temp_dir().join(format!("server-crafting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let date = seed_pack(&pack, &[BIRTH.0]);
+    for name in ["skills", "crafts", "interactiveobjects", "jobs", "items"] {
+        let file = format!("{name}_pt.json");
+        std::fs::copy(Path::new(&real).join("idioma").join(&file), pack.join("idioma").join(&file)).unwrap();
+    }
+
+    // the saw (graphic 7003 of the lang) a few steps from the birth cell, on a free cell
+    let file = pack.join("mapas").join(format!("{}_{date}.txt", BIRTH.0));
+    let mut plain = PlainMap::read(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let bench = (0..plain.cells.len() as i32)
+        .filter(|c| (3..=5).contains(&grid.distance(BIRTH.1, *c)) && grid.walkable(*c, false))
+        .filter(|c| REAL_EXITS.iter().all(|e| e.1 != *c && e.3 != *c))
+        .find(|c| plain.cells[*c as usize].fields().object2 == 0)
+        .expect("a free cell near the start");
+    let mut fields = plain.cells[bench as usize].fields();
+    (fields.object2, fields.interactive, fields.movement) = (7003, true, 0);
+    plain.cells[bench as usize] = Cell::build(&fields);
+    std::fs::write(&file, plain.write()).unwrap();
+
+    let mut clock = None;
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, BTreeMap::new(), |game| {
+        clock = Some(game.clock.clone());
+        game.items = game_server::items::ItemTable::parse("303:34:1:2:0::\n459:34:1:2:0::\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
+        game.gather = game_server::jobs::GatherTable::parse(
+            "",
+            "2:none\n",
+            "",
+            "1:0\n2:100\n3:300\n4:600\n5:1000\n6:1500\n7:2000\n8:2500\n9:3000\n10:3500\n11:4000\n",
+        )
+        .unwrap();
+        game.recipes = game_server::crafting::Recipes::parse("2:101:459:303*20\n").unwrap();
+        game.gathering.lock().unwrap().jobs.learn(1, 2, 10, 0);
+        game.inventories.lock().unwrap().give(NAME, 303, 25, "");
+    });
+    let clock = clock.expect("the clock handle");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    TAP.with(|t| *t.borrow_mut() = Some(tx));
+    let rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let mut ui = Ui {
+        state: retro_game::state::GameState::new(7),
+        rec,
+        rx,
+        map_number: None,
+        placement_checks: 0,
+        turn_checks: 0,
+    };
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, _, _) = create_and_enter(&mut game);
+    assert_eq!(id.0, 1, "the first character is the one that knows the job");
+    ui.pump();
+    let owned =
+        |ui: &Ui, model: u32| -> u32 { ui.state.items.values().filter(|i| i.model == model).map(|i| i.quantity).sum() };
+    assert_eq!(owned(&ui, 303), 25);
+    assert!(CraftPanel::build(&ui.state, &ui.rec.lang).is_none(), "no bench is open");
+
+    // the menu of the saw offers the skill of the job; choosing it walks and then asks for it
+    let menu = GatherPanel::build(&ui.state, bench, &ui.rec.lang).expect("the saw offers a skill of my job");
+    assert_eq!((menu.object.as_str(), menu.skills[0].skill, menu.skills[0].job_level), ("Serra", 101, 10));
+    let xp_before = menu.skills[0].job_experience.1;
+    let sent = menu.choose(&mut ui.state, 0);
+    let [Output::Send(walk_message @ C::RequestMove(_))] = &sent[..] else { panic!("a walk first: {sent:?}") };
+    game.send(std::slice::from_ref(walk_message)).unwrap();
+    let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
+    let S::Movement { action, .. } = moved else { unreachable!() };
+    ui.pump();
+    let later = ui.state.now_ms + 120_000;
+    let ended: Vec<Output> =
+        ui.state.advance(&mut ui.rec, later).into_iter().filter(|o| matches!(o, Output::Send(_))).collect();
+    assert_eq!(
+        ended,
+        vec![
+            Output::Send(C::ActionFinished(action)),
+            Output::Send(C::UseSkill { cell: retro_protocol::ids::CellId(bench as u16), skill: 101 })
+        ],
+        "the walk ends, then the skill is asked for"
+    );
+    for out in &ended {
+        if let Output::Send(m) = out {
+            game.send(std::slice::from_ref(m)).unwrap();
+        }
+    }
+
+    // ECK3: the bench opens with the places of level 10 and the recipes of the saw that fit them
+    game.wait_for("ECK", TIMEOUT, |m| matches!(m, S::CraftStarted { .. })).unwrap();
+    ui.pump();
+    let panel = CraftPanel::build(&ui.state, &ui.rec.lang).expect("the bench is open");
+    assert_eq!(
+        (panel.skill, panel.skill_name.as_str(), panel.job, panel.job_level, panel.places),
+        (101, "Serra", 2, 10, 4)
+    );
+    assert!(panel.slots.is_empty() && panel.matching.is_none() && panel.last.is_none());
+    assert!(panel.make().is_none(), "nothing to craft with an empty bench");
+    let row = panel.recipes.iter().position(|r| r.item == 459).expect("the recipe of item 459");
+    let recipe = &panel.recipes[row];
+    assert_eq!(recipe.name, "Tábua de Freixo");
+    assert_eq!(recipe.ingredients.len(), 1);
+    assert_eq!((recipe.ingredients[0].model, recipe.ingredients[0].needed, recipe.ingredients[0].owned), (303, 20, 25));
+    assert!(recipe.affordable());
+    assert_eq!(recipe.text(), "Tábua de Freixo: 20 Madeira de Freixo");
+    assert!(panel.recipes.iter().all(|r| r.ingredients.len() <= 4), "only recipes that fit the places");
+
+    // choosing the recipe puts the ingredients from the bag; the server confirms them one by one
+    let puts = panel.choose(&ui.state, row);
+    assert_eq!(puts.len(), 1, "one stack");
+    let Output::Send(C::TradeItem { add: true, quantity: 20, .. }) = &puts[0] else { panic!("{puts:?}") };
+    assert!(panel.choose(&ui.state, 9999).is_empty(), "no such row");
+    for out in &puts {
+        if let Output::Send(m) = out {
+            game.send(std::slice::from_ref(m)).unwrap();
+        }
+    }
+    game.wait_for("EMKO", TIMEOUT, |m| matches!(m, S::TradeItem { mine: true, .. })).unwrap();
+    ui.pump();
+    let panel = CraftPanel::build(&ui.state, &ui.rec.lang).unwrap();
+    assert_eq!(panel.slots.len(), 1);
+    assert_eq!(
+        (panel.slots[0].model, panel.slots[0].quantity, panel.slots[0].name.as_str()),
+        (303, 20, "Madeira de Freixo")
+    );
+    assert_eq!(panel.matching, Some(459), "these ingredients are the recipe");
+    assert_eq!(owned(&ui, 303), 25, "nothing leaves the bag before the craft");
+
+    // EK: the server waits half a second of its clock, then crafts: the result, the item, the bag, the experience
+    game.send(&[match panel.make() {
+        Some(Output::Send(m)) => m,
+        other => panic!("the request: {other:?}"),
+    }])
+    .unwrap();
+    clock.advance(1_000);
+    game.wait_for("Ec", TIMEOUT, |m| matches!(m, S::CraftResult(_))).unwrap();
+    game.wait_for("JX", TIMEOUT, |m| matches!(m, S::JobProgress(_))).unwrap();
+    ui.pump();
+    let panel = CraftPanel::build(&ui.state, &ui.rec.lang).unwrap();
+    assert_eq!((panel.last, panel.made), (Some(CraftResult::Made(459)), Some(459)));
+    assert_eq!(panel.result_text(&ui.rec.lang).as_deref(), Some("Criado: Tábua de Freixo"));
+    assert!(panel.slots.is_empty() && panel.matching.is_none(), "the bench is empty after a try");
+    assert_eq!((owned(&ui, 303), owned(&ui, 459)), (5, 1), "the ingredients left, the board arrived");
+    assert!(ui.state.infos.iter().any(|i| i == "Criação concluída."), "{:?}", ui.state.infos);
+    assert!(ui.state.jobs[&2].experience.1 > xp_before, "the job got experience: {:?}", ui.state.jobs[&2]);
+    assert!(panel.recipes.iter().find(|r| r.item == 459).is_some_and(|r| !r.affordable()), "5 of 20 left");
+    assert!(panel.choose(&ui.state, row).is_empty(), "the bag lacks the ingredients now");
+
+    // EV: leaving closes the bench
+    game.send(&[C::ExchangeLeave]).unwrap();
+    game.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    ui.pump();
+    assert!(CraftPanel::build(&ui.state, &ui.rec.lang).is_none());
+
+    TAP.with(|t| *t.borrow_mut() = None);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}

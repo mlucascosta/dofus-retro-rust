@@ -171,6 +171,14 @@ pub enum ServerMessage {
     // ----- fight (C19, `15-luta.md`) -----
     /// `GJK...`: the character joined a fight (placement phase).
     FightJoined(FightJoin),
+    /// `Gt<leader>|+<id>;<name>;<level>`: a fighter is in the team of the leader (sent again to a character that comes
+    /// back into the fight).
+    FightTeamMember {
+        leader: i64,
+        id: i64,
+        name: String,
+        level: i32,
+    },
     /// `GP...`: placement cells of the two teams and my team.
     FightPlaces(FightPlaces),
     /// `GIC|<id>;<cell>;1|...`: fighters moved in placement.
@@ -938,6 +946,19 @@ impl ServerMessage {
             read_action(t, r)?
         } else if let Some(r) = t.strip_prefix("GJK") {
             M::FightJoined(fight::read_join(t, r)?)
+        } else if let Some(r) = t.strip_prefix("Gt") {
+            let (leader, member) =
+                r.split_once("|+").ok_or_else(|| ProtocolError::malformed(t, "Gt without a member"))?;
+            let c: Vec<&str> = member.split(';').collect();
+            if c.len() < 3 {
+                return Err(ProtocolError::malformed(t, "Gt needs id, name and level"));
+            }
+            M::FightTeamMember {
+                leader: num(t, leader, "leader")?,
+                id: num(t, c[0], "fighter")?,
+                name: c[1].to_owned(),
+                level: num(t, c[2], "level")?,
+            }
         } else if let Some(r) = t.strip_prefix("GP") {
             M::FightPlaces(fight::read_places(t, r)?)
         } else if let Some(r) = t.strip_prefix("GIC") {
@@ -1247,6 +1268,7 @@ impl ServerMessage {
             M::TurnOrder(v) => v.iter().fold(String::from("GTL"), |s, i| s + "|" + &i.to_string()),
             M::TurnStarted { id, time_ms } => format!("GTS{id}|{time_ms}"),
             M::TurnFinished(id) => format!("GTF{id}"),
+            M::FightTeamMember { leader, id, name, level } => format!("Gt{leader}|+{id};{name};{level}"),
             M::TurnReady(id) => format!("GTR{id}"),
             M::FighterStates(v) => fight::write_turn_states(v),
             M::ActionStarted(id) => format!("GAS{id}"),

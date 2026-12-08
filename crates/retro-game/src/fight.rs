@@ -265,6 +265,7 @@ impl FightState {
                     | FightAction::Buff { .. }
                     | FightAction::State { .. }
                     | FightAction::Invisibility { .. }
+                    | FightAction::Morph { .. }
                     | FightAction::Armour { .. }
                     | FightAction::Unbewitch { .. },
                 ) => {}

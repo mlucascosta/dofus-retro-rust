@@ -43,6 +43,10 @@ fn turn_messages() {
     assert_eq!(S::read("GTS5|29000|3").unwrap(), S::TurnStarted { id: 5, time_ms: 29000 });
     assert_eq!(round_trip("GTF5"), S::TurnFinished(5));
     assert_eq!(round_trip("GTR-2"), S::TurnReady(-2));
+    assert_eq!(
+        round_trip("Gt5|+7;Breeze;12"),
+        S::FightTeamMember { leader: 5, id: 7, name: "Breeze".to_owned(), level: 12 }
+    );
     let S::FighterStates(v) = round_trip("GTM|5;0;55;6;3;214;;55|-2;1|-3;0;10;4;2;-1;;12") else { panic!() };
     assert_eq!(v[0], FighterTurnState::Alive { id: 5, life: 55, ap: 6, mp: 3, cell: Some(CellId(214)), max_life: 55 });
     assert_eq!(v[1], FighterTurnState::Dead(-2));

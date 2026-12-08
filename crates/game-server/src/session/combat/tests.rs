@@ -315,7 +315,7 @@ fn a_character_that_loses_its_connection_stays_in_the_fight_and_comes_back_into_
     realm.presence.open(3, tx3);
     let mut s3 = log_in_as(&mut realm, 3, 2);
     let back = realm.handle(&mut s3, "GI").messages;
-    let [ServerMessage::MapComplete, ServerMessage::FightJoined(join), ServerMessage::Stats(_), ServerMessage::MapActors(gm), ServerMessage::FightStarted, ServerMessage::TurnOrder(order), ServerMessage::TurnStarted { id: 1, .. }, ..] =
+    let [ServerMessage::MapComplete, ServerMessage::FightJoined(join), ServerMessage::FightTeamMember { leader: 1, id: 2, .. }, ServerMessage::Stats(_), ServerMessage::MapActors(gm), ServerMessage::FightStarted, ServerMessage::TurnOrder(order), ServerMessage::TurnStarted { id: 1, .. }, ..] =
         &back[..]
     else {
         panic!("the fight comes back in order, got {back:?}")

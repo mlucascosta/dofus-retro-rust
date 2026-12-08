@@ -1033,13 +1033,15 @@ porque o jogo também não o manda nesse caso.
    itens). Hoje o fim distribuído só sai de uma ação de jogador. A luta fica encerrada no registro, sem o `GE`.
 4. Tempo de turno para os lutadores conectados: o servidor não tem tempo de turno para quem joga (o `GT` só vem do
    jogador). Só o lutador desconectado tem o relógio de 32 s.
-5. Tempo no `GAMETURNSTART` da reconexão: o jogo manda o tempo já passado; o servidor manda o tempo de turno cheio.
-6. Pacote de time do personagem (`ADD_IN_TEAM`, a indicação do time na reconexão): não portado; o formato não está
-   conferido.
-7. Colocação com estados de porte (`GA 950` para os estados de porte, na reconexão durante a colocação): não portado,
-   pelas mesmas dúvidas da §11 de 47.
-8. Buffs 149 e 150 na reconexão (o jogo manda um `GA` com o alvo e o turno): não portados; o servidor ainda não tem
-   esses buffs na reconexão.
+5. Tempo no `GAMETURNSTART` da reconexão: resolvido na §18 (o servidor manda o tempo que resta da vez).
+6. Pacote de time do personagem (`Gt<líder>|+<id>;<nome>;<nível>`, `Fight::team_packet`): portado. Sai logo depois do `GJK`,
+   antes da ficha; o líder é o primeiro personagem da luta. Formato lido do código de referência, não confirmado com um
+   cliente real.
+7. Colocação com estados de porte: portado (`Fight::placement_states`). Na reconexão durante a colocação, todos os
+   lutadores recebem `GA;950;<id>;<id>,8,0` e `GA;950;<id>;<id>,3,0` (carregado e carregador, desligados).
+8. Buffs 149 e 150 na reconexão: portado em `Fight::resent_buffs`. Antes do `GIE` de um buff 149 sai
+   `GA;149;<lançador>;<alvo>,<figura>,<valor>,<turnos>` (figura de origem do lutador) e antes do de um buff 150 sai
+   `GA;150;<lançador>;<alvo>,<turnos>`. O servidor ainda não põe buff 149 por nenhum feitiço; só o ramo existe.
 9. Armadilhas e glifos: o servidor não tem nenhum, então a reconexão não manda nada deles.
 10. Desconectado não confirmado com um cliente real: o aviso `Im0162`, o tempo de 32 s e a ordem dos pacotes da reconexão
     vêm do código de referência. Confirmar com um cliente real.

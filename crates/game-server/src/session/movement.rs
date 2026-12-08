@@ -100,10 +100,17 @@ impl Session {
             return None;
         }
         let mut packets = fight.rejoin(id.0, world.clock_ms);
+        let in_placement = !fight.started;
+        let states = fight.placement_states(id.0);
         let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != id.0).collect();
         for hero in others {
             let info = ServerMessage::Info { code: "1184".to_owned(), params: Some(name.to_owned()) };
             world.presence.send_to_character(hero, info);
+            if in_placement {
+                for state in &states {
+                    world.presence.send_to_character(hero, state.clone());
+                }
+            }
         }
         if let Some(conn) = self.link {
             world.presence.leave(conn);
@@ -111,7 +118,9 @@ impl Session {
         }
         self.fight = Some(fight_id);
         // the join is the first packet of the fight, and the sheet follows it, as in the game
-        packets.insert(1, stats);
+        let after_team =
+            packets.iter().position(|m| matches!(m, ServerMessage::FightTeamMember { .. })).map_or(1, |i| i + 1);
+        packets.insert(after_team, stats);
         let mut messages = vec![ServerMessage::MapComplete];
         messages.extend(packets);
         Some(Reply { messages, close: false })

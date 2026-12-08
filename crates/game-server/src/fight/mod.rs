@@ -1339,10 +1339,53 @@ mod tests {
                 kind: KIND_MONSTERS,
             })
         );
-        assert!(matches!(packets[1], ServerMessage::MapActors(_)), "{packets:?}");
-        assert_eq!(packets[2], ServerMessage::FightStarted);
-        assert_eq!(packets[3], ServerMessage::TurnOrder(order));
-        assert_eq!(packets[4], ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS });
+        // the team of the character follows the join (spec 41 §8 item 3), led by the first character
+        assert!(matches!(packets[1], ServerMessage::FightTeamMember { leader: 1, id: 2, .. }), "{packets:?}");
+        assert!(matches!(packets[2], ServerMessage::MapActors(_)), "{packets:?}");
+        assert_eq!(packets[3], ServerMessage::FightStarted);
+        assert_eq!(packets[4], ServerMessage::TurnOrder(order));
+        assert_eq!(packets[5], ServerMessage::TurnStarted { id: 1, time_ms: TURN_MS });
+    }
+
+    #[test]
+    fn a_character_that_comes_back_gets_the_morph_and_invisibility_actions_before_their_buffs() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.add_buff(2, 1, 149, 7, 3, 900);
+        fight.add_buff(2, 1, 150, 0, 2, 901);
+        fight.disconnect(2, "Beta", &g, &table);
+        let packets = fight.rejoin(2, 0);
+        let figure = fight.default_figure(2);
+        let morph = packets
+            .iter()
+            .position(|m| matches!(m, ServerMessage::GameAction { kind: 149, .. }))
+            .unwrap_or_else(|| panic!("{packets:?}"));
+        let invisible = packets.iter().position(|m| matches!(m, ServerMessage::GameAction { kind: 150, .. })).unwrap();
+        let buffs: Vec<_> = (0..packets.len()).filter(|&i| matches!(packets[i], ServerMessage::FightBuff(_))).collect();
+        assert!(morph < invisible && buffs.contains(&(morph + 1)) && buffs.contains(&(invisible + 1)), "{packets:?}");
+        let turns = |kind: i32| match &packets[if kind == 149 { morph } else { invisible }] {
+            ServerMessage::GameAction { action: None, kind: k, fields } if *k == kind => fields.clone(),
+            other => panic!("{other:?}"),
+        };
+        let morph_turns =
+            fight.fighters.iter().find(|f| f.id == 2).unwrap().buffs.iter().find(|b| b.effect == 149).unwrap().turns;
+        assert_eq!(turns(149), vec!["1".to_owned(), format!("2,{figure},7,{morph_turns}")]);
+        assert_eq!(turns(150)[0], "1");
+    }
+
+    #[test]
+    fn a_character_that_comes_back_keeps_its_cell_life_and_buffs() {
+        let (g, mut fight) = started_two();
+        let table = SpellTable::default();
+        fight.put_reacting(1, 2, &line_788(125, 20), 900);
+        let before = fight.fighters.iter().find(|f| f.id == 2).map(|f| (f.cell, f.life, f.buffs.len())).unwrap();
+        let buffs = fight.resent_buffs();
+        assert!(!buffs.is_empty(), "the buff shows in the resent buffs");
+        fight.disconnect(2, "Beta", &g, &table);
+        fight.rejoin(2, 0);
+        let after = fight.fighters.iter().find(|f| f.id == 2).map(|f| (f.cell, f.life, f.buffs.len())).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(fight.resent_buffs(), buffs);
     }
 
     #[test]
@@ -1351,9 +1394,17 @@ mod tests {
         let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
         let packets = fight.rejoin(1, 0);
         assert!(matches!(packets[0], ServerMessage::FightJoined(FightJoin { state: 2, .. })), "{packets:?}");
-        assert!(matches!(packets[1], ServerMessage::MapActors(_)), "{packets:?}");
-        assert!(matches!(packets[2], ServerMessage::FightPlaces(_)), "{packets:?}");
-        assert_eq!(packets.len(), 3);
+        assert!(matches!(packets[1], ServerMessage::FightTeamMember { leader: 1, id: 1, .. }), "{packets:?}");
+        assert!(matches!(packets[2], ServerMessage::MapActors(_)), "{packets:?}");
+        assert!(matches!(packets[3], ServerMessage::FightPlaces(_)), "{packets:?}");
+        // the carried and carrier states are taken off the character, for everyone (spec 41 §8 item 3)
+        for (i, state) in [(4, 8), (5, 3)] {
+            assert_eq!(
+                packets[i],
+                ServerMessage::GameAction { action: None, kind: 950, fields: vec!["1".into(), format!("1,{state},0")] }
+            );
+        }
+        assert_eq!(packets.len(), 6);
     }
 
     #[test]

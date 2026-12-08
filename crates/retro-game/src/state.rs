@@ -278,6 +278,7 @@ impl GameState {
                     cell: u.cell.0,
                     action: action.unwrap_or(0),
                     until_ms: self.now_ms + u.duration_ms,
+                    duration_ms: u.duration_ms,
                 });
                 let name = self.object_at(i32::from(u.cell.0)).map(|(n, _)| n.clone()).unwrap_or_default();
                 self.infos.push(crate::texts::skill_started(&name, u.duration_ms));
@@ -792,20 +793,7 @@ impl GameState {
         self.pending_skill = None;
         // a click on an object the character has a skill for: goes next to it and uses the skill
         if let Some(skill) = self.usable_skill(cell) {
-            let target = CellId(cell as u16);
-            if map.grid.distance(from, cell) <= 1 {
-                return vec![Output::Send(C::UseSkill { cell: target, skill })];
-            }
-            let best = (0..map.grid.cells.len() as i32)
-                .filter(|c| map.grid.distance(*c, cell) == 1 && map.grid.walkable(*c, false))
-                .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
-                .filter(|p| !p.is_empty())
-                .min_by_key(Vec::len);
-            let Some(steps) = best else { return vec![] };
-            let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
-            self.shown_path = steps;
-            self.pending_skill = Some((target.0, skill));
-            return vec![Output::Send(C::RequestMove(path))];
+            return self.go_use(cell, skill);
         }
         // a click on a monster group walks to it (on its cell, or next to it when its cell cannot be reached); the
         // server starts the fight when the character gets there
@@ -838,6 +826,41 @@ impl GameState {
         vec![Output::Send(C::RequestMove(path))]
     }
 
+    /// Walks next to the object of the cell and, at the end of the walk, asks for the skill (at once when already next
+    /// to it).
+    fn go_use(&mut self, cell: i32, skill: u32) -> Vec<Output> {
+        let (Some(map), Some(me)) = (&self.map, self.own_actor()) else { return vec![] };
+        let from = me.cell;
+        self.pending_skill = None;
+        let target = CellId(cell as u16);
+        if map.grid.distance(from, cell) <= 1 {
+            return vec![Output::Send(C::UseSkill { cell: target, skill })];
+        }
+        let best = (0..map.grid.cells.len() as i32)
+            .filter(|c| map.grid.distance(*c, cell) == 1 && map.grid.walkable(*c, false))
+            .filter_map(|c| find_path(&map.grid, from, c, &PathOptions::default()))
+            .filter(|p| !p.is_empty())
+            .min_by_key(Vec::len);
+        let Some(steps) = best else { return vec![] };
+        let Some(path) = compress(&map.grid, from, &steps, false) else { return vec![] };
+        self.shown_path = steps;
+        self.pending_skill = Some((target.0, skill));
+        vec![Output::Send(C::RequestMove(path))]
+    }
+
+    /// The player chose `skill` for the object of the cell (the menu of the object): the walk and the request, when the
+    /// character is free and may use that skill on the object now.
+    pub fn use_skill_on(&mut self, cell: i32, skill: u32) -> Vec<Output> {
+        let busy = self.own_actor().is_none_or(|me| me.movement.is_some())
+            || self.my_movement.is_some()
+            || self.gathering.is_some()
+            || self.fight.is_some();
+        if busy || !self.usable_skills(cell).contains(&skill) {
+            return vec![];
+        }
+        self.go_use(cell, skill)
+    }
+
     /// Puts the notices of the game that are not there yet in the chat box, as lines nobody said.
     pub fn show_notices(&mut self) {
         let from = self.infos_shown.min(self.infos.len());
@@ -851,18 +874,23 @@ impl GameState {
         self.object_skills.get(&u32::from(c.fields().object2))
     }
 
-    /// The skill the character can use on the object of the cell now: the object is ready and one of the skills it
-    /// takes is among the ones of the jobs of the character.
-    pub fn usable_skill(&self, cell: i32) -> Option<u32> {
-        let (_, skills) = self.object_at(cell)?;
+    /// The skills the character can use on the object of the cell now: the object is ready and the skills it takes
+    /// that are among the ones of the jobs of the character.
+    pub fn usable_skills(&self, cell: i32) -> Vec<u32> {
+        let Some((_, skills)) = self.object_at(cell) else { return vec![] };
         let ready = u16::try_from(cell)
             .ok()
             .and_then(|c| self.objects.get(&c))
             .is_none_or(|o| o.state == retro_protocol::map::object_state::READY && o.interactive != Some(false));
         if !ready {
-            return None;
+            return vec![];
         }
-        skills.iter().copied().find(|s| self.jobs.values().any(|j| j.skills.iter().any(|k| k.skill == *s)))
+        skills.iter().copied().filter(|s| self.jobs.values().any(|j| j.skills.iter().any(|k| k.skill == *s))).collect()
+    }
+
+    /// The first skill of [`Self::usable_skills`].
+    pub fn usable_skill(&self, cell: i32) -> Option<u32> {
+        self.usable_skills(cell).first().copied()
     }
 
     /// The player clicked a map point (original client pixels, map origin at 0, 0).
