@@ -35,6 +35,7 @@ struct Args {
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
     scripts: Option<PathBuf>,
+    quests: Option<PathBuf>,
     monsters: Option<PathBuf>,
     spells: Option<PathBuf>,
     start: (u32, i32),
@@ -56,6 +57,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         npcs: None,
         dialogs: None,
         scripts: None,
+        quests: None,
         monsters: None,
         spells: None,
         items: None,
@@ -83,6 +85,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
             "--scripts" => args.scripts = Some(value()?.into()),
+            "--quests" => args.quests = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--spells" => args.spells = Some(value()?.into()),
             "--items" => args.items = Some(value()?.into()),
@@ -160,6 +163,14 @@ fn main() {
     game.inventories = std::sync::Mutex::new(loaded.inventories);
     game.banks = std::sync::Mutex::new(loaded.banks);
     game.known_zaaps = std::sync::Mutex::new(loaded.known_zaaps);
+    game.quest_books = loaded.quest_books;
+    for quest in game_server::quests::incarnam() {
+        game.quest_books.table_mut().insert(quest).unwrap_or_else(|m| fail(m));
+    }
+    let more = game_server::quests::load_table(args.quests.as_deref()).unwrap_or_else(|m| fail(m));
+    for refused in game.quest_books.table_mut().merge_missing(more) {
+        eprintln!("server: --quests: {refused}");
+    }
     if !args.gives.is_empty() {
         persist::save_shared(&game).unwrap_or_else(|m| fail(m));
     }
@@ -191,6 +202,8 @@ mod tests {
         assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
         let a = parse_args(words("--store s.redb --import-text old")).unwrap();
         assert_eq!(a.import_text.unwrap(), PathBuf::from("old"));
+        let a = parse_args(words("--store s.redb --quests q.txt")).unwrap();
+        assert_eq!(a.quests.unwrap(), PathBuf::from("q.txt"));
         let a = parse_args(words("--store s.redb --spells s")).unwrap();
         assert_eq!(a.spells.unwrap(), PathBuf::from("s"));
     }

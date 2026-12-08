@@ -669,7 +669,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // Talking to 843 marks the talk objective; the defeat one stays open.
         let speech = ServerMessage::DialogQuestion { question: 3540, params: vec![], answers: vec![9101] };
@@ -682,7 +682,7 @@ mod tests {
             ]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,1|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,0;713,1|||3548");
     }
 
     #[test]
@@ -702,7 +702,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("174".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,0;1742,0;1743,0;1744,0|||3573");
     }
 
     #[test]
@@ -722,7 +722,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
     }
 
     #[test]
@@ -742,7 +742,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,0|||3706");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|348|1831,0|||3706");
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|349|1841,0;1842,0|||3710");
     }
 
     #[test]
@@ -794,8 +794,8 @@ mod tests {
 
         // start 172 on its first step (the accept answer is covered by the seeded-start test)
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(172));
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(329));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // win the fight alone against model 973
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -823,7 +823,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // NPC 843 joins the map; talking to it marks the talk objective, completes the step and pays 105 XP
@@ -835,7 +835,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("172".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("105".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+172;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,1;713,1|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,1;713,1|||3548");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(hero.xp, Some(xp_before + 105), "the 105 XP of the reward is added");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
@@ -868,7 +868,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(329));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -899,7 +899,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 843 completes the quest and pays the 105 XP
@@ -945,7 +945,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(329));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -1000,7 +1000,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 843 completes the quest and pays the 105 XP
@@ -1048,7 +1048,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(329));
 
         // start the fight and take a place in it
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -1120,7 +1120,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut warrior, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(warrior.fight.is_none(), "the fight is over");
 
         // talking to 843 completes the quest and pays the 105 XP
@@ -1171,7 +1171,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(329));
 
         // start the fight and take a place in it
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -1267,7 +1267,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut warrior, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(warrior.fight.is_none(), "the fight is over");
 
         // talking to 843 completes the quest and pays the 105 XP
@@ -1349,7 +1349,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(warrior_id, 172), Some(329));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -1431,7 +1431,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let won = realm.handle(&mut warrior, "QS172");
-        assert_eq!(wrote(&won), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&won), "QS172;0;0|329|7130,1;713,0|||3548");
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
         let xp_before = realm.characters.named("Warrior").expect("Warrior").xp.unwrap_or(0);
         let paid = realm.handle(&mut warrior, "DC-1").messages;
@@ -1921,7 +1921,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(333));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -2003,7 +2003,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS174");
-        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,1;1742,0;1743,0;1744,0|||3573");
+        assert_eq!(wrote(&marked), "QS174;0;0|333|1741,1;1742,0;1743,0;1744,0|||3573");
     }
 
     #[test]
@@ -2036,7 +2036,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(333));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -2118,7 +2118,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS174");
-        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,1;1743,0;1744,0|||3573");
+        assert_eq!(wrote(&marked), "QS174;0;0|333|1741,0;1742,1;1743,0;1744,0|||3573");
     }
 
     #[test]
@@ -2151,7 +2151,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(333));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -2233,7 +2233,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS174");
-        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,0;1743,1;1744,0|||3573");
+        assert_eq!(wrote(&marked), "QS174;0;0|333|1741,0;1742,0;1743,1;1744,0|||3573");
     }
 
     #[test]
@@ -2268,7 +2268,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(warrior_id, 174), Some(333));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -2350,7 +2350,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS174");
-        assert_eq!(wrote(&marked), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,1|||3573");
+        assert_eq!(wrote(&marked), "QS174;0;0|333|1741,0;1742,0;1743,0;1744,1|||3573");
     }
 
     #[test]
@@ -2706,7 +2706,7 @@ mod tests {
         realm.handle(&mut warrior, "GI");
 
         let warrior_id = realm.characters.named("Warrior").expect("Warrior").id;
-        assert_eq!(realm.quest_books.begin(warrior_id, 188), Some(188));
+        assert_eq!(realm.quest_books.begin(warrior_id, 188), Some(358));
 
         realm.handle(&mut warrior, &format!("GA001{}", walk_to(&grid, from, group)));
         let fought = realm.handle(&mut warrior, "GKK1").messages;
@@ -2788,7 +2788,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS188");
-        assert_eq!(wrote(&marked), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&marked), "QS188;0;0|358|1881,1;188,0|||3771");
 
         // NPC 876 joins the map; talking to it marks the talk objective, completes the step, finishes the quest and
         // pays the 25 XP of the reward (spec 31 §3, §18; spec 41 §26)
@@ -2800,7 +2800,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut warrior, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|188|1881,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|358|1881,1;188,1|||3771");
         let hero = realm.characters.named("Warrior").expect("Warrior");
         assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
     }
@@ -3125,7 +3125,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(172));
+        assert_eq!(realm.quest_books.begin(bow_id, 172), Some(329));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -3192,7 +3192,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 973 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 843 completes the quest and pays the 105 XP
@@ -3240,7 +3240,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("173".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+173;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|173|1731,0||1730|3567");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|332|1731,0||346|3567");
 
         // talking again with 846 takes the three items, marks the objective and pays 120 XP + 150 kamas
         realm.inventories.give("Bow", 384, 3, "");
@@ -3263,13 +3263,13 @@ mod tests {
         );
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+173;0;;0;0", "a step with a neighbour stays open");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|173|1731,1||1730|3567");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|332|1731,1||346|3567");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level, hero.kamas), (Some(120), 2, 150));
 
         // the other answer moves the finished step to the next one (discover 10307)
         assert_eq!(realm.handle(&mut bow, "DR3567|9102").messages, vec![ServerMessage::DialogEnded]);
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|1730|1732,0|173|");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|346|1732,0|332|");
 
         // arriving on 10307 marks the discover objective, finishes the quest and pays 25 XP
         let arrived = finish_walk(&mut realm, &mut bow, &grid, from, away);
@@ -3291,7 +3291,7 @@ mod tests {
             "{arrived:?}"
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+173;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|1730|1732,1|173|");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|346|1732,1|332|");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level, hero.kamas), (Some(145), 2, 150), "the 25 XP of the last step is added");
     }
@@ -3329,8 +3329,8 @@ mod tests {
 
         // start 174 on its first step (the accept answer is covered by the seeded-start test)
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(174));
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573");
+        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(333));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,0;1742,0;1743,0;1744,0|||3573");
 
         // win the fight alone against the group of 976, 974, 971 and 980
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -3366,7 +3366,7 @@ mod tests {
 
         // all four objectives are done, the quest is finished and the reward is paid
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,1;1742,1;1743,1;1744,1|||3573");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert!(hero.xp >= Some(370), "the 370 XP of the reward is added on top of the fight: {:?}", hero.xp);
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
@@ -3404,7 +3404,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("179".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|179|1791,0;1792,0;1793,0;1794,0|||3636");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|345|1791,0;1792,0;1793,0;1794,0|||3636");
 
         // each guard marks its talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -3413,7 +3413,7 @@ mod tests {
             realm.handle(&mut bow, "DC-1").messages,
             vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|345|1791,1;1792,0;1793,0;1794,0|||3636");
         realm.handle(&mut bow, "DV");
 
         assert_eq!(
@@ -3432,7 +3432,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("179".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("230".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|179|1791,1;1792,1;1793,1;1794,1|||3636");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS179")), "QS179;0;0|345|1791,1;1792,1;1793,1;1794,1|||3636");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(230), 2), "the 230 XP of the reward is added");
     }
@@ -3484,7 +3484,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("180".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0|180;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|347|1801,0;1802,0;1803,0;1804,0|||3637");
 
         // each of 858, 859 and 848 marks its talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -3493,7 +3493,7 @@ mod tests {
             realm.handle(&mut bow, "DC-1").messages,
             vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|347|1801,1;1802,0;1803,0;1804,0|||3637");
         realm.handle(&mut bow, "DV");
 
         assert_eq!(
@@ -3516,7 +3516,7 @@ mod tests {
             "the reward item enters the bag: {paid:?}"
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0|180;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,1;1802,1;1803,1;1804,1|||3637");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|347|1801,1;1802,1;1803,1;1804,1|||3637");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
         let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
@@ -3553,7 +3553,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -3565,7 +3565,7 @@ mod tests {
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,1;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag takes it, completes the step, finishes the quest and pays 50 XP + 75 kamas
@@ -3580,7 +3580,7 @@ mod tests {
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,1;1812,1|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,1|||3646");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(
             (hero.xp, hero.level, hero.kamas),
@@ -3615,9 +3615,9 @@ mod tests {
             181,
             QuestProgress { step: 181, done: BTreeSet::from([1811, 1812]), finished: true },
         );
-        assert_eq!(realm.quest_books.begin(bow_id, 182), Some(182));
+        assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|182|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,0||");
 
         // talking to 859 with the item in the bag takes it, completes the step, finishes the quest and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -3630,7 +3630,7 @@ mod tests {
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|182|1821,1||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,1||");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
     }
@@ -3670,7 +3670,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -3682,7 +3682,7 @@ mod tests {
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|181|1811,1;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 through real play and pays 50 XP + 75 kamas
@@ -3700,9 +3700,9 @@ mod tests {
         assert_eq!((hero.xp, hero.level, hero.kamas), (Some(50), 1, 75), "the 181 reward is paid");
 
         // 181 is now finished, so 182 starts on its first step (the chain unlocks by play, not by a set)
-        assert_eq!(realm.quest_books.begin(bow_id, 182), Some(182));
+        assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|182|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,0||");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -3748,7 +3748,7 @@ mod tests {
         );
         realm.handle(&mut bow, "DV");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,0|||3706");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|348|1831,0|||3706");
 
         // talking to 868 again marks the talk objective, completes the step, finishes the quest and pays 20 XP
         realm.handle(&mut bow, "DC-1");
@@ -3758,7 +3758,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("20".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,1|||3706");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|348|1831,1|||3706");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(25), 1), "the 5 XP of the script and the 20 of the reward are added");
     }
@@ -3785,7 +3785,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("184".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|349|1841,0;1842,0|||3710");
 
         // talking to 869 with both items in the bag takes them, completes the step, finishes the quest and pays
         // 250 XP + 2 of 6897 + 1 of 8537
@@ -3805,7 +3805,7 @@ mod tests {
         bag.sort();
         assert_eq!(bag, vec![(6897, 2), (8537, 1)], "the bring items are gone and the reward items are in the bag");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+184;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|184|1841,1;1842,1|||3710");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS184")), "QS184;0;0|349|1841,1;1842,1|||3710");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(250), 2), "the 250 XP of the reward is added");
     }
@@ -3832,7 +3832,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("185".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|185|1851,0|||3718");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|350|1851,0|||3718");
 
         // talking to 870 with four items in the bag takes them, completes the step, finishes the quest and pays
         // 75 XP + 25 kamas
@@ -3847,7 +3847,7 @@ mod tests {
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+185;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|185|1851,1|||3718");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS185")), "QS185;0;0|350|1851,1|||3718");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(
             (hero.xp, hero.level, hero.kamas),
@@ -4016,8 +4016,8 @@ mod tests {
 
         // start 188 on its first step (the accept answer is covered by the seeded-start test)
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,0;188,0|||3771");
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,0;188,0|||3771");
 
         // win the fight alone against model 999
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4045,7 +4045,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // NPC 876 joins the map; talking to it marks the talk objective, completes the step and pays 25 XP
@@ -4057,7 +4057,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
@@ -4116,7 +4116,7 @@ mod tests {
         let mut bow = log_in(&mut realm, 1);
         realm.handle(&mut bow, "GI");
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
         realm.handle(&mut bow, "DC-1");
         let started = realm.handle(&mut bow, "DR3771|9101").messages;
         assert_eq!(started.first(), Some(&ServerMessage::DialogEnded), "{started:?}");
@@ -4149,6 +4149,35 @@ mod tests {
         let after = realm.handle(&mut bow, "QL").messages;
         assert!(bow.fight.is_none(), "the next message clears the stale fight");
         assert!(after.iter().any(|m| m.write().starts_with("QL")), "{after:?}");
+    }
+
+    #[test]
+    fn a_scripted_answer_without_a_rule_runs_the_dialog_table_actions_of_the_answer() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:878:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs = Dialogs::parse("N878:3786\nR3325:M190\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse("878|-|0|ask:3787:3325,3326\n878|-|3326|end\n").unwrap();
+        let quests = crate::quests::parse_table("Q190:878:\nS362:0:0::\nO783:discover:1:5\nO784:later:9\n").unwrap();
+        assert!(realm.quest_books.table_mut().merge_missing(quests).is_empty());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+        let id = realm.characters.named("Bow").expect("Bow").id;
+        realm.handle(&mut bow, "DC-1");
+        let none = realm.handle(&mut bow, "DR3787|3326").messages;
+        assert!(!none.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "054")), "{none:?}");
+        assert_eq!(
+            realm.quest_books.states(id),
+            (vec![], vec![]),
+            "an answer with a rule and no start changes nothing"
+        );
+        realm.handle(&mut bow, "DC-1");
+        let started = realm.handle(&mut bow, "DR3787|3325").messages;
+        assert!(
+            started.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "054")),
+            "the answer's M190 starts the quest: {started:?}"
+        );
     }
 
     #[test]
@@ -4262,7 +4291,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4293,7 +4322,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -4339,7 +4368,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4394,7 +4423,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -4442,7 +4471,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(188));
+        assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4509,7 +4538,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -4556,7 +4585,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(333));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4631,7 +4660,7 @@ mod tests {
 
         // all four objectives are done, the quest is finished and the reward is paid
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,1;1742,1;1743,1;1744,1|||3573");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert!(hero.xp >= Some(370), "the 370 XP of the reward is added on top of the fight: {:?}", hero.xp);
         let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
@@ -4676,7 +4705,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(333));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4769,7 +4798,7 @@ mod tests {
 
         // all four objectives are done, the quest is finished and the reward is paid
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,1;1742,1;1743,1;1744,1|||3573");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert!(hero.xp >= Some(370), "the 370 XP of the reward is added on top of the fight: {:?}", hero.xp);
         let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
@@ -4817,7 +4846,7 @@ mod tests {
         realm.handle(&mut bow, "GI");
 
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(174));
+        assert_eq!(realm.quest_books.begin(bow_id, 174), Some(333));
 
         // start the fight and take a place in it
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4935,7 +4964,7 @@ mod tests {
 
         // all four objectives are done, the quest is finished and the reward is paid
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+174;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS174")), "QS174;0;0|333|1741,1;1742,1;1743,1;1744,1|||3573");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert!(hero.xp >= Some(370), "the 370 XP of the reward is added on top of the fight: {:?}", hero.xp);
         let bag: Vec<(u32, u32)> = realm.inventories.of("Bow").iter().map(|i| (i.model, i.quantity)).collect();
@@ -4994,7 +5023,7 @@ mod tests {
             realm.handle(&mut eden, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), as the other 172 tests do
         realm.npcs = crate::npcs::Npcs::default();
@@ -5344,7 +5373,7 @@ mod tests {
         }
         assert!(walked, "the newborn reached the monster by walking");
         assert!(eden.fight.is_none(), "the fight is over");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes 172 and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{here}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -5391,7 +5420,7 @@ mod tests {
 
         // the other answer moves the finished step to the next one (discover 10307)
         assert_eq!(realm.handle(&mut eden, "DR3567|9104").messages, vec![ServerMessage::DialogEnded]);
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS173")), "QS173;0;0|1730|1732,0|173|");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS173")), "QS173;0;0|346|1732,0|332|");
 
         // arriving on 10307 on foot marks the discover objective, finishes 173 and pays the last 25 XP. The newborn
         // is not on its first cell after the 172 fight, so the walk starts from where it actually stands.
@@ -5422,7 +5451,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("174".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|174|1741,0;1742,0;1743,0;1744,0|||3573");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|333|1741,0;1742,0;1743,0;1744,0|||3573");
 
         // finish the third quest: the newborn stands on 10307, where 174 was accepted. A fixed group of its four
         // monsters (976, 974, 971, 980) stands on a walkable cell there, with the life, PA, PM and spells of their
@@ -5552,7 +5581,7 @@ mod tests {
 
         // the newborn has finished the first three quests, reached level 3 and holds the reward item
         assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|174|1741,1;1742,1;1743,1;1744,1|||3573");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS174")), "QS174;0;0|333|1741,1;1742,1;1743,1;1744,1|||3573");
         let hero = realm.characters.named("Eden").expect("Eden");
         assert!(hero.xp >= Some(620), "the newborn's XP is at least the sum of the three quest rewards: {:?}", hero.xp);
         assert!(hero.level >= 3, "the newborn reaches level 3: {}", hero.level);
@@ -5583,7 +5612,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("179".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,0;1792,0;1793,0;1794,0|||3636");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|345|1791,0;1792,0;1793,0;1794,0|||3636");
 
         // each guard marks its talk objective; the dialog has no answer, so the newborn leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -5592,7 +5621,7 @@ mod tests {
             realm.handle(&mut eden, "DC-1").messages,
             vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,1;1792,0;1793,0;1794,0|||3636");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|345|1791,1;1792,0;1793,0;1794,0|||3636");
         realm.handle(&mut eden, "DV");
         assert_eq!(
             realm.handle(&mut eden, "DC-2").messages,
@@ -5610,7 +5639,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("179".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("230".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|179|1791,1;1792,1;1793,1;1794,1|||3636");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS179")), "QS179;0;0|345|1791,1;1792,1;1793,1;1794,1|||3636");
         let hero = realm.characters.named("Eden").expect("Eden");
         assert_eq!(hero.xp, Some(xp_179 + 230), "the newborn's 230 XP of the 179 reward is added");
         assert!(hero.level >= 3, "the newborn is still at least level 3: {}", hero.level);
@@ -5642,7 +5671,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("180".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut eden, "QL")), "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|347|1801,0;1802,0;1803,0;1804,0|||3637");
 
         // each visited person marks its talk objective; the dialog has no answer, so the newborn leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -5651,7 +5680,7 @@ mod tests {
             realm.handle(&mut eden, "DC-1").messages,
             vec![ServerMessage::DialogStarted(-1), ask(9001), notice.clone()]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|180|1801,1;1802,0;1803,0;1804,0|||3637");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS180")), "QS180;0;0|347|1801,1;1802,0;1803,0;1804,0|||3637");
         realm.handle(&mut eden, "DV");
         assert_eq!(
             realm.handle(&mut eden, "DC-2").messages,
@@ -5708,7 +5737,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|181|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the newborn leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
@@ -5720,7 +5749,7 @@ mod tests {
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|181|1811,1;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
         realm.handle(&mut eden, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 and pays 50 XP + 75 kamas
@@ -5751,12 +5780,12 @@ mod tests {
 
         // quest 182: with 181 finished, the seventh link unlocks by play — 182 requires 181 and starts on its
         // first step; the newborn delivers 1 of 8529 to 859 (the fourth NPC) for 150 XP (spec 31 §3, §19)
-        assert_eq!(realm.quest_books.begin(eden_id, 182), Some(182));
+        assert_eq!(realm.quest_books.begin(eden_id, 182), Some(344));
         assert_eq!(
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|182|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|344|1821,0||");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Eden", 8529, 1, "");
@@ -5800,7 +5829,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS183")), "QS183;0;0|183|1831,0|||3706");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS183")), "QS183;0;0|348|1831,0|||3706");
 
         // talking to 868 again marks the talk objective, finishes 183 and pays 20 XP
         let xp_183 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
@@ -5839,7 +5868,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS184")), "QS184;0;0|184|1841,0;1842,0|||3710");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS184")), "QS184;0;0|349|1841,0;1842,0|||3710");
 
         // talking to 869 again with both items in the bag takes the six of each, marks both objectives,
         // finishes 184 and pays 250 XP + 2 of 6897 + 1 of 8537
@@ -5893,7 +5922,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS185")), "QS185;0;0|185|1851,0|||3718");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS185")), "QS185;0;0|350|1851,0|||3718");
 
         // talking to 870 again with four items in the bag takes them, marks the objective, finishes 185
         // and pays 75 XP + 25 kamas
@@ -5943,7 +5972,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|188|1881,0;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|1881,0;188,0|||3771");
 
         // clear the map and place a fixed group with model 999 on a walkable cell, with the life, PA, PM and spells of
         // its real sheet (spec 31 §3, §18, §64, §167; spec 41 §4l, §4m; spec 44 §1): `monstros.txt`
@@ -6064,7 +6093,7 @@ mod tests {
             "defeating 999 alone marks the objective: {won:?}"
         );
         assert!(eden.fight.is_none(), "the fight is over");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|188|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
 
         // talking to 876 again completes 188 and pays the last 25 XP: the newborn has finished the whole chain
         realm.npcs = Npcs::parse(&format!("{other}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6106,7 +6135,7 @@ mod tests {
             realm.handle(&mut eden, "DR3813|3349").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("193".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,0;794,0|||3813");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,0;794,0|||3815");
 
         realm.npcs = crate::npcs::Npcs::default();
         let (_, cell_984) = realm.place_of(eden_id.0).expect("the newborn stands on the map");
@@ -6188,7 +6217,7 @@ mod tests {
             "the class spell wins the 984 fight: {won:?}"
         );
         assert!(eden.fight.is_none(), "the 984 fight is over");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,1;794,0|||3813");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS193")), "QS193;0;0|365|793,1;794,0|||3815");
 
         // talking to 884 again completes 193: 55 XP and the key 8545 through the reward, no inventory shortcut
         realm.npcs = Npcs::parse(&format!("{other}:250:2:884:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6298,7 +6327,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("180".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+179;1;;0;0|180;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|180|1801,0;1802,0;1803,0;1804,0|||3637");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS180")), "QS180;0;0|347|1801,0;1802,0;1803,0;1804,0|||3637");
     }
 
     #[test]
@@ -6355,7 +6384,7 @@ mod tests {
             realm.handle(&mut eden, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -6440,7 +6469,7 @@ mod tests {
         assert!(eden.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Eden").expect("Eden").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6523,7 +6552,7 @@ mod tests {
             realm.handle(&mut feca, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut feca, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut feca, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -6608,7 +6637,7 @@ mod tests {
         assert!(feca.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Feca").expect("Feca").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut feca, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut feca, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6678,7 +6707,7 @@ mod tests {
             realm.handle(&mut osa, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut osa, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut osa, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -6763,7 +6792,7 @@ mod tests {
         assert!(osa.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Osamodas").expect("Osamodas").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut osa, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut osa, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6833,7 +6862,7 @@ mod tests {
             realm.handle(&mut sram, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut sram, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sram, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -6918,7 +6947,7 @@ mod tests {
         assert!(sram.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Sram").expect("Sram").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut sram, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sram, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -6988,7 +7017,7 @@ mod tests {
             realm.handle(&mut eca, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut eca, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eca, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7073,7 +7102,7 @@ mod tests {
         assert!(eca.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Ecaflip").expect("Ecaflip").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut eca, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut eca, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7143,7 +7172,7 @@ mod tests {
             realm.handle(&mut iop, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut iop, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut iop, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7228,7 +7257,7 @@ mod tests {
         assert!(iop.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Iop").expect("Iop").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut iop, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut iop, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7298,7 +7327,7 @@ mod tests {
             realm.handle(&mut cra, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7383,7 +7412,7 @@ mod tests {
         assert!(cra.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Cra").expect("Cra").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7453,7 +7482,7 @@ mod tests {
             realm.handle(&mut sadi, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7538,7 +7567,7 @@ mod tests {
         assert!(sadi.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Sadida").expect("Sadida").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7608,7 +7637,7 @@ mod tests {
             realm.handle(&mut cra, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7693,7 +7722,7 @@ mod tests {
         assert!(cra.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Cra").expect("Cra").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut cra, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7763,7 +7792,7 @@ mod tests {
             realm.handle(&mut sadi, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -7848,7 +7877,7 @@ mod tests {
         assert!(sadi.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Sadida").expect("Sadida").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sadi, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -7918,7 +7947,7 @@ mod tests {
             realm.handle(&mut sacri, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut sacri, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sacri, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -8003,7 +8032,7 @@ mod tests {
         assert!(sacri.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Sacrieur").expect("Sacrieur").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut sacri, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut sacri, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
@@ -8074,7 +8103,7 @@ mod tests {
             realm.handle(&mut panda, "DR3540|9101").messages,
             vec![ServerMessage::Info { code: "054".into(), params: Some("172".into()) }, ServerMessage::DialogEnded]
         );
-        assert_eq!(wrote(&realm.handle(&mut panda, "QS172")), "QS172;0;0|172|7130,0;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut panda, "QS172")), "QS172;0;0|329|7130,0;713,0|||3548");
 
         // clear the map for the walk to the group (the NPC would block the path), then start the fight
         realm.npcs = crate::npcs::Npcs::default();
@@ -8159,7 +8188,7 @@ mod tests {
         assert!(panda.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Pandawa").expect("Pandawa").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level newborn survives ({life_before} -> {life_after})");
-        assert_eq!(wrote(&realm.handle(&mut panda, "QS172")), "QS172;0;0|172|7130,1;713,0|||3540");
+        assert_eq!(wrote(&realm.handle(&mut panda, "QS172")), "QS172;0;0|329|7130,1;713,0|||3548");
 
         // talking to 843 completes the quest and pays the 105 XP: the newborn reaches level 2
         realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();

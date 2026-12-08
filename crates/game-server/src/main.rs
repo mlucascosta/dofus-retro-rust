@@ -36,6 +36,7 @@ struct Args {
     npcs: Option<PathBuf>,
     dialogs: Option<PathBuf>,
     scripts: Option<PathBuf>,
+    quests: Option<PathBuf>,
     shops: Option<PathBuf>,
     monsters: Option<PathBuf>,
     start: (u32, i32),
@@ -55,6 +56,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         npcs: None,
         dialogs: None,
         scripts: None,
+        quests: None,
         shops: None,
         monsters: None,
         start: game_server::DEFAULT_START,
@@ -78,6 +80,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--npcs" => args.npcs = Some(value()?.into()),
             "--dialogs" => args.dialogs = Some(value()?.into()),
             "--scripts" => args.scripts = Some(value()?.into()),
+            "--quests" => args.quests = Some(value()?.into()),
             "--shops" => args.shops = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--start" => args.start = maps::parse_start(&value()?)?,
@@ -213,6 +216,17 @@ fn main() {
     shared.quest_books = loaded.quest_books;
     for quest in game_server::quests::incarnam() {
         shared.quest_books.table_mut().insert(quest).expect("Incarnam quest is well formed");
+    }
+    match game_server::quests::load_table(args.quests.as_deref()) {
+        Ok(more) => {
+            for refused in shared.quest_books.table_mut().merge_missing(more) {
+                eprintln!("game-server: --quests: {refused}");
+            }
+        }
+        Err(message) => {
+            eprintln!("game-server: {message}");
+            std::process::exit(2);
+        }
     }
     {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());

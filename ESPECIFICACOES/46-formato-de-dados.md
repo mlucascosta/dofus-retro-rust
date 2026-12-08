@@ -1167,3 +1167,33 @@ Exemplo (NPC 870, missão 185):
 870|-|3259|end
 870|done:185|-|ask:3721
 ```
+
+## 28. Tabela de missões (volta T070)
+
+Arquivo opcional `missoes.txt`, lido por `quests::parse_table` (`crates/game-server/src/quests.rs`) via `--quests FILE` no `game-server`. Arquivo ausente: só o catálogo escrito à mão (`quests::incarnam`). Quando uma missão está nos dois, vale a do catálogo à mão (`QuestTable::merge_missing`). Linha com erro de forma: o servidor sai com erro e o número da linha. Linhas vazias e iniciadas por `#` são ignoradas. Só números e palavras nossas; nenhum texto.
+
+Três tipos de linha, em ordem: uma `Q` abre a missão, cada `S` abaixo dela é uma etapa (na ordem do arquivo, vizinhas entre si) e cada `O` abaixo da `S` é um objetivo dessa etapa.
+
+```
+Q<missão>:<npc>:<condição>
+S<etapa>:<xp>:<kamas>:<modelo/qtd,...>:<pergunta>
+O<objetivo>:talk:<npc>
+O<objetivo>:bring:<npc>:<modelo>:<qtd>
+O<objetivo>:defeat:<monstro>:<qtd>
+O<objetivo>:discover[:<x>:<y>]
+O<objetivo>:later:<tipo>
+```
+
+`npc` é o NPC de início (0 = nenhum) e `condição` o texto de condição da tabela de origem, guardado como veio (pode ter `:`, por isso é o último campo; o servidor ainda não o lê). `pergunta` é a pergunta de diálogo da ação `1|<pergunta>` da etapa, vazia se não há. `talk` (tipo 1), `bring` (tipo 3) e `defeat` (tipo 6, sozinho) são os tipos que o servidor cumpre. `discover` (tipo 4) não traz número de mapa na tabela, só as coordenadas do mundo quando o objetivo as tem; o servidor lê como `later`. `later` guarda o tipo da origem e não é cumprido ainda. Missão sem etapa conhecida não é escrita.
+
+Exemplo (missão 173):
+
+```
+Q173:0:
+S332:120:150::
+O720:bring:846:384:3
+S346:25:0::
+O750:discover:5:1
+```
+
+O gerador é `ferramentas/servidor/gerar_missoes.py` (sala suja). Diferenças já vistas contra o catálogo à mão: ele usa o número da missão como número da etapa e números de objetivo próprios, e põe `Discover(10307)` onde o arquivo tem `discover` sem mapa.

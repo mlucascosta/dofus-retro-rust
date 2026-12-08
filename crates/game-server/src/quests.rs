@@ -584,7 +584,9 @@ fn reward_of(step: &Step, prog: &mut QuestProgress) -> (Option<Reward>, bool) {
 /// record is a stand-in (the client only echoes it in `QS`). The whole chain of the section is here.
 pub fn incarnam() -> Vec<Quest> {
     vec![
-        // 172: defeat the class monster alone, then talk to 843; 105 XP (spec 31 §3, §11).
+        // 172: defeat the class monster alone, then talk to 843; 105 XP (spec 31 §3, §11). Step 329 and question 3548 are the
+        // pack's. The pack lists one Defeat objective per class monster (972, 973, 974, 982); the hand catalog keeps only
+        // the one of the played breed (973), as the rest belong to other breeds.
         Quest {
             id: 172,
             account: false,
@@ -592,14 +594,14 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 172,
+                id: 329,
                 objectives: vec![
                     Objective { id: 7130, kind: ObjectiveKind::Defeat { model: 973, count: 1 } },
                     Objective { id: 713, kind: ObjectiveKind::Talk(843) },
                 ],
                 previous: None,
                 next: None,
-                question: Some(3540),
+                question: Some(3548),
                 reward: Reward { xp: 105, kamas: 0, items: vec![] },
             }],
         },
@@ -612,20 +614,20 @@ pub fn incarnam() -> Vec<Quest> {
             requires: None,
             steps: vec![
                 Step {
-                    id: 173,
+                    id: 332,
                     objectives: vec![Objective {
                         id: 1731,
                         kind: ObjectiveKind::Bring { npc: 846, model: 384, count: 3 },
                     }],
                     previous: None,
-                    next: Some(1730),
+                    next: Some(346),
                     question: Some(3567),
                     reward: Reward { xp: 120, kamas: 150, items: vec![] },
                 },
                 Step {
-                    id: 1730,
+                    id: 346,
                     objectives: vec![Objective { id: 1732, kind: ObjectiveKind::Discover(10307) }],
-                    previous: Some(173),
+                    previous: Some(332),
                     next: None,
                     question: None,
                     reward: Reward { xp: 25, kamas: 0, items: vec![] },
@@ -640,7 +642,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 174,
+                id: 333,
                 objectives: vec![
                     Objective { id: 1741, kind: ObjectiveKind::Defeat { model: 976, count: 1 } },
                     Objective { id: 1742, kind: ObjectiveKind::Defeat { model: 974, count: 1 } },
@@ -653,7 +655,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 370, kamas: 0, items: vec![RewardItem { model: 8536, quantity: 1 }] },
             }],
         },
-        // 179: talk to 860, 861, 862 and back to 855; 230 XP (spec 31 §3, §14).
+        // 179: talk to 860, 861, 862 and back to 855; 230 XP (spec 31 §3, §14). The last Talk is Later in the pack; kept as
+        // Talk(855) because the spec has the player return to 855.
         Quest {
             id: 179,
             account: false,
@@ -661,7 +664,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 179,
+                id: 345,
                 objectives: vec![
                     Objective { id: 1791, kind: ObjectiveKind::Talk(860) },
                     Objective { id: 1792, kind: ObjectiveKind::Talk(861) },
@@ -674,7 +677,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 230, kamas: 0, items: vec![] },
             }],
         },
-        // 180: talk to 858, 859 and 848, then back to 855; 150 XP + item 8535. Requires 179 (spec 31 §3, §16).
+        // 180: talk to 858, 859 and 848, then back to 855; 150 XP + item 8535. Requires 179 (spec 31 §3, §16). The last Talk
+        // is Later in the pack; kept as Talk(855) for the same reason as 179.
         Quest {
             id: 180,
             account: false,
@@ -682,7 +686,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: Some(179),
             steps: vec![Step {
-                id: 180,
+                id: 347,
                 objectives: vec![
                     Objective { id: 1801, kind: ObjectiveKind::Talk(858) },
                     Objective { id: 1802, kind: ObjectiveKind::Talk(859) },
@@ -695,7 +699,10 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] },
             }],
         },
-        // 181: talk to 857, then deliver 1 of 8528 to 858; 50 XP + 75 kamas (spec 31 §3, §17).
+        // 181: talk to 857, then deliver 1 of 8528 to 858; 50 XP + 75 kamas (spec 31 §3, §17). The pack splits it in two
+        // steps (343 talk with 50 XP, 342 bring with 75 kamas and question 3659). Kept as ONE step, named 343: the NPC
+        // scripts check `has:181:1811` and `has:181:1812` on the current step, and the talk objective does not advance
+        // a step, so the split would leave 858's delivery unreachable until those scripts move to `step:` conditions.
         Quest {
             id: 181,
             account: false,
@@ -703,7 +710,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 181,
+                id: 343,
                 objectives: vec![
                     Objective { id: 1811, kind: ObjectiveKind::Talk(857) },
                     Objective { id: 1812, kind: ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 } },
@@ -722,7 +729,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: Some(181),
             steps: vec![Step {
-                id: 182,
+                id: 344,
                 objectives: vec![Objective {
                     id: 1821,
                     kind: ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 },
@@ -733,7 +740,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 150, kamas: 0, items: vec![] },
             }],
         },
-        // 183: talk to 868; the script of 868 marks the talk objective after its answers; 20 XP (spec 31 §3, §18).
+        // 183: talk to 868; the script of 868 marks the talk objective after its answers; 20 XP (spec 31 §3, §18). Kept
+        // against the pack (Talk(868), 0 XP): Later so the script completes it, and the 20 XP the spec pays at the end.
         Quest {
             id: 183,
             account: false,
@@ -741,7 +749,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 183,
+                id: 348,
                 objectives: vec![Objective { id: 1831, kind: ObjectiveKind::Later }],
                 previous: None,
                 next: None,
@@ -757,7 +765,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 184,
+                id: 349,
                 objectives: vec![
                     Objective { id: 1841, kind: ObjectiveKind::Bring { npc: 869, model: 289, count: 6 } },
                     Objective { id: 1842, kind: ObjectiveKind::Bring { npc: 869, model: 421, count: 6 } },
@@ -780,7 +788,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 185,
+                id: 350,
                 objectives: vec![Objective { id: 1851, kind: ObjectiveKind::Bring { npc: 870, model: 311, count: 4 } }],
                 previous: None,
                 next: None,
@@ -804,7 +812,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 75, kamas: 0, items: vec![] },
             }],
         },
-        // 188: defeat 1 of 999 alone, then talk to 876; 25 XP (spec 31 §3, §18).
+        // 188: defeat 1 of 999 alone, then talk to 876; 25 XP (spec 31 §3, §18). The Talk(876) objective is kept though the
+        // pack lacks it: the spec has the player report back to 876 after the fight.
         Quest {
             id: 188,
             account: false,
@@ -812,7 +821,7 @@ pub fn incarnam() -> Vec<Quest> {
             order: None,
             requires: None,
             steps: vec![Step {
-                id: 188,
+                id: 358,
                 objectives: vec![
                     Objective { id: 1881, kind: ObjectiveKind::Defeat { model: 999, count: 1 } },
                     Objective { id: 188, kind: ObjectiveKind::Talk(876) },
@@ -840,7 +849,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] },
             }],
         },
-        // 200: one step (373); the script of NPC 891 marks the talk objective after its answers; 10 XP (spec 31 §20).
+        // 200: one step (373); the script of NPC 891 marks the talk objective after its answers; 10 XP (spec 31 §20). Later
+        // is kept against the pack's Talk(891) so the script, not a plain talk, completes it.
         Quest {
             id: 200,
             account: false,
@@ -857,6 +867,7 @@ pub fn incarnam() -> Vec<Quest> {
             }],
         },
         // 193: defeat 1 of 984 alone, then talk to 884; 55 XP + item 8545, the first dungeon key (spec 31 §3, §20; spec 50 §2).
+        // Question 3815 is the pack's; Talk(884) is kept against the pack's Later (the spec has the player talk again).
         Quest {
             id: 193,
             account: false,
@@ -871,11 +882,134 @@ pub fn incarnam() -> Vec<Quest> {
                 ],
                 previous: None,
                 next: None,
-                question: Some(3813),
+                question: Some(3815),
                 reward: Reward { xp: 55, kamas: 0, items: vec![RewardItem { model: 8545, quantity: 1 }] },
             }],
         },
     ]
+}
+
+/// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
+/// <kamas>:<model/quantity,...>:<question>` adds a step to it and `O<objective>:<kind>:...` adds an objective to the
+/// last step. Steps keep the order of the file and neighbour each other. A kind this server does not meet yet
+/// (`later`, `discover` without a map) becomes [`ObjectiveKind::Later`]. A line that does not read is refused with
+/// its number.
+pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
+    let mut quests: Vec<Quest> = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |msg: &str| format!("quests line {}: {msg}", number + 1);
+        let num = |field: &str, what: &str| -> Result<u32, String> {
+            field.parse().map_err(|_| at(&format!("{what} is not a number")))
+        };
+        let (kind, rest) = line.split_at(1);
+        match kind {
+            "Q" => {
+                let fields: Vec<&str> = rest.splitn(3, ':').collect();
+                let [id, _npc, _condition] = fields.as_slice() else {
+                    return Err(at("a quest has three fields: Q<quest>:<npc>:<condition>"));
+                };
+                quests.push(Quest {
+                    id: num(id, "quest")?,
+                    account: false,
+                    repeatable: false,
+                    order: None,
+                    requires: None,
+                    steps: Vec::new(),
+                });
+            }
+            "S" => {
+                let fields: Vec<&str> = rest.split(':').collect();
+                let [id, xp, kamas, items, question] = fields.as_slice() else {
+                    return Err(at("a step has five fields: S<step>:<xp>:<kamas>:<items>:<question>"));
+                };
+                let quest = quests.last_mut().ok_or_else(|| at("a step before any quest"))?;
+                let mut reward =
+                    Reward { xp: num(xp, "xp")?.into(), kamas: num(kamas, "kamas")?.into(), items: Vec::new() };
+                for item in items.split(',').filter(|i| !i.is_empty()) {
+                    let (model, quantity) = item.split_once('/').ok_or_else(|| at("an item is model/quantity"))?;
+                    reward.items.push(RewardItem {
+                        model: num(model, "item model")?,
+                        quantity: num(quantity, "item quantity")?,
+                    });
+                }
+                let id = num(id, "step")?;
+                if let Some(last) = quest.steps.last_mut() {
+                    last.next = Some(id);
+                }
+                let previous = quest.steps.last().map(|last| last.id);
+                quest.steps.push(Step {
+                    id,
+                    objectives: Vec::new(),
+                    previous,
+                    next: None,
+                    question: if question.is_empty() { None } else { Some(num(question, "question")?) },
+                    reward,
+                });
+            }
+            "O" => {
+                let fields: Vec<&str> = rest.split(':').collect();
+                let step = quests
+                    .last_mut()
+                    .and_then(|q| q.steps.last_mut())
+                    .ok_or_else(|| at("an objective before any step"))?;
+                let [id, what, args @ ..] = fields.as_slice() else {
+                    return Err(at("an objective has an id and a kind"));
+                };
+                let kind = match (*what, args) {
+                    ("talk", [npc]) => ObjectiveKind::Talk(num(npc, "npc")?),
+                    ("bring", [npc, model, count]) => ObjectiveKind::Bring {
+                        npc: num(npc, "npc")?,
+                        model: num(model, "item model")?,
+                        count: num(count, "count")?,
+                    },
+                    ("defeat", [model, count]) => {
+                        ObjectiveKind::Defeat { model: num(model, "monster")?, count: num(count, "count")? }
+                    }
+                    ("discover", []) => ObjectiveKind::Later,
+                    ("discover", [x, y]) => {
+                        x.parse::<i32>().map_err(|_| at("x is not a number"))?;
+                        y.parse::<i32>().map_err(|_| at("y is not a number"))?;
+                        ObjectiveKind::Later
+                    }
+                    ("later", [_type]) => ObjectiveKind::Later,
+                    _ => return Err(at("unknown objective kind or wrong field count")),
+                };
+                step.objectives.push(Objective { id: num(id, "objective")?, kind });
+            }
+            _ => return Err(at("a line starts with Q, S or O")),
+        }
+    }
+    Ok(quests)
+}
+
+/// Reads the file of `path`. No path or no file means no quests.
+pub fn load_table(path: Option<&std::path::Path>) -> Result<Vec<Quest>, String> {
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(Vec::new());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_table(&text)
+}
+
+impl QuestTable {
+    /// Adds the quests of `more` that the table does not have yet, so a quest already there (the hand-written
+    /// catalog) wins. A quest the table refuses is skipped and named in the returned list.
+    pub fn merge_missing(&mut self, more: Vec<Quest>) -> Vec<String> {
+        let mut refused = Vec::new();
+        for quest in more {
+            if self.quests.contains_key(&quest.id) {
+                continue;
+            }
+            if let Err(message) = self.insert(quest) {
+                refused.push(message);
+            }
+        }
+        refused
+    }
 }
 
 #[cfg(test)]
@@ -1239,7 +1373,7 @@ mod tests {
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
         assert_eq!((step.previous, step.next), (None, None));
-        assert_eq!(step.question, Some(3540));
+        assert_eq!(step.question, Some(3548));
         assert_eq!(step.reward, Reward { xp: 105, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 973, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(843)));
@@ -1247,13 +1381,13 @@ mod tests {
         // 173: deliver 3 of 384 to 846 (120 XP + 150 kamas), then discover 10307 (25 XP).
         let quest = table.get(173).expect("quest 173");
         assert_eq!(quest.steps.len(), 2);
-        let first = table.step(173, 173).expect("step 173");
-        assert_eq!(first.next, Some(1730));
+        let first = table.step(173, 332).expect("step 332");
+        assert_eq!(first.next, Some(346));
         assert_eq!(first.question, Some(3567));
         assert_eq!(first.reward, Reward { xp: 120, kamas: 150, items: vec![] });
         assert!(first.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 846, model: 384, count: 3 }));
-        let second = table.step(173, 1730).expect("step 1730");
-        assert_eq!((second.previous, second.next), (Some(173), None));
+        let second = table.step(173, 346).expect("step 346");
+        assert_eq!((second.previous, second.next), (Some(332), None));
         assert_eq!(second.question, None);
         assert_eq!(second.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(second.objectives.iter().any(|o| o.kind == ObjectiveKind::Discover(10307)));
@@ -1375,7 +1509,7 @@ mod tests {
         assert_eq!(quest.requires, None);
         assert_eq!(quest.steps.len(), 1);
         let step = &quest.steps[0];
-        assert_eq!((step.id, step.previous, step.next, step.question), (365, None, None, Some(3813)));
+        assert_eq!((step.id, step.previous, step.next, step.question), (365, None, None, Some(3815)));
         assert_eq!(step.reward, Reward { xp: 55, kamas: 0, items: vec![RewardItem { model: 8545, quantity: 1 }] });
         assert!(step
             .objectives
@@ -1397,5 +1531,90 @@ mod tests {
         assert_eq!((step.id, step.question), (373, Some(3854)));
         assert_eq!(step.reward, Reward { xp: 10, kamas: 0, items: vec![] });
         assert_eq!(step.objectives, vec![Objective { id: 811, kind: ObjectiveKind::Later }]);
+    }
+
+    #[test]
+    fn the_quest_file_reads_and_the_hand_catalog_wins() {
+        let text = "# header\nQ172:843:\nS329:105:0::3548\nO701:defeat:973:1\nO713:talk:843\nQ173:0:1:32\nS332:120:150:8536/2:\n\
+                    O720:bring:846:384:3\nS346:25:0::\nO750:discover:5:1\nO751:discover\nO752:later:9\n";
+        let quests = parse_table(text).expect("file");
+        assert_eq!(quests.len(), 2);
+        let q = &quests[1];
+        assert_eq!(
+            q.steps.iter().map(|s| (s.id, s.previous, s.next)).collect::<Vec<_>>(),
+            vec![(332, None, Some(346)), (346, Some(332), None)]
+        );
+        assert_eq!(
+            q.steps[0].reward,
+            Reward { xp: 120, kamas: 150, items: vec![RewardItem { model: 8536, quantity: 2 }] }
+        );
+        assert_eq!(q.steps[0].objectives[0].kind, ObjectiveKind::Bring { npc: 846, model: 384, count: 3 });
+        assert_eq!(q.steps[1].objectives.iter().map(|o| o.kind).collect::<Vec<_>>(), vec![ObjectiveKind::Later; 3]);
+        assert_eq!(quests[0].steps[0].question, Some(3548));
+
+        let mut table = QuestTable::default();
+        let mut hand = quests[0].clone();
+        hand.steps[0].reward.xp = 1;
+        table.insert(hand).expect("hand quest");
+        assert!(table.merge_missing(quests).is_empty());
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.step(172, 329).expect("step").reward.xp, 1, "the hand-written quest wins");
+        assert!(table.get(173).is_some());
+
+        for bad in ["X1:2", "S1:0:0::", "Q1:0:\nO1:talk:2", "Q1:0:\nS1:0:0::\nO1:talk", "Q1:0:\nS1:a:0::"] {
+            assert!(parse_table(bad).is_err(), "{bad}");
+        }
+        assert_eq!(load_table(None), Ok(Vec::new()));
+    }
+
+    /// With the real pack (`DOFUS_RETRO_DADOS/servidor/missoes.txt`): every line reads, and the Incarnam quests of the
+    /// hand-written catalog are compared with the file. Differences are printed, not asserted.
+    #[test]
+    fn the_real_pack_file_reads_and_is_compared_with_the_hand_catalog() {
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let path = std::path::Path::new(&pack).join("servidor").join("missoes.txt");
+        if !path.exists() {
+            eprintln!("no {}", path.display());
+            return;
+        }
+        let file = parse_table(&std::fs::read_to_string(&path).expect("read")).expect("every line reads");
+        let mut table = QuestTable::default();
+        for quest in file.iter().cloned() {
+            table.insert(quest).unwrap_or_else(|m| panic!("{m}"));
+        }
+        eprintln!("missoes.txt: {} quests", table.len());
+        let kinds = |step: &Step| step.objectives.iter().map(|o| o.kind).collect::<Vec<_>>();
+        for hand in incarnam() {
+            let Some(from_file) = table.get(hand.id) else {
+                eprintln!("DIFF quest {}: not in the file", hand.id);
+                continue;
+            };
+            let ids = |q: &Quest| q.steps.iter().map(|s| s.id).collect::<Vec<_>>();
+            if ids(&hand) != ids(from_file) {
+                eprintln!("DIFF quest {}: step ids {:?} vs file {:?}", hand.id, ids(&hand), ids(from_file));
+            }
+            if hand.steps.len() != from_file.steps.len() {
+                eprintln!("DIFF quest {}: {} steps vs file {}", hand.id, hand.steps.len(), from_file.steps.len());
+                continue;
+            }
+            for (a, b) in hand.steps.iter().zip(&from_file.steps) {
+                if a.reward != b.reward {
+                    eprintln!("DIFF quest {} step {}: reward {:?} vs file {:?}", hand.id, a.id, a.reward, b.reward);
+                }
+                if a.question != b.question {
+                    eprintln!(
+                        "DIFF quest {} step {}: question {:?} vs file {:?}",
+                        hand.id, a.id, a.question, b.question
+                    );
+                }
+                let (mut ka, mut kb) = (kinds(a), kinds(b));
+                let key = |k: &ObjectiveKind| format!("{k:?}");
+                ka.sort_by_key(key);
+                kb.sort_by_key(key);
+                if ka != kb {
+                    eprintln!("DIFF quest {} step {}: objectives {:?} vs file {:?}", hand.id, a.id, ka, kb);
+                }
+            }
+        }
     }
 }

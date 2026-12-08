@@ -184,6 +184,10 @@ impl Session {
         };
         let Some(rule) = world.dialogs.scripts.pick(npc, answer, |state| script_holds(world, id, state)).cloned()
         else {
+            // No rule for this answer: the dialog table's actions for it (a quest start, say) still apply.
+            if answer != 0 && !world.dialogs.actions(answer).is_empty() {
+                return self.answer_actions(answer, world);
+            }
             return self.dialog_next(None, vec![], world);
         };
         let mut messages = Vec::new();
@@ -362,8 +366,12 @@ impl Session {
             self.banker = false;
             return self.bank_open(world);
         }
-        // Several actions (spec 46 §6.17): the effects before the last one run first, their notices go ahead of the
-        // reply, and the last one decides how the dialog goes on.
+        self.answer_actions(answer, world)
+    }
+
+    /// The actions of the answer in the dialog table. Several actions (spec 46 §6.17): the effects before the last one
+    /// run first, their notices go ahead of the reply, and the last one decides how the dialog goes on.
+    fn answer_actions(&mut self, answer: u32, world: &mut World) -> Reply {
         let actions = world.dialogs.actions(answer);
         let (last, earlier) = actions.split_last().map_or((Action::Close, &[][..]), |(l, e)| (*l, e));
         let mut before = Vec::new();
