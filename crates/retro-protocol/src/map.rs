@@ -578,6 +578,15 @@ impl Stats {
         }
         self
     }
+    /// Puts the base part (bought with characteristic points) of the six characteristics, in the order of
+    /// `Stats::traits`, keeping the equipment part each one already shows.
+    pub fn with_base_traits(mut self, base: &[i64; 6]) -> Self {
+        for (k, base) in base.iter().enumerate() {
+            let eq = self.numbers(group::STRENGTH + k).get(1).copied().unwrap_or(0);
+            self.put(group::STRENGTH + k, format!("{base},{eq},0,0"));
+        }
+        self
+    }
     fn put(&mut self, g: usize, text: String) {
         if let Some(slot) = self.groups.get_mut(g) {
             *slot = text;

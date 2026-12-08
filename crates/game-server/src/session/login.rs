@@ -182,6 +182,7 @@ pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
         .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
         .with_points(i64::from(c.capital), i64::from(c.spell_points))
+        .with_base_traits(&c.base_traits.map(i64::from))
 }
 
 /// `Ow<used>|<max>`: the weight the character carries (the weight of each model times its quantity, `itens.txt`) and
@@ -198,8 +199,10 @@ pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventorie
 }
 
 impl Session {
-    /// `AB<stat>` (spec 17 §1, spec 42 §3): spends characteristic points on base vitality and answers a new sheet. Only
-    /// vitality is spent for now; without the points, in a fight or for another stat or class nothing comes back.
+    /// `AB<stat>` (spec 17 §1, spec 42 §3): spends characteristic points on a base stat and answers a new sheet. Vitality
+    /// costs one point for one (not for the Sacrieur). The other stats follow the tiers of `custos-capital.txt` (spec 46
+    /// §6.21): the cost and the gain of the tier of the stat's base value; without the table, or without the points, or in
+    /// a fight, nothing comes back.
     pub(super) fn boost_stat(&mut self, stat: retro_protocol::inventory::BaseStat, world: &mut World) -> Reply {
         let (Some(id), Some(_)) = (self.selected, self.place) else {
             return Reply::default();
@@ -208,7 +211,25 @@ impl Session {
             return Reply::default();
         };
         let sacrieur = c.breed.0 == 11;
-        if self.fight.is_some() || stat != retro_protocol::inventory::BaseStat::Vitality || sacrieur {
+        if self.fight.is_some() {
+            return Reply::default();
+        }
+        if stat != retro_protocol::inventory::BaseStat::Vitality {
+            let slot = usize::from(stat.number() - 10);
+            let Some((cost, gain)) = world.boost_costs.step(u32::from(c.breed.0), stat.number(), c.base_traits[slot])
+            else {
+                return Reply::default();
+            };
+            if c.capital < cost {
+                return Reply::default();
+            }
+            c.capital -= cost;
+            c.base_traits[slot] += gain;
+            let c = &*c;
+            let worn = worn_bonus(c, world.inventories, world.items);
+            return Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false };
+        }
+        if sacrieur {
             return Reply::default();
         }
         if c.capital < crate::formulas::VITALITY_COST {
@@ -649,6 +670,7 @@ mod tests {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            base_traits: [0; 6],
             spell_levels: Vec::new(),
             energy: energy::MAX_ENERGY,
             save_point: None,
@@ -1198,6 +1220,48 @@ mod tests {
         assert!(other.is_empty(), "only vitality is spent for now: {other:?}");
     }
 
+    /// The `As` sheet answered to a boost: its capital and the base part of the characteristic at group `group`.
+    fn capital_and_base(m: &[ServerMessage], group: usize) -> (Option<i64>, i64) {
+        let [ServerMessage::Stats(st)] = m else { panic!("{m:?}") };
+        (st.capital(), st.traits()[group].base)
+    }
+
+    #[test]
+    fn boosting_intelligence_follows_the_cost_tiers_of_the_class() {
+        let (mut realm, ..) = walking();
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        let breed = realm.characters.get(id).expect("Bow").breed.0;
+        // one point each up to 2, then two points each from 2 on (the tier starts at the base value)
+        realm.boost_costs = crate::boost::BoostCosts::parse(&format!("{breed}:15:0,1,1;2,2,1\n")).unwrap();
+        realm.characters.get_mut(id).expect("Bow").capital = 6;
+        let first = realm.handle(&mut s, "AB15").messages;
+        assert_eq!(capital_and_base(&first, 5), (Some(5), 1));
+        let second = realm.handle(&mut s, "AB15").messages;
+        assert_eq!(capital_and_base(&second, 5), (Some(4), 2), "the base is 1: still the first tier");
+        let third = realm.handle(&mut s, "AB15").messages;
+        assert_eq!(capital_and_base(&third, 5), (Some(2), 3), "the base is 2: the second tier takes two");
+        let c = realm.characters.get(id).expect("Bow");
+        assert_eq!((c.capital, c.base_traits[5]), (2, 3));
+    }
+
+    #[test]
+    fn a_boost_that_costs_more_than_the_capital_is_ignored() {
+        let (mut realm, ..) = walking();
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        let breed = realm.characters.get(id).expect("Bow").breed.0;
+        realm.boost_costs = crate::boost::BoostCosts::parse(&format!("{breed}:12:0,3,1\n")).unwrap();
+        realm.characters.get_mut(id).expect("Bow").capital = 2;
+        assert!(realm.handle(&mut s, "AB12").messages.is_empty(), "wisdom costs 3");
+        let c = realm.characters.get(id).expect("Bow");
+        assert_eq!((c.capital, c.base_traits[2]), (2, 0), "nothing spent, nothing raised");
+        realm.characters.get_mut(id).expect("Bow").capital = 3;
+        let paid = realm.handle(&mut s, "AB12").messages;
+        assert_eq!(capital_and_base(&paid, 2), (Some(0), 1));
+        assert!(realm.handle(&mut s, "AB10").messages.is_empty(), "no line for strength");
+    }
+
     #[test]
     fn boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line() {
         let (mut realm, ..) = walking();
@@ -1309,6 +1373,7 @@ mod tests {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            base_traits: [0; 6],
             spell_levels: Vec::new(),
             energy: energy::MAX_ENERGY,
             save_point: None,

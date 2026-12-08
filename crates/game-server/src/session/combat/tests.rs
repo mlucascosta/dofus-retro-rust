@@ -661,6 +661,7 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
         capital: 0,
         spell_points: 0,
         vitality: 0,
+        base_traits: [0; 6],
         spell_levels: Vec::new(),
         energy: energy::MAX_ENERGY,
         save_point: None,
@@ -861,4 +862,84 @@ fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
         ended.iter().position(|message| matches!(message, ServerMessage::Pods { used: u, max: 10000 } if *u == used));
     let ge = ended.iter().position(|message| matches!(message, ServerMessage::FightEnded { .. }));
     assert!(ge.is_some_and(|end| pods.is_some_and(|weight| weight > end)), "{ended:?}");
+}
+
+/// A level 5 character of the sheet tests, with `intelligence` base points bought with capital.
+fn bought_intelligence(intelligence: u32) -> Character {
+    Character {
+        id: CharacterId(1),
+        account: "conta".into(),
+        name: "Bow".into(),
+        breed: BreedId(2),
+        gender: 0,
+        level: 5,
+        colors: [Color(Some(1)), Color(Some(2)), Color::NONE],
+        place: None,
+        life: None,
+        xp: None,
+        kamas: 0,
+        capital: 0,
+        spell_points: 0,
+        vitality: 0,
+        base_traits: [0, 0, 0, 0, 0, intelligence],
+        spell_levels: Vec::new(),
+        energy: energy::MAX_ENERGY,
+        save_point: None,
+        group: -1,
+        mount_share: 0,
+        jobs: Vec::new(),
+    }
+}
+
+#[test]
+fn base_points_bought_with_capital_join_the_fight_stats_and_zero_leaves_them_untouched() {
+    let none = Bonus::default();
+    assert_eq!(hero_of(&bought_intelligence(0), &none).stats, crate::formulas::FightStats::default());
+    let mut c = bought_intelligence(30);
+    c.base_traits[0] = 4;
+    let worn = Bonus { stats: crate::formulas::FightStats::default().with(126, 10), ..Bonus::default() };
+    let stats = hero_of(&c, &worn).stats;
+    assert_eq!((stats.get(126), stats.get(118), stats.get(123)), (40, 4, 0), "worn plus base, per characteristic");
+}
+
+#[test]
+fn a_boosted_intelligence_makes_the_same_fire_spell_hit_harder_in_the_same_fight() {
+    use crate::fight::{placement_cells, Fight};
+    use crate::spells::{SpellTable, Starting};
+    use retro_game::grid::{Grid, GridCell};
+    let grid =
+        Grid { width: 15, height: 17, cells: vec![GridCell { active: true, movement: 2, ..Default::default() }; 510] };
+    let sheet = crate::monsters::Sheet {
+        look: Default::default(),
+        level: 3,
+        life: 500,
+        ap: 6,
+        mp: 3,
+        initiative: 1,
+        resistances: [0; 7],
+        characteristics: None,
+        numbers: None,
+        spells: Vec::new(),
+        reward: Default::default(),
+        drops: Vec::new(),
+        ia: 1,
+    };
+    // spell 141 at level 1: fire damage of 1d5+4 (effect 99; 97 would be earth)
+    let table = SpellTable::parse("141:1:3:1:1:0:99,5,9,0,0,1d5+4\n").unwrap();
+    let known = [Starting { spell: 141, level: 1, place: 1 }];
+    let taken = |intelligence: u32| {
+        let hero = hero_of(&bought_intelligence(intelligence), &Bonus::default());
+        let cells = placement_cells(&grid, |_| false);
+        let mut fight = Fight::new(&grid, 1, 200, 150, hero, &[(9001, 1, sheet.clone())], &cells).unwrap();
+        fight.set_ready(1, true);
+        let target = grid.neighbor(200, 1, true);
+        fight.fighters.iter_mut().find(|f| f.id != 1).unwrap().cell = target;
+        let foe = fight.fighters.iter().find(|f| f.id != 1).unwrap().id;
+        let before = fight.fighters.iter().find(|f| f.id == foe).unwrap().life;
+        fight.cast(1, &grid, 141, target, &table, &known);
+        before - fight.fighters.iter().find(|f| f.id == foe).unwrap().life
+    };
+    let (plain, boosted) = (taken(0), taken(100));
+    assert!(plain > 0, "the spell hurts: {plain}");
+    assert!(boosted > plain, "100 points of intelligence: {boosted} against {plain}");
 }

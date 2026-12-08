@@ -177,3 +177,13 @@ fn worn_equipment_shows_in_each_stat_part_and_totals() {
     assert_eq!((traits[1].equipment, traits[5].equipment, traits[0].value()), (7, 3, 0));
     assert_eq!(back(&format!("As{}", sheet.write())), S::Stats(sheet));
 }
+
+#[test]
+fn base_traits_show_in_the_base_part_and_keep_the_equipment() {
+    let sheet = Stats::minimal((60, 60), 6, 3, 0)
+        .with_equipment(&Equipment { traits: [0, 0, 0, 0, 0, 3], ..Equipment::default() })
+        .with_base_traits(&[0, 0, 0, 0, 0, 20]);
+    let traits = sheet.traits();
+    assert_eq!((traits[5].base, traits[5].equipment, traits[5].value()), (20, 3, 23));
+    assert_eq!(traits[0].value(), 0);
+}

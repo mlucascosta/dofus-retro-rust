@@ -79,6 +79,8 @@ pub struct Shared {
     pub spells: crate::spells::Spells,
     /// Experience each level needs (read-only once the server runs; empty without a folder).
     pub levels: crate::experience::Levels,
+    /// The capital cost of the base stats by class (spec 46 §6.21); empty without a file.
+    pub boost_costs: crate::boost::BoostCosts,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     /// Where each character stands after its last walk (kept while the process runs).
@@ -125,6 +127,7 @@ impl Shared {
             inventories: Mutex::new(crate::inventories::Inventories::default()),
             spells: crate::spells::Spells::default(),
             levels: crate::experience::Levels::default(),
+            boost_costs: crate::boost::BoostCosts::default(),
             start: DEFAULT_START,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
@@ -219,6 +222,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         shops: &shared.shops,
         spells: &shared.spells,
         levels: &shared.levels,
+        boost_costs: &shared.boost_costs,
         start: shared.start,
         places: &shared.places,
         presence: &mut presence,

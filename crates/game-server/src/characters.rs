@@ -68,8 +68,11 @@ pub struct Character {
     pub capital: u32,
     /// Unspent spell points. A level just gained adds the points of spec 42 §3. A line does not keep them.
     pub spell_points: u32,
-    /// Base vitality bought with characteristic points (spec 42 §3). It adds to the life at most. A line does not keep it.
+    /// Base vitality bought with characteristic points (spec 42 §3). It adds to the life at most. The store keeps it; a line does not.
     pub vitality: u32,
+    /// Base points bought with characteristic points, in the order of the `As` groups (strength, vitality, wisdom, chance,
+    /// agility, intelligence); the vitality slot stays 0 (see `vitality`). The store keeps them; a line does not.
+    pub base_traits: [u32; 6],
     /// Levels of the spells raised with spell points (spec 41 §4l): `(spell, level)`; the others stay at the class level. A
     /// line does not keep it.
     pub spell_levels: Vec<(u32, u8)>,
@@ -208,6 +211,7 @@ impl Characters {
                 capital: 0,
                 spell_points: 0,
                 vitality: 0,
+                base_traits: [0; 6],
                 spell_levels: Vec::new(),
                 energy,
                 save_point,
@@ -243,7 +247,8 @@ impl Characters {
                 kamas: row.kamas,
                 capital: 0,
                 spell_points: 0,
-                vitality: 0,
+                vitality: row.traits[1],
+                base_traits: std::array::from_fn(|i| if i == 1 { 0 } else { row.traits[i] }),
                 spell_levels: row.spells.clone(),
                 energy: row.energy,
                 save_point: row.save_point,
@@ -379,6 +384,7 @@ impl Characters {
             capital: 0,
             spell_points: 0,
             vitality: 0,
+            base_traits: [0; 6],
             spell_levels: Vec::new(),
             energy: MAX_ENERGY,
             save_point: None,
@@ -498,6 +504,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         mount_share: c.mount_share,
         quests: Vec::new(),
         spells: c.spell_levels.clone(),
+        traits: std::array::from_fn(|i| if i == 1 { c.vitality } else { c.base_traits[i] }),
     }
 }
 
@@ -576,6 +583,21 @@ mod tests {
             &crate::quests::QuestBooks::default(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn bought_base_points_and_vitality_survive_a_save_and_a_fresh_character_has_none() {
+        let (mut characters, _store) = stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n");
+        {
+            let bow = characters.get_mut(CharacterId(1)).unwrap();
+            bow.vitality = 12;
+            bow.base_traits = [3, 0, 5, 0, 7, 30];
+        }
+        let again = save_and_reload(&characters, &Places::default(), &JobBook::default());
+        let bow = again.get(CharacterId(1)).unwrap();
+        assert_eq!((bow.vitality, bow.base_traits), (12, [3, 0, 5, 0, 7, 30]));
+        let breeze = again.get(CharacterId(2)).unwrap();
+        assert_eq!((breeze.vitality, breeze.base_traits), (0, [0; 6]), "an old row loads with zeros");
     }
 
     #[test]

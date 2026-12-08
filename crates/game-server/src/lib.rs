@@ -7,6 +7,7 @@
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
 pub mod bank;
+pub mod boost;
 pub mod characters;
 pub mod chests;
 pub mod collectors;

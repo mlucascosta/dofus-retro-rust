@@ -862,6 +862,15 @@ mod tests {
     }
 
     #[test]
+    fn a_damage_line_with_dice_rolls_across_its_range_not_always_the_minimum() {
+        let t = SpellTable::parse("141:1:5:1:2:1:97,5,9,0,0,1d5+4\n").unwrap();
+        let e = t.level(141, 1).unwrap().effects[0].clone();
+        let values: Vec<i64> = (0..500).map(|s| draw(e.clone(), s)).collect();
+        assert!(values.iter().all(|v| (5..=9).contains(v)));
+        assert!(values.contains(&5) && values.contains(&9), "both ends are reached");
+    }
+
+    #[test]
     fn dice_draw_stays_in_the_game_range() {
         let e = Effect { dice: Dice::parse("2d6+3"), ..Effect::new(97, 5, 15) };
         let values: Vec<i64> = (0..500).map(|s| draw(e.clone(), s)).collect();

@@ -127,6 +127,8 @@ pub struct World<'a> {
     pub spells: &'a Spells,
     /// Experience each level needs (empty without a table: the level then stays).
     pub levels: &'a Levels,
+    /// The capital cost of the base stats by class (spec 46 §6.21); empty without a file.
+    pub boost_costs: &'a crate::boost::BoostCosts,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
     pub places: &'a Places,

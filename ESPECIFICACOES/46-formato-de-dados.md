@@ -1051,6 +1051,36 @@ fixos do mapa, na casa dada e com o tempo dado. Mapa sem linha em `grupos-mapas.
 (zero grupos aleatórios, sem candidatos). Grupo já existente na mesma casa do mesmo mapa é trocado pelo do arquivo. Linha
 que não lê é recusada com o número dela (`grupos-fixos line N`). A volta segue §6.19 e `41-servidor-jogo.md` §21.
 
+## 6.21 Custos de capital por classe (`custos-capital.txt`, volta T089)
+
+Cada classe tem, para cada atributo base, faixas do valor base atual do atributo; cada faixa diz quantos pontos de
+capital um gasto custa e quantos pontos de atributo ele dá. O gerador das tabelas do servidor
+(`gerar_custos_capital.py`, fora do repositório) lê a tabela de classes do cliente (campos `b10` a `b15`) e escreve este
+arquivo **opcional**, na pasta das tabelas de monstros (`--monsters`). Sem ele só a vitalidade sobe, como antes.
+
+**Formato.** Uma linha por classe e atributo: `classe:atributo:limiar,custo,ganho;limiar,custo,ganho`.
+- `atributo` é o número do `AB`: 10 força, 11 vitalidade, 12 sabedoria, 13 sorte, 14 agilidade, 15 inteligência.
+- `limiar` é o valor base a partir do qual a faixa vale (a primeira começa em 0, os limiares sobem); `custo` e `ganho`
+  são inteiros maiores que zero. O cliente escreve só `[limiar, custo]` quando o ganho é 1.
+- Linha com outra forma, classe e atributo repetidos ou limiares que não sobem: o arquivo é recusado com o número da linha.
+
+Exemplo, inteligência da classe 8 (custo 1 até 19 pontos, 2 de 20 a 39, 3 de 40 a 59, 4 de 60 a 79, 5 de 80 em diante):
+
+```
+8:15:0,1,1;20,2,1;40,3,1;60,4,1;80,5,1
+```
+
+A única faixa com ganho maior que 1 é a vitalidade da classe 11 (`11:11:0,1,2`: um ponto de capital dá dois de vitalidade).
+
+**O servidor** (`BoostCosts`) trata `AB<atributo>` de força, sabedoria, sorte, agilidade e inteligência: acha a faixa do
+valor base atual do atributo (a última com limiar menor ou igual a ele), recusa sem resposta se o capital for menor que o
+custo (ou se a classe e o atributo não tiverem linha, ou em luta), e senão gasta o custo, soma o ganho ao valor base e
+responde a ficha (`As`) com a parte base do atributo. O valor base é guardado no registro do personagem no banco (versão
+6 do registro: seis números na ordem dos grupos da ficha `As`, com a vitalidade comprada na casa 1; um registro antigo carrega com
+zeros); a linha de texto do personagem não o guarda. A vitalidade segue a regra de sempre (um ponto por um, fora o Sacrier)
+e não lê o arquivo. No começo da luta, o valor base de força, sabedoria, sorte, agilidade e inteligência soma-se ao que os
+objetos vestidos dão (`FightStats` do herói), então a inteligência comprada aumenta o dano de fogo pela fórmula de sempre.
+
 ## 10. Receitas de ofício (volta craft)
 
 A criação de objetos (spec 45, §18) lê as receitas de um arquivo de texto. O importador o escreve a partir das tabelas

@@ -405,13 +405,20 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1] + i64::from(c.vitality);
     let ap = base_ap(c) + worn.ap;
     let life = c.life.unwrap_or(max_life).min(max_life);
+    // the base points bought with capital join what the worn objects give (strength, wisdom, chance, agility, intelligence)
+    let mut stats = worn.stats.clone();
+    for (slot, effect) in [(0, 118), (2, 124), (3, 123), (4, 119), (5, 126)] {
+        if c.base_traits[slot] > 0 {
+            stats.add(effect, i64::from(c.base_traits[slot]));
+        }
+    }
     Hero {
         life,
         max_life,
         ap,
         mp: START_MP + worn.mp,
         prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
-        stats: worn.stats.clone(),
+        stats,
         line: fighter_line(c, worn, level, life),
     }
 }

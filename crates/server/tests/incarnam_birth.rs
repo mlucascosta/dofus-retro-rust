@@ -8,6 +8,7 @@ use headless_client::{actor_cell, grid_from_pack, login, monster_groups, Connect
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_game::fight::FightState;
 use retro_game::pathfinding::{compress, find_path, PathOptions};
+use retro_game::sight::{line_of_sight, middle_cells};
 use retro_game::synthetic;
 use retro_protocol::fight::{read_fight_end, read_items};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, ServerId};
@@ -345,11 +346,48 @@ fn newborn_breed_8_starts_quest_172_through_npc_843_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// One level of a class spell, read from the pack's `feiticos.txt`: AP cost, range, line of sight and the average
+/// damage of its damage effects (96 to 100).
+#[derive(Clone)]
+struct PackSpell {
+    id: u32,
+    ap: i64,
+    min: i32,
+    max: i32,
+    sight: bool,
+    average: f64,
+}
+
+impl PackSpell {
+    fn parse(line: &str) -> PackSpell {
+        let f: Vec<&str> = line.splitn(7, ':').collect();
+        let average = f[6]
+            .split('|')
+            .filter_map(|e| {
+                let p: Vec<i64> = e.split(',').filter_map(|x| x.parse().ok()).collect();
+                (p.len() >= 3 && (96..=100).contains(&p[0])).then(|| (p[1] + p[2]) as f64 / 2.0)
+            })
+            .sum();
+        PackSpell {
+            id: f[0].parse().unwrap(),
+            ap: f[2].parse().unwrap(),
+            min: f[3].parse().unwrap(),
+            max: f[4].parse().unwrap(),
+            sight: f[5] == "1",
+            average,
+        }
+    }
+}
+
 thread_local! {
     /// The `Im` notices `play_fight` read while the fight ran (the fight loop consumes them).
+    /// The class spells the fight player picks from (read from the pack); empty: the player casts spell 143 next to the foe.
+    static PACK_SPELLS: std::cell::RefCell<Vec<PackSpell>> = const { std::cell::RefCell::new(Vec::new()) };
     static FIGHT_NOTICES: std::cell::RefCell<Vec<S>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The raw `GE` message of the last fight `play_fight` saw end.
     static LAST_FIGHT_END: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The experience the character has after the last fight `fight_group` won (from its entry of the fight end).
+    static LAST_FIGHT_XP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Plays the fight as the client does until the end: answers the actions of the others, and in my turn walks the fight
@@ -391,6 +429,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             }
         }
     };
+    let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
     let me_id = fs.me;
     let my_turn = move |m: &S| matches!(m, S::TurnStarted { id, .. } if *id == me_id);
     let cast_done = move |m: &S| matches!(m, S::ActionFinishedBy { id, .. } if *id == me_id);
@@ -406,12 +445,41 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         }
         for _ in 0..8 {
             let me = fs.my_fighter().cloned().expect("me");
-            let Some(foe) = fs.fighters.values().find(|f| f.team != me.team && !f.dead && f.life > 0).cloned() else {
+            let others = fs.occupied(fs.me);
+            // with the pack's spells: the castable one of the highest average damage (range, sight and AP of the pack)
+            let spell_on = |foe: &retro_game::fight::Fighter| {
+                let distance = grid.distance(me.cell, foe.cell);
+                if spells.is_empty() {
+                    return (distance == 1 && me.ap >= 4).then_some(143);
+                }
+                spells
+                    .iter()
+                    .filter(|s| {
+                        s.average > 0.0
+                            && me.ap >= s.ap
+                            && (s.min..=s.max).contains(&distance)
+                            && (!s.sight
+                                || (line_of_sight(grid, me.cell, foe.cell)
+                                    && !middle_cells(grid, me.cell, foe.cell).iter().any(|c| others.contains(c))))
+                    })
+                    .max_by(|a, b| a.average.total_cmp(&b.average))
+                    .map(|s| s.id)
+            };
+            // the foe with the least life that a spell reaches; else the nearest one, to walk toward it
+            let foes: Vec<_> = fs.fighters.values().filter(|f| f.team != me.team && !f.dead && f.life > 0).collect();
+            let Some(foe) = foes
+                .iter()
+                .filter(|f| !spells.is_empty() && spell_on(f).is_some())
+                .min_by_key(|f| f.life)
+                .or_else(|| foes.iter().min_by_key(|f| grid.distance(me.cell, f.cell)))
+                .map(|f| (*f).clone())
+            else {
                 break;
             };
             let mut casting = false;
-            let sent = if grid.distance(me.cell, foe.cell) == 1 && me.ap >= 4 {
-                game.send(&[C::CastSpell { spell: 143, cell: CellId(foe.cell as u16) }]).unwrap();
+            let spell = spell_on(&foe);
+            let sent = if let Some(spell) = spell {
+                game.send(&[C::CastSpell { spell, cell: CellId(foe.cell as u16) }]).unwrap();
                 casting = true;
                 true
             } else if me.mp > 0 {
@@ -601,6 +669,16 @@ fn newborn_breed_8_wins_the_973_fight_of_quest_172_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Sits the character for the time the fights need to be forgotten: the server clock advances ten minutes, which the
+/// standing and the sitting rates of the regeneration turn into full life, then the character stands again.
+fn rest(game: &mut Connection, clock: &game_server::Clock) {
+    clock.advance(600_000);
+    for _ in 0..2 {
+        game.send(&[C::UseEmote(1)]).unwrap();
+        game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
+    }
+}
+
 /// Walks from `from` to `to` on the map grid along the shortest path, as the client does, and finishes the move.
 fn walk(game: &mut Connection, grid: &retro_game::grid::Grid, id: CharacterId, from: i32, to: i32) {
     let cells = find_path(grid, from, to, &PathOptions::default()).expect("a path");
@@ -715,17 +793,18 @@ fn fight_group(
     if !(outcome.ended && outcome.alive && outcome.foes_down) {
         return (None, 0, outcome);
     }
-    let wool = LAST_FIGHT_END.with(|slot| slot.borrow_mut().take()).and_then(|raw| read_fight_end(&raw).ok()).map_or(
-        0,
-        |end| {
-            end.entries
-                .iter()
-                .flat_map(|e| read_items(&e.items))
-                .filter(|(model, _)| *model == 384)
-                .map(|(_, quantity)| quantity)
-                .sum()
-        },
-    );
+    let end = LAST_FIGHT_END.with(|slot| slot.borrow_mut().take()).and_then(|raw| read_fight_end(&raw).ok());
+    LAST_FIGHT_XP.with(|slot| {
+        slot.set(end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == id.0)).map(|x| x.xp as u64));
+    });
+    let wool = end.map_or(0, |end| {
+        end.entries
+            .iter()
+            .flat_map(|e| read_items(&e.items))
+            .filter(|(model, _)| *model == 384)
+            .map(|(_, quantity)| quantity)
+            .sum()
+    });
     game.seen.clear();
     game.send(&[C::CreateGame(1)]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == map)).unwrap();
@@ -2572,18 +2651,250 @@ fn newborn_breed_8_walks_the_first_dungeon_with_the_pack_groups_over_sockets() {
     quest_193_to_the_first_dungeon(true);
 }
 
+/// A monster group on the map: id, cell and the (monster, grade) of each member.
+type GroupOnMap = (i64, i32, Vec<(u32, u8)>);
+
+/// The monster groups on the map content in `seen`: id, cell and the (monster, grade) of each member.
+fn group_members(seen: &[S]) -> Vec<GroupOnMap> {
+    use retro_protocol::map::{ActorChange, ActorKind};
+    let mut found: Vec<GroupOnMap> = Vec::new();
+    for m in seen {
+        let S::MapActors(changes) = m else { continue };
+        for change in changes {
+            match change {
+                ActorChange::Enter(a) | ActorChange::Change(a) => {
+                    if let (Some(ActorKind::MonsterGroup), Some(id), Some(cell)) = (a.kind(), a.id(), a.cell()) {
+                        let monsters = a.name().split(',').filter_map(|n| n.parse::<u32>().ok());
+                        let grades =
+                            a.fields.get(7).into_iter().flat_map(|g| g.split(',')).filter_map(|g| g.parse::<u8>().ok());
+                        found.retain(|(x, _, _)| *x != id);
+                        found.push((id, i32::from(cell.0), monsters.zip(grades).collect()));
+                    }
+                }
+                ActorChange::Leave(id) => found.retain(|(x, _, _)| x != id),
+                ActorChange::Raw(_) => {}
+            }
+        }
+    }
+    found
+}
+
+/// The last `As` sheet in `seen`.
+fn last_sheet(seen: &[S]) -> retro_protocol::map::Stats {
+    seen.iter()
+        .rev()
+        .find_map(|m| match m {
+            S::Stats(stats) => Some(stats.clone()),
+            _ => None,
+        })
+        .expect("an As sheet")
+}
+
+/// The level the grind reaches before the dungeon: spell 141 at level 5 (two casts of 3 AP per turn) costs 10 spell
+/// points in all, one per level from level 4 on.
+const GRIND_LEVEL: u32 = 14;
+
+/// The numbers a grind needs: the level table and capital costs of the pack, the monster levels of the sheets.
+struct Grind {
+    levels: game_server::experience::Levels,
+    costs: game_server::boost::BoostCosts,
+    /// Level of each (monster, grade) from the pack sheets.
+    monster_level: BTreeMap<(u32, u8), u32>,
+    /// The level the character must reach before the dungeon.
+    target: u32,
+    /// Level of the spell 141 the character holds.
+    spell_141: u8,
+    fights: u32,
+    /// The experience of the character: its start plus every `Im08` notice of the fights.
+    xp: u64,
+}
+
+impl Grind {
+    fn level(&self) -> u32 {
+        self.levels.level_for(self.xp)
+    }
+
+    /// Spends the capital on strength and the spell points on spell 141, as a player does after a level-up.
+    fn spend(&mut self, game: &mut Connection) {
+        loop {
+            let sheet = last_sheet(&game.seen);
+            let base = sheet.traits()[0].base as u32;
+            let Some((cost, _)) = self.costs.step(u32::from(BREED.0), 10, base) else { break };
+            if sheet.capital().unwrap_or(0) < i64::from(cost) {
+                break;
+            }
+            game.send(&[C::BoostStat(retro_protocol::inventory::BaseStat::Strength)]).unwrap();
+            let sheet = game.wait_for("As", TIMEOUT, |m| matches!(m, S::Stats(_))).unwrap();
+            game.seen.push(sheet);
+        }
+        while self.spell_141 < 6 && last_sheet(&game.seen).spell_points().unwrap_or(0) >= i64::from(self.spell_141) {
+            game.send(&[C::BoostSpell(141)]).unwrap();
+            game.wait_for("SUK", TIMEOUT, |m| matches!(m, S::SpellUpgraded { .. })).unwrap();
+            let sheet = game.wait_for("As", TIMEOUT, |m| matches!(m, S::Stats(_))).unwrap();
+            game.seen.push(sheet);
+            self.spell_141 += 1;
+        }
+    }
+
+    /// Fights the groups of the map the character stands on, the weakest first, until the target level is reached or no
+    /// group is safe: rests after each fight, spends the points, reads the map again. Returns the character's cell.
+    fn on_map(
+        &mut self,
+        game: &mut Connection,
+        grid: &retro_game::grid::Grid,
+        id: CharacterId,
+        map: u32,
+        mut cell: i32,
+        clock: &game_server::Clock,
+    ) -> i32 {
+        let mut idle = 0;
+        loop {
+            let level = self.level();
+            if level >= self.target {
+                return cell;
+            }
+            let threat = |members: &[(u32, u8)]| -> u32 {
+                members.iter().map(|k| self.monster_level.get(k).copied().unwrap_or(99)).sum()
+            };
+            let mut groups = group_members(&game.seen);
+            groups.sort_by_key(|(_, _, members)| threat(members));
+            // no group safe to fight: the groups come back in a new composition after their wait, so the character
+            // rests and looks again, a bounded number of times
+            let safe = groups.into_iter().next().filter(|(_, _, members)| threat(members) <= 3 * level);
+            let Some((_, group_cell, members)) = safe else {
+                idle += 1;
+                if idle > 30 {
+                    return cell;
+                }
+                rest(game, clock);
+                // the server brings the groups back on its own second tick
+                std::thread::sleep(Duration::from_millis(1100));
+                cell = read_content(game, id).unwrap_or(cell);
+                continue;
+            };
+            let (landed, _, outcome) = fight_group(game, grid, id, cell, group_cell, map, Duration::from_secs(20));
+            self.fights += 1;
+            assert!(
+                outcome.ended && outcome.alive && outcome.foes_down,
+                "grind fight {} on {map} lost: {members:?}",
+                self.fights
+            );
+            cell = landed.expect("my cell");
+            self.xp = LAST_FIGHT_XP.with(|slot| slot.get()).expect("the experience in the fight end");
+            rest(game, clock);
+            cell = read_content(game, id).unwrap_or(cell);
+            self.spend(game);
+        }
+    }
+}
+
 fn quest_193_to_the_first_dungeon(real_groups: bool) {
     // the pack groups need the spell kinds of the real `feiticos-tipos.txt` (spec 44 section 28): without them the pack
     // monsters have no attack list and deal nothing; with no pack at hand the test has nothing to read
-    let spell_kinds = if real_groups {
+    let pack_text = if real_groups {
         let Some(pack_dir) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-        Some(
-            std::fs::read_to_string(Path::new(&pack_dir).join("servidor/feiticos-tipos.txt"))
-                .expect("feiticos-tipos.txt"),
-        )
+        let read = |name: &str| std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join(name)).expect(name);
+        Some((read("feiticos-tipos.txt"), read("feiticos.txt"), read("feiticos-classe.txt")))
     } else {
         None
     };
+    // the class spells of the breed from the pack: the server table gets all their levels, the fight player the levels
+    // the class starts with
+    let class_spells =
+        pack_text.as_ref().map(|(_, _, classes)| game_server::spells::ClassSpells::parse(classes).unwrap());
+    let (class_lines, fight_spells) = match (&pack_text, &class_spells) {
+        (Some((_, spells, _)), Some(classes)) => {
+            let starting = classes.of(BREED.0);
+            let own = |line: &&str| {
+                line.split(':')
+                    .next()
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some_and(|n| starting.iter().any(|s| s.spell == n))
+            };
+            let lines: String = spells.lines().filter(own).map(|l| format!("{l}\n")).collect();
+            let fight: Vec<PackSpell> = spells
+                .lines()
+                .filter(own)
+                .filter(|l| {
+                    let mut f = l.split(':');
+                    let (n, lv) = (f.next().unwrap(), f.next().unwrap());
+                    starting.iter().any(|s| n == s.spell.to_string() && lv == s.level.to_string())
+                })
+                .map(PackSpell::parse)
+                .collect();
+            (lines, fight)
+        }
+        _ => (String::new(), Vec::new()),
+    };
+    PACK_SPELLS.with(|slot| *slot.borrow_mut() = fight_spells);
+    // the grind of the walk: the level table and the capital costs of the pack, the target level (the highest monster
+    // level among rooms 10360 to 10362 in the sheets) and the grind groups (the real groups of the Incarnam maps, with the
+    // members the loaded templates cover)
+    let mut grind = None;
+    let mut grind_maps = String::new();
+    if real_groups {
+        let pack_dir = std::env::var_os("DOFUS_RETRO_DADOS").expect("the pack");
+        let read = |name: &str| std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join(name)).expect(name);
+        let monster_level: BTreeMap<(u32, u8), u32> = PACK_DUNGEON_SHEETS
+            .concat()
+            .lines()
+            .map(|l| {
+                let f: Vec<u32> = l.split(':').take(3).map(|n| n.parse().unwrap()).collect();
+                ((f[0], f[1] as u8), f[2])
+            })
+            .collect();
+        let target = PACK_DUNGEON_GROUPS
+            .iter()
+            .filter(|l| (10360..=10362).contains(&l.split(':').next().unwrap().parse::<u32>().unwrap()))
+            .flat_map(|l| l.split(':').nth(2).unwrap().split('|'))
+            .flat_map(|member| {
+                let mut f = member.split(',').map(|n| n.parse::<u32>().unwrap());
+                let monster = f.next().unwrap();
+                f.map(move |grade| (monster, grade as u8)).collect::<Vec<_>>()
+            })
+            .map(|key| monster_level[&key])
+            .max()
+            .unwrap()
+            .max(GRIND_LEVEL);
+        let covered: std::collections::BTreeSet<(u32, u8)> = PACK_DUNGEON_TEMPLATES
+            .concat()
+            .lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split(':').collect();
+                (f[0].parse().unwrap(), f[1].parse().unwrap())
+            })
+            .collect();
+        for line in read("grupos-mapas.txt").lines() {
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() != 6 || !matches!(f[0], "10290" | "10291" | "10293" | "10295" | "10297") {
+                continue;
+            }
+            let kept: Vec<&str> = f[5]
+                .split('|')
+                .filter(|p| {
+                    let (m, g) = p.split_once(',').unwrap();
+                    covered.contains(&(m.parse().unwrap(), g.parse().unwrap()))
+                })
+                .collect();
+            grind_maps.push_str(&format!("{}:{}:{}:{}:{}:{}\n", f[0], f[1], f[2], f[3], f[4], kept.join("|")));
+        }
+        let xp: u64 = game_server::quests::incarnam()
+            .iter()
+            .filter(|q| (172..=191).contains(&q.id))
+            .flat_map(|q| &q.steps)
+            .map(|s| s.reward.xp)
+            .sum();
+        let spell_141 = class_spells.as_ref().unwrap().of(BREED.0).iter().find(|k| k.spell == 141).unwrap().level;
+        grind = Some(Grind {
+            levels: game_server::experience::Levels::parse(&read("experiencia.txt")).unwrap(),
+            costs: game_server::boost::BoostCosts::parse(&read("custos-capital.txt")).unwrap(),
+            monster_level,
+            target,
+            spell_141,
+            fights: 0,
+            xp,
+        });
+    }
     let dir = std::env::temp_dir().join(format!("server-quest193-{real_groups}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2607,6 +2918,45 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         10362, 10363, 10364,
     ];
     let date = seed_pack(&pack, &all_maps);
+    if real_groups {
+        // the character is born with the experience of quests 172 to 191, which the walk to quest 193 skips: the sum of
+        // the experience of every step of those quests in `quests::incarnam()` is 2145, which the level table below
+        // turns into level 4; the life is not given (a full character)
+        let xp: u64 = game_server::quests::incarnam()
+            .iter()
+            .filter(|q| (172..=191).contains(&q.id))
+            .flat_map(|q| &q.steps)
+            .map(|s| s.reward.xp)
+            .sum();
+        assert_eq!(xp, 2145, "the experience of the steps of quests 172 to 191");
+        let level = REAL_LEVELS_1_TO_20
+            .lines()
+            .filter(|l| l.split(':').nth(1).and_then(|n| n.parse::<u64>().ok()).is_some_and(|need| need <= xp))
+            .count();
+        assert_eq!(level, 4, "the level of that experience");
+        store
+            .put_character(&store::CharacterRow {
+                number: 1,
+                account: ACCOUNT.into(),
+                name: NAME.into(),
+                breed: BREED.0,
+                gender: 0,
+                level: level as u32,
+                colors: [-1; 3],
+                place: Some(BIRTH),
+                xp: Some(xp),
+                kamas: 0,
+                life: None,
+                energy: 10_000,
+                save_point: None,
+                group: -1,
+                mount_share: 0,
+                quests: Vec::new(),
+                spells: Vec::new(),
+                traits: [0; 6],
+            })
+            .unwrap();
+    }
     // the five dungeon rooms share the synthetic grid; the landing cells are the real ones of masmorras.txt (spec 50
     // section 3), the fixed group cells are not in the pack, so each one is a synthetic walkable cell 3 or more steps from
     // the landing
@@ -2636,7 +2986,9 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
     };
     let exits: BTreeMap<_, _> = route.iter().chain(&to_keeper).map(|&(from, to)| exit(from, to)).collect();
+    let mut clock = None;
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        clock = Some(game.clock.clone());
         // the real NPC rows (npcs.txt lines 737 and 746)
         game.npcs = game_server::npcs::Npcs::parse(
             "10332:387:1:884:121:100:1:-1:d3df65:-1:,1ecf,1ecc,1fd7,:4\n\
@@ -2663,7 +3015,7 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         // grade 1 of the 984 (monstros.txt line 4013, monstros-fichas.txt line 3942, monstros-recompensas.txt line 4017),
         // its spells 202 and 253 grade 1 (feiticos.txt lines 1214, 1477) and the class spell 143
         let table = if real_groups {
-            game_server::monsters::Table::parse(&PACK_DUNGEON_TEMPLATES.concat(), "")
+            game_server::monsters::Table::parse(&PACK_DUNGEON_TEMPLATES.concat(), &grind_maps)
                 .unwrap()
                 .with_sheets(&PACK_DUNGEON_SHEETS.concat())
                 .unwrap()
@@ -2687,22 +3039,37 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         };
         game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
         let spells = if real_groups {
-            format!("143:1:4:1:1:1:100,1,2|5,1,-1\n{}", PACK_DUNGEON_SPELLS.concat())
+            format!("{class_lines}{}", PACK_DUNGEON_SPELLS.concat())
         } else {
             "143:1:4:1:1:1:100,1,2|5,1,-1\n202:1:4:1:1:1:100,4,9\n253:1:3:1:5:1:112,6,15\n250:1:4:1:2:1:127,1,-1\n\
              259:1:3:1:1:0:100,1,5\n34:1:5:1:1:1:181,43,1\n35:1:6:1:1:1:181,36,1\n"
                 .to_string()
         };
         game.spells.table = game_server::spells::SpellTable::parse(&spells).unwrap();
-        if let Some(kinds) = &spell_kinds {
+        if let Some((kinds, _, _)) = &pack_text {
             game.spells.table = std::mem::take(&mut game.spells.table).with_types(kinds).unwrap();
         }
-        game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
+        game.spells.classes =
+            class_spells.clone().unwrap_or_else(|| game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap());
+        game.levels = match &grind {
+            Some(g) => g.levels.clone(),
+            None => game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap(),
+        };
+        if let Some(g) = &grind {
+            game.boost_costs = g.costs.clone();
+        }
     });
+    let clock = clock.expect("the clock handle");
 
     let (mut game, _) = open_game(&login_address, game_port);
-    let (id, map, from) = create_and_enter(&mut game);
+    let (id, map, from) = if real_groups {
+        let id = request_list(&mut game)[0].id;
+        select(&mut game, id);
+        let (map, cell) = enter_map(&mut game, id);
+        (id, map, cell)
+    } else {
+        create_and_enter(&mut game)
+    };
     assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
     let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
     let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
@@ -2711,6 +3078,9 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         let (exit_cell, to) = step(from_map, to);
         walk(&mut game, &grid, id, cell, exit_cell);
         cell = arrive(&mut game, id, to).expect("my cell");
+        if let Some(g) = grind.as_mut().filter(|_| grind_maps.contains(&format!("{to}:"))) {
+            cell = g.on_map(&mut game, &grid, id, to, cell, &clock);
+        }
     }
 
     // 884: 3813 -> 3349 starts the quest (054); the scripted fight follows the end of the dialog
@@ -2752,6 +3122,9 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
     game.send(&[C::CreateGame(1)]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10332)).unwrap();
     cell = read_content(&mut game, id).expect("my cell");
+    if real_groups {
+        rest(&mut game, &clock);
+    }
     game.send(&[C::QuestSteps(193)]).unwrap();
     let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
         unreachable!()
@@ -2800,24 +3173,26 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
     // spec 50 section 3); the fifth room is the treasure, the end of the exit lines
     cell = read_content(&mut game, id).expect("my cell");
     assert_eq!(cell, rooms[0].1, "the key lands on the entry cell of the first room");
-    // with the pack's groups the walk stops at the first room whose fight is not over after one second: the level-4
-    // character, with its one weak class spell, wins the four monsters of room 10360 and cannot clear the six of 10361
-    let limit = if real_groups { Duration::from_secs(1) } else { Duration::from_secs(20) };
+    let limit = Duration::from_secs(20);
     let mut won_rooms = 0;
     for (k, pair) in rooms.windows(2).enumerate() {
         let ((room, _), (next, next_landing)) = (pair[0], pair[1]);
         let (landed, _, outcome) = fight_group(&mut game, &grid, id, cell, group_cells[k], next, limit);
         let won = outcome.ended && outcome.alive && outcome.foes_down;
         if real_groups && !won {
-            assert!(outcome.alive, "the character is still alive when the walk stops in room {room}");
+            // the grind to level 14 wins rooms 10360 and 10361; the third room is out of reach at this level
+            assert!(room >= 10362, "the fight of room {room} is won");
             break;
         }
         assert!(won, "the fight of room {room} is won");
         cell = landed.expect("my cell");
+        if real_groups {
+            rest(&mut game, &clock);
+        }
         assert_eq!(cell, next_landing, "the win of room {room} lands on the entry cell of room {next}");
         won_rooms += 1;
     }
-    assert_eq!(won_rooms, if real_groups { 1 } else { 4 }, "rooms won");
+    assert_eq!(won_rooms, if real_groups { 2 } else { 4 }, "rooms won");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }
