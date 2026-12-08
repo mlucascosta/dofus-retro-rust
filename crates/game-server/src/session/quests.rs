@@ -722,7 +722,7 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,0||342|3646");
     }
 
     #[test]
@@ -3553,19 +3553,26 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,0||342|3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        // the first step pays its 50 XP there and the quest moves on to the delivery step
+        let talked = realm.handle(&mut bow, "DC-2").messages;
         assert_eq!(
-            realm.handle(&mut bow, "DC-2").messages,
-            vec![
+            talked[..3],
+            [
                 ServerMessage::DialogStarted(-2),
                 ask(3655),
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
+        assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,1||342|3646");
+        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
+        let who_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|342|744,0|343||3659");
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag takes it, completes the step, finishes the quest and pays 50 XP + 75 kamas
@@ -3575,12 +3582,15 @@ mod tests {
         assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8528".into()) }), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_some(), "{paid:?}");
+        assert!(
+            at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_none(),
+            "the 50 XP was paid at 857: {paid:?}"
+        );
         assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,1|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|342|744,1|343||3659");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(
             (hero.xp, hero.level, hero.kamas),
@@ -3610,14 +3620,10 @@ mod tests {
         assert!(realm.handle(&mut bow, "QS182").messages.is_empty());
 
         // 181 is now finished, so 182 starts on its first step
-        realm.quest_books.set(
-            bow_id,
-            181,
-            QuestProgress { step: 181, done: BTreeSet::from([1811, 1812]), finished: true },
-        );
+        realm.quest_books.set(bow_id, 181, QuestProgress { step: 342, done: BTreeSet::from([744]), finished: true });
         assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0||");
 
         // talking to 859 with the item in the bag takes it, completes the step, finishes the quest and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -3630,7 +3636,7 @@ mod tests {
         realm.handle(&mut bow, "DV");
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,1||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,1||");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level), (Some(150), 2), "the 150 XP of the reward is added");
     }
@@ -3670,19 +3676,26 @@ mod tests {
             vec![ServerMessage::Info { code: "054".into(), params: Some("181".into()) }, ServerMessage::DialogEnded]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,0||342|3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the player leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        // the first step pays its 50 XP there and the quest moves on to the delivery step
+        let talked = realm.handle(&mut bow, "DC-2").messages;
         assert_eq!(
-            realm.handle(&mut bow, "DC-2").messages,
-            vec![
+            talked[..3],
+            [
                 ServerMessage::DialogStarted(-2),
                 ask(3655),
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
+        assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,1||342|3646");
+        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
+        let who_id = realm.characters.named("Bow").expect("Bow").id;
+        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|342|744,0|343||3659");
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 through real play and pays 50 XP + 75 kamas
@@ -3692,7 +3705,10 @@ mod tests {
         assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8528".into()) }), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_some(), "{paid:?}");
+        assert!(
+            at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_none(),
+            "the 50 XP was paid at 857: {paid:?}"
+        );
         assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
         realm.handle(&mut bow, "DV");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0");
@@ -3702,7 +3718,7 @@ mod tests {
         // 181 is now finished, so 182 starts on its first step (the chain unlocks by play, not by a set)
         assert_eq!(realm.quest_books.begin(bow_id, 182), Some(344));
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+181;1;;0;0|182;0;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS182")), "QS182;0;0|344|746,0||");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Bow", 8529, 1, "");
@@ -5737,31 +5753,41 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|1811,0;1812,0|||3646");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|745,0||342|3646");
 
         // talking to 857 marks the talk objective; the dialog has no answer, so the newborn leaves it (DV)
         let ask = |question| ServerMessage::DialogQuestion { question, params: vec![], answers: vec![] };
+        let xp_181 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
+        // the first step pays its 50 XP there and the quest moves on to the delivery step
+        let talked = realm.handle(&mut eden, "DC-2").messages;
         assert_eq!(
-            realm.handle(&mut eden, "DC-2").messages,
-            vec![
+            talked[..3],
+            [
                 ServerMessage::DialogStarted(-2),
                 ask(3655),
                 ServerMessage::Info { code: "055".into(), params: Some("181".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|1811,1;1812,0|||3646");
+        assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|745,1||342|3646");
+        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
+        let who_id = realm.characters.named("Eden").expect("Eden").id;
+        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|342|744,0|343||3659");
         realm.handle(&mut eden, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 and pays 50 XP + 75 kamas
         realm.inventories.give("Eden", 8528, 1, "");
-        let xp_181 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
         let kamas_181 = realm.characters.named("Eden").expect("Eden").kamas;
         let paid = realm.handle(&mut eden, "DC-3").messages;
         let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
         assert!(paid.contains(&ServerMessage::Info { code: "022".into(), params: Some("1~8528".into()) }), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("181".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_some(), "{paid:?}");
+        assert!(
+            at(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }).is_none(),
+            "the 50 XP was paid at 857: {paid:?}"
+        );
         assert!(at(&ServerMessage::Info { code: "045".into(), params: Some("75".into()) }).is_some(), "{paid:?}");
         realm.handle(&mut eden, "DV");
         let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
@@ -5785,7 +5811,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|344|1821,0||");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS182")), "QS182;0;0|344|746,0||");
 
         // talking to 859 with the item in the bag finishes 182 and pays 150 XP
         realm.inventories.give("Eden", 8529, 1, "");

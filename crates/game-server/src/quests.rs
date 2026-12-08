@@ -464,7 +464,7 @@ impl QuestBooks {
     /// Completes `objective` of the current step of `quest` for `character` (a script step, spec 41 §4h2), whatever its
     /// kind. When that leaves every objective of the step done the gain carries the reward, a step with no next
     /// neighbour finishes the quest, and any other moves the quest to its next step. A quest the character does not
-    /// have, a finished one, an objective that is not in the current step, or one already done changes nothing.
+    /// have, a finished one, an objective that is not in the current step, or one already done changes nothing, except that a fully done step with a next one moves on.
     pub fn complete(&self, character: CharacterId, quest: u32, objective: u32) -> Option<QuestGain> {
         let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let prog = progress.get_mut(&character)?.get_mut(&quest)?;
@@ -472,9 +472,20 @@ impl QuestBooks {
             return None;
         }
         let step = self.table.step(quest, prog.step)?;
-        if !step.objectives.iter().any(|o| o.id == objective) || !prog.done.insert(objective) {
+        if !step.objectives.iter().any(|o| o.id == objective) {
             return None;
         }
+        if prog.done.contains(&objective) {
+            // Opening the dialog with the NPC already marked a talk objective and paid the step: confirming it in the
+            // script moves a fully done step on to its next one, with nothing paid again and no gain to report.
+            let all_done = step.objectives.iter().all(|o| prog.done.contains(&o.id));
+            if let Some(next) = step.next.filter(|next| all_done && self.table.step(quest, *next).is_some()) {
+                prog.step = next;
+                prog.done.clear();
+            }
+            return None;
+        }
+        prog.done.insert(objective);
         let (reward, finished) = reward_of(step, prog);
         if reward.is_some() && !finished {
             if let Some(next) = step.next.filter(|next| self.table.step(quest, *next).is_some()) {
@@ -727,27 +738,36 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 150, kamas: 0, items: vec![RewardItem { model: 8535, quantity: 1 }] },
             }],
         },
-        // 181: talk to 857, then deliver 1 of 8528 to 858; 50 XP + 75 kamas (spec 31 §3, §17). The pack splits it in two
-        // steps (343 talk with 50 XP, 342 bring with 75 kamas and question 3659). Kept as ONE step, named 343: the NPC
-        // scripts check `has:181:1811` and `has:181:1812` on the current step, and the talk objective does not advance
-        // a step, so the split would leave 858's delivery unreachable until those scripts move to `step:` conditions.
+        // 181: talk to 857 (step 343, objective 745, 50 XP), then deliver 1 of 8528 to 858 (step 342, objective 744, 75
+        // kamas, question 3659), as in the pack (spec 31 §3, §17). The NPC scripts tell the two apart with `step:181:342`
+        // and `has:181:744`.
         Quest {
             id: 181,
             account: false,
             repeatable: false,
             order: None,
             requires: None,
-            steps: vec![Step {
-                id: 343,
-                objectives: vec![
-                    Objective { id: 1811, kind: ObjectiveKind::Talk(857) },
-                    Objective { id: 1812, kind: ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 } },
-                ],
-                previous: None,
-                next: None,
-                question: Some(3646),
-                reward: Reward { xp: 50, kamas: 75, items: vec![] },
-            }],
+            steps: vec![
+                Step {
+                    id: 343,
+                    objectives: vec![Objective { id: 745, kind: ObjectiveKind::Talk(857) }],
+                    previous: None,
+                    next: Some(342),
+                    question: Some(3646),
+                    reward: Reward { xp: 50, kamas: 0, items: vec![] },
+                },
+                Step {
+                    id: 342,
+                    objectives: vec![Objective {
+                        id: 744,
+                        kind: ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 },
+                    }],
+                    previous: Some(343),
+                    next: None,
+                    question: Some(3659),
+                    reward: Reward { xp: 0, kamas: 75, items: vec![] },
+                },
+            ],
         },
         // 182: deliver 1 of 8529 to 859; 150 XP. Requires 181 (spec 31 §3, §19).
         Quest {
@@ -758,10 +778,7 @@ pub fn incarnam() -> Vec<Quest> {
             requires: Some(181),
             steps: vec![Step {
                 id: 344,
-                objectives: vec![Objective {
-                    id: 1821,
-                    kind: ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 },
-                }],
+                objectives: vec![Objective { id: 746, kind: ObjectiveKind::Bring { npc: 859, model: 8529, count: 1 } }],
                 previous: None,
                 next: None,
                 question: None,
@@ -875,6 +892,26 @@ pub fn incarnam() -> Vec<Quest> {
                 next: None,
                 question: None,
                 reward: Reward { xp: 500, kamas: 0, items: vec![RewardItem { model: 8534, quantity: 1 }] },
+            }],
+        },
+        // 192: one step (364), deliver five item stacks to NPC 874 (objectives 787 to 791), no reward. The pack names no
+        // giver and no dialog starts it.
+        Quest {
+            id: 192,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 364,
+                objectives: [(787, 8546, 1), (788, 421, 5), (789, 303, 10), (790, 1782, 1), (791, 289, 10)]
+                    .into_iter()
+                    .map(|(id, model, count)| Objective { id, kind: ObjectiveKind::Bring { npc: 874, model, count } })
+                    .collect(),
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward::default(),
             }],
         },
         // 200: one step (373); the script of NPC 891 marks the talk objective after its answers; 10 XP (spec 31 §20). Later
@@ -1420,7 +1457,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 15);
+        assert_eq!(table.len(), 16);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1483,16 +1520,23 @@ mod tests {
             assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(npc)));
         }
 
-        // 181: one step, talk to 857 then deliver 1 of 8528 to 858, 50 XP + 75 kamas.
+        // 181: two steps as in the pack: talk to 857 (343, 50 XP), then deliver 1 of 8528 to 858 (342, 75 kamas).
         let quest = table.get(181).expect("quest 181");
         assert_eq!(quest.requires, None);
-        assert_eq!(quest.steps.len(), 1);
+        assert_eq!(quest.steps.len(), 2);
         let step = &quest.steps[0];
-        assert_eq!((step.previous, step.next), (None, None));
+        assert_eq!((step.id, step.previous, step.next), (343, None, Some(342)));
         assert_eq!(step.question, Some(3646));
-        assert_eq!(step.reward, Reward { xp: 50, kamas: 75, items: vec![] });
-        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(857)));
-        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 }));
+        assert_eq!(step.reward, Reward { xp: 50, kamas: 0, items: vec![] });
+        assert_eq!(step.objectives, vec![Objective { id: 745, kind: ObjectiveKind::Talk(857) }]);
+        let step = &quest.steps[1];
+        assert_eq!((step.id, step.previous, step.next), (342, Some(343), None));
+        assert_eq!(step.question, Some(3659));
+        assert_eq!(step.reward, Reward { xp: 0, kamas: 75, items: vec![] });
+        assert_eq!(
+            step.objectives,
+            vec![Objective { id: 744, kind: ObjectiveKind::Bring { npc: 858, model: 8528, count: 1 } }]
+        );
 
         // 182: one step, deliver 1 of 8529 to 859, 150 XP; requires 181.
         let quest = table.get(182).expect("quest 182");
@@ -1560,6 +1604,19 @@ mod tests {
         assert_eq!(step.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 999, count: 1 }));
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(876)));
+
+        // 192: one step (364), five deliveries to NPC 874 (objectives 787 to 791), no reward and no question.
+        let quest = table.get(192).expect("quest 192");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.previous, step.next, step.question), (364, None, None, None));
+        assert_eq!(step.reward, Reward::default());
+        let wanted = [(787, 8546, 1), (788, 421, 5), (789, 303, 10), (790, 1782, 1), (791, 289, 10)];
+        assert_eq!(step.objectives.len(), wanted.len());
+        for (objective, (id, model, count)) in step.objectives.iter().zip(wanted) {
+            assert_eq!(*objective, Objective { id, kind: ObjectiveKind::Bring { npc: 874, model, count } });
+        }
 
         // 193: one step (365), defeat 984 alone and talk to 884, 55 XP + 1 of the first dungeon key 8545 (spec 31 §20, spec 50 §2).
         let quest = table.get(193).expect("quest 193");
