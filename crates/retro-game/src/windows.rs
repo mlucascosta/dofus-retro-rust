@@ -99,6 +99,8 @@ pub struct Window {
     pub kind: Kind,
     /// Selected row (spell, item...).
     pub selected: Option<usize>,
+    /// Quest picked in the quest window (by number: the list is sorted in sections, the rows are not stable).
+    pub picked_quest: Option<u32>,
     /// Item whose destroy column was clicked once (the second click destroys it).
     pub pending_destroy: Option<u32>,
     /// Item picked in the bag grid (the next click on it wears or uses it).
@@ -142,6 +144,7 @@ impl Window {
         let w = Window {
             kind,
             selected: None,
+            picked_quest: None,
             pending_destroy: None,
             picked_item: None,
             picked_side: None,
@@ -154,7 +157,7 @@ impl Window {
 
     /// Rows shown by the reserve panel and clickable.
     pub fn rows(&self, game: &GameState, rec: Option<&Resources>) -> Vec<String> {
-        crate::character::rows(self.kind, game, rec, self.selected)
+        crate::character::rows(self.kind, game, rec, self.picked_quest)
     }
 
     /// Handles an event; `None` when the event is not for the window (outside it).
@@ -348,7 +351,7 @@ impl Window {
             if y + ROW > y0 + h {
                 break;
             }
-            if self.selected == Some(i) {
+            if crate::character::row_picked(self, game, i) {
                 c.push(
                     DrawOrder { layer: layer::UI, depth: 101 },
                     Drawing::Rect { x: x0 + 2.0, y: y - 2.0, width: w - 4.0, height: ROW, color: [120, 90, 50, 255] },

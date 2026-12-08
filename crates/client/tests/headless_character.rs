@@ -103,22 +103,27 @@ fn stats_spells_and_items_through_the_windows() {
 
     // items: the hat goes on the head and comes back
     open(&mut app, Kind::Inventory);
-    let hat_row = |a: &App| character::listed_items(&a.game).iter().position(|i| i.model == 100).unwrap();
+    // the list has headings: the worn items under theirs, then each kind of the bag under its name
+    let row_of = |a: &App, pick: &dyn Fn(u32) -> bool| {
+        let panel = character::inventory_panel(&a.game, a.resources.as_ref());
+        (0..panel.lines().len()).find(|r| panel.item_at(*r).is_some_and(|i| pick(i.model))).unwrap()
+    };
+    let hat_row = |a: &App| row_of(a, &|m| m == 100);
     let hat = |a: &App| a.game.items.values().find(|i| i.model == 100).unwrap().position;
     let row = hat_row(&app);
     click_row(&mut app, row, 1);
     until(&mut app, &mut t, "the hat on", |a| hat(a) == Some(slot::HAT));
-    assert_eq!(hat_row(&app), 0, "worn items are listed first");
+    assert_eq!(hat_row(&app), 1, "worn items are listed first, under their heading");
     // a worn item has no destroy column
-    click_row(&mut app, 0, 2);
-    click_row(&mut app, 0, 2);
+    click_row(&mut app, 1, 2);
+    click_row(&mut app, 1, 2);
     assert!(sent(&srv, "Od").is_empty());
-    click_row(&mut app, 0, 1);
+    click_row(&mut app, 1, 1);
     until(&mut app, &mut t, "the hat off", |a| hat(a).is_none());
 
     // the other item is used once, then destroyed with two clicks
     let potion = |a: &App| a.game.items.values().find(|i| i.model != 100).map(|i| i.quantity);
-    let row = character::listed_items(&app.game).iter().position(|i| i.model != 100).unwrap();
+    let row = row_of(&app, &|m| m != 100);
     click_row(&mut app, row, 1);
     until(&mut app, &mut t, "one used", |a| potion(a) == Some(2));
     click_row(&mut app, row, 2);

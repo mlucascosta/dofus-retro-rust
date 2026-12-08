@@ -671,14 +671,6 @@ pub fn shop_offer(name: &str, price: i64) -> String {
     format!("{name}: {price} kamas")
 }
 
-pub fn quest_row(name: &str, finished: bool) -> String {
-    if finished {
-        format!("{name} (concluída)")
-    } else {
-        name.to_owned()
-    }
-}
-
 pub fn quest_objective(text: &str, done: bool) -> String {
     format!("{} {text}", if done { "[x]" } else { "[ ]" })
 }
@@ -888,6 +880,14 @@ pub fn quantity_gained(quantity: u32) -> String {
 pub const CRAFT_TITLE: &str = "Bancada";
 pub const CRAFT_MAKE_ROW: &str = "Criar com estes ingredientes";
 pub const CRAFT_MAKE: &str = "Criar";
+/// Bag section of the items whose kind is unknown.
+pub const OTHER_ITEMS: &str = "Outros";
+/// Heading of the worn items in the inventory list.
+pub const WORN_ITEMS: &str = "Equipados";
+/// Headings of the quest list.
+pub const QUESTS_IN_PROGRESS: &str = "Em andamento";
+pub const QUESTS_FINISHED: &str = "Terminadas";
+
 pub const IN_THE_BAG: &str = "--- Na bolsa ---";
 
 /// The heading of the workbench: the skill and how many ingredients are in.

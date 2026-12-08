@@ -3,8 +3,9 @@
 
 use crate::actors::MapActor;
 use crate::fight::{FightPhase, FightRefusal, FightState};
+use crate::fight_panel::FightPanel;
 use crate::grid::Grid;
-use crate::logical::{LogicalMap, LogicalScene};
+use crate::logical::{CellRole, LogicalMap, LogicalScene};
 use crate::pathfinding::{compress, expand, find_path, PathOptions};
 use crate::resources::Resources;
 use crate::scene::Scene;
@@ -897,19 +898,26 @@ impl GameState {
     /// The logical scene now (C23): map, actors on cells, animations by name, highlighted path. No pixels.
     pub fn logical_scene(&self) -> LogicalScene {
         let Some(map) = &self.map else { return LogicalScene { now_ms: self.now_ms, ..Default::default() } };
-        let mut highlighted = Vec::new();
-        if let Some(f) = self.fight.as_ref().filter(|f| f.my_turn()) {
-            match f.selected_spell.and_then(|s| self.spell_levels.get(&s)) {
-                Some(l) => highlighted = f.castable(&map.grid, l),
-                None if self.shown_path.is_empty() => highlighted = f.reachable(&map.grid),
-                None => {}
+        let mut highlighted: Vec<(i32, CellRole)> = Vec::new();
+        if let Some(f) = &self.fight {
+            let level = f.selected_spell.and_then(|s| self.spell_levels.get(&s));
+            let panel = FightPanel::build(f, Some(&map.grid), level, self.now_ms);
+            let tag = |cells: &[i32], role| cells.iter().map(move |&c| (c, role)).collect::<Vec<_>>();
+            highlighted.extend(tag(&panel.placement_cells, CellRole::PlacementMine));
+            highlighted.extend(tag(&panel.enemy_placement_cells, CellRole::PlacementEnemy));
+            if panel.my_turn {
+                match level {
+                    Some(_) => highlighted.extend(tag(&panel.range_cells, CellRole::Range)),
+                    None if self.shown_path.is_empty() => {
+                        highlighted.extend(tag(&f.reachable(&map.grid), CellRole::Reachable))
+                    }
+                    None => {}
+                }
             }
-        } else if let Some(f) = self.fight.as_ref().filter(|f| f.phase == FightPhase::Placement) {
-            highlighted = f.places[usize::from(f.my_team.min(1))].clone();
         }
         for &c in &self.shown_path {
-            if !highlighted.contains(&c) {
-                highlighted.push(c);
+            if !highlighted.iter().any(|(h, _)| *h == c) {
+                highlighted.push((c, CellRole::Path));
             }
         }
         LogicalScene {

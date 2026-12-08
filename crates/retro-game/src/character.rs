@@ -1,11 +1,14 @@
 //! The character windows (C18): what each window lists and what a click on a row does.
 //! Specification: `ESPECIFICACOES/17-personagem.md`.
 
+use crate::inventory_panel::{InventoryLine, InventoryPanel};
+use crate::quest_journal::{JournalLine, QuestJournal};
 use crate::resources::Resources;
 use crate::state::GameState;
 use crate::texts;
 use crate::ui::Request;
 use crate::windows::{Kind, Window, WindowOutput};
+use retro_data::typed_lang::Items;
 use retro_protocol::inventory::{slot, BaseStat, CarriedItem};
 use retro_protocol::ClientMessage as C;
 
@@ -38,11 +41,22 @@ pub fn slot_of_kind(kind: u32, free: impl Fn(u8) -> bool) -> Option<u8> {
     }
 }
 
-/// The items in the order the window lists them: worn ones by position, then the bag by item number.
-pub fn listed_items(game: &GameState) -> Vec<&CarriedItem> {
-    let mut v: Vec<&CarriedItem> = game.items.values().collect();
-    v.sort_by_key(|i| (i.position.is_none(), i.position, i.id));
-    v
+/// The inventory model of the state (the names come from the lang when the resources are there).
+pub fn inventory_panel(game: &GameState, rec: Option<&Resources>) -> InventoryPanel {
+    match rec {
+        Some(r) => InventoryPanel::build(game, &r.lang.items),
+        None => InventoryPanel::build(game, &Items::default()),
+    }
+}
+
+/// The quest journal of the state, with the picked quest's detail (the names come from the lang when the resources
+/// are there).
+pub fn quest_journal(game: &GameState, rec: Option<&Resources>, picked: Option<u32>) -> QuestJournal {
+    let (quests, npcs) = match rec {
+        Some(r) => (r.lang.quests.clone(), r.lang.npcs.clone()),
+        None => Default::default(),
+    };
+    QuestJournal::build(&game.quests, &game.quest_status, &quests, &npcs, picked)
 }
 
 /// What the action column of an item does.
@@ -73,7 +87,7 @@ pub fn stat_of_row(row: usize) -> Option<BaseStat> {
 }
 
 /// Rows of a window (reserve drawing and clicks).
-pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Option<usize>) -> Vec<String> {
+pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, picked_quest: Option<u32>) -> Vec<String> {
     match kind {
         Kind::Stats => {
             let Some(s) = &game.stats else { return Vec::new() };
@@ -90,12 +104,12 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 texts::stat_value(texts::KAMAS, s.kamas().unwrap_or_default()),
                 texts::stat_value(texts::CAPITAL, s.capital().unwrap_or_default()),
             ];
-            let traits = s.traits();
-            for b in BaseStat::ALL {
-                // the stats come in the order of their numbers (10 to 15)
-                let t = traits.get(usize::from(b.number() - 10)).copied().unwrap_or_default();
-                v.push(texts::stat_parts(texts::base_stat(b), t.base, t.value() - t.base));
-            }
+            v.extend(
+                inventory_panel(game, rec)
+                    .stats
+                    .iter()
+                    .map(|l| texts::stat_parts(texts::base_stat(l.stat), l.base, l.total - l.base)),
+            );
             v
         }
         Kind::Spells => game
@@ -300,21 +314,21 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
                 .collect()
         }
         Kind::Quests => {
-            // the quests, then the step, its description and its objectives of the picked one
-            let name = |id: u32| {
-                rec.and_then(|r| r.lang.quests.names.get(&id)).cloned().unwrap_or_else(|| texts::unknown_text(id))
-            };
-            let mut v: Vec<String> = game.quests.iter().map(|q| texts::quest_row(&name(q.id), q.finished)).collect();
-            let picked = picked_quest(game, selected).and_then(|id| game.quest_status.get(&id));
-            if let (Some(st), Some(r)) = (picked, rec) {
+            // the sections, then the step, its description and its objectives of the picked one
+            let journal = quest_journal(game, rec, picked_quest);
+            let mut v: Vec<String> = journal
+                .lines()
+                .into_iter()
+                .map(|l| match l {
+                    JournalLine::Header(h) => h.to_owned(),
+                    JournalLine::Quest(q) => q.name,
+                })
+                .collect();
+            if let Some(d) = journal.detail {
                 v.push(String::new());
-                if let Some(step) = r.lang.quests.steps.get(&st.step) {
-                    v.push(step.name.clone());
-                    v.extend(crate::dialog::wrap(&step.description, QUEST_CHARS));
-                }
-                for (id, done) in &st.objectives {
-                    v.push(texts::quest_objective(&objective_text(r, *id), *done));
-                }
+                v.push(d.step_name);
+                v.extend(crate::dialog::wrap(&d.description, QUEST_CHARS));
+                v.extend(d.objectives.iter().map(|o| texts::quest_objective(&o.text, o.done)));
             }
             v
         }
@@ -327,13 +341,12 @@ pub fn rows(kind: Kind, game: &GameState, rec: Option<&Resources>, selected: Opt
             v.extend(bag_items(game).into_iter().map(|i| texts::item_row(&name(i.model), i.quantity, false)));
             v
         }
-        Kind::Inventory => listed_items(game)
+        Kind::Inventory => inventory_panel(game, rec)
+            .lines()
             .into_iter()
-            .map(|i| {
-                let name = rec
-                    .and_then(|r| r.lang.items.items.get(&i.model))
-                    .map_or_else(|| i.model.to_string(), |x| x.name.clone());
-                texts::item_row(&name, i.quantity, i.worn())
+            .map(|l| match l {
+                InventoryLine::Header(h) => h,
+                InventoryLine::Item(i) => texts::item_row(&i.name, i.quantity, i.action == ItemAction::TakeOff),
             })
             .collect(),
     }
@@ -410,16 +423,16 @@ pub fn row_actions(
             Some(ShopRow::Mine(_)) => [Some(texts::SELL), None],
             None => [None, None],
         },
-        Kind::Inventory => match listed_items(game).get(row) {
+        Kind::Inventory => match inventory_panel(game, None).item_at(row) {
             Some(i) => {
-                let action = match item_action(game, i) {
+                let action = match i.action {
                     ItemAction::Wear(_) => texts::WEAR,
                     ItemAction::TakeOff => texts::TAKE_OFF,
                     ItemAction::Use => texts::USE,
                 };
                 let destroy = if pending_destroy == Some(i.id) { texts::CONFIRM_DESTROY } else { texts::DESTROY };
                 // a worn item is taken off before it can be destroyed
-                [Some(action), i.position.is_none().then_some(destroy)]
+                [Some(action), (i.action != ItemAction::TakeOff).then_some(destroy)]
             }
             None => [None, None],
         },
@@ -427,13 +440,23 @@ pub fn row_actions(
     }
 }
 
+/// Whether row `row` of the reserve panel is the picked one (a quest is picked by its number, the rest by row).
+pub fn row_picked(w: &Window, game: &GameState, row: usize) -> bool {
+    match w.kind {
+        Kind::Quests => w.picked_quest.is_some() && quest_journal(game, None, None).quest_at(row) == w.picked_quest,
+        _ => w.selected == Some(row),
+    }
+}
+
 /// A click on row `row`; `column`: 0 the row itself, 1 and 2 the action columns.
 pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -> WindowOutput {
-    w.selected = Some(row);
-    if let (Kind::Quests, Some(q)) = (w.kind, game.quests.get(row)) {
-        // picking a quest asks where the character is in it
-        return WindowOutput { open: None, close: false, requests: vec![Request::Send(C::QuestSteps(q.id))] };
+    if w.kind == Kind::Quests {
+        // picking a quest asks where the character is in it; a heading picks nothing
+        let Some(id) = quest_journal(game, None, None).quest_at(row) else { return WindowOutput::default() };
+        w.picked_quest = Some(id);
+        return WindowOutput { open: None, close: false, requests: vec![Request::Send(C::QuestSteps(id))] };
     }
+    w.selected = Some(row);
     let pending = w.pending_destroy.take();
     let labels = row_actions(w.kind, game, row, pending);
     let Some(_) = column.checked_sub(1).and_then(|c| labels.get(usize::from(c)).copied().flatten()) else {
@@ -511,7 +534,8 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
             None => WindowOutput::default(),
         },
         Kind::Inventory => {
-            let Some(i) = listed_items(game).get(row).copied().cloned() else { return WindowOutput::default() };
+            let panel = inventory_panel(game, None);
+            let Some(i) = panel.item_at(row) else { return WindowOutput::default() };
             if column == 2 {
                 // the first click arms the destruction, the second one on the same item does it
                 if pending == Some(i.id) {
@@ -520,11 +544,7 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
                 w.pending_destroy = Some(i.id);
                 return WindowOutput::default();
             }
-            match item_action(game, &i) {
-                ItemAction::Wear(p) => send(C::MoveItem { id: i.id, position: i32::from(p), quantity: None }),
-                ItemAction::TakeOff => send(C::MoveItem { id: i.id, position: -1, quantity: None }),
-                ItemAction::Use => send(C::UseItem(i.id)),
-            }
+            panel.activate(i.id).map(send).unwrap_or_default()
         }
         _ => WindowOutput::default(),
     }
@@ -793,45 +813,52 @@ pub fn window_fills(
         use crate::template::Fills;
         use crate::ui_roles::{mark, row};
         let Some(rl) = &l.row else { return };
-        let rows: Vec<Fills> = game
-            .quests
-            .iter()
-            .enumerate()
-            .map(|(i, q)| {
+        let picked_quest = window.and_then(|w| w.picked_quest);
+        // the picked quest on the left: its name, the step, the description and the objectives
+        let journal = quest_journal(game, Some(rec), picked_quest);
+        let rows: Vec<Fills> = journal
+            .lines()
+            .into_iter()
+            .map(|line| {
                 let mut r = Fills::default();
                 let mut put = |role: Role, x: Fill| {
                     for (_, p) in rl.paths.iter().filter(|(k, _)| *k == role) {
                         r.set(p, x.clone());
                     }
                 };
-                let name = rec.lang.quests.names.get(&q.id).cloned().unwrap_or_else(|| texts::unknown_text(q.id));
-                put(Role::RowText(row::NAME), Fill::Text(name));
-                if selected == Some(i) {
-                    put(Role::RowText(row::NAME), Fill::Selected);
+                match line {
+                    JournalLine::Header(h) => {
+                        put(Role::RowText(row::NAME), Fill::Text(h.to_owned()));
+                        put(Role::RowMark(mark::CURRENT), Fill::Hidden);
+                        put(Role::RowMark(mark::FINISHED), Fill::Hidden);
+                    }
+                    JournalLine::Quest(q) => {
+                        put(Role::RowText(row::NAME), Fill::Text(q.name));
+                        if picked_quest == Some(q.id) {
+                            put(Role::RowText(row::NAME), Fill::Selected);
+                        }
+                        put(Role::RowMark(if q.finished { mark::CURRENT } else { mark::FINISHED }), Fill::Hidden);
+                    }
                 }
-                put(Role::RowMark(if q.finished { mark::CURRENT } else { mark::FINISHED }), Fill::Hidden);
                 put(Role::RowMark(mark::OTHER), Fill::Hidden);
                 r
             })
             .collect();
         set(Role::Rows, Fill::Rows(rows));
         set(Role::Value(text::COUNT), Fill::Text(texts::quests_count(game.quests.len())));
-        // the picked quest on the left: its name, the step, the description and the objectives
-        let picked = picked_quest(game, selected);
-        let Some((id, st)) = picked.and_then(|id| Some((id, game.quest_status.get(&id)?))) else {
+        let Some(d) = journal.detail else {
             set(Role::Viewer, Fill::Hidden);
             return;
         };
-        let name = rec.lang.quests.names.get(&id).cloned().unwrap_or_else(|| texts::unknown_text(id));
-        set(Role::Value(text::TITLE), Fill::Text(name));
+        set(Role::Value(text::TITLE), Fill::Text(d.name));
         let mut lines = Vec::new();
-        if let Some(step) = rec.lang.quests.steps.get(&st.step) {
-            lines.push(step.name.clone());
-            lines.extend(crate::dialog::wrap(&step.description, QUEST_CHARS));
+        if !d.step_name.is_empty() || !d.description.is_empty() {
+            lines.push(d.step_name);
+            lines.extend(crate::dialog::wrap(&d.description, QUEST_CHARS));
             lines.push(String::new());
         }
-        for (o, done) in &st.objectives {
-            lines.extend(crate::dialog::wrap(&texts::quest_objective(&objective_text(rec, *o), *done), QUEST_CHARS));
+        for o in &d.objectives {
+            lines.extend(crate::dialog::wrap(&texts::quest_objective(&o.text, o.done), QUEST_CHARS));
         }
         set(Role::Details, Fill::Lines { lines, selected: None });
         return;
@@ -915,17 +942,20 @@ pub fn window_fills(
     }
     if kind == Kind::Inventory {
         use crate::template::Cell;
+        let panel = inventory_panel(game, Some(rec));
         let slot_side = |r: Role| l.widget(r).map_or(30.0, |w| w.w.min(w.h) - 4.0);
-        for i in game.items.values().filter(|i| i.worn()) {
-            let Some(p) = i.position else { continue };
-            let side = slot_side(Role::Worn(p));
+        for s in &panel.slots {
+            let Some(i) = &s.item else { continue };
+            let side = slot_side(Role::Worn(s.position));
             if let Some(piece) = crate::windows::item_icon(rec, i.model, side) {
-                set(Role::Worn(p), Fill::Pieces(vec![piece]));
+                set(Role::Worn(s.position), Fill::Pieces(vec![piece]));
             }
         }
         let side = l.widget(Role::Bag).map_or(30.0, |w| w.w / crate::template::GRID_COLUMNS as f32 - 6.0);
-        let cells: Vec<Cell> = bag_items(game)
-            .into_iter()
+        let cells: Vec<Cell> = panel
+            .categories
+            .iter()
+            .flat_map(|c| c.items.iter())
             .map(|i| Cell {
                 pieces: crate::windows::item_icon(rec, i.model, side).into_iter().collect(),
                 label: if i.quantity > 1 { i.quantity.to_string() } else { String::new() },
@@ -933,17 +963,15 @@ pub fn window_fills(
             })
             .collect();
         set(Role::Bag, Fill::Cells(cells));
-        if let Some(s) = &game.stats {
-            set(Role::Value(text::KAMAS), value(s.kamas().unwrap_or_default()));
+        if game.stats.is_some() {
+            set(Role::Value(text::KAMAS), value(panel.kamas));
         }
-        let name = picked.and_then(|id| game.items.get(&id)).map(|i| {
-            let n = rec.lang.items.items.get(&i.model).map_or_else(|| i.model.to_string(), |x| x.name.clone());
-            texts::item_row(&n, i.quantity, i.worn())
-        });
+        let name = picked
+            .and_then(|id| panel.find(id))
+            .map(|i| texts::item_row(&i.name, i.quantity, i.action == ItemAction::TakeOff));
         set(Role::Value(text::PICKED), Fill::Text(name.unwrap_or_else(|| texts::PICK_AN_ITEM.to_owned())));
-        if let Some((used, max)) = game.pods {
-            let load = if max > 0 { (used as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
-            set(Role::Gauge(gauge::LOAD), Fill::Gauge(load));
+        if let Some((used, max)) = panel.pods {
+            set(Role::Gauge(gauge::LOAD), Fill::Gauge(panel.load()));
             // the number of the pods, on the weight label (`Ow` from the server)
             set(Role::Value(text::PODS), Fill::Text(format!("{used}/{max}")));
         }
@@ -960,19 +988,19 @@ pub fn window_fills(
     let (life, life_max) = s.life().unwrap_or_default();
     set(Role::Value(text::LIFE), value(life));
     set(Role::Value(text::LIFE_MAX), value(life_max));
-    set(Role::Value(text::AP), value(s.ap().map_or(0, |x| x.value()).max(0)));
-    set(Role::Value(text::MP), value(s.mp().map_or(0, |x| x.value()).max(0)));
+    let panel = inventory_panel(game, Some(rec));
+    set(Role::Value(text::AP), value(panel.ap.value().max(0)));
+    set(Role::Value(text::MP), value(panel.mp.value().max(0)));
     set(Role::Value(text::INITIATIVE), value(s.initiative().unwrap_or_default()));
     set(Role::Value(text::PROSPECTING), value(s.prospecting().unwrap_or_default()));
     let capital = s.capital().unwrap_or_default();
     set(Role::Value(text::CAPITAL), value(capital));
-    let traits = s.traits();
-    for b in BaseStat::ALL {
-        let t = traits.get(usize::from(b.number() - 10)).copied().unwrap_or_default();
+    for line in &panel.stats {
         // the base, and what equipment and effects add in parentheses
-        set(Role::Value(b.number()), Fill::Text(texts::stat_parts("", t.base, t.value() - t.base)));
+        let number = line.stat.number();
+        set(Role::Value(number), Fill::Text(texts::stat_parts("", line.base, line.total - line.base)));
         if capital <= 0 {
-            set(Role::Raise(b.number()), Fill::Hidden);
+            set(Role::Raise(number), Fill::Hidden);
         }
     }
     let ratio = |now: i64, low: i64, high: i64| {
@@ -998,12 +1026,8 @@ pub fn bag_items(game: &GameState) -> Vec<&CarriedItem> {
 /// A click on a slot of worn items, in the window drawn from the pack: the item there goes back to the bag.
 pub fn worn_click(w: &mut Window, game: &GameState, position: u8) -> WindowOutput {
     w.picked_item = None;
-    match game.items.values().find(|i| i.position == Some(position)) {
-        Some(i) => WindowOutput {
-            open: None,
-            close: false,
-            requests: vec![Request::Send(C::MoveItem { id: i.id, position: -1, quantity: None })],
-        },
+    match inventory_panel(game, None).unequip(position) {
+        Some(m) => WindowOutput { open: None, close: false, requests: vec![Request::Send(m)] },
         None => WindowOutput::default(),
     }
 }
@@ -1011,21 +1035,19 @@ pub fn worn_click(w: &mut Window, game: &GameState, position: u8) -> WindowOutpu
 /// A click on cell `cell` of the bag grid: the first click picks the item, the second one on the same item wears it
 /// (or uses it, when it is not equipment).
 pub fn bag_click(w: &mut Window, game: &GameState, cell: usize) -> WindowOutput {
-    let Some(i) = bag_items(game).get(cell).copied() else {
+    let Some(id) = crate::inventory_panel::bag_order(game).get(cell).map(|i| i.id) else {
         w.picked_item = None;
         return WindowOutput::default();
     };
-    if w.picked_item != Some(i.id) {
-        w.picked_item = Some(i.id);
+    if w.picked_item != Some(id) {
+        w.picked_item = Some(id);
         return WindowOutput::default();
     }
     w.picked_item = None;
-    let m = match item_action(game, i) {
-        ItemAction::Wear(p) => C::MoveItem { id: i.id, position: i32::from(p), quantity: None },
-        ItemAction::TakeOff => C::MoveItem { id: i.id, position: -1, quantity: None },
-        ItemAction::Use => C::UseItem(i.id),
-    };
-    WindowOutput { open: None, close: false, requests: vec![Request::Send(m)] }
+    match inventory_panel(game, None).activate(id) {
+        Some(m) => WindowOutput { open: None, close: false, requests: vec![Request::Send(m)] },
+        None => WindowOutput::default(),
+    }
 }
 
 /// A row of the shop panel: first what the NPC sells (by item model), then the bag (by item number).
@@ -1203,33 +1225,12 @@ pub fn shop_button(w: &mut Window, game: &GameState, buy: bool) -> WindowOutput 
 /// Characters per line of a quest description in the reserve panel.
 pub const QUEST_CHARS: usize = 50;
 
-/// The quest of the picked row (the quests come first in the panel).
-pub fn picked_quest(game: &GameState, selected: Option<usize>) -> Option<u32> {
-    selected.and_then(|row| game.quests.get(row)).map(|q| q.id)
-}
+pub use crate::quest_journal::{objective_text as journal_objective_text, OBJECTIVE_TALK};
 
-/// Text of an objective: the text of its kind with its values in it. An objective of the "talk to" kind names the
-/// NPC; the other values stay as they came (numbers of items and monsters: **to be done**, each kind has its own).
+/// Text of an objective (see [`crate::quest_journal::objective_text`]).
 pub fn objective_text(rec: &Resources, id: u32) -> String {
-    let Some(o) = rec.lang.quests.objectives.get(&id) else { return texts::unknown_text(id) };
-    let Some(template) = rec.lang.quests.objective_texts.get(&o.kind) else { return texts::unknown_text(id) };
-    let params: Vec<String> = o
-        .params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let npc = p.parse::<u32>().ok().and_then(|n| rec.lang.npcs.npcs.get(&n)).map(|n| n.name.clone());
-            match (o.kind, i, npc) {
-                (OBJECTIVE_TALK, 0, Some(name)) if !name.is_empty() => name,
-                _ => p.clone(),
-            }
-        })
-        .collect();
-    crate::dialog::fill(template, &params)
+    journal_objective_text(&rec.lang.quests, &rec.lang.npcs, id)
 }
-
-/// Kind of objective whose first value is an NPC number ("talk to").
-pub const OBJECTIVE_TALK: u32 = 1;
 
 /// Kamas each click on "more kamas" adds to the offer (the reserve panel has no number field).
 pub const TRADE_KAMAS_STEP: i64 = 10;

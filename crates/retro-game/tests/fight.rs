@@ -477,3 +477,39 @@ fn the_panel_model_follows_the_server_messages() {
     assert!(lines.contains(&"Objetos ganhos: item3 x2, item4 x1".to_owned()));
     assert!(lines.contains(&"Derrotados".to_owned()));
 }
+
+#[test]
+fn the_scene_highlights_placement_reach_and_range_with_roles() {
+    use retro_game::logical::CellRole;
+    use retro_game::state::{CurrentMap, GameState};
+    let (mut f, g, start, other) = fight(3);
+    let near = g.neighbor(start, 3, true);
+    let m = synthetic::maps().remove(1);
+    let mut e = GameState::new(1);
+    e.map = Some(CurrentMap { id: m.plain.id, plain: m.plain, grid: g.clone() });
+
+    // placement: my free cells and the other team's cells, each with its own role
+    let enemy = f.places[1].clone();
+    e.fight = Some(f.clone());
+    let s = e.logical_scene();
+    assert_eq!(s.cells_with(CellRole::PlacementMine), vec![start, near]);
+    assert_eq!(s.cells_with(CellRole::PlacementEnemy), enemy);
+    assert!(s.cells_with(CellRole::Range).is_empty() && s.cells_with(CellRole::Reachable).is_empty());
+
+    // my turn without a spell: the walkable cells; with a spell: its range, as the panel says
+    f.apply(&S::FightStarted, 0);
+    f.apply(&S::TurnOrder(vec![5, -9]), 0);
+    f.apply(&S::FighterStates(vec![alive(5, start, 6, 3), alive(-9, other, 4, 2)]), 0);
+    f.apply(&S::TurnStarted { id: 5, time_ms: 30000 }, 1000);
+    e.fight = Some(f.clone());
+    let s = e.logical_scene();
+    assert_eq!(s.cells_with(CellRole::Reachable), f.reachable(&g));
+    assert!(s.cells_with(CellRole::PlacementMine).is_empty() && s.cells_with(CellRole::PlacementEnemy).is_empty());
+    let lv = level(3, 1, 2, false, false, false);
+    f.selected_spell = Some(1);
+    e.spell_levels.insert(1, lv.clone());
+    e.fight = Some(f.clone());
+    let s = e.logical_scene();
+    assert_eq!(s.cells_with(CellRole::Range), f.castable(&g, &lv));
+    assert!(s.cells_with(CellRole::Reachable).is_empty() && !s.cells_with(CellRole::Range).is_empty());
+}

@@ -97,23 +97,12 @@ pub fn draw(c: &mut Scene, rec: &mut Resources, game: &GameState) -> Boxes {
     let Some(d) = &game.dialog else { return Boxes::default() };
     let order = |depth| DrawOrder { layer: layer::UI, depth };
     let name = npc_name(game, rec, d);
-    let question: Vec<String> = d
-        .question
-        .as_ref()
-        .map(|q| {
-            let text = rec.lang.dialogs.questions.get(&q.id).cloned().unwrap_or_else(|| texts::unknown_text(q.id));
-            wrap(&fill(&text, &q.params), QUESTION_CHARS)
-        })
-        .unwrap_or_default();
-    let answers: Vec<(u32, Vec<String>)> = d
-        .question
-        .iter()
-        .flat_map(|q| q.answers.iter())
-        .map(|a| {
-            let text = rec.lang.dialogs.answers.get(a).cloned().unwrap_or_else(|| texts::unknown_text(*a));
-            (*a, wrap(&text, ANSWER_CHARS))
-        })
-        .collect();
+    let Some(panel) = crate::dialog_panel::DialogPanel::build(game.dialog.as_ref(), name, &rec.lang.dialogs) else {
+        return Boxes::default();
+    };
+    let question =
+        wrap(&panel.question, QUESTION_CHARS).into_iter().filter(|_| !panel.question.is_empty()).collect::<Vec<_>>();
+    let answers: Vec<(u32, Vec<String>)> = panel.answers.iter().map(|a| (a.id, wrap(&a.text, ANSWER_CHARS))).collect();
     let answer_lines: usize = answers.iter().map(|(_, l)| l.len()).sum();
     let gap = if answers.is_empty() { 0.0 } else { MARGIN };
     let height = TITLE_HEIGHT + MARGIN + question.len() as f32 * LINE + gap + answer_lines as f32 * LINE + MARGIN;
@@ -134,7 +123,7 @@ pub fn draw(c: &mut Scene, rec: &mut Resources, game: &GameState) -> Boxes {
             },
         );
     };
-    label(c, LEFT + MARGIN, TOP + 7.0, &name, INK, "Font2", 11);
+    label(c, LEFT + MARGIN, TOP + 7.0, &panel.npc_name, INK, "Font2", 11);
     let close = Widget { x: LEFT + WIDTH - 22.0, y: TOP + 6.0, w: 16.0, h: 16.0 };
     label(c, close.x + 3.0, close.y, "x", INK, "Font2", 11);
     let mut y = TOP + TITLE_HEIGHT + MARGIN;

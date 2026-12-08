@@ -79,6 +79,21 @@ pub struct LogicalMap {
     pub seed: u64,
 }
 
+/// Why a cell is highlighted: the shell picks the colour of each role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellRole {
+    /// The requested walking path.
+    Path,
+    /// Placement: a free cell of my team.
+    PlacementMine,
+    /// Placement: a cell of the other team.
+    PlacementEnemy,
+    /// My turn: a cell I can walk to.
+    Reachable,
+    /// My turn: a cell the chosen spell can be cast on.
+    Range,
+}
+
 /// Everything on the map at one instant.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LogicalScene {
@@ -86,11 +101,16 @@ pub struct LogicalScene {
     pub map: Option<LogicalMap>,
     /// Actors in id order.
     pub actors: Vec<LogicalActor>,
-    /// Highlighted cells (the requested path), in order, without repeats.
-    pub highlighted: Vec<i32>,
+    /// Highlighted cells with their role, in order, without repeats (the first role of a cell wins).
+    pub highlighted: Vec<(i32, CellRole)>,
 }
 
 impl LogicalScene {
+    /// The highlighted cells that have `role`, in order.
+    pub fn cells_with(&self, role: CellRole) -> Vec<i32> {
+        self.highlighted.iter().filter(|(_, r)| *r == role).map(|(c, _)| *c).collect()
+    }
+
     pub fn actor(&self, id: i64) -> Option<&LogicalActor> {
         self.actors.iter().find(|a| a.id == id)
     }

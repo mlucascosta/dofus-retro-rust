@@ -622,7 +622,8 @@ fn the_quest_book_lists_marks_and_shows_the_picked_step() {
     ];
     game.apply(&S::QuestList(quests));
 
-    // what goes in: one row per quest, the right mark on each, the count; nothing picked hides the step panel
+    // what goes in: a heading and its quests per section (in progress, then finished), the right mark on each quest,
+    // the count; nothing picked hides the step panel
     let fills = |ui: &Ui, game: &GameState, rec: &mut Resources| {
         let mut f = retro_game::template::Fills::default();
         let w = ui.window.as_ref().unwrap();
@@ -633,16 +634,28 @@ fn the_quest_book_lists_marks_and_shows_the_picked_step() {
     let f = fills(&ui, &game, &mut rec);
     let list = layout.path(Role::Rows).unwrap().to_owned();
     let Some(Fill::Rows(rows)) = f.get(&list).first() else { panic!("rows") };
-    assert_eq!(rows.len(), 2);
-    assert!(rows[0].get("_mcDone").contains(&Fill::Hidden) && !rows[0].get("_mcCurrent").contains(&Fill::Hidden));
-    assert!(rows[1].get("_mcCurrent").contains(&Fill::Hidden) && !rows[1].get("_mcDone").contains(&Fill::Hidden));
+    assert_eq!(rows.len(), 4);
+    let name = |i: usize| {
+        rows[i].get("_lblName").iter().find_map(|x| if let Fill::Text(t) = x { Some(t.clone()) } else { None })
+    };
+    assert_eq!(name(0).as_deref(), Some("Em andamento"));
+    assert_eq!(name(2).as_deref(), Some("Terminadas"));
+    assert!(rows[0].get("_mcDone").contains(&Fill::Hidden) && rows[0].get("_mcCurrent").contains(&Fill::Hidden));
+    assert!(rows[1].get("_mcDone").contains(&Fill::Hidden) && !rows[1].get("_mcCurrent").contains(&Fill::Hidden));
+    assert!(rows[3].get("_mcCurrent").contains(&Fill::Hidden) && !rows[3].get("_mcDone").contains(&Fill::Hidden));
     assert_eq!(f.get(layout.path(Role::Value(text::COUNT)).unwrap()), [Fill::Text("2 missões".into())]);
     assert!(f.get(layout.path(Role::Details).unwrap()).contains(&Fill::Hidden));
 
-    // a click on the second row picks it and asks where the character is in it
+    // a click on a heading asks nothing and picks nothing
     let g = layout.widget(Role::Rows).unwrap();
-    let out = ui.event(Event::Click { x: g.x + 60.0, y: g.y + 20.0 + 5.0 }, &mut game);
+    let out = ui.event(Event::Click { x: g.x + 60.0, y: g.y + 5.0 }, &mut game);
+    assert_eq!(sent(&out), []);
+    assert_eq!(ui.window.as_ref().unwrap().picked_quest, None);
+
+    // a click on the finished quest (the fourth line) picks it by its number and asks where the character is in it
+    let out = ui.event(Event::Click { x: g.x + 60.0, y: g.y + 3.0 * 20.0 + 5.0 }, &mut game);
     assert_eq!(sent(&out), [C::QuestSteps(2)]);
+    assert_eq!(ui.window.as_ref().unwrap().picked_quest, Some(2));
     let step = rec.lang.quests.steps.keys().next().copied().unwrap_or(1);
     game.apply(&S::QuestStatus(QuestStatus {
         quest: 2,
@@ -652,7 +665,7 @@ fn the_quest_book_lists_marks_and_shows_the_picked_step() {
         rest: vec![],
     }));
     let f = fills(&ui, &game, &mut rec);
-    assert!(rows_selected(&f, &list, 1));
+    assert!(rows_selected(&f, &list, 3) && !rows_selected(&f, &list, 1));
     let Some(Fill::Lines { lines, .. }) = f.get(layout.path(Role::Details).unwrap()).first() else { panic!("details") };
     assert!(lines.iter().any(|l| l.starts_with("[x] ")), "{lines:?}");
     let _ = std::fs::remove_dir_all(root);

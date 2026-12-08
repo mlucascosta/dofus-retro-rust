@@ -7,6 +7,7 @@
 use client::app::{App, SilentPlayer};
 use headless_client::fake_server::{FakeServer, WorldConfig, MONSTER_FIGHTER};
 use retro_game::fight::FightPhase;
+use retro_game::logical::CellRole;
 use retro_game::resources::Resources;
 use retro_game::synthetic;
 use retro_game::synthetic_ui;
@@ -75,7 +76,11 @@ fn fight_against_the_group() {
     {
         let f = app.game.fight.as_ref().unwrap();
         assert_eq!(f.places[0].len(), 3);
-        assert_eq!(app.game.logical_scene().highlighted, f.places[0], "my placement cells are shown");
+        assert_eq!(
+            app.game.logical_scene().cells_with(CellRole::PlacementMine),
+            f.places[0],
+            "my placement cells are shown"
+        );
     }
     // place on another cell of my team, then get ready
     let other = app.game.fight.as_ref().unwrap().places[0][1];
@@ -95,7 +100,7 @@ fn fight_against_the_group() {
         assert_eq!((me.ap, me.mp), (6, 3));
         let reach = f.reachable(&grid);
         assert!(!reach.is_empty() && reach.iter().all(|&c| grid.distance(me.cell, c) <= 3));
-        assert_eq!(app.game.logical_scene().highlighted, reach, "reachable cells shown in my turn");
+        assert_eq!(app.game.logical_scene().cells_with(CellRole::Reachable), reach, "reachable cells shown in my turn");
     }
 
     // pick spell 1 in the bar (slot 1 of the pack template)
@@ -114,7 +119,7 @@ fn fight_against_the_group() {
         if me.ap >= 3 && f.check_cast(&grid, &level, target).is_ok() {
             pick(&mut app);
             assert_eq!(app.game.fight.as_ref().unwrap().selected_spell, Some(1), "round {round}");
-            assert!(app.game.logical_scene().highlighted.contains(&target), "range shown");
+            assert!(app.game.logical_scene().cells_with(CellRole::Range).contains(&target), "range shown");
             click_cell(&mut app, target);
             casts += 1;
             let before = app.game.fight.as_ref().unwrap().fighters[&MONSTER_FIGHTER].life;

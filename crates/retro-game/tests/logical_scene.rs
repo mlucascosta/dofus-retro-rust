@@ -1,7 +1,7 @@
 //! C23: the logical scene is built without the data pack and without pixels; the 2D translation follows it.
 
 use retro_game::grid::Grid;
-use retro_game::logical::{ActorPlace, LogicalScene};
+use retro_game::logical::{ActorPlace, CellRole, LogicalScene};
 use retro_game::render2d::screen_point;
 use retro_game::state::{CurrentMap, GameState, Output};
 use retro_game::synthetic;
@@ -61,7 +61,7 @@ fn logical_scene_without_pack() {
     // walking: between two neighbor cells, progress grows, then on the target
     let target = start + 4;
     walk(&mut e, start, target);
-    assert_eq!(e.logical_scene().highlighted, e.shown_path);
+    assert_eq!(e.logical_scene().cells_with(CellRole::Path), e.shown_path);
     let grid = e.map.as_ref().unwrap().grid.clone();
     let mut last = None;
     let mut seen_between = 0;

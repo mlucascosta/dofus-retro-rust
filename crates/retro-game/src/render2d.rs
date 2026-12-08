@@ -5,7 +5,7 @@
 use crate::actors::ACCESSORY_SLOT;
 use crate::animation::{select, Animator};
 use crate::grid::Grid;
-use crate::logical::{ActorPlace, LogicalActor, LogicalScene};
+use crate::logical::{ActorPlace, CellRole, LogicalActor, LogicalScene};
 use crate::resources::{Resources, SheetId};
 use crate::scene::{self, actor_depth, layer, slot_colors, DrawOrder, Drawing, Piece, Scene};
 use retro_data::destination::PlainMap;
@@ -16,6 +16,22 @@ use std::collections::HashSet;
 pub const MAP_BACKGROUND: [u8; 4] = [16, 16, 20, 255];
 /// Path highlight color.
 pub const HIGHLIGHT: [u8; 4] = [255, 230, 120, 200];
+/// Placement cells of my team (blue) and of the other team (red); walkable cells (green); spell range (orange).
+pub const PLACEMENT_MINE: [u8; 4] = [80, 140, 255, 170];
+pub const PLACEMENT_ENEMY: [u8; 4] = [255, 80, 80, 170];
+pub const REACHABLE: [u8; 4] = [90, 220, 110, 150];
+pub const RANGE: [u8; 4] = [255, 150, 40, 170];
+
+/// The colour a shell paints for a highlight role.
+pub fn role_color(role: CellRole) -> [u8; 4] {
+    match role {
+        CellRole::Path => HIGHLIGHT,
+        CellRole::PlacementMine => PLACEMENT_MINE,
+        CellRole::PlacementEnemy => PLACEMENT_ENEMY,
+        CellRole::Reachable => REACHABLE,
+        CellRole::Range => RANGE,
+    }
+}
 /// Marker for an actor whose sprite is missing from the pack.
 pub const MISSING_SPRITE: [u8; 4] = [230, 60, 60, 255];
 
@@ -46,9 +62,9 @@ pub fn render(
     let Some(map) = logical.map else { return c };
     scene::for_map(&mut c, rec, plain, logical.now_ms, map.seed, offset);
     let mut seen: HashSet<i32> = HashSet::new();
-    for &cell in &logical.highlighted {
+    for &(cell, role) in &logical.highlighted {
         if seen.insert(cell) {
-            scene::by_diamond(&mut c, grid, cell, HIGHLIGHT, offset);
+            scene::by_diamond(&mut c, grid, cell, role_color(role), offset);
         }
     }
     for a in &logical.actors {

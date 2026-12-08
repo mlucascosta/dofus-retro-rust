@@ -41,6 +41,8 @@ pub struct FightPanel {
     pub phase: FightPhase,
     /// Placement: the cells of my team still free for me to stand on (mine included).
     pub placement_cells: Vec<i32>,
+    /// Placement: the cells of the other team.
+    pub enemy_placement_cells: Vec<i32>,
     /// Placement: whether I pressed ready.
     pub ready: bool,
     /// Whose turn it is.
@@ -65,6 +67,11 @@ impl FightPanel {
         } else {
             Vec::new()
         };
+        let enemy_placement_cells = if f.phase == FightPhase::Placement {
+            f.places[usize::from(1 - f.my_team.min(1))].clone()
+        } else {
+            Vec::new()
+        };
         let range_cells = match (grid, level, f.selected_spell) {
             (Some(g), Some(l), Some(_)) if f.my_turn() => f.castable(g, l),
             _ => Vec::new(),
@@ -79,6 +86,7 @@ impl FightPanel {
         FightPanel {
             phase: f.phase,
             placement_cells,
+            enemy_placement_cells,
             ready: me.is_some_and(|x| x.ready),
             current: f.current,
             my_turn: f.my_turn(),
