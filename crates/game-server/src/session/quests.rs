@@ -3724,7 +3724,13 @@ mod tests {
         // one NPC on the start map, in file order: 868 (-1) (spec 31 §3, §18)
         realm.npcs = Npcs::parse("1001:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
         // 868 starts the quest (question 3706, answer 3248) and answers with a speech and no answers afterwards
-        realm.dialogs = Dialogs::parse("N868:3706\nQ3706::3248\nR3248:M183\n").unwrap();
+        realm.dialogs =
+            Dialogs::parse("N868:3706\nQ3706::3248\nQ3707::3250;3249\nR3248:X\nR3249:X\nR3250:X\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "868|avail:183|0|ask:3706:3248\n868|avail:183|3248|quest:183;ask:3707:3250,3249\n\
+             868|open:183|0|ask:3707:3250,3249\n868|open:183|3250|xp:5;obj:183:1831;end\n",
+        )
+        .unwrap();
         realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
             realm.quest_books.table_mut().insert(quest).expect("quest");
@@ -3735,13 +3741,18 @@ mod tests {
         realm.handle(&mut bow, "DC-1");
         assert_eq!(
             realm.handle(&mut bow, "DR3706|3248").messages,
-            vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
+            vec![
+                ServerMessage::Info { code: "054".into(), params: Some("183".into()) },
+                ServerMessage::DialogQuestion { question: 3707, params: vec![], answers: vec![3250, 3249] }
+            ]
         );
+        realm.handle(&mut bow, "DV");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;0;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,0|||3706");
 
         // talking to 868 again marks the talk objective, completes the step, finishes the quest and pays 20 XP
-        let paid = realm.handle(&mut bow, "DC-1").messages;
+        realm.handle(&mut bow, "DC-1");
+        let paid = realm.handle(&mut bow, "DR3707|3250").messages;
         let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
         assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
@@ -3749,7 +3760,7 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+183;1;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS183")), "QS183;0;0|183|1831,1|||3706");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!((hero.xp, hero.level), (Some(20), 1), "the 20 XP of the reward is added");
+        assert_eq!((hero.xp, hero.level), (Some(25), 1), "the 5 XP of the script and the 20 of the reward are added");
     }
 
     #[test]
@@ -4133,6 +4144,11 @@ mod tests {
             "defeating 999 alone marks the objective: {won:?}"
         );
         assert!(realm.fights.get(bow.fight.unwrap()).is_none(), "the fight is over");
+        // the session still points at the gone fight until its next message, which sends it back to its map
+        // (spec 41 §13): a normal out-of-fight action then works
+        let after = realm.handle(&mut bow, "QL").messages;
+        assert!(bow.fight.is_none(), "the next message clears the stale fight");
+        assert!(after.iter().any(|m| m.write().starts_with("QL")), "{after:?}");
     }
 
     #[test]
@@ -5763,13 +5779,23 @@ mod tests {
         // quest 183: with 182 finished, the newborn reaches the eighth link — 183 requires nothing and is
         // accepted at 868 (question 3706, answer 3248), where the newborn stands on 10307; talking to 868
         // again marks the talk objective, finishes 183 and pays 20 XP (spec 31 §3, §18; spec 41 §26)
-        realm.dialogs = Dialogs::parse("N868:3706\nQ3706::3248\nR3248:M183\n").unwrap();
+        realm.dialogs =
+            Dialogs::parse("N868:3706\nQ3706::3248\nQ3707::3250;3249\nR3248:X\nR3249:X\nR3250:X\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "868|avail:183|0|ask:3706:3248\n868|avail:183|3248|quest:183;ask:3707:3250,3249\n\
+             868|open:183|0|ask:3707:3250,3249\n868|open:183|3250|xp:5;obj:183:1831;end\n",
+        )
+        .unwrap();
         realm.npcs = Npcs::parse(&format!("{other}:250:2:868:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.handle(&mut eden, "DC-1");
         assert_eq!(
             realm.handle(&mut eden, "DR3706|3248").messages,
-            vec![ServerMessage::Info { code: "054".into(), params: Some("183".into()) }, ServerMessage::DialogEnded]
+            vec![
+                ServerMessage::Info { code: "054".into(), params: Some("183".into()) },
+                ServerMessage::DialogQuestion { question: 3707, params: vec![], answers: vec![3250, 3249] }
+            ]
         );
+        realm.handle(&mut eden, "DV");
         assert_eq!(
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;0;;0;0"
@@ -5778,7 +5804,8 @@ mod tests {
 
         // talking to 868 again marks the talk objective, finishes 183 and pays 20 XP
         let xp_183 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
-        let paid = realm.handle(&mut eden, "DC-1").messages;
+        realm.handle(&mut eden, "DC-1");
+        let paid = realm.handle(&mut eden, "DR3707|3250").messages;
         let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
         assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("183".into()) }).is_some(), "{paid:?}");
@@ -5788,7 +5815,7 @@ mod tests {
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0"
         );
         let hero = realm.characters.named("Eden").expect("Eden");
-        assert_eq!(hero.xp, Some(xp_183 + 20), "the 20 XP of the 183 reward is added");
+        assert_eq!(hero.xp, Some(xp_183 + 25), "the 5 XP of the script and the 20 of the 183 reward are added");
         assert!(hero.level >= 3, "the newborn has climbed the first eight quests: {}", hero.level);
 
         // quest 184: with 183 finished, the newborn reaches the ninth link — 184 requires nothing and is

@@ -733,7 +733,7 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 150, kamas: 0, items: vec![] },
             }],
         },
-        // 183: talk to 868; 20 XP (spec 31 §3, §18).
+        // 183: talk to 868; the script of 868 marks the talk objective after its answers; 20 XP (spec 31 §3, §18).
         Quest {
             id: 183,
             account: false,
@@ -742,7 +742,7 @@ pub fn incarnam() -> Vec<Quest> {
             requires: None,
             steps: vec![Step {
                 id: 183,
-                objectives: vec![Objective { id: 1831, kind: ObjectiveKind::Talk(868) }],
+                objectives: vec![Objective { id: 1831, kind: ObjectiveKind::Later }],
                 previous: None,
                 next: None,
                 question: Some(3706),
@@ -786,6 +786,22 @@ pub fn incarnam() -> Vec<Quest> {
                 next: None,
                 question: Some(3718),
                 reward: Reward { xp: 75, kamas: 25, items: vec![] },
+            }],
+        },
+        // 186: one step (351), talk to 870 (objective 759); 75 XP. The quest is started by NPC 871's script rules.
+        Quest {
+            id: 186,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 351,
+                objectives: vec![Objective { id: 759, kind: ObjectiveKind::Talk(870) }],
+                previous: None,
+                next: None,
+                question: Some(3726),
+                reward: Reward { xp: 75, kamas: 0, items: vec![] },
             }],
         },
         // 188: defeat 1 of 999 alone, then talk to 876; 25 XP (spec 31 §3, §18).
@@ -1213,7 +1229,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 14);
+        assert_eq!(table.len(), 15);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1304,7 +1320,7 @@ mod tests {
         assert_eq!((step.previous, step.next), (None, None));
         assert_eq!(step.question, Some(3706));
         assert_eq!(step.reward, Reward { xp: 20, kamas: 0, items: vec![] });
-        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(868)));
+        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Later));
 
         // 184: one step, deliver 6 of 289 and 6 of 421 to 869, 250 XP + 2 of 6897 + 1 of 8537.
         let quest = table.get(184).expect("quest 184");
@@ -1333,6 +1349,15 @@ mod tests {
         assert_eq!(step.question, Some(3718));
         assert_eq!(step.reward, Reward { xp: 75, kamas: 25, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Bring { npc: 870, model: 311, count: 4 }));
+
+        // 186: one step (351), talk to 870, 75 XP.
+        let quest = table.get(186).expect("quest 186");
+        assert_eq!(quest.requires, None);
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.previous, step.next, step.question), (351, None, None, Some(3726)));
+        assert_eq!(step.reward, Reward { xp: 75, kamas: 0, items: vec![] });
+        assert!(step.objectives.iter().any(|o| o.id == 759 && o.kind == ObjectiveKind::Talk(870)));
 
         // 188: one step, defeat 999 alone and talk to 876, 25 XP.
         let quest = table.get(188).expect("quest 188");
