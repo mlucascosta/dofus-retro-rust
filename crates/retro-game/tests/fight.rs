@@ -421,3 +421,59 @@ fn spell_limits_per_turn_per_target_and_cooldown() {
     f.apply(&S::read(&format!("GA;300;-9;7,{other},806,1,21,2,1")).unwrap(), 0);
     assert_eq!(f.turn_casts.len(), 0);
 }
+
+#[test]
+fn the_panel_model_follows_the_server_messages() {
+    use retro_game::fight_panel::FightPanel;
+    let (mut f, g, start, other) = fight(3);
+    let near = g.neighbor(start, 3, true);
+    // placement: my team's cells, mine included, not ready yet
+    let p = FightPanel::build(&f, Some(&g), None, 0);
+    assert_eq!(p.phase, FightPhase::Placement);
+    assert_eq!(p.placement_cells, vec![start, near]);
+    assert!(!p.ready && p.end.is_none() && p.range_cells.is_empty());
+    f.apply(&S::FighterReady { ready: true, id: 5 }, 0);
+    assert!(FightPanel::build(&f, Some(&g), None, 0).ready);
+
+    // turn: whose turn, AP/MP, seconds left, timeline
+    f.apply(&S::FightStarted, 0);
+    f.apply(&S::TurnOrder(vec![5, -9]), 0);
+    f.apply(&S::FighterStates(vec![alive(5, start, 6, 3), alive(-9, other, 4, 2)]), 0);
+    f.apply(&S::TurnStarted { id: 5, time_ms: 30000 }, 1000);
+    let p = FightPanel::build(&f, Some(&g), None, 11_000);
+    assert!(p.my_turn && p.placement_cells.is_empty());
+    assert_eq!((p.current, p.ap, p.mp, p.seconds_left), (Some(5), 6, 3, Some(20)));
+    assert_eq!(p.timeline.iter().map(|t| (t.id, t.current)).collect::<Vec<_>>(), vec![(5, true), (-9, false)]);
+
+    // spell range: only while a spell is chosen
+    let lv = level(3, 1, 2, false, false, false);
+    assert!(FightPanel::build(&f, Some(&g), Some(&lv), 0).range_cells.is_empty());
+    f.selected_spell = Some(1);
+    let p = FightPanel::build(&f, Some(&g), Some(&lv), 0);
+    assert_eq!(p.selected_spell, Some(1));
+    assert_eq!(p.range_cells, f.castable(&g, &lv));
+    assert!(!p.range_cells.is_empty() && !p.range_cells.contains(&start));
+    // out of AP: nothing to cast
+    f.apply(&S::FighterStates(vec![alive(5, start, 2, 3)]), 0);
+    assert!(FightPanel::build(&f, Some(&g), Some(&lv), 0).range_cells.is_empty());
+
+    // end: winners, losers, XP, kamas and drops
+    f.apply(
+        &S::FightEnded {
+            duration_ms: Some(9),
+            raw: "9|5|0|2;5;Bow;5;21;0;40;55;100;25;;;3~2,4~1;12|2;6;Ana;7;21;1;;;;;;;;|".into(),
+        },
+        2000,
+    );
+    let p = FightPanel::build(&f, Some(&g), None, 2000);
+    let end = p.end.expect("end panel");
+    assert!(end.won);
+    assert_eq!(end.winners.len(), 1);
+    assert_eq!((end.winners[0].xp_won, end.winners[0].kamas_won), (25, 12));
+    assert_eq!(end.winners[0].items, vec![(3, 2), (4, 1)]);
+    assert_eq!(end.losers.iter().map(|r| r.id).collect::<Vec<_>>(), vec![6]);
+    let lines = end.lines(|m| format!("item{m}"));
+    assert_eq!(lines[0], "Vitória!");
+    assert!(lines.contains(&"Objetos ganhos: item3 x2, item4 x1".to_owned()));
+    assert!(lines.contains(&"Derrotados".to_owned()));
+}

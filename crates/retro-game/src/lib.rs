@@ -18,6 +18,7 @@ pub mod compositor;
 pub mod dialog;
 pub mod effects;
 pub mod fight;
+pub mod fight_panel;
 pub mod font;
 pub mod grid;
 pub mod logical;

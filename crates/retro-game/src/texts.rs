@@ -421,6 +421,27 @@ pub const FIGHT_ENDED: &str = "Fim da luta.";
 pub const CHALLENGE_MET: &str = "Desafio cumprido";
 pub const CHALLENGE_LOST: &str = "Desafio perdido";
 
+pub const FIGHT_END_WINNERS: &str = "Vencedores";
+pub const FIGHT_END_LOSERS: &str = "Derrotados";
+
+pub fn fight_end_title(won: bool) -> &'static str {
+    if won {
+        "Vit\u{f3}ria!"
+    } else {
+        "Derrota."
+    }
+}
+
+/// A character line of the end panel.
+pub fn fight_end_row(name: &str, level: i64, xp: i64, kamas: i64) -> String {
+    format!("{name} (n\u{ed}vel {level})  XP +{xp}  Kamas +{kamas}")
+}
+
+/// An item known only by its model number.
+pub fn item_model(model: u32) -> String {
+    format!("objeto {model}")
+}
+
 pub fn fight_turn_of(name: &str) -> String {
     format!("Turno de {name}")
 }

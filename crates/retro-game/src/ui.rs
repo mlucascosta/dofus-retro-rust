@@ -1478,6 +1478,14 @@ impl Ui {
                 rows.push(texts::fight_xp_won(mine.xp_won, mine.xp, mine.xp_min, mine.xp_max));
                 rows.push(texts::fight_kamas_won(mine.kamas_won));
             }
+            // the winners and losers with what each won (C19)
+            if let Some(end) = crate::fight_panel::FightPanel::build(f, None, None, game.now_ms).end {
+                rows.extend(
+                    end.lines(|m| {
+                        rec.lang.items.items.get(&m).map_or_else(|| texts::item_model(m), |x| x.name.clone())
+                    }),
+                );
+            }
             if let Some(me) = f.my_fighter() {
                 rows.push(texts::ap_mp(me.ap, me.mp));
             }

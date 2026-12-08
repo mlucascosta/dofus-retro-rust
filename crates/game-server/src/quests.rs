@@ -1012,6 +1012,28 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 20, kamas: 0, items: vec![] },
             }],
         },
+        // 190: one step (362, no reward, no question), discover any map at the world position 1,5 (objective 783) and talk to
+        // 878 (objective 784, a type 9 objective the table writes as a talk). The pack names 878 as the giver; the answer
+        // 3325 of its second question runs the dialog action `M190`, so the talk that opens the quest does not meet 784:
+        // the second visit does.
+        Quest {
+            id: 190,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 362,
+                objectives: vec![
+                    Objective { id: 783, kind: ObjectiveKind::DiscoverAt { x: 1, y: 5 } },
+                    Objective { id: 784, kind: ObjectiveKind::Talk(878) },
+                ],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward::default(),
+            }],
+        },
         // 192: one step (364), deliver five item stacks to NPC 874 (objectives 787 to 791), no reward. The pack names no
         // giver and no dialog starts it.
         Quest {
@@ -1420,6 +1442,7 @@ mod tests {
         assert!(books.defeat(who, false, &two).is_empty(), "another character was in the fight");
         assert!(books.defeat(who, true, &[(9002, 2)]).is_empty(), "another model");
         assert!(books.defeat(who, true, &[(9001, 1)]).is_empty(), "one is short of two, and nothing is kept");
+        assert!(books.defeat(who, true, &[(9001, 1)]).is_empty(), "two fights of one do not add up to two");
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
 
         assert_eq!(books.defeat(who, true, &two), vec![open(1)]);
@@ -1606,7 +1629,7 @@ mod tests {
         for quest in incarnam() {
             table.insert(quest).expect("quest");
         }
-        assert_eq!(table.len(), 23);
+        assert_eq!(table.len(), 24);
 
         // 172: one step, defeat the class monster alone and talk to 843, 105 XP.
         let quest = table.get(172).expect("quest 172");
@@ -1880,6 +1903,19 @@ mod tests {
         assert_eq!((step.id, step.question), (361, None));
         assert_eq!(step.reward, Reward { xp: 20, kamas: 0, items: vec![] });
         assert_eq!(step.objectives, vec![Objective { id: 782, kind: ObjectiveKind::Later }]);
+
+        // 190: one step (362) with a discover at 1,5 (783) and a talk to 878 (784); no reward, no question.
+        let quest = table.get(190).expect("quest 190");
+        assert_eq!(quest.steps.len(), 1);
+        let step = &quest.steps[0];
+        assert_eq!((step.id, step.question, &step.reward), (362, None, &Reward::default()));
+        assert_eq!(
+            step.objectives,
+            vec![
+                Objective { id: 783, kind: ObjectiveKind::DiscoverAt { x: 1, y: 5 } },
+                Objective { id: 784, kind: ObjectiveKind::Talk(878) },
+            ]
+        );
 
         // 200: one step (373) with the objective 811 that only the script of NPC 891 completes; 10 XP.
         let quest = table.get(200).expect("quest 200");
