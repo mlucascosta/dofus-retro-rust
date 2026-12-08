@@ -1211,10 +1211,10 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
         cell = win_fight(&mut game, &grid, id, cell, group, fight_map).expect("my cell");
         assert_eq!(steps(&mut game), format!("174;0;0|333|{objectives}|||3573"), "after the fight on {fight_map}");
     }
-    // the map reload after the last fight lists the pods used: nothing else was picked up, so the one pod is the
-    // reward item 8536 (a bag that was empty before; spec 31 section 3)
+    // the weight is sent when the game is entered (spec 41 §15b), not on the map reload: the reward item 8536 is told by
+    // its gain notice (spec 31 section 3)
     assert!(
-        game.seen.iter().any(|m| matches!(m, S::Pods { used: 1, .. })),
+        game.seen.iter().any(|m| matches!(m, S::Info { code, params: Some(p) } if code == "021" && p == "1~8536")),
         "the reward item is carried: {:?}",
         game.seen
     );
@@ -4168,6 +4168,98 @@ fn newborn_breed_8_plays_quest_189_with_a_friend_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Friends and enemies over real sockets with two accounts (spec 23): the second account adds the first by character name
+/// and asks for the connection notices; when the first one chooses its character, the second hears `Im0143`; the first adds
+/// the second by account (`FA*`) and sees its character and level (the second has it as a friend too), takes it off (`FD*`,
+/// refused the second time with `Ef`), and keeps it as an enemy and takes it off that list too. The store keeps both lists.
+#[test]
+fn two_accounts_see_each_other_connect_and_remove_friends_and_enemies_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-friends-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\nacct2:pass2:Other\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    seed_pack(&pack, &[BIRTH.0]);
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, BTreeMap::new(), |_| {});
+
+    // the first account makes its character and leaves; the second one makes its own and plays
+    let (mut first, _) = open_game(&login_address, game_port);
+    first
+        .send(&[C::CreateCharacter { name: NAME.into(), breed: BREED, gender: Gender::Male, colors: [Color::NONE; 3] }])
+        .unwrap();
+    first.wait_for("AAK", TIMEOUT, |m| matches!(m, S::CreationAccepted)).unwrap();
+    drop(first);
+    let (mut second, _) = open_game_as(&login_address, game_port, "acct2", "pass2");
+    second
+        .send(&[C::CreateCharacter {
+            name: "Amigo".into(),
+            breed: BREED,
+            gender: Gender::Male,
+            colors: [Color::NONE; 3],
+        }])
+        .unwrap();
+    second.wait_for("AAK", TIMEOUT, |m| matches!(m, S::CreationAccepted)).unwrap();
+    let id = request_list(&mut second)[0].id;
+    select(&mut second, id);
+    enter_map(&mut second, id);
+    second.send(&[C::FriendNotices(true)]).unwrap();
+    second.wait_for("BN", TIMEOUT, |m| matches!(m, S::Nothing)).unwrap();
+    second.send(&[C::FriendAdd { enemy: false, name: NAME.into() }]).unwrap();
+    let added = second.wait_for("FAK", TIMEOUT, |m| matches!(m, S::FriendAdded { .. })).unwrap();
+    assert!(
+        matches!(&added, S::FriendAdded { enemy: false, entry } if entry.nickname == ACCOUNT && !entry.connected()),
+        "{added:?}"
+    );
+
+    // the first account chooses its character: the second one is told
+    let (mut first, list) = open_game(&login_address, game_port);
+    let id = list[0].id;
+    select(&mut first, id);
+    let told = second.wait_for("Im0143", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "0143")).unwrap();
+    assert!(matches!(&told, S::Info { params: Some(p), .. } if p.starts_with(ACCOUNT) && p.contains(NAME)), "{told:?}");
+    enter_map(&mut first, id);
+
+    // by account: the character shows with its level, because the second account has the first as a friend too
+    let list_of = |game: &mut Connection, enemy: bool| {
+        game.send(&[C::FriendList { enemy }]).unwrap();
+        match game.wait_for("FL/iL", TIMEOUT, |m| matches!(m, S::FriendList { enemy: e, .. } if *e == enemy)).unwrap() {
+            S::FriendList { entries, .. } => entries,
+            other => unreachable!("{other:?}"),
+        }
+    };
+    first.send(&[C::FriendAddAccount { enemy: false, nickname: "acct2".into() }]).unwrap();
+    first.wait_for("FAK", TIMEOUT, |m| matches!(m, S::FriendAdded { .. })).unwrap();
+    let listed = list_of(&mut first, false);
+    assert_eq!((listed.len(), listed[0].nickname.as_str(), listed[0].character()), (1, "acct2", Some("Amigo")));
+    assert_eq!(listed[0].level(), Some(1), "{listed:?}");
+    let other_side = list_of(&mut second, false);
+    assert_eq!((other_side[0].nickname.as_str(), other_side[0].character()), (ACCOUNT, Some(NAME)));
+
+    // taking it off: once, then refused
+    first.send(&[C::FriendRemove { enemy: false, nickname: "acct2".into() }]).unwrap();
+    first.wait_for("FDK", TIMEOUT, |m| matches!(m, S::FriendRemoved { enemy: false })).unwrap();
+    assert!(list_of(&mut first, false).is_empty());
+    first.send(&[C::FriendRemove { enemy: false, nickname: "acct2".into() }]).unwrap();
+    first.wait_for("FDEf", TIMEOUT, |m| matches!(m, S::FriendRemoveRefused { enemy: false })).unwrap();
+    assert_eq!(store.load().unwrap().friends, vec![("acct2".to_owned(), vec![ACCOUNT.to_owned()])]);
+
+    // enemies are their own list
+    first.send(&[C::FriendAdd { enemy: true, name: "Amigo".into() }]).unwrap();
+    let enemy = first.wait_for("iAK", TIMEOUT, |m| matches!(m, S::FriendAdded { enemy: true, .. })).unwrap();
+    assert!(matches!(&enemy, S::FriendAdded { entry, .. } if entry.nickname == "acct2"), "{enemy:?}");
+    assert_eq!(list_of(&mut first, true).len(), 1);
+    assert!(list_of(&mut first, false).is_empty(), "an enemy is no friend");
+    assert_eq!(store.load().unwrap().enemies, vec![(ACCOUNT.to_owned(), vec!["acct2".to_owned()])]);
+    first.send(&[C::FriendRemove { enemy: true, nickname: "acct2".into() }]).unwrap();
+    first.wait_for("iDK", TIMEOUT, |m| matches!(m, S::FriendRemoved { enemy: true })).unwrap();
+    assert!(list_of(&mut first, true).is_empty());
+    assert!(store.load().unwrap().enemies.is_empty());
+    drop((first, second));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The graphical client of the core, fed by the socket: every message the connection reads goes into the game state
 /// (as the shell does), and the models the windows draw are built from it.
 struct Ui {
@@ -4797,6 +4889,135 @@ fn graphical_client_crafts_at_a_workbench_over_sockets() {
     assert!(CraftPanel::build(&ui.state, &ui.rec.lang).is_none());
 
     TAP.with(|t| *t.borrow_mut() = None);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The real map changes from the birth map to Astrub (`saidas.txt`, line numbers in the comments): the east route to
+/// 10317, the exit cell 320 of 10318 (the NPC 888 stands on the other exit cell, 198) and the exit 260 of 7395.
+const ROUTE_TO_ASTRUB: [(u32, i32, u32, i32); 12] = [
+    (10294, 405, 10295, 218), // collapsed: 10294:405>10327:349 (line 20632) and 10258:463>10295:218 (line 20580)
+    (10295, 405, 10297, 349), // line 20635
+    (10297, 289, 10301, 262), // line 20639
+    (10301, 260, 10302, 262), // line 20646
+    (10302, 376, 10312, 349), // line 20653
+    (10312, 405, 10313, 378), // line 20686
+    (10313, 86, 10314, 59),   // line 20689
+    (10314, 451, 10317, 31),  // line 20694
+    (10317, 318, 10318, 320), // line 20699
+    (10318, 320, 7395, 371),  // line 20703
+    (7395, 260, 7411, 262),   // line 14004
+    (7411, 0, 0, 0),          // end marker, never walked
+];
+
+/// Seeds the pack with the maps of the first `hops` of the route, every exit and arrival cell walkable.
+fn seed_route_pack(pack: &Path, hops: usize) -> String {
+    synthetic::write_pack(pack).unwrap();
+    let first = synthetic::maps().remove(0).plain.id;
+    let maps_dir = pack.join("mapas");
+    let source = std::fs::read_dir(&maps_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{first}_")))
+        .expect("the synthetic pack has the first map");
+    let date = source.file_stem().unwrap().to_string_lossy().split_once('_').unwrap().1.to_owned();
+    let cells: Vec<i32> = ROUTE_TO_ASTRUB[..hops].iter().flat_map(|e| [e.1, e.3]).chain([198, 320, 334]).collect();
+    let open = synthetic::first_map_with_open_cells(&cells);
+    for hop in &ROUTE_TO_ASTRUB[..hops] {
+        std::fs::write(maps_dir.join(format!("{}_{date}.txt", hop.0)), &open).unwrap();
+        std::fs::write(maps_dir.join(format!("{}_{date}.txt", hop.2)), &open).unwrap();
+    }
+    date
+}
+
+/// Leaving Incarnam over real sockets (spec 31 section 23): the newborn walks the real exits to 10318 and, with no
+/// console, goes on by the real exit cell 320 to Astrub 7395 and by the exit 260 to the zaap map 7411. The grids are
+/// synthetic; the exit and arrival cells are the real ones.
+#[test]
+fn newborn_breed_8_walks_the_real_exits_from_incarnam_to_astrub_7411_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-astrub-walk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let hops = ROUTE_TO_ASTRUB.len() - 1;
+    let date = seed_route_pack(&pack, hops);
+    let exits: BTreeMap<(u32, i32), maps::Exit> = ROUTE_TO_ASTRUB[..hops]
+        .iter()
+        .map(|&(map, cell, to, arrival)| ((map, cell), maps::Exit { map: to, cell: arrival, side: None }))
+        .collect();
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |_| {});
+
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let mut cell = BIRTH.1;
+    for &(_, exit_cell, to, _) in &ROUTE_TO_ASTRUB[..hops] {
+        if cell == exit_cell {
+            // arriving on an exit cell does not take it: step off and walk back, as a player does
+            walk(&mut game, &grid, id, cell, 334);
+            cell = 334;
+        }
+        walk(&mut game, &grid, id, cell, exit_cell);
+        cell = arrive(&mut game, id, to).expect("my cell");
+    }
+    assert_eq!(cell, 262, "the character stands on the real arrival cell of 7411");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The other real exit of Incarnam (spec 31 section 23): NPC 888 on cell 198 of 10318. Its real script rules send a
+/// breed 8 character from the answer 3373 to its statue map in Astrub, 7427 cell 267; the dialog ends there.
+#[test]
+fn newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-npc888-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let hops = 9;
+    let date = seed_route_pack(&pack, hops);
+    let open = std::fs::read_to_string(pack.join("mapas").join(format!("10294_{date}.txt"))).unwrap();
+    std::fs::write(pack.join("mapas").join(format!("7427_{date}.txt")), open).unwrap();
+    let exits: BTreeMap<(u32, i32), maps::Exit> = ROUTE_TO_ASTRUB[..hops]
+        .iter()
+        .map(|&(map, cell, to, arrival)| ((map, cell), maps::Exit { map: to, cell: arrival, side: None }))
+        .collect();
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        // the real NPC row (npcs.txt line 726)
+        game.npcs = game_server::npcs::Npcs::parse("10318:198:1:888:9059:100:0:-1:-1:ffffff:,,,,:-1\n").unwrap();
+        // the real dialog rows of 888 (dialogos.txt lines 552, 1515, 2375) and the script rules of roteiros-npc.txt
+        game.dialogs = game_server::dialogs::Dialogs::parse("N888:3840\nQ3840::3373;338\nR3373:X\n").unwrap();
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "888|-|0|ask:3840:3373,3380\n888|-|3380|end\n888|breed:8|3373|tp:7427:267\n888|-|3373|end\n",
+        )
+        .unwrap();
+    });
+
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, _, _) = create_and_enter(&mut game);
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let mut cell = BIRTH.1;
+    for &(_, exit_cell, to, _) in &ROUTE_TO_ASTRUB[..hops] {
+        if to == 7395 {
+            break;
+        }
+        walk(&mut game, &grid, id, cell, exit_cell);
+        cell = arrive(&mut game, id, to).expect("my cell");
+    }
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(matches!(asked, S::DialogQuestion { question: 3840, .. }), "{asked:?}");
+    game.send(&[C::DialogAnswer { question: 3840, answer: 3373 }]).unwrap();
+    let changed = game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { .. })).unwrap();
+    assert!(matches!(changed, S::MapData { map: m, .. } if m.0 == 7427), "the Iop statue map: {changed:?}");
+    let _ = (id, cell);
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -25,7 +25,7 @@ Uma entrada é o apelido da conta e, quando um personagem dela está conectado,
 
 - As listas são da conta, não do personagem.
 - A resposta de tirar não diz quem saiu: o cliente guarda o apelido que pediu.
-- `FO+` / `FO-` liga ou desliga o aviso de amigo que conecta (não feito).
+- `FO+` / `FO-` liga ou desliga o aviso de amigo que conecta.
 
 ## 2. Na tela
 
@@ -61,13 +61,16 @@ do botão.
   cor do estilo, que se perdeu ao achatar a arte; a aba solta sai laranja em vez de clara. Vale para as abas de todas
   as janelas.
 - Adicionar digitando o nome no painel de reserva (lá não há campo de texto; no molde há).
-- Aviso de amigo que conecta, cônjuge (`FS`), mensagem privada a partir da lista.
+- Cônjuge (`FS`), mensagem privada a partir da lista.
 - Provado contra o servidor falso; contra o servidor real, não.
 
 ## 4. No servidor em Rust (volta T112)
 
 - A lista é da conta e fica no banco embutido (tabela `friends`, chave a conta, valor a lista de contas amigas na ordem em que entraram; spec 49); `game_server::friends::Friends` guarda em memória (em `Presence`) e `persist::save_friends` grava só as linhas que mudaram.
-- `FL` responde `FL|<entrada>|...`. A entrada traz só o nome da conta (o servidor ainda não guarda apelido) e nunca os detalhes de quem está conectado.
-- `FA%<nome>` procura o personagem pelo nome (qualquer um da lista de personagens, conectado ou não): sem personagem ou de uma conta que é a mesma da lista, `FAEf`; já na lista, `FAEa`; senão grava e responde `FAK<entrada>`. A amizade vale num sentido só.
+- `FL` / `iL` respondem com a lista da conta. A entrada traz o nome da conta (o servidor ainda não guarda apelido) e, quando um personagem dela está no jogo, `;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`; nível e alinhamento (0, ainda sem alinhamentos) só quando a outra conta também tem esta como amiga, senão `?` e −1.
+- `FA%<nome>` procura o personagem pelo nome (qualquer um da lista de personagens, conectado ou não) e `FA*<conta>` a conta pelo nome: sem personagem ou de uma conta que é a mesma da lista, `FAEf`; já na lista, `FAEa`; senão grava e responde `FAK<entrada>`. A amizade vale num sentido só. Os inimigos (`iL`, `iA%`, `iA*`, `iD*`) são uma segunda lista da conta, com as mesmas regras (tabela `enemies`, spec 49).
+- `FD*<conta>` / `iD*<conta>` tira da lista e grava (`FDK`); quem não está nela recebe `FDEf` (`iDEf`).
+- `FO+` / `FO-` ligam e desligam o aviso da conta (ligado até dizer o contrário; não vai para o banco) e são respondidos com `BN`. Quando um personagem é escolhido (`AS`), cada personagem no jogo cuja conta o tem como amiga e quer o aviso recebe `Im0143;<conta> (<b><a href='asfunction:onHref,ShowPlayerPopupMenu,<nome>'>nome</a></b>)`.
 - O estado `friends:<n>` dos roteiros de NPC (spec 46 §27) vale quando a conta do personagem tem ao menos `n` amigos.
-- Falta: inimigos (`iL`, `iA%`), `FA*` (por apelido), `FD*` (tirar), `FO`, detalhes de conexão e nível.
+- Teste de socket com duas contas: `two_accounts_see_each_other_connect_and_remove_friends_and_enemies_over_sockets`.
+- Falta: cônjuge (`FS`), mensagem privada a partir da lista.

@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(realm.place_of(1).map(|p| p.1), Some(target));
         // the same connection sees the character on the new cell, and so does a new connection
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
         let mut again = Session::new(SERVER);
@@ -973,7 +973,7 @@ mod tests {
         realm.handle(&mut again, "AS1");
         realm.handle(&mut again, "GC1");
         let back = realm.handle(&mut again, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _, _] = &back[..] else { panic!("{back:?}") };
+        let [ServerMessage::MapActors(changes), _, _] = &back[..] else { panic!("{back:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(target as u16)));
     }
@@ -999,7 +999,7 @@ mod tests {
         assert_eq!(realm.place_of(1), Some((1002, 40)));
         // the content request enters the character on the arrival cell
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), _, _, _, _] = &entered[..] else { panic!("{entered:?}") };
+        let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(40)));
     }

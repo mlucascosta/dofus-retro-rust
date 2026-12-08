@@ -186,6 +186,13 @@ pub enum ClientMessage {
         enemy: bool,
         name: String,
     },
+    /// `FA*<nickname>` / `iA*<nickname>`: adds the account with this nickname.
+    FriendAddAccount {
+        enemy: bool,
+        nickname: String,
+    },
+    /// `FO+` / `FO-`: whether the player is told when a friend connects.
+    FriendNotices(bool),
     /// `FD*<nickname>` / `iD*<nickname>`: takes the account with this nickname off the list.
     FriendRemove {
         enemy: bool,
@@ -366,6 +373,10 @@ impl ClientMessage {
             Some(M::FriendList { enemy: t == "iL" })
         } else if let Some(r) = t.strip_prefix("FA%").or_else(|| t.strip_prefix("iA%")) {
             Some(M::FriendAdd { enemy: t.starts_with('i'), name: r.to_owned() })
+        } else if let Some(r) = t.strip_prefix("FA*").or_else(|| t.strip_prefix("iA*")) {
+            Some(M::FriendAddAccount { enemy: t.starts_with('i'), nickname: r.to_owned() })
+        } else if t == "FO+" || t == "FO-" {
+            Some(M::FriendNotices(t == "FO+"))
         } else if let Some(r) = t.strip_prefix("FD*").or_else(|| t.strip_prefix("iD*")) {
             Some(M::FriendRemove { enemy: t.starts_with('i'), nickname: r.to_owned() })
         } else if t == "EA" {
@@ -603,6 +614,8 @@ impl ClientMessage {
             M::PartyLeave(Some(id)) => format!("PV{id}"),
             M::FriendList { enemy } => (if *enemy { "iL" } else { "FL" }).to_owned(),
             M::FriendAdd { enemy, name } => format!("{}A%{name}", if *enemy { 'i' } else { 'F' }),
+            M::FriendAddAccount { enemy, nickname } => format!("{}A*{nickname}", if *enemy { 'i' } else { 'F' }),
+            M::FriendNotices(on) => format!("FO{}", if *on { '+' } else { '-' }),
             M::FriendRemove { enemy, nickname } => format!("{}D*{nickname}", if *enemy { 'i' } else { 'F' }),
             M::ExchangeAccept => "EA".to_owned(),
             M::TradeReady => "EK".to_owned(),

@@ -38,6 +38,8 @@ const BANK: TableDefinition<&str, &[u8]> = TableDefinition::new("bank");
 const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
 /// Keyed by the account: the accounts it has as friends (spec 23 §4).
 const FRIENDS: TableDefinition<&str, &[u8]> = TableDefinition::new("friends");
+/// Keyed by the account: the accounts it has as enemies (spec 23 §4).
+const ENEMIES: TableDefinition<&str, &[u8]> = TableDefinition::new("enemies");
 /// Keyed by the object number of the pet (format 5).
 const PETS: TableDefinition<u64, &[u8]> = TableDefinition::new("pets");
 /// Keyed by the number of the mount (format 6).
@@ -199,6 +201,8 @@ pub struct State {
     pub chests: Vec<houses::ChestRow>,
     /// The friends of each account: (account, friend accounts in the order added).
     pub friends: Vec<(String, Vec<String>)>,
+    /// The enemies of each account, in the same form.
+    pub enemies: Vec<(String, Vec<String>)>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -698,6 +702,7 @@ impl Store {
             tx.open_table(houses::HOUSES).map_err(|e| db_err("houses", e))?;
             tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
             tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
+            tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -771,6 +776,11 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("friends", e))? {
             let (k, v) = entry.map_err(|e| db_err("friends", e))?;
             state.friends.push((k.value().to_owned(), decode_friends(v.value())?));
+        }
+        let table = tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
+        for entry in table.iter().map_err(|e| db_err("enemies", e))? {
+            let (k, v) = entry.map_err(|e| db_err("enemies", e))?;
+            state.enemies.push((k.value().to_owned(), decode_friends(v.value())?));
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -872,6 +882,15 @@ impl Store {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let new = rows.iter().filter(|(_, f)| !f.is_empty()).map(|(a, f)| (a.clone(), encode_friends(f))).collect();
         let changed = sync_texts(&tx, "friends", FRIENDS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Like [`Store::put_friends`], for the enemies table.
+    pub fn put_enemies(&self, rows: &[(String, Vec<String>)]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().filter(|(_, f)| !f.is_empty()).map(|(a, f)| (a.clone(), encode_friends(f))).collect();
+        let changed = sync_texts(&tx, "enemies", ENEMIES, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }
@@ -1082,6 +1101,17 @@ mod tests {
         assert_eq!(store.put_friends(&rows).unwrap(), 0, "equal rows are not written");
         assert_eq!(store.put_friends(&[("ana".to_owned(), vec![])]).unwrap(), 1, "an empty list removes the row");
         assert!(store.load().unwrap().friends.is_empty());
+    }
+
+    #[test]
+    fn enemies_are_written_per_account_and_read_back() {
+        let store = Store::in_memory().unwrap();
+        let rows = vec![("ana".to_owned(), vec!["bia".to_owned()])];
+        assert_eq!(store.put_enemies(&rows).unwrap(), 1);
+        let loaded = store.load().unwrap();
+        assert_eq!((loaded.enemies, loaded.friends.is_empty()), (rows.clone(), true));
+        assert_eq!(store.put_enemies(&[]).unwrap(), 1, "no rows removes the old one");
+        assert!(store.load().unwrap().enemies.is_empty());
     }
 
     #[test]

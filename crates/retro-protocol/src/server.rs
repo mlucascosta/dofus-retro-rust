@@ -358,6 +358,10 @@ pub enum ServerMessage {
     FriendRemoved {
         enemy: bool,
     },
+    /// `FDEf` / `iDEf`: not on the list, nothing taken off.
+    FriendRemoveRefused {
+        enemy: bool,
+    },
     /// `JS|<job>;<skill>~...,...|...`: the skills of the jobs the character has.
     JobSkills(Vec<JobSkills>),
     /// `JX|<job>;<level>;<floor>;<experience>;<ceiling>;|...`: level and experience of the jobs.
@@ -713,6 +717,8 @@ impl ServerMessage {
             Some(M::FriendAddRefused { enemy: t.starts_with('i'), reason: r.to_owned() })
         } else if t == "FDK" || t == "iDK" {
             Some(M::FriendRemoved { enemy: t == "iDK" })
+        } else if t == "FDEf" || t == "iDEf" {
+            Some(M::FriendRemoveRefused { enemy: t == "iDEf" })
         } else if let Some(r) = t.strip_prefix("JS|") {
             let v: Option<Vec<JobSkills>> = r.split('|').filter(|j| !j.is_empty()).map(JobSkills::read).collect();
             Some(M::JobSkills(v?))
@@ -1384,6 +1390,7 @@ impl ServerMessage {
             M::FriendAdded { enemy, entry } => format!("{}AK{}", if *enemy { 'i' } else { 'F' }, entry.write()),
             M::FriendAddRefused { enemy, reason } => format!("{}AE{reason}", if *enemy { 'i' } else { 'F' }),
             M::FriendRemoved { enemy } => (if *enemy { "iDK" } else { "FDK" }).to_owned(),
+            M::FriendRemoveRefused { enemy } => (if *enemy { "iDEf" } else { "FDEf" }).to_owned(),
             M::JobSkills(v) => format!("JS|{}", v.iter().map(JobSkills::write).collect::<Vec<_>>().join("|")),
             M::JobProgress(v) => format!("JX|{}", v.iter().map(JobProgress::write).collect::<Vec<_>>().join("|")),
             M::JobLevelUp { job, level } => format!("JN{job}|{level}"),

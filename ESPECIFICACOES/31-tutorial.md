@@ -305,3 +305,10 @@ A luta de grupo do mapa 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972
 - **Não feito.** Ainda não foi visto contra o servidor real (a marca de uma missão disponível de verdade); cores roxa e azul só pelo código do servidor, não pelo quadro; o "?" de entrega não existe neste servidor.
 
 **Masmorra com o grupo real (T098):** o teste `newborn_breed_8_walks_the_first_dungeon_with_the_pack_groups_over_sockets` leva o personagem de classe 8 ao nível 14 lutando nos grupos reais de Incarnam, gasta o capital em força e os pontos de feitiço no 141 (`SB141`, custo igual ao nível atual; o nível 5 custa 3 PA e dá dois lançamentos por turno, o nível 4 custa 4 PA e dá um) e vence as salas 10360 e 10361 pelo socket com os dados reais; a sala 10362 ainda perde nos níveis 14 e 16. A tabela `feiticos.txt` não traz nível mínimo de personagem por nível de feitiço, então o servidor não impõe essa regra.
+
+## 23. Saída de Incarnam para Astrub (T137)
+
+- **Achado:** o mapa 666 é um mapa de moderação e nada leva a ele; a ligação `666:268>7411:311` é só do comando do console `ASTRUB`. A ligação `10286:225>2196:328` está certa (vem do script do mapa 10286; 2196 é um mapa de Astrub, não erro do conversor).
+- **Saída real 1, por NPC:** o NPC 888 (mapa 10318, casa 198) leva o personagem, na resposta 3373 da pergunta 3840, à estátua de classe em Astrub (um destino por classe; Iop: 7427 casa 267). A resposta é uma ação complexa (`X`) no `dialogos.txt`, por isso o gerador de roteiros passou a emitir uma regra `breed:<classe>` com `tp:` por classe em `roteiros-npc.txt` (12 regras, NPC 888). A posição salva e a animação de saída não são reproduzidas.
+- **Saída real 2, por casa:** em 10318, as casas 198 e 320 levam a 7395:371 (Astrub); em 7395, a casa 260 leva a 7411:262 (mapa do zaap). Ao chegar a 10318 pela casa 320 o personagem já está numa casa de saída: é preciso sair dela e voltar.
+- **Provado pela rede:** `newborn_breed_8_walks_the_real_exits_from_incarnam_to_astrub_7411_over_sockets` (do mapa de nascimento a 7411 só pelas saídas reais, sem console) e `newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets` (a resposta 3373 leva a 7427).

@@ -56,6 +56,8 @@ pub struct Loaded {
     pub chest_rows: Vec<store::houses::ChestRow>,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
+    /// The enemies of the accounts, kept the same way.
+    pub enemies: crate::friends::Friends,
     /// Quest progress of each character (spec 41 §26). The catalog is not stored.
     pub quest_books: QuestBooks,
 }
@@ -81,6 +83,7 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         house_rows: state.houses,
         chest_rows: state.chests,
         friends: crate::friends::Friends::from_rows(&state.friends),
+        enemies: crate::friends::Friends::from_rows(&state.enemies),
         quest_books,
     })
 }
@@ -181,6 +184,9 @@ pub fn save_friends(world: &World) {
     };
     if let Err(error) = store.put_friends(&world.presence.friends.rows()) {
         eprintln!("game-server: the friends were not written: {error}");
+    }
+    if let Err(error) = store.put_enemies(&world.presence.enemies.rows()) {
+        eprintln!("game-server: the enemies were not written: {error}");
     }
 }
 

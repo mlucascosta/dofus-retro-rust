@@ -313,7 +313,16 @@ mod tests {
         realm.handle(&mut on_foot, &format!("AT{ticket}"));
         let out = realm.handle(&mut on_foot, "AS1").messages;
         assert!(
-            matches!(&out[..], [ServerMessage::MountExperienceShare(40), ServerMessage::SelectedCharacter(_)]),
+            matches!(
+                &out[..],
+                [
+                    ServerMessage::MountExperienceShare(40),
+                    ServerMessage::SelectedCharacter(_),
+                    ServerMessage::Pods { .. },
+                    ServerMessage::Spells(_),
+                    ServerMessage::LifeRegenInterval(2000)
+                ]
+            ),
             "{out:?}"
         );
         // with a mount the packet of the mount comes first
@@ -330,7 +339,10 @@ mod tests {
                 [
                     ServerMessage::MountEquipped(_),
                     ServerMessage::MountExperienceShare(40),
-                    ServerMessage::SelectedCharacter(_)
+                    ServerMessage::SelectedCharacter(_),
+                    ServerMessage::Pods { .. },
+                    ServerMessage::Spells(_),
+                    ServerMessage::LifeRegenInterval(2000)
                 ]
             ),
             "{out:?}"

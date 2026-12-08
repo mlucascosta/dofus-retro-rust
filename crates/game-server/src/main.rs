@@ -241,6 +241,7 @@ fn main() {
         presence.guilds = loaded.guilds;
         presence.collectors = loaded.collectors;
         presence.friends = loaded.friends;
+        presence.enemies = loaded.enemies;
         presence.houses = match game_server::houses::Houses::load(args.gather.as_deref()) {
             Ok(houses) => houses.with_rows(&loaded.house_rows),
             Err(e) => {

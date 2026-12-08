@@ -656,10 +656,12 @@ mod tests {
         let mut s = Session::new(SERVER);
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
-        realm.handle(&mut s, "AS1");
-        realm.handle(&mut s, "GC1");
-        let entered = realm.handle(&mut s, "GI").messages;
-        let [_, _, _, ServerMessage::Spells(known), _] = &entered[..] else { panic!("{entered:?}") };
+        let entered = realm.handle(&mut s, "AS1").messages;
+        let [_, _, ServerMessage::Pods { .. }, ServerMessage::Spells(known), ServerMessage::LifeRegenInterval(2000)] =
+            &entered[..]
+        else {
+            panic!("{entered:?}")
+        };
         let got: Vec<(u32, u8, &str)> = known.iter().map(|k| (k.id, k.level, k.position.as_str())).collect();
         assert_eq!(got, vec![(9001, 1, "1"), (9002, 1, "2")]);
     }
@@ -842,7 +844,9 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ask = realm.handle(&mut s, "AS1").messages;
-        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(chosen)] = &ask[..] else {
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(chosen), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
+            &ask[..]
+        else {
             panic!("expected ASK, got {ask:?}")
         };
         assert_eq!(chosen.inventory, CarriedItem::write_list(&realm.inventories.of("Bow")));
@@ -1121,7 +1125,9 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ok = realm.handle(&mut s, "AS2").messages;
-        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(sel)] = &ok[..] else {
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(sel), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
+            &ok[..]
+        else {
             panic!("expected ASK, got {ok:?}")
         };
         assert_eq!((sel.id, sel.name.as_str(), sel.breed, sel.level), (CharacterId(2), "Breeze", 4, 1));

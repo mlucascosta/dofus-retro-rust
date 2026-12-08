@@ -52,6 +52,8 @@ pub struct Presence {
     pub chests: crate::chests::Chests,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
+    /// The enemies of the accounts (spec 23 §4).
+    pub enemies: crate::friends::Friends,
     /// Characters in a fight and the connection each one plays through (see `join_fight`).
     fight_links: HashMap<i64, ConnId>,
     /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.

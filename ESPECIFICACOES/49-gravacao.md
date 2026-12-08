@@ -43,6 +43,7 @@ Chaves e valores do redb. Os valores são bytes no formato da seção 4.
 | `bank` | conta | kamas do banco (i64, sempre positivo; sem linha = zero) |
 | `zaaps` | número do personagem | lista de mapas dos zaaps conhecidos, na ordem em que foram aprendidos |
 | `friends` | conta | lista de contas amigas, na ordem em que entraram (spec 23 §4; sem linha = lista vazia) |
+| `enemies` | conta | lista de contas inimigas, no mesmo formato (spec 23 §4) |
 
 O número do personagem segue o comportamento atual (a posição na lista): apagar um personagem renumera os seguintes, e a
 gravação do mesmo ato reescreve `character`, `jobs`, `zaaps` já renumerados. Os itens ficam sob o **nome**, que não muda.

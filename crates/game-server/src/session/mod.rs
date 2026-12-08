@@ -354,6 +354,7 @@ impl Session {
                 let messages = match mine {
                     Some((chosen, name)) => {
                         self.selected = Some(chosen);
+                        self.tell_friends_of(chosen, world);
                         self.pets_on_login(&name, world, pet::unix_ms());
                         let mut messages = self.mount_on_login(world, &name);
                         messages.extend(
@@ -362,6 +363,20 @@ impl Session {
                                 .get(chosen)
                                 .map(|c| ServerMessage::SelectedCharacter(selected(c, world.inventories))),
                         );
+                        // the packets between the sheet and the end of the entry, in the order of spec 41 §15b
+                        messages.extend(self.entry_packets(chosen, world));
+                        // the reference closes the entry with the regeneration interval, or with the life regained
+                        // when the character comes back into a fight
+                        let in_fight = world
+                            .fights
+                            .find_by_hero(chosen.0)
+                            .and_then(|f| world.fights.get(f))
+                            .is_some_and(|f| f.outcome().is_none());
+                        messages.push(if in_fight {
+                            ServerMessage::LifeRegained(0)
+                        } else {
+                            ServerMessage::LifeRegenInterval(2000)
+                        });
                         messages
                     }
                     None => vec![ServerMessage::SelectionRefused],
@@ -466,8 +481,11 @@ impl Session {
             ClientMessage::CodeSet(code) => self.code_set(&code, world),
             ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
             ClientMessage::ZaapLeave => self.zaap_leave(),
-            ClientMessage::FriendList { enemy: false } => self.friend_list(world),
-            ClientMessage::FriendAdd { enemy: false, name } => self.friend_add(&name, world),
+            ClientMessage::FriendList { enemy } => self.friend_list(enemy, world),
+            ClientMessage::FriendAdd { enemy, name } => self.friend_add(enemy, &name, world),
+            ClientMessage::FriendAddAccount { enemy, nickname } => self.friend_add_account(enemy, &nickname, world),
+            ClientMessage::FriendRemove { enemy, nickname } => self.friend_remove(enemy, &nickname, world),
+            ClientMessage::FriendNotices(on) => self.friend_notices(on, world),
             ClientMessage::QuestList => self.quest_list(world),
             ClientMessage::QuestSteps(quest) => self.quest_status(quest, world),
             _ => Reply::default(),

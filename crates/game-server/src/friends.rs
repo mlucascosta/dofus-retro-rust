@@ -25,12 +25,14 @@ impl Refusal {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Friends {
     lists: BTreeMap<String, Vec<String>>,
+    /// Accounts that asked not to be told when a friend connects (`FO-`). Not kept in the store.
+    quiet: std::collections::BTreeSet<String>,
 }
 
 impl Friends {
     /// The lists of the store rows.
     pub fn from_rows(rows: &[(String, Vec<String>)]) -> Self {
-        Friends { lists: rows.iter().filter(|(_, f)| !f.is_empty()).cloned().collect() }
+        Friends { lists: rows.iter().filter(|(_, f)| !f.is_empty()).cloned().collect(), ..Friends::default() }
     }
 
     /// The store rows.
@@ -41,6 +43,33 @@ impl Friends {
     /// The friends of the account, in the order added.
     pub fn of(&self, account: &str) -> &[String] {
         self.lists.get(account).map_or(&[], Vec::as_slice)
+    }
+
+    /// Takes `friend` off the list of `account`; false when it was not there.
+    pub fn remove(&mut self, account: &str, friend: &str) -> bool {
+        let Some(list) = self.lists.get_mut(account) else {
+            return false;
+        };
+        let before = list.len();
+        list.retain(|f| f != friend);
+        let removed = list.len() != before;
+        if list.is_empty() {
+            self.lists.remove(account);
+        }
+        removed
+    }
+
+    /// Whether `account` is told when a friend connects (on until `FO-`).
+    pub fn notices(&self, account: &str) -> bool {
+        !self.quiet.contains(account)
+    }
+
+    pub fn set_notices(&mut self, account: &str, on: bool) {
+        if on {
+            self.quiet.remove(account);
+        } else {
+            self.quiet.insert(account.to_owned());
+        }
     }
 
     /// Adds the account `friend` to the list of `account`. An account is no friend of itself.
@@ -70,5 +99,13 @@ mod tests {
         assert_eq!(friends.add("ana", "bia"), Err(Refusal::Already));
         assert_eq!((friends.of("ana"), friends.of("bia")), (&["bia".to_owned()][..], &[][..]), "one way only");
         assert_eq!(Friends::from_rows(&friends.rows()), friends);
+        assert!(!friends.remove("ana", "caio") && !friends.remove("zed", "bia"));
+        assert!(friends.remove("ana", "bia"));
+        assert!(friends.of("ana").is_empty() && friends.rows().is_empty(), "an empty list leaves no row");
+        assert!(friends.notices("ana"));
+        friends.set_notices("ana", false);
+        assert!(!friends.notices("ana"));
+        friends.set_notices("ana", true);
+        assert!(friends.notices("ana"));
     }
 }

@@ -335,8 +335,8 @@ mod tests {
         realm.gathering.jobs.learn(1, 36, 30, 2_000);
         let (tx, _rx) = std::sync::mpsc::channel();
         realm.presence.open(5, tx);
-        let mut s = log_in(&mut realm, 5);
-        let got = realm.handle(&mut s, "GI").messages;
+        let (mut s, got) = log_in_entry(&mut realm, 5);
+        realm.handle(&mut s, "GI");
         let skills = got.iter().find_map(|m| match m {
             ServerMessage::JobSkills(list) => Some(list.clone()),
             _ => None,
@@ -348,9 +348,10 @@ mod tests {
             "the woodcutter's place"
         );
         assert!(got.contains(&ServerMessage::JobOptions { position: 1, options: 0, slots: 0 }), "the fisher's place");
-        let map_complete = got.iter().position(|m| *m == ServerMessage::MapComplete).expect("the map is complete");
+        let sheet = got.iter().position(|m| matches!(m, ServerMessage::SelectedCharacter(_))).expect("the sheet");
         let jobs = got.iter().position(|m| matches!(m, ServerMessage::JobSkills(_))).unwrap();
-        assert!(jobs < map_complete, "the jobs come before the map is complete");
+        assert!(sheet < jobs, "the jobs come after the sheet");
+        assert_eq!(got.last(), Some(&ServerMessage::LifeRegenInterval(2000)), "the entry ends with the interval");
     }
 
     #[test]
@@ -661,10 +662,9 @@ mod tests {
         assert_eq!(newer.gathering.jobs.saved(1), gathered);
         let (tx, _rx) = std::sync::mpsc::channel();
         newer.presence.open(5, tx);
-        let mut s2 = log_in(&mut newer, 5);
-        let entering = newer.handle(&mut s2, "GI");
+        let (_s2, entering) = log_in_entry(&mut newer, 5);
         assert!(
-            entering.messages.iter().any(|m| matches!(m, ServerMessage::JobProgress(v)
+            entering.iter().any(|m| matches!(m, ServerMessage::JobProgress(v)
                 if v.iter().any(|p| p.job == 2 && p.level == newer.gathering.jobs.level(1, 2) && p.experience.1 == gathered[0].1 as i64))),
             "the progress of the job is sent on entering"
         );

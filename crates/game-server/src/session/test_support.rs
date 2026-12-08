@@ -203,12 +203,17 @@ pub(super) fn group_realm() -> (Realm, Grid, i32, i32) {
 
 /// Account, game and map of a linked connection (the content request is left to the caller).
 pub(super) fn log_in(realm: &mut Realm, conn: u64) -> Session {
+    log_in_entry(realm, conn).0
+}
+
+/// Like `log_in`, with the packets of the character choice (`AS1`: the entry of spec 41 §15b).
+pub(super) fn log_in_entry(realm: &mut Realm, conn: u64) -> (Session, Vec<ServerMessage>) {
     let mut s = Session::linked(SERVER, conn);
     let ticket = realm.ticket("conta", SERVER);
     realm.handle(&mut s, &format!("AT{ticket}"));
-    realm.handle(&mut s, "AS1");
+    let entry = realm.handle(&mut s, "AS1").messages;
     realm.handle(&mut s, "GC1");
-    s
+    (s, entry)
 }
 
 /// The group realm with three characters of the account: Bow (1), Belle (2) and Chris (3), all at the start.

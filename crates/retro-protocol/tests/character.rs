@@ -203,6 +203,12 @@ fn friend_messages() {
     assert_eq!(server_back("iAEA."), S::FriendAddRefused { enemy: true, reason: "A.".into() });
     assert_eq!(server_back("FDK"), S::FriendRemoved { enemy: false });
     assert_eq!(server_back("iDK"), S::FriendRemoved { enemy: true });
+    assert_eq!(server_back("FDEf"), S::FriendRemoveRefused { enemy: false });
+    assert_eq!(server_back("iDEf"), S::FriendRemoveRefused { enemy: true });
+    assert_eq!(client_back("FA*vizinho-conta"), C::FriendAddAccount { enemy: false, nickname: "vizinho-conta".into() });
+    assert_eq!(client_back("iA*vizinho-conta"), C::FriendAddAccount { enemy: true, nickname: "vizinho-conta".into() });
+    assert_eq!(client_back("FO+"), C::FriendNotices(true));
+    assert_eq!(client_back("FO-"), C::FriendNotices(false));
 }
 
 #[test]

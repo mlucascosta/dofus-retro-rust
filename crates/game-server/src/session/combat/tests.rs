@@ -313,6 +313,14 @@ fn a_character_that_loses_its_connection_stays_in_the_fight_and_comes_back_into_
     // it logs in again: the map is ready, then the fight in its order, and no map of its own
     let (tx3, rx3) = std::sync::mpsc::channel();
     realm.presence.open(3, tx3);
+    let (tx3b, _rx3b) = std::sync::mpsc::channel();
+    realm.presence.open(4, tx3b);
+    let mut probe = Session::linked(SERVER, 4);
+    let ticket = realm.ticket("conta", SERVER);
+    realm.handle(&mut probe, &format!("AT{ticket}"));
+    let entry = realm.handle(&mut probe, "AS2").messages;
+    assert_eq!(entry.last(), Some(&ServerMessage::LifeRegained(0)), "the entry of a fighter ends with ILF0: {entry:?}");
+    realm.presence.close(4);
     let mut s3 = log_in_as(&mut realm, 3, 2);
     let back = realm.handle(&mut s3, "GI").messages;
     let [ServerMessage::MapComplete, ServerMessage::FightJoined(join), ServerMessage::FightTeamMember { leader: 1, id: 2, .. }, ServerMessage::Stats(_), ServerMessage::MapActors(gm), ServerMessage::FightStarted, ServerMessage::TurnOrder(order), ServerMessage::TurnStarted { id: 1, .. }, ..] =
@@ -598,7 +606,7 @@ fn the_dead_ask_to_be_ghosts_and_a_character_with_energy_is_ignored() {
 }
 
 #[test]
-fn entering_the_map_tells_a_dead_or_a_ghost_its_state() {
+fn entering_the_game_tells_a_dead_or_a_ghost_its_state() {
     for (energy, expected) in [
         (energy::DEAD, vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]),
         (0, vec![ServerMessage::AccountRights("6bk".into())]),
@@ -608,8 +616,7 @@ fn entering_the_map_tells_a_dead_or_a_ghost_its_state() {
         realm.presence.open(1, tx1);
         let id = realm.characters.named("Bow").unwrap().id;
         realm.characters.set_energy(id, energy);
-        let mut s1 = log_in(&mut realm, 1);
-        let entered = realm.handle(&mut s1, "GI").messages;
+        let (_s1, entered) = log_in_entry(&mut realm, 1);
         for message in &expected {
             assert!(entered.contains(message), "energy {energy}: {entered:?}");
         }

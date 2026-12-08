@@ -67,14 +67,8 @@ impl Session {
         let mut messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
-            pods_of(c, world.items, world.inventories),
-            learned(world, c),
         ];
-        messages.extend(set_windows(&c.name, world.inventories, world.items));
-        messages.extend(state_messages(c));
         messages.extend(world.paddocks.notice(map).map(ServerMessage::PaddockNotice));
-        // the jobs of the character, as the game sends them on entering (spec 45 §15)
-        messages.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
         messages.extend(self.house_notices(map, world));
         messages.push(ServerMessage::MapComplete);
         let objects = gather::map_states(world.gathering, world.maps, map);
@@ -82,6 +76,22 @@ impl Session {
             messages.insert(messages.len() - 1, ServerMessage::MapObjects(objects));
         }
         Reply { messages, close: false }
+    }
+
+    /// What the game sends between the sheet (`ASK`) and the last packet of the entry, in its order (spec 41 §15b): the
+    /// item sets worn, the jobs (spec 45 §15), the guild (`gS`), the state of a ghost or a dead one, the pods and the
+    /// spells. Not sent yet: alignment, channels, shortcuts, emotes, friends and the welcome notices (no data).
+    pub(super) fn entry_packets(&self, chosen: CharacterId, world: &World) -> Vec<ServerMessage> {
+        let Some(c) = world.characters.get(chosen) else {
+            return Vec::new();
+        };
+        let mut out = set_windows(&c.name, world.inventories, world.items);
+        out.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
+        out.extend(self.guild_welcome(world));
+        out.extend(state_messages(c));
+        out.push(pods_of(c, world.items, world.inventories));
+        out.push(learned(world, c));
+        out
     }
 
     /// The character of this session comes back into the fight it was in (spec 41 §8): the map is ready, the fight is sent
@@ -259,8 +269,7 @@ mod tests {
             ]
         );
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
-            &entered[..]
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(sheet), ServerMessage::MapComplete] = &entered[..]
         else {
             panic!("expected the actor, the sheet and GDK, got {entered:?}");
         };
@@ -287,8 +296,7 @@ mod tests {
         realm.handle(&mut s, "AS1");
         realm.handle(&mut s, "GC1");
         let entered = realm.handle(&mut s, "GI").messages;
-        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::MapComplete] =
-            &entered[..]
+        let [ServerMessage::MapActors(changes), ServerMessage::Stats(_), ServerMessage::MapComplete] = &entered[..]
         else {
             panic!("expected the actors, the sheet and GDK, got {entered:?}");
         };
