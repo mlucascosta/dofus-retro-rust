@@ -9,6 +9,9 @@ use std::sync::Mutex;
 /// The file of the zaaps, in the folder of the gathering tables (spec 46 §11.1).
 pub const ZAAPS_FILE: &str = "zaaps.txt";
 
+/// The file of the zaapi (the small zaaps of the two cities), in the same folder: `map:alignment` per line.
+pub const ZAAPI_FILE: &str = "zaapi.txt";
+
 /// The zaaps each character has learned, by character, in the order it learned them (the list shows them in that
 /// order). Kept in memory: the character file does not keep them yet (spec 41, section 24, pending 1).
 pub type KnownZaaps = Mutex<HashMap<CharacterId, Vec<u32>>>;
@@ -26,6 +29,8 @@ pub struct Zaap {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Zaaps {
     by_map: BTreeMap<u32, Zaap>,
+    /// The maps that hold a zaapi, with the alignment of the city they are in (1 Bonta, 2 Brakmar).
+    zaapi: BTreeMap<u32, i32>,
 }
 
 impl Zaaps {
@@ -41,17 +46,51 @@ impl Zaaps {
                 return Err(format!("{ZAAPS_FILE} line {}: map {map} appears twice", number + 1));
             }
         }
-        Ok(Zaaps { by_map })
+        Ok(Zaaps { by_map, zaapi: BTreeMap::new() })
+    }
+
+    /// Adds the zaapi of a text (`map:alignment`, spec 41 section 24). A line of the wrong form, or a map given twice,
+    /// refuses the whole text.
+    pub fn with_zaapi(mut self, text: &str) -> Result<Self, String> {
+        for (number, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
+            let at = |e: String| format!("{ZAAPI_FILE} line {}: {e}", number + 1);
+            let (map, align) = line.split_once(':').ok_or_else(|| at("expected 2 fields".to_owned()))?;
+            let map: u32 = map.parse().map_err(|_| at(format!("map {map} is not a number")))?;
+            let align: i32 = align.parse().map_err(|_| at(format!("alignment {align} is not a number")))?;
+            if self.zaapi.insert(map, align).is_some() {
+                return Err(at(format!("map {map} appears twice")));
+            }
+        }
+        Ok(self)
+    }
+
+    /// The alignment of the city whose zaapi is on the map, if the map has one.
+    pub fn zaapi_city(&self, map: u32) -> Option<i32> {
+        self.zaapi.get(&map).copied()
+    }
+
+    /// The maps with a zaapi in the city of the alignment, in map order.
+    pub fn zaapi_maps(&self, city: i32) -> Vec<u32> {
+        self.zaapi.iter().filter(|(_, &c)| c == city).map(|(&m, _)| m).collect()
+    }
+
+    pub fn zaapi_len(&self) -> usize {
+        self.zaapi.len()
     }
 
     /// Reads the zaaps from the folder of the gathering tables. No folder, or no file, gives no zaaps (no map has one).
     pub fn load(dir: Option<&Path>) -> Result<Self, String> {
         let Some(dir) = dir else { return Ok(Self::default()) };
         let path = dir.join(ZAAPS_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+        let zaaps = match std::fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        match std::fs::read_to_string(dir.join(ZAAPI_FILE)) {
+            Ok(text) => zaaps.with_zaapi(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(zaaps),
+            Err(e) => Err(format!("{ZAAPI_FILE}: {e}")),
         }
     }
 
@@ -108,6 +147,17 @@ mod tests {
         assert_eq!(zaaps.get(1001), Some(Zaap { cell: 282, x: -3, y: 5, super_area: 2 }));
         assert_eq!(zaaps.get(1100), Some(Zaap { cell: 330, x: 4, y: -2, super_area: 2 }));
         assert_eq!(zaaps.get(1002), None, "a map without a line has no zaap");
+    }
+
+    #[test]
+    fn the_zaapi_lines_give_the_city_of_each_map() {
+        let zaaps = Zaaps::default().with_zaapi("2214:1\n4549:2\n2221:1\n").expect("parses");
+        assert_eq!(zaaps.zaapi_len(), 3);
+        assert_eq!(zaaps.zaapi_city(4549), Some(2));
+        assert_eq!(zaaps.zaapi_city(1), None);
+        assert_eq!(zaaps.zaapi_maps(1), vec![2214, 2221]);
+        assert!(Zaaps::default().with_zaapi("1:x\n").is_err());
+        assert!(Zaaps::default().with_zaapi("1:1\n1:2\n").is_err(), "twice");
     }
 
     #[test]

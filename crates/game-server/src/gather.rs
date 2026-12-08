@@ -555,6 +555,9 @@ const FISHER: &[Listed] = &[
     listed(133, 0, Craft),
 ];
 
+/// The shoemaker teaches by the NPC of Astrub (map 7616): two creation skills, boots (13) and belt (14), both on the work table.
+const SHOEMAKER: &[Listed] = &[listed(14, 0, Craft), listed(13, 0, Craft)];
+
 /// The list of a job the packets cover (spec 45 §15): woodcutter, miner, alchemist, farmer and fisher. None for the others.
 const fn magic(skill: u32) -> [Listed; 1] {
     [listed(skill, 0, Magic)]
@@ -575,6 +578,7 @@ const COSTUME_MAGE: &[Listed] = &[listed(165, 0, Magic), listed(166, 0, Magic), 
 fn list_of(job: u32) -> Option<&'static [Listed]> {
     match job {
         2 => Some(WOODCUTTER),
+        15 => Some(SHOEMAKER),
         24 => Some(MINER),
         26 => Some(ALCHEMIST),
         28 => Some(FARMER),
@@ -737,6 +741,11 @@ mod tests {
         assert_eq!(miner, vec![55, 162, 56, 28, 26, 25, 24, 32, 48]);
         assert_eq!(job_skill_list(24, 0), None, "a job the character does not know has no list");
         assert_eq!(job_skill_list(7, 10), None, "a job the list does not cover");
+        let shoemaker = job_skill_list(15, 1).unwrap();
+        assert_eq!(
+            shoemaker.skills.iter().map(|s| (s.skill, s.params)).collect::<Vec<_>>(),
+            vec![(14, [2, 0, 0, 50]), (13, [2, 0, 0, 50])]
+        );
     }
 
     #[test]

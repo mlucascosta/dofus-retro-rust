@@ -5962,3 +5962,465 @@ fn store_bag(store: &Arc<Store>, id: CharacterId) -> Vec<store::ItemRow> {
     let name = kept.characters.iter().find(|c| c.number as i64 == id.0).expect("the character is stored").name.clone();
     kept.items.into_iter().filter(|i| i.owner == name).collect()
 }
+
+/// The real map changes from the Astrub zaap map to the shoemaker's workshop (map 7616, `saidas.txt`).
+const ROUTE_TO_SHOEMAKER: [(u32, i32, u32, i32); 7] = [
+    (7411, 22, 7410, 458),
+    (7410, 21, 7409, 441),
+    (7409, 363, 7289, 419),
+    (7289, 305, 7377, 390),
+    (7377, 305, 7361, 245),
+    (7361, 305, 7345, 317),
+    (7345, 269, 7616, 340),
+];
+
+/// The shoemaker of Astrub (map 7616, the NPC of model 597 with the real dialog table), reached by the real exits. The
+/// real work table (interactive object 7011, offering the skills 13 and 14) stands on cell 282 of the map; the job
+/// table has no gathering skill; the recipes and workshop objects are the real ones of the pack (the boots of item 297
+/// among them), with `lots` batches of their ingredients in the bag; `known` jobs are learned before the start.
+fn shoemaker_session(
+    name: &str,
+    lots: u32,
+    known: &[(u32, u32)],
+) -> Option<(Connection, CharacterId, Arc<Store>, std::path::PathBuf, game_server::Clock)> {
+    let pack_root = std::env::var_os("DOFUS_RETRO_DADOS")?;
+    let read = |file: &str| std::fs::read_to_string(Path::new(&pack_root).join("servidor").join(file)).expect(file);
+    let mut clock = None;
+    let (mut game, id, store, dir) = zaap_session_extra(name, &[], false, 5, &ROUTE_TO_SHOEMAKER, |game| {
+        clock = Some(game.clock.clone());
+        let npcs: String =
+            read("npcs.txt").lines().filter(|l| l.starts_with("7616:")).map(|l| format!("{l}\n")).collect();
+        game.npcs = game_server::npcs::Npcs::parse(&npcs).unwrap();
+        game.dialogs = game_server::dialogs::Dialogs::parse(&read("dialogos.txt")).unwrap();
+        game.items = game_server::items::ItemTable::parse(&read("itens.txt")).unwrap();
+        game.gather = game_server::jobs::GatherTable::parse(
+            "",
+            "15:none\n",
+            "",
+            "1:0\n2:100\n3:300\n4:600\n5:1000\n6:1500\n7:2000\n8:2500\n9:3000\n10:3500\n11:4000\n",
+        )
+        .unwrap();
+        // the real recipes and the real workshop objects of the pack, not a hand-made line and table
+        let dir = std::env::temp_dir().join(format!("server-recipes-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["receitas.txt", "bancadas-oficios.txt"] {
+            std::fs::write(dir.join(file), read(file)).unwrap();
+        }
+        game.recipes = game_server::crafting::Recipes::load(Some(&dir)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        for &(job, level) in known {
+            game.gathering.lock().unwrap().jobs.learn(1, job, level, 0);
+        }
+        if lots > 0 {
+            let mut bag = game.inventories.lock().unwrap();
+            bag.give(NAME, 883, lots, "");
+            bag.give(NAME, 881, lots, "");
+        }
+        let pack = std::env::temp_dir().join(format!("server-zaap-{name}-{}", std::process::id())).join("pack");
+        // the map of the workshop is the real one of the pack, with its real interactive objects (the walked maps are synthetic)
+        let real_map = |dir: &Path| {
+            std::fs::read_dir(dir.join("mapas"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("7616_"))
+                .expect("the map 7616")
+        };
+        std::fs::copy(real_map(Path::new(&pack_root)), real_map(&pack)).unwrap();
+        let exits: BTreeMap<_, _> = ROUTE_TO_SHOEMAKER
+            .iter()
+            .map(|&(map, cell, to, arrival)| ((map, cell), maps::Exit { map: to, cell: arrival, side: None }))
+            .collect();
+        game.maps = maps::load(Some(&pack), None, (7411, 262)).unwrap().with_exits(exits).unwrap();
+    })?;
+    let date = std::fs::read_dir(dir.join("pack").join("mapas"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find_map(|n| n.strip_prefix("7411_").map(|d| d.trim_end_matches(".txt").to_owned()))
+        .expect("the date of the maps");
+    let grid = grid_from_pack(&dir.join("pack"), 7411, &date).expect("the grid");
+    let mut cell = 262;
+    for &(_, exit_cell, to, _) in &ROUTE_TO_SHOEMAKER {
+        walk(&mut game, &grid, id, cell, exit_cell);
+        cell = arrive(&mut game, id, to).expect("my cell");
+    }
+    assert_eq!(cell, 340);
+    Some((game, id, store, dir, clock.expect("the clock handle")))
+}
+
+/// Talks to the shoemaker and picks the answer that teaches the job (the real question 2403, answer 2044).
+fn ask_shoemaker_for_the_job(game: &mut Connection) {
+    game.seen.clear();
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    let question = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. } | S::DialogRefused)).unwrap();
+    let S::DialogQuestion { question, answers, .. } = question else { panic!("no shoemaker dialog: {question:?}") };
+    assert_eq!((question, answers), (2403, vec![2043, 2044]));
+    game.send(&[C::DialogAnswer { question: 2403, answer: 2044 }]).unwrap();
+}
+
+/// The real shoemaker of Astrub (map 7616) teaches the job 15 by the dialog: the game messages of a learned job, then the
+/// next question; at the real work table the character crafts the real level 1 boots (item 297) from 883 and 881 and the
+/// job gets experience, in the bag and in the store.
+#[test]
+fn character_learns_a_job_from_the_real_astrub_shoemaker_and_crafts_over_sockets() {
+    let Some((mut game, id, store, dir, clock)) = shoemaker_session("shoemaker", 8, &[]) else {
+        return;
+    };
+    ask_shoemaker_for_the_job(&mut game);
+    game.wait_for(
+        "Im02",
+        TIMEOUT,
+        |m| matches!(m, S::Info { code, params } if code == "02" && params.as_deref() == Some("15")),
+    )
+    .unwrap();
+    let skills = game.wait_for("JS", TIMEOUT, |m| matches!(m, S::JobSkills(_))).unwrap();
+    let S::JobSkills(list) = skills else { unreachable!() };
+    assert!(list.iter().any(|j| j.job == 15 && j.skills.iter().any(|s| s.skill == 13)), "{list:?}");
+    let progress = game.wait_for("JX", TIMEOUT, |m| matches!(m, S::JobProgress(_))).unwrap();
+    let S::JobProgress(list) = progress else { unreachable!() };
+    assert_eq!((list[0].job, list[0].level, list[0].experience.1), (15, 1, 0), "a new job starts at level 1");
+    game.wait_for("DQ 2405", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 2405, .. })).unwrap();
+    game.send(&[C::DialogEnd]).unwrap();
+
+    // the work table opens the workshop of the new job; the recipe is put from the bag and made (the chance at level 1 is
+    // 50%: a failed try takes the ingredients and gives experience too, so the lots allow a few tries)
+    game.send(&[C::UseSkill { cell: CellId(282), skill: 13 }]).unwrap();
+    game.wait_for("ECK", TIMEOUT, |m| matches!(m, S::CraftStarted { skill: 13, .. })).unwrap();
+    let mut tries = 0;
+    let made = loop {
+        tries += 1;
+        assert!(tries <= 8, "no boots in 8 tries");
+        for model in [883, 881] {
+            let object = store_bag(&store, id).iter().find(|i| i.model == model).expect("the ingredient").id;
+            game.send(&[C::TradeItem { add: true, item: object, quantity: 1 }]).unwrap();
+            game.wait_for("EMKO", TIMEOUT, |m| matches!(m, S::TradeItem { mine: true, .. })).unwrap();
+        }
+        game.send(&[C::TradeReady]).unwrap();
+        clock.advance(1_000);
+        let result = game.wait_for("Ec", TIMEOUT, |m| matches!(m, S::CraftResult(_))).unwrap();
+        let progress = game.wait_for("JX", TIMEOUT, |m| matches!(m, S::JobProgress(_))).unwrap();
+        let S::JobProgress(list) = progress else { unreachable!() };
+        assert_eq!(list[0].job, 15);
+        assert!(list[0].experience.1 > 0, "the craft gave job experience: {list:?}");
+        match result {
+            S::CraftResult(retro_protocol::inventory::CraftResult::Made(item)) => break item,
+            S::CraftResult(retro_protocol::inventory::CraftResult::Failed) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(made, 297);
+    let bag = store_bag(&store, id);
+    let count = |model: u32| bag.iter().filter(|i| i.model == model).map(|i| i.quantity).sum::<u32>();
+    assert_eq!((count(297), count(883), count(881)), (1, 8 - tries, 8 - tries), "the boots in, the ingredients out");
+    let kept = store.load().unwrap().players.jobs;
+    let (_, jobs) = kept.iter().find(|(c, _)| *c == 1).expect("the jobs of the character are stored");
+    assert!(jobs.iter().any(|(job, xp)| *job == 15 && *xp > 0), "{jobs:?}");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The shoemaker refuses with the game message when the character already has three common jobs (the check comes before
+/// the level check), and when the job is known; nothing is learned.
+#[test]
+fn real_astrub_shoemaker_refuses_a_fourth_job_over_sockets() {
+    let Some((mut game, id, store, dir, _)) = shoemaker_session("shoemaker-full", 0, &[(2, 1), (24, 1), (25, 1)])
+    else {
+        return;
+    };
+    ask_shoemaker_for_the_job(&mut game);
+    game.wait_for("Im19", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "19")).unwrap();
+    assert!(!game.seen.iter().any(|m| matches!(m, S::JobSkills(_) | S::JobProgress(_))), "nothing learned");
+    let kept = store.load().unwrap().players.jobs;
+    let jobs: Vec<u32> = kept
+        .iter()
+        .find(|(c, _)| *c == id.0 as u64)
+        .map(|(_, j)| j.iter().map(|(job, _)| *job).collect())
+        .unwrap_or_default();
+    assert!(!jobs.contains(&15), "{jobs:?}");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two accounts with a character each on the Astrub zaap map (7411), each with a bag: the first has 3 objects of model 940
+/// and 500 kamas, the second 2 of model 1000 and 100 kamas. Returns both connections, the character ids and the store.
+fn astrub_trade_session(name: &str) -> (Connection, Connection, [CharacterId; 2], Arc<Store>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("server-trade-astrub-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\nacct2:pass2:Other\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    seed_pack(&pack, &[7411]);
+    let row = |number: u64, account: &str, name: &str, kamas: u64| store::CharacterRow {
+        number,
+        account: account.into(),
+        name: name.into(),
+        breed: 8,
+        gender: 0,
+        level: 5,
+        colors: [-1; 3],
+        place: Some((7411, 262)),
+        xp: None,
+        kamas,
+        life: None,
+        energy: 10000,
+        save_point: None,
+        group: -1,
+        mount_share: 0,
+        quests: Vec::new(),
+        spells: Vec::new(),
+        traits: [0; 6],
+    };
+    let item = |owner: &str, id: u32, model: u32, quantity: u32| store::ItemRow {
+        owner: owner.into(),
+        id,
+        model,
+        quantity,
+        position: None,
+        effects: String::new(),
+        well: 0,
+    };
+    let seeded = store::Players {
+        characters: vec![row(1, ACCOUNT, NAME, 500), row(2, "acct2", "Parceiro", 100)],
+        items: vec![item(NAME, 1, 940, 3), item("Parceiro", 2, 1000, 2)],
+        ..store::Players::default()
+    };
+    store.save_players(&seeded).unwrap();
+    let (login_address, game_port) = start(&accounts, &store, &pack, (7411, 262), BTreeMap::new(), |game| {
+        let loaded = game_server::persist::load(store.clone()).unwrap();
+        game.inventories = std::sync::Mutex::new(loaded.inventories);
+    });
+    let (mut first, list) = open_game(&login_address, game_port);
+    let one = list[0].id;
+    select(&mut first, one);
+    enter_map(&mut first, one);
+    let (mut second, list) = open_game_as(&login_address, game_port, "acct2", "pass2");
+    let two = list[0].id;
+    select(&mut second, two);
+    enter_map(&mut second, two);
+    (first, second, [one, two], store, dir)
+}
+
+/// Opens a trade: the first asks (ER, kind 1), the second accepts (EA) and both get ECK.
+fn open_trade(first: &mut Connection, second: &mut Connection, ids: [CharacterId; 2]) {
+    first.send(&[C::ExchangeRequest { kind: 1, target: ids[1].0 }]).unwrap();
+    second.wait_for("ERK", TIMEOUT, |m| matches!(m, S::ExchangeAsked { kind: 1, .. })).unwrap();
+    second.send(&[C::ExchangeAccept]).unwrap();
+    first.wait_for("ECK", TIMEOUT, |m| matches!(m, S::ExchangeStarted { kind: 1, .. })).unwrap();
+    second.wait_for("ECK", TIMEOUT, |m| matches!(m, S::ExchangeStarted { kind: 1, .. })).unwrap();
+}
+
+/// Two players of the Astrub zaap map trade objects and kamas over sockets: the offers show on the other side, changing an
+/// offer after a ready mark takes the marks back, and the swap happens only when both are ready, in the store.
+#[test]
+fn two_players_trade_objects_and_kamas_in_astrub_over_sockets() {
+    let (mut first, mut second, ids, store, dir) = astrub_trade_session("swap");
+    open_trade(&mut first, &mut second, ids);
+
+    first.send(&[C::TradeItem { add: true, item: 1, quantity: 2 }]).unwrap();
+    second
+        .wait_for("EmKO", TIMEOUT, |m| matches!(m, S::TradeItem { mine: false, item, .. } if item.model == Some(940)))
+        .unwrap();
+    first.send(&[C::TradeKamas(40)]).unwrap();
+    second.wait_for("EmKG", TIMEOUT, |m| matches!(m, S::TradeKamas { mine: false, kamas: 40 })).unwrap();
+    second.send(&[C::TradeItem { add: true, item: 2, quantity: 1 }]).unwrap();
+    first
+        .wait_for("EmKO", TIMEOUT, |m| matches!(m, S::TradeItem { mine: false, item, .. } if item.model == Some(1000)))
+        .unwrap();
+    second.send(&[C::TradeKamas(15)]).unwrap();
+    first.wait_for("EmKG", TIMEOUT, |m| matches!(m, S::TradeKamas { mine: false, kamas: 15 })).unwrap();
+
+    // the first confirms, then changes its offer: its mark is taken back for both and nothing is swapped
+    first.send(&[C::TradeReady]).unwrap();
+    second.wait_for("EK1", TIMEOUT, |m| matches!(m, S::TradeReady { ready: true, .. })).unwrap();
+    first.send(&[C::TradeKamas(50)]).unwrap();
+    first
+        .wait_for("EK0", TIMEOUT, |m| matches!(m, S::TradeReady { ready: false, player } if *player == ids[0].0))
+        .unwrap();
+    second
+        .wait_for("EK0", TIMEOUT, |m| matches!(m, S::TradeReady { ready: false, player } if *player == ids[0].0))
+        .unwrap();
+    assert_eq!(store_kamas(&store, ids[0]), 500, "nothing moved yet");
+
+    // the second confirms, still not both; then the first confirms again and the swap is done
+    second.send(&[C::TradeReady]).unwrap();
+    first
+        .wait_for("EK1", TIMEOUT, |m| matches!(m, S::TradeReady { ready: true, player } if *player == ids[1].0))
+        .unwrap();
+    assert_eq!(store_kamas(&store, ids[1]), 100, "one mark is not a trade");
+    first.send(&[C::TradeReady]).unwrap();
+    first.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    second.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+
+    assert_eq!((store_kamas(&store, ids[0]), store_kamas(&store, ids[1])), (500 - 50 + 15, 100 - 15 + 50));
+    let mine: Vec<(u32, u32)> = store_bag(&store, ids[0]).iter().map(|i| (i.model, i.quantity)).collect();
+    assert_eq!(mine.len(), 2, "{mine:?}");
+    assert!(mine.contains(&(940, 1)) && mine.contains(&(1000, 1)), "{mine:?}");
+    let theirs: Vec<(u32, u32)> = store_bag(&store, ids[1]).iter().map(|i| (i.model, i.quantity)).collect();
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    assert!(theirs.contains(&(940, 2)) && theirs.contains(&(1000, 1)), "{theirs:?}");
+    drop((first, second));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A refused invitation (EV by the asked one) and a trade left in the middle (EV after offers and a ready mark) change
+/// nothing in the store, and both sides are told.
+#[test]
+fn a_refused_or_cancelled_trade_in_astrub_changes_nothing_over_sockets() {
+    let (mut first, mut second, ids, store, dir) = astrub_trade_session("cancel");
+    let before = store.load().unwrap().players;
+
+    // refused before it starts
+    first.send(&[C::ExchangeRequest { kind: 1, target: ids[1].0 }]).unwrap();
+    second.wait_for("ERK", TIMEOUT, |m| matches!(m, S::ExchangeAsked { kind: 1, .. })).unwrap();
+    second.send(&[C::ExchangeLeave]).unwrap();
+    first.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    second.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    assert_eq!(store.load().unwrap().players, before);
+
+    // left after the offers and one ready mark
+    open_trade(&mut first, &mut second, ids);
+    first.send(&[C::TradeItem { add: true, item: 1, quantity: 3 }]).unwrap();
+    first.send(&[C::TradeKamas(500)]).unwrap();
+    first.send(&[C::TradeReady]).unwrap();
+    second.wait_for("EK1", TIMEOUT, |m| matches!(m, S::TradeReady { ready: true, .. })).unwrap();
+    second.send(&[C::ExchangeLeave]).unwrap();
+    second.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    first.wait_for("EV", TIMEOUT, |m| matches!(m, S::ExchangeEnded(_))).unwrap();
+    assert_eq!(store.load().unwrap().players, before);
+    drop((first, second));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The zaapi of Bonta over sockets (spec 41 section 24), with the real zaapi table and the real maps 2214, 2221 and
+/// 4549 of the pack: the zaapi objects stand on cells 529, 228 and 530 (graphics 7030 and 7031) and the character
+/// arrives on the cell below (the object cell plus 18). The character stands in 2214 on cell 547 with `kamas` kamas.
+/// Returns the connection, its number, the store and the folder, or None when the pack is not there.
+fn zaapi_session(name: &str, kamas: u64) -> Option<(Connection, CharacterId, Arc<Store>, std::path::PathBuf)> {
+    let pack_root = std::env::var_os("DOFUS_RETRO_DADOS")?;
+    let zaaps = game_server::zaaps::Zaaps::load(Some(&Path::new(&pack_root).join("servidor"))).expect("zaap tables");
+    let dir = std::env::temp_dir().join(format!("server-zaapi-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    synthetic::write_pack(&pack).unwrap();
+    for map in [2214, 2221, 4549] {
+        let real = std::fs::read_dir(Path::new(&pack_root).join("mapas"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{map}_")))
+            .expect("the pack has the real map");
+        std::fs::copy(&real, pack.join("mapas").join(real.file_name().unwrap())).unwrap();
+    }
+    let row = store::CharacterRow {
+        number: 1,
+        account: ACCOUNT.into(),
+        name: NAME.into(),
+        breed: 8,
+        gender: 0,
+        level: 5,
+        colors: [-1; 3],
+        place: Some((2214, 547)),
+        xp: None,
+        kamas,
+        life: None,
+        energy: 10000,
+        save_point: None,
+        group: -1,
+        mount_share: 0,
+        quests: Vec::new(),
+        spells: Vec::new(),
+        traits: [0; 6],
+    };
+    store.save_players(&store::Players { characters: vec![row], ..store::Players::default() }).unwrap();
+    let (login_address, game_port) = start(&accounts, &store, &pack, (2214, 547), BTreeMap::new(), |game| {
+        game.zaaps = zaaps;
+    });
+    let (mut game, list) = open_game(&login_address, game_port);
+    let id = list[0].id;
+    select(&mut game, id);
+    let (map, cell) = enter_map(&mut game, id);
+    assert_eq!((map, cell), (2214, Some(547)));
+    Some((game, id, store, dir))
+}
+
+/// Uses the zaapi object of Bonta 2214 (cell 529, skill 157).
+fn use_zaapi_object(game: &mut Connection) {
+    game.send(&[C::UseSkill { cell: CellId(529), skill: 157 }]).unwrap();
+}
+
+fn zaapi_list_of(game: &mut Connection) -> String {
+    match game.wait_for("Wc", TIMEOUT, |m| matches!(m, S::ZaapiList(_))).unwrap() {
+        S::ZaapiList(text) => text,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+/// The zaapi list shows the 38 zaapi maps of Bonta at twenty kamas (the neutral price), and the trip to 2221 takes the
+/// twenty kamas, changes the map to the cell below the destination zaapi and is stored.
+#[test]
+fn newborn_uses_the_bonta_zaapi_to_travel_over_sockets() {
+    let Some((mut game, id, store, dir)) = zaapi_session("trip", 500) else { return };
+    use_zaapi_object(&mut game);
+    let list = zaapi_list_of(&mut game);
+    let entries: Vec<&str> = list.split('|').collect();
+    assert_eq!(entries[0], "2214", "the list starts with the map of the zaapi: {list}");
+    assert_eq!(entries.len(), 1 + 38, "the 38 zaapi of Bonta: {list}");
+    assert_eq!(&entries[1..4], ["2214;20", "2221;20", "4074;20"], "{list}");
+    assert!(entries[1..].iter().all(|e| e.ends_with(";20")), "{list}");
+    assert!(!list.contains("4549"), "no zaapi of Brakmar in the list: {list}");
+    game.send(&[C::ZaapiUse(2221)]).unwrap();
+    let changed = game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { .. })).unwrap();
+    assert!(matches!(changed, S::MapData { map: m, .. } if m.0 == 2221), "{changed:?}");
+    game.wait_for("Wv", TIMEOUT, |m| matches!(m, S::ZaapiClosed)).unwrap();
+    assert_eq!(read_content(&mut game, id), Some(246), "the cell below the zaapi of 2221");
+    let kept = game_server::persist::load(store).unwrap();
+    assert_eq!(kept.characters.get(id).expect("the character is stored").kamas, 480, "20 kamas were taken");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Without the twenty kamas the trip does not happen: the kamas and the map stay, and the list stays open.
+#[test]
+fn newborn_without_kamas_cannot_use_the_bonta_zaapi_over_sockets() {
+    let Some((mut game, id, store, dir)) = zaapi_session("poor", 19) else { return };
+    use_zaapi_object(&mut game);
+    zaapi_list_of(&mut game);
+    game.seen.clear();
+    game.send(&[C::ZaapiUse(2221)]).unwrap();
+    // the same answer as a second opening proves the server is still on 2214 and still answering
+    use_zaapi_object(&mut game);
+    zaapi_list_of(&mut game);
+    assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { .. })), "no map change: {:?}", game.seen);
+    let kept = game_server::persist::load(store).unwrap();
+    assert_eq!(kept.characters.get(id).expect("stored").kamas, 19);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A zaapi of the other city (Brakmar, 4549) is not on the list of Bonta: the trip is refused (`WUE`) and nothing is paid.
+#[test]
+fn newborn_cannot_use_the_bonta_zaapi_to_reach_brakmar_over_sockets() {
+    let Some((mut game, id, store, dir)) = zaapi_session("other-city", 500) else { return };
+    use_zaapi_object(&mut game);
+    zaapi_list_of(&mut game);
+    game.send(&[C::ZaapiUse(4549)]).unwrap();
+    game.wait_for("WUE", TIMEOUT, |m| matches!(m, S::ZaapRefused)).unwrap();
+    assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { .. })), "no map change: {:?}", game.seen);
+    game.send(&[C::ZaapiLeave]).unwrap();
+    // a closed list answers no trip any more
+    game.send(&[C::ZaapiUse(2221)]).unwrap();
+    use_zaapi_object(&mut game);
+    zaapi_list_of(&mut game);
+    assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { .. })), "still on 2214: {:?}", game.seen);
+    let kept = game_server::persist::load(store).unwrap();
+    assert_eq!(kept.characters.get(id).expect("stored").kamas, 500);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -509,7 +509,7 @@ descreve mensagem de falha. Por isso a falha não manda nada além da ação. Co
 - Camponês tem uma perícia de "egrenar" com 1 vaga e chance de 100, sempre.
 
 **Ofícios cobertos.** Esta volta porta a lista de cinco ofícios: lenhador (2), mineiro (24), alquimista (26),
-camponês (28) e pescador (36). Ofício fora dessa lista não entra no `JS`, mas entra no `JX` e no `JO` (ver pendências).
+camponês (28) e pescador (36); o sapateiro (15), que o NPC de Astrub ensina, entra com as duas perícias de criação, botas (13) e cinto (14). Ofício fora dessa lista não entra no `JS`, mas entra no `JX` e no `JO` (ver pendências).
 
 **Vaga do ofício (`JO`).** A referência põe cada ofício numa vaga. Para ofícios comuns a vaga é a menor livre entre
 0, 1 e 2. Para ofícios de magia (identificadores 43 a 50 e 62 a 64) é a menor livre entre 3, 4 e 5. A vaga é dada

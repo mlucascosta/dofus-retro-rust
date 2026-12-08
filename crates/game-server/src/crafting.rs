@@ -7,6 +7,9 @@ use std::path::Path;
 /// The file of the recipes, in the folder of the gathering tables (spec 46 §10.1).
 pub const RECIPES_FILE: &str = "receitas.txt";
 
+/// The file of the workshop objects, in the same folder: `graphic:object:skill,skill` (spec 46 §10.2).
+pub const BENCHES_FILE: &str = "bancadas-oficios.txt";
+
 /// The top level of a job: a creation there always succeeds and gives no experience (spec 45 §18.6, §18.7).
 pub const TOP_LEVEL: u32 = 100;
 
@@ -29,6 +32,8 @@ pub struct Recipe {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Recipes {
     list: Vec<Recipe>,
+    /// The craft skills each workshop object offers, by the graphic of its sprite. Empty: any interactive cell serves.
+    benches: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Recipes {
@@ -42,18 +47,30 @@ impl Recipes {
             let recipe = parse_line(line).map_err(|e| format!("{RECIPES_FILE} line {}: {e}", number + 1))?;
             list.push(recipe);
         }
-        Ok(Recipes { list })
+        Ok(Recipes { list, benches: BTreeMap::new() })
     }
 
     /// Reads the recipes from the folder of the gathering tables. No folder, or no file, gives no recipes.
     pub fn load(dir: Option<&Path>) -> Result<Self, String> {
         let Some(dir) = dir else { return Ok(Self::default()) };
-        let path = dir.join(RECIPES_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+        let read = |file: &str| {
+            let path = dir.join(file);
+            match std::fs::read_to_string(&path) {
+                Ok(text) => Ok(Some(text)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            }
+        };
+        let mut recipes = read(RECIPES_FILE)?.map_or_else(|| Ok(Self::default()), |t| Self::parse(&t))?;
+        if let Some(text) = read(BENCHES_FILE)? {
+            recipes.benches = parse_benches(&text)?;
         }
+        Ok(recipes)
+    }
+
+    /// Whether an interactive cell of this graphic offers `skill`. Without a table of workshop objects every cell does.
+    pub fn bench_offers(&self, graphic: u32, skill: u32) -> bool {
+        self.benches.is_empty() || self.benches.get(&graphic).is_some_and(|skills| skills.contains(&skill))
     }
 
     pub fn len(&self) -> usize {
@@ -78,6 +95,17 @@ impl Recipes {
             .find(|r| r.ingredients.iter().all(|(model, quantity)| ingredients.get(model) == Some(quantity)))
             .map(|r| r.item)
     }
+}
+
+fn parse_benches(text: &str) -> Result<BTreeMap<u32, Vec<u32>>, String> {
+    let mut benches = BTreeMap::new();
+    for (number, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
+        let bad = || format!("{BENCHES_FILE} line {}: {line}", number + 1);
+        let [graphic, _object, skills] = line.split(':').collect::<Vec<_>>()[..] else { return Err(bad()) };
+        let skills = skills.split(',').map(str::parse).collect::<Result<Vec<u32>, _>>().map_err(|_| bad())?;
+        benches.insert(graphic.parse().map_err(|_| bad())?, skills);
+    }
+    Ok(benches)
 }
 
 fn parse_line(line: &str) -> Result<Recipe, String> {
@@ -237,6 +265,16 @@ mod tests {
 
     fn ingredients(pairs: &[(u32, u32)]) -> BTreeMap<u32, u32> {
         pairs.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_table_of_workshop_objects_limits_the_skills_a_graphic_offers() {
+        let mut recipes = Recipes::default();
+        assert!(recipes.bench_offers(7011, 13), "no table: every cell serves");
+        recipes.benches = parse_benches("7011:11:13,14\n").unwrap();
+        assert!(recipes.bench_offers(7011, 14));
+        assert!(!recipes.bench_offers(7011, 15) && !recipes.bench_offers(7035, 13));
+        assert!(parse_benches("7011:11\n").is_err() && parse_benches("x:11:13\n").is_err());
     }
 
     #[test]

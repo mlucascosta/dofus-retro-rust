@@ -140,6 +140,7 @@ impl Session {
             || self.bank
             || self.stable
             || self.zaap
+            || self.zaapi
             || self.house.prompt.is_some()
             || self.link.is_some_and(|conn| world.presence.trades.busy(conn))
     }

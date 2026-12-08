@@ -1118,6 +1118,10 @@ Amostra (sintética, sem dado real):
 - A coluna `crafts` de `jobs_data` tem os segmentos `habilidade;objeto,objeto,...` separados por `|`. Dá a lista de
   objetos de cada habilidade, na ordem.
 - A coluna `craft` de `crafts` tem `modelo*quantidade` separados por `;`, por objeto criado.
+- **Bancadas** (`bancadas-oficios.txt`, escrito por `--only gathering` junto com a coleta): uma linha por gráfico de
+  objeto de oficina, `gráfico:objeto:perícia,perícia,...`, lida dos objetos de ferramenta de ofício e da tabela de
+  gráficos. O servidor, havendo o arquivo, só abre a oficina se o gráfico da célula oferece a perícia; sem o arquivo,
+  qualquer célula interativa serve.
 
 ### 10.3 Regras de leitura
 
@@ -1193,8 +1197,8 @@ Amostra (sintética, sem dado real):
 - **P-Z-T1.** A célula da tabela vem do script de mapa (campo `zaapCell`), que é o que o jogo usa para o destino da
   viagem. O objeto interativo de zaap do mapa não entra na conta; se a célula do objeto e a do script diferirem em
   algum mapa, a diferença fica para conferir.
-- **P-Z-T2.** Zaapis (objeto pequeno com alinhamento, tabela `zaapi`) não entram nesta tabela. Ficam fora (spec 41,
-  §24, pendência 2).
+- **P-Z-T2.** Zaapis (objeto pequeno com alinhamento, tabela `zaapi`) não entram em `zaaps.txt`: vão para `zaapi.txt`,
+  `mapa:alinhamento`, gravado pelo mesmo passo `zaaps` do importador (spec 41, §24, "Zaapi").
 
 ## 27. Roteiros de NPC (volta T058)
 

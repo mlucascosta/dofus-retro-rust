@@ -24,6 +24,10 @@ impl Session {
         if busy || self.trading(world) || !gather::is_ready_at(world.gathering, world.maps, map, i32::from(cell.0)) {
             return None;
         }
+        let graphic = world.gathering.objects.get(map, i32::from(cell.0)).map_or(0, |o| o.graphic);
+        if !world.recipes.bench_offers(graphic, skill) {
+            return None;
+        }
         let known: Vec<u32> = world.gathering.jobs.saved(id.0).into_iter().map(|(job, _)| job).collect();
         for job in known {
             if !world.recipes.has_skill(job, skill) && !crate::forgemagic::is_magic_skill(skill) {

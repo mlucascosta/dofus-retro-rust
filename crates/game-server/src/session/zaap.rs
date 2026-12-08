@@ -10,6 +10,19 @@ use crate::zaaps::Zaap;
 /// The graphics of the zaap object (spec 41, section 24).
 const ZAAP_GRAPHICS: [u32; 4] = [7000, 7026, 7029, 4287];
 
+/// The graphics of the zaapi object, the skill that opens its list, and the cells from the object to where the
+/// character arrives (the cell below it).
+const ZAAPI_GRAPHICS: [u32; 2] = [7030, 7031];
+const ZAAPI_SKILL: u32 = 157;
+const ZAAPI_ARRIVAL: i32 = 18;
+
+/// The price of a zaapi trip: twenty kamas, ten for a character aligned with the city. The server has no alignment
+/// yet, so every character is neutral and pays twenty (spec 41, section 24).
+const ZAAPI_PRICE: u64 = 20;
+const ZAAPI_ALIGNED_PRICE: u64 = 10;
+/// The alignment of every character: neutral, `0`.
+const CHARACTER_ALIGNMENT: i32 = 0;
+
 /// The skill that saves the point on the zaap of the map.
 const SAVE_SKILL: u32 = 44;
 
@@ -35,12 +48,20 @@ impl Session {
     /// `GA500<cell>;<skill>` on a zaap object (spec 41, section 24, items 2 and 3). None when the object is not a zaap
     /// or the skill is not one of its two: the other uses go on as before.
     pub(super) fn use_zaap(&mut self, cell: CellId, skill: u32, world: &mut World) -> Option<Reply> {
-        if skill != SAVE_SKILL && skill != USE_SKILL {
+        if skill != SAVE_SKILL && skill != USE_SKILL && skill != ZAAPI_SKILL {
             return None;
         }
         let (Some(id), Some((map, _))) = (self.selected, self.place) else {
             return None;
         };
+        if skill == ZAAPI_SKILL {
+            let is_zaapi = world
+                .maps
+                .interactive_cells(map)
+                .iter()
+                .any(|&(c, g)| c == i32::from(cell.0) && ZAAPI_GRAPHICS.contains(&g));
+            return is_zaapi.then(|| self.open_zaapi(map, world));
+        }
         if !is_zaap_object(world.maps, map, cell) {
             return None;
         }
@@ -140,6 +161,81 @@ impl Session {
         Reply { messages, close: false }
     }
 
+    /// Opens the list of the zaapi of the city of the map (spec 41, section 24, zaapi): every zaapi of the city, at the
+    /// price of the character. Nothing opens in a fight, nor on a map that is no zaapi map.
+    fn open_zaapi(&mut self, map: u32, world: &mut World) -> Reply {
+        if self.fight.is_some() {
+            return Reply::default();
+        }
+        let Some(city) = world.zaaps.zaapi_city(map) else {
+            return Reply::default();
+        };
+        let price = zaapi_price(city);
+        let mut text = map.to_string();
+        for other in world.zaaps.zaapi_maps(city) {
+            text.push_str(&format!("|{other};{price}"));
+        }
+        self.zaapi = true;
+        Reply { messages: vec![ServerMessage::ZaapiList(text)], close: false }
+    }
+
+    /// `Wu<map>`: a trip to a zaapi of the list. A map of the other city, or without a zaapi, is refused (`WUE`);
+    /// without the price the trip does not happen and the list stays open.
+    pub(super) fn zaapi_use(&mut self, destination: u32, world: &mut World) -> Reply {
+        if !self.zaapi {
+            return Reply::default();
+        }
+        let (Some(id), Some((here, _))) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        let city = world.zaaps.zaapi_city(here);
+        if self.fight.is_some() || city.is_none() {
+            return self.close_zaapi();
+        }
+        if world.zaaps.zaapi_city(destination) != city {
+            return Reply { messages: vec![ServerMessage::ZaapRefused], close: false };
+        }
+        let price = zaapi_price(city.unwrap_or(CHARACTER_ALIGNMENT));
+        let Some(c) = world.characters.get(id) else {
+            return Reply::default();
+        };
+        if c.kamas < price {
+            return Reply::default();
+        }
+        let arrival = world
+            .maps
+            .interactive_cells(destination)
+            .iter()
+            .find(|&&(_, g)| ZAAPI_GRAPHICS.contains(&g))
+            .map(|&(cell, _)| cell + ZAAPI_ARRIVAL);
+        let walkable = arrival.zip(world.maps.grid(destination)).filter(|(cell, grid)| grid.walkable(*cell, false));
+        let Some((cell, _)) = walkable else {
+            return Reply { messages: vec![ServerMessage::ZaapRefused], close: false };
+        };
+        let Some(c) = world.characters.get_mut(id) else {
+            return Reply::default();
+        };
+        c.kamas -= price;
+        let mut messages = self.change_map(id, Exit { map: destination, cell, side: None }, world).messages;
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+        }
+        messages.push(ServerMessage::ZaapiClosed);
+        self.zaapi = false;
+        Reply { messages, close: false }
+    }
+
+    /// `Wv` from the client: the list of the zaapi is closed.
+    pub(super) fn zaapi_leave(&mut self) -> Reply {
+        self.zaapi = false;
+        Reply::default()
+    }
+
+    fn close_zaapi(&mut self) -> Reply {
+        self.zaapi = false;
+        Reply { messages: vec![ServerMessage::ZaapiClosed], close: false }
+    }
+
     /// `WV` from the client: the list is closed.
     pub(super) fn zaap_leave(&mut self) -> Reply {
         self.zaap = false;
@@ -171,6 +267,15 @@ fn zaap_list(id: CharacterId, map: u32, here: Zaap, world: &World) -> String {
         text.push_str(&format!("|{other};{cost}"));
     }
     text
+}
+
+/// The price of a zaapi trip for a neutral character (see `ZAAPI_PRICE`).
+fn zaapi_price(city: i32) -> u64 {
+    if CHARACTER_ALIGNMENT == city {
+        ZAAPI_ALIGNED_PRICE
+    } else {
+        ZAAPI_PRICE
+    }
 }
 
 fn zaap_info(code: &str) -> ServerMessage {

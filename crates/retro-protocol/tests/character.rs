@@ -385,3 +385,15 @@ fn house_and_code_messages_round_trip() {
     assert_eq!(server_back("KKE"), S::Code("KE".into()));
     assert_eq!(server_back("gIH+3;Ana;5,-2;0;24"), S::GuildHouses("+3;Ana;5,-2;0;24".into()));
 }
+
+#[test]
+fn zaapi_messages_are_the_lowercase_twins_of_the_zaap_ones() {
+    assert_eq!(client_back("Wu2221"), C::ZaapiUse(2221));
+    assert_eq!(client_back("Wv"), C::ZaapiLeave);
+    assert_eq!(client_back("WU2221"), C::ZaapUse(2221));
+    assert_eq!(client_back("WV"), C::ZaapLeave);
+    assert_eq!(server_back("Wc2214|2214;20|2221;20"), S::ZaapiList("2214|2214;20|2221;20".into()));
+    assert_eq!(server_back("Wv"), S::ZaapiClosed);
+    assert_eq!(server_back("WV"), S::ZaapClosed);
+    assert_eq!(server_back("WC7411|9454;140"), S::ZaapList("7411|9454;140".into()));
+}

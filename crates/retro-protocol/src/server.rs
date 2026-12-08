@@ -603,6 +603,10 @@ pub enum ServerMessage {
     ZaapClosed,
     /// `WUE`: the trip is refused (spec 41, section 24).
     ZaapRefused,
+    /// `Wc<map>|<map>;<price>...`: the list of the zaapi of the city (spec 41, section 24).
+    ZaapiList(String),
+    /// `Wv`: the list of the zaapi is closed (spec 41, section 24).
+    ZaapiClosed,
 
     /// Anything else, kept whole.
     Unknown(String),
@@ -1131,6 +1135,10 @@ impl ServerMessage {
             M::ChatChannels { on: true, channels: r.to_owned() }
         } else if let Some(r) = t.strip_prefix("cC-") {
             M::ChatChannels { on: false, channels: r.to_owned() }
+        } else if let Some(r) = t.strip_prefix("Wc") {
+            M::ZaapiList(r.to_owned())
+        } else if t == "Wv" {
+            M::ZaapiClosed
         } else if let Some(r) = t.strip_prefix("WC") {
             M::ZaapList(r.to_owned())
         } else if t == "WV" {
@@ -1338,6 +1346,8 @@ impl ServerMessage {
             M::ZaapList(list) => format!("WC{list}"),
             M::ZaapClosed => "WV".to_owned(),
             M::ZaapRefused => "WUE".to_owned(),
+            M::ZaapiList(list) => format!("Wc{list}"),
+            M::ZaapiClosed => "Wv".to_owned(),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),

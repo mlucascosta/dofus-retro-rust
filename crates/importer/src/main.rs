@@ -353,7 +353,7 @@ fn groups_step(
 /// Writes the zaaps of the maps (spec 46 §11): the scripts give the zaap cells and the coordinates, the dump the super
 /// areas.
 fn zaaps_step(dumps: &[PathBuf], scripts: &Path, out: Option<&Path>) -> Result<(), String> {
-    let store = store::load(dumps, &[zaaps::SUB_AREA_TABLE, zaaps::AREA_TABLE])?;
+    let store = store::load(dumps, &[zaaps::SUB_AREA_TABLE, zaaps::AREA_TABLE, zaaps::ZAAPI_TABLE])?;
     let (script, warnings) = data_dir::load(scripts)?;
     for warning in &warnings {
         println!("scripts: {warning}");
@@ -368,8 +368,15 @@ fn zaaps_step(dumps: &[PathBuf], scripts: &Path, out: Option<&Path>) -> Result<(
         println!("zaaps: {warning}");
     }
     println!("zaaps: {} zaaps", files.zaaps);
+    let (zaapi_text, zaapi) = zaaps::convert_zaapi(&store).map_err(|errors| {
+        for e in &errors {
+            eprintln!("zaaps: {e}");
+        }
+        format!("zaaps: {} error(s), nothing written for zaapi", errors.len())
+    })?;
+    println!("zaaps: {zaapi} zaapi");
     if let Some(out) = out {
-        write_files(out, &[("zaaps.txt", &files.text)])?;
+        write_files(out, &[("zaaps.txt", &files.text), ("zaapi.txt", &zaapi_text)])?;
         println!("zaaps: written to {}", out.display());
     }
     Ok(())
@@ -411,11 +418,12 @@ fn gathering_step(script: &Script, out: Option<&Path>) -> Result<(), String> {
         println!("gathering: {warning}");
     }
     println!(
-        "gathering: {} skill rows, {} job tools, {} animations, {} job levels",
+        "gathering: {} skill rows, {} job tools, {} animations, {} job levels, {} workshop objects",
         tables.skills.lines().count(),
         tables.tools.lines().count(),
         tables.animations.lines().count(),
-        tables.job_xp.lines().count()
+        tables.job_xp.lines().count(),
+        tables.benches.lines().count()
     );
     if let Some(out) = out {
         write_files(
@@ -425,6 +433,7 @@ fn gathering_step(script: &Script, out: Option<&Path>) -> Result<(), String> {
                 ("ferramentas-oficios.txt", &tables.tools),
                 ("animacoes-coleta.txt", &tables.animations),
                 ("experiencia-oficios.txt", &tables.job_xp),
+                ("bancadas-oficios.txt", &tables.benches),
             ],
         )?;
         println!("gathering: written to {}", out.display());

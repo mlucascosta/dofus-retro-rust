@@ -13,6 +13,8 @@ pub struct Tables {
     pub tools: String,
     pub animations: String,
     pub job_xp: String,
+    /// `graphic:object:skill,skill`: what each workshop object offers (spec 46 §10.2).
+    pub benches: String,
     pub warnings: Vec<String>,
 }
 
@@ -188,6 +190,32 @@ pub fn render(script: &Script) -> Result<Tables, String> {
         }
     }
 
+    // Workshop objects: the craft skills each one offers, by the graphic of its sprite.
+    let tools_type = script.global("JobToolsObjectType").and_then(Value::as_int);
+    let mut bench_skills: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for call in script.calls("RegisterIODef") {
+        let (Some(id), Some(kind)) =
+            (call.args.first().and_then(Value::as_int), call.args.get(1).and_then(Value::as_int))
+        else {
+            continue;
+        };
+        let skills: Vec<i64> = call
+            .args
+            .get(2)
+            .and_then(Value::as_table)
+            .map(|t| t.positional().into_iter().filter_map(Value::as_int).collect())
+            .unwrap_or_default();
+        if Some(kind) == tools_type && !skills.is_empty() {
+            bench_skills.entry(id).or_insert(skills);
+        }
+    }
+    let mut benches = String::new();
+    for (gfx, object) in &gfx_object {
+        if let Some(skills) = bench_skills.get(object) {
+            benches.push_str(&format!("{gfx}:{object}:{}\n", csv(skills)));
+        }
+    }
+
     // Experience of each job level, from the table the data gives (level 1 is the first value).
     let mut job_xp = String::new();
     match script.path("JobLevelExp").and_then(Value::as_table) {
@@ -202,7 +230,7 @@ pub fn render(script: &Script) -> Result<Tables, String> {
         None => return Err("falta a tabela JobLevelExp".into()),
     }
 
-    Ok(Tables { skills: skill_rows, tools, animations, job_xp, warnings })
+    Ok(Tables { skills: skill_rows, tools, animations, job_xp, benches, warnings })
 }
 
 fn read_gather(job: i64, entry: &Table) -> Result<(i64, Gather), String> {
@@ -461,6 +489,15 @@ JobLevelExp = { 0, 50, 140 }
         );
         assert!(t.warnings.iter().any(|w| w.contains("perícia 161 repetida")), "{:?}", t.warnings);
         assert!(t.warnings.iter().any(|w| w.contains("perícia 99 sem objeto")), "{:?}", t.warnings);
+    }
+
+    #[test]
+    fn workshop_objects_give_their_craft_skills_by_graphic() {
+        let mut s = script(&[]);
+        s.run("JobToolsObjectType = 2\nObjects.Table = RegisterIODef(11, JobToolsObjectType, {13, 14})\n").unwrap();
+        s.run("local GfxToObjectId = { [7011] = 11, [7500] = 1 }\n").unwrap();
+        let t = render(&s).expect("renders");
+        assert_eq!(t.benches, "7011:11:13,14\n");
     }
 
     #[test]

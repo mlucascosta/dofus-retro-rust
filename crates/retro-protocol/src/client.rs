@@ -237,6 +237,10 @@ pub enum ClientMessage {
     ZaapUse(u32),
     /// `WV`: closes the list of the zaaps (spec 41, section 24).
     ZaapLeave,
+    /// `Wu<map>`: travels to a zaapi of the list (spec 41, section 24).
+    ZaapiUse(u32),
+    /// `Wv`: closes the list of the zaapi (spec 41, section 24).
+    ZaapiLeave,
     /// `AB<stat>`: spends capital on a base stat.
     BoostStat(crate::inventory::BaseStat),
     /// `SB<spell>`: spends spell points to raise a spell one level.
@@ -410,6 +414,10 @@ impl ClientMessage {
             Some(M::ShopSell { item, quantity: q.parse().ok()? })
         } else if t == "EV" {
             Some(M::ExchangeLeave)
+        } else if t == "Wv" {
+            Some(M::ZaapiLeave)
+        } else if let Some(r) = t.strip_prefix("Wu") {
+            Some(M::ZaapiUse(r.parse().ok()?))
         } else if t == "WV" {
             Some(M::ZaapLeave)
         } else if let Some(r) = t.strip_prefix("WU") {
@@ -630,6 +638,8 @@ impl ClientMessage {
             M::ExchangeLeave => "EV".to_owned(),
             M::ZaapUse(map) => format!("WU{map}"),
             M::ZaapLeave => "WV".to_owned(),
+            M::ZaapiUse(map) => format!("Wu{map}"),
+            M::ZaapiLeave => "Wv".to_owned(),
             M::DialogStart(id) => format!("DC{id}"),
             M::DialogAnswer { question, answer } => format!("DR{question}|{answer}"),
             M::DialogEnd => "DV".to_owned(),

@@ -12,6 +12,9 @@ pub const SUB_AREA_TABLE: &str = "world_base_sub_areas";
 /// The table of the areas of the login dump: `id` and `superarea`.
 pub const AREA_TABLE: &str = "world_base_areas";
 
+/// The table of the zaapi (the small zaaps inside the two cities) of the game dump: `mapid` and `align`.
+pub const ZAAPI_TABLE: &str = "zaapi";
+
 /// The field of a map that gives its zaap cell.
 const ZAAP_FIELD: &str = "zaapCell";
 
@@ -88,6 +91,30 @@ pub fn convert(script: &Script, store: &Store) -> Result<ZaapFiles, Vec<String>>
     Ok(out)
 }
 
+/// The text of `zaapi.txt` (`map:alignment`, in map order) and how many lines it has. A missing table or a map given
+/// twice refuses the file.
+pub fn convert_zaapi(store: &Store) -> Result<(String, usize), Vec<String>> {
+    let table = table(store, ZAAPI_TABLE)?;
+    let map = table.column(ZAAPI_TABLE, "mapid").map_err(|e| vec![e])?;
+    let align = table.column(ZAAPI_TABLE, "align").map_err(|e| vec![e])?;
+    let mut rows: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut errors = Vec::new();
+    for row in &table.rows {
+        let (Some(m), Some(a)) = (row[map].as_int(), row[align].as_int()) else {
+            errors.push(format!("{ZAAPI_TABLE}: a row has no whole numbers"));
+            continue;
+        };
+        if rows.insert(m, a).is_some() {
+            errors.push(format!("{ZAAPI_TABLE}: map {m} appears twice"));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let text: String = rows.iter().map(|(m, a)| format!("{m}:{a}\n")).collect();
+    Ok((text, rows.len()))
+}
+
 /// The zaap of one map, from its creation arguments and the sub-area and area tables. Any missing piece is an error
 /// that names it.
 fn zaap_of(
@@ -153,6 +180,20 @@ mod tests {
 
     fn map_file(id: u32, sub: u32, x: i32, y: i32, extra: &str) -> String {
         format!("local map = MapDef({id}, 'd', 'k', 'c', 15, 17, {x}, {y}, {sub})\n{extra}\n")
+    }
+
+    #[test]
+    fn the_zaapi_table_is_written_as_map_and_alignment_in_map_order() {
+        let mut store = Store::new(&[ZAAPI_TABLE]);
+        let sql = "CREATE TABLE `zaapi` (`mapid` int, `align` int);
+            INSERT INTO `zaapi` VALUES (4549, 2);
+            INSERT INTO `zaapi` VALUES (2214, 1);";
+        let mut reader = Reader::new(sql.as_bytes());
+        while let Some(s) = reader.next_statement().unwrap() {
+            store.apply(s).unwrap();
+        }
+        assert_eq!(convert_zaapi(&store), Ok(("2214:1\n4549:2\n".to_owned(), 2)));
+        assert!(convert_zaapi(&Store::new(&[])).is_err(), "no table, no file");
     }
 
     #[test]

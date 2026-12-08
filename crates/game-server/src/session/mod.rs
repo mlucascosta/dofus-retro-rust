@@ -227,6 +227,8 @@ pub struct Session {
     craft_due: Option<u64>,
     /// List of the zaaps open for the character (spec 41 §24): a trip is answered only while it is open.
     zaap: bool,
+    /// List of the zaapi open for the character (spec 41 §24): a trip is answered only while it is open.
+    zaapi: bool,
     /// The bank is open for the character (spec 21 §4).
     bank: bool,
     /// The mount stable is open for the character (spec 52 §5).
@@ -303,6 +305,7 @@ impl Session {
             craft: None,
             craft_due: None,
             zaap: false,
+            zaapi: false,
             bank: false,
             stable: false,
             collecting: None,
@@ -481,6 +484,8 @@ impl Session {
             ClientMessage::CodeSet(code) => self.code_set(&code, world),
             ClientMessage::ZaapUse(map) => self.zaap_use(map, world),
             ClientMessage::ZaapLeave => self.zaap_leave(),
+            ClientMessage::ZaapiUse(map) => self.zaapi_use(map, world),
+            ClientMessage::ZaapiLeave => self.zaapi_leave(),
             ClientMessage::FriendList { enemy } => self.friend_list(enemy, world),
             ClientMessage::FriendAdd { enemy, name } => self.friend_add(enemy, &name, world),
             ClientMessage::FriendAddAccount { enemy, nickname } => self.friend_add_account(enemy, &nickname, world),

@@ -1626,12 +1626,36 @@ estado do servidor. Os zaaps conhecidos ficam numa tabela do processo, por perso
 `set_save_point` (§22) e grava no banco como a viagem de mapa. Os protocolos novos são `WC`, `WV` (dos dois lados),
 `WU` e `WUE`, no `retro-protocol`.
 
+Zaapi (volta T148). Transporte dentro de Bonta e Brâkmar, pelos pacotes `Wc` (lista), `Wu<mapa>` (usar) e `Wv` (fechar,
+nos dois sentidos), irmãos minúsculos de `WC`, `WU` e `WV`:
+
+1. Tabela. `zaapi.txt`, `mapa:alinhamento` por linha, gravada pelo importador a partir da tabela `zaapi` do banco de
+   referência (74 mapas: 38 de Bonta, alinhamento `1`, e 36 de Brâkmar, alinhamento `2`). Fica na pasta de `zaaps.txt` e
+   é lida junto com ele. A tabela só diz em que cidade cada mapa está; o destino da viagem é a célula do objeto de
+   zaapi do mapa de destino (gráfico 7030 ou 7031) mais 18, a casa abaixo do objeto, que o servidor exige que se ande.
+2. Abrir (habilidade 157, no objeto de gráfico 7030 ou 7031). Em luta, ou num mapa que não está na tabela, nada acontece.
+   O servidor manda `Wc<mapa atual>|<mapa>;<preço>|...` com todos os mapas de zaapi da cidade do mapa atual (inclusive o
+   próprio), todos pelo mesmo preço, e entra no modo de zaapi.
+3. Preço fixo: 20 kamas, 10 para o personagem alinhado com a cidade (anjo em Bonta, demônio em Brâkmar). O servidor não
+   tem alinhamento: todo personagem é neutro e paga 20.
+4. Alinhamento errado. A lista do jogo é por alinhamento: neutro e anjo veem Bonta, neutro e demônio veem Brâkmar. Um
+   destino da outra cidade não está na lista; `Wu` para ele é recusado com `WUE`, sem cobrar e sem mover (o código de
+   referência cobra e não move; não repetimos essa falha).
+5. Usar (`Wu<mapa>`). Sem modo de zaapi, nada. Em luta, ou com o mapa atual fora da tabela: `Wv`. Mapa de destino de outra
+   cidade, ou sem célula andável abaixo do objeto: `WUE`, e a lista continua aberta. Kamas menores que o preço: nada, a
+   lista continua aberta (o código de referência não confere e deixa os kamas negativos; também não repetimos).
+   Pagou: os kamas descem, o personagem vai ao mapa na célula de chegada (`GDM`, `GI`), o servidor manda a ficha (`As`)
+   e `Wv`, e sai do modo de zaapi. O ponto de salvamento não muda.
+6. Fechar (`Wv` do cliente) só sai do modo de zaapi. O modo conta como ocupação, como o de zaap, para as outras janelas.
+7. Pendência: a recusa por desonra (duas ou mais, mensagem `183`) não existe, o servidor não tem honra. O grupo do mestre
+   também não viaja junto.
+
 Pendências desta seção:
 
 1. Zaaps conhecidos são gravados no banco (tabela `zaaps`, spec 49, §3 e §6): entram na lista ao serem aprendidos e
    sobrevivem ao reinício do servidor. Nesta volta ficavam só em memória; a gravação entrou depois, sem campo novo no texto.
-2. Zaapi (objeto pequeno de alinhamento, gráficos 7030 e 7031, habilidade 157, tabela `zaapi`): não portado. Seus
-   destinos e o custo fixo dele ficam para outra volta.
+2. Zaapi (objeto pequeno das duas cidades, gráficos 7030 e 7031, habilidade 157, tabela `zaapi`): portado (volta T148),
+   regras na subseção "Zaapi" abaixo.
 3. Conta de assinante: o jogo cobra 10 kamas em qualquer distância para a conta assinante. O servidor não tem conta
    assinante; o custo é só o da distância.
 4. Diferença entre fontes. A comunidade fala em custo de `10` por unidade de distância em linha reta, e em conhecer um
