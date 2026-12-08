@@ -1121,6 +1121,81 @@ pub fn incarnam() -> Vec<Quest> {
     ]
 }
 
+/// The first Astrub quests that need nothing from another quest and use only what the server does (spec 41 §26): talk,
+/// bring items and nothing else. The ids of quest, step and objective are the pack's (`missoes.txt`); the pack names no
+/// giver for any of them. Quest 9 starts through the dialog table (NPC 448, answer 1746), 12 and 147 by stand-in rules.
+pub fn astrub() -> Vec<Quest> {
+    let step = |id, previous, next, objectives, reward| Step { id, objectives, previous, next, question: None, reward };
+    let bring = |id, npc, model, count| Objective { id, kind: ObjectiveKind::Bring { npc, model, count } };
+    let none = Reward::default;
+    vec![
+        // 9: bring item 151 to NPC 448 (4000 XP, 50 kamas), then items 6868 twice and 468 three times (8000 XP, 450 kamas).
+        Quest {
+            id: 9,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![
+                step(23, None, Some(27), vec![bring(50, 448, 151, 1)], Reward { xp: 4000, kamas: 50, items: vec![] }),
+                step(
+                    27,
+                    Some(23),
+                    None,
+                    vec![bring(57, 448, 6868, 2), bring(58, 448, 468, 3)],
+                    Reward { xp: 8000, kamas: 450, items: vec![] },
+                ),
+            ],
+        },
+        // 12: three steps, each with item 6850 for NPC 449 and a talk to NPC 487; no reward.
+        Quest {
+            id: 12,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![
+                step(
+                    38,
+                    None,
+                    Some(39),
+                    vec![bring(70, 449, 6850, 1), Objective { id: 278, kind: ObjectiveKind::Talk(487) }],
+                    none(),
+                ),
+                step(
+                    39,
+                    Some(38),
+                    Some(40),
+                    vec![bring(276, 449, 6850, 1), Objective { id: 279, kind: ObjectiveKind::Talk(487) }],
+                    none(),
+                ),
+                step(
+                    40,
+                    Some(39),
+                    None,
+                    vec![bring(277, 449, 6850, 1), Objective { id: 280, kind: ObjectiveKind::Talk(487) }],
+                    none(),
+                ),
+            ],
+        },
+        // 147: twenty of item 593 for NPC 807 and a talk to 807; 7500 XP, 4000 kamas.
+        Quest {
+            id: 147,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![step(
+                263,
+                None,
+                None,
+                vec![bring(551, 807, 593, 20), Objective { id: 552, kind: ObjectiveKind::Talk(807) }],
+                Reward { xp: 7500, kamas: 4000, items: vec![] },
+            )],
+        },
+    ]
+}
+
 /// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
 /// <kamas>:<model/quantity,...>:<question>` adds a step to it and `O<objective>:<kind>:...` adds an objective to the
 /// last step. Steps keep the order of the file and neighbour each other. A kind this server does not meet yet
@@ -1617,6 +1692,22 @@ mod tests {
         books.set(who, 2, QuestProgress { step: 10, done: BTreeSet::from([200]), finished: false });
         assert_eq!(books.advance(who, 2), None, "a step with no next neighbour stays");
         assert!(!books.saved(who).iter().find(|row| row.quest == 2).expect("quest 2").finished);
+    }
+
+    /// The Astrub catalog holds the three quests with the pack's ids, and none of them clashes with the Incarnam one.
+    #[test]
+    fn the_astrub_catalog_holds_three_quests_with_the_pack_ids() {
+        let mut table = QuestTable::default();
+        for quest in incarnam().into_iter().chain(astrub()) {
+            table.insert(quest).expect("quest");
+        }
+        let steps = |q: u32| table.get(q).expect("quest").steps.iter().map(|s| (s.id, s.next)).collect::<Vec<_>>();
+        assert_eq!(steps(9), vec![(23, Some(27)), (27, None)]);
+        assert_eq!(steps(12), vec![(38, Some(39)), (39, Some(40)), (40, None)]);
+        assert_eq!(steps(147), vec![(263, None)]);
+        let step = table.step(147, 263).expect("step");
+        assert_eq!(step.reward, Reward { xp: 7500, kamas: 4000, items: vec![] });
+        assert_eq!(step.objectives.len(), 2);
     }
 
     #[test]

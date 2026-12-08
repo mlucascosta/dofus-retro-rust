@@ -131,6 +131,16 @@ mod tests {
     }
 
     #[test]
+    fn the_real_pack_has_the_zaap_of_astrub() {
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let dir = Path::new(&pack).join("servidor");
+        let zaaps = Zaaps::load(Some(&dir)).expect("loads the pack zaaps");
+        assert!(zaaps.len() > 1, "the pack has the zaaps of the world");
+        let astrub = zaaps.get(7411).expect("Astrub has a zaap");
+        assert_eq!(astrub.cell, 311);
+    }
+
+    #[test]
     fn the_file_is_read_from_the_folder() {
         let dir = folder("present", &[(ZAAPS_FILE, "1001:282:-3:5:2\n")]);
         let zaaps = Zaaps::load(Some(&dir)).expect("loads");
