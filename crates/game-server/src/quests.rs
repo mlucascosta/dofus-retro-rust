@@ -868,7 +868,7 @@ pub fn incarnam() -> Vec<Quest> {
             steps: vec![Step {
                 id: 358,
                 objectives: vec![
-                    Objective { id: 1881, kind: ObjectiveKind::Defeat { model: 999, count: 1 } },
+                    Objective { id: 778, kind: ObjectiveKind::Defeat { model: 999, count: 1 } },
                     Objective { id: 188, kind: ObjectiveKind::Talk(876) },
                 ],
                 previous: None,

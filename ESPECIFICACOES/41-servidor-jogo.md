@@ -643,6 +643,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - Itens ganhos vão para a bolsa do personagem (`Inventories::add`): modelo sem efeitos empilha no objeto da bolsa de mesmo
   modelo sem efeitos; modelo com efeitos vira um objeto por unidade, com os efeitos base do modelo (`itens.txt`). Gravados no
   banco na hora do fim (spec 49).
+- Depois do `GE` (e dos `AN` e da ficha `As`), cada item ganho é anunciado ao personagem como na colheita (spec 45 §13.1): `OQ<objeto>|<total>` quando empilhou numa pilha da bolsa, ou `OAKO<objeto>` quando é objeto novo; só então vem o peso (`Ow`).
 - GE: o campo de itens (depois da guilda e da montaria, 12º campo da entrada do personagem) sai como `modelo~quantidade`
   separado por `,`, como o jogo escreve. O cliente lê com `retro_protocol::fight::read_items` e escreve no
   registro: `Objetos ganhos: <nome> x<quantidade>` (nome do pacote de idioma, ou `objeto <modelo>`).

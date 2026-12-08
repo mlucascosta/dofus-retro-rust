@@ -16,6 +16,7 @@ store = { path = "../store" }
 [dev-dependencies]
 headless-client = { path = "../headless-client" }
 retro-game = { path = "../retro-game" }
+retro-data = { path = "../retro-data" }
 
 [lints]
 workspace = true

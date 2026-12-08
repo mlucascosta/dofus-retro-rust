@@ -207,6 +207,7 @@ fn open_game_as(
     let entry: GameEntry = login(&options(login_address, account, password), &mut |_| {}).unwrap();
     assert_eq!((entry.host.as_str(), entry.port), ("127.0.0.1", game_port));
     let mut game = Connection::connect(format!("{}:{}", entry.host, entry.port).parse().unwrap(), TIMEOUT).unwrap();
+    game.tap = TAP.with(|t| t.borrow().clone());
     game.wait_for("HG", TIMEOUT, |m| matches!(m, S::GameHello)).unwrap();
     game.send(&[C::SendTicket(entry.ticket)]).unwrap();
     let accepted = game.wait_for("ATK/ATE", TIMEOUT, |m| matches!(m, S::TicketAccepted(_) | S::TicketRefused)).unwrap();
@@ -414,7 +415,20 @@ impl PackSpell {
     }
 }
 
+/// What a test observes of the fight a helper plays, at the moments the client would draw it.
+enum Stage {
+    /// The places are known and I have not placed yet.
+    Placement,
+    /// My turn began and I have not acted.
+    MyTurn,
+}
+
+type Observer = Box<dyn FnMut(Stage, &FightState, &retro_game::grid::Grid)>;
+
 thread_local! {
+    /// Where the connections opened by `open_game_as` copy every message they read (a graphical client reads it).
+    static TAP: std::cell::RefCell<Option<std::sync::mpsc::Sender<S>>> = const { std::cell::RefCell::new(None) };
+    static FIGHT_OBSERVER: std::cell::RefCell<Option<Observer>> = const { std::cell::RefCell::new(None) };
     /// The `Im` notices `play_fight` read while the fight ran (the fight loop consumes them).
     /// The class spells the fight player picks from (read from the pack); empty: the player casts spell 143 next to the foe.
     static PACK_SPELLS: std::cell::RefCell<Vec<PackSpell>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -434,6 +448,13 @@ fn play_fight(game: &mut Connection, fs: &mut FightState, grid: &retro_game::gri
 
 /// `play_fight` with a time limit: false when the fight has not ended after `limit`.
 fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game::grid::Grid, limit: Duration) -> bool {
+    let observe = |stage: Stage, fs: &FightState| {
+        FIGHT_OBSERVER.with(|o| {
+            if let Some(f) = o.borrow_mut().as_mut() {
+                f(stage, fs, grid)
+            }
+        })
+    };
     let mut clock = 0u64;
     let mut ended = false;
     let deadline = std::time::Instant::now() + limit;
@@ -476,7 +497,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 break;
             }
             Some(false) => continue,
-            Some(true) => {}
+            Some(true) => observe(Stage::MyTurn, fs),
         }
         for _ in 0..8 {
             let me = fs.my_fighter().cloned().expect("me");
@@ -806,6 +827,11 @@ fn fight_group(
         let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
         fs.apply(&places, 0);
     }
+    FIGHT_OBSERVER.with(|o| {
+        if let Some(f) = o.borrow_mut().as_mut() {
+            f(Stage::Placement, &fs, grid)
+        }
+    });
     let foe = fs.fighters.values().find(|f| f.team != Some(fs.my_team)).map(|f| f.cell);
     if let Some(foe) = foe {
         let cell = fs.places[usize::from(fs.my_team)]
@@ -1621,6 +1647,16 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
              10317:208:1:859:9079:100:1:6464e6:-1:ffffff:,9aa,1b04,,:-1\n",
         )
         .unwrap();
+        // the real dialog rows of 856-859 with their conditions (dialogos.txt lines 522-525, 1452-1472, 2327-2346); the
+        // NPCs have script rules, so the table is not used and the conditions never decide the question shown
+        game.dialogs = game_server::dialogs::Dialogs::parse(
+            "N856:3646\nN857:3655\nN858:3658\nN859:3665\nQ3644:::3673:QEt==745\nQ3646::3214;3215;3213:3644:QE!=181\n\
+             Q3647::3216\nQ3648::3217\nQ3649::3218\nQ3650::3220;3219\nQ3651::3221\nQ3652::3222\n\
+             Q3653:::3660:QEt==744\nQ3654::\nQ3655::3223:3653:QEt==745\nQ3656::3224;3225\nQ3657::3226\nQ3658::\n\
+             Q3660::3228;3227:3654:QE!=182\nQ3661::3229\nQ3662::3230\nQ3663::3231\nQ3664::\nQ3665::\nQ3673::\n\
+             R3222:M181\nR3227:P3661\nR3229:P3662\nR3230:P3663\nR3231:M182+P3664\n",
+        )
+        .unwrap();
         // the real script rules of NPCs 856, 857, 858 and 859 for quests 181 and 182 (roteiros-npc.txt)
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
             "856|avail:181|0|ask:3646:3213,3215,3214\n\
@@ -1761,9 +1797,9 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
 }
 
 /// Quest 183 over real sockets (spec 31 sections 3, 18): the newborn walks the real western route 10294 -> 10327 -> 10273
-/// -> 10337 (exits of saidas.txt lines 20632, 20721, 20582) to NPC 868 (cell 225). The pack has the question 3706 with the
-/// single answer 3248, whose action is `M183+P3707`: it starts the quest (054) with the talk objective 1831 open and
-/// shows 3707. Talking to 868 again (the objective is "talk to 868") ends the quest (056) and pays 20 XP (08). The pack
+/// -> 10337 (exits of saidas.txt lines 20632, 20721, 20582) to NPC 868 (cell 225). The NPC runs its script rules, which ask
+/// 3706 with the single answer 3248 whatever the conditions of the pack's rows say (the pack alone would show a new
+/// character 3707): the answer starts the quest (054) with the talk objective 1831 open and shows 3707. Talking to 868 again (the objective is "talk to 868") ends the quest (056) and pays 20 XP (08). The pack
 /// rows are the questions 3706 to 3709 and the answers 3248 to 3253; the closing dialog 3707 -> 3249, 3708 ->
 /// 3251, 3709 -> 3253 is played on the second talk. The grids are synthetic; the numbers, cells and exits are real.
 #[test]
@@ -1785,6 +1821,14 @@ fn newborn_breed_8_plays_quest_183_to_the_end_over_sockets() {
         // the real NPC row (npcs.txt line 741)
         game.npcs =
             game_server::npcs::Npcs::parse("10337:225:1:868:101:100:1:f8e1ac:e88b1c:b16d41:,2bf,,,:-1\n").unwrap();
+        // the real dialog rows of 868 (dialogos.txt lines 534, 1483-1486, 1488, 2348-2353): on their own, the pack's
+        // conditions (3706 needs `QE!=183`, else 3713; 3713 needs `QT==183`, else 3707) would show a new character 3707
+        // without ever starting the quest; the NPC has script rules, so the table is not used
+        game.dialogs = game_server::dialogs::Dialogs::parse(
+            "N868:3706\nQ3706::3248:3713:QE!=183\nQ3707::3250;3249\nQ3708::3252;3251\nQ3709::3253\nQ3713:::3707:QT==183\n\
+             R3248:M183+P3707\nR3249:P3708\nR3250:X\nR3251:P3709\nR3252:X\nR3253:X\n",
+        )
+        .unwrap();
         // the real script rules of NPC 868 (roteiros-npc.txt)
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
             "868|avail:183|0|ask:3706:3248\n868|avail:183|3248|quest:183;ask:3707:3250,3249\n\
@@ -2152,15 +2196,15 @@ fn newborn_breed_8_plays_quest_186_to_the_end_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Quest 188 over real sockets (spec 31 sections 3, 18): the newborn walks the real exit 10294 -> 10327, then to NPC
-/// 876 on map 10331 (cell 236, npcs.txt line 736), whose real script rules (roteiros-npc.txt) start the quest with
-/// 3771 -> 3398 (054). The 999 is defeated alone on 10327 (grade 1 rows of monstros.txt, monstros-fichas.txt and
-/// monstros-recompensas.txt; the pack row has eight fields, no ninth `ia` one, so the monster has the blank AI), which
-/// marks the defeat objective 1881; the first talk already marked the talk objective, so the win ends the quest (055, 056) and pays 25 XP (08), and 876 then shows its done speech (3773).
-/// Stand-ins: no real exit leads from the eastern or western chain into 10331 (the reference route uses the console
-/// `TP`, spec 31 section 18), so the hops 10327 <-> 10331 are synthetic exits (cells 334 and 434, which the grids
-/// have open, with the real arrival cell 349 of both maps); the pack has no group line for 10327 (`grupos-mapas.txt`),
-/// so the group of one 999 on it is a test row. The grids are synthetic.
+/// Quest 188 over real sockets (spec 31 sections 3, 18): the newborn walks the real exit 10294 -> 10327, where NPC 876
+/// stands too (cell 277, npcs.txt line 732), whose real script rules (roteiros-npc.txt) start the quest with
+/// 3771 -> 3398 (054). The 999 is the real fixed group of 10327 (cell 308, grade 5, `grupos-fixos.txt`; the rows of
+/// that grade in monstros.txt, monstros-fichas.txt and monstros-recompensas.txt, the template with its ninth field
+/// `ia` 0, the passive AI), defeated alone, which marks the defeat objective 778 of the pack. The first talk already
+/// marked the catalog's talk objective (the pack has none), so the win ends the quest (055, 056) and pays 25 XP (08),
+/// and 876 then shows its done speech (3773). The same NPC also stands on 10331, which a real exit reaches from 10300
+/// (the reference teleports are map-end cells of the maps, saidas.txt), so no stand-in exit is needed. The grids are
+/// synthetic.
 #[test]
 fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
     let dir = std::env::temp_dir().join(format!("server-quest188-{}", std::process::id()));
@@ -2170,17 +2214,12 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
     std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
-    let date = seed_pack(&pack, &[BIRTH.0, 10327, 10331]);
+    let date = seed_pack(&pack, &[BIRTH.0, 10327]);
     let (to_10327, arrival_10327) = real_exit(BIRTH.0, 10327);
-    let exits = BTreeMap::from([
-        ((BIRTH.0, to_10327), maps::Exit { map: 10327, cell: arrival_10327, side: None }),
-        // stand-ins (see the doc comment)
-        ((10327, 334), maps::Exit { map: 10331, cell: 349, side: None }),
-        ((10331, 434), maps::Exit { map: 10327, cell: 349, side: None }),
-    ]);
+    let exits = BTreeMap::from([((BIRTH.0, to_10327), maps::Exit { map: 10327, cell: arrival_10327, side: None })]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
-        // the real NPC row (npcs.txt line 736)
-        game.npcs = game_server::npcs::Npcs::parse("10331:236:1:876:9059:100:0:bfd284:603425:6ca347:,,,,:4\n").unwrap();
+        // the real NPC row (npcs.txt line 732)
+        game.npcs = game_server::npcs::Npcs::parse("10327:277:1:876:9059:100:0:bfd284:603425:6ca347:,,,,:4\n").unwrap();
         // the real script rules of NPC 876 (roteiros-npc.txt lines 183-187)
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
             "876|avail:188|0|quest:188;ask:3771:3398\n876|open:188|0|ask:3772:3400\n876|open:188|3398|end\n\
@@ -2190,13 +2229,15 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
         for quest in game_server::quests::incarnam() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
-        // grade 1 of the 999 (monstros.txt line 4068, monstros-fichas.txt line 3997, monstros-recompensas.txt line
-        // 4072) and the class spell 143
-        let table = game_server::monsters::Table::parse("999:1:1219:100:-1:-1:-1:1\n", "10327:0:0:0:0::-1@999,1\n")
+        // grade 5 of the 999 (monstros.txt line 4072, monstros-fichas.txt line 4001, monstros-recompensas.txt line
+        // 4076), its fixed group (grupos-fixos.txt line 319) and the class spell 143
+        let table = game_server::monsters::Table::parse("999:5:1219:100:-1:-1:-1:1:0\n", "")
             .unwrap()
-            .with_sheets("999:1:1:10:0:0:0:0,0,0,0,0,0,0:\n")
+            .with_sheets("999:5:1:10:0:0:0:0,0,0,0,0,0,0:\n")
             .unwrap()
-            .with_rewards("999:1:0:0:0\n")
+            .with_rewards("999:5:0:0:0\n")
+            .unwrap()
+            .with_fixed_groups("10327:308:999,5:5000\n")
             .unwrap();
         game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
         game.spells.table = game_server::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n").unwrap();
@@ -2217,28 +2258,24 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
     };
     let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
 
-    // 10294 -> 10327 by the real exit, then the stand-in hop to 10331
+    // 10294 -> 10327 by the real exit
     walk(&mut game, &grid, id, BIRTH.1, to_10327);
-    let cell = arrive(&mut game, id, 10327).expect("my cell");
-    walk(&mut game, &grid, id, cell, 334);
-    arrive(&mut game, id, 10331).expect("my cell");
+    arrive(&mut game, id, 10327).expect("my cell");
+    let (_, group) = *monster_groups(&game.seen).first().expect("the 999 group stands on the map");
 
     // 876: 3771 -> 3398 (`quest:188`) starts the quest (054) with both objectives open
     game.seen.clear();
     talk_chain(&mut game, &[(3771, 3398)]);
     assert!(game.seen.contains(&notice("054", "188")), "{:?}", game.seen);
-    assert_eq!(steps(&mut game), "188;0;0|358|1881,0;188,1|||3771", "188 starts open");
+    assert_eq!(steps(&mut game), "188;0;0|358|778,0;188,1|||3771", "188 starts open");
 
-    // back to 10327 and the fight against the single 999
-    walk(&mut game, &grid, id, 349, 434);
-    arrive(&mut game, id, 10327).expect("my cell");
-    let (_, group) = *monster_groups(&game.seen).first().expect("the 999 group stands on the map");
-    let cell = win_fight(&mut game, &grid, id, 349, group, 10327).expect("my cell");
+    // the fight against the single 999 of the map
+    win_fight(&mut game, &grid, id, 349, group, 10327).expect("my cell");
     // the talk objective was marked by the first talk, so the win ends the quest (055, 056) and pays 25 XP (08)
     for (code, params) in [("055", "188"), ("056", "188"), ("08", "25")] {
         assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
-    assert_eq!(steps(&mut game), "188;0;0|358|1881,1;188,1|||3771", "both objectives are marked");
+    assert_eq!(steps(&mut game), "188;0;0|358|778,1;188,1|||3771", "both objectives are marked");
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -2246,8 +2283,6 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
     assert!(list.iter().any(|q| q.id == 188 && q.finished), "188 is finished: {list:?}");
 
     // 876 again shows the closing speech of the done rule (3773)
-    walk(&mut game, &grid, id, cell, 334);
-    arrive(&mut game, id, 10331).expect("my cell");
     listen(&mut game, -1, 3773);
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
@@ -4125,6 +4160,306 @@ fn newborn_breed_8_plays_quest_189_with_a_friend_over_sockets() {
     }
     assert!(list.iter().any(|q| q.id == 189 && q.finished), "189 is finished: {list:?}");
     assert_eq!(steps(&mut game), "189;0;0|361|782,1||", "the objective is marked");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The graphical client of the core, fed by the socket: every message the connection reads goes into the game state
+/// (as the shell does), and the models the windows draw are built from it.
+struct Ui {
+    state: retro_game::state::GameState,
+    rec: retro_game::resources::Resources,
+    rx: std::sync::mpsc::Receiver<S>,
+    /// The number the server gave the map on show (the synthetic file keeps its own number inside).
+    map_number: Option<u32>,
+    placement_checks: u32,
+    turn_checks: u32,
+}
+
+impl Ui {
+    /// Feeds the game state with what the connection read since the last call; a map change loads the map from the pack
+    /// at once, as the shell does. Returns how many messages went in.
+    fn pump(&mut self) -> usize {
+        let mut n = 0;
+        while let Ok(m) = self.rx.try_recv() {
+            n += 1;
+            self.state.now_ms += 10;
+            if let S::MapData { map, .. } = &m {
+                self.map_number = Some(map.0);
+            }
+            for out in self.state.apply(&m) {
+                if let retro_game::state::Output::LoadMap { map, data, .. } = out {
+                    let plain = self.rec.map(map.0, Some(&data.0)).expect("the map file of the pack");
+                    self.state.map_loaded(&self.rec, plain);
+                }
+            }
+        }
+        n
+    }
+
+    fn scene(&mut self) -> retro_game::logical::LogicalScene {
+        self.pump();
+        self.state.logical_scene()
+    }
+}
+
+/// Made-up texts of the lang for the models: dialog 3540 with the answer 3135, quest 172, the item 384.
+fn made_up_lang() -> (
+    retro_data::typed_lang::Dialogs,
+    retro_data::typed_lang::Quests,
+    retro_data::typed_lang::Npcs,
+    retro_data::typed_lang::Items,
+) {
+    use retro_data::typed_lang::{Dialogs, Item, Items, Npc, Npcs, QuestObjective, QuestStep, Quests};
+    let mut dialogs = Dialogs::default();
+    dialogs.questions.insert(QUESTION, "Welcome, traveller. Will you help the village?".into());
+    dialogs.answers.insert(ANSWER, "I will.".into());
+    let mut quests = Quests::default();
+    quests.names.insert(172, "The first errand".into());
+    quests
+        .steps
+        .insert(329, QuestStep { name: "Meet the guide".into(), description: "Clear the field, then report.".into() });
+    quests.objectives.insert(7130, QuestObjective { kind: 2, params: vec!["973".into()] });
+    quests.objectives.insert(713, QuestObjective { kind: 1, params: vec!["843".into()] });
+    quests.objective_texts.insert(1, "Talk to #1".into());
+    quests.objective_texts.insert(2, "Defeat monster #1".into());
+    let mut npcs = Npcs::default();
+    npcs.npcs.insert(843, Npc { id: 843, name: "The Guide".into(), actions: vec![] });
+    let mut items = Items::default();
+    items
+        .items
+        .insert(384, Item { id: 384, name: "Wool".into(), kind: 12, gfx: 0, level: 1, description: String::new() });
+    items.kinds.insert(12, "Resources".into());
+    (dialogs, quests, npcs, items)
+}
+
+/// The graphical client against the real servers, headless: login, creation, the first map, the dialog with NPC 843,
+/// quest 172, a walk and one fight to the end. Every message of the session goes into the game state, and at each step
+/// the models of the windows (dialog, journal, fight panel, scene cells, inventory) show what the server said.
+#[test]
+fn graphical_client_models_follow_a_real_session_over_sockets() {
+    use retro_game::dialog_panel::{AnswerRow, DialogPanel};
+    use retro_game::fight::FightPhase;
+    use retro_game::fight_panel::FightPanel;
+    use retro_game::inventory_panel::InventoryPanel;
+    use retro_game::logical::{ActorPlace, CellRole};
+    use retro_game::quest_journal::QuestJournal;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let dir = std::env::temp_dir().join(format!("server-graphical-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let date = seed_pack(&pack, &[BIRTH.0, NPC_843.0]);
+    let (exit_cell, _) = real_exit(BIRTH.0, NPC_843.0);
+    let exits =
+        BTreeMap::from([((BIRTH.0, exit_cell), maps::Exit { map: NPC_843.0, cell: ARRIVAL_10295, side: None })]);
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        game.npcs =
+            game_server::npcs::Npcs::parse(&format!("{}:{}:2:843:7101:100:1:-1:-1:-1:,,,,:-1\n", NPC_843.0, NPC_843.1))
+                .unwrap();
+        game.dialogs =
+            game_server::dialogs::Dialogs::parse(&format!("N843:{QUESTION}\nQ{QUESTION}::{ANSWER}\nR{ANSWER}:M172\n"))
+                .unwrap();
+        for quest in game_server::quests::incarnam() {
+            game.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        game.items = game_server::items::ItemTable::parse("384:10:1:1:0::\n").unwrap();
+        let table = game_server::monsters::Table::parse(
+            "973:1:1571:100:-1:-1:-1:1\n",
+            &format!("{}:0:0:0:0::-1@973,1\n", NPC_843.0),
+        )
+        .unwrap()
+        .with_sheets("973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n")
+        .unwrap()
+        .with_rewards("973:1:50:50:70\n")
+        .unwrap()
+        .with_drops("973:384:-1::0:100,100,100,100,100\n")
+        .unwrap();
+        game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
+        game.spells.table = game_server::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n",
+        )
+        .unwrap();
+        game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
+    });
+
+    let (dialogs, quests, npcs, items) = made_up_lang();
+    let (tx, rx) = std::sync::mpsc::channel();
+    TAP.with(|t| *t.borrow_mut() = Some(tx));
+    let mut state = retro_game::state::GameState::new(7);
+    state.item_kinds = items.items.iter().map(|(id, i)| (*id, i.kind)).collect();
+    let rec = retro_game::resources::Resources::open(&pack, "pt").unwrap();
+    let ui = Rc::new(RefCell::new(Ui { state, rec, rx, map_number: None, placement_checks: 0, turn_checks: 0 }));
+
+    // login, creation, the first map
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
+    let scene = ui.borrow_mut().scene();
+    assert_eq!(ui.borrow().state.me, Some(id.0), "the selected character is me");
+    assert!(scene.map.is_some() && ui.borrow().map_number == Some(BIRTH.0), "the birth map is on show");
+    assert_eq!(scene.actor(id.0).map(|a| a.place), Some(ActorPlace::On(BIRTH.1)), "I stand on the birth cell");
+    assert!(scene.highlighted.is_empty(), "no cell highlighted out of a fight");
+
+    // the walk to the exit: the scene shows me between cells, then on the exit cell once the walk is over
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    walk(&mut game, &grid, id, BIRTH.1, exit_cell);
+    {
+        let mut u = ui.borrow_mut();
+        let u = &mut *u;
+        let walking = u.scene().actor(id.0).expect("me").place;
+        assert_eq!(walking.nearest_cell(), BIRTH.1, "the walk starts on the birth cell: {walking:?}");
+        let later = u.state.now_ms + 120_000;
+        u.state.advance(&mut u.rec, later);
+        assert_eq!(
+            u.scene().actor(id.0).map(|a| a.place),
+            Some(ActorPlace::On(exit_cell)),
+            "the walk ends on the exit"
+        );
+    }
+    arrive(&mut game, id, NPC_843.0);
+    let groups = monster_groups(&game.seen);
+    let (_, group_cell) = *groups.first().expect("the 973 group stands on the map");
+    let scene = ui.borrow_mut().scene();
+    assert!(scene.map.is_some() && ui.borrow().map_number == Some(NPC_843.0), "the map change loaded the new map");
+    assert_eq!(scene.actor(id.0).map(|a| a.place), Some(ActorPlace::On(ARRIVAL_10295)), "I arrive on the real cell");
+    assert_eq!(scene.actor(-1).map(|a| a.place), Some(ActorPlace::On(NPC_843.1)), "NPC 843 stands on its cell");
+    assert!(scene.actors.iter().any(|a| a.id != id.0 && a.id != -1), "the monster group is on the map");
+
+    // the dialog: the question and the answer of the language texts, answered through the panel
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    let panel = {
+        let mut u = ui.borrow_mut();
+        u.pump();
+        DialogPanel::build(u.state.dialog.as_ref(), "The Guide".into(), &dialogs).expect("a dialog is open")
+    };
+    assert_eq!(panel.question_id, Some(QUESTION));
+    assert_eq!(panel.question, "Welcome, traveller. Will you help the village?");
+    assert_eq!(panel.answers, vec![AnswerRow { id: ANSWER, text: "I will.".into() }]);
+    let answer = panel.choose(0).expect("the answer on row 0");
+    assert_eq!(answer, C::DialogAnswer { question: QUESTION, answer: ANSWER });
+    game.send(&[answer]).unwrap();
+    game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
+    {
+        let mut u = ui.borrow_mut();
+        u.pump();
+        assert!(
+            u.state.dialog.is_none() && DialogPanel::build(u.state.dialog.as_ref(), String::new(), &dialogs).is_none()
+        );
+    }
+
+    // the journal: quest 172 in progress on its first step, with the objectives of the lang
+    game.send(&[C::QuestList]).unwrap();
+    game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap();
+    game.send(&[C::QuestSteps(172)]).unwrap();
+    game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap();
+    let journal = |ui: &Rc<RefCell<Ui>>| {
+        let mut u = ui.borrow_mut();
+        u.pump();
+        QuestJournal::build(&u.state.quests, &u.state.quest_status, &quests, &npcs, Some(172))
+    };
+    let j = journal(&ui);
+    assert_eq!(
+        j.in_progress.iter().map(|r| (r.id, r.name.as_str())).collect::<Vec<_>>(),
+        vec![(172, "The first errand")]
+    );
+    assert!(j.finished.is_empty());
+    let d = j.detail.expect("the status of 172");
+    assert_eq!((d.step_name.as_str(), d.description.as_str()), ("Meet the guide", "Clear the field, then report."));
+    let objectives: Vec<_> = d.objectives.iter().map(|o| (o.text.as_str(), o.done)).collect();
+    assert_eq!(objectives, vec![("Defeat monster 973", false), ("Talk to The Guide", false)]);
+
+    // the fight: the observer checks the models at the placement and at each of my turns
+    let seen_ui = ui.clone();
+    FIGHT_OBSERVER.with(|o| {
+        *o.borrow_mut() = Some(Box::new(move |stage, fs, grid| {
+            let mut u = seen_ui.borrow_mut();
+            u.pump();
+            let f = u.state.fight.as_ref().expect("the game state is in the fight").clone();
+            let panel = FightPanel::build(&f, Some(grid), None, u.state.now_ms);
+            let scene = u.state.logical_scene();
+            match stage {
+                Stage::Placement => {
+                    u.placement_checks += 1;
+                    assert_eq!(panel.phase, FightPhase::Placement);
+                    let mine = &fs.places[usize::from(fs.my_team)];
+                    let enemy = &fs.places[usize::from(1 - fs.my_team)];
+                    assert!(!mine.is_empty() && !enemy.is_empty());
+                    assert_eq!(&panel.placement_cells, mine, "the free cells of my team");
+                    assert_eq!(&panel.enemy_placement_cells, enemy, "the cells of the other team");
+                    assert_eq!(&scene.cells_with(CellRole::PlacementMine), mine, "scene: my cells");
+                    assert_eq!(&scene.cells_with(CellRole::PlacementEnemy), enemy, "scene: their cells");
+                    assert!(mine.iter().all(|c| !enemy.contains(c)));
+                    assert!(!panel.ready && !panel.my_turn);
+                }
+                Stage::MyTurn => {
+                    u.turn_checks += 1;
+                    let me = fs.my_fighter().expect("me");
+                    assert_eq!(panel.phase, FightPhase::Running);
+                    assert!(panel.my_turn && panel.current == Some(fs.me), "{panel:?}");
+                    assert_eq!((panel.ap, panel.mp), (me.ap, me.mp), "AP and MP of my turn");
+                    assert!(panel.ap > 0 && panel.mp > 0, "{panel:?}");
+                    assert!(panel.timeline.iter().any(|t| t.id == fs.me && t.current), "I am the current one");
+                    assert_eq!(scene.cells_with(CellRole::Reachable), fs.reachable(grid), "the cells I can walk to");
+                    assert!(scene.cells_with(CellRole::PlacementMine).is_empty());
+                }
+            }
+        }));
+    });
+    let (cell, wool, outcome) =
+        fight_group(&mut game, &grid, id, ARRIVAL_10295, group_cell, NPC_843.0, Duration::from_secs(20));
+    FIGHT_OBSERVER.with(|o| *o.borrow_mut() = None);
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the fight is won");
+    assert!(cell.is_some() && wool >= 1, "the monster dropped the wool: {wool}");
+    {
+        let u = ui.borrow();
+        assert_eq!(u.placement_checks, 1, "the placement was checked once");
+        assert!(u.turn_checks >= 1, "at least one turn of mine was checked");
+    }
+
+    // the end panel and the inventory after the fight, with the map back
+    let mut u = ui.borrow_mut();
+    u.pump();
+    let last = u.state.last_fight.clone().expect("the ended fight is kept when the map comes back");
+    assert!(u.state.fight.is_none(), "no fight on the map");
+    let end =
+        FightPanel::build(&last, u.state.map.as_ref().map(|m| &m.grid), None, u.state.now_ms).end.expect("end panel");
+    assert!(end.won && end.losers.is_empty(), "{end:?}");
+    let mine = end.winners.iter().find(|r| r.id == id.0).expect("my row");
+    assert!(mine.xp_won > 0, "the fight gave experience: {mine:?}");
+    assert_eq!(
+        mine.items.iter().filter(|(m, _)| *m == 384).map(|(_, q)| *q).sum::<u32>(),
+        wool,
+        "the wool of the end panel"
+    );
+    assert!(end
+        .lines(|m| items.items.get(&m).map_or_else(String::new, |i| i.name.clone()))
+        .iter()
+        .any(|l| l.contains("Wool")));
+    // the weight and the kamas of the won fight reach the sheet, and the won wool is in the bag list (`OAKO`/`OQ`)
+    let bag = InventoryPanel::build(&u.state, &items);
+    let in_bag: u32 = bag.categories.iter().flat_map(|c| &c.items).filter(|i| i.model == 384).map(|i| i.quantity).sum();
+    assert_eq!(in_bag, wool, "the bag shows the won wool: {:?}", bag.categories);
+    assert!(bag.pods.is_some_and(|(used, _)| used >= i64::from(wool)), "the weight counts the wool: {:?}", bag.pods);
+    assert_eq!(bag.kamas, mine.kamas_won, "the kamas of the end panel are in the sheet");
+    assert_eq!((bag.ap.total, bag.mp.total), (Some(6), Some(3)), "the sheet keeps AP and MP");
+    drop(u);
+
+    // quest 172 now shows the defeat objective done
+    game.send(&[C::QuestSteps(172)]).unwrap();
+    game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap();
+    let d = journal(&ui).detail.expect("the status of 172");
+    let objectives: Vec<_> = d.objectives.iter().map(|o| (o.text.as_str(), o.done)).collect();
+    assert_eq!(objectives, vec![("Defeat monster 973", true), ("Talk to The Guide", false)]);
+
+    TAP.with(|t| *t.borrow_mut() = None);
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

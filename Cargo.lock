@@ -1709,6 +1709,7 @@ dependencies = [
  "game-server",
  "headless-client",
  "login-server",
+ "retro-data",
  "retro-game",
  "retro-protocol",
  "server-common",

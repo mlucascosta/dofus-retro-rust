@@ -2788,7 +2788,7 @@ mod tests {
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
         let marked = realm.handle(&mut warrior, "QS188");
-        assert_eq!(wrote(&marked), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&marked), "QS188;0;0|358|778,1;188,0|||3771");
 
         // NPC 876 joins the map; talking to it marks the talk objective, completes the step, finishes the quest and
         // pays the 25 XP of the reward (spec 31 §3, §18; spec 41 §26)
@@ -2800,7 +2800,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut warrior, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|358|1881,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|358|778,1;188,1|||3771");
         let hero = realm.characters.named("Warrior").expect("Warrior");
         assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
     }
@@ -4033,7 +4033,7 @@ mod tests {
         // start 188 on its first step (the accept answer is covered by the seeded-start test)
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
         assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,0;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,0;188,0|||3771");
 
         // win the fight alone against model 999
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4061,7 +4061,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // NPC 876 joins the map; talking to it marks the talk objective, completes the step and pays 25 XP
@@ -4073,7 +4073,7 @@ mod tests {
         assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
         assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
@@ -4338,7 +4338,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -4439,7 +4439,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -4554,7 +4554,7 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
         // talking to 876 completes the quest and pays the 25 XP
@@ -5998,7 +5998,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|1881,0;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,0;188,0|||3771");
 
         // clear the map and place a fixed group with model 999 on a walkable cell, with the life, PA, PM and spells of
         // its real sheet (spec 31 §3, §18, §64, §167; spec 41 §4l, §4m; spec 44 §1): `monstros.txt`
@@ -6119,7 +6119,7 @@ mod tests {
             "defeating 999 alone marks the objective: {won:?}"
         );
         assert!(eden.fight.is_none(), "the fight is over");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|1881,1;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
 
         // talking to 876 again completes 188 and pays the last 25 XP: the newborn has finished the whole chain
         realm.npcs = Npcs::parse(&format!("{other}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();

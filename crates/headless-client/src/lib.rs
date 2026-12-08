@@ -169,6 +169,9 @@ pub struct Connection {
     pub seen: Vec<S>,
     /// Messages the client does not understand, by their first letters: how many came and the first one, as it came.
     pub unknown: std::collections::BTreeMap<String, (usize, String)>,
+    /// Every message read, the expected ones too, copied here in the order they came (a graphical client fed from a
+    /// socket reads this).
+    pub tap: Option<std::sync::mpsc::Sender<S>>,
 }
 
 impl Connection {
@@ -181,6 +184,7 @@ impl Connection {
             recent: Vec::new(),
             seen: Vec::new(),
             unknown: Default::default(),
+            tap: None,
         })
     }
 
@@ -207,6 +211,9 @@ impl Connection {
                     let head: String = raw.chars().take_while(|c| c.is_ascii_alphabetic()).take(3).collect();
                     let e = self.unknown.entry(head).or_insert_with(|| (0, raw.chars().take(120).collect()));
                     e.0 += 1;
+                }
+                if let Some(tap) = &self.tap {
+                    let _ = tap.send(m.clone());
                 }
                 if accepted(&m) {
                     return Ok(m);

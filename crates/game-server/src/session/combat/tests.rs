@@ -827,6 +827,24 @@ fn a_weapon_whose_resistance_reaches_zero_leaves_with_the_notice() {
 
 #[test]
 fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
+    won_fight_with_a_drop(false);
+}
+
+#[test]
+fn a_won_drop_that_stacks_onto_a_bag_item_sends_its_new_quantity() {
+    let (ended, stack) = won_fight_with_a_drop(true);
+    let stack = stack.expect("the stack");
+    assert!(
+        ended
+            .iter()
+            .any(|m| matches!(m, ServerMessage::ItemQuantity { id, quantity } if *id == stack && *quantity > 5)),
+        "{ended:?}"
+    );
+    assert!(!ended.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))), "{ended:?}");
+}
+
+/// Wins a fight whose monster always drops the item 9101, with the bag already holding five of it or not.
+fn won_fight_with_a_drop(stacked: bool) -> (Vec<ServerMessage>, Option<u32>) {
     let (mut realm, grid, from, _) = group_realm();
     let map = realm.start.0;
     let table = crate::monsters::Table::parse(
@@ -842,6 +860,7 @@ fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
     .unwrap();
     realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &Npcs::default());
     realm.items = ItemTable::parse("9101:12:1:7:1::\n").unwrap();
+    let stack = stacked.then(|| realm.inventories.add("Bow", 9101, 5, ""));
     let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).unwrap().cell;
     let (tx1, _rx1) = std::sync::mpsc::channel();
     realm.presence.open(1, tx1);
@@ -855,6 +874,14 @@ fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
     }
     let ended = realm.handle(&mut s1, "Gt").messages;
     let bag = realm.inventories.of("Bow");
+    // the new object is told after the end (`OAKO`) and before the weight
+    let added =
+        ended.iter().position(|m| matches!(m, ServerMessage::ItemsAdded(v) if v.iter().any(|i| i.model == 9101)));
+    let end = ended.iter().position(|m| matches!(m, ServerMessage::FightEnded { .. }));
+    let weight = ended.iter().position(|m| matches!(m, ServerMessage::Pods { .. }));
+    if !stacked {
+        assert!(end < added && added < weight, "{ended:?}");
+    }
     let quantity: u32 = bag.iter().filter(|item| item.model == 9101).map(|item| item.quantity).sum();
     assert!(quantity >= 1, "the drop is in the bag");
     let used = i64::from(quantity) * 7;
@@ -862,6 +889,7 @@ fn a_won_fight_that_gives_an_item_sends_the_new_weight() {
         ended.iter().position(|message| matches!(message, ServerMessage::Pods { used: u, max: 10000 } if *u == used));
     let ge = ended.iter().position(|message| matches!(message, ServerMessage::FightEnded { .. }));
     assert!(ge.is_some_and(|end| pods.is_some_and(|weight| weight > end)), "{ended:?}");
+    (ended, stack)
 }
 
 /// A level 5 character of the sheet tests, with `intelligence` base points bought with capital.

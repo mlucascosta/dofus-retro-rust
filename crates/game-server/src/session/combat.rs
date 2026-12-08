@@ -186,6 +186,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         }
         // the items of the fight go to the bag of its character, and its entry lists them (`model~quantity`)
         let mut won = Vec::new();
+        let mut announced = Vec::new();
         if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
             let from_collector = spoils.iter().flat_map(|s| s.items.iter()).find(|(h, _)| *h == hero);
             for (model, quantity) in
@@ -194,7 +195,16 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 if world.items.get(model).is_none() {
                     continue;
                 }
-                world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
+                let existing: Vec<u32> = world.inventories.of(&owner).iter().map(|i| i.id).collect();
+                let object = world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
+                // a stack that grows is told by its new quantity (`OQ`), a new object by itself (`OAKO`)
+                if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
+                    announced.push(if existing.contains(&object) {
+                        ServerMessage::ItemQuantity { id: object, quantity: item.quantity }
+                    } else {
+                        ServerMessage::ItemsAdded(vec![item])
+                    });
+                }
                 won.push((model, quantity));
             }
         }
@@ -257,6 +267,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             }
         }
         // a won fight that puts items in the bag tells the new weight (spec 41 §4u)
+        own.extend(announced);
         if !won.is_empty() {
             if let Some(c) = world.characters.get(me) {
                 own.push(pods_of(c, world.items, world.inventories));
