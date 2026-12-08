@@ -467,9 +467,11 @@ impl Characters {
 }
 
 impl Character {
-    /// The class's starting spells with the levels raised by spell points (spec 41 §4l).
-    pub fn known_spells(&self, base: &[crate::spells::Starting]) -> Vec<crate::spells::Starting> {
+    /// The spells of the class at the level of the character (the starting ones and those learned on the way up), with
+    /// the grades raised by spell points (spec 41 §4l).
+    pub fn known_spells(&self, classes: &crate::spells::ClassSpells) -> Vec<crate::spells::Starting> {
         let raised = |spell| self.spell_levels.iter().find(|(s, _)| *s == spell).map(|(_, level)| *level);
+        let base = classes.at_level(self.breed.0, self.level);
         base.iter().map(|k| crate::spells::Starting { level: raised(k.spell).unwrap_or(k.level), ..*k }).collect()
     }
 

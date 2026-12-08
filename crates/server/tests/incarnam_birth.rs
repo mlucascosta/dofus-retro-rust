@@ -2200,9 +2200,8 @@ fn newborn_breed_8_plays_quest_186_to_the_end_over_sockets() {
 /// stands too (cell 277, npcs.txt line 732), whose real script rules (roteiros-npc.txt) start the quest with
 /// 3771 -> 3398 (054). The 999 is the real fixed group of 10327 (cell 308, grade 5, `grupos-fixos.txt`; the rows of
 /// that grade in monstros.txt, monstros-fichas.txt and monstros-recompensas.txt, the template with its ninth field
-/// `ia` 0, the passive AI), defeated alone, which marks the defeat objective 778 of the pack. The first talk already
-/// marked the catalog's talk objective (the pack has none), so the win ends the quest (055, 056) and pays 25 XP (08),
-/// and 876 then shows its done speech (3773). The same NPC also stands on 10331, which a real exit reaches from 10300
+/// `ia` 0, the passive AI), defeated alone, which marks the defeat objective 778, the only one of the step: the win ends
+/// the quest (055, 056) and pays 25 XP (08), with no talk to report back, and 876 then shows its done speech (3773). The same NPC also stands on 10331, which a real exit reaches from 10300
 /// (the reference teleports are map-end cells of the maps, saidas.txt), so no stand-in exit is needed. The grids are
 /// synthetic.
 #[test]
@@ -2263,19 +2262,19 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
     arrive(&mut game, id, 10327).expect("my cell");
     let (_, group) = *monster_groups(&game.seen).first().expect("the 999 group stands on the map");
 
-    // 876: 3771 -> 3398 (`quest:188`) starts the quest (054) with both objectives open
+    // 876: 3771 -> 3398 (`quest:188`) starts the quest (054) with its only objective open
     game.seen.clear();
     talk_chain(&mut game, &[(3771, 3398)]);
     assert!(game.seen.contains(&notice("054", "188")), "{:?}", game.seen);
-    assert_eq!(steps(&mut game), "188;0;0|358|778,0;188,1|||3771", "188 starts open");
+    assert_eq!(steps(&mut game), "188;0;0|358|778,0|||3771", "188 starts open");
 
     // the fight against the single 999 of the map
     win_fight(&mut game, &grid, id, 349, group, 10327).expect("my cell");
-    // the talk objective was marked by the first talk, so the win ends the quest (055, 056) and pays 25 XP (08)
+    // the defeat is the only objective, so the win ends the quest (055, 056) and pays 25 XP (08)
     for (code, params) in [("055", "188"), ("056", "188"), ("08", "25")] {
         assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
-    assert_eq!(steps(&mut game), "188;0;0|358|778,1;188,1|||3771", "both objectives are marked");
+    assert_eq!(steps(&mut game), "188;0;0|358|778,1|||3771", "the objective is marked");
     game.send(&[C::QuestList]).unwrap();
     let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
         unreachable!()
@@ -3215,7 +3214,7 @@ fn newborn_breed_8_plays_quest_190_to_the_end_over_sockets() {
     };
     go(&mut game, &to_878, &mut cell);
 
-    // 878: 3786 -> 3323 -> 3787 -> 3325 starts the quest (054) with both objectives open
+    // 878: 3786 -> 3323 -> 3787 -> 3325 starts the quest (054) with its only objective open
     game.seen.clear();
     talk_chain(&mut game, &[(3786, 3323), (3787, 3325)]);
     assert!(game.seen.contains(&notice("054", "190")), "{:?}", game.seen);
@@ -3868,6 +3867,11 @@ fn quest_193_to_the_first_dungeon(real_groups: bool) {
         game.spells.table = game_server::spells::SpellTable::parse(&spells).unwrap();
         if let Some((kinds, _, _)) = &pack_text {
             game.spells.table = std::mem::take(&mut game.spells.table).with_types(kinds).unwrap();
+            // the grade levels of the pack: `SB` refuses a grade the character level has not reached
+            let pack_dir = std::env::var_os("DOFUS_RETRO_DADOS").expect("the pack");
+            let levels = std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join("feiticos-nivel.txt"))
+                .expect("feiticos-nivel.txt");
+            game.spells.table = std::mem::take(&mut game.spells.table).with_required_levels(&levels).unwrap();
         }
         game.spells.classes =
             class_spells.clone().unwrap_or_else(|| game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap());

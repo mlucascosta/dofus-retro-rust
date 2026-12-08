@@ -36,11 +36,19 @@ pub(super) fn selected(c: &Character, inventories: &Inventories) -> SelectedChar
 /// their places on the bar). Empty without a spell folder.
 pub(super) fn learned(world: &World, c: &Character) -> ServerMessage {
     let spells = c
-        .known_spells(world.spells.classes.of(c.breed.0))
+        .known_spells(&world.spells.classes)
         .iter()
         .map(|s| LearnedSpell { id: s.spell, level: s.level, position: format!("{:x}", s.place) })
         .collect();
     ServerMessage::Spells(spells)
+}
+
+/// `SL` after a level-up that teaches class spells (the game sends the whole list again, with the new ones at place
+/// 126); None when the levels from `before` teach nothing.
+pub(super) fn learned_on_level_up(world: &World, id: CharacterId, before: u32) -> Option<ServerMessage> {
+    let c = world.characters.get(id)?;
+    let news = world.spells.classes.learned_between(c.breed.0, before, c.level);
+    (!news.is_empty()).then(|| learned(world, c))
 }
 
 /// The figure of a character on the map: its class and sex, but a ghost (energy 0) has the ghost figure and a dead one
@@ -246,7 +254,8 @@ impl Session {
 
     /// `SB<spell>` (spec 17 §1, spec 41 §4l): raises a known spell one level for as many spell points as its level (at most
     /// level 6) and answers `SUK<spell>~<level>` and a new sheet; `SUE` when it is not known, is at the top or the points
-    /// fall short. Nothing in a fight.
+    /// fall short or the character level is below the one the next grade asks for (`feiticos-nivel.txt`). Nothing in a
+    /// fight.
     pub(super) fn boost_spell(&mut self, spell: u32, world: &mut World) -> Reply {
         let (Some(id), Some(_)) = (self.selected, self.place) else {
             return Reply::default();
@@ -258,11 +267,14 @@ impl Session {
         if self.fight.is_some() {
             return Reply::default();
         }
-        let known = c.known_spells(world.spells.classes.of(c.breed.0));
+        let known = c.known_spells(&world.spells.classes);
         let Some(level) = known.iter().find(|k| k.spell == spell).map(|k| k.level) else {
             return refused;
         };
-        if level >= 6 || c.spell_points < u32::from(level) {
+        if level >= 6
+            || c.spell_points < u32::from(level)
+            || c.level < world.spells.table.required_level(spell, level + 1)
+        {
             return refused;
         }
         c.spell_points -= u32::from(level);
@@ -1284,13 +1296,132 @@ mod tests {
         };
         assert_eq!(st.spell_points(), Some(0), "the point is spent");
         let c = realm.characters.get(id).expect("Bow");
-        let known = c.known_spells(realm.spells.classes.of(c.breed.0));
+        let known = c.known_spells(&realm.spells.classes);
         assert_eq!(known[0].level, 2);
         // the line of level 2 gives 2 to 3 of damage (the `100` effect), not the 1 to 2 of level 1
         let line = realm.spells.table.level(143, known[0].level).expect("the level 2 line");
         assert_eq!((line.effects[0].id, line.effects[0].min, line.effects[0].max), (100, 2, 3));
         let again = realm.handle(&mut s, "SB143").messages;
         assert_eq!(again, vec![ServerMessage::SpellUpgradeRefused], "level 2 to 3 costs 2 points and none are left");
+    }
+
+    #[test]
+    fn boosting_a_spell_waits_for_the_character_level_the_next_grade_asks_for() {
+        let (mut realm, ..) = walking();
+        realm.spells = crate::spells::Spells {
+            table: crate::spells::SpellTable::parse(
+                "143:1:4:1:1:1:100,1,2\n143:2:4:1:1:1:100,2,3\n143:3:4:1:1:1:100,3,4\n",
+            )
+            .unwrap()
+            .with_required_levels("143:1:1\n143:2:1\n143:3:5\n")
+            .unwrap(),
+            classes: crate::spells::ClassSpells::parse("2:143:1:1\n").unwrap(),
+        };
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        let c = realm.characters.get_mut(id).expect("Bow");
+        c.level = 4;
+        c.spell_points = 10;
+        assert!(matches!(
+            &realm.handle(&mut s, "SB143").messages[..],
+            [ServerMessage::SpellUpgraded { level: 2, .. }, _]
+        ));
+        assert_eq!(
+            realm.handle(&mut s, "SB143").messages,
+            vec![ServerMessage::SpellUpgradeRefused],
+            "level 4 is below 5"
+        );
+        assert_eq!(realm.characters.get(id).expect("Bow").spell_points, 9, "a refusal spends nothing");
+        realm.characters.get_mut(id).expect("Bow").level = 5;
+        assert!(matches!(
+            &realm.handle(&mut s, "SB143").messages[..],
+            [ServerMessage::SpellUpgraded { level: 3, .. }, _]
+        ));
+    }
+
+    #[test]
+    fn every_breed_boosts_its_spells_one_grade_at_a_time_and_learns_the_new_ones_on_the_way_up() {
+        // (breed, starting spell, spell learned at level 3), from `feiticos-classe.txt`
+        const BREEDS: [(u16, u32, u32); 12] = [
+            (1, 3, 4),
+            (2, 34, 26),
+            (3, 51, 49),
+            (4, 61, 66),
+            (5, 82, 84),
+            (6, 102, 109),
+            (7, 125, 124),
+            (8, 143, 144),
+            (9, 161, 163),
+            (10, 183, 198),
+            (11, 432, 444),
+            (12, 686, 689),
+        ];
+        let (mut realm, ..) = walking();
+        let mut s = enter(&mut realm);
+        let id = s.selected.expect("a chosen character");
+        // six grades per spell, each with its own cost in AP, range and damage
+        let grades =
+            |spell: u32| (1..=6).map(move |g| format!("{spell}:{g}:{}:{g}:{}:1:100,{g},{}\n", g + 1, g + 2, g + 3));
+        let table: String = BREEDS.iter().flat_map(|&(_, a, b)| grades(a).chain(grades(b))).collect();
+        let classes: String =
+            BREEDS.iter().map(|&(breed, a, b)| format!("{breed}:{a}:1:1\n{breed}:{b}:1:126:3\n")).collect();
+        realm.spells = crate::spells::Spells {
+            table: crate::spells::SpellTable::parse(&table).unwrap(),
+            classes: crate::spells::ClassSpells::parse(&classes).unwrap(),
+        };
+        for (breed, starting, learned_later) in BREEDS {
+            let c = realm.characters.get_mut(id).expect("Bow");
+            c.breed = BreedId(breed);
+            c.spell_levels.clear();
+            c.level = 2;
+            c.spell_points = 15;
+            let known: Vec<_> = realm.characters.get(id).unwrap().known_spells(&realm.spells.classes);
+            assert_eq!(known.iter().map(|k| k.spell).collect::<Vec<_>>(), vec![starting], "breed {breed} at level 2");
+            assert_eq!(
+                realm.handle(&mut s, &format!("SB{learned_later}")).messages,
+                vec![ServerMessage::SpellUpgradeRefused]
+            );
+            // the third level teaches the second spell, at the place of no shortcut, and the list goes out again
+            realm.characters.get_mut(id).expect("Bow").level = 3;
+            let Some(ServerMessage::Spells(list)) = learned_on_level_up(&test_support::world_of(&mut realm), id, 2)
+            else {
+                panic!("breed {breed}")
+            };
+            let place = |spell| list.iter().find(|l| l.id == spell).map(|l| (l.level, l.position.clone()));
+            assert_eq!(place(starting), Some((1, "1".to_owned())));
+            assert_eq!(place(learned_later), Some((1, "7e".to_owned())), "breed {breed}");
+            assert!(
+                learned_on_level_up(&test_support::world_of(&mut realm), id, 3).is_none(),
+                "nothing more at level 4"
+            );
+            for spell in [starting, learned_later] {
+                let mut left = 15;
+                for grade in 2..=6u8 {
+                    let done = realm.handle(&mut s, &format!("SB{spell}")).messages;
+                    left -= u32::from(grade) - 1;
+                    let [ServerMessage::SpellUpgraded { spell: sp, level }, ServerMessage::Stats(st)] = &done[..]
+                    else {
+                        panic!("breed {breed} spell {spell} grade {grade}: {done:?}")
+                    };
+                    assert_eq!((*sp, *level), (spell, grade));
+                    // the cost is the level the spell had, and the points come from the level-ups
+                    assert_eq!(st.spell_points(), Some(i64::from(left)), "breed {breed} spell {spell}");
+                    let known = realm.characters.get(id).unwrap().known_spells(&realm.spells.classes);
+                    let k = known.iter().find(|k| k.spell == spell).expect("known");
+                    assert_eq!(k.level, grade);
+                    // the cast uses the line of that grade: AP, range and damage
+                    let line = realm.spells.table.level(spell, k.level).expect("the line of the grade");
+                    let g = u32::from(grade);
+                    assert_eq!((line.ap, line.min_range, line.max_range), (i64::from(g + 1), g as i32, g as i32 + 2));
+                    assert_eq!((line.effects[0].min, line.effects[0].max), (i64::from(g), i64::from(g + 3)));
+                }
+                assert_eq!(
+                    realm.handle(&mut s, &format!("SB{spell}")).messages,
+                    vec![ServerMessage::SpellUpgradeRefused]
+                );
+                realm.characters.get_mut(id).expect("Bow").spell_points = 15;
+            }
+        }
     }
 
     #[test]

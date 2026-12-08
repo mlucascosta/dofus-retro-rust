@@ -62,6 +62,9 @@ pub(super) fn pay_reward(world: &mut World, id: CharacterId, reward: &Reward) ->
         if let Some(c) = world.characters.get(id) {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
         }
+        if reward.xp > 0 {
+            messages.extend(super::login::learned_on_level_up(world, id, before));
+        }
     }
     for item in &reward.items {
         messages.extend(give_reward_item(world, &owner, item.model, item.quantity));
@@ -153,6 +156,20 @@ mod tests {
     fn wrote(reply: &Reply) -> String {
         assert_eq!(reply.messages.len(), 1, "{:?}", reply.messages);
         reply.messages[0].write()
+    }
+
+    /// The experience the character holds when the fight ends, from the end-of-fight entry of the character.
+    fn xp_after_fight(messages: &[ServerMessage]) -> u64 {
+        messages
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightEnded { raw, .. } => raw.split('|').skip(3).find_map(|e| {
+                    let fields: Vec<&str> = e.split(';').collect();
+                    (fields.first() == Some(&"2")).then(|| fields[7].parse().expect("experience"))
+                }),
+                _ => None,
+            })
+            .expect("the end of the fight")
     }
 
     #[test]
@@ -2746,6 +2763,7 @@ mod tests {
             (hero.cell, hero.mp, monster.cell, monster.life, occupied)
         };
         let mut walked = false;
+        let mut ended: Vec<ServerMessage> = Vec::new();
         for _ in 0..80 {
             if warrior.fight.is_none() {
                 break;
@@ -2774,6 +2792,7 @@ mod tests {
                         cast.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })),
                         "the last cast ends the fight: {cast:?}"
                     );
+                    ended = cast;
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
@@ -2787,22 +2806,15 @@ mod tests {
         assert!(warrior.fight.is_none(), "the fight is over");
         assert!(realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(0) > 0, "the character is alive");
 
-        let marked = realm.handle(&mut warrior, "QS188");
-        assert_eq!(wrote(&marked), "QS188;0;0|358|778,1;188,0|||3771");
-
-        // NPC 876 joins the map; talking to it marks the talk objective, completes the step, finishes the quest and
-        // pays the 25 XP of the reward (spec 31 §3, §18; spec 41 §26)
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_before = realm.characters.named("Warrior").expect("Warrior").xp.unwrap_or(0);
-        let paid = realm.handle(&mut warrior, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: the step is done, the quest is finished and the 25 XP are paid right away
+        let at = |message: &ServerMessage| ended.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{ended:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{ended:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{ended:?}");
         assert_eq!(wrote(&realm.handle(&mut warrior, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|358|778,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut warrior, "QS188")), "QS188;0;0|358|778,1|||3771");
         let hero = realm.characters.named("Warrior").expect("Warrior");
-        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&ended) + 25), "the 25 XP of the reward are added to the fight's");
     }
 
     #[test]
@@ -4033,7 +4045,7 @@ mod tests {
         // start 188 on its first step (the accept answer is covered by the seeded-start test)
         let bow_id = realm.characters.named("Bow").expect("Bow").id;
         assert_eq!(realm.quest_books.begin(bow_id, 188), Some(358));
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,0;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,0|||3771");
 
         // win the fight alone against model 999
         realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
@@ -4061,21 +4073,17 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
-        // NPC 876 joins the map; talking to it marks the talk objective, completes the step and pays 25 XP
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_before = realm.characters.named("Bow").expect("Bow").xp.unwrap_or(0);
-        let paid = realm.handle(&mut bow, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: the step is done, the quest is finished and the 25 XP are paid right away
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{won:?}");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,1|||3771");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&won) + 25), "the 25 XP of the reward are added to the fight's");
         assert!(hero.level >= 2, "the character is at least level 2: {}", hero.level);
     }
 
@@ -4338,18 +4346,16 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
-        // talking to 876 completes the quest and pays the 25 XP
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_before = realm.characters.named("Bow").expect("Bow").xp.unwrap_or(0);
-        let paid = realm.handle(&mut bow, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: the step is done, the quest is finished and the 25 XP are paid right away
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{won:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&won) + 25), "the 25 XP of the reward are added to the fight's");
     }
 
     #[test]
@@ -4439,18 +4445,16 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
-        // talking to 876 completes the quest and pays the 25 XP
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_before = realm.characters.named("Bow").expect("Bow").xp.unwrap_or(0);
-        let paid = realm.handle(&mut bow, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: the step is done, the quest is finished and the 25 XP are paid right away
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{won:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&won) + 25), "the 25 XP of the reward are added to the fight's");
     }
 
     #[test]
@@ -4554,18 +4558,16 @@ mod tests {
             won.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055")),
             "defeating 999 alone marks the objective: {won:?}"
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
         assert!(bow.fight.is_none(), "the fight is over");
 
-        // talking to 876 completes the quest and pays the 25 XP
-        realm.npcs = crate::npcs::Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_before = realm.characters.named("Bow").expect("Bow").xp.unwrap_or(0);
-        let paid = realm.handle(&mut bow, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: the step is done, the quest is finished and the 25 XP are paid right away
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{won:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+188;1;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS188")), "QS188;0;0|358|778,1|||3771");
         let hero = realm.characters.named("Bow").expect("Bow");
-        assert_eq!(hero.xp, Some(xp_before + 25), "the 25 XP of the reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&won) + 25), "the 25 XP of the reward are added to the fight's");
     }
 
     #[test]
@@ -5998,7 +6000,7 @@ mod tests {
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;0;;0;0"
         );
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,0;188,0|||3771");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,0|||3771");
 
         // clear the map and place a fixed group with model 999 on a walkable cell, with the life, PA, PM and spells of
         // its real sheet (spec 31 §3, §18, §64, §167; spec 41 §4l, §4m; spec 44 §1): `monstros.txt`
@@ -6119,22 +6121,18 @@ mod tests {
             "defeating 999 alone marks the objective: {won:?}"
         );
         assert!(eden.fight.is_none(), "the fight is over");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,1;188,0|||3771");
-
-        // talking to 876 again completes 188 and pays the last 25 XP: the newborn has finished the whole chain
-        realm.npcs = Npcs::parse(&format!("{other}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
-        let xp_188 = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
-        let paid = realm.handle(&mut eden, "DC-1").messages;
-        let at = |message: &ServerMessage| paid.iter().position(|m| m == message);
-        assert!(at(&ServerMessage::Info { code: "055".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{paid:?}");
-        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{paid:?}");
+        // the fight was the last objective: it finishes 188 and pays the last 25 XP, so the newborn has finished the
+        // whole chain
+        let at = |message: &ServerMessage| won.iter().position(|m| m == message);
+        assert!(at(&ServerMessage::Info { code: "056".into(), params: Some("188".into()) }).is_some(), "{won:?}");
+        assert!(at(&ServerMessage::Info { code: "08".into(), params: Some("25".into()) }).is_some(), "{won:?}");
+        assert_eq!(wrote(&realm.handle(&mut eden, "QS188")), "QS188;0;0|358|778,1|||3771");
         assert_eq!(
             wrote(&realm.handle(&mut eden, "QL")),
             "QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0|183;1;;0;0|184;1;;0;0|185;1;;0;0|188;1;;0;0"
         );
         let hero = realm.characters.named("Eden").expect("Eden");
-        assert_eq!(hero.xp, Some(xp_188 + 25), "the 25 XP of the 188 reward is added");
+        assert_eq!(hero.xp, Some(xp_after_fight(&won) + 25), "the 25 XP of the 188 reward are added to the fight's");
         // spec 41 §4n: the level comes from the accumulated experience; with the real table the 2005 XP of the chain sit
         // between the 1500 of level 4 and the 2800 of level 5, so the chain ends at level 4
         assert_eq!(hero.level, 4, "the newborn ends the eleven quests at level 4 (spec 41 §4n)");

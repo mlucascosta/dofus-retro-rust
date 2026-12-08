@@ -304,6 +304,7 @@ impl Session {
         let Some(c) = world.characters.get_mut(target) else { return Vec::new() };
         let mut out = Vec::new();
         let raised = c.level < count;
+        let before = c.level;
         if raised {
             c.level = count;
             c.xp = has_table.then_some(floor);
@@ -311,11 +312,14 @@ impl Session {
         }
         if raised {
             crate::persist::save(world);
-            let notice = ServerMessage::LevelUp(count);
-            if Some(target) == self.selected {
-                out.push(notice);
-            } else {
-                world.presence.send_to_player(target, notice);
+            let mut notices = vec![ServerMessage::LevelUp(count)];
+            notices.extend(super::login::learned_on_level_up(world, target, before));
+            for notice in notices {
+                if Some(target) == self.selected {
+                    out.push(notice);
+                } else {
+                    world.presence.send_to_player(target, notice);
+                }
             }
         }
         out.push(line(2, &format!("You've fix the level of '{name}' to {count}.")));
@@ -808,6 +812,11 @@ mod tests {
         let down = realm.handle(&mut s, "BALEVEL 2");
         assert!(!down.messages.contains(&ServerMessage::LevelUp(2)));
         assert_eq!(realm.characters.get(CharacterId(1)).unwrap().level, 7, "never lowers");
+        // a raise that teaches class spells sends the list again, as a real level-up does
+        realm.spells.classes = crate::spells::ClassSpells::parse("2:143:1:1\n2:144:1:126:9\n").unwrap();
+        realm.characters.get_mut(CharacterId(1)).unwrap().level = 7;
+        let learned = realm.handle(&mut s, "BALEVEL 9");
+        assert!(learned.messages.iter().any(|m| matches!(m, ServerMessage::Spells(_))), "{:?}", learned.messages);
         realm.handle(&mut s, "BALEVEL 9999");
         assert_eq!(realm.characters.get(CharacterId(1)).unwrap().level, 200, "the highest level");
         assert_eq!(texts(&realm.handle(&mut s, "BALEVEL x")), vec!["You've send an invalid level."]);

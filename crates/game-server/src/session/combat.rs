@@ -265,6 +265,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             if let Some(c) = world.characters.get(me) {
                 own.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             }
+            own.extend(super::login::learned_on_level_up(world, me, before));
         }
         // a won fight that puts items in the bag tells the new weight (spec 41 §4u)
         own.extend(announced);
@@ -594,10 +595,8 @@ impl Session {
         if self.turn_expired(world) {
             return self.pass_turn(world);
         }
-        let known = self
-            .selected
-            .and_then(|id| world.characters.get(id))
-            .map(|c| c.known_spells(world.spells.classes.of(c.breed.0)));
+        let known =
+            self.selected.and_then(|id| world.characters.get(id)).map(|c| c.known_spells(&world.spells.classes));
         let known = known.unwrap_or_default();
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {

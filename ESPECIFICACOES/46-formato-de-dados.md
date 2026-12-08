@@ -54,6 +54,8 @@ com nove campos separados por `:` (só os oito primeiros `:` separam, porque os 
 | `critical targets` | número de alvos por efeito crítico, separados por `,`, ou `-` | inteiros |
 | `critical effects` | efeitos críticos, mesma sintaxe de `effects` | texto |
 
+**`feiticos-nivel.txt`** (opcional) — `SpellTable::with_required_levels`. Três campos, `feitiço:grau:nível`: o nível do personagem que o grau pede; `SB` recusa (`SUE`) o grau cujo nível o personagem não alcançou. Sem a linha, nenhum nível é pedido.
+
 **`feiticos-alvos.txt`** (opcional) — `SpellTable::with_targets` (`spells.rs:346`). Quatro campos, dez com os
 seis de comportamento abaixo, ou doze com os dois de estados (abaixo).
 
@@ -78,7 +80,9 @@ Os dois campos de estado são opcionais: sem eles (quatro ou dez campos), as lis
 
 **`feiticos-classe.txt`** — `ClassSpells::parse` (`spells.rs:440`), lido em `spells.rs:488`. Obrigatório (pode ficar
 vazio). Quatro campos: `breed` (número da classe), `spell`, `level` e `place` (posição na barra, de 1 a 30). A ordem
-das linhas de uma classe é a ordem das posições.
+das linhas de uma classe é a ordem das posições. Uma linha com quinto campo, `breed:spell:1:126:from`, é um feitiço
+aprendido ao chegar ao nível `from` do personagem (posição 126, sem atalho, como o jogo manda); o servidor o inclui na
+lista `SL` do personagem desse nível em diante e reenvia a lista quando uma subida de nível o ensina (T125).
 
 **`monstros.txt`** — `Table::parse` (`crates/game-server/src/monsters.rs:193`), carregado por `Table::load`
 (`monsters.rs:265`, leitura em `:273`). Obrigatório. Oito campos, ou nove com o nono opcional.

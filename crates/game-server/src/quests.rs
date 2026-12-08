@@ -857,8 +857,7 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 75, kamas: 0, items: vec![] },
             }],
         },
-        // 188: defeat 1 of 999 alone, then talk to 876; 25 XP (spec 31 §3, §18). The Talk(876) objective is kept though the
-        // pack lacks it: the spec has the player report back to 876 after the fight.
+        // 188: one step (358), defeat 1 of 999 alone (objective 778, the only one of the step); 25 XP (spec 31 §3, §18).
         Quest {
             id: 188,
             account: false,
@@ -867,10 +866,7 @@ pub fn incarnam() -> Vec<Quest> {
             requires: None,
             steps: vec![Step {
                 id: 358,
-                objectives: vec![
-                    Objective { id: 778, kind: ObjectiveKind::Defeat { model: 999, count: 1 } },
-                    Objective { id: 188, kind: ObjectiveKind::Talk(876) },
-                ],
+                objectives: vec![Objective { id: 778, kind: ObjectiveKind::Defeat { model: 999, count: 1 } }],
                 previous: None,
                 next: None,
                 question: Some(3771),
@@ -1766,7 +1762,7 @@ mod tests {
         assert_eq!(step.reward, Reward { xp: 75, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.id == 759 && o.kind == ObjectiveKind::Talk(870)));
 
-        // 188: one step, defeat 999 alone and talk to 876, 25 XP.
+        // 188: one step, defeat 999 alone (the only objective), 25 XP.
         let quest = table.get(188).expect("quest 188");
         assert_eq!(quest.requires, None);
         assert_eq!(quest.steps.len(), 1);
@@ -1775,7 +1771,7 @@ mod tests {
         assert_eq!(step.question, Some(3771));
         assert_eq!(step.reward, Reward { xp: 25, kamas: 0, items: vec![] });
         assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Defeat { model: 999, count: 1 }));
-        assert!(step.objectives.iter().any(|o| o.kind == ObjectiveKind::Talk(876)));
+        assert_eq!(step.objectives.len(), 1, "no talk objective: the fight ends the quest");
 
         // 192: one step (364), five deliveries to NPC 874 (objectives 787 to 791), no reward and no question.
         let quest = table.get(192).expect("quest 192");

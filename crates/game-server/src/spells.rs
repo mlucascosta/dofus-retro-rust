@@ -6,7 +6,9 @@
 //!   (the game reads an effect as id;value;value2;value3;turns;chance;dice). The damage effects are
 //!   [`DAMAGE_EFFECTS`]: neutral and the four elements, direct damage.
 //! - `feiticos-classe.txt`, the starting spells of each class: `breed:spell:level:place`, the place on the bar (1 to 30,
-//!   the first ones in the class file are the first places). A character knows them when it enters the game.
+//!   the first ones in the class file are the first places). A character knows them when it enters the game. A line with
+//!   a fifth field, `breed:spell:level:126:from`, is a spell learned at the character level `from` (place 126: no
+//!   shortcut, as the game sends it).
 //!
 //! Lines starting with `#` and empty lines are skipped; any other line that does not read is refused with its number.
 //! The value of an effect is drawn with a seed that the caller gives (deterministic, so the tests and the fight agree):
@@ -206,6 +208,8 @@ pub struct SpellTable {
     levels: HashMap<(u32, u8), SpellLevel>,
     /// The type of each spell, from `feiticos-tipos.txt` (optional); a spell without a line has no type.
     types: HashMap<u32, u8>,
+    /// The character level each grade asks for, from `feiticos-nivel.txt` (optional); a grade without a line asks for none.
+    required: HashMap<(u32, u8), u32>,
 }
 
 /// A starting spell of a class: the spell, its level when the character starts, and its place on the bar.
@@ -220,7 +224,12 @@ pub struct Starting {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClassSpells {
     by_breed: HashMap<u16, Vec<Starting>>,
+    /// The spells learned on the way up, by breed: the character level that teaches each one, and the spell.
+    later: HashMap<u16, Vec<(u32, Starting)>>,
 }
+
+/// The place on the bar of a spell without a shortcut.
+pub const NO_PLACE: u8 = 126;
 
 /// Both tables, as the server holds them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -433,6 +442,35 @@ impl SpellTable {
         Ok(self)
     }
 
+    /// The character level a spell grade asks for before the spell is raised to it (0 when `feiticos-nivel.txt` does not
+    /// say).
+    pub fn required_level(&self, spell: u32, grade: u8) -> u32 {
+        self.required.get(&(spell, grade)).copied().unwrap_or(0)
+    }
+
+    /// Reads the text of `feiticos-nivel.txt` (optional): `spell:grade:level`, one line per grade. A grade given twice, a
+    /// line without three fields or a number that does not read is refused with the number of the line.
+    pub fn with_required_levels(mut self, text: &str) -> Result<SpellTable, String> {
+        for (number, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |what: &str| format!("feiticos-nivel.txt line {}: {what}", number + 1);
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() != 3 {
+                return Err(at("expected 3 fields"));
+            }
+            let spell: u32 = f[0].parse().map_err(|_| at("spell is not a number"))?;
+            let grade: u8 = f[1].parse().map_err(|_| at("grade is not a number from 0 to 255"))?;
+            let level: u32 = f[2].parse().map_err(|_| at("level is not a number"))?;
+            if self.required.insert((spell, grade), level).is_some() {
+                return Err(at("grade given twice"));
+            }
+        }
+        Ok(self)
+    }
+
     /// Reads the text of `feiticos-tipos.txt` (optional): `spell:type`, one line per spell. The spell must have a level in
     /// `feiticos.txt`; a spell given twice, a line without two fields or a type above 255 is refused with the number of
     /// the line.
@@ -469,17 +507,26 @@ impl ClassSpells {
             }
             let at = |what: &str| format!("feiticos-classe.txt line {}: {what}", number + 1);
             let f: Vec<&str> = line.split(':').collect();
-            if f.len() != 4 {
-                return Err(at("expected 4 fields"));
+            if f.len() != 4 && f.len() != 5 {
+                return Err(at("expected 4 or 5 fields"));
             }
             let breed: u16 = f[0].parse().map_err(|_| at("breed is not a number"))?;
             let spell: u32 = f[1].parse().map_err(|_| at("spell is not a number"))?;
             let level: u8 = f[2].parse().map_err(|_| at("level is not a number"))?;
             let place: u8 = f[3].parse().map_err(|_| at("place is not a number"))?;
+            let starting = Starting { spell, level, place };
+            if let Some(from) = f.get(4) {
+                let from: u32 = from.parse().map_err(|_| at("level is not a number"))?;
+                if place != NO_PLACE {
+                    return Err(at("a learned spell has no place"));
+                }
+                classes.later.entry(breed).or_default().push((from, starting));
+                continue;
+            }
             if !(1..=30).contains(&place) {
                 return Err(at("place is not 1 to 30"));
             }
-            classes.by_breed.entry(breed).or_default().push(Starting { spell, level, place });
+            classes.by_breed.entry(breed).or_default().push(starting);
         }
         Ok(classes)
     }
@@ -487,6 +534,25 @@ impl ClassSpells {
     /// The starting spells of a breed (empty for an unknown breed).
     pub fn of(&self, breed: u16) -> &[Starting] {
         self.by_breed.get(&breed).map_or(&[], Vec::as_slice)
+    }
+
+    /// The spells of a breed at a character level, at their first grade: the starting ones, then those learned up to
+    /// that level, in the order of the file.
+    pub fn at_level(&self, breed: u16, level: u32) -> Vec<Starting> {
+        let later = self.later.get(&breed).into_iter().flatten().filter(|(from, _)| *from <= level).map(|(_, s)| *s);
+        self.of(breed).iter().copied().chain(later).collect()
+    }
+
+    /// The spells that a breed learns when the level goes from `before` (not included) to `after` (included).
+    pub fn learned_between(&self, breed: u16, before: u32, after: u32) -> Vec<u32> {
+        let range = before + 1..=after;
+        self.later
+            .get(&breed)
+            .into_iter()
+            .flatten()
+            .filter(|(from, _)| range.contains(from))
+            .map(|(_, s)| s.spell)
+            .collect()
     }
 }
 
@@ -507,6 +573,9 @@ pub fn load(dir: Option<&Path>) -> Result<Spells, String> {
     }
     if dir.join("feiticos-tipos.txt").exists() {
         table = table.with_types(&read("feiticos-tipos.txt")?)?;
+    }
+    if dir.join("feiticos-nivel.txt").exists() {
+        table = table.with_required_levels(&read("feiticos-nivel.txt")?)?;
     }
     Ok(Spells { table, classes: ClassSpells::parse(&read("feiticos-classe.txt")?)? })
 }
@@ -720,6 +789,21 @@ mod tests {
     }
 
     #[test]
+    fn the_level_file_gives_the_character_level_of_each_grade() {
+        let t = SpellTable::parse(TABLE).unwrap().with_required_levels("# level\n1:1:1\n1:6:101\n").unwrap();
+        assert_eq!((t.required_level(1, 1), t.required_level(1, 6)), (1, 101));
+        assert_eq!(t.required_level(1, 2), 0, "no line, no requirement");
+        for (bad, why) in [
+            ("1:2\n", "expected 3 fields"),
+            ("1:2:x\n", "level is not a number"),
+            ("1:2:3\n1:2:4\n", "grade given twice"),
+        ] {
+            let err = SpellTable::parse(TABLE).unwrap().with_required_levels(bad).unwrap_err();
+            assert!(err.starts_with("feiticos-nivel.txt line") && err.contains(why), "{bad:?} gave {err}");
+        }
+    }
+
+    #[test]
     fn the_types_file_gives_one_type_per_spell_and_a_spell_without_a_line_has_none() {
         let t = SpellTable::parse(TABLE).unwrap().with_types("# type\n1:0\n2:5\n").unwrap();
         assert_eq!(t.spell_type(1), Some(0));
@@ -788,6 +872,22 @@ mod tests {
         assert_eq!(c.of(1), &[Starting { spell: 3, level: 1, place: 1 }, Starting { spell: 6, level: 1, place: 2 }]);
         assert!(c.of(9).is_empty());
         assert!(ClassSpells::parse("1:3:1:31").is_err());
+    }
+
+    #[test]
+    fn a_five_field_line_is_a_spell_learned_at_a_character_level() {
+        let c = ClassSpells::parse("1:3:1:1\n1:4:1:126:3\n1:2:1:126:6\n2:26:1:126:3\n").unwrap();
+        let later = |spell| Starting { spell, level: 1, place: NO_PLACE };
+        assert_eq!(c.of(1).len(), 1, "the starting spells do not include them");
+        assert_eq!(c.at_level(1, 2), vec![Starting { spell: 3, level: 1, place: 1 }]);
+        assert_eq!(c.at_level(1, 3)[1], later(4));
+        assert_eq!(c.at_level(1, 200).len(), 3);
+        assert_eq!(c.learned_between(1, 2, 3), vec![4]);
+        assert_eq!(c.learned_between(1, 2, 6), vec![4, 2], "a jump of levels teaches all");
+        assert!(c.learned_between(1, 3, 5).is_empty(), "the level of `before` is already known");
+        assert!(ClassSpells::parse("1:4:1:5:3").unwrap_err().contains("no place"));
+        assert!(ClassSpells::parse("1:4:1:126:x").is_err());
+        assert!(ClassSpells::parse("1:4:1:126:3:9").is_err());
     }
 
     #[test]
