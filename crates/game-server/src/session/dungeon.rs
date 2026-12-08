@@ -101,7 +101,7 @@ mod tests {
     const KEY: u32 = 8545;
 
     /// Bow in front of a door keeper (model 886, map 10352 cell 255 in the pack, actor -1) with the real first-dungeon line of spec 50 §2: key 8545,
-    /// question 3828, key answer 3359, keychain answer 3358, first room at map 10360 cell 364. The keeper NPC model 886 is the
+    /// question 3828, key answer 3359 and keychain answer 3358 (distinct here to test both paths; the pack line uses 3358 for both), first room at map 10360 cell 364. The keeper NPC model 886 is the
     /// real one (spec 50 §2, `npcs.txt:746`). The table of dialogs lists other answers for the question, which the game does not use.
     fn keeper(direct: bool) -> (Realm, Session) {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
@@ -378,7 +378,7 @@ mod room_tests {
         // the keeper (standard form) on the start map opens on question 3828 and leads to the first room
         realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E886:3828:{KEY}:3359:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3358:3358:{room1}:{entry1}:1\nS{room1}:{room2}:{entry2}\nS{room2}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -391,7 +391,7 @@ mod room_tests {
         // the key answer takes one key and goes to the first room
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut bow, "DC-1");
-        let entered = realm.handle(&mut bow, "DR3828|3359").messages;
+        let entered = realm.handle(&mut bow, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room1)),
             "{entered:?}"
@@ -894,7 +894,7 @@ mod room_tests {
         // fight leads to the treasure (spec 50 §2, §3)
         realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3358:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -914,7 +914,7 @@ mod room_tests {
         // the key answer takes one key and goes to the room
         realm.inventories.add("Bow", KEY, 1, "");
         realm.handle(&mut bow, "DC-1");
-        let entered = realm.handle(&mut bow, "DR3828|3359").messages;
+        let entered = realm.handle(&mut bow, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"
@@ -1015,7 +1015,7 @@ mod room_tests {
         // the keeper (standard form) on the start map leads to the room; winning the room's fight leads to the treasure
         realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3358:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1036,7 +1036,7 @@ mod room_tests {
         // the key answer takes one key and goes to the room
         realm.inventories.add("Warrior", KEY, 1, "");
         realm.handle(&mut warrior, "DC-1");
-        let entered = realm.handle(&mut warrior, "DR3828|3359").messages;
+        let entered = realm.handle(&mut warrior, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"
@@ -1177,7 +1177,7 @@ mod room_tests {
         // the keeper (standard form) on the start map leads to the boss room; winning the fight leads to the treasure
         realm.npcs = Npcs::parse(&format!("{start}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         realm.dungeons = crate::dungeons::Dungeons::parse(&format!(
-            "E886:3828:{KEY}:3359:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
+            "E886:3828:{KEY}:3358:3358:{room}:{entry}:1\nS{room}:{treasure}:{treasure_entry}\n"
         ))
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
@@ -1198,7 +1198,7 @@ mod room_tests {
         // the key answer takes one key and goes to the boss room
         realm.inventories.add("Warrior", KEY, 1, "");
         realm.handle(&mut warrior, "DC-1");
-        let entered = realm.handle(&mut warrior, "DR3828|3359").messages;
+        let entered = realm.handle(&mut warrior, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "{entered:?}"

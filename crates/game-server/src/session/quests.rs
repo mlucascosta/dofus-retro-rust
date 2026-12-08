@@ -5111,7 +5111,7 @@ mod tests {
         )
         .unwrap();
         realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3359:3358:{room}:{from}:1\n")).unwrap();
+            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3358:3358:{room}:{from}:1\n")).unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
         realm.levels = crate::experience::real_levels_1_to_20();
         for quest in crate::quests::incarnam() {
@@ -5201,11 +5201,11 @@ mod tests {
             opened.iter().any(|m| matches!(
                 m,
                 ServerMessage::DialogQuestion { question, answers, .. }
-                    if *question == 3828 && answers == &vec![3359u32]
+                    if *question == 3828 && answers == &vec![3358u32]
             )),
             "the keeper offers the key answer: {opened:?}"
         );
-        let entered = realm.handle(&mut eden, "DR3828|3359").messages;
+        let entered = realm.handle(&mut eden, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "the newborn enters the first room: {entered:?}"
@@ -6228,12 +6228,12 @@ mod tests {
         let bag: Vec<(u32, u32)> = realm.inventories.of("Eden").iter().map(|i| (i.model, i.quantity)).collect();
         assert!(bag.contains(&(KEY, 1)), "the reward of 193 puts the first dungeon key in the bag: {bag:?}");
 
-        // spec 50 §2: the keeper (NPC 886, question 3828, answers 3359/3358, room 10360) takes the key and sends the
+        // spec 50 §2: the keeper (NPC 886, question 3828, answer 3358 for key and keychain, room 10360) takes the key and sends the
         // newborn into the first dungeon room
         let room = 10360;
         realm.dialogs = Dialogs::parse("N886:9201\nQ9201::9202\nR9202:P3828\nQ3828:7:9500;9501\n").unwrap();
         realm.dungeons =
-            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3359:3358:{room}:{land}:1\n")).unwrap();
+            crate::dungeons::Dungeons::parse(&format!("E886:3828:{KEY}:3358:3358:{room}:{land}:1\n")).unwrap();
         realm.handle(&mut eden, "DV");
         realm.npcs = Npcs::parse(&format!("{other}:250:2:886:7104:100:0:-1:-1:-1:,,,,:-1\n")).unwrap();
         let opened = realm.handle(&mut eden, "DC-1").messages;
@@ -6241,11 +6241,11 @@ mod tests {
             opened.iter().any(|m| matches!(
                 m,
                 ServerMessage::DialogQuestion { question, answers, .. }
-                    if *question == 3828 && answers == &vec![3359u32]
+                    if *question == 3828 && answers == &vec![3358u32]
             )),
             "the keeper offers the key answer: {opened:?}"
         );
-        let entered = realm.handle(&mut eden, "DR3828|3359").messages;
+        let entered = realm.handle(&mut eden, "DR3828|3358").messages;
         assert!(
             entered.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == room)),
             "the newborn enters the first dungeon room: {entered:?}"

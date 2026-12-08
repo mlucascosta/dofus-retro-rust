@@ -169,6 +169,39 @@ pub fn keeper_of(source: &str) -> Option<Keeper> {
     (!name.is_empty() && uses_answers).then_some(Keeper { model, dungeon: name, direct: false })
 }
 
+/// The text after the first `marker` in `source`, when there is one.
+fn after<'a>(source: &'a str, marker: &str) -> Option<&'a str> {
+    source.find(marker).map(|at| &source[at + marker.len()..])
+}
+
+/// The integer written at the start of `text` (after spaces).
+fn leading_int(text: &str) -> Option<i64> {
+    let text = text.trim_start();
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The inline form of a door keeper: the NPC script holds the dungeon itself, as `local dungeonKeyId = N`,
+/// `local enterDungeonDest = {map, cell}`, `local showKeyResponse = N` and, in the branch of the first dialogue step
+/// (`answer == 0`), `p:ask(question, responses)` where the responses are built with the key answer. The script has one
+/// answer for the key and the keychain alike, so both columns get it. A script that opens with questions of its own
+/// has no such branch and is left out. Returns the model of the NPC and the entrance.
+pub fn inline_keeper_of(source: &str) -> Option<(i64, Entrance)> {
+    let model = leading_int(after(source, NPC_CALL)?)?;
+    let key = leading_int(after(source, "local dungeonKeyId =")?)?;
+    let dest = after(source, "local enterDungeonDest = {")?;
+    let (map, cell) = (leading_int(dest)?, leading_int(after(dest, ",")?)?);
+    let answer = leading_int(after(source, "local showKeyResponse =")?)?;
+    let first = after(source, "answer == 0 then")?;
+    let first = &first[..first.find("elseif").unwrap_or(first.len())];
+    let responses = after(first, "local responses =")?;
+    if !responses.contains("{showKeyResponse") {
+        return None;
+    }
+    let question = leading_int(after(first, "p:ask(")?)?;
+    Some((model, Entrance { key, question, keychain_answer: answer, key_answer: answer, map, cell }))
+}
+
 /// The rooms of one dungeon script. The file is read alone, because every dungeon script names its table the same.
 pub fn rooms_of(source: &str) -> Result<Vec<Room>, String> {
     let mut script = Script::new();
@@ -224,27 +257,32 @@ pub fn convert(
     let mut lines = String::new();
     let mut seen_models = BTreeMap::new();
     for (file, source) in npcs {
-        let Some(keeper) = keeper_of(source) else { continue };
-        let Some(e) = by_name.get(&keeper.dungeon) else {
-            out.warnings
-                .push(format!("{file}: the keeper opens {}, which no script creates, left out", keeper.dungeon));
+        let (model, e, direct) = if let Some(keeper) = keeper_of(source) {
+            let Some(e) = by_name.get(&keeper.dungeon) else {
+                out.warnings
+                    .push(format!("{file}: the keeper opens {}, which no script creates, left out", keeper.dungeon));
+                continue;
+            };
+            (keeper.model, *e, keeper.direct)
+        } else if let Some((model, e)) = inline_keeper_of(source) {
+            (model, e, true)
+        } else {
             continue;
         };
-        if let Some(other) = seen_models.insert(keeper.model, file) {
-            errors.push(format!("{file}: model {} is a keeper in {other} too", keeper.model));
+        if let Some(other) = seen_models.insert(model, file) {
+            errors.push(format!("{file}: model {model} is a keeper in {other} too"));
             continue;
         }
         let _ = writeln!(
             lines,
-            "E{}:{}:{}:{}:{}:{}:{}:{}",
-            keeper.model,
+            "E{model}:{}:{}:{}:{}:{}:{}:{}",
             e.question,
             e.key,
             e.key_answer,
             e.keychain_answer,
             e.map,
             e.cell,
-            u8::from(keeper.direct)
+            u8::from(direct)
         );
         out.entrances += 1;
     }
@@ -306,6 +344,24 @@ mod tests {
         assert_eq!(keeper_of("local npc = Npc(1, 2)\nfunction npc:onTalk(p, a) p:ask(1, {}) end"), None);
         let other = "local npc = Npc(772, 30)\nlocal dungeon = BarDungeon\nfunction npc:onTalk(p, a)\n if a == dungeon.keyResponseID then end end";
         assert_eq!(keeper_of(other), Some(Keeper { model: 772, dungeon: "BarDungeon".to_owned(), direct: false }));
+    }
+
+    #[test]
+    fn an_inline_keeper_keeps_the_dungeon_in_its_own_script() {
+        let source = "local npc = Npc(886, 90)\nlocal dungeonKeyId = 8545\nlocal enterDungeonDest = {10360, 364}\n\
+            local function talk(p, answer)\n    local showKeyResponse = 3358\n    if answer == 0 then\n        \
+            local responses = has and {showKeyResponse, 3359} or {3359}\n        p:ask(3828, responses)\n    \
+            elseif answer == showKeyResponse then\n        p:ask(1, {})\n    end\nend\n";
+        let (model, e) = inline_keeper_of(source).expect("inline keeper");
+        assert_eq!(model, 886);
+        assert_eq!(
+            e,
+            Entrance { key: 8545, question: 3828, keychain_answer: 3358, key_answer: 3358, map: 10360, cell: 364 }
+        );
+        let opening = source.replace("answer == 0 then", "answer == 5 then");
+        assert_eq!(inline_keeper_of(&opening), None);
+        let files = convert(&creation(), &[("n.lua".to_owned(), source.to_owned())], &[]).expect("converts");
+        assert_eq!(files.text, "E886:3828:8545:3358:3358:10360:364:1\n");
     }
 
     #[test]

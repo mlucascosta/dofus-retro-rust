@@ -13,6 +13,11 @@ use retro_protocol::fight::{read_fight_end, read_items};
 use retro_protocol::ids::{BreedId, CellId, CharacterId, Color, Gender, ServerId};
 use retro_protocol::server::{CharacterSummary, SelectedCharacter};
 use retro_protocol::{ClientMessage as C, ServerMessage as S, CLIENT_VERSION};
+
+/// The real level table, levels 1 to 20 of `experiencia.txt` (spec 41 section 4n).
+const REAL_LEVELS_1_TO_20: &str =
+    "1:0\n2:110\n3:650\n4:1500\n5:2800\n6:4800\n7:7300\n8:10500\n9:14500\n10:19200\n11:25200\n12:32600\n\
+    13:41000\n14:50500\n15:61000\n16:75000\n17:91000\n18:115000\n19:142000\n20:171000\n";
 use server_common::new_shared_tickets;
 use std::collections::BTreeMap;
 use std::net::TcpListener;
@@ -476,7 +481,7 @@ fn newborn_breed_8_wins_the_973_fight_of_quest_172_over_sockets() {
         .unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
         // the first levels of the real experience table (spec 41 section 4n): level 2 needs 110 XP, level 3 650
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -789,7 +794,7 @@ fn newborn_breed_8_plays_quest_173_to_the_end_over_sockets() {
         )
         .unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -952,7 +957,7 @@ fn newborn_breed_8_plays_quest_174_to_the_end_over_sockets() {
         )
         .unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -1138,7 +1143,7 @@ fn newborn_breed_8_plays_quests_179_and_180_over_sockets() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
         game.items = game_server::items::ItemTable::parse("8535:11:1:1:1:5:f4#1#0#0#0d0+1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -1341,7 +1346,7 @@ fn newborn_breed_8_plays_quest_181_to_the_end_over_sockets() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
         game.items = game_server::items::ItemTable::parse("8528:25:1:1:1::\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -1492,7 +1497,7 @@ fn newborn_breed_8_plays_quest_182_to_the_end_over_sockets() {
         }
         // the real item rows (itens.txt: 8528 and 8529)
         game.items = game_server::items::ItemTable::parse("8528:25:1:1:1::\n8529:24:1:0:1::\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -1618,7 +1623,7 @@ fn newborn_breed_8_plays_quest_183_to_the_end_over_sockets() {
         for quest in game_server::quests::incarnam() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -1719,7 +1724,7 @@ fn newborn_breed_8_plays_quest_184_to_the_end_over_sockets() {
             "289:34:1:2:0::\n421:35:1:1:0::\n6897:53:1:1:10::\n8537:9:1:1:1:2,4:73#1#0#0#0d0+1\n",
         )
         .unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
         let mut bag = game.inventories.lock().unwrap();
         bag.give(NAME, 289, 6, "");
         bag.give(NAME, 421, 6, "");
@@ -1812,7 +1817,7 @@ fn newborn_breed_8_plays_quest_185_to_the_end_over_sockets() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
         game.items = game_server::items::ItemTable::parse("311:15:1:1:1::\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
         game.inventories.lock().unwrap().give(NAME, 311, 4, "");
     });
 
@@ -1921,7 +1926,7 @@ fn newborn_breed_8_plays_quest_186_to_the_end_over_sockets() {
         for quest in game_server::quests::incarnam() {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -2022,7 +2027,7 @@ fn newborn_breed_8_plays_quest_188_to_the_end_over_sockets() {
         game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
         game.spells.table = game_server::spells::SpellTable::parse("143:1:4:1:1:1:100,1,2|5,1,-1\n").unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -2137,7 +2142,7 @@ fn newborn_breed_8_plays_quest_191_to_the_end_over_sockets() {
         )
         .unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -2214,8 +2219,8 @@ fn merge_quest_table(game: &mut GameShared, text: &str) {
 /// Quest 190 from the pack's quest table (spec 46 section 28) over real sockets: NPC 878 on map 10340 (npcs.txt line
 /// 743) has no quest step in its script rules; the answer 3325 of its second question starts the quest through the
 /// dialog action `M190` (3786 -> 3323 -> 3787 -> 3325). The table row has one step (362, no reward) with a `discover`
-/// objective with coordinates only (783) and a `later` one (784); the server does not complete either yet, so the quest
-/// stays open. Stand-ins: the hops 10327 <-> 10340 are synthetic exits (cells 334 and 434, arrival 349) and the grids
+/// objective with coordinates only (783) and a type 9 one (784, written `talk:878`): arriving at 1,5 meets the first, a
+/// second talk to 878 meets the second and ends the quest. Stand-ins: the hops 10327 <-> 10340 are synthetic exits (cells 334 and 434, arrival 349) and the grids
 /// are synthetic.
 #[test]
 fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
@@ -2234,6 +2239,7 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
         ((10327, 334), maps::Exit { map: 10340, cell: 349, side: None }),
         ((10340, 434), maps::Exit { map: 10327, cell: 349, side: None }),
         ((10340, 334), maps::Exit { map: 10347, cell: 349, side: None }),
+        ((10347, 434), maps::Exit { map: 10340, cell: 349, side: None }),
     ]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         // the real NPC row (npcs.txt line 743)
@@ -2247,7 +2253,7 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
         )
         .unwrap();
         // the real table rows of quest 190 (missoes.txt lines 1313-1316)
-        merge_quest_table(game, "Q190:878:\nS362:0:0::\nO783:discover:1:5\nO784:later:9\n");
+        merge_quest_table(game, "Q190:878:\nS362:0:0::\nO783:discover:1:5\nO784:talk:878\n");
         // the real positions of the maps (idioma `maps`: x, y, super-area 3 = Incarnam)
         game.quest_books.set_positions(BTreeMap::from([(10327, (-3, 3, 3)), (10340, (3, 6, 3)), (10347, (1, 5, 3))]));
     });
@@ -2279,7 +2285,7 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
     assert!(list.iter().any(|q| q.id == 190 && !q.finished), "190 is in progress: {list:?}");
 
     // map 10347 is at 1,5: arriving there by a map change meets 783 (notice 055) and nothing else; the objective 784
-    // (type 9) is not met by anything the server tracks, so the quest stays open and the step pays nothing
+    // (type 9, read as a talk to 878) waits for the second visit, so the quest stays open
     game.seen.clear();
     walk(&mut game, &grid, id, 349, 334);
     arrive(&mut game, id, 10347).expect("my cell");
@@ -2290,6 +2296,20 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
         unreachable!()
     };
     assert_eq!(status.write(), "190;0;0|362|783,1;784,0||", "783 is done, 784 stays open");
+
+    // back to 878: the question comes again (rules without quest states), the answer 3324 ends the talk; the talk
+    // objective 784 is met on opening, which ends the quest (056); the table gives it no reward, so no XP notice
+    walk(&mut game, &grid, id, 349, 434);
+    arrive(&mut game, id, 10340).expect("my cell");
+    game.seen.clear();
+    talk_chain(&mut game, &[(3786, 3324)]);
+    assert!(game.seen.contains(&notice("056", "190")), "{:?}", game.seen);
+    assert!(!game.seen.iter().any(|m| matches!(m, S::Info { code, .. } if code == "08")), "{:?}", game.seen);
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    assert!(list.iter().any(|q| q.id == 190 && q.finished), "190 is finished: {list:?}");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2298,9 +2318,9 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
 /// line 737, real script rules) starts the quest with question 3813 and answer 3349 and the forced fight against the 984
 /// follows; the character wins it alone (grade 1 lines of the monster, sheet, reward and spell tables), talks to 884 again
 /// (the objective 794 and the last step: 55 XP and the key 8545, notices 056, 08, 021), walks the real exits 10332 -> 10333
-/// -> 10334 -> 10335 -> 10352 to the keeper 886 (npcs.txt line 746) and answers 3359 to its question 3828: the key is spent
+/// -> 10334 -> 10335 -> 10352 to the keeper 886 (npcs.txt line 746) and answers 3358 to its question 3828: the key is spent
 /// (022) and the character is on map 10360. The keeper row is the standard form with the numbers of spec 50 section 2 (the
-/// pack has no `E` line for it); the arrival cell 364 is the real entry cell of the room. The grids are synthetic.
+/// pack's `E886` line, 3358 for key and keychain); the arrival cell 364 is the real entry cell of the room. The grids are synthetic.
 #[test]
 fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_over_sockets() {
     let dir = std::env::temp_dir().join(format!("server-quest193-{}", std::process::id()));
@@ -2364,7 +2384,7 @@ fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_
         .unwrap();
         // the dungeon line of the keeper (spec 50 section 2)
         game.dungeons = game_server::dungeons::Dungeons::parse(
-            "E886:3828:8545:3359:3358:10360:364:1\nS10360:10361:379\nS10361:10362:320\nS10362:10363:305\nS10363:10364:305\n",
+            "E886:3828:8545:3358:3358:10360:364:1\nS10360:10361:379\nS10361:10362:320\nS10362:10363:305\nS10363:10364:305\n",
         )
         .unwrap();
         for quest in game_server::quests::incarnam() {
@@ -2393,7 +2413,7 @@ fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_
         )
         .unwrap();
         game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
-        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+        game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -2473,10 +2493,17 @@ fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_
     game.send(&[C::DialogStart(-1)]).unwrap();
     let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
     assert!(
-        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3359u32]),
+        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3358u32]),
         "{asked:?}"
     );
+    // the decline answer 3359 only closes the dialog: no entry, the key stays in the bag
     game.send(&[C::DialogAnswer { question: 3828, answer: 3359 }]).unwrap();
+    game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
+    assert!(!game.seen.contains(&notice("022", "1~8545")), "declined: the key is kept: {:?}", game.seen);
+    assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)), "declined: no entry");
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    game.send(&[C::DialogAnswer { question: 3828, answer: 3358 }]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)).unwrap();
     assert!(game.seen.contains(&notice("022", "1~8545")), "the key is spent: {:?}", game.seen);
 

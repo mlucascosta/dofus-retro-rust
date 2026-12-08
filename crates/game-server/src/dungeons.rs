@@ -124,7 +124,7 @@ impl Entrance {
         if has_key {
             out.push(self.key_answer);
         }
-        if keychain_effects.is_some_and(|e| keychain_has(e, self.key)) {
+        if keychain_effects.is_some_and(|e| keychain_has(e, self.key)) && !out.contains(&self.keychain_answer) {
             out.push(self.keychain_answer);
         }
         out
