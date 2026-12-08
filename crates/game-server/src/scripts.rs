@@ -124,6 +124,11 @@ impl Scripts {
             .find(|r| r.answer.is_none_or(|a| a == answer) && r.state.iter().all(|(state, not)| holds(*state) != *not))
     }
 
+    /// Every rule of every NPC, with the NPC model.
+    pub fn all_rules(&self) -> impl Iterator<Item = (u32, &Rule)> {
+        self.rules.iter().flat_map(|(npc, rules)| rules.iter().map(move |r| (*npc, r)))
+    }
+
     /// How many NPC models have rules.
     pub fn models(&self) -> usize {
         self.rules.len()

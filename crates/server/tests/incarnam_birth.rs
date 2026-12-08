@@ -38,7 +38,7 @@ const ARRIVAL_10295: i32 = 218;
 /// The real exit lines (`saidas.txt`, `<map>:<cell>><map>:<cell>`, line numbers in the comments) of every map change the
 /// tests take: (map, exit cell, destination map, arrival cell). Where a test collapses a chain into one hop, the row has
 /// the real first exit cell and the real last arrival cell of the chain.
-const REAL_EXITS: [(u32, i32, u32, i32); 59] = [
+const REAL_EXITS: [(u32, i32, u32, i32); 62] = [
     (10294, 405, 10295, 218), // collapsed: 10294:405>10327:349 (line 20632) and 10258:463>10295:218 (line 20580)
     (10295, 26, 10288, 461),  // line 20633
     (10295, 405, 10297, 349), // line 20635
@@ -84,6 +84,9 @@ const REAL_EXITS: [(u32, i32, u32, i32); 59] = [
     (10332, 18, 10312, 438),  // line 20728
     (10332, 452, 10333, 32),  // line 20731
     (10333, 17, 10332, 438),  // line 20732
+    (10333, 405, 10334, 407), // line 20734
+    (10334, 86, 10335, 88),   // line 20737
+    (10335, 211, 10352, 123), // line 20742
     (10333, 457, 10341, 36),  // line 20735
     (10341, 22, 10333, 442),  // line 20757
     (10290, 456, 10297, 35),  // line 20620
@@ -2223,13 +2226,14 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
     std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let pack = dir.join("pack");
-    let date = seed_pack(&pack, &[BIRTH.0, 10327, 10340]);
+    let date = seed_pack(&pack, &[BIRTH.0, 10327, 10340, 10347]);
     let (to_10327, arrival_10327) = real_exit(BIRTH.0, 10327);
     let exits = BTreeMap::from([
         ((BIRTH.0, to_10327), maps::Exit { map: 10327, cell: arrival_10327, side: None }),
         // stand-ins (see the doc comment)
         ((10327, 334), maps::Exit { map: 10340, cell: 349, side: None }),
         ((10340, 434), maps::Exit { map: 10327, cell: 349, side: None }),
+        ((10340, 334), maps::Exit { map: 10347, cell: 349, side: None }),
     ]);
     let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
         // the real NPC row (npcs.txt line 743)
@@ -2244,6 +2248,8 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
         .unwrap();
         // the real table rows of quest 190 (missoes.txt lines 1313-1316)
         merge_quest_table(game, "Q190:878:\nS362:0:0::\nO783:discover:1:5\nO784:later:9\n");
+        // the real positions of the maps (idioma `maps`: x, y, super-area 3 = Incarnam)
+        game.quest_books.set_positions(BTreeMap::from([(10327, (-3, 3, 3)), (10340, (3, 6, 3)), (10347, (1, 5, 3))]));
     });
 
     let (mut game, _) = open_game(&login_address, game_port);
@@ -2271,6 +2277,218 @@ fn newborn_breed_8_starts_quest_190_from_the_pack_table_over_sockets() {
         unreachable!()
     };
     assert!(list.iter().any(|q| q.id == 190 && !q.finished), "190 is in progress: {list:?}");
+
+    // map 10347 is at 1,5: arriving there by a map change meets 783 (notice 055) and nothing else; the objective 784
+    // (type 9) is not met by anything the server tracks, so the quest stays open and the step pays nothing
+    game.seen.clear();
+    walk(&mut game, &grid, id, 349, 334);
+    arrive(&mut game, id, 10347).expect("my cell");
+    assert!(game.seen.contains(&notice("055", "190")), "{:?}", game.seen);
+    assert!(!game.seen.contains(&notice("056", "190")), "{:?}", game.seen);
+    game.send(&[C::QuestSteps(190)]).unwrap();
+    let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(status.write(), "190;0;0|362|783,1;784,0||", "783 is done, 784 stays open");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 193 and the first dungeon over real sockets (spec 31 section 20, spec 50 section 2): NPC 884 on map 10332 (npcs.txt
+/// line 737, real script rules) starts the quest with question 3813 and answer 3349 and the forced fight against the 984
+/// follows; the character wins it alone (grade 1 lines of the monster, sheet, reward and spell tables), talks to 884 again
+/// (the objective 794 and the last step: 55 XP and the key 8545, notices 056, 08, 021), walks the real exits 10332 -> 10333
+/// -> 10334 -> 10335 -> 10352 to the keeper 886 (npcs.txt line 746) and answers 3359 to its question 3828: the key is spent
+/// (022) and the character is on map 10360. The keeper row is the standard form with the numbers of spec 50 section 2 (the
+/// pack has no `E` line for it); the arrival cell 364 is the real entry cell of the room. The grids are synthetic.
+#[test]
+fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_over_sockets() {
+    let dir = std::env::temp_dir().join(format!("server-quest193-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let accounts = dir.join("accounts.txt");
+    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let pack = dir.join("pack");
+    let route = [
+        (BIRTH.0, 10295),
+        (10295, 10297),
+        (10297, 10290),
+        (10290, 10291),
+        (10291, 10293),
+        (10293, 10302),
+        (10302, 10312),
+        (10312, 10332),
+    ];
+    let to_keeper = [(10332, 10333), (10333, 10334), (10334, 10335), (10335, 10352)];
+    let all_maps = [
+        BIRTH.0, 10295, 10297, 10290, 10291, 10293, 10302, 10312, 10332, 10333, 10334, 10335, 10352, 10360, 10361,
+        10362, 10363, 10364,
+    ];
+    let date = seed_pack(&pack, &all_maps);
+    // the five dungeon rooms share the synthetic grid; the landing cells are the real ones of masmorras.txt (spec 50
+    // section 3), the fixed group cells are not in the pack, so each one is a synthetic walkable cell 3 or more steps from
+    // the landing
+    let rooms = [(10360u32, 364i32), (10361, 379), (10362, 320), (10363, 305), (10364, 305)];
+    let room_grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let group_cell = |landing: i32| {
+        (0..room_grid.count() as i32)
+            .find(|&c| room_grid.walkable(c, false) && room_grid.distance(c, landing) >= 3)
+            .expect("a synthetic group cell")
+    };
+    // the groups of the first four rooms: 973 stand-ins in 10360 to 10362 and the boss 1002 in 10363 (spec 50 section 3);
+    // 10364 has no exit line in the pack (the treasure), so it has no group
+    let groups: String = rooms[..4]
+        .iter()
+        .zip([973, 973, 973, 1002])
+        .map(|(&(room, landing), monster)| format!("{room}:0:0:0:0::{}@{monster},1\n", group_cell(landing)))
+        .collect();
+    let exit = |map: u32, to: u32| {
+        let (cell, arrival) = real_exit(map, to);
+        ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
+    };
+    let exits: BTreeMap<_, _> = route.iter().chain(&to_keeper).map(|&(from, to)| exit(from, to)).collect();
+    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
+        // the real NPC rows (npcs.txt lines 737 and 746)
+        game.npcs = game_server::npcs::Npcs::parse(
+            "10332:387:1:884:121:100:1:-1:d3df65:-1:,1ecf,1ecc,1fd7,:4\n\
+             10352:255:1:886:90:100:0:58009f:f218:ff0606:,1951,952,,:-1\n",
+        )
+        .unwrap();
+        // the real script rules of NPC 884 for quest 193 (roteiros-npc.txt lines 210-217)
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "884|avail:193|0|ask:3813:3349,3348\n884|avail:193|3348|end\n884|avail:193|3349|quest:193;fight:984:1\n\
+             884|open:193+has:193:793|0|obj:193:794;ask:3815\n884|open:193|0|ask:3816:3350,3351\n\
+             884|open:193|3350|fight:984:1\n884|open:193|3351|end\n884|done:193|-|ask:3818\n",
+        )
+        .unwrap();
+        // the dungeon line of the keeper (spec 50 section 2)
+        game.dungeons = game_server::dungeons::Dungeons::parse(
+            "E886:3828:8545:3359:3358:10360:364:1\nS10360:10361:379\nS10361:10362:320\nS10362:10363:305\nS10363:10364:305\n",
+        )
+        .unwrap();
+        for quest in game_server::quests::incarnam() {
+            game.quest_books.table_mut().insert(quest).expect("quest");
+        }
+        // the key model (itens.txt line 7717)
+        game.items = game_server::items::ItemTable::parse("8545:84:1:1:10::\n").unwrap();
+        // grade 1 of the 984 (monstros.txt line 4013, monstros-fichas.txt line 3942, monstros-recompensas.txt line 4017),
+        // its spells 202 and 253 grade 1 (feiticos.txt lines 1214, 1477) and the class spell 143
+        let table = game_server::monsters::Table::parse(
+            "984:1:1573:100:-1:-1:-1:10\n973:1:1571:100:-1:-1:-1:1:1\n1002:1:20:100:-1:-1:-1:10\n",
+            &groups,
+        )
+        .unwrap()
+        .with_sheets(
+            "984:1:10:80:6:4:35:2,2,-10,-10,2,32,32:202@1,253@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n\
+             1002:1:10:70:1:1:0:5,5,5,5,5,2,2:35@1,34@1\n",
+        )
+        .unwrap()
+        .with_rewards("984:1:900:50:90\n973:1:50:50:70\n1002:1:2000:0:0\n")
+        .unwrap();
+        game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
+        game.spells.table = game_server::spells::SpellTable::parse(
+            "143:1:4:1:1:1:100,1,2|5,1,-1\n202:1:4:1:1:1:100,4,9\n253:1:3:1:5:1:112,6,15\n250:1:4:1:2:1:127,1,-1\n\
+             259:1:3:1:1:0:100,1,5\n34:1:5:1:1:1:181,43,1\n35:1:6:1:1:1:181,36,1\n",
+        )
+        .unwrap();
+        game.spells.classes = game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap();
+        game.levels = game_server::experience::Levels::parse("1:0\n2:110\n3:650\n4:1500\n").unwrap();
+    });
+
+    let (mut game, _) = open_game(&login_address, game_port);
+    let (id, map, from) = create_and_enter(&mut game);
+    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
+    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
+    let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
+    let mut cell = BIRTH.1;
+    for &(from_map, to) in &route {
+        let (exit_cell, to) = step(from_map, to);
+        walk(&mut game, &grid, id, cell, exit_cell);
+        cell = arrive(&mut game, id, to).expect("my cell");
+    }
+
+    // 884: 3813 -> 3349 starts the quest (054); the scripted fight follows the end of the dialog
+    game.seen.clear();
+    talk_chain(&mut game, &[(3813, 3349)]);
+    assert!(game.seen.contains(&notice("054", "193")), "{:?}", game.seen);
+    let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
+        unreachable!()
+    };
+    let mut fs = FightState::new(join, id.0);
+    let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
+    for m in &game.seen[after..] {
+        fs.apply(m, 0);
+    }
+    if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
+        let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
+        fs.apply(&places, 0);
+    }
+    if let Some(foe) = fs.fighters.values().find(|f| f.team != Some(fs.my_team)).map(|f| f.cell) {
+        let place = fs.places[usize::from(fs.my_team)]
+            .iter()
+            .copied()
+            .filter(|c| fs.place(*c).is_ok())
+            .max_by_key(|c| grid.distance(*c, foe))
+            .expect("a free placement cell");
+        game.send(&[fs.place(place).unwrap()]).unwrap();
+    }
+    game.send(&[C::Ready(true)]).unwrap();
+    game.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+    assert!(play_fight(&mut game, &mut fs, &grid), "the fight ends with a GE message");
+    assert!(fs.my_fighter().is_some_and(|me| me.life > 0), "the character is alive");
+
+    // the win marks the defeat objective 793; the quest stays open until 884 is told
+    game.seen.clear();
+    game.send(&[C::CreateGame(1)]).unwrap();
+    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10332)).unwrap();
+    cell = read_content(&mut game, id).expect("my cell");
+    game.send(&[C::QuestSteps(193)]).unwrap();
+    let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(status.write(), "193;0;0|365|793,1;794,0|||3815", "the defeat objective is marked");
+
+    // 884 again: the objective 794 ends the quest (056), 55 XP (08) and the key 8545 (021)
+    game.seen.clear();
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3815, .. })).unwrap();
+    game.send(&[C::DialogEnd]).unwrap();
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    for (code, params) in [("056", "193"), ("08", "55"), ("021", "1~8545")] {
+        assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
+    }
+    assert!(list.iter().any(|q| q.id == 193 && q.finished), "193 is finished: {list:?}");
+
+    // the real exits to the keeper's map, then its question: only the key answer is offered
+    for &(from_map, to) in &to_keeper {
+        let (exit_cell, to) = step(from_map, to);
+        walk(&mut game, &grid, id, cell, exit_cell);
+        cell = arrive(&mut game, id, to).expect("my cell");
+    }
+    game.seen.clear();
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(
+        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3359u32]),
+        "{asked:?}"
+    );
+    game.send(&[C::DialogAnswer { question: 3828, answer: 3359 }]).unwrap();
+    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)).unwrap();
+    assert!(game.seen.contains(&notice("022", "1~8545")), "the key is spent: {:?}", game.seen);
+
+    // the first four rooms: walk to the fixed group, win the fight (the win drops the character on the next landing,
+    // spec 50 section 3); the fifth room is the treasure, the end of the exit lines
+    cell = read_content(&mut game, id).expect("my cell");
+    assert_eq!(cell, rooms[0].1, "the key lands on the entry cell of the first room");
+    for pair in rooms.windows(2) {
+        let ((room, landing), (next, next_landing)) = (pair[0], pair[1]);
+        cell = win_fight(&mut game, &grid, id, cell, group_cell(landing), next).expect("my cell");
+        assert_eq!(cell, next_landing, "the win of room {room} lands on the entry cell of room {next}");
+    }
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

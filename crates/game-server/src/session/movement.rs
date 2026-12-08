@@ -202,6 +202,7 @@ impl Session {
         if let Some(conn) = self.link {
             world.presence.leave(conn);
         }
+        let from = self.place.map(|(map, _)| map);
         self.place = Some((exit.map, exit.cell));
         self.direction = ENTRY_DIRECTION;
         self.grid = world.maps.grid(exit.map);
@@ -214,7 +215,7 @@ impl Session {
             key: MapKey(entry.key.clone()),
         }];
         // arriving on the map a current objective asks for marks it (spec 41 §26)
-        let gains = world.quest_books.discover(id, map);
+        let gains = world.quest_books.arrive(id, map, from);
         messages.extend(super::quests::quest_notices(world, id, gains));
         Reply { messages, close: false }
     }

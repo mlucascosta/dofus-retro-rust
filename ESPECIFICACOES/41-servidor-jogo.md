@@ -1691,7 +1691,7 @@ o estado do personagem e a forma da tabela, sem código. A volta qst-2 põe os t
 (`crates/game-server/src/quests.rs`). A volta qst-3 guarda esse progresso e responde `QL` e `QS`. A volta qst-4 grava o
 progresso no registro do personagem. A volta qst-5 começa a missão por uma resposta de diálogo. A volta qst-6 cumpre o
 objetivo de falar com um NPC. A volta qst-7 entrega o item que o objetivo pede. A volta qst-8 cumpre o objetivo de
-vencer um monstro sozinho. A volta qst-9 cumpre o objetivo de descobrir um mapa. A volta qst-10 entrega a recompensa
+vencer um monstro sozinho. A volta qst-9 cumpre o objetivo de descobrir um mapa. A volta T074 cumpre também o de descobrir por coordenadas do mundo (`DiscoverAt`, spec 46 §28): a troca de mapa chama `QuestBooks::arrive(personagem, mapa, origem)`. A volta qst-10 entrega a recompensa
 da etapa e faz a missão que exige outra esperar. A volta qst-11 avança a etapa por uma resposta de diálogo.
 
 **Estado por personagem.** Cada missão que o personagem tem guarda a etapa em que está, quais objetivos dessa etapa já

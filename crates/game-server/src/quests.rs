@@ -47,6 +47,9 @@ pub enum ObjectiveKind {
     Defeat { model: u32, count: u32 },
     /// Arrive on this map by a map change. Creating the game there does not meet it.
     Discover(u32),
+    /// Arrive on any map at these world coordinates (the pack names no map id), in the super-area the character
+    /// comes from when both are known (spec 46 §28). Needs the map positions of [`QuestBooks::set_positions`].
+    DiscoverAt { x: i32, y: i32 },
 }
 
 /// One deliver-item objective the current step still asks of an NPC.
@@ -180,9 +183,16 @@ pub struct QuestProgress {
 pub struct QuestBooks {
     table: QuestTable,
     progress: Mutex<HashMap<CharacterId, BTreeMap<u32, QuestProgress>>>,
+    /// Map id -> (x, y, super-area; 0 when unknown), for the `DiscoverAt` objectives.
+    positions: BTreeMap<u32, (i32, i32, u32)>,
 }
 
 impl QuestBooks {
+    /// Gives the world position of every map (x, y, super-area) so a `DiscoverAt` objective can be met.
+    pub fn set_positions(&mut self, positions: BTreeMap<u32, (i32, i32, u32)>) {
+        self.positions = positions;
+    }
+
     pub fn table_mut(&mut self) -> &mut QuestTable {
         &mut self.table
     }
@@ -407,6 +417,13 @@ impl QuestBooks {
     /// already done, another kind, another map, another step, or a quest the catalog does not know, stays as it was
     /// (spec 41 §26).
     pub fn discover(&self, character: CharacterId, map: u32) -> Vec<QuestGain> {
+        self.arrive(character, map, None)
+    }
+
+    /// [`Self::discover`] for a map change from `from`: a `DiscoverAt` objective is also met when `map` sits at its
+    /// coordinates and, when both maps have a known super-area, in the same one as `from` (several worlds share a
+    /// coordinate: 1,5 is in Incarnam and in Amakna).
+    pub fn arrive(&self, character: CharacterId, map: u32, from: Option<u32>) -> Vec<QuestGain> {
         let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(book) = progress.get_mut(&character) else {
             return Vec::new();
@@ -421,7 +438,18 @@ impl QuestBooks {
             };
             let mut gained = false;
             for objective in &step.objectives {
-                if objective.kind == ObjectiveKind::Discover(map) && prog.done.insert(objective.id) {
+                let met = match objective.kind {
+                    ObjectiveKind::Discover(m) => m == map,
+                    ObjectiveKind::DiscoverAt { x, y } => match self.positions.get(&map) {
+                        Some(&(mx, my, sa)) => {
+                            let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
+                            (mx, my) == (x, y) && (sa == 0 || from_sa == 0 || sa == from_sa)
+                        }
+                        None => false,
+                    },
+                    _ => false,
+                };
+                if met && prog.done.insert(objective.id) {
                     gained = true;
                 }
             }
@@ -892,7 +920,7 @@ pub fn incarnam() -> Vec<Quest> {
 /// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
 /// <kamas>:<model/quantity,...>:<question>` adds a step to it and `O<objective>:<kind>:...` adds an objective to the
 /// last step. Steps keep the order of the file and neighbour each other. A kind this server does not meet yet
-/// (`later`, `discover` without a map) becomes [`ObjectiveKind::Later`]. A line that does not read is refused with
+/// (`later`, `discover` with no field) becomes [`ObjectiveKind::Later`]. A line that does not read is refused with
 /// its number.
 pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
     let mut quests: Vec<Quest> = Vec::new();
@@ -970,11 +998,10 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                         ObjectiveKind::Defeat { model: num(model, "monster")?, count: num(count, "count")? }
                     }
                     ("discover", []) => ObjectiveKind::Later,
-                    ("discover", [x, y]) => {
-                        x.parse::<i32>().map_err(|_| at("x is not a number"))?;
-                        y.parse::<i32>().map_err(|_| at("y is not a number"))?;
-                        ObjectiveKind::Later
-                    }
+                    ("discover", [x, y]) => ObjectiveKind::DiscoverAt {
+                        x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
+                        y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
+                    },
                     ("later", [_type]) => ObjectiveKind::Later,
                     _ => return Err(at("unknown objective kind or wrong field count")),
                 };
@@ -984,6 +1011,18 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
         }
     }
     Ok(quests)
+}
+
+/// Reads the map positions (x, y, super-area) of the language file `maps` at `path` (spec 46 §28). No path or no
+/// file means none.
+pub fn load_positions(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, (i32, i32, u32)>, String> {
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(BTreeMap::new());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let maps = retro_data::typed_lang::Maps::read(&lang);
+    Ok(maps.maps.values().map(|m| (m.id, (m.x, m.y, maps.superarea_of(m.id).unwrap_or(0)))).collect())
 }
 
 /// Reads the file of `path`. No path or no file means no quests.
@@ -1205,6 +1244,24 @@ mod tests {
         books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
         assert!(books.defeat(who, true, &two).is_empty(), "a finished quest stays as it was");
         assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    #[test]
+    fn discovering_a_position_needs_the_coordinates_and_the_same_super_area() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::DiscoverAt { x: 1, y: 5 };
+        books.table_mut().insert(quest).expect("quest");
+        // 10 and 11 share 1,5 in super-areas 3 and 0; 12 is elsewhere
+        books.set_positions(BTreeMap::from([(10, (1, 5, 3)), (11, (1, 5, 0)), (12, (2, 5, 3)), (13, (1, 5, 7))]));
+        let who = CharacterId(1);
+        books.begin(who, 1);
+        assert!(books.discover(who, 12).is_empty(), "other coordinates");
+        assert!(books.discover(who, 99).is_empty(), "no position known");
+        assert!(books.arrive(who, 13, Some(10)).is_empty(), "same coordinates, another super-area");
+        assert_eq!(books.arrive(who, 10, Some(12)), vec![open(1)]);
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert!(books.arrive(who, 11, None).is_empty(), "already done");
     }
 
     #[test]
@@ -1549,7 +1606,10 @@ mod tests {
             Reward { xp: 120, kamas: 150, items: vec![RewardItem { model: 8536, quantity: 2 }] }
         );
         assert_eq!(q.steps[0].objectives[0].kind, ObjectiveKind::Bring { npc: 846, model: 384, count: 3 });
-        assert_eq!(q.steps[1].objectives.iter().map(|o| o.kind).collect::<Vec<_>>(), vec![ObjectiveKind::Later; 3]);
+        assert_eq!(
+            q.steps[1].objectives.iter().map(|o| o.kind).collect::<Vec<_>>(),
+            vec![ObjectiveKind::DiscoverAt { x: 5, y: 1 }, ObjectiveKind::Later, ObjectiveKind::Later]
+        );
         assert_eq!(quests[0].steps[0].question, Some(3548));
 
         let mut table = QuestTable::default();
@@ -1616,5 +1676,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With the real pack: every quest, step and objective id the NPC script rules (`roteiros-npc.txt`) name exists in
+    /// the catalog the server runs with (the hand-written Incarnam quests, then the pack table for the rest).
+    #[test]
+    fn the_real_npc_scripts_name_only_known_quest_ids() {
+        use crate::scripts::{Scripts, State, Step as Act};
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let dir = std::path::Path::new(&pack).join("servidor");
+        let (Ok(scripts), Ok(missoes)) =
+            (std::fs::read_to_string(dir.join("roteiros-npc.txt")), std::fs::read_to_string(dir.join("missoes.txt")))
+        else {
+            return;
+        };
+        let scripts = Scripts::parse(&scripts).expect("scripts read");
+        let mut table = QuestTable::default();
+        for quest in incarnam() {
+            table.insert(quest).unwrap_or_else(|m| panic!("{m}"));
+        }
+        table.merge_missing(parse_table(&missoes).expect("table reads"));
+        let has_quest = |q: u32| table.get(q).is_some();
+        let has_step = |q: u32, s: u32| table.step(q, s).is_some();
+        let has_objective = |q: u32, o: u32| {
+            table.get(q).is_some_and(|q| q.steps.iter().any(|s| s.objectives.iter().any(|x| x.id == o)))
+        };
+        let mut unknown = Vec::new();
+        for (npc, rule) in scripts.all_rules() {
+            for (state, _) in &rule.state {
+                let ok = match *state {
+                    State::Available(q) | State::Open(q) | State::Done(q) => has_quest(q),
+                    State::Todo(q, o) | State::Has(q, o) => has_objective(q, o),
+                    State::AtStep(q, s) => has_step(q, s),
+                    _ => true,
+                };
+                if !ok {
+                    unknown.push(format!("npc {npc}: {state:?}"));
+                }
+            }
+            for act in rule.steps.iter().chain(&rule.otherwise) {
+                let ok = match *act {
+                    Act::Quest(q) | Act::Bring(q) => has_quest(q),
+                    Act::Complete { quest, objective } => has_objective(quest, objective),
+                    _ => true,
+                };
+                if !ok {
+                    unknown.push(format!("npc {npc}: {act:?}"));
+                }
+            }
+        }
+        assert!(unknown.is_empty(), "unknown ids: {unknown:#?}");
     }
 }

@@ -36,6 +36,7 @@ struct Args {
     dialogs: Option<PathBuf>,
     scripts: Option<PathBuf>,
     quests: Option<PathBuf>,
+    map_positions: Option<PathBuf>,
     monsters: Option<PathBuf>,
     spells: Option<PathBuf>,
     start: (u32, i32),
@@ -58,6 +59,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         dialogs: None,
         scripts: None,
         quests: None,
+        map_positions: None,
         monsters: None,
         spells: None,
         items: None,
@@ -86,6 +88,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--dialogs" => args.dialogs = Some(value()?.into()),
             "--scripts" => args.scripts = Some(value()?.into()),
             "--quests" => args.quests = Some(value()?.into()),
+            "--map-positions" => args.map_positions = Some(value()?.into()),
             "--monsters" => args.monsters = Some(value()?.into()),
             "--spells" => args.spells = Some(value()?.into()),
             "--items" => args.items = Some(value()?.into()),
@@ -171,6 +174,8 @@ fn main() {
     for refused in game.quest_books.table_mut().merge_missing(more) {
         eprintln!("server: --quests: {refused}");
     }
+    game.quest_books
+        .set_positions(game_server::quests::load_positions(args.map_positions.as_deref()).unwrap_or_else(|m| fail(m)));
     if !args.gives.is_empty() {
         persist::save_shared(&game).unwrap_or_else(|m| fail(m));
     }
