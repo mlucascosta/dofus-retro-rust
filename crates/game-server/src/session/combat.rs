@@ -189,8 +189,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         let mut announced = Vec::new();
         if let Some(owner) = world.characters.get(me).map(|c| c.name.clone()) {
             let from_collector = spoils.iter().flat_map(|s| s.items.iter()).find(|(h, _)| *h == hero);
-            for (model, quantity) in
-                fight.items_for(hero).into_iter().chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
+            // the quest condition of a drop of action 4 is `QE==`: it holds unless the quest is in progress (spec 41 §26)
+            let (open, _) = world.quest_books.states(me);
+            for (model, quantity) in fight
+                .items_for(hero, |quest| !open.contains(&quest))
+                .into_iter()
+                .chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
             {
                 if world.items.get(model).is_none() {
                     continue;

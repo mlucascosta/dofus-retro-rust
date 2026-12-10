@@ -896,39 +896,49 @@ impl Fight {
         let unit = (roll(self.seed, COLLECTOR_SALT) % 1_000_000) as f64 / 1_000_000.0;
         let kamas = ((unit * ((low as f64 + 1.0) - high as f64)) as i64 + high as i64).max(0) as u64;
         let total_prospecting: i64 = self.prospects.iter().map(|(_, p)| *p).sum::<i64>().max(0);
-        let items = self.roll_items(roll(self.seed, COLLECTOR_SALT + 1), total_prospecting, u64::from(prospecting));
+        let items =
+            self.roll_items(roll(self.seed, COLLECTOR_SALT + 1), total_prospecting, u64::from(prospecting), |_| false);
         (xp / 10, kamas, items)
     }
 
     /// The items the won fight gives, as (model, quantity) in model order. Our reading of the game drop
     /// and its roll, read only: each monster of the group rolls, for each of its drops, a chance of its grade times
     /// `max(prospection, 100) / 100`, and the drop comes when the roll is under it (roll in thousandths of a percent, from
-    /// the seed of the fight). Only the drops with action -1 or -2 are rolled (the others need a job or a condition); a
+    /// the seed of the fight). Only the drops with action -1 or -2 are rolled, and the ones of action 4 come by their quest condition (the others need a job or another condition); a
     /// drop whose ceil is over the prospection is not rolled; a drop with action -2 comes once per fight.
     pub fn items_won(&self) -> Vec<(u32, u32)> {
-        self.heroes.first().map_or_else(Vec::new, |&hero| self.items_for(hero))
+        self.heroes.first().map_or_else(Vec::new, |&hero| self.items_for(hero, |_| false))
     }
 
     /// The items the character `hero` gets from the won fight, with its own prospection (see `items_won`). The first
     /// character of the fight rolls with the seed of the fight; the others with a seed of their own.
-    pub fn items_for(&self, hero: i64) -> Vec<(u32, u32)> {
+    ///
+    /// A drop of action 4 comes whenever `quest_holds` says its quest condition holds (no roll, no chance, as the
+    /// reference does: its ceil still has to be within the prospection).
+    pub fn items_for(&self, hero: i64, quest_holds: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
-        self.roll_items(seed, prospecting, u64::try_from(prospecting.max(100)).unwrap_or(100))
+        self.roll_items(seed, prospecting, u64::try_from(prospecting.max(100)).unwrap_or(100), quest_holds)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
     /// `factor` over 100.
-    fn roll_items(&self, seed: u64, ceiling: i64, factor: u64) -> Vec<(u32, u32)> {
+    fn roll_items(&self, seed: u64, ceiling: i64, factor: u64, quest_holds: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2) || i64::from(rule.ceil) > ceiling || once.contains(&rule.model) {
+                if !matches!(rule.action, -1 | -2 | 4) || i64::from(rule.ceil) > ceiling || once.contains(&rule.model) {
+                    continue;
+                }
+                if rule.action == 4 {
+                    if quest_holds(rule.condition) {
+                        *won.entry(rule.model).or_default() += 1;
+                    }
                     continue;
                 }
                 let jet = roll(seed, index) % 100_000;
@@ -1196,7 +1206,7 @@ mod tests {
         use crate::monsters::DropRule;
         // Invented items (not the dump): 9101 always drops (100 %), 9102 never (0 %), 9103 has a ceil over the
         // prospection of 100, 9104 is a job drop (action 1, not rolled), 9105 is a drop of action -2 (once per fight).
-        let rule = |model, action, ceil, chance| DropRule { model, action, ceil, chance };
+        let rule = |model, action, ceil, chance| DropRule { model, action, ceil, chance, condition: 0 };
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default()), (4, crate::monsters::Reward::default())];
         fight.drops = vec![
@@ -1231,12 +1241,28 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_of_action_4_comes_when_its_quest_condition_holds_whatever_the_chance() {
+        use crate::monsters::DropRule;
+        // Invented items: 9106 of quest 77 with a 0 % chance, 9107 of quest 78 with a ceil over the prospection.
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        fight.drops = vec![vec![
+            DropRule { model: 9106, action: 4, ceil: 0, chance: 0, condition: 77 },
+            DropRule { model: 9107, action: 4, ceil: 150, chance: 100_000, condition: 78 },
+        ]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        assert!(fight.items_for(1, |_| false).is_empty(), "no condition, no drop");
+        assert_eq!(fight.items_for(1, |quest| quest == 77 || quest == 78), vec![(9106, 1)], "the ceil still holds");
+    }
+
+    #[test]
     fn the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop() {
         use crate::monsters::DropRule;
         // Invented item 9103 with a ceil of 150: out of reach of the base prospection (100), in reach with 160.
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default())];
-        fight.drops = vec![vec![DropRule { model: 9103, action: -1, ceil: 150, chance: 100_000 }]];
+        fight.drops = vec![vec![DropRule { model: 9103, action: -1, ceil: 150, chance: 100_000, condition: 0 }]];
         set_life(&mut fight, FIRST_MONSTER_ID, 0);
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
         assert!(fight.items_won().is_empty(), "the base prospection is under the ceil");

@@ -167,7 +167,12 @@ fn main() {
     game.banks = std::sync::Mutex::new(loaded.banks);
     game.known_zaaps = std::sync::Mutex::new(loaded.known_zaaps);
     game.quest_books = loaded.quest_books;
-    for quest in game_server::quests::incarnam().into_iter().chain(game_server::quests::astrub()) {
+    game.quest_books.set_min_levels(game_server::quests::min_levels());
+    for quest in game_server::quests::incarnam()
+        .into_iter()
+        .chain(game_server::quests::astrub())
+        .chain(game_server::quests::wanted())
+    {
         game.quest_books.table_mut().insert(quest).unwrap_or_else(|m| fail(m));
     }
     let more = game_server::quests::load_table(args.quests.as_deref()).unwrap_or_else(|m| fail(m));

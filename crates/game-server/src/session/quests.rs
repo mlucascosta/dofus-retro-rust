@@ -3933,6 +3933,94 @@ mod tests {
         assert_eq!(after, vec![ServerMessage::DialogStarted(-1), question(3721, vec![])]);
     }
 
+    /// The wanted board of the guard 606 (spec 41 §26): for each of the eleven quests, the rule written here starts it on
+    /// its answer, the trophy of the wanted is taken on the same answer once the quest is open, and the step pays its
+    /// kamas and finishes the quest.
+    #[test]
+    fn the_wanted_board_of_606_starts_takes_the_trophy_and_pays_each_of_the_eleven_quests() {
+        // quest, answer, trophy, kamas
+        let board = [
+            (34, 2113, 6875, 200),
+            (30, 2109, 6871, 2000),
+            (115, 2550, 7351, 6000),
+            (33, 2112, 6874, 33600),
+            (32, 2111, 6873, 19200),
+            (119, 2554, 7350, 16000),
+            (35, 2114, 6876, 32000),
+            (117, 2552, 7353, 25000),
+            (116, 2551, 7352, 64000),
+            (29, 2108, 6870, 72500),
+            (118, 2553, 7354, 112500),
+        ];
+        assert_eq!(crate::quests::wanted().len(), board.len());
+        let info = |code: &str, params: &str| ServerMessage::Info { code: code.into(), params: Some(params.into()) };
+        for (quest, answer, trophy, kamas) in board {
+            let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+            realm.npcs = Npcs::parse("1001:250:2:606:1211:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+            realm.dialogs.scripts = crate::scripts::Scripts::parse(&format!(
+                "606|avail:{quest}|0|ask:2450:{answer}\n606|avail:{quest}|{answer}|quest:{quest};end\n\
+                 606|open:{quest}|0|ask:2450:{answer}\n606|open:{quest}|{answer}|bring:{quest};end\n"
+            ))
+            .unwrap();
+            realm.items = ItemTable::parse(&format!("{trophy}:32:1:0:1::\n")).unwrap();
+            for wanted in crate::quests::wanted() {
+                realm.quest_books.table_mut().insert(wanted).expect("quest");
+            }
+            let mut bow = enter(&mut realm);
+            let hero = bow.selected.expect("chosen");
+            realm.inventories.give("Bow", trophy, 1, "");
+
+            // the board starts the quest on its answer, with the trophy in the bag and nothing taken
+            realm.handle(&mut bow, "DC-1");
+            let started = realm.handle(&mut bow, &format!("DR2450|{answer}")).messages;
+            assert_eq!(started, vec![info("054", &quest.to_string()), ServerMessage::DialogEnded], "quest {quest}");
+            assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 1);
+
+            // the same answer once the quest is open takes the trophy, pays the kamas and finishes the quest
+            realm.handle(&mut bow, "DC-1");
+            let paid = realm.handle(&mut bow, &format!("DR2450|{answer}")).messages;
+            for notice in
+                [info("022", &format!("1~{trophy}")), info("055", &quest.to_string()), info("056", &quest.to_string())]
+            {
+                assert!(paid.contains(&notice), "quest {quest}: {notice:?} in {paid:?}");
+            }
+            assert!(paid.contains(&info("045", &kamas.to_string())), "quest {quest}: {paid:?}");
+            assert!(!paid.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "08")), "no XP");
+            assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "trophy taken");
+            assert_eq!(wrote(&realm.handle(&mut bow, "QL")), format!("QL+{quest};1;;0;0"));
+            assert_eq!(realm.characters.get(hero).expect("hero").kamas, kamas, "quest {quest}");
+        }
+    }
+
+    /// Minimum level (spec 41 §26): below it the answer of the board and the `avail` rule start nothing and say nothing;
+    /// at the level the quest starts.
+    #[test]
+    fn a_quest_below_its_minimum_level_does_not_start_and_says_nothing() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:606:1211:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("606|-|0|ask:2450:2553\n606|avail:118|2553|quest:118;end\n606|-|2553|end\n")
+                .unwrap();
+        for wanted in crate::quests::wanted() {
+            realm.quest_books.table_mut().insert(wanted).expect("quest");
+        }
+        realm.quest_books.set_min_levels(crate::quests::min_levels());
+        let mut bow = enter(&mut realm);
+        let hero = bow.selected.expect("chosen");
+        realm.characters.get_mut(hero).expect("hero").level = 90;
+        realm.handle(&mut bow, "DC-1");
+        let refused = realm.handle(&mut bow, "DR2450|2553").messages;
+        assert_eq!(refused, vec![ServerMessage::DialogEnded]);
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+");
+        realm.characters.get_mut(hero).expect("hero").level = 91;
+        realm.handle(&mut bow, "DC-1");
+        let started = realm.handle(&mut bow, "DR2450|2553").messages;
+        assert_eq!(
+            started,
+            vec![ServerMessage::Info { code: "054".into(), params: Some("118".into()) }, ServerMessage::DialogEnded]
+        );
+    }
+
     #[test]
     fn an_npc_script_completes_objectives_takes_items_and_gives_experience() {
         let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");

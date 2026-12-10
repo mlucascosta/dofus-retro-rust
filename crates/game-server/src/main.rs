@@ -222,7 +222,12 @@ fn main() {
     shared.banks = Mutex::new(loaded.banks);
     shared.known_zaaps = Mutex::new(loaded.known_zaaps);
     shared.quest_books = loaded.quest_books;
-    for quest in game_server::quests::incarnam().into_iter().chain(game_server::quests::astrub()) {
+    shared.quest_books.set_min_levels(game_server::quests::min_levels());
+    for quest in game_server::quests::incarnam()
+        .into_iter()
+        .chain(game_server::quests::astrub())
+        .chain(game_server::quests::wanted())
+    {
         shared.quest_books.table_mut().insert(quest).expect("Incarnam quest is well formed");
     }
     match game_server::quests::load_table(args.quests.as_deref()) {

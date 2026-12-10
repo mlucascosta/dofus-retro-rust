@@ -5295,7 +5295,11 @@ fn astrub_quest_session(
         .map(|&(map, cell, to, arrival)| ((map, cell), maps::Exit { map: to, cell: arrival, side: None }))
         .collect();
     let (login_address, game_port) = start(&accounts, &store, &pack, (7411, 262), exits, |game| {
-        for quest in game_server::quests::incarnam().into_iter().chain(game_server::quests::astrub()) {
+        for quest in game_server::quests::incarnam()
+            .into_iter()
+            .chain(game_server::quests::astrub())
+            .chain(game_server::quests::wanted())
+        {
             game.quest_books.table_mut().insert(quest).expect("quest");
         }
         game.levels = game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap();
@@ -6678,9 +6682,8 @@ fn newborn_wins_a_real_astrub_group_with_xp_and_drop_over_sockets() {
 /// 179). The first question is 2245 and its answer 1878 has the dialog action `M43`: it starts the quest (054) and a
 /// forced fight against three monsters 469 (grades 2, 3 and 4; the grades are checked in a session unit test) follows the end of the dialog. The fight is not a group
 /// of the map (no group is taken off it) and the 469 sheet gives no experience. Winning marks the defeat objective (301,
-/// defeat 3 of 469 alone): the quest ends (055, 056) and pays 2500 XP (08) and 20 kamas (045). Stand-in: the pack names
-/// no fight in a dialog action, so the rule written here (`quest:43;fight:469:2,469:3,469:4`) starts the quest and
-/// the fight on the answer 1878. The grids are synthetic; every number, exit and cell is the pack's.
+/// defeat 3 of 469 alone): the quest ends (055, 056) and pays 2500 XP (08) and 20 kamas (045). The rules of NPC 524 come from the pack
+/// (`roteiros-npc.txt`): the answer 1878 starts the quest and the fight (`quest:43;fight:469:2,469:3,469:4`). The grids are synthetic; every number, exit and cell is the pack's.
 #[test]
 fn character_plays_quest_43_with_a_forced_fight_of_three_monsters_over_sockets() {
     let Some(pack_root) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
@@ -6697,10 +6700,10 @@ fn character_plays_quest_43_with_a_forced_fight_of_three_monsters_over_sockets()
                 .map(|l| format!("{l}\n"))
                 .collect();
             game.dialogs = game_server::dialogs::Dialogs::parse(&dialogs).unwrap();
-            game.dialogs.scripts = game_server::scripts::Scripts::parse(
-                "524|avail:43|0|ask:2245:1878\n524|avail:43|1878|quest:43;fight:469:2,469:3,469:4\n524|-|0|ask:2295\n",
-            )
-            .unwrap();
+            let rules: String =
+                read("roteiros-npc.txt").lines().filter(|l| l.starts_with("524|")).map(|l| format!("{l}\n")).collect();
+            assert!(rules.contains("quest:43;fight:469:2,469:3,469:4"), "the pack rule of NPC 524: {rules}");
+            game.dialogs.scripts = game_server::scripts::Scripts::parse(&rules).unwrap();
             let missions = read("missoes.txt");
             let q43: String = missions
                 .lines()
@@ -7816,6 +7819,10 @@ fn script_session_full(
             for &(model, count) in bag {
                 game.inventories.lock().unwrap().give(NAME, model, count, "");
             }
+            for quest in game_server::quests::wanted() {
+                game.quest_books.table_mut().insert(quest).expect("quest");
+            }
+            game.quest_books.set_min_levels(game_server::quests::min_levels());
             let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
             assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
             if positions {
@@ -8709,4 +8716,111 @@ fn character_discovers_the_area_of_quest_3_over_sockets() {
     assert!(text.starts_with("3;0;0|5|26,0;284,1;288,0|"), "the area is met: {text}");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Astrub zaap map -> 7601 (NPC 606, the wanted board).
+const LEG_TO_606: Leg = &[
+    (7411, 376, 7427, 363),
+    (7427, 231, 7443, 233),
+    (7443, 260, 7459, 233),
+    (7459, 452, 7460, 33),
+    (7460, 238, 7601, 381),
+];
+
+/// A wanted quest of the guard 606 (7601, question 2450) with a fight against the wanted `foe`: the answer `response` of
+/// the reference starts the quest (the document of the board does not exist here), the answer 9901 starts the forced
+/// fight against the wanted, and the same `response` takes the `trophy` from the bag and pays `kamas`. The bag starts
+/// empty: the trophy comes from the drop of the wanted (action 4 of `drops.txt`, condition `QE==<quest>`, which holds
+/// while the quest was never had or is finished, not while it is open), so the fight is won before the quest starts. The
+/// pack puts the wanted in no group, so the fight is forced; the character is level 80 so the wanted do not win first.
+fn wanted_at_606(quest: u32, step: u32, objective: u32, response: u32, trophy: u32, kamas: u64, foe: u32) {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let scripts = format!(
+        "606|avail:{quest}|0|ask:2450:{response},9901\n606|avail:{quest}|{response}|quest:{quest};end\n\
+         606|avail:{quest}|9901|fight:{foe}:1\n\
+         606|open:{quest}|0|ask:2450:{response}\n606|open:{quest}|{response}|bring:{quest};end\n"
+    );
+    let Some((mut game, id, grid, dir)) = script_session_full(
+        &format!("wanted{quest}"),
+        &[LEG_TO_606],
+        &["606"],
+        ("", ""),
+        &scripts,
+        &[],
+        Some((80, &[])),
+        false,
+    ) else {
+        return;
+    };
+    let _ = walk_route(&mut game, &grid, id, LEG_TO_606, 262);
+
+    // the wanted is beaten before the quest: the drop puts its trophy in the bag
+    let notices = forced_fight(&mut game, id, &dir, 7601, 2450, 9901);
+    assert!(!notices.contains(&notice("056", &quest.to_string())), "{notices:?}");
+
+    // the answer starts the quest (054) and nothing is taken
+    game.seen.clear();
+    talk_chain(&mut game, &[(2450, response)]);
+    assert_notices(&game.seen, &[("054", &quest.to_string())]);
+    let text = quest_steps_text(&mut game, quest);
+    assert!(text.starts_with(&format!("{quest};0;0|{step}|{objective},0|")), "{quest} is open: {text}");
+
+    // the trophy of the drop is taken, the step pays its kamas and the quest ends
+    game.seen.clear();
+    talk_chain(&mut game, &[(2450, response)]);
+    let seen = game.seen.clone();
+    assert_notices(
+        &seen,
+        &[
+            ("022", &format!("1~{trophy}")),
+            ("055", &quest.to_string()),
+            ("056", &quest.to_string()),
+            ("045", &kamas.to_string()),
+        ],
+    );
+    assert!(!paid(&seen), "the board pays no experience: {seen:?}");
+    assert!(text_finished(&mut game, quest), "{quest} is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 34 over real sockets (`missoes.txt`, `npcs.txt`, `saidas.txt`): the guard 606 on 7601 (5 real map changes from
+/// the zaap map of Astrub; question 2450, answer 2113). The reference pays 200 kamas for the trophy 6875 of the squirrel
+/// 463 (minimum level 1). Stand-ins: the rule written here starts the quest on the answer 2113 and the
+/// forced fight against the 463 stands for finding him (no group holds him); the trophy is the real drop of the 463.
+#[test]
+fn character_plays_quest_34_to_the_end_over_sockets() {
+    wanted_at_606(34, 111, 207, 2113, 6875, 200, 463);
+}
+
+/// Quest 118 refused over real sockets: the wanted Zatoishwan asks for level 91 and the character is level 80. The
+/// guard 606 offers the board (a rule written here, as in the plays above), the answer 2553 starts nothing and says
+/// nothing (the reference starts no quest below the minimum level and has no message), the dialog ends and the quest
+/// stays out of the book.
+#[test]
+fn character_below_the_minimum_level_is_refused_a_wanted_quest_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let scripts = "606|-|0|ask:2450:2553\n606|avail:118|2553|quest:118;end\n";
+    let Some((mut game, id, grid, dir)) =
+        script_session_full("wanted118", &[LEG_TO_606], &["606"], ("", ""), scripts, &[], Some((80, &[])), false)
+    else {
+        return;
+    };
+    let _ = walk_route(&mut game, &grid, id, LEG_TO_606, 262);
+    game.seen.clear();
+    talk_chain(&mut game, &[(2450, 2553)]);
+    assert!(!game.seen.contains(&notice("054", "118")), "{:?}", game.seen);
+    game.send(&[C::QuestList]).unwrap();
+    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+        unreachable!()
+    };
+    assert!(!list.iter().any(|q| q.id == 118), "118 is not in the book: {list:?}");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 30 over real sockets: as 34 with the answer 2109, the trophy 6871 of the 460 and 2000 kamas (minimum level 7).
+#[test]
+fn character_plays_quest_30_to_the_end_over_sockets() {
+    wanted_at_606(30, 119, 213, 2109, 6871, 2000, 460);
 }

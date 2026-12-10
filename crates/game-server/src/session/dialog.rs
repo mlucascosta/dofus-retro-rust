@@ -26,7 +26,10 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
     let (open, done) = world.quest_books.states(id);
     match state {
         State::Any => true,
-        State::Available(q) => world.quest_books.available(id, q),
+        State::Available(q) => {
+            let level = world.characters.get(id).map_or(1, |c| c.level);
+            world.quest_books.available(id, q) && world.quest_books.level_ok(q, level)
+        }
         State::Open(q) => open.contains(&q),
         State::Done(q) => done.contains(&q),
         State::Todo(q, o) => world.quest_books.objective_is(id, q, o, false),
@@ -481,7 +484,9 @@ impl Session {
         let Some(id) = self.selected else {
             return vec![];
         };
-        if world.quest_books.begin(id, quest).is_none() {
+        // Below the minimum level the quest does not start and nothing is said (spec 41 §26).
+        let level = world.characters.get(id).map_or(1, |c| c.level);
+        if !world.quest_books.level_ok(quest, level) || world.quest_books.begin(id, quest).is_none() {
             return vec![];
         }
         vec![im_message("054", Some(quest.to_string()))]

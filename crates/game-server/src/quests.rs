@@ -196,6 +196,8 @@ pub struct QuestBooks {
     positions: BTreeMap<u32, (i32, i32, u32)>,
     /// Map id -> area, for the `DiscoverArea` objectives.
     areas: BTreeMap<u32, u32>,
+    /// Quest id -> minimum character level to start it (spec 41 §26). A quest not listed has none.
+    min_levels: BTreeMap<u32, u32>,
 }
 
 impl QuestBooks {
@@ -211,6 +213,16 @@ impl QuestBooks {
 
     pub fn table_mut(&mut self) -> &mut QuestTable {
         &mut self.table
+    }
+
+    /// Gives the minimum level to start each listed quest (see `min_levels`).
+    pub fn set_min_levels(&mut self, levels: BTreeMap<u32, u32>) {
+        self.min_levels = levels;
+    }
+
+    /// True when a character of `level` may start `quest`: the quest has no minimum level or `level` reaches it.
+    pub fn level_ok(&self, quest: u32, level: u32) -> bool {
+        self.min_levels.get(&quest).is_none_or(|&need| level >= need)
     }
 
     /// The progress of `character`, in quest id order, as the store keeps it (spec 49).
@@ -922,8 +934,8 @@ pub fn incarnam() -> Vec<Quest> {
                 reward: Reward { xp: 25, kamas: 0, items: vec![] },
             }],
         },
-        // 191: one step (363), defeat 1 of 1002 alone (the fight NPC 880 starts); 500 XP + item 8534. The minimum
-        // level of the game is not checked (spec 31 §20).
+        // 191: one step (363), defeat 1 of 1002 alone (the fight NPC 880 starts); 500 XP + item 8534. Minimum level 7
+        // (`min_levels`).
         Quest {
             id: 191,
             account: false,
@@ -1243,6 +1255,70 @@ pub fn astrub() -> Vec<Quest> {
             )],
         },
     ]
+}
+
+/// The wanted board of the guard 606 on map 7601 (spec 41 §26): eleven quests of one step and one generic objective
+/// each. The reference gives the quest, step and objective ids, the reward in kamas (no experience) and the item the
+/// character brings back to the guard: the trophy of the wanted, which the guard takes. The objective is met as a
+/// delivery of that trophy to 606 (`Bring`), the one engine rule that takes the item. The pack's own objective of the
+/// quest 32 (310) stands in for the one of the reference, which names another quest's. The minimum levels of the
+/// reference are in `min_levels`.
+pub fn wanted() -> Vec<Quest> {
+    // quest, step, objective, trophy, kamas
+    const BOARD: [(u32, u32, u32, u32, u64); 11] = [
+        (34, 111, 207, 6875, 200),
+        (30, 119, 213, 6871, 2000),
+        (115, 201, 421, 7351, 6000),
+        (33, 113, 209, 6874, 33600),
+        (32, 115, 310, 6873, 19200),
+        (119, 206, 431, 7350, 16000),
+        (35, 109, 313, 6876, 32000),
+        (117, 203, 425, 7353, 25000),
+        (116, 202, 423, 7352, 64000),
+        (29, 121, 215, 6870, 72500),
+        (118, 204, 428, 7354, 112500),
+    ];
+    BOARD
+        .iter()
+        .map(|&(id, step, objective, trophy, kamas)| Quest {
+            id,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: step,
+                objectives: vec![Objective {
+                    id: objective,
+                    kind: ObjectiveKind::Bring { npc: 606, model: trophy, count: 1 },
+                }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 0, kamas, items: vec![] },
+            }],
+        })
+        .collect()
+}
+
+/// Minimum character level to start a quest: the board of 606 (1, 7, 20, 30, 32, 32, 41, 50, 61, 81 and 91 for the
+/// quests 34, 30, 115, 33, 32, 119, 35, 117, 116, 29 and 118) and quest 191 (7). Below it the reference does not start
+/// the quest and says nothing (spec 41 §26).
+pub fn min_levels() -> BTreeMap<u32, u32> {
+    BTreeMap::from([
+        (34, 1),
+        (30, 7),
+        (115, 20),
+        (33, 30),
+        (32, 32),
+        (119, 32),
+        (35, 41),
+        (117, 50),
+        (116, 61),
+        (29, 81),
+        (118, 91),
+        (191, 7),
+    ])
 }
 
 /// Maps of sub-area 98 (the fields of Astrub), which objectives 178, 286 and 287 ask to discover by name only.
