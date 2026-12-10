@@ -235,7 +235,12 @@ impl Session {
         }];
         // arriving on the map a current objective asks for marks it (spec 41 §26)
         let gains = world.quest_books.arrive(id, map, from);
+        // the reference moves a step on as soon as its last objective is done, an arrival included
+        let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
         messages.extend(super::quests::quest_notices(world, id, gains));
+        for quest in moved {
+            world.quest_books.advance(id, quest);
+        }
         Reply { messages, close: false }
     }
 }

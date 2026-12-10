@@ -105,6 +105,21 @@ pub(super) fn job_tool_in_hand(world: &World, owner: &str, job: u32) -> bool {
     tool_matches(&rule, kind, Some(weapon.model))
 }
 
+/// The notices of `gains`, then the move of each quest whose step they completed to the next one: the reference moves a
+/// step on as soon as its last objective is done, whoever the NPC is.
+fn settle_gains(
+    world: &mut World,
+    id: retro_protocol::ids::CharacterId,
+    gains: Vec<crate::quests::QuestGain>,
+) -> Vec<ServerMessage> {
+    let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
+    let notices = super::quests::quest_notices(world, id, gains);
+    for quest in moved {
+        world.quest_books.advance(id, quest);
+    }
+    notices
+}
+
 /// A message with a code and, optionally, its parameters (`Im<code>;<params>`).
 pub(super) fn im_message(code: &str, params: Option<String>) -> ServerMessage {
     ServerMessage::Info { code: code.to_owned(), params }
@@ -223,7 +238,7 @@ impl Session {
                         params,
                         answers: answers.clone(),
                     });
-                    messages.extend(super::quests::quest_notices(world, id, gains));
+                    messages.extend(settle_gains(world, id, gains));
                     return Reply { messages, close: false };
                 }
                 Step::Quest(quest) => messages.extend(self.dialog_begin_quest(*quest, world)),
@@ -270,7 +285,7 @@ impl Session {
             }
         }
         let mut reply = self.dialog_next(None, messages, world);
-        let notices = super::quests::quest_notices(world, id, gains);
+        let notices = settle_gains(world, id, gains);
         let end = reply.messages.pop();
         reply.messages.extend(notices);
         reply.messages.extend(end);
@@ -360,7 +375,8 @@ impl Session {
             if !offered {
                 return self.dialog_next(None, vec![], world);
             }
-            return self.script_run(npc, answer, world);
+            let reply = self.script_run(npc, answer, world);
+            return self.with_answer_marks(answer, reply, world);
         }
         let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)
@@ -380,7 +396,24 @@ impl Session {
             self.banker = false;
             return self.bank_open(world);
         }
-        self.answer_actions(answer, world)
+        let reply = self.answer_actions(answer, world);
+        self.with_answer_marks(answer, reply, world)
+    }
+
+    /// Marks the generic objectives of the current steps that ask for `answer` (spec 41 §26 stand-in table). Their
+    /// notices go in the reply before the end of the dialog; a step they complete moves the quest on at once.
+    fn with_answer_marks(&mut self, answer: u32, mut reply: Reply, world: &mut World) -> Reply {
+        let Some(id) = self.selected else {
+            return reply;
+        };
+        let gains = world.quest_books.answer(id, answer);
+        if gains.is_empty() {
+            return reply;
+        }
+        let notices = settle_gains(world, id, gains);
+        let at = reply.messages.iter().position(|m| *m == ServerMessage::DialogEnded).unwrap_or(reply.messages.len());
+        reply.messages.splice(at..at, notices);
+        reply
     }
 
     /// The actions of the answer in the dialog table. Several actions (spec 46 §6.17): the effects before the last one

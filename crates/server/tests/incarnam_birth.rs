@@ -5581,7 +5581,7 @@ fn character_discovers_the_bandit_camp_of_quest_11_over_sockets() {
     }
     assert!(game.seen.contains(&notice("08", "2000")), "{:?}", game.seen);
     let text = quest_steps_text(&mut game, 11);
-    assert!(text.starts_with("11;0;0|31|71,1;192,1|"), "both objectives are done: {text}");
+    assert!(text.starts_with("11;0;0|33|193,0|"), "the arrival ends step 31 and moves the quest on at once: {text}");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -5846,9 +5846,9 @@ fn character_plays_quest_128_to_the_end_over_sockets() {
         assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
     let text = quest_steps_text(&mut game, 128);
-    assert!(text.starts_with("128;0;0|218|454,1|"), "step 218 is done and still open: {text}");
+    assert!(text.starts_with("128;0;0|234|484,0|"), "the arrival ends step 218 and opens step 234 at once: {text}");
 
-    // back at 732 one talk confirms 454, opens step 234, marks 484 and pays it, which moves the quest on to step 219
+    // back at 732 one talk marks 484 and pays step 234, which moves the quest on to step 219
     cell = walk_route(&mut game, &grid, id, &ROUTE_STATUE[24..40], cell);
     let seen = quest_listen(&mut game, 3020);
     for (code, params) in [("055", "128"), ("08", "1000")] {
@@ -6528,7 +6528,6 @@ fn character_plays_quest_152_first_step_over_sockets() {
     for (code, params) in [("055", "152"), ("08", "5000")] {
         assert!(notices.contains(&notice(code, params)), "{code} {params}: {notices:?}");
     }
-    let text = quest_steps_text(&mut game, 152);
     let _ = cell;
     let text = quest_steps_text(&mut game, 152);
     assert!(text.starts_with("152;0;0|281|596,0|"), "the three defeats open step 281: {text}");
@@ -7674,32 +7673,172 @@ const LEG_485_496: Leg = &[(7443, 218, 7427, 245), (7427, 392, 7411, 405), (7411
 /// 7395 -> 7396 (NPC 492).
 const LEG_496_492: Leg = &[(7395, 456, 7396, 36)];
 
+/// 7411 -> 7442.
+const LEG_Q7_1: Leg = &[(7411, 22, 7410, 458), (7410, 260, 7426, 262), (7426, 318, 7442, 262)];
+/// 7442 -> 7411.
+const LEG_Q7_2: Leg = &[(7442, 247, 7426, 332), (7426, 247, 7410, 274), (7410, 457, 7411, 37)];
+/// 7411 -> 7511.
+const LEG_Q20_1: Leg = &[(7411, 376, 7427, 363), (7427, 231, 7443, 233), (7443, 457, 7444, 36), (7444, 226, 7511, 280)];
+/// 7511 -> 7377.
+const LEG_Q20_2: Leg = &[
+    (7511, 294, 7444, 240),
+    (7444, 22, 7443, 443),
+    (7443, 19, 7442, 441),
+    (7442, 21, 7441, 442),
+    (7441, 392, 7425, 390),
+    (7425, 189, 7409, 274),
+    (7409, 363, 7289, 419),
+    (7289, 305, 7377, 390),
+];
+/// 7377 -> 7511.
+const LEG_Q20_3: Leg = &[
+    (7377, 376, 7289, 334),
+    (7289, 434, 7409, 349),
+    (7409, 289, 7425, 218),
+    (7425, 405, 7441, 407),
+    (7441, 456, 7442, 35),
+    (7442, 455, 7443, 33),
+    (7443, 457, 7444, 36),
+    (7444, 226, 7511, 280),
+];
+/// 7511 -> 7427.
+const LEG_Q20_4: Leg = &[(7511, 294, 7444, 240), (7444, 22, 7443, 443), (7443, 218, 7427, 245)];
+/// 7427 -> 7607.
+const LEG_Q20_5: Leg = &[(7427, 231, 7443, 233), (7443, 260, 7459, 233), (7459, 318, 7607, 233)];
+/// 7607 -> 7427.
+const LEG_Q20_6: Leg = &[(7607, 247, 7459, 303), (7459, 247, 7443, 245), (7443, 218, 7427, 245)];
+/// 7411 -> 7511.
+const LEG_Q21_1: Leg = &[(7411, 376, 7427, 363), (7427, 231, 7443, 233), (7443, 457, 7444, 36), (7444, 226, 7511, 280)];
+/// 7511 -> 7516.
+const LEG_Q21_2: Leg =
+    &[(7511, 294, 7444, 240), (7444, 247, 7428, 274), (7428, 276, 7412, 274), (7412, 326, 7516, 280)];
+/// 7516 -> 7511.
+const LEG_Q21_3: Leg =
+    &[(7516, 294, 7412, 340), (7412, 289, 7428, 291), (7428, 260, 7444, 262), (7444, 226, 7511, 280)];
+/// 7511 -> 7446.
+const LEG_Q21_4: Leg = &[(7511, 294, 7444, 240), (7444, 456, 7445, 37), (7445, 457, 7446, 36)];
+/// 7411 -> 7516.
+const LEG_Q37_1: Leg = &[(7411, 456, 7412, 36), (7412, 326, 7516, 280)];
+/// 7516 -> 7397.
+const LEG_Q37_2: Leg = &[(7516, 294, 7412, 340), (7412, 247, 7396, 245), (7396, 457, 7397, 37)];
+/// 7397 -> 7377.
+const LEG_Q37_3: Leg = &[
+    (7397, 22, 7396, 443),
+    (7396, 21, 7395, 441),
+    (7395, 21, 7394, 442),
+    (7394, 22, 7289, 441),
+    (7289, 305, 7377, 390),
+];
+/// 7377 -> 7332.
+const LEG_Q37_4: Leg = &[(7377, 305, 7361, 245), (7361, 305, 7345, 317), (7345, 456, 7346, 38), (7346, 457, 7332, 36)];
+/// 7332 -> 7489.
+const LEG_Q37_5: Leg = &[
+    (7332, 21, 7346, 443),
+    (7346, 23, 7345, 441),
+    (7345, 318, 7361, 291),
+    (7361, 260, 7377, 320),
+    (7377, 376, 7289, 334),
+    (7289, 434, 7409, 349),
+    (7409, 289, 7425, 218),
+    (7425, 405, 7441, 407),
+    (7441, 86, 7457, 59),
+    (7457, 260, 7473, 262),
+    (7473, 202, 7489, 146),
+];
+/// 7489 -> 7332.
+const LEG_Q37_6: Leg = &[
+    (7489, 160, 7473, 216),
+    (7473, 247, 7457, 231),
+    (7457, 73, 7441, 100),
+    (7441, 392, 7425, 390),
+    (7425, 189, 7409, 274),
+    (7409, 363, 7289, 419),
+    (7289, 305, 7377, 390),
+    (7377, 305, 7361, 245),
+    (7361, 305, 7345, 317),
+    (7345, 456, 7346, 38),
+    (7346, 457, 7332, 36),
+];
+
 /// A session of the quest-rule tests of the lote T155: the real NPC rows of `models` (`npcs.txt`), the real dialog and
 /// quest tables, the rules `scripts` written here, the real item table and `bag` in the bag; the real exits of `legs`.
-fn roteiro_session(
+fn script_session(
     name: &str,
     legs: &[Leg],
     models: &[&str],
     scripts: &str,
     bag: &[(u32, u32)],
 ) -> Option<(Connection, CharacterId, retro_game::grid::Grid, std::path::PathBuf)> {
+    script_session_with(name, legs, models, ("", ""), scripts, bag, None)
+}
+
+/// `script_session` with the extra NPC rows and dialog lines `extra` written here (the pack has none for the NPC) and,
+/// for the tests that fight, `fights`: the level of the character and the real random group lines of the pack for these
+/// maps.
+fn script_session_with(
+    name: &str,
+    legs: &[Leg],
+    models: &[&str],
+    extra: (&str, &str),
+    scripts: &str,
+    bag: &[(u32, u32)],
+    fights: Option<(u32, &[&str])>,
+) -> Option<(Connection, CharacterId, retro_game::grid::Grid, std::path::PathBuf)> {
+    script_session_full(name, legs, models, extra, scripts, bag, fights, false)
+}
+
+/// `script_session_with` that, when `positions` is set, also gives the quest books the real world position of every
+/// map and its area (`maps_pt.json`) so a discover objective given by coordinates or by area can be met.
+#[allow(clippy::too_many_arguments)]
+fn script_session_full(
+    name: &str,
+    legs: &[Leg],
+    models: &[&str],
+    extra: (&str, &str),
+    scripts: &str,
+    bag: &[(u32, u32)],
+    fights: Option<(u32, &[&str])>,
+    positions: bool,
+) -> Option<(Connection, CharacterId, retro_game::grid::Grid, std::path::PathBuf)> {
     let all: Vec<_> = legs.iter().flat_map(|leg| leg.iter().copied()).collect();
     let rows: String = pack_file("npcs.txt")
         .lines()
         .filter(|l| l.split(':').nth(3).is_some_and(|m| models.contains(&m)))
         .map(|l| format!("{l}\n"))
+        .chain([extra.0.to_owned()])
         .collect();
-    let (game, id, _, dir) = zaap_session_extra(name, &[], false, 5, &all, |game| {
-        game.npcs = game_server::npcs::Npcs::parse(&rows).unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse(&pack_file("dialogos.txt")).unwrap();
-        game.dialogs.scripts = game_server::scripts::Scripts::parse(scripts).unwrap();
-        game.items = game_server::items::ItemTable::parse(&pack_file("itens.txt")).unwrap();
-        for &(model, count) in bag {
-            game.inventories.lock().unwrap().give(NAME, model, count, "");
-        }
-        let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
-        assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
-    })?;
+    let (game, id, _, dir) =
+        zaap_session_extra(name, &[], fights.is_some(), fights.map_or(5, |f| f.0), &all, |game| {
+            game.npcs = game_server::npcs::Npcs::parse(&rows).unwrap();
+            game.dialogs = game_server::dialogs::Dialogs::parse(&(pack_file("dialogos.txt") + extra.1)).unwrap();
+            game.dialogs.scripts = game_server::scripts::Scripts::parse(scripts).unwrap();
+            game.items = game_server::items::ItemTable::parse(&pack_file("itens.txt")).unwrap();
+            for &(model, count) in bag {
+                game.inventories.lock().unwrap().give(NAME, model, count, "");
+            }
+            let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
+            assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
+            if positions {
+                let root = std::env::var_os("DOFUS_RETRO_DADOS").unwrap();
+                let all =
+                    game_server::quests::load_positions(Some(&Path::new(&root).join("idioma").join("maps_pt.json")));
+                game.quest_books.set_positions(all.unwrap());
+                let areas =
+                    game_server::quests::load_areas(Some(&Path::new(&root).join("idioma").join("maps_pt.json")));
+                game.quest_books.set_areas(areas.unwrap());
+            }
+            if let Some((_, maps)) = fights {
+                let groups: String = pack_file("grupos-mapas.txt")
+                    .lines()
+                    .filter(|l| maps.iter().any(|m| l.starts_with(&format!("{m}:"))))
+                    .map(|l| format!("{l}\n"))
+                    .collect();
+                monsters_with_groups(game, &groups, "", &[]);
+            }
+        })?;
+    if fights.is_some() {
+        use_spell_141();
+    }
     let grid = zaap_grid(&dir);
     Some((game, id, grid, dir))
 }
@@ -7728,7 +7867,7 @@ fn character_plays_quest_15_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let legs = [LEG_TO_489, LEG_489_474, LEG_474_493, LEG_493_481];
     let Some((mut game, id, grid, dir)) =
-        roteiro_session("quest15", &legs, &["489", "474", "493", "481"], "489|avail:15|0|quest:15;ask:2145\n", &[])
+        script_session("quest15", &legs, &["489", "474", "493", "481"], "489|avail:15|0|quest:15;ask:2145\n", &[])
     else {
         return;
     };
@@ -7765,7 +7904,7 @@ fn character_plays_quest_15_to_the_end_over_sockets() {
 fn character_plays_quest_16_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let legs = [LEG_TO_492, LEG_492_486, LEG_486_479, LEG_479_492];
-    let Some((mut game, id, grid, dir)) = roteiro_session(
+    let Some((mut game, id, grid, dir)) = script_session(
         "quest16",
         &legs,
         &["492", "486", "479"],
@@ -7807,7 +7946,7 @@ fn character_plays_quest_16_to_the_end_over_sockets() {
 fn character_plays_quest_38_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let legs = [LEG_TO_479, LEG_479_485, LEG_485_497];
-    let Some((mut game, id, grid, dir)) = roteiro_session(
+    let Some((mut game, id, grid, dir)) = script_session(
         "quest38",
         &legs,
         &["479", "485", "497"],
@@ -7844,7 +7983,7 @@ fn character_plays_quest_38_to_the_end_over_sockets() {
 fn character_plays_quest_39_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let legs = [LEG_TO_484, LEG_484_485, LEG_485_496, LEG_496_492];
-    let Some((mut game, id, grid, dir)) = roteiro_session(
+    let Some((mut game, id, grid, dir)) = script_session(
         "quest39",
         &legs,
         &["484", "485", "496", "492"],
@@ -7873,6 +8012,701 @@ fn character_plays_quest_39_to_the_end_over_sockets() {
     let seen = quest_listen(&mut game, 1998);
     assert_notices(&seen, &[("022", "1~6853"), ("055", "39"), ("056", "39"), ("08", "1800"), ("021", "1~6782")]);
     assert!(text_finished(&mut game, 39), "39 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 7 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `saidas.txt`): the first talk to NPC 475 starts the
+/// quest and marks the talk of step 20 (600 XP, 054, 055); the talk to 478 (7442, question 1979) pays step 22 (1200 XP);
+/// the delivery of item 6779 to 475 pays step 24 (1200 XP and the item 6784) and ends the quest (056). 6 real map changes.
+/// Stand-ins: NPC 475 is in no map of `npcs.txt`, so it stands on 7411 (cell 200) with the first question 2012 of the NPC
+/// 473 (a line written here), the rule written here starts the quest on the first talk to it while it is available, and
+/// the pack names no giver of the item 6779, which is in the bag from the start. The grids are synthetic.
+#[test]
+fn character_plays_quest_7_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [LEG_Q7_1, LEG_Q7_2];
+    let Some((mut game, id, grid, dir)) = script_session_with(
+        "quest7",
+        &legs,
+        &["478"],
+        ("7411:200:1:475:40:100:0:-1:-1:-1:,,,,:-1\n", "N475:2012\n"),
+        "475|avail:7|0|quest:7;ask:2012\n",
+        &[(6779, 1)],
+        None,
+    ) else {
+        return;
+    };
+    let seen = quest_listen(&mut game, 2012);
+    assert_notices(&seen, &[("054", "7"), ("055", "7"), ("08", "600")]);
+    let text = quest_steps_text(&mut game, 7);
+    assert!(text.starts_with("7;0;0|22|49,0|"), "step 22 is open: {text}");
+
+    let cell = walk_route(&mut game, &grid, id, LEG_Q7_1, 262);
+    let seen = quest_listen(&mut game, 1979);
+    assert_notices(&seen, &[("055", "7"), ("08", "1200")]);
+    let text = quest_steps_text(&mut game, 7);
+    assert!(text.starts_with("7;0;0|24|52,0|"), "step 24 is open: {text}");
+
+    let _ = walk_route(&mut game, &grid, id, LEG_Q7_2, cell);
+    let seen = quest_listen(&mut game, 2012);
+    assert_notices(&seen, &[("022", "1~6779"), ("055", "7"), ("056", "7"), ("08", "1200"), ("021", "1~6784")]);
+    assert!(text_finished(&mut game, 7), "7 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 20 over real sockets: the first talk to NPC 482 (7511, question 2163) starts the quest and marks the talk of
+/// step 67 (no reward), which opens step 68; the talks to 484 (7377, 2210) and again to 482 pay it (1200 XP); the talk to
+/// 494 (7427, 2028) pays step 69 (900 XP and the item 6780); the real group of 7607 holds two 52, beaten alone, and a last
+/// talk to 494 pays step 76 (900 XP) and ends the quest (056). 29 real map changes. Stand-in: the pack names no giver and
+/// no dialog action starts it, so the rule written here starts it on the first talk to 482. The grids are synthetic.
+#[test]
+fn character_plays_quest_20_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [LEG_Q20_1, LEG_Q20_2, LEG_Q20_3, LEG_Q20_4, LEG_Q20_5, LEG_Q20_6];
+    let Some((mut game, id, grid, dir)) = script_session_with(
+        "quest20",
+        &legs,
+        &["482", "484", "494"],
+        ("", ""),
+        "482|avail:20|0|quest:20;ask:2163\n",
+        &[],
+        Some((80, &["7607"])),
+    ) else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, LEG_Q20_1, 262);
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("054", "20"), ("055", "20")]);
+    assert!(!paid(&seen), "{seen:?}");
+    let text = quest_steps_text(&mut game, 20);
+    assert!(text.starts_with("20;0;0|68|122,0;123,0|"), "step 68 is open: {text}");
+
+    cell = walk_route(&mut game, &grid, id, LEG_Q20_2, cell);
+    let seen = quest_listen(&mut game, 2210);
+    assert!(!paid(&seen), "{seen:?}");
+    cell = walk_route(&mut game, &grid, id, LEG_Q20_3, cell);
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("055", "20"), ("08", "1200")]);
+    cell = walk_route(&mut game, &grid, id, LEG_Q20_4, cell);
+    let seen = quest_listen(&mut game, 2028);
+    assert_notices(&seen, &[("055", "20"), ("08", "900"), ("021", "1~6780")]);
+    let text = quest_steps_text(&mut game, 20);
+    assert!(text.starts_with("20;0;0|76|137,0;139,0|"), "step 76 is open: {text}");
+
+    // the real group of 7607 with two 52
+    let arrival = walk_route(&mut game, &grid, id, LEG_Q20_5, cell);
+    let (_, group_cell, members) = group_members(&game.seen)
+        .into_iter()
+        .find(|(_, _, m)| m.iter().filter(|(model, _)| *model == 52).count() >= 2)
+        .expect("a real group with two 52 on 7607");
+    let (landed, _, outcome) =
+        fight_group(&mut game, &pack_grid(&dir, 7607), id, arrival, group_cell, 7607, Duration::from_secs(120));
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+    let text = quest_steps_text(&mut game, 20);
+    assert!(text.starts_with("20;0;0|76|137,1;139,0|"), "the two 52 are marked: {text}");
+
+    let _ = walk_route(&mut game, &grid, id, LEG_Q20_6, landed.expect("my cell"));
+    let seen = quest_listen(&mut game, 2028);
+    assert_notices(&seen, &[("055", "20"), ("056", "20"), ("08", "900")]);
+    assert!(text_finished(&mut game, 20), "20 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 21 over real sockets: six deliveries between NPCs 482 (7511, question 2163), 486 (7516, 2030) and 495 (7446, 7143).
+/// The first talk to 482 starts the quest; the second takes 6833 (objective 110) and the one at 486 takes the other 6833
+/// and pays step 61 (600 XP); 6836 goes to 486 and 6835 to 482 and pay step 62 (1200 XP); 495 takes 6838 and 6837 together
+/// and pays step 63 (1200 XP), which ends the quest (056). 15 real map changes. Stand-ins: the pack names no giver and no
+/// dialog action starts the quest, so the rule written here starts it on the first talk to 482, and the pack gives the
+/// items to no one, so they are in the bag from the start. The grids are synthetic.
+#[test]
+fn character_plays_quest_21_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [LEG_Q21_1, LEG_Q21_2, LEG_Q21_3, LEG_Q21_4];
+    let Some((mut game, id, grid, dir)) = script_session(
+        "quest21",
+        &legs,
+        &["482", "486", "495"],
+        "482|avail:21|0|quest:21;ask:2163\n",
+        &[(6833, 2), (6836, 1), (6835, 1), (6838, 1), (6837, 1)],
+    ) else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, LEG_Q21_1, 262);
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("054", "21")]);
+    let text = quest_steps_text(&mut game, 21);
+    assert!(text.starts_with("21;0;0|61|110,0;111,0|"), "21 starts on step 61: {text}");
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("022", "1~6833")]);
+    assert!(!paid(&seen), "{seen:?}");
+
+    cell = walk_route(&mut game, &grid, id, LEG_Q21_2, cell);
+    let seen = quest_listen(&mut game, 2030);
+    assert_notices(&seen, &[("022", "1~6833"), ("055", "21"), ("08", "600")]);
+    let text = quest_steps_text(&mut game, 21);
+    assert!(text.starts_with("21;0;0|62|112,0;113,0|"), "step 62 is open: {text}");
+    let seen = quest_listen(&mut game, 2030);
+    assert_notices(&seen, &[("022", "1~6836")]);
+    assert!(!paid(&seen), "{seen:?}");
+
+    cell = walk_route(&mut game, &grid, id, LEG_Q21_3, cell);
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("022", "1~6835"), ("055", "21"), ("08", "1200")]);
+    let text = quest_steps_text(&mut game, 21);
+    assert!(text.starts_with("21;0;0|63|114,0;181,0|"), "step 63 is open: {text}");
+
+    let _ = walk_route(&mut game, &grid, id, LEG_Q21_4, cell);
+    let seen = quest_listen(&mut game, 7143);
+    assert_notices(&seen, &[("022", "1~6838"), ("022", "1~6837"), ("055", "21"), ("056", "21"), ("08", "1200")]);
+    assert!(text_finished(&mut game, 21), "21 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 37 over real sockets: the first talk to NPC 486 (7516, question 2030) starts the quest and marks the first of the
+/// four talks of step 90; 487 (7397, 2001), 484 (7377, 2210) and 473 (7332, 2012) mark the others and pay it (600 XP); the
+/// real group of 7489 holds a 31, beaten alone, which pays step 91 (1200 XP); the talk to 473 pays step 92 (1200 XP)
+/// and ends the quest (056). 36 real map changes. Stand-in: the pack names no giver and no dialog action starts it, so
+/// the rule written here starts it on the first talk to 486. The grids are synthetic.
+#[test]
+fn character_plays_quest_37_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [LEG_Q37_1, LEG_Q37_2, LEG_Q37_3, LEG_Q37_4, LEG_Q37_5, LEG_Q37_6];
+    let Some((mut game, id, grid, dir)) = script_session_with(
+        "quest37",
+        &legs,
+        &["486", "487", "484", "473"],
+        ("", ""),
+        "486|avail:37|0|quest:37;ask:2030\n",
+        &[],
+        Some((80, &["7489"])),
+    ) else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, LEG_Q37_1, 262);
+    let seen = quest_listen(&mut game, 2030);
+    assert_notices(&seen, &[("054", "37"), ("055", "37")]);
+    assert!(!paid(&seen), "{seen:?}");
+    let text = quest_steps_text(&mut game, 37);
+    assert!(text.starts_with("37;0;0|90|169,1;170,0;171,0;172,0|"), "step 90 has one talk: {text}");
+
+    cell = walk_route(&mut game, &grid, id, LEG_Q37_2, cell);
+    let _ = quest_listen(&mut game, 2001);
+    cell = walk_route(&mut game, &grid, id, LEG_Q37_3, cell);
+    let _ = quest_listen(&mut game, 2210);
+    cell = walk_route(&mut game, &grid, id, LEG_Q37_4, cell);
+    let seen = quest_listen(&mut game, 2012);
+    assert_notices(&seen, &[("055", "37"), ("08", "600")]);
+    let text = quest_steps_text(&mut game, 37);
+    assert!(text.starts_with("37;0;0|91|175,0|"), "step 91 is open: {text}");
+
+    // the real group of 7489 with a 31
+    let arrival = walk_route(&mut game, &grid, id, LEG_Q37_5, cell);
+    let (_, group_cell, members) = group_members(&game.seen)
+        .into_iter()
+        .find(|(_, _, m)| m.iter().any(|(model, _)| *model == 31))
+        .expect("a real group with a 31 on 7489");
+    let (landed, _, outcome) =
+        fight_group(&mut game, &pack_grid(&dir, 7489), id, arrival, group_cell, 7489, Duration::from_secs(120));
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+    let text = quest_steps_text(&mut game, 37);
+    assert!(text.starts_with("37;0;0|92|180,0|"), "the 31 moves the quest to step 92: {text}");
+
+    let _ = walk_route(&mut game, &grid, id, LEG_Q37_6, landed.expect("my cell"));
+    let seen = quest_listen(&mut game, 2012);
+    assert_notices(&seen, &[("055", "37"), ("056", "37"), ("08", "1200")]);
+    assert!(text_finished(&mut game, 37), "37 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Astrub zaap map -> 7314 (NPC 808).
+const LEG_TO_808: Leg = &[
+    (7411, 22, 7410, 458),
+    (7410, 276, 7394, 274),
+    (7394, 218, 7378, 245),
+    (7378, 276, 7362, 303),
+    (7362, 247, 7346, 216),
+    (7346, 218, 7329, 245),
+    (7329, 276, 7314, 303),
+];
+/// 7314 -> 7408, the map at the world position 4,-22.
+const LEG_808_7408: Leg = &[
+    (7314, 22, 7313, 443),
+    (7313, 231, 7330, 204),
+    (7330, 202, 7345, 88),
+    (7345, 17, 7344, 438),
+    (7344, 318, 7360, 378),
+    (7360, 318, 7376, 320),
+    (7376, 434, 7392, 378),
+    (7392, 289, 7408, 291),
+];
+
+/// A one-step quest of NPC 808 (7314, question 3336): the first talk starts it by the rule written here, the second takes
+/// `bag` and pays the step (`xp`, `kamas`, `items` as `quantity~model` notices) and ends the quest; `discover` adds the walk
+/// to the map at 4,-22 after the deliveries, which pays instead.
+fn bring_to_808(quest: u32, step: u32, bag: &[(u32, u32)], paid_notices: &[(&str, String)], discover: bool) {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs: Vec<Leg> = if discover { vec![LEG_TO_808, LEG_808_7408] } else { vec![LEG_TO_808] };
+    let scripts = format!(
+        "808|avail:{quest}|0|quest:{quest};ask:3336\n808|step:{quest}:{step}|0|bring:{quest};ask:3336;else;ask:3336\n"
+    );
+    let Some((mut game, id, grid, dir)) =
+        script_session_full(&format!("quest{quest}"), &legs, &["808"], ("", ""), &scripts, bag, None, true)
+    else {
+        return;
+    };
+    let cell = walk_route(&mut game, &grid, id, LEG_TO_808, 262);
+    let seen = quest_listen(&mut game, 3336);
+    assert_notices(&seen, &[("054", &quest.to_string())]);
+    assert!(!paid(&seen), "{seen:?}");
+    let text = quest_steps_text(&mut game, quest);
+    assert!(text.starts_with(&format!("{quest};0;0|{step}|")), "{quest} starts on step {step}: {text}");
+
+    let seen = quest_listen(&mut game, 3336);
+    let wanted: Vec<(&str, &str)> = paid_notices.iter().map(|(c, p)| (*c, p.as_str())).collect();
+    if discover {
+        assert!(!paid(&seen), "the discover objective is still open: {seen:?}");
+        assert!(!text_finished(&mut game, quest), "{quest} waits for the discovery");
+        game.seen.clear();
+        let _ = walk_route(&mut game, &grid, id, LEG_808_7408, cell);
+        let seen = game.seen.clone();
+        assert_notices(&seen, &wanted);
+    } else {
+        assert_notices(&seen, &wanted);
+    }
+    assert_notices(&game.seen, &[("056", &quest.to_string())]);
+    assert!(text_finished(&mut game, quest), "{quest} is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 148 over real sockets (`missoes.txt`, `npcs.txt`, `saidas.txt`): NPC 808 on 7314 (7 real map changes from the
+/// zaap map of Astrub). Stand-ins: the pack has no answer, script or giver for the quest (the question 3336 of 808 has no
+/// answer), so the rule written here starts it on the first talk; the delivery takes the items 7904 twice, 7903 twice and
+/// 10786 twice (objectives 553 to 555) and pays 30000 XP and the items 989 (10) and 281 (2). The pack drops these items
+/// only from monsters whose groups stand on maps far from Astrub (or from none, or at 5 %), so they are in the bag from
+/// the start. The grids are synthetic.
+#[test]
+fn character_plays_quest_148_to_the_end_over_sockets() {
+    bring_to_808(
+        148,
+        264,
+        &[(7904, 2), (7903, 2), (10786, 2)],
+        &[("08", "30000".into()), ("055", "148".into()), ("021", "10~989".into()), ("021", "2~281".into())],
+        false,
+    );
+}
+
+/// Quest 150 over real sockets: as 148 at NPC 808, with 10789 twice, 10790 and 10791 (objectives 562 to 564) paying 350000
+/// XP, 11000 kamas and the items 539 (30), 991 (10), 548 (5), 6964 (5) and 6965 (5). Same stand-ins (rule that starts the
+/// quest, items in the bag: the pack drops them at 5 % from monsters far from Astrub).
+#[test]
+fn character_plays_quest_150_to_the_end_over_sockets() {
+    bring_to_808(
+        150,
+        266,
+        &[(10789, 2), (10790, 1), (10791, 1)],
+        &[
+            ("08", "350000".into()),
+            ("045", "11000".into()),
+            ("055", "150".into()),
+            ("021", "30~539".into()),
+            ("021", "10~991".into()),
+            ("021", "5~548".into()),
+            ("021", "5~6964".into()),
+            ("021", "5~6965".into()),
+        ],
+        false,
+    );
+}
+
+/// Quest 493 over real sockets: as 148 at NPC 808, with 10787 three times (objective 3515) and no reward; the step
+/// closes the quest (055, 056). Same stand-ins (the pack drops 10787 only from monsters with no group on any map).
+#[test]
+fn character_plays_quest_493_to_the_end_over_sockets() {
+    bring_to_808(493, 1055, &[(10787, 3)], &[("055", "493".into())], false);
+}
+
+/// Quest 149 over real sockets: as 148 at NPC 808, with 2598 and 2599 five times, 2179 ten times and 10788 three times
+/// (objectives 558 to 560 and 3516), then the discover objective 3517 given by the world position 4,-22, met on foot on
+/// 7408 through 8 more real map changes, which pays 120000 XP, 6000 kamas and the items 283 (10), 548 (5) and 580 (10).
+/// Same stand-ins (rule that starts the quest, items in the bag: the pack drops them only from monsters far from Astrub).
+#[test]
+fn character_plays_quest_149_to_the_end_over_sockets() {
+    bring_to_808(
+        149,
+        265,
+        &[(2598, 5), (2599, 5), (2179, 10), (10788, 3)],
+        &[
+            ("08", "120000".into()),
+            ("045", "6000".into()),
+            ("055", "149".into()),
+            ("021", "10~283".into()),
+            ("021", "5~548".into()),
+            ("021", "10~580".into()),
+        ],
+        true,
+    );
+}
+
+// ---- T158: generic objectives (type 0), the area objective (type 5) and quests 8, 25 and 44
+
+/// 7411 -> 7581.
+const Q8_TO_472: Leg = &[
+    (7411, 247, 7395, 245),
+    (7395, 247, 7379, 274),
+    (7379, 276, 7363, 274),
+    (7363, 276, 7332, 303),
+    (7332, 457, 7348, 36),
+    (7348, 458, 7349, 37),
+    (7349, 455, 7350, 34),
+    (7350, 457, 7351, 36),
+    (7351, 313, 7581, 339),
+];
+/// 7581 -> 7516.
+const Q8_472_486: Leg = &[
+    (7581, 353, 7351, 327),
+    (7351, 22, 7350, 443),
+    (7350, 19, 7349, 441),
+    (7349, 22, 7348, 444),
+    (7348, 347, 7381, 349),
+    (7381, 144, 7380, 117),
+    (7380, 260, 7396, 262),
+    (7396, 260, 7412, 233),
+    (7412, 326, 7516, 280),
+];
+/// 7516 -> 7442.
+const Q8_486_481: Leg = &[
+    (7516, 294, 7412, 340),
+    (7412, 22, 7411, 442),
+    (7411, 22, 7410, 458),
+    (7410, 260, 7426, 262),
+    (7426, 318, 7442, 262),
+];
+/// 7442 -> 7581.
+const Q8_481_472: Leg = &[
+    (7442, 247, 7426, 332),
+    (7426, 247, 7410, 274),
+    (7410, 276, 7394, 274),
+    (7394, 218, 7378, 245),
+    (7378, 276, 7362, 303),
+    (7362, 247, 7346, 216),
+    (7346, 457, 7332, 36),
+    (7332, 457, 7348, 36),
+    (7348, 458, 7349, 37),
+    (7349, 455, 7350, 34),
+    (7350, 457, 7351, 36),
+    (7351, 313, 7581, 339),
+];
+/// 7411 -> 7381.
+const Q25_TO_480: Leg =
+    &[(7411, 247, 7395, 245), (7395, 247, 7379, 274), (7379, 276, 7363, 274), (7363, 459, 7381, 39)];
+/// 7381 -> 7378.
+const Q25_480_483: Leg = &[(7381, 25, 7363, 444), (7363, 20, 7362, 440), (7362, 289, 7378, 291)];
+/// 7378 -> 7377.
+const Q25_483_484: Leg = &[(7378, 22, 7377, 441)];
+/// 7377 -> 7416.
+const Q25_484_471: Leg = &[
+    (7377, 376, 7289, 334),
+    (7289, 434, 7409, 349),
+    (7409, 455, 7410, 35),
+    (7410, 457, 7411, 37),
+    (7411, 456, 7412, 36),
+    (7412, 455, 7413, 35),
+    (7413, 456, 7414, 50),
+    (7414, 457, 7415, 51),
+    (7415, 422, 7416, 31),
+];
+/// 7416 -> 7394.
+const Q25_471_503: Leg = &[
+    (7416, 16, 7415, 408),
+    (7415, 22, 7414, 443),
+    (7414, 36, 7413, 441),
+    (7413, 21, 7412, 440),
+    (7412, 22, 7411, 442),
+    (7411, 22, 7410, 458),
+    (7410, 276, 7394, 274),
+];
+/// 7394 -> 7381.
+const Q25_503_480: Leg =
+    &[(7394, 218, 7378, 245), (7378, 276, 7362, 303), (7362, 455, 7363, 35), (7363, 459, 7381, 39)];
+/// 7381 -> 7516.
+const Q25_480_486: Leg =
+    &[(7381, 144, 7380, 117), (7380, 260, 7396, 262), (7396, 260, 7412, 233), (7412, 326, 7516, 280)];
+/// 7516 -> 7378.
+const Q25_486_483: Leg = &[
+    (7516, 294, 7412, 340),
+    (7412, 22, 7411, 442),
+    (7411, 22, 7410, 458),
+    (7410, 276, 7394, 274),
+    (7394, 218, 7378, 245),
+];
+/// 7411 -> 7606.
+const Q44_TO_470: Leg = &[(7411, 247, 7395, 245), (7395, 247, 7379, 274), (7379, 413, 7606, 203)];
+/// 7606 -> 7511.
+const Q44_470_482: Leg = &[
+    (7606, 213, 7379, 427),
+    (7379, 289, 7395, 262),
+    (7395, 260, 7411, 262),
+    (7411, 376, 7427, 363),
+    (7427, 231, 7443, 233),
+    (7443, 457, 7444, 36),
+    (7444, 226, 7511, 280),
+];
+/// 7511 -> 7606.
+const Q44_482_470: Leg = &[
+    (7511, 294, 7444, 240),
+    (7444, 22, 7443, 443),
+    (7443, 218, 7427, 245),
+    (7427, 392, 7411, 405),
+    (7411, 247, 7395, 245),
+    (7395, 247, 7379, 274),
+    (7379, 413, 7606, 203),
+];
+/// 7411 -> 7396.
+const Q3_TO_449: Leg = &[(7411, 247, 7395, 245), (7395, 456, 7396, 36)];
+/// 7396 -> 1002.
+const Q3_449_PRISON: Leg = &[
+    (7396, 21, 7395, 441),
+    (7395, 260, 7411, 262),
+    (7411, 376, 7427, 363),
+    (7427, 231, 7443, 233),
+    (7443, 184, 2060, 184),
+    (2060, 376, 7767, 349),
+    (7767, 318, 7801, 291),
+    (7801, 231, 7804, 204),
+    (7804, 231, 7805, 204),
+    (7805, 231, 7807, 204),
+    (7807, 231, 7777, 233),
+    (7777, 329, 7780, 47),
+    (7780, 429, 7781, 50),
+    (7781, 457, 7782, 65),
+    (7782, 327, 164, 109),
+    (164, 434, 765, 393),
+    (765, 455, 763, 36),
+    (763, 144, 166, 262),
+    (166, 25, 761, 445),
+    (761, 144, 1040, 407),
+    (1040, 57, 1041, 407),
+    (1041, 57, 1042, 407),
+    (1042, 239, 1048, 409),
+    (1048, 225, 1002, 429),
+];
+
+/// Opens the dialog with the NPC of the map, takes each `(question, answer)` of `steps` in turn, waits for the question
+/// `last` that the final answer shows, leaves by the close button and returns what was seen.
+fn talk_and_leave(game: &mut Connection, steps: &[(u32, u32)], last: u32) -> Vec<S> {
+    game.seen.clear();
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    for &(question, answer) in steps {
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(matches!(asked, S::DialogQuestion { question: q, .. } if q == question), "{asked:?}");
+        game.send(&[C::DialogAnswer { question, answer }]).unwrap();
+    }
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(matches!(asked, S::DialogQuestion { question: q, .. } if q == last), "{asked:?}");
+    game.send(&[C::DialogEnd]).unwrap();
+    game.send(&[C::QuestList]).unwrap();
+    game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap();
+    game.seen.clone()
+}
+
+/// Quest 44 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `saidas.txt`): NPC 470 on 7606 starts it by the
+/// real answer 1898 (`M44`, question 2265); 482 on 7511 takes 3 of item 312 and marks the talk (objectives 302 and 303,
+/// 2000 XP); 470 takes item 6859 (objective 262, 1750 XP) and a later talk to 470 meets the generic objective 263 (3000 XP
+/// and 150 kamas), which ends the quest. Stand-ins: objective 263 (type 0, bring back eleven locks of hair) is met by
+/// opening the dialog with 470 once the step is open (spec 41 section 26); the items 312 and 6859 are in the bag (the
+/// pack drops 312 only far from Astrub and 6859 from no monster). The grids are synthetic.
+#[test]
+fn character_plays_quest_44_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [Q44_TO_470, Q44_470_482, Q44_482_470];
+    let Some((mut game, id, grid, dir)) = script_session("quest44", &legs, &["470", "482"], "", &[(312, 3), (6859, 1)])
+    else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, Q44_TO_470, 262);
+    game.seen.clear();
+    start_by_answers(&mut game, &[(2265, 1898)]);
+    let text = quest_steps_text(&mut game, 44);
+    assert!(text.starts_with("44;0;0|133|302,0;303,0|"), "44 starts on step 133: {text}");
+
+    cell = walk_route(&mut game, &grid, id, Q44_470_482, cell);
+    let seen = quest_listen(&mut game, 2163);
+    assert_notices(&seen, &[("022", "3~312"), ("055", "44"), ("08", "2000")]);
+    let text = quest_steps_text(&mut game, 44);
+    assert!(text.starts_with("44;0;0|145|262,0|"), "the step moves on at once: {text}");
+
+    cell = walk_route(&mut game, &grid, id, Q44_482_470, cell);
+    let seen = quest_listen(&mut game, 2265);
+    assert_notices(&seen, &[("022", "1~6859"), ("055", "44"), ("08", "1750")]);
+    assert!(!seen.contains(&notice("056", "44")), "{seen:?}");
+    let text = quest_steps_text(&mut game, 44);
+    assert!(text.starts_with("44;0;0|134|263,0|"), "the generic objective is open: {text}");
+    let _ = cell;
+
+    let seen = quest_listen(&mut game, 2265);
+    assert_notices(&seen, &[("055", "44"), ("056", "44"), ("08", "3000"), ("045", "150")]);
+    assert!(text_finished(&mut game, 44), "44 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 8 over real sockets: the first talk to NPC 472 on 7581 (7 + 2 real map changes from the zaap map of Astrub)
+/// starts it and marks the talk 72; the real answer 1973 of its question 2115 meets the generic objective 48 (600 XP).
+/// 486 on 7516 marks the talk 73 and, from an answer written here, starts the forced fight against one 458, whose drop
+/// 6816 (100 %) meets 74; the second talk takes 6816 and 6815 (75 and 118) and the real answer 1953 of 2347 meets the
+/// generic objective 204 (1200 XP). 481 on 7442 marks 76 and the last talk to 472 marks 176 and 285 (1200 XP), which ends
+/// the quest. Stand-ins: no dialog action starts quest 8 (the rule written here does, on the first talk to 472), objective
+/// 48 is the answer 1973 and 204 the answer 1953 (spec 41 section 26), the monster 458 is in no group so a rule fights
+/// it, and the item 6815, which nothing drops, is in the bag. The grids are synthetic.
+#[test]
+fn character_plays_quest_8_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [Q8_TO_472, Q8_472_486, Q8_486_481, Q8_481_472];
+    let scripts = "472|avail:8|0|quest:8;ask:2115:1973,1832\n\
+                   486|todo:8:74|0|ask:2030:9801\n486|todo:8:74|9801|fight:458:1\n\
+                   486|has:8:74|0|bring:8;ask:2347:1953;else;ask:2030\n";
+    let Some((mut game, id, grid, dir)) =
+        script_session_with("quest8", &legs, &["472", "486", "481"], ("", ""), scripts, &[(6815, 1)], Some((80, &[])))
+    else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, Q8_TO_472, 262);
+    let seen = talk_and_leave(&mut game, &[(2115, 1973)], 1181);
+    assert_notices(&seen, &[("054", "8"), ("055", "8"), ("08", "600")]);
+    let text = quest_steps_text(&mut game, 8);
+    assert!(text.starts_with("8;0;0|25|73,0;74,0;75,0;118,0;204,0|"), "step 21 is paid and step 25 is open: {text}");
+
+    let _ = walk_route(&mut game, &grid, id, Q8_472_486, cell);
+    let notices = forced_fight(&mut game, id, &dir, 7516, 2030, 9801);
+    assert!(notices.contains(&notice("055", "8")), "{notices:?}");
+    cell = read_content(&mut game, id).expect("my cell");
+    let text = quest_steps_text(&mut game, 8);
+    assert!(text.starts_with("8;0;0|25|73,1;74,1;75,0;118,0;204,0|"), "the talk and the win are marked: {text}");
+
+    let seen = talk_and_leave(&mut game, &[(2347, 1953)], 2348);
+    assert_notices(&seen, &[("022", "1~6816"), ("022", "1~6815"), ("055", "8"), ("08", "1200")]);
+    let text = quest_steps_text(&mut game, 8);
+    assert!(text.starts_with("8;0;0|41|76,0;176,0;285,0|"), "step 41 is open: {text}");
+
+    cell = walk_route(&mut game, &grid, id, Q8_486_481, cell);
+    let seen = quest_listen(&mut game, 2111);
+    assert_notices(&seen, &[("055", "8")]);
+    assert!(!paid(&seen), "{seen:?}");
+    let _ = walk_route(&mut game, &grid, id, Q8_481_472, cell);
+    let seen = quest_listen(&mut game, 2115);
+    assert_notices(&seen, &[("055", "8"), ("056", "8"), ("08", "1200")]);
+    assert!(text_finished(&mut game, 8), "8 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 25 over real sockets: the first talk to NPC 480 on 7381 starts it and marks the talk 134, and an answer written
+/// here fights one 472 (135); the real answer 176 of the girl 483 on 7378 meets the generic objective 155 (600 XP, 50
+/// kamas). Step 75 asks talks to 483, 484 (7377), 471 (7416), 503 (7394) and 480 again, the items 6853 (503), 384 and 88
+/// (483), and pays 1200 XP and the item 6783, which 486 on 7516 takes with the last talk to 483 (step 78, 1200 XP) to end
+/// the quest. Stand-ins: no dialog action starts quest 25 (the rule written here does), the monster 472 is in no group
+/// so a rule fights it, objective 155 is the answer 176 (spec 41 section 26), and the items 6853, 384 and 88 are in
+/// the bag. The grids are synthetic.
+#[test]
+fn character_plays_quest_25_to_the_end_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [Q25_TO_480, Q25_480_483, Q25_483_484, Q25_484_471, Q25_471_503, Q25_503_480, Q25_480_486, Q25_486_483];
+    let scripts = "480|avail:25|0|quest:25;ask:2080:9301\n480|todo:25:135|0|ask:2080:9301\n\
+                   480|todo:25:135|9301|fight:472:1\n";
+    let Some((mut game, id, grid, dir)) = script_session_with(
+        "quest25",
+        &legs,
+        &["480", "483", "484", "471", "503", "486"],
+        ("", ""),
+        scripts,
+        &[(6853, 1), (384, 1), (88, 1)],
+        Some((80, &[])),
+    ) else {
+        return;
+    };
+    let _ = walk_route(&mut game, &grid, id, Q25_TO_480, 262);
+    let seen = quest_listen(&mut game, 2080);
+    assert_notices(&seen, &[("054", "25"), ("055", "25")]);
+    let notices = forced_fight(&mut game, id, &dir, 7381, 2080, 9301);
+    assert!(notices.contains(&notice("055", "25")), "{notices:?}");
+    let mut cell = read_content(&mut game, id).expect("my cell");
+    let text = quest_steps_text(&mut game, 25);
+    assert!(text.starts_with("25;0;0|73|134,1;135,1;155,0|"), "{text}");
+
+    cell = walk_route(&mut game, &grid, id, Q25_480_483, cell);
+    game.seen.clear();
+    talk(&mut game, 2083, 176);
+    assert_notices(&game.seen, &[("055", "25"), ("08", "600"), ("045", "50")]);
+    let text = quest_steps_text(&mut game, 25);
+    assert!(text.starts_with("25;0;0|75|136,0;140,0;141,0;142,0;168,0;182,0;246,0;249,0;250,0;281,0|"), "{text}");
+    let seen = quest_listen(&mut game, 2083);
+    assert_notices(&seen, &[("022", "1~384"), ("022", "1~88"), ("055", "25")]);
+
+    cell = walk_route(&mut game, &grid, id, Q25_483_484, cell);
+    assert_notices(&quest_listen(&mut game, 2210), &[("055", "25")]);
+    cell = walk_route(&mut game, &grid, id, Q25_484_471, cell);
+    assert_notices(&quest_listen(&mut game, 1874), &[("055", "25")]);
+    cell = walk_route(&mut game, &grid, id, Q25_471_503, cell);
+    let seen = quest_listen(&mut game, 2190);
+    assert_notices(&seen, &[("022", "1~6853"), ("055", "25")]);
+    assert!(!paid(&seen), "{seen:?}");
+    cell = walk_route(&mut game, &grid, id, Q25_503_480, cell);
+    let seen = quest_listen(&mut game, 2080);
+    assert_notices(&seen, &[("055", "25"), ("08", "1200"), ("021", "1~6783")]);
+    let text = quest_steps_text(&mut game, 25);
+    assert!(text.starts_with("25;0;0|78|143,0;144,0|"), "step 78 is open: {text}");
+
+    cell = walk_route(&mut game, &grid, id, Q25_480_486, cell);
+    let seen = quest_listen(&mut game, 2030);
+    assert_notices(&seen, &[("022", "1~6783"), ("055", "25")]);
+    assert!(!paid(&seen), "{seen:?}");
+    let _ = walk_route(&mut game, &grid, id, Q25_486_483, cell);
+    let seen = quest_listen(&mut game, 2083);
+    assert_notices(&seen, &[("055", "25"), ("056", "25"), ("08", "1200")]);
+    assert!(text_finished(&mut game, 25), "25 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The discover-area objective 284 of quest 3 (step 5) over real sockets: the area is the one the language file gives
+/// the map through its sub-area (area 3, the prison of Madrestam). NPC 449 on 7396 starts the quest with rules written
+/// here, which stand for the steps before it (the pack's objectives 2, 32, 177, 3, 287, 178, 286 and 179 are met by the
+/// talks, the delivery of item 306 and `obj` steps); step 5 then asks the talk 26, the area 284 and the delivery 288,
+/// and the walk over 24 real map changes to the prison marks only the area, on arriving at 1048 (the maps before it, in
+/// the sub-areas of the port, do not). Stand-ins: the earlier steps are played by the rules written here and the quest
+/// is not played past step 5 (the objectives 148 and 315 of step 32 stay out of reach, spec 41 section 26).
+#[test]
+fn character_discovers_the_area_of_quest_3_over_sockets() {
+    let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+    let legs = [Q3_TO_449, Q3_449_PRISON];
+    let scripts = "449|avail:3|0|quest:3;obj:3:2;obj:3:32;ask:1841\n449|step:3:3|0|bring:3;ask:1841\n\
+                   449|step:3:4|0|obj:3:287;obj:3:178;obj:3:286;ask:1841\n";
+    let Some((mut game, id, grid, dir)) =
+        script_session_full("quest3", &legs, &["449"], ("", ""), scripts, &[(306, 1)], None, true)
+    else {
+        return;
+    };
+    let mut cell = walk_route(&mut game, &grid, id, Q3_TO_449, 262);
+    for _ in 0..3 {
+        let seen = quest_listen(&mut game, 1841);
+        assert_notices(&seen, &[("055", "3")]);
+    }
+    let text = quest_steps_text(&mut game, 3);
+    assert!(text.starts_with("3;0;0|5|26,0;284,0;288,0|"), "step 5 is open: {text}");
+
+    cell = walk_route(&mut game, &grid, id, &Q3_449_PRISON[..22], cell);
+    let text = quest_steps_text(&mut game, 3);
+    assert!(text.starts_with("3;0;0|5|26,0;284,0;288,0|"), "the area is not met before the prison: {text}");
+    let _ = walk_route(&mut game, &grid, id, &Q3_449_PRISON[22..23], cell);
+    assert_notices(&game.seen, &[("055", "3")]);
+    let text = quest_steps_text(&mut game, 3);
+    assert!(text.starts_with("3;0;0|5|26,0;284,1;288,0|"), "the area is met: {text}");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -52,6 +52,13 @@ pub enum ObjectiveKind {
     /// Arrive on any map at these world coordinates (the pack names no map id), in the super-area the character
     /// comes from when both are known (spec 46 §28). Needs the map positions of [`QuestBooks::set_positions`].
     DiscoverAt { x: i32, y: i32 },
+    /// Arrive on any map of this area (type 5): the area of the map is the one of its sub-area in the language file
+    /// (spec 41 §26). Needs the areas of [`QuestBooks::set_areas`].
+    DiscoverArea(u32),
+    /// Type 0, a generic objective met by opening the dialog with the NPC of this model (spec 41 §26 stand-in table).
+    OnOpen(u32),
+    /// Type 0, a generic objective met by choosing this dialog answer (spec 41 §26 stand-in table).
+    OnAnswer(u32),
 }
 
 /// One deliver-item objective the current step still asks of an NPC.
@@ -187,9 +194,16 @@ pub struct QuestBooks {
     progress: Mutex<HashMap<CharacterId, BTreeMap<u32, QuestProgress>>>,
     /// Map id -> (x, y, super-area; 0 when unknown), for the `DiscoverAt` objectives.
     positions: BTreeMap<u32, (i32, i32, u32)>,
+    /// Map id -> area, for the `DiscoverArea` objectives.
+    areas: BTreeMap<u32, u32>,
 }
 
 impl QuestBooks {
+    /// Gives the area of every map so a `DiscoverArea` objective can be met.
+    pub fn set_areas(&mut self, areas: BTreeMap<u32, u32>) {
+        self.areas = areas;
+    }
+
     /// Gives the world position of every map (x, y, super-area) so a `DiscoverAt` objective can be met.
     pub fn set_positions(&mut self, positions: BTreeMap<u32, (i32, i32, u32)>) {
         self.positions = positions;
@@ -309,7 +323,8 @@ impl QuestBooks {
             };
             let mut gained = false;
             for objective in &step.objectives {
-                if objective.kind == ObjectiveKind::Talk(npc) && prog.done.insert(objective.id) {
+                let met = matches!(objective.kind, ObjectiveKind::Talk(m) | ObjectiveKind::OnOpen(m) if m == npc);
+                if met && prog.done.insert(objective.id) {
                     gained = true;
                 }
             }
@@ -443,6 +458,7 @@ impl QuestBooks {
                 let met = match objective.kind {
                     ObjectiveKind::Discover(m) => m == map,
                     ObjectiveKind::DiscoverAny(maps) => maps.contains(&map),
+                    ObjectiveKind::DiscoverArea(area) => self.areas.get(&map) == Some(&area),
                     ObjectiveKind::DiscoverAt { x, y } => match self.positions.get(&map) {
                         Some(&(mx, my, sa)) => {
                             let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
@@ -453,6 +469,36 @@ impl QuestBooks {
                     _ => false,
                 };
                 if met && prog.done.insert(objective.id) {
+                    gained = true;
+                }
+            }
+            if gained {
+                let (reward, finished) = reward_of(step, prog);
+                marked.push(QuestGain { quest: *quest_id, reward, finished });
+            }
+        }
+        marked
+    }
+
+    /// Marks every current-step generic objective that asks for the dialog answer `answer` as done (spec 41 §26
+    /// stand-in table). Same gains as [`Self::talk`]: a finished quest, an objective already done, another kind or
+    /// another step stays as it was.
+    pub fn answer(&self, character: CharacterId, answer: u32) -> Vec<QuestGain> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get_mut(&character) else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for (quest_id, prog) in book.iter_mut() {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            let mut gained = false;
+            for objective in &step.objectives {
+                if objective.kind == ObjectiveKind::OnAnswer(answer) && prog.done.insert(objective.id) {
                     gained = true;
                 }
             }
@@ -1262,6 +1308,33 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
     }
 }
 
+/// Stand-in for a generic objective (type 0, `later:0` in the pack): the pack gives it only a free text, so what meets it
+/// is a rule per objective (spec 41 §26): opening the dialog with an NPC or choosing one answer. An objective not listed
+/// stays [`ObjectiveKind::Later`].
+fn generic_stand_in(objective: u32) -> Option<ObjectiveKind> {
+    match objective {
+        // quest 8, step 21 (learn about the life of the master): the answer that asks the butcher 472 about his trade
+        48 => Some(ObjectiveKind::OnAnswer(1973)),
+        // quest 8, step 25 (accept the mission): the answer that asks 486 to become an alchemist
+        204 => Some(ObjectiveKind::OnAnswer(1953)),
+        // quest 25, step 73 (accept to guard Ticra): the only answer of the girl 483, who asks to play with her
+        155 => Some(ObjectiveKind::OnAnswer(176)),
+        // quest 44, step 134 (bring back eleven locks of hair): talking again to the hairdresser 470
+        263 => Some(ObjectiveKind::OnOpen(470)),
+        _ => None,
+    }
+}
+
+/// Stand-in for a discover-area objective (type 5, `later:5` in the pack, which keeps no area): the area is in the
+/// text of the objective in the client language (spec 41 §26).
+fn area_stand_in(objective: u32) -> Option<ObjectiveKind> {
+    match objective {
+        // quest 3, step 5: the area 3 of the language file, whose only sub-area is the prison of Madrestam
+        284 => Some(ObjectiveKind::DiscoverArea(3)),
+        _ => None,
+    }
+}
+
 /// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
 /// <kamas>:<model/quantity,...>:<question>` adds a step to it and `O<objective>:<kind>:...` adds an objective to the
 /// last step. Steps keep the order of the file and neighbour each other. A kind this server does not meet yet
@@ -1348,6 +1421,8 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                         x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
                         y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
                     },
+                    ("later", ["0"]) => generic_stand_in(objective).unwrap_or(ObjectiveKind::Later),
+                    ("later", ["5"]) => area_stand_in(objective).unwrap_or(ObjectiveKind::Later),
                     ("later", [_type]) => ObjectiveKind::Later,
                     _ => return Err(at("unknown objective kind or wrong field count")),
                 };
@@ -1369,6 +1444,18 @@ pub fn load_positions(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, (i
     let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let maps = retro_data::typed_lang::Maps::read(&lang);
     Ok(maps.maps.values().map(|m| (m.id, (m.x, m.y, maps.superarea_of(m.id).unwrap_or(0)))).collect())
+}
+
+/// Reads the area of every map of the language file `maps` at `path`, through its sub-area. No path or no file means
+/// none.
+pub fn load_areas(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, u32>, String> {
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(BTreeMap::new());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let maps = retro_data::typed_lang::Maps::read(&lang);
+    Ok(maps.maps.values().filter_map(|m| maps.subareas.get(&m.subarea).map(|sub| (m.id, sub.area))).collect())
 }
 
 /// Reads the file of `path`. No path or no file means no quests.
@@ -1636,6 +1723,59 @@ mod tests {
         books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
         assert!(books.discover(who, 1003).is_empty(), "a finished quest stays as it was");
         assert!(books.saved(who)[0].done.is_empty());
+    }
+
+    #[test]
+    fn a_generic_objective_is_met_by_its_answer_or_its_opening_and_an_area_by_any_of_its_maps() {
+        let mut books = QuestBooks::default();
+        let mut quest = sample();
+        quest.steps[0].objectives[0].kind = ObjectiveKind::OnAnswer(1973);
+        quest.steps[0].objectives[1].kind = ObjectiveKind::OnOpen(470);
+        quest.steps[1].objectives[0].kind = ObjectiveKind::DiscoverArea(3);
+        books.table_mut().insert(quest).expect("quest");
+        books.set_areas(BTreeMap::from([(999, 3), (1000, 3), (7411, 18)]));
+        let who = CharacterId(1);
+        assert!(books.answer(who, 1973).is_empty(), "no quest yet");
+        books.begin(who, 1);
+
+        assert!(books.answer(who, 1832).is_empty(), "another answer");
+        assert!(books.discover(who, 999).is_empty(), "an area is not met on the first step");
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
+        assert_eq!(books.answer(who, 1973), vec![open(1)]);
+        assert!(books.answer(who, 1973).is_empty(), "already done");
+        assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
+        assert!(books.talk(who, 471).is_empty(), "another NPC");
+        let gains = books.talk(who, 470);
+        assert_eq!(gains.len(), 1);
+        assert!(gains[0].reward.is_some() && !gains[0].finished, "the opening ends the step: {gains:?}");
+        books.advance(who, 1);
+
+        assert!(books.discover(who, 7411).is_empty(), "another area");
+        assert!(books.discover(who, 5).is_empty(), "a map of no area");
+        assert!(books.answer(who, 1973).is_empty(), "an answer is not an area");
+        let gains = books.discover(who, 1000);
+        assert_eq!(gains.len(), 1, "any map of the area meets it: {gains:?}");
+        assert!(gains[0].finished);
+    }
+
+    #[test]
+    fn a_generic_and_an_area_objective_read_the_stand_in_tables() {
+        let quests = parse_table(
+            "Q8:0:\nS21:0:0::\nO48:later:0\nO32:later:0\nO284:later:5\nO999:later:5\nO204:later:0\nO263:later:0\n",
+        )
+        .expect("file");
+        let kinds: Vec<_> = quests[0].steps[0].objectives.iter().map(|o| o.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ObjectiveKind::OnAnswer(1973),
+                ObjectiveKind::Later,
+                ObjectiveKind::DiscoverArea(3),
+                ObjectiveKind::Later,
+                ObjectiveKind::OnAnswer(1953),
+                ObjectiveKind::OnOpen(470),
+            ]
+        );
     }
 
     /// One step, no neighbour, so completing it finishes the quest.

@@ -176,6 +176,8 @@ fn main() {
     }
     game.quest_books
         .set_positions(game_server::quests::load_positions(args.map_positions.as_deref()).unwrap_or_else(|m| fail(m)));
+    game.quest_books
+        .set_areas(game_server::quests::load_areas(args.map_positions.as_deref()).unwrap_or_else(|m| fail(m)));
     if !args.gives.is_empty() {
         persist::save_shared(&game).unwrap_or_else(|m| fail(m));
     }
