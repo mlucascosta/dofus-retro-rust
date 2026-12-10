@@ -162,7 +162,12 @@ impl Session {
                 gains.extend(world.quest_books.talk(id, model));
                 messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
             }
+            // the reference moves a step on as soon as its last objective is done, whoever the NPC is
+            let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
             messages.extend(super::quests::quest_notices(world, id, gains));
+            for quest in moved {
+                world.quest_books.advance(id, quest);
+            }
         }
         Reply { messages, close: false }
     }
@@ -176,7 +181,13 @@ impl Session {
         // The rule is chosen before the talk objective is marked, so `todo` still sees it open on the first visit.
         messages.extend(self.script_run(npc, 0, world).messages);
         let gains = world.quest_books.talk(id, npc);
+        // the reference moves a step to the next one as soon as its last objective is done, paid or not, so a talk that
+        // ends a step does not wait for a second one
+        let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
         messages.extend(super::quests::quest_notices(world, id, gains));
+        for quest in moved {
+            world.quest_books.advance(id, quest);
+        }
         Some(Reply { messages, close: false })
     }
 

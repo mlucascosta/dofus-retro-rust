@@ -643,7 +643,7 @@ mod tests {
                 ServerMessage::Info { code: "055".into(), params: Some("1".into()) },
             ]
         );
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1||11", "the step does not advance yet");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,0|10||500", "the step advances at once");
         assert!(realm.handle(&mut bow, "DV").messages.is_empty());
 
         realm.handle(&mut bow, "DC-2");
@@ -3275,11 +3275,11 @@ mod tests {
         );
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 0, "the bag is emptied");
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+173;0;;0;0", "a step with a neighbour stays open");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|332|1731,1||346|3567");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|346|1732,0|332|", "the step advances at once");
         let hero = realm.characters.named("Bow").expect("Bow");
         assert_eq!((hero.xp, hero.level, hero.kamas), (Some(120), 2, 150));
 
-        // the other answer moves the finished step to the next one (discover 10307)
+        // the other answer finds the step already moved on (discover 10307)
         assert_eq!(realm.handle(&mut bow, "DR3567|9102").messages, vec![ServerMessage::DialogEnded]);
         assert_eq!(wrote(&realm.handle(&mut bow, "QS173")), "QS173;0;0|346|1732,0|332|");
 
@@ -3580,11 +3580,8 @@ mod tests {
             ]
         );
         assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,1||342|3646");
-        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
-        let who_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
         assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|342|744,0|343||3659");
+        // the last objective of the step moves it on at once, so the delivery step is already open
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag takes it, completes the step, finishes the quest and pays 50 XP + 75 kamas
@@ -3703,11 +3700,8 @@ mod tests {
             ]
         );
         assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
-        assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|343|745,1||342|3646");
-        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
-        let who_id = realm.characters.named("Bow").expect("Bow").id;
-        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
         assert_eq!(wrote(&realm.handle(&mut bow, "QS181")), "QS181;0;0|342|744,0|343||3659");
+        // the last objective of the step moves it on at once, so the delivery step is already open
         realm.handle(&mut bow, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 through real play and pays 50 XP + 75 kamas
@@ -5803,11 +5797,8 @@ mod tests {
             ]
         );
         assert!(talked.contains(&ServerMessage::Info { code: "08".into(), params: Some("50".into()) }), "{talked:?}");
-        assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|343|745,1||342|3646");
-        // the dialog answer that moves a done step on (`A`) is what brings the delivery step
-        let who_id = realm.characters.named("Eden").expect("Eden").id;
-        assert_eq!(realm.quest_books.advance(who_id, 181), Some(342));
         assert_eq!(wrote(&realm.handle(&mut eden, "QS181")), "QS181;0;0|342|744,0|343||3659");
+        // the last objective of the step moves it on at once, so the delivery step is already open
         realm.handle(&mut eden, "DV");
 
         // talking to 858 with the recipe in the bag finishes 181 and pays 50 XP + 75 kamas
