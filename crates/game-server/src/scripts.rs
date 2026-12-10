@@ -56,8 +56,8 @@ pub enum Step {
     Give { model: u32, count: u32 },
     /// Points the compass of the client at the map at these world coordinates.
     Compass { x: i32, y: i32 },
-    /// Ends the dialog and starts a fight against one monster of this grade; the run stops here.
-    Fight { monster: u32, grade: u8 },
+    /// Ends the dialog and starts a fight against these monsters (model, grade), one foe each; the run stops here.
+    Fight { monsters: Vec<(u32, u8)> },
 }
 
 /// One rule: `steps` run first; a failed `Bring` jumps to `otherwise`.
@@ -188,8 +188,12 @@ fn parse_steps(text: &str) -> Result<Rule, String> {
                 x: x.parse().map_err(|_| format!("{x} is not a number"))?,
                 y: y.parse().map_err(|_| format!("{y} is not a number"))?,
             },
-            ["fight", m, g] => {
-                Step::Fight { monster: number(m)?, grade: g.parse().map_err(|_| format!("{g} is not a grade"))? }
+            ["fight", rest @ ..] if !rest.is_empty() => {
+                let pair = |text: &str| match text.split_once(':') {
+                    Some((m, g)) => Ok((number(m)?, g.parse::<u8>().map_err(|_| format!("{g} is not a grade"))?)),
+                    None => Err(format!("fight needs model:grade, got {text}")),
+                };
+                Step::Fight { monsters: rest.join(":").split(',').map(pair).collect::<Result<Vec<_>, _>>()? }
             }
             ["ask", q, list, "name"] => Step::AskNamed {
                 question: number(q)?,
@@ -236,6 +240,13 @@ mod tests {
             .pick(870, 3259, |s| matches!(s, State::Any | State::Done(185)))
             .is_some_and(|r| r.steps == vec![Step::End]));
         assert!(scripts.pick(870, 5, |_| false).is_none());
+    }
+
+    #[test]
+    fn a_fight_step_reads_a_list_of_monsters_with_grades() {
+        let scripts = Scripts::parse("524|avail:43|1878|quest:43;fight:469:2,469:3,469:4\n").unwrap();
+        let rule = scripts.pick(524, 1878, |_| true).unwrap();
+        assert_eq!(rule.steps[1], Step::Fight { monsters: vec![(469, 2), (469, 3), (469, 4)] });
     }
 
     #[test]
@@ -296,7 +307,7 @@ mod tests {
                 Step::Ask { question: 3653, answers: vec![] }
             ]
         );
-        assert_eq!(scripts.pick(9, 3224, |_| true).unwrap().steps, vec![Step::Fight { monster: 1002, grade: 2 }]);
+        assert_eq!(scripts.pick(9, 3224, |_| true).unwrap().steps, vec![Step::Fight { monsters: vec![(1002, 2)] }]);
         let named = scripts.pick(9, 0, |s| matches!(s, State::Any | State::Holds(8528))).unwrap();
         assert_eq!(named.steps, vec![Step::AskNamed { question: 3766, answers: vec![3397, 7659] }]);
         assert_eq!(
@@ -323,6 +334,7 @@ mod tests {
             "1|-|-|give:1",
             "1|-|-|compass:1:x",
             "1|-|-|fight:1:300",
+            "1|-|-|fight:1:2,3",
         ] {
             let error = Scripts::parse(&format!("# c\n{bad}\n")).unwrap_err();
             assert!(error.starts_with("scripts line 2:"), "{bad}: {error}");

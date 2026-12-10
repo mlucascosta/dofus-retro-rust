@@ -48,6 +48,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// Cells a team may be placed on, besides the one it starts from (our rule).
 const PLACES_PER_TEAM: usize = 7;
 
+/// Cells the group of monsters may be placed on: a group of eight (the fixed group of a map, spec 41 section 26) fights
+/// whole.
+const PLACES_PER_GROUP: usize = 8;
+
 /// Placement time shown to the client, in milliseconds (our value).
 pub const PLACEMENT_MS: i64 = 45_000;
 
@@ -582,7 +586,7 @@ impl Fight {
         let others: Vec<i32> = candidates.iter().copied().filter(|&c| c != cell).collect();
         team0.extend(nearest(grid, cell, &others, PLACES_PER_TEAM - 1));
         let left: Vec<i32> = candidates.iter().copied().filter(|c| !team0.contains(c)).collect();
-        let team1 = nearest(grid, group_cell, &left, PLACES_PER_TEAM);
+        let team1 = nearest(grid, group_cell, &left, PLACES_PER_GROUP);
         if team1.is_empty() {
             return None;
         }

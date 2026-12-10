@@ -47,6 +47,8 @@ pub enum ObjectiveKind {
     Defeat { model: u32, count: u32 },
     /// Arrive on this map by a map change. Creating the game there does not meet it.
     Discover(u32),
+    /// Arrive on any of these maps (a sub-area the pack names by text only, spec 41 §26 stand-in table).
+    DiscoverAny(&'static [u32]),
     /// Arrive on any map at these world coordinates (the pack names no map id), in the super-area the character
     /// comes from when both are known (spec 46 §28). Needs the map positions of [`QuestBooks::set_positions`].
     DiscoverAt { x: i32, y: i32 },
@@ -440,6 +442,7 @@ impl QuestBooks {
             for objective in &step.objectives {
                 let met = match objective.kind {
                     ObjectiveKind::Discover(m) => m == map,
+                    ObjectiveKind::DiscoverAny(maps) => maps.contains(&map),
                     ObjectiveKind::DiscoverAt { x, y } => match self.positions.get(&map) {
                         Some(&(mx, my, sa)) => {
                             let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
@@ -1196,6 +1199,69 @@ pub fn astrub() -> Vec<Quest> {
     ]
 }
 
+/// Maps of sub-area 98 (the fields of Astrub), which objectives 178, 286 and 287 ask to discover by name only.
+const ASTRUB_FIELDS: [u32; 27] = [
+    7402, 7403, 7404, 7405, 7406, 7418, 7419, 7420, 7421, 7422, 7434, 7435, 7436, 7437, 7438, 7450, 7451, 7452, 7453,
+    7454, 7455, 7468, 7469, 7471, 7485, 7613, 11996,
+];
+
+/// The maps of the castle of Amakna (sub-area 180) that have a real exit.
+const AMAKNA_CASTLE: [u32; 82] = [
+    220, 221, 222, 226, 9449, 9450, 9451, 9453, 9454, 9455, 9456, 9457, 9458, 9459, 9460, 9461, 9462, 9463, 9464, 9465,
+    9466, 9607, 9616, 9617, 9666, 9667, 9668, 9669, 9670, 9671, 9672, 9673, 9674, 9675, 9676, 9677, 9678, 9679, 9680,
+    9681, 9682, 9683, 9684, 9685, 9686, 9687, 9688, 9689, 9690, 9691, 9692, 9693, 9694, 9695, 9696, 9697, 9698, 9699,
+    9700, 9701, 9702, 9703, 9704, 9705, 9706, 9707, 9708, 9709, 9710, 9711, 9712, 9713, 9714, 9715, 9862, 10222, 10251,
+    10252, 10253, 10254, 10255, 10353,
+];
+
+/// The maps of the basement of that castle (sub-area 181) that have a real exit.
+const AMAKNA_CASTLE_BASEMENT: [u32; 25] = [
+    9620, 9621, 9622, 9623, 9624, 9625, 9626, 9627, 9628, 9629, 9630, 9631, 9632, 9633, 9634, 9636, 9637, 9638, 9639,
+    9640, 9641, 9642, 9643, 9644, 9665,
+];
+
+/// The maps of the prison of Madrestam (sub-area 34) that have a real exit.
+const MADRESTAM_PRISON: [u32; 6] = [999, 1000, 1001, 1002, 1003, 1048];
+
+/// The maps of the port of Madrestam (sub-area 1) that have a real exit.
+const MADRESTAM_PORT: [u32; 64] = [
+    164, 165, 166, 167, 174, 176, 183, 184, 185, 186, 196, 761, 763, 765, 902, 908, 912, 913, 914, 926, 930, 1040,
+    1041, 1042, 1561, 1562, 1583, 1584, 1586, 1589, 1590, 1591, 1594, 1595, 1596, 1599, 1600, 1602, 1603, 1606, 1607,
+    1608, 1610, 1611, 1613, 1614, 1616, 1619, 1620, 1624, 1627, 1631, 1632, 1633, 1797, 1843, 2015, 2016, 6143, 6146,
+    9467, 9468, 9662, 9663,
+];
+
+/// The maps of the temple of Xelor (sub-area 17) that have a real exit.
+const XELOR_TEMPLE: [u32; 7] = [50, 516, 741, 1469, 1517, 1533, 1535];
+
+/// The maps of the mines of Astrub (sub-area 96) that have a real exit.
+const ASTRUB_MINES: [u32; 11] = [7470, 7486, 7487, 7556, 7599, 7600, 7603, 7604, 7605, 8538, 8572];
+
+/// Stand-in for a `discover` objective the pack gives no coordinates (spec 41 §26): the map or maps of the place its
+/// text names in the client language, found by the NPC's map or the sub-area name. An objective not listed stays
+/// [`ObjectiveKind::Later`].
+fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
+    match objective {
+        // the fields of Astrub: every map of sub-area 98
+        178 | 286 | 287 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_FIELDS)),
+        // the bandit camp: the only map (7386) of sub-area 174
+        192 => Some(ObjectiveKind::Discover(7386)),
+        // the house of the baby Kry: the map of NPC 451, who ends the quest
+        198 => Some(ObjectiveKind::Discover(7424)),
+        // the tour of quest 131: the castle holds the tower and the militia house, its basement the prison, the port of
+        // Madrestam the fountain and the prison of Madrestam its own sub-area
+        460 | 462 => Some(ObjectiveKind::DiscoverAny(&AMAKNA_CASTLE)),
+        463 => Some(ObjectiveKind::DiscoverAny(&AMAKNA_CASTLE_BASEMENT)),
+        465 => Some(ObjectiveKind::DiscoverAny(&MADRESTAM_PRISON)),
+        466 => Some(ObjectiveKind::DiscoverAny(&MADRESTAM_PORT)),
+        // the statue of Xelor of quest 128: the maps of the temple of Xelor
+        454 => Some(ObjectiveKind::DiscoverAny(&XELOR_TEMPLE)),
+        // the bottom of the mine of quest 27: the maps of the mines of Astrub
+        159 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_MINES)),
+        _ => None,
+    }
+}
+
 /// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
 /// <kamas>:<model/quantity,...>:<question>` adds a step to it and `O<objective>:<kind>:...` adds an objective to the
 /// last step. Steps keep the order of the file and neighbour each other. A kind this server does not meet yet
@@ -1266,6 +1332,7 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                 let [id, what, args @ ..] = fields.as_slice() else {
                     return Err(at("an objective has an id and a kind"));
                 };
+                let objective = num(id, "objective")?;
                 let kind = match (*what, args) {
                     ("talk", [npc]) => ObjectiveKind::Talk(num(npc, "npc")?),
                     ("bring", [npc, model, count]) => ObjectiveKind::Bring {
@@ -1276,7 +1343,7 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                     ("defeat", [model, count]) => {
                         ObjectiveKind::Defeat { model: num(model, "monster")?, count: num(count, "count")? }
                     }
-                    ("discover", []) => ObjectiveKind::Later,
+                    ("discover", []) => discover_stand_in(objective).unwrap_or(ObjectiveKind::Later),
                     ("discover", [x, y]) => ObjectiveKind::DiscoverAt {
                         x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
                         y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
@@ -1284,7 +1351,7 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                     ("later", [_type]) => ObjectiveKind::Later,
                     _ => return Err(at("unknown objective kind or wrong field count")),
                 };
-                step.objectives.push(Objective { id: num(id, "objective")?, kind });
+                step.objectives.push(Objective { id: objective, kind });
             }
             _ => return Err(at("a line starts with Q, S or O")),
         }
@@ -2011,6 +2078,20 @@ mod tests {
         assert_eq!((step.id, step.question), (373, Some(3854)));
         assert_eq!(step.reward, Reward { xp: 10, kamas: 0, items: vec![] });
         assert_eq!(step.objectives, vec![Objective { id: 811, kind: ObjectiveKind::Later }]);
+    }
+
+    #[test]
+    fn a_discover_with_no_coordinates_reads_the_stand_in_table() {
+        let quests = parse_table("Q3:0:\nS4:0:0::\nO287:discover\nO192:discover\nO3503:discover\n").expect("file");
+        let kinds: Vec<_> = quests[0].steps[0].objectives.iter().map(|o| o.kind).collect();
+        assert!(matches!(kinds[0], ObjectiveKind::DiscoverAny(maps) if maps.contains(&7402) && maps.len() == 27));
+        assert_eq!(kinds[1], ObjectiveKind::Discover(7386));
+        assert_eq!(kinds[2], ObjectiveKind::Later, "an objective with no stand-in stays later");
+        let more = parse_table("Q4:0:\nS5:0:0::\nO454:discover\nO465:discover\nO159:discover\n").expect("file");
+        let kinds: Vec<_> = more[0].steps[0].objectives.iter().map(|o| o.kind).collect();
+        assert!(matches!(kinds[0], ObjectiveKind::DiscoverAny(maps) if maps.contains(&741)));
+        assert!(matches!(kinds[1], ObjectiveKind::DiscoverAny(maps) if maps.len() == 6 && maps.contains(&1048)));
+        assert!(matches!(kinds[2], ObjectiveKind::DiscoverAny(maps) if maps.contains(&7470)));
     }
 
     #[test]

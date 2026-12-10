@@ -4176,6 +4176,38 @@ mod tests {
     }
 
     #[test]
+    fn a_script_fight_step_of_three_monsters_stands_each_grade_on_the_foe_team() {
+        let (mut realm, _grid, _from, _group) = group_realm();
+        let map = realm.start.0;
+        let table = crate::monsters::Table::parse(
+            "999:1:7001:100:a1120a:-1:501c1c:3\n999:2:7001:100:a1120a:-1:501c1c:3\n999:3:7001:100:a1120a:-1:501c1c:3\n",
+            &format!("{map}:0:0:-1:8:999,1\n"),
+        )
+        .unwrap()
+        .with_sheets(
+            "999:1:3:50:6:3:10:0,0,0,0,0,0,0:\n999:2:4:60:6:3:10:0,0,0,0,0,0,0:\n999:3:5:70:6:3:10:0,0,0,0,0,0,0:\n",
+        )
+        .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        realm.npcs = Npcs::parse(&format!("{map}:250:2:876:7101:100:1:-1:-1:-1:,,,,:-1\n")).unwrap();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("876|-|0|ask:3771:9101\n876|-|9101|fight:999:1,999:2,999:3\n").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+        realm.handle(&mut bow, "DC-1");
+        realm.handle(&mut bow, "DR3771|9101");
+        let fight = realm.fights.get(bow.fight.expect("the fight started")).expect("the fight");
+        assert!(fight.scripted);
+        let mut lives: Vec<i64> =
+            fight.fighters.iter().filter(|f| f.template == Some(999)).map(|f| f.max_life).collect();
+        lives.sort();
+        assert_eq!(lives, vec![50, 60, 70], "one foe of each grade");
+        assert_eq!(fight.fighters.len(), 4);
+    }
+
+    #[test]
     fn a_scripted_answer_without_a_rule_runs_the_dialog_table_actions_of_the_answer() {
         let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
         realm.npcs = Npcs::parse("1001:250:2:878:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap();

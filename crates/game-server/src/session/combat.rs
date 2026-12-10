@@ -522,19 +522,24 @@ impl Session {
         Reply { messages, close: false }
     }
 
-    /// An NPC script starts a fight against one monster of `grade` (spec 41 §4h2): the group is not on the map, so
-    /// nothing is taken off it and nothing comes back on a loss. The foe is placed on the placement cell farthest from
-    /// the character; the answer is the join, the placement cells and the fighters' cells, as `meet_group`. Nothing when
-    /// the character is already in a fight or has no place, or the table has no sheet for the grade.
-    pub(super) fn scripted_fight(&mut self, monster: u32, grade: u8, world: &mut World) -> Vec<ServerMessage> {
+    /// An NPC script starts a fight against `monsters` (model, grade; spec 41 §4h2): the group is not on the map, so
+    /// nothing is taken off it and nothing comes back on a loss. The foes are placed on the placement cells nearest to the
+    /// one farthest from the character; the answer is the join, the placement cells and the fighters' cells, as
+    /// `meet_group`. Nothing when the character is already in a fight or has no place, or the table has no sheet for one
+    /// of the grades.
+    pub(super) fn scripted_fight(&mut self, monsters: &[(u32, u8)], world: &mut World) -> Vec<ServerMessage> {
         let (Some(id), Some((map, end)), None, Some(grid)) =
             (self.selected, self.place, self.fight, self.grid.as_ref())
         else {
             return Vec::new();
         };
-        let Some(sheet) = world.monsters.sheet(monster, grade).cloned() else {
-            return Vec::new();
-        };
+        let mut members = Vec::new();
+        for &(monster, grade) in monsters {
+            let Some(sheet) = world.monsters.sheet(monster, grade).cloned() else {
+                return Vec::new();
+            };
+            members.push((monster, grade, sheet));
+        }
         let blocked = |c: i32| {
             world.maps.exit(map, c).is_some()
                 || world.npcs.on(map).iter().any(|a| a.cell().is_some_and(|x| i32::from(x.0) == c))
@@ -546,7 +551,7 @@ impl Session {
         else {
             return Vec::new();
         };
-        let Some(mut fight) = Fight::new(grid, id.0, end, foe_cell, hero, &[(monster, grade, sheet)], &candidates)
+        let Some(mut fight) = Fight::new(grid, id.0, end, foe_cell, hero, &members, &candidates)
             .map(|f| f.with_summon_sheets(world.monsters.sheets()))
         else {
             return Vec::new();

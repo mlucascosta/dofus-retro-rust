@@ -252,8 +252,8 @@ impl Session {
                     messages.extend(super::quests::pay_reward(world, id, &reward));
                 }
                 Step::Compass { x, y } => messages.push(ServerMessage::Compass(Some((*x, *y)))),
-                Step::Fight { monster, grade } => {
-                    fought = Some((*monster, *grade));
+                Step::Fight { monsters } => {
+                    fought = Some(monsters.clone());
                     break;
                 }
             }
@@ -266,8 +266,8 @@ impl Session {
         if let Some((map, cell)) = moved {
             reply.messages.extend(self.teleport_messages(map, cell, world));
         }
-        if let Some((monster, grade)) = fought {
-            reply.messages.extend(self.scripted_fight(monster, grade, world));
+        if let Some(monsters) = fought {
+            reply.messages.extend(self.scripted_fight(&monsters, world));
         }
         reply
     }
