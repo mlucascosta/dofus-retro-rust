@@ -59,8 +59,10 @@ pub fn convert(store: &Store) -> Result<PetFiles, Vec<String>> {
     let mut seen = std::collections::HashSet::new();
     for row in &table.rows {
         let int = |i: usize| row[at[i]].as_int().and_then(|n| u32::try_from(n).ok());
+        // a negative potion item (-1) is the dump's way to say there is none
+        let potion = row[at[7]].as_int().map(|n| u32::try_from(n).unwrap_or(0));
         let (Some(model), Some(kind), Some(ceiling), Some(gain), Some(ghost), Some(potion)) =
-            (int(0), int(1), int(4), int(5), int(6), int(7))
+            (int(0), int(1), int(4), int(5), int(6), potion)
         else {
             out.warnings.push(format!("{PET_TABLE} has a row with a number that does not read: left out"));
             continue;
@@ -99,6 +101,7 @@ mod tests {
         INSERT INTO `pets` VALUES (7000, 3, '5,72', '7c|34#35;70|36', 80, 1, 7001, 7300, '7c#1#0#0#0d0+1');
         INSERT INTO `pets` VALUES (7003, 1, '0,0', '7c|31,5#32,2', 100, 1, 0, 0, '');
         INSERT INTO `pets` VALUES (7004, 0, '0,0', '', 0, 0, 0, 0, '');
+        INSERT INTO `pets` VALUES (7007, 0, '0', '', 0, 0, 7536, -1, '');
         INSERT INTO `pets` VALUES (7005, 2, '1,2', '7c|x', 1, 1, 0, 0, '');
         INSERT INTO `pets` VALUES (7000, 2, '1,2', '7c|1', 1, 1, 0, 0, '');
         INSERT INTO `pets` VALUES (7006, 9, '1,2', '7c|1', 1, 1, 0, 0, '');";
@@ -108,9 +111,9 @@ mod tests {
         let out = convert(&store_of(SQL)).expect("converts");
         assert_eq!(
             out.text,
-            "7000:3:5,72:7c|34#35;70|36:80:1:7001:7300\n7003:1:0,0:7c|31,5#32,2:100:1:0:0\n7004:0:0,0::0:0:0:0\n"
+            "7000:3:5,72:7c|34#35;70|36:80:1:7001:7300\n7003:1:0,0:7c|31,5#32,2:100:1:0:0\n7004:0:0,0::0:0:0:0\n7007:0:0::0:0:7536:0\n"
         );
-        assert_eq!(out.lines, 3);
+        assert_eq!(out.lines, 4);
         assert_eq!(out.warnings.len(), 3, "{:?}", out.warnings);
         assert!(out.warnings.iter().any(|w| w.contains("7000") && w.contains("twice")));
     }

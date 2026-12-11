@@ -3,12 +3,13 @@
 //!
 //! Usage: `server --store FILE [--import-text DIR] [--server 601] [--login-port 450] [--game-port 5555]
 //!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR]
-//!                [--spells DIR] [--start MAP:CELL] [--items FILE] [--shops FILE]
+//!                [--spells DIR] [--gather DIR] [--start MAP:CELL] [--items FILE] [--shops FILE]
 //!                [--give CHARACTER:MODEL:QUANTITY]...`
 //! `--import-text DIR` reads the old text files of `DIR` (`accounts.txt`, `characters.txt`, `inventarios.txt`,
 //! `banco.txt`) into the store once, and exits without serving (spec 49 §7).
-//! The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
-//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--start`, `--items`, `--shops` and `--give` are the same as in
+//! Without a flag, each table is read from `--pack` (`servidor/`, `idioma/maps_pt.json`) when it is there; without `--start`
+//! a new character is born on the map of its class. The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
+//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--gather`, `--start`, `--items`, `--shops` and `--give` are the same as in
 //! `game-server`.
 
 mod import;
@@ -66,10 +67,11 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--map-positions" => args.tables.map_positions = Some(value()?.into()),
             "--monsters" => args.tables.monsters = Some(value()?.into()),
             "--spells" => args.tables.spells = Some(value()?.into()),
+            "--gather" => args.tables.gather = Some(value()?.into()),
             "--items" => args.tables.items = Some(value()?.into()),
             "--shops" => args.tables.shops = Some(value()?.into()),
             "--give" => args.tables.gives.push(value()?),
-            "--start" => args.tables.start = maps::parse_start(&value()?)?,
+            "--start" => args.tables.start = Some(maps::parse_start(&value()?)?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -139,7 +141,7 @@ mod tests {
         assert!(parse_args(words("--pack p")).is_err(), "the store is required");
         assert!(parse_args(words("--store s.redb --host 0.0.0.0")).is_err());
         let a = parse_args(words("--store s.redb --pack p --start 1001:200")).unwrap();
-        assert_eq!((a.tables.pack.unwrap(), a.tables.start), ("p".into(), (1001, 200)));
+        assert_eq!((a.tables.pack.unwrap(), a.tables.start), ("p".into(), Some((1001, 200))));
         let a = parse_args(words("--store s.redb --npcs n.txt")).unwrap();
         assert_eq!(a.tables.npcs.unwrap(), PathBuf::from("n.txt"));
         let a = parse_args(words("--store s.redb --dialogs d.txt")).unwrap();

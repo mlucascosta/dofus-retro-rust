@@ -57,7 +57,7 @@ pub use dialogs::Dialogs;
 pub use experience::Levels;
 pub use inventories::Inventories;
 pub use items::ItemTable;
-pub use maps::{MapIndex, DEFAULT_START};
+pub use maps::{birth_place, MapIndex, DEFAULT_START};
 pub use monsters::{Monsters, Table as MonsterTable};
 pub use net::{serve, Clock, Shared};
 pub use npcs::Npcs;

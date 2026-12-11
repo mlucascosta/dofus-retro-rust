@@ -240,7 +240,7 @@ impl Session {
         if world.presence.fight_conn(who.0).is_some() {
             return vec![line(0, "The target is in a fight.")];
         }
-        let Some((map, cell)) = world.characters.save_point_or(who, world.start) else { return Vec::new() };
+        let Some((map, cell)) = world.characters.save_point_or(who, world.start_of(who)) else { return Vec::new() };
         let said = line(0, &format!("The player {who_name} was teleported to the save point."));
         if Some(conn) == self.link {
             let mut out = self.teleport_self(map, cell, world);
@@ -522,7 +522,7 @@ impl Session {
             PlayerCommand::Deblo if !in_fight => messages.extend(self.deblo(world)),
             PlayerCommand::SavePos if !in_fight => {
                 if let Some(id) = self.selected {
-                    if let Some((map, cell)) = world.characters.save_point_or(id, world.start) {
+                    if let Some((map, cell)) = world.characters.save_point_or(id, world.start_of(id)) {
                         messages.extend(self.teleport_self(map, cell, world));
                     }
                 }

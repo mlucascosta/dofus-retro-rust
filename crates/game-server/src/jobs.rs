@@ -242,6 +242,15 @@ pub struct GatherTable {
 }
 
 impl GatherTable {
+    /// How many gathering skills the table has.
+    pub fn len(&self) -> usize {
+        self.skills.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.skills.is_empty()
+    }
+
     /// Reads the four files of `dir`. Without a directory the table is empty, as for the other data.
     pub fn load(dir: Option<&Path>) -> Result<GatherTable, String> {
         let Some(dir) = dir else {

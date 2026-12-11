@@ -515,7 +515,7 @@ impl Session {
             return Reply::default();
         };
         let stored = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
-        let (map, cell) = stored.or(c.place).unwrap_or(world.start);
+        let (map, cell) = stored.or(c.place).unwrap_or_else(|| world.start_of(id));
         let Some(entry) = world.maps.get(map) else {
             return Reply::default();
         };

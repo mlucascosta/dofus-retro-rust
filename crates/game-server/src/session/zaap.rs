@@ -252,7 +252,7 @@ impl Session {
 /// The list of the zaaps: the save map first (the map of the point, or the start when the line has none), then each
 /// learned zaap of the same super area as the map of the character, `|map;cost`. The map of the character costs `0`.
 fn zaap_list(id: CharacterId, map: u32, here: Zaap, world: &World) -> String {
-    let save_map = world.characters.save_point_or(id, world.start).map_or(map, |(m, _)| m);
+    let save_map = world.characters.save_point_or(id, world.start_of(id)).map_or(map, |(m, _)| m);
     let mut text = save_map.to_string();
     let learned: Vec<u32> =
         world.known_zaaps.lock().unwrap_or_else(|p| p.into_inner()).get(&id).cloned().unwrap_or_default();

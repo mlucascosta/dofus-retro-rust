@@ -26,26 +26,8 @@ const EXIT: (i32, u32) = (405, 10327);
 fn whole_pack_loads_and_a_client_walks_an_exit() {
     let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let pack = Path::new(&pack);
-    let s = pack.join("servidor");
-    let tables = Tables {
-        pack: Some(pack.to_path_buf()),
-        map_keys: Some(s.join("chaves-mapas.txt")),
-        exits: Some(s.join("saidas.txt")),
-        npcs: Some(s.join("npcs.txt")),
-        dialogs: Some(s.join("dialogos.txt")),
-        scripts: Some(s.join("roteiros-npc.txt")),
-        quests: Some(s.join("missoes.txt")),
-        map_positions: Some(pack.join("idioma").join("maps_pt.json")),
-        monsters: Some(s.clone()),
-        spells: Some(s.clone()),
-        items: Some(s.join("itens.txt")),
-        shops: Some(s.join("lojas.txt")),
-        start: BIRTH,
-        ..Tables::default()
-    };
-    for file in [&tables.map_keys, &tables.exits, &tables.npcs, &tables.dialogs, &tables.scripts, &tables.quests] {
-        assert!(file.as_ref().unwrap().exists(), "pack file {file:?}");
-    }
+    // only the pack folder is given: every other path and the birth place come from the pack and the class
+    let tables = Tables { pack: Some(pack.to_path_buf()), ..Tables::default() };
 
     let dir = std::env::temp_dir().join(format!("server-pack-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -53,8 +35,40 @@ fn whole_pack_loads_and_a_client_walks_an_exit() {
     let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
     let tickets = new_shared_tickets();
     let loaded = persist::load(store).unwrap();
-    let game = build_game(ServerId(601), loaded, tickets.clone(), &tables).expect("every table of the pack loads");
+    let mut game = build_game(ServerId(601), loaded, tickets.clone(), &tables).expect("every table of the pack loads");
     assert!(game.maps.get(BIRTH.0).is_some(), "the birth map is in the pack");
+    assert_eq!(game_server::birth_place(BREED.0), Some(BIRTH), "the class of the test is born on its own map");
+    assert!(game.birth_by_breed, "without --start each class is born on its own map");
+    for breed in 1..=12 {
+        let (map, _) = game_server::birth_place(breed).unwrap();
+        assert!(game.maps.get(map).is_some(), "the birth map {map} of class {breed} is in the pack");
+    }
+
+    // every table of the pack is loaded
+    assert!(game.maps.len() > 1000, "maps");
+    assert!(!game.npcs.is_empty(), "npcs");
+    assert!(game.dialogs.models() > 0 && game.dialogs.questions() > 0, "dialogs");
+    assert!(game.dialogs.scripts.models() > 0, "npc scripts");
+    assert!(!game.monsters.is_empty(), "monster groups");
+    assert!(!game.spells.table.is_empty(), "spells");
+    assert!(!game.levels.is_empty(), "experience levels");
+    assert!(!game.boost_costs.is_empty(), "capital costs");
+    assert!(!game.items.is_empty(), "items");
+    assert!(!game.shops.is_empty(), "shops");
+    assert!(!game.gather.is_empty(), "gathering skills");
+    assert!(!game.recipes.is_empty(), "recipes");
+    assert!(game.recipes.bench_offers(7001, 109) && !game.recipes.bench_offers(7001, 9999), "craft benches");
+    assert!(!game.dungeons.is_empty(), "dungeons");
+    assert!(!game.zaaps.is_empty() && game.zaaps.zaapi_len() > 0, "zaaps and zaapi");
+    assert!(!game.paddocks.is_empty() && game.paddocks.get(2209).is_some(), "paddocks");
+    assert!(game.pets.len() > 100 && game.pets.get(1711).is_some(), "pets (a model with no potion included)");
+    {
+        let presence = game.presence.get_mut().unwrap_or_else(|p| p.into_inner());
+        assert!(presence.houses.len() > 1000, "houses");
+        assert!(presence.chests.len() > 300, "chests");
+    }
+    assert!(game.quest_books.table_mut().len() > 100, "quests: Incarnam, Astrub, wanted and the file");
+    assert!(game.quest_books.level_ok(34, 1) && !game.quest_books.level_ok(30, 1), "minimum levels of quests");
 
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();

@@ -223,3 +223,17 @@ fn walking_onto_an_exit_changes_the_map() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The real pack: every exit of the table leads to a cell that exists on a map with a grid, as in the reference (which
+/// teleports without checking walkability), so none is discarded.
+#[test]
+fn real_pack_exits_are_all_kept() {
+    let Ok(dir) = std::env::var("DOFUS_RETRO_DADOS") else { return };
+    let pack = Path::new(&dir);
+    let exits = pack.join("servidor/saidas.txt");
+    if !exits.exists() {
+        return;
+    }
+    let index = maps::load_with_exits(Some(pack), None, Some(&exits), game_server::DEFAULT_START).unwrap();
+    assert_eq!(index.discarded_exits(), 0);
+}

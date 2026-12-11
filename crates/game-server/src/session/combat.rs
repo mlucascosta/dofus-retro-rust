@@ -177,7 +177,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             }
             if lost && left > 0 {
-                let start = world.start;
+                let start = world.start_of(me);
                 if let Some(place) = world.characters.save_point_or(me, start).filter(|p| world.maps.get(p.0).is_some())
                 {
                     returns.insert(hero, place);

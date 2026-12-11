@@ -18,6 +18,27 @@ use std::path::{Path, PathBuf};
 /// Start place when the character line has none: map and cell.
 pub const DEFAULT_START: (u32, i32) = (10295, 300);
 
+/// Where a new character of each class is born: map and cell of the classes 1 to 12 (the Incarnam training maps).
+const BIRTHS: [(u32, i32); 12] = [
+    (10300, 337),
+    (10284, 386),
+    (10299, 300),
+    (10285, 263),
+    (10298, 315),
+    (10276, 311),
+    (10283, 299),
+    (10294, 309),
+    (10292, 299),
+    (10279, 284),
+    (10296, 258),
+    (10289, 250),
+];
+
+/// The birth place of a class (1 to 12); `None` for a number outside the classes.
+pub fn birth_place(breed: u16) -> Option<(u32, i32)> {
+    BIRTHS.get(usize::from(breed).checked_sub(1)?).copied()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapEntry {
     pub date: String,
@@ -64,7 +85,7 @@ pub struct MapIndex {
     maps: BTreeMap<u32, MapEntry>,
     /// Exit cells: (map, cell) of the cell the walk ends on → where it leads.
     exits: BTreeMap<(u32, i32), Exit>,
-    /// Exits given to `with_exits` that were left out because the arrival cell is not walkable on its map.
+    /// Exits given to `with_exits` that were left out because the arrival cell is not on its map.
     discarded_exits: usize,
 }
 
@@ -115,8 +136,9 @@ impl MapIndex {
     }
 
     /// Gives the index its exits. Every exit must start on a map of the index and lead to one: a map outside the pack
-    /// is refused (nothing would be sent for it). An exit whose arrival cell is not walkable on the map it leads to
-    /// (or whose map has no readable grid) is left out and counted (`discarded_exits`): the server still starts.
+    /// is refused (nothing would be sent for it). An exit whose arrival cell does not exist on the map it leads to
+    /// (or whose map has no readable grid) is left out and counted (`discarded_exits`): the server still starts. A cell
+    /// that exists but is blocked is kept: the reference only refuses a missing cell, and the character just stands there.
     pub fn with_exits(mut self, exits: BTreeMap<(u32, i32), Exit>) -> Result<Self, String> {
         let mut kept = BTreeMap::new();
         let mut discarded = 0;
@@ -130,7 +152,7 @@ impl MapIndex {
                     exit.map
                 ));
             }
-            if self.grid(exit.map).is_some_and(|grid| grid.walkable(exit.cell, false)) {
+            if self.grid(exit.map).is_some_and(|grid| grid.cell(exit.cell).is_some()) {
                 kept.insert((map, cell), exit);
             } else {
                 discarded += 1;
@@ -141,7 +163,7 @@ impl MapIndex {
         Ok(self)
     }
 
-    /// Exits left out by `with_exits` because their arrival cell is not walkable on the destination map.
+    /// Exits left out by `with_exits` because their arrival cell does not exist on the destination map (or it has no grid).
     pub fn discarded_exits(&self) -> usize {
         self.discarded_exits
     }
@@ -338,6 +360,14 @@ mod tests {
     }
 
     #[test]
+    fn each_class_has_its_birth_place() {
+        assert_eq!(birth_place(8), Some((10294, 309)));
+        assert_eq!(birth_place(1), Some((10300, 337)));
+        assert_eq!(birth_place(12), Some((10289, 250)));
+        assert_eq!((birth_place(0), birth_place(13)), (None, None));
+    }
+
+    #[test]
     fn keys_and_start_are_read() {
         let k = parse_keys("# chaves\n10000: 4a2f\n\n10001:ff\n").unwrap();
         assert_eq!((k[&10000].as_str(), k[&10001].as_str()), ("4a2f", "ff"));
@@ -383,15 +413,16 @@ mod tests {
     }
 
     #[test]
-    fn exits_to_a_cell_not_walkable_are_left_out_and_counted() {
+    fn exits_to_a_cell_off_the_map_are_left_out_and_counted() {
         let mut index = MapIndex::with(&[(1001, "d", ""), (1002, "d", ""), (1003, "d", "")]);
         index.set_grid(1002, grid_walkable(&[true, false]));
         // 1003 has no grid: its exit is left out too
         let exits = parse_exits("1001:5>1002:0 right\n1001:6>1002:1 left\n1001:7>1002:9 top\n1001:8>1003:0\n").unwrap();
         let index = index.with_exits(exits).unwrap();
-        assert_eq!(index.discarded_exits(), 3);
+        assert_eq!(index.discarded_exits(), 2);
         assert_eq!(index.exit(1001, 5), Some(Exit { map: 1002, cell: 0, side: Some(Side::Right) }));
-        assert_eq!(index.exit(1001, 6), None);
+        // a blocked cell that exists is kept (the reference teleports without checking walkability)
+        assert_eq!(index.exit(1001, 6), Some(Exit { map: 1002, cell: 1, side: Some(Side::Left) }));
         assert_eq!(index.exit(1001, 7), None);
         assert_eq!(index.exit(1001, 8), None);
         assert_eq!(index.neighbour(1001, Side::Top), None);

@@ -132,6 +132,8 @@ pub struct World<'a> {
     pub boost_costs: &'a crate::boost::BoostCosts,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
+    /// A character without a place is born where its class is born (`birth_place`) instead of at `start`.
+    pub birth_by_breed: bool,
     pub places: &'a Places,
     /// Who is in the game and on which map; the others on the map of a character hear its entry, walks and leaving.
     pub presence: &'a mut Presence,
@@ -284,6 +286,15 @@ pub(crate) fn gather_sheet(
     }
     out.push(pods_of(c, items, inventories));
     out
+}
+
+impl World<'_> {
+    /// The place a character without one starts at, and the save point it has before it sets one: where its class is
+    /// born when `birth_by_breed` is on, else `start`.
+    pub fn start_of(&self, id: CharacterId) -> (u32, i32) {
+        let born = self.birth_by_breed.then(|| self.characters.get(id)).flatten();
+        born.and_then(|c| crate::maps::birth_place(c.breed.0)).unwrap_or(self.start)
+    }
 }
 
 impl Session {

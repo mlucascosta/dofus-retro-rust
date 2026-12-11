@@ -437,6 +437,10 @@ thread_local! {
     static LAST_FIGHT_END: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The experience the character has after the last fight `fight_group` won (from its entry of the fight end).
     static LAST_FIGHT_XP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// The items (model, quantity) the last fight `fight_group` won put in the bag, from its entry of the fight end.
+    static LAST_FIGHT_ITEMS: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The clock of the session `script_session_full` built (the respawn of the groups and the rest wait for it).
+    static SESSION_CLOCK: std::cell::RefCell<Option<game_server::Clock>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Plays the fight as the client does until the end: answers the actions of the others, and in my turn walks the fight
@@ -735,6 +739,59 @@ fn rest(game: &mut Connection, clock: &game_server::Clock) {
     }
 }
 
+/// Fights the real groups of `map` (the character stands on `cell`, the map content is in `seen`) that hold one of the
+/// `droppers` (and at most `max_members` monsters) until `count` of `item` came in the fight ends, at most `cap` fights; when no such group stands on the map
+/// the clock waits for the respawn. The life is rested between fights. Returns the character's cell.
+#[allow(clippy::too_many_arguments)]
+fn farm_item(
+    game: &mut Connection,
+    dir: &Path,
+    id: CharacterId,
+    map: u32,
+    mut cell: i32,
+    droppers: &[u32],
+    (item, count): (u32, u32),
+    (max_members, cap): (usize, u32),
+) -> i32 {
+    let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the session clock");
+    let grid = pack_grid(dir, map);
+    let (mut got, mut fights) = (0, 0);
+    while got < count {
+        assert!(fights < cap, "{got} of the item {item} after {fights} fights: the drop never came");
+        let found = group_members(&game.seen)
+            .into_iter()
+            .filter(|(_, _, m)| m.len() <= max_members && m.iter().any(|(model, _)| droppers.contains(model)))
+            .min_by_key(|(_, _, m)| m.len());
+        let Some((_, group_cell, members)) = found else {
+            assert!(
+                fights > 0 || got > 0,
+                "no small group with {droppers:?} on {map}: {:?}",
+                group_members(&game.seen)
+            );
+            clock.advance(300_000);
+            std::thread::sleep(Duration::from_millis(1300));
+            cell = read_content(game, id).expect("my cell");
+            fights += 1;
+            continue;
+        };
+        let (next, _, outcome) = fight_group(game, &grid, id, cell, group_cell, map, Duration::from_secs(120));
+        assert!(
+            outcome.ended && outcome.alive && outcome.foes_down,
+            "the group {members:?} is beaten: ended {} alive {} foes down {}",
+            outcome.ended,
+            outcome.alive,
+            outcome.foes_down
+        );
+        cell = next.expect("my cell");
+        got += LAST_FIGHT_ITEMS.with(|s| s.borrow().iter().filter(|(m, _)| *m == item).map(|(_, q)| q).sum::<u32>());
+        fights += 1;
+        rest(game, &clock);
+        std::thread::sleep(Duration::from_millis(1300));
+        cell = read_content(game, id).unwrap_or(cell);
+    }
+    cell
+}
+
 /// Walks from `from` to `to` on the map grid along the shortest path, as the client does, and finishes the move.
 fn walk(game: &mut Connection, grid: &retro_game::grid::Grid, id: CharacterId, from: i32, to: i32) {
     let cells = find_path(grid, from, to, &PathOptions::default()).expect("a path");
@@ -858,14 +915,10 @@ fn fight_group(
     LAST_FIGHT_XP.with(|slot| {
         slot.set(end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == id.0)).map(|x| x.xp as u64));
     });
-    let wool = end.map_or(0, |end| {
-        end.entries
-            .iter()
-            .flat_map(|e| read_items(&e.items))
-            .filter(|(model, _)| matches!(*model, 384 | 884))
-            .map(|(_, quantity)| quantity)
-            .sum()
-    });
+    let won: Vec<(u32, u32)> =
+        end.iter().flat_map(|end| end.entries.iter()).flat_map(|e| read_items(&e.items)).collect();
+    let wool = won.iter().filter(|(model, _)| matches!(*model, 384 | 884)).map(|(_, quantity)| quantity).sum();
+    LAST_FIGHT_ITEMS.with(|slot| *slot.borrow_mut() = won);
     game.seen.clear();
     game.send(&[C::CreateGame(1)]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == map)).unwrap();
@@ -6290,7 +6343,11 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
 #[test]
 fn character_plays_quest_14_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let Some((mut game, id, _, dir)) = zaap_session_extra("quest14", &[], false, 5, &ROUTE_Q14, |game| {
+    let (to_wool, from_wool) = (pack_route(7411, 7607), pack_route(7607, 7411));
+    let exits: Vec<_> = ROUTE_Q14.iter().chain(to_wool.iter()).chain(from_wool.iter()).copied().collect();
+    let Some((mut game, id, _, dir)) = zaap_session_extra("quest14", &[], true, 80, &exits, |game| {
+        SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
+        monsters_with_groups(game, &pack_group_lines(&[7607]), "", &[]);
         game.npcs = game_server::npcs::Npcs::parse(&npc_row(7548)).unwrap();
         game.dialogs = game_server::dialogs::Dialogs::parse(&pack_file("dialogos.txt")).unwrap();
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
@@ -6301,7 +6358,7 @@ fn character_plays_quest_14_to_the_end_over_sockets() {
         )
         .unwrap();
         game.items = game_server::items::ItemTable::parse(&pack_file("itens.txt")).unwrap();
-        for (model, count) in [(881, 5), (885, 5), (384, 5), (387, 1), (388, 2), (1690, 1), (407, 2)] {
+        for (model, count) in [(881, 5), (885, 5), (387, 1), (388, 2), (1690, 1), (407, 2)] {
             game.inventories.lock().unwrap().give(NAME, model, count, "");
         }
         let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
@@ -6309,8 +6366,13 @@ fn character_plays_quest_14_to_the_end_over_sockets() {
     }) else {
         return;
     };
+    use_spell_141();
     let grid = zaap_grid(&dir);
-    let _ = walk_route(&mut game, &grid, id, &ROUTE_Q14, 262);
+    // the five wools 384 come from the real groups of 7607 with a 101 (60 % at grade 1, `drops.txt`)
+    let arrival = walk_route(&mut game, &grid, id, &to_wool, 262);
+    let arrival = farm_item(&mut game, &dir, id, 7607, arrival, &[101], (384, 5), (8, 80));
+    let back = walk_route(&mut game, &pack_grid(&dir, 7607), id, &from_wool, arrival);
+    let _ = walk_route(&mut game, &grid, id, &ROUTE_Q14, back);
 
     // the answers 1613 and 1649 start the quest (054) and show 2133
     game.seen.clear();
@@ -7846,6 +7908,7 @@ fn script_session_full(
         .collect();
     let (game, id, _, dir) =
         zaap_session_extra(name, &[], fights.is_some(), fights.map_or(5, |f| f.0), &all, |game| {
+            SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
             game.npcs = game_server::npcs::Npcs::parse(&rows).unwrap();
             game.dialogs = game_server::dialogs::Dialogs::parse(&(pack_file("dialogos.txt") + extra.1)).unwrap();
             game.dialogs.scripts = game_server::scripts::Scripts::parse(scripts).unwrap();
@@ -8450,18 +8513,6 @@ const Q25_TO_480: Leg =
 const Q25_480_483: Leg = &[(7381, 25, 7363, 444), (7363, 20, 7362, 440), (7362, 289, 7378, 291)];
 /// 7378 -> 7377.
 const Q25_483_484: Leg = &[(7378, 22, 7377, 441)];
-/// 7377 -> 7416.
-const Q25_484_471: Leg = &[
-    (7377, 376, 7289, 334),
-    (7289, 434, 7409, 349),
-    (7409, 455, 7410, 35),
-    (7410, 457, 7411, 37),
-    (7411, 456, 7412, 36),
-    (7412, 455, 7413, 35),
-    (7413, 456, 7414, 50),
-    (7414, 457, 7415, 51),
-    (7415, 422, 7416, 31),
-];
 /// 7416 -> 7394.
 const Q25_471_503: Leg = &[
     (7416, 16, 7415, 408),
@@ -8657,21 +8708,31 @@ fn character_plays_quest_8_to_the_end_over_sockets() {
 #[test]
 fn character_plays_quest_25_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let legs = [Q25_TO_480, Q25_480_483, Q25_483_484, Q25_484_471, Q25_471_503, Q25_503_480, Q25_480_486, Q25_486_483];
+    let (to_wool, from_wool) = (pack_route(7411, 7607), pack_route(7607, 7411));
+    let to_471 = pack_route(7443, 7416);
+    let legs: Vec<Leg> =
+        [Q25_TO_480, Q25_480_483, Q25_483_484, LEG_484_485, Q25_471_503, Q25_503_480, Q25_480_486, Q25_486_483]
+            .into_iter()
+            .chain([to_wool.clone(), from_wool.clone(), to_471.clone()].map(|r| &*Box::leak(r.into_boxed_slice())))
+            .collect();
     let scripts = "480|avail:25|0|quest:25;ask:2080:9301\n480|todo:25:135|0|ask:2080:9301\n\
-                   480|todo:25:135|9301|fight:472:1\n";
+                   480|todo:25:135|9301|fight:472:1\n484|avail:39|0|quest:39;ask:2210\n";
     let Some((mut game, id, grid, dir)) = script_session_with(
         "quest25",
         &legs,
-        &["480", "483", "484", "471", "503", "486"],
+        &["480", "483", "484", "485", "471", "503", "486"],
         ("", ""),
         scripts,
-        &[(6853, 1), (384, 1), (88, 1)],
-        Some((80, &[])),
+        &[(88, 1)],
+        Some((80, &["7607"])),
     ) else {
         return;
     };
-    let _ = walk_route(&mut game, &grid, id, Q25_TO_480, 262);
+    // the wool 384 comes from the real groups of 7607 with a 101 (60 % at grade 1, `drops.txt`), 4 real map changes away
+    let arrival = walk_route(&mut game, &grid, id, &to_wool, 262);
+    let arrival = farm_item(&mut game, &dir, id, 7607, arrival, &[101], (384, 1), (4, 40));
+    let back = walk_route(&mut game, &pack_grid(&dir, 7607), id, &from_wool, arrival);
+    let _ = walk_route(&mut game, &grid, id, Q25_TO_480, back);
     let seen = quest_listen(&mut game, 2080);
     assert_notices(&seen, &[("054", "25"), ("055", "25")]);
     let notices = forced_fight(&mut game, id, &dir, 7381, 2080, 9301);
@@ -8690,8 +8751,11 @@ fn character_plays_quest_25_to_the_end_over_sockets() {
     assert_notices(&seen, &[("022", "1~384"), ("022", "1~88"), ("055", "25")]);
 
     cell = walk_route(&mut game, &grid, id, Q25_483_484, cell);
-    assert_notices(&quest_listen(&mut game, 2210), &[("055", "25")]);
-    cell = walk_route(&mut game, &grid, id, Q25_484_471, cell);
+    assert_notices(&quest_listen(&mut game, 2210), &[("055", "25"), ("054", "39")]);
+    // the item 6853 is the reward of step 102 of quest 39, which the talk to 485 on 7443 pays (the other source: quest 39)
+    cell = walk_route(&mut game, &grid, id, LEG_484_485, cell);
+    assert_notices(&quest_listen(&mut game, 2241), &[("055", "39"), ("08", "1200"), ("021", "1~6853")]);
+    cell = walk_route(&mut game, &grid, id, &to_471, cell);
     assert_notices(&quest_listen(&mut game, 1874), &[("055", "25")]);
     cell = walk_route(&mut game, &grid, id, Q25_471_503, cell);
     let seen = quest_listen(&mut game, 2190);

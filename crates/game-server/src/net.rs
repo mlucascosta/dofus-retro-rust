@@ -83,6 +83,9 @@ pub struct Shared {
     pub boost_costs: crate::boost::BoostCosts,
     /// Map and cell of a character whose line has no place.
     pub start: (u32, i32),
+    /// A character without a place is born where its class is born instead of at `start` (the reference without a
+    /// configured start).
+    pub birth_by_breed: bool,
     /// Where each character stands after its last walk (kept while the process runs).
     pub places: Places,
     /// The open connections and the characters on their maps.
@@ -129,6 +132,7 @@ impl Shared {
             levels: crate::experience::Levels::default(),
             boost_costs: crate::boost::BoostCosts::default(),
             start: DEFAULT_START,
+            birth_by_breed: false,
             places: Places::default(),
             presence: Mutex::new(Presence::default()),
             fights: Mutex::new(crate::fights::Fights::default()),
@@ -224,6 +228,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         levels: &shared.levels,
         boost_costs: &shared.boost_costs,
         start: shared.start,
+        birth_by_breed: shared.birth_by_breed,
         places: &shared.places,
         presence: &mut presence,
         items: &shared.items,
