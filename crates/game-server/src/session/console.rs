@@ -309,6 +309,8 @@ impl Session {
             c.level = count;
             c.xp = has_table.then_some(floor);
             c.life = None;
+            // the reference raises one level at a time, and each one pays its characteristic and spell points
+            c.grant_level_points(before);
         }
         if raised {
             crate::persist::save(world);
@@ -808,6 +810,7 @@ mod tests {
         assert_eq!(up.messages[0], ServerMessage::LevelUp(7));
         let c = realm.characters.get(CharacterId(1)).unwrap();
         assert_eq!((c.level, c.xp, c.life), (7, Some(6000), None));
+        assert_eq!((c.capital, c.spell_points), (10, 2), "two levels from 5 pay their points");
         assert_eq!(texts(&up), vec!["You've fix the level of 'Bow' to 7."]);
         let down = realm.handle(&mut s, "BALEVEL 2");
         assert!(!down.messages.contains(&ServerMessage::LevelUp(2)));

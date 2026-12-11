@@ -392,6 +392,8 @@ struct PackSpell {
     max: i32,
     sight: bool,
     average: f64,
+    /// The limits of the spell level (`feiticos-alvos.txt`): casts per turn, casts per target and turns of wait; 0 for none.
+    limits: (u32, u32, u32),
 }
 
 impl PackSpell {
@@ -411,6 +413,7 @@ impl PackSpell {
             max: f[4].parse().unwrap(),
             sight: f[5] == "1",
             average,
+            limits: (0, 0, 0),
         }
     }
 }
@@ -441,6 +444,9 @@ thread_local! {
     static LAST_FIGHT_ITEMS: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The clock of the session `script_session_full` built (the respawn of the groups and the rest wait for it).
     static SESSION_CLOCK: std::cell::RefCell<Option<game_server::Clock>> = const { std::cell::RefCell::new(None) };
+    /// Set while `leveled_session` builds a session: the character is seeded at level 1, in the administration group (the
+    /// console `LEVEL` raises it), and the session loads the class and the experience tables of the pack.
+    static LEVELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Plays the fight as the client does until the end: answers the actions of the others, and in my turn walks the fight
@@ -492,8 +498,21 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
     let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
     let me_id = fs.me;
     let my_turn = move |m: &S| matches!(m, S::TurnStarted { id, .. } if *id == me_id);
-    let cast_done = move |m: &S| matches!(m, S::ActionFinishedBy { id, .. } if *id == me_id);
+    let cast_seen = std::cell::Cell::new(false);
+    // a cast ends with the closing message of its action; a refusal answers with the notice 1170 to 1176 or, for the limits
+    // of the spell, with nothing at all
+    let cast_done = |m: &S| {
+        let done = matches!(m, S::ActionFinishedBy { id, .. } if *id == me_id);
+        cast_seen.set(cast_seen.get() || done);
+        done || matches!(m, S::Info { code, .. } if (1170..=1176).contains(&code.parse::<u32>().unwrap_or(0)))
+    };
     let move_done = |m: &S| matches!(m, S::GameAction { kind: 129, .. });
+    // the casts of this turn (spell, target cell), the turn each spell was last cast and the turn count: the limits of the
+    // spell levels (per turn, per target, wait) are kept as the server keeps them, since a cast it refuses has no answer
+    let mut casts: Vec<(u32, i32)> = Vec::new();
+    let mut refused: Vec<(u32, i32)> = Vec::new();
+    let mut last_cast: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut turn_no: u32 = 0;
     while std::time::Instant::now() < deadline {
         match drain(game, fs, &my_turn) {
             None => {
@@ -503,6 +522,9 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             Some(false) => continue,
             Some(true) => observe(Stage::MyTurn, fs),
         }
+        casts.clear();
+        refused.clear();
+        turn_no += 1;
         for _ in 0..8 {
             let me = fs.my_fighter().cloned().expect("me");
             let others = fs.occupied(fs.me);
@@ -515,7 +537,16 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 spells
                     .iter()
                     .filter(|s| {
+                        let (per_turn, per_target, wait) = s.limits;
+                        let (turn, target) = (
+                            casts.iter().filter(|c| c.0 == s.id).count() as u32,
+                            casts.iter().filter(|c| **c == (s.id, foe.cell)).count() as u32,
+                        );
                         s.average > 0.0
+                            && !refused.contains(&(s.id, foe.cell))
+                            && (per_turn == 0 || turn < per_turn)
+                            && (per_target == 0 || target < per_target)
+                            && last_cast.get(&s.id).is_none_or(|t| turn_no >= t + wait)
                             && me.ap >= s.ap
                             && (s.min..=s.max).contains(&distance)
                             && (!s.sight
@@ -541,6 +572,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             let sent = if let Some(spell) = spell {
                 game.send(&[C::CastSpell { spell, cell: CellId(foe.cell as u16) }]).unwrap();
                 casting = true;
+                cast_seen.set(false);
                 true
             } else if me.mp > 0 {
                 let best = fs
@@ -564,6 +596,15 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             }
             if drain(game, fs, if casting { &cast_done } else { &move_done }).is_none() {
                 return true;
+            }
+            if let (Some(spell), true) = (spell, casting) {
+                if cast_seen.get() {
+                    casts.push((spell, foe.cell));
+                    last_cast.insert(spell, turn_no);
+                } else {
+                    // refused: that spell on that cell is not tried again this turn
+                    refused.push((spell, foe.cell));
+                }
             }
         }
         game.send(&[C::PassTurn]).unwrap();
@@ -5075,15 +5116,7 @@ fn newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The zaap of Astrub over sockets (spec 41 section 24), with the real zaap table of the pack: map 7411, zaap cell 311,
-/// and 9454 (cell 268, three steps east and fourteen south) as the other zaap. The grids are synthetic. The character
-/// stands in 7411 with 500 kamas; `known` are the zaaps it has learned. Returns the character's game connection, its
-/// number, the store and the folder, or None when the pack is not there.
-fn zaap_session(name: &str, known: &[u32]) -> Option<(Connection, CharacterId, Arc<Store>, std::path::PathBuf)> {
-    zaap_session_with(name, known, false)
-}
-
-/// `zaap_session`; with `fights` the character is level 1, the real exit 22 of 7411 leads to 7410 (cell 458), and that Astrub
+/// A synthetic session; with `fights` the character is level 1, the real exit 22 of 7411 leads to 7410 (cell 458), and that Astrub
 /// map has the real group line of the pack with the real monster tables and spell kinds.
 fn zaap_session_with(
     name: &str,
@@ -5164,7 +5197,7 @@ fn zaap_session_extra(
         life: None,
         energy: 10000,
         save_point: None,
-        group: -1,
+        group: if LEVELED.get() { 2 } else { -1 },
         mount_share: 0,
         quests: Vec::new(),
         // a character past level 1 comes with the grind of the dungeon walk done: strength bought and spell 141 at level 5
@@ -5207,7 +5240,10 @@ fn zaap_session_extra(
             // every spell file of the pack (criticals, areas and targets, per-turn and per-target limits, waits, types,
             // required levels), as the real server loads them
             game.spells.table = game_server::spells::load(Some(&Path::new(&pack_root).join("servidor"))).unwrap().table;
-            if level > 1 {
+            if level > 1 || LEVELED.get() {
+                if LEVELED.get() {
+                    game.boost_costs = game_server::boost::BoostCosts::parse(&read("custos-capital.txt")).unwrap();
+                }
                 game.spells.classes = game_server::spells::ClassSpells::parse(&read("feiticos-classe.txt")).unwrap();
                 game.levels = game_server::experience::Levels::parse(&read("experiencia.txt")).unwrap();
             }
@@ -5222,21 +5258,135 @@ fn zaap_session_extra(
     Some((game, id, store, dir))
 }
 
-/// Uses the zaap object of Astrub (cell 311) with `skill`.
-fn use_zaap_object(game: &mut Connection, skill: u32) {
-    game.send(&[C::UseSkill { cell: CellId(311), skill }]).unwrap();
+/// The folder of the real data pack, or None (the tests that need it return silently).
+fn real_pack() -> Option<std::path::PathBuf> {
+    std::env::var_os("DOFUS_RETRO_DADOS").map(std::path::PathBuf::from)
 }
 
-/// The Astrub zaap list: the save point is stored on the zaap, the list shows the known zaaps with the price, and the
+/// The real grid of `map` from the pack (the file name carries a date that differs from map to map).
+fn real_grid(pack: &Path, map: u32) -> retro_game::grid::Grid {
+    let prefix = format!("{map}_");
+    let file = std::fs::read_dir(pack.join("mapas"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("map {map} is in the pack"));
+    let date = file.strip_prefix(&prefix).unwrap().trim_end_matches(".txt");
+    grid_from_pack(pack, map, date).expect("the real grid")
+}
+
+/// A session on the real server state: every table and every map of the pack, loaded by `server::build_game` exactly as
+/// the binary does it (the same call as `pack_smoke.rs`). The character is level `level`, stands on cell 262 of Astrub
+/// 7411 with 500 kamas and has learned the zaaps `known`; `extra` runs on the server state before it listens. Returns the
+/// game connection, the character, the store and the folder, or None without the pack.
+fn real_astrub_session(
+    name: &str,
+    known: &[u32],
+    level: u32,
+    extra: impl FnOnce(&mut GameShared),
+) -> Option<(Connection, CharacterId, Arc<Store>, std::path::PathBuf)> {
+    let pack = real_pack()?;
+    let dir = std::env::temp_dir().join(format!("server-real-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
+    let row = store::CharacterRow {
+        number: 1,
+        account: ACCOUNT.into(),
+        name: NAME.into(),
+        breed: 8,
+        gender: 0,
+        level,
+        colors: [-1; 3],
+        place: Some((7411, 262)),
+        xp: None,
+        kamas: 500,
+        life: None,
+        energy: 10000,
+        save_point: None,
+        group: if LEVELED.get() { 2 } else { -1 },
+        mount_share: 0,
+        quests: Vec::new(),
+        spells: if level > 1 { vec![(141, 5)] } else { Vec::new() },
+        traits: [if level > 1 { 40 } else { 0 }, 0, 0, 0, 0, 0],
+    };
+    let seeded = store::Players {
+        characters: vec![row],
+        zaaps: if known.is_empty() { Vec::new() } else { vec![(1, known.to_vec())] },
+        ..store::Players::default()
+    };
+    store.save_players(&seeded).unwrap();
+    let tickets = new_shared_tickets();
+    let tables = server::Tables { pack: Some(pack), start: Some((7411, 262)), ..server::Tables::default() };
+    let mut game =
+        server::build_game(ServerId(601), game_server::persist::load(store.clone()).unwrap(), tickets.clone(), &tables)
+            .expect("every table of the pack loads");
+    extra(&mut game);
+    let accounts = Accounts::parse(&format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
+    let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let game_port = game_listener.local_addr().unwrap().port();
+    std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
+    let login_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let login_address = login_listener.local_addr().unwrap().to_string();
+    let config = Config {
+        version: CLIENT_VERSION.into(),
+        accounts,
+        servers: vec![ServerEntry { id: ServerId(601), host: "127.0.0.1".into(), port: game_port }],
+    };
+    let login = Arc::new(LoginShared::with_tickets(config, tickets));
+    std::thread::spawn(move || login_server::serve(login_listener, login));
+    let (mut game, list) = open_game(&login_address, game_port);
+    let id = list[0].id;
+    select(&mut game, id);
+    assert_eq!(enter_map(&mut game, id), (7411, Some(262)));
+    Some((game, id, store, dir))
+}
+
+/// Walks the real map changes `route` (map, exit cell, destination, arrival cell) one after the other over the real grid of
+/// each map, starting from `cell` on the map of the first step; checks the arrival cell the server gives against the table
+/// and returns it.
+fn walk_real_route(
+    game: &mut Connection,
+    pack: &Path,
+    id: CharacterId,
+    mut cell: i32,
+    route: &[(u32, i32, u32, i32)],
+) -> i32 {
+    for &(map, exit_cell, to, arrival) in route {
+        walk(game, &real_grid(pack, map), id, cell, exit_cell);
+        cell = arrive(game, id, to).expect("my cell");
+        assert_eq!(cell, arrival, "the arrival cell of the real exit {map}:{exit_cell} -> {to}");
+    }
+    cell
+}
+
+/// The cell of the zaap object (graphic 7000) on the real map 7411: it stands next to the zaap cell 311 of the table, which
+/// is where the character is taken and saved. The synthetic maps of the other tests put the object on cell 311.
+const REAL_ZAAP_OBJECT: u16 = 297;
+
+/// Uses the zaap object of the synthetic Astrub (cell 311) with `skill`.
+fn use_zaap_object(game: &mut Connection, skill: u32) {
+    use_zaap_object_at(game, 311, skill);
+}
+
+/// Uses the zaap object standing on `cell` with `skill`.
+fn use_zaap_object_at(game: &mut Connection, cell: u16, skill: u32) {
+    game.send(&[C::UseSkill { cell: CellId(cell), skill }]).unwrap();
+}
+
+/// The zaap of Astrub over sockets (spec 41 section 24) on the real pack (`real_astrub_session`: real grids and zaap table;
+/// the object stands on cell 297 of 7411, the zaap cell is 311; 9454 has its zaap cell 268, three steps east and fourteen
+/// south). The Astrub zaap list: the save point is stored on the zaap, the list shows the known zaaps with the price, and the
 /// trip to 9454 takes its 140 kamas (ten for each step of the coordinates less one), changes the map and is stored.
 #[test]
 fn newborn_uses_the_astrub_zaap_to_travel_over_sockets() {
-    let Some((mut game, id, store, dir)) = zaap_session("trip", &[9454]) else { return };
+    let Some((mut game, id, store, dir)) = real_astrub_session("trip", &[9454], 5, |_| {}) else { return };
     // the zaap saves the point (skill 44)
-    use_zaap_object(&mut game, 44);
+    use_zaap_object_at(&mut game, REAL_ZAAP_OBJECT, 44);
     game.wait_for("Im06", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "06")).unwrap();
     // the zaap opens the list (skill 114): 7411 is learned, the list starts with the save map
-    use_zaap_object(&mut game, 114);
+    use_zaap_object_at(&mut game, REAL_ZAAP_OBJECT, 114);
     game.wait_for("Im024", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "024")).unwrap();
     let list = match game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap() {
         S::ZaapList(text) => text,
@@ -5259,14 +5409,14 @@ fn newborn_uses_the_astrub_zaap_to_travel_over_sockets() {
 /// A trip to a zaap the character has not learned is refused: the list is closed, the kamas and the map stay.
 #[test]
 fn newborn_cannot_travel_to_an_unknown_zaap_over_sockets() {
-    let Some((mut game, id, store, dir)) = zaap_session("refused", &[]) else { return };
-    use_zaap_object(&mut game, 114);
+    let Some((mut game, id, store, dir)) = real_astrub_session("refused", &[], 5, |_| {}) else { return };
+    use_zaap_object_at(&mut game, REAL_ZAAP_OBJECT, 114);
     game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap();
     game.send(&[C::ZaapUse(9454)]).unwrap();
     game.wait_for("WV", TIMEOUT, |m| matches!(m, S::ZaapClosed)).unwrap();
     // still on the map: the object answers again
     game.seen.clear();
-    use_zaap_object(&mut game, 114);
+    use_zaap_object_at(&mut game, REAL_ZAAP_OBJECT, 114);
     game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap();
     assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { .. })), "no map change: {:?}", game.seen);
     let kept = game_server::persist::load(store).unwrap();
@@ -5390,8 +5540,13 @@ fn quest_steps_text(game: &mut Connection, quest: u32) -> String {
 
 /// Opens the dialog of the NPC, checks the first question and leaves; returns the messages seen.
 fn quest_listen(game: &mut Connection, question: u32) -> Vec<S> {
+    quest_listen_to(game, -1, question)
+}
+
+/// `quest_listen` for the NPC `actor` of the map (the real map 7394 has two NPCs: 503 is -1, 448 is -2).
+fn quest_listen_to(game: &mut Connection, actor: i64, question: u32) -> Vec<S> {
     game.seen.clear();
-    listen(game, -1, question);
+    listen(game, actor, question);
     game.send(&[C::QuestList]).unwrap();
     game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap();
     game.seen.clone()
@@ -5409,34 +5564,35 @@ fn notice(code: &str, params: &str) -> S {
 /// script for 448 only asks 1840 and 2069 and never takes the items, so the rules written here ask 1840 while the quest
 /// is available (the answer 1746 is left to the dialog table), take the items while it is open and confirm the objective
 /// of step 23, which moves the quest to step 27; the question table
-/// condition of 1840 (`QE!=9`) is not used, as it does not hold for a character who never had the quest. The grids are
-/// synthetic; the items are in the bag from the start.
+/// condition of 1840 (`QE!=9`) is not used, as it does not hold for a character who never had the quest. The session is the real one
+/// (`real_astrub_session`: every grid, NPC row, dialog and item of the pack; map 7394 has two NPCs, so 448 is the actor -2);
+/// the items are in the bag from the start.
 #[test]
 fn character_plays_quest_9_to_the_end_over_sockets() {
-    let (mut game, id, grid, _, dir) = astrub_quest_session("quest9", &[7411, 7395, 7394], |game| {
-        game.npcs = game_server::npcs::Npcs::parse("7394:337:3:448:9064:100:0:-1:-1:-1:,,,,:4\n").unwrap();
-        game.dialogs =
-            game_server::dialogs::Dialogs::parse("N448:1840\nQ1840::1746\nQ2069::\nR1746:M9+P2069\n").unwrap();
+    let Some(pack) = real_pack() else { return };
+    let Some((mut game, id, _, dir)) = real_astrub_session("quest9", &[], 5, |game| {
+        // the NPC (448 on 7394 cell 337), the dialogs, the items and the quest are the real ones of the pack; only the
+        // script rules are the stand-ins described above
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
             "448|avail:9|0|ask:1840:1746\n448|step:9:23|0|bring:9;obj:9:50;ask:2069;else;ask:2069\n448|step:9:27|0|bring:9;ask:2069;else;ask:2069\n\
              448|done:9|0|ask:2069\n",
         )
         .unwrap();
-        game.items = game_server::items::ItemTable::parse(
-            "151:8:2:20:200:1:64#2#6#0#1d5+1\n468:33:1:1:1::6e#a#0#0#0d0+10\n6868:95:10:10:20::\n",
-        )
-        .unwrap();
         for (model, count) in [(151, 1), (6868, 2), (468, 3)] {
             game.inventories.lock().unwrap().give(NAME, model, count, "");
         }
-    });
-    let mut cell = astrub_go(&mut game, &grid, id, 262, 7411, 7395);
-    cell = astrub_go(&mut game, &grid, id, cell, 7395, 7394);
-    let _ = cell;
+    }) else {
+        return;
+    };
+    // the real exits over the real grids: 7411 -> 7395 -> 7394, then the NPC stands on cell 337 of 7394
+    let route: Vec<_> =
+        ASTRUB_EXITS.iter().copied().filter(|e| (e.0, e.2) == (7411, 7395) || (e.0, e.2) == (7395, 7394)).collect();
+    let cell = walk_real_route(&mut game, &pack, id, 262, &route);
+    assert_eq!(cell, 442, "the real arrival cell on 7394");
 
     // the answer 1746 starts the quest (054) and shows 2069
     game.seen.clear();
-    game.send(&[C::DialogStart(-1)]).unwrap();
+    game.send(&[C::DialogStart(-2)]).unwrap();
     let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
     assert!(matches!(asked, S::DialogQuestion { question: 1840, .. }), "{asked:?}");
     game.send(&[C::DialogAnswer { question: 1840, answer: 1746 }]).unwrap();
@@ -5448,7 +5604,7 @@ fn character_plays_quest_9_to_the_end_over_sockets() {
     assert!(text.starts_with("9;0;0|23|50,0|"), "9 starts on step 23: {text}");
 
     // the second talk takes item 151 (022), pays step 23 (055, 08, 045) and opens step 27
-    let seen = quest_listen(&mut game, 2069);
+    let seen = quest_listen_to(&mut game, -2, 2069);
     for (code, params) in [("022", "1~151"), ("055", "9"), ("08", "4000"), ("045", "50")] {
         assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
     }
@@ -5456,7 +5612,7 @@ fn character_plays_quest_9_to_the_end_over_sockets() {
     assert!(text.starts_with("9;0;0|27|57,0;58,0|"), "step 27 is open: {text}");
 
     // the third talk takes 6868 x2 and 468 x3 and ends the quest (055, 056)
-    let seen = quest_listen(&mut game, 2069);
+    let seen = quest_listen_to(&mut game, -2, 2069);
     for (code, params) in
         [("022", "2~6868"), ("022", "3~468"), ("055", "9"), ("056", "9"), ("08", "8000"), ("045", "450")]
     {
@@ -6186,6 +6342,142 @@ fn pack_grid(dir: &Path, map: u32) -> retro_game::grid::Grid {
 fn use_spell_141() {
     let line = pack_file("feiticos.txt").lines().find(|l| l.starts_with("141:5:")).map(PackSpell::parse).expect("141");
     PACK_SPELLS.with(|slot| *slot.borrow_mut() = vec![line]);
+}
+
+/// `script_session_full` with the fights of `fight_maps` for a character of `level` made as the game makes one: it is born at
+/// level 1 and `grow_character` raises it, so it has the class spells of its level, the points of its levels spent through
+/// the real packets, and its life and sheet are the game's.
+fn leveled_session(
+    name: &str,
+    legs: &[Leg],
+    models: &[&str],
+    scripts: &str,
+    bag: &[(u32, u32)],
+    level: u32,
+    fight_maps: &[&str],
+) -> Option<(Connection, CharacterId, retro_game::grid::Grid, std::path::PathBuf)> {
+    LEVELED.set(true);
+    let made = script_session_full(name, legs, models, ("", ""), scripts, bag, Some((1, fight_maps)), false);
+    LEVELED.set(false);
+    let (mut game, id, grid, dir) = made?;
+    grow_character(&mut game, level);
+    Some((game, id, grid, dir))
+}
+
+/// The next sheet (`As`) the server sends.
+fn next_sheet(game: &mut Connection) -> retro_protocol::map::Stats {
+    let S::Stats(sheet) = game.wait_for("As", TIMEOUT, |m| matches!(m, S::Stats(_))).unwrap() else { unreachable!() };
+    sheet
+}
+
+/// Raises the level-1 character of a `leveled_session` to `level` and builds it as a player does, all through the
+/// session: the console `LEVEL` (the reference raises level by level, paying 5 characteristic points and 1 spell point
+/// each), then `AB` packets that spend the characteristic points (strength by the tiers of `custos-capital.txt` until
+/// 60 % of them are spent, the rest on vitality) and `SB` packets that raise the three best class spells by turns, up to
+/// what the points and `feiticos-nivel.txt` allow. The fight player then casts the class spells at the grades it got.
+/// Life and sheet are never written.
+fn grow_character(game: &mut Connection, level: u32) {
+    use retro_protocol::inventory::BaseStat;
+    game.send(&[C::AdminCommand(format!("LEVEL {level}"))]).unwrap();
+    let mut sheet = next_sheet(game);
+    assert_eq!(
+        (sheet.capital(), sheet.spell_points()),
+        (Some(5 * i64::from(level - 1)), Some(i64::from(level - 1))),
+        "each level paid its points"
+    );
+
+    let table =
+        game_server::spells::load(Some(&Path::new(&std::env::var_os("DOFUS_RETRO_DADOS").unwrap()).join("servidor")))
+            .unwrap()
+            .table;
+    let classes = game_server::spells::ClassSpells::parse(&pack_file("feiticos-classe.txt")).unwrap();
+    let all = pack_file("feiticos.txt");
+    let line =
+        |spell: u32, grade: u8| all.lines().find(|l| l.starts_with(&format!("{spell}:{grade}:"))).map(PackSpell::parse);
+    // the element of a spell: its first damage effect (96 water, 97 earth, 98 air, 99 fire, 100 neutral), which the stat
+    // of the same name raises (chance, strength, agility, intelligence, strength)
+    let stat_of = |spell: u32| -> Option<BaseStat> {
+        let text = all.lines().find(|l| l.starts_with(&format!("{spell}:5:")))?;
+        let effect =
+            text.splitn(7, ':').nth(6)?.split('|').find_map(|e| {
+                e.split(',').next().and_then(|n| n.parse::<u32>().ok()).filter(|n| (96..=100).contains(n))
+            })?;
+        Some(match effect {
+            96 => BaseStat::Chance,
+            98 => BaseStat::Agility,
+            99 => BaseStat::Intelligence,
+            _ => BaseStat::Strength,
+        })
+    };
+    let mut grades: BTreeMap<u32, u8> = classes.at_level(BREED.0, level).iter().map(|k| (k.spell, k.level)).collect();
+    // the player puts everything on the element whose three best spells hit hardest, and raises those spells
+    let mut elements: BTreeMap<u8, Vec<(u32, f64)>> = BTreeMap::new();
+    for &spell in grades.keys() {
+        if let (Some(stat), Some(l)) = (stat_of(spell), line(spell, 5)) {
+            if l.average > 0.0 {
+                elements.entry(stat.number()).or_default().push((spell, l.average));
+            }
+        }
+    }
+    for list in elements.values_mut() {
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
+    let top = |list: &Vec<(u32, f64)>| list.iter().take(3).map(|s| s.1).sum::<f64>();
+    let (stat_number, best) = elements
+        .iter()
+        .max_by(|a, b| top(a.1).total_cmp(&top(b.1)))
+        .map(|(n, l)| (*n, l.clone()))
+        .expect("a damage spell");
+    let element_stat = BaseStat::from_number(stat_number).unwrap();
+
+    let costs = game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap();
+    let mut base = 0u32;
+    while let Some(capital) = sheet.capital().filter(|c| *c > 0) {
+        let step = costs.step(u32::from(BREED.0), stat_number, base).filter(|(cost, _)| i64::from(*cost) <= capital);
+        let stat = match step {
+            Some((_, gain)) => {
+                base += gain;
+                element_stat
+            }
+            None => BaseStat::Vitality,
+        };
+        game.send(&[C::BoostStat(stat)]).unwrap();
+        sheet = next_sheet(game);
+    }
+
+    loop {
+        let mut raised = false;
+        for &(spell, _) in best.iter().take(3) {
+            let grade = grades[&spell];
+            if grade >= 6
+                || sheet.spell_points().unwrap_or(0) < i64::from(grade)
+                || level < table.required_level(spell, grade + 1)
+            {
+                continue;
+            }
+            game.send(&[C::BoostSpell(spell)]).unwrap();
+            let answer = game
+                .wait_for("SUK or SUE", TIMEOUT, |m| matches!(m, S::SpellUpgraded { .. } | S::SpellUpgradeRefused))
+                .unwrap();
+            assert_eq!(answer, S::SpellUpgraded { spell, level: grade + 1 }, "spell {spell} grade {}", grade + 1);
+            grades.insert(spell, grade + 1);
+            sheet = next_sheet(game);
+            raised = true;
+        }
+        if !raised {
+            break;
+        }
+    }
+    // the fight player casts the damage spells of the element it built, at the grades they got
+    let limited = |sp: u32, gr: u8| {
+        line(sp, gr).map(|l| {
+            let level = table.level(sp, gr).expect("the spell level");
+            PackSpell { limits: (level.per_turn, level.per_target, level.cooldown), ..l }
+        })
+    };
+    PACK_SPELLS.with(|slot| {
+        *slot.borrow_mut() = best.iter().filter_map(|(sp, _)| limited(*sp, grades[sp])).collect();
+    });
 }
 
 /// The monster tables of the pack (sheets, rewards, drops) with the fixed group lines `fixed`, placed on the maps.
@@ -7032,29 +7324,14 @@ fn newborn_learns_the_class_spell_and_raises_spells_after_real_fights_over_socke
 #[test]
 fn character_buys_and_sells_at_the_real_astrub_npc_shop_over_sockets() {
     let route = [(7411, 22, 7410, 458), (7410, 21, 7409, 441)];
-    let Some(pack_root) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let read = |file: &str| std::fs::read_to_string(Path::new(&pack_root).join("servidor").join(file)).expect(file);
-    let Some((mut game, id, store, dir)) = zaap_session_extra("shop", &[], false, 5, &route, |game| {
-        game.npcs = game_server::npcs::Npcs::parse("7409:295:1:605:8007:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
-        game.shops = game_server::shops::Shops::parse(&read("lojas.txt")).unwrap();
-        game.items = game_server::items::ItemTable::parse(&read("itens.txt")).unwrap();
+    let Some(pack) = real_pack() else { return };
+    let Some((mut game, id, store, dir)) = real_astrub_session("shop", &[], 5, |game| {
         game.inventories.lock().unwrap().give(NAME, 940, 10, "");
     }) else {
         return;
     };
-    let date = std::fs::read_dir(dir.join("pack").join("mapas"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .find_map(|n| n.strip_prefix("7411_").map(|d| d.trim_end_matches(".txt").to_owned()))
-        .expect("the date of the maps");
-    let grid = grid_from_pack(&dir.join("pack"), 7411, &date).expect("the grid");
-    let mut cell = 262;
-    for &(from, exit_cell, to, _) in &route {
-        let _ = from;
-        walk(&mut game, &grid, id, cell, exit_cell);
-        cell = arrive(&mut game, id, to).expect("my cell");
-    }
+    // the real map changes over the real grids; the NPC (model 605, cell 295 of 7409) comes from the real NPC table
+    let cell = walk_real_route(&mut game, &pack, id, 262, &route);
     assert_eq!(cell, 441);
 
     // the shop opens with the real price
@@ -7104,28 +7381,9 @@ fn astrub_bank_session(
     extra: impl FnOnce(&mut GameShared),
 ) -> Option<(Connection, CharacterId, Arc<Store>, std::path::PathBuf)> {
     let route = [(7411, 456, 7412, 36), (7412, 455, 7413, 35), (7413, 456, 7414, 50), (7414, 142, 7549, 367)];
-    let pack_root = std::env::var_os("DOFUS_RETRO_DADOS")?;
-    let read = |file: &str| std::fs::read_to_string(Path::new(&pack_root).join("servidor").join(file)).expect(file);
-    let (mut game, id, store, dir) = zaap_session_extra(name, &[], false, 5, &route, |game| {
-        let npcs: String =
-            read("npcs.txt").lines().filter(|l| l.starts_with("7549:")).map(|l| format!("{l}\n")).collect();
-        game.npcs = game_server::npcs::Npcs::parse(&npcs).unwrap();
-        game.dialogs = game_server::dialogs::Dialogs::parse(&read("dialogos.txt")).unwrap();
-        game.items = game_server::items::ItemTable::parse(&read("itens.txt")).unwrap();
-        extra(game);
-    })?;
-    let date = std::fs::read_dir(dir.join("pack").join("mapas"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .find_map(|n| n.strip_prefix("7411_").map(|d| d.trim_end_matches(".txt").to_owned()))
-        .expect("the date of the maps");
-    let grid = grid_from_pack(&dir.join("pack"), 7411, &date).expect("the grid");
-    let mut cell = 262;
-    for &(_, exit_cell, to, _) in &route {
-        walk(&mut game, &grid, id, cell, exit_cell);
-        cell = arrive(&mut game, id, to).expect("my cell");
-    }
+    let pack = real_pack()?;
+    let (mut game, id, store, dir) = real_astrub_session(name, &[], 5, extra)?;
+    let cell = walk_real_route(&mut game, &pack, id, 262, &route);
     assert_eq!(cell, 367);
     Some((game, id, store, dir))
 }
@@ -8611,17 +8869,26 @@ fn talk_and_leave(game: &mut Connection, steps: &[(u32, u32)], last: u32) -> Vec
 /// real answer 1898 (`M44`, question 2265); 482 on 7511 takes 3 of item 312 and marks the talk (objectives 302 and 303,
 /// 2000 XP); 470 takes item 6859 (objective 262, 1750 XP) and a later talk to 470 meets the generic objective 263 (3000 XP
 /// and 150 kamas), which ends the quest. Stand-ins: objective 263 (type 0, bring back eleven locks of hair) is met by
-/// opening the dialog with 470 once the step is open (spec 41 section 26); the items 312 and 6859 are in the bag (the
-/// pack drops 312 only far from Astrub and 6859 from no monster). The grids are synthetic.
+/// opening the dialog with 470 once the step is open (spec 41 section 26); the 312 comes from real fights (a level 200
+/// character built by `grow_character` beats the real 118 groups of 1051) and 6859 is in the bag (no monster drops it).
+/// The grids are synthetic.
 #[test]
 fn character_plays_quest_44_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let legs = [Q44_TO_470, Q44_470_482, Q44_482_470];
-    let Some((mut game, id, grid, dir)) = script_session("quest44", &legs, &["470", "482"], "", &[(312, 3), (6859, 1)])
+    // the three locks 312 come from the real groups of 1051 (the 118, 1 to 5 % in `drops.txt`), fought by a level 60
+    // character built as a player builds one (`grow_character`)
+    let leak = |route: Vec<(u32, i32, u32, i32)>| -> Leg { Box::leak(route.into_boxed_slice()) };
+    let (to_locks, from_locks) = (leak(pack_route(7411, 1051)), leak(pack_route(1051, 7411)));
+    let legs = [to_locks, from_locks, Q44_TO_470, Q44_470_482, Q44_482_470];
+    let Some((mut game, id, grid, dir)) =
+        leveled_session("quest44", &legs, &["470", "482"], "", &[(6859, 1)], 200, &["1051"])
     else {
         return;
     };
-    let mut cell = walk_route(&mut game, &grid, id, Q44_TO_470, 262);
+    let arrival = walk_route(&mut game, &grid, id, to_locks, 262);
+    let arrival = farm_item(&mut game, &dir, id, 1051, arrival, &[118], (312, 3), (8, 60));
+    let back = walk_route(&mut game, &pack_grid(&dir, 1051), id, from_locks, arrival);
+    let mut cell = walk_route(&mut game, &grid, id, Q44_TO_470, back);
     game.seen.clear();
     start_by_answers(&mut game, &[(2265, 1898)]);
     let text = quest_steps_text(&mut game, 44);

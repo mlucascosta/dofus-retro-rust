@@ -1366,6 +1366,8 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
     match objective {
         // the fields of Astrub: every map of sub-area 98
         178 | 286 | 287 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_FIELDS)),
+        // quest 45, step 135: the reference quest script fixes the map (7571), the one real source of the kind
+        264 => Some(ObjectiveKind::Discover(7571)),
         // the bandit camp: the only map (7386) of sub-area 174
         192 => Some(ObjectiveKind::Discover(7386)),
         // the house of the baby Kry: the map of NPC 451, who ends the quest
@@ -2303,6 +2305,8 @@ mod tests {
         assert!(matches!(kinds[0], ObjectiveKind::DiscoverAny(maps) if maps.contains(&7402) && maps.len() == 27));
         assert_eq!(kinds[1], ObjectiveKind::Discover(7386));
         assert_eq!(kinds[2], ObjectiveKind::Later, "an objective with no stand-in stays later");
+        let real = parse_table("Q45:0:\nS135:0:0::\nO264:discover\n").expect("file");
+        assert_eq!(real[0].steps[0].objectives[0].kind, ObjectiveKind::Discover(7571));
         let more = parse_table("Q4:0:\nS5:0:0::\nO454:discover\nO465:discover\nO159:discover\n").expect("file");
         let kinds: Vec<_> = more[0].steps[0].objectives.iter().map(|o| o.kind).collect();
         assert!(matches!(kinds[0], ObjectiveKind::DiscoverAny(maps) if maps.contains(&741)));
