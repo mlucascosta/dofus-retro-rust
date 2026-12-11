@@ -40,6 +40,8 @@ inteiros; `min` e `max` podem ser listas com `:` (efeito 181). `dado` é `<n>d<f
 Os leitores estão em `parse_effects` (`spells.rs:494`) e `Dice::parse` (`spells.rs:86`). Sem o terceiro campo, o valor
 `terceiro` é 0.
 
+As tabelas irmãs (`feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-nivel.txt`) só trazem os níveis que `feiticos.txt` traz: o gerador deixa fora o nível sem PA no dump (o feitiço 365, por exemplo) e os leitores recusam a linha de um nível que `feiticos.txt` não tem (volta T166).
+
 **`feiticos-criticos.txt`** (opcional) — `SpellTable::with_criticals` (`spells.rs:296`). Uma linha por feitiço e nível,
 com nove campos separados por `:` (só os oito primeiros `:` separam, porque os efeitos críticos podem ter `:`).
 
@@ -1031,10 +1033,13 @@ coluna `Timer` no esquema do jogo. Essa é a única fonte de tempo padrão que o
 
 ## 6.20 Grupos fixos com casa real (`grupos-fixos.txt`, volta T081)
 
-Os scripts de mapa (§6.16) não trazem os grupos fixos das salas de masmorra (por exemplo 10360 a 10363, spec 50 §3). A
-tabela `mobgroups_fix` do dump os traz, com a casa, a composição e o tempo de volta. O gerador das tabelas do servidor
-(`gerar_tabelas_servidor.py`, fora do repositório) escreve esses grupos em um arquivo à parte, **opcional**: sem ele o
-servidor se comporta como antes.
+A tabela `mobgroups_fix` do dump traz os grupos fixos das salas de masmorra (por exemplo 10360 a 10363, spec 50 §3), com a
+casa, a composição e o tempo de volta; o servidor de referência não lê essa tabela. O que ele põe nos mapas é o
+`staticGroups` dos scripts de mapa e das masmorras (T165): o gerador das tabelas do servidor (`gerar_tabelas_servidor.py`,
+fora do repositório) soma esses grupos aos da tabela, e o do script vale mais que o da tabela na mesma (mapa, casa), com os
+graus escritos no script (o tempo de volta é o da tabela, ou 30000 se a casa não estava nela). O gerador também dá os
+candidatos de `allowedMobGrades` ao mapa que a coluna de monstros do dump deixou sem nenhum (71 mapas). O arquivo é à parte,
+**opcional**: sem ele o servidor se comporta como antes.
 
 **Formato.** Uma linha por (mapa, casa), só números: `mapa:casa:monstro,grau,grau|monstro,grau:tempo`.
 - `casa` é a casa real do grupo (nunca `-1`); `tempo` é o tempo de volta em milissegundos (coluna `Timer` do dump).
@@ -1215,7 +1220,7 @@ Uma linha por regra, quatro campos separados por `|`, só números e as palavras
 | `npc` | modelo do NPC (o nome numérico do NPC, como em `N<modelo>` de `dialogos`) |
 | `estado` | `-` (qualquer), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (a bolsa tem ao menos um), `friends:<n>` (a conta do personagem tem ao menos `n` amigos, spec 23 §4); várias condições juntas por `+` (todas valem) e `!` na frente de uma nega (`open:181+has:181:1811+!has:181:1812`) |
 | `resposta` | `-` (qualquer), `0` (conversa recém-aberta) ou o número da resposta clicada |
-| `passos` | lista separada por `;` de `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `end`, e no máximo um `else` (só depois de um `bring` ou `take`), cujos passos seguintes rodam se ele falhar |
+| `passos` | lista separada por `;` de `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (mostra só as respostas cujo modelo de item a bolsa tem, na ordem dada: o quadro de procurados do 606, volta T164), `end`, e no máximo um `else` (só depois de um `bring` ou `take`), cujos passos seguintes rodam se ele falhar |
 
 Os números de objetivo e de etapa são os do catálogo de missões do servidor (`quests::incarnam`), que usa números próprios em vários casos; o gerador traduz os do jogo de referência por uma tabela. Exemplo com os estados e passos novos (volta T061): `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completa o objetivo e mostra a fala de agradecimento; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` tira o item, completa e fala, ou só fala se faltar; `868|open:183|3250|xp:5;obj:183:1831;end` dá experiência, completa e encerra; `872|-|3286|tp:10302:296` encerra e leva ao mapa.
 

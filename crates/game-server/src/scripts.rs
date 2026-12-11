@@ -52,6 +52,9 @@ pub enum Step {
     Teleport { map: u32, cell: i32 },
     /// Like `Ask`, with the name of the character as the one parameter of the question.
     AskNamed { question: u32, answers: Vec<u32> },
+    /// Like `Ask`, but each answer comes with an item model and is shown only while the bag holds one of it (the wanted
+    /// board of the guard 606: one answer for each trophy the character has).
+    AskHeld { question: u32, answers: Vec<(u32, u32)> },
     /// Puts `count` of an item model in the bag.
     Give { model: u32, count: u32 },
     /// Points the compass of the client at the map at these world coordinates.
@@ -199,6 +202,16 @@ fn parse_steps(text: &str) -> Result<Rule, String> {
                 question: number(q)?,
                 answers: list.split(',').filter(|a| !a.is_empty()).map(number).collect::<Result<Vec<_>, _>>()?,
             },
+            ["ask", q, list, "held"] => Step::AskHeld {
+                question: number(q)?,
+                answers: list
+                    .split(',')
+                    .map(|pair| match pair.split_once('=') {
+                        Some((answer, model)) => Ok((number(answer)?, number(model)?)),
+                        None => Err(format!("held needs answer=model, got {pair}")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            },
             ["ask", q] => Step::Ask { question: number(q)?, answers: vec![] },
             ["ask", q, list] => {
                 Step::Ask { question: number(q)?, answers: list.split(',').map(number).collect::<Result<Vec<_>, _>>()? }
@@ -314,6 +327,16 @@ mod tests {
             scripts.pick(9, 1, |_| true).unwrap().steps,
             vec![Step::AskNamed { question: 3766, answers: vec![] }]
         );
+    }
+
+    #[test]
+    fn an_ask_held_step_reads_answers_with_the_item_each_one_needs() {
+        let scripts = Scripts::parse("606|-|0|ask:2450:2113=6875,2109=6871:held\n").unwrap();
+        let rule = scripts.pick(606, 0, |_| true).unwrap();
+        assert_eq!(rule.steps, vec![Step::AskHeld { question: 2450, answers: vec![(2113, 6875), (2109, 6871)] }]);
+        for bad in ["606|-|0|ask:2450:2113:held", "606|-|0|ask:2450:2113=x:held"] {
+            assert!(Scripts::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

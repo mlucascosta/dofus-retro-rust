@@ -5151,10 +5151,9 @@ fn zaap_session_extra(
                 .unwrap();
             game.items = game_server::items::ItemTable::parse(&read("itens.txt")).unwrap();
             game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
-            game.spells.table = game_server::spells::SpellTable::parse(&read("feiticos.txt"))
-                .unwrap()
-                .with_types(&read("feiticos-tipos.txt"))
-                .unwrap();
+            // every spell file of the pack (criticals, areas and targets, per-turn and per-target limits, waits, types,
+            // required levels), as the real server loads them
+            game.spells.table = game_server::spells::load(Some(&Path::new(&pack_root).join("servidor"))).unwrap().table;
             if level > 1 {
                 game.spells.classes = game_server::spells::ClassSpells::parse(&read("feiticos-classe.txt")).unwrap();
                 game.levels = game_server::experience::Levels::parse(&read("experiencia.txt")).unwrap();
@@ -5730,10 +5729,67 @@ fn walk_route(
     cell
 }
 
+/// The shortest chain of real map changes (`saidas.txt`: map, exit cell, destination, arrival cell) from map `from` to map
+/// `to`, the exits taken in the order of the file.
+fn pack_route(from: u32, to: u32) -> Vec<(u32, i32, u32, i32)> {
+    let mut edges: BTreeMap<u32, Vec<(i32, u32, i32)>> = BTreeMap::new();
+    for line in pack_file("saidas.txt").lines().filter(|l| !l.starts_with('#')) {
+        let Some((start, end)) = line.split_once('>') else { continue };
+        let (Some((map, cell)), Some((dest, arrival))) =
+            (start.split_once(':'), end.split(' ').next().and_then(|e| e.split_once(':')))
+        else {
+            continue;
+        };
+        if let (Ok(map), Ok(cell), Ok(dest), Ok(arrival)) = (map.parse(), cell.parse(), dest.parse(), arrival.parse()) {
+            edges.entry(map).or_default().push((cell, dest, arrival));
+        }
+    }
+    let mut before: BTreeMap<u32, (u32, i32, i32)> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some(map) = queue.pop_front() {
+        if map == to {
+            break;
+        }
+        for &(cell, dest, arrival) in edges.get(&map).into_iter().flatten() {
+            if dest != from && !before.contains_key(&dest) {
+                before.insert(dest, (map, cell, arrival));
+                queue.push_back(dest);
+            }
+        }
+    }
+    let mut route = Vec::new();
+    let mut at = to;
+    while at != from {
+        let &(map, cell, arrival) = before.get(&at).unwrap_or_else(|| panic!("no real route from {from} to {to}"));
+        route.push((map, cell, at, arrival));
+        at = map;
+    }
+    route.reverse();
+    route
+}
+
+/// The lines of `grupos-mapas.txt` of these maps.
+fn pack_group_lines(maps: &[u32]) -> String {
+    pack_file("grupos-mapas.txt")
+        .lines()
+        .filter(|l| maps.iter().any(|m| l.starts_with(&format!("{m}:"))))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
 /// The data pack of the environment, `servidor` file `file`.
 fn pack_file(file: &str) -> String {
     let root = std::env::var_os("DOFUS_RETRO_DADOS").expect("DOFUS_RETRO_DADOS");
     std::fs::read_to_string(Path::new(&root).join("servidor").join(file)).expect(file)
+}
+
+/// The rules of the pack (`roteiros-npc.txt`) of these NPC models, in the file order.
+fn pack_rules(models: &[u32]) -> String {
+    pack_file("roteiros-npc.txt")
+        .lines()
+        .filter(|l| l.split('|').next().and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| models.contains(&m)))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// The grid of the zaap map of Astrub written by `zaap_session_extra`.
@@ -6144,17 +6200,20 @@ fn play_joined_fight(game: &mut Connection, id: CharacterId, grid: &retro_game::
 /// NPC 462 on 7544 (cell 209). The real question 1918 offers the answer 1657, which opens 1921 whose answer 1658 has the
 /// dialog action `M5`: it starts the quest (054) and shows 1922. The three delivery steps (10, 11, 12) take 10 of item
 /// 365, 10 of 385 and 6 of 377 and pay 1700 XP and item 6773, 1700 XP and 200 kamas, 2600 XP and 250 kamas; the last
-/// step asks to defeat one monster 47 and pays 11000 XP, 1200 kamas and item 6793, which ends the quest. Stand-ins: the
-/// pack has no script for 462, so the rules written here ask 1918 while the quest is available (the table condition
-/// `QE!=5` does not hold for a character who never had it), take the items and confirm the objective that moves each
-/// step on, and fight one 47 (grade 1) on the talk of the last step, as no real group of Astrub holds that monster. The
-/// sheet of that 47 is the pack's without its spells 214 (summons a 52 every turn), 241 (heals 51 to 150) and 585, which
-/// the one spell of the test fight player (141) cannot get past, and the level is 80 so the 47 does not win first. The
-/// grids are synthetic; the items are in the bag.
+/// step asks to defeat one monster 47 and pays 11000 XP, 1200 kamas and item 6793, which ends the quest. The 47 is beaten
+/// in the real group of 4239 (the first of the map: a 47 and a 79, 12 real map changes from 7544, no group of Astrub
+/// holds that monster), and the win ends the quest. Stand-ins: the pack has no script for 462, so the rules written here
+/// ask 1918 while the quest is available (the table condition `QE!=5` does not hold for a character who never had it),
+/// take the items and confirm the objective that moves each step on. The sheet of that 47 is the pack's, whole: its
+/// spells 214 (a summon, once a turn, one wait of 5 turns), 241 (a heal, a wait of 15 turns) and 585 are held by the
+/// limits of `feiticos-alvos.txt`, which the session loads with the other spell files. The grids are synthetic; the
+/// items are in the bag.
 #[test]
 fn character_plays_quest_5_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let Some((mut game, id, _, dir)) = zaap_session_extra("quest5", &[], true, 80, &ROUTE_Q5, |game| {
+    let to_group = pack_route(7544, 4239);
+    let exits: Vec<_> = ROUTE_Q5.iter().chain(to_group.iter()).copied().collect();
+    let Some((mut game, id, _, dir)) = zaap_session_extra("quest5", &[], true, 80, &exits, |game| {
         game.npcs = game_server::npcs::Npcs::parse(&npc_row(7544)).unwrap();
         game.dialogs = game_server::dialogs::Dialogs::parse(&pack_file("dialogos.txt")).unwrap();
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
@@ -6162,7 +6221,7 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
              462|step:5:10|0|bring:5;obj:5:42;ask:1923;else;ask:1923\n\
              462|step:5:11|0|bring:5;obj:5:43;ask:1923;else;ask:1923\n\
              462|step:5:12|0|bring:5;obj:5:44;ask:1923;else;ask:1923\n\
-             462|step:5:13|0|ask:1923:1655\n462|step:5:13|1655|fight:47:1\n462|-|0|ask:1923\n",
+             462|-|0|ask:1923\n",
         )
         .unwrap();
         for (model, count) in [(365, 10), (385, 10), (377, 6)] {
@@ -6170,13 +6229,13 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
         }
         let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
         assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
-        monsters_with_fixed(game, "", &[("monstros-fichas.txt", "214@1,482@1,206@1,241@1,585@1", "482@1,206@1")]);
+        monsters_with_groups(game, &pack_group_lines(&[4239]), "", &[]);
     }) else {
         return;
     };
     use_spell_141();
     let grid = zaap_grid(&dir);
-    let _ = walk_route(&mut game, &grid, id, &ROUTE_Q5, 262);
+    let cell = walk_route(&mut game, &grid, id, &ROUTE_Q5, 262);
 
     // the answers 1657 and 1658 start the quest (054) and show 1922
     game.seen.clear();
@@ -6202,15 +6261,16 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
     let text = quest_steps_text(&mut game, 5);
     assert!(text.starts_with("5;0;0|13|45,0|"), "step 13 is open: {text}");
 
-    // the forced fight against one 47 follows the end of the dialog; the win ends the quest
-    game.seen.clear();
-    talk_chain(&mut game, &[(1923, 1655)]);
-    play_joined_fight(&mut game, id, &pack_grid(&dir, 7544), Duration::from_secs(90));
-    game.seen.clear();
-    game.send(&[C::CreateGame(1)]).unwrap();
-    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 7544)).unwrap();
-    let mut notices = FIGHT_NOTICES.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-    notices.extend(game.seen.iter().filter(|m| matches!(m, S::Info { .. })).cloned());
+    // the real group of 4239 with a 47: beaten alone, the win ends the quest
+    let arrival = walk_route(&mut game, &grid, id, &to_group, cell);
+    let (_, group_cell, members) = group_members(&game.seen)
+        .into_iter()
+        .find(|(_, _, m)| m.iter().any(|(model, _)| *model == 47))
+        .expect("a real group with a 47 on 4239");
+    let (_, _, outcome) =
+        fight_group(&mut game, &pack_grid(&dir, 4239), id, arrival, group_cell, 4239, Duration::from_secs(120));
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+    let notices = game.seen.clone();
     for (code, params) in [("055", "5"), ("056", "5"), ("08", "11000"), ("045", "1200"), ("021", "1~6793")] {
         assert!(notices.contains(&notice(code, params)), "{code} {params}: {notices:?}");
     }
@@ -6353,36 +6413,6 @@ const ROUTE_Q151_TO: [(u32, i32, u32, i32); 6] = [
     (7365, 455, 7366, 34),
 ];
 
-/// The real map changes from 7366 to the real group of 7489 with a 31 and back (quest 151).
-const ROUTE_Q151_GROUP: [(u32, i32, u32, i32); 26] = [
-    (7366, 20, 7365, 441),
-    (7365, 24, 7381, 446),
-    (7381, 25, 7363, 444),
-    (7363, 20, 7362, 440),
-    (7362, 289, 7378, 291),
-    (7378, 231, 7394, 233),
-    (7394, 289, 7410, 291),
-    (7410, 21, 7409, 441),
-    (7409, 289, 7425, 218),
-    (7425, 405, 7441, 407),
-    (7441, 86, 7457, 59),
-    (7457, 260, 7473, 262),
-    (7473, 202, 7489, 146),
-    (7489, 160, 7473, 216),
-    (7473, 247, 7457, 231),
-    (7457, 73, 7441, 100),
-    (7441, 392, 7425, 390),
-    (7425, 189, 7409, 274),
-    (7409, 455, 7410, 35),
-    (7410, 276, 7394, 274),
-    (7394, 218, 7378, 245),
-    (7378, 276, 7362, 303),
-    (7362, 455, 7363, 35),
-    (7363, 459, 7381, 39),
-    (7381, 461, 7365, 38),
-    (7365, 455, 7366, 34),
-];
-
 /// The real map changes from the Astrub zaap map to NPC 811 on 7429 (quest 152).
 const ROUTE_Q152: [(u32, i32, u32, i32); 3] = [(7411, 376, 7427, 363), (7427, 457, 7428, 48), (7428, 457, 7429, 36)];
 
@@ -6402,137 +6432,141 @@ fn forced_fight(game: &mut Connection, id: CharacterId, dir: &Path, map: u32, qu
 
 /// Quest 151 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `grupos-mapas.txt`): the level 80 character walks
 /// the real exits to NPC 810 on 7366 (cell 386). The real question 3353 offers the answer 2987, whose action `M151` starts
-/// the quest (054; the step 267 asks one 31, two 61 and two 104 and a talk). The 31 is beaten in the real group of 7489
-/// (a 31 and a 48), 13 real map changes away; the objective is marked and the way back is walked. Stand-ins: the pack has no
-/// script for 810, so the rules written here ask 3353 while the quest is available, and the 61 (in no random group of
-/// Astrub, the draw takes neutral monsters only) and the 104 (one in a real group, never two) are two forced fights of the
-/// NPC, each starting from an answer written here (9151, 9152) with two foes of grade 1: each pair is marked, as the
-/// objective counts the monsters of one fight. The first dialog after the quest starts marks the talk (569) and the win of
-/// the last pair pays 7500 XP, 200 kamas and the item 1568, and ends the quest (055, 056). The grids are synthetic.
+/// the quest (054; the step 267 asks one 31, two 61 and two 104 and a talk). The next talk to 810 marks the talk (569).
+/// The three monsters are beaten in real groups, walked to by the real exits (24 real map changes in all): the 31 in the
+/// smallest group of 174 with one (two 31), the two 61 in the smallest group of 188 with two (with a 48 and a 59) and the
+/// two 104 in the smallest group of 488 with two (two 104 alone); each win marks its objective and the last pays 7500 XP, 200 kamas and the item 1568 and ends the
+/// quest (055, 056). Stand-in: the pack has no script for 810, so the rules written here ask 3353 while the quest is
+/// available. The grids are synthetic.
 #[test]
 fn character_plays_quest_151_to_the_end_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let exits: Vec<_> = ROUTE_Q151_TO.iter().chain(ROUTE_Q151_GROUP.iter()).copied().collect();
+    let legs = [pack_route(7366, 174), pack_route(174, 188), pack_route(188, 488)];
+    let exits: Vec<_> = ROUTE_Q151_TO.iter().chain(legs.iter().flatten()).copied().collect();
     let Some((mut game, id, _, dir)) = zaap_session_extra("quest151", &[], true, 80, &exits, |game| {
         game.npcs = game_server::npcs::Npcs::parse(&npc_row(7366)).unwrap();
         game.dialogs = game_server::dialogs::Dialogs::parse(&pack_file("dialogos.txt")).unwrap();
-        game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "810|avail:151|0|ask:3353:2987\n\
-             810|todo:151:567|0|ask:3355:9151\n810|todo:151:567|9151|fight:61:1,61:1\n\
-             810|todo:151:568|0|ask:3355:9152\n810|todo:151:568|9152|fight:104:1,104:1\n\
-             810|-|0|ask:3355\n",
-        )
-        .unwrap();
+        game.dialogs.scripts =
+            game_server::scripts::Scripts::parse("810|avail:151|0|ask:3353:2987\n810|-|0|ask:3355\n").unwrap();
         let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
         assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
-        let groups: String = pack_file("grupos-mapas.txt")
-            .lines()
-            .filter(|l| l.starts_with("7489:"))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        monsters_with_groups(game, &groups, "", &[]);
+        monsters_with_groups(game, &pack_group_lines(&[174, 188, 488]), "", &[]);
     }) else {
         return;
     };
     use_spell_141();
     let grid = zaap_grid(&dir);
-    let cell = walk_route(&mut game, &grid, id, &ROUTE_Q151_TO, 262);
+    let mut cell = walk_route(&mut game, &grid, id, &ROUTE_Q151_TO, 262);
     assert_eq!(cell, 34);
 
-    // the answer 2987 starts the quest (054)
+    // the answer 2987 starts the quest (054); the next talk marks the talk (569)
     game.seen.clear();
     start_by_answers(&mut game, &[(3353, 2987)]);
     let text = quest_steps_text(&mut game, 151);
     assert!(text.starts_with("151;0;0|267|566,0;567,0;568,0;569,0|"), "151 starts on step 267: {text}");
-
-    // the real group of 7489 holds a 31: beaten alone, it marks the objective 566
-    let arrival = walk_route(&mut game, &grid, id, &ROUTE_Q151_GROUP[..13], cell);
-    let (_, group_cell, members) = group_members(&game.seen)
-        .into_iter()
-        .find(|(_, _, m)| m.iter().any(|(model, _)| *model == 31))
-        .expect("a real group with a 31 on 7489");
-    let (landed, _, outcome) =
-        fight_group(&mut game, &pack_grid(&dir, 7489), id, arrival, group_cell, 7489, Duration::from_secs(120));
-    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+    let _ = quest_listen(&mut game, 3355);
     let text = quest_steps_text(&mut game, 151);
-    assert!(text.starts_with("151;0;0|267|566,1;567,0;568,0;569,0|"), "the 31 is marked: {text}");
+    assert!(text.starts_with("151;0;0|267|566,0;567,0;568,0;569,1|"), "the talk is marked: {text}");
 
-    // back at 810, the two forced fights mark the 61 and the 104; the first dialog marks the talk (569) and the last
-    // win pays the step and ends the quest
-    let cell = walk_route(&mut game, &grid, id, &ROUTE_Q151_GROUP[13..], landed.expect("my cell"));
-    assert_eq!(cell, 34);
-    forced_fight(&mut game, id, &dir, 7366, 3355, 9151);
-    let text = quest_steps_text(&mut game, 151);
-    assert!(text.starts_with("151;0;0|267|566,1;567,1;568,0;569,1|"), "the two 61 and the talk are marked: {text}");
-    let notices = forced_fight(&mut game, id, &dir, 7366, 3355, 9152);
+    // each real group is beaten alone: the 31 on 174, the two 61 on 188, the two 104 on 57 (the last win ends the quest)
+    for (leg, (map, monster, count, marks)) in legs.iter().zip([
+        (174, 31, 1, "566,1;567,0;568,0;569,1"),
+        (188, 61, 2, "566,1;567,1;568,0;569,1"),
+        (488, 104, 2, ""),
+    ]) {
+        let arrival = walk_route(&mut game, &grid, id, leg, cell);
+        let (_, group_cell, members) = group_members(&game.seen)
+            .into_iter()
+            .filter(|(_, _, m)| m.iter().filter(|(model, _)| *model == monster).count() >= count)
+            .min_by_key(|(_, _, m)| m.len())
+            .unwrap_or_else(|| panic!("a real group with {count} of {monster} on {map}"));
+        let (landed, _, outcome) =
+            fight_group(&mut game, &pack_grid(&dir, map), id, arrival, group_cell, map, Duration::from_secs(120));
+        assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+        cell = landed.expect("my cell");
+        if !marks.is_empty() {
+            let text = quest_steps_text(&mut game, 151);
+            assert!(text.starts_with(&format!("151;0;0|267|{marks}|")), "{marks}: {text}");
+        }
+    }
     for (code, params) in [("055", "151"), ("056", "151"), ("08", "7500"), ("045", "200"), ("021", "1~1568")] {
-        assert!(notices.contains(&notice(code, params)), "{code} {params}: {notices:?}");
+        assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
     assert!(text_finished(&mut game, 151), "151 is finished");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Quest 152, step 268, over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`): the level 120 character walks the
-/// real exits to NPC 811 on 7429 (cell 369). The real question 3364 offers the answer 3008, which opens 3365 (answer 3009),
-/// which opens 3366 whose answer 3010 has the action `M152`: it starts the quest (054; step 268 asks two 47, two 344, one
-/// 343 and a talk). None of the three monsters is in a real group of Astrub (the 47, the 344 and the 343 are in no random
-/// group of the Astrub maps, which draw neutral monsters only), so the stand-ins are three forced fights of the NPC, from
-/// the answers 9161 (one 343 of grade 1), 9162 (two 47) and 9163 (two 344) written here, in that order so the 343 meets the
-/// character at full life; the rules ask 3364 while the quest is available. The sheet of the 47 loses all its spells (the
-/// one spell of the test fight player cannot get past 214, 241 and 585, and two of them kill it) and the 343 loses its spell
-/// 632 (25 damage a cast). Each fight marks its objective and the first dialog marks the talk (573); the last win pays
-/// 5000 XP (055, 08) and moves the quest to step 281, which asks a talk with NPC 813: that NPC is
-/// not in `npcs.txt`, so the second step is recorded in spec 41 and not played. The grids are synthetic.
+/// Quest 152, step 268, over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `grupos-mapas.txt`): the level 120
+/// character walks the real exits to NPC 811 on 7429 (cell 369). The real question 3364 offers the answer 3008, which
+/// opens 3365 (answer 3009), which opens 3366 whose answer 3010 has the action `M152`: it starts the quest (054; step 268
+/// asks two 47, two 344, one 343 and a talk). The next talk to 811 marks the talk (573). None of the three monsters is in
+/// a real group of Astrub, so the character walks the real exits (38 real map changes in all) to the first group of 2180
+/// with two 47 (a 47 of grade 4 and one of grade 2, with a 52 and a 31), on to the group of 3660 with one 343 alone and
+/// on to the group of 3701 with two 344: each win marks its objectives and the last pays 5000 XP (055, 08) and
+/// moves the quest to step 281, which asks a talk with NPC 813: that NPC is not in `npcs.txt`, so the second step is recorded in
+/// spec 41 and not played. Stand-ins: the rules written here ask 3364 while the quest is available. The sheets are the pack's, whole;
+/// the character sits between the fights until the clock gives its life back (the 343 hits for up to 105 a cast, as its
+/// sheet says). The grids are synthetic.
 #[test]
 fn character_plays_quest_152_first_step_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let Some((mut game, id, _, dir)) = zaap_session_extra("quest152", &[], true, 120, &ROUTE_Q152, |game| {
+    let legs = [pack_route(7429, 2180), pack_route(2180, 3660), pack_route(3660, 3701)];
+    let exits: Vec<_> = ROUTE_Q152.iter().chain(legs.iter().flatten()).copied().collect();
+    let mut clock = None;
+    let Some((mut game, id, _, dir)) = zaap_session_extra("quest152", &[], true, 120, &exits, |game| {
+        clock = Some(game.clock.clone());
         game.npcs = game_server::npcs::Npcs::parse(&npc_row(7429)).unwrap();
         game.dialogs = game_server::dialogs::Dialogs::parse(&pack_file("dialogos.txt")).unwrap();
-        game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "811|avail:152|0|ask:3364:3008\n\
-             811|todo:152:572|0|ask:3364:9161\n811|todo:152:572|9161|fight:343:1\n\
-             811|todo:152:570|0|ask:3364:9162\n811|todo:152:570|9162|fight:47:1,47:1\n\
-             811|todo:152:571|0|ask:3364:9163\n811|todo:152:571|9163|fight:344:1,344:1\n\
-             811|-|0|ask:3364\n",
-        )
-        .unwrap();
+        game.dialogs.scripts =
+            game_server::scripts::Scripts::parse("811|avail:152|0|ask:3364:3008\n811|-|0|ask:3364\n").unwrap();
         let quests = game_server::quests::parse_table(&pack_file("missoes.txt")).unwrap();
         assert!(game.quest_books.table_mut().merge_missing(quests).is_empty());
-        monsters_with_fixed(
-            game,
-            "",
-            &[
-                ("monstros-fichas.txt", "214@1,482@1,206@1,241@1,585@1", ""),
-                ("monstros-fichas.txt", "632@1,204@1", "204@1"),
-            ],
-        );
+        monsters_with_groups(game, &pack_group_lines(&[2180, 3660, 3701]), "", &[]);
     }) else {
         return;
     };
     use_spell_141();
     let grid = zaap_grid(&dir);
-    let cell = walk_route(&mut game, &grid, id, &ROUTE_Q152, 262);
+    let mut cell = walk_route(&mut game, &grid, id, &ROUTE_Q152, 262);
 
-    // the answers 3008, 3009 and 3010 start the quest (054)
+    // the answers 3008, 3009 and 3010 start the quest (054); the next talk marks the talk (573)
     game.seen.clear();
     start_by_answers(&mut game, &[(3364, 3008), (3365, 3009), (3366, 3010)]);
     let text = quest_steps_text(&mut game, 152);
     assert!(text.starts_with("152;0;0|268|570,0;571,0;572,0;573,0|"), "152 starts on step 268: {text}");
+    let _ = quest_listen(&mut game, 3364);
+    let text = quest_steps_text(&mut game, 152);
+    assert!(text.starts_with("152;0;0|268|570,0;571,0;572,0;573,1|"), "the talk is marked: {text}");
 
-    // the three forced fights mark the 343, the 47 and the 344 (the first dialog marks the talk, 573); the last win
-    // moves the quest to step 281 (the talk with NPC 813)
-    for (answer, marks) in [(9161, "570,0;571,0;572,1"), (9162, "570,1;571,0;572,1")] {
-        forced_fight(&mut game, id, &dir, 7429, 3364, answer);
-        let text = quest_steps_text(&mut game, 152);
-        assert!(text.starts_with(&format!("152;0;0|268|{marks};573,1|")), "{marks}: {text}");
+    // the two 47 on 2180, the 343 on 3666 and the two 344 on 3707 (the last win moves the quest to step 281)
+    for (leg, (map, needs, marks)) in legs.iter().zip([
+        (2180, (47, 2), "570,1;571,0;572,0"),
+        (3660, (343, 1), "570,1;571,0;572,1"),
+        (3701, (344, 2), ""),
+    ]) {
+        let arrival = walk_route(&mut game, &grid, id, leg, cell);
+        let (_, group_cell, members) = group_members(&game.seen)
+            .into_iter()
+            .filter(|(_, _, m)| m.iter().filter(|(x, _)| *x == needs.0).count() >= needs.1)
+            .min_by_key(|(_, _, m)| m.len())
+            .unwrap_or_else(|| panic!("a real group with {needs:?} on {map}"));
+        let (landed, _, outcome) =
+            fight_group(&mut game, &pack_grid(&dir, map), id, arrival, group_cell, map, Duration::from_secs(120));
+        assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+        cell = landed.expect("my cell");
+        // the wounds of a win heal with time, as for the player: sit until the clock gives the life back
+        for _ in 0..2 {
+            rest(&mut game, clock.as_ref().expect("the clock handle"));
+        }
+        if !marks.is_empty() {
+            let text = quest_steps_text(&mut game, 152);
+            assert!(text.starts_with(&format!("152;0;0|268|{marks};573,1|")), "{marks}: {text}");
+        }
     }
-    let notices = forced_fight(&mut game, id, &dir, 7429, 3364, 9163);
     for (code, params) in [("055", "152"), ("08", "5000")] {
-        assert!(notices.contains(&notice(code, params)), "{code} {params}: {notices:?}");
+        assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
-    let _ = cell;
     let text = quest_steps_text(&mut game, 152);
     assert!(text.starts_with("152;0;0|281|596,0|"), "the three defeats open step 281: {text}");
     assert!(!text_finished(&mut game, 152), "152 goes on to step 281");
@@ -8733,12 +8767,15 @@ const LEG_TO_606: Leg = &[
 /// empty: the trophy comes from the drop of the wanted (action 4 of `drops.txt`, condition `QE==<quest>`, which holds
 /// while the quest was never had or is finished, not while it is open), so the fight is won before the quest starts. The
 /// pack puts the wanted in no group, so the fight is forced; the character is level 80 so the wanted do not win first.
+/// Once the quest is open the NPC runs the real rules of the pack (`roteiros-npc.txt`, from the script of the board):
+/// the question lists the answer of each trophy in the bag, and the answer takes the trophy, completes the objective
+/// and shows the final question 2906.
 fn wanted_at_606(quest: u32, step: u32, objective: u32, response: u32, trophy: u32, kamas: u64, foe: u32) {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
     let scripts = format!(
         "606|avail:{quest}|0|ask:2450:{response},9901\n606|avail:{quest}|{response}|quest:{quest};end\n\
-         606|avail:{quest}|9901|fight:{foe}:1\n\
-         606|open:{quest}|0|ask:2450:{response}\n606|open:{quest}|{response}|bring:{quest};end\n"
+         606|avail:{quest}|9901|fight:{foe}:1\n{}",
+        pack_rules(&[606])
     );
     let Some((mut game, id, grid, dir)) = script_session_full(
         &format!("wanted{quest}"),
@@ -8765,10 +8802,21 @@ fn wanted_at_606(quest: u32, step: u32, objective: u32, response: u32, trophy: u
     let text = quest_steps_text(&mut game, quest);
     assert!(text.starts_with(&format!("{quest};0;0|{step}|{objective},0|")), "{quest} is open: {text}");
 
-    // the trophy of the drop is taken, the step pays its kamas and the quest ends
+    // the real rules: the question offers the answer of the trophy in the bag; the answer takes the trophy, pays the step
+    // and ends the quest, and the final question 2906 closes the talk
     game.seen.clear();
-    talk_chain(&mut game, &[(2450, response)]);
-    let seen = game.seen.clone();
+    game.send(&[C::DialogStart(-1)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(
+        matches!(&asked, S::DialogQuestion { question: 2450, answers, .. } if answers == &[response]),
+        "only the answer of the trophy held: {asked:?}"
+    );
+    game.send(&[C::DialogAnswer { question: 2450, answer: response }]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 2906, .. })).unwrap();
+    let ended = game.wait_for("Im045", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "045")).unwrap();
+    game.send(&[C::DialogEnd]).unwrap();
+    let mut seen = game.seen.clone();
+    seen.push(ended);
     assert_notices(
         &seen,
         &[
@@ -8786,8 +8834,10 @@ fn wanted_at_606(quest: u32, step: u32, objective: u32, response: u32, trophy: u
 
 /// Quest 34 over real sockets (`missoes.txt`, `npcs.txt`, `saidas.txt`): the guard 606 on 7601 (5 real map changes from
 /// the zaap map of Astrub; question 2450, answer 2113). The reference pays 200 kamas for the trophy 6875 of the squirrel
-/// 463 (minimum level 1). Stand-ins: the rule written here starts the quest on the answer 2113 and the
-/// forced fight against the 463 stands for finding him (no group holds him); the trophy is the real drop of the 463.
+/// 463 (minimum level 1). The pack rules of the board (`roteiros-npc.txt`, from the script of the guard) offer the
+/// answer for the trophy in the bag, take it, complete the objective and show 2906. Stand-ins: the rule written here
+/// starts the quest on the answer 2113 (the reference starts it from the document of a sign) and the forced fight against
+/// the 463 stands for finding him (no group holds him); the trophy is the real drop of the 463, in the bag and not worn.
 #[test]
 fn character_plays_quest_34_to_the_end_over_sockets() {
     wanted_at_606(34, 111, 207, 2113, 6875, 200, 463);
@@ -8795,14 +8845,14 @@ fn character_plays_quest_34_to_the_end_over_sockets() {
 
 /// Quest 118 refused over real sockets: the wanted Zatoishwan asks for level 91 and the character is level 80. The
 /// guard 606 offers the board (a rule written here, as in the plays above), the answer 2553 starts nothing and says
-/// nothing (the reference starts no quest below the minimum level and has no message), the dialog ends and the quest
-/// stays out of the book.
+/// nothing (the reference starts no quest below the minimum level and has no message; the pack rule that follows finds no
+/// trophy and ends the talk), the dialog ends and the quest stays out of the book.
 #[test]
 fn character_below_the_minimum_level_is_refused_a_wanted_quest_over_sockets() {
     let Some(_) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-    let scripts = "606|-|0|ask:2450:2553\n606|avail:118|2553|quest:118;end\n";
+    let scripts = format!("606|-|0|ask:2450:2553\n606|avail:118|2553|quest:118;end\n{}", pack_rules(&[606]));
     let Some((mut game, id, grid, dir)) =
-        script_session_full("wanted118", &[LEG_TO_606], &["606"], ("", ""), scripts, &[], Some((80, &[])), false)
+        script_session_full("wanted118", &[LEG_TO_606], &["606"], ("", ""), &scripts, &[], Some((80, &[])), false)
     else {
         return;
     };

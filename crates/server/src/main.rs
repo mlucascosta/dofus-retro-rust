@@ -13,10 +13,11 @@
 
 mod import;
 
-use game_server::{inventories, maps, persist, Dialogs, MonsterTable, Monsters, Npcs, Shared as GameShared};
+use game_server::{maps, persist};
 use login_server::{Accounts, Config, ServerEntry, Shared as LoginShared};
 use retro_protocol::ids::ServerId;
 use retro_protocol::CLIENT_VERSION;
+use server::{build_game, Tables};
 use server_common::new_shared_tickets;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -29,20 +30,7 @@ struct Args {
     server: ServerId,
     store: PathBuf,
     import_text: Option<PathBuf>,
-    pack: Option<PathBuf>,
-    map_keys: Option<PathBuf>,
-    exits: Option<PathBuf>,
-    npcs: Option<PathBuf>,
-    dialogs: Option<PathBuf>,
-    scripts: Option<PathBuf>,
-    quests: Option<PathBuf>,
-    map_positions: Option<PathBuf>,
-    monsters: Option<PathBuf>,
-    spells: Option<PathBuf>,
-    start: (u32, i32),
-    items: Option<PathBuf>,
-    shops: Option<PathBuf>,
-    gives: Vec<String>,
+    tables: Tables,
 }
 
 fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -52,20 +40,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         server: ServerId(601),
         store: PathBuf::new(),
         import_text: None,
-        pack: None,
-        map_keys: None,
-        exits: None,
-        npcs: None,
-        dialogs: None,
-        scripts: None,
-        quests: None,
-        map_positions: None,
-        monsters: None,
-        spells: None,
-        items: None,
-        shops: None,
-        gives: Vec::new(),
-        start: game_server::DEFAULT_START,
+        tables: Tables::default(),
     };
     let mut has_store = false;
     while let Some(flag) = raw.next() {
@@ -81,20 +56,20 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
                 args.store = value()?.into();
                 has_store = true;
             }
-            "--pack" => args.pack = Some(value()?.into()),
-            "--map-keys" => args.map_keys = Some(value()?.into()),
-            "--exits" => args.exits = Some(value()?.into()),
-            "--npcs" => args.npcs = Some(value()?.into()),
-            "--dialogs" => args.dialogs = Some(value()?.into()),
-            "--scripts" => args.scripts = Some(value()?.into()),
-            "--quests" => args.quests = Some(value()?.into()),
-            "--map-positions" => args.map_positions = Some(value()?.into()),
-            "--monsters" => args.monsters = Some(value()?.into()),
-            "--spells" => args.spells = Some(value()?.into()),
-            "--items" => args.items = Some(value()?.into()),
-            "--shops" => args.shops = Some(value()?.into()),
-            "--give" => args.gives.push(value()?),
-            "--start" => args.start = maps::parse_start(&value()?)?,
+            "--pack" => args.tables.pack = Some(value()?.into()),
+            "--map-keys" => args.tables.map_keys = Some(value()?.into()),
+            "--exits" => args.tables.exits = Some(value()?.into()),
+            "--npcs" => args.tables.npcs = Some(value()?.into()),
+            "--dialogs" => args.tables.dialogs = Some(value()?.into()),
+            "--scripts" => args.tables.scripts = Some(value()?.into()),
+            "--quests" => args.tables.quests = Some(value()?.into()),
+            "--map-positions" => args.tables.map_positions = Some(value()?.into()),
+            "--monsters" => args.tables.monsters = Some(value()?.into()),
+            "--spells" => args.tables.spells = Some(value()?.into()),
+            "--items" => args.tables.items = Some(value()?.into()),
+            "--shops" => args.tables.shops = Some(value()?.into()),
+            "--give" => args.tables.gives.push(value()?),
+            "--start" => args.tables.start = maps::parse_start(&value()?)?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -125,65 +100,22 @@ fn main() {
         return;
     }
     let accounts = Accounts::from_store(&store).unwrap_or_else(|m| fail(m));
-    let mut loaded = persist::load(store).unwrap_or_else(|m| fail(m));
-    let index =
-        maps::load_with_exits(args.pack.as_deref(), args.map_keys.as_deref(), args.exits.as_deref(), args.start)
-            .unwrap_or_else(|m| fail(m));
-    let mut npcs = Npcs::load(args.npcs.as_deref()).unwrap_or_else(|m| fail(m));
-    npcs.keep_maps_of(&index);
-    let mut dialogs = Dialogs::load(args.dialogs.as_deref()).unwrap_or_else(|m| fail(m));
-    dialogs.scripts = game_server::scripts::Scripts::load(args.scripts.as_deref()).unwrap_or_else(|m| fail(m));
-    let table = MonsterTable::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
-    let spells = game_server::spells::load(args.spells.as_deref()).unwrap_or_else(|m| fail(m));
-    let shops = game_server::Shops::load(args.shops.as_deref()).unwrap_or_else(|m| fail(m));
-    let levels = game_server::Levels::load(args.monsters.as_deref()).unwrap_or_else(|m| fail(m));
-    let items = inventories::start(&mut loaded.inventories, &loaded.characters, args.items.as_deref(), &args.gives)
-        .unwrap_or_else(|m| fail(m));
-    let monsters = Monsters::place(&table, &index, &npcs);
+    let loaded = persist::load(store).unwrap_or_else(|m| fail(m));
+    let tickets = new_shared_tickets();
+    let game = build_game(args.server, loaded, tickets.clone(), &args.tables).unwrap_or_else(|m| fail(m));
     let bind = |port: u16| {
         TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| fail(format!("cannot bind 127.0.0.1:{port}: {e}")))
     };
     let login_listener = bind(args.login_port);
     let game_listener = bind(args.game_port);
 
-    let tickets = new_shared_tickets();
     let config = Config {
         version: CLIENT_VERSION.into(),
         accounts,
         servers: vec![ServerEntry { id: args.server, host: "127.0.0.1".into(), port: args.game_port }],
     };
     let login = Arc::new(LoginShared::with_tickets(config, tickets.clone()));
-    let mut game = GameShared::new(args.server, loaded.characters, tickets);
-    game.maps = index;
-    game.npcs = npcs;
-    game.dialogs = dialogs;
-    game.monsters = monsters;
-    game.spells = spells;
-    game.levels = levels;
-    game.start = args.start;
-    game.items = items;
-    game.shops = shops;
-    game.inventories = std::sync::Mutex::new(loaded.inventories);
-    game.banks = std::sync::Mutex::new(loaded.banks);
-    game.known_zaaps = std::sync::Mutex::new(loaded.known_zaaps);
-    game.quest_books = loaded.quest_books;
-    game.quest_books.set_min_levels(game_server::quests::min_levels());
-    for quest in game_server::quests::incarnam()
-        .into_iter()
-        .chain(game_server::quests::astrub())
-        .chain(game_server::quests::wanted())
-    {
-        game.quest_books.table_mut().insert(quest).unwrap_or_else(|m| fail(m));
-    }
-    let more = game_server::quests::load_table(args.quests.as_deref()).unwrap_or_else(|m| fail(m));
-    for refused in game.quest_books.table_mut().merge_missing(more) {
-        eprintln!("server: --quests: {refused}");
-    }
-    game.quest_books
-        .set_positions(game_server::quests::load_positions(args.map_positions.as_deref()).unwrap_or_else(|m| fail(m)));
-    game.quest_books
-        .set_areas(game_server::quests::load_areas(args.map_positions.as_deref()).unwrap_or_else(|m| fail(m)));
-    if !args.gives.is_empty() {
+    if !args.tables.gives.is_empty() {
         persist::save_shared(&game).unwrap_or_else(|m| fail(m));
     }
     let game = Arc::new(game);
@@ -207,16 +139,16 @@ mod tests {
         assert!(parse_args(words("--pack p")).is_err(), "the store is required");
         assert!(parse_args(words("--store s.redb --host 0.0.0.0")).is_err());
         let a = parse_args(words("--store s.redb --pack p --start 1001:200")).unwrap();
-        assert_eq!((a.pack.unwrap(), a.start), ("p".into(), (1001, 200)));
+        assert_eq!((a.tables.pack.unwrap(), a.tables.start), ("p".into(), (1001, 200)));
         let a = parse_args(words("--store s.redb --npcs n.txt")).unwrap();
-        assert_eq!(a.npcs.unwrap(), PathBuf::from("n.txt"));
+        assert_eq!(a.tables.npcs.unwrap(), PathBuf::from("n.txt"));
         let a = parse_args(words("--store s.redb --dialogs d.txt")).unwrap();
-        assert_eq!(a.dialogs.unwrap(), PathBuf::from("d.txt"));
+        assert_eq!(a.tables.dialogs.unwrap(), PathBuf::from("d.txt"));
         let a = parse_args(words("--store s.redb --import-text old")).unwrap();
         assert_eq!(a.import_text.unwrap(), PathBuf::from("old"));
         let a = parse_args(words("--store s.redb --quests q.txt")).unwrap();
-        assert_eq!(a.quests.unwrap(), PathBuf::from("q.txt"));
+        assert_eq!(a.tables.quests.unwrap(), PathBuf::from("q.txt"));
         let a = parse_args(words("--store s.redb --spells s")).unwrap();
-        assert_eq!(a.spells.unwrap(), PathBuf::from("s"));
+        assert_eq!(a.tables.spells.unwrap(), PathBuf::from("s"));
     }
 }

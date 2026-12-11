@@ -3934,8 +3934,8 @@ mod tests {
     }
 
     /// The wanted board of the guard 606 (spec 41 §26): for each of the eleven quests, the rule written here starts it on
-    /// its answer, the trophy of the wanted is taken on the same answer once the quest is open, and the step pays its
-    /// kamas and finishes the quest.
+    /// its answer; once the quest is open the pack rules of the board offer the answer of the trophy in the bag, take the
+    /// trophy on it, complete the objective, pay the step and finish the quest, and show the final question 2906.
     #[test]
     fn the_wanted_board_of_606_starts_takes_the_trophy_and_pays_each_of_the_eleven_quests() {
         // quest, answer, trophy, kamas
@@ -3957,9 +3957,16 @@ mod tests {
         for (quest, answer, trophy, kamas) in board {
             let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
             realm.npcs = Npcs::parse("1001:250:2:606:1211:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+            let objective = crate::quests::wanted()
+                .into_iter()
+                .find(|q| q.id == quest)
+                .and_then(|q| q.steps.first().and_then(|s| s.objectives.first().map(|o| o.id)))
+                .expect("the objective of the wanted quest");
+            // the first two rules are the stand-in start; the last two are the pack rules of the board (`roteiros-npc.txt`)
             realm.dialogs.scripts = crate::scripts::Scripts::parse(&format!(
                 "606|avail:{quest}|0|ask:2450:{answer}\n606|avail:{quest}|{answer}|quest:{quest};end\n\
-                 606|open:{quest}|0|ask:2450:{answer}\n606|open:{quest}|{answer}|bring:{quest};end\n"
+                 606|-|0|ask:2450:{answer}={trophy}:held\n\
+                 606|-|{answer}|take:{trophy}:1;obj:{quest}:{objective};ask:2906;else;end\n"
             ))
             .unwrap();
             realm.items = ItemTable::parse(&format!("{trophy}:32:1:0:1::\n")).unwrap();
@@ -3990,6 +3997,44 @@ mod tests {
             assert_eq!(wrote(&realm.handle(&mut bow, "QL")), format!("QL+{quest};1;;0;0"));
             assert_eq!(realm.characters.get(hero).expect("hero").kamas, kamas, "quest {quest}");
         }
+    }
+
+    /// The pack rules of the board (spec 46 §27, `held`): the question lists the answer of each trophy the bag holds, in
+    /// the order of the rule; an answer takes its trophy even when the quest was never started (nothing is paid, as in
+    /// the reference) and shows 2906; with no trophy the answer takes nothing and the dialog ends.
+    #[test]
+    fn the_board_of_606_offers_one_answer_for_each_trophy_in_the_bag() {
+        let mut realm = Realm::new("conta:Bow:2:0:1:-1:-1:-1\n");
+        realm.npcs = Npcs::parse("1001:250:2:606:1211:100:1:-1:-1:-1:,,,,:-1\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "606|-|0|ask:2450:2113=6875,2109=6871:held\n606|-|2113|take:6875:1;obj:34:207;ask:2906;else;end\n\
+             606|-|2109|take:6871:1;obj:30:213;ask:2906;else;end\n",
+        )
+        .unwrap();
+        realm.items = ItemTable::parse("6875:32:1:0:1::\n6871:32:1:0:1::\n").unwrap();
+        for wanted in crate::quests::wanted() {
+            realm.quest_books.table_mut().insert(wanted).expect("quest");
+        }
+        let mut bow = enter(&mut realm);
+        let question =
+            |n: u32, answers: Vec<u32>| ServerMessage::DialogQuestion { question: n, params: vec![], answers };
+        let ask = |realm: &mut Realm, bow: &mut Session| realm.handle(bow, "DC-1").messages;
+
+        assert_eq!(ask(&mut realm, &mut bow), vec![ServerMessage::DialogStarted(-1), question(2450, vec![])]);
+        realm.handle(&mut bow, "DV");
+        realm.inventories.give("Bow", 6871, 1, "");
+        assert_eq!(ask(&mut realm, &mut bow), vec![ServerMessage::DialogStarted(-1), question(2450, vec![2109])]);
+        realm.handle(&mut bow, "DV");
+        realm.inventories.give("Bow", 6875, 1, "");
+        assert_eq!(ask(&mut realm, &mut bow), vec![ServerMessage::DialogStarted(-1), question(2450, vec![2113, 2109])]);
+
+        // the quest 34 was never started: its trophy is taken, nothing is paid and the final question comes
+        let taken = realm.handle(&mut bow, "DR2450|2113").messages;
+        assert!(taken.contains(&question(2906, vec![])), "{taken:?}");
+        assert!(!taken.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "055" || code == "056")));
+        assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.model).collect::<Vec<_>>(), vec![6871]);
+        realm.handle(&mut bow, "DV");
+        assert_eq!(ask(&mut realm, &mut bow), vec![ServerMessage::DialogStarted(-1), question(2450, vec![2109])]);
     }
 
     /// Minimum level (spec 41 §26): below it the answer of the board and the `avail` rule start nothing and say nothing;

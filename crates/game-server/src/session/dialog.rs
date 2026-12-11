@@ -229,6 +229,22 @@ impl Session {
         let mut fought = None;
         while let Some(step) = steps.next() {
             match step {
+                Step::AskHeld { question, answers } => {
+                    let shown: Vec<u32> = answers
+                        .iter()
+                        .filter(|(_, model)| script_holds(world, id, crate::scripts::State::Holds(*model)))
+                        .map(|(answer, _)| *answer)
+                        .collect();
+                    self.talk = Some(*question);
+                    self.script = Some((npc, shown.clone()));
+                    messages.push(ServerMessage::DialogQuestion {
+                        question: *question,
+                        params: vec![],
+                        answers: shown,
+                    });
+                    messages.extend(settle_gains(world, id, gains));
+                    return Reply { messages, close: false };
+                }
                 Step::Ask { question, answers } | Step::AskNamed { question, answers } => {
                     let params = match step {
                         Step::AskNamed { .. } => world.characters.get(id).map(|c| c.name.clone()).into_iter().collect(),
