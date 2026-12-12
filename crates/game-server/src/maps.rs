@@ -271,6 +271,13 @@ impl MapIndex {
         Some(Grid::from_cells(plain.width, plain.height, &plain.cells))
     }
 
+    /// The cell `cell` of `map` as the map file has it (the symbols a `GDC` carries). None for a map that cannot be read
+    /// (a map given a grid in memory has no file).
+    pub fn raw_cell(&self, map: u32, cell: i32) -> Option<retro_data::map::Cell> {
+        let text = std::fs::read_to_string(self.maps.get(&map)?.file.as_ref()?).ok()?;
+        PlainMap::read(&text).ok()?.cells.get(usize::try_from(cell).ok()?).copied()
+    }
+
     /// The interactive cells of a map, with the graphic of each (`object2` of the cell): what the objects of the map are.
     /// Empty for a map that cannot be read.
     pub fn interactive_cells(&self, map: u32) -> Vec<(i32, u32)> {

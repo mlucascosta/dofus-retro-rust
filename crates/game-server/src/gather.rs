@@ -166,6 +166,8 @@ pub fn restore_jobs<'a>(book: &mut JobBook, table: &GatherTable, characters: imp
 pub struct Gathering {
     pub objects: MapObjects,
     pub jobs: JobBook,
+    /// The sliding doors of the maps and the state of each one (spec 50 §7).
+    pub doors: crate::doors::Doors,
     /// The fishings in progress, by map and cell: whether each one works, decided when it starts (spec 45 §14).
     fishing: HashMap<(u32, i32), bool>,
 }

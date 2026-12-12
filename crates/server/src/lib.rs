@@ -136,6 +136,7 @@ pub fn build_game(
     game.dungeons = game_server::dungeons::Dungeons::load(gather).map_err(|e| format!("dungeons: {e}"))?;
     game.zaaps = game_server::zaaps::Zaaps::load(gather).map_err(|e| format!("zaaps: {e}"))?;
     let book = game.gathering.get_mut().unwrap_or_else(|p| p.into_inner());
+    book.doors = game_server::doors::Doors::load(gather).map_err(|e| format!("doors: {e}"))?;
     game_server::gather::restore_jobs(
         &mut book.jobs,
         &game.gather,

@@ -43,7 +43,12 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
         State::Friends(n) => {
             world.characters.get(id).is_some_and(|c| world.presence.friends.of(&c.account).len() >= n as usize)
         }
-        State::OnMap(map) => world.characters.get(id).is_some_and(|c| c.place.is_some_and(|p| p.0 == map)),
+        // the live place (`World::places`, kept by every walk, exit and fight end); the stored one is where the
+        // character stood when the server started
+        State::OnMap(map) => {
+            let live = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
+            live.or_else(|| world.characters.get(id).and_then(|c| c.place)).is_some_and(|p| p.0 == map)
+        }
     }
 }
 
@@ -163,6 +168,7 @@ impl Session {
             return refused;
         };
         self.keeper = model.and_then(|m| world.dungeons.keeper(m));
+        self.keeper_model = model;
         let Some(mut shown) = question_message(world.dialogs, question).or_else(|| self.keeper_question(question))
         else {
             self.keeper = None;
@@ -397,6 +403,11 @@ impl Session {
             }
             let reply = self.script_run(npc, answer, world);
             return self.with_answer_marks(answer, reply, world);
+        }
+        if let Some(npc) = self.keeper_leaves_by(question, answer, world).filter(|_| self.talk == Some(question)) {
+            self.talk = None;
+            self.keeper = None;
+            return self.script_run(npc, answer, world);
         }
         let keeper_answer = self.keeper_answer(question, answer, world);
         let offered = self.talk == Some(question)

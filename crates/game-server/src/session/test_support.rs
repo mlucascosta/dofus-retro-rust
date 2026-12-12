@@ -597,6 +597,7 @@ pub(super) fn tick(realm: &mut Realm, ms: u64) {
     let (characters, items) = (&realm.characters, &realm.items);
     let sheet = |id: i64, stats: bool, inv: &Inventories| gather_sheet(characters, items, id, stats, inv);
     crate::gather::tick(ms, &realm.gather, &mut realm.gathering, &mut realm.inventories, &realm.presence, &sheet);
+    realm.gathering.doors.tick(&realm.presence, &realm.maps, ms);
 }
 
 /// The frames of the object packets, in order.

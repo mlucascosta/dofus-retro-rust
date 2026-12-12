@@ -18,7 +18,24 @@ impl Session {
         let items = world.inventories.of(&owner);
         let has_key = items.iter().any(|i| i.model == entrance.key && i.quantity >= 1);
         let keychain = items.iter().find(|i| i.model == KEYCHAIN_MODEL).map(|i| i.effects.clone());
-        entrance.answers(has_key, keychain.as_deref())
+        let mut offered = entrance.answers(has_key, keychain.as_deref());
+        offered.extend(self.keeper_leave(world));
+        offered
+    }
+
+    /// The answers of the keeper on this map that only take the character away (the way back that the first keeper
+    /// offers whatever the character carries).
+    fn keeper_leave(&self, world: &World) -> Vec<u32> {
+        match (self.keeper_model, self.place) {
+            (Some(model), Some((map, _))) => world.dialogs.scripts.leave_answers(model, map),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The NPC model to run the rule of `answer` of, when the answer is one of those that take the character away.
+    pub(super) fn keeper_leaves_by(&self, question: u32, answer: u32, world: &World) -> Option<u32> {
+        self.keeper.filter(|k| k.question == question)?;
+        self.keeper_leave(world).contains(&answer).then_some(self.keeper_model).flatten()
     }
 
     /// The question of the dungeon when the table of dialogs has none of that number: no parameters, and the answers
@@ -130,6 +147,27 @@ mod tests {
         format!("32e###{key:x}")
     }
 
+    /// The rules of a keeper by map (`886|map:N`) read the map the character stands on now, not the one it stood on when
+    /// the server started: the door keeper of the last room of the first dungeon asks the way out only there.
+    #[test]
+    fn a_rule_by_map_follows_the_live_place_of_the_character() {
+        let (mut realm, mut s) = keeper(true);
+        realm.places.lock().unwrap().insert(CharacterId(1), (1001, 250));
+        realm.dialogs.scripts = crate::scripts::Scripts::parse("886|map:1001|0|ask:5000:5001\n").unwrap();
+        let opened = realm.handle(&mut s, "DC-1").messages;
+        assert!(
+            opened.iter().any(|m| matches!(m, ServerMessage::DialogQuestion { question: 5000, .. })),
+            "on map 1001 the rule asks its question: {opened:?}"
+        );
+        realm.handle(&mut s, "DV");
+        realm.dialogs.scripts = crate::scripts::Scripts::parse("886|map:10364|0|ask:5000:5001\n").unwrap();
+        let elsewhere = realm.handle(&mut s, "DC-1").messages;
+        assert!(
+            !elsewhere.iter().any(|m| matches!(m, ServerMessage::DialogQuestion { question: 5000, .. })),
+            "on map 1001 a rule of 10364 does not apply: {elsewhere:?}"
+        );
+    }
+
     #[test]
     fn the_standard_keeper_opens_on_its_question_with_the_answers_the_character_can_use() {
         let (mut realm, mut s) = keeper(true);
@@ -177,6 +215,24 @@ mod tests {
         assert!(done.contains(&ServerMessage::ItemsChanged(vec![chain])), "{done:?}");
         assert!(realm.inventories.of("Bow").iter().any(|i| i.model == KEY), "the key item is not touched");
         assert!(done.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 10360)), "{done:?}");
+    }
+
+    /// The first keeper offers the way back on its map whatever the character carries (a rule by map that only teleports):
+    /// after the answers of the key, and it takes the character there without taking anything.
+    #[test]
+    fn the_way_back_is_always_offered_and_takes_the_character_there() {
+        let (mut realm, mut s) = keeper(true);
+        realm.dialogs.scripts = crate::scripts::Scripts::parse("886|map:1001|3500|tp:10360:300\n").unwrap();
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.places.lock().unwrap().insert(id, (1001, 250));
+        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3500], "no key: only the way back");
+        realm.handle(&mut s, "DV");
+        realm.inventories.add("Bow", KEY, 1, "");
+        assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3359, 3500]);
+        let left = realm.handle(&mut s, "DR3828|3500").messages;
+        assert!(left.iter().any(|m| matches!(m, ServerMessage::MapData { map: MapId(10360), .. })), "{left:?}");
+        assert_eq!(realm.place_of(id.0), Some((10360, 300)));
+        assert_eq!(realm.inventories.of("Bow").iter().find(|i| i.model == KEY).map(|i| i.quantity), Some(1));
     }
 
     #[test]

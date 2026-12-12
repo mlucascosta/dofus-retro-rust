@@ -1191,6 +1191,118 @@ fn fight_group(
     (cell, wool, outcome)
 }
 
+/// How one character of a group fight ended.
+struct MateOutcome {
+    outcome: FightOutcome,
+    /// Its cell on the next map when it won (the fight end takes the winners there).
+    cell: Option<i32>,
+}
+
+/// The fixed group of a dungeon room fought by a group of characters: the leader (the first connection) walks onto the
+/// group and gets the placement, each mate joins its fight (`JoinFight`) before the start, all are ready, and every
+/// character plays its own turns on its own thread, as every player of a group plays on its own machine. The winners are
+/// taken to the map `map` and read it again. Returns what happened to each character, the leader first.
+fn fight_group_together(
+    group: &mut [(Connection, CharacterId)],
+    grid: &retro_game::grid::Grid,
+    from: i32,
+    group_cell: i32,
+    map: u32,
+    limit: Duration,
+) -> Vec<MateOutcome> {
+    assert_ne!(from, group_cell, "the leader walks to the group");
+    let others: std::collections::HashSet<i32> =
+        group_members(&group[0].0.seen).into_iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
+    for (game, _) in group.iter_mut() {
+        game.seen.clear();
+    }
+    let (leader, mates) = group.split_first_mut().expect("a leader");
+    walk_around(&mut leader.0, grid, leader.1, from, group_cell, others);
+    let S::FightJoined(join) = leader.0.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
+        unreachable!()
+    };
+    let mut states = vec![FightState::new(join, leader.1 .0)];
+    let after = leader.0.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
+    for m in &leader.0.seen[after..] {
+        states[0].apply(m, 0);
+    }
+    if !leader.0.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
+        let places = leader.0.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
+        states[0].apply(&places, 0);
+    }
+    let foe = states[0].fighters.values().find(|f| f.team != Some(states[0].my_team)).map(|f| f.cell);
+    if let Some(foe) = foe {
+        let cell = states[0].places[usize::from(states[0].my_team)]
+            .iter()
+            .copied()
+            .filter(|c| states[0].place(*c).is_ok())
+            .max_by_key(|c| grid.distance(*c, foe))
+            .expect("a free placement cell");
+        leader.0.send(&[states[0].place(cell).unwrap()]).unwrap();
+    }
+    // the mates join the fight of the leader while it is still being placed
+    let leader_id = leader.1 .0;
+    for (game, id) in mates.iter_mut() {
+        game.seen.clear();
+        game.send(&[C::JoinFight(leader_id)]).unwrap();
+        let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
+            unreachable!()
+        };
+        let mut fs = FightState::new(join, id.0);
+        let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
+        for m in &game.seen[after..] {
+            fs.apply(m, 0);
+        }
+        if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
+            let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
+            fs.apply(&places, 0);
+        }
+        states.push(fs);
+    }
+    for (game, _) in group.iter_mut() {
+        game.send(&[C::Ready(true)]).unwrap();
+    }
+    for (game, _) in group.iter_mut() {
+        game.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+    }
+    let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
+    let traits = TRAITS.get();
+    let ended: Vec<bool> = std::thread::scope(|scope| {
+        let handles: Vec<_> = group
+            .iter_mut()
+            .zip(states.iter_mut())
+            .map(|((game, _), fs)| {
+                let spells = spells.clone();
+                scope.spawn(move || {
+                    PACK_SPELLS.with(|slot| *slot.borrow_mut() = spells);
+                    TRAITS.set(traits);
+                    play_fight_for(game, fs, grid, limit)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("the fight player")).collect()
+    });
+    let mut out = Vec::new();
+    for (((game, id), fs), ended) in group.iter_mut().zip(states.iter()).zip(ended) {
+        let me = fs.fighters.get(&id.0).expect("me");
+        let outcome = FightOutcome {
+            ended,
+            alive: me.life > 0,
+            foes_down: fs.fighters.values().filter(|f| f.team != me.team).all(|f| f.dead || f.life <= 0),
+        };
+        let cell = if outcome.ended && outcome.alive && outcome.foes_down {
+            game.seen.clear();
+            game.send(&[C::CreateGame(1)]).unwrap();
+            game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == map)).unwrap();
+            read_content(game, *id)
+        } else {
+            None
+        };
+        out.push(MateOutcome { outcome, cell });
+    }
+    out
+}
+
 /// Follows a map change: waits for GDM of `map`, then reads the content; returns the character's cell.
 fn arrive(game: &mut Connection, id: CharacterId, map: u32) -> Option<i32> {
     let changed = game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { .. })).unwrap();
@@ -3572,209 +3684,6 @@ fn newborn_breed_8_plays_quest_190_to_the_end_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Lines of the pack for the first dungeon (spec 50 section 3): the fixed groups of rooms 10360 to 10363 (`grupos-fixos.txt`)
-// and, for every grade they can draw, its template, sheet and reward lines (`monstros.txt`, `monstros-fichas.txt`,
-// `monstros-recompensas.txt`) and the spell lines its sheet names (`feiticos.txt`). The template lines carry the AI
-// field (ninth), so the pack monsters walk toward the character and cast; the character still wins room 10360 before
-// they reach it and the walk wins the four rooms.
-const PACK_DUNGEON_GROUPS: &[&str] = &[
-    "10360:238:978,1|982,1,2,3|975,1,2|974,1,2,3:30000\n",
-    "10361:256:981,1,2|998,1,2,3|979,1,2|971,1|970,1|980,1:30000\n",
-    "10362:373:983,1|977,2,3|976,1,2|984,1,2,3|972,3,4:30000\n",
-    "10363:213:971,1,2|996,1|1001,1,2,3,4,5|983,1|978,1|981,1|980,1,2:30000\n",
-];
-const PACK_DUNGEON_TEMPLATES: &[&str] = &[
-    "970:1:1558:100:-1:-1:-1:2:3\n",
-    "971:1:1566:100:-1:-1:-1:3:3\n",
-    "971:2:1566:100:-1:-1:-1:4:3\n",
-    "972:3:1570:100:-1:-1:-1:3:2\n",
-    "972:4:1570:100:-1:-1:-1:4:2\n",
-    "974:1:1572:100:-1:-1:-1:1:3\n",
-    "974:2:1572:100:-1:-1:-1:2:3\n",
-    "974:3:1572:100:-1:-1:-1:3:3\n",
-    "975:1:1563:100:-1:-1:-1:2:3\n",
-    "975:2:1563:100:-1:-1:-1:3:3\n",
-    "976:1:1567:100:-1:-1:-1:5:2\n",
-    "976:2:1567:100:-1:-1:-1:6:2\n",
-    "977:2:1568:100:-1:-1:-1:5:2\n",
-    "977:3:1568:100:-1:-1:-1:6:2\n",
-    "978:1:1565:100:-1:-1:-1:3:2\n",
-    "979:1:1560:100:-1:-1:-1:2:3\n",
-    "979:2:1560:100:-1:-1:-1:3:3\n",
-    "980:1:1561:100:-1:-1:-1:4:2\n",
-    "980:2:1561:100:-1:-1:-1:5:2\n",
-    "981:1:1569:100:-1:-1:-1:8:2\n",
-    "981:2:1569:100:-1:-1:-1:9:2\n",
-    "982:1:1564:100:-1:-1:-1:1:2\n",
-    "982:2:1564:100:-1:-1:-1:2:2\n",
-    "982:3:1564:100:-1:-1:-1:3:2\n",
-    "983:1:1562:100:-1:-1:-1:10:2\n",
-    "984:1:1573:100:-1:-1:-1:10:2\n",
-    "984:2:1573:100:-1:-1:-1:11:2\n",
-    "984:3:1573:100:-1:-1:-1:12:2\n",
-    "996:1:1014:100:-1:-1:-1:10:2\n",
-    "998:1:1475:100:-1:-1:-1:3:2\n",
-    "998:2:1475:100:-1:-1:-1:4:2\n",
-    "998:3:1475:100:-1:-1:-1:5:2\n",
-    "1001:1:1581:100:-1:-1:-1:18:2\n",
-    "1001:2:1581:100:-1:-1:-1:20:2\n",
-    "1001:3:1581:100:-1:-1:-1:22:2\n",
-    "1001:4:1581:100:-1:-1:-1:24:2\n",
-    "1001:5:1581:100:-1:-1:-1:26:2\n",
-];
-const PACK_DUNGEON_SHEETS: &[&str] = &[
-    "970:1:2:6:4:6:20:0,0,0,0,0,0,0:201@1\n",
-    "971:1:3:20:5:3:10:0,0,0,0,0,1,1:247@1\n",
-    "971:2:4:23:5:3:11:0,0,0,0,0,1,1:247@2\n",
-    "972:3:3:19:4:2:25:6,3,-3,-3,3,0,0:249@3,259@3\n",
-    "972:4:4:21:4:2:30:8,4,-2,-2,4,0,0:249@4,259@4\n",
-    "974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n",
-    "974:2:2:13:3:5:0:10,10,0,0,-10,2,2:325@2\n",
-    "974:3:3:16:3:5:0:10,10,0,0,-10,3,3:325@3\n",
-    "975:1:2:10:3:2:10:1,5,5,-9,-9,0,0:212@1,213@1\n",
-    "975:2:3:12:3:2:10:2,6,6,-8,-8,0,0:212@2,213@2\n",
-    "976:1:5:25:4:2:20:5,-9,-9,10,1,0,0:212@1,213@1\n",
-    "976:2:6:27:4:2:40:6,-8,-8,11,2,0,0:212@2,213@2\n",
-    "977:2:5:16:4:2:40:7,6,-9,7,11,2,2:212@2,213@2\n",
-    "977:3:6:17:4:2:45:8,7,-8,8,12,2,2:212@3,213@3\n",
-    "978:1:3:10:4:3:10:5,5,-10,-20,-10,1,1:200@1,219@1,213@1\n",
-    "979:1:2:15:6:3:0:-25,5,-25,-10,2,0,0:220@1,185@1\n",
-    "979:2:3:16:6:3:0:-20,10,-20,-8,4,0,0:220@2,185@2\n",
-    "980:1:4:10:4:3:10:5,-10,5,-10,5,0,0:220@1,219@1\n",
-    "980:2:5:12:4:3:10:6,-9,6,-9,6,0,0:220@2,219@2\n",
-    "981:1:8:40:5:3:0:2,2,-10,3,-15,0,0:183@1,200@1\n",
-    "981:2:9:45:5:3:0:4,4,-8,6,-12,0,0:183@2,200@2\n",
-    "982:1:1:10:4:3:0:-10,1,1,-5,2,2,2:213@1\n",
-    "982:2:2:15:4:3:0:-8,2,2,-4,4,3,3:213@2\n",
-    "982:3:3:20:4:3:0:-6,3,3,-3,6,4,4:213@3\n",
-    "983:1:10:80:4:3:140:0,5,0,-5,5,1,1:204@1\n",
-    "984:1:10:80:6:4:35:2,2,-10,-10,2,32,32:202@1,253@1\n",
-    "984:2:11:85:6:4:45:4,4,-8,-8,4,45,45:202@2,253@2\n",
-    "984:3:12:90:6:4:55:6,6,-6,-6,6,57,57:202@3,253@3\n",
-    "996:1:10:50:5:4:0:0,-10,10,0,5,0,0:268@1\n",
-    "998:1:3:20:5:3:0:0,0,0,0,0,10,2:221@1\n",
-    "998:2:4:25:5:3:0:0,0,0,0,0,12,5:221@2\n",
-    "998:3:5:30:5:3:0:0,0,0,0,0,14,8:221@3\n",
-    "1001:1:18:200:7:5:92:10,1,-15,-20,5,0,0:115@1,222@1,242@1\n",
-    "1001:2:20:210:7:5:92:12,2,-14,-19,6,0,0:115@2,222@2,242@2\n",
-    "1001:3:22:220:7:5:92:14,3,-13,-18,7,0,0:115@3,222@3,242@3\n",
-    "1001:4:24:230:7:5:92:16,4,-12,-17,8,0,0:115@4,222@4,242@4\n",
-    "1001:5:26:240:7:5:92:18,5,-11,-16,9,0,0:115@5,222@5,242@5\n",
-];
-const PACK_DUNGEON_REWARDS: &[&str] = &[
-    "970:1:100:50:70\n",
-    "971:1:100:50:70\n",
-    "971:2:120:50:70\n",
-    "972:3:110:50:70\n",
-    "972:4:140:50:70\n",
-    "974:1:80:50:70\n",
-    "974:2:90:50:70\n",
-    "974:3:100:50:70\n",
-    "975:1:100:50:70\n",
-    "975:2:125:50:70\n",
-    "976:1:200:50:70\n",
-    "976:2:225:50:70\n",
-    "977:2:175:50:70\n",
-    "977:3:200:50:70\n",
-    "978:1:120:50:70\n",
-    "979:1:100:50:70\n",
-    "979:2:120:50:70\n",
-    "980:1:150:50:70\n",
-    "980:2:170:50:70\n",
-    "981:1:400:50:70\n",
-    "981:2:450:50:70\n",
-    "982:1:50:50:70\n",
-    "982:2:80:50:70\n",
-    "982:3:110:50:70\n",
-    "983:1:600:50:70\n",
-    "984:1:900:50:90\n",
-    "984:2:925:50:90\n",
-    "984:3:950:50:90\n",
-    "996:1:600:50:70\n",
-    "998:1:200:50:70\n",
-    "998:2:250:50:70\n",
-    "998:3:300:50:70\n",
-    "1001:1:3000:50:70\n",
-    "1001:2:3100:50:70\n",
-    "1001:3:3200:50:70\n",
-    "1001:4:3300:50:70\n",
-    "1001:5:3400:50:70\n",
-];
-const PACK_DUNGEON_SPELLS: &[&str] = &[
-    "115:1:6:0:0:0:168,1,2|111,1,2|169,1,2|128,1,2\n",
-    "115:2:6:0:0:0:168,1,2|111,2,3|169,1,2|128,2,3\n",
-    "115:3:6:0:0:0:168,1,3|111,2,4|169,1,3|128,2,4\n",
-    "115:4:6:0:0:0:168,1,3|111,2,4|169,1,4|128,2,5\n",
-    "115:5:6:0:0:0:111,2,5|168,1,4|128,2,5|169,1,4\n",
-    "183:1:5:1:6:1:97,4,6\n",
-    "183:2:5:1:6:1:97,6,8\n",
-    "185:1:6:0:6:1:127,1,2|99,2,5\n",
-    "185:2:5:0:6:1:127,1,2|99,3,7\n",
-    "200:1:3:1:2:1:131,1,1\n",
-    "200:2:3:1:3:1:131,1,1\n",
-    "201:1:4:1:2:1:98,1,4\n",
-    "202:1:4:1:1:1:100,4,9\n",
-    "202:2:4:1:1:1:100,6,11\n",
-    "202:3:4:1:1:1:100,8,13\n",
-    "204:1:4:1:1:1:100,1,6|5,2,-1\n",
-    "212:1:3:1:5:1:101,1,-1|96,1,2\n",
-    "212:2:3:1:6:1:101,1,-1|96,1,2\n",
-    "212:3:3:1:7:1:101,1,-1|96,1,2\n",
-    "213:1:3:1:1:1:97,2,4\n",
-    "213:2:3:1:1:1:97,3,5\n",
-    "213:3:3:1:1:1:97,4,6\n",
-    "219:1:4:1:3:1:97,3,-1\n",
-    "219:2:4:1:3:1:97,4,-1\n",
-    "220:1:4:1:1:1:100,2,5|101,1,-1|127,1,-1\n",
-    "220:2:4:1:1:1:100,2,6|101,1,-1|127,1,-1\n",
-    "221:1:3:1:1:1:97,2,10\n",
-    "221:2:3:1:1:1:97,2,14\n",
-    "221:3:3:1:1:1:97,2,18\n",
-    "222:1:4:1:1:1:100,6,25\n",
-    "222:2:4:1:1:1:100,6,30\n",
-    "222:3:4:1:1:1:100,6,35\n",
-    "222:4:4:1:1:1:100,6,40\n",
-    "222:5:4:1:1:1:100,6,50\n",
-    "242:1:6:0:0:0:112,6,10\n",
-    "242:2:6:0:0:0:112,7,12\n",
-    "242:3:6:0:0:0:112,8,14\n",
-    "242:4:6:0:0:0:112,9,16\n",
-    "242:5:6:0:0:0:112,11,20\n",
-    "247:1:3:1:1:1:97,1,4\n",
-    "247:2:3:1:1:1:97,1,5\n",
-    "249:3:4:1:3:1:101,1,2\n",
-    "249:4:4:1:3:1:101,1,2\n",
-    "253:1:3:1:5:1:112,6,15\n",
-    "253:2:3:1:5:1:112,8,17\n",
-    "253:3:3:1:5:1:112,10,19\n",
-    "259:3:3:1:1:0:100,1,7\n",
-    "259:4:3:1:1:0:100,1,8\n",
-    "268:1:4:1:1:1:97,11,14\n",
-    "325:1:3:1:1:1:97,1,5\n",
-    "325:2:3:1:1:1:97,1,6\n",
-    "325:3:3:1:1:1:97,1,7\n",
-];
-
-/// Quest 193 and the first dungeon over real sockets (spec 31 section 20, spec 50 section 2): NPC 884 on map 10332 (npcs.txt
-/// line 737, real script rules) starts the quest with question 3813 and answer 3349 and the forced fight against the 984
-/// follows; the character wins it alone (grade 1 lines of the monster, sheet, reward and spell tables), talks to 884 again
-/// (the objective 794 and the last step: 55 XP and the key 8545, notices 056, 08, 021), walks the real exits 10332 -> 10333
-/// -> 10334 -> 10335 -> 10352 to the keeper 886 (npcs.txt line 746) and answers 3358 to its question 3828: the key is spent
-/// (022) and the character is on map 10360. The keeper row is the standard form with the numbers of spec 50 section 2 (the
-/// pack's `E886` line, 3358 for key and keychain); the arrival cell 364 is the real entry cell of the room. The grids are synthetic.
-#[test]
-fn newborn_breed_8_wins_the_984_fight_of_quest_193_and_enters_the_first_dungeon_over_sockets() {
-    quest_193_to_the_first_dungeon(false);
-}
-
-/// The same walk with the pack's fixed groups of rooms 10360 to 10363 (cells, grades, respawn times) in place of the
-/// stand-ins: the newborn fights the rooms in order and the walk stops at the first room it loses, with no level or
-/// stat given by hand.
-#[test]
-fn newborn_breed_8_walks_the_first_dungeon_with_the_pack_groups_over_sockets() {
-    quest_193_to_the_first_dungeon(true);
-}
-
 /// A monster group on the map: id, cell and the (monster, grade) of each member.
 type GroupOnMap = (i64, i32, Vec<(u32, u8)>);
 
@@ -3924,451 +3833,6 @@ impl Grind {
             self.spend(game);
         }
     }
-}
-
-fn quest_193_to_the_first_dungeon(real_groups: bool) {
-    // the pack groups need the spell kinds of the real `feiticos-tipos.txt` (spec 44 section 28): without them the pack
-    // monsters have no attack list and deal nothing; with no pack at hand the test has nothing to read
-    let pack_text = if real_groups {
-        let Some(pack_dir) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-        let read = |name: &str| std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join(name)).expect(name);
-        Some((read("feiticos-tipos.txt"), read("feiticos.txt"), read("feiticos-classe.txt")))
-    } else {
-        None
-    };
-    // the class spells of the breed from the pack: the server table gets all their levels, the fight player the levels
-    // the class starts with
-    let class_spells =
-        pack_text.as_ref().map(|(_, _, classes)| game_server::spells::ClassSpells::parse(classes).unwrap());
-    let (class_lines, fight_spells) = match (&pack_text, &class_spells) {
-        (Some((_, spells, _)), Some(classes)) => {
-            let starting = classes.of(BREED.0);
-            let own = |line: &&str| {
-                line.split(':')
-                    .next()
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .is_some_and(|n| starting.iter().any(|s| s.spell == n))
-            };
-            let lines: String = spells.lines().filter(own).map(|l| format!("{l}\n")).collect();
-            let fight: Vec<PackSpell> = spells
-                .lines()
-                .filter(own)
-                .filter(|l| {
-                    let mut f = l.split(':');
-                    let (n, lv) = (f.next().unwrap(), f.next().unwrap());
-                    starting.iter().any(|s| n == s.spell.to_string() && lv == s.level.to_string())
-                })
-                .map(PackSpell::parse)
-                .collect();
-            (lines, fight)
-        }
-        _ => (String::new(), Vec::new()),
-    };
-    PACK_SPELLS.with(|slot| *slot.borrow_mut() = fight_spells);
-    // the grind of the walk: the level table and the capital costs of the pack, the target level (the highest monster
-    // level among rooms 10360 to 10362 in the sheets) and the grind groups (the real groups of the Incarnam maps, with the
-    // members the loaded templates cover)
-    let mut grind = None;
-    let mut grind_maps = String::new();
-    if real_groups {
-        let pack_dir = std::env::var_os("DOFUS_RETRO_DADOS").expect("the pack");
-        let read = |name: &str| std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join(name)).expect(name);
-        let monster_level: BTreeMap<(u32, u8), u32> = PACK_DUNGEON_SHEETS
-            .concat()
-            .lines()
-            .map(|l| {
-                let f: Vec<u32> = l.split(':').take(3).map(|n| n.parse().unwrap()).collect();
-                ((f[0], f[1] as u8), f[2])
-            })
-            .collect();
-        let target = PACK_DUNGEON_GROUPS
-            .iter()
-            .filter(|l| (10360..=10362).contains(&l.split(':').next().unwrap().parse::<u32>().unwrap()))
-            .flat_map(|l| l.split(':').nth(2).unwrap().split('|'))
-            .flat_map(|member| {
-                let mut f = member.split(',').map(|n| n.parse::<u32>().unwrap());
-                let monster = f.next().unwrap();
-                f.map(move |grade| (monster, grade as u8)).collect::<Vec<_>>()
-            })
-            .map(|key| monster_level[&key])
-            .max()
-            .unwrap()
-            .max(GRIND_LEVEL);
-        let covered: std::collections::BTreeSet<(u32, u8)> = PACK_DUNGEON_TEMPLATES
-            .concat()
-            .lines()
-            .map(|l| {
-                let f: Vec<&str> = l.split(':').collect();
-                (f[0].parse().unwrap(), f[1].parse().unwrap())
-            })
-            .collect();
-        for line in read("grupos-mapas.txt").lines() {
-            let f: Vec<&str> = line.split(':').collect();
-            if f.len() != 6 || !matches!(f[0], "10290" | "10291" | "10293" | "10295" | "10297") {
-                continue;
-            }
-            let kept: Vec<&str> = f[5]
-                .split('|')
-                .filter(|p| {
-                    let (m, g) = p.split_once(',').unwrap();
-                    covered.contains(&(m.parse().unwrap(), g.parse().unwrap()))
-                })
-                .collect();
-            grind_maps.push_str(&format!("{}:{}:{}:{}:{}:{}\n", f[0], f[1], f[2], f[3], f[4], kept.join("|")));
-        }
-        let xp: u64 = game_server::quests::incarnam()
-            .iter()
-            .filter(|q| (172..=191).contains(&q.id))
-            .flat_map(|q| &q.steps)
-            .map(|s| s.reward.xp)
-            .sum();
-        let spell_141 = class_spells.as_ref().unwrap().of(BREED.0).iter().find(|k| k.spell == 141).unwrap().level;
-        grind = Some(Grind {
-            levels: game_server::experience::Levels::parse(&read("experiencia.txt")).unwrap(),
-            costs: game_server::boost::BoostCosts::parse(&read("custos-capital.txt")).unwrap(),
-            monster_level,
-            target,
-            spell_141,
-            lines_141: read("feiticos.txt")
-                .lines()
-                .filter(|l| l.starts_with("141:"))
-                .map(|l| (l.split(':').nth(1).unwrap().parse().unwrap(), PackSpell::parse(l)))
-                .collect(),
-            fights: 0,
-            xp,
-        });
-    }
-    let dir = std::env::temp_dir().join(format!("server-quest193-{real_groups}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let accounts = dir.join("accounts.txt");
-    std::fs::write(&accounts, format!("{ACCOUNT}:{PASSWORD}:Tester\n")).unwrap();
-    let store = Arc::new(Store::open(&dir.join("estado.redb")).unwrap());
-    let pack = dir.join("pack");
-    let route = [
-        (BIRTH.0, 10295),
-        (10295, 10297),
-        (10297, 10290),
-        (10290, 10291),
-        (10291, 10293),
-        (10293, 10302),
-        (10302, 10312),
-        (10312, 10332),
-    ];
-    let to_keeper = [(10332, 10333), (10333, 10334), (10334, 10335), (10335, 10352)];
-    let all_maps = [
-        BIRTH.0, 10295, 10297, 10290, 10291, 10293, 10302, 10312, 10332, 10333, 10334, 10335, 10352, 10360, 10361,
-        10362, 10363, 10364,
-    ];
-    let date = seed_pack(&pack, &all_maps);
-    if real_groups {
-        // the character is born with the experience of quests 172 to 191, which the walk to quest 193 skips: the sum of
-        // the experience of every step of those quests in `quests::incarnam()` is 2165, which the level table below
-        // turns into level 4; the life is not given (a full character)
-        let xp: u64 = game_server::quests::incarnam()
-            .iter()
-            .filter(|q| (172..=191).contains(&q.id))
-            .flat_map(|q| &q.steps)
-            .map(|s| s.reward.xp)
-            .sum();
-        assert_eq!(xp, 2165, "the experience of the steps of quests 172 to 191");
-        let level = REAL_LEVELS_1_TO_20
-            .lines()
-            .filter(|l| l.split(':').nth(1).and_then(|n| n.parse::<u64>().ok()).is_some_and(|need| need <= xp))
-            .count();
-        assert_eq!(level, 4, "the level of that experience");
-        store
-            .put_character(&store::CharacterRow {
-                number: 1,
-                account: ACCOUNT.into(),
-                name: NAME.into(),
-                breed: BREED.0,
-                gender: 0,
-                level: level as u32,
-                colors: [-1; 3],
-                place: Some(BIRTH),
-                xp: Some(xp),
-                kamas: 0,
-                life: None,
-                energy: 10_000,
-                save_point: None,
-                group: -1,
-                mount_share: 0,
-                quests: Vec::new(),
-                spells: Vec::new(),
-                traits: [0; 6],
-            })
-            .unwrap();
-    }
-    // the five dungeon rooms share the synthetic grid; the landing cells are the real ones of masmorras.txt (spec 50
-    // section 3), the fixed group cells are not in the pack, so each one is a synthetic walkable cell 3 or more steps from
-    // the landing
-    let rooms = [(10360u32, 364i32), (10361, 379), (10362, 320), (10363, 305), (10364, 305)];
-    let room_grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
-    let group_cell = |landing: i32| {
-        (0..room_grid.count() as i32)
-            .find(|&c| room_grid.walkable(c, false) && room_grid.distance(c, landing) >= 3)
-            .expect("a synthetic group cell")
-    };
-    // the groups of the first four rooms: 973 stand-ins in 10360 to 10362 and the boss 1002 in 10363 (spec 50 section 3);
-    // 10364 has no exit line in the pack (the treasure), so it has no group
-    let mut group_cells: Vec<i32> = rooms[..4].iter().map(|&(_, landing)| group_cell(landing)).collect();
-    let mut groups: String = rooms[..4]
-        .iter()
-        .zip([973, 973, 973, 1002])
-        .zip(&group_cells)
-        .map(|((&(room, _), monster), cell)| format!("{room}:0:0:0:0::{cell}@{monster},1\n"))
-        .collect();
-    if real_groups {
-        // the pack's groups stand on their own cells: `map:cell:...`
-        group_cells = PACK_DUNGEON_GROUPS.iter().map(|l| l.split(':').nth(1).unwrap().parse().unwrap()).collect();
-        groups = String::new();
-    }
-    let exit = |map: u32, to: u32| {
-        let (cell, arrival) = real_exit(map, to);
-        ((map, cell), maps::Exit { map: to, cell: arrival, side: None })
-    };
-    let exits: BTreeMap<_, _> = route.iter().chain(&to_keeper).map(|&(from, to)| exit(from, to)).collect();
-    let mut clock = None;
-    let (login_address, game_port) = start(&accounts, &store, &pack, BIRTH, exits, |game| {
-        clock = Some(game.clock.clone());
-        // the real NPC rows (npcs.txt lines 737 and 746)
-        game.npcs = game_server::npcs::Npcs::parse(
-            "10332:387:1:884:121:100:1:-1:d3df65:-1:,1ecf,1ecc,1fd7,:4\n\
-             10352:255:1:886:90:100:0:58009f:f218:ff0606:,1951,952,,:-1\n",
-        )
-        .unwrap();
-        // the real script rules of NPC 884 for quest 193 (roteiros-npc.txt lines 210-217)
-        // plus, with the real groups, the stand-in start rule of quest 198 on the keeper 886 (the pack has no real start):
-        // it holds only while the quest is available, so once started the keeper's own question follows
-        let keeper_198 = if real_groups { "886|avail:198|0|quest:198;ask:3830\n" } else { "" };
-        game.dialogs.scripts = game_server::scripts::Scripts::parse(&format!(
-            "884|avail:193|0|ask:3813:3349,3348\n884|avail:193|3348|end\n884|avail:193|3349|quest:193;fight:984:1\n\
-             884|open:193+has:193:793|0|obj:193:794;ask:3815\n884|open:193|0|ask:3816:3350,3351\n\
-             884|open:193|3350|fight:984:1\n884|open:193|3351|end\n884|done:193|-|ask:3818\n{keeper_198}"
-        ))
-        .unwrap();
-        // the dungeon line of the keeper (spec 50 section 2)
-        game.dungeons = game_server::dungeons::Dungeons::parse(
-            "E886:3828:8545:3358:3358:10360:364:1\nS10360:10361:379\nS10361:10362:320\nS10362:10363:305\nS10363:10364:305\n",
-        )
-        .unwrap();
-        for quest in game_server::quests::incarnam() {
-            game.quest_books.table_mut().insert(quest).expect("quest");
-        }
-        // the key model (itens.txt line 7717)
-        game.items = game_server::items::ItemTable::parse("8545:84:1:1:10::\n").unwrap();
-        // grade 1 of the 984 (monstros.txt line 4013, monstros-fichas.txt line 3942, monstros-recompensas.txt line 4017),
-        // its spells 202 and 253 grade 1 (feiticos.txt lines 1214, 1477) and the class spell 143
-        let table = if real_groups {
-            game_server::monsters::Table::parse(&PACK_DUNGEON_TEMPLATES.concat(), &grind_maps)
-                .unwrap()
-                .with_sheets(&PACK_DUNGEON_SHEETS.concat())
-                .unwrap()
-                .with_rewards(&PACK_DUNGEON_REWARDS.concat())
-                .unwrap()
-                .with_fixed_groups(&PACK_DUNGEON_GROUPS.concat())
-                .unwrap()
-        } else {
-            game_server::monsters::Table::parse(
-                "984:1:1573:100:-1:-1:-1:10\n973:1:1571:100:-1:-1:-1:1:1\n1002:1:20:100:-1:-1:-1:10\n",
-                &groups,
-            )
-            .unwrap()
-            .with_sheets(
-                "984:1:10:80:6:4:35:2,2,-10,-10,2,32,32:202@1,253@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n\
-                 1002:1:10:70:1:1:0:5,5,5,5,5,2,2:35@1,34@1\n",
-            )
-            .unwrap()
-            .with_rewards("984:1:900:50:90\n973:1:50:50:70\n1002:1:2000:0:0\n")
-            .unwrap()
-        };
-        game.monsters = game_server::monsters::Monsters::place(&table, &game.maps, &game.npcs);
-        let spells = if real_groups {
-            format!("{class_lines}{}", PACK_DUNGEON_SPELLS.concat())
-        } else {
-            "143:1:4:1:1:1:100,1,2|5,1,-1\n202:1:4:1:1:1:100,4,9\n253:1:3:1:5:1:112,6,15\n250:1:4:1:2:1:127,1,-1\n\
-             259:1:3:1:1:0:100,1,5\n34:1:5:1:1:1:181,43,1\n35:1:6:1:1:1:181,36,1\n"
-                .to_string()
-        };
-        game.spells.table = game_server::spells::SpellTable::parse(&spells).unwrap();
-        if let Some((kinds, _, _)) = &pack_text {
-            game.spells.table = std::mem::take(&mut game.spells.table).with_types(kinds).unwrap();
-            // the grade levels of the pack: `SB` refuses a grade the character level has not reached
-            let pack_dir = std::env::var_os("DOFUS_RETRO_DADOS").expect("the pack");
-            let levels = std::fs::read_to_string(Path::new(&pack_dir).join("servidor").join("feiticos-nivel.txt"))
-                .expect("feiticos-nivel.txt");
-            game.spells.table = std::mem::take(&mut game.spells.table).with_required_levels(&levels).unwrap();
-        }
-        game.spells.classes =
-            class_spells.clone().unwrap_or_else(|| game_server::spells::ClassSpells::parse("8:143:1:1\n").unwrap());
-        game.levels = match &grind {
-            Some(g) => g.levels.clone(),
-            None => game_server::experience::Levels::parse(REAL_LEVELS_1_TO_20).unwrap(),
-        };
-        if let Some(g) = &grind {
-            game.boost_costs = g.costs.clone();
-        }
-    });
-    let clock = clock.expect("the clock handle");
-
-    let (mut game, _) = open_game(&login_address, game_port);
-    let (id, map, from) = if real_groups {
-        let id = request_list(&mut game)[0].id;
-        select(&mut game, id);
-        let (map, cell) = enter_map(&mut game, id);
-        (id, map, cell)
-    } else {
-        create_and_enter(&mut game)
-    };
-    assert_eq!((map, from), (BIRTH.0, Some(BIRTH.1)));
-    let grid = grid_from_pack(&pack, BIRTH.0, &date).expect("the grid");
-    let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
-    let mut cell = BIRTH.1;
-    for &(from_map, to) in &route {
-        let (exit_cell, to) = step(from_map, to);
-        walk(&mut game, &grid, id, cell, exit_cell);
-        cell = arrive(&mut game, id, to).expect("my cell");
-        if let Some(g) = grind.as_mut().filter(|_| grind_maps.contains(&format!("{to}:"))) {
-            cell = g.on_map(&mut game, &grid, id, to, cell, &clock);
-        }
-    }
-
-    // 884: 3813 -> 3349 starts the quest (054); the scripted fight follows the end of the dialog
-    game.seen.clear();
-    talk_chain(&mut game, &[(3813, 3349)]);
-    assert!(game.seen.contains(&notice("054", "193")), "{:?}", game.seen);
-    let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
-        unreachable!()
-    };
-    let mut fs = FightState::new(join, id.0);
-    let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
-    for m in &game.seen[after..] {
-        fs.apply(m, 0);
-    }
-    if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
-        let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
-        fs.apply(&places, 0);
-    }
-    if let Some(foe) = fs.fighters.values().find(|f| f.team != Some(fs.my_team)).map(|f| f.cell) {
-        let place = fs.places[usize::from(fs.my_team)]
-            .iter()
-            .copied()
-            .filter(|c| fs.place(*c).is_ok())
-            .max_by_key(|c| grid.distance(*c, foe))
-            .expect("a free placement cell");
-        game.send(&[fs.place(place).unwrap()]).unwrap();
-    }
-    game.send(&[C::Ready(true)]).unwrap();
-    game.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
-    assert!(play_fight(&mut game, &mut fs, &grid), "the fight ends with a GE message");
-    if real_groups {
-        // the pack's sheet of the 984 with the real spell kinds attacks: the character loses life
-        assert!(fs.my_fighter().is_some_and(|me| me.life < me.max_life), "the pack monster hurt the character");
-    }
-    assert!(fs.my_fighter().is_some_and(|me| me.life > 0), "the character is alive");
-
-    // the win marks the defeat objective 793; the quest stays open until 884 is told
-    game.seen.clear();
-    game.send(&[C::CreateGame(1)]).unwrap();
-    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10332)).unwrap();
-    cell = read_content(&mut game, id).expect("my cell");
-    if real_groups {
-        rest(&mut game, &clock);
-    }
-    game.send(&[C::QuestSteps(193)]).unwrap();
-    let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
-        unreachable!()
-    };
-    assert_eq!(status.write(), "193;0;0|365|793,1;794,0|||3815", "the defeat objective is marked");
-
-    // 884 again: the objective 794 ends the quest (056), 55 XP (08) and the key 8545 (021)
-    game.seen.clear();
-    game.send(&[C::DialogStart(-1)]).unwrap();
-    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3815, .. })).unwrap();
-    game.send(&[C::DialogEnd]).unwrap();
-    game.send(&[C::QuestList]).unwrap();
-    let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
-        unreachable!()
-    };
-    for (code, params) in [("056", "193"), ("08", "55"), ("021", "1~8545")] {
-        assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
-    }
-    assert!(list.iter().any(|q| q.id == 193 && q.finished), "193 is finished: {list:?}");
-
-    // the real exits to the keeper's map, then its question: only the key answer is offered
-    for &(from_map, to) in &to_keeper {
-        let (exit_cell, to) = step(from_map, to);
-        walk(&mut game, &grid, id, cell, exit_cell);
-        cell = arrive(&mut game, id, to).expect("my cell");
-    }
-    let steps_198 = |game: &mut Connection| {
-        game.send(&[C::QuestSteps(198)]).unwrap();
-        let S::QuestStatus(status) = game.wait_for("QS", TIMEOUT, |m| matches!(m, S::QuestStatus(_))).unwrap() else {
-            unreachable!()
-        };
-        status.write()
-    };
-    if real_groups {
-        // quest 198: the first talk with the keeper starts it (054) and marks the talk objective 809 (the keeper is the
-        // talk target); the defeat objective 808 waits for the boss 1001 of room 10363
-        game.seen.clear();
-        listen(&mut game, -1, 3830);
-        assert!(game.seen.contains(&notice("054", "198")), "{:?}", game.seen);
-        assert_eq!(steps_198(&mut game), "198;0;0|371|808,0;809,1|||3830", "198 starts with the talk marked");
-    }
-    game.seen.clear();
-    game.send(&[C::DialogStart(-1)]).unwrap();
-    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
-    assert!(
-        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3358u32]),
-        "{asked:?}"
-    );
-    // the decline answer 3359 only closes the dialog: no entry, the key stays in the bag
-    game.send(&[C::DialogAnswer { question: 3828, answer: 3359 }]).unwrap();
-    game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
-    assert!(!game.seen.contains(&notice("022", "1~8545")), "declined: the key is kept: {:?}", game.seen);
-    assert!(!game.seen.iter().any(|m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)), "declined: no entry");
-    game.send(&[C::DialogStart(-1)]).unwrap();
-    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
-    game.send(&[C::DialogAnswer { question: 3828, answer: 3358 }]).unwrap();
-    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)).unwrap();
-    assert!(game.seen.contains(&notice("022", "1~8545")), "the key is spent: {:?}", game.seen);
-
-    // the first four rooms: walk to the fixed group, win the fight (the win drops the character on the next landing,
-    // spec 50 section 3); the fifth room is the treasure, the end of the exit lines
-    cell = read_content(&mut game, id).expect("my cell");
-    assert_eq!(cell, rooms[0].1, "the key lands on the entry cell of the first room");
-    let limit = Duration::from_secs(20);
-    let mut won_rooms = 0;
-    for (k, pair) in rooms.windows(2).enumerate() {
-        let ((room, _), (next, next_landing)) = (pair[0], pair[1]);
-        let (landed, _, outcome) = fight_group(&mut game, &grid, id, cell, group_cells[k], next, limit);
-        let won = outcome.ended && outcome.alive && outcome.foes_down;
-        assert!(won, "the fight of room {room} is won");
-        cell = landed.expect("my cell");
-        if real_groups && room == 10363 {
-            // the boss 1001 of the pack's mixed group falls with the character alone in the fight: the win ends quest 198
-            // (055, 056) and marks the defeat objective 808
-            for (code, params) in [("055", "198"), ("056", "198")] {
-                assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
-            }
-            game.send(&[C::QuestList]).unwrap();
-            let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
-                unreachable!()
-            };
-            assert!(list.iter().any(|q| q.id == 198 && q.finished), "198 is finished: {list:?}");
-            assert_eq!(steps_198(&mut game), "198;0;0|371|808,1;809,1|||3830", "the objectives are marked");
-        }
-        if real_groups {
-            rest(&mut game, &clock);
-        }
-        assert_eq!(cell, next_landing, "the win of room {room} lands on the entry cell of room {next}");
-        won_rooms += 1;
-    }
-    assert_eq!(won_rooms, 4, "rooms won");
-    drop(game);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Quest 189 over real sockets (spec 31 section 20, spec 23 section 4, quest table `missoes.txt`): NPC 879 (npcs.txt line 748,
@@ -8727,17 +8191,17 @@ fn character_plays_quest_30_to_the_end_over_sockets() {
 /// real NPC 884 (its real rules, the forced fight against the 984 on the real placement cells of 10332), is paid the key 8545
 /// by the real quest table, walks the real exits to the door keeper 886 of map 10359, spends the key on the real dungeon
 /// line and fights the real fixed groups of rooms 10360 to 10363 on their real cells (every candidate of the reference
-/// script, each with a grade drawn from its list). It wins rooms 10360 to 10362 alone and falls in the boss room 10363
+/// script, each with a grade drawn from its list). It wins rooms 10360 to 10362 alone and falls in the boss room 10363, which a group wins (below)
 /// (eight monsters with the 1001 of level 24): the loss rule applies and the character is not taken to 10364.
 #[test]
-fn newborn_breed_8_grown_by_real_fights_wins_three_dungeon_rooms_and_loses_the_boss_room_over_sockets() {
+fn newborn_breed_8_grown_by_real_fights_wins_three_dungeon_rooms_and_alone_loses_the_boss_room_over_sockets() {
     first_dungeon_end_to_end(None);
 }
 
 /// The same walk with the character raised the way the Astrub tests do it (console `LEVEL`, then `AB` and `SB` packets) to
-/// level 30: it wins the same three rooms and falls in the boss room too.
+/// level 30: it wins the same three rooms and falls in the boss room too (the group test below wins it).
 #[test]
-fn newborn_breed_8_raised_by_the_console_wins_three_dungeon_rooms_and_loses_the_boss_room_over_sockets() {
+fn newborn_breed_8_raised_by_the_console_wins_three_dungeon_rooms_and_alone_loses_the_boss_room_over_sockets() {
     first_dungeon_end_to_end(Some(CONSOLE_DUNGEON_LEVEL));
 }
 
@@ -8756,9 +8220,6 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
         &format!("{ACCOUNT}:{PASSWORD}:Tester\n"),
         |game| {
             SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
-            // the sliding rock of 10352 (cell 98) stands open: the reference opens it for 30 seconds when a character
-            // stands on one of its three slabs, a state machine this server does not have yet (spec 50, P-M2)
-            game.maps.set_grid(10352, open_door_grid(&real_pack().expect("the pack")));
         },
     ) else {
         return;
@@ -8878,12 +8339,13 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
         assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
     }
 
-    // the real exits to the map of the dungeon door (10352), then its exit cell 84 behind the open rock
+    // the real exits to the map of the dungeon door (10352): the keeper 886 there gives quest 198 (answers 3354, 3355 and
+    // 3356), then the way past the rock to its exit cell 84
     let to_door = real_route(&pack, 10332, cell, 10352);
     eprintln!("to the door: {:?}", destinations(&to_door));
     cell = walk_real_route(&mut game, &pack, id, cell, &to_door);
-    walk(&mut game, &open_door_grid(&pack), id, cell, 84);
-    cell = arrive(&mut game, id, 10359).expect("my cell");
+    start_quest_198(&mut game);
+    cell = pass_the_rock(&mut game, &pack, id, cell, &clock, true);
     assert_eq!(cell, 277, "the arrival cell on the map of the door keeper");
 
     // the keeper 886 of 10359: the question of the dungeon offers the key; the key is spent and the first room follows
@@ -8891,9 +8353,22 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
     game.send(&[C::DialogStart(keeper_886)]).unwrap();
     let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
     assert!(
-        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3358u32]),
-        "{asked:?}"
+        matches!(&asked, S::DialogQuestion { question: 3828, answers, .. } if answers == &vec![3358u32, 3359]),
+        "the key's answer and the way back: {asked:?}"
     );
+    // the way back (3359) sends the character to the map before the door (10335, cell 267) and takes nothing; it walks
+    // back, passes the rock (still open, then opened again) and asks again
+    game.send(&[C::DialogAnswer { question: 3828, answer: 3359 }]).unwrap();
+    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10335)).unwrap();
+    cell = read_content(&mut game, id).expect("my cell");
+    assert_eq!(cell, 267, "the way back lands on the map before the door");
+    let back = real_route(&pack, 10335, cell, 10352);
+    cell = walk_real_route(&mut game, &pack, id, cell, &back);
+    cell = pass_the_rock(&mut game, &pack, id, cell, &clock, false);
+    assert_eq!(cell, 277, "the arrival cell on the map of the door keeper, again");
+    game.seen.clear();
+    game.send(&[C::DialogStart(keeper_886)]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3828, .. })).unwrap();
     game.send(&[C::DialogAnswer { question: 3828, answer: 3358 }]).unwrap();
     game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)).unwrap();
     assert!(game.seen.contains(&notice("022", "1~8545")), "the key is spent: {:?}", game.seen);
@@ -8961,11 +8436,201 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
     let _ = game_port;
 }
 
-/// The real grid of map 10352 with the sliding rock of cell 98 open (movement 4, the open phase of the door animation).
+/// Quest 198 from the keeper 886 of map 10352 (the rules of the reference script, by map): the question 3823 offers 3354 and
+/// 3353, then 3824 (3355), 3826 (3356); the last answer starts the quest (`Im054`); a second talk gets the question 3847.
+fn start_quest_198(game: &mut Connection) {
+    let keeper = real_actor(10352, 886);
+    game.seen.clear();
+    game.send(&[C::DialogStart(keeper)]).unwrap();
+    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+    assert!(
+        matches!(&asked, S::DialogQuestion { question: 3823, answers, .. } if answers == &vec![3354u32, 3353]),
+        "{asked:?}"
+    );
+    for (question, answer, next) in [(3823, 3354, 3824), (3824, 3355, 3826)] {
+        game.send(&[C::DialogAnswer { question, answer }]).unwrap();
+        game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: q, .. } if *q == next)).unwrap();
+    }
+    game.send(&[C::DialogAnswer { question: 3826, answer: 3356 }]).unwrap();
+    game.wait_for("DV", TIMEOUT, |m| matches!(m, S::DialogEnded)).unwrap();
+    assert!(
+        game.seen.contains(&S::Info { code: "054".into(), params: Some("198".into()) }),
+        "quest 198 starts: {:?}",
+        game.seen
+    );
+    game.seen.clear();
+    game.send(&[C::DialogStart(keeper)]).unwrap();
+    game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3847, .. })).unwrap();
+    game.send(&[C::DialogEnd]).unwrap();
+}
+
+/// From map 10352 to the keeper map 10359 past the sliding rock of cell 98. The rock blocks the exit cell 84 (when `closed`
+/// the walk there is refused); a character that ends its walk on a slab (cell 299) makes it open: the map hears the frames
+/// of the door (`GDF` 2, then 3 with the open cell in `GDC` once the clock passes the opening time) and the walk to 84 is
+/// accepted. With `closed` false the rock is already open (another character opened it): no frames are waited for. Returns the arrival cell on 10359.
+fn pass_the_rock(
+    game: &mut Connection,
+    pack: &Path,
+    id: CharacterId,
+    cell: i32,
+    clock: &game_server::Clock,
+    closed: bool,
+) -> i32 {
+    let open = open_door_grid(pack);
+    let mut cell = cell;
+    if closed {
+        // the walk the client plans through the rock is cut short before it: the character stops next to cell 98
+        let cells = find_path(&open, cell, 84, &PathOptions::default()).expect("a path through the open rock");
+        game.send(&[C::RequestMove(compress(&open, cell, &cells, false).expect("a path"))]).unwrap();
+        let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
+        let S::Movement { action, path, .. } = moved else { unreachable!("{moved:?}") };
+        let end = path.destination().map(|c| i32::from(c.0)).expect("the end of the walk");
+        assert!(path.0.iter().all(|step| step.cell.0 != 98 && step.cell.0 != 84), "the rock blocks: {path:?}");
+        game.send(&[C::ActionFinished(action)]).unwrap();
+        cell = end;
+    }
+    let frame = |n: u32| move |m: &S| matches!(m, S::MapObjects(v) if v.iter().any(|o| o.cell.0 == 98 && o.state == n));
+    game.seen.clear();
+    walk(game, &real_grid(pack, 10352), id, cell, 299);
+    if closed {
+        game.wait_for("GDF 2", TIMEOUT, frame(2)).unwrap();
+    }
+    clock.advance(3_400);
+    if closed {
+        game.wait_for("GDF 3", TIMEOUT, frame(3)).unwrap_or_else(|_| panic!("the rock opens: {:?}", game.seen));
+        assert!(game.seen.iter().any(|m| matches!(m, S::CellChange { cell, .. } if cell.0 == 98)), "{:?}", game.seen);
+    }
+    walk(game, &open, id, 299, 84);
+    arrive(game, id, 10359).expect("my cell")
+}
+
+/// The real grid of map 10352 with the sliding rock of cell 98 open (movement 4, the open phase of the door animation): what
+/// the client plans its walks on once it has heard `GDC`.
 fn open_door_grid(pack: &Path) -> retro_game::grid::Grid {
     let mut grid = real_grid(pack, 10352);
     grid.cells[98].movement = 4;
     grid
+}
+
+/// The first dungeon played by a group, over sockets, on the real server state: `size` breed 8 characters raised by the
+/// console `LEVEL` to `level` and built as a player builds one (`AB` and `SB`), each with a key 8545 (console `ITEM`), walk
+/// the real exits to the door keeper 886, spend the key, and fight the four rooms together (the leader walks onto the
+/// fixed group, the others join its fight in the placement, each plays its own turns). In the boss room 10363, which one
+/// character alone does not survive, the group wins; it reaches 10364 and leaves by the keeper 886: the leader by the
+/// answer 3360 (map 10335, cell 267), the mates by 3361 (map 10354, cell 297).
+fn first_dungeon_group(level: u32, size: usize) {
+    let Some(pack) = real_pack() else { return };
+    LEVELED.set(true);
+    let names: Vec<String> = (0..size).map(|i| format!("Grupo{}", i + 1)).collect();
+    let players = store::Players {
+        characters: names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| real_character(i as u64 + 1, &format!("acct{}", i + 1), name, 1, BIRTH, 0))
+            .collect(),
+        ..store::Players::default()
+    };
+    LEVELED.set(false);
+    let accounts: String = (0..size).map(|i| format!("acct{0}:pass{0}:Tester\n", i + 1)).collect();
+    let Some((login_address, game_port, _store, dir)) =
+        real_server(&format!("dungeon-group-{level}-{size}"), players, &accounts, |game| {
+            SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
+        })
+    else {
+        return;
+    };
+    let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the clock");
+    let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
+    let route = real_route(&pack, BIRTH.0, BIRTH.1, 10352);
+    let mut group: Vec<(Connection, CharacterId)> = Vec::new();
+    let mut cells: Vec<i32> = Vec::new();
+    for n in 0..size {
+        let (mut game, list) =
+            open_game_as(&login_address, game_port, &format!("acct{}", n + 1), &format!("pass{}", n + 1));
+        let id = list[0].id;
+        select(&mut game, id);
+        assert_eq!(enter_map(&mut game, id), (BIRTH.0, Some(BIRTH.1)));
+        grow_character(&mut game, level);
+        game.send(&[C::AdminCommand("ITEM 8545".into())]).unwrap();
+        game.wait_for("OAKO", TIMEOUT, |m| matches!(m, S::ItemsAdded(_))).unwrap();
+        // the real exits to the map of the dungeon door (10352), then its exit cell 84 past the rock the slabs open
+        let mut cell = walk_real_route(&mut game, &pack, id, BIRTH.1, &route);
+        cell = pass_the_rock(&mut game, &pack, id, cell, &clock, n == 0);
+        assert_eq!(cell, 277, "the arrival cell on the map of the door keeper");
+        game.seen.clear();
+        game.send(&[C::DialogStart(real_actor(10359, 886))]).unwrap();
+        game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3828, .. })).unwrap();
+        game.send(&[C::DialogAnswer { question: 3828, answer: 3358 }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10360)).unwrap();
+        assert!(game.seen.contains(&notice("022", "1~8545")), "the key is spent: {:?}", game.seen);
+        cells.push(read_content(&mut game, id).expect("my cell"));
+        group.push((game, id));
+    }
+    assert!(cells.iter().all(|c| *c == 364), "the key lands everyone on the entry cell of the first room: {cells:?}");
+
+    for (room, next, landing, group_cell) in
+        [(10360u32, 10361u32, 379, 238), (10361, 10362, 320, 256), (10362, 10363, 305, 373), (10363, 10364, 305, 213)]
+    {
+        let groups = group_members(&group[0].0.seen);
+        assert_eq!(groups.len(), 1, "one fixed group in room {room}: {groups:?}");
+        assert_eq!(groups[0].1, group_cell, "the real cell of the group of room {room}");
+        eprintln!("room {room}: {:?}", groups[0].2);
+        let results = fight_group_together(
+            &mut group,
+            &real_grid(&pack, room),
+            cells[0],
+            group_cell,
+            next,
+            Duration::from_secs(120),
+        );
+        let summary: Vec<(bool, bool, bool)> =
+            results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect();
+        for (r, name) in results.iter().zip(&names) {
+            assert!(
+                r.outcome.ended && r.outcome.alive && r.outcome.foes_down,
+                "{name} lost room {room}: {:?} (ended {} alive {} down {}); the group (ended, alive, down): {summary:?}",
+                groups[0].2,
+                r.outcome.ended,
+                r.outcome.alive,
+                r.outcome.foes_down
+            );
+            assert_eq!(r.cell, Some(landing), "the win of room {room} lands {name} on the entry cell of room {next}");
+        }
+        for (game, _) in group.iter_mut() {
+            rest(game, &clock);
+        }
+        cells.iter_mut().for_each(|c| *c = landing);
+    }
+
+    // the exit map: the keeper 886 speaks about the way out; the leader takes the first answer (back to the map before
+    // the door), the mates the second (the map of the key quest)
+    let way_out = real_actor(10364, 886);
+    for (n, (game, id)) in group.iter_mut().enumerate() {
+        let (answer, map, cell) = if n == 0 { (3360u32, 10335u32, 267) } else { (3361, 10354, 297) };
+        game.seen.clear();
+        game.send(&[C::DialogStart(way_out)]).unwrap();
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(
+            matches!(&asked, S::DialogQuestion { question: 3829, answers, .. } if answers == &vec![3360u32, 3361]),
+            "{asked:?}"
+        );
+        game.send(&[C::DialogAnswer { question: 3829, answer }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == map)).unwrap();
+        assert_eq!(read_content(game, *id), Some(cell), "the way out of the dungeon by the answer {answer}");
+    }
+    drop(group);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The level of the characters of the group test: at 30 the boss room is won with a casualty now and then (the dice of a
+/// fight come from the clock), so the group is raised well above it and the test does not depend on the draws.
+const GROUP_LEVEL: u32 = 40;
+
+/// A group of four level 40 characters wins the four rooms of the first dungeon, the boss room included (one alone falls
+/// there, two fall, three win with a casualty), and leaves by the keeper.
+#[test]
+fn four_console_raised_breed_8_characters_win_the_four_dungeon_rooms_together_and_leave_by_the_keeper_over_sockets() {
+    first_dungeon_group(GROUP_LEVEL, 4);
 }
 
 /// The level the real-server dungeon walk grows to by fights before quest 193.

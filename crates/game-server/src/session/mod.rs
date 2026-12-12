@@ -244,6 +244,8 @@ pub struct Session {
     banker: bool,
     /// The dungeon the door keeper of the dialog on screen opens (spec 50 §2).
     keeper: Option<crate::dungeons::Entrance>,
+    /// The NPC model of that keeper.
+    keeper_model: Option<u32>,
     /// The notices of the pets of the bag, sent when the game is created (spec 52 §1.8).
     pet_notices: Vec<ServerMessage>,
     /// The house the character stands at and the code window it has open (spec 54).
@@ -326,6 +328,7 @@ impl Session {
             collecting: None,
             banker: false,
             keeper: None,
+            keeper_model: None,
             pet_notices: Vec::new(),
             house: house::HouseUse::default(),
         }

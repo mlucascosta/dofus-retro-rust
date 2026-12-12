@@ -139,6 +139,20 @@ impl Scripts {
             .find(|r| r.answer.is_none_or(|a| a == answer) && r.state.iter().all(|(state, not)| holds(*state) != *not))
     }
 
+    /// The answers that only teleport the character, which the NPC offers on `map` besides the ones its keeper question
+    /// calculates (the first dungeon's keeper always offers the way back: spec 50 §2).
+    pub fn leave_answers(&self, npc: u32, map: u32) -> Vec<u32> {
+        self.rules
+            .get(&npc)
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r.state == [(State::OnMap(map), false)] && matches!(r.steps.first(), Some(Step::Teleport { .. }))
+            })
+            .filter_map(|r| r.answer)
+            .collect()
+    }
+
     /// Every rule of every NPC, with the NPC model.
     pub fn all_rules(&self) -> impl Iterator<Item = (u32, &Rule)> {
         self.rules.iter().flat_map(|(npc, rules)| rules.iter().map(move |r| (*npc, r)))

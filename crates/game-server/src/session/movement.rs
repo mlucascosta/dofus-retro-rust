@@ -75,6 +75,9 @@ impl Session {
         if !objects.is_empty() {
             messages.insert(messages.len() - 1, ServerMessage::MapObjects(objects));
         }
+        let doors = world.gathering.doors.entry_messages(world.maps, map, world.clock_ms);
+        let end = messages.len() - 1;
+        messages.splice(end..end, doors);
         Reply { messages, close: false }
     }
 
@@ -159,12 +162,14 @@ impl Session {
         if self.fight.is_some() {
             return refused;
         }
-        let (Some(id), Some((_, from)), Some(grid), None) =
+        let (Some(id), Some((map, from)), Some(grid), None) =
             (self.selected, self.place, self.grid.as_ref(), self.pending)
         else {
             return refused;
         };
-        let (walked, end) = match check(grid, from, path, &HashSet::new()) {
+        // a sliding door that stands open lets the walk through (spec 50 §7)
+        let opened = world.gathering.doors.walkable(map, world.clock_ms, grid);
+        let (walked, end) = match check(opened.as_ref().unwrap_or(grid), from, path, &HashSet::new()) {
             PathCheck::Accepted { path: walked, .. } => {
                 let end = walked.destination().map_or(from, |c| i32::from(c.0));
                 (walked, end)
@@ -205,6 +210,7 @@ impl Session {
             if let Some(conn) = self.link {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
+            world.gathering.doors.stepped(world.presence, world.maps, map, end, world.clock_ms);
             let mut reply = self.meet_group(id, map, end, world);
             reply.messages.extend(self.read_sign(map, end, world));
             return reply;
@@ -338,6 +344,53 @@ mod tests {
         newer.maps = realm.maps.clone();
         let s2 = enter(&mut newer);
         assert_eq!(s2.place, Some((map, target)));
+    }
+
+    /// A character steps on the trigger of a sliding door: the map is told the door is opening; the door cell is a wall until
+    /// it stands open, is walkable while it does, and is a wall again when it closes (spec 50 §7).
+    #[test]
+    fn a_sliding_door_opens_when_a_trigger_is_stepped_on_and_closes_after_its_time() {
+        let (mut realm, grid, from) = walking();
+        let map = realm.start.0;
+        let (_, trigger, _) = *neighbours(&grid, from).iter().find(|n| n.2).unwrap();
+        let door = neighbours(&grid, trigger).into_iter().find(|n| n.2 && n.1 != from).unwrap().1;
+        let mut blocked = grid.clone();
+        blocked.cells[door as usize].movement = 0;
+        realm.maps.set_grid(map, blocked);
+        realm.gathering.doors =
+            crate::doors::Doors::parse(&format!("{map}|{door}|{trigger}|1|30000|3333|3700\n")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(5, tx);
+        let mut s = log_in(&mut realm, 5);
+        realm.handle(&mut s, "GI");
+        let heard = |rx: &std::sync::mpsc::Receiver<ServerMessage>| frames(&rx.try_iter().collect::<Vec<_>>());
+        let _ = heard(&rx);
+
+        realm.clock_ms = 1_000;
+        let to_trigger = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, trigger)).write());
+        let [ServerMessage::Movement { action, .. }] = &to_trigger.messages[..] else { panic!("{to_trigger:?}") };
+        realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
+        assert_eq!(heard(&rx), vec![2], "the door starts to open: frame 2");
+        let through = |realm: &mut Realm, s: &mut Session| {
+            realm.handle(s, &ClientMessage::RequestMove(walk_to(&grid, trigger, door)).write()).messages
+        };
+        assert_eq!(through(&mut realm, &mut s), vec![ServerMessage::ActionRefused], "a door that is opening is a wall");
+
+        tick(&mut realm, 1_000 + 3_333);
+        assert_eq!(heard(&rx), vec![3], "open: frame 3");
+        assert_eq!(
+            realm.gathering.doors.entry_messages(&realm.maps, map, 4_400).len(),
+            1,
+            "who enters now sees it open"
+        );
+        let walk = through(&mut realm, &mut s);
+        let [ServerMessage::Movement { action, .. }] = &walk[..] else { panic!("an open door is walkable: {walk:?}") };
+        realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write());
+        assert_eq!(realm.place_of(1).map(|p| p.1), Some(door));
+
+        tick(&mut realm, 1_000 + 34_700);
+        assert_eq!(heard(&rx), vec![4, 1], "the door closes (frame 4) and is closed again (frame 1)");
+        assert!(realm.gathering.doors.entry_messages(&realm.maps, map, 40_000).is_empty());
     }
 
     #[test]

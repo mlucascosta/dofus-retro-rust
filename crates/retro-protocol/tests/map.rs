@@ -92,6 +92,15 @@ fn map_objects() {
 }
 
 #[test]
+fn cell_change() {
+    assert_eq!(
+        back("GDC98;Hhaaeaaaaa800;1"),
+        S::CellChange { cell: CellId(98), data: "Hhaaeaaaaa800".into(), permanent: true }
+    );
+    assert_eq!(back("GDCx;Hhaaeaaaaa0;1"), S::Unknown("GDCx;Hhaaeaaaaa0;1".into()));
+}
+
+#[test]
 fn stats_pods_spells() {
     let a = Stats::minimal((55, 60), 6, 3, 1234);
     let S::Stats(b) = back(&S::Stats(a.clone()).write()) else { panic!() };

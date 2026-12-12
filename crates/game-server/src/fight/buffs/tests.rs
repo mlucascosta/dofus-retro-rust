@@ -873,3 +873,32 @@ fn the_end_of_the_buff_shows_the_fighter_with_the_caster_of_the_buff_as_actor() 
     );
     assert!(!hidden(&fight, MONSTER));
 }
+
+#[test]
+fn an_ap_gain_is_a_buff_and_raises_the_ap_of_the_caster_at_once() {
+    let (_g, mut fight) = started();
+    let before = ap_of(&fight, 1);
+    let out = fight.gain_ap(1, 1, 3, 2, 115, 1);
+    assert_eq!(ap_of(&fight, 1), before + 3, "the caster's turn gets the points");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].write(), "GA1;111;1;1,+3,3");
+    let ally = ap_of(&fight, MONSTER);
+    fight.gain_ap(1, MONSTER, 3, 2, 115, 1);
+    assert_eq!(ap_of(&fight, MONSTER), ally, "another fighter gets it at its turn, from the buff");
+    assert_eq!(fight.buff_points(MONSTER, false), 3);
+}
+
+#[test]
+fn the_undodgeable_losses_of_ap_and_mp_are_buffs_and_cut_the_fighter_in_turn_at_once() {
+    let (_g, mut fight) = started();
+    let (ap, mp) = (ap_of(&fight, 1), mp_of(&fight, 1));
+    let out = fight.lose_points(MONSTER, 1, 2, 3, 115, false, 1);
+    fight.lose_points(MONSTER, 1, 1, 3, 115, true, 1);
+    assert_eq!((ap_of(&fight, 1), mp_of(&fight, 1)), (ap - 2, mp - 1));
+    assert_eq!(out[0].write(), "GA1;168;1;1,-2");
+    assert_eq!((fight.buff_points(1, false), fight.buff_points(1, true)), (-2, -1));
+    let waiting = (ap_of(&fight, MONSTER), mp_of(&fight, MONSTER));
+    fight.lose_points(1, MONSTER, 2, 3, 115, false, 1);
+    assert_eq!(ap_of(&fight, MONSTER), waiting.0, "a fighter out of turn loses them at its next turn");
+    assert_eq!(fight.buff_points(MONSTER, false), -2);
+}

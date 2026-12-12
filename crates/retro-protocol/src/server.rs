@@ -163,6 +163,13 @@ pub enum ServerMessage {
     MapActors(Vec<ActorChange>),
     /// `GDF|<cell;state;interactive>|...`: state of the interactive objects.
     MapObjects(Vec<InteractiveState>),
+    /// `GDC<cell>;<10 cell symbols><hex mask>;<permanent>`: a cell of the map changes (an open door lets the walk through).
+    /// `data` is the cell symbols followed by the mask of the fields the change carries, as written.
+    CellChange {
+        cell: CellId,
+        data: String,
+        permanent: bool,
+    },
     /// `GDO+<cell;item;extra>` or `GDO-<cell>`: object placed on or removed from the ground.
     GroundObject(GroundObject),
     /// `fC<n>`: how many fights there are on the map.
@@ -1006,6 +1013,15 @@ impl ServerMessage {
                 Some(v) if r.is_empty() || r.starts_with('|') => M::MapObjects(v),
                 _ => M::Unknown(t.to_owned()),
             }
+        } else if let Some(r) = t.strip_prefix("GDC") {
+            let f: Vec<&str> = r.split(';').collect();
+            match f.as_slice() {
+                [cell, data, perm] if data.len() > 10 && !cell.is_empty() => match cell.parse::<u16>() {
+                    Ok(cell) => M::CellChange { cell: CellId(cell), data: (*data).to_owned(), permanent: *perm == "1" },
+                    Err(_) => M::Unknown(t.to_owned()),
+                },
+                _ => M::Unknown(t.to_owned()),
+            }
         } else if t == "GDO" {
             M::NoGroundObjects
         } else if t.starts_with("<?xml") {
@@ -1279,6 +1295,7 @@ impl ServerMessage {
                 }
                 s
             }
+            M::CellChange { cell, data, permanent } => format!("GDC{};{data};{}", cell.0, u8::from(*permanent)),
             M::GroundObject(o) => {
                 let mut s = format!("GDO{}{}", if o.placed { '+' } else { '-' }, o.cell);
                 for r in &o.rest {

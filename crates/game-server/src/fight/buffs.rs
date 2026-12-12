@@ -394,6 +394,52 @@ impl Fight {
         )]
     }
 
+    /// AP gain (111) of a spell: the target gets the points as a buff of `turns` turns, announced as `GA;111` from the
+    /// caster; the caster's own AP also goes up at once when it is its turn (the reference's `_111`).
+    pub(super) fn gain_ap(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        turns: i32,
+        spell: u32,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, 111, value, turns, spell);
+        if target == caster && self.is_active(caster) {
+            self.give_points(caster, false, value);
+        }
+        vec![game(
+            Some(n),
+            FightAction::Points { kind: 111, actor: caster, target, delta: value, turns: Some(i64::from(b.turns)) },
+        )]
+    }
+
+    /// The loss of AP (168) or MP (169) that cannot be dodged (the reference's `_168` and `_169`): the target gets the
+    /// loss as a buff of `turns` turns, announced as the target's own `GA;168` or `GA;169`, and the fighter whose turn it
+    /// is loses the points at once.
+    #[allow(clippy::too_many_arguments)] // the caster, the target, the draw, the turns, the spell, the kind and the action
+    pub(super) fn lose_points(
+        &mut self,
+        caster: i64,
+        target: i64,
+        value: i64,
+        turns: i32,
+        spell: u32,
+        mp: bool,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let kind = if mp { 169 } else { 168 };
+        self.add_buff(target, caster, kind, value, turns, spell);
+        if self.is_active(target) {
+            self.take_points(target, mp, value);
+        }
+        vec![game(
+            Some(n),
+            FightAction::Points { kind: kind as i32, actor: target, target, delta: -value, turns: None },
+        )]
+    }
+
     /// True when `id` is the fighter whose turn it is.
     pub(super) fn is_active(&self, id: i64) -> bool {
         self.order.get(self.current) == Some(&id)

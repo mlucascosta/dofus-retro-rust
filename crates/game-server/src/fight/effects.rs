@@ -325,8 +325,11 @@ impl Fight {
             if e.id == SWAP_EFFECT {
                 targets.truncate(1);
             }
+            // the Odorat (115) draws once for its AP and MP effects: every target gets the first target's points
+            let repeated = spell == 115 && matches!(e.id, 111 | 128 | 168 | 169);
             for (k, target) in targets.into_iter().enumerate() {
-                out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed.wrapping_add(k as u64), n));
+                let seed = if repeated { seed } else { seed.wrapping_add(k as u64) };
+                out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed, n));
             }
             // the perception also shows every trap to the team of the caster (spec 43 R13, R14)
             if e.id == 202 && (spell == 113 || spell == 64) {
@@ -524,6 +527,8 @@ impl Fight {
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
             spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
+            111 => self.gain_ap(caster, target, roll, e.turns, spell, n),
+            168 | 169 => self.lose_points(caster, target, roll, e.turns, spell, e.id == 169, n),
             // a hidden target shows itself before the unbewitch (spec 43 R11)
             spells::UNBEWITCH => {
                 let mut out = self.reveal(target, spell, n);

@@ -195,13 +195,23 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   masmorra é o do mapa 10359, célula 213** (o do 10352 é o da missão 198; o do 10364, célula 170, é o da saída). O 10359
   se alcança pela saída por célula 84 do 10352 (`saidas.txt`), mas essa saída fica atrás de uma rocha deslizante (célula 98,
   animação 6571) que só abre quando alguém pisa numa das três lajes (células 299, 327, 355) e fica aberta 30 s (fase
-  pronta, movimento 4): **a máquina de estados das portas não existe**, e o teste de sessão a substitui por uma grade com a
-  célula 98 já aberta. Feito: a regra de diálogo por mapa (`map:N`, `scripts.rs`) e a tabela `roteiros-masmorra.txt`
-  (gerador `gerar_roteiros_masmorra.py`), que dá ao 886 do 10364 a pergunta 3829 e as respostas 3360 (volta ao 10335, célula
-  267) e 3361 (10354, célula 297). Falta: as portas e alavancas (estado e laje), a pergunta da entrada com a resposta 3359
-  sempre oferecida (no script ela leva o personagem de volta ao 10335, célula 267, e a lista de respostas da entrada é a
-  da chave), a missão 198 no 886 do 10352, e os guardiões das outras masmorras (as linhas geradas do 784 e do 797 não têm
-  teste). Salas 10360 a 10363 não têm saída por célula: só a vitória leva à seguinte.
+  pronta, movimento 4). Feito (12/12, T184): a máquina de estados da porta (`doors.rs`, tabela `portas.txt` do gerador
+  `gerar_portas.py`: `mapa|porta|gatilhos|jogadores|ms aberta|ms abrindo|ms fechando`; 10352 tem a rocha 98 com as lajes 299,
+  327 e 355, 30000, 3333 e 3700; 736 e 8538 têm uma célula de gatilho). Como a referência: fechada (quadro 1); quando a
+  caminhada de um personagem termina numa laje e há ao menos 1 laje ocupada, uma porta fechada abre (quadro 2, `GDF`, por
+  3333 ms), fica aberta (quadro 3, `GDC` com o movimento 4 na máscara `800`, a célula anda) até 30 s **contados do
+  gatilho**, fecha (quadro 4, 3700 ms) e volta a fechada (quadro 1); um gatilho em qualquer outra fase não faz nada. A fase
+  é função do instante do gatilho (a caminhada é julgada exata) e os quadros vão ao mapa pelo relógio do servidor
+  (`Doors::tick`); quem entra no mapa recebe `GDC` e `GDF` das portas que não estão fechadas. O teste de sessão deixou a grade
+  com a célula 98 aberta: o personagem pisa na laje 299, o relógio passa 3400 ms e a saída 84 é andada; com a rocha fechada a
+  caminhada planejada através dela é cortada antes da célula 98. Feito também: a regra de diálogo por mapa (`map:N`,
+  `scripts.rs`) e a tabela `roteiros-masmorra.txt` (gerador `gerar_roteiros_masmorra.py`), que dá ao 886 do 10364 a pergunta
+  3829 e as respostas 3360 (volta ao 10335, célula 267) e 3361 (10354, célula 297); ao 886 do 10359 a resposta 3359, sempre
+  oferecida depois das da chave (3358, 3359 com a chave; só 3359 sem ela), que leva ao 10335, célula 267, sem tirar nada; e à
+  missão 198 no 886 do 10352 (3823 com 3354 ou 3353, 3824 com 3355, 3826 com 3356 que começa a missão, depois 3847; sem missão
+  a dar, a conversa acaba). Falta: os guardiões das outras masmorras (as linhas geradas do 784 e do 797 não têm teste).
+  Salas 10360 a 10363 (e 10359 e 10364) **não têm saída por célula** (os scripts não têm `onMovementEnd`): só a vitória leva
+  à seguinte.
   **Teste de ponta a ponta (11/12, servidor real, grades reais):** `newborn_breed_8_grown_by_real_fights_wins_three_dungeon_rooms_and_loses_the_boss_room_over_sockets`:
   o recém-nascido (nível 1, sem XP dado) chega ao nível 14 só com 275 lutas reais contra o grupo mais fraco dos mapas 10295,
   10297, 10301, 10302 e 10312 (pontos de capital e de feitiço gastos por `AB` e `SB`), faz a 193 no 884 (luta forçada
@@ -220,3 +230,13 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   entra: o caminho dos scripts atuais não manda mensagem.
 - **P-M6.** Dois scripts de masmorra dão sala ao mesmo mapa; o jogo usa o carregado por último, que depende da ordem do
   sistema de arquivos. Aqui vale o último por nome.
+
+- **Sala do chefe 10363 (T183).** Medido num turno a turno com um personagem de nível 30 (vida 300, 6 PA, 3 PM; feitiços
+  de fogo de 12 a 47 de dano): os oito monstros (971 grau 4, 976 g2, 978 g4, 980 g2, 981 g5, 983 g1, 996 g1 e o chefe
+  1001 grau 4: 230 de vida, 7 PA, 5 PM) somam 504 de vida; o personagem tira 12 a 47 por turno e recebe 34 a 73, então cai
+  no sexto turno com mais de 400 de vida de monstro de pé. O motor bate com a referência nas fórmulas de dano e nos
+  alvos de feitiço; o que faltava era o Odorat (115) do chefe, cujos efeitos 111, 168 e 169 não eram aplicados (agora
+  são, e o sorteio é um só para todos os alvos), e a regra por mapa do guardião 886 em 10364, que lia o lugar guardado
+  no início do servidor em vez do lugar vivo. Um personagem sozinho não vence a sala (nem dois de nível 30); **quatro
+  de nível 30** a vencem (três vencem com uma baixa), chegam ao 10364 e saem pelo guardião 886: a resposta 3360 leva ao
+  mapa 10335 (célula 267) e a 3361 ao 10354 (célula 297). Os de grupo entram na luta pelo `JoinFight` na colocação.

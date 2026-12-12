@@ -312,6 +312,13 @@ fn main() {
         }
     };
     let book = shared.gathering.get_mut().unwrap_or_else(|p| p.into_inner());
+    book.doors = match game_server::doors::Doors::load(args.gather.as_deref()) {
+        Ok(doors) => doors,
+        Err(e) => {
+            eprintln!("game-server: --gather (doors): {e}");
+            std::process::exit(1);
+        }
+    };
     game_server::gather::restore_jobs(
         &mut book.jobs,
         &shared.gather,

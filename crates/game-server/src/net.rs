@@ -167,6 +167,7 @@ fn gather_tick(shared: &Shared) {
         crate::session::gather_sheet(&characters, &shared.items, id, stats, inv)
     };
     crate::gather::tick(shared.clock.millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
+    gathering.doors.tick(&presence, &shared.maps, shared.clock.millis());
 }
 
 /// Runs the clock of the fights: the counts of the fighters whose player is away (spec 41 §7), their removal when the count
