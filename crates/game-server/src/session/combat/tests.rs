@@ -978,3 +978,13 @@ fn a_boosted_intelligence_makes_the_same_fire_spell_hit_harder_in_the_same_fight
     assert!(plain > 0, "the spell hurts: {plain}");
     assert!(boosted > plain, "100 points of intelligence: {boosted} against {plain}");
 }
+
+#[test]
+fn a_walk_ending_on_a_group_fights_that_group_and_not_the_neighbour_before_it() {
+    // groups on 100 (first of the map), 101 and 300: the walk ends on 101, next to the first group too
+    let cells = [100, 101, 300];
+    assert_eq!(picked_group(&cells, 101, |c| (c - 101).abs() == 1), Some(1), "the group on the end cell wins");
+    // a walk that ends on a free cell next to two groups takes the first of them in the order of the map
+    assert_eq!(picked_group(&cells, 102, |c| (c - 102).abs() <= 2), Some(0));
+    assert_eq!(picked_group(&cells, 200, |c| (c - 200).abs() <= 1), None, "no group within reach");
+}

@@ -335,7 +335,9 @@ pronto a luta começa (`GS`), com a ordem dos turnos e o primeiro turno.
 Nosso, no servidor em Rust (`crates/game-server/src/fight/`, `session/`, `presence.rs`):
 
 - **Gatilho**: o andar termina na casa do grupo ou numa casa vizinha dela (não o alcance de atração do jogo, que
-  não foi tabelado). Um andar que termina numa saída não luta: troca de mapa, como antes.
+  não foi tabelado: a referência escolhe o primeiro grupo do mapa, na ordem dos ids, cuja distância à casa está dentro do alcance
+  dos próprios monstros, e esse alcance é zero só na casa do grupo; aqui o grupo da casa de parada vence o vizinho, e entre vizinhos
+  vale a ordem do mapa; `picked_group`). Um andar que termina numa saída não luta: troca de mapa, como antes.
 - **Saída do grupo**: `GM|-` do grupo (`-1000`) para os outros do mapa e para o próprio personagem, pela resposta; o
   grupo não volta a aparecer nesse mapa (sem reaparecimento ainda; a luta não termina aqui). O personagem sai do mapa
   para os outros (`GM|-` dele) e não recebe mais o grupo quando entra no mapa (`GI`).

@@ -87,6 +87,10 @@ pub fn build_game(
     npcs.keep_maps_of(&index);
     let mut dialogs = Dialogs::load(tables.dialogs.as_deref())?;
     dialogs.scripts = game_server::scripts::Scripts::load(tables.scripts.as_deref())?;
+    // the rules of the dungeon NPCs (spec 50 §4), from the pack folder of the gathering tables next to the other scripts
+    if let Some(folder) = tables.gather.as_deref() {
+        dialogs.scripts.extend(game_server::scripts::Scripts::load(Some(&folder.join("roteiros-masmorra.txt")))?);
+    }
     let table = MonsterTable::load(tables.monsters.as_deref())?;
     let spells = game_server::spells::load(tables.spells.as_deref())?;
     let shops = game_server::Shops::load(tables.shops.as_deref())?;

@@ -28,6 +28,9 @@ pub enum State {
     Holds(u32),
     /// The account of the character has at least this many friends (spec 23 §4).
     Friends(u32),
+    /// The character stands on this map (a model that stands on several maps speaks differently on each: the door keeper
+    /// of the first dungeon asks about the key on one map and about the way out on another, spec 50 §2, §4).
+    OnMap(u32),
 }
 
 /// What a rule does, in order.
@@ -116,6 +119,13 @@ impl Scripts {
         Scripts::parse(&text)
     }
 
+    /// Adds the rules of `more` after the ones held (a second table, such as the dungeon rules, joins the first).
+    pub fn extend(&mut self, more: Scripts) {
+        for (npc, rules) in more.rules {
+            self.rules.entry(npc).or_default().extend(rules);
+        }
+    }
+
     /// True when the NPC model has at least one rule.
     pub fn has(&self, npc: u32) -> bool {
         self.rules.contains_key(&npc)
@@ -158,6 +168,7 @@ fn parse_state(text: &str) -> Result<(State, bool), String> {
         ["breed", b] => State::Breed(number(b)?),
         ["item", m] => State::Holds(number(m)?),
         ["friends", n] => State::Friends(number(n)?),
+        ["map", m] => State::OnMap(number(m)?),
         _ => return Err(format!("unknown state {text}")),
     };
     Ok((state, not))
@@ -289,6 +300,18 @@ mod tests {
         );
         let alone = |s: State| s == State::Open(189);
         assert_eq!(scripts.pick(9, 0, alone).unwrap().steps, vec![Step::Ask { question: 3795, answers: vec![] }]);
+    }
+
+    #[test]
+    fn the_map_state_tells_the_same_npc_model_apart_on_two_maps() {
+        let scripts = Scripts::parse("886|map:10364|0|ask:3829:3360,3361\n886|map:10364|3360|tp:10335:267\n").unwrap();
+        let on = |map: u32| move |s: State| s == State::OnMap(map);
+        assert_eq!(
+            scripts.pick(886, 0, on(10364)).unwrap().steps,
+            vec![Step::Ask { question: 3829, answers: vec![3360, 3361] }]
+        );
+        assert!(scripts.pick(886, 0, on(10359)).is_none(), "no rule on another map: the keeper question follows");
+        assert_eq!(scripts.pick(886, 3360, on(10364)).unwrap().steps, vec![Step::Teleport { map: 10335, cell: 267 }]);
     }
 
     #[test]

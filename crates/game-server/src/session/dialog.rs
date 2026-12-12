@@ -43,6 +43,7 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
         State::Friends(n) => {
             world.characters.get(id).is_some_and(|c| world.presence.friends.of(&c.account).len() >= n as usize)
         }
+        State::OnMap(map) => world.characters.get(id).is_some_and(|c| c.place.is_some_and(|p| p.0 == map)),
     }
 }
 

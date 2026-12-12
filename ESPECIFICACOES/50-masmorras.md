@@ -191,8 +191,27 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   **P-M0 agora:** a missão 193 está semeada (spec 31 §3, linha 12) e os testes de sessão usam o guardião 886; falta só a cadeia do recém-nascido jogar a luta contra o 984 e receber a chave.
 - **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
   vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
-- **P-M2.** Saídas de masmorra por célula, objetos interativos (portas, alavancas, animações) e eventos de fim de
-  masmorra com tratamento próprio ficam de fora; o jogo os faz em scripts de mapa individuais.
+- **P-M2 (11/12, em parte).** Lido do script da referência: o guardião 886 aparece em três mapas, e o da **entrada da
+  masmorra é o do mapa 10359, célula 213** (o do 10352 é o da missão 198; o do 10364, célula 170, é o da saída). O 10359
+  se alcança pela saída por célula 84 do 10352 (`saidas.txt`), mas essa saída fica atrás de uma rocha deslizante (célula 98,
+  animação 6571) que só abre quando alguém pisa numa das três lajes (células 299, 327, 355) e fica aberta 30 s (fase
+  pronta, movimento 4): **a máquina de estados das portas não existe**, e o teste de sessão a substitui por uma grade com a
+  célula 98 já aberta. Feito: a regra de diálogo por mapa (`map:N`, `scripts.rs`) e a tabela `roteiros-masmorra.txt`
+  (gerador `gerar_roteiros_masmorra.py`), que dá ao 886 do 10364 a pergunta 3829 e as respostas 3360 (volta ao 10335, célula
+  267) e 3361 (10354, célula 297). Falta: as portas e alavancas (estado e laje), a pergunta da entrada com a resposta 3359
+  sempre oferecida (no script ela leva o personagem de volta ao 10335, célula 267, e a lista de respostas da entrada é a
+  da chave), a missão 198 no 886 do 10352, e os guardiões das outras masmorras (as linhas geradas do 784 e do 797 não têm
+  teste). Salas 10360 a 10363 não têm saída por célula: só a vitória leva à seguinte.
+  **Teste de ponta a ponta (11/12, servidor real, grades reais):** `newborn_breed_8_grown_by_real_fights_wins_three_dungeon_rooms_and_loses_the_boss_room_over_sockets`:
+  o recém-nascido (nível 1, sem XP dado) chega ao nível 14 só com 275 lutas reais contra o grupo mais fraco dos mapas 10295,
+  10297, 10301, 10302 e 10312 (pontos de capital e de feitiço gastos por `AB` e `SB`), faz a 193 no 884 (luta forçada
+  contra o 984 nas casas reais de 10332), recebe a chave 8545, anda as saídas reais até o 10352 e a célula 84, gasta a chave
+  no guardião do 10359 e vence as salas 10360, 10361 e 10362 sozinho nos grupos fixos reais (cada candidato do script é um
+  membro, o grau sorteado: 5, 6 e 7 monstros). **A sala do chefe (10363) perde** (8 monstros, com o 1001 de nível 24; **o
+  chefe da masmorra é o 1001, não o 1002**, que é o da missão 191); o mesmo vale para o personagem levado ao nível 30 pelo
+  console (300 de vida duram seis turnos contra oito atacantes): a regra de derrota vale (§4), sem destino de vitória.
+  A sala 10362 que o teste antigo perdia (grades escolhidas à mão) é vencida com o sorteio real. As missões 172 a 191 não
+  são jogadas nesse teste (dão XP e itens opcionais; a 193 não exige nenhuma).
 - **P-M3.** Masmorras que mudam o personagem (transformação, reset de nível) e as de "sem perda de chave" (teletransporte
   que só confere o item) não estão feitas.
 - **P-M4.** O tempo de volta do grupo fixo de uma sala depois de vencido vem do dump; se o jogo reinicia o mapa quando

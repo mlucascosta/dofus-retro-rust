@@ -476,6 +476,15 @@ pub(super) fn base_ap(c: &Character) -> i64 {
     START_AP + i64::from(c.level.max(1) >= 100)
 }
 
+/// The group a walk that ended on `end` starts a fight with, among the groups standing on `cells` (in the order of the
+/// map, which is the order of their ids): the group on the end cell if there is one, else the first one next to it
+/// (`near`). The reference takes the first group of the map, in id order, whose distance to the cell is within the
+/// aggression range of its own monsters (zero on the cell itself); that range is not in the pack, so the group the walk
+/// ended on, the only one always within it, wins over a neighbour, and neighbours keep the order of the map.
+fn picked_group(cells: &[i32], end: i32, near: impl Fn(i32) -> bool) -> Option<usize> {
+    cells.iter().position(|&c| c == end).or_else(|| cells.iter().position(|&c| near(c)))
+}
+
 impl Session {
     /// The walk ended on the cell of a monster group of the map or next to it: the fight starts with that group. The
     /// character leaves the map (the others there are told `GM|-`), the group leaves it too, and the answer is the join
@@ -488,9 +497,8 @@ impl Session {
         };
         let groups = visible_groups(world, map);
         let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
-        let next_to = |g: &Group| end == g.cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == g.cell);
-        // the group the walk ends on comes first: on a real map another group can stand next to it
-        let Some(group) = groups.iter().find(|g| end == g.cell).or_else(|| groups.iter().find(|g| next_to(g))) else {
+        let near = |cell: i32| (0..8u8).any(|d| grid.neighbor(end, d, false) == cell);
+        let Some(group) = picked_group(&cells, end, near).map(|k| &groups[k]) else {
             return nothing;
         };
         let blocked = |c: i32| {

@@ -201,8 +201,7 @@ impl MapIndex {
         }
     }
 
-    /// Gives a map of the index its grid in memory, for tests.
-    #[cfg(test)]
+    /// Gives a map of the index its grid in memory (tests, and the stand-in of a door that stands open).
     pub fn set_grid(&mut self, map: u32, grid: Grid) {
         if let Some(entry) = self.maps.get_mut(&map) {
             entry.grid = Some(grid);
