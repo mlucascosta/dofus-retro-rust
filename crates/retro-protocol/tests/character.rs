@@ -397,3 +397,12 @@ fn zaapi_messages_are_the_lowercase_twins_of_the_zaap_ones() {
     assert_eq!(server_back("WV"), S::ZaapClosed);
     assert_eq!(server_back("WC7411|9454;140"), S::ZaapList("7411|9454;140".into()));
 }
+
+#[test]
+fn document_messages_open_close_and_start_the_quest() {
+    assert_eq!(server_back("dCK70_0706251122"), S::DocumentOpen { id: 70, date: "0706251122".into() });
+    assert_eq!(S::DocumentOpen { id: 70, date: "0706251122".into() }.write(), "dCK70_0706251122");
+    assert_eq!(server_back("dV"), S::DocumentClosed);
+    assert_eq!(client_back("dV"), C::DocumentClose);
+    assert_eq!(client_back("GA03434"), C::DocumentQuest(34));
+}

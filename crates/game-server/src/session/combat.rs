@@ -489,7 +489,8 @@ impl Session {
         let groups = visible_groups(world, map);
         let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
         let next_to = |g: &Group| end == g.cell || (0..8u8).any(|d| grid.neighbor(end, d, false) == g.cell);
-        let Some(group) = groups.iter().find(|g| next_to(g)) else {
+        // the group the walk ends on comes first: on a real map another group can stand next to it
+        let Some(group) = groups.iter().find(|g| end == g.cell).or_else(|| groups.iter().find(|g| next_to(g))) else {
             return nothing;
         };
         let blocked = |c: i32| {
@@ -503,8 +504,9 @@ impl Session {
         else {
             return Reply::default();
         };
-        let Some(mut fight) = Fight::new(grid, id.0, end, group.cell, hero, &group.members, &candidates)
-            .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+        let Some(mut fight) =
+            Fight::new_on(grid, id.0, end, group.cell, hero, &group.members, &candidates, world.maps.fight_places(map))
+                .map(|f| f.with_summon_sheets(world.monsters.sheets()))
         else {
             return nothing;
         };
@@ -560,8 +562,9 @@ impl Session {
         else {
             return Vec::new();
         };
-        let Some(mut fight) = Fight::new(grid, id.0, end, foe_cell, hero, &members, &candidates)
-            .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+        let Some(mut fight) =
+            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.maps.fight_places(map))
+                .map(|f| f.with_summon_sheets(world.monsters.sheets()))
         else {
             return Vec::new();
         };

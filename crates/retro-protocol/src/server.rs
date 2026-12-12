@@ -597,6 +597,13 @@ pub enum ServerMessage {
         params: Option<String>,
     },
 
+    /// `dCK<id>_<date>`: opens the document (a sign) for reading.
+    DocumentOpen {
+        id: u32,
+        date: String,
+    },
+    /// `dV`: the document is closed.
+    DocumentClosed,
     /// `WC<save map>[|<map>;<cost>...]`: the list of the zaaps, its first map the save point (spec 41, section 24).
     ZaapList(String),
     /// `WV`: the list of the zaaps is closed (spec 41, section 24).
@@ -1137,6 +1144,13 @@ impl ServerMessage {
             M::ChatChannels { on: false, channels: r.to_owned() }
         } else if let Some(r) = t.strip_prefix("Wc") {
             M::ZaapiList(r.to_owned())
+        } else if let Some((id, date)) = t.strip_prefix("dCK").and_then(|r| r.split_once('_')) {
+            M::DocumentOpen {
+                id: id.parse().map_err(|_| ProtocolError::malformed(t, "dCK without id"))?,
+                date: date.to_owned(),
+            }
+        } else if t == "dV" {
+            M::DocumentClosed
         } else if t == "Wv" {
             M::ZaapiClosed
         } else if let Some(r) = t.strip_prefix("WC") {
@@ -1343,6 +1357,8 @@ impl ServerMessage {
                 format!("GX{}|{actor}", clip.map_or_else(|| "-".to_owned(), |c| c.to_string()))
             }
             M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
+            M::DocumentOpen { id, date } => format!("dCK{id}_{date}"),
+            M::DocumentClosed => "dV".to_owned(),
             M::ZaapList(list) => format!("WC{list}"),
             M::ZaapClosed => "WV".to_owned(),
             M::ZaapRefused => "WUE".to_owned(),

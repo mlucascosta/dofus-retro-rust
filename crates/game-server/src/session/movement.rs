@@ -205,7 +205,9 @@ impl Session {
             if let Some(conn) = self.link {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
-            return self.meet_group(id, map, end, world);
+            let mut reply = self.meet_group(id, map, end, world);
+            reply.messages.extend(self.read_sign(map, end, world));
+            return reply;
         }
         Reply::default()
     }

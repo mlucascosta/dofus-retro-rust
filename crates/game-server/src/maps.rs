@@ -87,9 +87,75 @@ pub struct MapIndex {
     exits: BTreeMap<(u32, i32), Exit>,
     /// Exits given to `with_exits` that were left out because the arrival cell is not on its map.
     discarded_exits: usize,
+    /// The fight placement cells of a map, one list per team (the reference's `positions` of the map).
+    fight_places: BTreeMap<u32, [Vec<i32>; 2]>,
+    /// The signs of the maps and the quests the documents start (`documentos.txt`).
+    documents: crate::documents::Documents,
+}
+
+/// The file of the fight placement cells, in the folder of the server tables: `map:cells0:cells1` per line, the cells
+/// of each team separated by commas.
+pub const FIGHT_PLACES_FILE: &str = "posicoes-luta.txt";
+
+/// Reads the fight placement cells of a text. A line of the wrong form, or a map given twice, refuses the whole text.
+pub fn parse_fight_places(text: &str) -> Result<BTreeMap<u32, [Vec<i32>; 2]>, String> {
+    let mut out = BTreeMap::new();
+    for (number, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
+        let at = |e: String| format!("{FIGHT_PLACES_FILE} line {}: {e}", number + 1);
+        let fields: Vec<&str> = line.split(':').collect();
+        let [map, team0, team1] = fields[..] else { return Err(at("expected 3 fields".into())) };
+        let map: u32 = map.parse().map_err(|_| at(format!("map {map} is not a number")))?;
+        let cells = |t: &str| -> Result<Vec<i32>, String> {
+            t.split(',').map(|c| c.parse().map_err(|_| at(format!("cell {c} is not a number")))).collect()
+        };
+        if out.insert(map, [cells(team0)?, cells(team1)?]).is_some() {
+            return Err(at(format!("map {map} appears twice")));
+        }
+    }
+    Ok(out)
 }
 
 impl MapIndex {
+    /// The placement cells of the teams of a fight on `map`, when the map has them (a map without them places by
+    /// distance, our rule).
+    pub fn fight_places(&self, map: u32) -> Option<&[Vec<i32>; 2]> {
+        self.fight_places.get(&map)
+    }
+
+    /// The same index with the placement cells of the maps (an empty team leaves the map without them).
+    pub fn with_fight_places(mut self, places: BTreeMap<u32, [Vec<i32>; 2]>) -> Self {
+        self.fight_places = places.into_iter().filter(|(_, p)| !p[0].is_empty() && !p[1].is_empty()).collect();
+        self
+    }
+
+    /// The documents of the maps.
+    pub fn documents(&self) -> &crate::documents::Documents {
+        &self.documents
+    }
+
+    /// The same index with these documents.
+    pub fn with_documents(mut self, documents: crate::documents::Documents) -> Self {
+        self.documents = documents;
+        self
+    }
+
+    /// The same index with the documents of the file of a folder (none when the file is missing).
+    pub fn load_documents(mut self, dir: Option<&Path>) -> Result<Self, String> {
+        self.documents = crate::documents::Documents::load(dir)?;
+        Ok(self)
+    }
+
+    /// Reads the fight placement cells of the file of a folder (none when the file is missing).
+    pub fn load_fight_places(self, dir: Option<&Path>) -> Result<Self, String> {
+        let Some(dir) = dir else { return Ok(self) };
+        let path = dir.join(FIGHT_PLACES_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(self.with_fight_places(parse_fight_places(&text)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
     /// Reads the file names of `pack/mapas`. Two files for one map are refused (the date would be ambiguous).
     pub fn from_pack(pack: &Path, keys: &HashMap<u32, String>) -> Result<Self, String> {
         let dir = pack.join("mapas");
@@ -104,7 +170,13 @@ impl MapIndex {
                 return Err(format!("map {id} has more than one file in {}", dir.display()));
             }
         }
-        Ok(MapIndex { maps: out, exits: BTreeMap::new(), discarded_exits: 0 })
+        Ok(MapIndex {
+            maps: out,
+            exits: BTreeMap::new(),
+            discarded_exits: 0,
+            fight_places: BTreeMap::new(),
+            documents: Default::default(),
+        })
     }
 
     /// Index of the given (map, date, key) entries, for tests.
@@ -116,6 +188,8 @@ impl MapIndex {
             maps: entries.iter().map(|(m, d, k)| (*m, entry(d, k))).collect(),
             exits: BTreeMap::new(),
             discarded_exits: 0,
+            fight_places: BTreeMap::new(),
+            documents: Default::default(),
         }
     }
 
@@ -357,6 +431,18 @@ mod tests {
         assert_eq!(parse_name("10000.txt"), None);
         assert_eq!(parse_name("x_1.txt"), None);
         assert_eq!(parse_name("10000_1.swf"), None);
+    }
+
+    #[test]
+    fn fight_places_are_read_per_map() {
+        let p = parse_fight_places("# c\n7552:1,2:3,4,5\n").unwrap();
+        assert_eq!(p[&7552], [vec![1, 2], vec![3, 4, 5]]);
+        assert!(parse_fight_places("7552:1:2\n7552:1:2").is_err());
+        assert!(parse_fight_places("7552:1").is_err());
+        assert!(parse_fight_places("7552:a:2").is_err());
+        let index = MapIndex::default().with_fight_places(p);
+        assert_eq!(index.fight_places(7552).map(|p| p[1].len()), Some(3));
+        assert_eq!(index.fight_places(1), None);
     }
 
     #[test]

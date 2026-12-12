@@ -863,7 +863,8 @@ importador não a lê para grupos. Ela ainda é necessária para numerar os grau
   está; o servidor decide (§11 de `41-servidor-jogo.md`).
 - **Candidatos** (`allowedMobGrades`, pares `monstro, grau`). O grau é o número que o jogo dá ao grau do monstro, que é a
   posição do grau na lista do monstro, a partir de 1 (§6.10). Um par cujo grau não foi escrito em `monstros.txt` sai com
-  aviso e os outros ficam.
+  aviso e os outros ficam. A lista do script vale para todo mapa de script, com os pares repetidos (cada entrada é
+  uma chance do sorteio); um mapa de script sem a lista não tem candidato.
 - **Tamanho** (`mobGroupsMinSize`, `mobGroupsMaxSize`). Vai como está. Os scripts não têm tamanho fixo para grupo
   aleatório: o campo `tamanhoFixo` sai `-1`.
 - **Grupo fixo** (`staticGroups`). Cada item é uma célula e uma lista de `monstro, {graus}`. Cada monstro entra com um
@@ -1266,3 +1267,12 @@ O750:discover:5:1
 ```
 
 O gerador é `ferramentas/servidor/gerar_missoes.py` (sala suja). Diferenças já vistas contra o catálogo à mão: ele usa o número da missão como número da etapa e números de objetivo próprios, e põe `Discover(10307)` onde o arquivo tem `discover` sem mapa.
+
+## 29. Documentos e placas (volta T171)
+
+`documentos.txt`, na pasta das tabelas do servidor, gerado por `ferramentas/servidor/gerar_tabelas_servidor.py` dos scripts de mapa (`onObjectUseOpenDocument`) e de `Wanted.lua` (`startFromDocHref`). Uma linha por fato, `#` é comentário:
+
+- `placa:<mapa>:<casa>:<documento>:<data>`: o objeto da casa abre o documento (14 placas: 13 no 7460, 1 no 7411).
+- `missao:<missão>:<documento>`: o link do documento pode começar a missão (11 missões do quadro do 606).
+
+O servidor lê com `Documents::parse` (`crates/game-server/src/documents.rs`); linha malformada ou casa repetida recusa o arquivo. Sem o arquivo não há placa.

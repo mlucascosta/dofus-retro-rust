@@ -6,7 +6,7 @@
 //! monster walks next to the character and hits it (`GA;100`), then its turn ends (`GTF`). A team with no fighter alive
 //! ends the fight (`GE`); the character goes back to its map.
 //!
-//! Values that are ours, not the game's (the pack has no fight places and the monster table has no life,
+//! Values that are ours, not the game's (a map without placement cells (`posicoes-luta.txt`) and the monster table's missing life,
 //! AP or MP): the placement cells are the nearest candidates to the character (team 0) and to the group (team 1), the
 //! character has 50 life, 6 AP and 3 MP, a monster has 20 life plus 10 per level of its grade, 6 AP and 3 MP, and the
 //! turn lasts 30 seconds, the placement 45 seconds. Our fight rules (spec 41 §4k): adjacency is the diagonal neighbour
@@ -48,8 +48,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// Cells a team may be placed on, besides the one it starts from (our rule).
 const PLACES_PER_TEAM: usize = 7;
 
-/// Cells the group of monsters may be placed on: a group of eight (the fixed group of a map, spec 41 section 26) fights
-/// whole.
+/// Cells the group of monsters may be placed on when the map has no cells of its own: eight, the most the reference
+/// puts in a group (its largest `mobGroupsMaxSize` and the fixed group of 7552, spec 41 section 26).
 const PLACES_PER_GROUP: usize = 8;
 
 /// Placement time shown to the client, in milliseconds (our value).
@@ -579,14 +579,41 @@ impl Fight {
         members: &[(u32, u8, Sheet)],
         candidates: &[i32],
     ) -> Option<Fight> {
+        Fight::new_on(grid, me, cell, group_cell, hero, members, candidates, None)
+    }
+
+    /// Like [`Fight::new`], with the placement cells of the map when it has them (the reference's `positions`): team 0
+    /// is placed on the cells of the first list, starting on the one nearest to `cell`, and the group on the cells of
+    /// the second. Without them the cells come from `candidates`, nearest first (our rule).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_on(
+        grid: &Grid,
+        me: i64,
+        cell: i32,
+        group_cell: i32,
+        hero: Hero,
+        members: &[(u32, u8, Sheet)],
+        candidates: &[i32],
+        map_places: Option<&[Vec<i32>; 2]>,
+    ) -> Option<Fight> {
         if members.is_empty() {
             return None;
         }
-        let mut team0 = vec![cell];
-        let others: Vec<i32> = candidates.iter().copied().filter(|&c| c != cell).collect();
-        team0.extend(nearest(grid, cell, &others, PLACES_PER_TEAM - 1));
-        let left: Vec<i32> = candidates.iter().copied().filter(|c| !team0.contains(c)).collect();
-        let team1 = nearest(grid, group_cell, &left, PLACES_PER_GROUP);
+        let (cell, team0, team1) = match map_places {
+            Some([mine, theirs]) if !mine.is_empty() && !theirs.is_empty() => {
+                let start = nearest(grid, cell, mine, 1)[0];
+                let mut team0 = vec![start];
+                team0.extend(mine.iter().copied().filter(|&c| c != start));
+                (start, team0, theirs.clone())
+            }
+            _ => {
+                let mut team0 = vec![cell];
+                let others: Vec<i32> = candidates.iter().copied().filter(|&c| c != cell).collect();
+                team0.extend(nearest(grid, cell, &others, PLACES_PER_TEAM - 1));
+                let left: Vec<i32> = candidates.iter().copied().filter(|c| !team0.contains(c)).collect();
+                (cell, team0, nearest(grid, group_cell, &left, PLACES_PER_GROUP))
+            }
+        };
         if team1.is_empty() {
             return None;
         }
@@ -1126,6 +1153,34 @@ mod group_rules_tests {
 mod tests {
     use super::*;
     use crate::fight::test_support::*;
+
+    #[test]
+    fn the_cells_of_the_map_place_both_teams_when_it_has_them() {
+        let own = [vec![300, 301, 302], vec![100, 101, 102]];
+        let fight = Fight::new_on(&grid(), 1, 302, 150, hero(), &members(), &cells(), Some(&own)).unwrap();
+        // the character starts on the place nearest to the cell it walked to, and the team keeps all its places
+        assert_eq!(fight.places[0], vec![302, 300, 301]);
+        assert_eq!(fight.fighters[0].cell, 302);
+        assert_eq!(fight.places[1], vec![100, 101, 102]);
+        assert_eq!((fight.fighters[1].cell, fight.fighters[2].cell), (100, 101));
+        // a map without cells (or with an empty team) places by distance, as `Fight::new` does
+        let none = Fight::new_on(&grid(), 1, 200, 150, hero(), &members(), &cells(), None).unwrap();
+        assert_eq!(none.places, Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap().places);
+        let empty = [vec![300], Vec::new()];
+        let same = Fight::new_on(&grid(), 1, 200, 150, hero(), &members(), &cells(), Some(&empty)).unwrap();
+        assert_eq!(same.places, none.places);
+    }
+
+    #[test]
+    fn a_group_of_eight_fights_whole_on_eight_places() {
+        let sheet = members().remove(0);
+        let eight: Vec<_> = (0..8).map(|_| sheet.clone()).collect();
+        let fight = Fight::new(&grid(), 1, 200, 150, hero(), &eight, &cells()).unwrap();
+        assert_eq!(fight.fighters.iter().filter(|f| f.team == 1).count(), 8);
+        let nine: Vec<_> = (0..9).map(|_| sheet.clone()).collect();
+        let fight = Fight::new(&grid(), 1, 200, 150, hero(), &nine, &cells()).unwrap();
+        assert_eq!(fight.fighters.iter().filter(|f| f.team == 1).count(), PLACES_PER_GROUP);
+    }
 
     #[test]
     fn the_character_starts_on_its_cell_and_the_team_has_its_cells_first() {

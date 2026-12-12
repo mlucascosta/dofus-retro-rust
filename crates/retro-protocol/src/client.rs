@@ -71,6 +71,10 @@ pub enum ClientMessage {
         cell: CellId,
         skill: u32,
     },
+    /// `GA034<quest>`: the link of the open document asks to start the quest.
+    DocumentQuest(u32),
+    /// `dV`: closes the document being read.
+    DocumentClose,
     /// `GKE<action>|<cell>`: the action was interrupted on the cell.
     ActionInterrupted {
         action: u32,
@@ -539,6 +543,10 @@ impl ClientMessage {
             M::PassTurn
         } else if t == "F" {
             M::Release
+        } else if let Some(r) = t.strip_prefix("GA034") {
+            M::DocumentQuest(num(t, r, "quest")?)
+        } else if t == "dV" {
+            M::DocumentClose
         } else if let Some(r) = t.strip_prefix("GA500") {
             let (c, k) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA500 without skill"))?;
             M::UseSkill { cell: num(t, c, "cell")?, skill: num(t, k, "skill")? }
@@ -585,6 +593,8 @@ impl ClientMessage {
             M::RequestMove(c) => format!("GA001{c}"),
             M::ActionFinished(a) => format!("GKK{a}"),
             M::UseSkill { cell, skill } => format!("GA500{cell};{skill}"),
+            M::DocumentQuest(quest) => format!("GA034{quest}"),
+            M::DocumentClose => "dV".to_owned(),
             M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
             M::Speak { channel, text } => format!("BM{channel}|{text}|"),
             M::Whisper { name, text } => format!("BM{name}|{text}|"),

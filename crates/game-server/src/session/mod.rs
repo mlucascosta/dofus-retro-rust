@@ -17,6 +17,7 @@ mod collector;
 mod combat;
 mod console;
 mod dialog;
+mod document;
 mod dungeon;
 mod forge;
 mod friends;
@@ -215,6 +216,8 @@ pub struct Session {
     grid: Option<Grid>,
     pending: Option<Pending>,
     next_action: u32,
+    /// The document the character is reading (its link can start a quest), None when none is open.
+    document: Option<u32>,
     /// Question on screen of the dialog with an NPC, None when no dialog is open.
     talk: Option<u32>,
     /// The NPC model whose script asked the question on screen and the answers it offers (spec 41 §4h2).
@@ -309,6 +312,7 @@ impl Session {
             grid: None,
             pending: None,
             next_action: 1,
+            document: None,
             talk: None,
             script: None,
             shop: None,
@@ -483,6 +487,8 @@ impl Session {
                     None => self.use_skill(cell, skill, world),
                 },
             },
+            ClientMessage::DocumentClose => self.document_close(),
+            ClientMessage::DocumentQuest(quest) => self.document_quest(quest, world),
             ClientMessage::HouseBuy => self.house_buy(world),
             ClientMessage::HouseSell(price) => self.house_sell(price, world),
             ClientMessage::HouseClose => Reply::default(),

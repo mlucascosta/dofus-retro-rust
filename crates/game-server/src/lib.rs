@@ -15,6 +15,7 @@ pub mod commands;
 pub mod conditions;
 pub mod crafting;
 pub mod dialogs;
+pub mod documents;
 pub mod dungeons;
 pub mod energy;
 pub mod experience;

@@ -81,6 +81,8 @@ pub fn build_game(
     let start = tables.start.unwrap_or(game_server::DEFAULT_START);
     let index =
         maps::load_with_exits(tables.pack.as_deref(), tables.map_keys.as_deref(), tables.exits.as_deref(), start)?;
+    let index = index.load_fight_places(tables.gather.as_deref())?;
+    let index = index.load_documents(tables.gather.as_deref())?;
     let mut npcs = Npcs::load(tables.npcs.as_deref())?;
     npcs.keep_maps_of(&index);
     let mut dialogs = Dialogs::load(tables.dialogs.as_deref())?;

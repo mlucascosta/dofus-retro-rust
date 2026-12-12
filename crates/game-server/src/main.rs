@@ -138,6 +138,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let index = match index.load_documents(args.gather.as_deref()) {
+        Ok(index) => index,
+        Err(message) => {
+            eprintln!("game-server: --gather (documents): {message}");
+            std::process::exit(2);
+        }
+    };
     let mut npcs = match Npcs::load(args.npcs.as_deref()) {
         Ok(npcs) => npcs,
         Err(message) => {
