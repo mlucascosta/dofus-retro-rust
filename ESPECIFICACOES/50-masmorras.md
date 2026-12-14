@@ -224,8 +224,8 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   são jogadas nesse teste (dão XP e itens opcionais; a 193 não exige nenhuma).
 - **P-M3.** Masmorras que mudam o personagem (transformação, reset de nível) e as de "sem perda de chave" (teletransporte
   que só confere o item) não estão feitas.
-- **P-M4.** O tempo de volta do grupo fixo de uma sala depois de vencido vem do dump; se o jogo reinicia o mapa quando
-  todos saem, isso não está feito.
+- **P-M4 (fechada em T186).** O tempo de volta do grupo fixo de uma sala depois de vencido vem do dump e é o que o
+  motor usa; o jogo não reinicia o mapa quando todos saem (teste de sockets na segunda masmorra).
 - **P-M5.** O texto da mensagem de "sem chave" e de "mapa errado" das ações antigas de teletransporte de masmorra não
   entra: o caminho dos scripts atuais não manda mensagem.
 - **P-M6.** Dois scripts de masmorra dão sala ao mesmo mapa; o jogo usa o carregado por último, que depende da ordem do
@@ -240,3 +240,77 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   no início do servidor em vez do lugar vivo. Um personagem sozinho não vence a sala (nem dois de nível 30); **quatro
   de nível 30** a vencem (três vencem com uma baixa), chegam ao 10364 e saem pelo guardião 886: a resposta 3360 leva ao
   mapa 10335 (célula 267) e a 3361 ao 10354 (célula 297). Os de grupo entram na luta pelo `JoinFight` na colocação.
+
+- **Segunda masmorra (T185).** Guardião de modelo 174 no mapa 1856, célula 212 (linha `E174:660:1568:564:6602:2073:409:1`:
+  pergunta 660, chave 1568, resposta da chave 564, do chaveiro 6602, destino 2073 célula 409). O 1856 se alcança do mapa
+  do zaap de Astrub (7411) por 19 saídas reais (7410, 7409, 7408, 7424 a 7418, 7434, 8551, 8550, 1868, 1869, 1859, 1858,
+  1857, 1856). Dez salas por linhas `S` (2073 a 2077, 2079 a 2083; a 2078 não existe no script), todas com destino de
+  vitória na célula 409, menos a última (2083 para 2084, célula 395); grupos fixos de `grupos-fixos.txt` nas células 270,
+  267, 211, 282, 270, 183, 183, 296, 268 e 269, de 4 a 8 monstros de cada vez, nos graus sorteados da lista 1 a 5 (os
+  modelos 134 e 149 nas primeiras salas, o 101 no meio, o 148 e, na sala 2083, o chefe 147 de grau 1 a 5 com três 148 e
+  quatro 101). Os feitiços dos monstros (249, 250, 253, 202, 252, 251, 259) usam efeitos que o motor já aplica (100, 101,
+  108, 112, 127): nada precisou mudar no motor. **Saída:** o guardião 177 do mapa 2084 (célula 255) pergunta 677 e, na
+  resposta 605, paga o item 1728 e leva ao 1856, célula 226. Era o único guardião de saída de forma plana (sem tabela
+  por mapa) que `roteiros-masmorra.txt` não tinha: o gerador (`gerar_roteiros_masmorra.py`) passou a lê-la e escreve
+  `177|-|0|ask:677:605` e `177|-|605|give:1728:1;tp:1856:226`; as mesmas linhas saem para as Forças Estranhas 1282 e 1283
+  (pergunta 7678, respostas 7703, 7705 e 7706, destinos 11975:282 e 11976:436), que também eram dessa forma e não
+  tinham regra. **Teste de ponta a ponta (servidor real, grades reais, sockets):**
+  `four_console_raised_breed_8_characters_win_the_ten_rooms_of_the_second_dungeon_over_sockets`: quatro personagens de
+  breed 8 (nível 50 pelo console `LEVEL`, características e feitiços por `AB` e `SB`, como na primeira masmorra), saindo
+  do mapa 7411, andam as saídas reais até o 1856, gastam a chave 1568 no guardião 174 (pergunta 660, resposta 564; aviso
+  `022`), vencem as dez salas juntos (o líder anda até o grupo, os outros entram na luta pelo `JoinFight`, cada um joga os
+  seus turnos) e saem pelo 177 com o item 1728 (aviso `021`) no 1856, célula 226. Em nível 30 o grupo também vence (um
+  sorteio); em 25 e em 20 perde numa das salas.
+
+  **T186.** (1) **Chave ganha no jogo:** `character_plays_quest_151_and_spends_the_key_it_pays_on_the_guardian_of_the_second_dungeon_over_sockets`
+  joga a missão 151 até o fim (o item 1568 vem da etapa 267, aviso `021`), anda as saídas reais do último combate ao 1856 e gasta
+  essa chave no guardião 174 (pergunta 660, resposta 564, aviso `022`, célula 409 da sala 2073), sem `ITEM`. **Substituto que
+  fica:** o roteiro do NPC 810 é o da missão 151 (`810|avail:151|0|ask:3353:2987`); o roteiro real não existe: o script
+  de referência do 810 só pergunta 3353 (2987 e 2988) e encerra o diálogo nas duas respostas (marcado como pendência lá) e a
+  tabela de diálogos, que traz `R2987:M151`, só mostra 3353 com `QE!=151` quando a missão já está terminada (o personagem novo
+  recebe a 3355, sem respostas). Nenhum outro caminho do pacote dá a 1568 (a loja do 786 e a receita 182 não servem).
+  (2) **Crescimento só por lutas reais: não feito.** O nível 30 exige 621 600 de experiência, o 14 da primeira masmorra 50 500
+  (275 lutas); a rotina de lutas (`Grind`) só gasta ponto no feitiço 141 e na força. Medido com o nível pelo console: grupo de
+  quatro vence as dez salas em 35, 30 (três de três) e 28 (duas de duas); em 25 uma baixa na sala 2080, em 20 uma baixa na 2079
+  (o grupo vence a luta, mas um personagem cai); um personagem sozinho cai na 2079 em 50 e na 2082 em 80 e 90 (4 monstros 148
+  e 4 101) e vence as dez salas em 100, 110 e 120. Nada diferiu da referência nas fórmulas e nos alvos dos feitiços 202, 249,
+  250, 251, 252, 253 e 259: a sala é pesada porque são oito atacantes. (3) **Chaveiro:** `character_with_the_keychain_enters_the_second_dungeon_by_the_answer_6602_over_sockets`:
+  com o chaveiro 10207 de efeito `32e###620` (chave 1568) e sem a chave na mochila, o guardião 174 oferece só a 6602, que leva à
+  sala 2073 (célula 409) e reenvia o chaveiro sem a chave; um chaveiro que guarda outra chave (`32e###621`) deixa a pergunta 660
+  sem respostas. (4) **Perda:** `character_alone_falls_in_a_room_of_the_second_dungeon_and_leaves_the_dungeon_over_sockets`:
+  um personagem de nível 10 sozinho vence a sala 2073 e cai na 2074; a queda não dá o destino de vitória e o leva ao mapa 7411
+  (ponto de salvamento), fora da masmorra. (5) **P-M4:** `fixed_group_of_the_second_dungeon_comes_back_after_its_wait_over_sockets`:
+  vencida a sala 2073 (espera de 30 000 ms do `grupos-fixos.txt`), um segundo personagem que ficou na sala vê o mapa sem o grupo
+  aos 20 s e o grupo de volta na célula 270 aos 35 s; a referência também só conta o tempo do grupo (`timer` desde a vitória) e
+  não reinicia o mapa quando os jogadores saem. **Falta:** um personagem (ou grupo) crescido só por lutas reais até o nível que
+  vence as salas (30 em quatro, cerca de 100 sozinho).
+
+  **T187.** O crescimento por lutas reais ganhou uma rotina de grupo (`PartyGrind` em `incarnam_birth.rs`): quatro recém-nascidos
+  da classe 8 nascem em Incarnam sem o console `LEVEL` (contas de jogador), lutam juntos (o líder anda até o grupo, os outros
+  entram com `JoinFight`, cada um joga o seu turno), gastam capital e pontos de feitiço a cada nível como o `grow_character`
+  (elemento dos três melhores feitiços do nível final; capital no elemento até o teto de um ponto por nível e o resto em
+  vitalidade; pontos de feitiço nos três melhores) e escolhem o mapa pela faixa de nível dos grupos sorteados de
+  `grupos-mapas.txt` (nível médio dos candidatos de um terço do nível do grupo até três acima, pelo valor de experiência do
+  mapa), só lutando contra o grupo mais forte que vence (soma dos níveis até nível mais 3, nenhum membro acima de nível mais 2).
+  Chegando ao nível 4 conta como perto o entorno do zaap de Astrub. Testes: `four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets`
+  (rápido: nível 5, 83 lutas, cerca de 70 s) e `four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_over_sockets`
+  (`#[ignore]`: nível 30, missão 151 jogada pelo grupo junto, chave gasta no guardião e as dez salas; **não foi medido até o fim**).
+  Medido: nível 6 em 147 lutas (cerca de 115 s, em Incarnam) e nível 9 em 137 lutas (cerca de 800 s) com a escolha de mapa
+  mais solta: o custo é a caminhada entre mapas com poucos grupos, não a luta. Nada diferiu do motor de referência que
+  precisasse de correção: as baixas vistas (um personagem cai contra grupos de cinco monstros em nível 3 e 6) são de grupo
+  forte demais para o jogador de teste, e a soma de níveis acima as evita. **Falta:** medir a subida até 30 (a taxa de
+  experiência por luta em Astrub, de cerca de 3 000 por monstro de nível 20, deve fechar em algumas centenas de lutas) e afinar a
+  escolha de mapa para andar menos.
+
+  **T188 (medido, sem fechar).** Afinar a escolha de mapa sozinha não basta; o que limita a subida não é a caminhada, é que um
+  grupo de monstros só é sorteado de novo quando é lutado: o que o grupo de quatro não vence fica parado no mapa e esperar o
+  reaparecimento não muda nada (vinte esperas seguidas mostraram os mesmos três grupos). Cada mapa dá então cerca de
+  `grupos * p / (1 - p)` lutas (p = chance de um sorteio ser vencível) antes de só restarem grupos fortes, e o custo passa a ser a
+  caminhada de cerca de 8 lutas até o próximo mapa. Tentado (valor do mapa por sorteios dos candidatos com a regra de vitória,
+  ficar em Incarnam até o nível 5, mapas até doze saídas, não lutar o grupo que fecha o caminho quando ele não é vencível,
+  tolerar o fim de luta em que um membro perde a última mensagem): o teste longo chegou a nível 10 em 435 lutas e cerca de
+  470 s (o anterior, nível 11 em 659 lutas e 590 s) e parou aí, com o mapa 7805 e todos os vizinhos cheios de grupos de
+  nível 15 que a regra de vitória (no máximo três monstros, soma até 1,25 vez o nível mais 3, nenhum acima de nível mais 2)
+  não deixa lutar; regra mais solta (quatro ou cinco monstros) derrubou um membro nos níveis 5, 7 e 8. **Falta:** um critério de
+  vitória pela força real do grupo (vida e dano dos feitiços contra a vida e o dano do grupo), em vez da soma de níveis, para
+  lutar os grupos de nível 12 a 20 que pagam de 1 000 a 4 000 por monstro; sem isso o nível 28 pede mais de 2 000 lutas.
