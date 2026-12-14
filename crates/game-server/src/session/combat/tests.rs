@@ -980,11 +980,14 @@ fn a_boosted_intelligence_makes_the_same_fire_spell_hit_harder_in_the_same_fight
 }
 
 #[test]
-fn a_walk_ending_on_a_group_fights_that_group_and_not_the_neighbour_before_it() {
-    // groups on 100 (first of the map), 101 and 300: the walk ends on 101, next to the first group too
-    let cells = [100, 101, 300];
-    assert_eq!(picked_group(&cells, 101, |c| (c - 101).abs() == 1), Some(1), "the group on the end cell wins");
-    // a walk that ends on a free cell next to two groups takes the first of them in the order of the map
-    assert_eq!(picked_group(&cells, 102, |c| (c - 102).abs() <= 2), Some(0));
-    assert_eq!(picked_group(&cells, 200, |c| (c - 200).abs() <= 1), None, "no group within reach");
+fn a_walk_fights_the_first_group_of_the_map_that_reaches_its_end_cell() {
+    let line = |a: i32, b: i32| (a - b).abs();
+    // groups on 100, 101 and 300 with no reach: only the one on the end cell meets the walk, a neighbour does not
+    let quiet = [(100, 0), (101, 0), (300, 0)];
+    assert_eq!(picked_group(&quiet, 101, line), Some(1));
+    assert_eq!(picked_group(&quiet, 102, line), None, "next to a group with no reach nothing happens");
+    // a group that reaches two cells takes a walk that ends two cells off; the first of the map wins
+    let reaching = [(100, 2), (101, 2), (300, 0)];
+    assert_eq!(picked_group(&reaching, 102, line), Some(0));
+    assert_eq!(picked_group(&reaching, 200, line), None, "no group within reach");
 }

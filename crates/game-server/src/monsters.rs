@@ -207,6 +207,8 @@ pub struct Table {
     pub maps: Vec<MapMonsters>,
     /// The sheets by (monster, grade); a candidate without a sheet is not placed.
     pub sheets: BTreeMap<(u32, u8), Sheet>,
+    /// The aggression distance of each monster that has one (`monstros-agressao.txt`); a monster not in it has none (zero).
+    pub aggression: BTreeMap<u32, i32>,
 }
 
 /// The groups the maps can have: the table, and how many groups each map gets.
@@ -406,11 +408,32 @@ impl Table {
         if let Ok(text) = read("drops.txt") {
             table = table.with_drops(&text)?;
         }
+        // The aggression distances are optional: without the file no group reaches past its own cell.
+        if let Ok(text) = read("monstros-agressao.txt") {
+            table = table.with_aggression(&text)?;
+        }
         // The fixed groups with their real cells are optional: without the file the maps keep the groups they have.
         if let Ok(text) = read("grupos-fixos.txt") {
             table = table.with_fixed_groups(&text)?;
         }
         Ok(table)
+    }
+
+    /// Reads `monstros-agressao.txt`: `monster:distance`, the distance (in grid steps, |dx| + |dy|) at which a group with
+    /// this monster attacks a character that stops there (spec 41 §27). A bad line is refused with its number.
+    pub fn with_aggression(mut self, text: &str) -> Result<Table, String> {
+        for (number_of, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = |msg: &str| format!("monstros-agressao line {}: {msg}", number_of + 1);
+            let [monster, distance] = line.split(':').collect::<Vec<_>>()[..] else {
+                return Err(at("needs 2 fields"));
+            };
+            self.aggression.insert(number(monster, "monster", at)?, number(distance, "distance", at)?);
+        }
+        Ok(self)
     }
 
     /// Reads `grupos-fixos.txt`: `map:cell:monster,grade,grade|monster,grade:ms`, one fixed group on its real cell with
@@ -798,6 +821,17 @@ impl Monsters {
     pub fn group(&self, map: u32, k: usize, generation: u32, index: &MapIndex, npcs: &Npcs) -> Option<Group> {
         let id = group_id(k);
         self.generate(map, generation, index, npcs).into_iter().find(|g| g.id == id)
+    }
+
+    /// How far a group reaches: the greatest aggression distance of its monsters (zero when none has one, and then the
+    /// group only meets a character standing on its own cell).
+    pub fn aggression(&self, group: &Group) -> i32 {
+        group
+            .members
+            .iter()
+            .map(|(monster, ..)| self.table.aggression.get(monster).copied().unwrap_or(0))
+            .max()
+            .unwrap_or(0)
     }
 
     /// The sheet of one grade of a monster, when the table has it.
@@ -1249,6 +1283,25 @@ mod tests {
     fn placed(maps: &str, groups_text: &str) -> Monsters {
         let table = Table::parse(groups_text, maps).unwrap().with_sheets(FIXED_SHEETS).unwrap();
         Monsters::place(&table, &index(), &Npcs::default())
+    }
+
+    #[test]
+    fn a_group_reaches_as_far_as_its_most_aggressive_monster() {
+        let maps = "5001:3:3:-1:8:9002,1:120@9001,1,2|9002,1!45000\n";
+        let table = Table::parse(FIXED_TEMPLATES, maps)
+            .unwrap()
+            .with_sheets(FIXED_SHEETS)
+            .unwrap()
+            .with_aggression("# monster:distance\n9002:3\n9003:1\n")
+            .unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        let fixed = monsters.group(5001, 3, 0, &index(), &Npcs::default()).expect("the fixed group");
+        assert_eq!(monsters.aggression(&fixed), 3, "9001 has none, 9002 reaches three cells");
+        let quiet = placed(maps, FIXED_TEMPLATES).group(5001, 3, 0, &index(), &Npcs::default()).unwrap();
+        assert_eq!(placed(maps, FIXED_TEMPLATES).aggression(&quiet), 0, "no table: the cell of the group only");
+        for bad in ["9002\n", "9002:x\n", "x:1\n", "9002:1:2\n"] {
+            assert!(Table::default().with_aggression(bad).is_err(), "{bad:?}");
+        }
     }
 
     const FIXED_TEMPLATES: &str =

@@ -169,7 +169,9 @@ impl Session {
         };
         // a sliding door that stands open lets the walk through (spec 50 §7)
         let opened = world.gathering.doors.walkable(map, world.clock_ms, grid);
-        let (walked, end) = match check(opened.as_ref().unwrap_or(grid), from, path, &HashSet::new()) {
+        // a group that reaches a cell on the way stops the walk there (spec 41 §27)
+        let stops = aggression_cells(world, map, grid);
+        let (walked, end) = match check(opened.as_ref().unwrap_or(grid), from, path, &stops) {
             PathCheck::Accepted { path: walked, .. } => {
                 let end = walked.destination().map_or(from, |c| i32::from(c.0));
                 (walked, end)

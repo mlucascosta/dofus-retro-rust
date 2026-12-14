@@ -476,13 +476,27 @@ pub(super) fn base_ap(c: &Character) -> i64 {
     START_AP + i64::from(c.level.max(1) >= 100)
 }
 
-/// The group a walk that ended on `end` starts a fight with, among the groups standing on `cells` (in the order of the
-/// map, which is the order of their ids): the group on the end cell if there is one, else the first one next to it
-/// (`near`). The reference takes the first group of the map, in id order, whose distance to the cell is within the
-/// aggression range of its own monsters (zero on the cell itself); that range is not in the pack, so the group the walk
-/// ended on, the only one always within it, wins over a neighbour, and neighbours keep the order of the map.
-fn picked_group(cells: &[i32], end: i32, near: impl Fn(i32) -> bool) -> Option<usize> {
-    cells.iter().position(|&c| c == end).or_else(|| cells.iter().position(|&c| near(c)))
+/// The group a walk that ended on `end` starts a fight with, among the groups of the map given as (cell, reach) in the
+/// order of the map (the order of their ids): the first one whose distance to `end` is within its reach, the greatest
+/// aggression distance of its monsters (zero on its own cell only, spec 41 §27).
+fn picked_group(groups: &[(i32, i32)], end: i32, distance: impl Fn(i32, i32) -> i32) -> Option<usize> {
+    groups.iter().position(|&(cell, reach)| distance(end, cell) <= reach)
+}
+
+/// The cells where a walk of a character stops because a group of the map reaches them (aggression distance above zero
+/// and the cell within it, spec 41 §27); empty on a map without placement cells, where the game never aggresses.
+pub(super) fn aggression_cells(world: &World, map: u32, grid: &Grid) -> HashSet<i32> {
+    let mut cells = HashSet::new();
+    if world.maps.fight_places(map).is_none() {
+        return cells;
+    }
+    for group in visible_groups(world, map) {
+        let reach = world.monsters.aggression(&group);
+        if reach > 0 {
+            cells.extend((0..grid.cells.len() as i32).filter(|&c| grid.distance(c, group.cell) <= reach));
+        }
+    }
+    cells
 }
 
 impl Session {
@@ -497,8 +511,11 @@ impl Session {
         };
         let groups = visible_groups(world, map);
         let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
-        let near = |cell: i32| (0..8u8).any(|d| grid.neighbor(end, d, false) == cell);
-        let Some(group) = picked_group(&cells, end, near).map(|k| &groups[k]) else {
+        // a reach above zero counts only on a map with placement cells; a group on the cell itself is met on any map
+        let places = world.maps.fight_places(map).is_some();
+        let reaches: Vec<(i32, i32)> =
+            groups.iter().map(|g| (g.cell, if places { world.monsters.aggression(g) } else { 0 })).collect();
+        let Some(group) = picked_group(&reaches, end, |a, b| grid.distance(a, b)).map(|k| &groups[k]) else {
             return nothing;
         };
         let blocked = |c: i32| {

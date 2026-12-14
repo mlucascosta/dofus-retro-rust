@@ -2314,6 +2314,21 @@ mod tests {
         assert!(matches!(kinds[2], ObjectiveKind::DiscoverAny(maps) if maps.contains(&7470)));
     }
 
+    /// The Incarnam and Astrub discover objectives with no field in the pack are 13 (the table of spec 41 section 26):
+    /// 12 of them are a place read from the text, and only 264 comes from a quest script of the reference.
+    #[test]
+    fn the_thirteen_discover_objectives_of_the_early_quests_all_have_a_stand_in() {
+        let ids = [178, 286, 287, 264, 192, 198, 454, 159, 460, 462, 463, 465, 466];
+        let text: String = ids.iter().map(|id| format!("Q9:0:\nS1:0:0::\nO{id}:discover\n")).collect();
+        let quests = parse_table(&text).expect("file");
+        let kinds: Vec<_> = quests.iter().flat_map(|q| q.steps.iter()).flat_map(|s| s.objectives.iter()).collect();
+        assert_eq!(kinds.len(), 13);
+        assert!(kinds.iter().all(|o| o.kind != ObjectiveKind::Later), "every one reads a stand-in");
+        let single: Vec<u32> =
+            kinds.iter().filter(|o| matches!(o.kind, ObjectiveKind::Discover(_))).map(|o| o.id).collect();
+        assert_eq!(single, vec![264, 192, 198], "one real map, two single-map readings of the text");
+    }
+
     #[test]
     fn the_quest_file_reads_and_the_hand_catalog_wins() {
         let text = "# header\nQ172:843:\nS329:105:0::3548\nO701:defeat:973:1\nO713:talk:843\nQ173:0:1:32\nS332:120:150:8536/2:\n\

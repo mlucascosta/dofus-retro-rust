@@ -666,7 +666,8 @@ pesca são só os de P22; o objeto 39 segue com o aviso de P15.
 Fonte: a tabela de monstros, lida do dump e das atualizações na ordem de `--dump` (§6.6). Lê estas colunas: `id`,
 `gfxID`, `grades`, `colors`, `stats`, `statsInfos`, `spells`, `pdvs`, `points`, `inits`, `minKamas`, `maxKamas`,
 `exps` e `AI_Type`. Não são lidas `name`, `align`, `capturable`, `type`, `aggroDistance`, `isBoss` e `isArchmonster`
-(P-M2).
+(P-M2). A distância de agressão (`aggroDistance`) não é lida pelo importador; o conversor da sala suja a grava em
+`monstros-agressao.txt` (`monstro:distancia`, só maiores que zero), lida pelo servidor de jogo (spec 41 §27).
 
 **Itens e graus.** Cada lista por grau tem um item por grau, separados por `|`. O item `n` (de 1 a 12) de `grades`
 é `nível@r1;…;r7`; o item `n` de `stats`, `spells`, `pdvs`, `points`, `inits` e `exps` é o resto do grau `n`. Itens

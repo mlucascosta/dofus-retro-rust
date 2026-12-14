@@ -1121,6 +1121,7 @@ fn fight_group(
     let others: std::collections::HashSet<i32> =
         group_members(&game.seen).into_iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
     game.seen.clear();
+    let mut already = None;
     if from == group_cell {
         // the cell the character stands on after a fight can be the one of the next group: a one-step move request
         // starts the fight with no movement of its own
@@ -1132,12 +1133,26 @@ fn fight_group(
         let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
         let S::Movement { action, .. } = moved else { unreachable!("{moved:?}") };
         game.send(&[C::ActionFinished(action)]).unwrap();
+        // a group of reach 0 only meets the character who steps onto its cell: step back onto it, unless the step
+        // off already started a fight (a group that reaches the neighbour cell)
+        game.send(&[C::RequestMove(compress(grid, near[0], &[from], false).expect("a path"))]).unwrap();
+        let answer = game
+            .wait_for("GA or GJK", TIMEOUT, |m| {
+                matches!(m, S::FightJoined(_)) || matches!(m, S::Movement { actor, .. } if *actor == id.0)
+            })
+            .unwrap();
+        match answer {
+            S::Movement { action, .. } => game.send(&[C::ActionFinished(action)]).unwrap(),
+            joined => already = Some(joined),
+        }
     } else {
         walk_around(game, grid, id, from, group_cell, others);
     }
-    let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
-        unreachable!()
+    let joined = match already {
+        Some(m) => m,
+        None => game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap(),
     };
+    let S::FightJoined(join) = joined else { unreachable!() };
     let mut fs = FightState::new(join, id.0);
     let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
     for m in &game.seen[after..] {
@@ -9564,4 +9579,133 @@ fn fixed_group_of_the_second_dungeon_comes_back_after_its_wait_over_sockets() {
         "35 s later the group is back on its cell: {back:?}"
     );
     let _ = std::fs::remove_dir_all(&door.dir);
+}
+
+/// A session on the real server state with a level 1 character standing on `place` (the map of a real group), the
+/// map content read. Returns the connection, the character, the real grid of the map, the groups on it and the folder,
+/// or None without the pack.
+fn real_session_at(
+    name: &str,
+    place: (u32, i32),
+) -> Option<(Connection, CharacterId, retro_game::grid::Grid, Vec<GroupOnMap>, std::path::PathBuf)> {
+    let players = store::Players {
+        characters: vec![real_character(1, ACCOUNT, NAME, 1, place, 500)],
+        ..store::Players::default()
+    };
+    let (login_address, game_port, _store, dir) =
+        real_server(name, players, &format!("{ACCOUNT}:{PASSWORD}:Tester\n"), |_| {})?;
+    let (mut game, list) = open_game(&login_address, game_port);
+    let id = list[0].id;
+    select(&mut game, id);
+    assert_eq!(enter_map(&mut game, id), (place.0, Some(place.1)));
+    let grid = real_grid(&real_pack()?, place.0);
+    let groups = group_members(&game.seen);
+    Some((game, id, grid, groups, dir))
+}
+
+/// A walk over the wire: the request, the answer the server gives to this connection (the path it accepts, which ends
+/// where the server stops the walk) and the end of the walk (`GKK`). Returns the cell the accepted path ends on.
+fn walk_notice(game: &mut Connection, grid: &retro_game::grid::Grid, id: CharacterId, from: i32, cells: &[i32]) -> i32 {
+    game.send(&[C::RequestMove(compress(grid, from, cells, false).expect("a path"))]).unwrap();
+    let moved = game.wait_for("GA", TIMEOUT, |m| matches!(m, S::Movement { actor, .. } if *actor == id.0)).unwrap();
+    let S::Movement { action, path, .. } = moved else { unreachable!("{moved:?}") };
+    game.send(&[C::ActionFinished(action)]).unwrap();
+    i32::from(path.destination().expect("a destination").0)
+}
+
+/// True when the character is still on its map after the end of a walk: the content of the map is asked for, and the
+/// answer says no fight was joined in the meantime (a fight would have been answered `GJK` before it).
+fn still_on_map(game: &mut Connection, id: CharacterId) -> Option<i32> {
+    let cell = read_content(game, id);
+    (!game.seen.iter().any(|m| matches!(m, S::FightJoined(_)))).then_some(cell).flatten()
+}
+
+/// Aggression of monster groups on a real Astrub map (spec 41 §4q): the group of map 7520 on cell 268 holds monsters
+/// with an aggression distance of 1, so a walk that passes within one cell of it stops there and the fight starts, with
+/// no click on the group; a walk that stays two cells away from it is left alone.
+#[test]
+fn an_aggressive_group_of_astrub_stops_a_walk_within_its_reach_and_attacks_over_sockets() {
+    const MAP: u32 = 7520;
+    const GROUP: i32 = 268;
+    let Some(pack) = real_pack() else { return };
+    let grid = real_grid(&pack, MAP);
+    let ring = |d: i32| -> Vec<i32> {
+        (0..grid.count() as i32).filter(|&c| grid.walkable(c, false) && grid.distance(c, GROUP) == d).collect()
+    };
+    let avoid: std::collections::HashSet<i32> = [GROUP].into();
+    let path = |from: i32, to: i32| {
+        find_path(&grid, from, to, &PathOptions { occupied: avoid.clone(), ..PathOptions::default() })
+    };
+    // a first walk from `start` to `calm` that never comes within one cell of the group, then a second one from `calm` to
+    // `far` whose first cell within one of the group is in the middle of a straight stretch (not where the path turns)
+    let mut found = None;
+    'search: for &calm in &ring(2) {
+        for far in ring(3).into_iter().chain(ring(4)) {
+            let Some(second) = path(calm, far) else { continue };
+            let Some(at) = second.iter().position(|&c| grid.distance(c, GROUP) <= 1) else { continue };
+            let Some(compressed) = compress(&grid, calm, &second, false) else { continue };
+            let turns: Vec<i32> = compressed.0.iter().map(|s| i32::from(s.cell.0)).collect();
+            if at + 1 == second.len() || turns.contains(&second[at]) {
+                continue;
+            }
+            for &start in &ring(4) {
+                if let Some(first) = path(start, calm) {
+                    if first.iter().all(|&c| grid.distance(c, GROUP) >= 2) && !first.is_empty() {
+                        found = Some((start, calm, far, second.clone(), at));
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+    let (start, calm, far, second, at) = found.expect("a calm walk and a walk that crosses the reach of the group");
+    let Some((mut game, id, grid, groups, dir)) = real_session_at("aggro", (MAP, start)) else { return };
+    assert!(groups.iter().any(|(_, cell, _)| *cell == GROUP), "the fixed group stands on cell {GROUP}: {groups:?}");
+
+    // the calm walk: two cells from the group, nobody attacks
+    let first = path(start, calm).unwrap();
+    assert_eq!(walk_notice(&mut game, &grid, id, start, &first), calm);
+    assert_eq!(still_on_map(&mut game, id), Some(calm), "two cells away the group lets the character be");
+
+    // the walk that crosses the reach: the answer ends on the first cell within one of the group, not on `far`
+    let stop = walk_notice(&mut game, &grid, id, calm, &second);
+    assert_eq!(stop, second[at], "the walk stops where the group reaches it, not on {far}");
+    assert_eq!(grid.distance(stop, GROUP), 1);
+    game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).expect("the group attacks");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The negative case on a real map: map 7524 has a fixed group on cell 343 of monsters with no aggression distance, so a
+/// walk that ends next to it, and a walk that passes by it, are left alone; only a walk that ends on the group's own
+/// cell starts the fight.
+#[test]
+fn a_group_without_aggression_distance_attacks_only_a_walk_onto_its_cell_over_sockets() {
+    const MAP: u32 = 7524;
+    const GROUP: i32 = 343;
+    let Some(pack) = real_pack() else { return };
+    let grid = real_grid(&pack, MAP);
+    let next_to: Vec<i32> =
+        (0..grid.count() as i32).filter(|&c| grid.walkable(c, false) && grid.distance(c, GROUP) == 1).collect();
+    let avoid: std::collections::HashSet<i32> = [GROUP].into();
+    let path = |from: i32, to: i32| {
+        find_path(&grid, from, to, &PathOptions { occupied: avoid.clone(), ..PathOptions::default() })
+    };
+    let (start, beside, via) = (0..grid.count() as i32)
+        .filter(|&c| grid.walkable(c, false) && grid.distance(c, GROUP) >= 4)
+        .find_map(|start| {
+            let beside = next_to.iter().copied().find(|&b| path(start, b).is_some_and(|p| !p.is_empty()))?;
+            Some((start, beside, path(start, beside)?))
+        })
+        .expect("a walk to a cell next to the group");
+    let Some((mut game, id, grid, groups, dir)) = real_session_at("calm", (MAP, start)) else { return };
+    assert!(groups.iter().any(|(_, cell, _)| *cell == GROUP), "the fixed group stands on cell {GROUP}: {groups:?}");
+    assert_eq!(walk_notice(&mut game, &grid, id, start, &via), beside);
+    assert_eq!(still_on_map(&mut game, id), Some(beside), "next to a group with no reach nothing happens");
+    // now onto the cell of the group: the fight starts
+    let onto = find_path(&grid, beside, GROUP, &PathOptions::default()).expect("the cell of the group");
+    assert_eq!(walk_notice(&mut game, &grid, id, beside, &onto), GROUP);
+    game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).expect("the walk onto the group fights it");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
 }
