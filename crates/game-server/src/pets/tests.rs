@@ -12,11 +12,11 @@ fn template(model: u32) -> Template {
 fn the_table_reads_the_four_kinds_and_refuses_bad_lines() {
     let pets = Pets::parse(TABLE).unwrap();
     assert_eq!(pets.len(), 4);
-    let wabbit = pets.get(7000).unwrap();
-    assert_eq!((wabbit.min_hours, wabbit.max_hours, wabbit.ceiling, wabbit.gain), (5, 72, 80, 1));
-    assert_eq!((wabbit.ghost, wabbit.potion), (7001, 7200));
-    assert_eq!(wabbit.effect_for(1, 34), Some(0x7c));
-    assert_eq!(wabbit.effect_for(1, 35), None);
+    let pet_7000 = pets.get(7000).unwrap();
+    assert_eq!((pet_7000.min_hours, pet_7000.max_hours, pet_7000.ceiling, pet_7000.gain), (5, 72, 80, 1));
+    assert_eq!((pet_7000.ghost, pet_7000.potion), (7001, 7200));
+    assert_eq!(pet_7000.effect_for(1, 34), Some(0x7c));
+    assert_eq!(pet_7000.effect_for(1, 35), None);
     let by_model = pets.get(7002).unwrap();
     assert_eq!(by_model.effect_for(7102, 0), Some(0x7d));
     assert_eq!(by_model.effect_for(7103, 0), Some(0x7c));
@@ -25,7 +25,7 @@ fn the_table_reads_the_four_kinds_and_refuses_bad_lines() {
     assert_eq!(souls.soul_effect(32), Some(0x7c));
     assert_eq!(souls.soul_effect(33), Some(0x7d));
     assert_eq!(souls.soul_effect(99), None);
-    assert!(!souls.ages() && !pets.get(7004).unwrap().ages() && wabbit.ages());
+    assert!(!souls.ages() && !pets.get(7004).unwrap().ages() && pet_7000.ages());
     for bad in ["7000:3:5,72:7c|34:80:1:0", "7000:9:0,0::0:0:0:0", "7000:2:0,0:7c|x:0:0:0:0", "7000:2:0,0:7c:0:0:0:0"] {
         assert!(Pets::parse(bad).is_err(), "{bad}");
     }

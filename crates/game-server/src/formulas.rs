@@ -380,7 +380,7 @@ pub const CAPITAL_PER_LEVEL: u32 = 5;
 /// Spell points one gained level gives (spec 42 §3).
 pub const SPELL_POINTS_PER_LEVEL: u32 = 1;
 
-/// Characteristic points one point of base vitality costs (spec 42 §3: every class but the Sacrieur).
+/// Characteristic points one point of base vitality costs (spec 42 §3: every class but the class 11).
 pub const VITALITY_COST: u32 = 1;
 
 /// Characteristic points and spell points for `gained` levels (spec 42 §3).

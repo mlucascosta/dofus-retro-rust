@@ -446,13 +446,13 @@ fn the_monster_1045_loses_resistances_on_the_even_and_odd_glyphs_instead_of_dyin
 }
 
 #[test]
-fn the_kaskargo_glyph_teleports_the_caster_springs_a_trap_and_lasts_100_turns() {
+fn the_ia20_glyph_teleports_the_caster_springs_a_trap_and_lasts_100_turns() {
     let (g, mut fight, table, known) = setup();
     let cell = far_cell(&g);
     fight.cast(1, &g, 65, cell, &table, &known);
     assert_eq!(fight.traps.len(), 1);
     let life = life_of(&fight, 1);
-    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    let out = fight.place_ia20(&g, 1, cell, 949, 1);
     assert_eq!(fight.cell_of(1), cell);
     assert!(fight.traps.is_empty(), "the trap on the landing cell sprang");
     assert!(life_of(&fight, 1) < life);
@@ -469,7 +469,7 @@ fn the_kaskargo_glyph_teleports_the_caster_springs_a_trap_and_lasts_100_turns() 
     let (g, mut fight, _, _) = setup();
     let cell = far_cell(&g);
     set_cell(&mut fight, MONSTER, cell);
-    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    let out = fight.place_ia20(&g, 1, cell, 949, 1);
     assert_eq!(fight.cell_of(1), 200);
     assert!(texts(&out, 4).is_empty());
     assert_eq!((fight.glyphs.len(), fight.glyphs[0].size, fight.glyphs[0].duration), (1, 0, 100));
@@ -478,7 +478,7 @@ fn the_kaskargo_glyph_teleports_the_caster_springs_a_trap_and_lasts_100_turns() 
     let (mut g, mut fight, _, _) = setup();
     let cell = far_cell(&g);
     g.cells[cell as usize].movement = 0;
-    let out = fight.place_kaskargo(&g, 1, cell, 949, 1);
+    let out = fight.place_ia20(&g, 1, cell, 949, 1);
     assert!(out.is_empty());
     assert!(fight.glyphs.is_empty());
     assert_eq!(fight.cell_of(1), 200);

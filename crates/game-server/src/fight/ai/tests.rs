@@ -89,10 +89,10 @@ fn a_rooted_or_carried_foe_of_a_monster_is_not_drawn() {
 }
 
 #[test]
-fn a_lapino_cut_once_in_its_turn_does_not_walk_or_draw_again() {
-    // the Lapino has no friend: it walks away from its foe, is cut at the first step and has no MP for the rest
+fn a_ia102_cut_once_in_its_turn_does_not_walk_or_draw_again() {
+    // the IA 102 monster has no friend: it walks away from its foe, is cut at the first step and has no MP for the rest
     let (g, mut fight, from, _away) = monster_next_to_hero(0, 30);
-    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = LAPINO_IA;
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = IA_102;
     let before = fight.tackle_draws;
     let out = fight.pass(1, &g, &SpellTable::parse("").unwrap());
     assert_eq!(out.iter().filter(|m| matches!(m, ServerMessage::GameAction { kind: 104, .. })).count(), 1);
@@ -257,7 +257,7 @@ fn get_influence_follows_the_game_damage_table_by_jet() {
 }
 
 #[test]
-fn the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff() {
+fn the_ia102_buffs_its_ally_with_the_best_influence_not_the_first_buff() {
     // spec 44 §38: 40 (effect 132, -2000 to an ally) comes first, 41 (effect 96 with jet 0d0+1, -100) is the best
     let table = SpellTable::parse("40:1:2:1:2:0:132,1,1,0,100,0d0+0\n41:1:2:1:2:0:96,1,1,0,100,0d0+1\n")
         .unwrap()
@@ -267,14 +267,14 @@ fn the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff() {
     let ally = FIRST_MONSTER_ID - 1;
     set_cell(&mut fight, ally, cells().into_iter().find(|&c| c != 200).unwrap());
     let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    f.ia = LAPINO_IA;
+    f.ia = IA_102;
     f.spells = vec![(40, 1), (41, 1)];
     f.ap = 6;
-    assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((41, 1)));
+    assert_eq!(fight.ia102_buff(&table, MONSTER, ally), Some((41, 1)));
 }
 
 #[test]
-fn the_lapino_does_not_fall_back_to_a_cheaper_buff_when_the_best_one_does_not_fit() {
+fn the_ia102_does_not_fall_back_to_a_cheaper_buff_when_the_best_one_does_not_fit() {
     // spec 44 §65: 40 (effect 96, -100 to an ally of its team) is the best but costs 6 AP; 41 (effect 132) costs 2
     // and would fit. The game chooses 40 and then casts nothing this step.
     let table = SpellTable::parse("40:1:6:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
@@ -285,17 +285,17 @@ fn the_lapino_does_not_fall_back_to_a_cheaper_buff_when_the_best_one_does_not_fi
     let ally = MONSTER - 1;
     let beside = next_to(&g, fight.cell_of(MONSTER));
     set_cell(&mut fight, ally, beside);
-    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = LAPINO_IA;
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = IA_102;
     fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1), (41, 1)];
     set_mp_ap(&mut fight, MONSTER, 3, 3);
-    assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
+    assert_eq!(fight.ia102_buff(&table, MONSTER, ally), Some((40, 1)));
     fight.pass(1, &g, &table);
     let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
-    assert!(a.buffs.is_empty(), "the Lapino cast the cheaper buff instead of waiting");
+    assert!(a.buffs.is_empty(), "the IA 102 monster cast the cheaper buff instead of waiting");
 }
 
 #[test]
-fn the_lapino_chooses_the_best_buff_even_when_the_ally_already_carries_it() {
+fn the_ia102_chooses_the_best_buff_even_when_the_ally_already_carries_it() {
     // spec 44 §65: the game does not check a buff the ally carries, so the choice is the same
     let table = SpellTable::parse("40:1:2:1:2:0:96,1,1,0,100,0d0+1\n41:1:2:1:2:0:132,1,1,0,100,0d0+0\n")
         .unwrap()
@@ -305,14 +305,14 @@ fn the_lapino_chooses_the_best_buff_even_when_the_ally_already_carries_it() {
     let ally = MONSTER - 1;
     fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1), (41, 1)];
     fight.add_buff(ally, MONSTER, 96, 1, 5, 40);
-    assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
+    assert_eq!(fight.ia102_buff(&table, MONSTER, ally), Some((40, 1)));
 }
 
 #[test]
-fn the_lapino_takes_its_buff_and_its_heal_by_type() {
+fn the_ia102_takes_its_buff_and_its_heal_by_type() {
     // spec 44 §34: the ally buff is a spell of type 1 and the heal one of type 3, whatever their effects
     let (g, mut fight) = started();
-    make_lapino(&mut fight);
+    make_ia102(&mut fight);
     let friend = FIRST_MONSTER_ID - 1;
     let beside = next_to(&g, fight.cell_of(MONSTER));
     set_cell(&mut fight, friend, beside);
@@ -323,8 +323,8 @@ fn the_lapino_takes_its_buff_and_its_heal_by_type() {
             .with_types(types)
             .unwrap()
     };
-    assert!(fight.lapino_buff(&by("40:2\n41:3\n"), MONSTER, friend).is_none(), "a type 2 spell is no ally buff");
-    assert_eq!(fight.lapino_buff(&by("40:1\n41:3\n"), MONSTER, friend), Some((40, 1)));
+    assert!(fight.ia102_buff(&by("40:2\n41:3\n"), MONSTER, friend).is_none(), "a type 2 spell is no ally buff");
+    assert_eq!(fight.ia102_buff(&by("40:1\n41:3\n"), MONSTER, friend), Some((40, 1)));
     let me = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
     let cell = fight.cell_of(friend);
     assert_eq!(fight.best_heal(&g, &by("40:1\n41:3\n"), me, cell), Some((41, 1)));
@@ -332,15 +332,15 @@ fn the_lapino_takes_its_buff_and_its_heal_by_type() {
 }
 
 #[test]
-fn a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn() {
+fn a_ia102_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn() {
     let (g, mut fight) = started();
-    make_lapino(&mut fight);
+    make_ia102(&mut fight);
     let ally = MONSTER - 1;
     let near = next_to(&g, fight.cell_of(ally));
     set_cell(&mut fight, MONSTER, near);
     set_mp_ap(&mut fight, MONSTER, 3, 6);
     set_life(&mut fight, ally, 20);
-    fight.pass(1, &g, &lapino_table());
+    fight.pass(1, &g, &ia102_table());
     let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
     assert!(a.buffs.iter().any(|b| b.spell == 40), "the ally got no buff");
     assert!(a.life > 20, "the hurt ally was not healed");
@@ -348,51 +348,51 @@ fn a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn() {
 }
 
 #[test]
-fn a_lapino_without_a_friend_walks_away_from_its_foes() {
+fn a_ia102_without_a_friend_walks_away_from_its_foes() {
     let (g, mut fight) = started();
-    make_lapino(&mut fight);
+    make_ia102(&mut fight);
     set_life(&mut fight, MONSTER - 1, 0);
     let hero_cell = fight.cell_of(1);
     let near = next_to(&g, hero_cell);
     set_cell(&mut fight, MONSTER, near);
     set_mp_ap(&mut fight, MONSTER, 3, 6);
     // agility 100 against the character's 0: the tackle chance is 150 and never draws (spec 47 §21), so this test
-    // is about the walk and not about the tackle of the Lapino's first step
+    // is about the walk and not about the tackle of the IA 102 monster's first step
     fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().stats =
         FightStats::default().with(crate::items::effect::AGILITY, 100);
-    fight.pass(1, &g, &lapino_table());
+    fight.pass(1, &g, &ia102_table());
     let after = fight.cell_of(MONSTER);
-    assert!(after != near, "the Lapino stayed next to the character");
+    assert!(after != near, "the IA 102 monster stayed next to the character");
     assert!(g.distance(after, hero_cell) > g.distance(near, hero_cell));
 }
 
-/// The Lapino's buff that needs sight (spec 44 R10, 2): with a fighter between the Lapino and its ally, and no MP to
+/// The IA 102 monster's buff that needs sight (spec 44 R10, 2): with a fighter between the IA 102 monster and its ally, and no MP to
 /// walk, it casts nothing; with the sight clear, it casts the buff on the ally.
 #[test]
-fn the_lapino_buff_that_needs_sight_is_not_cast_through_a_fighter() {
+fn the_ia102_buff_that_needs_sight_is_not_cast_through_a_fighter() {
     let table = SpellTable::parse("40:1:2:1:3:1:118,5,5,3,100,0d0+0\n").unwrap().with_types("40:1\n").unwrap();
     for blocked in [true, false] {
         let (g, mut fight) = open_sight();
-        make_lapino(&mut fight);
+        make_ia102(&mut fight);
         let ally = MONSTER - 1;
-        let lapino = fight.cell_of(MONSTER);
-        let middle = along(&g, lapino, 1, 1);
-        set_cell(&mut fight, ally, along(&g, lapino, 1, 2));
-        set_cell(&mut fight, 1, if blocked { middle } else { along(&g, lapino, 5, 3) });
+        let ia102 = fight.cell_of(MONSTER);
+        let middle = along(&g, ia102, 1, 1);
+        set_cell(&mut fight, ally, along(&g, ia102, 1, 2));
+        set_cell(&mut fight, 1, if blocked { middle } else { along(&g, ia102, 5, 3) });
         set_mp_ap(&mut fight, MONSTER, 0, 6);
         fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(40, 1)];
         let mut out = Vec::new();
-        fight.lapino_turn(&g, &table, MONSTER, 1, &mut out);
+        fight.ia102_turn(&g, &table, MONSTER, 1, &mut out);
         let a = fight.fighters.iter().find(|f| f.id == ally).unwrap();
         assert_eq!(a.buffs.is_empty(), blocked, "sight through a fighter: blocked is {blocked}");
     }
 }
 
 /// A hidden fighter (the invisibility buff, effect 150) is no candidate of the monsters' searches for the nearest foe or
-/// ally, of the lowest-life foes, nor of IA 1's list (spec 44 R10, 3). The Lapino's own ally search keeps it, as
+/// ally, of the lowest-life foes, nor of IA 1's list (spec 44 R10, 3). The IA 102 monster's own ally search keeps it, as
 /// the game's does.
 #[test]
-fn a_hidden_fighter_is_no_candidate_of_the_ai_searches_but_the_lapino_friend_search_keeps_it() {
+fn a_hidden_fighter_is_no_candidate_of_the_ai_searches_but_the_ia102_friend_search_keeps_it() {
     let hidden = |id: i64, fight: &mut Fight| {
         let buff = Buff {
             effect: INVISIBILITY_EFFECT,
@@ -420,13 +420,17 @@ fn a_hidden_fighter_is_no_candidate_of_the_ai_searches_but_the_lapino_friend_sea
     assert!(fight.foes_low_life_first(MONSTER).is_empty());
     assert!(!fight.ia1_ranked(&g, MONSTER, true).contains(&ally));
     assert!(!fight.ia1_ranked(&g, MONSTER, false).contains(&1));
-    assert_eq!(fight.nearest_friend_no_summon(&g, MONSTER), Some(ally), "the Lapino's search does not look at hidden");
+    assert_eq!(
+        fight.nearest_friend_no_summon(&g, MONSTER),
+        Some(ally),
+        "the IA 102 monster's search does not look at hidden"
+    );
 }
 
-/// The Lapino takes the first of two buffs of equal influence in the game's walk of the spell map, which goes by
+/// The IA 102 monster takes the first of two buffs of equal influence in the game's walk of the spell map, which goes by
 /// the spell id: 40 before 42, whatever the order of the monster's list (spec 44 R10, 5a).
 #[test]
-fn the_lapino_takes_the_first_of_equal_buffs_in_the_game_order_of_the_spell_ids() {
+fn the_ia102_takes_the_first_of_equal_buffs_in_the_game_order_of_the_spell_ids() {
     let table = SpellTable::parse("40:1:2:1:2:0:118,5,5,3,100,0d0+0\n42:1:2:1:2:0:118,5,5,3,100,0d0+0\n")
         .unwrap()
         .with_types("40:1\n42:1\n")
@@ -435,10 +439,10 @@ fn the_lapino_takes_the_first_of_equal_buffs_in_the_game_order_of_the_spell_ids(
     let ally = FIRST_MONSTER_ID - 1;
     set_cell(&mut fight, ally, cells().into_iter().find(|&c| c != 200).unwrap());
     let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    f.ia = LAPINO_IA;
+    f.ia = IA_102;
     f.spells = vec![(42, 1), (40, 1)];
     f.ap = 6;
-    assert_eq!(fight.lapino_buff(&table, MONSTER, ally), Some((40, 1)));
+    assert_eq!(fight.ia102_buff(&table, MONSTER, ally), Some((40, 1)));
 }
 
 /// On a tie the nearest ally is the first one of the game's walk, which lists the monsters' team and orders each
@@ -450,13 +454,13 @@ fn the_nearest_ally_on_a_tie_is_the_first_one_of_the_game_walk() {
     let mut third = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID - 1).unwrap().clone();
     third.id = FIRST_MONSTER_ID - 2;
     fight.fighters.push(third);
-    let lapino = fight.cell_of(MONSTER);
+    let ia102 = fight.cell_of(MONSTER);
     let free: Vec<i32> = (0..8u8)
-        .map(|d| g.neighbor(lapino, d, true))
+        .map(|d| g.neighbor(ia102, d, true))
         .filter(|&c| c >= 0 && fight.fighters.iter().all(|f| f.cell != c))
         .take(2)
         .collect();
-    assert_eq!(free.len(), 2, "two free cells next to the Lapino");
+    assert_eq!(free.len(), 2, "two free cells next to the IA 102 monster");
     set_cell(&mut fight, FIRST_MONSTER_ID - 1, free[0]);
     set_cell(&mut fight, FIRST_MONSTER_ID - 2, free[1]);
     assert_eq!(fight.nearest_friend_no_summon(&g, MONSTER), Some(FIRST_MONSTER_ID - 1));
@@ -1452,8 +1456,8 @@ fn the_monster_cell_search_does_not_find_a_carried_fighter_on_its_carriers_cell(
 }
 
 #[test]
-fn a_chafer_next_to_its_foe_casts_on_it_and_its_turn_ends_with_its_ap() {
-    let (g, mut fight, table) = chafer_fight(0, 3);
+fn a_ia100_next_to_its_foe_casts_on_it_and_its_turn_ends_with_its_ap() {
+    let (g, mut fight, table) = ia100_fight(0, 3);
     let hero_cell = fight.cell_of(1);
     set_cell(&mut fight, MONSTER, next_to(&g, hero_cell));
     let dbg = fight.pass(1, &g, &table);
@@ -1467,34 +1471,34 @@ fn a_chafer_next_to_its_foe_casts_on_it_and_its_turn_ends_with_its_ap() {
             .collect::<Vec<_>>()
     );
     let hero = fight.fighters.iter().find(|f| f.id == 1).unwrap();
-    assert!(hero.life < 50, "the Chafer did not hit its foe next to it");
+    assert!(hero.life < 50, "the IA 100 monster did not hit its foe next to it");
     let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
     assert_eq!(m.ap, 0, "the one cast costs the 3 AP");
     assert_eq!(m.cell, next_to(&g, hero_cell), "it stays where it is");
 }
 
 #[test]
-fn a_chafer_walks_to_its_foe_on_its_mp_and_then_casts() {
+fn a_ia100_walks_to_its_foe_on_its_mp_and_then_casts() {
     // phase 0 walks two steps (3 away from the hero, 1 from it), then phase 1 casts
-    let (g, mut fight, table) = chafer_fight(0, 3);
+    let (g, mut fight, table) = ia100_fight(0, 3);
     let hero_cell = fight.cell_of(1);
     set_cell(&mut fight, MONSTER, along(&g, hero_cell, 3, 3));
     fight.pass(1, &g, &table);
     let hero = fight.fighters.iter().find(|f| f.id == 1).unwrap();
-    assert!(hero.life < 50, "the Chafer did not reach and hit its foe");
+    assert!(hero.life < 50, "the IA 100 monster did not reach and hit its foe");
     let m = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
     assert!(is_next_to(&g, m.cell, hero_cell), "it did not walk next to the hero");
     assert_eq!(m.mp, 1, "two of its three MP went to the walk");
 }
 
 #[test]
-fn a_chafer_with_one_launch_per_target_goes_on_to_the_other_foe_round_it() {
-    // two foes next to the Chafer, 6 AP for two casts of 3: the first on one foe, then the other (spec 44 §77, per target 1)
-    let (g, mut fight, table) = chafer_fight(1, 6);
-    let chafer = next_to(&g, fight.cell_of(1));
-    set_cell(&mut fight, MONSTER, chafer);
-    // the hero is on the opposite diagonal of the Chafer; the other foe goes on the next one
-    let other = g.neighbor(chafer, 3, false);
+fn a_ia100_with_one_launch_per_target_goes_on_to_the_other_foe_round_it() {
+    // two foes next to the IA 100 monster, 6 AP for two casts of 3: the first on one foe, then the other (spec 44 §77, per target 1)
+    let (g, mut fight, table) = ia100_fight(1, 6);
+    let ia100 = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, ia100);
+    // the hero is on the opposite diagonal of the IA 100 monster; the other foe goes on the next one
+    let other = g.neighbor(ia100, 3, false);
     add_clone(&mut fight, 1, 300, other);
     fight.pass(1, &g, &table);
     let hit = |id: i64| fight.fighters.iter().find(|f| f.id == id).unwrap().life < 50;
@@ -1502,13 +1506,13 @@ fn a_chafer_with_one_launch_per_target_goes_on_to_the_other_foe_round_it() {
 }
 
 #[test]
-fn a_chafer_without_the_one_launch_rule_hits_the_same_foe_again() {
+fn a_ia100_without_the_one_launch_rule_hits_the_same_foe_again() {
     // the same fight with no per-target limit: the second cast goes to the nearest foe again
-    let (g, mut fight, table) = chafer_fight(0, 6);
-    let chafer = next_to(&g, fight.cell_of(1));
-    set_cell(&mut fight, MONSTER, chafer);
-    // the hero is on the opposite diagonal of the Chafer; the other foe goes on the next one
-    let other = g.neighbor(chafer, 3, false);
+    let (g, mut fight, table) = ia100_fight(0, 6);
+    let ia100 = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, ia100);
+    // the hero is on the opposite diagonal of the IA 100 monster; the other foe goes on the next one
+    let other = g.neighbor(ia100, 3, false);
     add_clone(&mut fight, 1, 300, other);
     fight.pass(1, &g, &table);
     assert!(fight.fighters.iter().find(|f| f.id == 1).unwrap().life < 50);

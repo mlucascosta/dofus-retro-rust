@@ -751,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fishing_list_gives_0_to_1_and_the_pichon_1_and_a_craft_at_the_end() {
+    fn the_fishing_list_gives_0_to_1_and_the_sure_fish_1_and_a_craft_at_the_end() {
         let at_thirty = job_skill_list(36, 30).unwrap();
         let ids: Vec<u32> = at_thirty.skills.iter().map(|s| s.skill).collect();
         assert_eq!(ids, vec![129, 125, 140, 136, 124, 128, 133], "from level 20 the sea fish, from level 10 the river");

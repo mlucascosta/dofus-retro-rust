@@ -101,20 +101,20 @@ pub const SPELL_DAMAGE: i64 = 10;
 /// Farthest cell distance a spell reaches (our value).
 pub const SPELL_RANGE: i32 = 6;
 
-/// The AI number of the Lapino, the monster that buffs and heals its allies (spec 44 §18).
-pub const LAPINO_IA: u8 = 102;
+/// The AI number of the IA 102 monster, the monster that buffs and heals its allies (spec 44 §18).
+pub const IA_102: u8 = 102;
 
-/// The IA number of the Chafer (spec 44 §77); its count per turn is [`CHAFER_COUNT`].
-pub const CHAFER_IA: u8 = 100;
+/// The IA number of the IA 100 monster (spec 44 §77); its count per turn is [`IA_100_COUNT`].
+pub const IA_100: u8 = 100;
 
-/// The count of the Chafer's turn: the game builds it with 4.
-const CHAFER_COUNT: u8 = 4;
+/// The count of the IA 100 monster's turn: the game builds it with 4.
+const IA_100_COUNT: u8 = 4;
 
-/// The salt of the Chafer's draws (the friend or the foe as target, the pick among the foes), apart from the others.
-const CHAFER_SALT: u64 = 0xC4AF_E000_0000_0001;
+/// The salt of the IA 100 monster's draws (the friend or the foe as target, the pick among the foes), apart from the others.
+const IA_100_SALT: u64 = 0xC4AF_E000_0000_0001;
 
-/// The steps of a Lapino turn: 4, the count the game gives it (AI 102).
-const LAPINO_STEPS: u8 = 4;
+/// The steps of a IA 102 monster turn: 4, the count the game gives it (AI 102).
+const IA_102_STEPS: u8 = 4;
 
 /// The steps of a clone's turn: 4, the count the game gives the `Blocker` (spec 44 §81).
 const BLOCKER_STEPS: u8 = 4;
@@ -203,17 +203,17 @@ pub struct Launch {
     pub cooldown: i32,
 }
 
-/// The state a monster's AI keeps between its turns: the game's `flag` and `stop` (Lapino, spec 44 §18).
+/// The state a monster's AI keeps between its turns: the game's `flag` and `stop` (IA 102 monster, spec 44 §18).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IaState {
     pub flag: i8,
     pub stop: bool,
 }
 
-/// What the Chafer keeps through its turn: the game's `flag`, `target` and `stop` (spec 44 §77). The game builds
-/// a new Chafer each turn, so this state starts over each turn.
+/// What the IA 100 monster keeps through its turn: the game's `flag`, `target` and `stop` (spec 44 §77). The game builds
+/// a new IA 100 monster each turn, so this state starts over each turn.
 #[derive(Debug, Clone, Copy)]
-struct ChaferState {
+struct Ia100State {
     flag: i8,
     target: Option<i64>,
     stop: bool,

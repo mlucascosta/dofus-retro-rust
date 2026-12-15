@@ -24,7 +24,7 @@ fn barrel_fight() -> (Grid, Fight, SpellTable, i32) {
     let off = g.neighbor(g.neighbor(cell, 1, true), 3, true);
     set_cell(&mut fight, MONSTER - 1, off);
     let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    m.ia = TONNEAU_IA;
+    m.ia = IA_107;
     m.spells = vec![(THROW, 1), (RELEASE, 1)];
     m.max_ap = 6;
     set_mp_ap(&mut fight, MONSTER, 3, 6);
@@ -39,7 +39,7 @@ fn targets(fight: &Fight, spell: u32) -> Vec<Option<i64>> {
 fn the_barrel_throws_at_the_foe_in_line_once_per_turn() {
     let (g, mut fight, table, _) = barrel_fight();
     let mut out = Vec::new();
-    fight.tonneau_turn(&g, &table, MONSTER, 1, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 1, &mut out);
     assert_eq!(targets(&fight, THROW), vec![Some(1)], "one throw at the hero, none repeated in the four steps");
     assert!(targets(&fight, RELEASE).is_empty());
 }
@@ -49,11 +49,11 @@ fn the_barrel_does_not_throw_at_a_foe_next_to_it_or_off_the_diagonals() {
     let (g, mut fight, table, _) = barrel_fight();
     let mut out = Vec::new();
     set_cell(&mut fight, 1, along(&g, 200, 3, 2)); // next to the barrel
-    fight.tonneau_turn(&g, &table, MONSTER, 1, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 1, &mut out);
     assert!(targets(&fight, THROW).is_empty(), "next to it");
     let off = g.neighbor(g.neighbor(200, 1, true), 3, true);
     set_cell(&mut fight, 1, off);
-    fight.tonneau_turn(&g, &table, MONSTER, 2, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 2, &mut out);
     assert!(targets(&fight, THROW).is_empty(), "off the diagonals");
 }
 
@@ -64,10 +64,10 @@ fn the_barrel_throws_at_an_ally_only_with_the_soul_state() {
     set_cell(&mut fight, 1, g.neighbor(g.neighbor(200, 1, true), 3, true));
     let ally = MONSTER - 1;
     set_cell(&mut fight, ally, along(&g, cell, 1, 3));
-    fight.tonneau_turn(&g, &table, MONSTER, 1, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 1, &mut out);
     assert!(targets(&fight, THROW).is_empty(), "an ally without the state");
     fight.fighters.iter_mut().find(|f| f.id == ally).unwrap().states.insert(1, 3);
-    fight.tonneau_turn(&g, &table, MONSTER, 2, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 2, &mut out);
     assert_eq!(targets(&fight, THROW), vec![Some(ally)]);
 }
 
@@ -76,7 +76,7 @@ fn a_carried_barrel_casts_the_release_on_itself() {
     let (g, mut fight, table, cell) = barrel_fight();
     fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().carried_by = Some(1);
     let mut out = Vec::new();
-    fight.tonneau_turn(&g, &table, MONSTER, 1, &mut out);
+    fight.ia107_turn(&g, &table, MONSTER, 1, &mut out);
     assert!(!targets(&fight, RELEASE).is_empty(), "the release at its own cell {cell}");
     assert!(targets(&fight, THROW).is_empty(), "no throw while carried");
 }

@@ -556,7 +556,7 @@ Mudanças:
 - `Fight::monster_may_launch` (PA, espera, por turno, por alvo) e `Fight::reach_ok` (alcance e visão a partir de uma
   célula) são usados por **todas** as escolhas de feitiço da IA: a do dano (`monster_spell` e a `monster_turn`), a
   de curas (`monster_heal`, `best_heal`), a de buffs (`monster_buff`), a de invocações (`summon_step`), a de
-  `cast_without_moving` e a do Lapino (`lapino_buff`, `reaches_from`). Um feitiço que falha sai da escolha; a IA segue
+  `cast_without_moving` e a do monstro da IA 102 (`ia102_buff`, `reaches_from`). Um feitiço que falha sai da escolha; a IA segue
   com o próximo.
 - Todo lançamento de monstro grava o registro (volta 2): dano, cura, buff e invocação. O alvo do registro é o lutador
   vivo na célula do lançamento, e a espera é a do nível do próprio monstro.
@@ -581,7 +581,7 @@ O que a `Fight` faz hoje, para cada feitiço, seguindo a regra do jogo (ordem de
   feitiço 67 (`Im1174`); visão com lutadores no meio (`Im1174`); alcance com o efeito 117 quando `modifiable_range`
   (`Im1171`); espera; limite por turno; limite por alvo. As recusas sem mensagem mandam só a recusa de ação.
 - **IA dos monstros** (volta 4): a checagem curta (PA, espera, por turno, por alvo) e o alcance e a visão da célula
-  escolhida, em todas as escolhas de feitiço (dano, cura, buff, invocação, Lapino, `move_to_cast`).
+  escolhida, em todas as escolhas de feitiço (dano, cura, buff, invocação, monstro da IA 102, `move_to_cast`).
 
 Pendências desta rodada (não conferidas contra o jogo, por isso não inventadas):
 
@@ -1337,7 +1337,7 @@ primeira, qualquer que seja o número do efeito). Os efeitos agem uma vez, sobre
   e `GA;999;<lançador>;GDC<célula>;Haaaaaaaaz3005;`. O outro time não vê nada.
 - 401 (glifo): sai sem nada se a célula não é andável e tem lutador. Põe o glifo e manda a todos os mesmos dois pacotes, com
   o texto `Haaaaaaaaa3005;` no segundo.
-- 402 (glifo do Blop): sai sem nada se a célula não é andável (com ou sem lutador). Do resto igual ao 401.
+- 402 (glifo do efeito 402): sai sem nada se a célula não é andável (com ou sem lutador). Do resto igual ao 401.
 - Um lançamento de feitiço com efeito 400 na célula que já tem armadilha é recusado com a mensagem `Im1229`.
 - Cor da armadilha: 65 -> 7, 69 -> 10, 71 e 2068 -> 9, 73 -> 12, 77 e 2071 -> 11, 79 e 2072 -> 8, 80 -> 13, outro -> 7.
   Cor do glifo: 10 e 2033 -> 4; 12 e 2034 -> 3; 13 e 2035 -> 6; 15 e 2036 -> 5; 17 e 2037 -> 2; 1072, 1073, 949 e 476 -> 0;
@@ -1508,7 +1508,7 @@ na vida do alvo, tira a vida (com a erosão do personagem, como em 91 a 100) e v
 (os buffs 265 não entram). O desvio por sacrifício (765) e o retorno (106) que o jogo checa no 672 ficam para a volta efx2-3, com os outros ramos.
 Para a conta da vida máxima de base, a luta guarda a erosão já sofrida por lutador (`Fight::eroded`).
 
-**Efeito 1002 (glifo do Kaskargo).** Age uma vez por lançamento, na célula do lançamento. Célula que não é andável na luta: não faz nada.
+**Efeito 1002 (glifo do monstro da IA 20).** Age uma vez por lançamento, na célula do lançamento. Célula que não é andável na luta: não faz nada.
 Célula andável: teleporta o lançador com `GA;4` no número de ação do lançamento e, se a célula dele mudou, olha as armadilhas. Célula com
 lutador vivo: o teletransporte não sai e as armadilhas não são olhadas; o glifo ainda é posto. Quem carrega ou é carregado também não
 teleporta (spec 47 §25); o glifo ainda é posto. Se o lançador segue vivo, põe um glifo de tamanho 0 e duração 100 (fixa, não os turnos da
@@ -1520,7 +1520,7 @@ armadilhas: nenhum glifo.
 
 1. Os feitiços 1072 e 1073 vêm de um chefe com IA própria no jogo; a IA deste chefe e os feitiços de dentro (1077) não existem aqui. Só portado
    o que o glifo faz.
-2. O efeito 1002 (glifo do Kaskargo) foi portado: ver a seção acima.
+2. O efeito 1002 (glifo do monstro da IA 20) foi portado: ver a seção acima.
 3. O número 1045 é o do monstro cujo nome não consta na nossa tabela de monstros; usamos só o número (`Fighter::template`).
 4. O 672 com o lançador sem vida máxima (divisão por 0) dá dano 0, como a conversão do jogo.
 5. Pesquisa da comunidade: a busca não trouxe a descrição do glifo par e ímpar nem a conta do 672 (só guias de classe). Seguimos só o

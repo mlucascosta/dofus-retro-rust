@@ -264,11 +264,11 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
 
   **T186.** (1) **Chave ganha no jogo:** `character_plays_quest_151_and_spends_the_key_it_pays_on_the_guardian_of_the_second_dungeon_over_sockets`
   joga a missão 151 até o fim (o item 1568 vem da etapa 267, aviso `021`), anda as saídas reais do último combate ao 1856 e gasta
-  essa chave no guardião 174 (pergunta 660, resposta 564, aviso `022`, célula 409 da sala 2073), sem `ITEM`. **Substituto que
-  fica:** o roteiro do NPC 810 é o da missão 151 (`810|avail:151|0|ask:3353:2987`); o roteiro real não existe: o script
-  de referência do 810 só pergunta 3353 (2987 e 2988) e encerra o diálogo nas duas respostas (marcado como pendência lá) e a
-  tabela de diálogos, que traz `R2987:M151`, só mostra 3353 com `QE!=151` quando a missão já está terminada (o personagem novo
-  recebe a 3355, sem respostas). Nenhum outro caminho do pacote dá a 1568 (a loja do 786 e a receita 182 não servem).
+  essa chave no guardião 174 (pergunta 660, resposta 564, aviso `022`, célula 409 da sala 2073), sem `ITEM`. **T194 (roteiro sem substituto):**
+  o roteiro do NPC 810 agora é o real, gerado do script de referência (`roteiros-npc.txt`, zona de Astrub, `810|-|0|ask:3353:2987,2988`):
+  a pergunta 3353 sempre mostra as duas respostas e o script só encerra o diálogo nas respostas 2987 e 2988, então o conversor
+  não gera regra para elas e o efeito fica com a tabela de diálogos (`R2987:M151` começa a missão, `R2988:X` fecha). Abrir de novo
+  o diálogo com o 810 marca a conversa (569); o teste não escreve mais regras do 810. Nenhum outro caminho do pacote dá a 1568 (a loja do 786 e a receita 182 não servem).
   (2) **Crescimento só por lutas reais: não feito.** O nível 30 exige 621 600 de experiência, o 14 da primeira masmorra 50 500
   (275 lutas); a rotina de lutas (`Grind`) só gasta ponto no feitiço 141 e na força. Medido com o nível pelo console: grupo de
   quatro vence as dez salas em 35, 30 (três de três) e 28 (duas de duas); em 25 uma baixa na sala 2080, em 20 uma baixa na 2079

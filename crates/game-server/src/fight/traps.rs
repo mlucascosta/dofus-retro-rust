@@ -179,14 +179,7 @@ impl Fight {
     /// Effect 1002 (spec 43 R17): teleports the caster to `cell` and then looks at the traps, and puts a glyph of size 0
     /// that lasts 100 turns. A cell that is not walkable in the fight does nothing. A cell a living fighter holds does
     /// not move the caster and does not look at traps; the glyph is still put. A caster the traps kill leaves no glyph.
-    pub(super) fn place_kaskargo(
-        &mut self,
-        grid: &Grid,
-        caster: i64,
-        cell: i32,
-        spell: u32,
-        n: u32,
-    ) -> Vec<ServerMessage> {
+    pub(super) fn place_ia20(&mut self, grid: &Grid, caster: i64, cell: i32, spell: u32, n: u32) -> Vec<ServerMessage> {
         if !grid.walkable(cell, true) {
             return Vec::new();
         }

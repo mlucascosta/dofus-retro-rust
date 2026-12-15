@@ -730,7 +730,7 @@ fn the_friends_window_switches_tabs_adds_by_name_and_removes() {
     let entry = |n: &str, d: &str| FriendEntry { nickname: n.into(), details: d.into() };
     game.apply(&S::FriendList {
         enemy: false,
-        entries: vec![entry("amiga", "?;Tainela;42;0;8;1;81"), entry("velho", "")],
+        entries: vec![entry("amiga", "?;Ayla;42;0;8;1;81"), entry("velho", "")],
     });
     game.apply(&S::FriendList { enemy: true, entries: vec![entry("ladrao", "")] });
     ui.toggle(Kind::Friends, &mut game);

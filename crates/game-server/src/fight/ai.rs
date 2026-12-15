@@ -1,4 +1,4 @@
-//! Monster AI: the IA turns (IA 1, 2 and 3), the Lapino and the Chafer, the spell choice and the move helpers.
+//! Monster AI: the IA turns (IA 1, 2 and 3), the IA 102 monster and the IA 100 monster, the spell choice and the move helpers.
 
 use super::*;
 
@@ -132,11 +132,11 @@ pub(super) fn get_influence(effects: &[spells::Effect]) -> i64 {
 }
 
 /// The IA number of the barrel (spec 44 §86) and its steps per turn: the game builds it with 4.
-pub const TONNEAU_IA: u8 = 107;
-const TONNEAU_STEPS: u8 = 4;
+pub const IA_107: u8 = 107;
+const IA_107_STEPS: u8 = 4;
 /// The barrel's throw and release spells.
-const TONNEAU_THROW: u32 = 1674;
-const TONNEAU_RELEASE: u32 = 1675;
+const IA_107_THROW: u32 = 1674;
+const IA_107_RELEASE: u32 = 1675;
 /// The state of the soul: a barrel throws at allies that have it too.
 const SOUL_STATE: i64 = 1;
 /// The IA number of the boss helper (spec 44 §86) and its steps per turn: 3.
@@ -250,7 +250,7 @@ impl Fight {
     /// The living ally nearest to fighter `id` that is not a summon, the fighter itself excluded (
     /// spec 44 §13). The game walks its fight list (see `game_walk`) and keeps the first of the nearest, and it does
     /// not look at the hidden fighters here (spec 44 R10, 3 and 5b).
-    #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §13); the tests use it now
+    #[allow(dead_code)] // the first caller is the IA 102 monster IA (spec 44 §13); the tests use it now
     pub(super) fn nearest_friend_no_summon(&self, grid: &Grid, id: i64) -> Option<i64> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let (team, cell) = (me.team, me.cell);
@@ -357,9 +357,9 @@ impl Fight {
         self.walk_steps(grid, id, n, out, steps)
     }
 
-    /// The turn of the Chafer `id` (IA 100, spec 44 §77): its steps while the count lasts and it does not stop. The
-    /// The game builds a new Chafer each turn, so its flag, target and count start over here.
-    pub(super) fn chafer_turn(
+    /// The turn of the IA 100 monster `id` (IA 100, spec 44 §77): its steps while the count lasts and it does not stop. The
+    /// The game builds a new IA 100 monster each turn, so its flag, target and count start over here.
+    pub(super) fn ia100_turn(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -367,33 +367,33 @@ impl Fight {
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) {
-        let mut state = ChaferState { flag: 0, target: None, stop: false };
-        let mut count = CHAFER_COUNT;
+        let mut state = Ia100State { flag: 0, target: None, stop: false };
+        let mut count = IA_100_COUNT;
         let mut step = 0u64;
         while !state.stop && count > 0 && self.fighters.iter().any(|f| f.id == id && f.life > 0) {
             step += 1;
-            if let Some(reset) = self.chafer_step(grid, table, id, n, step, &mut state, out) {
+            if let Some(reset) = self.ia100_step(grid, table, id, n, step, &mut state, out) {
                 count = reset;
             }
             count -= 1;
         }
     }
 
-    /// One step of the Chafer `id` (spec 44 §77). Without a target it walks away from its foes and keeps
+    /// One step of the IA 100 monster `id` (spec 44 §77). Without a target it walks away from its foes and keeps
     /// its flag. With one, it runs the phase of the flag, then `flag++`. Returns the count the step sets, or None.
     /// `step` and `n` make the draws of the step: the same fight gives the same choices.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn chafer_step(
+    pub(super) fn ia100_step(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
         id: i64,
         n: u32,
         step: u64,
-        state: &mut ChaferState,
+        state: &mut Ia100State,
         out: &mut Vec<ServerMessage>,
     ) -> Option<u8> {
-        let seed = CHAFER_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ step;
+        let seed = IA_100_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ step;
         let friend = self.nearest_friend(grid, id);
         let enemy = self.nearest_foe(grid, id);
         // the friend is the target one time in three, when there is one; otherwise the nearest foe
@@ -407,7 +407,7 @@ impl Fight {
                 self.walk_steps(grid, id, n, out, steps);
             }
             Some(target) => {
-                reset = self.chafer_phase(grid, table, id, n, seed, target, (friend, enemy), state, out);
+                reset = self.ia100_phase(grid, table, id, n, seed, target, (friend, enemy), state, out);
                 state.flag = state.flag.saturating_add(1);
             }
         }
@@ -417,10 +417,10 @@ impl Fight {
         reset
     }
 
-    /// The phase `state.flag` of the Chafer `id` on its `target` (the `switch`, spec 44 §77). Returns the
+    /// The phase `state.flag` of the IA 100 monster `id` on its `target` (the `switch`, spec 44 §77). Returns the
     /// count the phase sets (4 when it starts over), or None.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn chafer_phase(
+    pub(super) fn ia100_phase(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -429,7 +429,7 @@ impl Fight {
         seed: u64,
         target: i64,
         (friend, enemy): (Option<i64>, Option<i64>),
-        state: &mut ChaferState,
+        state: &mut Ia100State,
         out: &mut Vec<ServerMessage>,
     ) -> Option<u8> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
@@ -452,7 +452,7 @@ impl Fight {
                         if diagonal_steps(grid, my_cell, self.cell_of(friend)) > 1 {
                             state.target = enemy;
                             state.flag = -1;
-                            return Some(CHAFER_COUNT);
+                            return Some(IA_100_COUNT);
                         }
                     }
                 }
@@ -470,7 +470,7 @@ impl Fight {
                         let per_target = table.level(spell, level).map_or(0, |l| l.per_target);
                         state.flag = -1;
                         if per_target == 1 {
-                            // one launch per target: the next one goes to another foe round the Chafer, if there is one
+                            // one launch per target: the next one goes to another foe round the IA 100 monster, if there is one
                             let mut foes = self.enemy_fighter_around(grid, my_cell, team, false).unwrap_or_default();
                             foes.retain(|&f| f != target);
                             state.target = if foes.is_empty() {
@@ -485,7 +485,7 @@ impl Fight {
                         } else {
                             state.target = None;
                         }
-                        Some(CHAFER_COUNT)
+                        Some(IA_100_COUNT)
                     }
                     None => {
                         if !self.move_near(grid, id, target, n, out) {
@@ -596,11 +596,11 @@ impl Fight {
         best.map(|(s, _)| s)
     }
 
-    /// IA 2 and Lapino, the heal rule (spec 44 §15). With `auto_self`, the fighter heals itself when its
+    /// IA 2 and IA 102 monster, the heal rule (spec 44 §15). With `auto_self`, the fighter heals itself when its
     /// life share is under `limit` and under 95 percent. Otherwise it heals the living ally with the lowest share under
     /// `limit` and under 95 that a heal spell reaches (the next one must be lower than the last one chosen, as in the
     /// game). Ours: the spell is the best one of `best_heal`. True when it healed (the game returns 0 then).
-    #[allow(dead_code, clippy::too_many_arguments)] // the first caller is the Lapino IA (spec 44 §15); the tests use it now
+    #[allow(dead_code, clippy::too_many_arguments)] // the first caller is the IA 102 monster IA (spec 44 §15); the tests use it now
     pub(super) fn heal_if_possible(
         &mut self,
         grid: &Grid,
@@ -1414,7 +1414,7 @@ impl Fight {
 
     /// The turn of monster `id`, by its AI (spec 44): IA 1, 2 and 3 run their phases and then walk into the range of
     /// their damage spell and cast it when they have the AP (`GA300`-like action from the monster, `GA<n>;<spell>`); the
-    /// Lapino runs its own; any other AI number is the game's blank AI, which does nothing. A monster only hurts
+    /// IA 102 monster runs its own; any other AI number is the game's blank AI, which does nothing. A monster only hurts
     /// with its spells. Then the states and the end of the action sequence.
     pub(super) fn monster_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, out: &mut Vec<ServerMessage>) {
         let n = self.next_action();
@@ -1430,25 +1430,27 @@ impl Fight {
             1 => self.ia1_turn(grid, table, id, n, out),
             2 => self.phased_turn(grid, table, id, n, out, false),
             3 => self.phased_turn(grid, table, id, n, out, true),
-            LAPINO_IA => self.lapino_turn(grid, table, id, n, out),
-            CHAFER_IA => self.chafer_turn(grid, table, id, n, out),
-            TONNEAU_IA => self.tonneau_turn(grid, table, id, n, out),
+            IA_102 => self.ia102_turn(grid, table, id, n, out),
+            IA_100 => self.ia100_turn(grid, table, id, n, out),
+            IA_107 => self.ia107_turn(grid, table, id, n, out),
             HELPER_IA => self.helper_turn(grid, table, id, n, out),
             kraken::KRAKEN_IA => self.kraken_turn(grid, table, id, n, out),
-            kralamour::KRALAMOUR_IA => self.kralamour_turn(grid, table, id, n, out),
+            ia10::IA_10 => self.ia10_turn(grid, table, id, n, out),
+            ia17::IA_17 => self.ia17_turn(grid, table, id, n, out),
+            ia22::IA_22 => self.ia22_turn(grid, table, id, n, out),
             glyphs::DISCIPLE_IA => self.disciple_turn(grid, table, id, n, out),
-            glyphs::KASKARGO_IA => self.kaskargo_turn(grid, table, id, n, out),
-            dopeuls::FIRST_DOPEUL_IA..=dopeuls::LAST_DOPEUL_IA => self.dopeul_turn(grid, table, id, n, out),
+            glyphs::IA_20 => self.ia20_turn(grid, table, id, n, out),
+            ia110_121::FIRST_IA_110..=ia110_121::LAST_IA_121 => self.ia110_121_turn(grid, table, id, n, out),
             _ => {}
         }
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id });
     }
 
-    /// The turn of the barrel `id` (IA 107, spec 44 §86): [`TONNEAU_STEPS`] steps. Carried, it casts its release spell on
+    /// The turn of the barrel `id` (IA 107, spec 44 §86): [`IA_107_STEPS`] steps. Carried, it casts its release spell on
     /// itself. Else it casts its throw spell at the first foe in line (not next to it) it has not thrown at this turn.
     /// The list of those it threw at starts empty each turn, as the game builds a new IA each turn. Ours: no time delays.
-    pub(super) fn tonneau_turn(
+    pub(super) fn ia107_turn(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -1457,19 +1459,19 @@ impl Fight {
         out: &mut Vec<ServerMessage>,
     ) {
         let mut done: Vec<i64> = Vec::new();
-        for _ in 0..TONNEAU_STEPS {
+        for _ in 0..IA_107_STEPS {
             let Some(me) = self.fighters.iter().find(|f| f.id == id).cloned() else { return };
             if me.life <= 0 {
                 return;
             }
             let spell_of = |spell: u32| me.spells.iter().copied().find(|&(s, _)| s == spell);
             if me.carried_by.is_some() {
-                if let Some(release) = spell_of(TONNEAU_RELEASE) {
+                if let Some(release) = spell_of(IA_107_RELEASE) {
                     self.try_cast_at(grid, table, id, me.cell, release, n, out);
                 }
                 continue;
             }
-            let Some(throw) = spell_of(TONNEAU_THROW) else { continue };
+            let Some(throw) = spell_of(IA_107_THROW) else { continue };
             let Some(l) = table.level(throw.0, throw.1) else { continue };
             let next = self
                 .game_walk()
@@ -1537,10 +1539,10 @@ impl Fight {
         }
     }
 
-    /// The turn of the Lapino `id` (IA 102, spec 44 §18): up to [`LAPINO_STEPS`] steps of its state machine. A step that
+    /// The turn of the IA 102 monster `id` (IA 102, spec 44 §18): up to [`IA_102_STEPS`] steps of its state machine. A step that
     /// acts sets the count again (3 or 4), as the game's `count`. Its state stays on the fighter from turn to turn.
-    /// Ours: no time delays, and every turn starts with [`LAPINO_STEPS`].
-    pub(super) fn lapino_turn(
+    /// Ours: no time delays, and every turn starts with [`IA_102_STEPS`].
+    pub(super) fn ia102_turn(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -1548,19 +1550,19 @@ impl Fight {
         n: u32,
         out: &mut Vec<ServerMessage>,
     ) {
-        let mut count = LAPINO_STEPS;
+        let mut count = IA_102_STEPS;
         while count > 0 && !self.ia_state_of(id).stop {
-            if let Some(reset) = self.lapino_step(grid, table, id, n, out) {
+            if let Some(reset) = self.ia102_step(grid, table, id, n, out) {
                 count = reset;
             }
             count -= 1;
         }
     }
 
-    /// One step of the Lapino `id` (spec 44 §18). Without a friend it walks away from its foes and keeps
+    /// One step of the IA 102 monster `id` (spec 44 §18). Without a friend it walks away from its foes and keeps
     /// its phase. With a friend it runs the phase: 0 buffs the friend, 1 and 2 heal, 3 walks away. Returns the count
     /// the step sets, or `None` when it keeps the count.
-    pub(super) fn lapino_step(
+    pub(super) fn ia102_step(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -1580,7 +1582,7 @@ impl Fight {
         let mut reset = None;
         match flag {
             0 => {
-                if let Some((spell, level)) = self.lapino_buff(table, id, friend) {
+                if let Some((spell, level)) = self.ia102_buff(table, id, friend) {
                     if let Some(l) = table.level(spell, level) {
                         if self.move_to_cast(grid, l, id, friend, n, out) {
                             reset = Some(4);
@@ -1625,12 +1627,12 @@ impl Fight {
         reset
     }
 
-    /// The buff the Lapino `id` gives its ally `friend` (spec 44 §38 and §65): among the buff levels of its spells, the one
+    /// The buff the IA 102 monster `id` gives its ally `friend` (spec 44 §38 and §65): among the buff levels of its spells, the one
     /// of the highest influence (it starts at -1500000 and the first of the best wins). No filter on
     /// the AP, the reach or a buff the ally already carries: the game does not check them here, and the step
     /// checks the cast after the choice, so a best buff that does not fit gives no cast and no other buff.
     /// The spells are walked in the game's order (spec 44 R10, 5a).
-    pub(super) fn lapino_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
+    pub(super) fn ia102_buff(&self, table: &SpellTable, id: i64, friend: i64) -> Option<(u32, u8)> {
         let me = self.fighters.iter().find(|f| f.id == id)?;
         let same_team = self.fighters.iter().find(|f| f.id == friend).is_some_and(|f| f.team == me.team);
         let mut influence = -1_500_000;
@@ -1745,7 +1747,7 @@ impl Fight {
     /// stands next to the goal, or has no way there. Otherwise it walks the shortest path, cut at the first cell where
     /// the spell reaches or at its MP. The reach is the one of `reach_ok`, sight included (spec 44 R10, 2).
     /// Returns whether it walked.
-    #[allow(dead_code)] // the first caller is the Lapino IA (spec 44 §17); the tests use it now
+    #[allow(dead_code)] // the first caller is the IA 102 monster IA (spec 44 §17); the tests use it now
     pub(super) fn move_to_cast(
         &mut self,
         grid: &Grid,
@@ -1844,15 +1846,21 @@ mod tests;
 #[cfg(test)]
 mod ia_models_tests;
 
-mod dopeuls;
-#[cfg(test)]
-mod dopeuls_tests;
 mod glyphs;
 #[cfg(test)]
 mod glyphs_tests;
+mod ia10;
+#[cfg(test)]
+mod ia10_tests;
+mod ia110_121;
+#[cfg(test)]
+mod ia110_121_tests;
+mod ia17;
+#[cfg(test)]
+mod ia17_tests;
+mod ia22;
+#[cfg(test)]
+mod ia22_tests;
 mod kraken;
 #[cfg(test)]
 mod kraken_tests;
-mod kralamour;
-#[cfg(test)]
-mod kralamour_tests;

@@ -230,9 +230,9 @@ texto de efeitos; senão fica como objeto novo. O jogo compara as característic
 
 **Fora desta rodada (pendências).** Os tipos que o jogo trata à parte ficam com o texto base do modelo, sem sorteio:
 mascote (18), certificado de montaria (97), certificado de chanil (77), pedra da alma (83 e 85), objeto de criação (93),
-objeto vivo (113), armas de encarnação, certificados dopeuls e itens de quest do tipo 24; o "mimibiote". Os feitiços
+objeto vivo (113), armas de encarnação, certificados IA 110 a 121 e itens de quest do tipo 24; o "mimibiote". Os feitiços
 dos itens de classe (conjuntos 81 a 92) também ficam com o texto do modelo, sem sorteio, inclusive na opção perfeito.
-Mascotes e montarias serão criados por outra função. Armas de encarnação, certificados dopeuls e o mimibiote não têm
+Mascotes e montarias serão criados por outra função. Armas de encarnação, certificados IA 110 a 121 e o mimibiote não têm
 número nesta spec.
 Divergência com a comunidade: as páginas públicas falam em "jet entre mín e máx" para cada característica; o jogo faz o
 sorteio do dado, que quase sempre dá o mesmo intervalo, mas com a soma de dados quando `N > 1`. Seguimos o jogo.
@@ -249,7 +249,7 @@ relógio do servidor misturado com o próximo número de objeto.
 
 ## 11. Pendências da criação
 
-1. Os tipos especiais da §9 ainda sem número: armas de encarnação, certificados dopeuls e o mimibiote. Os conjuntos 81 a 92 ficam com o texto do modelo.
+1. Os tipos especiais da §9 ainda sem número: armas de encarnação, certificados IA 110 a 121 e o mimibiote. Os conjuntos 81 a 92 ficam com o texto do modelo.
 2. O texto de resistência (812) só vale para armas. A luta perdida gasta um e, em zero, a arma some (spec 41 §15).
 3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
 4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.

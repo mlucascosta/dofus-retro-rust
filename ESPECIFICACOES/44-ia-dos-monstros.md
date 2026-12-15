@@ -12,8 +12,8 @@ Estado em 25/11/2026. O que segue são regras do jogo, escritas com nossas palav
 - Números de IA que o jogo liga a comportamentos (só os que importam agora):
   - `1` → IA 1, `2` → IA 2, `3` → IA 3;
   - `10`, `11`, `17`, `18`, `20`, `22`, `23` → chefes;
-  - `100` → `Chafer`, `102` → `Lapino`, `107` → `Tonneau` (invocações);
-  - `110` a `121` → invocações do tipo "dopeul" (uma por classe de personagem, sem ligação com este passo);
+  - `100` → `monstro da IA 100`, `102` → `monstro da IA 102`, `107` → `monstro da IA 107` (invocações);
+  - `110` a `121` → invocações do tipo "IA 110 a 121" (uma por classe de personagem, sem ligação com este passo);
   - qualquer outro número → sem IA (não joga).
 - O número de passos de decisão que cada IA dá por turno (3, 4, 5, 6, 7...) é a contagem de passos
   (`count`); não é alcance.
@@ -67,7 +67,7 @@ mesmo que lançar no mesmo passo; a diferença é só de tempo de tela.
 - Volta 1 (esta): esta especificação e o nono campo opcional `ia` em `monstros.txt`, lido e testado; sem IA nova.
 - Volta 2: fase 1 e fase 2 da IA 1 em Rust, com o laço de passos e o *fallback* para os modelos sem IA portada.
 - Volta 3: fase 3 (andar), com `moveToAttack` e o caminho.
-- Depois: IA 2 e IA 3, e as invocações (`Blocker`, `Tonneau`, `Lapino`, `Chafer`).
+- Depois: IA 2 e IA 3, e as invocações (`Blocker`, `monstro da IA 107`, `monstro da IA 102`, `monstro da IA 100`).
 
 ## 5. O que está em Rust (volta 2)
 
@@ -199,14 +199,14 @@ cobrem a IA 3 nas mesmas decisões.
 ## 11. As IAs de invocação (item 5, volta 11): bloqueado, em parte confirmado
 
 - **`Blocker` (clone):** regra lida em 25/11. Ordem: achar o inimigo mais próximo; andar ao lado dele ou andar em volta
-  dele; depois lançar o melhor feitiço de dano para o alvo (a versão dopeul) e repetir.
+  dele; depois lançar o melhor feitiço de dano para o alvo (a versão IA 110 a 121) e repetir.
   **Bloqueado:** (a) nossas lutas não têm clones (nenhum lutador de clone no modelo), então não há quem use a IA;
   (b) pendente: as regras de andar ao lado e de andar em volta.
-- **`Lapino` (IA 102):** regra lida em 25/11. Ordem: achar o aliado mais próximo que não é invocação; sem aliado, anda
+- **`monstro da IA 102` (IA 102):** regra lida em 25/11. Ordem: achar o aliado mais próximo que não é invocação; sem aliado, anda
   para longe; com aliado, buff, depois cura (com o limite 95); a base é a regra geral de feitiço com necessidade.
   **Bloqueado:** pendente: as regras de cura com limite, de andar para longe, de aliado mais próximo sem invocação e a
   base de feitiço com necessidade (ver §12 a §14).
-- **`Chafer` (IA 100) e `Tonneau` (IA 107):** pendente; não confirmados nesta volta.
+- **`monstro da IA 100` (IA 100) e `monstro da IA 107` (IA 107):** pendente; não confirmados nesta volta.
 - Os números 100, 102 e 107 vêm da tabela `monstros.txt`; não dá para contar aqui quais monstros as usam.
 - **Pendente:** a regra de andar para longe (também usada na fase 6 da IA 3, seção 10) é a que destrava mais coisas.
   Próximo passo: confirmar as regras de andar ao lado, de andar em volta, de cura com limite e de aliado mais próximo
@@ -218,7 +218,7 @@ Nada aqui foi portado. O que segue é só o que falta confirmar.
 
 - Confirmadas nesta volta: as regras de andar ao lado, de andar em volta, de andar para longe, de cura com limite e de
   aliado mais próximo sem invocação. Com elas, o bloqueio da seção 11 acaba.
-- Pendente: a base de feitiço com necessidade do Lapino.
+- Pendente: a base de feitiço com necessidade do monstro da IA 102.
 - Dúvida: na regra de andar ao lado, o laço de reserva não atualiza a célula escolhida. Quem portar deve decidir se
   copia o efeito real (nenhum) ou a intenção aparente. Nosso: copiar o efeito real.
 - Pendente: na regra de influência de efeitos, o efeito 265 não para e cai no 765. Copiar exatamente, com nota.
@@ -233,13 +233,13 @@ Devolve nenhum se não há aliado.
 
 **Nosso:** "invocação" é `summoner.is_some()` (o campo que a volta 9 já usa). Empate de distância vence o id menor, como em `nearest_foe` (nosso; o jogo fica com o primeiro da lista).
 
-**Nada chama o helper ainda.** O teste de luta (`Fight::pass` isolando a decisão) vem com o Lapino (volta seguinte),
+**Nada chama o helper ainda.** O teste de luta (`Fight::pass` isolando a decisão) vem com o monstro da IA 102 (volta seguinte),
 que é o primeiro a usá-lo. Nesta volta, o teste é só do helper.
 
 **Dúvidas:** o jogo compara o time por um campo próprio, que pode não ser o mesmo que o nosso `team`. Assumimos que são
 iguais para monstros e personagem (um lado da luta cada). Se o gerador de tabelas mostrar o contrário, revisar.
 
-## 14. Helper de andar para longe (volta 14, usado pela fase 6 da IA 3 e pelo Lapino sem aliado)
+## 14. Helper de andar para longe (volta 14, usado pela fase 6 da IA 3 e pelo monstro da IA 102 sem aliado)
 
 Regra do jogo: o monstro anda para longe dos inimigos, um passo de cada vez, nunca mais que os PM. A cada passo, escolhe
 entre as quatro células vizinhas em diagonal (desvios +15, +14, -15, -14) a que deixa mais inimigos mais longe do que
@@ -265,22 +265,22 @@ valor que o chamador não usa como distância).
 - O jogo repete o destino duas vezes na lista de usadas quando não há melhora; nós não guardamos a repetição.
 - Sem inimigo, nada anda (a conta dá zero em todo passo).
 
-**Ainda sem chamada na luta.** O teste de luta (`Fight::pass`) vem com a fase 6 da IA 3 ou com o Lapino. Esta volta
+**Ainda sem chamada na luta.** O teste de luta (`Fight::pass`) vem com a fase 6 da IA 3 ou com o monstro da IA 102. Esta volta
 testa só o helper `Fight::far_from_foes`, que devolve as células a andar, e a luta não muda.
 
 **Dúvidas:** o número de passos do jogo é PM + 1 (`i <= PM`); nós usamos PM (o corte do caminho cobre o resto).
 Se a fase 6 mostrar diferença, revisar.
 
-## 15. Helper de cura com limite (volta 15, usado pelo Lapino)
+## 15. Helper de cura com limite (volta 15, usado pelo monstro da IA 102)
 
 Nota de processo: nesta volta o código saiu antes da escrita desta seção (erro meu, corrigido aqui). A regra abaixo é
-a confirmada na volta 15 (forma com inteiro; a forma com booleano não é usada pelo Lapino).
+a confirmada na volta 15 (forma com inteiro; a forma com booleano não é usada pelo monstro da IA 102).
 
 **Regra do jogo:** com autocura, o lutador cura a si mesmo se a sua fração de vida (`pdv * 100 / pdvMax`) está
 abaixo do limite e abaixo de 95. Sem autocura, cura o aliado vivo de menor fração abaixo do limite e de 95, desde que
 um feitiço de cura alcance a célula dele; o limite passa a ser a fração desse aliado a cada escolha. Feitiço de cura é
 o que só tem efeito 108 (a regra de influência de cura), com influência 100 pelo valor médio. Devolve 0 quando curou;
-diferente de 0 quando não (o Lapino testa `== 0`).
+diferente de 0 quando não (o monstro da IA 102 testa `== 0`).
 
 **Nosso:**
 - `heal_if_possible` devolve `true` quando curou (o 0 do jogo). Aliados em ordem de id, para o empate ficar
@@ -289,7 +289,7 @@ diferente de 0 quando não (o Lapino testa `== 0`).
 - Alcance e PA: `best_heal` exige o PA e o alcance do feitiço, como a checagem de lançamento do jogo.
 - O corpo do lançamento saiu de `monster_heal` para `cast_heal`, sem mudar o comportamento (testes da IA 2 seguem verdes).
 
-**Ainda sem chamada na luta:** o Lapino é o primeiro chamador. Testes: `the_heal_goes_to_the_hurt_ally_with_the_lowest_share_first`,
+**Ainda sem chamada na luta:** o monstro da IA 102 é o primeiro chamador. Testes: `the_heal_goes_to_the_hurt_ally_with_the_lowest_share_first`,
 `a_monster_heals_itself_only_under_the_limit_and_not_above_95_percent`, `an_ally_above_the_limit_or_a_monster_without_a_heal_spell_is_not_healed`.
 
 **Dúvidas:** o jogo pode curar com um feitiço que não alcança a célula escolhida se a checagem de alcance usar a
@@ -298,9 +298,9 @@ célula errada; não verificado. Nosso: alcance da célula do aliado, como na le
 **Decisão (volta 15):** as regras de andar ao lado e de andar em volta não serão portadas enquanto só o `Blocker`
 as usa, e o `Blocker` continua bloqueado (sem clones na luta).
 
-## 16. A base de feitiço com necessidade e o que o Lapino usa dela (volta 16)
+## 16. A base de feitiço com necessidade e o que o monstro da IA 102 usa dela (volta 16)
 
-Regra lida nesta volta: a base de feitiço com necessidade (inteira), o Lapino (inteiro) e a escolha do melhor buff.
+Regra lida nesta volta: a base de feitiço com necessidade (inteira), o monstro da IA 102 (inteiro) e a escolha do melhor buff.
 
 **Regra do jogo:** a base monta cinco listas a partir dos feitiços do monstro:
 - `BUFF`: feitiços de tipo 1;
@@ -309,12 +309,12 @@ Regra lida nesta volta: a base de feitiço com necessidade (inteira), o Lapino (
 - `CAC`: tipo 0, sem efeito 4 nem 6, com alcance máximo menor que 3;
 - `HIGHEST`: tipo 0, sem efeito 4 nem 6 (ou o 805), com alcance máximo maior que 1.
 
-O Lapino não usa as listas `GLYPH`, `INVOCATION`, `CAC` nem `HIGHEST`. Ele só depende de dois pontos da base: a
+O monstro da IA 102 não usa as listas `GLYPH`, `INVOCATION`, `CAC` nem `HIGHEST`. Ele só depende de dois pontos da base: a
 montagem das listas, de que ele usa só `buffs`, e a escolha do melhor buff, que filtra o tipo 1 e escolhe pela
 influência (a regra de influência de efeitos, ainda não portada). A escolha do melhor buff percorre os feitiços do
 monstro e guarda o de maior influência entre os de tipo 1.
 
-**Ordem do Lapino (volta 17, não nesta):** sem aliado não-invocação, anda para longe; com aliado, na fase 0, escolhe o
+**Ordem do monstro da IA 102 (volta 17, não nesta):** sem aliado não-invocação, anda para longe; com aliado, na fase 0, escolhe o
 melhor buff para o aliado e lança (ou anda até poder lançar); nas fases 1 e 2 tenta cura; na fase 3 anda para longe.
 
 **Nosso nesta volta:**
@@ -324,18 +324,18 @@ melhor buff para o aliado e lança (ou anda até poder lançar); nas fases 1 e 2
   muda; os testes da IA 1 continuam os mesmos.
 - A escolha do melhor buff (a regra de influência de efeitos) continua não portada. Enquanto isso, o nosso fica com a
   primeira regra de `monster_buff` (ordem de id e de feitiço), e não com a maior influência.
-- As listas `GLYPH`, `INVOCATION`, `CAC` e `HIGHEST` ficam fora: nenhuma IA portada as usa ainda. Quando `Chafer` ou
-  `Tonneau` as pedirem (volta 19 ou 20), porta-se a que faltar.
+- As listas `GLYPH`, `INVOCATION`, `CAC` e `HIGHEST` ficam fora: nenhuma IA portada as usa ainda. Quando `monstro da IA 100` ou
+  `monstro da IA 107` as pedirem (volta 19 ou 20), porta-se a que faltar.
 
 **Dúvidas:**
 - A dedução "buff = sem dano, sem cura, sem invocação e com duração" pode pegar feitiços que o jogo não tem como
   tipo 1, e deixar de fora outros. Não verificado com os tipos reais: nosso, até a tabela trazer o tipo.
-- O jogo ordena os buffs pela influência; sem ela, o Lapino pode lançar um buff diferente do que o jogo escolheria.
+- O jogo ordena os buffs pela influência; sem ela, o monstro da IA 102 pode lançar um buff diferente do que o jogo escolheria.
 
 ## 17. O andar até poder lançar para um aliado (volta 17)
 
 Regra lida nesta volta: a forma com alvo do andar até poder lançar. Só o caminho com `doneMove = true` (é o único que
-o Lapino chama) entra nesta volta.
+o monstro da IA 102 chama) entra nesta volta.
 
 **Regra do jogo:** o monstro anda até poder lançar o feitiço no alvo, se:
 1. tem PM;
@@ -361,13 +361,13 @@ célula de lançamento, a parada é a última célula alcançada.
 - Pendente: a regra de "pode ser lançado" ainda não confirmada (a busca não a localizou nas fontes disponíveis). Nosso:
   o mesmo teste de AP. Dúvida aberta.
 - O caminho é o `find_path` da nossa grade, com a célula do aliado livre como destino, como `approach` faz com o herói.
-- A função devolve se andou; quem chama (o Lapino, volta 18) decide o que vem depois.
+- A função devolve se andou; quem chama (o monstro da IA 102, volta 18) decide o que vem depois.
 
 **Teste:** a função é privada, então o teste de luta (`Fight`) a chama direto, como os testes de `approach`. Cenários:
 o monstro longe anda até o alcance e para na primeira célula de lançamento; já no alcance, não anda; sem PA, não anda;
 com PM 1, anda uma célula e para.
 
-## 18. O Lapino (IA 102, volta 18)
+## 18. O monstro da IA 102 (IA 102, volta 18)
 
 **Regra do jogo, por passo:**
 - Se parado, sem vez ou sem contagem, para de vez (`stop`).
@@ -393,19 +393,19 @@ com PM 1, anda uma célula e para.
 - Cura: `best_heal` (volta 15, influência média), e a regra de cura com limite (volta 15).
 - Lançamento de buff no aliado: o corpo de `cast_heal` (que serve a qualquer feitiço de alvo, apesar do nome).
 - Tempos de espera (1000 a 2000 ms) fora.
-- O Lapino não ataca: é o único caminho do turno dele (não passa pelas fases 1 a 3 da IA 2).
+- O monstro da IA 102 não ataca: é o único caminho do turno dele (não passa pelas fases 1 a 3 da IA 2).
 
 **Dúvidas:**
 - Se a contagem desce antes ou depois do próximo passo (aqui: depois do passo, como a regra descrita).
-- Se o Lapino começa com a contagem do jogo ou com a do grau.
+- Se o monstro da IA 102 começa com a contagem do jogo ou com a do grau.
 - O buff escolhido pela influência pode ser outro.
 
-**Feito (volta 18):** `Fight::lapino_turn` (máquina de estados com `flag` e `stop` guardados no lutador, em
-`IaState`, e contagem de 4 por turno), ligada em `monster_turn` pelo número `LAPINO_IA` (102). Testes de luta:
-`a_lapino_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` e
-`a_lapino_without_a_friend_walks_away_from_its_foes`. Testes: 524, todos verdes; clippy limpo.
+**Feito (volta 18):** `Fight::ia102_turn` (máquina de estados com `flag` e `stop` guardados no lutador, em
+`IaState`, e contagem de 4 por turno), ligada em `monster_turn` pelo número `IA_102` (102). Testes de luta:
+`a_ia102_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` e
+`a_ia102_without_a_friend_walks_away_from_its_foes`. Testes: 524, todos verdes; clippy limpo.
 
-## 19. O Chafer (IA 100, volta 19): regra conhecida, sem código ainda
+## 19. O monstro da IA 100 (IA 100, volta 19): regra conhecida, sem código ainda
 
 Os auxiliares que ele usa estão na lista de pendências da §12.
 
@@ -420,7 +420,7 @@ porte só porque o `Blocker` era o único que as usava.
 - **Fase 0 (aproximar):** se há inimigo ao redor da célula, anda em volta do alvo (regra de andar em volta); senão anda
   até ficar ao lado dele (regra de andar ao lado); se não andou e o aliado está a mais de 1, o alvo vira o inimigo,
   `count = 4` e `flag = -1`.
-- **Fases 1, 2 e 3 (lançar):** o melhor feitiço para o alvo (versão dopeul). Se lança:
+- **Fases 1, 2 e 3 (lançar):** o melhor feitiço para o alvo (versão IA 110 a 121). Se lança:
   - com limite de um lançamento por alvo: escolhe outro inimigo ao redor (aleatório), ou troca amigo e inimigo;
     `count = 4`, `flag = -1`;
   - sem limite: `count = 4`, `flag = -1`, alvo nulo, 1000 ms.
@@ -430,8 +430,8 @@ porte só porque o `Blocker` era o único que as usava.
 **Nosso (a decidir na volta de código):**
 - O sorteio (aleatório do jogo) não é reproduzível: nosso é determinístico (a regra vai ser escolhida quando o código
   sair; candidato: o aliado se há um, senão o inimigo).
-- a checagem de lançamento = PA (como no Lapino, §17).
-- A escolha do buff de si = a primeira buff de si que o PA paga (como o Lapino, §18), sem a regra de influência de efeitos.
+- a checagem de lançamento = PA (como no monstro da IA 102, §17).
+- A escolha do buff de si = a primeira buff de si que o PA paga (como o monstro da IA 102, §18), sem a regra de influência de efeitos.
 - A regra de inimigo ao redor da célula (fora do índice): não confirmada. Nosso: primeiro inimigo vivo ao redor, por id.
 - Limite de lançamento por alvo: o nosso `feiticos.txt` não traz esse campo. Dúvida: tratar como sem limite.
 
@@ -440,7 +440,7 @@ porte só porque o `Blocker` era o único que as usava.
 2. A regra de andar em volta: ver §21.
 3. A regra de aliado mais próximo e a de inimigo mais próximo: nosso tem `nearest_friend_no_summon` e `nearest_foe`;
    falta a regra de invocação (aliado mais próximo só se o próprio for invocação).
-4. A regra do melhor feitiço para o alvo (versão dopeul): combina até três feitiços de dano dentro do PA; precisa da
+4. A regra do melhor feitiço para o alvo (versão IA 110 a 121): combina até três feitiços de dano dentro do PA; precisa da
    regra de influência de efeitos para dano, que o `Blocker` também pede. Pode ficar para depois da fase 0.
 5. A regra de inimigo ao redor da célula: fora do índice, confirmar quando for preciso.
 
@@ -511,7 +511,7 @@ que decide o destino. Próxima volta: confirmar essa regra antes de portar a reg
   glifos (feitiço 476 é exceção). Não é a regra pedida.
 - **Pendente:** a regra de célula ao redor (versão GA), que ainda não foi confirmada. Falta confirmar essa parte do jogo.
 
-## 23. O Chafer (IA 100, volta 23): regra confirmada na volta 28; código revertido
+## 23. O monstro da IA 100 (IA 100, volta 23): regra confirmada na volta 28; código revertido
 
 O código portado na volta 23 foi revertido na volta 28, porque tinha regras que não estavam confirmadas no jogo.
 
@@ -522,33 +522,33 @@ O código portado na volta 23 foi revertido na volta 28, porque tinha regras que
   alvo é nulo, no começo do passo.
 - Sem alvo depois do sorteio: anda para longe (ver §14).
 - Fase -1 (começa nela se o modelo do monstro é 1108): buff em si, 1500 ms.
-- Fase 0: se acha inimigo ao redor da casa do Chafer, anda em volta do alvo (1500 ms); senão anda até ficar ao lado
+- Fase 0: se acha inimigo ao redor da casa do monstro da IA 100, anda em volta do alvo (1500 ms); senão anda até ficar ao lado
   dele (1500 ms); se não andou e a casa não mudou, e o aliado (`friend`) está a mais de 1 casa de distância, o alvo vira
   `enemy`, `count = 4` e `flag = -1`.
-- Fases 1, 2 e 3: o melhor feitiço para o alvo (versão dopeul). Se lança: se o limite de lançamentos por alvo é 1,
+- Fases 1, 2 e 3: o melhor feitiço para o alvo (versão IA 110 a 121). Se lança: se o limite de lançamentos por alvo é 1,
   escolhe outro inimigo ao redor, aleatório; senão `count = 4`, `flag = -1`, alvo nulo, 1000 ms. Se não lança: anda até
   ficar ao lado do alvo (2000 ms); se não andou, `stop = true`.
 - Depois da fase: `flag++` em todo passo com alvo (inclusive andar). Não há fase 4: com a fase 4 nada acontece.
 - Com PA e PM zerados: `stop = true`.
 
 **O que ficou sem código (bloqueado, com o motivo):**
-1. O melhor feitiço para o alvo (versão dopeul): não confirmado. Sem ele, as fases 1 a 3 não têm escolha de feitiço.
-2. Aliado mais próximo e inimigo mais próximo: não confirmados. Usamos `nearest_friend_no_summon` (regra do Lapino) e
+1. O melhor feitiço para o alvo (versão IA 110 a 121): não confirmado. Sem ele, as fases 1 a 3 não têm escolha de feitiço.
+2. Aliado mais próximo e inimigo mais próximo: não confirmados. Usamos `nearest_friend_no_summon` (regra do monstro da IA 102) e
    `nearest_foe`, mas não sabemos se o jogo exclui invocações do aliado.
 3. Buff de si e o modelo 1108: sem a fase -1.
 4. Regra de andar em volta: depende da regra de célula ao redor (§22) e da regra de inimigo ao redor (não confirmada).
-5. `count` inicial: o valor não está confirmado. O 4 que usamos no Lapino também não.
+5. `count` inicial: o valor não está confirmado. O 4 que usamos no monstro da IA 102 também não.
 6. Limite de lançamentos por alvo: vem do feitiço; o nosso `feiticos.txt` não traz o campo.
 
 **Erros do código revertido (para não repetir):** o alvo da fase 0 virou o inimigo de menor PDV (o jogo diz o inimigo
 mais próximo); a condição de virar foi sobre o alvo (o jogo fala do aliado); a fase voltava a 0 depois da 3 (o jogo
 não tem fase 4, fica parada); andar não contava como passo; o feitiço era o primeiro que cabia (o jogo escolhe pelo
-melhor feitiço para o alvo, versão dopeul).
+melhor feitiço para o alvo, versão IA 110 a 121).
 
 **Confirmado e certo (pode ser reaproveitado):** o sorteio de 1 em 3 e o momento dele; a regra "alvo vira inimigo" (o
 condicional é no aliado); `flag++` em todo passo com alvo; a parada com PA e PM zerados.
 
-## 24. O Tonneau (IA 107, volta 24): regra conhecida, bloqueado, sem código
+## 24. O monstro da IA 107 (IA 107, volta 24): regra conhecida, bloqueado, sem código
 
 **Regra do jogo, por passo:**
 - Só age se não está parado (`stop`), pode jogar (`canPlay`) e tem contagem (maior que 0); senão para de vez.
@@ -564,7 +564,7 @@ não estão confirmadas. Não portado.
 ## 25. Pendências de regras (volta 26, sem código)
 
 - Regra de célula ao redor (versão GA, §22): pendente; sem código.
-- Regra de inimigo ao redor (usada pelo Chafer, fase 0): pendente.
+- Regra de inimigo ao redor (usada pelo monstro da IA 100, fase 0): pendente.
 - Regra de andar em volta (§21): não portada; depende das duas pendências acima.
 - Fase 6 da IA 3 (`far_from_foes` para a IA 3): tentada na volta 25 e revertida. O teste não isolou a fase: pelo nosso
   `monster_turn`, a IA 3 já anda até o alcance ou até o lado do alvo antes, e a comparação com a IA 2 deu o mesmo
@@ -716,7 +716,7 @@ regra de alvos (`apply_spell`), a espera.
 a checagem completa de lançamento no jogo; se ela não recusa, o filtro sai e os testes `ia_1_buffs_itself...` mudam.
 
 **Fora da IA 1 nova:** o lançamento de dano a distância (`monster_spell`, o andar até o alcance do feitiço de dano do
-grau) não é da IA 1 pela §27: a IA 1 só ataque adjacente e andar até o inimigo. As IAs 2 e 3 e o Lapino ficam como
+grau) não é da IA 1 pela §27: a IA 1 só ataque adjacente e andar até o inimigo. As IAs 2 e 3 e o monstro da IA 102 ficam como
 estão (`is_buff_level` continua neles). Testes de luta que afirmavam essas escolhas nossas de IA 1 são adaptados e
 dizem isso na nota da volta.
 
@@ -899,11 +899,11 @@ na nota da volta.
 (distância cresce) e a da IA 2 se aproxima. O teste de cura do volta anterior passa a afirmar que a IA 3 também não cura
 (a fase 4 está fora para as duas): é adaptação, dita na nota da volta.
 
-## 34. O Lapino pelas listas por tipo (rodada 3, volta 3)
+## 34. O monstro da IA 102 pelas listas por tipo (rodada 3, volta 3)
 
-Base: §18 (regra do Lapino), §15 (regra de cura com limite e influência de cura) e §28 (tipos).
+Base: §18 (regra do monstro da IA 102), §15 (regra de cura com limite e influência de cura) e §28 (tipos).
 
-**O que muda.** A escolha dos feitiços do Lapino deixa de adivinhar pelo efeito e passa a seguir o tipo do dado:
+**O que muda.** A escolha dos feitiços do monstro da IA 102 deixa de adivinhar pelo efeito e passa a seguir o tipo do dado:
 - **Buff do aliado** (fase 0): só feitiços de tipo 1 (buff de aliado), na ordem do monstro, o primeiro que o PA
   paga e que o aliado ainda não carrega. Antes: `is_buff_level`, um palpite pelos efeitos (duração e nenhum dano,
   cura ou invocação).
@@ -915,16 +915,16 @@ Base: §18 (regra do Lapino), §15 (regra de cura com limite e influência de cu
 entre os de tipo 1 (o primeiro) continua nossa e marcada como dúvida de §18: o jogo escolhe pelo melhor buff, que não
 está confirmado. A casa e o alcance são os de `monster_may_launch` e `reach_ok`.
 
-**Feitiço sem tipo.** Sem linha em `feiticos-tipos.txt`, o feitiço não entra em nenhuma lista do Lapino: o Lapino não o
+**Feitiço sem tipo.** Sem linha em `feiticos-tipos.txt`, o feitiço não entra em nenhuma lista do monstro da IA 102: o monstro da IA 102 não o
 lança nem o cura com ele. Isso segue a regra da §28.
 
-**Limpeza.** `is_buff_level` perde o último uso de produção (o Lapino). Se não houver mais chamada, sai junto com o
+**Limpeza.** `is_buff_level` perde o último uso de produção (o monstro da IA 102). Se não houver mais chamada, sai junto com o
 teste de classificação por efeito (`a_buff_level_is_a_timed_effect...`), que afirmava o palpite; o teste de tipo do
-Lapino cobre o lugar dele.
+monstro da IA 102 cobre o lugar dele.
 
-**Testes.** Lapino com tipos: buffa o aliado com feitiço de tipo 1 e não com um de efeito parecido de outro tipo; cura
+**Testes.** monstro da IA 102 com tipos: buffa o aliado com feitiço de tipo 1 e não com um de efeito parecido de outro tipo; cura
 com feitiço de tipo 3 e não com um de efeito 108 sem tipo. Testes de cura da regra de cura com limite ganham o tipo 3 na
-tabela (o palpite antigo saiu). Testes da luta do Lapino recebem os tipos na tabela.
+tabela (o palpite antigo saiu). Testes da luta do monstro da IA 102 recebem os tipos na tabela.
 
 ## 35. A fase 4 (cura) da IA 2 e da IA 3 (rodada 4, volta 1)
 
@@ -1018,7 +1018,7 @@ resultado com a mesma semente é fixo). A ordem dos inimigos com caminho igual s
 (números de turno diferentes) são exatamente as livres ao redor do herói que estão no alcance; nenhuma fora do alcance
 sai, e todas as válidas saem. (b) Uma casa ocupada nunca sai. (c) Os testes de invocação existentes continuam verdes.
 
-## 38. O melhor buff do Lapino pela influência (rodada 4, volta 4)
+## 38. O melhor buff do monstro da IA 102 pela influência (rodada 4, volta 4)
 
 Esta volta confirma a regra do melhor buff e a da influência de efeitos. Não há outra forma da regra do valor médio do dado.
 
@@ -1042,22 +1042,22 @@ produto). Se o jet não lê, vale 0 (o jogo devolve 0). Nosso `Dice` tem `count`
 Com `0d0+0` o meio vale 0: a influência fica 0 para o efeito, e o empate deixa o primeiro tipo 1 (como antes). Essa
 suposição não foi conferida no carregamento dos efeitos de feitiço; fica como pendência.
 
-**O que muda no Lapino (fase 0, §18 e §34).** A escolha entre os buffs de tipo 1 que passam os nossos filtros (PA paga,
+**O que muda no monstro da IA 102 (fase 0, §18 e §34).** A escolha entre os buffs de tipo 1 que passam os nossos filtros (PA paga,
 aliado ainda não carrega o feitiço, alcance e regra de lançar) passa a ser a de maior influência, pela regra de melhor
 buff acima. Os filtros continuam nossos (o jogo escolhe entre todos os tipo 1 e depois tenta lançar; o caminho de
 fallback não está confirmado). A cura da §15 não muda: a influência de cura ainda é nossa (média de min e max), pendência.
 
 **Testes.** (a) Unitários: 96 com jet `0d0+1` (meio 1) vale 100 para aliado e -100 para o próprio time; 265 vale -1000
-com qualquer jet; o meio de `2d6+1` é 7; jet ilegível vale 0. (b) Lapino com dois buffs: o primeiro na ordem (132, -2000
-no aliado) e o de maior influência (96 com `0d0+1`, -100): escolhe o segundo. (c) Os testes do Lapino de §34 seguem verdes.
+com qualquer jet; o meio de `2d6+1` é 7; jet ilegível vale 0. (b) monstro da IA 102 com dois buffs: o primeiro na ordem (132, -2000
+no aliado) e o de maior influência (96 com `0d0+1`, -100): escolhe o segundo. (c) Os testes do monstro da IA 102 de §34 seguem verdes.
 
-## 39. O Chafer (IA 100) e o Tonneau (IA 107) nesta rodada: bloqueados (rodada 4, volta 5, sem código)
+## 39. O monstro da IA 100 (IA 100) e o monstro da IA 107 (IA 107) nesta rodada: bloqueados (rodada 4, volta 5, sem código)
 
-Nesta volta não houve regra nova do Chafer: a §23 já diz o que o jogo faz, e o que bloqueia o porte completo continua o
+Nesta volta não houve regra nova do monstro da IA 100: a §23 já diz o que o jogo faz, e o que bloqueia o porte completo continua o
 mesmo. Para não repetir o erro da volta 23 (código que tinha regras não confirmadas), nada foi portado.
 
-**Bloqueios, na ordem em que aparecem no passo do Chafer:**
-1. Fases 1 a 3: o melhor feitiço para o alvo (versão dopeul) não confirmado. Sem ele, a escolha do feitiço de dano não
+**Bloqueios, na ordem em que aparecem no passo do monstro da IA 100:**
+1. Fases 1 a 3: o melhor feitiço para o alvo (versão IA 110 a 121) não confirmado. Sem ele, a escolha do feitiço de dano não
    tem regra (o primeiro que cabe foi o erro da volta 23).
 2. Fase 0 com inimigo ao redor da casa: a regra de andar em volta, que depende da regra de célula ao redor (§22, não
    confirmada) e da regra de inimigo ao redor (não confirmada).
@@ -1069,9 +1069,9 @@ mesmo. Para não repetir o erro da volta 23 (código que tinha regras não confi
 no começo do passo; senão o inimigo), `flag++` em todo passo com alvo, a regra "alvo vira inimigo" pelo aliado, e a
 parada com PA e PM zerados (§23).
 
-**Tonneau (IA 107).** Depende dos efeitos de invocação do Tonneau, não confirmados nesta rodada; fica pendente (§24).
+**monstro da IA 107 (IA 107).** Depende dos efeitos de invocação do monstro da IA 107, não confirmados nesta rodada; fica pendente (§24).
 
-**Pendente para a próxima rodada:** confirmar o melhor feitiço para o alvo (versão dopeul), a regra de buff de si, a de
+**Pendente para a próxima rodada:** confirmar o melhor feitiço para o alvo (versão IA 110 a 121), a regra de buff de si, a de
 aliado e inimigo mais próximos, e as regras de inimigo ao redor e de célula ao redor (ver §22).
 
 ## 40. Os "nossos" de `fight/` que são regra de jogo (rodada 4, volta 6)
@@ -1088,8 +1088,8 @@ mudaria a IA inteira. Fica registrado como pendência; quem pegar a rodada decid
 | 1833 | desempate do alvo mais próximo pelo menor id | ordem | pendente (§13) |
 | 1900 e 2836 | influência de cura pela média de min e max (o jogo usa o jet, §42) | regra de jogo (influência de cura) | pendente: a regra do valor médio do dado agora confirmada (§38), mas com o jet `0d0+0` da cura o meio vale 0; conferir o jet de 108 antes de trocar |
 | 2467 | estado da IA 1 vale só o turno | regra de jogo | pendente (§27, pendência 6) |
-| 2658 | filtros do buff do Lapino (PA, aliado sem o buff, alcance) | filtros nossos; o fallback do jogo não confirmado | pendente (§38) |
-| 2700 | alcance sem linha de visão no Lapino | regra de jogo | pendente |
+| 2658 | filtros do buff do monstro da IA 102 (PA, aliado sem o buff, alcance) | filtros nossos; o fallback do jogo não confirmado | pendente (§38) |
+| 2700 | alcance sem linha de visão no monstro da IA 102 | regra de jogo | pendente |
 | 1426 | `setCurPm` só para o lançador | regra de jogo | pendente |
 | 1503 e 1504 | duração de um efeito e mensagem de ganho | regra de jogo (duração) e mensagem | pendente |
 | 1279 | direção entre duas casas | geometria | pendente (dúvidas da spec 43) |
@@ -1138,28 +1138,28 @@ dela fica igual. Os buffs de alcance 0 em si mesmo não mudam.
   segue a regra de ataque (§36); a checagem de AP e de limite segue `monster_may_launch`, como antes.
 - Feitiços com efeito 6 (linha) e 4 (teletransporte) continuam fora da lista da IA 2 e da IA 3 (§31, item 5).
 
-## 42. Chafer (IA 100), jet da cura e armadilhas: regras da rodada 5, volta 2 (sem código)
+## 42. monstro da IA 100 (IA 100), jet da cura e armadilhas: regras da rodada 5, volta 2 (sem código)
 
 Nenhum código novo: as três partes que ainda faltam dependem de regras ainda não confirmadas.
 
-**Chafer, peças confirmadas.**
+**monstro da IA 100, peças confirmadas.**
 - A influência de feitiço de dano: efeitos 91 a 100 valem 500 x meio do jet; 101 vale 1000 x máximo do jet; 168 vale
   1500 x máximo; 950 vale 2500; qualquer outro efeito vale o meio do jet (sem o peso fixo). A soma é a influência do
   feitiço. Diferente da influência de buff (§38): aqui não há sinal por time e o efeito 101 e o 168 usam o máximo.
-- O melhor feitiço para o alvo (versão dopeul): só feitiço de tipo 0 que passa a checagem completa de lançamento até a
+- O melhor feitiço para o alvo (versão IA 110 a 121): só feitiço de tipo 0 que passa a checagem completa de lançamento até a
   casa do alvo. Escolhe a melhor combinação de até três feitiços de dano dentro dos PA. Ponto a notar: quando a
   combinação vence, o jogo guarda o primeiro feitiço do laço externo, não o da combinação. Copiar isso exatamente, com
   nota, quando o código vier.
 - Aliado mais próximo (com regra de invocação): aliado vivo, sem oculto, diferente de quem pede; invocação entra só se
   quem pede é invocação. Não é igual ao nosso `nearest_friend_no_summon` (que exclui invocação sempre): diferença a
-  corrigir no Chafer, não antes.
+  corrigir no monstro da IA 100, não antes.
 - Inimigo mais próximo: inimigo vivo, sem oculto, de outro time; invocação entra com a flag. Distância pelo caminho, com
   desempate do primeiro da lista (estrito `<`).
 - Buff de si: para o monstro, percorre os feitiços do mob e escolhe o tipo 1 de maior influência que passa a checagem
   completa de lançamento a partir de si mesmo (alvo: `T`). Estrito `>`, começa em -1500000 e não exige influência
   positiva. O colecionador (que vê as magias da guilda) não é nosso caso ainda.
 
-**Chafer, ainda não confirmado.**
+**monstro da IA 100, ainda não confirmado.**
 1. Limite de lançamentos por alvo (campo do feitiço): nosso dado não traz; sem ele a regra "outro inimigo ao redor" não
    tem como rodar. Pendente.
 2. Regra de inimigo ao redor e regra de célula ao redor (versão GA): pendentes; ver §43.
@@ -1204,11 +1204,11 @@ Diferença deliberada: o jogo tira o morto da casa; nós guardamos o lutador com
 como ocupada com vida acima de zero. Igual ao que `nearest_foe` já faz.
 
 Pendências desta seção:
-1. Regra de inimigo ao redor (chamada dentro da função que confere cada passo do caminho em luta; §23 diz que o Chafer
+1. Regra de inimigo ao redor (chamada dentro da função que confere cada passo do caminho em luta; §23 diz que o monstro da IA 100
    também usa): não confirmada. Enquanto não for, nada é portado dela. A nota "primeiro inimigo vivo ao redor, por id"
    não corresponde a nenhuma função Rust que encontramos (`nearest_foe` ordena por distância); a nota fica como está
    até a regra ser confirmada.
-2. Nenhum caller da regra de célula ao redor existe ainda (a regra de andar em volta do Chafer, §21/§25), então ela entra
+2. Nenhum caller da regra de célula ao redor existe ainda (a regra de andar em volta do monstro da IA 100, §21/§25), então ela entra
    com `#[allow(dead_code)]` e testes de luta.
 
 ## 44. Aliado mais próximo, com regra de invocação (rodada 6, volta 2)
@@ -1221,7 +1221,7 @@ Regra confirmada nesta volta:
 
 Diferença para a regra de §13 (nosso `nearest_friend_no_summon`): aquela sempre exclui invocação; esta só exclui
 invocação quando quem pede não é invocação. Por isso o nosso `nearest_friend_no_summon` fica como está (é o certo para o
-Lapino) e a regra nova entra em outra função.
+monstro da IA 102) e a regra nova entra em outra função.
 
 Nosso: `Fight::nearest_friend` em `fight/`, com `summoner.is_some()` como "é invocação", `life > 0` como "não
 está morto", `team` como time. Não há lutador oculto no nosso jogo, então essa condição não entra. Empate: o jogo usa a
@@ -1230,9 +1230,9 @@ mantém o primeiro do vetor, e a nota fica pendente (abaixo).
 
 Pendências:
 1. A ordem da lista de lutadores do jogo contra a do nosso vetor `fighters`: só afeta empate. Não confirmado.
-2. Nenhum caller ainda: o Chafer (IA 100) entra depois, com `#[allow(dead_code)]`.
+2. Nenhum caller ainda: o monstro da IA 100 (IA 100) entra depois, com `#[allow(dead_code)]`.
 
-## 45. Chafer (IA 100): regra completa, sem código (rodada 6, volta 3)
+## 45. monstro da IA 100 (IA 100): regra completa, sem código (rodada 6, volta 3)
 
 Regra confirmada nesta volta. O código não entra nesta volta porque os pedaços que ele chama não existem no nosso lado.
 A ordem da lógica, no jogo:
@@ -1247,7 +1247,7 @@ A ordem da lógica, no jogo:
   - `0`: guarda a casa. Se a regra de inimigo ao redor acha inimigo, anda em volta, tempo 1500. Senão, se a regra de
     andar ao lado anda, tempo 1500. Senão, se não saiu da casa, tempo 0 e, se `friend` existe e a distância entre a casa
     e o aliado passa de 1, o alvo vira `enemy`, `count = 4` e `flag = -1`.
-  - `1`, `2`, `3`: o melhor feitiço para o alvo (versão dopeul) com a lista das magias do mob. Se a magia existe e o
+  - `1`, `2`, `3`: o melhor feitiço para o alvo (versão IA 110 a 121) com a lista das magias do mob. Se a magia existe e o
     lançamento dá certo: se o limite por alvo é 1, lista os inimigos ao redor (versão sem invocações), tira o alvo da
     lista se estiver nela, e sorteia um dos restantes como alvo (uniforme); se a lista está vazia, o alvo vira `friend`
     quando era `enemy`, senão `enemy`. Depois `count = 4`, `flag = -1`. Se o limite por alvo não é 1: `count = 4`,
@@ -1267,7 +1267,7 @@ Bloqueios (cada um sem código hoje):
   invocações).
 - Regra de andar em volta: depende da de inimigo ao redor e da de célula ao redor (esta já portada em §43).
 - Andar para longe: não portado (o helper de §14 existe, sem chamador).
-- Melhor feitiço para o alvo (versão dopeul, §39): não portado.
+- Melhor feitiço para o alvo (versão IA 110 a 121, §39): não portado.
 - Buff de si: confirmado só em parte.
 - Limite de lançamentos por alvo: nosso `per_target` (`spells.rs`, campo lido de `feiticos-alvos.txt`) é o candidato. Não
   confirmado que é o mesmo número do jogo; o `fight/` já o usa como limite por alvo. Fica pendente confirmar o
@@ -1289,7 +1289,7 @@ Confirmadas nesta volta. Não há mudança em Rust.
 valem 500 vezes o jet médio; 101 vale 1000 vezes o jet máximo; 168 vale 1500 vezes o jet máximo; 950 vale 2500 fixo;
 qualquer outro id vale o jet médio. Essa tabela é outra, diferente da de §38 (a tabela de efeitos em `fight/`, `effect_influence`). Não confundir as duas.
 
-**Melhor feitiço para o alvo (versão dopeul), feitiço de dano.**
+**Melhor feitiço para o alvo (versão IA 110 a 121), feitiço de dano.**
 - Só considera feitiços do tipo 0 (dano). Sem a luta, devolve nulo.
 - Um feitiço entra se a checagem completa de lançamento aceita e a influência não é zero.
 - O primeiro escolhido é o de maior influência. Depois, para cada um dos outros, o código tenta somar um segundo e um
@@ -1666,7 +1666,7 @@ diferente de zero. O laço externo e os dois internos são copiados como no jogo
   dele: a checagem de alcance e de linha usa a casa do alvo, como o jogo faz com a célula do alvo. Para o ramo de buff, o
   jogo também confere a casa do alvo com `-1`; a conjuração em si sai da casa do monstro. Igual no alcance; a diferença
   fica só no que o `may_cast_at` vê como conjuração.
-- Nenhum chamador de produção ainda: o primeiro é o Chafer (§45), que está bloqueado pela regra de inimigo ao redor (§51).
+- Nenhum chamador de produção ainda: o primeiro é o monstro da IA 100 (§45), que está bloqueado pela regra de inimigo ao redor (§51).
   Por isso as duas funções novas têm `#[allow(dead_code)]` com o motivo, e `get_influence` também, porque só é alcançada
   por o melhor feitiço para o alvo.
 
@@ -1674,9 +1674,9 @@ diferente de zero. O laço externo e os dois internos são copiados como no jogo
 maior influência, a escolha de uma influência negativa quando é a única, e a magia sem PA que é pulada;
 `best_spell_for_target` com um feitiço só, com a soma de dois, e a regra de retorno do laço externo (§50, ponto 1).
 
-## 65. Buff do Lapino pela regra do jogo: escolha sem filtros nossos (rodada i, volta 1)
+## 65. Buff do monstro da IA 102 pela regra do jogo: escolha sem filtros nossos (rodada i, volta 1)
 
-**Regras relidas nesta volta:** o Lapino inteiro, a regra do melhor buff, a regra de lançamento do monstro e o trecho
+**Regras relidas nesta volta:** o monstro da IA 102 inteiro, a regra do melhor buff, a regra de lançamento do monstro e o trecho
 final da checagem de lançamento (PA, cooldown, limite por turno e por alvo). O nome da função que contém esse trecho não
 foi confirmado, então não é a regra de lançar inteira.
 
@@ -1689,16 +1689,16 @@ foi confirmado, então não é a regra de lançar inteira.
 - Se passa: anda até poder lançar (§17). Se andou, `count = 4`, `flag = -1`. Se não andou, lança no aliado e, com resultado
   0, espera. Em qualquer caso a fase soma 1 depois do passo.
 
-**Nosso, antes desta volta.** `lapino_buff` filtrava antes de escolher: PA do buff, aliado que já carrega o feitiço e
-alcance (`monster_may_launch`). Assim o Lapino trocava para um buff mais fraco quando o melhor não cabia, e deixava de
+**Nosso, antes desta volta.** `ia102_buff` filtrava antes de escolher: PA do buff, aliado que já carrega o feitiço e
+alcance (`monster_may_launch`). Assim o monstro da IA 102 trocava para um buff mais fraco quando o melhor não cabia, e deixava de
 buffar um aliado que já tinha o melhor buff. Nenhum desses filtros existe no jogo no ponto da escolha.
 
 **O que muda nesta volta.**
-- `lapino_buff` passa a escolher pela regra do melhor buff: entre os feitiços de tipo 1 do monstro, o de maior influência,
+- `ia102_buff` passa a escolher pela regra do melhor buff: entre os feitiços de tipo 1 do monstro, o de maior influência,
   sem PA, sem buff já no aliado e sem alcance. Só a influência (com o mesmo time ou não) decide.
 - O passo continua pelas checagens de lançamento que já existem (`move_to_cast` e `reaches_from`, que pedem PA e
   alcance). Quando o melhor buff não cabe, o passo termina sem lançar nada e sem trocar de buff. Isso é a regra do jogo acima.
-- O "aliado já carrega o buff" sai da escolha. O jogo não o confere no Lapino nem na escolha do melhor buff.
+- O "aliado já carrega o buff" sai da escolha. O jogo não o confere no monstro da IA 102 nem na escolha do melhor buff.
 
 **Conferido de novo.** A mesma máquina de estados e a mesma checagem de lançamento antes de andar; o início em -1500000 e
 a falta de filtros são iguais. Nada difere do que foi portado aqui.
@@ -1708,21 +1708,21 @@ a falta de filtros são iguais. Nada difere do que foi portado aqui.
    alcance. O jogo também confere cooldown e limite de lançamentos por turno e por alvo. Esses limites ficam fora até a
    confirmação.
 2. A checagem de lançamento da luta (o que ela confere antes de lançar, inclusive se um buff repetido é recusado pelo
-   próprio lançamento) não está confirmada. Se o jogo recusar o buff repetido ali, o Lapino não repete o buff por isso; se
+   próprio lançamento) não está confirmada. Se o jogo recusar o buff repetido ali, o monstro da IA 102 não repete o buff por isso; se
    não recusar, ele repete o buff a cada turno. Nesta volta o nosso segue sem o filtro e não fica sabido qual dos dois acontece.
 3. Alcance sem linha de visão (marca "range without line of sight", §40, antiga 2700): o jogo confere a visão no lançamento
    de monstro, e o nosso `reach_ok` não confere. Não mudou nesta volta, porque depende da checagem de lançamento da luta
    (pendência 2).
 
 **Testes.**
-- `the_lapino_buffs_its_ally_with_the_best_influence_not_the_first_buff` (§38): segue verde, com a mesma escolha.
-- Novo: o melhor buff sem PA não é trocado por um mais fraco que cabe; o Lapino não lança nada nesse passo.
+- `the_ia102_buffs_its_ally_with_the_best_influence_not_the_first_buff` (§38): segue verde, com a mesma escolha.
+- Novo: o melhor buff sem PA não é trocado por um mais fraco que cabe; o monstro da IA 102 não lança nada nesse passo.
 - Novo: o aliado que já carrega o melhor buff ainda recebe a escolha (a regra do jogo); o teste de luta
-  `a_lapino_buffs_its_hurt_ally...` segue verde.
+  `a_ia102_buffs_its_hurt_ally...` segue verde.
 
 ## 51. Inimigo ao redor: regra não confirmada, sem código (volta 2)
 
-A regra aparece na leitura do Chafer: a regra de inimigo ao redor de uma casa, com a flag de invocações. A chamada é de
+A regra aparece na leitura do monstro da IA 100: a regra de inimigo ao redor de uma casa, com a flag de invocações. A chamada é de
 caminhos, então o lugar esperado é o arquivo de caminhos. Lugares procurados:
 - Arquivo de caminhos: nenhuma declaração com esse nome nas janelas lidas nas rodadas 6 e 7 (quase todo o arquivo, §43 e a
   nota da rodada 6, volta 4). Nesta volta foram lidas as lacunas que a nota registrava. Nenhuma tem a função. Ficam sem
@@ -1732,7 +1732,7 @@ caminhos, então o lugar esperado é o arquivo de caminhos. Lugares procurados:
 - Arquivo de luta: não varrido para este nome.
 
 **Parada deste item (regra da fila, item 2).** Sem o nome no arquivo de caminhos, não há porte. Ficam bloqueados por ele: a
-regra de andar em volta (§21), a fase 0 do Chafer, e a regra "outro inimigo ao redor" das fases 1-3 (com a flag de
+regra de andar em volta (§21), a fase 0 do monstro da IA 100, e a regra "outro inimigo ao redor" das fases 1-3 (com a flag de
 invocações desligada). Pendência: achar a declaração em outro lugar (ou confirmar que ela não existe) antes de portar qualquer coisa.
 
 ## 52. Armadilhas e glifos: pendências para o porte (volta 3, sem código)
@@ -1754,22 +1754,22 @@ porque faltam estes pontos, e nenhum é possível fechar com o que temos:
 Não há código de armadilha nesta rodada. Os pacotes `999` (`GDZ+`, `GDZ-`, `GDC`) e `307` ficam para a volta em que os
 pontos 1 a 4 forem fechados.
 
-## 53. Chafer (IA 100): estado nesta etapa (sem código novo)
+## 53. monstro da IA 100 (IA 100): estado nesta etapa (sem código novo)
 
 - Portado nesta rodada: a regra de buff de si (fase -1) e a do melhor feitiço para o alvo (fases 1 a 3), em §50, com
   `#[allow(dead_code)]` porque ainda não há chamador de produção.
 - Bloqueado: fase 0 e fases 1 a 3 pela regra de inimigo ao redor (§51); andar para longe (não portado); limite de
   lançamentos por alvo (campo do feitiço: o jogo o usa para escolher o alvo da lista, §45, e o nosso `per_target` é só
   candidato, não confirmado); e a checagem completa de lançamento sem estados e sem krakens (§47).
-- Sem o Chafer, a regra de buff de si e a do melhor feitiço para o alvo continuam sem chamador; a fase -1 e as fases 1 a 3
-  só entram quando a fase 0 e o alvo do Chafer existirem.
+- Sem o monstro da IA 100, a regra de buff de si e a do melhor feitiço para o alvo continuam sem chamador; a fase -1 e as fases 1 a 3
+  só entram quando a fase 0 e o alvo do monstro da IA 100 existirem.
 
 ## 54. Fechamento da etapa (volta 4, parada)
 
 Voltas desta rodada: volta 1 (§50, código e testes, em main); volta 2 (§51, regra não confirmada, sem código); volta 3
 (§52, pendências de armadilha, sem código). A fila foi feita até o ponto em que cada item tem bloqueio fechado e registrado.
 Parada por bloqueio, não por tempo: a próxima volta de código depende da regra de inimigo ao redor (§51) ou dos pontos de
-§52 que estão em aberto. Os dois itens da fila que dependiam deles (Chafer e armadilhas) não têm porte possível hoje.
+§52 que estão em aberto. Os dois itens da fila que dependiam deles (monstro da IA 100 e armadilhas) não têm porte possível hoje.
 
 ## 66. Direção entre duas casas e borda: regra do jogo (rodada i, volta 2)
 
@@ -1871,7 +1871,7 @@ A função é só de leitura, sem sorteio.
 
 ## 76. Regra de andar em volta portada (volta 1)
 
-Regra conferida nesta volta. Chamador: fase 0 do Chafer (§77).
+Regra conferida nesta volta. Chamador: fase 0 do monstro da IA 100 (§77).
 
 **Ordem do jogo.**
 1. Sem luta, sem `F`, sem `T`, sem mapa ou sem casa: não faz nada. PM de `F` zero ou menos: não faz nada.
@@ -1887,7 +1887,7 @@ Regra conferida nesta volta. Chamador: fase 0 do Chafer (§77).
 - A regra de ao lado do jogo só olha os deslocamentos de ±(w-1) e ±w, ou seja, as quatro direções diagonais de tela. Nosso:
   `is_next_to` olha os vizinhos `1, 3, 5, 7` do `Grid`. Mesmo conjunto.
 - O tempo devolvido (`passos * 500`) não entra no porte: a IA nossa não tem atraso entre passos, como a IA 102 (§18). O
-  Chafer ignora o valor de qualquer modo (sempre põe 1500 depois da chamada). Nosso devolve só se andou.
+  monstro da IA 100 ignora o valor de qualquer modo (sempre põe 1500 depois da chamada). Nosso devolve só se andou.
 - O caminho A* do jogo trata lutadores vivos como obstáculos nos passos, exceto a casa de destino. Nosso `find_path` com
   `occupied` = todos os vivos, menos quem anda, dá o mesmo caminho. Pendência: o jogo troca a casa de destino quando ela
   não tem casa livre em volta (casas livres ao redor vazias), e esse desvio não foi portado. Fica pendente: não medimos com
@@ -1962,13 +1962,13 @@ negativo, 300 passos). Não replicamos isso sem inventar, por isso o feitiço 67
 Feito: §70 (regra do teletransporte sem mínimo; casa e condição de caminho portadas da conferência; código e testes).
 §71 conferido: a direção entre duas casas é a `straight_direction`, sem código novo. Pendências da §73.
 
-## 77. Chafer (IA 100) portado (volta 2)
+## 77. monstro da IA 100 (IA 100) portado (volta 2)
 
 Regra conferida nesta volta. A ordem é a da §45. Este texto anota só o que mudou e o que a conferência mostrou diferente.
 
-**Estado por turno (diferença da §45, que não dizia).** A seleção de IA cria a IA do Chafer com contagem 4 a cada turno da
+**Estado por turno (diferença da §45, que não dizia).** A seleção de IA cria a IA do monstro da IA 100 com contagem 4 a cada turno da
 criatura. Então `flag`, alvo e contagem começam do zero em todo turno: `flag` 0 (ou -1 no modelo 1108), alvo nulo, contagem 4.
-Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o estado é local ao turno.
+Não há estado guardado entre turnos, diferente do monstro da IA 102 (§18). No porte, o estado é local ao turno.
 
 **Ordem do porte (cada passo do jogo, uma vez):**
 1. `friend` = aliado mais próximo (regra da §44, `nearest_friend`); `enemy` = inimigo mais próximo com invocações (`nearest_foe`).
@@ -1998,13 +1998,13 @@ Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o e
 3. A distância da fase 0 é a distância entre duas casas pela regra do jogo, não a de Manhattan (§44). Conferido: anda pelas
    direções 2, 4, 6 e 8 (no sentido das diagonais, em código: `b`, `d`, `f`, `h`) e conta os passos até chegar à outra casa;
    devolve **0** quando a outra casa não está numa dessas diagonais. Então a troca para `enemy` só acontece quando o `friend`
-   está numa diagonal da casa do Chafer, a mais de um passo. Nosso: `diagonal_steps`, com os mesmos vizinhos de
+   está numa diagonal da casa do monstro da IA 100, a mais de um passo. Nosso: `diagonal_steps`, com os mesmos vizinhos de
    `Grid::neighbor` (1, 3, 5, 7).
 4. Troca de alvo quando a lista está vazia: o jogo faz `target == friend ? enemy : friend`. §45 dizia "senão enemy", que dá o
    mesmo resultado para alvo igual a `friend` ou a `enemy`. Diferença só quando o alvo é um sorteado da lista (nem `friend`
    nem `enemy`): o jogo dá `friend`; §45 dava `enemy`. Porte: copia a expressão do jogo.
 5. Caso `-1`: o jogo usa a checagem de lançar da luta (não a de feitiço). A nossa é `may_cast_at` (alcance, linha, PA, espera,
-   limites), a mesma que a IA 1 e o Lapino usam. Para a própria casa a diferença é só a checagem de PA, que `may_cast_at` já faz.
+   limites), a mesma que a IA 1 e o monstro da IA 102 usam. Para a própria casa a diferença é só a checagem de PA, que `may_cast_at` já faz.
 6. Andar em volta na fase 0: o retorno não é usado no fluxo; o tempo é 1500 mesmo se não andou. Nosso: o retorno não muda o fluxo.
 7. `flag++` fica dentro do ramo com alvo; o teste de PA e PM fica fora (e vale para o ramo sem alvo também).
 8. A busca de lutadores em linha, a de lançamento e a de feitiço seguem o mesmo caminho de §45 (a função de feitiço só acha a
@@ -2013,18 +2013,18 @@ Não há estado guardado entre turnos, diferente do Lapino (§18). No porte, o e
    Sem porte.
 
 **Não portado nesta volta (pendências):**
-- Modelo 1108 (`Chaferfu lanceiro`): o jogo começa com `flag = -1`. Nosso `Fighter` não guarda o modelo da criatura; a IA
+- Modelo 1108 (`Ia100fu lanceiro`): o jogo começa com `flag = -1`. Nosso `Fighter` não guarda o modelo da criatura; a IA
   chega só pelo número. Pendente: guardar o modelo no lutador (fora da área desta volta: ator e invocação).
 - Sorteio "uniforme" da escolha entre os inimigos da lista: nosso usa `roll(seed, k) % n`, um índice com viés mínimo em
   listas pequenas. O jogo usa o sorteio aleatório dele. Não é o mesmo número, mas a mesma distribuição de escolha; fica anotado.
 - Limite por alvo (ver §78).
 
-**Testes desta volta.** Quatro de luta: o Chafer ao lado do alvo lança sem andar e encerra com o PA gasto (fase 0 que não
-anda, depois fase 1 que lança); o Chafer a três casas anda dois passos com o PM e então lança; com limite de um lançamento
+**Testes desta volta.** Quatro de luta: o monstro da IA 100 ao lado do alvo lança sem andar e encerra com o PA gasto (fase 0 que não
+anda, depois fase 1 que lança); o monstro da IA 100 a três casas anda dois passos com o PM e então lança; com limite de um lançamento
 por alvo ele passa para o outro inimigo ao redor (os dois são atingidos); sem o limite, o segundo lançamento volta para o
 inimigo mais perto (o outro não é atingido). Um teste de `diagonal_steps` (alinhado, fora das diagonais, mesma casa). O
 caminho da fase 0 com quatro inimigos e o sorteio 1 em 3 do aliado não têm teste de luta: o sorteio é coberto só pelo
-código. Ajuste do porte à fixture: a tabela do Chafer leva dado de jet (`1d1+0`), senão a influência seria 0 e a fase 1 não
+código. Ajuste do porte à fixture: a tabela do monstro da IA 100 leva dado de jet (`1d1+0`), senão a influência seria 0 e a fase 1 não
 escolheria magia (a fixture antiga, sem dado, é de outros testes e não muda).
 
 ## 78. Limite de lançamentos por alvo (volta 2)
@@ -2035,9 +2035,9 @@ escolheria magia (a fixture antiga, sem dado, é de outros testes e não muda).
   espera). Zero quer dizer sem limite, igual ao jogo.
 - Mapeamento confirmado pelo significado. **A posição da coluna no arquivo cru não foi conferida**: o arquivo de dados gerado
   não está no repositório, então a posição fica como suposição.
-- Uso do Chafer: só a comparação com 1 (§77, ponto 4 do passo 4). Os outros limites já são usados pelo `monster_may_launch`.
+- Uso do monstro da IA 100: só a comparação com 1 (§77, ponto 4 do passo 4). Os outros limites já são usados pelo `monster_may_launch`.
 
-## 79. Tonneau (IA 107): regra conhecida, sem código; pendências (volta 3)
+## 79. monstro da IA 107 (IA 107): regra conhecida, sem código; pendências (volta 3)
 
 Não foi portado: o que ele precisa não existe no nosso lado, e a regra manda deixar de fora o que não tem dado.
 
@@ -2055,17 +2055,17 @@ contagem cai a cada passo (quatro).
 4. Regra de reta do barril e a direção entre duas casas (modo de combate): não conferidas nesta volta; nossa linha de vista
    existe em `retro-game/src/sight.rs`, mas a regra de linha reta do barril não foi conferida.
 
-**Porte futuro, quando 1 a 3 existirem:** a mesma forma do Chafer (§77): contagem 4 por turno, estado por turno.
+**Porte futuro, quando 1 a 3 existirem:** a mesma forma do monstro da IA 100 (§77): contagem 4 por turno, estado por turno.
 
 ## 80. Fechamento da rodada (25/11/2026)
 
 - Volta 1 (§75, §76): regra de inimigo ao redor portada; andar em volta portado.
-- Volta 2 (§77, §78): Chafer portado, com a regra de buff de si, a do melhor feitiço para o alvo e a influência ligadas, sem
+- Volta 2 (§77, §78): monstro da IA 100 portado, com a regra de buff de si, a do melhor feitiço para o alvo e a influência ligadas, sem
   código morto.
-- Volta 3 (§79): Tonneau pendente, sem código.
+- Volta 3 (§79): monstro da IA 107 pendente, sem código.
 
 Pendências abertas ligadas a esta rodada (todas com a sua seção):
-- Modelo 1108 (flag -1 no começo do Chafer): o lutador não guarda o modelo (§77).
+- Modelo 1108 (flag -1 no começo do monstro da IA 100): o lutador não guarda o modelo (§77).
 - Estados e krakens na checagem completa de lançamento (§47), e estado de alma (§79).
 - Efeito "segurar" e feitiços 1674 e 1675 (§79).
 - Posição da coluna do limite por alvo no arquivo cru, não conferida (§78).
@@ -2173,7 +2173,7 @@ já foram tratadas nas seções 77 a 84; cada uma diz onde.
   lutadores para o buff de inimigo da fase 6 (§31, pendências 1 e 2).
 - Armadilha (tipo 5) e casa sorteada: escolha nossa por ora (§37).
 - `friend` do `AttackFighterMind` (§32) e `friend` e alvo guardado só no turno (confirmar a seleção de IA, §55 e §58).
-- Lapino (§18): `count` 4 e `stop` por turno ainda não conferidos (ver §24).
+- monstro da IA 102 (§18): `count` 4 e `stop` por turno ainda não conferidos (ver §24).
 - Colheita (tratamento do GA500, ação de coleta): não achado no jogo; pendente.
 - Repetição de feitiço de custo 0 não feita; tope de 64 passos (§29, §30).
 - Ordem dos times para empates (§27, pendência 3; §56).
@@ -2189,7 +2189,7 @@ o item vai para as pendências. Conferido nesta revisão:
 |---|---|---|
 | Invocação morre com quem a invocou | regra do jogo confirmada pelo autor: as invocações morrem com o invocador; o invocador não morre com elas | igual; marca de "nosso" retirada |
 | Limite de invocações | personagem: efeito 182 com base 1 (valores de base das estatísticas); monstro: o 182 do grau, quarto número das estatísticas do grau | personagem 1 mais buffs de 182; monstro pelo 182 da ficha de luta (`i4`, lido de `monstros-fichas.txt` com os campos opcionais da volta 1 de 25/11 tarde), e sem ele 0 (não invoca) |
-| Ações por turno | seleção de IA: IA 1 com 4, IA 2 e IA 3 com 7, Chafer 4, Lapino 4, Tonneau 4, chefes conforme o número | Lapino 4 confirmado; IA 1 com 4 passos; IA 2 e IA 3 com 7 passos e o laço de seis fases (§32 e §33) |
+| Ações por turno | seleção de IA: IA 1 com 4, IA 2 e IA 3 com 7, monstro da IA 100 4, monstro da IA 102 4, monstro da IA 107 4, chefes conforme o número | monstro da IA 102 4 confirmado; IA 1 com 4 passos; IA 2 e IA 3 com 7 passos e o laço de seis fases (§32 e §33) |
 | Monstro sem IA portada | a seleção dá "sem IA" aos números que não conhece; sem IA, o turno acaba | o monstro não faz nada no turno (o comportamento de reserva saiu) |
 | Golpe sem feitiço | não existe: monstro só fere com feitiço | o golpe fixo de 5 saiu |
 | Inimigo mais próximo | inimigo mais próximo com invocações na IA 1: percorre os lutadores da luta e só troca quando acha um estritamente mais perto, então no empate vale o primeiro da lista | igual, pela ordem da nossa lista de lutadores (a ordem dos times no jogo não foi conferida) |
@@ -2278,7 +2278,7 @@ influência; não há o que confirmar fora do código de referência. Vale a con
   jet valer a média). Quando o pacote trouxer o jet de toda cura, o ramo sem jet sai.
 - O desempate do melhor feitiço de cura (§15) e a ordem do conjunto do jogo continuam como estão.
 
-## R10 — Entrada na luta, Lapino, oculto, `friend` e ordem de iteração (rodada ours2, volta única)
+## R10 — Entrada na luta, monstro da IA 102, oculto, `friend` e ordem de iteração (rodada ours2, volta única)
 
 Esta seção fecha os cinco itens de `fight/` que ainda estavam marcados como escolhas nossas (§40). Para cada um: o que o
 jogo faz, o que era nosso, como fica, o que a pesquisa na comunidade trouxe e o que ficou pendente. Pesquisa: os artigos de
@@ -2296,13 +2296,13 @@ estados e de combate da comunidade não descrevem nenhum desses pontos em detalh
   estado de morto no personagem, então a recusa por morto não existe. Se o jogo aceita entrada de outro mapa, nosso guarda
   está errado; não confirmado.
 
-**2. Lapino: filtros do buff e alcance sem linha de visão.**
+**2. monstro da IA 102: filtros do buff e alcance sem linha de visão.**
 - *Filtros do buff.* O jogo não filtra a escolha do buff por PA, por aliado que já tem o buff nem por alcance; a checagem de
   lançar vem depois, no lançamento. Isso já era assim (§65). Nada muda.
 - *Alcance e visão.* No lançamento do buff e da cura, o jogo confere o alcance mínimo e máximo e a linha de visão quando o
   nível a exige (a mesma checagem de lançamento da §43). Nossa checagem de alcance já usa o sinal de visão do nível. Os
   comentários que diziam "sem linha de visão" estavam errados; o comportamento já batia com o jogo.
-- *Como fica.* Sem mudança de regra. Um teste novo fixa o caso: um buff que exige visão, com um lutador entre o Lapino e o
+- *Como fica.* Sem mudança de regra. Um teste novo fixa o caso: um buff que exige visão, com um lutador entre o monstro da IA 102 e o
   aliado, não é lançado sem PM para andar; sem o lutador no meio, é lançado.
 
 **3. Estado oculto como filtro de alvo da IA.**
@@ -2311,7 +2311,7 @@ estados e de combate da comunidade não descrevem nenhum desses pontos em detalh
   buff no próprio lançador por três turnos.
 - *Onde o jogo exclui os ocultos.* Candidatos de buff da IA 1 (aliados vivos) e de ataque da IA 1 (aliados e inimigos
   vivos); inimigo mais próximo; aliado mais próximo (exceto invocação); inimigo de menor PDV (§56). Não exclui o aliado mais
-  próximo do Lapino: a busca dele não olha o oculto.
+  próximo do monstro da IA 102: a busca dele não olha o oculto.
 - *O que era nosso.* Nenhum filtro; o comentário dizia que nossa luta não tinha ocultos.
 - *Como fica.* Os filtros entram, com o oculto lido como o buff 150 do lutador. O efeito 150 ainda não é aplicado pelo motor
   de feitiços; por isso, na luta de hoje, os filtros não mudam nada. Os testes põem o buff à mão.
@@ -2339,14 +2339,14 @@ estados e de combate da comunidade não descrevem nenhum desses pontos em detalh
 
 **Testes desta volta.**
 - Entrada: com a luta começada e o lutador de outro mapa, o motivo é `Started`, não `OtherMap` (falha no código antigo).
-- Lapino com buff que exige visão: caso com visão livre e caso com lutador no meio (passam nos dois códigos: fixam o
+- monstro da IA 102 com buff que exige visão: caso com visão livre e caso com lutador no meio (passam nos dois códigos: fixam o
   comportamento já batido).
 - Oculto: um aliado com o buff 150 sai da busca de aliado mais próximo, do inimigo mais próximo, do inimigo de menor PDV e
-  da lista de candidatos da IA 1 (falham no código antigo). O aliado oculto continua na busca do Lapino (teste que passa nos
+  da lista de candidatos da IA 1 (falham no código antigo). O aliado oculto continua na busca do monstro da IA 102 (teste que passa nos
   dois códigos).
-- Ordem dos feitiços: o Lapino com dois buffs de mesma influência, `42` antes de `40` na lista do monstro, escolhe `40`
+- Ordem dos feitiços: o monstro da IA 102 com dois buffs de mesma influência, `42` antes de `40` na lista do monstro, escolhe `40`
   (falha no código antigo, que escolhe `42`).
-- Ordem dos lutadores: três monstros, `-2000` (Lapino), `-2001` e `-2002` à mesma distância; o Lapino escolhe `-2001` (falha
+- Ordem dos lutadores: três monstros, `-2000` (monstro da IA 102), `-2001` e `-2002` à mesma distância; o monstro da IA 102 escolhe `-2001` (falha
   no antigo, que escolhe `-2002` pelo menor id). Com a lista trocada, a busca de aliado mais próximo também escolhe `-2001`.
 
 **Pendente desta seção.**
@@ -2386,7 +2386,7 @@ também para o monstro; e os desafios depois de uma taclagem (spec 47 §23.5).
 **Testes desta volta.** Em `crates/game-server/src/fight/`:
 
 - um monstro ao lado do personagem, com chance que sempre tacla: não anda, sai `GA;104`, `GA;129` e `GA;102`, e o PM
-  dele fica zero; no turno do Lapino (que tenta andar em todos os passos) há um só sorteio e um só pacote `GA;104`;
+  dele fica zero; no turno do monstro da IA 102 (que tenta andar em todos os passos) há um só sorteio e um só pacote `GA;104`;
 - com chance que nunca tacla, o monstro anda e nenhum pacote de taclagem sai;
 - com sorteio semeado, a taclagem do monstro acontece exatamente quando o sorteio passa da chance (mesma conta do §16);
 - duas checagens no mesmo número de ação não repetem o sorteio;
@@ -2400,7 +2400,7 @@ também para o monstro; e os desafios depois de uma taclagem (spec 47 §23.5).
 3. A taclagem do monstro invisível: a comunidade diz que o invisível não tacla; o código não tem essa exceção. Não
    portado (efeito 150 é de outra volta).
 
-## 86. Tonneau (IA 107) e o auxiliar do chefe (IA 23) portados (rodada l, volta 1)
+## 86. monstro da IA 107 (IA 107) e o auxiliar do chefe (IA 23) portados (rodada l, volta 1)
 
 **Fila de modelos.** Dos 25 modelos de IA do jogo, estão portados 1, 2, 3, 100, 102 e o do clone. Contagem de monstros por
 modelo nos dados do jogo (o que ainda falta, do mais usado ao menos): 11 (6 monstros), 18, 20 e 112, 114 (4, 4, 2, 2), 107 e 23
@@ -2411,7 +2411,7 @@ linhas e do mesmo tamanho.
 os feitiços 1674 e 1675 vêm da tabela de feitiços em tempo de execução, como qualquer outro (o teste usa uma tabela sintética).
 O bloqueio 4 também: a regra de linha reta é a da §71 (`sight::straight_direction`).
 
-**Regra do jogo, Tonneau (contagem 4 por turno, uma IA nova a cada turno, então a lista do barril recomeça vazia).** Cada
+**Regra do jogo, monstro da IA 107 (contagem 4 por turno, uma IA nova a cada turno, então a lista do barril recomeça vazia).** Cada
 passo:
 1. Se o barril está carregado por alguém: lança o 1675 na própria casa (feitiço da lista do monstro; sem ele, nada).
 2. Senão: percorre os lutadores na ordem do jogo e fica com os vivos que são de outro time ou têm o estado 1 (alma), que
@@ -2428,7 +2428,7 @@ passo.
 
 **Nosso.** Sem tempos de espera. Os dois modelos entram em `monster_turn`.
 
-**Testes.** Tonneau: carregado, lança o 1675 em si; sem carga, lança o 1674 no inimigo em linha e não repete no mesmo alvo no
+**Testes.** monstro da IA 107: carregado, lança o 1675 em si; sem carga, lança o 1674 no inimigo em linha e não repete no mesmo alvo no
 turno; não lança no inimigo ao lado, nem fora das retas, nem no aliado sem estado; com o estado 1, lança no aliado.
 IA 23: anda até o amigo; ao lado dele, cura o ferido.
 
@@ -2481,15 +2481,15 @@ falta antes de portar (nada foi inventado; nenhum código novo):
 
 1. **Modelos 18 (4 monstros) e 20 (4):** dependem das glifos do lutador (casa de glifo, tamanho e feitiço de cada uma, e o
    efeito 128 posto na casa de um glifo). Aguardam o porte dos glifos.
-2. **Modelos 110 a 121 (dopeuls, 1 a 2 monstros cada):** máquinas de estados de contagem variável (próxima fase, contagem e
+2. **Modelos 110 a 121 (IA 110 a 121, 1 a 2 monstros cada):** máquinas de estados de contagem variável (próxima fase, contagem e
    espera por fase). Pedem a busca de casa em linha com o alvo (volta em frente) e a regra de mover-se para lançar com a
-   distância mínima; usam também o invocador do lutador, que o dopeul normal não tem: o jogo lê um valor nulo em vários passos
-   (Osamodas fase 0, Xelor fase 1), e o resultado aí não é regra. Pendente: decidir esse caso.
+   distância mínima; usam também o invocador do lutador, que o IA 110 a 121 normal não tem: o jogo lê um valor nulo em vários passos
+   (classe 2 fase 0, classe 5 fase 1), e o resultado aí não é regra. Pendente: decidir esse caso.
 3. **Modelos 10 (1 monstro), 17 (1) e 22 (1):** o 10 está portado (abaixo); o 17 e o 22 ainda pedem peças próprias (o
    salto e o círculo em volta e as invocações longe do 17; a vulnerabilidade, o teletransporte e a invocação do 22).
    Nenhum dos três aparece nas casas de Incarnam nem nas quatro salas da masmorra (10360 a 10363).
 
-   **Regra do jogo, modelo 10 (Kralamour gigante, contagem 4 por turno, uma IA nova a cada turno, fase inicial 0).** Cada
+   **Regra do jogo, modelo 10 (monstro da IA 10 gigante, contagem 4 por turno, uma IA nova a cada turno, fase inicial 0).** Cada
    passo roda a fase do estado e depois soma 1 à fase e tira 1 da contagem; a fase 0 e as acima de 4 não fazem nada. Nunca
    anda e não repete o último lançamento. Fase 1 (precisa de PA): a lista de buff do modelo 1 (alta prioridade, senão
    baixa); se agiu, volta à fase 0 com contagem 5. Fase 2 (precisa de PA): a invocação do modelo 2, mas sem os feitiços
@@ -2508,7 +2508,7 @@ falta antes de portar (nada foi inventado; nenhum código novo):
 
 **Revisão.** Os filtros de oculto das buscas de lutador (inimigo e aliado mais perto, inimigo de menor PDV, candidatos da IA
 1, célula ao redor da §75, lança do Kraken) já entram desde a R10 e a rodada anterior, lidos como o buff de invisibilidade
-(`is_fighter_hidden`). Conferido de novo: o Tonneau (IA 107) não olha o oculto no jogo, e por isso não
+(`is_fighter_hidden`). Conferido de novo: o monstro da IA 107 (IA 107) não olha o oculto no jogo, e por isso não
 filtra aqui. Falta só o ponto em que o jogo **inclui** o oculto de propósito: a lista de ataque da IA 2 e da IA 3.
 
 **Regra do jogo, ataque da IA 2 e IA 3 sobre oculto.**
@@ -2534,17 +2534,17 @@ item novo, `CastAt`, que leva a casa sorteada.
 3. A prioridade baixa (andar até o oculto e lançar) também sorteia a casa; fica de fora (só os inimigos visíveis andam).
 4. O PM usado na soma é o atual do alvo (o jogo lê o campo de PM do lutador; não conferido se é o base).
 
-## 90. Discípulo (IA 18) e Kaskargo (IA 20) portados (rodada m, volta 2)
+## 90. Discípulo (IA 18) e monstro da IA 20 (IA 20) portados (rodada m, volta 2)
 
 Os dois usam o glifo do lutador (`glyphs`, já portado) e o lançamento com resultado (o lançamento "deu certo" ou "não
 deu"). Um lançamento que a checagem recusa, ou de feitiço que o monstro não tem, conta como "não deu".
 
 **Regra do jogo, IA 18 (contagem 4 por turno, uma IA nova a cada turno; as três marcas `par`, `ímpar` e `ok` e a parada
 recomeçam a cada turno).** Cada passo:
-1. Procura o Kimbo: o primeiro lutador do time do monstro cujo monstro é o 1045 (ordem do mapa do time). Se ele tem o estado
+1. Procura o monstro 1045: o primeiro lutador do time do monstro cujo monstro é o 1045 (ordem do mapa do time). Se ele tem o estado
    30, tira o estado dele, liga `par` e põe o estado 30 (1 turno) no discípulo; se tem o 29, o mesmo com `ímpar` e o 29.
    Os dois estados são lidos nesta ordem, e a busca roda de novo a cada passo (o estado já tirado não volta).
-2. Se `ok` e o discípulo tem PM: anda até o Kimbo (sem Kimbo, ou ao lado dele, não anda); se andou, o turno acaba.
+2. Se `ok` e o discípulo tem PM: anda até o monstro 1045 (sem monstro 1045, ou ao lado dele, não anda); se andou, o turno acaba.
 3. Senão, com `par` lança o 1072 na própria casa; com `ímpar` (e sem `par`), o 1073. **O jogo liga `ok` quando o
    lançamento não deu certo** (o resultado do lançamento é zero quando dá certo). Ao ligar `ok`, para cada glifo na casa do
    discípulo, põe nele o buff 128 (valor 1, 1 turno, feitiço 1072) e manda o pacote de ação 78.
@@ -2568,10 +2568,10 @@ recomeçam a cada turno).** Cada passo:
    regra clara. Fica de fora: sem ataque nesse caso.
 2. O pacote de ação 78 do passo 3 da IA 18: o formato (`id,,1`) não é o dos outros pacotes de PM; não portado (o buff entra).
 3. O efeito do buff 128 posto assim não dá PM na hora (só marca); como no jogo.
-4. O `par` e o `ímpar` do jogo ficam em estado da IA e só o estado 29/30 do Kimbo os liga; quem põe os estados no Kimbo não é
+4. O `par` e o `ímpar` do jogo ficam em estado da IA e só o estado 29/30 do monstro 1045 os liga; quem põe os estados no monstro 1045 não é
    desta área.
 
-## 91. Dopeuls (IA 110 a 121) portados (rodada m, volta 3)
+## 91. IA 110 a 121 (IA 110 a 121) portados (rodada m, volta 3)
 
 **A máquina comum.** Os 12 modelos são a mesma máquina de fases, com contagem inicial própria (110 e 115: 5; os outros: 4;
 uma IA nova a cada turno, fase 0, tempo 0). Cada passo, enquanto a IA não parou e a contagem é maior que zero:
@@ -2583,50 +2583,109 @@ Nosso: sem espera (só o tempo igual a zero ou não importa), e uma guarda de 64
 
 **Peças usadas (todas já existentes).** "Alvo" é o inimigo mais perto (invocações incluídas, o mesmo do IA 1). "Lançar em X"
 é o lançamento com resultado (falta de feitiço, de alvo ou recusa pela checagem conta como não deu). "Andar até lançar" é a
-regra da §17; "andar para longe" é a da §14; "andar perto" é a do Chafer. "Invocador" é o lutador que invocou o dopeul.
+regra da §17; "andar para longe" é a da §14; "andar perto" é a do monstro da IA 100. "Invocador" é o lutador que invocou o IA 110 a 121.
 Quando o lançamento deu certo diz-se "ok".
 
 **Regras por modelo** (fase: efeito).
-- Pandawa (110): 0 anda até lançar o 1677 no invocador, se andou próxima(-1,6); senão lança nele (sem invocador, nada). 1: anda até
+- classe 12 (110): 0 anda até lançar o 1677 no invocador, se andou próxima(-1,6); senão lança nele (sem invocador, nada). 1: anda até
   lançar o 1678 no alvo. 2: lança o 1676 em si. 3: lança o 1678 no alvo. 4: lança o 687 no alvo; ok: próxima(3,2); senão anda
   para longe.
-- Feca (111): 0: 4 no invocador (anda: próxima(-1,5)). 1: 16 no invocador. 2: 2 no alvo (anda: próxima(1,3)). 3: 3 no alvo; ok
+- classe 1 (111): 0: 4 no invocador (anda: próxima(-1,5)). 1: 16 no invocador. 2: 2 no alvo (anda: próxima(1,3)). 3: 3 no alvo; ok
   próxima(2,2); senão anda para longe.
-- Sacrieur (112): 0: 437 em si. 1: 434 no alvo; ok próxima(1,3); senão, o passo de ficar em frente não é portado. 2: 432 no
+- classe 11 (112): 0: 437 em si. 1: 434 no alvo; ok próxima(1,3); senão, o passo de ficar em frente não é portado. 2: 432 no
   alvo, ok próxima(1,3). 3: 442 no alvo: andar até lançar (próxima(2,2)), senão lançar (próxima(2,2)), senão anda para longe.
-- Sadida (113): 0: 199 em si. 1: se o 193 ou o 182 passam na checagem de limites (sem alvo), anda perto do alvo. 3: 183 no alvo:
+- classe 10 (113): 0: 199 em si. 1: se o 193 ou o 182 passam na checagem de limites (sem alvo), anda perto do alvo. 3: 183 no alvo:
   andar até lançar ou lançar, próxima(1,2); senão anda para longe. A fase 2 (invocação) não é portada.
-- Osamodas (114): 1: 22 no invocador (andar: próxima(0,4); ok: próxima(1,3)). 2: 29 no invocador (andar: próxima(1,3); ok:
+- classe 2 (114): 1: 22 no invocador (andar: próxima(0,4); ok: próxima(1,3)). 2: 29 no invocador (andar: próxima(1,3); ok:
   próxima(2,2)). 3: 24 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. A fase 0 não é portada.
-- Enutrof (115): o tempo vira 200 a cada passo. 0: 55 no invocador (andar: próxima(-1,5)). 1: 52 em si. 2: 54 em si. 3 e 4: o
+- classe 3 (115): o tempo vira 200 a cada passo. 0: 55 no invocador (andar: próxima(-1,5)). 1: 52 em si. 2: 54 em si. 3 e 4: o
   alvo "de lista" é o inimigo mais perto a 0 a 666 casas fora da lista de já lançados (esvazia a lista e busca de novo se não
   há); se o alvo mais perto passa na checagem de limites e o 51 nele deu certo: próxima(2,2) e entra na lista; senão: andar até
   lançar o 51 no alvo de lista, próxima(2,2); ou lançar nele, próxima(2,2) e entra na lista; senão anda para longe. A lista
   vale pelo turno.
-- Sram (116): 0: 62 em si. 1: anda perto do alvo. 2: se há inimigo numa das quatro vizinhas (oculto incluído), lança o 68 em
+- classe 4 (116): 0: 62 em si. 1: anda perto do alvo. 2: se há inimigo numa das quatro vizinhas (oculto incluído), lança o 68 em
   si e, se ok, próxima(1,3); sem inimigo vizinho, sem PM o tempo vira 500, com PM próxima(0,4). 3: as casas livres em volta do
   alvo (a lista da §89, dois anéis), sem as quatro vizinhas do monstro; sorteia uma (todas com a mesma chance, a lista inteira)
   e lança o 65 nela; ok: próxima(2,2); senão, ou lista vazia: anda para longe. Sem alvo o jogo falha: fica de fora.
-- Xelor (117): 2: andar até lançar o 87 no alvo (próxima(1,3)), senão lançar (ok: tempo). 3: 83 no alvo, igual ao Feca 3
+- classe 5 (117): 2: andar até lançar o 87 no alvo (próxima(1,3)), senão lançar (ok: tempo). 3: 83 no alvo, igual à classe 1 3
   com próxima(2,2). 0 (invocação) não portada; 1 (lê o invocador) só com invocador.
-- Ecaflip (118): 2: 101 em si. 3: 109 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. 0 e 1 só com invocador.
-- Eniripsa (119): 1: 2021 em si. 2: 123 no alvo (andar: próxima(1,3)). 3: 122 no alvo (andar ou lançar: próxima(2,2); senão
+- classe 6 (118): 2: 101 em si. 3: 109 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. 0 e 1 só com invocador.
+- classe 7 (119): 1: 2021 em si. 2: 123 no alvo (andar: próxima(1,3)). 3: 122 no alvo (andar ou lançar: próxima(2,2); senão
   longe). 0 só com invocador.
-- Iop (120): 0: 147 em si. 2: 148 em si. 3: se tem o 150, PA para ele e há alvo: lança nele, ok próxima(2,2); senão, se o alvo
+- classe 8 (120): 0: 147 em si. 2: 148 em si. 3: se tem o 150, PA para ele e há alvo: lança nele, ok próxima(2,2); senão, se o alvo
   não está numa reta diagonal à distância do alcance máximo, anda até lançar (próxima(2,2)); o ramo em reta usa o passo de
   ficar em frente (não portado). Sem nada disso, anda para longe (o tempo vira o resultado). 1 só com invocador.
-- Cra (121): 0: se o 172 passa na checagem de limites sobre a própria casa, anda perto do invocador (sem invocador: não anda),
+- classe 9 (121): 0: se o 172 passa na checagem de limites sobre a própria casa, anda perto do invocador (sem invocador: não anda),
   e se andou próxima(-1,5); senão lança o 172 em si. 2: se tem o 177, PA para ele e há alvo: lança nele (ok: próxima(1,3));
   senão andar até lançar (próxima(1,3)). 3: 173 no alvo: andar ou lançar, próxima(2,2); senão anda para longe. 1 só com
   invocador.
 "Só com invocador": o jogo lê a casa do invocador sem checar; sem invocador falha (valor indefinido), então esses passos ficam
-de fora para o dopeul comum (que não tem invocador). Com invocador: a checagem de limites do feitiço sobre a casa dele e então
+de fora para o IA 110 a 121 comum (que não tem invocador). Com invocador: a checagem de limites do feitiço sobre a casa dele e então
 andar até lançar ou lançar nele, como nas fases acima.
 
 **Pendências.**
-1. Passos que o jogo falha sem invocador: Osamodas 0, Xelor 1, Ecaflip 0 e 1, Eniripsa 0, Iop 1, Cra 1 (indefinido).
-2. Invocação (Sadida 2, Xelor 0): a regra de invocar do jogo é outra que a da IA 2 (escolhe casa entre inimigos); não portada.
-3. O passo de ficar em frente do alvo (Sacrieur 1 e Iop 3 em reta): não portado (precisa da busca de casa em linha).
+1. Passos que o jogo falha sem invocador: classe 2 0, classe 5 1, classe 6 0 e 1, classe 7 0, classe 8 1, classe 9 1 (indefinido).
+2. Invocação (classe 10 2, classe 5 0): a regra de invocar do jogo é outra que a da IA 2 (escolhe casa entre inimigos); não portada.
+3. O passo de ficar em frente do alvo (classe 11 1 e classe 8 3 em reta): não portado (precisa da busca de casa em linha).
 4. O andar até lançar não tem o passo de recuo (distância menor que o alcance mínimo) nem o ajuste de linha (§17).
-5. Sram 3 sem inimigo, e fases sem o feitiço no dopeul: o jogo falha; aqui o passo não faz nada.
-6. Pandawa 4 e outros "anda para longe": a regra simplificada da §14.
+5. classe 4 3 sem inimigo, e fases sem o feitiço no IA 110 a 121: o jogo falha; aqui o passo não faz nada.
+6. classe 12 4 e outros "anda para longe": a regra simplificada da §14.
+
+## 92. monstro da IA 22 (IA 22) portado e levantamento dos modelos do caminho jogável (T191)
+
+**Levantamento (pacote `monstros.txt`, coluna da IA, cruzada com `grupos-mapas.txt` e `grupos-fixos.txt`).** Os monstros dos mapas de
+Incarnam (10240 a 10370, incluindo as salas 10360 a 10364), das salas 2073 a 2083 e dos arredores de Astrub (7300 a 8000) usam só
+as IA 2 (agressiva), 3 (distância) e 0 (em branco; os monstros 999 e 1003 de Incarnam). As três estão portadas. O pacote tem
+30 números de IA nos monstros: 0, 1, 2, 3, 10, 11, 15, 16, 17, 18, 20, 22, 23, 30, 52, 100, 102, 107 e 110 a 121. O jogo só trata
+1, 2, 3, 10, 11, 17, 18, 20, 22, 23, 100, 102, 107 e 110 a 121; os números 15, 16, 30 e 52 (um ou dois monstros cada) caem na IA
+em branco do jogo, que não faz nada e encerra o turno, igual ao porte.
+
+**Regra do jogo, IA 22 (monstro 1071, contagem 4, sem estado).** Cada passo: (1) a vulnerabilidade: se a PA base for menor que 14,
+conta como feita; senão lança o 1039 em si e conta como feita se o lançamento valeu. (2) Feita: lança o 1041 (teletransporte) na
+casa do inimigo mais perto; se lançou, anda para longe; se não lançou, anda até ele, tenta o 1041 de novo e, se lançou, anda para
+longe; depois tenta invocar. (3) Não feita (PA 14 ou mais e o 1039 falhou): lança o melhor buff em si e anda até o inimigo. Sem
+inimigo o 1041 não é lançado. Os graus do pacote têm 8 PA, então com os dados de hoje só vale o ramo (2).
+
+**O que o porte faz.** `ia22_turn` (`crates/game-server/src/fight/ai/monstro da IA 22.rs`), escolhido por `monster_turn` para IA 22,
+com os blocos já existentes (`try_cast_at`, `nearest_foe`, `move_near`, `far_from_foes`, `summon_step`, `get_buff_spell`). A PA
+base é o `max_ap` do lutador. Nossa: sem atrasos de tempo e sem o pacote de ação extra que o jogo manda quando a vulnerabilidade
+falha. Testes em `ai/ia22_tests.rs`: teletransporte e fuga, andar até o inimigo longe e depois o teletransporte, o ramo da
+vulnerabilidade com 14 de PA base, o ramo do buff sem o 1039, e nenhum inimigo vivo.
+
+**Falta.** IA 17 (monstro 1045): portada na volta seguinte (§93).
+
+## 93. Monstro da IA 17 (monstro 1045) portado; todos os modelos do jogo estão portados (T193)
+
+**Levantamento final.** Dos 30 números de IA dos monstros do pacote, o jogo trata 1, 2, 3, 10, 11, 17, 18, 20, 22, 23, 100, 102, 107 e 110 a
+121; com a 17 todos estão portados. Os números 0, 15, 16, 30 e 52 caem na IA em branco (nada a portar). Só o monstro 1045 usa a IA 17.
+
+**Regra do jogo, IA 17 (contagem 6, sem estado).** As listas saem dos feitiços do monstro, na ordem do jogo: invocações (efeito 181); corpo a
+corpo (tipo 0, sem efeito 4 nem 6, alcance máximo menor que 3); longe (tipo 0, alcance máximo maior que 1, sem efeito 4 nem 6, salvo o
+feitiço 805); salto (o último feitiço com efeito 4 ou 6). Cada passo, com `alvo` = o inimigo visível a 0 a 2 casas (a busca do §87, que agora
+também deixa de fora as invocações estáticas na primeira passada):
+1. com PA, tenta invocar, e de novo se não agiu. A busca de casa mais perto do inimigo do jogo só aceita casas de borda, que a função de vizinho do
+   próprio jogo nunca devolve; logo ele só olha a casa em que está: o primeiro feitiço da lista que as regras aceitam ali é lançado ali. Um
+   feitiço de alcance 4 a 4 (o do monstro 1045) nunca é lançado.
+2. com PM e sem alvo, anda em volta do inimigo mais perto (`move_autour`, §76); se andou, o passo conta como feito e o alvo é lido de novo.
+3. com PA e sem alvo, o salto no inimigo mais perto: na casa dele se o feitiço puxa (efeito 6); senão na primeira casa livre e andável ao lado
+   dele na ordem `f`, `d`, `b`, `h` (nenhuma: casa 0).
+4. ainda sem agir, com PA e sem alvo, o ataque longe; com alvo, o ataque corpo a corpo. O ataque lança na zona com mais inimigos (primeiro
+   feitiço da lista com o máximo, `best_target_zone`, §87, casa de 15 a 463); sem zona, o melhor feitiço (`best_spell_for_target`, §50) no
+   primeiro inimigo por vida, o mais fraco primeiro, para o qual há um.
+5. ainda sem agir e com PM, anda em volta do inimigo mais perto. Sem PA e sem PM, o turno acaba.
+
+**Peculiaridade mantida.** O lançamento do jogo devolve 0 quando valeu e outro código quando as regras recusam; salto e ataque devolvem a duração
+do feitiço (300 no banco, nunca zero) nesse segundo caso. Logo um lançamento que valeu NÃO conta como "agiu" e o passo segue, e um que as
+regras recusam conta. O porte mantém isso (`ia17_cast` devolve verdadeiro quando recusa). Nossa: sem atrasos de tempo; "estático" é a lista
+de monstros que o jogo nunca carrega (§43 R12), pois o jogo lê um marcador do lutador que o porte não tem.
+
+**Dados de hoje.** O monstro 1045 tem o feitiço 1071 (buff), 1074 (invocação, alcance 4), 1118 (salto, alcance 1 a 8, efeito 4) e 1115 (corpo a
+corpo). Listas: invocações [1074], corpo a corpo [1115], longe vazia, salto 1118. Na prática: anda em volta, salta para o lado do inimigo, e
+bate corpo a corpo; o buff 1071 e a invocação nunca são lançados pela IA 17.
+
+**Testes** (`ai/ia17_tests.rs`, 9): listas por efeito e alcance; andar em volta do inimigo longe; salto na primeira casa livre ao lado do inimigo
+sem PM; ataque corpo a corpo com alvo a menos de 2 casas e sem salto; ataque longe sem salto; invocação de alcance 4 nunca lançada;
+invocação de alcance 0 lançada na própria casa; busca do inimigo (invocação só quando é tudo que resta); sem inimigo vivo nada acontece.
+
+**Falta.** Nada dos 25 modelos. Seguem os pontos dos §88 a §91 (IA 110 a 121 com invocador nulo, ficar em frente do alvo, recuo por alcance
+mínimo; IA 20 com inimigo longe).

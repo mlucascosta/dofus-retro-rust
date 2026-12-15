@@ -1,17 +1,17 @@
-//! The dopeul AIs (IA 110 to 121, spec 44 §91): twelve phase machines with the same loop.
+//! The ia110_121 AIs (IA 110 to 121, spec 44 §91): twelve phase machines with the same loop.
 
 use super::*;
 
-/// The IA numbers of the dopeuls: Pandawa 110 to Cra 121.
-pub const FIRST_DOPEUL_IA: u8 = 110;
-pub const LAST_DOPEUL_IA: u8 = 121;
-/// The most steps of one dopeul turn: our guard (the game stops only by AP and MP, spec 44 §91).
-const DOPEUL_STEP_CAP: u32 = 64;
-/// The salt of the draw of Sram's trap cell, apart from the others.
-const SRAM_SALT: u64 = 0x5352_414D_0000_0116;
+/// The IA numbers of the ia110_121: class 12 110 to class 9 121.
+pub const FIRST_IA_110: u8 = 110;
+pub const LAST_IA_121: u8 = 121;
+/// The most steps of one ia110_121 turn: our guard (the game stops only by AP and MP, spec 44 §91).
+const IA_110_121_STEP_CAP: u32 = 64;
+/// The salt of the draw of class 4's trap cell, apart from the others.
+const CLASS4_SALT: u64 = 0x5352_414D_0000_0116;
 
-/// What the dopeul machine keeps over one turn: the phase, the count, the time (only whether it is 0 matters), the stop and
-/// Enutrof's list of the foes it threw at.
+/// What the ia110_121 machine keeps over one turn: the phase, the count, the time (only whether it is 0 matters), the stop and
+/// class 3's list of the foes it threw at.
 struct Machine {
     flag: i32,
     count: i32,
@@ -80,7 +80,7 @@ impl Fight {
         self.monster_may_launch(id, s, l, target.map(|t| self.cell_of(t)))
     }
 
-    /// The step shared by most dopeul phases: walk to cast on `target`, else cast on it. True when it walked or cast.
+    /// The step shared by most ia110_121 phases: walk to cast on `target`, else cast on it. True when it walked or cast.
     #[allow(clippy::too_many_arguments)] // the machine and the walk need the grid, the table, the caster, the target, the spell and the output
     fn dp_walk_or_cast(
         &mut self,
@@ -95,8 +95,8 @@ impl Fight {
         self.dp_walk(grid, table, id, target, spell, n, out) || self.dp_cast(grid, table, id, target, spell, n, out)
     }
 
-    /// The turn of the dopeul `id` (spec 44 §91).
-    pub(super) fn dopeul_turn(
+    /// The turn of the ia110_121 `id` (spec 44 §91).
+    pub(super) fn ia110_121_turn(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -108,7 +108,7 @@ impl Fight {
         let count = if ia == 110 || ia == 115 { 5 } else { 4 };
         let mut m = Machine { flag: 0, count, time: 0, stop: false, thrown: Vec::new() };
         let mut guard = 0;
-        while !m.stop && m.count > 0 && guard < DOPEUL_STEP_CAP {
+        while !m.stop && m.count > 0 && guard < IA_110_121_STEP_CAP {
             guard += 1;
             let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return };
             if me.life <= 0 {
@@ -118,14 +118,14 @@ impl Fight {
                 m.stop = true;
                 m.time = 1000;
             }
-            self.dopeul_phase(grid, table, id, n, out, ia, &mut m);
+            self.ia110_121_phase(grid, table, id, n, out, ia, &mut m);
             m.flag += 1;
             m.count -= 1;
         }
     }
 
     #[allow(clippy::too_many_arguments)] // the phase needs the machine, the model and the fight's usual arguments
-    fn dopeul_phase(
+    fn ia110_121_phase(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -139,7 +139,7 @@ impl Fight {
         let foe = self.nearest_foe(grid, id);
         let flag = m.flag;
         match (ia, flag) {
-            // Pandawa
+            // class 12
             (110, 0) => {
                 if self.spell_of(id, 1677).is_some() && friend.is_some() {
                     if self.dp_walk(grid, table, id, friend, 1677, n, out) {
@@ -171,7 +171,7 @@ impl Fight {
                     self.dp_far(grid, id, n, out);
                 }
             }
-            // Feca
+            // class 1
             (111, 0) => {
                 if self.spell_of(id, 4).is_some() && friend.is_some() {
                     if self.dp_walk(grid, table, id, friend, 4, n, out) {
@@ -208,7 +208,7 @@ impl Fight {
                     }
                 }
             }
-            // Sacrieur
+            // class 11
             (112, 0) => {
                 if self.spell_of(id, 437).is_some() && self.dp_cast(grid, table, id, Some(id), 437, n, out) {
                     m.time = 1500;
@@ -237,7 +237,7 @@ impl Fight {
                     }
                 }
             }
-            // Sadida
+            // class 10
             (113, 0) => {
                 if self.dp_cast(grid, table, id, Some(id), 199, n, out) {
                     m.time = 1500;
@@ -259,7 +259,7 @@ impl Fight {
                     }
                 }
             }
-            // Osamodas
+            // class 2
             (114, 1) => {
                 if self.spell_of(id, 22).is_some() {
                     if self.dp_walk(grid, table, id, friend, 22, n, out) {
@@ -286,7 +286,7 @@ impl Fight {
                     m.time = 1500;
                 }
             }
-            // Enutrof
+            // class 3
             (115, f) => {
                 m.time = 200;
                 match f {
@@ -303,11 +303,11 @@ impl Fight {
                             m.time = 2000;
                         }
                     }
-                    3 | 4 => self.enutrof_throw(grid, table, id, n, out, m),
+                    3 | 4 => self.class3_throw(grid, table, id, n, out, m),
                     _ => {}
                 }
             }
-            // Sram
+            // class 4
             (116, 0) => {
                 if self.dp_cast(grid, table, id, Some(id), 62, n, out) {
                     m.time = 1500;
@@ -348,7 +348,7 @@ impl Fight {
                         .collect();
                     let mut cast = false;
                     if !cells.is_empty() {
-                        let seed = SRAM_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ (m.flag as u64);
+                        let seed = CLASS4_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ (m.flag as u64);
                         let cell = cells[(roll(seed, 0) % cells.len() as u64) as usize];
                         if let Some(level) = self.spell_of(id, 65) {
                             cast = self.try_cast_at(grid, table, id, cell, level, n, out);
@@ -362,7 +362,7 @@ impl Fight {
                     }
                 }
             }
-            // Xelor (phase 0 is not ported; phase 1 reads the summoner)
+            // class 5 (phase 0 is not ported; phase 1 reads the summoner)
             (117, 1) => {
                 if let (Some(f), Some(_)) = (friend, self.spell_of(id, 94)) {
                     if self.dp_may_launch(table, id, 94, Some(f)) {
@@ -384,7 +384,7 @@ impl Fight {
                 }
             }
             (117, 3) => self.walk_cast_far(grid, table, id, n, out, m, foe, 83),
-            // Ecaflip
+            // class 6
             (118, 0) | (118, 1) => {
                 self.friend_phase(grid, table, id, n, out, m, friend, 118, if flag == 0 { (-1, 5) } else { (0, 4) })
             }
@@ -394,7 +394,7 @@ impl Fight {
                 }
             }
             (118, 3) => self.walk_cast_far(grid, table, id, n, out, m, foe, 109),
-            // Eniripsa
+            // class 7
             (119, 0) => self.friend_phase(grid, table, id, n, out, m, friend, 132, (-1, 5)),
             (119, 1) => {
                 if self.dp_cast(grid, table, id, Some(id), 2021, n, out) {
@@ -411,15 +411,15 @@ impl Fight {
                 }
             }
             (119, 3) => self.walk_cast_far(grid, table, id, n, out, m, foe, 122),
-            // Iop
+            // class 8
             (120, 0) | (120, 2) => {
                 if self.dp_cast(grid, table, id, Some(id), if flag == 0 { 147 } else { 148 }, n, out) {
                     m.time = 1500;
                 }
             }
             (120, 1) => self.friend_phase(grid, table, id, n, out, m, friend, 153, (0, 4)),
-            (120, 3) => self.iop_cut(grid, table, id, n, out, m, foe),
-            // Cra
+            (120, 3) => self.class8_cut(grid, table, id, n, out, m, foe),
+            // class 9
             (121, 0) => {
                 if self.dp_may_launch(table, id, 172, Some(id)) {
                     if friend.is_some_and(|f| self.move_near(grid, id, f, n, out)) {
@@ -446,7 +446,7 @@ impl Fight {
         }
     }
 
-    /// The phase "walk to cast `spell` on the foe or cast it, next phase `(2, 2)`; else walk away": Feca-like (spec 44 §91).
+    /// The phase "walk to cast `spell` on the foe or cast it, next phase `(2, 2)`; else walk away": class 1-like (spec 44 §91).
     #[allow(clippy::too_many_arguments)]
     fn walk_cast_far(
         &mut self,
@@ -467,7 +467,7 @@ impl Fight {
         }
     }
 
-    /// The phases that read the summoner (Ecaflip 0 and 1, Eniripsa 0, Iop 1, Cra 1): the game reads the summoner's cell
+    /// The phases that read the summoner (class 6 0 and 1, class 7 0, class 8 1, class 9 1): the game reads the summoner's cell
     /// without a check, so with no summoner they are left out (spec 44 §91, pending 1). With one: when the limits of
     /// `spell` allow it on the summoner, walk to cast on it (next phase `next`), else cast on it.
     #[allow(clippy::too_many_arguments)]
@@ -494,8 +494,8 @@ impl Fight {
         }
     }
 
-    /// Enutrof's phases 3 and 4 (spec 44 §91): the coin throw.
-    fn enutrof_throw(
+    /// class 3's phases 3 and 4 (spec 44 §91): the coin throw.
+    fn class3_throw(
         &mut self,
         grid: &Grid,
         table: &SpellTable,
@@ -527,9 +527,9 @@ impl Fight {
         }
     }
 
-    /// Iop's phase 3 (spec 44 §91): the cut. The step in front of the foe is not ported.
+    /// class 8's phase 3 (spec 44 §91): the cut. The step in front of the foe is not ported.
     #[allow(clippy::too_many_arguments)] // the fight's usual arguments and the cast's own
-    fn iop_cut(
+    fn class8_cut(
         &mut self,
         grid: &Grid,
         table: &SpellTable,

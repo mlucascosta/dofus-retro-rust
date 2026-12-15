@@ -1,4 +1,4 @@
-//! Tests of the giant Kralamour (IA 10), spec 44 §88.
+//! Tests of the giant IA 10 monster (IA 10), spec 44 §88.
 
 use super::*;
 use crate::fight::test_support::*;
@@ -11,7 +11,7 @@ fn giant(limit: i64) -> (Grid, Fight, SpellTable) {
     let sheet = members()[0].2.clone();
     fight.summon_sheets = [((424, 1), sheet.clone()), ((1092, 1), sheet)].into_iter().collect();
     let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    m.ia = kralamour::KRALAMOUR_IA;
+    m.ia = ia10::IA_10;
     m.spells = vec![(1107, 1), (1108, 1)];
     m.stats.add(182, limit);
     set_mp_ap(&mut fight, MONSTER, 3, 6);
@@ -48,7 +48,7 @@ fn the_giant_attacks_a_foe_in_reach_and_does_not_walk() {
     set_cell(&mut fight, MONSTER, cell);
     let table = SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap().with_types("7:0\n").unwrap();
     let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    m.ia = kralamour::KRALAMOUR_IA;
+    m.ia = ia10::IA_10;
     set_mp_ap(&mut fight, MONSTER, 3, 6);
     fight.monster_turn(&g, &table, MONSTER, &mut Vec::new());
     assert!(!fight.launches(MONSTER, 7).is_empty(), "it cast the attack at the hero");
@@ -61,7 +61,7 @@ fn the_giant_far_from_every_foe_does_nothing() {
     let far = cells().into_iter().find(|&c| g.distance(200, c) >= 6).unwrap();
     set_cell(&mut fight, MONSTER, far);
     let table = SpellTable::parse("7:1:3:1:1:0:100,4,4\n").unwrap().with_types("7:0\n").unwrap();
-    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = kralamour::KRALAMOUR_IA;
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = ia10::IA_10;
     set_mp_ap(&mut fight, MONSTER, 3, 6);
     fight.monster_turn(&g, &table, MONSTER, &mut Vec::new());
     assert!(fight.launches(MONSTER, 7).is_empty());

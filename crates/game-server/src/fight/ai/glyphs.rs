@@ -1,25 +1,25 @@
-//! The Disciple (IA 18) and Kaskargo (IA 20), the AIs that read the glyphs of the fighter (spec 44 §90).
+//! The Disciple (IA 18) and IA 20 monster (IA 20), the AIs that read the glyphs of the fighter (spec 44 §90).
 
 use super::*;
 
 /// The IA numbers of the two models and their steps per turn.
 pub const DISCIPLE_IA: u8 = 18;
 const DISCIPLE_STEPS: u8 = 4;
-pub const KASKARGO_IA: u8 = 20;
-const KASKARGO_STEPS: u8 = 2;
+pub const IA_20: u8 = 20;
+const IA_20_STEPS: u8 = 2;
 
 /// The monster the Disciple looks for in its team, and the two states it reads on it.
-const KIMBO_MONSTER: u32 = 1045;
+const MONSTER_1045: u32 = 1045;
 const EVEN_STATE: i64 = 30;
 const ODD_STATE: i64 = 29;
 /// The glyph spells of the Disciple for the even and the odd state.
 const EVEN_GLYPH: u32 = 1072;
 const ODD_GLYPH: u32 = 1073;
-/// The teleport and the attack of Kaskargo.
-const KASKARGO_TELEPORT: u32 = 445;
-const KASKARGO_ATTACK: u32 = 949;
-/// The salt of the draws of Kaskargo (the order of the cells around the foe), apart from the others.
-const KASKARGO_SALT: u64 = 0x4B41_534B_0000_0020;
+/// The teleport and the attack of IA 20 monster.
+const IA_20_TELEPORT: u32 = 445;
+const IA_20_ATTACK: u32 = 949;
+/// The salt of the draws of IA 20 monster (the order of the cells around the foe), apart from the others.
+const IA_20_SALT: u64 = 0x4B41_534B_0000_0020;
 
 impl Fight {
     /// Casts the spell `spell` of fighter `id` at `cell`, as the game's cast with a result does: true when it was cast.
@@ -59,11 +59,11 @@ impl Fight {
                 return;
             }
             let (team, mp, cell) = (me.team, me.mp, me.cell);
-            // the Kimbo: the first of the team that is the monster 1045, in the order of the team's map
-            let kimbo = self.game_walk().into_iter().map(|i| self.fighters[i].id).find(|&f| {
-                self.fighters.iter().any(|o| o.id == f && o.team == team && o.template == Some(KIMBO_MONSTER))
+            // the monster 1045: the first of the team that is the monster 1045, in the order of the team's map
+            let monster_1045 = self.game_walk().into_iter().map(|i| self.fighters[i].id).find(|&f| {
+                self.fighters.iter().any(|o| o.id == f && o.team == team && o.template == Some(MONSTER_1045))
             });
-            if let Some(k) = kimbo {
+            if let Some(k) = monster_1045 {
                 for (state, mark) in [(EVEN_STATE, &mut even), (ODD_STATE, &mut odd)] {
                     if self.fighter_has_state(k, state) {
                         if let Some(f) = self.fighter_mut(k) {
@@ -77,7 +77,7 @@ impl Fight {
                 }
             }
             if ok && mp > 0 {
-                if kimbo.is_some_and(|k| self.move_near(grid, id, k, n, out)) {
+                if monster_1045.is_some_and(|k| self.move_near(grid, id, k, n, out)) {
                     return;
                 }
             } else if even || odd {
@@ -94,17 +94,10 @@ impl Fight {
         }
     }
 
-    /// The turn of Kaskargo `id` (IA 20, spec 44 §90): [`KASKARGO_STEPS`] steps. Ours: no time delays.
-    pub(super) fn kaskargo_turn(
-        &mut self,
-        grid: &Grid,
-        table: &SpellTable,
-        id: i64,
-        n: u32,
-        out: &mut Vec<ServerMessage>,
-    ) {
+    /// The turn of IA 20 monster `id` (IA 20, spec 44 §90): [`IA_20_STEPS`] steps. Ours: no time delays.
+    pub(super) fn ia20_turn(&mut self, grid: &Grid, table: &SpellTable, id: i64, n: u32, out: &mut Vec<ServerMessage>) {
         let mut coop = false;
-        for step in 0..KASKARGO_STEPS {
+        for step in 0..IA_20_STEPS {
             if !self.fighters.iter().any(|f| f.id == id && f.life > 0) {
                 return;
             }
@@ -120,7 +113,7 @@ impl Fight {
                     None => true,
                     Some(foe) => {
                         let cell = fight.cell_of(foe);
-                        fight.cast_known(grid, table, id, KASKARGO_TELEPORT, cell, n, out)
+                        fight.cast_known(grid, table, id, IA_20_TELEPORT, cell, n, out)
                     }
                 };
                 if !teleport(self, out) {
@@ -136,11 +129,11 @@ impl Fight {
                 let (mine, theirs) = (self.cell_of(id), self.cell_of(foe));
                 // only the foe within one cell (spec 44 §90, pending 1)
                 if grid.distance(mine, theirs) <= 1 {
-                    let seed = KASKARGO_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ u64::from(step);
+                    let seed = IA_20_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ u64::from(step);
                     let cell = self.free_cell_around_shuffled(grid, theirs, seed);
                     let occupied = self.fighters.iter().any(|f| f.cell == cell && f.life > 0 && f.carried_by.is_none());
                     if !occupied {
-                        self.cast_known(grid, table, id, KASKARGO_ATTACK, cell, n, out);
+                        self.cast_known(grid, table, id, IA_20_ATTACK, cell, n, out);
                     }
                 }
             }

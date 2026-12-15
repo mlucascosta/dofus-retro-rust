@@ -16,7 +16,7 @@ fn own_names_go_over_the_lang_ones() {
         3,
         retro_data::typed_lang::Monster {
             id: 3,
-            name: "Gobball".into(),
+            name: "Sample".into(),
             sprite: 1,
             race: 1,
             alignment: -1,

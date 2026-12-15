@@ -631,7 +631,7 @@ antigas, com 8 campos, continuam valendo: o leitor aceita de 8 a 11 campos.
 
 `skill:job:object:min_level:item:xp:respawn_min:respawn_max[:kind[:items[:rods]]]`
 - `kind`: `fish` (pesca comum: chance de acerto, tempo pela metade no acerto) ou `fish-sure` (pesca que sempre acerta,
-  o pichon). Sem o campo, a linha é de coleta (regra da spec 45 §2 a §3).
+  o peixe certo). Sem o campo, a linha é de coleta (regra da spec 45 §2 a §3).
 - `items`: lista de ids de item separada por vírgula, sem espaço; é a lista que o jogo sorteia. Sem o campo, ou com o
   campo vazio, vale o `item` da linha. Na linha de pesca, o campo `item` traz o primeiro da lista.
 - `rods`: lista de ids de vara separada por vírgula. Uma linha de pesca precisa dela. Nas linhas de coleta, sem o campo,
@@ -650,9 +650,9 @@ antigas, com 8 campos, continuam valendo: o leitor aceita de 8 a 11 campos.
 - **P18.** A constante de peixe raro do dado não é usada. Não portada (spec 45 §11, pendência 3).
 - **P19.** Distância da vara (spec 45 §11, pendência 4). A linha não traz distância; fica para depois.
 - **P20.** Tabela de peixes por nível: o dado traz a lista de itens, sem nível do peixe. Segue o dado.
-- **P21.** A regra de acerto certo do pichon (perícia 136) está no corpo de uma função de chance, que o leitor da §7 não
+- **P21.** A regra de acerto certo do peixe certo (perícia 136) está no corpo de uma função de chance, que o leitor da §7 não
   lê. O importador marca `fish-sure` por esse número, à mão. Se a regra mudar no dado, a marca tem que mudar junto.
-- **P22.** Dois objetos de pesca não têm animação no dado: o objeto 100 (pichon, gráfico 7544) e o objeto 99 (sombra
+- **P22.** Dois objetos de pesca não têm animação no dado: o objeto 100 (peixe certo, gráfico 7544) e o objeto 99 (sombra
   estranha, gráfico 7543). Não há animação registrada para esses gráficos; o importador avisa (como P15). Sem o tempo,
   a troca não volta sozinha: pendente o que o jogo faz.
 
@@ -952,7 +952,7 @@ Regras de leitura:
 ## 6.18 Alinhamento do monstro (volta 1 do grp2)
 
 Fonte: a coluna `align` da tabela `monsters` do dump, que é do monstro. O importador escreve o mesmo valor em cada um dos
-graus do monstro. Pelo jogo, `-1` é o alinhamento neutro; os outros valores (bonta `1`, brak `2`, mercenário `3`, e o que
+graus do monstro. Pelo jogo, `-1` é o alinhamento neutro; os outros valores (`1`, `2`, `3`, e o que
 mais o dump trouxer) saem como estão, sem interpretação. Valor que não é número inteiro faz o
 monstro sair com erro, como já acontece com a IA ou com as cores (§6.10).
 
@@ -1088,7 +1088,7 @@ valor base atual do atributo (a última com limiar menor ou igual a ele), recusa
 custo (ou se a classe e o atributo não tiverem linha, ou em luta), e senão gasta o custo, soma o ganho ao valor base e
 responde a ficha (`As`) com a parte base do atributo. O valor base é guardado no registro do personagem no banco (versão
 6 do registro: seis números na ordem dos grupos da ficha `As`, com a vitalidade comprada na casa 1; um registro antigo carrega com
-zeros); a linha de texto do personagem não o guarda. A vitalidade segue a regra de sempre (um ponto por um, fora o Sacrier)
+zeros); a linha de texto do personagem não o guarda. A vitalidade segue a regra de sempre (um ponto por um, fora a classe 11)
 e não lê o arquivo. No começo da luta, o valor base de força, sabedoria, sorte, agilidade e inteligência soma-se ao que os
 objetos vestidos dão (`FightStats` do herói), então a inteligência comprada aumenta o dano de fogo pela fórmula de sempre.
 

@@ -216,7 +216,7 @@ tempo base, sorte, escolha de item e ferramenta próprios. A coleta comum contin
 **O que o jogo faz (nossas palavras).**
 - **Tempo base**: 16 segundos, menos 100 ms por nível acima do mínimo da perícia. (A coleta comum usa 12 s.)
 - **Sorte**: no início da ação o jogo sorteia se a pesca dá certo. A chance, em porcentagem:
-  - 100% na perícia do pichon (a única que não erra);
+  - 100% na perícia do peixe certo (a única que não erra);
   - 40% quando o ofício está abaixo do nível 30;
   - 100% em certas horas do relógio do servidor: das 23h às 2h59, das 6h às 8h59 e das 18h às 20h59;
   - 66,6% no resto.
@@ -226,7 +226,7 @@ tempo base, sorte, escolha de item e ferramenta próprios. A coleta comum contin
 - **Acerto, item**: o jogo escolhe ao acaso, com a mesma chance para cada item, entre a lista de itens da perícia.
 - **Acerto, quantidade**: a mesma da coleta comum (§3): de 1 a `2 + diferença / 5`, com o nível do fim da ação.
 - **Acerto, XP**: fixo por perícia.
-- **Ferramenta**: a vara. As perícias de pesca usam a lista de varas do jogo; a perícia do pichon aceita só uma vara.
+- **Ferramenta**: a vara. As perícias de pesca usam a lista de varas do jogo; a perícia do peixe certo aceita só uma vara.
   Sem vara, a ação não passa (como na §2, passo 4).
 - **Nível**: o ofício precisa estar aprendido e chegar ao mínimo da perícia (§7).
 - **Reaparecimento**: 6 a 10 s, como na §3.
@@ -453,7 +453,7 @@ As regras puras da pesca (§11) já existem em `jobs.rs`; esta volta as liga ao 
 **Ordem de um `GA500` de pesca.** A mesma da coleta (§12.4), com estas diferenças:
 1. A perícia é de pesca (`fish` ou `fish-sure`, da tabela de perícias). O ofício precisa estar aprendido (nível acima
    de 0) e chegar ao mínimo da perícia (§7).
-2. A vara: a arma na mão precisa estar na lista de varas da própria perícia. A perícia do pichon aceita só a vara
+2. A vara: a arma na mão precisa estar na lista de varas da própria perícia. A perícia do peixe certo aceita só a vara
    dela (o dado traz uma vara só). A lista de varas vem da tabela; sem lista própria, vale a ferramenta do ofício.
 3. Objeto pronto: como na coleta. Se não estiver pronto, nada é enviado.
 4. Sorteio de sucesso, no início da ação. A chance vem do nível do ofício e da hora (§11). A semente é a do instante de
@@ -502,7 +502,7 @@ descreve mensagem de falha. Por isso a falha não manda nada além da ação. Co
 - Colheita (lenhador, mineiro, alquimista, camponês): cada habilidade aparece a partir de um nível. A quantidade
   mínima é 1, ou 6 no nível 100 (o jogo soma 5 ao mínimo no topo). A quantidade máxima é uma constante da habilidade
   mais `nível / 5`. O tempo é 12 000 ms menos 100 por nível (no nível do personagem, não acima do mínimo).
-- Pesca: as habilidades aparecem em níveis fixos (ver §11). A quantidade é 0 a 1, e o pichon 1 a 1. O tempo é o mesmo
+- Pesca: as habilidades aparecem em níveis fixos (ver §11). A quantidade é 0 a 1, e o peixe certo 1 a 1. O tempo é o mesmo
   da colheita.
 - Criação (as perícias de "criar" do ofício, como a de esvaziar o peixe no pescador): vagas = 2 até o nível 9; depois
   `nível / 20 + 3`; no nível 100, 9. A chance é 50 até o nível 9; depois `54 + (nível / 10 - 1) * 5`; no nível 100, 99.

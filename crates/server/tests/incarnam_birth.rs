@@ -4838,7 +4838,7 @@ fn newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets() {
     assert!(matches!(asked, S::DialogQuestion { question: 3840, .. }), "{asked:?}");
     game.send(&[C::DialogAnswer { question: 3840, answer: 3373 }]).unwrap();
     let changed = game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { .. })).unwrap();
-    assert!(matches!(changed, S::MapData { map: m, .. } if m.0 == 7427), "the Iop statue map: {changed:?}");
+    assert!(matches!(changed, S::MapData { map: m, .. } if m.0 == 7427), "the class 8 statue map: {changed:?}");
     let _ = (id, cell);
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
@@ -5401,7 +5401,7 @@ fn character_discovers_the_bandit_camp_of_quest_11_over_sockets() {
 }
 
 /// The real map changes of the tour of quest 131 from the Astrub zaap map (`saidas.txt`): to NPC 747 on 7363 (3), on to
-/// the north gate of the castle 9459 (10), the castle basement (6), the port of Madrestam 183 (9), its prison (7) and
+/// the north gate of the castle 9459 (10), the castle basement (6), the port of sub-area 1 183 (9), its prison (7) and
 /// back to 7363 (29).
 const ROUTE_TOUR: [(u32, i32, u32, i32); 64] = [
     (7411, 247, 7395, 245),
@@ -5470,7 +5470,7 @@ const ROUTE_TOUR: [(u32, i32, u32, i32); 64] = [
     (7379, 276, 7363, 274),
 ];
 
-/// The real map changes of quest 128 from the Astrub zaap map: to NPC 732 on 8534 (8), on to the temple of Xelor 50
+/// The real map changes of quest 128 from the Astrub zaap map: to NPC 732 on 8534 (8), on to the temple of class 5 50
 /// (16), back to 8534 (16) and to NPC 733 on 8601 (10).
 const ROUTE_STATUE: [(u32, i32, u32, i32); 50] = [
     (7411, 376, 7427, 363),
@@ -5577,7 +5577,7 @@ fn pack_rules(models: &[u32]) -> String {
 /// Quest 131 over real sockets, with the discover objectives the pack gives only as a text (spec 41 section 26): the
 /// character walks the real exits to NPC 747 on 7363, whose real answer 2688 starts the quest (`M131`, question 3044);
 /// the tour (459 and 464 by the world coordinates the pack gives, 460 and 462 in the castle, 463 in its basement, 465 in
-/// the prison and 466 in the port of Madrestam by the stand-in table) walks 60 real map changes and back to 747, whose
+/// the prison and 466 in the port of sub-area 1 by the stand-in table) walks 60 real map changes and back to 747, whose
 /// talk (467) pays step 222: 7000 XP and 50 kamas, and ends the quest. Stand-ins: the rules written here ask 3044 while
 /// the quest is available and 3047 otherwise; the grids are synthetic.
 #[test]
@@ -5621,7 +5621,7 @@ fn character_tours_the_castle_of_quest_131_over_sockets() {
 }
 
 /// Quest 128 over real sockets (spec 41 section 26 stand-in for objective 454): NPC 732 on 8534 starts it by the real
-/// answers 2662 (question 3016) and 2663 (`M128+P3018`); the character walks the real exits to the temple of Xelor
+/// answers 2662 (question 3016) and 2663 (`M128+P3018`); the character walks the real exits to the temple of class 5
 /// (objective 454, 500 XP), back to 732 (one talk confirms 454 and marks 484, 1000 XP) and on to NPC 733 on 8601, whose talk (455) pays 1500 XP,
 /// 50 kamas and item 7934 and ends it. Stand-ins: the rules written here ask 3016 while the quest is available and 3020
 /// afterwards; the grids are synthetic.
@@ -5653,7 +5653,7 @@ fn character_plays_quest_128_to_the_end_over_sockets() {
     let text = quest_steps_text(&mut game, 128);
     assert!(text.starts_with("128;0;0|218|454,0|"), "128 starts on step 218: {text}");
 
-    // the temple of Xelor marks 454 and pays step 218 (055, 08 500)
+    // the temple of class 5 marks 454 and pays step 218 (055, 08 500)
     game.seen.clear();
     cell = walk_real_maps(&mut game, &pack, id, 8534, cell, &destinations(&ROUTE_STATUE[8..24]));
     for (code, params) in [("055", "128"), ("08", "500")] {
@@ -6318,13 +6318,13 @@ fn forced_fight(
 }
 
 /// Quest 151 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `grupos-mapas.txt`): the level 80 character walks
-/// the real exits to NPC 810 on 7366 (cell 386). The real question 3353 offers the answer 2987, whose action `M151` starts
+/// the real exits to NPC 810 on 7366 (cell 386). The real question 3353 offers the answers 2987 and 2988; the first one's action `M151` starts
 /// the quest (054; the step 267 asks one 31, two 61 and two 104 and a talk). The next talk to 810 marks the talk (569).
 /// The three monsters are beaten in real groups, walked to by the real exits (24 real map changes in all): the 31 in the
 /// smallest group of 174 with one (two 31), the two 61 in a group of 188 and the two 104 in a group of 488 (stand-in on the
 /// draw: only that monster, two to a group, see `pack_group_lines_with`); each win marks its objective and the last pays 7500 XP, 200 kamas and the item 1568 and ends the
-/// quest (055, 056). Stand-in: the pack has no script for 810, so the rules written here ask 3353 while the quest is
-/// available. The grids are synthetic.
+/// quest (055, 056). The script of 810 is the pack's own (`roteiros-npc.txt`): it asks 3353 with both answers and leaves their effect to
+/// the dialog table. The grids are synthetic.
 #[test]
 fn character_plays_quest_151_to_the_end_over_sockets() {
     let Some(pack) = real_pack() else { return };
@@ -6338,8 +6338,6 @@ fn character_plays_quest_151_to_the_end_over_sockets() {
 
 /// The rules and groups quest 151 needs on the server state (stand-ins in the doc of the test that plays it).
 fn quest_151_rules(game: &mut GameShared) {
-    game.dialogs.scripts =
-        game_server::scripts::Scripts::parse("810|avail:151|0|ask:3353:2987\n810|-|0|ask:3355\n").unwrap();
     // the draw of 188 keeps only the 61 (grade 5, one candidate in 21), two to a group: the objective counts the two in one
     // fight, which the real draw gives about once in fifty groups
     let lines = pack_group_lines(&[174, 488]) + &pack_group_lines_with(&[188], &[61], (2, 2));
@@ -6358,7 +6356,7 @@ fn play_quest_151(game: &mut Connection, id: CharacterId, pack: &Path) -> (u32, 
     start_by_answers_to(game, npc, &[(3353, 2987)]);
     let text = quest_steps_text(game, 151);
     assert!(text.starts_with("151;0;0|267|566,0;567,0;568,0;569,0|"), "151 starts on step 267: {text}");
-    let _ = quest_listen_to(game, npc, 3355);
+    let _ = quest_listen_to(game, npc, 3353);
     let text = quest_steps_text(game, 151);
     assert!(text.starts_with("151;0;0|267|566,0;567,0;568,0;569,1|"), "the talk is marked: {text}");
 
@@ -7994,7 +7992,7 @@ fn character_plays_quest_25_to_the_end_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The maps of the real walk from the house of quest 3 (7396) to the port of Madrestam, up to the last map before the
+/// The maps of the real walk from the house of quest 3 (7396) to the port of sub-area 1, up to the last map before the
 /// prison (`saidas.txt`): the sub-areas of the port are not the area of the prison.
 const Q3_TO_PRISON: [u32; 22] = [
     7395, 7411, 7427, 7443, 2060, 7767, 7801, 7804, 7805, 7807, 7777, 7780, 7781, 7782, 164, 765, 763, 166, 761, 1040,
@@ -8002,7 +8000,7 @@ const Q3_TO_PRISON: [u32; 22] = [
 ];
 
 /// The discover-area objective 284 of quest 3 (step 5) over real sockets: the area is the one the language file gives
-/// the map through its sub-area (area 3, the prison of Madrestam). NPC 449 on 7396 starts the quest with rules written
+/// the map through its sub-area (area 3, the prison of sub-area 34). NPC 449 on 7396 starts the quest with rules written
 /// here, which stand for the steps before it (the pack's objectives 2, 32, 177, 3, 287, 178, 286 and 179 are met by the
 /// talks, the delivery of item 306 and `obj` steps); step 5 then asks the talk 26, the area 284 and the delivery 288,
 /// and the walk over 24 real map changes to the prison marks only the area, on arriving at 1048 (the maps before it, in
@@ -8161,7 +8159,7 @@ fn character_plays_quest_34_to_the_end_over_sockets() {
 
 /// The board signs on the real map 7460 (real grid, real interactive cells, the documents of the pack): the character walks
 /// the real exits from the zaap map of Astrub to 7460, stands on the sign of Akornadikt (cell 270) and reads document 70;
-/// the link starts quest 34 (`Im054`); the sign of Frakacia (cell 149, document 63) opens its own document and its link
+/// the link starts quest 34 (`Im054`); the sign of document 63 (cell 149, document 63) opens its own document and its link
 /// refuses a quest of another sign (34 again changes nothing, and 30 needs level 7).
 #[test]
 fn character_reads_the_wanted_signs_of_the_real_map_7460_over_sockets() {
@@ -8198,7 +8196,7 @@ fn character_reads_the_wanted_signs_of_the_real_map_7460_over_sockets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Quest 118 refused over real sockets: the wanted Zatoishwan asks for level 91 and the character is level 80. The sign of
+/// Quest 118 refused over real sockets: the wanted monster of quest 118 asks for level 91 and the character is level 80. The sign of
 /// the wanted on 7460 (cell 329, document 98) opens, its link starts nothing and says nothing (the reference starts no
 /// quest below the minimum level and has no message), the document closes and the quest stays out of the book.
 #[test]
@@ -9258,9 +9256,7 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     let accounts: String = (1..=4).map(|i| format!("acct{i}:pass{i}:Tester\n")).collect();
     let (login_address, game_port, store, dir) = real_server(&format!("party-{name}"), players, &accounts, |game| {
         SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
-        // the rules of quest 151 and the draw of its map 188 (see `quest_151_rules`); every other map keeps the pack's groups
-        game.dialogs.scripts =
-            game_server::scripts::Scripts::parse("810|avail:151|0|ask:3353:2987\n810|-|0|ask:3355\n").unwrap();
+        // the draw of the map 188 for quest 151 (see `quest_151_rules`); every other map keeps the pack's groups
         let rest: String = pack_file("grupos-mapas.txt")
             .lines()
             .filter(|l| !l.starts_with("188:"))
@@ -9310,7 +9306,7 @@ fn play_quest_151_together(party: &mut Party, pack: &Path) -> u32 {
         start_by_answers_to(game, npc, &[(3353, 2987)]);
         let text = quest_steps_text(game, 151);
         assert!(text.starts_with("151;0;0|267|566,0;567,0;568,0;569,0|"), "151 starts on step 267: {text}");
-        let _ = quest_listen_to(game, npc, 3355);
+        let _ = quest_listen_to(game, npc, 3353);
     }
     let mut at = 7366;
     for (map, monster, count) in [(174, 31, 1), (188, 61, 2), (488, 104, 2)] {

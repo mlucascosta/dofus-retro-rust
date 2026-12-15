@@ -499,7 +499,7 @@ pub(super) fn invited(realm: &mut Realm, a: &mut Session, b: &mut Session) {
 }
 
 /// Synthetic fishing tables (spec 45 §16): a river fish (skill 124, job 36, from level 0, rods 4001 and 4002, items
-/// 1782 and 1844), the river fish of level 10 (skill 125, rod 4001), and the pichon (skill 136, always works, rod 2188
+/// 1782 and 1844), the river fish of level 10 (skill 125, rod 4001), and the sure_fish (skill 136, always works, rod 2188
 /// only), all on object 1 (graphic 7500, 633 ms in use, readies in 1000 ms).
 pub(super) fn fishing_tables() -> GatherTable {
     GatherTable::parse(

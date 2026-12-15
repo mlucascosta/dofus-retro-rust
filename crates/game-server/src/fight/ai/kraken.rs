@@ -93,7 +93,7 @@ impl Fight {
     }
 
     /// The nearest foe of `id` at `min..=max` cells, as the game looks for it (spec 44 §87): the fighters in the game's
-    /// order, the summons left out on the first pass (unless `id` is one), then all of them; a foe at a distance not above
+    /// order, the summons (unless `id` is one) and the static summons left out on the first pass, then all of them; a foe at a distance not above
     /// the best so far replaces it, so on a tie the last one wins.
     pub(super) fn foe_within(&self, grid: &Grid, id: i64, min: i32, max: i32) -> Option<i64> {
         self.foe_within_except(grid, id, min, max, &[])
@@ -107,7 +107,8 @@ impl Fight {
             let mut limit = max;
             let mut found = None;
             for f in self.game_walk().into_iter().map(|i| &self.fighters[i]) {
-                if !with_summons && f.summoner.is_some() && !summon {
+                let is_static = f.template.is_some_and(|m| STATIC_SUMMONS.contains(&m));
+                if !with_summons && (f.summoner.is_some() && !summon || is_static) {
                     continue;
                 }
                 if f.life <= 0 || is_hidden(f) || f.team == team || skip.contains(&f.id) {

@@ -33,7 +33,7 @@ Também não achamos, na comunidade, a descrição do estado "peureux" (4) nem d
 | 6 | enraciné | guardado; a regra de movimento é pendência (§7) |
 | 7 | pesanteur | guardado; sem regra ligada |
 | 8 | porté (carregado) | guardado; sem regra ligada |
-| 9 | motivação sylvestre | guardado; sem regra ligada |
+| 9 | motivação 9 | guardado; sem regra ligada |
 | 10 | apprivoisement | guardado; sem regra ligada |
 | 11 | chevauchant | guardado; sem regra ligada |
 

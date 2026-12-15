@@ -186,14 +186,11 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         let member = |id: i64, name: &str, level: u32, rank: u32, on: u8| {
             GuildMember::read(&format!("{id};{name};{level};{sprite};{rank};0;0;1;{on};0;0"))
         };
-        let members: Vec<GuildMember> = [
-            member(ME, texts::SHOT_CHARACTER, 3, 3, 1),
-            member(901, "Tainela", 42, 1, 1),
-            member(902, "Korflex", 17, 2, 0),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let members: Vec<GuildMember> =
+            [member(ME, texts::SHOT_CHARACTER, 3, 3, 1), member(901, "Ayla", 42, 1, 1), member(902, "Borin", 17, 2, 0)]
+                .into_iter()
+                .flatten()
+                .collect();
         game.apply(&S::GuildJoined { name: "Flowerbed Guardians".into(), rest: "1|0|1|16777215|1".into() });
         game.apply(&S::GuildGeneral { valid: false, level: 4, experience: (5000, 6200, 9000) });
         game.apply(&S::GuildMembers(members));
@@ -230,7 +227,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
             PartyMember::read(&format!("{id};{name};{sprite};-1;-1;-1;,,,,;{life},120;{level};100;100;0"))
         };
         let members: Vec<PartyMember> =
-            [member(ME, texts::SHOT_CHARACTER, 55, 3), member(901, "Tainela", 120, 42), member(902, "Korflex", 18, 17)]
+            [member(ME, texts::SHOT_CHARACTER, 55, 3), member(901, "Ayla", 120, 42), member(902, "Borin", 18, 17)]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -249,7 +246,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::FriendList {
             enemy: false,
             entries: vec![
-                entry("north-friend", "?;Tainela;42;0;8;1;81"),
+                entry("north-friend", "?;Ayla;42;0;8;1;81"),
                 entry("ferreiro-velho", ""),
                 entry("neighbor", "?;Tester;?;-1;8;0;80"),
             ],

@@ -223,11 +223,11 @@ fn an_invitation_to_a_guild_is_answered() {
     let mut game = GameState::new(1);
     let mut ui = Ui::new(None);
     ui.screen = Screen::Game;
-    let invite = S::GuildInvited { inviter: 7, name: "Tainela".into(), guild: "Os Blocos".into() };
+    let invite = S::GuildInvited { inviter: 7, name: "Ayla".into(), guild: "Os Blocos".into() };
     ui.message(&invite, &mut game);
     game.apply(&invite);
     assert_eq!(ui.window.as_ref().map(|w| w.kind), Some(Kind::Guild));
-    assert_eq!(ui.window.as_ref().unwrap().rows(&game, None), ["Tainela convidou você para a guilda Os Blocos"]);
+    assert_eq!(ui.window.as_ref().unwrap().rows(&game, None), ["Ayla convidou você para a guilda Os Blocos"]);
     let (x0, y0, w, _) = RESERVE_BOX;
     let out = ui.event(Event::Click { x: x0 + w - ACTION_COLUMN + 10.0, y: y0 + 24.0 + 3.0 }, &mut game);
     assert!(matches!(&out[..], [retro_game::ui::Request::Send(C::GuildAnswer { accept: false, inviter: 7 })]));

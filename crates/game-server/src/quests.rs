@@ -1342,19 +1342,19 @@ const AMAKNA_CASTLE_BASEMENT: [u32; 25] = [
     9640, 9641, 9642, 9643, 9644, 9665,
 ];
 
-/// The maps of the prison of Madrestam (sub-area 34) that have a real exit.
-const MADRESTAM_PRISON: [u32; 6] = [999, 1000, 1001, 1002, 1003, 1048];
+/// The maps of the prison of sub-area 34 that have a real exit.
+const PRISON_SUBAREA_34: [u32; 6] = [999, 1000, 1001, 1002, 1003, 1048];
 
-/// The maps of the port of Madrestam (sub-area 1) that have a real exit.
-const MADRESTAM_PORT: [u32; 64] = [
+/// The maps of the port of sub-area 1 that have a real exit.
+const PORT_SUBAREA_1: [u32; 64] = [
     164, 165, 166, 167, 174, 176, 183, 184, 185, 186, 196, 761, 763, 765, 902, 908, 912, 913, 914, 926, 930, 1040,
     1041, 1042, 1561, 1562, 1583, 1584, 1586, 1589, 1590, 1591, 1594, 1595, 1596, 1599, 1600, 1602, 1603, 1606, 1607,
     1608, 1610, 1611, 1613, 1614, 1616, 1619, 1620, 1624, 1627, 1631, 1632, 1633, 1797, 1843, 2015, 2016, 6143, 6146,
     9467, 9468, 9662, 9663,
 ];
 
-/// The maps of the temple of Xelor (sub-area 17) that have a real exit.
-const XELOR_TEMPLE: [u32; 7] = [50, 516, 741, 1469, 1517, 1533, 1535];
+/// The maps of the temple of class 5 (sub-area 17) that have a real exit.
+const CLASS5_TEMPLE: [u32; 7] = [50, 516, 741, 1469, 1517, 1533, 1535];
 
 /// The maps of the mines of Astrub (sub-area 96) that have a real exit.
 const ASTRUB_MINES: [u32; 11] = [7470, 7486, 7487, 7556, 7599, 7600, 7603, 7604, 7605, 8538, 8572];
@@ -1373,13 +1373,13 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
         // the house of the baby Kry: the map of NPC 451, who ends the quest
         198 => Some(ObjectiveKind::Discover(7424)),
         // the tour of quest 131: the castle holds the tower and the militia house, its basement the prison, the port of
-        // Madrestam the fountain and the prison of Madrestam its own sub-area
+        // sub-area 1 the fountain and the prison of sub-area 34 its own sub-area
         460 | 462 => Some(ObjectiveKind::DiscoverAny(&AMAKNA_CASTLE)),
         463 => Some(ObjectiveKind::DiscoverAny(&AMAKNA_CASTLE_BASEMENT)),
-        465 => Some(ObjectiveKind::DiscoverAny(&MADRESTAM_PRISON)),
-        466 => Some(ObjectiveKind::DiscoverAny(&MADRESTAM_PORT)),
-        // the statue of Xelor of quest 128: the maps of the temple of Xelor
-        454 => Some(ObjectiveKind::DiscoverAny(&XELOR_TEMPLE)),
+        465 => Some(ObjectiveKind::DiscoverAny(&PRISON_SUBAREA_34)),
+        466 => Some(ObjectiveKind::DiscoverAny(&PORT_SUBAREA_1)),
+        // the statue of class 5 of quest 128: the maps of the temple of class 5
+        454 => Some(ObjectiveKind::DiscoverAny(&CLASS5_TEMPLE)),
         // the bottom of the mine of quest 27: the maps of the mines of Astrub
         159 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_MINES)),
         _ => None,
@@ -1395,7 +1395,7 @@ fn generic_stand_in(objective: u32) -> Option<ObjectiveKind> {
         48 => Some(ObjectiveKind::OnAnswer(1973)),
         // quest 8, step 25 (accept the mission): the answer that asks 486 to become an alchemist
         204 => Some(ObjectiveKind::OnAnswer(1953)),
-        // quest 25, step 73 (accept to guard Ticra): the only answer of the girl 483, who asks to play with her
+        // quest 25, step 73 (accept to guard the girl 483): the only answer of the girl 483, who asks to play with her
         155 => Some(ObjectiveKind::OnAnswer(176)),
         // quest 44, step 134 (bring back eleven locks of hair): talking again to the hairdresser 470
         263 => Some(ObjectiveKind::OnOpen(470)),
@@ -1407,7 +1407,7 @@ fn generic_stand_in(objective: u32) -> Option<ObjectiveKind> {
 /// text of the objective in the client language (spec 41 §26).
 fn area_stand_in(objective: u32) -> Option<ObjectiveKind> {
     match objective {
-        // quest 3, step 5: the area 3 of the language file, whose only sub-area is the prison of Madrestam
+        // quest 3, step 5: the area 3 of the language file, whose only sub-area is the prison of sub-area 34
         284 => Some(ObjectiveKind::DiscoverArea(3)),
         _ => None,
     }

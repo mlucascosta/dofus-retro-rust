@@ -249,7 +249,7 @@ mod tests {
     use retro_protocol::ids::Color;
 
     #[test]
-    fn the_pichon_always_works_and_its_catch_is_an_item_and_its_experience() {
+    fn the_sure_fish_always_works_and_its_catch_is_an_item_and_its_experience() {
         let (mut realm, mut s, rx) = fisher(1, 2188);
         let start = realm.handle(&mut s, "GA500200;136").messages;
         // level 1 at the minimum 0: the time is 15 900 ms, and a working fishing takes half
@@ -260,14 +260,14 @@ mod tests {
             got.iter().any(|m| matches!(m, ServerMessage::QuantityGained { actor: 1, quantity: 1..=2 })),
             "a catch of 1 or 2 units"
         );
-        assert!(realm.inventories.of("Bow").into_iter().any(|i| i.model == 2187), "the pichon gives its fish");
+        assert!(realm.inventories.of("Bow").into_iter().any(|i| i.model == 2187), "the sure_fish gives its fish");
         assert!(
             got.contains(&ServerMessage::JobProgress(vec![retro_protocol::inventory::JobProgress {
                 job: 36,
                 level: 1,
                 experience: (0, 5, 100),
             }])),
-            "the experience of the pichon"
+            "the experience of the sure_fish"
         );
     }
 
@@ -319,9 +319,9 @@ mod tests {
         // a rod of the river fish works (4002 is in its list)
         let (mut realm, mut s, _rx) = fisher(30, 4002);
         assert!(!realm.handle(&mut s, "GA500200;124").messages.is_empty(), "a rod of the list");
-        // the pichon takes its own rod only
+        // the sure_fish takes its own rod only
         let (mut realm, mut s, _rx) = fisher(1, 4001);
-        assert!(realm.handle(&mut s, "GA500200;136").messages.is_empty(), "the pichon does not take 4001");
+        assert!(realm.handle(&mut s, "GA500200;136").messages.is_empty(), "the sure_fish does not take 4001");
         let (mut realm, mut s, _rx) = fisher(1, 2188);
         assert!(!realm.handle(&mut s, "GA500200;136").messages.is_empty(), "its own rod");
         // the level 10 fish is not for a fisher of level 9

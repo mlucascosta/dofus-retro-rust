@@ -215,18 +215,18 @@ pub(super) fn set_mp_ap(fight: &mut Fight, id: i64, mp: i64, ap: i64) {
     f.ap = ap;
 }
 
-/// The Lapino's spells: 40 is a buff of 3 turns, 41 a heal of 10, both cost 2 AP and reach cells 1 to 2 away.
-pub(super) fn lapino_table() -> SpellTable {
+/// The IA 102 monster's spells: 40 is a buff of 3 turns, 41 a heal of 10, both cost 2 AP and reach cells 1 to 2 away.
+pub(super) fn ia102_table() -> SpellTable {
     SpellTable::parse("40:1:2:1:2:0:118,5,5,3,100,0d0+0\n41:1:2:1:2:0:108,10,10,0,100,0d0+0\n")
         .unwrap()
         .with_types("40:1\n41:3\n")
         .unwrap()
 }
 
-/// Makes the first monster a Lapino with its two spells.
-pub(super) fn make_lapino(fight: &mut Fight) {
+/// Makes the first monster a IA 102 monster with its two spells.
+pub(super) fn make_ia102(fight: &mut Fight) {
     let f = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    f.ia = LAPINO_IA;
+    f.ia = IA_102;
     f.spells = vec![(40, 1), (41, 1)];
 }
 
@@ -487,9 +487,9 @@ pub(super) fn add_clone(fight: &mut Fight, from: i64, id: i64, cell: i32) {
     fight.fighters.push(f);
 }
 
-/// The launch table of the Chafer tests: spell 7, a damage spell of 3 AP at range 1 whose effect has a dice (so its
+/// The launch table of the IA 100 monster tests: spell 7, a damage spell of 3 AP at range 1 whose effect has a dice (so its
 /// influence is not 0), with `per_target` launches per target.
-pub(super) fn chafer_table(per_target: u32) -> SpellTable {
+pub(super) fn ia100_table(per_target: u32) -> SpellTable {
     SpellTable::parse("7:1:3:1:1:0:100,4,4,0,100,1d1+0\n")
         .unwrap()
         .with_types("7:0\n")
@@ -498,15 +498,15 @@ pub(super) fn chafer_table(per_target: u32) -> SpellTable {
         .unwrap()
 }
 
-/// A started fight where `MONSTER` is a Chafer (IA 100) with spell 7 and `ap` AP, and the other monster is dead, so the
-/// Chafer has no friend. The hero stays on its cell 200.
-pub(super) fn chafer_fight(per_target: u32, ap: i64) -> (Grid, Fight, SpellTable) {
+/// A started fight where `MONSTER` is a IA 100 monster (IA 100) with spell 7 and `ap` AP, and the other monster is dead, so the
+/// IA 100 monster has no friend. The hero stays on its cell 200.
+pub(super) fn ia100_fight(per_target: u32, ap: i64) -> (Grid, Fight, SpellTable) {
     let (g, mut fight) = started();
-    let table = chafer_table(per_target);
+    let table = ia100_table(per_target);
     let ally = MONSTER - 1;
     set_life(&mut fight, ally, 0);
     let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
-    m.ia = CHAFER_IA;
+    m.ia = IA_100;
     m.spells = vec![(7, 1)];
     m.max_ap = ap;
     set_mp_ap(&mut fight, MONSTER, 3, ap);

@@ -208,7 +208,7 @@ pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventorie
 
 impl Session {
     /// `AB<stat>` (spec 17 §1, spec 42 §3): spends characteristic points on a base stat and answers a new sheet. Vitality
-    /// costs one point for one (not for the Sacrieur). The other stats follow the tiers of `custos-capital.txt` (spec 46
+    /// costs one point for one (not for the class 11). The other stats follow the tiers of `custos-capital.txt` (spec 46
     /// §6.21): the cost and the gain of the tier of the stat's base value; without the table, or without the points, or in
     /// a fight, nothing comes back.
     pub(super) fn boost_stat(&mut self, stat: retro_protocol::inventory::BaseStat, world: &mut World) -> Reply {
@@ -218,7 +218,7 @@ impl Session {
         let Some(c) = world.characters.get_mut(id) else {
             return Reply::default();
         };
-        let sacrieur = c.breed.0 == 11;
+        let class11 = c.breed.0 == 11;
         if self.fight.is_some() {
             return Reply::default();
         }
@@ -237,7 +237,7 @@ impl Session {
             let worn = worn_bonus(c, world.inventories, world.items);
             return Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false };
         }
-        if sacrieur {
+        if class11 {
             return Reply::default();
         }
         if c.capital < crate::formulas::VITALITY_COST {

@@ -281,9 +281,9 @@ impl Fight {
                 out.extend(self.place_odd_even(grid, caster, e, spell, level));
                 continue;
             }
-            // the Kaskargo glyph teleports the caster and puts one glyph, once (spec 43 R17)
+            // the IA 20 monster glyph teleports the caster and puts one glyph, once (spec 43 R17)
             if e.id == 1002 {
-                out.extend(self.place_kaskargo(grid, caster, cell, spell, n));
+                out.extend(self.place_ia20(grid, caster, cell, spell, n));
                 continue;
             }
             // the summons and the clone (181, 180) act once from the caster, on the cell of the cast
