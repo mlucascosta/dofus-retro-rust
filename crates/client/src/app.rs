@@ -223,6 +223,11 @@ impl App {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::TradeReady)]);
     }
 
+    /// Sends messages as the application would (a click on a boost button, say).
+    pub fn send(&mut self, messages: impl IntoIterator<Item = retro_protocol::ClientMessage>) {
+        self.run(messages.into_iter().map(Request::Send).collect());
+    }
+
     /// Sends a line to the administrator console (only a character the server allows gets an answer).
     pub fn admin(&mut self, line: &str) {
         self.run(vec![Request::Send(retro_protocol::ClientMessage::AdminCommand(line.to_owned()))]);

@@ -183,7 +183,7 @@ mod tests {
         realm.inventories.take("Bow", realm.inventories.of("Bow")[0].id, 1);
         assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), vec![3358], "the keychain alone");
         let shown = realm.handle(&mut s, "DV");
-        assert_eq!(shown, Reply::default());
+        assert_eq!(shown.messages, vec![ServerMessage::DialogEnded]);
         realm.inventories.set_effects("Bow", realm.inventories.of("Bow")[0].id, &hex_entry(KEY + 1));
         assert_eq!(question_answers(&realm.handle(&mut s, "DC-1").messages), Vec::<u32>::new(), "another key");
     }

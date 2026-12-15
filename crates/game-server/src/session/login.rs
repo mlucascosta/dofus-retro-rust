@@ -394,6 +394,54 @@ impl Session {
         Reply { messages, close: false }
     }
 
+    /// `OU<object>` (the client's use of a consumable on itself): the life effect (110) of a bag object gives the character
+    /// that many life points (at most up to its life at most), one object is spent, and the server answers with the object
+    /// change, the sheet and the notice `Im01;<points>`. Nothing is answered, and nothing is spent, when the object is not in
+    /// the bag, has no life effect, the character is in a fight, or its life is already full (as the game does).
+    pub(super) fn use_item(&mut self, id: u32, world: &mut World) -> Reply {
+        let (Some(cid), None) = (self.selected, self.fight) else { return Reply::default() };
+        let Some(owner) = world.characters.get(cid).map(|c| c.name.clone()) else { return Reply::default() };
+        let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == id && i.position.is_none()) else {
+            return Reply::default();
+        };
+        // the life effect: `6e#<min>#<max>#...` (hex); a fixed value when the maximum is 0, else a roll between them
+        let Some((min, max)) = object.effects.split(',').find_map(|e| {
+            let mut f = e.split('#');
+            (i64::from_str_radix(f.next()?, 16).ok()? == 110).then_some(())?;
+            let min = i64::from_str_radix(f.next()?, 16).ok()?;
+            Some((min, f.next().and_then(|m| i64::from_str_radix(m, 16).ok()).unwrap_or(0)))
+        }) else {
+            return Reply::default();
+        };
+        let Some(max_life) =
+            world.characters.get(cid).map(|c| hero_of(c, &worn_bonus(c, world.inventories, world.items)).max_life)
+        else {
+            return Reply::default();
+        };
+        world.characters.regain_life(cid, max_life, world.clock_ms);
+        let life = world.characters.get(cid).map_or(max_life, |c| c.life.unwrap_or(max_life).min(max_life));
+        if life >= max_life {
+            return Reply::default();
+        }
+        let mut rng = crate::item_roll::ItemRng::seeded(world.clock_ms ^ u64::from(id));
+        let roll = if max > min { rng.range(min, max) } else { min };
+        let points = roll.min(max_life - life);
+        world.characters.set_life(cid, life + points);
+        let Some(left) = world.inventories.take(&owner, id, 1) else { return Reply::default() };
+        let mut messages = vec![if left == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: left }
+        }];
+        if let Some(c) = world.characters.get(cid) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        messages.push(ServerMessage::Info { code: "01".into(), params: Some(points.to_string()) });
+        crate::persist::save(world);
+        Reply { messages, close: false }
+    }
+
     /// `OM<object>|<position>` (the client's move): wears the object at the position, or takes it to the bag (-1). The
     /// rules are those of spec 48 §2, in the order the game checks them: the type takes the position (else nothing is
     /// answered), the conditions of the model hold (else `Im119|44;<model>`), a weapon and a shield do not go together
@@ -1491,6 +1539,33 @@ mod tests {
         realm.clock_ms += 10_000_000;
         realm.handle(&mut s, "eU1");
         assert_eq!(life(&realm), Some(max));
+    }
+
+    #[test]
+    fn a_bread_gives_its_life_points_and_is_spent_but_a_full_life_keeps_it() {
+        // `OU<object>`: the life effect (110) of a bag object, at most up to the life at most; one object is spent
+        let (mut realm, _grid, _from, _group) = three_heroes();
+        let mut s = log_in_as(&mut realm, 1, 1);
+        let id = s.selected.expect("a chosen character");
+        let name = realm.characters.get(id).expect("the character").name.clone();
+        let bread = realm.inventories.give(&name, 9002, 2, &format!("{:x}#a#0#0#0d0+10", 110));
+        let said = |realm: &mut Realm, s: &mut Session| realm.handle(s, &format!("OU{bread}")).messages;
+        assert!(said(&mut realm, &mut s).is_empty(), "a full life keeps the bread");
+        assert_eq!(realm.inventories.of(&name).iter().map(|i| i.quantity).sum::<u32>(), 2);
+        realm.characters.set_life(id, 5);
+        realm.characters.start_regen(id, realm.clock_ms);
+        let first = said(&mut realm, &mut s);
+        assert_eq!(first[0], ServerMessage::ItemQuantity { id: bread, quantity: 1 });
+        assert_eq!(first.last(), Some(&ServerMessage::Info { code: "01".into(), params: Some("10".into()) }));
+        assert_eq!(realm.characters.get(id).and_then(|c| c.life), Some(15));
+        realm.characters.set_life(id, 68);
+        let second = said(&mut realm, &mut s);
+        assert_eq!(second[0], ServerMessage::ItemRemoved(bread));
+        assert_eq!(
+            second.last(),
+            Some(&ServerMessage::Info { code: "01".into(), params: Some("2".into()) }),
+            "up to the most"
+        );
     }
 
     #[test]

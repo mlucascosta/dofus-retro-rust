@@ -611,6 +611,7 @@ impl GameState {
                     self.objects.insert(o.cell.0, o.clone());
                 }
             }
+            S::CellChange { cell, data, .. } => self.change_cell(cell.0, data),
             S::Chat(c) => self.chat.push(ChatLine { name: c.name.clone(), text: c.text.clone() }),
             S::Info { code, params } => {
                 let params = params.as_deref().map(|p| crate::texts::named_params(code, p, &self.notice_names));
@@ -891,6 +892,23 @@ impl GameState {
     /// The first skill of [`Self::usable_skills`].
     pub fn usable_skill(&self, cell: i32) -> Option<u32> {
         self.usable_skills(cell).first().copied()
+    }
+
+    /// `GDC`: a cell of the map changes. `data` is the 10 cell symbols and the hex mask of the fields the change carries;
+    /// the movement field (bit 0x800) is the one doors use, and a mask of zero gives the cell back as the map has it.
+    fn change_cell(&mut self, cell: u16, data: &str) {
+        let Some(map) = &mut self.map else { return };
+        let (Some(text), Some(mask)) = (data.get(..10), data.get(10..).and_then(|m| u32::from_str_radix(m, 16).ok()))
+        else {
+            return;
+        };
+        let Ok(new) = retro_data::map::Cell::from_text(text.as_bytes()) else { return };
+        let i = usize::from(cell);
+        if mask & 0x800 == 0 && mask != 0 || i >= map.plain.cells.len() || i >= map.grid.cells.len() {
+            return;
+        }
+        map.plain.cells[i].raw[2] = new.raw[2];
+        map.grid.cells[i].movement = new.fields().movement;
     }
 
     /// The player clicked a map point (original client pixels, map origin at 0, 0).

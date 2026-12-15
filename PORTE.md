@@ -252,7 +252,7 @@ Histórico (até 19/11): 1. autor no Mac confere pintura, direções, moldes e s
   personagens da luta por `Presence::send_to_character`. Com um personagem a rede não muda (testes existentes verdes;
   novo teste de registro entre conexões). Volta 125 (spec 41 §4z): feito o que faltava da 124 (GA903, GR de todos, partilha de XP, drops e GE por personagem, volta de cada um ao mapa); teste de dois personagens na sessão. Não feito: integração com duas contas por sockets e prova com dois clientes. Volta 126 (spec 41 §4z): integração por rede em `crates/server/tests/group_fight.rs` (duas contas sintéticas: entrada por `GA903`, turnos até vencer, `GE` com duas entradas, volta ao mapa, XP e kamas no arquivo; recusa de `GA903` depois do começo em outro teste). Não feito: passo `juntar:NOME` no cliente e prova com dois clientes.
 
-## Servidor Rust e cliente com janela no Mac (comando para a próxima volta, T196; não executado)
+## Servidor Rust e cliente com janela no Mac (T196, executado na T200)
 
 Banco novo com uma conta (`conta:senha:Jogador`) e o servidor em 127.0.0.1 (login 450, jogo 5555), depois o cliente com janela:
 
@@ -264,3 +264,5 @@ DOFUS_RETRO_DADOS=~/DofusDados cargo run --release -p client --features window,s
 ```
 
 O servidor e o cliente rodam em terminais separados; a prova sem janela equivalente é `cargo test -p server --test real_server_clients`.
+
+Para ver a masmorra de Incarnam no nível 200 (T200): o personagem precisa estar no grupo de administração (linha `conta:Jogador:8:0:1:-1:-1:-1:10294:309:0:0:60:g2` no `characters.txt`), o servidor sobe com `--login-port 4450` (a porta 450 pede privilégio), e o cliente roda com `--features window --enter --login 127.0.0.1:4450 --account conta --password senha --script incarnam200-dungeon --record PASTA --every 0` (o roteiro `incarnam200` faz a cadeia de missões antes, uns 20 minutos). A janela não fecha sozinha ao fim do roteiro.

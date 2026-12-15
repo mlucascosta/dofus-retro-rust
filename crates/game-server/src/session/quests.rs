@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
 
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
         assert_eq!(realm.handle(&mut bow, "DC-1").messages, vec![ServerMessage::DialogStarted(-1), speech]);
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
     }
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(realm.inventories.of("Bow").iter().map(|i| i.quantity).sum::<u32>(), 2);
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,0;101,0||11");
 
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
         realm.inventories.give("Bow", 9101, 1, "");
         let delivered = realm.handle(&mut bow, "DC-1").messages;
         assert!(
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;0;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
 
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
         realm.inventories.give("Bow", 9101, 3, "");
         assert_eq!(realm.handle(&mut bow, "DC-1").messages, vec![ServerMessage::DialogStarted(-1), speech]);
         assert_eq!(
@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1||");
 
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
         let again = realm.handle(&mut bow, "DC-1").messages;
         assert!(!again.iter().any(|m| matches!(m, ServerMessage::Info { .. })), "already paid: {again:?}");
         assert_eq!(
@@ -644,7 +644,7 @@ mod tests {
             ]
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,0|10||500", "the step advances at once");
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
 
         realm.handle(&mut bow, "DC-2");
         assert_eq!(realm.handle(&mut bow, "DR9002|9102").messages, vec![ServerMessage::DialogEnded]);
@@ -662,7 +662,7 @@ mod tests {
         );
         assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+1;1;;0;0");
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|11|102,1|10||500");
-        assert!(realm.handle(&mut bow, "DV").messages.is_empty());
+        assert_eq!(realm.handle(&mut bow, "DV").messages, vec![ServerMessage::DialogEnded]);
 
         realm.handle(&mut bow, "DC-2");
         assert_eq!(realm.handle(&mut bow, "DR9002|9102").messages, vec![ServerMessage::DialogEnded]);
@@ -5372,7 +5372,7 @@ mod tests {
             realm.characters.named("Eden").expect("Eden").level >= 2,
             "the newborn levels up after the first quest"
         );
-        assert!(realm.handle(&mut eden, "DV").messages.is_empty(), "close the class dialog");
+        assert_eq!(realm.handle(&mut eden, "DV").messages, vec![ServerMessage::DialogEnded], "close the class dialog");
 
         // the newborn reaches the first dungeon: the keeper (model 886) offers the key answer, takes the key and goes
         // to the first room (spec 50 §2)

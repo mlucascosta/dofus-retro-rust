@@ -337,3 +337,58 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   em células sem caminho são deixados de lado; e o `travel` do grupo julga cada membro pelos grupos do seu próprio conteúdo
   de mapa, relê o mapa depois de uma espera e tenta no máximo 10 vezes antes de falhar com mensagem. O teste foi verde em
   3 execuções seguidas e a suíte do crate `server` ficou verde. A subida do grupo de quatro até 30 não foi medida nesta volta.
+
+  **T198 (nível 200 em Incarnam).** Pelo pacote, Incarnam tem **uma** masmorra formal: a do guardião 886 (mapa 10359, chave
+  8545, salas 10360 a 10364, chefe na 10363); as demais linhas `E` de `masmorras.txt` são de outras áreas. Teste por socket
+  `#[ignore]` `level_200_breed_8_plays_the_dungeon_of_incarnam_over_sockets` (14 s): personagem de classe 8 levado a 200 pelo
+  console (`LEVEL`, depois `AB` e `SB`), caminho real até o 884, quest 193 (chave), quest 198, rocha, chave gasta e as quatro
+  salas; venceu **todas, inclusive o chefe** (no nível 30 ele cai). Vida 1740. Tabela de uma execução (o dano varia entre
+  execuções; a classe 8 não tem feitiço de cura, então a cura de luta é 0):
+
+  | Sala | Grupo (modelo, grau) | Vida início → fim | Dano | Turnos | XP | Kamas | Itens |
+  |---|---|---|---|---|---|---|---|
+  | 10360 | 970/4, 974/1, 975/4, 978/1, 982/2 | 1740 → 1727 | 13 | 5 | 102 | 300 | 301, 367, 2269, 2270 |
+  | 10361 | 970/1, 971/3, 979/4, 980/2, 981/2, 998/4 | 1740 → 1701 | 39 | 4 | 497 | 352 | 311, 374, 383, 384, 1870, 2659, 6818, 8545, 12793 |
+  | 10362 | 972/4, 973/2, 976/2, 977/3, 983/3, 984/2, 996/1 | 1740 → 1706 | 34 | 6 | 1610 | 433 | 310, 385, 386, 393, 486, 883 |
+  | 10363 (chefe) | 971/4, 976/2, 978/4, 980/2, 981/5, 983/1, 996/1, 1001/4 | 1740 → 1676 | 64 | 4 | 12903 | 455 | 300, 304, 309, 377, 383, 384, 393, 486, 519, 1870, 6818, 12721, 12793 |
+
+  Recuperação: sentar (60 s em pé e 60 s sentado) devolveu exatamente o dano (`ILF` 13); o pão do inventário (modelo 520,
+  `OU`) levou a vida ao máximo (a folha `As` 1740/1740, `Im01`); descanso longo devolveu 34 e 64. Morte e volta: não houve
+  com nível 200; o caso (cair na sala do chefe, voltar ao mapa 10335 com energia) segue no teste de nível 30.
+  **Diferenças achadas e corrigidas no motor:** (1) o servidor não tratava `OU` (usar consumível): agora o efeito de vida (110)
+  cura até o máximo, gasta um e responde objeto, folha e `Im01;<pontos>`; vida cheia não gasta (teste
+  `a_bread_gives_its_life_points_and_is_spent_but_a_full_life_keeps_it`). (2) `DV` (sair do diálogo) não era respondido; a
+  referência responde `DV` quando há diálogo aberto, e sem ele o cliente nunca fechava o balão (nove asserções de testes
+  curtos mudaram de "nada" para `DV`). **Modo visual:** o cliente ganhou `--script incarnam200` (console `LEVEL 200`, a
+  cadeia de missões, a rota até a porta, quest 198, rocha, chave e as quatro salas) e a janela (`--features window`) passou a
+  aceitar `--script`, `--enter` e `--record`. Em execução sem janela o roteiro jogou a 172 (nível 200, 105 XP) e várias
+  missões, mas **parou numa luta** do mapa 10281 (a luta automática do cliente ficou no turno 1 por minutos): ainda não
+  chegou às masmorras. As demais missões de Incarnam seguem provadas por teste (spec 31).
+
+  **T200 (modo visual do nível 200).** O roteiro `--script incarnam200` do cliente agora joga a partida inteira contra o
+  servidor em Rust, sem janela, até sair da masmorra (teste `#[ignore]`
+  `the_client_script_plays_incarnam_at_level_200_to_the_end_of_the_dungeon`, 19 minutos em tempo real, em primeiro plano,
+  com `DOFUS_RETRO_DADOS`): nível 200 pelo console, capital em força e pontos de feitiço nos dois feitiços de terra
+  (`Goal::Boost`), cadeia de missões, rota até a porta, missão 198, rocha, chave e as quatro salas, vencidas todas, inclusive
+  o chefe, e a saída (o guardião manda o personagem de volta ao mapa 10335). **Por que a luta travava (achados no cliente):**
+  (1) a luta automática começou por um clique que caiu em cima de um PNJ, e o balão de diálogo aberto engolia todo clique
+  da luta: o piloto agora fecha o balão antes de agir, e o passo "sai da célula do grupo" escolhe uma célula sem ator;
+  (2) células de alturas diferentes se cobrem, e o clique no centro de uma célula escondida caía na da frente (sem
+  caminho): o piloto só pisa em célula cujo ponto de clique resolve para ela (`clickable_point`) e tenta cada célula uma vez
+  por turno; (3) o estado do jogo ignorava `GDC` (célula do mapa muda: a rocha da porta 98 abre): agora a célula troca o
+  campo de movimento (máscara 800) ou volta ao mapa (máscara 0), e a caminhada 299 seguida da saída 84 passa. O piloto da luta
+  é o que já existia (pronto na colocação; no turno, feitiço de dano mais perto, passo em direção ao inimigo, passar o turno)
+  com essas correções. Com o capital todo em força o personagem tem vida máxima 1045 (no teste por pacotes, com o capital
+  em vitalidade acima do limite, 1740); o roteiro cura com `LIFE 100` antes de cada sala no lugar dos descansos, que
+  seguem provados pelo teste por pacotes (sentar, pão). `--script incarnam200-dungeon` pula a cadeia (nível 200, chave
+  8545 e `TP 10352 123` pelo console) para ver só a masmorra em uns 3 minutos; `--from N` vale nos dois.
+
+
+## T201: gravação por turno, saída da janela e prova de ponta a ponta
+
+- `--record` grava um quadro no início de cada turno do jogador na luta (`record::new_turn`, um por valor de `my_turns`),
+  além da colocação e das trocas de passo; os nomes seguem numerados em ordem.
+- Com `--script`, a janela fecha sozinha ao fim do roteiro e o processo sai com código 0 (terminou) ou 1 (falha ou tempo
+  esgotado); a decisão é a função pura `record::exit_code`, coberta por teste sem janela.
+- O teste ignorado `the_client_script_plays_incarnam_at_level_200_to_the_end_of_the_dungeon` (cliente sem janela contra o
+  servidor em Rust, com o pacote real) passou em 1122,73 s (cerca de 19 min), sem alteração de causa a corrigir.

@@ -712,8 +712,9 @@ mod tests {
         assert_eq!(second, vec![ServerMessage::DialogQuestion { question: 9002, params: vec![], answers: vec![9104] }]);
         let third = realm.handle(&mut s, "DR9002|9104").messages;
         assert_eq!(third, vec![ServerMessage::DialogQuestion { question: 9003, params: vec![], answers: vec![] }]);
-        // the player leaves: the server writes nothing, and no dialog is open any more
-        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        // the player leaves: the server answers `DV`, and no dialog is open any more
+        assert_eq!(realm.handle(&mut s, "DV").messages, vec![ServerMessage::DialogEnded]);
+        assert_eq!(realm.handle(&mut s, "DV"), Reply::default(), "nothing to leave");
         assert_eq!(realm.handle(&mut s, "DR9003|9104").messages, vec![ServerMessage::DialogEnded]);
     }
 
@@ -738,7 +739,7 @@ mod tests {
         }
         realm.handle(&mut s, "DC-1");
         assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "one at a time");
-        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        assert_eq!(realm.handle(&mut s, "DV").messages, vec![ServerMessage::DialogEnded]);
         assert_eq!(realm.handle(&mut s, "DC-1").messages[0], ServerMessage::DialogStarted(-1), "free again");
         realm.handle(&mut s, "DV");
         realm.dialogs = Dialogs::default();
@@ -780,7 +781,7 @@ mod tests {
         );
         assert_eq!(realm.handle(&mut s, "DR9401|9411").messages, vec![ask(9403, vec![])]);
         assert_eq!(s.talk, Some(9403), "the question on screen is the one the condition left");
-        assert_eq!(realm.handle(&mut s, "DV"), Reply::default());
+        assert_eq!(realm.handle(&mut s, "DV").messages, vec![ServerMessage::DialogEnded]);
         realm.dialogs = Dialogs::parse("N7001:9500\nQ9500::::PG=8\n").unwrap();
         assert_eq!(realm.handle(&mut s, "DC-1").messages, vec![ServerMessage::DialogRefused], "no other question");
     }

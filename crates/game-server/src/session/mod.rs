@@ -426,10 +426,16 @@ impl Session {
             ClientMessage::StableMove { action, id } => self.stable_move(action, id, world),
             ClientMessage::MountCastrate => self.mount_castrate(world),
             ClientMessage::DialogEnd => {
+                // the character leaves a dialog it is in: the server answers `DV` (and says nothing when there is none)
+                let talking = self.talk.is_some() || self.banker || self.keeper.is_some();
                 self.talk = None;
                 self.banker = false;
                 self.keeper = None;
-                Reply::default()
+                if talking {
+                    Reply { messages: vec![ServerMessage::DialogEnded], close: false }
+                } else {
+                    Reply::default()
+                }
             }
             ClientMessage::Place(cell) => self.place_fighter(cell, world),
             ClientMessage::Ready(ready) => self.ready(ready, world),
@@ -464,6 +470,7 @@ impl Session {
             ClientMessage::TradeReady if self.craft.is_some() => self.craft_ask(world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
+            ClientMessage::UseItem(id) => self.use_item(id, world),
             ClientMessage::GuildCreate { emblem, name } => self.guild_create(emblem, &name, world),
             ClientMessage::GuildPanelClose => Reply::default(),
             ClientMessage::GuildInfo(what) => self.guild_info(what, world),

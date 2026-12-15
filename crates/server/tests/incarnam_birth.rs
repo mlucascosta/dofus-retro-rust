@@ -452,11 +452,29 @@ thread_local! {
     static LAST_FIGHT_XP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// The items (model, quantity) the last fight `fight_group` won put in the bag, from its entry of the fight end.
     static LAST_FIGHT_ITEMS: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The life of the character through the fight being played, and what the last fight cost and paid (spec 50 section T198).
+    static LIFE_TRACK: std::cell::RefCell<FightDetail> = std::cell::RefCell::new(FightDetail::default());
     /// The clock of the session the test built (the respawn of the groups and the rest wait for it).
     static SESSION_CLOCK: std::cell::RefCell<Option<game_server::Clock>> = const { std::cell::RefCell::new(None) };
     /// Set while a test builds a leveled session: the character is seeded at level 1, in the administration group (the
     /// console `LEVEL` raises it), and the session loads the class and the experience tables of the pack.
     static LEVELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What one fight cost the character and paid: the life at the placement, the life taken and given back by effects during
+/// the fight, the life at the end, the turns of the character, the experience, the kamas and the items won.
+#[derive(Default, Clone, Debug)]
+struct FightDetail {
+    start: i64,
+    max: i64,
+    taken: i64,
+    healed: i64,
+    end: i64,
+    turns: u32,
+    xp: i64,
+    kamas: i64,
+    items: Vec<(u32, u32)>,
+    won: bool,
 }
 
 /// Notes the (monster, grade) of the fighters a `GM` message shows (a monster of a fight, kind -2: model in the name, grade
@@ -570,6 +588,19 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             let Ok(m) = game.wait_for("fight", TIMEOUT, |_| true) else { return Some(turn) };
             clock += 1;
             fs.apply(&m, clock);
+            if let Some(me) = fs.my_fighter() {
+                LIFE_TRACK.with(|t| {
+                    let mut t = t.borrow_mut();
+                    if t.max == 0 {
+                        (t.start, t.max, t.end) = (me.life, me.max_life, me.life);
+                    } else if me.life < t.end {
+                        t.taken += t.end - me.life;
+                    } else {
+                        t.healed += me.life - t.end;
+                    }
+                    t.end = me.life;
+                });
+            }
             note_monsters(&m, &mut models.borrow_mut());
             if matches!(m, S::Info { .. }) {
                 FIGHT_NOTICES.with(|slot| slot.borrow_mut().push(m.clone()));
@@ -585,6 +616,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 S::Stats(sheet) => LAST_SHEET.with(|slot| *slot.borrow_mut() = Some(sheet)),
                 S::TurnStarted { id, .. } if id == fs.me => {
                     turn = true;
+                    LIFE_TRACK.with(|t| t.borrow_mut().turns += 1);
                     if std::env::var_os("FIGHT_LOG").is_some() {
                         let me = fs.my_fighter().cloned();
                         let foes: Vec<_> = fs
@@ -1181,6 +1213,14 @@ fn fight_group(
             f(Stage::Placement, &fs, grid)
         }
     });
+    LIFE_TRACK.with(|t| {
+        *t.borrow_mut() = fs.my_fighter().map_or_else(FightDetail::default, |me| FightDetail {
+            start: me.life,
+            max: me.max_life,
+            end: me.life,
+            ..FightDetail::default()
+        });
+    });
     let foe = fs.fighters.values().find(|f| f.team != Some(fs.my_team)).map(|f| f.cell);
     if let Some(foe) = foe {
         let cell = fs.places[usize::from(fs.my_team)]
@@ -1200,6 +1240,16 @@ fn fight_group(
         alive: me.life > 0,
         foes_down: fs.fighters.values().filter(|f| f.team != me.team).all(|f| f.dead || f.life <= 0),
     };
+    LIFE_TRACK.with(|t| {
+        let mut t = t.borrow_mut();
+        t.won = outcome.ended && outcome.alive && outcome.foes_down;
+        let raw = LAST_FIGHT_END.with(|slot| slot.borrow().clone());
+        if let Some(end) = raw.and_then(|raw| read_fight_end(&raw).ok()) {
+            if let Some(e) = end.entries.iter().find(|x| x.id == id.0) {
+                (t.xp, t.kamas, t.items) = (e.xp_won, e.kamas_won, read_items(&e.items));
+            }
+        }
+    });
     if !(outcome.ended && outcome.alive && outcome.foes_down) {
         return (None, 0, outcome);
     }
@@ -8258,8 +8308,63 @@ fn newborn_breed_8_raised_by_the_console_wins_three_dungeon_rooms_and_alone_lose
     first_dungeon_end_to_end(Some(CONSOLE_DUNGEON_LEVEL));
 }
 
+/// T198 (spec 50): the same walk with the character raised to level 200 by the console: the four rooms and the boss are won,
+/// the table of the fights is written. One copy only, in the foreground (`--ignored`).
+#[test]
+#[ignore = "the level 200 tour of Incarnam is long (spec 50, T198)"]
+fn level_200_breed_8_plays_the_dungeon_of_incarnam_over_sockets() {
+    first_dungeon_end_to_end(Some(T198_LEVEL));
+}
+
 /// The level the console raises the character to before the dungeon.
 const CONSOLE_DUNGEON_LEVEL: u32 = 30;
+
+/// T198 (spec 50): the level 200 character plays the dungeon of Incarnam, writes a row per fight and recovers between rooms.
+const T198_LEVEL: u32 = 200;
+/// The bread of the bag of the T198 character (item type 33, heals 50 to 100 life).
+const T198_BREAD: u32 = 520;
+
+/// One row of the T198 table: the fight (label, group), life at the placement and at the end, life taken, given back, turns,
+/// experience, kamas and items of the fight end.
+fn t198_row(label: &str, members: &[(u32, u8)], d: &FightDetail) -> String {
+    format!(
+        "{label} | group {members:?} | won {} | life {}/{} -> {} | taken {} | healed {} | turns {} | xp {} | kamas {} | items {:?}",
+        d.won, d.start, d.max, d.end, d.taken, d.healed, d.turns, d.xp, d.kamas, d.items
+    )
+}
+
+/// Recovery after the fight of `room` (T198): the first room, a rest standing for 60 s then a sit of 60 s; the second, a bread
+/// from the bag; the third, a long sit. Each step writes a row with the life the character has after it (the sheet).
+fn t198_recover(game: &mut Connection, clock: &game_server::Clock, bread: u32, room: u32, rows: &mut Vec<String>) {
+    let from = game.seen.len();
+    match room {
+        10360 => {
+            clock.advance(60_000);
+            game.send(&[C::UseEmote(1)]).unwrap();
+            game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
+            clock.advance(60_000);
+            game.send(&[C::UseEmote(1)]).unwrap();
+            game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
+        }
+        10361 => {
+            game.send(&[C::UseItem(bread)]).unwrap();
+            game.wait_for("Im01", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "01")).unwrap();
+        }
+        _ => rest(game, clock),
+    }
+    let told: Vec<String> = game.seen[from..]
+        .iter()
+        .filter_map(|m| match m {
+            S::LifeRegained(n) => Some(format!("life regained {n}")),
+            S::Info { code, params } => Some(format!("notice {code} {params:?}")),
+            S::Stats(sheet) => sheet.life().map(|(now, most)| format!("sheet life {now}/{most}")),
+            S::ItemQuantity { id, quantity } => Some(format!("item {id} x{quantity}")),
+            S::ItemRemoved(id) => Some(format!("item {id} gone")),
+            _ => None,
+        })
+        .collect();
+    rows.push(format!("after room {room}: {told:?}"));
+}
 
 fn first_dungeon_end_to_end(console_level: Option<u32>) {
     let Some(pack) = real_pack() else { return };
@@ -8267,12 +8372,17 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
     let players =
         store::Players { characters: vec![real_character(1, ACCOUNT, NAME, 1, BIRTH, 0)], ..store::Players::default() };
     LEVELED.set(false);
+    let t198 = console_level == Some(T198_LEVEL);
+    let bread = std::cell::Cell::new(0u32);
     let Some((login_address, game_port, _store, dir)) = real_server(
         &format!("dungeon-e2e-{}", console_level.is_some()),
         players,
         &format!("{ACCOUNT}:{PASSWORD}:Tester\n"),
         |game| {
             SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
+            if t198 {
+                bread.set(game.inventories.lock().unwrap().create(&game.items, NAME, T198_BREAD, 20, false, 0));
+            }
         },
     ) else {
         return;
@@ -8299,6 +8409,7 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
             Some(((f.first()?.parse().ok()?, f.get(1)?.parse().ok()?), f.get(2)?.parse().ok()?))
         })
         .collect();
+    let mut rows: Vec<String> = Vec::new();
     let mut grind = Grind {
         levels: game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap(),
         costs: game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap(),
@@ -8440,7 +8551,12 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
         eprintln!("room {room}: {members:?}");
         let (landed, _, outcome) =
             fight_group(&mut game, &real_grid(&pack, room), id, cell, group_cell, next, Duration::from_secs(120));
-        if room == 10363 {
+        let detail = LIFE_TRACK.with(|t| t.borrow().clone());
+        rows.push(t198_row(&format!("room {room}"), &members, &detail));
+        if t198 {
+            eprintln!("{}", rows.last().unwrap());
+        }
+        if room == 10363 && !t198 {
             // the boss room of 8 monsters with a level 24 boss is beyond a character alone (level 14 grown by fights, or
             // level 30 raised by the console: 300 life against eight attackers lasts six turns): it falls, and the
             // loss rule applies (spec 50 section 4): no destination of the win, the character is back on a map before
@@ -8468,7 +8584,11 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
         );
         cell = landed.expect("my cell");
         assert_eq!(cell, landing, "the win of room {room} lands on the entry cell of room {next}");
-        rest(&mut game, &clock);
+        if t198 {
+            t198_recover(&mut game, &clock, bread.get(), room, &mut rows);
+        } else {
+            rest(&mut game, &clock);
+        }
     }
 
     // the exit map: the keeper 886 speaks about the way out (the rules of `roteiros-masmorra.txt`), and the answer takes the
@@ -8487,6 +8607,13 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = game_port;
+    if t198 {
+        let table = rows.join("\n");
+        eprintln!("T198 table:\n{table}");
+        if let Some(out) = std::env::var_os("T198_OUT") {
+            std::fs::write(out, table).unwrap();
+        }
+    }
 }
 
 /// Quest 198 from the keeper 886 of map 10352 (the rules of the reference script, by map): the question 3823 offers 3354 and

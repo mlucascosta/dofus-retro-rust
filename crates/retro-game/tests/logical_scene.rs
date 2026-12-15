@@ -137,3 +137,27 @@ fn monster_group_from_the_server_line_is_an_actor_on_its_cell() {
     assert_eq!(g.kind, Some(retro_protocol::map::ActorKind::MonsterGroup));
     assert_eq!((g.place, g.sprite, g.direction), (ActorPlace::On(cell), 7001, 3));
 }
+
+/// `GDC`: a door cell opens (movement field of the mask) and closes again (mask zero), and the walk follows it.
+#[test]
+fn a_cell_change_opens_and_closes_a_door_for_the_walk() {
+    let (mut e, _) = state();
+    let door = 40i32;
+    let walkable = |e: &GameState| e.map.as_ref().unwrap().grid.walkable(door, false);
+    let mut raw = e.map.as_ref().unwrap().plain.cells[door as usize];
+    // the door is shut: no movement on its cell
+    raw.raw[2] &= 7;
+    e.map.as_mut().unwrap().plain.cells[door as usize] = raw;
+    e.map.as_mut().unwrap().grid.cells[door as usize].movement = 0;
+    assert!(!walkable(&e));
+    let mut open = raw;
+    open.raw[2] = (raw.raw[2] & 7) | (4 << 3);
+    e.apply(&S::CellChange { cell: CellId(door as u16), data: format!("{}800", open.text()), permanent: true });
+    assert!(walkable(&e));
+    assert_eq!(e.map.as_ref().unwrap().plain.cells[door as usize].fields().movement, 4);
+    e.apply(&S::CellChange { cell: CellId(door as u16), data: format!("{}0", raw.text()), permanent: true });
+    assert!(!walkable(&e));
+    // a change that does not carry the movement field leaves the cell alone
+    e.apply(&S::CellChange { cell: CellId(door as u16), data: format!("{}1", open.text()), permanent: false });
+    assert!(!walkable(&e));
+}

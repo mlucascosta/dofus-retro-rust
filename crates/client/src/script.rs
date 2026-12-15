@@ -99,6 +99,9 @@ pub const ISLAND_EXITS: &[(u32, &[i32])] = &[
     (10358, &[308, 352]),
 ];
 
+/// Where the walks of a turn are kept in the tries of the turn (the spells use their own numbers).
+const WALK_KEY: u32 = 1_000_000;
+
 /// One goal of the script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Goal {
@@ -155,6 +158,9 @@ pub enum Goal {
     TradeReady,
     /// Asks once to add this character as a friend.
     Friend(String),
+    /// Spends the capital points on the base stat and the spell points on the spells (a burst of requests every 2 s, the
+    /// server refuses what it cannot pay); done when a try changed neither points left.
+    Boost { stat: retro_protocol::inventory::BaseStat, spells: Vec<u32> },
     /// Sends a line to the administrator console once (on the test server only: a character with the rights).
     Console(String),
 }
@@ -210,6 +216,9 @@ pub struct Script {
     /// shop was already asked to close.
     sold_base: Option<u32>,
     close_asked: bool,
+    /// The points the last try of a [`Goal::Boost`] saw (capital, spell points), and how many tries saw the same.
+    boost_seen: Option<(i64, i64)>,
+    boost_same: u32,
     /// Longest a step may take.
     pub step_limit_ms: u64,
     /// What happened, one line per event, in English for the report.
@@ -503,8 +512,72 @@ pub fn tutorial_start() -> Vec<Goal> {
         Goal::Answer { question: 3599, answer: 3190 },
         Goal::Leave,
         Goal::Console("TP 10312 77".into()),
+        // no dialog gives the tool of the profession: the console does
+        Goal::Console("ITEM 8540 1".into()),
         Goal::Equip { model: 8540, position: 1 },
         Goal::Harvest { item: 289, count: 3 },
+    ]
+}
+
+/// The whole of Incarnam for a level 200 character (T198, spec 50): the console raises it to level 200, then the tutorial
+/// chain of quests is played, then the real way to the dungeon door, quest 198, the sliding rock, the key of quest 193 spent on the
+/// keeper, the four rooms (each one fixed group, fought by one of its monsters) and the keeper of the exit map.
+pub fn incarnam_200() -> Vec<Goal> {
+    let mut goals = level_200();
+    goals.extend(tutorial_start());
+    goals.extend([
+        Goal::Exit { map: 10312, cell: 453, to: 10332 },
+        Goal::Exit { map: 10332, cell: 86, to: 10319 },
+        Goal::Exit { map: 10319, cell: 231, to: 10317 },
+        Goal::Exit { map: 10317, cell: 451, to: 10335 },
+        Goal::Exit { map: 10335, cell: 211, to: 10352 },
+    ]);
+    goals.extend(dungeon_of_incarnam());
+    goals
+}
+
+/// The same dungeon without the quest chain (T200): the console puts the level 200 character with the key of quest 193 on the
+/// door map, where the way in is the one of [`incarnam_200`]. For watching the dungeon in a window in a few minutes.
+pub fn incarnam_200_dungeon() -> Vec<Goal> {
+    let mut goals = level_200();
+    goals.extend([Goal::Console("ITEM 8545 1".into()), Goal::Console("TP 10352 123".into())]);
+    goals.extend(dungeon_of_incarnam());
+    goals
+}
+
+/// The console raises the character to level 200 and the player spends the points: strength (the element of the earth
+/// spells of the class) and the two earth spells.
+fn level_200() -> Vec<Goal> {
+    let boost = Goal::Boost { stat: retro_protocol::inventory::BaseStat::Strength, spells: vec![141, 158] };
+    vec![Goal::Console("LEVEL 200".into()), boost]
+}
+
+/// From the door map: quest 198, the sliding rock, the key spent on the keeper, the four rooms and the keeper of the exit.
+fn dungeon_of_incarnam() -> Vec<Goal> {
+    vec![
+        // quest 198 from the keeper of the door map, then the rock opens when a slab is stepped on
+        Goal::Talk { npc: 886 },
+        Goal::Answer { question: 3823, answer: 3354 },
+        Goal::Answer { question: 3824, answer: 3355 },
+        Goal::Answer { question: 3826, answer: 3356 },
+        Goal::DialogClosed,
+        Goal::Walk { map: 10352, cell: 299 },
+        Goal::Exit { map: 10352, cell: 84, to: 10359 },
+        // the key is spent on the answer; each room has one fixed group
+        Goal::Talk { npc: 886 },
+        Goal::Answer { question: 3828, answer: 3358 },
+        // the character is healed before each room (the rests between rooms are proved by the socket test of the dungeon)
+        Goal::Console("LIFE 100".into()),
+        Goal::Fight { monster: 978 },
+        Goal::Console("LIFE 100".into()),
+        Goal::Fight { monster: 998 },
+        Goal::Console("LIFE 100".into()),
+        Goal::Fight { monster: 984 },
+        Goal::Console("LIFE 100".into()),
+        Goal::Fight { monster: 1001 },
+        Goal::Talk { npc: 886 },
+        Goal::Answer { question: 3829, answer: 3360 },
+        Goal::DialogClosed,
     ]
 }
 
@@ -528,6 +601,8 @@ impl Script {
             bought_base: None,
             sold_base: None,
             close_asked: false,
+            boost_seen: None,
+            boost_same: 0,
             step_limit_ms: 30_000,
             log: Vec::new(),
         }
@@ -549,8 +624,11 @@ impl Script {
 
     fn click_cell(app: &mut App, cell: i32) {
         let Some(map) = &app.game.map else { return };
-        let (x, y) = map.grid.center(cell);
-        app.event(Event::Click { x, y: y + 2.0 });
+        let (x, y) = clickable_point(&map.grid, cell).unwrap_or_else(|| {
+            let (x, y) = map.grid.center(cell);
+            (x, y + 2.0)
+        });
+        app.event(Event::Click { x, y });
     }
 
     /// Whether the goal is reached now.
@@ -568,6 +646,7 @@ impl Script {
             Goal::Fight { .. } | Goal::Hunt { .. } => false,
             // done once sent (judged in `tick`)
             Goal::Console(_) | Goal::Friend(_) => true,
+            Goal::Boost { .. } => self.boost_same >= 2,
             Goal::Collect { item, count, .. } => app.game.fight.is_none() && carried(app, *item) >= *count,
             Goal::Harvest { item, count } => carried(app, *item) >= *count,
             Goal::Equip { model, position } => {
@@ -669,6 +748,27 @@ impl Script {
                 app.game.map.as_ref()?;
                 app.add_friend(name);
                 Some(format!("pede amizade a {name}"))
+            }
+            Goal::Boost { stat, spells } => {
+                let sheet = app.game.stats.as_ref()?;
+                let points = (sheet.capital()?, sheet.spell_points()?);
+                if self.boost_seen == Some(points) {
+                    self.boost_same += 1;
+                } else {
+                    self.boost_same = 0;
+                }
+                self.boost_seen = Some(points);
+                let mut messages = Vec::new();
+                for _ in 0..points.0.clamp(0, 400) {
+                    messages.push(retro_protocol::ClientMessage::BoostStat(*stat));
+                }
+                for spell in spells {
+                    for _ in 0..points.1.clamp(0, 6) {
+                        messages.push(retro_protocol::ClientMessage::BoostSpell(*spell));
+                    }
+                }
+                app.send(messages);
+                Some(format!("spends {} capital and {} spell points", points.0, points.1))
             }
             Goal::Console(line) => {
                 // on the map, standing (the server acts where the character is)
@@ -875,8 +975,12 @@ impl Script {
                 // on the own character, so first a step off it
                 if app.game.own_actor().is_some_and(|a| a.cell == cell) {
                     let grid = &app.game.map.as_ref()?.grid;
-                    let off = (0..grid.cells.len() as i32)
-                        .find(|c| grid.distance(*c, cell) == 1 && grid.walkable(*c, false))?;
+                    // a free cell: one with an NPC on it would open its dialog
+                    let off = (0..grid.cells.len() as i32).find(|c| {
+                        grid.distance(*c, cell) == 1
+                            && grid.walkable(*c, false)
+                            && !app.game.actors.values().any(|a| a.cell == *c)
+                    })?;
                     Self::click_cell(app, off);
                     return Some(format!("leaves the group cell for cell {off}"));
                 }
@@ -900,6 +1004,16 @@ impl Script {
             ISLAND_EXITS.iter().find(|(m, _)| *m == map)?.1.iter().copied().filter(|c| *c != to).collect();
         clear_stop(&app.game.map.as_ref()?.grid, &exits, from, to)
     }
+}
+
+/// A point that a click resolves to exactly this cell: cells of different heights overlap, and the click goes to the front
+/// one, so the centre of a hidden cell is not always a way to click on it. `None` when no point of the cell is free.
+pub fn clickable_point(grid: &retro_game::grid::Grid, cell: i32) -> Option<(f32, f32)> {
+    let (cx, cy) = grid.center(cell);
+    [(0.0, 2.0), (0.0, 0.0), (0.0, -5.0), (0.0, 7.0), (-10.0, 2.0), (10.0, 2.0), (-20.0, 2.0), (20.0, 2.0)]
+        .into_iter()
+        .map(|(dx, dy)| (cx + dx, cy + dy))
+        .find(|(x, y)| grid.cell_at_point(*x, *y) == Some(cell))
 }
 
 /// The stop of [`Script`]'s walks: when the direct path from `from` to `to` crosses one of `exits`, the farthest
@@ -933,6 +1047,13 @@ impl Script {
     /// else a step toward it, else passing.
     fn fight_action(&mut self, app: &mut App) -> Option<String> {
         use retro_game::fight::FightPhase;
+        // a dialog that opened as the fight started (a click that fell on an NPC) takes every click: it goes first
+        if app.game.fight.is_some() && app.game.dialog.is_some() {
+            app.frame();
+            let w = app.ui.dialog_boxes.borrow().close?;
+            app.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 });
+            return Some("closes the bubble that blocks the fight".into());
+        }
         let f = app.game.fight.as_ref()?;
         let grid = &app.game.map.as_ref()?.grid;
         match f.phase {
@@ -976,21 +1097,27 @@ impl Script {
                     .find(|(id, l)| usable(id, l))
                     .or_else(|| levels.iter().find(|(id, l)| usable(id, l)))
                     .map(|(id, _)| *id);
+                let spell = spell.filter(|_| clickable_point(grid, target).is_some());
                 if let (Some(spell), true) = (spell, actions < 12) {
                     *self.turn_tries.entry(spell).or_default() += 1;
                     app.game.select_spell(spell);
                     Self::click_cell(app, target);
                     return Some(format!("spell {spell} on cell {target}"));
                 }
+                // a cell is tried once a turn, and only if a click can reach it (hidden cells of another height cannot)
                 let step = f
                     .reachable(grid)
                     .into_iter()
                     .filter(|c| grid.distance(*c, target) >= 1)
+                    .filter(|c| clickable_point(grid, *c).is_some())
+                    .filter(|c| !self.turn_tries.contains_key(&(WALK_KEY + *c as u32)))
                     .min_by_key(|c| grid.distance(*c, target))
                     .filter(|c| grid.distance(*c, target) < grid.distance(me.cell, target));
                 if let Some(cell) = step {
+                    self.turn_tries.insert(WALK_KEY + cell as u32, 1);
                     Self::click_cell(app, cell);
-                    return Some(format!("walks to cell {cell}"));
+                    let refused = app.game.infos.last().cloned().unwrap_or_default();
+                    return Some(format!("walks to cell {cell} ({refused})"));
                 }
                 app.event(Event::Confirm);
                 Some("passes the turn".into())
@@ -1090,6 +1217,7 @@ impl Script {
         }
         let limit = match goal {
             Goal::Fight { .. } => self.step_limit_ms * 20,
+            Goal::Boost { .. } => self.step_limit_ms * 4,
             Goal::Collect { .. } | Goal::Hunt { .. } | Goal::Harvest { .. } => self.step_limit_ms * 80,
             _ => self.step_limit_ms,
         };
@@ -1179,6 +1307,36 @@ pub fn item_script(spec: &str) -> Result<Vec<Goal>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 15 by 17 map (479 cells) whose cells all walk, with the heights `height` gives.
+    fn grid_with(height: impl Fn(usize) -> u8) -> retro_game::grid::Grid {
+        let cell = |i: usize| retro_game::grid::GridCell {
+            active: true,
+            movement: 2,
+            free_sight: true,
+            height: height(i),
+            interactive: false,
+        };
+        retro_game::grid::Grid { width: 15, height: 17, cells: (0..479).map(cell).collect() }
+    }
+
+    #[test]
+    fn a_clickable_point_resolves_back_to_its_cell() {
+        // flat: every cell is clickable at its centre
+        let flat = grid_with(|_| 7);
+        for c in [0, 14, 15, 357, 373, 478] {
+            let (x, y) = clickable_point(&flat, c).unwrap();
+            assert_eq!(flat.cell_at_point(x, y), Some(c));
+        }
+        // a bump of higher cells covers the ones behind: whatever point comes back resolves to the cell, never to
+        // the front one
+        let bumpy = grid_with(|i| if i % 29 == 0 { 12 } else { 7 });
+        for c in 0..479 {
+            if let Some((x, y)) = clickable_point(&bumpy, c) {
+                assert_eq!(bumpy.cell_at_point(x, y), Some(c), "cell {c}");
+            }
+        }
+    }
 
     #[test]
     fn shop_script_opens_the_npc_shop_and_buys_one() {

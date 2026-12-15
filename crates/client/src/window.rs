@@ -13,13 +13,25 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
+/// What drives the window without hands (`--script`, `--enter`, `--record`): the same loop the windowless run has.
+#[derive(Default)]
+pub struct Drive {
+    pub script: Option<crate::script::Script>,
+    pub enter: bool,
+    pub recorder: Option<crate::record::Recorder>,
+    pub confirmed: Option<(retro_game::ui::Screen, u64)>,
+    pub outcome: Option<crate::script::Outcome>,
+}
+
 struct Shell {
+    drive: Drive,
     app: App,
     start: Instant,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     mouse: PhysicalPosition<f64>,
     error: Option<String>,
+    exit_code: Option<u8>,
 }
 
 /// Where the frame lands in the window: scale and margin (keep the aspect ratio).
@@ -31,6 +43,36 @@ fn attachment(l: u32, a: u32) -> (f64, f64, f64) {
 }
 
 impl Shell {
+    /// One step of the hands-free drive: confirms the entry screens, records a frame, advances the script.
+    fn drive(&mut self, now: u64) {
+        let d = &mut self.drive;
+        let again = d.confirmed.is_none_or(|(s, at)| s != self.app.ui.screen || now >= at + 3000);
+        if d.enter && again && crate::record::enters(self.app.ui.screen) {
+            d.confirmed = Some((self.app.ui.screen, now));
+            self.app.event(Event::Confirm);
+        }
+        if let Some(r) = &mut d.recorder {
+            if let Err(e) = r.tick(&mut self.app, now) {
+                eprintln!("{e}");
+            }
+        }
+        if let Some(s) = &mut d.script {
+            if self.app.ui.screen == retro_game::ui::Screen::Game
+                && d.outcome.as_ref().is_none_or(|o| *o == crate::script::Outcome::Running)
+            {
+                let outcome = s.tick(&mut self.app, now);
+                if outcome != crate::script::Outcome::Running {
+                    for line in &s.log {
+                        println!("{line}");
+                    }
+                    println!("{}", retro_game::texts::script_outcome(&format!("{outcome:?}")));
+                }
+                self.exit_code = crate::record::exit_code(&outcome);
+                d.outcome = Some(outcome);
+            }
+        }
+    }
+
     fn redraw(&mut self) -> Result<(), String> {
         let (Some(window), Some(sup)) = (&self.window, &mut self.surface) else { return Ok(()) };
         let size = window.inner_size();
@@ -132,7 +174,13 @@ impl ApplicationHandler for Shell {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        self.app.step(self.start.elapsed().as_millis() as u64);
+        let now = self.start.elapsed().as_millis() as u64;
+        self.app.step(now);
+        self.drive(now);
+        if self.exit_code.is_some() {
+            el.exit();
+            return;
+        }
         if let Some(j) = &self.window {
             j.request_redraw();
         }
@@ -140,20 +188,22 @@ impl ApplicationHandler for Shell {
     }
 }
 
-/// Opens the window and runs until it is closed.
-pub fn run(app: App) -> Result<(), String> {
+/// Opens the window and runs until it is closed or the script ends; returns the exit code (0 unless the script failed).
+pub fn run(app: App, drive: Drive) -> Result<u8, String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let mut shell = Shell {
+        drive,
         app,
         start: Instant::now(),
         window: None,
         surface: None,
         mouse: PhysicalPosition::new(0.0, 0.0),
         error: None,
+        exit_code: None,
     };
     el.run_app(&mut shell).map_err(|e| e.to_string())?;
     match shell.error {
         Some(e) => Err(e),
-        None => Ok(()),
+        None => Ok(shell.exit_code.unwrap_or(0)),
     }
 }

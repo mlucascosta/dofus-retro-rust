@@ -96,6 +96,70 @@ fn read_options() -> Result<Options, String> {
     Ok(o)
 }
 
+/// The script `--script` names (None without it); the error is the exit code after the message was printed.
+fn build_script(o: &Options) -> Result<Option<client::script::Script>, ExitCode> {
+    let script = match o.script.as_deref() {
+        None => None,
+        Some("tutorial") => {
+            let mut s = client::script::Script::new(client::script::tutorial_start());
+            s.start_at(o.from);
+            Some(s)
+        }
+        Some("incarnam200-dungeon") => {
+            let mut s = client::script::Script::new(client::script::incarnam_200_dungeon());
+            s.start_at(o.from);
+            Some(s)
+        }
+        Some("incarnam200") => {
+            let mut s = client::script::Script::new(client::script::incarnam_200());
+            s.start_at(o.from);
+            Some(s)
+        }
+        Some(other) if other.starts_with("fight:") => match client::script::fight_script(other) {
+            Ok(goals) => Some(client::script::Script::new(goals)),
+            Err(message) => {
+                eprintln!("{message}");
+                return Err(ExitCode::from(2));
+            }
+        },
+        Some(other) if other.starts_with("exit:") => match client::script::exit_script(other) {
+            Ok(goals) => Some(client::script::Script::new(goals)),
+            Err(message) => {
+                eprintln!("{message}");
+                return Err(ExitCode::from(2));
+            }
+        },
+        Some(other)
+            if other.split('+').all(|p| {
+                p == "inventory"
+                    || p == "close"
+                    || p.starts_with("wear:")
+                    || p.starts_with("shop:")
+                    || p.starts_with("buy:")
+                    || p.starts_with("sell:")
+                    || p == "accept"
+                    || p == "ready"
+                    || p.starts_with("trade:")
+                    || p.starts_with("offer:")
+                    || p.starts_with("kamas:")
+            }) =>
+        {
+            match client::script::item_script(other) {
+                Ok(goals) => Some(client::script::Script::new(goals)),
+                Err(message) => {
+                    eprintln!("{message}");
+                    return Err(ExitCode::from(2));
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("{}", texts::unknown_script(other));
+            return Err(ExitCode::from(2));
+        }
+    };
+    Ok(script)
+}
+
 fn player() -> Box<dyn SoundPlayer> {
     #[cfg(feature = "sound")]
     {
@@ -209,54 +273,9 @@ fn main() -> ExitCode {
         let start = Instant::now();
         let mut recorder = o.record.as_deref().map(|f| client::record::Recorder::new(f, o.every_ms));
         let mut confirmed = None;
-        let mut script = match o.script.as_deref() {
-            None => None,
-            Some("tutorial") => {
-                let mut s = client::script::Script::new(client::script::tutorial_start());
-                s.start_at(o.from);
-                Some(s)
-            }
-            Some(other) if other.starts_with("fight:") => match client::script::fight_script(other) {
-                Ok(goals) => Some(client::script::Script::new(goals)),
-                Err(message) => {
-                    eprintln!("{message}");
-                    return ExitCode::from(2);
-                }
-            },
-            Some(other) if other.starts_with("exit:") => match client::script::exit_script(other) {
-                Ok(goals) => Some(client::script::Script::new(goals)),
-                Err(message) => {
-                    eprintln!("{message}");
-                    return ExitCode::from(2);
-                }
-            },
-            Some(other)
-                if other.split('+').all(|p| {
-                    p == "inventory"
-                        || p == "close"
-                        || p.starts_with("wear:")
-                        || p.starts_with("shop:")
-                        || p.starts_with("buy:")
-                        || p.starts_with("sell:")
-                        || p == "accept"
-                        || p == "ready"
-                        || p.starts_with("trade:")
-                        || p.starts_with("offer:")
-                        || p.starts_with("kamas:")
-                }) =>
-            {
-                match client::script::item_script(other) {
-                    Ok(goals) => Some(client::script::Script::new(goals)),
-                    Err(message) => {
-                        eprintln!("{message}");
-                        return ExitCode::from(2);
-                    }
-                }
-            }
-            Some(other) => {
-                eprintln!("{}", texts::unknown_script(other));
-                return ExitCode::from(2);
-            }
+        let mut script = match build_script(&o) {
+            Ok(s) => s,
+            Err(code) => return code,
         };
         let mut outcome = client::script::Outcome::Running;
         while start.elapsed().as_secs_f64() < secs {
@@ -320,8 +339,17 @@ fn main() -> ExitCode {
 
     #[cfg(feature = "window")]
     {
-        match client::window::run(app) {
-            Ok(()) => ExitCode::SUCCESS,
+        let drive = client::window::Drive {
+            script: match build_script(&o) {
+                Ok(s) => s,
+                Err(code) => return code,
+            },
+            enter: o.enter,
+            recorder: o.record.as_deref().map(|f| client::record::Recorder::new(f, o.every_ms)),
+            ..Default::default()
+        };
+        match client::window::run(app, drive) {
+            Ok(code) => ExitCode::from(code),
             Err(e) => {
                 eprintln!("{}", texts::window_error(&e));
                 ExitCode::from(1)
