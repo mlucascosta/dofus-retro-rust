@@ -15,6 +15,7 @@ store = { path = "../store" }
 
 [dev-dependencies]
 headless-client = { path = "../headless-client" }
+client = { path = "../client" }
 retro-game = { path = "../retro-game" }
 retro-data = { path = "../retro-data" }
 

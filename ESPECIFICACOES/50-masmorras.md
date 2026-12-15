@@ -314,3 +314,26 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   não deixa lutar; regra mais solta (quatro ou cinco monstros) derrubou um membro nos níveis 5, 7 e 8. **Falta:** um critério de
   vitória pela força real do grupo (vida e dano dos feitiços contra a vida e o dano do grupo), em vez da soma de níveis, para
   lutar os grupos de nível 12 a 20 que pagam de 1 000 a 4 000 por monstro; sem isso o nível 28 pede mais de 2 000 lutas.
+
+  **T195 (medido, sem fechar).** (1) **Fórmula de experiência conferida e corrigida.** Contra a referência divergiam três coisas:
+  o bônus (o motor usava 1; o jogo usa uma tabela pelo número de personagens vencedores de nível acima de um terço do maior:
+  0,5; 0,5; 2,1; 3,2; 4,3; 5,4; 6,5; 7,8; 9 para 0 a 8), o fator do grupo (o motor usava a razão entre o maior e o menor monstro; o
+  jogo usa a razão entre as somas de níveis, perdedores contra vencedores, 1 abaixo de 3 e o inverso acima) e, por consequência,
+  a conta de um só personagem (0,5 + 0,6 em vez de 1 + 0,6). Um grupo de quatro do mesmo nível ganha agora (4,3 + rapport)
+  por cabeça, mais de duas vezes o de antes; um personagem sozinho contra monstros fracos ganha bem menos (o 973, nível 1, contra
+  nível 3 paga 18 e não 81). Testes de unidade: `party_bonus`, `group_factor`, partilha de um e de dois vencedores; os testes de
+  sessão do 973 (48 lutas de 18 XP) e da luta de um nível 1 foram ajustados aos números novos. (2) **PartyGrind:** o valor do mapa
+  passou a ser a experiência estimada pela mesma fórmula (grupo de até três candidatos que o grupo vence, vezes a chance de o
+  sorteio ser todo vencível), e o grupo lutado é o de maior estimativa, não o de maior soma de níveis. Resultado: nível 5 em
+  73 lutas (antes 83) e nível 6 em 43 (antes cerca de 150 estacionado em Incarnam). (3) **Teste longo** (`#[ignore]`): em 237 s
+  chegou ao nível 6 em 62 lutas e parou numa caminhada de `travel` (um personagem sem resposta `GA` ao pedido de movimento no
+  mapa 7298 para 7314, enquanto um grupo se mexia); **ainda não fechou** a subida até 30 nem a masmorra. **Falta:** tornar a
+  caminhada do grupo robusta a esse grupo móvel e medir os níveis 10 a 30 com a fórmula nova.
+
+  **T197 (só teste).** A rota do teste do recém-nascido (`first_dungeon_end_to_end`) falhava de forma intermitente com "a path
+  from cell 238 to cell 28": outro grupo fechava o caminho até o grupo escolhido, ou o grupo escolhido ficava num bolsão
+  fechado do mapa. O motor não mudou (o `find_path` trata a célula ocupada como bloqueio, como o resto). No teste: a luta
+  contra um grupo cujo caminho está fechado por outro passa a lutar com o primeiro grupo que está no caminho simples; grupos
+  em células sem caminho são deixados de lado; e o `travel` do grupo julga cada membro pelos grupos do seu próprio conteúdo
+  de mapa, relê o mapa depois de uma espera e tenta no máximo 10 vezes antes de falhar com mensagem. O teste foi verde em
+  3 execuções seguidas e a suíte do crate `server` ficou verde. A subida do grupo de quatro até 30 não foi medida nesta volta.

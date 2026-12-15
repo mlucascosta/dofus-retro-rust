@@ -1118,8 +1118,22 @@ fn fight_group(
     map: u32,
     limit: Duration,
 ) -> (Option<i32>, u32, FightOutcome) {
-    let others: std::collections::HashSet<i32> =
+    let mut group_cell = group_cell;
+    let mut others: std::collections::HashSet<i32> =
         group_members(&game.seen).into_iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
+    // another group shuts the way to the wanted one: the group that stands first on the plain path is fought instead
+    if from != group_cell
+        && find_path(grid, from, group_cell, &PathOptions { occupied: others.clone(), ..PathOptions::default() })
+            .is_none()
+    {
+        let plain = find_path(grid, from, group_cell, &PathOptions::default()).unwrap_or_else(|| {
+            panic!("a path from {from} to the group on {group_cell} (others {others:?}) on map {map}")
+        });
+        if let Some(&blocker) = plain.iter().find(|c| others.contains(c)) {
+            group_cell = blocker;
+            others = group_members(&game.seen).into_iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
+        }
+    }
     game.seen.clear();
     let mut already = None;
     if from == group_cell {
@@ -3832,6 +3846,8 @@ impl Grind {
                 members.iter().map(|k| self.monster_level.get(k).copied().unwrap_or(99)).sum()
             };
             let mut groups = group_members(&game.seen);
+            // a group on a cell the character cannot reach (a closed pocket of the map) is left alone
+            groups.retain(|g| find_path(grid, cell, g.1, &PathOptions::default()).is_some());
             groups.sort_by_key(|(_, _, members)| threat(members));
             // no group safe to fight: the groups come back in a new composition after their wait, so the character
             // rests and looks again, a bounded number of times
@@ -8819,6 +8835,10 @@ fn clear_second_dungeon(mut door: SecondDungeonDoor) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The candidates (level, experience) of the random groups of each map, how many groups it holds and the most monsters
+/// one group has.
+type GrindMaps = BTreeMap<u32, (Vec<(f64, f64)>, u32, u32)>;
+
 /// A party of characters growing by real fights alone: the numbers it reads from the pack and what it does with them.
 /// The party fights the random groups of the real maps, as a player does: it goes to the map whose groups are about its
 /// level (the mean level of the candidates of `grupos-mapas.txt`), fights the strongest group it can beat, sits to heal and,
@@ -8834,8 +8854,11 @@ struct PartyGrind {
     monster_level: BTreeMap<(u32, u8), u32>,
     /// The maps one exit leads to, from each map.
     neighbours: BTreeMap<u32, Vec<u32>>,
-    /// Mean level and mean experience of the candidates of the random groups of each map, and how many groups it holds.
-    maps: BTreeMap<u32, (f64, f64, u32)>,
+    /// Experience of each (monster, grade) from the pack rewards.
+    reward: BTreeMap<(u32, u8), f64>,
+    /// The candidates (level, experience) of the random groups of each map, how many groups it holds and the most monsters
+    /// one group has.
+    maps: GrindMaps,
     /// The characteristic of the element the party builds, and the three best spells of that element at the final level.
     element: retro_protocol::inventory::BaseStat,
     best: Vec<(u32, f64)>,
@@ -8872,7 +8895,7 @@ impl PartyGrind {
                 Some(((f.first()?.parse().ok()?, f.get(1)?.parse().ok()?), f.get(2)?.parse().ok()?))
             })
             .collect();
-        let maps: BTreeMap<u32, (f64, f64, u32)> = pack_file("grupos-mapas.txt")
+        let maps: GrindMaps = pack_file("grupos-mapas.txt")
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| {
@@ -8889,10 +8912,7 @@ impl PartyGrind {
                 if candidates.is_empty() {
                     return None;
                 }
-                let n = candidates.len() as f64;
-                let level = candidates.iter().map(|c| c.0).sum::<f64>() / n;
-                let xp = candidates.iter().map(|c| c.1).sum::<f64>() / n;
-                Some((f[0].parse().ok()?, (level, xp, f[1].parse().ok()?)))
+                Some((f[0].parse().ok()?, (candidates, f[1].parse().ok()?, f.get(4)?.parse().ok()?)))
             })
             .collect();
         let all_spells = pack_file("feiticos.txt");
@@ -8940,6 +8960,7 @@ impl PartyGrind {
             table,
             all_spells,
             monster_level,
+            reward,
             neighbours,
             maps,
             element: BaseStat::from_number(number).unwrap(),
@@ -9042,13 +9063,47 @@ impl PartyGrind {
         seen
     }
 
-    /// What the map is worth to a party of `level` that is `d` exits from it: the mean reward of a candidate and how many
-    /// groups the map holds, discounted by the distance; None when the groups are not about its level (the mean candidate
-    /// level from a third of it to three above).
+    /// The most the levels of the monsters of a group may add up to for a party of four of `level` to beat it.
+    fn cap_sum(level: u32) -> f64 {
+        f64::from(level) * 1.25 + 3.0
+    }
+
+    /// The experience each member of a party of four of `level` gets from a won fight against monsters whose levels add up
+    /// to `losers` and whose experience adds up to `group_xp` (spec 42: wisdom is half the level, the bonus of four
+    /// characters is 4.3, the rapport is the ratio of the sums of levels, the gap factor is 1 under a ratio of 3).
+    fn share(group_xp: f64, losers: f64, level: u32) -> f64 {
+        let winners = f64::from(level) * 4.0;
+        let ratio = losers / winners;
+        let rapport = if (0.9..=1.1).contains(&ratio) {
+            1.0
+        } else if ratio > 1.0 {
+            1.0 / ratio
+        } else {
+            ratio.max(0.01)
+        };
+        let gap = if ratio >= 1.0 { ratio } else { 1.0 / ratio };
+        let factor = if gap < 3.0 { 1.0 } else { 1.0 / gap };
+        (1.0 + f64::from(level) * 0.5 / 100.0) * (4.3 + rapport) * factor * group_xp / 4.0
+    }
+
+    /// What the map is worth to a party of `level` that is `d` exits from it: for a group of k monsters (up to three), the
+    /// experience of a group of the candidates the party can take, times the chance that a drawn group is all of them
+    /// and the root of how many groups the map holds, discounted by the distance; None when no such group exists.
     fn value(&self, map: u32, level: u32, d: u32) -> Option<f64> {
-        let (mean, xp, n) = self.maps.get(&map)?;
-        let (floor, cap) = (f64::from(level) / 3.0, f64::from(level) + 3.0);
-        (*mean >= floor && *mean <= cap).then(|| xp * f64::from(*n).sqrt() / (1.0 + f64::from(d) / 6.0))
+        let (candidates, n, size) = self.maps.get(&map)?;
+        let fit: Vec<&(f64, f64)> = candidates.iter().filter(|c| c.0 <= f64::from(level) + 2.0).collect();
+        if fit.is_empty() {
+            return None;
+        }
+        let p = fit.len() as f64 / candidates.len() as f64;
+        let mean = fit.iter().map(|c| c.0).sum::<f64>() / fit.len() as f64;
+        let xp = fit.iter().map(|c| c.1).sum::<f64>() / fit.len() as f64;
+        (1..=(*size).min(3))
+            .map(f64::from)
+            .filter(|k| k * mean <= Self::cap_sum(level))
+            .map(|k| Self::share(k * xp, k * mean, level) * p.powf(k))
+            .max_by(f64::total_cmp)
+            .map(|share| share * f64::from(*n).sqrt() / (1.0 + f64::from(d) / 6.0))
     }
 
     /// The map a party of `level` goes to: it stays while its map pays at least a third of the best one within a short walk
@@ -9088,11 +9143,17 @@ impl PartyGrind {
         (levels.iter().sum(), levels.iter().copied().max().unwrap_or(0))
     }
 
+    /// The experience a member of a party of four of `level` gets from the group.
+    fn estimate(&self, members: &[(u32, u8)], level: u32) -> f64 {
+        let xp: f64 = members.iter().map(|k| self.reward.get(k).copied().unwrap_or(0.0)).sum();
+        Self::share(xp, f64::from(self.threat(members).0), level)
+    }
+
     /// Whether a party of four of `level` beats the group: no member far above the level and the sum of the levels
     /// within what four characters of the level carry.
     fn beatable(&self, members: &[(u32, u8)], level: u32) -> bool {
         let (sum, highest) = self.threat(members);
-        highest <= level + 2 && sum <= level + 3
+        highest <= level + 2 && members.len() <= 3 && f64::from(sum) <= Self::cap_sum(level)
     }
 
     /// Grows the party (one connection per character, all on `map` at `cells`) by real fights until every character has the
@@ -9139,7 +9200,7 @@ impl PartyGrind {
             let pick = groups
                 .iter()
                 .filter(|(_, at, _)| reachable(*at, &all))
-                .max_by_key(|(_, _, m)| self.threat(m).0)
+                .max_by(|a, b| self.estimate(&a.2, level).total_cmp(&self.estimate(&b.2, level)))
                 .cloned();
             let Some((_, group_cell, members)) = pick else {
                 waits += 1;
@@ -9200,14 +9261,30 @@ fn travel(party: &mut [(Connection, CharacterId)], pack: &Path, from: u32, cells
     let route = real_route(pack, from, cells[0], to);
     for &(map, exit, dest, arrival) in &route {
         let grid = real_grid(pack, map);
-        // a group that stands in a corridor of the map is fought by the party (the way is shut around it)
+        // a group that stands in a corridor of the map is fought by the party (the way is shut around it); each member is
+        // judged by the groups its own map content shows, as the walk below does; a way shut by a group that no plain
+        // path crosses (it moved) is retried after a fresh read of the map, a few times
+        let mut attempts = 0;
         loop {
-            let all = group_members(&party[0].0.seen);
-            let around = PathOptions { occupied: all.iter().map(|g| g.1).collect(), ..PathOptions::default() };
-            let Some(&stuck) = cells.iter().find(|&&c| find_path(&grid, c, exit, &around).is_none()) else { break };
-            let plain = find_path(&grid, stuck, exit, &PathOptions::default()).expect("a path to the exit");
-            let (_, group_cell, members) =
-                all.iter().find(|g| plain.contains(&g.1)).cloned().expect("a group in the way");
+            let mut shut = None;
+            for (i, (game, _)) in party.iter().enumerate() {
+                let all = group_members(&game.seen);
+                let around = PathOptions { occupied: all.iter().map(|g| g.1).collect(), ..PathOptions::default() };
+                if find_path(&grid, cells[i], exit, &around).is_none() {
+                    shut = Some((i, all));
+                    break;
+                }
+            }
+            let Some((stuck, all)) = shut else { break };
+            attempts += 1;
+            assert!(attempts <= 10, "the way from cell {} to the exit {exit} of map {map} stays shut", cells[stuck]);
+            let plain = find_path(&grid, cells[stuck], exit, &PathOptions::default()).expect("a path to the exit");
+            let Some((_, group_cell, members)) = all.iter().find(|g| plain.contains(&g.1)).cloned() else {
+                std::thread::sleep(Duration::from_millis(1000));
+                let (game, id) = &mut party[stuck];
+                cells[stuck] = read_content(game, *id).unwrap_or(cells[stuck]);
+                continue;
+            };
             let results = fight_group_together(party, &grid, cells[0], group_cell, map, Duration::from_secs(120));
             assert!(
                 results.iter().all(|r| r.outcome.ended && r.outcome.alive && r.outcome.foes_down),

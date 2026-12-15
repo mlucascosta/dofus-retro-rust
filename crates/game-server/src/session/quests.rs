@@ -1460,14 +1460,15 @@ mod tests {
     }
 
     #[test]
-    fn the_level_3_character_climbs_to_level_4_by_beating_the_973_eleven_times() {
+    fn the_level_3_character_climbs_to_level_4_by_beating_the_973_forty_eight_times() {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
         // Same sheet, spell and table lines as the walk to the 973 above (spec 31 §2, §3, §52; spec 41 §4l, §4m).
-        // The level table is the real one (spec 41 §4n: level 3 at 650, level 4 at 1500). Spec 41 §4n: experience = floor((1 + wisdom/100) x (1 + 0,6) x group factor x group XP), with
-        // wisdom = level/2, group factor 1 for one monster, and 50 XP for the 973 (`973:1:50:50:70`). At level 3:
-        // (1 + 1,5/100) x 1,6 x 1 x 50 = 81,2, floored to 81 XP a fight. From the 650 XP of level 3 to the 1500 of
-        // level 4 is 850 XP: 10 fights give 810 (1460 XP, still level 3), 11 give 891 (1541 XP, level 4). So exactly 11 fights.
+        // The level table is the real one (spec 41 §4n: level 3 at 650, level 4 at 1500). Experience = floor((1 + wisdom/100) x
+        // (0,5 + 0,6) x group factor x group XP, with wisdom = level/2, the group factor 1/3 (the 973 is level 1 against
+        // a level 3 character: the ratio of the sums is 3) and 50 XP for the 973 (`973:1:50:50:70`): 1,015 x 1,1 x 50 / 3
+        // = 18,6, floored to 18 XP a fight. From the 650 XP of level 3 to the 1500 of level 4 is 850 XP: 47 fights give 846
+        // (1496 XP, still level 3), 48 give 864 (1514 XP, level 4). So exactly 48 fights.
         // The map line fixes the group on cell -1 with no time, so by spec 41 §21 it never comes back on its own. Between
         // fights the test puts it back by calling the server's respawn at the end of time (`respawn_groups`); the cell is
         // drawn by the server, not by the test.
@@ -1502,7 +1503,7 @@ mod tests {
         };
         let mut fights = 0;
         while realm.characters.named("Eden").expect("Eden").level < 4 {
-            assert!(fights < 11, "the eleventh fight is the last one");
+            assert!(fights < 48, "the 48th fight is the last one");
             // The cell the group came back on is the one the server kept (spec 41 §25).
             let group = realm
                 .presence
@@ -1552,12 +1553,12 @@ mod tests {
             assert!(eden_session.fight.is_none(), "fight {} is over", fights + 1);
             fights += 1;
             let xp = realm.characters.named("Eden").expect("Eden").xp.unwrap_or(0);
-            assert_eq!(xp, 650 + 81 * fights, "81 XP for each of the {fights} wins");
+            assert_eq!(xp, 650 + 18 * fights, "18 XP for each of the {fights} wins");
             let npcs = crate::npcs::Npcs::default();
             let back = respawn_groups(u64::MAX, &realm.monsters, &realm.maps, &npcs, &mut realm.presence);
             assert_eq!(back, vec![(map, crate::monsters::GROUP_ID)], "the group is put back on the map");
         }
-        assert_eq!(fights, 11, "11 fights of 81 XP: 891 XP above 650 is over the 1500 of level 4, 810 is not");
+        assert_eq!(fights, 48, "48 fights of 18 XP: 864 XP above 650 is over the 1500 of level 4, 846 is not");
         assert_eq!(realm.characters.named("Eden").expect("Eden").level, 4);
     }
 
@@ -1571,7 +1572,11 @@ mod tests {
         let map = realm.start.0;
         realm.characters = Characters::parse("conta:Eden:8:0:3:-1:-1:-1\n").unwrap();
         let eden = realm.characters.named("Eden").expect("Eden").id;
-        realm.characters.get_mut(eden).unwrap().xp = Some(650);
+        // The gap of levels (a level 1 monster against a level 3 or more character) shrinks the share to a third or less
+        // (spec 42), so the climb starts 300 XP under the floor of the target level to keep the fights few.
+        let floors = [(4, 1500), (5, 2800), (6, 4800), (7, 7300), (8, 10500)];
+        let floor = floors.iter().find(|(level, _)| *level == target).map_or(650, |(_, xp)| *xp);
+        realm.characters.get_mut(eden).unwrap().xp = Some((floor - 300).max(650));
         let sheets = "974:1:1:10:3:5:0:10,10,0,0,-10,1,1:325@1\n973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1\n972:1:1:15:4:2:15:2,1,-5,-5,1,0,0:249@1,259@1\n982:1:1:10:4:3:0:-10,1,1,-5,2,2,2:213@1\n";
         let rewards = "974:1:50:50:70\n973:1:50:50:70\n972:1:50:50:70\n982:1:50:50:70\n";
         let solo =

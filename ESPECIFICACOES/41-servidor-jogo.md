@@ -535,12 +535,14 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   o monstro dá zero e o nível não sobe.
   Níveis 1 a 20 (`~/DofusDados/servidor/experiencia.txt`, linhas 2 a 21, a linha 1 é o comentário):
   1:0, 2:110, 3:650, 4:1500, 5:2800, 6:4800, 7:7300, 8:10500, 9:14500, 10:19200, 11:25200, 12:32600, 13:41000, 14:50500, 15:61000,
-  16:75000, 17:91000, 18:115000, 19:142000, 20:171000. Os testes de sessão que afirmam nível, subida de nível ou número de lutas usam estes níveis 1 a 20 (ajudante de teste `real_levels_1_to_20`): do piso de 650 do nível 3 aos 1500 do nível 4 são 850 XP, 11 lutas de 81 XP contra o 973 (10 dão 1460 e ainda é nível 3); a cadeia das onze missões de Incarnam termina com 2005 XP, no nível 4.
+  16:75000, 17:91000, 18:115000, 19:142000, 20:171000. Os testes de sessão que afirmam nível, subida de nível ou número de lutas usam estes níveis 1 a 20 (ajudante de teste `real_levels_1_to_20`): do piso de 650 do nível 3 aos 1500 do nível 4 são 850 XP, 48 lutas de 18 XP contra o 973 (47 dão 1496 e ainda é nível 3; T195: o fator do grupo é 1/3 porque o 973 é nível 1 contra nível 3); a cadeia das onze missões de Incarnam termina com 2005 XP, no nível 4.
 - Só vence a luta do personagem (time 0). Experiência para um personagem sozinho, em palavras nossas: (1 + sabedoria/100)
-  x (1 + 0,6) x fator do grupo x soma da experiência dos monstros que lutaram. Sabedoria = nível / 2 (o personagem não
-  tem atributo de sabedoria ainda). Fator do grupo: 1 se o maior nível do grupo for menor que três vezes o menor; senão
-  o inverso da razão, no máximo 1. 0,6 é a parte de um só vencedor. **A conferir**: o bônus do Retro (um valor fixo 1 aqui),
-  o fator de desafio e de estrelas (zero aqui) e se a conta é arredondada para baixo (usamos piso).
+  x (bônus + 0,6) x fator do grupo x soma da experiência dos monstros que lutaram. Sabedoria = nível / 2 (o personagem não
+  tem atributo de sabedoria ainda). Fator do grupo (T195, conferido): a razão entre a maior e a menor das somas de níveis
+  (perdedores contra vencedores); 1 se for menor que 3, senão o inverso dela. 0,6 é a parte de um só vencedor. Bônus
+  (T195, conferido): conta os personagens vencedores de nível acima de um terço do maior nível (no máximo 8) e vale
+  0,5; 0,5; 2,1; 3,2; 4,3; 5,4; 6,5; 7,8 ou 9 para 0 a 8 deles. **A conferir**: o fator de desafio e de estrelas
+  (zero aqui) e se a conta é arredondada para baixo (usamos piso).
 - Kamas: um sorteio por monstro dentro da faixa, determinístico pela luta (mesma luta, mesmo valor). **A conferir**: a
   regra de kamas do Retro (pode ser por grau, não por monstro).
 - Fim (`GE`): formato da volta 107 (§4o). Depois do `GE`: `AN<nível>` para cada nível ganho, e a ficha (`As`) com o nível
@@ -828,8 +830,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - **Ordem de turnos** (`turn_order`): iniciativa do maior para o menor; empate: personagem antes do monstro; entre
   iguais, a ordem das listas (personagens, depois monstros). Regra nossa, não conferida no jogo.
 - **Partilha de XP** (`share_xp`): regra do jogo, com palavras próprias. Cada vencedor
-  recebe `(1 + sabedoria/100) * (1 + rapport) * fator do grupo * xp do grupo / n`, com sabedoria = nível / 2 (sem
-  atributo de sabedoria ainda), bônus do jogo = 1 (nosso), `n` = vencedores (até 8). Rapport = 0,6 sozinho; com
+  recebe `(1 + sabedoria/100) * (bônus + rapport) * fator do grupo * xp do grupo / n`, com sabedoria = nível / 2 (sem
+  atributo de sabedoria ainda), bônus pela contagem de personagens (§4n, T195), `n` = vencedores (até 8). Rapport = 0,6 sozinho; com
   mais de um, a razão entre os níveis dos perdedores e dos vencedores: 1 entre 0,9 e 1,1, o inverso acima de 1, no
   mínimo 0,01. Sem nível de perdedor, ninguém ganha. Com um vencedor, a conta é a mesma de `Fight::gain`.
 - **Não feito**: drops por personagem com a prospecção de cada um; `GE` com uma entrada por personagem; volta de todos

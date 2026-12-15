@@ -519,10 +519,33 @@ pub fn turn_order(heroes: &[(i64, i64)], monsters: &[(i64, i64)]) -> Vec<i64> {
     all.into_iter().map(|(id, _, _)| id).collect()
 }
 
+/// The bonus of the number of characters that carry a fight (spec 42 §XP): the characters whose level is above a third
+/// of the highest level count (at most 8), and the count maps to 0.5, 0.5, 2.1, 3.2, 4.3, 5.4, 6.5, 7.8 or 9.
+fn party_bonus(winners: &[u32]) -> f64 {
+    let top = winners.iter().copied().max().unwrap_or(0);
+    let count = winners.iter().filter(|&&l| l > top / 3).count().min(8);
+    [0.5, 0.5, 2.1, 3.2, 4.3, 5.4, 6.5, 7.8, 9.0][count]
+}
+
+/// The factor of the gap between the two sides of a fight: the ratio of the larger sum of levels to the smaller one
+/// (losers against winners); 1 when it is under 3, its inverse otherwise. 0 when a side has no level.
+pub fn group_factor(losers_levels: u32, winners_levels: u32) -> f64 {
+    let (low, high) = (losers_levels.min(winners_levels), losers_levels.max(winners_levels));
+    if low == 0 {
+        return 0.0;
+    }
+    let ratio = f64::from(high) / f64::from(low);
+    if ratio < 3.0 {
+        1.0
+    } else {
+        1.0 / ratio
+    }
+}
+
 /// Experience of each winner of a group fight, in the order of `winners` (their levels). A reading of
 /// of the game (read only, our own words): each winner gets
-/// `(1 + wisdom/100) * (1 + rapport) * group_factor * group_xp / n`, where wisdom = level / 2 (no wisdom stat yet), the
-/// bonus of the game is 1 (our value), and `n` is the number of winners (at most `TEAM_MAX`). The rapport is 0.6 for
+/// `(1 + wisdom/100) * (bonus + rapport) * group_factor * group_xp / n`, where wisdom = level / 2 (no wisdom stat yet),
+/// the bonus is [`party_bonus`], and `n` is the number of winners (at most `TEAM_MAX`). The rapport is 0.6 for
 /// a single winner; otherwise the ratio of the levels of the losers to the levels of the winners: 1 when it is within
 /// 0.9 to 1.1, its inverse when it is above 1, at least 0.01. No losers' levels (or no winner level) gives nothing.
 /// `group_factor` is the same factor of `Fight::gain` (the monsters' level spread).
@@ -562,7 +585,8 @@ pub fn share_xp_with(
         .iter()
         .map(|&level| {
             let wisdom = wisdom.unwrap_or_else(|| f64::from(level) * 0.5);
-            ((1.0 + wisdom / 100.0) * (1.0 + rapport) * group_factor * group_xp as f64 / size).floor() as u64
+            ((1.0 + wisdom / 100.0) * (party_bonus(winners) + rapport) * group_factor * group_xp as f64 / size).floor()
+                as u64
         })
         .collect()
 }
@@ -857,11 +881,9 @@ impl Fight {
     }
 
     /// What the character wins when its team beat the group, at `level` (zero otherwise). Our reading of the game
-    /// share (read only): for one character alone, experience = (1 + wisdom/100) * (1 + 0.6) *
-    /// group factor * the sum of the experience of the group, where wisdom = level / 2 (no wisdom stat yet), the group
-    /// factor is 1 when the highest level is under three times the lowest and the inverse of the ratio otherwise (at
-    /// most 1), and 0.6 is the share of a single winner. Kamas: one roll per monster in its range (a conferir: the
-    /// game's bonus is taken as 1).
+    /// share (read only): for one character alone, experience = (1 + wisdom/100) * (0.5 + 0.6) * group factor * the sum
+    /// of the experience of the group, where wisdom = level / 2 (no wisdom stat yet) and the group factor is [`group_factor`]
+    /// of the sums of the levels of the group and of the character. Kamas: one roll per monster in its range.
     pub fn gain(&self, hero: i64, level: u32) -> Gain {
         self.gains(&[(hero, level)]).pop().unwrap_or_default()
     }
@@ -875,12 +897,9 @@ impl Fight {
             return vec![Gain::default(); winners.len()];
         }
         let group: u64 = self.foes.iter().map(|(_, reward)| reward.xp).sum();
-        let lowest = self.foes.iter().map(|(l, _)| *l).min().unwrap_or(1).max(1);
-        let highest = self.foes.iter().map(|(l, _)| *l).max().unwrap_or(1).max(1);
-        let ratio = f64::from(highest) / f64::from(lowest);
-        let group_factor = if ratio < 3.0 { 1.0 } else { (1.0 / ratio).clamp(0.0, 1.0) };
         let levels: Vec<u32> = winners.iter().map(|(_, level)| *level).collect();
         let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
+        let group_factor = group_factor(losers_levels, levels.iter().sum());
         let xp = share_xp(group, group_factor, &levels, losers_levels);
         winners
             .iter()
@@ -909,11 +928,8 @@ impl Fight {
             return (0, 0, Vec::new());
         }
         let group: u64 = self.foes.iter().map(|(_, reward)| reward.xp).sum();
-        let lowest = self.foes.iter().map(|(l, _)| *l).min().unwrap_or(1).max(1);
-        let highest = self.foes.iter().map(|(l, _)| *l).max().unwrap_or(1).max(1);
-        let ratio = f64::from(highest) / f64::from(lowest);
-        let group_factor = if ratio < 3.0 { 1.0 } else { (1.0 / ratio).clamp(0.0, 1.0) };
         let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
+        let group_factor = group_factor(losers_levels, winners.iter().sum());
         let xp = share_xp_with(group, group_factor, winners, losers_levels, Some(wisdom)).first().copied().unwrap_or(0);
         // the kamas: the game draws between the highest and the lowest total of the group, taking them in the order
         // (lowest, highest) of a function that expects (highest, lowest): it adds one to the lowest and the draw falls
@@ -1128,16 +1144,26 @@ mod group_rules_tests {
 
     #[test]
     fn a_single_winner_gets_the_share_of_one_alone() {
-        // (1 + 5/100) * 1.6 * 1000 = 1680, floating point may leave it a unit short.
+        // (1 + 5/100) * (0.5 + 0.6) * 1000 = 1155, floating point may leave it a unit short.
         let [xp] = share_xp(1000, 1.0, &[10], 0)[..] else { panic!("one winner, one share") };
-        assert!((1679..=1680).contains(&xp), "got {xp}");
+        assert!((1154..=1155).contains(&xp), "got {xp}");
     }
 
     #[test]
     fn two_winners_of_the_same_level_split_the_group_equally() {
-        // rapport 10/20 = 0.5: (1 + 5/100) * 1.5 * 1000 / 2 = 787.5, floored.
+        // rapport 10/20 = 0.5, bonus of two characters 2.1: (1 + 5/100) * 2.6 * 1000 / 2 = 1365.
         let shares = share_xp(1000, 1.0, &[10, 10], 10);
-        assert_eq!(shares, vec![787, 787]);
+        assert!((1364..=1365).contains(&shares[0]) && shares[0] == shares[1], "{shares:?}");
+    }
+
+    #[test]
+    fn the_bonus_counts_the_characters_above_a_third_of_the_highest_level() {
+        assert_eq!(party_bonus(&[30, 11, 10]), 2.1);
+        assert_eq!(party_bonus(&[30, 11, 11, 11]), 4.3);
+        assert_eq!(party_bonus(&[5]), 0.5);
+        assert_eq!(group_factor(40, 40), 1.0);
+        assert_eq!(group_factor(60, 20), 1.0 / 3.0);
+        assert_eq!(group_factor(0, 20), 0.0);
     }
 
     #[test]

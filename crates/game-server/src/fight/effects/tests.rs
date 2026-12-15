@@ -246,7 +246,8 @@ fn a_won_fight_gives_one_share_of_the_group_experience_and_kamas_in_range() {
     set_life(&mut fight, FIRST_MONSTER_ID, 0);
     set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
     let gain = fight.gain(1, 1);
-    assert!((800..=808).contains(&gain.xp), "{gain:?}");
+    // 1,005 x 1,1 x 500 / 7 (levels 3 and 4 against level 1) = 78,97
+    assert!((78..=79).contains(&gain.xp), "{gain:?}");
     assert!((60..=80).contains(&gain.kamas), "{gain:?}");
     assert_eq!(gain, fight.gain(1, 1), "the same fight gives the same kamas");
     let ServerMessage::FightEnded { raw, .. } =
