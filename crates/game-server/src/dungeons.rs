@@ -6,7 +6,9 @@
 //!
 //! - `E<npc model>:<question>:<key item>:<key answer>:<keychain answer>:<map>:<cell>:<direct>`: the door keeper of a
 //!   dungeon; `direct` is 1 when the keeper opens on the question of the dungeon, 0 when it opens on a question of its own;
-//! - `S<map>:<map>:<cell>`: a room, and where the winners of a fight against monsters on it are taken.
+//! - `S<map>:<map>:<cell>`: a room, and where the winners of a fight against monsters on it are taken;
+//! - `R<map>:<monster model>:<count>:<map>:<cell>`: a rule of a room: when exactly that many monsters of that model were
+//!   defeated, the winners are taken there instead of to the destination of the `S` record.
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,11 +32,16 @@ pub struct Entrance {
     pub direct: bool,
 }
 
+/// A count rule: with exactly this many monsters of the model defeated, the winners go to the place.
+type Rule = (u32, (u32, i32));
+
 /// The dungeons: keepers by NPC model, rooms by map.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Dungeons {
     keepers: BTreeMap<u32, Entrance>,
     rooms: BTreeMap<u32, (u32, i32)>,
+    /// Rooms whose destination depends on the monsters killed: `(map, monster model)` to `(count, destination)` rules.
+    rules: BTreeMap<(u32, u32), Vec<Rule>>,
 }
 
 impl Dungeons {
@@ -75,7 +82,16 @@ impl Dungeons {
                         return Err(at("this map is a room twice"));
                     }
                 }
-                _ => return Err(at("expected E or S with the right number of fields")),
+                ('R', [map, monster, count, to_map, to_cell]) => {
+                    let to = (num(to_map)?, i32::try_from(num(to_cell)?).map_err(|_| at("cell is too big"))?);
+                    let rules = out.rules.entry((num(map)?, num(monster)?)).or_default();
+                    let count = num(count)?;
+                    if rules.iter().any(|(c, _)| *c == count) {
+                        return Err(at("this rule is given twice"));
+                    }
+                    rules.push((count, to));
+                }
+                _ => return Err(at("expected E, S or R with the right number of fields")),
             }
         }
         Ok(out)
@@ -107,8 +123,23 @@ impl Dungeons {
         self.rooms.get(&map).copied()
     }
 
+    /// Where the winners go when the fight on `map` defeated `killed` (monster model and how many of it): the rule of the
+    /// room that matches, else the destination of the room (spec 50 T223).
+    pub fn win_destination_after(&self, map: u32, killed: &[(u32, u32)]) -> Option<(u32, i32)> {
+        for (&(rule_map, model), rules) in &self.rules {
+            if rule_map != map {
+                continue;
+            }
+            let count = killed.iter().find(|(m, _)| *m == model).map_or(0, |(_, n)| *n);
+            if let Some((_, to)) = rules.iter().find(|(c, _)| *c == count) {
+                return Some(*to);
+            }
+        }
+        self.win_destination(map)
+    }
+
     pub fn len(&self) -> usize {
-        self.keepers.len() + self.rooms.len()
+        self.keepers.len() + self.rooms.len() + self.rules.values().map(Vec::len).sum::<usize>()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -183,6 +214,19 @@ mod tests {
         assert_eq!(d.win_destination(2073), Some((2074, 409)));
         assert_eq!(d.win_destination(1), None);
         assert_eq!(d.len(), 3);
+    }
+
+    #[test]
+    fn a_room_rule_depends_on_the_monsters_killed() {
+        let d = Dungeons::parse("S50:60:7\nR50:123:2:70:9\n").expect("reads");
+        assert_eq!(d.len(), 2);
+        assert_eq!(d.win_destination_after(50, &[(123, 2)]), Some((70, 9)), "exactly that many of the model");
+        assert_eq!(d.win_destination_after(50, &[(123, 3), (603, 3)]), Some((60, 7)), "another count: the room's own");
+        assert_eq!(d.win_destination_after(50, &[(603, 2)]), Some((60, 7)), "none of the model");
+        assert_eq!(d.win_destination_after(50, &[]), Some((60, 7)));
+        assert_eq!(d.win_destination_after(51, &[(123, 2)]), None, "not a room");
+        assert!(Dungeons::parse("R50:123:2:70:9\nR50:123:2:71:9\n").is_err(), "the same rule twice");
+        assert!(Dungeons::parse("R50:123:2:70\n").is_err());
     }
 
     #[test]

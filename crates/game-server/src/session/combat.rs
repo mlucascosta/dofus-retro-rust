@@ -290,7 +290,18 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     let collector_entry = super::collector::collector_after_fight(world, &fight);
     // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)
     if fight.outcome() == Some(0) && fight.group.is_some() {
-        let next = world.dungeons.win_destination(fight.map).filter(|place| world.maps.get(place.0).is_some());
+        // the room may choose by the monsters of the group (spec 50 T223)
+        let mut defeated: Vec<(u32, u32)> = Vec::new();
+        for monster in fight.fighters.iter().filter(|f| f.team == 1).filter_map(|f| f.template) {
+            match defeated.iter_mut().find(|(m, _)| *m == monster) {
+                Some((_, count)) => *count += 1,
+                None => defeated.push((monster, 1)),
+            }
+        }
+        let next = world
+            .dungeons
+            .win_destination_after(fight.map, &defeated)
+            .filter(|place| world.maps.get(place.0).is_some());
         if let Some(place) = next {
             for &hero in fight.heroes.iter().filter(|&&hero| !fight.has_left(hero)) {
                 returns.insert(hero, place);

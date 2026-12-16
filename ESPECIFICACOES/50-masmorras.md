@@ -848,3 +848,91 @@ sala, então vale a entrada de baixo (sala 7, 8547:393), igual ao laço do scrip
 não tem as perícias de pesca (P16 da spec 46), igual ao instalado. Não mudou nada.
 
 **Prova.** `cargo test -p game-server -p server` (cortado a 20 MB, modo de lançamento): 1282 passam, 10 ignorados. Testes do importador: 156 passam.
+
+## T223 (a sala 8545 da masmorra em lista escolhe o destino pelos monstros derrotados)
+
+**Regra da referência.** O script da masmorra põe, no mapa 8545, uma função de fim de luta própria: ela conta quantos monstros do modelo 123
+estavam entre os derrotados; com exatamente 2 os vencedores vão para o mapa 8543 (célula 403, a terceira entrada da lista), com qualquer outra
+contagem vão para o 8547 (célula 393, a sétima). O mapa tem dois grupos fixos do script: o da célula 373 (quatro do 603 e dois do 123, contagem
+2, vai à sala 4) e o da célula 150 (três do 123 e três do 603, contagem 3, vai à sala 8); os outros grupos do mapa que vêm do banco (células 123,
+164 e 359, três do 123 cada) também dão contagem 3.
+
+**O que mudou.** `masmorras.txt` ganha o registro `R<mapa>:<modelo>:<contagem>:<mapa destino>:<célula>`: com exatamente essa contagem de monstros do
+modelo derrotados, os vencedores vão ao destino do `R`; senão vale o `S` da sala (o ramo `senão`, `S8545:8547:393`). Servidor: `Dungeons` lê o `R`
+(duas regras iguais recusam o texto) e `win_destination_after(mapa, derrotados)` escolhe; o fim de luta em `session/combat.rs` conta os monstros do
+time 1 por modelo e usa essa função. Importador em Rust: `count_rule_of` lê a função (contagem, modelo, as duas entradas da lista por posição e o mapa
+de `v.mapId ==`) e `convert` grava o `R` depois dos `S`. Conversor da sala suja: `regra_de_contagem` faz o mesmo. As duas saídas são idênticas
+byte a byte e o pacote instalado recebeu a única linha nova (`R8545:123:2:8543:403`; cópia `.bak-t223`).
+
+**Provas.** Testes novos: `a_room_rule_depends_on_the_monsters_killed` (servidor), `a_count_rule_picks_between_two_list_entries_by_the_monsters_defeated`
+(importador) e `test_regra_de_contagem_escolhe_entre_duas_entradas_da_lista` (conversor).
+
+**Pendência (jogo por soquetes não feito).** A masmorra do Dragão Porco não tem guardião de forma padrão: a entrada exige a chave do labirinto (7511)
+e a da masmorra (8320), ambas na loja do NPC 786 (mapa 10121, 2000 kamas cada), a travessia do labirinto (mapas 9371 a 9394, entrada pelo mapa 1413 saída 210)
+e só então o NPC 784 do mapa 9395 leva à sala 1 (8541). As conversas do 784 nos mapas 9397, 9396 e 9395 (chave do labirinto, laje, duas chaves) não têm roteiro no pacote nem teste, e a rota de Incarnam a
+10121 e 1413 passa por mais de cinquenta mapas; as salas 1 a 3 pedem um grupo de nível acima de 30 (o 603 tem de 30 a 38 de nível, 300 a 420 de vida). Os dois ramos da 8545 ficam
+provados só em unidade (o jogo real de ponta a ponta fica para a volta que modelar a entrada).
+
+
+## T224 (a entrada da masmorra em lista: a loja do NPC 786, o guardião 784 e o labirinto, jogados por soquetes)
+
+**Regra da referência.** A entrada pede duas chaves: a do labirinto (7511) e a da masmorra (8320), vendidas pelo NPC 786 no mapa 10121 (o salão do
+2000 kamas cada). O salão e os oito mapas em volta não têm saída para o mundo: o jeito de sair é o zaap do mapa 10114 (objeto na casa
+268, ponto do zaap na 282). O NPC 784 fala em todos os mapas do caminho, e cada função de conversa é escolhida pelo mapa:
+- **9397 (entrada do labirinto):** a pergunta 3216 mostra a resposta 2847 só a quem tem a chave 7511 (a outra, 2849, abre a explicação de sete
+  perguntas); 2847 leva ao mapa 9396, casa 387.
+- **9371 a 9394 (dentro do labirinto):** a pergunta 3220 oferece sair (2853, de volta ao 9396 casa 387) ou a explicação (2852).
+- **9396 (laje):** 3221, 2854, 3222 e 2855, que devolve ao 9397 casa 90.
+- **9395 (saída do labirinto):** a pergunta 3223 mostra a resposta 2856 só a quem tem as duas chaves; a resposta gasta uma de cada e leva à sala 1
+  (mapa 8541, casa 336).
+O labirinto em si são as casas de teletransporte dos mapas 9371 a 9395, e o despejo do banco as guarda com a ação 979 (a 0 é o teletransporte
+simples). Os quatro teletransportes que o script de Lua põe no 9395 são o inverso exato de quatro dessas casas, o que mostra que 979 é o mesmo
+teletransporte; o servidor de referência não lê a tabela antiga, só os scripts, então sem a ação 979 o labirinto não teria saídas internas.
+O chaveiro (`hasKeyChainFor`) não é portado: o pacote não tem o item para a chave do labirinto (o caso do chaveiro da segunda masmorra segue como
+está).
+
+**O que mudou no pacote e nos conversores.**
+1. `gerar_tabelas_servidor.py` lê as casas de ação 979 como teletransporte (teste `test_celula_de_teletransporte_do_labirinto_vale_como_a_de_acao_zero`,
+   visto falhar antes). Efeito: `saidas.txt` ganha 108 linhas (as 96 casas do labirinto que o script não cobre e as 12 do mapa 9396 que faltavam).
+2. Dezesseis mapas do labirinto não estavam no pacote (9372, 9373, 9376, 9380, 9382 a 9386, 9388 a 9394): decifrados com `decifrar_mapas.py`
+   do cliente de macOS e instalados em `mapas/`; `chaves-mapas.txt` e `posicoes-luta.txt` ganham 16 linhas cada.
+3. `gerar_roteiros_masmorra.py` ganha `converte_chave` e leitores de constantes, ramos e laços de mapa: 257 regras do 784 em `roteiros-masmorra.txt`
+   (gasto de item como passos `take`, condição `item:` para mostrar a resposta). Só o 784 usa a leitura nova (`NPCS_DE_CHAVE`); as funções da mesma
+   forma do 783 ficam para a volta que as jogar. Três testes novos no conversor, vistos falhar antes.
+4. Cópias `.bak-t224` de `chaves-mapas`, `posicoes-luta`, `saidas` e `roteiros-masmorra`; as 40 tabelas voltam a sair iguais do gerador.
+
+**Motor.** Nenhuma peça nova: a gramática de roteiros (`item:`, `map:`, `take`, `tp`, `ask`) já cobria a porta de duas chaves, e a loja do NPC
+(`ER0`) abre qualquer NPC com venda. Por isso o teste de unidade novo (`a_key_door_takes_both_keys_and_moves_the_character_only_when_the_bag_holds_them`)
+passou de primeira (não foi visto falhar: não havia código a escrever); ele fixa a regra.
+
+**Jogo por soquetes (sem substitutos).** `saved_level_30_party_buys_the_keys_crosses_the_maze_and_enters_the_first_room_over_sockets` (cópia de
+`party-level30.redb`, modo de lançamento): os quatro do estado salvo, que já guardam 208 a 246 mil kamas ganhos nas lutas da subida (nenhum kama
+escrito, nada de venda precisou), aprendem o zaap de Astrub (7411) e o do salão (10114), andam pelas saídas reais, compram as duas chaves do 786
+(2000 kamas cada, folha de kamas conferida), saem pelo zaap do salão até 7411 (a viagem custa pelas coordenadas), andam as 49 trocas de mapa até 1413
+e pela saída 210 até 9397; o 784 mostra a chave (3216, resposta 2847), o grupo cruza o labirinto (9396, 9373, 9375 e 9395) e o 784 de 9395 (3223,
+2856) gasta as duas chaves (avisos 022) e leva os quatro à casa 336 da sala 1 (8541). Jogar as salas fica para a próxima volta.
+
+
+## T225 (as salas da masmorra em lista jogadas por soquetes: os dois ramos da 8545 provados, as salas fortes pedem um grupo de nível 60 ou mais)
+
+**Jogo (cópias do estado salvo, sem substitutos, nada escrito).** `saved_party_plays_the_rooms_of_the_list_dungeon_taking_both_branches_of_room_8545_over_sockets`
+e `..._taking_the_direct_branch_of_room_8545_over_sockets` entram pela porta de duas chaves (a mesma entrada do T224, agora no auxiliar
+`party_in_the_first_room_of_the_list_dungeon`) e jogam as salas em grupo de quatro. O grupo de cada sala é o do pacote (duas ou mais
+marcas por sala; o grupo mais perto do caminho é o que se enfrenta).
+- **Sala 1 (8541, cinco do 123) e sala 2 (8542, cinco do 603):** vencidas pelo grupo de nível 30 e pelo de nível 40; o ganho leva à casa 198 da 8542 e à 320 da 8545.
+- **Sala 8545, ramo da contagem 2:** o grupo da casa 373 (quatro do 603 e dois do 123) vence e leva os quatro ao **8543, casa 403** (regra `R8545:123:2:8543:403`).
+- **Sala 8545, ramo contrário:** um grupo de três do 123 (qualquer outro que não o da 373) vence e leva ao **8547, casa 393** (o `S` da sala). O segundo teste prova esse
+  ramo direto; o primeiro, pelo 8543, volta ao 8545 depois da 8544 e da 8546, mas só chega lá com um grupo que vença a sala 8543.
+- **Sala 8543:** o grupo (uma marca do 601 mais cinco do 123, ou três do 601 e três do 123) cai por inteiro, tanto no nível 30 quanto no 40; na 8547 (dois ou três do 600 e seis ou cinco do 123), também.
+  O 601 tem nível de 60 a 72, 700 a 900 de vida, e o feitiço dele dá 100 a 150 de dano por lançamento; o 600, nível 60; o chefe 113, nível 100 a 120, 2250 a 2650 de vida.
+  Sem pecinha de motor faltando que se tenha achado: a derrota é de força, não de regra (as quatro salas anteriores e os dois destinos funcionam).
+  Os testes param na primeira sala perdida (`play_list_dungeon_rounds`) e exigem as rodadas de `LIST_ROUNDS_MIN` (padrão 3); com um grupo mais forte, `LIST_ROUNDS_MIN=10` exige a masmorra inteira.
+
+**Subida em trechos.** Novo teste `saved_party_climbs_on_past_level_30_by_real_fights_over_sockets` (`PARTY_STATE` cópia, `PARTY_GROW_TO`, `PARTY_CHECKPOINT_DIR`,
+`PARTY_GROWN_STATE`): um trecho de ~35 min do nível 30 ao 40, só lutas reais (10 841 lutas, sempre no mapa 7805), pontos de controle nos níveis 35 e 40. O ritmo cai
+com o nível (143 s para o 31, 250 s para o 36, cerca de 500 s para o 40), e o grupo gasta quase todo o tempo em grupos de um único monstro do 101, que rendem pouco:
+chegar ao 60 pelo mesmo caminho custaria muitas horas (vários trechos de 75 min). O escolhedor de mapas da subida (`pick_map`/`beatable`) ficou no mapa 7805 o trecho inteiro; ver se ele deixa de procurar mapas mais
+fortes é o que a próxima volta deve olhar antes de gastar mais horas.
+
+**Motor.** Nada novo portado (o motor já cobria a regra por contagem, a porta de duas chaves e o fim de luta por destino); mudaram só os testes de soquete e esta seção.
+**Estado salvo mais forte:** nível 40, `checkpoint-L40.redb` na área de rascunho da sessão.

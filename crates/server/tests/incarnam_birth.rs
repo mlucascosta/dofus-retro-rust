@@ -10213,6 +10213,28 @@ fn four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_
     quest_151_and_second_dungeon(party, &pack);
 }
 
+/// One stretch of the climb past level 30 (spec 50, T225): the party of the saved state (`PARTY_STATE`, a copy) goes on by
+/// real fights alone to the level `PARTY_GROW_TO`, with the checkpoints of `PARTY_CHECKPOINT_DIR` every five levels, and the
+/// stronger state is written to `PARTY_GROWN_STATE`. The climb stops by itself after 75 minutes (`CLIMB_LIMIT`).
+#[test]
+#[ignore = "a stretch of the climb past level 30: up to 75 minutes (spec 50, T225)"]
+fn saved_party_climbs_on_past_level_30_by_real_fights_over_sockets() {
+    let target: u32 = std::env::var("PARTY_GROW_TO").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let Some(out) = std::env::var_os("PARTY_GROWN_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("climb-on", target) else { return };
+    let Some(pack) = real_pack() else { return };
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| grow_in_stretches(&mut party, &pack, target)));
+    // the state is kept even when the stretch ran out of time: the least level of the party is what it reached
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the grown state is copied");
+    let levels: Vec<u32> = party.xp.iter().map(|x| party.grind.levels.level_for(*x)).collect();
+    eprintln!("grown state saved to {} at levels {levels:?} after {} fights", out.display(), party.grind.fights);
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
 /// The party of four fights the real groups of `maps` that hold a monster of `droppers` (the smallest first, at most six
 /// monsters) until the first member has come by every item of `wants` (model, count); `got` keeps the count between calls.
 /// A map shows the same groups until one of them dies, so when no group is left on a map the party goes on to the next, and
@@ -10285,6 +10307,238 @@ fn farm_with_party(
         }
     }
     at
+}
+
+/// Learns the zaap of the map the character stands on (the list of the zaaps opens and is closed), and returns the list.
+fn learn_zaap_here(game: &mut Connection, object: u16) -> String {
+    game.seen.clear();
+    use_zaap_object_at(game, object, 114);
+    game.wait_for("Im024", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "024")).unwrap();
+    let S::ZaapList(list) = game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap() else {
+        unreachable!()
+    };
+    // the client closing the list is not answered
+    game.send(&[C::ZaapLeave]).unwrap();
+    list
+}
+
+/// The entrance of the list-style dungeon (spec 50, T224) for the party of level 30 that the climb saved, on a copy of the
+/// saved state, no console, no kamas, items, level or life written (the kamas in the bags are those the climb won by real
+/// fights). Every member learns the zaap of Astrub (7411) and the one of the key seller hall (10114), buys the maze key
+/// (7511) and the dungeon key (8320) from NPC 786 on 10121 at 2000 kamas each, leaves the hall by the zaap (the hall has no
+/// exit to the world), walks the real exits to 1413 and through its exit 210 into the maze entrance 9397, answers NPC 784
+/// (the key shown, the way into the maze), crosses the maze 9371 to 9394 over the real exits to the maze exit 9395 (the
+/// groups of the maze are fought on the way) and answers 784 there: the keys are spent and the four stand on the entry
+/// cell of the first room 8541.
+fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
+    let pack = real_pack()?;
+    let mut party = party_from_saved_state(name, PARTY_DUNGEON_LEVEL)?;
+    const KEY_PRICE: i64 = 2000;
+    let rows = party._store.load().unwrap().players.characters;
+    let mut kamas: Vec<i64> = (1..=4u64)
+        .map(|n| i64::try_from(rows.iter().find(|r| r.number == n).map_or(0, |r| r.kamas)).unwrap())
+        .collect();
+    eprintln!("the party starts on map {} with {kamas:?} kamas", party.map);
+    assert!(kamas.iter().all(|k| *k >= 2 * KEY_PRICE + 300), "each member holds the price of both keys and the trip");
+    // the zaap of Astrub is learned on the way, the one of the hall when the party reaches it
+    let from = party.map;
+    travel(&mut party.members, &pack, from, &mut party.cells, 7411);
+    for (game, _) in party.members.iter_mut() {
+        let list = learn_zaap_here(game, 297);
+        eprintln!("zaap list at 7411: {list}");
+    }
+    travel(&mut party.members, &pack, 7411, &mut party.cells, 10114);
+    for (game, _) in party.members.iter_mut() {
+        let list = learn_zaap_here(game, 268);
+        assert!(list.starts_with("7411|") && list.contains("10114;0"), "7411 and 10114 are learned: {list}");
+    }
+    travel(&mut party.members, &pack, 10114, &mut party.cells, 10121);
+    let seller = real_actor(10121, 786);
+    for (n, (game, _)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        game.send(&[C::ExchangeRequest { kind: 0, target: seller }]).unwrap();
+        let S::ShopOffers(offers) = game.wait_for("EL", TIMEOUT, |m| matches!(m, S::ShopOffers(_))).unwrap() else {
+            unreachable!()
+        };
+        for key in [7511, 8320] {
+            let offer = offers.iter().find(|o| o.model == key).unwrap_or_else(|| panic!("786 sells {key}"));
+            assert_eq!(offer.price, KEY_PRICE, "the key {key} costs 2000");
+            game.seen.clear();
+            game.send(&[C::ShopBuy { model: key, quantity: 1 }]).unwrap();
+            game.wait_for("EBK", TIMEOUT, |m| matches!(m, S::BuyAccepted)).unwrap();
+            kamas[n] -= KEY_PRICE;
+            assert_eq!(last_sheet(&game.seen).kamas(), Some(kamas[n]), "the kamas of member {n} after buying {key}");
+        }
+        game.send(&[C::ExchangeLeave]).unwrap();
+    }
+    // back to the hall map and out by its zaap to Astrub (the price of the trip by the coordinates)
+    travel(&mut party.members, &pack, 10121, &mut party.cells, 10114);
+    for (i, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        use_zaap_object_at(game, 268, 114);
+        game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap();
+        game.send(&[C::ZaapUse(7411)]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 7411)).unwrap();
+        game.wait_for("WV", TIMEOUT, |m| matches!(m, S::ZaapClosed)).unwrap();
+        party.cells[i] = read_content(game, *id).expect("my cell");
+    }
+    // the real exits to the maze entrance (1413, then its exit 210)
+    travel(&mut party.members, &pack, 7411, &mut party.cells, 9397);
+    let keeper = real_actor(9397, 784);
+    for (i, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        game.send(&[C::DialogStart(keeper)]).unwrap();
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(
+            matches!(&asked, S::DialogQuestion { question: 3216, answers, .. } if answers == &vec![2847u32, 2849]),
+            "the key of the maze is shown: {asked:?}"
+        );
+        game.send(&[C::DialogAnswer { question: 3216, answer: 2847 }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 9396)).unwrap();
+        party.cells[i] = read_content(game, *id).expect("my cell");
+        assert_eq!(party.cells[i], 387, "the arrival cell of the maze");
+    }
+    // the maze: the real exits from 9396 to the maze exit 9395
+    let route = real_route(&pack, 9396, party.cells[0], 9395);
+    eprintln!("the maze way: {} hops {:?}", route.len(), route.iter().map(|h| h.0).collect::<Vec<_>>());
+    travel(&mut party.members, &pack, 9396, &mut party.cells, 9395);
+    let keeper = real_actor(9395, 784);
+    for (game, id) in party.members.iter_mut() {
+        game.seen.clear();
+        game.send(&[C::DialogStart(keeper)]).unwrap();
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(
+            matches!(&asked, S::DialogQuestion { question: 3223, answers, .. } if answers == &vec![2856u32]),
+            "both keys are held, the door answer is shown: {asked:?}"
+        );
+        game.send(&[C::DialogAnswer { question: 3223, answer: 2856 }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 8541)).unwrap();
+        assert!(game.seen.contains(&notice("022", "1~7511")), "the maze key is spent: {:?}", game.seen);
+        assert!(game.seen.contains(&notice("022", "1~8320")), "the dungeon key is spent: {:?}", game.seen);
+        assert_eq!(read_content(game, *id), Some(336), "the character stands on the entry cell of room 1");
+    }
+    Some(party)
+}
+
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_party_buys_the_keys_crosses_the_maze_and_enters_the_first_room_over_sockets() {
+    let Some(party) = party_in_the_first_room_of_the_list_dungeon("keys") else { return };
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// A round of the list-style dungeon (spec 50, T225): the room, the cell the party stands on, the cell of the group to fight
+/// (None: the weakest group of the room; a negative cell: any group but the one on that cell), the map the win leads to and the cell it lands on.
+type DungeonRound = (u32, i32, Option<i32>, u32, i32);
+
+/// The rooms in the order the party plays them when it takes the first branch of room 8545: the group of cell 373 holds
+/// exactly two monsters 123, so the win goes to 8543, and the way back through 8544 and 8546 comes to 8545 again, where a
+/// group with three (cell 150) sends the win to 8547.
+const LIST_DUNGEON_ROUNDS_VIA_8543: [DungeonRound; 10] = [
+    (8541, 336, None, 8542, 198),
+    (8542, 198, None, 8545, 320),
+    (8545, 320, Some(373), 8543, 403),
+    (8543, 403, Some(295), 8544, 345),
+    (8544, 345, None, 8546, 245),
+    (8546, 245, None, 8545, 74),
+    (8545, 74, Some(-373), 8547, 393),
+    (8547, 393, None, 8548, 407),
+    (8548, 407, None, 8549, 422),
+    (8549, 422, None, 9989, 422),
+];
+
+/// The rooms when the party takes the other branch of room 8545 at the first visit (a group with three monsters 123).
+const LIST_DUNGEON_ROUNDS_DIRECT: [DungeonRound; 6] = [
+    (8541, 336, None, 8542, 198),
+    (8542, 198, None, 8545, 320),
+    (8545, 320, Some(-373), 8547, 393),
+    (8547, 393, None, 8548, 407),
+    (8548, 407, None, 8549, 422),
+    (8549, 422, None, 9989, 422),
+];
+
+/// Plays `rounds` with the saved party (every member rests between rooms) and stops at the first room the party loses.
+/// Returns how many rounds were won. A loss is not a failure of the engine: the groups of the later rooms are of level 60
+/// and more, and the party the climb has saved is of level 30 to 40 (spec 50, T225).
+fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize {
+    let Some(pack) = real_pack() else { return 0 };
+    let clock = party.clock.clone();
+    for (n, &(room, from, wanted, next, landing)) in rounds.iter().enumerate() {
+        let groups = group_members(&party.members[0].0.seen);
+        eprintln!("round {n}, room {room}: groups {groups:?}");
+        assert!(!groups.is_empty(), "room {room} has groups");
+        let cell = match wanted {
+            Some(not) if not < 0 => {
+                // the group in the way of the party is the one it meets, so the nearest group other than `not` is taken
+                let grid = real_grid(&pack, room);
+                groups
+                    .iter()
+                    .filter(|g| g.1 != -not)
+                    .filter_map(|g| group_in_way(&grid, from, g.1, &groups))
+                    .filter(|met| met.1 != -not)
+                    .min_by_key(|met| grid.distance(from, met.1))
+                    .map(|met| met.1)
+                    .unwrap_or_else(|| panic!("the party reaches a group other than {}: {groups:?}", -not))
+            }
+            Some(cell) => {
+                assert!(groups.iter().any(|g| g.1 == cell), "room {room} holds the group of cell {cell}: {groups:?}");
+                cell
+            }
+            None => groups.iter().min_by_key(|g| g.2.len()).map(|g| g.1).unwrap(),
+        };
+        let results = fight_group_together(
+            &mut party.members,
+            &real_grid(&pack, room),
+            from,
+            cell,
+            next,
+            Duration::from_secs(300),
+        );
+        let summary: Vec<(bool, bool, bool)> =
+            results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect();
+        if !results.iter().any(|r| r.outcome.ended && r.outcome.foes_down) {
+            eprintln!("the party lost room {room} at round {n}: (ended, alive, down) {summary:?}");
+            return n;
+        }
+        for (r, name) in results.iter().zip(&party.names) {
+            assert!(r.outcome.ended && r.outcome.foes_down, "{name} did not finish room {room}: {summary:?}");
+            assert_eq!(r.cell, Some(landing), "the win of room {room} lands {name} on the entry cell of map {next}");
+        }
+        for (game, _) in party.members.iter_mut() {
+            rest(game, &clock);
+        }
+    }
+    rounds.len()
+}
+
+/// The rounds the party must win, from `LIST_ROUNDS_MIN` (the default is what a level 30 to 40 party reaches).
+fn list_rounds_min(default: usize) -> usize {
+    std::env::var("LIST_ROUNDS_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// The fights of the list-style dungeon (spec 50, T225) by the saved party of four, no stand-in: the entrance as in the test
+/// above, then the fixed groups of the rooms 8541 to 8549 together, taking the branch of room 8545 that goes through 8543
+/// (the group with two monsters 123) first and the other one on the second visit (a group with three).
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_plays_the_rooms_of_the_list_dungeon_taking_both_branches_of_room_8545_over_sockets() {
+    let Some(mut party) = party_in_the_first_room_of_the_list_dungeon("rooms") else { return };
+    let won = play_list_dungeon_rounds(&mut party, &LIST_DUNGEON_ROUNDS_VIA_8543);
+    eprintln!("rounds won: {won} of {}", LIST_DUNGEON_ROUNDS_VIA_8543.len());
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert!(won >= list_rounds_min(3), "the party won {won} rounds");
+}
+
+/// The same rooms with the other branch of room 8545 at the first visit: a group of three monsters 123 sends the win straight
+/// to 8547.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_plays_the_rooms_of_the_list_dungeon_taking_the_direct_branch_of_room_8545_over_sockets() {
+    let Some(mut party) = party_in_the_first_room_of_the_list_dungeon("direct") else { return };
+    let won = play_list_dungeon_rounds(&mut party, &LIST_DUNGEON_ROUNDS_DIRECT);
+    eprintln!("rounds won: {won} of {}", LIST_DUNGEON_ROUNDS_DIRECT.len());
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert!(won >= list_rounds_min(3), "the party won {won} rounds");
 }
 
 /// Quest 14 played with the party of level 30 that the climb saved (spec 50, T217), on a copy of the saved state, with no

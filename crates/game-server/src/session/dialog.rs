@@ -814,6 +814,40 @@ mod tests {
         assert_eq!(realm.place_of(1), Some((1002, 300)));
     }
 
+    /// The key door of a dungeon with two keys: the answer that spends them is offered only to a bag that holds both, takes
+    /// one of each and moves the character; a bag with one key sees the question without the answer and keeps its key.
+    #[test]
+    fn a_key_door_takes_both_keys_and_moves_the_character_only_when_the_bag_holds_them() {
+        let (mut realm, mut s) = teaching();
+        realm.items = ItemTable::parse("9101:10:1:1:40::\n9102:10:1:1:40::\n").unwrap();
+        realm.dialogs.scripts = crate::scripts::Scripts::parse(
+            "7004|item:9101+item:9102|0|ask:9300:9301\n7004|-|0|ask:9300\n\
+             7004|item:9101+item:9102|9301|take:9101:1;take:9102:1;tp:1002:300\n",
+        )
+        .unwrap();
+        realm.inventories.give("Bow", 9101, 1, "");
+        let shown = realm.handle(&mut s, "DC-1").messages;
+        assert_eq!(
+            shown.last(),
+            Some(&ServerMessage::DialogQuestion { question: 9300, params: vec![], answers: vec![] }),
+            "one key: no answer"
+        );
+        assert_eq!(
+            realm.handle(&mut s, "DR9300|9301").messages,
+            vec![ServerMessage::DialogEnded],
+            "the answer is refused"
+        );
+        assert_eq!(realm.inventories.of("Bow").len(), 1, "the key stays");
+        realm.inventories.give("Bow", 9102, 1, "");
+        realm.handle(&mut s, "DC-1");
+        let moved = realm.handle(&mut s, "DR9300|9301").messages;
+        assert!(moved.contains(&im_message("022", Some("1~9101".into()))), "{moved:?}");
+        assert!(moved.contains(&im_message("022", Some("1~9102".into()))), "{moved:?}");
+        assert!(moved.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{moved:?}");
+        assert!(realm.inventories.of("Bow").is_empty(), "both keys are spent");
+        assert_eq!(realm.place_of(1), Some((1002, 300)));
+    }
+
     #[test]
     fn a_teleport_to_an_unknown_map_ends_the_dialog_and_leaves_the_character_where_it_is() {
         let (mut realm, mut s) = teaching();

@@ -103,6 +103,17 @@ pub struct Room {
     pub group: Option<(i64, Table)>,
 }
 
+/// A room's end-of-fight function that chooses the destination by how many monsters of a model were defeated: with
+/// exactly `count` of `monster` the winners go to `then`, else to `otherwise` (spec 50 T223).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountRule {
+    pub map: i64,
+    pub monster: i64,
+    pub count: i64,
+    pub then: (i64, i64),
+    pub otherwise: (i64, i64),
+}
+
 /// The text of `masmorras.txt`, its counts, and what was left out.
 #[derive(Debug, Default, PartialEq)]
 pub struct DungeonFiles {
@@ -233,6 +244,36 @@ pub fn rooms_of(source: &str) -> Result<Vec<Room>, String> {
     Ok(rooms)
 }
 
+/// The count rule of a dungeon script: the function that counts the defeated monsters of a model and picks one of two
+/// entries of the room list (by position, from one), installed on one map as `if v.mapId == <map> then`. Only the form
+/// `count == N` with an `else` is read; any other end-of-fight function is not a rule.
+pub fn count_rule_of(source: &str) -> Result<Option<CountRule>, String> {
+    let Some(at) = source.find("countFightersForMobId(") else { return Ok(None) };
+    let rest = &source[at + "countFightersForMobId(".len()..];
+    let monster = rest.split(',').nth(1).and_then(leading_int);
+    let Some(monster) = monster else { return Err("count rule: the monster is not a number".to_owned()) };
+    let branch = &rest[after(rest, "if count == ").map_or(0, |t| rest.len() - t.len())..];
+    let count = leading_int(branch).ok_or("count rule: no `count == N`")?;
+    let entry = |text: &str| -> Result<i64, String> {
+        let tail = after(text, "mapInfos[").ok_or("count rule: no room entry")?;
+        leading_int(tail).ok_or_else(|| "count rule: the room entry is not a number".to_owned())
+    };
+    let then_at = after(branch, "then").ok_or("count rule: no then")?;
+    let else_at = after(then_at, "else").ok_or("count rule: no else")?;
+    let then_entry = entry(&then_at[..then_at.len() - else_at.len()])?;
+    let else_entry = entry(else_at)?;
+    let map = leading_int(after(source, "v.mapId == ").ok_or("count rule: not installed on a map")?)
+        .ok_or("count rule: the map is not a number")?;
+    let rooms = rooms_of(source)?;
+    let dest = |n: i64| -> Result<(i64, i64), String> {
+        rooms
+            .get(usize::try_from(n - 1).map_err(|_| "count rule: entry before the list")?)
+            .and_then(|r| r.dest)
+            .ok_or_else(|| format!("count rule: entry {n} of the list has no destination"))
+    };
+    Ok(Some(CountRule { map, monster, count, then: dest(then_entry)?, otherwise: dest(else_entry)? }))
+}
+
 /// The `staticGroups` value a room's fixed group makes: a list with one item, `{cell, {members}}`.
 pub fn static_groups(cell: i64, members: &Table) -> Value {
     let item = Table {
@@ -303,9 +344,28 @@ pub fn convert(
             Err(e) => out.warnings.push(format!("{file}: {e}, left out")),
         }
     }
+    let mut rules: BTreeMap<i64, CountRule> = BTreeMap::new();
+    for (file, source) in dungeons {
+        match count_rule_of(source) {
+            Ok(Some(rule)) => {
+                // the function replaces the plain destination of its map: its other branch is the room's own
+                if rooms.get(&rule.map).is_some_and(|(_, d)| *d != rule.otherwise) {
+                    out.warnings
+                        .push(format!("{file}: map {} has another entry than the rule's else branch", rule.map));
+                }
+                rooms.insert(rule.map, (file.clone(), rule.otherwise));
+                rules.insert(rule.map, rule);
+            }
+            Ok(None) => {}
+            Err(e) => out.warnings.push(format!("{file}: {e}, the rule is left out")),
+        }
+    }
     for (map, (_, (dest_map, dest_cell))) in &rooms {
         let _ = writeln!(lines, "S{map}:{dest_map}:{dest_cell}");
         out.rooms += 1;
+    }
+    for rule in rules.values() {
+        let _ = writeln!(lines, "R{}:{}:{}:{}:{}", rule.map, rule.monster, rule.count, rule.then.0, rule.then.1);
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -384,6 +444,21 @@ mod tests {
         let rooms = rooms_of(source).expect("reads");
         assert_eq!(rooms.iter().map(|r| r.map).collect::<Vec<_>>(), [8541, 8542]);
         assert_eq!(rooms[1].dest, Some((8545, 320)));
+    }
+
+    const COUNT_RULE: &str = "local mapInfos = {\n {mapId = 1, winDest = {2, 3}},\n {mapId = 5, winDest = {6, 7}},\n \
+        {mapId = 4, winDest = {8, 9}},\n {mapId = 5, winDest = {10, 11}}\n}\n\
+        local function endFight5(p, isWinner, winners, losers)\n    local count = countFightersForMobId(losers, 123)\n    \
+        local dest\n    if count == 2 then\n        dest = mapInfos[3].winDest\n    else\n        dest = mapInfos[4].winDest\n    end\n    \
+        p:teleport(dest[1], dest[2])\nend\nfor _, v in ipairs(mapInfos) do\n    if v.mapId == 5 then\n        endFight = endFight5\n    end\nend\n";
+
+    #[test]
+    fn a_count_rule_picks_between_two_list_entries_by_the_monsters_defeated() {
+        let rule = count_rule_of(COUNT_RULE).expect("reads").expect("a rule");
+        assert_eq!(rule, CountRule { map: 5, monster: 123, count: 2, then: (8, 9), otherwise: (10, 11) });
+        assert_eq!(count_rule_of("local mapInfos = {}\n").expect("reads"), None);
+        let files = convert(&creation(), &[], &[("d.lua".to_owned(), COUNT_RULE.to_owned())]).expect("converts");
+        assert_eq!(files.text, "S1:2:3\nS4:8:9\nS5:10:11\nR5:123:2:8:9\n");
     }
 
     #[test]
