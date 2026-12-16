@@ -747,3 +747,104 @@ e 1658 (`M5`) começam; as três entregas são da tabela (1700 XP e o 6773; 1700
 vence o monstro 47 no grupo real de 4239; a missão termina. 86 s em modo de teste. Nenhuma regra escrita, nada na mochila, sem
 console, nível nem vida escritos. Nenhuma mudança no motor. Os avisos do fim da luta (055, 056, 11000 XP) não se conferem no teste
 em grupo: o auxiliar lê o mapa de novo depois da luta e os apaga; vale o estado da missão (concluída).
+
+## T219 (o teste de nível 5 sem sorteio solto; as missões 12, 27, 4, 44 e 45 conferidas na referência)
+
+**O teste instável.** `four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets` perdeu uma luta sorteada numa rodada completa e passou
+sozinho. O servidor já é determinístico (grupos de um mapa por semente fixa de mapa e geração; sorteios da luta por semente da luta), então
+não havia semente a injetar. A variação vem do próprio teste: o grupo escolhe o mapa pelas taxas medidas em segundos de relógio de parede
+(`record`, `hop_secs`), e o grupo de cada mapa se move com o tempo; duas rodadas seguidas passavam por mapas e lutas diferentes (a partir da
+luta 4). Mudança, só no teste: nas subidas curtas (alvo até 5 níveis) os segundos das taxas vêm do modelo (`FIGHT_SECS`, `VISIT_SECS`) e
+não do relógio, e a margem de soma de níveis abaixo do nível 12 cai de `1,25 n + 3` para `1,25 n + 2`. Nenhuma regra do motor mudou. A rota
+continua a depender de quais grupos o mapa mostra no momento, então a subida não é idêntica a cada rodada, mas a margem mais segura é a que
+afasta a luta perdida. Cinco rodadas seguidas passam (registros em `scratchpad/t219`).
+
+**Missões 12 e 27: não se jogam sem substituto.** Nenhuma resposta do pacote começa a 12 nem a 27 (as respostas do 449 são 1637 `M3+P1881`
+e 1636; a pergunta 2030 do 486 leva só à 1952, `P2347`); `roteiros-npc.txt` não tem `quest:12` nem `quest:27`, e os roteiros da referência
+(`scripts/data`) só chamam `finishQuest(12)` no NPC 891 de Incarnam, que é outra missão 12 do ciclo 6, 12, 18, 24. Os itens também não têm
+fonte: 6850 (as três etapas da 12) e 6820, 6822 a 6824 e 6826 (a 27) não estão em `drops.txt`, `lojas.txt` nem `receitas.txt`. O começo e os
+itens dos dois testes de socket existentes seguem sendo regras escritas e a mochila cheia; é o que há para jogar enquanto a referência não
+tiver começo.
+
+**Missões 4, 44 e 45: começam e não fecham, e a referência também não fecha.**
+- 4: os roteiros do NPC 457 (`457_Soki_q4`) e do 470 (`470_Raih_Resserd_q44`) trazem a marca «TODO: ligado à missão 4 / 44» e só perguntam e
+  terminam o diálogo; os objetivos `later` (35, 41, 39 na 4; 263 na 44) não têm código que os cumpra. Nada a portar: o motor segue a referência.
+- 44: além disso o item 6859 (etapa 145) não tem fonte.
+- 45: o roteiro do NPC 506 existe e cumpre o objetivo 306 depois das respostas 1859, 1959, 1960 e 2106, mas só para quem a missão está
+  disponível; o NPC é posto nos mapas 5803 e 7571 (célula 164) pelo roteiro de mapa da referência, e o gerador do pacote lê as posições
+  só do despejo SQL, por isso `npcs.txt` não o tem. Porte que falta: o conversor ler `map.npcs` dos roteiros de mapa e o pacote ganhar a linha;
+  não feito nesta volta (é dado do pacote e do conversor, não do motor), e a 45 pede ainda o monstro 465, o 505 e o objetivo «descobrir» 264.
+
+**Motor.** Nada mudou no motor (`crates/game-server` intacto); só o teste de socket e esta seção.
+
+## T220 (NPCs postos por roteiro de mapa no pacote; a missão 45 jogada até o fim pelo grupo salvo)
+
+**O que faltava.** O gerador do pacote lia as posições dos NPCs só do despejo SQL. A referência também põe NPCs por `map.npcs` nos roteiros de
+mapa (mapa, modelo, casa, direção) e declara modelos em roteiros de NPC (`Npc(id, figura)`, sexo 0, tamanho 100 e cores -1 por padrão). O
+NPC 506, que a missão 45 pede, só existe por esses dois caminhos. Mudança no conversor (sala suja): `le_lua_npcs` e `le_lua_npc_modelos`, com
+testes; o modelo do roteiro só vale onde o despejo não tem o modelo. Resultado: `npcs.txt` passa de 803 para 887 linhas (84 NPCs a mais; o 506
+nos mapas 5803 e 7571, casa 164). O mapa de objetivos do conversor de roteiros ganhou o 306 da missão 45 (identidade), e o roteiro do 506 foi
+posto em `roteiros-npc.txt`. `dialogos.txt` regenerado difere do do pacote (edições à mão de antes), por isso não foi trocado. Cópias:
+`npcs.txt.bak-t220` e `roteiros-npc.txt.bak-t220`.
+
+**Missão 45, sem substituto.** `saved_level_30_party_plays_quest_45_over_sockets` (cópia do grupo salvo, nada escrito): o 505 (mapa 7557)
+inicia pela tabela de diálogos (pergunta 2214, resposta 1858); chegar ao 7571 cumpre o objetivo 264 (descobrir, 4000 XP); o grupo fixo do
+monstro 465 de 7571 cai para os quatro (objetivo 305); falar com o 506 cumpre o 306; voltar ao 505 cumpre o 309, paga 8000 XP e fecha a missão.
+O motor já tinha tudo (descobrir mapa, falar, derrotar, tabela de diálogos); nada precisou ser portado.
+
+**Motor.** Nada mudou em `crates/game-server`; mudaram o teste de socket e esta seção.
+
+## T221 (o pacote inteiro sai do gerador de novo: `dialogos.txt` e `roteiros-npc.txt` regenerados e instalados)
+
+**A comparação.** As 40 tabelas do pacote (`servidor/*.txt`): 27 saem dos conversores Python da sala suja (`gerar_roteiros_npc.py`, `gerar_tabelas_servidor.py`,
+`gerar_missoes.py`, `gerar_portas.py`, `gerar_custos_capital.py`, `gerar_roteiros_masmorra.py`), regeneradas numa cópia e comparadas byte a
+byte com as instaladas. Só dois arquivos diferiam: `dialogos.txt` e `roteiros-npc.txt`.
+Eram 3 diferenças de linha no diálogo (Q985, Q986 e R685, as da missão 18 do T217) e 5 no roteiro (as quatro regras do NPC 196 e o
+cabeçalho), e as causas eram duas falhas do conversor, não edições legítimas à mão:
+1. **Roteiro do NPC 196 não instalado, e a zona `specials` sem lugar no conversor.** O roteiro do 196 só sai com `--zona specials:196`, e
+   essa zona ligava a pergunta vazia (`p:ask()` vira `end`) para todas as zonas da execução, o que mudava o NPC 382 de Incarnam
+   (antes pulado, passava a sair `382|-|0|end`). Agora o sinal vale só durante a zona `specials`, e sem `--zona` o conversor gera as zonas
+   do pacote (`ZONAS_DO_PACOTE`: Incarnam, Astrub 505, 506, 524, 606 e 810, e `specials:196`), o que reproduz o arquivo instalado mais as
+   quatro regras do 196 (órfãs: nenhum mapa põe o NPC 196, nada a jogar).
+2. **Perguntas de roteiro perdidas depois do T220.** O gerador das tabelas só aceitava as perguntas de roteiro de NPC «sem modelo»; desde o
+   T220 o modelo declarado só em script (196, 506) existe, sem pergunta inicial, e Q985, Q986 e R685 deixavam de sair. Agora vale «sem
+   pergunta inicial no despejo» (`tem_pergunta_inicial`). Efeito colateral certo: as perguntas do roteiro do NPC 506 (2215 a 2217, 2353 e
+   2354, com as respostas 1859, 1959, 1960 e 2106) ganham linha em `dialogos.txt` (nove linhas novas; o roteiro do 506 mostra essas
+   perguntas e a tabela as conhecia só pelo despejo).
+Nenhuma diferença ficou sem origem na fonte. Instalados com cópia `.bak-t221`; depois disso, as 27 tabelas geradas são idênticas às instaladas. As outras 13 (`zaaps`, `zaapi`,
+`bancadas-oficios`, `experiencia-oficios`, `coleta-pericias`, `masmorras`, `familiares`, `casas`, `receitas`, `animacoes-coleta`,
+`cercados`, `ferramentas-oficios`, `baus`) não têm conversor Python na sala suja (vêm dos importadores em Rust ou de outra origem) e não
+foram tocadas: nada a conferir aqui. Conversores: 4 testes novos nos dois arquivos de teste (zonas do pacote, pergunta vazia só em `specials`, modelo só de script).
+
+**Prova.** `cargo test -p game-server -p server` (cortado a 20 MB): 1282 passam, 10 ignorados. Nenhuma mudança no motor.
+
+**Missões do estado salvo (cópias de `party-level30.redb`, nada escrito).** Passam com o pacote regenerado: 14 (37 s), 5 (53 s), 45 (4 s),
+53 (2 s), 25 (4 s) e a 151 em grupo com a segunda masmorra (25 s), todas em modo de lançamento.
+
+**Subida longa em trechos.** `four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_over_sockets` com
+`PARTY_CHECKPOINT_DIR`: um trecho só, do nível 1 ao 30 por lutas reais, pontos de controle nos níveis 5, 10, 15, 20 e 25, a missão 151 em grupo
+e as dez salas da segunda masmorra; teste inteiro em 2466 s (limite de 75 min por trecho), sem precisar de retomada.
+
+## T222 (as outras 13 tabelas do pacote ganham conversor na sala suja; as 40 saem do gerador)
+
+**Conversores.** Novo `gerar_tabelas_dados.py` (sala suja, com testes) lê o dump SQL e os scripts de dados e escreve, uma a uma: `zaaps`, `zaapi`,
+`bancadas-oficios`, `experiencia-oficios`, `coleta-pericias`, `ferramentas-oficios`, `animacoes-coleta`, `masmorras`, `familiares`, `casas`,
+`receitas`, `cercados` e `baus`. Só código e testes de conversor ficam no repositório sujo; os dados ficam só no pacote. Comparado byte a byte
+com o pacote instalado (e com a saída do importador em Rust): 11 das 13 são idênticas de saída. Com as 27 do T221, 38 das 40 saem iguais; as duas
+que diferiam foram decididas pela fonte e instaladas (cópias `.bak-t222`). Depois disso, as 40 tabelas geradas são idênticas às instaladas.
+
+**Diferença 1, `receitas.txt` (128 linhas a menos).** O pacote tinha as receitas da carga inicial; a atualização de 16/04/23 apaga e recria a tabela
+de receitas (2.261 linhas contra 2.369) e o servidor de referência só roda com essa. Os 128 itens que ficaram sem receita (por exemplo 7040, 3204,
+638) continuam nas listas dos ofícios e agora saem como «sem receita», como o jogo os trata. Decisão: vale a fonte aplicada em ordem
+(2.210 linhas).
+
+**Diferença 2, `masmorras.txt` (as salas `S1` a `S10` trocadas pelas de `S8541` a `S8549`).** O script de uma das masmorras guarda as salas
+em lista (`{mapId = 8541, ...}`) e o importador em Rust lia a posição da lista como número do mapa, o que gerava dez salas falsas (mapas 1 a 10) e
+deixava a masmorra sem destino de vitória. Agora a sala vale pelo campo `mapId` (corrigido também em `rooms_of`, com teste). O mapa 8545 aparece
+duas vezes na lista e o script ainda dá a ele uma regra própria (destino pela contagem de monstros 123 derrotados); a tabela tem um só destino por
+sala, então vale a entrada de baixo (sala 7, 8547:393), igual ao laço do script. A regra por contagem não cabe no formato e fica como pendência.
+
+**Sem fonte / lacunas conhecidas.** Pesca: o arquivo do pescador não chama o registro de coleta, só traz uma lista local; por isso `coleta-pericias`
+não tem as perícias de pesca (P16 da spec 46), igual ao instalado. Não mudou nada.
+
+**Prova.** `cargo test -p game-server -p server` (cortado a 20 MB, modo de lançamento): 1282 passam, 10 ignorados. Testes do importador: 156 passam.

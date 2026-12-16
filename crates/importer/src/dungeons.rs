@@ -211,9 +211,11 @@ pub fn rooms_of(source: &str) -> Result<Vec<Room>, String> {
     };
     let mut rooms = Vec::new();
     for (key, value) in &table.entries {
-        let (Key::Int(map), Some(fields)) = (key, value.as_table()) else {
+        let (Key::Int(position), Some(fields)) = (key, value.as_table()) else {
             return Err(format!("{ROOMS_LOCAL} has an entry that is not a map number with a table"));
         };
+        // A list entry names its map in a `mapId` field; its position in the list is not a map.
+        let map = &fields.get("mapId").and_then(Value::as_int).unwrap_or(*position);
         let dest = match fields.get("winDest").and_then(Value::as_table) {
             Some(t) => match (t.index(1).and_then(Value::as_int), t.index(2).and_then(Value::as_int)) {
                 (Some(m), Some(c)) => Some((m, c)),
@@ -373,6 +375,15 @@ mod tests {
         assert_eq!(rooms[0].group.as_ref().map(|g| g.0), Some(270));
         assert_eq!(rooms[1].group, None);
         assert_eq!(rooms[2].dest, None);
+    }
+
+    #[test]
+    fn list_rooms_take_their_map_from_the_map_id_field_not_from_the_position() {
+        let source =
+            "local mapInfos = {\n {mapId = 8541, winDest = {8542, 198}},\n {mapId = 8542, winDest = {8545, 320}}\n}\n";
+        let rooms = rooms_of(source).expect("reads");
+        assert_eq!(rooms.iter().map(|r| r.map).collect::<Vec<_>>(), [8541, 8542]);
+        assert_eq!(rooms[1].dest, Some((8545, 320)));
     }
 
     #[test]

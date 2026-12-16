@@ -9218,6 +9218,10 @@ struct PartyGrind {
     /// What each map paid in this run (see `record`), and the seconds and exits walked so far.
     rates: BTreeMap<u32, MapRate>,
     hops: (f64, u32),
+    /// Whether the seconds the rates are kept in come from the model (`FIGHT_SECS`, `VISIT_SECS`) and not from the wall
+    /// clock: the route of a short climb then does not depend on how busy the machine is, so the same fights are drawn
+    /// on every run (T219).
+    modeled: bool,
     /// When the grind began: the climb limit counts from here, over every `grow` call of the stretch.
     born: std::time::Instant,
 }
@@ -9334,6 +9338,7 @@ impl PartyGrind {
             fights: 0,
             rates: BTreeMap::new(),
             hops: (0.0, 0),
+            modeled: target <= CHECKPOINT_EVERY,
             born: std::time::Instant::now(),
         }
     }
@@ -9440,7 +9445,8 @@ impl PartyGrind {
         } else if level >= 12 {
             f64::from(level) + 5.0
         } else {
-            f64::from(level) * 1.25 + 3.0
+            // one point under the old margin (T219): a full run lost one random fight at these levels
+            f64::from(level) * 1.25 + 2.0
         }
     }
 
@@ -9656,7 +9662,7 @@ impl PartyGrind {
                 let stopped = travel_gated(party, pack, map, cells, goal, Some(clock), &mut shut_exits, &|m| {
                     self.beatable(m, level)
                 });
-                self.hops.0 += walked.elapsed().as_secs_f64();
+                self.hops.0 += if self.modeled { f64::from(hops) * VISIT_SECS } else { walked.elapsed().as_secs_f64() };
                 self.hops.1 += hops;
                 mark = std::time::Instant::now();
                 if let Some(stopped) = stopped {
@@ -9697,7 +9703,8 @@ impl PartyGrind {
             let Some((_, group_cell, members)) = pick else {
                 waits += 1;
                 if waits > 3 {
-                    self.record(map, level, 0, mark.elapsed().as_secs_f64());
+                    let secs = if self.modeled { VISIT_SECS } else { mark.elapsed().as_secs_f64() };
+                    self.record(map, level, 0, secs);
                     mark = std::time::Instant::now();
                     skip.insert(map);
                     waits = 0;
@@ -9746,7 +9753,8 @@ impl PartyGrind {
                     game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
                 }
             }
-            self.record(map, level, xp[0] - xp_before, mark.elapsed().as_secs_f64());
+            let secs = if self.modeled { FIGHT_SECS } else { mark.elapsed().as_secs_f64() };
+            self.record(map, level, xp[0] - xp_before, secs);
             mark = std::time::Instant::now();
         }
     }
@@ -10421,6 +10429,73 @@ fn saved_level_30_party_plays_quest_5_started_by_the_dialog_table_over_sockets()
     let sheet =
         party.members[0].0.seen.iter().rev().find_map(|m| if let S::Stats(s) = m { Some(s.clone()) } else { None });
     eprintln!("sheet after the fight: {sheet:?}");
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// Quest 45 over real sockets for the saved party of four, no stand-in and nothing written: NPC 505 (map 7557, cell 301)
+/// starts it, arriving on 7571 meets the discover objective 264, the real fixed group of 465 stands on 7571 and the
+/// NPC 506, which the pack places on 7571 by a map script, takes the talk objective; 505 closes it.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_party_plays_quest_45_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(mut party) = party_from_state_file_with("astrub45", PARTY_DUNGEON_LEVEL, &party_state_path(), |_| {})
+    else {
+        return;
+    };
+    let at = party.map;
+    travel(&mut party.members, &pack, at, &mut party.cells, 7557);
+    let giver = real_actor(7557, 505);
+    let (game, _) = &mut party.members[0];
+    game.seen.clear();
+    start_by_answers_to(game, giver, &[(2214, 1858)]);
+    let text = quest_steps_text(game, 45);
+    assert!(text.starts_with("45;0;0|135|264,0||146"), "45 starts on its discover step: {text}");
+    travel(&mut party.members, &pack, 7557, &mut party.cells, 7571);
+    let text = quest_steps_text(&mut party.members[0].0, 45);
+    assert!(text.starts_with("45;0;0|146|305,0;306,0;309,0|"), "the discover step is paid, step 146 is open: {text}");
+    // the real fixed group of the 465 on 7571: the four beat it
+    let grid = real_grid(&pack, 7571);
+    let all = group_members(&party.members[0].0.seen);
+    let cell = party.cells[0];
+    let (_, group_cell, members) = all
+        .iter()
+        .filter(|(_, c, m)| *c != cell && m.iter().any(|(model, _)| *model == 465))
+        .min_by_key(|(_, _, m)| m.len())
+        .cloned()
+        .expect("the fixed group of the 465 on 7571");
+    let results = fight_group_together(&mut party.members, &grid, cell, group_cell, 7571, Duration::from_secs(240));
+    assert!(
+        results.iter().all(|r| r.outcome.ended && r.outcome.foes_down) && results.iter().any(|r| r.outcome.alive),
+        "the group {members:?} is beaten by the party"
+    );
+    for (i, r) in results.into_iter().enumerate() {
+        party.cells[i] = r.cell.expect("my cell");
+    }
+    let text = quest_steps_text(&mut party.members[0].0, 45);
+    assert!(text.starts_with("45;0;0|146|305,1;306,0;309,0|"), "the 465 is down: {text}");
+    // 506 stands on 7571 (cell 164, placed by the map script): the talk objective 306
+    let wilde = real_actor(7571, 506);
+    let game = &mut party.members[0].0;
+    game.seen.clear();
+    game.send(&[C::DialogStart(wilde)]).unwrap();
+    for _ in 0..4 {
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        eprintln!("506 asks {asked:?}");
+        let S::DialogQuestion { question, answers, .. } = asked else { unreachable!() };
+        let Some(&answer) = answers.first() else { break };
+        game.send(&[C::DialogAnswer { question, answer }]).unwrap();
+    }
+    let _ = game.send(&[C::DialogEnd]);
+    let text = quest_steps_text(game, 45);
+    assert!(text.starts_with("45;0;0|146|305,1;306,1;309,0|"), "506 met the talk objective 306: {text}");
+    // back to 505: the last talk objective 309 ends the quest
+    travel(&mut party.members, &pack, 7571, &mut party.cells, 7557);
+    let seen = quest_listen_to(&mut party.members[0].0, giver, 2389);
+    for (code, params) in [("055", "45"), ("08", "8000")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    assert!(text_finished(&mut party.members[0].0, 45), "45 is finished");
     let _ = std::fs::remove_dir_all(&party.dir);
 }
 
