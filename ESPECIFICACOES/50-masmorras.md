@@ -469,3 +469,84 @@ atacar sete.
 achar por que a luta do segundo membro sozinho não inicia (vida salva, ou o `FightState` de um só lutador depois da luta do
 primeiro) e então rodar o resto da missão 151 e a segunda masmorra. Estado salvo da subida:
 `scratchpad/party-level30.redb` (`PARTY_STATE`), refazer com o teste longo (cerca de 62 min).
+
+## T207 (a luta sozinha do segundo membro: não era o motor)
+
+**Causa.** A luta começa e termina normalmente; o membro 1 perdeu porque o jogador de luta do teste só conhecia os três
+melhores feitiços do estado salvo, que custam 6, 6 e 5 PA. Os monstros 31 do mapa 174 tiram PA (feitiço 212) e o membro
+ficava com 3 a 5 PA no começo do turno: nenhum feitiço cabia, ele passava o turno ao lado de um inimigo que fugia e
+atirava, e caía por desgaste (`ended`, sem vida, inimigos de pé). Não havia estado sobrando no mapa nem no servidor, a
+partida de um lutador só funciona como a do grupo (`set_ready`) e a vida salva estava cheia. Nenhuma linha do servidor
+mudou; sem teste de unidade novo, pois não há defeito de motor.
+**Correção do teste.** `party_from_saved_state` junta aos melhores feitiços os feitiços de dano baratos (até 4 PA) que
+os personagens têm. Com isso o membro 1 vence o 174 sozinho.
+**Bloqueio que sobra.** O servidor só sorteia de novo um grupo depois que um grupo é vencido, e o mapa 174 (tamanho de
+grupo sem limite no pacote) passa a dar grupos de 4, 6, 7 e 8 monstros: um membro sozinho perde para os de 4 (membro 2,
+duas vezes) e o quarto membro fica sem grupo de até 3 depois de 80 tentativas. O teste agora faz os quatro juntos
+vencerem o menor grupo (até 6) quando nenhum serve ao membro sozinho, sem contar o objetivo, só para o mapa sortear de
+novo; os sorteios seguintes do 174 saem todos com 7 e 8 monstros. Falta uma de duas saídas: o quarto membro cumprir o
+«31 ×1» em outro mapa com monstro 31 em grupos pequenos (rota fora do 174), ou o jogador de luta ficar forte o bastante
+para vencer sozinho um grupo de 4 (o AP tirado pelo 31 e o dano de uns 10 por turno de um nível 30 é o que o derrota).
+O resto da missão 151 e a segunda masmorra não foram jogados nesta rodada.
+**Estande-in do mapa 488 (provisório).** Só o monstro 104, dois por grupo, como o do 188. A meta é largar o estande-in e
+cumprir o objetivo com o sorteio real do pacote (que dá o par de 104 só em grupos de 6 a 8); não foi retirado porque isso
+pede um jogador de luta que vença esses grupos sozinho.
+
+## T208 (a regra «sozinho» era do motor, não da referência; a missão 151 em grupo e a segunda masmorra fecham)
+
+**Referência.** No servidor de referência o evento de fim de luta roda uma vez para cada jogador da luta
+(`earlyEndfightEvent`), só conta se o jogador está do lado vencedor e a luta é contra monstros (tipo PvM), e o objetivo de
+«derrotar» compara a quantidade de monstros do modelo entre os perdedores da luta com a contagem pedida. Não há teste de
+«sozinho»; os objetivos de tipo 6 (uma luta) e 7 (usado só por um objetivo) usam a mesma contagem, e a tabela do pacote
+(`defeat:<modelo>:<qtd>`) não traz marca de «sozinho». A palavra «sozinho» da spec 31 vinha do texto do jogo, não do código.
+**Motor.** `QuestBooks::defeat` não recebe mais `alone`: cada vencedor da luta tem o objetivo marcado, com ou sem
+companheiros (`session/combat.rs` deixou de calcular `fight.heroes.len() == 1`). Teste de unidade
+`defeating_the_monsters_alone_marks_only_that_objective` agora exige o crédito sem `alone` (falhava antes da correção:
+`left: []`). Servidor mudou.
+**Teste longo.** `play_quest_151_together` voltou às lutas em grupo (os quatro juntos, até quatro monstros nas primeiras
+tentativas, até 80 tentativas); o estande-in do mapa 488 (só o 104, dois por grupo) fica. O teste
+`saved_party_of_four_plays_quest_151_and_wins_the_second_dungeon_over_sockets` passa sobre uma cópia do estado salvo
+(23,6 s em release): a missão 151 termina para os quatro e as dez salas da segunda masmorra caem, sem console e sem
+escrever nível, experiência ou vida.
+
+## T209 (a missão 151 em grupo com o sorteio real do pacote, sem estande-in)
+
+**Estande-ins retirados.** O estado do servidor dos testes de grupo (`party_server_state`) não troca mais o sorteio dos mapas
+188 e 488: todos os mapas têm os grupos do pacote. Com o sorteio real, dois `61` num grupo no 188 saem em cerca de 2 % dos
+grupos (0,3 % nos de até quatro monstros): esperar não fecha. Um grupo de verdade vai ao mapa certo: o pacote tem mapas
+feitos só do `61` (grau 5: 7912, 7984, 7989, 8014, 8180, 8181) e campos de Astrub onde o `104` é um candidato em quatro
+(8554: 5,5 % dos grupos de até quatro têm dois `104`). O teste segue `QUEST_151_MAPS`: 174 (um `31`), 7989 (dois `61`,
+31 passagens reais de Astrub) e 8554 (dois `104`). Nenhum mapa, tabela ou regra do pacote mudou; os quatro lutam juntos,
+esperam sorteios novos e descansam entre as lutas como antes. O servidor não mudou nesta rodada.
+**Resultado.** Sobre a cópia do estado salvo de nível 30, a missão 151 termina para os quatro com o sorteio real e as dez
+salas da segunda masmorra caem (26 s em release), sem console e sem escrever nível, experiência ou vida.
+**Teste longo (desde o nível 1): FALHOU na subida, não na missão.** Com o sorteio real em todos os mapas a subida não
+fecha em 75 min: parou em `CLIMB_LIMIT` no nível 24 (321 988 de experiência, 1289 lutas, 4500 s), contra o nível 30
+(621 710) em 3665 s da T206. A diferença é o sorteio: os estande-ins de 188 e 488 (dois `61` e dois `104` por grupo)
+eram também os melhores mapas de experiência da subida. Não foi verificado em separado (uma rodada custa 75 min). Falta:
+manter o sorteio do pacote só para a missão (ou fazer a subida passar mais tempo nos mapas reais de nível 20 a 30), e
+rodar o teste longo de novo. O estande-in da missão 151 de **um** personagem (`quest_151_rules`) continua.
+
+## T210 (a subida de 1 a 30 com o sorteio real: onde o tempo vai)
+
+**Experiência por luta (medida sem rodar o teste longo).** Com o modelo de escolha de mapa do teste (`PartyGrind::value`) sobre
+o sorteio do pacote, a experiência esperada por luta de um grupo de quatro (por personagem) nos mapas a até seis saídas do
+zaap de Astrub é de cerca de 500 a 650 nos níveis 18 a 22 (8569, 8611, 7422, 2060) e de 500 a 830 nos níveis 24 a 30 (2060,
+2059, 2057, 742). Cada nível de 24 a 30 pede de 43 000 a 65 400: umas 70 a 100 lutas por nível, nada que a regra de
+experiência do motor impeça. A fórmula do motor (`share_xp_with`: sabedoria metade do nível, bônus de quatro = 4,3, razão
+das somas de níveis, fator de diferença a partir de 3) é a mesma da spec 42 e do modelo do teste; **o motor não mudou**.
+**Onde o tempo vai.** Duas subidas completas (4500 s cada) paradas em nível 23 e 24. A experiência por mapa no registro:
+o mapa 7805 (um só candidato, o `101`, dez grupos de um monstro, sorteio novo a cada descanso) rende **cerca de 500 de
+experiência por segundo** (541 lutas, 190 s); todos os outros mapas visitados nos níveis 17 a 23 rendem de 3 a 25 por
+segundo, porque o grupo anda um mapa por vez (uma luta, uma saída, às vezes um mapa sem grupo que dê para vencer) e
+quase 95 % dos 4500 s são caminhada. Uma luta custa uma fração de segundo; uma viagem, dezenas. O `pick_map` mede o mapa por
+experiência por luta e distância e deixa o mapa quando ele paga menos de um terço do melhor: troca um mapa de 500 por
+segundo por um de 15.
+**Tentativas (não entram: nenhuma fechou).** (1) Esvaziar `closed` e `shut_exits` a cada três níveis (os mapas 2060 e 2059
+ficavam fechados para sempre desde o nível 9 por um grupo na saída que, mais tarde, seria vencível): subida parou no nível 23
+(307 283), sem ganho. (2) Fator de permanência 12 em vez de 3: a rodada caiu aos 760 s, no nível 13, ao sair do 7805 cheio
+de grupos (dez dos dez ocupam o campo; o caminho até a saída fecha e `walk_around` não acha rota até o grupo). Falta:
+(a) fazer o teste sair de um mapa lotado (lutar com o grupo mais próximo da saída em vez de exigir caminho livre até a
+casa dele), depois (b) subir o fator de permanência e (c) guardar a taxa medida por mapa (experiência por segundo) para
+escolher o mapa, no lugar do valor por luta. O teste longo não passou; o `CLIMB_LIMIT` continua em 75 min. O diff das
+tentativas está só no ambiente de trabalho da rodada, não no repositório.

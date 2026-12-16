@@ -9563,8 +9563,7 @@ struct Party {
 }
 
 /// Four level 1 characters born in Incarnam on the real server state (no console: the accounts are players), which the
-/// `PartyGrind` grows by real fights alone to level `target`. The groups of map 188 are the stand-in of quest 151 (two 61 of
-/// grade 5 to a group); the monsters of every other map and the fixed groups of the dungeons are the pack's.
+/// `PartyGrind` grows by real fights alone to level `target`. The monsters of every map and the fixed groups of the dungeons are the pack's.
 fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     let pack = real_pack()?;
     let players = store::Players {
@@ -9609,19 +9608,10 @@ fn party_accounts() -> String {
     (1..=4).map(|i| format!("acct{i}:pass{i}:Tester\n")).collect()
 }
 
-/// The server state of the party tests: the draw of the maps 188 and 488 for quest 151 (see `quest_151_rules`); every other
-/// map keeps the pack's groups.
+/// The server state of the party tests: the pack's groups on every map, as it ships (no stand-in draw).
 fn party_server_state(game: &mut GameShared) {
     SESSION_CLOCK.with(|c| *c.borrow_mut() = Some(game.clock.clone()));
-    let rest: String = pack_file("grupos-mapas.txt")
-        .lines()
-        .filter(|l| !l.starts_with("188:") && !l.starts_with("488:"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    // 488: the real draw of that map gives groups of up to eight monsters, and the only ones with two 104 hold six or seven,
-    // which four characters of level 30 lose (spec 50, T206); the stand-in keeps the 104, two to a group (the objective counts them in one fight, a member alone)
-    let groups = rest + &pack_group_lines_with(&[188], &[61], (2, 2)) + &pack_group_lines_with(&[488], &[104], (2, 2));
-    monsters_with_groups(game, &groups, &pack_file("grupos-fixos.txt"), &[]);
+    monsters_with_groups(game, &pack_file("grupos-mapas.txt"), &pack_file("grupos-fixos.txt"), &[]);
 }
 
 /// Where the party grown by fights is kept: the file the environment variable `PARTY_STATE` names, or `party-level30.redb`
@@ -9691,12 +9681,25 @@ fn party_from_saved_state(name: &str, target: u32) -> Option<Party> {
             game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
         }
     }
+    // the best spells cost 5 and 6 AP and the foes of the first maps take AP away: the fight player keeps the cheaper damage
+    // spells the characters hold for the turns with fewer AP, or it stands still next to a foe that kites it
+    let cheap: Vec<PackSpell> = grind.grades[3]
+        .iter()
+        .filter(|(sp, _)| !grind.best.iter().any(|(b, _)| b == *sp))
+        .filter_map(|(sp, gr)| {
+            let level = grind.table.level(*sp, *gr)?;
+            grind.line(*sp, *gr).map(|l| PackSpell { limits: (level.per_turn, level.per_target, level.cooldown), ..l })
+        })
+        .filter(|l| l.average > 0.0 && l.ap <= 4)
+        .collect();
+    PACK_SPELLS.with(|slot| slot.borrow_mut().extend(cheap));
     let names = (1..=4).map(|i| format!("Grupo{i}")).collect();
     Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp })
 }
 
 /// Quest 151 played by the party together (the single character plays it in `play_quest_151`): every member takes it from
-/// NPC 810, and the groups are fought by all four, so each member has the objectives marked. Returns the map and the cells
+/// NPC 810, and the groups are fought by all four, so each member has the objectives marked (the reference credits every
+/// winner of a fight against monsters, spec 50 T208). Returns the map and the cells
 /// of the last fight. Stand-ins are those of quest 151.
 fn play_quest_151_together(party: &mut Party, pack: &Path) -> u32 {
     let (members, cells) = (&mut party.members, &mut party.cells);
@@ -9710,85 +9713,77 @@ fn play_quest_151_together(party: &mut Party, pack: &Path) -> u32 {
         let _ = quest_listen_to(game, npc, 3353);
     }
     let mut at = 7366;
-    for (map, monster, count) in [(174, 31, 1), (188, 61, 2), (488, 104, 2)] {
+    for (map, monster, count) in QUEST_151_MAPS {
         travel(members, pack, at, cells, map);
         at = map;
         let grid = real_grid(pack, map);
-        // the quest objectives count a monster only when the character is alone in the fight (the rule of the reference):
-        // the four members take the groups one after the other, each in a fight of its own, and sit to heal between them
-        for who in 0..members.len() {
-            for attempt in 0..=80 {
-                // the map as it is now: the groups another member fought are gone or back elsewhere
-                let (game, id) = &mut members[who];
-                cells[who] = read_content(game, *id).unwrap_or(cells[who]);
-                let all = group_members(&members[who].0.seen);
-                eprintln!(
-                    "quest 151, map {map}, member {who}, try {attempt}: groups {:?}",
-                    all.iter().map(|g| &g.2).collect::<Vec<_>>()
-                );
-                let reachable: Vec<&GroupOnMap> = all
-                    .iter()
-                    .filter(|(_, group_cell, _)| {
-                        let others = all.iter().map(|g| g.1).filter(|c| c != group_cell).collect();
-                        *group_cell != cells[who]
-                            && find_path(
-                                &grid,
-                                cells[who],
-                                *group_cell,
-                                &PathOptions { occupied: others, ..PathOptions::default() },
-                            )
-                            .is_some()
-                    })
-                    .collect();
-                let wanted = reachable
-                    .iter()
-                    .filter(|(_, _, m)| m.iter().filter(|(model, _)| *model == monster).count() >= count)
-                    .filter(|(_, _, m)| m.len() <= 4)
-                    .min_by_key(|(_, _, m)| m.len());
-                // none of the wanted: the smallest group the party can beat, then the groups come back in a new draw
-                let pick = wanted.or_else(|| {
-                    reachable.iter().filter(|(_, _, m)| party.grind.beatable(m, 28)).min_by_key(|(_, _, m)| m.len())
-                });
-                let Some(&&(_, group_cell, ref group)) = pick else {
-                    party.clock.advance(300_000);
-                    std::thread::sleep(Duration::from_millis(1300));
-                    let (game, id) = &mut members[who];
-                    cells[who] = read_content(game, *id).expect("my cell");
-                    continue;
-                };
-                let found = group.iter().filter(|(model, _)| *model == monster).count() >= count;
-                let results = fight_group_together(
-                    &mut members[who..=who],
-                    &grid,
-                    cells[who],
-                    group_cell,
-                    map,
-                    Duration::from_secs(180),
-                );
-                assert!(
-                    results.iter().all(|r| r.outcome.ended && r.outcome.alive && r.outcome.foes_down),
-                    "the group {group:?} on map {map} is beaten by member {who} alone: {:?}",
-                    results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect::<Vec<_>>()
-                );
-                cells[who] = results[0].cell.expect("my cell");
-                party.clock.advance(1_800_000);
-                let (game, _) = &mut members[who];
+        for attempt in 0..=80 {
+            let all = group_members(&members[0].0.seen);
+            let reachable: Vec<&GroupOnMap> = all
+                .iter()
+                .filter(|(_, group_cell, _)| {
+                    let others = all.iter().map(|g| g.1).filter(|c| c != group_cell).collect();
+                    *group_cell != cells[0]
+                        && find_path(
+                            &grid,
+                            cells[0],
+                            *group_cell,
+                            &PathOptions { occupied: others, ..PathOptions::default() },
+                        )
+                        .is_some()
+                })
+                .collect();
+            let wanted = reachable
+                .iter()
+                .filter(|(_, _, m)| m.iter().filter(|(model, _)| *model == monster).count() >= count)
+                // a party picks a group it can take: at most four monsters, until the draws run out
+                .filter(|(_, _, m)| m.len() <= 4 || attempt >= 40)
+                .min_by_key(|(_, _, m)| m.len());
+            // none of the wanted: the smallest group the party can beat, then the groups come back in a new draw
+            let pick = wanted.or_else(|| {
+                reachable.iter().filter(|(_, _, m)| party.grind.beatable(m, 28)).min_by_key(|(_, _, m)| m.len())
+            });
+            let Some(&&(_, group_cell, ref group)) = pick else {
+                party.clock.advance(300_000);
+                std::thread::sleep(Duration::from_millis(1300));
+                for (i, (game, id)) in members.iter_mut().enumerate() {
+                    cells[i] = read_content(game, *id).expect("my cell");
+                }
+                continue;
+            };
+            let found = group.iter().filter(|(model, _)| *model == monster).count() >= count;
+            let results = fight_group_together(members, &grid, cells[0], group_cell, map, Duration::from_secs(180));
+            assert!(
+                results.iter().all(|r| r.outcome.ended && r.outcome.foes_down)
+                    && results.iter().any(|r| r.outcome.alive),
+                "the group {group:?} on map {map} is beaten by the party: {:?}",
+                results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect::<Vec<_>>()
+            );
+            for (i, r) in results.into_iter().enumerate() {
+                cells[i] = r.cell.expect("my cell");
+            }
+            party.clock.advance(1_800_000);
+            for (game, _) in members.iter_mut() {
                 for _ in 0..2 {
                     game.send(&[C::UseEmote(1)]).unwrap();
                     game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
                 }
-                if found {
-                    break;
-                }
+            }
+            if found {
+                break;
             }
         }
     }
     for (game, _) in members.iter_mut() {
-        let finished = text_finished(game, 151);
-        assert!(finished, "151 is finished for every member: {}", quest_steps_text(game, 151));
+        assert!(text_finished(game, 151), "151 is finished for every member: {}", quest_steps_text(game, 151));
     }
     at
 }
+
+/// Where the party looks for the three groups of quest 151 (map, monster, how many in one fight), by the pack's own draw:
+/// 174 for the 31, a map made only of the 61 (grade 5; the map 188 gives two of them in a group about once in fifty draws)
+/// and a map of the Astrub fields where the 104 is one candidate in four.
+const QUEST_151_MAPS: [(u32, u32, usize); 3] = [(174, 31, 1), (7989, 61, 2), (8554, 104, 2)];
 
 /// The longest a climb may take before it fails with a clear message.
 const CLIMB_LIMIT: Duration = Duration::from_secs(75 * 60);

@@ -259,9 +259,8 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             }
             own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::unix_ms()));
-            // defeating that many of a model, alone, marks the objective (spec 41 §26)
-            let alone = fight.heroes.len() == 1;
-            let gains = world.quest_books.defeat(me, alone, &killed);
+            // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50 T208)
+            let gains = world.quest_books.defeat(me, &killed);
             // the reference moves a step on as soon as its last objective is done, a win included
             let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
             own.extend(super::quests::quest_notices(world, me, gains));

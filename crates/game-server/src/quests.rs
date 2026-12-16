@@ -6,7 +6,7 @@
 //! one, and the reward. `QL` and `QS` read the progress kept here. That progress is written on the character record
 //! (spec 49). A dialogue answer starts a quest on its first step (spec 41 §26). Opening the dialog with the NPC of a
 //! type-1 objective marks that objective done. Opening it with the NPC of a deliver-item objective, when the bag holds
-//! enough, marks that objective too. Winning a fight alone against enough monsters of a model marks that objective
+//! enough, marks that objective too. Winning a fight, with or without mates, against enough monsters of a model marks that objective
 //! too. Arriving on the map an objective asks to discover marks that objective too. Completing every objective of the
 //! step grants its reward, and the last step finishes the quest. A quest can name another that must be finished first.
 //! A dialogue answer moves a completed step on to the next one. The other kinds are later turns.
@@ -32,7 +32,7 @@ pub struct RewardItem {
     pub quantity: u32,
 }
 
-/// How an objective is met. Talking, delivering, defeating a monster alone and discovering a map are met now
+/// How an objective is met. Talking, delivering, defeating monsters and discovering a map are met now
 /// (spec 41 §26). The other kinds wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectiveKind {
@@ -400,16 +400,14 @@ impl QuestBooks {
         Some(QuestGain { quest, reward, finished })
     }
 
-    /// Marks every current-step objective that asks to defeat at least as many of a model as `killed` lists, when
-    /// `alone` is true. `killed` is `(model, count)` of the monsters of the won fight. Returns one gain per quest that
+    /// Marks every current-step objective that asks to defeat at least as many of a model as `killed` lists, for a
+    /// character on the winning side, with or without mates (the reference credits each winner of a fight against
+    /// monsters). `killed` is `(model, count)` of the monsters of the won fight. Returns one gain per quest that
     /// gained an objective, in id order. When that leaves every objective of the step done, the gain carries the
-    /// reward, and a step with no next neighbour finishes the quest. The step does not advance. A fight with another
-    /// character, a count of zero, a short count (nothing is kept for the next fight), another model, a finished quest,
+    /// reward, and a step with no next neighbour finishes the quest. The step does not advance. A count of
+    /// zero, a short count (nothing is kept for the next fight), another model, a finished quest,
     /// an objective already done, another kind, or another step stays as it was (spec 41 §26).
-    pub fn defeat(&self, character: CharacterId, alone: bool, killed: &[(u32, u32)]) -> Vec<QuestGain> {
-        if !alone {
-            return Vec::new();
-        }
+    pub fn defeat(&self, character: CharacterId, killed: &[(u32, u32)]) -> Vec<QuestGain> {
         let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(book) = progress.get_mut(&character) else {
             return Vec::new();
@@ -1739,22 +1737,21 @@ mod tests {
         books.table_mut().insert(quest).expect("quest");
         let who = CharacterId(1);
         let two = [(9001, 2)];
-        assert!(books.defeat(who, true, &two).is_empty(), "no quest yet");
+        assert!(books.defeat(who, &two).is_empty(), "no quest yet");
         books.begin(who, 1);
 
-        assert!(books.defeat(who, false, &two).is_empty(), "another character was in the fight");
-        assert!(books.defeat(who, true, &[(9002, 2)]).is_empty(), "another model");
-        assert!(books.defeat(who, true, &[(9001, 1)]).is_empty(), "one is short of two, and nothing is kept");
-        assert!(books.defeat(who, true, &[(9001, 1)]).is_empty(), "two fights of one do not add up to two");
+        assert!(books.defeat(who, &[(9002, 2)]).is_empty(), "another model");
+        assert!(books.defeat(who, &[(9001, 1)]).is_empty(), "one is short of two, and nothing is kept");
+        assert!(books.defeat(who, &[(9001, 1)]).is_empty(), "two fights of one do not add up to two");
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, false), (101, false)]);
 
-        assert_eq!(books.defeat(who, true, &two), vec![open(1)]);
+        assert_eq!(books.defeat(who, &two), vec![open(1)], "a mate in the fight is credited as well");
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
         assert_eq!(books.saved(who)[0].done, vec![100], "a count of zero and the next step stay open");
-        assert!(books.defeat(who, true, &two).is_empty(), "already done");
+        assert!(books.defeat(who, &two).is_empty(), "already done");
 
         books.set(who, 1, QuestProgress { step: 10, done: BTreeSet::new(), finished: true });
-        assert!(books.defeat(who, true, &two).is_empty(), "a finished quest stays as it was");
+        assert!(books.defeat(who, &two).is_empty(), "a finished quest stays as it was");
         assert!(books.saved(who)[0].done.is_empty());
     }
 
