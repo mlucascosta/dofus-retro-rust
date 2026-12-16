@@ -206,8 +206,10 @@ impl Parser<'_> {
                 let done = m.is_some_and(|m| f.quests_done.contains(&m));
                 let had = done || m.is_some_and(|m| f.quests_open.contains(&m));
                 Some(Value::Bool(match (name, had) {
-                    ("QE", false) => eq,
-                    ("QE", true) => done,
+                    // `QE!=n` is "n is neither in progress nor finished": the original table gates a start answer with it
+                    // and sends everybody else to the "already done" question (spec 41 §26, T217).
+                    ("QE", false) => true,
+                    ("QE", true) => eq && done,
                     ("QT", false) => !eq,
                     ("QT", true) => !done,
                     (_, false) => !eq,
@@ -331,7 +333,7 @@ mod tests {
         // 180 never had, 179 in progress, 174 finished; each row is (code, none, in progress, finished) for `==` then `!=`.
         let f = facts();
         let table = [
-            ("QE", [true, false, true], [false, false, true]),
+            ("QE", [true, false, true], [true, false, false]),
             ("QT", [false, true, false], [true, true, false]),
             ("Qa", [false, true, false], [true, true, true]),
         ];
@@ -344,6 +346,17 @@ mod tests {
         assert!(holds("QT!=179&PL>59", &f));
         assert!(!holds("QT=179", &f), "the old one-character form does not read");
         assert!(!holds("QE!179", &f));
+    }
+
+    #[test]
+    fn a_start_answer_gated_on_not_having_the_quest_is_shown_to_a_character_who_never_had_it() {
+        // The original table gates the question that offers a start (`M<quest>`) with `QE!=<quest>` and sends everybody else to
+        // the "already done" question: the condition is "neither in progress nor finished".
+        let f = facts();
+        assert!(holds("QE!=180", &f), "never had it: the start is offered");
+        assert!(!holds("QE!=179", &f), "in progress: not offered again");
+        assert!(!holds("QE!=174", &f), "finished: not offered again");
+        assert!(holds("QE==180", &f), "the equality reading of the trophy drops is unchanged");
     }
 
     #[test]

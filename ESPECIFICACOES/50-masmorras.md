@@ -632,3 +632,118 @@ Resta, portanto, o mesmo da T213: começo da 25, luta do 472, objetivo 155 e ite
 comportamento na referência (ou, no 88, custo de prospecção), não por falta de motor. O teste da 25 (rede, cópia do estado de
 nível 30 e o de nível 80) segue passando.
 
+
+## T215 (levantamento das missões de Astrub que a referência roda de ponta a ponta; a 53 jogada pelo personagem de nível 30 salvo, sem estande-in)
+
+**Critério.** Uma missão é «de verdade» quando a referência (a) a começa por um NPC ou por ação real, (b) cumpre todos os
+objetivos no servidor, (c) tem para todo item pedido uma fonte alcançável por um personagem de uns 30 níveis (drop de monstro
+em grupo de mapa ou fixo, colheita, loja, recompensa de etapa) e para todo monstro pedido um grupo, e (d) põe no mapa os NPCs
+que ela pede para falar. Levantadas as 64 missões do guia de Astrub mais a 43 (pacote: `missoes.txt`, `dialogos.txt`,
+`roteiros-npc.txt`, `drops.txt`, `grupos-mapas.txt`, `grupos-fixos.txt`, `lojas.txt`, `receitas.txt`, `npcs.txt`).
+
+**Por que as missões com resposta `M` quase nunca começam.** A pergunta que leva à resposta `M<n>` traz a condição `QE!=<n>` em
+11 das 12 missões de Astrub (3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151). Pela tabela do §26 da spec 41, `QE!=` não vale para
+quem nunca teve a missão, então o diálogo cai na pergunta de «já concluída» (para a 14: 1856 mostra 2133) e a resposta que
+começa nunca aparece a um personagem novo. Foi o que o teste da 14 com o personagem salvo mostrou: o primeiro `DQ` já veio
+com a 2133. As regras `avail:<n>` escritas nos testes das missões 5, 9, 14 e semelhantes são, portanto, substitutos de começo
+que a referência não tem.
+
+| Veredito | Missões | Nº |
+|---|---|---|
+| **De verdade** | 43 (NPC 524 em 7423: resposta 1878 e luta forçada dos 469, ambos da regra do pacote; teste de socket de nível 14 já existente), **53** (NPC 477 em 7551: pergunta 1852 sem condição, resposta 1610 `M53`; oito 480 do grupo fixo de 7552; fala final com o 477) | 2 |
+| Começa de verdade, mas não fecha | 4 (3 objetivos `later`), 44 (1 `later` e o item 6859 sem fonte), 45 (a fala com o NPC 506, que não está em mapa nenhum), 152 (a fala com o NPC 813, sem mapa, na etapa 281) | 4 |
+| Começo barrado por `QE!=` | 3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151 | 11 |
+| Quadro do 606 | 29, 30, 32, 33, 34, 35, 115 a 119: objetivos genéricos, o procurado (459, 460, 462, 463, 464, 481, 446, 550, 552, 554, 555) não está em grupo nenhum e o drop de troféu é de ação 4, que ninguém sorteia | 11 |
+| Sem começo na referência | 7, 8, 12, 15, 16, 19, 20, 21, 25, 27, 36 a 39, 42, 47 a 52, 112, 126, 127, 130, 146 a 150, 157, 281, 304, 446, 471, 493, 494 (T164 e T214); entre elas 8, 16, 19, 21, 27, 147 e 281 pedem ainda itens sem fonte (6815, 6803, 6806 a 6814, 6833 a 6838, 6820 a 6826, 593, 10016, 471) | 37 |
+
+Total: 2 de verdade, 63 não. Das barradas por `QE!=`, a 14 e a 5 teriam fontes reais para todos os itens (881 e 885 dos 134 e 149 de 7289,
+384 do 101, 387 e 388 do 104, 1690 do 159 e 407 do 103 de 7375 a 8 trocas do zaap; 365, 385 e 377 dos 52, 101 e 59 e o 47 de 3676 na 5), mas
+não começam; se um dia a referência as começar de outra forma, os itens já têm de onde sair.
+
+**Escolhida: a 53.** `saved_level_30_character_plays_quest_53_in_astrub_over_sockets` (ignorado, precisa do estado salvo; uma cópia em
+`PARTY_STATE`): o primeiro membro do grupo salvo de nível 30 (parado em 7805) anda pelas saídas reais até o 477 em 7551, começa a
+missão pela resposta real 1610, vence sozinho o grupo fixo real dos oito 480 de 7552 com os próprios feitiços (marca a derrota, 10 de XP),
+e a fala seguinte com o 477 paga a etapa 148 (40 de XP, 30 kamas) e a termina. Sem regra escrita (`set_rules(game, "")`), nada na
+mochila, sem console, nível nem vida escritos. 2 s em release. A única regra do teste é a lista de grupos: só o grupo fixo de 7552.
+
+**Portado.** Nada: o motor já tinha tudo (resposta `M`, derrota por grupo fixo, fala que cumpre objetivo). Nenhum código de servidor mudou;
+só entrou o teste. A tentativa com a 14 (`farm_items`, grupo de quatro lutando as fontes reais) ficou de fora do código pelo bloqueio acima;
+o desvio fica em `scratchpad/t215/quest14-attempt.diff`. Achado de passagem: o personagem de nível 30 sozinho perde para os grupos de
+quatro a oito monstros dos campos de Astrub (7289, 7607, 7423, 7440 não têm grupo de gen. zero com menos de quatro monstros nem após o relógio avançar); esses campos pedem o grupo de
+quatro, como a subida.
+**Falta:** o jogo original deixa o personagem de nível 30 sem missão de Astrub com item e luta jogável sem estande-in (só a 43 e a 53, sem item);
+as barradas por `QE!=` dependem de uma leitura diferente da condição (a spec 41 §26 segue a tabela da referência).
+
+## T216 (a condição `QE!=` conferida na referência; nenhuma das 11 missões barradas começa de verdade)
+
+**Achado.** A leitura do §26 da spec 41 está certa: o avaliador de condições da referência devolve, para `QE` sem a missão,
+«o operador contém `==`» (`!=` não vale) e, com ela, «concluída». Mas o motivo de a 14 e a 5 não começarem não é a condição. Os
+NPCs da referência falam por roteiro de NPC que pergunta direto (pergunta e lista de respostas fixas, sem avaliar a condição da
+tabela legada) e, nos roteiros dos NPCs das missões 3, 5, 9, 10, 11, 13, 14, 24, 128, 131 e 151, nenhuma resposta começa a
+missão: o da 14 vai de 1856 a 1612/1613, 1858, 1649 e termina na 2133 sem ação; o da 9 termina na 2069. A resposta `M<n>` da
+tabela do pacote só existe na tabela legada, que esses NPCs não usam. Só um roteiro de NPC da referência começa missão (NPC
+196 em 7388, missão 18, resposta 685), e as perguntas 985, 986 e 685 dele não estão no `dialogos.txt` do pacote.
+
+**Motor.** Nada mudou (o teste da tabela `QE`/`QT`/`Qa` em `conditions.rs` já fixa a leitura). Nenhuma missão jogada: a 14 e a 5 só
+andariam com regra `avail:<n>`, que é estande-in.
+
+**Falta.** Quando o gerador de roteiros ler a missão 18 (NPC 196 em 7388: perguntas 985/986, resposta 685 que começa; etapas 55,
+57 e 58: descobrir, vencer um 182 e levar os itens 1746 e 1747), ela é a candidata a missão de Astrub com começo real e item.
+
+## T217 (a tabela de diálogo do cliente original começa as missões que o roteiro da referência não começa; a 14 jogada pelo grupo de quatro salvo, sem estande-in)
+
+**A missão 18 não se joga.** O roteiro do NPC 196 começa a missão 18 pela resposta 685 depois da pergunta 985, e o
+conversor de roteiros passou a lê-lo (`p:questFinished`, `p:questOngoing`, `p:startQuest` e `p:ask()` vazio, este só na zona
+`specials`; regras `196|done:18|0|end`, `196|open:18|0|ask:986`, `196|-|0|ask:985:685`, `196|-|685|quest:18;ask:986`), e o gerador do
+pacote passou a pôr no `dialogos.txt` as perguntas dos roteiros de NPC sem modelo no despejo (Q985, Q986 e R685; as demais linhas
+do arquivo não mudaram). Mas o NPC 196 não está em mapa nenhum do pacote nem do despejo: a linha `7388:196:1:564` de `npcs.txt` é o
+NPC 564 na célula 196, e o T216 a tomou pelo modelo 196. Além disso nenhum grupo do pacote tem o monstro 182, nenhuma
+tabela dá o item 1747 e o objetivo 102 (descobrir) não tem mapa. Sem NPC no mundo, a missão 18 não começa em jogo nenhum, e o
+roteiro convertido não foi instalado no pacote (nada a jogar). Nenhum teste de socket da 18.
+
+**Decisão de porte** (spec 41 §26, T217): quando o roteiro da referência não começa a missão, o motor segue a tabela de diálogo do
+cliente original; `QE!=n` vale só para quem nunca teve a missão `n`. Mudança: `conditions.rs` (`QE` sem a missão vale com os dois
+operadores; com a missão, só `==` e só concluída). Testes que falhavam antes: `quest_state` (linha `QE!=` ajustada) e
+`a_start_answer_gated_on_not_having_the_quest_is_shown_to_a_character_who_never_had_it`. Teste de socket que fixava a leitura só da
+referência e foi ajustado: `newborn_breed_8_plays_quest_194_to_the_end_over_sockets` (começa a 190 pela cadeia real antes da 3788).
+
+**Quantas das 11 começam.** As 11 (3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151) começam pela tabela do pacote para um personagem que
+nunca as teve, e nenhuma é oferecida de novo a quem a tem em andamento ou concluída
+(`the_dialog_table_of_the_pack_starts_the_eleven_astrub_quests_for_a_character_who_never_had_them`). A 151 já começava, pelo roteiro
+do 810 que só pergunta a 3353 (a resposta 2987 cai na tabela); as outras 10 passam a começar agora.
+
+**Jogada: a 14.** `saved_level_30_party_plays_quest_14_started_by_the_dialog_table_over_sockets` (ignorado, precisa do estado salvo;
+uma cópia em `PARTY_STATE`): o grupo de quatro de nível 30 salvo luta os grupos reais dos campos (regras do pacote, sem regra
+escrita, nada na mochila, sem console, nível nem vida escritos) e o primeiro membro junta pelos drops reais 881, 885 e 384 dos 134,
+149 e 101 e 387, 388, 1690 e 407 dos 104, 159 e 103 (nesta rodada: 6, 7 e 11, e 1, 6, 2 e 2); anda até o NPC 467 em 7548, é mostrado
+1856 e começa pelas respostas reais 1613 e 1649 (`M14`); as três entregas são da própria tabela (abre o diálogo, o servidor tira os
+itens e paga a etapa): 2500 XP e o item 6800, 3500 XP e o 6801, e por fim 11000 XP, 500 kamas e o 6802, com a missão concluída
+(056). 52 s em modo de teste. O auxiliar novo é `farm_with_party` (o grupo luta os grupos de mapas com os monstros pedidos, até caírem
+os itens) e `MateOutcome` passou a levar os itens do fim de luta de cada membro.
+
+**Falta.** Os testes das missões 5, 9, 14 e semelhantes com regras `avail:<n>` (um só para a 14, de nível 80 com console) continuam,
+mas já não são substitutos de começo necessários; trocá-los pela tabela é trabalho de uma volta própria. A missão 5 (365, 385 e 377
+dos 52, 101 e 59, e o 47 de 4239) tem fontes para todos os itens e é a candidata seguinte para o grupo salvo. A 18 só joga se um
+mapa pôr o NPC 196, o monstro 182 e a fonte do item 1747.
+
+## T218 (os substitutos `avail:<n>` trocados pelo começo real da tabela de diálogo; a missão 5 jogada pelo grupo de quatro salvo, sem substituto)
+
+**Trocados: 8 de 11.** Os testes das missões 9, 11, 128, 131, 5, 14, 53 e 152 deixaram de escrever a regra `avail:<n>`: o
+personagem começa pela tabela do pacote (perguntas 1840, 1910, 3016, 3044, 1918, 1856, 1852 e 3364 com as respostas reais). Duas
+coisas mudaram junto: as regras de reserva `-|0|ask:<n>` dos mesmos NPC foram tiradas (com uma regra de roteiro no NPC, o roteiro
+ganha da tabela e a esconderia), e na 53 sobrou a regra `477|open:53|0|ask:1854`, porque a tabela mostra a 1852 também depois do
+começo (a pergunta não tem condição); esse trecho segue substituto, só do depois. As regras de etapa (`step:`, `bring:`, `obj:`)
+dos testes antigos continuam como estavam: o que a tabela dispensa é só o começo.
+
+**Seguem com regra de começo (3).** A 147 (NPC 807), a 12 (449) e a 27 (486) começam por `quest:<n>` de roteiro; as perguntas da
+tabela deles (3330, 1841 com `QE!=3`, 2030) não têm resposta com `M<n>`, então a tabela não começa essas missões e o começo segue
+sendo regra escrita. Os demais `avail:` (missões 179 a 199, NPC de Incarnam) não foram examinados nesta volta: os testes dizem copiar as
+linhas reais do roteiro; fica para uma volta própria conferir um a um.
+
+**Missão 5 jogada.** `saved_level_30_party_plays_quest_5_started_by_the_dialog_table_over_sockets` (ignorado, precisa do estado
+salvo; cópia em `PARTY_STATE`): o grupo de quatro de nível 30 luta os grupos reais dos campos (365 do 52, 385 do 101 e 377 do 59:
+11, 14 e 6 de cada nesta rodada), o primeiro membro anda até o NPC 462 em 7544, a 1918 é mostrada pela tabela e as respostas 1657
+e 1658 (`M5`) começam; as três entregas são da tabela (1700 XP e o 6773; 1700 XP e 200 kamas; 2600 XP e 250 kamas) e o grupo
+vence o monstro 47 no grupo real de 4239; a missão termina. 86 s em modo de teste. Nenhuma regra escrita, nada na mochila, sem
+console, nível nem vida escritos. Nenhuma mudança no motor. Os avisos do fim da luta (055, 056, 11000 XP) não se conferem no teste
+em grupo: o auxiliar lê o mapa de novo depois da luta e os apaga; vale o estado da missão (concluída).

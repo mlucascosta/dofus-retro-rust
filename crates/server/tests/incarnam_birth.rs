@@ -1295,6 +1295,8 @@ struct MateOutcome {
     xp: Option<u64>,
     /// The last sheet the server sent it during the fight and the win (a level-up sends one).
     sheet: Option<retro_protocol::map::Stats>,
+    /// The items (model, quantity) its entry of the fight end gave it.
+    items: Vec<(u32, u32)>,
 }
 
 /// The fixed group of a dungeon room fought by a group of characters: the leader (the first connection) walks onto the
@@ -1368,7 +1370,7 @@ fn fight_group_together(
     }
     let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
     let traits = TRAITS.get();
-    type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>);
+    type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>, Vec<(u32, u32)>);
     let played: Vec<Played> = std::thread::scope(|scope| {
         let handles: Vec<_> = group
             .iter_mut()
@@ -1384,7 +1386,12 @@ fn fight_group_together(
                     let end =
                         LAST_FIGHT_END.with(|slot| slot.borrow_mut().take()).and_then(|raw| read_fight_end(&raw).ok());
                     let xp = end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == me)).map(|x| x.xp as u64);
-                    (ended, xp, LAST_SHEET.with(|slot| slot.borrow_mut().take()))
+                    let items = end
+                        .as_ref()
+                        .and_then(|e| e.entries.iter().find(|x| x.id == me))
+                        .map(|x| read_items(&x.items))
+                        .unwrap_or_default();
+                    (ended, xp, LAST_SHEET.with(|slot| slot.borrow_mut().take()), items)
                 })
             })
             .collect();
@@ -1395,7 +1402,7 @@ fn fight_group_together(
     // point of life, no energy lost; only a team with nobody standing has lost
     let someone_stands =
         group.iter().zip(states.iter()).any(|((_, id), fs)| fs.fighters.get(&id.0).is_some_and(|m| m.life > 0));
-    for (((game, id), fs), (ended, xp, mut sheet)) in group.iter_mut().zip(states.iter()).zip(played) {
+    for (((game, id), fs), (ended, xp, mut sheet, items)) in group.iter_mut().zip(states.iter()).zip(played) {
         let me = fs.fighters.get(&id.0).expect("me");
         let outcome = FightOutcome {
             ended,
@@ -1412,7 +1419,7 @@ fn fight_group_together(
         } else {
             None
         };
-        out.push(MateOutcome { outcome, cell, xp, sheet });
+        out.push(MateOutcome { outcome, cell, xp, sheet, items });
     }
     out
 }
@@ -3070,8 +3077,9 @@ fn newborn_breed_8_plays_quest_192_to_the_end_over_sockets() {
 
 /// Quest 194 over real sockets (spec 31 section 3, quest table `missoes.txt`): the newborn walks the real exits 10294 ->
 /// 10295 -> 10297 -> 10301 -> 10302 -> 10338 -> 10339 -> 10340 to NPC 878 (npcs.txt line 743). The pack starts the quest
-/// there: question 3786 has the other question 3788 (condition `QE!=190`, which does not hold for a character who never
-/// had 190) and its answer 3347 runs the dialog action `M194` (`dialogos.txt`, the lines are the real ones). The step 366
+/// there: question 3786 has the other question 3788 (condition `QE!=190`, which holds only for a character who never had
+/// 190, so the newborn first starts 190 by 3786 -> 3323 -> 3787 -> 3325, and then 3788 is shown) and its answer 3347 runs the
+/// dialog action `M194` (`dialogos.txt`, the lines are the real ones). The step 366
 /// (objective 795, talk to 872) pays 15 XP and 10 kamas and the step 367 (objective 796) asks for item 8543 at 878 and
 /// pays nothing. The character walks the real exits 10340 -> 10339 -> 10338 -> 10302 -> 10354 to NPC 872 (npcs.txt line
 /// 747, real script rules of `roteiros-npc.txt`), whose talk ends the first step, then back to 878, which takes the
@@ -3116,7 +3124,7 @@ fn newborn_breed_8_plays_quest_194_to_the_end_over_sockets() {
         // the real first questions (dialogos.txt lines 538, 543, 1505, 1507, 2370) and the real script rules of 872
         // (roteiros-npc.txt lines 173-179) under one stand-in rule (`open:194`, see the doc comment); 878 has no rules
         game.dialogs = game_server::dialogs::Dialogs::parse(
-            "N872:3731\nN878:3786\nQ3786::3323;3324:3788:QE!=190\nQ3788::3347\nR3347:M194\n",
+            "N872:3731\nN878:3786\nQ3786::3323;3324:3788:QE!=190\nQ3787::3325;3326\nQ3788::3347\nR3323:P3787\nR3325:M190\nR3347:M194\n",
         )
         .unwrap();
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
@@ -3155,6 +3163,11 @@ fn newborn_breed_8_plays_quest_194_to_the_end_over_sockets() {
     };
     go(&mut game, &to_878, &mut cell);
 
+    // 878: a character who never had 190 is shown 3786 (T217: `QE!=190` holds for it), whose chain starts 190 (054); the
+    // question 3788, with the start of 194, is for who has 190
+    game.seen.clear();
+    talk_chain(&mut game, &[(3786, 3323), (3787, 3325)]);
+    assert!(game.seen.contains(&notice("054", "190")), "{:?}", game.seen);
     // 878: 3788 -> 3347 starts the quest (054) with the talk objective open
     game.seen.clear();
     talk_chain(&mut game, &[(3788, 3347)]);
@@ -5048,9 +5061,123 @@ fn real_character(
     }
 }
 
+/// The eleven Astrub quests whose start the reference scripts never give (spec 41 §26, T217) start from the pack's own
+/// dialog table for a character who never had them: the first question of the NPC (`QE!=<quest>`) is shown, and an answer it
+/// offers, straight or through the questions it opens, runs `M<quest>`. A character that has the quest, open or done, is
+/// shown no start.
+#[test]
+fn the_dialog_table_of_the_pack_starts_the_eleven_astrub_quests_for_a_character_who_never_had_them() {
+    use game_server::conditions::Facts;
+    use game_server::dialogs::{Action, Dialogs};
+    if real_pack().is_none() {
+        return;
+    }
+    let table = Dialogs::parse(&pack_file("dialogos.txt")).expect("the pack's dialog table");
+    // the quests that start by the table and the model of the NPC that offers each
+    let npcs = [
+        (3, 449),
+        (5, 462),
+        (9, 448),
+        (10, 463),
+        (11, 451),
+        (13, 468),
+        (14, 467),
+        (24, 454),
+        (128, 732),
+        (131, 747),
+        (151, 810),
+    ];
+    let starts = |model: u32, facts: &Facts| {
+        let mut found = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = vec![table.start(model).expect("the NPC has a first question")];
+        while let Some(question) = next.pop() {
+            let Some(shown) = table.shown(question, facts) else { continue };
+            if !seen.insert(shown) {
+                continue;
+            }
+            for answer in table.question(shown).map(|q| q.answers.clone()).unwrap_or_default() {
+                for action in table.actions(answer) {
+                    match action {
+                        Action::StartQuest(quest) => {
+                            found.insert(*quest);
+                        }
+                        Action::Ask(question) => next.push(*question),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        found
+    };
+    let fresh = Facts { level: 30, ..Facts::default() };
+    for (quest, model) in npcs {
+        assert!(starts(model, &fresh).contains(&quest), "the table of NPC {model} starts quest {quest}");
+        let open = Facts { quests_open: vec![quest], ..fresh.clone() };
+        let done = Facts { quests_done: vec![quest], ..fresh.clone() };
+        assert!(!starts(model, &open).contains(&quest), "quest {quest} in progress is not offered again");
+        assert!(!starts(model, &done).contains(&quest), "quest {quest} finished is not offered again");
+    }
+}
+
 /// A session on the real server state (`real_server`). The character is level `level`, stands on cell 262 of Astrub
 /// 7411 with 500 kamas and has learned the zaaps `known`; `extra` runs on the server state before it listens. Returns the
 /// game connection, the character, the store and the folder, or None without the pack.
+/// Quest 53 played by the character of level 30 that the climb of the party saved (spec 50, T215), on a copy of the saved
+/// state and with **no stand-in at all**: no rule written here, nothing in the bag, no console, no level, no life written.
+/// The first member walks the real exits to NPC 477 on 7551 and starts the quest by the real answer 1610 of the real
+/// question 1852 (`M53`, a question with no condition); the real fixed group of eight monsters 480 of 7552 (the reference's
+/// `staticGroups`) falls to its own spells and marks the defeat (step 147, 10 XP); the next talk to 477 marks the talk
+/// objective, pays step 148 (40 XP, 30 kamas) and ends the quest.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_character_plays_quest_53_in_astrub_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(mut party) = party_from_state_file_with("astrub53", PARTY_DUNGEON_LEVEL, &party_state_path(), |game| {
+        set_rules(game, "");
+        let fixed = pack_file("grupos-fixos.txt");
+        let line = fixed.lines().find(|l| l.starts_with("7552:")).expect("the fixed group of 7552");
+        monsters_with_fixed(game, &format!("{line}\n"), &[]);
+    }) else {
+        return;
+    };
+    assert!(
+        party.grind.levels.level_for(party.xp[0]) >= PARTY_DUNGEON_LEVEL,
+        "the character is level 30 by its experience"
+    );
+    let (at, cell) = (party.map, party.cells[0]);
+    let (game, id) = &mut party.members[0];
+    let id = *id;
+    let cell = walk_real_maps(game, &pack, id, at, cell, &[7551]);
+    let npc = real_actor(7551, 477);
+
+    // the answer 1610 starts the quest (054) and shows 1854
+    game.seen.clear();
+    start_by_answers_to(game, npc, &[(1852, 1610)]);
+    let text = quest_steps_text(game, 53);
+    assert!(text.starts_with("53;0;0|147|307,0|"), "53 starts on step 147: {text}");
+
+    // the fixed group of 7552 falls to the character alone: the defeat is marked and the step pays 10 XP
+    let arrival = walk_real_maps(game, &pack, id, 7551, cell, &[7552]);
+    let (_, group) = *monster_groups(&game.seen).first().expect("the fixed group of 7552");
+    let (landed, _, outcome) =
+        fight_group(game, &real_grid(&pack, 7552), id, arrival, group, 7552, Duration::from_secs(120));
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group of eight is beaten");
+    for (code, params) in [("055", "53"), ("08", "10")] {
+        assert!(game.seen.contains(&notice(code, params)), "{code} {params}: {:?}", game.seen);
+    }
+    let text = quest_steps_text(game, 53);
+    assert!(text.starts_with("53;0;0|148|308,0|"), "the defeat moves the quest on: {text}");
+
+    // back at 477 the talk marks the talk objective, pays 40 XP and 30 kamas and ends it
+    let _ = walk_real_maps(game, &pack, id, 7552, landed.expect("my cell"), &[7551]);
+    let seen = quest_listen_to(game, npc, 1852);
+    for (code, params) in [("055", "53"), ("056", "53"), ("08", "40"), ("045", "30")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    assert!(text_finished(game, 53), "53 is finished");
+}
+
 fn real_astrub_session(
     name: &str,
     known: &[u32],
@@ -5310,7 +5437,7 @@ fn notice(code: &str, params: &str) -> S {
 /// NPC 448 (cell 337). The pack starts the quest there: the first question 1840 offers the answer 1746, whose dialog
 /// action `M9+P2069` starts it (054) and shows the question 2069. Step 23 asks for item 151 at 448 (4000 XP, 50 kamas);
 /// the next talk takes it (022), pays the step (055, 08, 045) and opens step 27 (items 6868 twice and 468 three times,
-/// 8000 XP, 450 kamas), which the following talk takes and ends the quest (055, 056). Stand-ins: the pack's reference
+/// 8000 XP, 450 kamas), which the following talk takes and ends the quest (055, 056). Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the pack's reference
 /// script for 448 only asks 1840 and 2069 and never takes the items, so the rules written here ask 1840 while the quest
 /// is available (the answer 1746 is left to the dialog table), take the items while it is open and confirm the objective
 /// of step 23, which moves the quest to step 27; the question table
@@ -5324,7 +5451,7 @@ fn character_plays_quest_9_to_the_end_over_sockets() {
         // the NPC (448 on 7394 cell 337), the dialogs, the items and the quest are the real ones of the pack; only the
         // script rules are the stand-ins described above
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "448|avail:9|0|ask:1840:1746\n448|step:9:23|0|bring:9;obj:9:50;ask:2069;else;ask:2069\n448|step:9:27|0|bring:9;ask:2069;else;ask:2069\n\
+            "448|step:9:23|0|bring:9;obj:9:50;ask:2069;else;ask:2069\n448|step:9:27|0|bring:9;ask:2069;else;ask:2069\n\
              448|done:9|0|ask:2069\n",
         )
         .unwrap();
@@ -5479,16 +5606,15 @@ const ROUTE_TO_KRY: [(u32, i32, u32, i32); 12] = [
 /// table): the character walks the real exits to 7424, where NPC 451 (cell 205) starts the quest by the real dialog
 /// answer 1856 (`M11`, question 1910), hands over item 6852 (objective 71) and walks the real exits on to 7386, the
 /// only map of the sub-area named by objective 192 (the bandit camp): `GDM`, `Im055` for the quest and the 2000 XP of
-/// step 31. Stand-ins: the pack's script for 451 is not read, so the rules written here ask 1910 while the quest is
+/// step 31. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the pack's script for 451 is not read, so the rules written here ask 1910 while the quest is
 /// available, take the item while step 31 is open and ask 2239 otherwise. The grids are synthetic.
 #[test]
 fn character_discovers_the_bandit_camp_of_quest_11_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some((mut game, id, _, dir)) = real_astrub_session("quest11", &[], 5, |game| {
-        game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "451|avail:11|0|ask:1910:1856\n451|step:11:31|0|bring:11;obj:11:71;ask:2239;else;ask:2239\n451|-|0|ask:2239\n",
-        )
-        .unwrap();
+        game.dialogs.scripts =
+            game_server::scripts::Scripts::parse("451|step:11:31|0|bring:11;obj:11:71;ask:2239;else;ask:2239\n")
+                .unwrap();
         game.inventories.lock().unwrap().give(NAME, 6852, 1, "");
     }) else {
         return;
@@ -5707,14 +5833,13 @@ fn pack_rules(models: &[u32]) -> String {
 /// character walks the real exits to NPC 747 on 7363, whose real answer 2688 starts the quest (`M131`, question 3044);
 /// the tour (459 and 464 by the world coordinates the pack gives, 460 and 462 in the castle, 463 in its basement, 465 in
 /// the prison and 466 in the port of sub-area 1 by the stand-in table) walks 60 real map changes and back to 747, whose
-/// talk (467) pays step 222: 7000 XP and 50 kamas, and ends the quest. Stand-ins: the rules written here ask 3044 while
+/// talk (467) pays step 222: 7000 XP and 50 kamas, and ends the quest. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the rules written here ask 3044 while
 /// the quest is available and 3047 otherwise; the grids are synthetic.
 #[test]
 fn character_tours_the_castle_of_quest_131_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some((mut game, id, _, dir)) = real_astrub_session("quest131", &[], 5, |game| {
-        game.dialogs.scripts =
-            game_server::scripts::Scripts::parse("747|avail:131|0|ask:3044:2688\n747|-|0|ask:3047\n").unwrap();
+        game.dialogs.scripts = game_server::scripts::Scripts::parse("").unwrap();
     }) else {
         return;
     };
@@ -5752,16 +5877,17 @@ fn character_tours_the_castle_of_quest_131_over_sockets() {
 /// Quest 128 over real sockets (spec 41 section 26 stand-in for objective 454): NPC 732 on 8534 starts it by the real
 /// answers 2662 (question 3016) and 2663 (`M128+P3018`); the character walks the real exits to the temple of class 5
 /// (objective 454, 500 XP), back to 732 (one talk confirms 454 and marks 484, 1000 XP) and on to NPC 733 on 8601, whose talk (455) pays 1500 XP,
-/// 50 kamas and item 7934 and ends it. Stand-ins: the rules written here ask 3016 while the quest is available and 3020
+/// 50 kamas and item 7934 and ends it. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the rules written here ask 3016 while the quest is available and 3020
 /// afterwards; the grids are synthetic.
 #[test]
 fn character_plays_quest_128_to_the_end_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some((mut game, id, _, dir)) = real_astrub_session("quest128", &[], 5, |game| {
-        game.dialogs.scripts =
-            game_server::scripts::Scripts::parse("732|avail:128|0|ask:3016:2662\n732|step:128:218|0|obj:128:454;ask:3020\n732|step:128:234|0|obj:128:484;ask:3020\n\
-             732|-|0|ask:3020\n733|-|0|ask:3034\n")
-                .unwrap();
+        game.dialogs.scripts = game_server::scripts::Scripts::parse(
+            "732|step:128:218|0|obj:128:454;ask:3020\n732|step:128:234|0|obj:128:484;ask:3020\n\
+             733|-|0|ask:3034\n",
+        )
+        .unwrap();
     }) else {
         return;
     };
@@ -6186,7 +6312,7 @@ fn play_joined_fight(game: &mut Connection, id: CharacterId, grid: &retro_game::
 /// 365, 10 of 385 and 6 of 377 and pay 1700 XP and item 6773, 1700 XP and 200 kamas, 2600 XP and 250 kamas; the last
 /// step asks to defeat one monster 47 and pays 11000 XP, 1200 kamas and item 6793, which ends the quest. The 47 is beaten
 /// in the real group of 4239 (the first of the map: a 47 and a 79, 12 real map changes from 7544, no group of Astrub
-/// holds that monster), and the win ends the quest. Stand-ins: the pack has no script for 462, so the rules written here
+/// holds that monster), and the win ends the quest. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the pack has no script for 462, so the rules written here
 /// ask 1918 while the quest is available (the table condition `QE!=5` does not hold for a character who never had it),
 /// take the items and confirm the objective that moves each step on. The sheet of that 47 is the pack's, whole: its
 /// spells 214 (a summon, once a turn, one wait of 5 turns), 241 (a heal, a wait of 15 turns) and 585 are held by the
@@ -6197,11 +6323,10 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some((mut game, id, _, dir)) = real_leveled_session("quest5", 80, |game| {
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "462|avail:5|0|ask:1918:1657\n\
-             462|step:5:10|0|bring:5;obj:5:42;ask:1923;else;ask:1923\n\
+            "462|step:5:10|0|bring:5;obj:5:42;ask:1923;else;ask:1923\n\
              462|step:5:11|0|bring:5;obj:5:43;ask:1923;else;ask:1923\n\
              462|step:5:12|0|bring:5;obj:5:44;ask:1923;else;ask:1923\n\
-             462|-|0|ask:1923\n",
+             ",
         )
         .unwrap();
         for (model, count) in [(365, 10), (385, 10), (377, 6)] {
@@ -6262,7 +6387,7 @@ fn character_plays_quest_5_to_the_end_over_sockets() {
 /// on 7548 (cell 223). The real question 1856 offers the answer 1613, which opens 1858 whose answer 1649 has the dialog
 /// action `M14`: it starts the quest (054) and shows 2133. Step 52 takes 5 of item 881 and 5 of 885 and pays 2500 XP and
 /// item 6800; step 53 takes 5 of 384 and the 6800 it was paid and pays 3500 XP and item 6801; step 54 takes 387, two of
-/// 388, 1690 and two of 407, pays 11000 XP, 500 kamas and item 6802 and ends the quest. Stand-ins: the pack has no
+/// 388, 1690 and two of 407, pays 11000 XP, 500 kamas and item 6802 and ends the quest. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the pack has no
 /// script for 467, so the rules written here ask 1856 while the quest is available (the table condition `QE!=14` does
 /// not hold for a character who never had it) and take the items and confirm the objective that moves each step on. The
 /// grids are synthetic; the items other than 6800 are in the bag.
@@ -6272,10 +6397,9 @@ fn character_plays_quest_14_to_the_end_over_sockets() {
     let Some((mut game, id, _, dir)) = real_leveled_session("quest14", 80, |game| {
         monsters_with_groups(game, &pack_group_lines(&[7607]), "", &[]);
         game.dialogs.scripts = game_server::scripts::Scripts::parse(
-            "467|avail:14|0|ask:1856:1612,1613\n\
-             467|step:14:52|0|bring:14;obj:14:89;ask:2133;else;ask:2133\n\
+            "467|step:14:52|0|bring:14;obj:14:89;ask:2133;else;ask:2133\n\
              467|step:14:53|0|bring:14;obj:14:91;ask:2133;else;ask:2133\n\
-             467|step:14:54|0|bring:14;obj:14:96;ask:2133;else;ask:2133\n467|-|0|ask:2133\n",
+             467|step:14:54|0|bring:14;obj:14:96;ask:2133;else;ask:2133\n",
         )
         .unwrap();
         for (model, count) in [(881, 5), (885, 5), (387, 1), (388, 2), (1690, 1), (407, 2)] {
@@ -6332,15 +6456,14 @@ fn character_plays_quest_14_to_the_end_over_sockets() {
 /// the real exits to NPC 477 on 7551 (cell 282). The real question 1852 offers the answer 1610, whose dialog action
 /// `M53` starts the quest (054) and shows 1854. Step 147 asks to defeat eight monsters 480, the real fixed group of 7552
 /// (cell 267, grade 5), next door by the real exit: the win pays 10 XP. Back at 477 the talk (objective 308) pays step 148,
-/// 40 XP and 30 kamas, and ends the quest (056). Stand-ins: the pack has no script for 477, so the rules written here ask
-/// 1852 while the quest is available (the table condition is not used); the win moves the quest to step 148. A group of
+/// 40 XP and 30 kamas, and ends the quest (056). The table starts it; the one rule written here asks 1854 while the quest is
+/// open (the table keeps showing 1852); the win moves the quest to step 148. A group of
 /// eight monsters fights whole. The grids are synthetic.
 #[test]
 fn character_plays_quest_53_to_the_end_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some((mut game, id, _, dir)) = real_astrub_session("quest53", &[], 50, |game| {
-        game.dialogs.scripts =
-            game_server::scripts::Scripts::parse("477|avail:53|0|ask:1852:1610\n477|-|0|ask:1854\n").unwrap();
+        game.dialogs.scripts = game_server::scripts::Scripts::parse("477|open:53|0|ask:1854\n").unwrap();
         let fixed = pack_file("grupos-fixos.txt");
         let line = fixed.lines().find(|l| l.starts_with("7552:")).expect("the fixed group of 7552");
         monsters_with_fixed(game, &format!("{line}\n"), &[]);
@@ -6530,7 +6653,7 @@ fn play_quest_151(game: &mut Connection, id: CharacterId, pack: &Path) -> (u32, 
 /// with two 47 (a 47 of grade 4 and one of grade 2, with a 52 and a 31), on to the group of 3660 with one 343 alone and
 /// on to the group of 3701 with two 344: each win marks its objectives and the last pays 5000 XP (055, 08) and
 /// moves the quest to step 281, which asks a talk with NPC 813: that NPC is not in `npcs.txt`, so the second step is recorded in
-/// spec 41 and not played. Stand-ins: the rules written here ask 3364 while the quest is available. The sheets are the pack's, whole;
+/// spec 41 and not played. Stand-ins (T218: the start rule is gone, the dialog table starts the quest; this text is older than that): the rules written here ask 3364 while the quest is available. The sheets are the pack's, whole;
 /// the character sits between the fights until the clock gives its life back (the 343 hits for up to 105 a cast, as its
 /// sheet says). The grids are synthetic.
 #[test]
@@ -6539,8 +6662,7 @@ fn character_plays_quest_152_first_step_over_sockets() {
     let mut clock = None;
     let Some((mut game, id, _, dir)) = real_astrub_session("quest152", &[], 120, |game| {
         clock = Some(game.clock.clone());
-        game.dialogs.scripts =
-            game_server::scripts::Scripts::parse("811|avail:152|0|ask:3364:3008\n811|-|0|ask:3364\n").unwrap();
+        game.dialogs.scripts = game_server::scripts::Scripts::parse("").unwrap();
         let lines = pack_group_lines_with(&[2180], &[47], (2, 2))
             + &pack_group_lines_with(&[3660], &[343], (1, 1))
             + &pack_group_lines_with(&[3701], &[344], (2, 2));
@@ -10082,6 +10204,229 @@ fn four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_
     save_party_state(&party, PARTY_DUNGEON_LEVEL);
     quest_151_and_second_dungeon(party, &pack);
 }
+
+/// The party of four fights the real groups of `maps` that hold a monster of `droppers` (the smallest first, at most six
+/// monsters) until the first member has come by every item of `wants` (model, count); `got` keeps the count between calls.
+/// A map shows the same groups until one of them dies, so when no group is left on a map the party goes on to the next, and
+/// after a round of all of them the clock waits for the groups to come back. Returns the map the party stands on.
+fn farm_with_party(
+    party: &mut Party,
+    pack: &Path,
+    mut at: u32,
+    maps: &[u32],
+    droppers: &[u32],
+    wants: &[(u32, u32)],
+    got: &mut [u32],
+) -> u32 {
+    let done = |got: &[u32]| wants.iter().zip(got).all(|(w, g)| g >= &w.1);
+    for round in 0..8 {
+        for &map in maps {
+            if done(got) {
+                return at;
+            }
+            travel(&mut party.members, pack, at, &mut party.cells, map);
+            at = map;
+            let grid = real_grid(pack, map);
+            while !done(got) {
+                let all = group_members(&party.members[0].0.seen);
+                let cell = party.cells[0];
+                let pick = all
+                    .iter()
+                    .filter(|(_, at_cell, m)| {
+                        let others = all.iter().map(|g| g.1).filter(|c| c != at_cell).collect();
+                        *at_cell != cell
+                            && m.len() <= 6
+                            && m.iter().any(|(model, _)| droppers.contains(model))
+                            && find_path(
+                                &grid,
+                                cell,
+                                *at_cell,
+                                &PathOptions { occupied: others, ..PathOptions::default() },
+                            )
+                            .is_some()
+                    })
+                    .min_by_key(|(_, _, m)| m.len());
+                let Some(&(_, group_cell, ref group)) = pick else { break };
+                let results =
+                    fight_group_together(&mut party.members, &grid, cell, group_cell, map, Duration::from_secs(180));
+                assert!(
+                    results.iter().all(|r| r.outcome.ended && r.outcome.foes_down)
+                        && results.iter().any(|r| r.outcome.alive),
+                    "the group {group:?} on map {map} is beaten by the party: {:?}",
+                    results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect::<Vec<_>>()
+                );
+                for (n, (item, _)) in wants.iter().enumerate() {
+                    got[n] += results[0].items.iter().filter(|(m, _)| m == item).map(|(_, q)| q).sum::<u32>();
+                }
+                for (i, r) in results.into_iter().enumerate() {
+                    party.cells[i] = r.cell.expect("my cell");
+                }
+                party.clock.advance(1_800_000);
+                for (game, _) in party.members.iter_mut() {
+                    for _ in 0..2 {
+                        game.send(&[C::UseEmote(1)]).unwrap();
+                        game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
+                    }
+                }
+            }
+        }
+        if round < 7 && !done(got) {
+            // the groups that died come back, drawn again
+            party.clock.advance(300_000);
+            std::thread::sleep(Duration::from_millis(1300));
+        }
+    }
+    at
+}
+
+/// Quest 14 played with the party of level 30 that the climb saved (spec 50, T217), on a copy of the saved state, with no
+/// rule written here, nothing in the bag, no console, no level and no life written. The pack's own dialog table starts it
+/// (question 1856 is shown to a character who never had the quest, spec 41 §26): the four characters fight the real groups
+/// of the fields as the climb did and the items fall to the first member by the real drop lines (881, 885 and 384 from the
+/// 134, 149 and 101 of the fields next to Astrub; 387, 388, 1690 and 407 from the 104, 159 and 103 of 7375 and its
+/// neighbours). The first member then walks to NPC 467 on 7548, starts the quest by the real answers 1613 and 1649
+/// (`M14`) and makes the three deliveries (the dialog opens, the server takes the items and pays the step).
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_party_plays_quest_14_started_by_the_dialog_table_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(mut party) = party_from_state_file_with("astrub14", PARTY_DUNGEON_LEVEL, &party_state_path(), |game| {
+        set_rules(game, "");
+        monsters_with_groups(game, &pack_group_lines(&QUEST_14_MAPS.concat()), "", &[]);
+    }) else {
+        return;
+    };
+    assert!(
+        party.grind.levels.level_for(party.xp[0]) >= PARTY_DUNGEON_LEVEL,
+        "the character is level 30 by its experience"
+    );
+    let at = party.map;
+    let mut got = [0u32; 3];
+    let at = farm_with_party(
+        &mut party,
+        &pack,
+        at,
+        &QUEST_14_MAPS[0],
+        &[101, 134, 149],
+        &[(881, 5), (885, 5), (384, 5)],
+        &mut got,
+    );
+    let mut got_far = [0u32; 4];
+    let at = farm_with_party(
+        &mut party,
+        &pack,
+        at,
+        &QUEST_14_MAPS[1],
+        &[103, 104, 159],
+        &[(387, 1), (388, 2), (1690, 1), (407, 2)],
+        &mut got_far,
+    );
+    eprintln!("items by fights: {got:?} {got_far:?}");
+    travel(&mut party.members, &pack, at, &mut party.cells, 7548);
+    let (game, _) = &mut party.members[0];
+    let npc = real_actor(7548, 467);
+
+    // the table starts it: 1856 is shown to a character who never had 14, the answers 1613 and 1649 run `M14`
+    game.seen.clear();
+    start_by_answers_to(game, npc, &[(1856, 1613), (1858, 1649)]);
+    let text = quest_steps_text(game, 14);
+    assert!(text.starts_with("14;0;0|52|88,0;89,0|"), "14 starts on step 52: {text}");
+
+    let seen = quest_listen_to(game, npc, 2133);
+    for (code, params) in [("022", "5~881"), ("022", "5~885"), ("055", "14"), ("08", "2500"), ("021", "1~6800")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    let seen = quest_listen_to(game, npc, 2133);
+    for (code, params) in [("022", "5~384"), ("022", "1~6800"), ("055", "14"), ("08", "3500"), ("021", "1~6801")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    let seen = quest_listen_to(game, npc, 2133);
+    for (code, params) in
+        [("022", "1~387"), ("022", "2~388"), ("022", "1~1690"), ("022", "2~407"), ("055", "14"), ("056", "14")]
+    {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    for (code, params) in [("08", "11000"), ("045", "500"), ("021", "1~6802")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    assert!(text_finished(game, 14), "14 is finished");
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// Quest 5 played with the party of level 30 that the climb saved (spec 50, T218), on a copy of the saved state, with no
+/// rule written here, nothing in the bag, no console, no level and no life written. The pack's dialog table starts it
+/// (question 1918 is shown to a character who never had the quest) and pays the three deliveries: the items 365, 385 and
+/// 377 fall to the first member by the real drop lines from the 52, 101 and 59 of the fields next to Astrub, and the
+/// monster 47 is beaten by the four in the real group of 4239.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_party_plays_quest_5_started_by_the_dialog_table_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(mut party) = party_from_state_file_with("astrub5", PARTY_DUNGEON_LEVEL, &party_state_path(), |game| {
+        set_rules(game, "");
+        let mut maps = QUEST_14_MAPS.concat();
+        maps.push(4239);
+        monsters_with_groups(game, &pack_group_lines(&maps), "", &[]);
+    }) else {
+        return;
+    };
+    let at = party.map;
+    let mut got = [0u32; 2];
+    let at = farm_with_party(&mut party, &pack, at, &QUEST_14_MAPS[0], &[52, 101], &[(365, 10), (385, 10)], &mut got);
+    let mut got_far = [0u32; 1];
+    let at = farm_with_party(&mut party, &pack, at, &QUEST_14_MAPS[1], &[59], &[(377, 6)], &mut got_far);
+    eprintln!("items by fights: {got:?} {got_far:?}");
+    travel(&mut party.members, &pack, at, &mut party.cells, 7544);
+    let npc = real_actor(7544, 462);
+    let (game, _) = &mut party.members[0];
+
+    // the table starts it: 1918 is shown to a character who never had 5, the answers 1657 and 1658 run `M5`
+    game.seen.clear();
+    start_by_answers_to(game, npc, &[(1918, 1657), (1921, 1658)]);
+    let text = quest_steps_text(game, 5);
+    assert!(text.starts_with("5;0;0|10|42,0|"), "5 starts on step 10: {text}");
+    let seen = quest_listen_to(game, npc, 1923);
+    for (code, params) in [("022", "10~365"), ("055", "5"), ("08", "1700"), ("021", "1~6773")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    let seen = quest_listen_to(game, npc, 1923);
+    for (code, params) in [("022", "10~385"), ("055", "5"), ("08", "1700"), ("045", "200")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    let seen = quest_listen_to(game, npc, 1923);
+    for (code, params) in [("022", "6~377"), ("055", "5"), ("08", "2600"), ("045", "250")] {
+        assert!(seen.contains(&notice(code, params)), "{code} {params}: {seen:?}");
+    }
+    let text = quest_steps_text(game, 5);
+    assert!(text.starts_with("5;0;0|13|45,0|"), "step 13 is open: {text}");
+
+    // the real group of 4239 with a 47: the four beat it, the win ends the quest of the first member
+    travel(&mut party.members, &pack, 7544, &mut party.cells, 4239);
+    let grid = real_grid(&pack, 4239);
+    let all = group_members(&party.members[0].0.seen);
+    let cell = party.cells[0];
+    let (_, group_cell, members) = all
+        .iter()
+        .filter(|(_, c, m)| *c != cell && m.iter().any(|(model, _)| *model == 47))
+        .min_by_key(|(_, _, m)| m.len())
+        .cloned()
+        .expect("a real group with a 47 on 4239");
+    let results = fight_group_together(&mut party.members, &grid, cell, group_cell, 4239, Duration::from_secs(240));
+    assert!(
+        results.iter().all(|r| r.outcome.ended && r.outcome.foes_down) && results.iter().any(|r| r.outcome.alive),
+        "the group {members:?} is beaten by the party"
+    );
+    // the map is read again after the fight, so the notices are gone: the quest state and the item of the last step remain
+    assert!(text_finished(&mut party.members[0].0, 5), "5 is finished");
+    let sheet =
+        party.members[0].0.seen.iter().rev().find_map(|m| if let S::Stats(s) = m { Some(s.clone()) } else { None });
+    eprintln!("sheet after the fight: {sheet:?}");
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// Where the party of quest 14 looks for the items: the fields of 881, 885 and 384 (the 134, 149 and 101), then the fields
+/// of 387, 388, 1690 and 407 (the 104, 159 and 103).
+const QUEST_14_MAPS: [[u32; 4]; 2] = [[7607, 7289, 7423, 7440], [7375, 7390, 7359, 7374]];
 
 /// Quest 151 and the second dungeon for the party of level 30 saved by the climb above (`PARTY_STATE`, see
 /// `party_state_path`): a fresh server on a copy of that state, no console, no level, no life written.

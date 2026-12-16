@@ -1761,17 +1761,44 @@ exata (V = a condição vale, F = não vale):
 | Código | Operador | Nunca teve | Em andamento | Concluída |
 |---|---|---|---|---|
 | `QE` | `==` | V | F | V |
-| `QE` | `!=` | F | F | V |
+| `QE` | `!=` | V | F | F |
 | `QT` | `==` | F | V | F |
 | `QT` | `!=` | V | V | F |
 | `Qa` | `==` | F | V | F |
 | `Qa` | `!=` | V | V | V |
 
-Em palavras: `QE` sem a missão vale só com `==`, e com ela vale quando concluída (nos dois operadores); `QT` sem a missão
+Em palavras: `QE==` vale para quem nunca teve a missão e para quem a concluiu; `QE!=` vale só para quem NUNCA a teve (nem em
+andamento, nem concluída; leitura da volta T217, abaixo); `QT` sem a missão
 vale só com `!=`, e com ela vale quando NÃO concluída; `Qa` sem a missão vale só com `!=`, e com ela vale se não
 concluída ou se o operador é `!=`. Para "mostrar a pergunta A antes de concluir a 179 e a B depois", a condição da A é
 `QT!=179`. Valem na condição de uma pergunta de diálogo (`Q<pergunta>:<parâmetros>:<respostas>:<seFalso>:<condição>`)
 e nas condições de item, e se combinam com `&` e `|`.
+
+**Conferência contra a referência (volta T216) e decisão de porte (volta T217).** O avaliador de condições do servidor de
+referência devolve, para `QE` sem a missão, «o operador contém `==`» (então `QE!=n` não vale a quem nunca a teve); com a missão,
+vale só se concluída. Mas os NPCs da referência, nesta versão, falam por roteiro de NPC que mostra a pergunta pedida sem avaliar
+a condição da tabela, e nos roteiros dos NPCs das missões 3, 5, 9, 10, 11, 13, 14, 24, 128, 131 e 151 nenhuma resposta começa a
+missão (o da 14 termina na pergunta 2133). A resposta `M<n>` só existe na tabela de diálogo do pacote, que vem dos dados do
+cliente original, e a referência a ignora. O NPC 196 (missão 18, resposta 685) é o único roteiro da referência que
+começa uma missão, mas nenhum mapa do pacote o põe (a linha `7388:196:1:564` de `npcs.txt` é o NPC 564, na célula 196): na
+prática a referência não começa missão nenhuma de Astrub por roteiro.
+
+**Decisão (T217).** Quando o roteiro da referência não começa a missão, o motor segue a tabela de diálogo do cliente original
+(respostas `M<n>` e as condições das perguntas), e lê `QE!=n` como «a missão n não está em andamento nem concluída». Razão: só
+essa leitura torna coerente a tabela do jogo original. A pergunta que oferece o começo traz `QE!=n` e, como pergunta alternativa
+(`seFalso`), a de «missão já feita» (14: 1856 oferece 1612/1613, 2133 é a fala de quem já a tem); com a leitura da referência
+(`QE!=n` falso para quem nunca teve a missão) a oferta nunca apareceria para um personagem novo e a de «já feita» apareceria a
+todos, e a resposta que começa seria inalcançável. Para quem já a tem, a condição falha em andamento e concluída (a oferta não
+repete), por isso `QE!=` concluída passou de V para F; `QE==` não mudou (o troféu de ação 4 segue valendo para quem nunca
+teve a missão ou já a concluiu). O mesmo vale para a pergunta de 878 (194: `QE!=190`), que o jogo original mostra a quem já
+tem a 190. Pelo pacote, as 11 missões barradas (3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151) passam a ter começo na tabela
+(teste `the_dialog_table_of_the_pack_starts_the_eleven_astrub_quests_for_a_character_who_never_had_them`); a 151 já começava,
+porque o roteiro do 810 só pergunta 3353 e a resposta 2987 cai na tabela. Testes: `quest_state` e
+`a_start_answer_gated_on_not_having_the_quest_is_shown_to_a_character_who_never_had_it` (conditions.rs), o de `dialogs.rs`, e o
+de socket `saved_level_30_party_plays_quest_14_started_by_the_dialog_table_over_sockets` (spec 50, T217). O teste de socket
+`newborn_breed_8_plays_quest_194_to_the_end_over_sockets` fixava a leitura só da referência (a 3788 aparecia a quem nunca teve a
+190); passou a começar a 190 pela cadeia real 3786, 3323, 3787, 3325 antes da 3788. Os demais testes de missão seguem iguais;
+as regras `avail:<n>` deles continuam sendo substitutos de começo que a tabela agora dispensa (não foram trocadas nesta volta).
 
 **Mensagens**, no formato da spec 19 §1:
 

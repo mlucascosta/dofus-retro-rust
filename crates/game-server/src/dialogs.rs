@@ -330,6 +330,19 @@ mod tests {
     }
 
     #[test]
+    fn a_question_that_starts_a_quest_is_shown_only_to_who_has_neither_started_nor_finished_it() {
+        // Invented numbers, the shape of the original table: 9700 offers the start (`M97`) and needs `QE!=97`; whoever has the
+        // quest, open or done, is shown 9701 (the "already done" question). Spec 41 §26, T217.
+        let d = Dialogs::parse("N97:9700\nQ9700::9710:9701:QE!=97\nQ9701::\nR9710:M97\n").unwrap();
+        let (open, done) =
+            (Facts { quests_open: vec![97], ..Facts::default() }, Facts { quests_done: vec![97], ..Facts::default() });
+        assert_eq!(d.shown(9700, &Facts::default()), Some(9700));
+        assert_eq!(d.shown(9700, &open), Some(9701));
+        assert_eq!(d.shown(9700, &done), Some(9701));
+        assert_eq!(d.actions(9710), [Action::StartQuest(97)]);
+    }
+
+    #[test]
     fn a_question_the_facts_do_not_meet_shows_the_other_one() {
         // Invented numbers. 9400 is for class 1, else 9404; 9404 is for class 8, else 9401. 9500 has no other question.
         // 9600 and 9601 send each other.
