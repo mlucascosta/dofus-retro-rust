@@ -1310,8 +1310,10 @@ fn fight_group_together(
     limit: Duration,
 ) -> Vec<MateOutcome> {
     assert_ne!(from, group_cell, "the leader walks to the group");
-    let others: std::collections::HashSet<i32> =
-        group_members(&group[0].0.seen).into_iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
+    let all = group_members(&group[0].0.seen);
+    // another group shuts the way to the wanted one: the group in the way is fought instead
+    let group_cell = group_in_way(grid, from, group_cell, &all).map_or(group_cell, |g| g.1);
+    let others: std::collections::HashSet<i32> = all.iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
     for (game, _) in group.iter_mut() {
         game.seen.clear();
     }
@@ -3822,6 +3824,21 @@ fn group_members(seen: &[S]) -> Vec<GroupOnMap> {
         }
     }
     found
+}
+
+/// The group a character on `from` really meets when it goes for the group on `group_cell`: that one when a path around
+/// the other groups exists, otherwise the first group that stands on the plain path (a crowded map shuts the way with its
+/// groups, and a player fights the group nearest to him).
+fn group_in_way(grid: &retro_game::grid::Grid, from: i32, group_cell: i32, all: &[GroupOnMap]) -> Option<GroupOnMap> {
+    let wanted = all.iter().find(|g| g.1 == group_cell)?;
+    let others: std::collections::HashSet<i32> = all.iter().map(|g| g.1).filter(|c| *c != group_cell).collect();
+    let around = PathOptions { occupied: others.clone(), ..PathOptions::default() };
+    if from == group_cell || find_path(grid, from, group_cell, &around).is_some() {
+        return Some(wanted.clone());
+    }
+    let plain = find_path(grid, from, group_cell, &PathOptions::default())?;
+    let blocker = plain.iter().find(|c| others.contains(c))?;
+    all.iter().find(|g| g.1 == *blocker).cloned()
 }
 
 /// The last `As` sheet in `seen`.
@@ -8054,54 +8071,92 @@ fn character_plays_quest_25_to_the_end_over_sockets() {
         return;
     };
     use_spell_141();
-    // the wool 384 comes from the real groups of 7607 with a 101 (60 % at grade 1, `drops.txt`)
-    let arrival = walk_real_maps(&mut game, &pack, id, 7411, 262, &[7607]);
-    let arrival = farm_item(&mut game, &real_grid(&pack, 7607), id, 7607, arrival, &[101], (384, 1), (4, 40));
-    let _ = walk_real_maps(&mut game, &pack, id, 7607, arrival, &[7381]);
-    let seen = listen_at(&mut game, 7381, 480, 2080);
-    assert_notices(&seen, &[("054", "25"), ("055", "25")]);
-    let notices = forced_fight(&mut game, id, (&real_grid(&pack, 7381), real_actor(7381, 480)), 7381, 2080, 9301);
-    assert!(notices.contains(&notice("055", "25")), "{notices:?}");
-    let mut cell = read_content(&mut game, id).expect("my cell");
-    let text = quest_steps_text(&mut game, 25);
-    assert!(text.starts_with("25;0;0|73|134,1;135,1;155,0|"), "{text}");
-
-    cell = walk_real_maps(&mut game, &pack, id, 7381, cell, &[7378]);
-    game.seen.clear();
-    talk_chain_to(&mut game, real_actor(7378, 483), &[(2083, 176)]);
-    assert_notices(&game.seen, &[("055", "25"), ("08", "600"), ("045", "50")]);
-    let text = quest_steps_text(&mut game, 25);
-    assert!(text.starts_with("25;0;0|75|136,0;140,0;141,0;142,0;168,0;182,0;246,0;249,0;250,0;281,0|"), "{text}");
-    let seen = listen_at(&mut game, 7378, 483, 2083);
-    assert_notices(&seen, &[("022", "1~384"), ("022", "1~88"), ("055", "25")]);
-
-    cell = walk_real_maps(&mut game, &pack, id, 7378, cell, &[7377]);
-    assert_notices(&listen_at(&mut game, 7377, 484, 2210), &[("055", "25"), ("054", "39")]);
-    // the item 6853 is the reward of step 102 of quest 39, which the talk to 485 on 7443 pays (the other source: quest 39)
-    cell = walk_real_maps(&mut game, &pack, id, 7377, cell, &[7443]);
-    assert_notices(&listen_at(&mut game, 7443, 485, 2241), &[("055", "39"), ("08", "1200"), ("021", "1~6853")]);
-    cell = walk_real_maps(&mut game, &pack, id, 7443, cell, &[7416]);
-    assert_notices(&listen_at(&mut game, 7416, 471, 1874), &[("055", "25")]);
-    cell = walk_real_maps(&mut game, &pack, id, 7416, cell, &[7394]);
-    let seen = listen_at(&mut game, 7394, 503, 2190);
-    assert_notices(&seen, &[("022", "1~6853"), ("055", "25")]);
-    assert!(!paid(&seen), "{seen:?}");
-    cell = walk_real_maps(&mut game, &pack, id, 7394, cell, &[7381]);
-    let seen = listen_at(&mut game, 7381, 480, 2080);
-    assert_notices(&seen, &[("055", "25"), ("08", "1200"), ("021", "1~6783")]);
-    let text = quest_steps_text(&mut game, 25);
-    assert!(text.starts_with("25;0;0|78|143,0;144,0|"), "step 78 is open: {text}");
-
-    cell = walk_real_maps(&mut game, &pack, id, 7381, cell, &[7516]);
-    let seen = listen_at(&mut game, 7516, 486, 2030);
-    assert_notices(&seen, &[("022", "1~6783"), ("055", "25")]);
-    assert!(!paid(&seen), "{seen:?}");
-    let _ = walk_real_maps(&mut game, &pack, id, 7516, cell, &[7378]);
-    let seen = listen_at(&mut game, 7378, 483, 2083);
-    assert_notices(&seen, &[("055", "25"), ("056", "25"), ("08", "1200")]);
+    play_quest_25(&mut game, id, &pack, 7411, 262);
     assert!(text_finished(&mut game, 25), "25 is finished");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first Astrub quest for a character of level 30 that the climb of the party made (spec 50, T213): the saved party
+/// (`party_state_path`, born at level 1 in Incarnam, which left it by the real exits of the route and grew by real fights)
+/// stands somewhere in Astrub or its fields; its first member walks the real exits to the zaap map 7411 and plays quest 25
+/// (`play_quest_25`: wool from the real groups of 7607, the talks, the items of the other quests) on a copy of the saved
+/// state, no console, no level, no life written. The server rules and the bag are the stand-ins of
+/// `character_plays_quest_25_to_the_end_over_sockets`.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_level_30_character_plays_quest_25_in_astrub_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let scripts = "480|avail:25|0|quest:25;ask:2080:9301\n480|todo:25:135|0|ask:2080:9301\n\
+                   480|todo:25:135|9301|fight:472:1\n484|avail:39|0|quest:39;ask:2210\n";
+    let Some(mut party) = party_from_state_file_with("astrub25", PARTY_DUNGEON_LEVEL, &party_state_path(), |game| {
+        set_rules(game, scripts);
+        game.inventories.lock().unwrap().give("Grupo1", 88, 1, "");
+    }) else {
+        return;
+    };
+    assert!(
+        party.grind.levels.level_for(party.xp[0]) >= PARTY_DUNGEON_LEVEL,
+        "the character is level 30 by its experience"
+    );
+    eprintln!("the saved party stands on map {} (cells {:?})", party.map, party.cells);
+    let (at, cell) = (party.map, party.cells[0]);
+    let (game, id) = &mut party.members[0];
+    let to_zaap = real_route(&pack, at, cell, 7411);
+    let arrival = if to_zaap.is_empty() { cell } else { walk_real_route(game, &pack, *id, cell, &to_zaap) };
+    play_quest_25(game, *id, &pack, 7411, arrival);
+    assert!(text_finished(game, 25), "25 is finished");
+}
+
+/// Quest 25 played by the character `id` from cell `cell` of map `from`, as the test above documents it (the wool 384 from
+/// real fights on 7607, the forced fight of the 472, the talks and the items of the other quests); ends with the last talk to
+/// 483, which finishes the quest (the caller checks the book).
+fn play_quest_25(game: &mut Connection, id: CharacterId, pack: &Path, from: u32, cell: i32) {
+    // the wool 384 comes from the real groups of 7607 with a 101 (60 % at grade 1, `drops.txt`)
+    let arrival = walk_real_maps(game, pack, id, from, cell, &[7607]);
+    let arrival = farm_item(game, &real_grid(pack, 7607), id, 7607, arrival, &[101], (384, 1), (4, 40));
+    let _ = walk_real_maps(game, pack, id, 7607, arrival, &[7381]);
+    let seen = listen_at(game, 7381, 480, 2080);
+    assert_notices(&seen, &[("054", "25"), ("055", "25")]);
+    let notices = forced_fight(game, id, (&real_grid(pack, 7381), real_actor(7381, 480)), 7381, 2080, 9301);
+    assert!(notices.contains(&notice("055", "25")), "{notices:?}");
+    let mut cell = read_content(game, id).expect("my cell");
+    let text = quest_steps_text(game, 25);
+    assert!(text.starts_with("25;0;0|73|134,1;135,1;155,0|"), "{text}");
+
+    cell = walk_real_maps(game, pack, id, 7381, cell, &[7378]);
+    game.seen.clear();
+    talk_chain_to(game, real_actor(7378, 483), &[(2083, 176)]);
+    assert_notices(&game.seen, &[("055", "25"), ("08", "600"), ("045", "50")]);
+    let text = quest_steps_text(game, 25);
+    assert!(text.starts_with("25;0;0|75|136,0;140,0;141,0;142,0;168,0;182,0;246,0;249,0;250,0;281,0|"), "{text}");
+    let seen = listen_at(game, 7378, 483, 2083);
+    assert_notices(&seen, &[("022", "1~384"), ("022", "1~88"), ("055", "25")]);
+
+    cell = walk_real_maps(game, pack, id, 7378, cell, &[7377]);
+    assert_notices(&listen_at(game, 7377, 484, 2210), &[("055", "25"), ("054", "39")]);
+    // the item 6853 is the reward of step 102 of quest 39, which the talk to 485 on 7443 pays (the other source: quest 39)
+    cell = walk_real_maps(game, pack, id, 7377, cell, &[7443]);
+    assert_notices(&listen_at(game, 7443, 485, 2241), &[("055", "39"), ("08", "1200"), ("021", "1~6853")]);
+    cell = walk_real_maps(game, pack, id, 7443, cell, &[7416]);
+    assert_notices(&listen_at(game, 7416, 471, 1874), &[("055", "25")]);
+    cell = walk_real_maps(game, pack, id, 7416, cell, &[7394]);
+    let seen = listen_at(game, 7394, 503, 2190);
+    assert_notices(&seen, &[("022", "1~6853"), ("055", "25")]);
+    assert!(!paid(&seen), "{seen:?}");
+    cell = walk_real_maps(game, pack, id, 7394, cell, &[7381]);
+    let seen = listen_at(game, 7381, 480, 2080);
+    assert_notices(&seen, &[("055", "25"), ("08", "1200"), ("021", "1~6783")]);
+    let text = quest_steps_text(game, 25);
+    assert!(text.starts_with("25;0;0|78|143,0;144,0|"), "step 78 is open: {text}");
+
+    cell = walk_real_maps(game, pack, id, 7381, cell, &[7516]);
+    let seen = listen_at(game, 7516, 486, 2030);
+    assert_notices(&seen, &[("022", "1~6783"), ("055", "25")]);
+    assert!(!paid(&seen), "{seen:?}");
+    let _ = walk_real_maps(game, pack, id, 7516, cell, &[7378]);
+    let seen = listen_at(game, 7378, 483, 2083);
+    assert_notices(&seen, &[("055", "25"), ("056", "25"), ("08", "1200")]);
 }
 
 /// The maps of the real walk from the house of quest 3 (7396) to the port of sub-area 1, up to the last map before the
@@ -9038,6 +9093,21 @@ struct PartyGrind {
     /// Grade of each spell each character holds (they are built alike).
     grades: Vec<BTreeMap<u32, u8>>,
     fights: u32,
+    /// What each map paid in this run (see `record`), and the seconds and exits walked so far.
+    rates: BTreeMap<u32, MapRate>,
+    hops: (f64, u32),
+    /// When the grind began: the climb limit counts from here, over every `grow` call of the stretch.
+    born: std::time::Instant,
+}
+
+/// What the party earned on a map in this run: decaying sums of the experience of one member, of the seconds and of the
+/// fights, the level at the last note and how many notes there are.
+struct MapRate {
+    level: u32,
+    xp: f64,
+    secs: f64,
+    weight: f64,
+    fights: u32,
 }
 
 impl PartyGrind {
@@ -9140,6 +9210,9 @@ impl PartyGrind {
             best,
             grades: vec![BTreeMap::new(); size],
             fights: 0,
+            rates: BTreeMap::new(),
+            hops: (0.0, 0),
+            born: std::time::Instant::now(),
         }
     }
 
@@ -9236,10 +9309,13 @@ impl PartyGrind {
         seen
     }
 
-    /// The most the levels of the monsters of a group may add up to for a party of four of `level` to beat it.
-    fn cap_sum(level: u32) -> f64 {
+    /// The most the levels of the monsters of a group of `monsters` may add up to for a party of four of `level` to beat it.
+    fn cap_sum(level: u32, monsters: usize) -> f64 {
+        // from level 15 a group of three hits three times a turn and the sums at the old margin lost a fight (T211): tighter
+        if level >= 15 && monsters >= 3 {
+            f64::from(level) + 3.0
         // from level 12 the damage of a big group varies enough to kill a member of the party: a smaller margin
-        if level >= 12 {
+        } else if level >= 12 {
             f64::from(level) + 5.0
         } else {
             f64::from(level) * 1.25 + 3.0
@@ -9264,10 +9340,22 @@ impl PartyGrind {
         (1.0 + f64::from(level) * 0.5 / 100.0) * (4.3 + rapport) * factor * group_xp / 4.0
     }
 
-    /// What the map is worth to a party of `level` that is `d` exits from it: for a group of k monsters (up to three), the
-    /// experience of a group of the candidates the party can take, times the chance that a drawn group is all of them
-    /// and the root of how many groups the map holds, discounted by the distance; None when no such group exists.
-    fn value(&self, map: u32, level: u32, d: u32) -> Option<f64> {
+    /// Notes what a stay on `map` paid: the experience of one member and the seconds since the last note (the fights, the
+    /// rests and the waits for new groups), kept as a decaying sum so a map that runs dry shows it soon.
+    fn record(&mut self, map: u32, level: u32, gain: u64, secs: f64) {
+        let r = self.rates.entry(map).or_insert(MapRate { level, xp: 0.0, secs: 0.0, weight: 0.0, fights: 0 });
+        r.level = level;
+        r.xp = r.xp * RATE_DECAY + gain as f64;
+        r.secs = r.secs * RATE_DECAY + secs;
+        r.weight = r.weight * RATE_DECAY + 1.0;
+        r.fights += 1;
+    }
+
+    /// What a visit to the map is worth a party of `level`: the experience of the groups it holds that the party beats
+    /// (each member's share) and how many fights that is. For the groups of k monsters (up to three) of the candidates the
+    /// party can take, the chance that a drawn group is all of them times the groups the map holds; the k that pays most
+    /// per second counts. None when no group of the map fits the level.
+    fn visit(&self, map: u32, level: u32) -> Option<(f64, f64)> {
         let (candidates, n, size) = self.maps.get(&map)?;
         let fit: Vec<&(f64, f64)> = candidates.iter().filter(|c| c.0 <= f64::from(level) + 2.0).collect();
         if fit.is_empty() {
@@ -9278,15 +9366,59 @@ impl PartyGrind {
         let xp = fit.iter().map(|c| c.1).sum::<f64>() / fit.len() as f64;
         (1..=(*size).min(3))
             .map(f64::from)
-            .filter(|k| k * mean <= Self::cap_sum(level))
-            .map(|k| Self::share(k * xp, k * mean, level) * p.powf(k))
-            .max_by(f64::total_cmp)
-            .map(|share| share * f64::from(*n).sqrt() / (1.0 + f64::from(d) / 6.0))
+            .filter(|k| k * mean <= Self::cap_sum(level, *k as usize))
+            .map(|k| {
+                let fights = f64::from(*n) * p.powf(k);
+                (Self::share(k * xp, k * mean, level) * fights, fights)
+            })
+            .max_by(|a, b| (a.0 / (a.1 * FIGHT_SECS + VISIT_SECS)).total_cmp(&(b.0 / (b.1 * FIGHT_SECS + VISIT_SECS))))
     }
 
-    /// The map a party of `level` goes to: it stays while its map pays at least a third of the best one within a short walk
-    /// (six exits); the best one is the map that pays the most for the walk. Leaves out `skip`; with no map in the
-    /// band, the nearest one below it.
+    /// What the map pays a party of `level` that is `d` exits from it, in experience per second: the rate measured on it
+    /// in this very run (scaled from the level it was measured at by what a visit then and now is worth), or, where the
+    /// party has not stayed yet, a visit's experience over its seconds (the fights, the wait for new groups and the walk
+    /// to it). None when no group of the map fits the level.
+    fn rate(&self, map: u32, level: u32, d: u32) -> Option<f64> {
+        let (xp, fights) = self.visit(map, level)?;
+        let walk = f64::from(d) * self.hop_secs();
+        match self.rates.get(&map) {
+            Some(r) if r.fights >= MEASURED_FIGHTS && r.secs > 0.0 => {
+                let then = self.visit(map, r.level).map_or(xp, |v| v.0);
+                Some(r.xp / r.secs * xp / then.max(1e-9) * VISIT_SECS / (VISIT_SECS + walk))
+            }
+            _ => Some(self.optimism() * xp / (fights * FIGHT_SECS + VISIT_SECS + walk)),
+        }
+    }
+
+    /// How much of its rate a map the party has not stayed on is credited with: what the maps it has stayed on paid, over
+    /// what the same estimate said of them (the estimate counts no groups that are too strong, no walk between groups).
+    fn optimism(&self) -> f64 {
+        let (paid, said) = self.rates.iter().filter(|(_, r)| r.fights >= MEASURED_FIGHTS && r.secs > 0.0).fold(
+            (0.0, 0.0),
+            |(paid, said), (map, r)| match self.visit(*map, r.level) {
+                Some((xp, fights)) => (paid + r.xp / r.secs, said + xp / (fights * FIGHT_SECS + VISIT_SECS)),
+                None => (paid, said),
+            },
+        );
+        if said > 0.0 {
+            (paid / said).clamp(0.02, 1.0)
+        } else {
+            0.3
+        }
+    }
+
+    /// The seconds the party takes to cross one map (half a second before it has data).
+    fn hop_secs(&self) -> f64 {
+        if self.hops.1 > 0 {
+            self.hops.0 / f64::from(self.hops.1)
+        } else {
+            0.5
+        }
+    }
+
+    /// The map a party of `level` goes to: it stays while its map pays at least 1 / `STAY_FACTOR` of the best one within a
+    /// short walk (six exits); the best one is the map that pays the most in experience per second, the walk included.
+    /// Leaves out `skip`; with no map in the band, the nearest one below it.
     fn pick_map(&self, at: u32, level: u32, skip: &std::collections::BTreeSet<u32>) -> Option<u32> {
         // from level 4 on the Astrub zaap map and its surroundings count as near: the Incarnam monsters pay too little
         let astrub = self.within(7411, 6);
@@ -9300,11 +9432,21 @@ impl PartyGrind {
         let best = reach
             .iter()
             .filter(|(m, _)| !skip.contains(m))
-            .filter_map(|(m, d)| self.value(*m, level, *d).map(|v| (*m, v)))
+            .filter_map(|(m, d)| self.rate(*m, level, *d).map(|v| (*m, v)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
-        let here = self.value(at, level, 0).filter(|_| !skip.contains(&at));
+        let here = self.rate(at, level, 0).filter(|_| !skip.contains(&at));
+        if std::env::var_os("GRIND_RANK").is_some() {
+            let mut top: Vec<(u32, f64)> = reach
+                .iter()
+                .filter(|(m, _)| !skip.contains(m))
+                .filter_map(|(m, d)| self.rate(*m, level, *d).map(|v| (*m, v)))
+                .collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            top.truncate(4);
+            eprintln!("rank at {at} (level {level}): here {here:?}, best {top:?}, secs/hop {:.1}", self.hop_secs());
+        }
         match (best, here) {
-            (Some((_, b)), Some(h)) if h * 3.0 >= b => Some(at),
+            (Some((_, b)), Some(h)) if h * STAY_FACTOR >= b => Some(at),
             (Some((m, _)), _) => Some(m),
             (None, Some(_)) => Some(at),
             (None, None) => reach
@@ -9333,7 +9475,7 @@ impl PartyGrind {
         let (sum, highest) = self.threat(members);
         highest <= if level >= 12 { level } else { level + 2 }
             && members.len() <= 3
-            && f64::from(sum) <= Self::cap_sum(level)
+            && f64::from(sum) <= Self::cap_sum(level, members.len())
     }
 
     /// Grows the party (one connection per character, all on `map` at `cells`) by real fights until every character has the
@@ -9357,13 +9499,20 @@ impl PartyGrind {
         let mut shut_exits = std::collections::BTreeSet::new();
         let mut built = vec![1u32; party.len()];
         let mut waits = 0;
+        // when the party last started a fight, left a map or arrived on one: what a map pays is measured from there
+        let mut mark = std::time::Instant::now();
+        let mut reached = 1;
         loop {
             let level = xp.iter().map(|x| self.levels.level_for(*x)).min().unwrap();
+            if level > reached {
+                reached = level;
+                eprintln!("[{:?}] level {level} reached after {} fights, on map {map}", started.elapsed(), self.fights);
+            }
             if level >= target {
                 return map;
             }
             assert!(
-                started.elapsed() < CLIMB_LIMIT,
+                self.born.elapsed() < CLIMB_LIMIT,
                 "the climb passed {CLIMB_LIMIT:?} at level {level} on map {map} after {} fights: xp {xp:?}",
                 self.fights
             );
@@ -9380,9 +9529,15 @@ impl PartyGrind {
                 if log {
                     eprintln!("level {level}: from map {map} to map {goal}");
                 }
-                if let Some(stopped) = travel_gated(party, pack, map, cells, goal, Some(clock), &mut shut_exits, &|m| {
+                let hops = self.within(map, 40).get(&goal).copied().unwrap_or(1).max(1);
+                let walked = std::time::Instant::now();
+                let stopped = travel_gated(party, pack, map, cells, goal, Some(clock), &mut shut_exits, &|m| {
                     self.beatable(m, level)
-                }) {
+                });
+                self.hops.0 += walked.elapsed().as_secs_f64();
+                self.hops.1 += hops;
+                mark = std::time::Instant::now();
+                if let Some(stopped) = stopped {
                     skip.insert(goal);
                     // the map whose exit stayed shut is left for good, the one the party stopped on included
                     closed.insert(stopped);
@@ -9403,14 +9558,25 @@ impl PartyGrind {
                 find_path(&grid, cells[0], at, &PathOptions { occupied: others, ..PathOptions::default() }).is_some()
             };
             let all = group_members(&party[0].0.seen);
-            let pick = groups
-                .iter()
-                .filter(|(_, at, _)| reachable(*at, &all))
-                .max_by(|a, b| self.estimate(&a.2, level).total_cmp(&self.estimate(&b.2, level)))
-                .cloned();
+            let best_of = |found: Vec<GroupOnMap>| {
+                found.into_iter().max_by(|a, b| self.estimate(&a.2, level).total_cmp(&self.estimate(&b.2, level)))
+            };
+            let mut pick = best_of(groups.iter().filter(|(_, at, _)| reachable(*at, &all)).cloned().collect());
+            if pick.is_none() {
+                // a crowded map: groups shut the way to every wanted group, so the party fights the group nearest to
+                // it that it beats, as a player does
+                let in_way = groups
+                    .iter()
+                    .filter_map(|(_, at, _)| group_in_way(&grid, cells[0], *at, &all))
+                    .filter(|(_, at, m)| *at != cells[0] && self.beatable(m, level))
+                    .collect();
+                pick = best_of(in_way);
+            }
             let Some((_, group_cell, members)) = pick else {
                 waits += 1;
                 if waits > 3 {
+                    self.record(map, level, 0, mark.elapsed().as_secs_f64());
+                    mark = std::time::Instant::now();
                     skip.insert(map);
                     waits = 0;
                     continue;
@@ -9424,6 +9590,7 @@ impl PartyGrind {
                 continue;
             };
             waits = 0;
+            let xp_before = xp[0];
             let results = fight_group_together(party, &grid, cells[0], group_cell, map, Duration::from_secs(120));
             self.fights += 1;
             let summary: Vec<(bool, bool, bool)> =
@@ -9457,6 +9624,8 @@ impl PartyGrind {
                     game.wait_for("eUK", TIMEOUT, |m| matches!(m, S::EmoteUsed { .. })).unwrap();
                 }
             }
+            self.record(map, level, xp[0] - xp_before, mark.elapsed().as_secs_f64());
+            mark = std::time::Instant::now();
         }
     }
 }
@@ -9515,9 +9684,14 @@ fn travel_gated(
                 return Some(map);
             }
             let plain = find_path(&grid, cells[stuck], exit, &PathOptions::default()).expect("a path to the exit");
-            let Some((_, group_cell, members)) =
-                all.iter().find(|g| plain.contains(&g.1)).filter(|g| may_fight(&g.2)).cloned()
-            else {
+            // the leader walks onto it: if other groups shut the leader's way, the one it meets first is fought
+            let leaders = group_members(&party[0].0.seen);
+            let in_way = all
+                .iter()
+                .find(|g| plain.contains(&g.1))
+                .and_then(|g| group_in_way(&grid, cells[0], g.1, &leaders))
+                .filter(|g| g.1 != cells[0] && may_fight(&g.2));
+            let Some((_, group_cell, members)) = in_way else {
                 // the groups come back in a new composition after their wait
                 if let Some(clock) = clock {
                     clock.advance(300_000);
@@ -9566,6 +9740,13 @@ struct Party {
 /// `PartyGrind` grows by real fights alone to level `target`. The monsters of every map and the fixed groups of the dungeons are the pack's.
 fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     let pack = real_pack()?;
+    // `PARTY_RESUME` names a checkpoint of an earlier stretch (see `save_checkpoint`): the climb goes on from it, with the
+    // same real fights only, and the party is saved again every five levels (`PARTY_CHECKPOINT_DIR`)
+    if let Some(saved) = std::env::var_os("PARTY_RESUME").map(std::path::PathBuf::from) {
+        let mut party = party_from_state_file(name, target, &saved)?;
+        grow_in_stretches(&mut party, &pack, target);
+        return Some(party);
+    }
     let players = store::Players {
         characters: (1..=4)
             .map(|i| real_character(i, &format!("acct{i}"), &format!("Grupo{i}"), 1, BIRTH, 0))
@@ -9587,20 +9768,59 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
         members.push((game, id));
     }
     let started = std::time::Instant::now();
-    let (mut cells, mut xp) = (vec![BIRTH.1; 4], vec![0u64; 4]);
+    let (mut cells, xp) = (vec![BIRTH.1; 4], vec![0u64; 4]);
     for (game, id) in members.iter_mut() {
         cells[0] = read_content(game, *id).expect("my cell");
     }
     let cell = cells[0];
     cells.iter_mut().for_each(|c| *c = cell);
-    let map = grind.grow(&mut members, &pack, &clock, BIRTH.0, &mut cells, &mut xp, target);
-    eprintln!(
-        "party of four grown to level {target} by {} real fights in {:?}: xp {xp:?}",
-        grind.fights,
-        started.elapsed()
-    );
     let names = (1..=4).map(|i| format!("Grupo{i}")).collect();
-    Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp })
+    let mut party = Party { members, names, clock, dir, _store: store, grind, map: BIRTH.0, cells, xp };
+    grow_in_stretches(&mut party, &pack, target);
+    eprintln!(
+        "party of four grown to level {target} by {} real fights in {:?}: xp {:?}",
+        party.grind.fights,
+        started.elapsed(),
+        party.xp
+    );
+    Some(party)
+}
+
+/// Levels between two checkpoints of the climb.
+const CHECKPOINT_EVERY: u32 = 5;
+
+/// Grows `party` to `target` by real fights, five levels at a time. With `PARTY_CHECKPOINT_DIR` set, the state is copied to
+/// `checkpoint-L<level>.redb` there after each step, and a later stretch of the test resumes from one (`PARTY_RESUME`).
+fn grow_in_stretches(party: &mut Party, pack: &Path, target: u32) {
+    let checkpoints = std::env::var_os("PARTY_CHECKPOINT_DIR").map(std::path::PathBuf::from);
+    loop {
+        let level = party.xp.iter().map(|x| party.grind.levels.level_for(*x)).min().unwrap_or(1);
+        if level >= target {
+            return;
+        }
+        let step = (level / CHECKPOINT_EVERY + 1) * CHECKPOINT_EVERY;
+        let step = step.min(target);
+        party.map =
+            party.grind.grow(&mut party.members, pack, &party.clock, party.map, &mut party.cells, &mut party.xp, step);
+        if let (Some(dir), true) = (&checkpoints, step < target) {
+            save_checkpoint(party, step, dir);
+        }
+    }
+}
+
+/// Copies the store file of the server of `party` to `dir/checkpoint-L<level>.redb`, and checks the copy by loading it.
+fn save_checkpoint(party: &Party, level: u32, dir: &Path) {
+    std::fs::create_dir_all(dir).expect("the checkpoint folder");
+    let path = dir.join(format!("checkpoint-L{level}.redb"));
+    let _ = std::fs::remove_file(&path);
+    std::fs::copy(party.dir.join("estado.redb"), &path).expect("the checkpoint is copied");
+    let state = Store::open(&path).unwrap().load().unwrap();
+    assert_eq!(state.players.characters.len(), 4, "four characters are checkpointed");
+    for row in &state.players.characters {
+        let at = party.grind.levels.level_for(row.xp.unwrap_or(0));
+        assert!(at >= level, "{} is checkpointed at level {at}: {row:?}", row.name);
+    }
+    eprintln!("checkpoint of level {level} saved to {} ({} fights)", path.display(), party.grind.fights);
 }
 
 /// The accounts of the party tests.
@@ -9640,14 +9860,31 @@ fn save_party_state(party: &Party, target: u32) {
 
 /// The party of the saved state (`save_party_state`) on a fresh server: the members log in where the climb left them.
 fn party_from_saved_state(name: &str, target: u32) -> Option<Party> {
-    let saved = party_state_path();
+    party_from_state_file(name, target, &party_state_path())
+}
+
+/// The party of the store file `saved` on a fresh server (`target` is the level the build is planned for).
+fn party_from_state_file(name: &str, target: u32, saved: &Path) -> Option<Party> {
+    party_from_state_file_with(name, target, saved, |_| {})
+}
+
+/// `party_from_state_file` with `extra` run on the server state after the party's own (rules and bag a test needs).
+fn party_from_state_file_with(
+    name: &str,
+    target: u32,
+    saved: &Path,
+    extra: impl FnOnce(&mut GameShared),
+) -> Option<Party> {
     if !saved.exists() {
         eprintln!("no saved party at {}: run the climb test first", saved.display());
         return None;
     }
     real_pack()?;
     let (login_address, game_port, store, dir) =
-        real_server_from(&format!("party-{name}"), None, Some(&saved), &party_accounts(), party_server_state)?;
+        real_server_from(&format!("party-{name}"), None, Some(saved), &party_accounts(), |game| {
+            party_server_state(game);
+            extra(game);
+        })?;
     let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the clock");
     let mut grind = PartyGrind::new(target, 4);
     let state = store.load().unwrap();
@@ -9659,12 +9896,21 @@ fn party_from_saved_state(name: &str, target: u32) -> Option<Party> {
         let (mut game, list) = open_game_as(&login_address, game_port, &format!("acct{n}"), &format!("pass{n}"));
         let id = list[0].id;
         select(&mut game, id);
-        let (at, cell) = enter_map(&mut game, id);
+        // the list of spells comes with the selection, before the map content clears what the connection saw
+        game.send(&[C::CreateGame(1)]).unwrap();
+        let at = match game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { .. })).unwrap() {
+            S::MapData { map, .. } => map.0,
+            other => unreachable!("{other:?}"),
+        };
+        let held = game.seen.iter().rev().find_map(|m| if let S::Spells(list) = m { Some(list.clone()) } else { None });
+        game.seen.clear();
+        game.send(&[C::RequestMapContent]).unwrap();
+        game.wait_for("GDK", TIMEOUT, |m| matches!(m, S::MapComplete)).unwrap();
+        let cell = actor_cell(&game.seen, id.0);
         assert!(map == 0 || map == at, "the party stands on one map: {map} and {at}");
         map = at;
         // the fight player casts the spells the saved character holds, at the grades the list shows (the fight build
-        // is set as after a level-up; no point is left to spend, so nothing is bought)
-        let held = game.seen.iter().rev().find_map(|m| if let S::Spells(list) = m { Some(list.clone()) } else { None });
+        // is set as after a level-up; the points left, if any, are spent on the best spells)
         for spell in held.into_iter().flatten() {
             grind.grades[n - 1].insert(spell.id, spell.level);
         }
@@ -9785,6 +10031,21 @@ fn play_quest_151_together(party: &mut Party, pack: &Path) -> u32 {
 /// and a map of the Astrub fields where the 104 is one candidate in four.
 const QUEST_151_MAPS: [(u32, u32, usize); 3] = [(174, 31, 1), (7989, 61, 2), (8554, 104, 2)];
 
+/// A fight on a map costs a fraction of a second and a walk to another one tens of seconds (T210: map 7805 paid 500
+/// experience per second, the walks 15), so the party stays on its map while it pays at least 1 / this of the best one.
+const STAY_FACTOR: f64 = 12.0;
+
+/// The seconds a fight costs, rest included (map 7805 of the pack: a fight every 0.3 s), and the seconds a visit to a map
+/// costs besides its fights (the waits for new groups when the map runs dry, the walk between the groups).
+const FIGHT_SECS: f64 = 0.4;
+const VISIT_SECS: f64 = 5.0;
+
+/// How much of what a map paid is kept at each new note (the groups of a map run dry or the level outgrows it).
+const RATE_DECAY: f64 = 0.8;
+
+/// The notes a map needs before its measured rate replaces the model's.
+const MEASURED_FIGHTS: u32 = 3;
+
 /// The longest a climb may take before it fails with a clear message.
 const CLIMB_LIMIT: Duration = Duration::from_secs(75 * 60);
 
@@ -9799,6 +10060,15 @@ const PARTY_DUNGEON_LEVEL: u32 = 30;
 fn four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets() {
     let Some(party) = party_grown_by_fights("quick", 5) else { return };
     assert!(party.xp.iter().all(|x| party.grind.levels.level_for(*x) >= 5), "every member is level 5: {:?}", party.xp);
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// The climb alone to level 15 with the real draw of every map, to time it (the log has the time of each level).
+#[test]
+#[ignore = "a probe of the climb driver: minutes (spec 50, T211)"]
+fn four_newborns_grow_to_level_15_by_real_fights_alone_over_sockets() {
+    let Some(party) = party_grown_by_fights("probe", 15) else { return };
+    assert!(party.xp.iter().all(|x| party.grind.levels.level_for(*x) >= 15), "level 15: {:?}", party.xp);
     let _ = std::fs::remove_dir_all(&party.dir);
 }
 

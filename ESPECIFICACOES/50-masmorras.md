@@ -550,3 +550,85 @@ de grupos (dez dos dez ocupam o campo; o caminho até a saída fecha e `walk_aro
 casa dele), depois (b) subir o fator de permanência e (c) guardar a taxa medida por mapa (experiência por segundo) para
 escolher o mapa, no lugar do valor por luta. O teste longo não passou; o `CLIMB_LIMIT` continua em 75 min. O diff das
 tentativas está só no ambiente de trabalho da rodada, não no repositório.
+
+## T211 (o laço da subida: grupo mais próximo, taxa medida, permanência)
+
+**Só o teste mudou; o motor não.** (1) Num mapa lotado, quando outros grupos fecham o caminho até o grupo escolhido, o
+líder luta com o primeiro grupo que está no caminho (`group_in_way`), na subida e nas viagens, no lugar de entrar em pânico
+(o pânico "a path from cell 193 to cell 285" da T210 vinha de um mate sem rota). (2) A permanência subiu de 3 para 12
+(`STAY_FACTOR`). (3) Os mapas passam a ser ordenados por experiência por segundo medida na própria rodada (`MapRate`, soma
+decrescente de experiência e segundos por mapa, com os descansos e esperas), com uma estimativa de visita (experiência dos
+grupos que o grupo vence sobre segundos de luta, espera e caminhada) calibrada pelo que os mapas visitados pagaram
+(`optimism`). Sonda curta nova: `four_newborns_grow_to_level_15_by_real_fights_alone_over_sockets` (ignorada).
+**Medida.** Nível 15 em 945 s, contra 984 s da T210 (4 %): a sonda curta quase não mostra ganho porque o mapa 7805 só entra
+a partir do nível 14. A caminhada entre mapas custa cerca de 0,1 s por saída; o tempo vai nas esperas por grupos novos.
+**Teste longo: FALHOU de novo, por outro motivo.** Nível 17 em 1555 s, 18 em 2293 s, 19 em 2964 s (T210: 1755, 2626, 3008) e,
+aos 3543 s, a luta 558 no mapa 5004 contra `[(281, 2), (153, 1)]` foi perdida pelos quatro no nível 19: a subida visita mais
+mapas variados e sorteia um grupo de risco que a margem de `cap_sum` não cobre. Falta: margem menor para grupos de três
+monstros a partir do nível 15, e ainda assim a subida estimada passa de 75 min.
+
+## T212 (a subida de 1 a 30 fecha: reaparecimento conferido, margem de três monstros, subida em trechos)
+
+**Reaparecimento: o motor não mudou.** Conferido contra a regra do jogo de referência (sala suja): ao começar uma luta
+contra um grupo sorteado, o mapa agenda uma volta; a cada 30 s a rotina sorteia uma espera nova de 120 a 300 s para os
+pendentes e devolve um grupo quando o tempo desde o agendamento passa dela, desde que o mapa tenha menos grupos que o
+limite do mapa (grupos fixos contam à parte, e entram também na conta dos sorteados, como o motor já faz). A espera
+média da referência fica perto de 205 s mais a graduação de 30 s (cerca de 218 s); a do motor, 120 a 300 s sorteados por
+grupo e geração, passa de 210 s e conta a partir da vitória. Não é mais lenta; o número de grupos por mapa é o da coluna
+do pacote nos dois. O tempo da subida da T211 não vinha do motor.
+**Teste.** (1) `cap_sum` ganhou a quantidade de monstros do grupo: de grupos de três ou mais, a partir do nível 15, a soma
+de níveis cabe em nível + 3 (antes nível + 5). (2) A subida é retomável: `grow_in_stretches` sobe de cinco em cinco níveis
+e, com `PARTY_CHECKPOINT_DIR`, copia o estado do servidor para `checkpoint-L<nível>.redb` (conferido por leitura); com
+`PARTY_RESUME=<arquivo>` o teste longo recomeça dali, só com lutas reais, e o limite de 75 min (`CLIMB_LIMIT`) conta por
+trecho (`born`). (3) O estado salvo lia a lista de feitiços depois de o mapa limpar a conexão: ficava vazia e a retomada
+com pontos de feitiço por gastar recusava o aumento; agora a lista é lida antes de limpar.
+**Resultado.** Um trecho só, do nível 1 ao 30, passou: subida em 3859 lutas, nível 15 em 614 s do trecho, 20 em 303 s, 25
+em 361 s, 30 em 595 s; o teste inteiro (missão 151 e dez salas da segunda masmorra incluídas) em 2340 s, longe dos
+75 min. A subida passou a ser dominada pelo mapa 7805 desde o nível 14, sem a luta perdida da T211.
+**Retomada provada.** Um segundo trecho recomeçou do ponto de controle do nível 25 (`PARTY_RESUME`), subiu só com lutas
+reais (1940 lutas) ao nível 30 em 572 s e passou a missão 151 e a segunda masmorra: teste inteiro em 598 s.
+
+## T213 (a descida a Astrub e a primeira missão de Astrub com o personagem de nível 30 salvo)
+
+**Levantamento da descida.** A saída de Incarnam já está inteira no motor e provada pela rede (spec 31 §23): o NPC 888 (mapa
+10318, pergunta 3840, resposta 3373, regra `breed:<classe>` com `tp:`) leva à estátua da classe em Astrub, e as casas 198 e
+320 de 10318 levam a 7395 e depois a 7411. O pacote não traz condição de nível nem para a pergunta 3840 nem para as respostas
+(`dialogos.txt`, `roteiros-npc.txt`): quem chega à estátua sai em qualquer nível. O grupo salvo nasceu em Incarnam (mapa
+10294) e subiu a 30 andando só por essas saídas reais, então o estado salvo já é o de quem desceu. Nada faltava no motor
+(ações de NPC, diálogos, transportes, etapas de missão); nenhum código de servidor mudou.
+
+**Primeira missão de Astrub.** Escolhida a 25 (NPC 480 em 7381, a duas trocas de mapa do zaap): dá luta de verdade (a lã 384
+vem dos grupos reais de 7607 com um `101`, 60 % no grau 1) e passa por onze mapas reais. O corpo do teste de nível 80 virou
+`play_quest_25` (sem mudança de comportamento) e o carregador do grupo salvo ganhou `party_from_state_file_with`, que roda
+regras e mochila do teste depois do estado do servidor do grupo.
+**Teste.** `saved_level_30_character_plays_quest_25_in_astrub_over_sockets` (ignorado, precisa do estado salvo; uma cópia
+dele em `PARTY_STATE`): o primeiro membro do grupo de nível 30, parado em 7805 (porto), anda pelas saídas reais até o mapa do
+zaap 7411, luta os grupos reais de 7607 com os feitiços do próprio personagem até a lã cair, e termina a missão 25 (055, 056,
+08 1200). 4,4 s em release; sem console, sem nível, sem vida escrita.
+**Substitutos que ficam** (os da spec 41 §26): a regra que começa a 25 e a luta forçada do `472` (nenhum grupo o traz), o
+objetivo 155 como a resposta 176 e o item 88 na mochila; o 6853 vem da missão 39, que o teste joga.
+**Falta:** a 25 não é a primeira missão que o jogo original oferece na ordem de uma conta nova (isso exigiria saber a ordem
+real de oferta, que o pacote não traz); as missões 9, 12 e 147, com itens de ofício, ficam sem os itens vindos de luta ou
+ofício reais (a 9 pede 151, 6868 e 468, feitos por receita, nenhum cai de monstro).
+
+## T214 (os substitutos da missão 25 conferidos contra a referência)
+
+Cada um dos cinco substitutos do teste da 25 foi procurado de novo na referência (scripts de NPC e de mapa, tabelas do
+banco e código do servidor). Resultado: o motor não deixa nada de fora; **a referência não tem comportamento a portar** para
+quatro deles, e o quinto já é real. Nenhum código de servidor mudou e nenhum teste novo entrou.
+- **Começo da 25.** O NPC 480 só faz a pergunta 2080, que no banco não tem resposta nenhuma (texto de quem não tem tempo). A
+  missão não tem script próprio (só a 43 e a 45 têm, em Astrub), nenhuma ação de resposta `M` a nomeia, a linha da missão não
+  traz NPC nem condição. Nada a começa; o conversor já escreve isso.
+- **Luta contra o 472.** Nenhum grupo de mapa, de script ou de masmorra traz o monstro; o script do NPC 480 não força luta
+  (o `472` que aparece nos scripts de 7581 é o NPC Saketsu, não o monstro). Sem gatilho real.
+- **Objetivo 155.** É um objetivo genérico (sem NPC, sem item, sem monstro). Nenhum script nem código do servidor o cumpre; a
+  resposta 176 da pergunta 2083 não tem ação. A resposta 176 como cumprimento segue como escolha do porte (§26).
+- **Item 88.** Só receita (`303*4;420*1`, ofício 13, bancada 7013). O 303 se colhe (ofício 2), mas o 420 só cai de seis grupos
+  de monstros longe de Astrub a 0,1 a 0,2 % e de nenhum outro lugar (sem colheita, loja nem recompensa), além de exigir
+  aprender dois ofícios. Não cabe num teste de socket; segue na bolsa.
+- **Item 6853.** Já é real desde a T167: vem da etapa 102 da missão 39, que o teste joga de ponta a ponta. O que continua
+  escrito no teste é só o começo da 39 pelo NPC 484 (sem fonte real, como o da 25).
+Resta, portanto, o mesmo da T213: começo da 25, luta do 472, objetivo 155 e item 88 como substitutos, todos por falta de
+comportamento na referência (ou, no 88, custo de prospecção), não por falta de motor. O teste da 25 (rede, cópia do estado de
+nível 30 e o de nível 80) segue passando.
+
