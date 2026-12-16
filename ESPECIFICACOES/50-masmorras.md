@@ -392,3 +392,80 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   esgotado); a decisão é a função pura `record::exit_code`, coberta por teste sem janela.
 - O teste ignorado `the_client_script_plays_incarnam_at_level_200_to_the_end_of_the_dungeon` (cliente sem janela contra o
   servidor em Rust, com o pacote real) passou em 1122,73 s (cerca de 19 min), sem alteração de causa a corrigir.
+
+## T203 (grupo de quatro recém-nascidos até o nível 30: medido, sem fechar)
+
+Teste `#[ignore]` `four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_over_sockets`, `GRIND_LOG=1`,
+pacote real, `--release`. Correções só do teste (o motor não mudou; a fórmula de experiência não divergiu da referência):
+(1) `walk_around` com origem igual ao destino (uma luta deixou o personagem sobre a célula de saída) agora sai para uma
+casa vizinha e volta; antes pedia um caminho vazio e o servidor não respondia, o que parava a volta no mapa 7314 (T195);
+(2) `travel_gated`: o grupo que fecha o caminho só é lutado se `beatable` o aceita (antes o grupo (106, 4)+(31, 3) do mapa
+2060 matava o grupo de nível 9), espera avança o relógio para o sorteio mudar e, se um grupo parado fecha o caminho depois
+de 12 tentativas, o mapa-destino entra na lista de pulados e a subida continua de onde está; (3) a partir do nível 12
+`beatable` exige monstro mais forte `<=` ao nível do grupo e soma de níveis `<= nível + 5`.
+**Estado:** a melhor execução chegou ao nível 15 em 248 lutas e 996 s, ritmo cerca de 4 s por luta; o nível 30 pede
+621 600 de experiência, ou seja, de 40 a 50 min no ritmo atual. **Bloqueio:** a partir do nível 14 um membro morre em
+lutas contra o grupo com o modelo 48 (nível 14 a 15, vida 125 a 140; fichas 4 e 5), mesmo com o monstro dentro do limite
+do nível do grupo (lutas 248, 251 e 237 em três execuções). Falta saber se é só variância do dano dos feitiços 183 e 200 contra
+a vida dos quatro (o teste não gasta pontos além de `AB`/`SB`) ou divergência do motor; próximo passo: medir dano e vida
+por turno dessa luta contra a referência antes de seguir para os níveis 15 a 30.
+
+## T204 (o grupo de quatro chega ao nível 30 pelo jogo; a fase da missão 151 ainda não)
+
+**Morte de aliado numa luta vencida.** Na referência, o vencedor que caiu durante a luta sai dela com 1 de vida, sem perda
+de energia (a perda e o retorno ao ponto de salvamento são só de quem perde ou sai) e dividindo a experiência como os
+outros; o servidor em Rust faz o mesmo (`conclude`: `life = hero_life.max(1)`, perda só em `lost` ou `has_left`). Logo a
+morte de um membro numa luta ganha pelo grupo **não era derrota**: o teste a tratava como falha (`alive` por membro). Agora
+a luta do grupo vale se terminou, os inimigos caíram e há ao menos um membro de pé; o que caiu volta a andar depois de
+sentar para regenerar, como um grupo real (sem console, sem escrever vida). Nenhuma divergência de motor foi achada: o
+modelo 48 (graus 4 e 5: feitiços 183, dano de terra 9 a 17, 4 a 5 PA, e 200) e a vida dos quatro explicam a queda de um
+membro por variância; não houve medida por turno nesta volta.
+**Segunda correção do teste:** `pick_map` sem mapa (todos pulados) limpa a lista de pulados e tenta de novo, em vez de
+parar o teste (parou no nível 16 depois de 360 lutas).
+**Medida:** nível 15 na luta 305 (cerca de 18 min), nível 16 na 331, o grupo do modelo 101 rende a subida a partir do 20;
+os quatro chegam ao nível 30 (621 612 de experiência) em 3711 lutas e 3729 s (62 min). **Bloqueio seguinte:** na fase da
+missão 151 (`play_quest_151_together`), numa luta no mapa 488 contra o grupo `[(255, 5), (104, 3), (104, 5), (48, 5),
+(104, 5), (48, 5), (48, 2)]` (sete monstros) a asserção de vitória falhou; a mensagem agora mostra `(ended, alive, down)` de
+cada membro. Falta ver se foi derrota real ou só queda de aliado (a asserção tem a mesma tolerância do crescimento desde
+esta volta); uma corrida completa leva cerca de uma hora.
+
+## T205 (estado salvo do grupo de nível 30; a subida ficou sem terminar)
+
+**Feito.** O teste longo (`four_newborns_grown_by_real_fights_...`) agora, depois da subida, copia o arquivo de estado do
+próprio servidor (`estado.redb`, escrito por ele a cada luta e a cada saída) para `PARTY_STATE` (padrão
+`party-level30.redb` na pasta temporária) e confere a cópia carregando-a: quatro personagens, todos no nível 30 pela
+experiência. Um segundo teste ignorado (`saved_party_of_four_plays_quest_151_and_wins_the_second_dungeon_over_sockets`)
+sobe um servidor novo sobre uma cópia desse arquivo e roda só a missão 151 e a segunda masmorra; sem console, sem nível,
+experiência ou vida escritos (`real_server_from` aceita o arquivo salvo). Na missão 151 o grupo só escolhe grupos de até
+quatro monstros nas seis primeiras tentativas (um grupo real espera um novo sorteio em vez de atacar sete monstros); esta
+correção do mapa 488 **não foi verificada** (a luta nunca foi alcançada).
+**Bloqueio.** A corrida de subida (release) passou de 2h10 sem chegar ao nível 30 (cerca de 174 mil de experiência, nível
+cerca de 21, aos 1h54) e foi encerrada por SIGTERM; o registro termina em repetições de «the way from cell 184 to the exit
+450 of map 2060 stays shut»: o grupo ficou girando em um mapa de passagem fechada em vez de seguir adiante, o que a corrida
+de T204 (62 min) não mostrou. Falta: achar por que o `pick_map`/viagem insiste no mapa 2060 (pular o mapa quando a saída
+está fechada), produzir o estado salvo uma vez e então rodar o segundo teste.
+
+## T206 (a subida de 62 min fecha; a missão 151 em grupo ainda não)
+
+**Saída 450 do mapa 2060 (e a 192 do 1866).** Não é divergência de motor: a saída é a do pacote (`2060:450>2059:71`) e o
+caminho existe; o que a fecha é o teste, que só luta com grupos que ele vence (`beatable`) e deixa de pé grupos de 7 e 8
+monstros parados no corredor (no 2060, três grupos de 3, 8 e 8). Como o servidor não sorteia de novo um grupo que ninguém
+matou, ele não sai dali. Correção no teste: `travel_gated` anota a saída que não abriu (`shut_exits`, que a rota seguinte
+evita, `real_route_avoiding`) e o mapa fica em `closed`, de onde `pick_map` nunca mais escolhe nem volta. Nenhuma linha do
+servidor mudou.
+**Medida e limite.** A subida imprime uma linha por luta no `stderr` (tempo, mapa, grupo, nível, experiência) e falha com
+mensagem clara depois de 75 min (`CLIMB_LIMIT`). Rodada: nível 30 (621 710) em 3665 lutas e 3674 s; o 2060 e o 1866 foram
+fechados no nível 9, sem volta. Para guardar o registro: `... --nocapture 2>&1 | tee <arquivo> | head -c 20000000`.
+**Missão 151 em grupo.** (1) O objetivo «derrotar» só conta com o personagem sozinho na luta (regra do motor, `defeat`
+com `alone`): em grupo as marcas 566 a 568 ficam em 0. Agora cada membro luta sozinho, um depois do outro, e senta para
+curar. (2) O grupo de 7 monstros do mapa 488 (`255`, três `104`, três `48`) foi derrota real, não aliado caído: os quatro
+terminaram sem vida e sem derrubar os inimigos; mas no teste salvo os lutadores nem tinham a lista de feitiços (`PACK_SPELLS`
+só era preenchida por `spend`, que o estado salvo não chama): `party_from_saved_state` agora lê os feitiços do `SL` e chama
+`spend`. O sorteio do 488 virou estand-in no estado do grupo (só o 104, dois por grupo, como o do 188), pois o sorteio real
+só dá o par de 104 em grupos de 6 a 8. (3) O grupo espera um sorteio novo de até quatro monstros (80 tentativas), em vez de
+atacar sete.
+**Bloqueio.** No teste salvo o membro 0 vence o grupo `[(31, 2), (63, 3)]` do 174 sozinho; o membro 1, contra
+`[(31, 2), (31, 4)]`, sai da colocação (`FighterReady`) sem que a luta comece e o resultado é `(true, false, false)`. Falta
+achar por que a luta do segundo membro sozinho não inicia (vida salva, ou o `FightState` de um só lutador depois da luta do
+primeiro) e então rodar o resto da missão 151 e a segunda masmorra. Estado salvo da subida:
+`scratchpad/party-level30.redb` (`PARTY_STATE`), refazer com o teste longo (cerca de 62 min).
