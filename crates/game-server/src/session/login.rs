@@ -104,6 +104,13 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
     let mut counted: Vec<u32> = Vec::new();
     for item in &worn {
         bonus += Bonus::of_effects(&item.effects);
+        // the weapon worn: the strike reads the sheet of its model and the damage lines of the object
+        if item.position == Some(slot::WEAPON) {
+            let weapon = items
+                .get(item.model)
+                .and_then(|m| m.weapon.map(|sheet| crate::fight::Weapon::of_item(m.kind, &sheet, &item.effects)));
+            bonus += Bonus { weapon, ..Bonus::default() };
+        }
         let set = items.get(item.model).map_or(0, |m| m.set);
         if set != 0 && !counted.contains(&set) {
             counted.push(set);
@@ -111,6 +118,15 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
             if let Some(found) = items.sets().get(set) {
                 bonus += Bonus::of_pairs(found.bonus(pieces));
             }
+        }
+    }
+    // the class pieces worn on the rings, belt, boots, hat and cape change the character's spells; a spell takes the first
+    // change it is given, the pieces read by position. The game reads the text of the model (the object's own text has the
+    // value rolled away), spec 50 T227
+    for position in slot::RING_LEFT..=slot::CAPE {
+        for item in worn.iter().filter(|i| i.position == Some(position)) {
+            let mods = items.get(item.model).map_or_else(Vec::new, |m| Bonus::class_mods_of(&m.effects));
+            bonus += Bonus { class_mods: mods, ..Bonus::default() };
         }
     }
     // the mount the character rides adds its characteristics (spec 52 §2.5)

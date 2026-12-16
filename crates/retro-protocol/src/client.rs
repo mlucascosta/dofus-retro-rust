@@ -104,6 +104,8 @@ pub enum ClientMessage {
         spell: u32,
         cell: CellId,
     },
+    /// `GA303<cell>`: strikes a cell with the weapon (the bare fist without one).
+    UseWeapon(CellId),
     /// `GA903;<id>`: asks to join the fight of the character with this id (placement phase only).
     JoinFight(i64),
     /// `GA909<actor>`: attacks the collector with this actor number on the map.
@@ -553,6 +555,8 @@ impl ClientMessage {
         } else if let Some(r) = t.strip_prefix("GA300") {
             let (f, c) = r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "GA300 without cell"))?;
             M::CastSpell { spell: num(t, f, "spell")?, cell: num(t, c, "cell")? }
+        } else if let Some(r) = t.strip_prefix("GA303") {
+            M::UseWeapon(num(t, r, "cell")?)
         } else if let Some(r) = t.strip_prefix("GA903;") {
             M::JoinFight(num(t, r, "fighter")?)
         } else if let Some(r) = t.strip_prefix("GA909") {
@@ -668,6 +672,7 @@ impl ClientMessage {
             M::DestroyItem { id, quantity } => format!("Od{id}|{quantity}"),
             M::UseItem(id) => format!("OU{id}"),
             M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
+            M::UseWeapon(cell) => format!("GA303{cell}"),
             M::JoinFight(target) => format!("GA903;{target}"),
             M::AttackCollector(id) => format!("GA909{id}"),
             M::Ping => "ping".to_owned(),

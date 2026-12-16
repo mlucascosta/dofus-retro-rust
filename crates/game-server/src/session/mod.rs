@@ -441,6 +441,7 @@ impl Session {
             ClientMessage::Ready(ready) => self.ready(ready, world),
             ClientMessage::UseEmote(1) => self.sit(world),
             ClientMessage::CastSpell { spell, cell } => self.cast(spell, cell, world),
+            ClientMessage::UseWeapon(cell) => self.strike(cell, world),
             ClientMessage::PassTurn => self.pass_turn(world),
             ClientMessage::Release => self.release(world),
             ClientMessage::JoinFight(target) => self.join_fight(target, world),

@@ -1089,7 +1089,7 @@ custo (ou se a classe e o atributo não tiverem linha, ou em luta), e senão gas
 responde a ficha (`As`) com a parte base do atributo. O valor base é guardado no registro do personagem no banco (versão
 6 do registro: seis números na ordem dos grupos da ficha `As`, com a vitalidade comprada na casa 1; um registro antigo carrega com
 zeros); a linha de texto do personagem não o guarda. A vitalidade segue a regra de sempre (um ponto por um, fora a classe 11)
-e não lê o arquivo. No começo da luta, o valor base de força, sabedoria, sorte, agilidade e inteligência soma-se ao que os
+e não lê o arquivo. Os pontos de característica e de magia **ainda não gastos** são guardados no registro (versão 7: dois números a mais, `capital` e `spell_points`; um registro mais antigo carrega com zeros), de modo que sair do jogo com pontos sobrando não os perde (T229). No começo da luta, o valor base de força, sabedoria, sorte, agilidade e inteligência soma-se ao que os
 objetos vestidos dão (`FightStats` do herói), então a inteligência comprada aumenta o dano de fogo pela fórmula de sempre.
 
 ## 10. Receitas de ofício (volta craft)

@@ -245,8 +245,8 @@ impl Characters {
                 life: row.life.filter(|life| *life >= 0),
                 xp: row.xp,
                 kamas: row.kamas,
-                capital: 0,
-                spell_points: 0,
+                capital: row.capital,
+                spell_points: row.spell_points,
                 vitality: row.traits[1],
                 base_traits: std::array::from_fn(|i| if i == 1 { 0 } else { row.traits[i] }),
                 spell_levels: row.spells.clone(),
@@ -507,6 +507,8 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         quests: Vec::new(),
         spells: c.spell_levels.clone(),
         traits: std::array::from_fn(|i| if i == 1 { c.vitality } else { c.base_traits[i] }),
+        capital: c.capital,
+        spell_points: c.spell_points,
     }
 }
 
@@ -600,6 +602,21 @@ mod tests {
         assert_eq!((bow.vitality, bow.base_traits), (12, [3, 0, 5, 0, 7, 30]));
         let breeze = again.get(CharacterId(2)).unwrap();
         assert_eq!((breeze.vitality, breeze.base_traits), (0, [0; 6]), "an old row loads with zeros");
+    }
+
+    #[test]
+    fn unspent_characteristic_and_spell_points_survive_a_save() {
+        let (mut characters, _store) = stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n");
+        {
+            let bow = characters.get_mut(CharacterId(1)).unwrap();
+            bow.capital = 195;
+            bow.spell_points = 39;
+        }
+        let again = save_and_reload(&characters, &Places::default(), &JobBook::default());
+        let bow = again.get(CharacterId(1)).unwrap();
+        assert_eq!((bow.capital, bow.spell_points), (195, 39));
+        let breeze = again.get(CharacterId(2)).unwrap();
+        assert_eq!((breeze.capital, breeze.spell_points), (0, 0));
     }
 
     #[test]

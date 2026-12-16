@@ -119,6 +119,8 @@ fn the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn() {
         mp: 5,
         prospecting: 100,
         stats: FightStats::default(),
+        class_mods: Vec::new(),
+        weapon: None,
         line: HeroLine::default(),
     };
     let fight = Fight::new(&grid(), 1, 200, 150, worn, &members(), &cells()).unwrap();

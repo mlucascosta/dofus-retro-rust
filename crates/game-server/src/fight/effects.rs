@@ -99,13 +99,15 @@ impl Fight {
     /// Whether a cast of a character is critical (spec 43): the spell's critical rate less the caster's critical bonus
     /// (effect 115), then the agility's divisor ([`formulas::critical_rate`]), then one draw of 1 to that rate.
     /// Monsters do not come here (their rate is the spell's, spec 43, volta 3).
-    pub(super) fn critical_hit(&self, caster: i64, outcome: &spells::Outcome, seed: u64) -> bool {
+    pub(super) fn critical_hit(&self, caster: i64, spell: u32, outcome: &spells::Outcome, seed: u64) -> bool {
         if outcome.critical_rate == 0 {
             return false;
         }
         let stats = self.total_stats(caster);
         let rate = formulas::critical_rate(
-            i64::from(outcome.critical_rate) - stats.effect(crate::items::effect::CRITICAL),
+            i64::from(outcome.critical_rate)
+                - stats.effect(crate::items::effect::CRITICAL)
+                - self.class_mod(caster, spell, super::class_mods::CLASS_CRITICAL),
             stats.effect(crate::items::effect::AGILITY),
         );
         one_in(seed ^ CRITICAL_SALT, rate)
@@ -150,7 +152,8 @@ impl Fight {
         } else {
             let Some(start) = known.iter().find(|k| k.spell == spell) else { return refused() };
             let Some(l) = table.level(spell, start.level) else { return refused() };
-            (start.level, l.ap, l.clone())
+            let modified = self.modified_level(me, spell, l);
+            (start.level, modified.ap, modified)
         };
         // a trap spell on a cell that already has a trap is refused with a message (spec 43 R14)
         if self.trap_on_cell_refuses(&spell_level, cell) {
@@ -213,7 +216,7 @@ impl Fight {
             return out;
         }
         self.record_launch(me, spell, target, spell_level.cooldown);
-        let critical = self.critical_hit(me, &spell_level.outcome, seed);
+        let critical = self.critical_hit(me, spell, &spell_level.outcome, seed);
         // a critical applies the critical effects, with their targets and their part of the area
         let critical_level;
         let shown = if critical {
@@ -573,8 +576,9 @@ impl Fight {
             (if from.summoner.is_some() { 1 } else { from.team }, to.team == 0 && to.summoner.is_none());
         let (from_stats, to_stats) = (self.total_stats(caster), self.total_stats(target));
         let armour = self.armour_of(target, element, &to_stats);
-        let v = formulas::damage_with_armour(
+        let v = formulas::damage_scaled(
             roll,
+            self.strike_scale,
             element,
             &from_stats,
             from_team == 0,

@@ -131,3 +131,23 @@ fn fight_actions() {
         assert_eq!(FightAction::read(kind, &fields), Some(a));
     }
 }
+
+#[test]
+fn weapon_strike_actions() {
+    let read = |t: &str| {
+        let S::GameAction { kind, fields, .. } = S::read(t).unwrap() else { panic!("{t}") };
+        FightAction::read(kind, &fields)
+    };
+    assert_eq!(read("GA;303;5;229"), Some(FightAction::WeaponStrike { caster: 5, cell: CellId(229) }));
+    assert_eq!(read("GA;301;5;0"), Some(FightAction::WeaponCritical { caster: 5 }));
+    assert_eq!(read("GA;305;5;"), Some(FightAction::WeaponFumble { caster: 5 }));
+    assert!(matches!(read("GA;301;5;3,229,0,2,"), Some(FightAction::SpellCast { critical: true, .. })));
+    for a in [
+        FightAction::WeaponStrike { caster: 5, cell: CellId(229) },
+        FightAction::WeaponCritical { caster: 5 },
+        FightAction::WeaponFumble { caster: 5 },
+    ] {
+        let (kind, fields) = a.write();
+        assert_eq!(FightAction::read(kind, &fields), Some(a));
+    }
+}

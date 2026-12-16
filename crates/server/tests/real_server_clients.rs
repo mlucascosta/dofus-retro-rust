@@ -175,6 +175,8 @@ fn console_character(name: &str) -> store::CharacterRow {
         quests: Vec::new(),
         spells: Vec::new(),
         traits: [0; 6],
+        capital: 0,
+        spell_points: 0,
     }
 }
 

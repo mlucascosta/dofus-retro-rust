@@ -48,6 +48,8 @@ pub(super) fn hero() -> Hero {
         mp: 3,
         prospecting: 100,
         stats: FightStats::default(),
+        class_mods: Vec::new(),
+        weapon: None,
         line: HeroLine::default(),
     }
 }

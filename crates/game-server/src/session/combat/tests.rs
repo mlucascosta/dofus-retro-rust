@@ -686,6 +686,8 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
             mp: 3,
             prospecting: 100,
             stats: crate::formulas::FightStats::default(),
+            class_mods: Vec::new(),
+            weapon: None,
             line: fighter_line(&c, &none, 5, 70),
         },
         "level 5: 50 plus 5 per level above 1"
@@ -703,6 +705,8 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
             mp: 3,
             prospecting: 100,
             stats: crate::formulas::FightStats::default(),
+            class_mods: Vec::new(),
+            weapon: None,
             line: fighter_line(&c, &none, 100, 545),
         },
         "level 100: one more AP"
@@ -784,6 +788,63 @@ fn a_random_group_that_comes_back_never_stands_on_the_cell_of_a_character_on_the
             assert_ne!(back[0].cell, i32::from(stand), "round {round}: the group is not under the character");
         }
     }
+}
+
+/// "Bow" wearing a sword (model 8201: 4 AP, range 1 to 1, a neutral line of 20 to 20) in a fight that has started, with
+/// one monster left (10 life) next to it; returns the realm, the session and that cell.
+fn bow_with_a_sword_in_a_started_fight(with_sheet: bool) -> (Realm, Session, i32) {
+    let (mut realm, grid, from, group) = group_realm();
+    realm.items = ItemTable::parse("8201:6:1:1:10:1:64#14#14#0#1d1+19\n").unwrap();
+    if with_sheet {
+        realm.items = realm.items.clone().with_weapons("8201:4:1:1:0:0:0:0\n").unwrap();
+    }
+    let sword = realm.inventories.give("Bow", 8201, 1, "64#14#14#0#1d1+19");
+    assert!(realm.inventories.set_position("Bow", sword, Some(slot::WEAPON)));
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let mut s1 = log_in(&mut realm, 1);
+    realm.handle(&mut s1, "GI");
+    realm.handle(&mut s1, &format!("GA001{}", walk_to(&grid, from, group)));
+    realm.handle(&mut s1, "GKK1");
+    realm.handle(&mut s1, "GR1");
+    let me = realm.fights.get(s1.fight.expect("the fight goes on")).expect("the fight").heroes[0];
+    let mine = realm.fights.get(s1.fight.unwrap()).unwrap().cell_of(me);
+    let monster_cell = grid.neighbor(mine, 1, true);
+    let fight = realm.fights.get_mut(s1.fight.unwrap()).unwrap();
+    for f in fight.fighters.iter_mut().filter(|f| f.team == 1) {
+        f.life = 0;
+    }
+    let target = fight.fighters.iter_mut().find(|f| f.team == 1).expect("a monster");
+    target.cell = monster_cell;
+    target.life = 10;
+    (realm, s1, monster_cell)
+}
+
+#[test]
+fn the_weapon_worn_strikes_with_ga303_and_the_fight_ends_when_the_last_foe_falls() {
+    let (mut realm, mut s1, cell) = bow_with_a_sword_in_a_started_fight(true);
+    let struck = realm.handle(&mut s1, &format!("GA303{cell}")).messages;
+    assert!(
+        struck
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameAction { kind: 303, fields, .. } if fields[1] == cell.to_string())),
+        "{struck:?}"
+    );
+    assert!(struck.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{struck:?}");
+    assert!(s1.fight.is_none(), "the fight is over");
+}
+
+#[test]
+fn a_model_without_a_weapon_sheet_strikes_with_the_fist_spell() {
+    let (mut realm, mut s1, cell) = bow_with_a_sword_in_a_started_fight(false);
+    let struck = realm.handle(&mut s1, &format!("GA303{cell}")).messages;
+    assert!(!struck.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 303, .. })), "{struck:?}");
+    assert!(
+        struck
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameAction { kind: 300, fields, .. } if fields[1].starts_with("0,"))),
+        "the fist is the spell 0: {struck:?}"
+    );
 }
 
 /// Bow loses a group fight wearing a sword (type 6) whose effects are `worn`, and keeping `bag` in the bag.
@@ -990,4 +1051,109 @@ fn a_walk_fights_the_first_group_of_the_map_that_reaches_its_end_cell() {
     let reaching = [(100, 2), (101, 2), (300, 0)];
     assert_eq!(picked_group(&reaching, 102, line), Some(0));
     assert_eq!(picked_group(&reaching, 200, line), None, "no group within reach");
+}
+
+/// Level 5 "Bow" of the realm with three invented worn objects: a hat (life and vitality), a ring (strength and damage)
+/// and a belt (flat and percent neutral resistance); `worn` false leaves them in the bag.
+fn bow_wearing(worn: bool) -> (Hero, Bonus) {
+    let (mut realm, _grid, _from) = walking();
+    realm.items = ItemTable::parse("8101:16:1:1:10:6:\n8102:9:1:1:10:2:\n8103:10:1:1:10:3:\n").unwrap();
+    for (model, effects, place) in [
+        (8101, "6e#64#0#0,7d#32#0#0", slot::HAT),
+        (8102, "76#32#0#0,70#a#0#0", slot::RING_LEFT),
+        (8103, "f1#a#0#0,d6#14#0#0", slot::BELT),
+    ] {
+        let id = realm.inventories.give("Bow", model, 1, effects);
+        if worn {
+            assert!(realm.inventories.set_position("Bow", id, Some(place)));
+        }
+    }
+    let c = realm.characters.named("Bow").unwrap().clone();
+    let bonus = worn_bonus(&c, &realm.inventories, &realm.items);
+    (hero_of(&c, &bonus), bonus)
+}
+
+#[test]
+fn worn_objects_change_the_fighter_life_damage_and_resistances_in_the_fight() {
+    use crate::fight::{placement_cells, Fight, FIRST_MONSTER_ID};
+    use crate::spells::{SpellTable, Starting};
+    use retro_game::grid::{Grid, GridCell};
+    let grid =
+        Grid { width: 15, height: 17, cells: vec![GridCell { active: true, movement: 2, ..Default::default() }; 510] };
+    let sheet = crate::monsters::Sheet {
+        look: Default::default(),
+        level: 3,
+        life: 5000,
+        ap: 3,
+        mp: 0,
+        initiative: 1,
+        resistances: [0; 7],
+        characteristics: None,
+        numbers: None,
+        spells: vec![(7, 1)],
+        reward: Default::default(),
+        drops: Vec::new(),
+        ia: 1,
+    };
+    // spell 141: the character's earth hit of 1d5+4; spell 7: the monster's neutral melee hit of 40 to 40
+    let table = SpellTable::parse("141:1:3:1:1:0:97,5,9,0,0,1d5+4\n7:1:3:1:1:0:100,40,40\n")
+        .unwrap()
+        .with_types("7:0\n141:0\n")
+        .unwrap();
+    let known = [Starting { spell: 141, level: 1, place: 1 }];
+    // (life at most, life of the monster after the hero's hit, life of the hero after the monster's hit)
+    let play = |worn: bool| {
+        let (hero, _) = bow_wearing(worn);
+        let max_life = hero.max_life;
+        let cells = placement_cells(&grid, |_| false);
+        let mut fight = Fight::new(&grid, 1, 200, 150, hero, &[(9001, 1, sheet.clone())], &cells).unwrap();
+        fight.set_ready(1, true);
+        let target = grid.neighbor(200, 3, true);
+        fight.fighters.iter_mut().find(|f| f.id == FIRST_MONSTER_ID).unwrap().cell = target;
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 3;
+        fight.cast(1, &grid, 141, target, &table, &known);
+        let foe = fight.fighters.iter().find(|f| f.id == FIRST_MONSTER_ID).unwrap().life;
+        let before = fight.fighters.iter().find(|f| f.id == 1).unwrap().life;
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().mp = 0;
+        fight.pass(1, &grid, &table);
+        let after = fight.fighters.iter().find(|f| f.id == 1).unwrap().life;
+        (max_life, 5000 - foe, before - after)
+    };
+    let ((plain_life, plain_dealt, plain_taken), (worn_life, worn_dealt, worn_taken)) = (play(false), play(true));
+    assert_eq!(worn_life, plain_life + 150, "the hat's life 100 and vitality 50 join the life at most");
+    assert!(worn_dealt > plain_dealt, "strength 50 and damage 10: {worn_dealt} against {plain_dealt}");
+    assert!(worn_taken > 0 && worn_taken < plain_taken, "resistances 10 and 20%: {worn_taken} against {plain_taken}");
+}
+
+#[test]
+fn class_pieces_worn_on_the_armour_positions_give_the_spell_changes_and_a_spell_keeps_the_first_one() {
+    use crate::fight::ClassMod;
+    let (mut realm, _grid, _from) = walking();
+    // the models carry the values (`id#spell#_#value`, hexadecimal): the hat has 287 for spell 145 by 25 and 285 for spell
+    // 154 by 1; the ring another change for spell 145 and one for spell 141; the weapon one that the game never reads
+    realm.items = ItemTable::parse(
+        "8201:16:40:1:10:6:11f#91#0#19#0d0+145,11d#9a#0#1#0d0+154\n\
+         8202:9:1:1:10:2,4:119#91#0#1#0d0+145,119#8d#0#2#0d0+141\n\
+         8203:6:1:1:10:1:119#8c#0#3#0d0+140\n",
+    )
+    .unwrap();
+    // the objects' own texts have the value rolled away, as the shop gives them
+    let hat = realm.inventories.give("Bow", 8201, 1, "11f#91#0#0#0d0+145,11d#9a#0#0#0d0+154");
+    let ring = realm.inventories.give("Bow", 8202, 1, "119#91#0#0#0d0+145,119#8d#0#0#0d0+141");
+    let weapon = realm.inventories.give("Bow", 8203, 1, "119#8c#0#0#0d0+140");
+    for (id, place) in [(hat, slot::HAT), (ring, slot::RING_LEFT), (weapon, slot::WEAPON)] {
+        assert!(realm.inventories.set_position("Bow", id, Some(place)));
+    }
+    let c = realm.characters.named("Bow").unwrap().clone();
+    let mods = worn_bonus(&c, &realm.inventories, &realm.items).class_mods;
+    // the rings come before the hat, so the ring's change for spell 145 is the one kept
+    assert_eq!(
+        mods,
+        vec![
+            ClassMod { spell: 145, effect: 281, value: 1 },
+            ClassMod { spell: 141, effect: 281, value: 2 },
+            ClassMod { spell: 154, effect: 285, value: 1 },
+        ]
+    );
+    assert_eq!(hero_of(&c, &worn_bonus(&c, &realm.inventories, &realm.items)).class_mods, mods);
 }

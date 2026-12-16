@@ -423,6 +423,50 @@ impl PackSpell {
     }
 }
 
+/// The number the fight player gives the weapon it wears, among its spells: a strike (`GA303`) and not a cast.
+const WEAPON_SPELL: u32 = 999_999;
+
+/// The weapon worn as a spell of the fight player (spec 50, T228): the AP and the range of its sheet in `armas.txt` and the
+/// damage lines of the object, the class factor of breed 8 (sword 100 %, hammer 95 %, the rest 90 %) on their average.
+fn weapon_as_spell(pack: &Path, model: u32, kind: u32, effects: &str) -> Option<PackSpell> {
+    let sheets = std::fs::read_to_string(pack.join("servidor/armas.txt")).ok()?;
+    let sheet: Vec<i64> = sheets
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{model}:")))?
+        .split(':')
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    let factor = match kind {
+        6 => 1.0,
+        7 => 0.95,
+        _ => 0.9,
+    };
+    let elements: Vec<(i64, f64)> = effects
+        .split(',')
+        .filter_map(|entry| {
+            let f: Vec<&str> = entry.split('#').collect();
+            let hex = |i: usize| f.get(i).and_then(|x| i64::from_str_radix(x, 16).ok());
+            let id = hex(0)?;
+            // the damage lines (96 to 100), as the dice give them
+            if !(96..=100).contains(&id) {
+                return None;
+            }
+            Some((id, (hex(1)? + hex(2)?) as f64 / 2.0 * factor))
+        })
+        .collect();
+    let average = elements.iter().map(|e| e.1).sum();
+    Some(PackSpell {
+        id: WEAPON_SPELL,
+        ap: sheet[0],
+        min: sheet[1] as i32,
+        max: sheet[2] as i32,
+        sight: false,
+        average,
+        elements,
+        limits: (0, 0, 0),
+    })
+}
+
 /// What a test observes of the fight a helper plays, at the moments the client would draw it.
 enum Stage {
     /// The places are known and I have not placed yet.
@@ -440,6 +484,8 @@ thread_local! {
     /// The `Im` notices `play_fight` read while the fight ran (the fight loop consumes them).
     /// The class spells the fight player picks from (read from the pack); empty: the player casts spell 143 next to the foe.
     static PACK_SPELLS: std::cell::RefCell<Vec<PackSpell>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The self buff the fight player casts first and again when it ends: spell, AP and the turns it lasts (spec 50, T229).
+    static BUFF_SPELL: std::cell::Cell<Option<(u32, i64, u32)>> = const { std::cell::Cell::new(None) };
     /// The characteristics of the character the fight player plays (strength, vitality, wisdom, chance, agility,
     /// intelligence) as its last sheet showed them: `grow_character` sets them; zeros weigh the spells by their base damage.
     static TRAITS: std::cell::Cell<[i64; 6]> = const { std::cell::Cell::new([0; 6]) };
@@ -669,6 +715,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
     let mut refused: Vec<(u32, i32)> = Vec::new();
     let mut last_cast: BTreeMap<u32, u32> = BTreeMap::new();
     let mut turn_no: u32 = 0;
+    let mut last_buff: Option<u32> = None;
     while std::time::Instant::now() < deadline {
         match drain(game, fs, &my_turn) {
             None => {
@@ -681,6 +728,23 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         casts.clear();
         refused.clear();
         turn_no += 1;
+        // the buff goes on the caster first, when the fight starts and each time it has run out
+        if let Some((buff, cost, turns)) = BUFF_SPELL.get() {
+            let me = fs.my_fighter().cloned().expect("me");
+            if me.ap >= cost && last_buff.is_none_or(|t| turn_no >= t + turns) {
+                cast_seen.set(false);
+                game.send(&[C::CastSpell { spell: buff, cell: CellId(me.cell as u16) }]).unwrap();
+                if drain(game, fs, &cast_done).is_none() {
+                    return true;
+                }
+                if std::env::var_os("FIGHT_LOG").is_some() {
+                    eprintln!("buff {buff} cast on turn {turn_no}: done {}", cast_seen.get());
+                }
+                if cast_seen.get() {
+                    last_buff = Some(turn_no);
+                }
+            }
+        }
         for _ in 0..8 {
             let me = fs.my_fighter().cloned().expect("me");
             let others = fs.occupied(fs.me);
@@ -728,7 +792,9 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             let mut casting = false;
             let mut cast_on = None;
             let sent = if let Some((spell, foe, _)) = best_from(me.cell, me.ap) {
-                game.send(&[C::CastSpell { spell, cell: CellId(foe.cell as u16) }]).unwrap();
+                let at = CellId(foe.cell as u16);
+                game.send(&[if spell == WEAPON_SPELL { C::UseWeapon(at) } else { C::CastSpell { spell, cell: at } }])
+                    .unwrap();
                 casting = true;
                 cast_on = Some((spell, foe.cell));
                 cast_seen.set(false);
@@ -1370,6 +1436,7 @@ fn fight_group_together(
     }
     let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
     let traits = TRAITS.get();
+    let buff = BUFF_SPELL.get();
     type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>, Vec<(u32, u32)>);
     let played: Vec<Played> = std::thread::scope(|scope| {
         let handles: Vec<_> = group
@@ -1381,6 +1448,7 @@ fn fight_group_together(
                 scope.spawn(move || {
                     PACK_SPELLS.with(|slot| *slot.borrow_mut() = spells);
                     TRAITS.set(traits);
+                    BUFF_SPELL.set(buff);
                     LAST_SHEET.with(|slot| *slot.borrow_mut() = None);
                     let ended = play_fight_for(game, fs, grid, limit);
                     let end =
@@ -5058,6 +5126,8 @@ fn real_character(
         quests: Vec::new(),
         spells: if level > 1 { vec![(141, 5)] } else { Vec::new() },
         traits: [if level > 1 { 40 } else { 0 }, 0, 0, 0, 0, 0],
+        capital: 0,
+        spell_points: 0,
     }
 }
 
@@ -6240,7 +6310,7 @@ fn grow_character(game: &mut Connection, level: u32) {
     }
     // the fight player casts the damage spells of the element it built, at the grades they got
     let traits: Vec<i64> = sheet.traits().iter().map(|t| t.value()).collect();
-    TRAITS.set(<[i64; 6]>::try_from(traits).expect("six characteristics"));
+    TRAITS.set(<[i64; 6]>::try_from(traits.clone()).expect("six characteristics"));
     let limited = |sp: u32, gr: u8| {
         line(sp, gr).map(|l| {
             let level = table.level(sp, gr).expect("the spell level");
@@ -6531,6 +6601,8 @@ fn fights_use_the_placement_cells_of_the_real_map() {
         mp: 3,
         prospecting: 100,
         stats: Default::default(),
+        class_mods: Vec::new(),
+        weapon: None,
         line: Default::default(),
     };
     let fight = game_server::fight::Fight::new_on(&grid, 1, 268, 267, hero, &members, &[], Some(places)).unwrap();
@@ -9186,8 +9258,8 @@ fn clear_second_dungeon(mut door: SecondDungeonDoor) {
 }
 
 /// The candidates (level, experience) of the random groups of each map, how many groups it holds and the most monsters
-/// one group has.
-type GrindMaps = BTreeMap<u32, (Vec<(f64, f64)>, u32, u32)>;
+/// one group has (the smallest and the largest: each group's size is drawn between them).
+type GrindMaps = BTreeMap<u32, (Vec<(f64, f64)>, u32, (u32, u32))>;
 
 /// A party of characters growing by real fights alone: the numbers it reads from the pack and what it does with them.
 /// The party fights the random groups of the real maps, as a player does: it goes to the map whose groups are about its
@@ -9202,6 +9274,10 @@ struct PartyGrind {
     all_spells: String,
     /// Level of each (monster, grade) from the pack sheets.
     monster_level: BTreeMap<(u32, u8), u32>,
+    /// The sheet of each (monster, grade): life, AP, the spells it holds and the highest of its characteristics.
+    monster_sheet: BTreeMap<(u32, u8), MonsterSheet>,
+    /// What each member of the party holds now (set by `spend`): the risk estimate of a group reads it (spec 50, T227).
+    power: Vec<Option<MemberPower>>,
     /// The maps one exit leads to, from each map.
     neighbours: BTreeMap<u32, Vec<u32>>,
     /// Experience of each (monster, grade) from the pack rewards.
@@ -9212,6 +9288,8 @@ struct PartyGrind {
     /// The characteristic of the element the party builds, and the three best spells of that element at the final level.
     element: retro_protocol::inventory::BaseStat,
     best: Vec<(u32, f64)>,
+    /// The self buff of damage the class has (spell 144 here): upgraded with the damage spells and cast first in a fight.
+    buff: Option<u32>,
     /// Grade of each spell each character holds (they are built alike).
     grades: Vec<BTreeMap<u32, u8>>,
     fights: u32,
@@ -9224,6 +9302,57 @@ struct PartyGrind {
     modeled: bool,
     /// When the grind began: the climb limit counts from here, over every `grow` call of the stretch.
     born: std::time::Instant,
+}
+
+/// The sheet of one monster grade, from `monstros-fichas.txt`.
+struct MonsterSheet {
+    life: f64,
+    ap: f64,
+    spells: Vec<(u32, u8)>,
+    /// The highest of the characteristics the sheet lists (the first grade holds them; the others take them).
+    stat: f64,
+}
+
+/// What one member of the party can do in a round and take before it falls, from its own sheet.
+#[derive(Clone, Copy)]
+struct MemberPower {
+    life: f64,
+    damage: f64,
+}
+
+/// How much of the average damage a member lands in a real fight (the foe resists, stands out of reach or out of sight,
+/// the spell is refused for its limits): measured on the fights of room 8547 and 8544 of the list-style dungeon (T227).
+const FIGHT_EFFICIENCY: f64 = 0.35;
+/// The share of the foe's damage that falls on the party: the foes fall one by one while the fight runs, and some stand out of
+/// reach at first.
+const FOE_UPTIME: f64 = 0.4;
+/// How many times the life of the party must cover the damage the estimate expects: the margin of the estimate.
+const RISK_MARGIN: f64 = 1.5;
+
+/// The damage one turn gives from a list of `(AP, average damage, casts per turn, turns of wait)` and `ap` points: the best
+/// damage for the AP first, as the fight player casts.
+fn burst(spells: &[(f64, f64, u32, u32)], ap: f64) -> f64 {
+    let mut list = spells.to_vec();
+    list.sort_by(|a, b| (b.1 / b.0.max(1.0)).total_cmp(&(a.1 / a.0.max(1.0))));
+    let mut left = ap;
+    let mut total = 0.0;
+    for (cost, average, per_turn, wait) in list {
+        if cost <= 0.0 || average <= 0.0 {
+            continue;
+        }
+        let mut casts = (left / cost).floor();
+        if per_turn > 0 {
+            casts = casts.min(f64::from(per_turn));
+        }
+        if wait > 0 {
+            casts = casts.min(1.0);
+            total += average * casts / f64::from(wait + 1);
+        } else {
+            total += average * casts;
+        }
+        left -= cost * casts;
+    }
+    total
 }
 
 /// What the party earned on a map in this run: decaying sums of the experience of one member, of the seconds and of the
@@ -9281,10 +9410,46 @@ impl PartyGrind {
                 if candidates.is_empty() {
                     return None;
                 }
-                Some((f[0].parse().ok()?, (candidates, f[1].parse().ok()?, f.get(4)?.parse().ok()?)))
+                Some((
+                    f[0].parse().ok()?,
+                    (candidates, f[1].parse().ok()?, (f.get(2)?.parse().ok()?, f.get(4)?.parse().ok()?)),
+                ))
             })
             .collect();
         let all_spells = pack_file("feiticos.txt");
+        let sheets = pack_file("monstros-fichas.txt");
+        let stat_of_monster: BTreeMap<u32, f64> = sheets
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(':').collect();
+                let stats = f.get(9)?.split(',').filter_map(|x| x.parse::<f64>().ok()).fold(0.0, f64::max);
+                Some((f.first()?.parse().ok()?, stats))
+            })
+            .collect();
+        let monster_sheet: BTreeMap<(u32, u8), MonsterSheet> = sheets
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(':').collect();
+                let id: u32 = f.first()?.parse().ok()?;
+                let spells = f
+                    .get(8)?
+                    .split(',')
+                    .filter_map(|s| {
+                        let (spell, grade) = s.split_once('@')?;
+                        Some((spell.parse().ok()?, grade.parse().ok()?))
+                    })
+                    .collect();
+                Some((
+                    (id, f.get(1)?.parse().ok()?),
+                    MonsterSheet {
+                        life: f.get(3)?.parse().ok()?,
+                        ap: f.get(4)?.parse().ok()?,
+                        spells,
+                        stat: stat_of_monster.get(&id).copied().unwrap_or(0.0),
+                    },
+                ))
+            })
+            .collect();
         let table = game_server::spells::load(Some(
             &Path::new(&std::env::var_os("DOFUS_RETRO_DADOS").unwrap()).join("servidor"),
         ))
@@ -9304,24 +9469,65 @@ impl PartyGrind {
                 _ => BaseStat::Strength,
             })
         };
-        let mut elements: BTreeMap<u8, Vec<(u32, f64)>> = BTreeMap::new();
-        for k in classes.at_level(BREED.0, target) {
+        // The build is planned for the level the strongest rooms ask (never below 40), so every stretch of a climb picks the
+        // same element: the one whose spells hit hardest in one turn of the points it can pay (spec 50, T229).
+        let costs = game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap();
+        let plan = target.max(BUILD_LEVEL);
+        let mut elements: BTreeMap<u8, Vec<(u32, f64, i64)>> = BTreeMap::new();
+        for k in classes.at_level(BREED.0, plan) {
             let line = all_spells.lines().find(|l| l.starts_with(&format!("{}:5:", k.spell))).map(PackSpell::parse);
             if let (Some(stat), Some(l)) = (stat_of(k.spell), line) {
                 if l.average > 0.0 {
-                    elements.entry(stat.number()).or_default().push((k.spell, l.average));
+                    elements.entry(stat.number()).or_default().push((k.spell, l.average, l.ap));
                 }
             }
         }
         for list in elements.values_mut() {
-            list.sort_by(|a, b| b.1.total_cmp(&a.1));
+            list.sort_by(|a, b| (b.1 / b.2 as f64).total_cmp(&(a.1 / a.2 as f64)));
         }
-        let top = |list: &Vec<(u32, f64)>| list.iter().take(3).map(|s| s.1).sum::<f64>();
+        // the base the whole capital reaches on the element (one level pays 5 points; the first level pays none)
+        let reach = |number: u8| {
+            let (mut capital, mut base) = (5 * i64::from(plan - 1), 0u32);
+            while let Some((cost, gain)) =
+                costs.step(u32::from(BREED.0), number, base).filter(|(c, _)| i64::from(*c) <= capital)
+            {
+                capital -= i64::from(cost);
+                base += gain;
+            }
+            base
+        };
+        // the damage of the best way to spend a turn of 6 AP on spells of the list, at that base (unbounded casts)
+        let turn = |list: &Vec<(u32, f64, i64)>, base: u32| {
+            let mut best = [0.0f64; 7];
+            for ap in 1..=6usize {
+                best[ap] = best[ap - 1];
+                for &(_, average, cost) in list {
+                    if cost as usize <= ap {
+                        best[ap] = best[ap].max(best[ap - cost as usize] + average * (100.0 + f64::from(base)) / 100.0);
+                    }
+                }
+            }
+            best[6]
+        };
         let (number, best) = elements
             .iter()
-            .max_by(|a, b| top(a.1).total_cmp(&top(b.1)))
-            .map(|(n, l)| (*n, l.iter().take(3).copied().collect::<Vec<_>>()))
+            .max_by(|a, b| turn(a.1, reach(*a.0)).total_cmp(&turn(b.1, reach(*b.0))))
+            .map(|(n, l)| (*n, l.iter().take(3).map(|s| (s.0, s.1)).collect::<Vec<_>>()))
             .expect("a damage spell");
+        eprintln!("the party builds the element {number}: spells {best:?}, base reached {}", reach(number));
+        // the class spell that adds damage (effect 112) to the caster for the most turns at the least AP
+        let buff = classes
+            .at_level(BREED.0, plan)
+            .iter()
+            .filter_map(|k| {
+                let text = all_spells.lines().find(|l| l.starts_with(&format!("{}:5:", k.spell)))?;
+                let (ap, effect) = (text.split(':').nth(2)?.parse::<f64>().ok()?, text.splitn(7, ':').nth(6)?);
+                let p: Vec<f64> = effect.split('|').next()?.split(',').filter_map(|x| x.parse().ok()).collect();
+                (p.first() == Some(&112.0) && p.get(3).is_some_and(|d| *d >= 3.0))
+                    .then(|| (k.spell, (p[1] + p[2]) / 2.0 * p[3] / ap))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|b| b.0);
         PartyGrind {
             levels: game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap(),
             costs: game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap(),
@@ -9329,11 +9535,14 @@ impl PartyGrind {
             table,
             all_spells,
             monster_level,
+            monster_sheet,
+            power: vec![None; size],
             reward,
             neighbours,
             maps,
             element: BaseStat::from_number(number).unwrap(),
             best,
+            buff,
             grades: vec![BTreeMap::new(); size],
             fights: 0,
             rates: BTreeMap::new(),
@@ -9367,7 +9576,7 @@ impl PartyGrind {
                 .costs
                 .step(u32::from(BREED.0), number, base)
                 .filter(|(cost, _)| i64::from(*cost) <= capital)
-                .filter(|_| base < level);
+                .filter(|(cost, _)| element_cap().map_or(*cost <= 1, |cap| base < cap));
             game.send(&[C::BoostStat(if step.is_some() { self.element } else { BaseStat::Vitality })]).unwrap();
             sheet = next_sheet(game);
         }
@@ -9376,7 +9585,7 @@ impl PartyGrind {
         }
         loop {
             let mut raised = false;
-            for &(spell, _) in &self.best {
+            for spell in self.best.iter().map(|b| b.0).chain(self.buff) {
                 let Some(&grade) = self.grades[member].get(&spell) else { continue };
                 if grade >= 6
                     || sheet.spell_points().unwrap_or(0) < i64::from(grade)
@@ -9400,7 +9609,7 @@ impl PartyGrind {
         // the fight player casts the damage spells of the element at the grades the characters got; before the best spells
         // are learned, whatever damage spells it holds
         let traits: Vec<i64> = sheet.traits().iter().map(|t| t.value()).collect();
-        TRAITS.set(<[i64; 6]>::try_from(traits).expect("six characteristics"));
+        TRAITS.set(<[i64; 6]>::try_from(traits.clone()).expect("six characteristics"));
         let limited = |sp: u32, gr: u8| {
             self.line(sp, gr).map(|l| {
                 let level = self.table.level(sp, gr).expect("the spell level");
@@ -9413,8 +9622,70 @@ impl PartyGrind {
             chosen =
                 self.grades[member].iter().filter_map(|(sp, g)| limited(*sp, *g)).filter(|l| l.average > 0.0).collect();
         }
+        // what this member can do in a round, for the risk estimate of the groups it meets (T227)
+        let element = traits.get(usize::from(number - 10)).copied().unwrap_or(0) as f64;
+        let list: Vec<(f64, f64, u32, u32)> =
+            chosen.iter().map(|c| (c.ap as f64, c.average, c.limits.0, c.limits.2)).collect();
+        let ap = sheet.ap().and_then(|a| a.total).unwrap_or(6) as f64;
+        self.power[member] = sheet.life().map(|(_, max)| MemberPower {
+            life: max as f64,
+            damage: burst(&list, ap) * (100.0 + element) / 100.0 * FIGHT_EFFICIENCY,
+        });
         PACK_SPELLS.with(|slot| *slot.borrow_mut() = chosen);
+        if std::env::var_os("FIGHT_LOG").is_some() {
+            eprintln!("member {member}: buff {:?}, grades {:?}, traits {traits:?}", self.buff, self.grades[member]);
+        }
+        BUFF_SPELL.set(self.buff.and_then(|spell| {
+            let grade = *self.grades[member].get(&spell)?;
+            let text = self.all_spells.lines().find(|l| l.starts_with(&format!("{spell}:{grade}:")))?;
+            let ap = text.split(':').nth(2)?.parse().ok()?;
+            let turns = text.splitn(7, ':').nth(6)?.split('|').next()?.split(',').nth(3)?.parse().ok()?;
+            Some((spell, ap, turns))
+        }));
         sheet
+    }
+
+    /// The damage the foes of a group deal in a round while all of them stand: each monster casts its spells for its AP
+    /// (the damage effects 91 to 100 by the average of their dice; a summon adds a fifth), the characteristic of the sheet
+    /// raises it.
+    fn foe_round(&self, key: &(u32, u8)) -> f64 {
+        let Some(sheet) = self.monster_sheet.get(key) else { return f64::MAX };
+        let mut list = Vec::new();
+        let mut summons = 0.0;
+        for &(spell, grade) in &sheet.spells {
+            let Some(line) = self.all_spells.lines().find(|l| l.starts_with(&format!("{spell}:{grade}:"))) else {
+                continue;
+            };
+            let f: Vec<&str> = line.splitn(7, ':').collect();
+            let mut average = 0.0;
+            for e in f[6].split('|') {
+                let p: Vec<i64> = e.split(',').filter_map(|x| x.parse().ok()).collect();
+                match p.first() {
+                    Some(91..=100) if p.len() >= 3 => average += (p[1] + p[2]) as f64 / 2.0,
+                    Some(180 | 181) => summons += 0.2,
+                    _ => {}
+                }
+            }
+            list.push((f[2].parse().unwrap_or(99.0), average, 0, 0));
+        }
+        burst(&list, sheet.ap) * (100.0 + sheet.stat) / 100.0 * (1.0 + summons)
+    }
+
+    /// The risk of a fight against `members` for the party it holds now: the rounds the party needs to take all the life of
+    /// the group, the damage the group deals in them and the life of the party. None when the party is not built yet.
+    fn risk(&self, members: &[(u32, u8)]) -> Option<(f64, f64, f64)> {
+        let powers: Vec<MemberPower> = self.power.iter().flatten().copied().collect();
+        if powers.is_empty() || members.is_empty() {
+            return None;
+        }
+        // the party is built alike: the members not read yet count as the mean of the others
+        let count = self.power.len() as f64;
+        let mean = |f: fn(&MemberPower) -> f64| powers.iter().map(f).sum::<f64>() / powers.len() as f64;
+        let (life, damage) = (mean(|p| p.life) * count, mean(|p| p.damage) * count);
+        let foe_life: f64 = members.iter().map(|k| self.monster_sheet.get(k).map_or(1e9, |s| s.life)).sum();
+        let foe_round: f64 = members.iter().map(|k| self.foe_round(k)).sum();
+        let rounds = foe_life / damage.max(1.0);
+        Some((rounds, foe_round * rounds * FOE_UPTIME, life))
     }
 
     /// The maps within `hops` exits of `from`, with their distance.
@@ -9484,19 +9755,24 @@ impl PartyGrind {
     /// party can take, the chance that a drawn group is all of them times the groups the map holds; the k that pays most
     /// per second counts. None when no group of the map fits the level.
     fn visit(&self, map: u32, level: u32) -> Option<(f64, f64)> {
-        let (candidates, n, size) = self.maps.get(&map)?;
-        let fit: Vec<&(f64, f64)> = candidates.iter().filter(|c| c.0 <= f64::from(level) + 2.0).collect();
+        let (candidates, n, (smallest, size)) = self.maps.get(&map)?;
+        // the highest level `beatable` lets a group hold
+        let top = if level >= 12 { level } else { level + 2 };
+        let fit: Vec<&(f64, f64)> = candidates.iter().filter(|c| c.0 <= f64::from(top)).collect();
         if fit.is_empty() {
             return None;
         }
         let p = fit.len() as f64 / candidates.len() as f64;
         let mean = fit.iter().map(|c| c.0).sum::<f64>() / fit.len() as f64;
         let xp = fit.iter().map(|c| c.1).sum::<f64>() / fit.len() as f64;
+        // the size of each group is drawn from the smallest to the largest (spec 46 §6.20): a size is one draw in that many
+        let sizes = f64::from((*size).max(*smallest) - *smallest + 1);
         (1..=(*size).min(3))
+            .filter(|k| k >= smallest)
             .map(f64::from)
             .filter(|k| k * mean <= Self::cap_sum(level, *k as usize))
             .map(|k| {
-                let fights = f64::from(*n) * p.powf(k);
+                let fights = f64::from(*n) / sizes * p.powf(k);
                 (Self::share(k * xp, k * mean, level) * fights, fights)
             })
             .max_by(|a, b| (a.0 / (a.1 * FIGHT_SECS + VISIT_SECS)).total_cmp(&(b.0 / (b.1 * FIGHT_SECS + VISIT_SECS))))
@@ -9597,9 +9873,14 @@ impl PartyGrind {
         Self::share(xp, f64::from(self.threat(members).0), level)
     }
 
-    /// Whether a party of four of `level` beats the group: no member far above the level and the sum of the levels
+    /// Whether a party of four of `level` beats the group: by the risk estimate of the monster sheets against what the
+    /// members hold (`risk`) once the party is built; before that, no member far above the level and the sum of the levels
     /// within what four characters of the level carry.
     fn beatable(&self, members: &[(u32, u8)], level: u32) -> bool {
+        // the party is built: the sheets of the monsters against the sheets of the members decide (T227)
+        if let Some((_, taken, life)) = self.risk(members) {
+            return taken * RISK_MARGIN <= life;
+        }
         let (sum, highest) = self.threat(members);
         highest <= if level >= 12 { level } else { level + 2 }
             && members.len() <= 3
@@ -10069,6 +10350,23 @@ fn party_from_state_file_with(
         .filter(|l| l.average > 0.0 && l.ap <= 4)
         .collect();
     PACK_SPELLS.with(|slot| slot.borrow_mut().extend(cheap));
+    // the weapon the last member wears (the four are alike) joins the spells: the fight player strikes when it is worth more
+    if let Some(pack) = real_pack() {
+        let weapon = state.players.items.iter().find(|i| i.owner == "Grupo4" && i.position == Some(1)).and_then(|i| {
+            let kind = std::fs::read_to_string(pack.join("servidor/itens.txt")).ok()?.lines().find_map(|l| {
+                let f: Vec<&str> = l.split(':').collect();
+                (f.first()? == &i.model.to_string()).then(|| f[1].parse().ok())?
+            })?;
+            weapon_as_spell(&pack, i.model, kind, &i.effects)
+        });
+        if let Some(weapon) = weapon.filter(|w| w.average > 0.0) {
+            eprintln!(
+                "the worn weapon joins the fight spells: {} AP, range {} to {}, average {}",
+                weapon.ap, weapon.min, weapon.max, weapon.average
+            );
+            PACK_SPELLS.with(|slot| slot.borrow_mut().push(weapon));
+        }
+    }
     let names = (1..=4).map(|i| format!("Grupo{i}")).collect();
     Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp })
 }
@@ -10177,6 +10475,14 @@ const RATE_DECAY: f64 = 0.8;
 const MEASURED_FIGHTS: u32 = 3;
 
 /// The longest a climb may take before it fails with a clear message.
+/// The base of the element above which the capital goes to vitality, from `PARTY_ELEMENT_CAP`; without it the element gets the
+/// capital while one point of it costs as little as one of vitality (spec 50, T229).
+fn element_cap() -> Option<u32> {
+    std::env::var("PARTY_ELEMENT_CAP").ok().and_then(|v| v.parse().ok())
+}
+
+/// The level the character build is planned for (spec 50, T229).
+const BUILD_LEVEL: u32 = 40;
 const CLIMB_LIMIT: Duration = Duration::from_secs(75 * 60);
 
 /// The level the party of the tests grown by play reaches before the second dungeon.
@@ -10313,7 +10619,7 @@ fn farm_with_party(
 fn learn_zaap_here(game: &mut Connection, object: u16) -> String {
     game.seen.clear();
     use_zaap_object_at(game, object, 114);
-    game.wait_for("Im024", TIMEOUT, |m| matches!(m, S::Info { code, .. } if code == "024")).unwrap();
+    // a character that knows the zaap already (the geared state does) gets the list and no notice of a new one
     let S::ZaapList(list) = game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap() else {
         unreachable!()
     };
@@ -10427,6 +10733,217 @@ fn saved_level_30_party_buys_the_keys_crosses_the_maze_and_enters_the_first_room
     let _ = std::fs::remove_dir_all(&party.dir);
 }
 
+/// The value an effects text gives for `effect` (decimal id), as the sheet reads it: the fourth field when it is not zero,
+/// else the second one; 0 when the text has no such effect.
+fn effect_value(effects: &str, effect: i64) -> i64 {
+    effects
+        .split(',')
+        .filter_map(|entry| {
+            let f: Vec<&str> = entry.split('#').collect();
+            let hex = |i: usize| f.get(i).and_then(|x| i64::from_str_radix(x, 16).ok());
+            (hex(0)? == effect).then(|| hex(3).filter(|v| *v != 0).or_else(|| hex(1)).unwrap_or(0))
+        })
+        .sum()
+}
+
+/// One purchase of the gear test (spec 50, T227): the NPC and its map, the object, the position it is worn at, the effect
+/// whose roll picks the best of the objects bought and how many are bought to pick from.
+struct GearWant {
+    map: u32,
+    npc: u32,
+    model: u32,
+    slot: u8,
+    key: i64,
+    tries: u32,
+}
+
+/// Buys `want.tries` objects of the model from the shop that `seller` runs (every member stands on its map), keeps the one
+/// with the best roll of `want.key` and wears it. Returns the kamas the purchases cost, the roll of the worn object.
+fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i64, retro_protocol::map::Stats) {
+    game.seen.clear();
+    game.send(&[C::ExchangeRequest { kind: 0, target: seller }]).unwrap();
+    let S::ShopOffers(offers) = game.wait_for("EL", TIMEOUT, |m| matches!(m, S::ShopOffers(_))).unwrap() else {
+        unreachable!()
+    };
+    let price = offers
+        .iter()
+        .find(|o| o.model == want.model)
+        .unwrap_or_else(|| panic!("{} sells {}", want.npc, want.model))
+        .price;
+    let mut bought: Vec<(u32, String)> = Vec::new();
+    for _ in 0..want.tries {
+        game.seen.clear();
+        game.send(&[C::ShopBuy { model: want.model, quantity: 1 }]).unwrap();
+        game.wait_for("EBK", TIMEOUT, |m| matches!(m, S::BuyAccepted)).unwrap();
+        let added = game.seen.iter().find_map(|m| match m {
+            S::ItemsAdded(items) => items.first().cloned(),
+            _ => None,
+        });
+        if let Some(item) = added {
+            assert_eq!((item.model, item.position), (want.model, None));
+            bought.push((item.id, item.effects));
+        }
+    }
+    game.send(&[C::ExchangeLeave]).unwrap();
+    let (id, effects) = bought
+        .iter()
+        .max_by_key(|(_, e)| effect_value(e, want.key))
+        .cloned()
+        .unwrap_or_else(|| panic!("an object of {} was announced", want.model));
+    game.seen.clear();
+    game.send(&[C::MoveItem { id, position: i32::from(want.slot), quantity: None }]).unwrap();
+    game.wait_for(
+        "OM",
+        TIMEOUT,
+        |m| matches!(m, S::ItemMoved { id: moved, position: Some(p) } if *moved == id && *p == want.slot),
+    )
+    .unwrap();
+    let S::Stats(sheet) = game.wait_for("As", TIMEOUT, |m| matches!(m, S::Stats(_))).unwrap() else { unreachable!() };
+    let rolls: Vec<i64> = bought.iter().map(|(_, e)| effect_value(e, want.key)).collect();
+    eprintln!(
+        "  {} x{} of {} at {price} each: rolls of effect {} {rolls:?}, worn {id} with {effects}",
+        want.npc, want.tries, want.model, want.key
+    );
+    (price * i64::from(want.tries), effect_value(&effects, want.key), sheet)
+}
+
+/// The gear of the party (spec 50, T227), by the shops of the key seller hall, on a copy of the saved level 40 state and
+/// with the kamas the members hold (no stand-in, no state written): every member learns the zaaps of Astrub and of the
+/// hall, walks to the hat seller (10117) and to the cape and pet sellers (10122), buys what `GEAR` lists, wears it
+/// (`OM`, the sheet answers) and leaves by the zaap. The state is saved to `PARTY_GEAR_STATE`.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
+    // (map, NPC, model, position, effect that picks the roll, objects bought) of each member
+    const GEAR: [[GearWant; 2]; 4] = {
+        const fn want(map: u32, npc: u32, model: u32, slot: u8, key: i64, tries: u32) -> GearWant {
+            GearWant { map, npc, model, slot, key, tries }
+        }
+        // the class hat of the spells 141, 145, 154 and 155 (the one of 154 takes an AP off its cost) and the cape of the six
+        // characteristics, the best of three by its intelligence (the build is the fire one)
+        const MEMBER: [GearWant; 2] = [want(10117, 958, 8619, 6, 0, 1), want(10122, 1158, 958, 7, 126, 3)];
+        [MEMBER, MEMBER, MEMBER, MEMBER]
+    };
+    let Some(pack) = real_pack() else { return };
+    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("gear", PARTY_DUNGEON_LEVEL) else { return };
+    let rows = party._store.load().unwrap().players.characters;
+    let mut kamas: Vec<i64> = (1..=4u64)
+        .map(|n| i64::try_from(rows.iter().find(|r| r.number == n).map_or(0, |r| r.kamas)).unwrap())
+        .collect();
+    eprintln!(
+        "the fight build: element {:?}, best spells {:?}, grades {:?}",
+        party.grind.element.number(),
+        party.grind.best,
+        party.grind.grades[0]
+    );
+    if std::env::var_os("GEAR_DRY").is_some() {
+        return;
+    }
+    let mut sheets: Vec<Option<retro_protocol::map::Stats>> = vec![None; 4];
+    let from = party.map;
+    travel(&mut party.members, &pack, from, &mut party.cells, 7411);
+    for (game, _) in party.members.iter_mut() {
+        learn_zaap_here(game, 297);
+    }
+    travel(&mut party.members, &pack, 7411, &mut party.cells, 10114);
+    for (game, _) in party.members.iter_mut() {
+        learn_zaap_here(game, 268);
+    }
+    for map in [10117, 10122] {
+        let from = if map == 10117 { 10114 } else { 10117 };
+        let from = if map == 10122 { 10114 } else { from };
+        travel(&mut party.members, &pack, from, &mut party.cells, map);
+        for (n, (game, _)) in party.members.iter_mut().enumerate() {
+            for want in GEAR[n].iter().filter(|w| w.map == map) {
+                let seller = real_actor(map, want.npc);
+                let (cost, roll, sheet) = buy_and_wear(game, seller, want);
+                sheets[n] = Some(sheet);
+                kamas[n] -= cost;
+                eprintln!(
+                    "member {n}: {} bought, worn at {}, roll {roll}, cost {cost}, kamas {}",
+                    want.model, want.slot, kamas[n]
+                );
+            }
+        }
+        if map == 10117 {
+            travel(&mut party.members, &pack, 10117, &mut party.cells, 10114);
+        }
+    }
+    travel(&mut party.members, &pack, 10122, &mut party.cells, 10115);
+    travel(&mut party.members, &pack, 10115, &mut party.cells, 10114);
+    for (i, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        use_zaap_object_at(game, 268, 114);
+        game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap();
+        game.send(&[C::ZaapUse(7411)]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 7411)).unwrap();
+        game.wait_for("WV", TIMEOUT, |m| matches!(m, S::ZaapClosed)).unwrap();
+        party.cells[i] = read_content(game, *id).expect("my cell");
+    }
+    party.map = 7411;
+    for (n, sh) in sheets.iter().enumerate() {
+        let sh = sh.as_ref().expect("a sheet");
+        eprintln!(
+            "member {n} after: life {:?} ap {:?} mp {:?} traits (base, worn) {:?} kamas {:?}",
+            sh.life(),
+            sh.ap().map(|a| a.total),
+            sh.mp().map(|a| a.total),
+            sh.traits().iter().map(|t| (t.base, t.equipment)).collect::<Vec<_>>(),
+            sh.kamas()
+        );
+    }
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the geared state is copied");
+    let kept = Store::open(&out).unwrap().load().unwrap().players;
+    for row in &kept.characters {
+        let worn: Vec<(u32, u8)> = kept
+            .items
+            .iter()
+            .filter(|i| i.owner == row.name)
+            .filter_map(|i| i.position.map(|p| (i.model, p)))
+            .collect();
+        eprintln!("{} saved with kamas {} and worn {worn:?}", row.name, row.kamas);
+        assert!(worn.len() >= 2, "{} wears its gear in the saved state", row.name);
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// The weapon of each member (spec 50, T228), by the playable path: from Astrub the party walks to the shop of the NPC 482
+/// (map 7511), where the weapons that a level 40 character may wear are the hammers of 150 kamas (the shops of the hall sell
+/// weapons from level 107 on), buys one hammer for each, wears it (`OM`) and walks back. The state is saved to
+/// `PARTY_GEAR_STATE`; the fight player then counts the weapon among its spells (`weapon_as_spell`).
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_buys_and_wears_a_weapon_of_a_shop_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("weapon", PARTY_DUNGEON_LEVEL) else { return };
+    let before: Vec<i64> =
+        party._store.load().unwrap().players.characters.iter().map(|r| i64::try_from(r.kamas).unwrap()).collect();
+    let from = party.map;
+    travel(&mut party.members, &pack, from, &mut party.cells, 7511);
+    let want = GearWant { map: 7511, npc: 482, model: 493, slot: 1, key: 0, tries: 1 };
+    let seller = real_actor(7511, want.npc);
+    let mut spent = 0;
+    for (n, (game, _)) in party.members.iter_mut().enumerate() {
+        let (cost, _, sheet) = buy_and_wear(game, seller, &want);
+        spent += cost;
+        eprintln!("member {n}: weapon {} worn, cost {cost}, kamas {:?}", want.model, sheet.kamas());
+    }
+    travel(&mut party.members, &pack, 7511, &mut party.cells, from);
+    party.map = from;
+    eprintln!("the party spent {spent} kamas on four weapons (before {before:?})");
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the weapon state is copied");
+    let kept = Store::open(&out).unwrap().load().unwrap().players;
+    for row in &kept.characters {
+        let weapon = kept.items.iter().find(|i| i.owner == row.name && i.position == Some(1));
+        assert_eq!(weapon.map(|i| i.model), Some(want.model), "{} wears the weapon in the saved state", row.name);
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
 /// A round of the list-style dungeon (spec 50, T225): the room, the cell the party stands on, the cell of the group to fight
 /// (None: the weakest group of the room; a negative cell: any group but the one on that cell), the map the win leads to and the cell it lands on.
 type DungeonRound = (u32, i32, Option<i32>, u32, i32);
@@ -10466,6 +10983,9 @@ fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize
     for (n, &(room, from, wanted, next, landing)) in rounds.iter().enumerate() {
         let groups = group_members(&party.members[0].0.seen);
         eprintln!("round {n}, room {room}: groups {groups:?}");
+        for g in &groups {
+            eprintln!("  risk of group {} (rounds, damage taken, party life): {:?}", g.1, party.grind.risk(&g.2));
+        }
         assert!(!groups.is_empty(), "room {room} has groups");
         let cell = match wanted {
             Some(not) if not < 0 => {
@@ -10509,6 +11029,59 @@ fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize
         }
     }
     rounds.len()
+}
+
+/// What the saved party holds before anything is spent (spec 50, T229): the base points bought with characteristic points
+/// and the spell levels raised with spell points, read from the store rows of `PARTY_STATE`.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_build_is_read_from_the_store_rows() {
+    if real_pack().is_none() {
+        return;
+    }
+    let plan = PartyGrind::new(BUILD_LEVEL, 4);
+    eprintln!("the build plan: element {:?}, spells {:?}", plan.element, plan.best);
+    let path = party_state_path();
+    if !path.exists() {
+        return;
+    }
+    let state = Store::open(&path).unwrap().load().unwrap();
+    let levels = game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap();
+    for row in &state.players.characters {
+        let level = levels.level_for(row.xp.unwrap_or(0));
+        eprintln!(
+            "{}: level {level}, breed {}, bought points {:?}, spells {:?}",
+            row.name, row.breed, row.traits, row.spells
+        );
+    }
+}
+
+/// An experiment, not the playable path (spec 50, T229): the saved party with every point it spent given back (the base
+/// points and the raised spells cleared, the capital and the spell points of its level unspent), written to
+/// `PARTY_RESPEC_STATE`. The party that loads it spends them by the build plan of `PartyGrind`, so the damage a build asks
+/// for can be tried against the rooms before a whole climb is paid for.
+#[test]
+#[ignore = "an experiment on a copy of the saved party (spec 50, T229)"]
+fn saved_party_gets_its_points_back_for_a_new_build() {
+    let Some(out) = std::env::var_os("PARTY_RESPEC_STATE").map(std::path::PathBuf::from) else { return };
+    let path = party_state_path();
+    if !path.exists() || real_pack().is_none() {
+        return;
+    }
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(&path, &out).unwrap();
+    let store = Store::open(&out).unwrap();
+    let levels = game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap();
+    for mut row in store.load().unwrap().players.characters {
+        let level = levels.level_for(row.xp.unwrap_or(0));
+        row.traits = [0; 6];
+        row.spells.clear();
+        row.capital = 5 * (level - 1);
+        row.spell_points = level - 1;
+        row.life = None;
+        store.put_character(&row).unwrap();
+    }
+    eprintln!("the points are given back in {}", out.display());
 }
 
 /// The rounds the party must win, from `LIST_ROUNDS_MIN` (the default is what a level 30 to 40 party reaches).

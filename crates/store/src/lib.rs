@@ -21,8 +21,8 @@ const NEWEST: u8 = 1;
 /// character); version 3 ends with the map of the paddock whose stable holds the mount.
 const MOUNT_VERSION: u8 = 3;
 /// Version 1 of a character record had no administration group; version 2 ends with it; version 3 adds the percent of
-/// the experience given to the mount; version 4 adds the quest book (spec 41 §26); version 5 adds the raised spell levels (spec 41 §4l); version 6 adds the base points bought with capital.
-const CHARACTER_VERSION: u8 = 6;
+/// the experience given to the mount; version 4 adds the quest book (spec 41 §26); version 5 adds the raised spell levels (spec 41 §4l); version 6 adds the base points bought with capital; version 7 adds the points not spent yet.
+const CHARACTER_VERSION: u8 = 7;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
 const ACCOUNT_VERSION: u8 = 2;
 /// Version 1 of an item record ended at the effect text. Version 2 adds the forge well (spec 48 §8, spec 49).
@@ -92,6 +92,9 @@ pub struct CharacterRow {
     /// Base points bought with characteristic points, in the order strength, vitality, wisdom, chance, agility,
     /// intelligence (spec 46 §6.21). Zeros on a record older than version 6.
     pub traits: [u32; 6],
+    /// The characteristic points and the spell points not spent yet (spec 46 §6.21). Zero on a record older than version 7.
+    pub capital: u32,
+    pub spell_points: u32,
 }
 
 /// One object of an owner (a character name, or `@account` for the bank of the account).
@@ -416,6 +419,7 @@ fn encode_character(c: &CharacterRow) -> Vec<u8> {
     for value in c.traits {
         w.u32(value);
     }
+    w.u32(c.capital).u32(c.spell_points);
     w.finish()
 }
 
@@ -456,6 +460,9 @@ fn decode_character(number: u64, bytes: &[u8]) -> Result<CharacterRow, String> {
         spells: if version >= 5 { r.list(|r| Ok((r.u32()?, r.u8()?)))? } else { Vec::new() },
         // a record written before the base points were kept has none bought
         traits: if version >= 6 { [r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?] } else { [0; 6] },
+        // a record written before the unspent points were kept has none
+        capital: if version >= 7 { r.u32()? } else { 0 },
+        spell_points: if version >= 7 { r.u32()? } else { 0 },
     };
     r.done(what)?;
     Ok(row)
@@ -985,6 +992,8 @@ mod tests {
                     quests: Vec::new(),
                     spells: vec![(143, 2)],
                     traits: [0, 12, 0, 0, 0, 30],
+                    capital: 0,
+                    spell_points: 0,
                 },
                 CharacterRow {
                     number: 2,
@@ -1005,6 +1014,8 @@ mod tests {
                     quests: Vec::new(),
                     spells: Vec::new(),
                     traits: [0; 6],
+                    capital: 0,
+                    spell_points: 0,
                 },
             ],
             jobs: vec![(1, vec![(2, 10), (24, 0)])],
@@ -1277,7 +1288,7 @@ mod tests {
                 // a version 1 record: drop the group, the mount percent, the empty quest list (version 4) and the
                 // empty spell list (version 5) and the six base points (version 6)
                 let mut old = encode_character(&row);
-                old.truncate(old.len() - 40);
+                old.truncate(old.len() - 48);
                 old[0] = 1;
                 tx.open_table(CHARACTER).unwrap().insert(row.number, old.as_slice()).unwrap();
             }
@@ -1308,7 +1319,7 @@ mod tests {
         row.traits = [0; 6];
         // a version 4 record is the current one without the trailing (empty) spell list and the base points
         let mut old = encode_character(&row);
-        old.truncate(old.len() - 28);
+        old.truncate(old.len() - 36);
         old[0] = 4;
         assert_eq!(decode_character(row.number, &old).unwrap(), row);
         // the current version keeps the raised levels (spec 41 §4l)
@@ -1322,10 +1333,25 @@ mod tests {
         row.traits = [0; 6];
         // a version 5 record is the current one without the trailing six base points
         let mut old = encode_character(&row);
-        old.truncate(old.len() - 24);
+        old.truncate(old.len() - 32);
         old[0] = 5;
         assert_eq!(decode_character(row.number, &old).unwrap(), row);
         row.traits = [3, 12, 0, 0, 7, 30];
+        assert_eq!(decode_character(row.number, &encode_character(&row)).unwrap(), row);
+    }
+
+    #[test]
+    fn a_version_6_character_record_loads_with_no_unspent_points_and_version_7_keeps_them() {
+        let mut row = sample().characters[0].clone();
+        row.capital = 0;
+        row.spell_points = 0;
+        // a version 6 record is the current one without the two trailing numbers
+        let mut old = encode_character(&row);
+        old.truncate(old.len() - 8);
+        old[0] = 6;
+        assert_eq!(decode_character(row.number, &old).unwrap(), row);
+        row.capital = 195;
+        row.spell_points = 39;
         assert_eq!(decode_character(row.number, &encode_character(&row)).unwrap(), row);
     }
 
@@ -1389,7 +1415,7 @@ mod tests {
                 let mut table = tx.open_table(CHARACTER).unwrap();
                 for row in [&carrier, &other] {
                     let mut old = encode_character(row);
-                    old.truncate(old.len() - 36);
+                    old.truncate(old.len() - 44);
                     old[0] = 2;
                     table.insert(row.number, old.as_slice()).unwrap();
                 }
@@ -1431,7 +1457,7 @@ mod tests {
         bare.spells.clear();
         bare.traits = [0; 6];
         let mut old = encode_character(&bare);
-        old.truncate(old.len() - 32);
+        old.truncate(old.len() - 40);
         old[0] = 3;
         assert_eq!(decode_character(bare.number, &old).unwrap(), bare, "version 3 has no quest book");
     }

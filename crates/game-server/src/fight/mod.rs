@@ -16,6 +16,7 @@
 
 mod ai;
 mod buffs;
+mod class_mods;
 mod clock;
 mod collector;
 pub use collector::CollectorFoe;
@@ -24,6 +25,8 @@ mod life;
 mod messages;
 mod movement;
 mod states;
+mod strike;
+pub use strike::Weapon;
 mod summons;
 #[cfg(test)]
 mod test_support;
@@ -87,9 +90,22 @@ pub struct Hero {
     pub prospecting: i64,
     /// Characteristics, damage and resistances by effect id (what the worn objects give; see `formulas`).
     pub stats: FightStats,
+    /// What the worn class pieces change in the character's spells (see [`ClassMod`]); empty without them.
+    pub class_mods: Vec<ClassMod>,
+    /// The weapon the character wears (spec 50 T228); None: it strikes with its fist.
+    pub weapon: Option<Weapon>,
     /// The character's fighter line without its cell, id and team, which the fight
     /// gives when the character joins (spec 43, R8-O1).
     pub line: HeroLine,
+}
+
+/// One change a worn class piece makes to one spell of its wearer (the object effects 281 to 291): the effect gives the
+/// kind of change and `value` its size. A spell takes only the first change it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClassMod {
+    pub spell: u32,
+    pub effect: u32,
+    pub value: i64,
 }
 
 /// AP cost of a spell (our value).
@@ -295,6 +311,13 @@ pub struct Fight {
     pub summon_sheets: BTreeMap<(u32, u8), Sheet>,
     /// The fighter line of each character of the fight, by id (spec 43, R8-O2).
     pub hero_lines: BTreeMap<i64, HeroLine>,
+    /// The class changes of each character's spells, by id (worn class pieces; absent for a character without them).
+    pub class_mods: BTreeMap<i64, Vec<ClassMod>>,
+    /// The weapon each character strikes with, by id (absent for a character with no weapon).
+    pub weapons: BTreeMap<i64, Weapon>,
+    /// The factor a weapon strike puts on the roll of its damage lines, in ten thousandths (the game's factor of the
+    /// weapon mastery and of the class with that weapon); 10 000 outside a strike.
+    strike_scale: i64,
     /// The look of each monster of the group, by id: what its fighter line is written from (spec 43, R8-O2).
     pub monster_looks: BTreeMap<i64, Look>,
     pub places: [Vec<i32>; 2],
@@ -706,6 +729,9 @@ impl Fight {
             fighters,
             summon_sheets: BTreeMap::new(),
             hero_lines: BTreeMap::from([(me, hero.line.clone())]),
+            class_mods: BTreeMap::from([(me, hero.class_mods.clone())]),
+            weapons: hero.weapon.iter().map(|w| (me, w.clone())).collect(),
+            strike_scale: 10_000,
             monster_looks: members
                 .iter()
                 .take(team1.len())
@@ -778,6 +804,10 @@ impl Fight {
         });
         self.prospects.push((hero, stats.prospecting));
         self.hero_lines.insert(hero, stats.line.clone());
+        self.class_mods.insert(hero, stats.class_mods.clone());
+        if let Some(weapon) = &stats.weapon {
+            self.weapons.insert(hero, weapon.clone());
+        }
         Some(cell)
     }
 

@@ -1,5 +1,6 @@
 //! Round trip of the character messages (`17-personagem.md`), with hand-built protocol texts.
 
+use retro_protocol::ids::CellId;
 use retro_protocol::inventory::{slot, BaseStat, CarriedItem};
 use retro_protocol::{ClientMessage as C, ClientPhase, ServerMessage as S};
 
@@ -405,4 +406,10 @@ fn document_messages_open_close_and_start_the_quest() {
     assert_eq!(server_back("dV"), S::DocumentClosed);
     assert_eq!(client_back("dV"), C::DocumentClose);
     assert_eq!(client_back("GA03434"), C::DocumentQuest(34));
+}
+
+#[test]
+fn the_weapon_strike_asks_for_a_cell() {
+    assert_eq!(client_back("GA303229"), C::UseWeapon(CellId(229)));
+    assert!(matches!(C::read("GA303x", ClientPhase::Normal), Err(_) | Ok(C::Unknown(_))));
 }

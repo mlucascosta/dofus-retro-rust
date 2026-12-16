@@ -245,6 +245,20 @@ pub fn damage_with_armour(
     target: &Target,
     armour: i64,
 ) -> i64 {
+    damage_scaled(roll, 10_000, element, caster, caster_is_character, target, armour)
+}
+
+/// [`damage_with_armour`] for a roll that the hit scales first: `scale` is the factor in ten thousandths (the game's
+/// weapon factor of a strike, the mastery and the class with the weapon; 10 000 for a spell).
+pub fn damage_scaled(
+    roll: i64,
+    scale: i64,
+    element: Element,
+    caster: &FightStats,
+    caster_is_character: bool,
+    target: &Target,
+    armour: i64,
+) -> i64 {
     let characteristic = caster.effect(element.characteristic()).max(0) as f32;
     let percent = caster.effect(id::PERCENT_DAMAGE) as f32;
     // the game's factor: 100 + characteristic + percent damage - the target's loss + 100 per multiplier point
@@ -267,7 +281,9 @@ pub fn damage_with_armour(
     if target.is_character {
         res_percent = res_percent.min(50.0);
     }
-    let mut num = roll as f32 * ((100.0 + characteristic + percent - loss + multiplier) / 100.0) + fixed;
+    let mut num = scale as f32 / 10_000.0
+        * (roll as f32 * ((100.0 + characteristic + percent - loss + multiplier) / 100.0))
+        + fixed;
     let reduction = (num / 100.0 * res_percent) as i32 as f32;
     num -= reduction;
     num -= armour as f32;

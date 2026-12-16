@@ -57,6 +57,12 @@ pub enum FightAction {
     SpellCast { caster: i64, spell: u32, cell: CellId, animation: i32, level: u8, critical: bool, infos: String },
     /// `GA;302;<caster>;<spell>`: the cast failed (the game's failure of a spell): nothing applies.
     SpellFailed { caster: i64, spell: u32 },
+    /// `GA;303;<caster>;<cell>`: the caster strikes the cell with its weapon.
+    WeaponStrike { caster: i64, cell: CellId },
+    /// `GA;301;<caster>;0`: the weapon strike is a critical hit (it follows the 303).
+    WeaponCritical { caster: i64 },
+    /// `GA;305;<caster>;`: the weapon strike failed (the critical failure of a weapon): nothing applies, the turn ends.
+    WeaponFumble { caster: i64 },
     /// `GA;100;<source>;<target>,<delta>`: life change (negative = damage).
     Life { source: i64, target: i64, delta: i64 },
     /// `GA;108;<source>;<target>,<amount>`: life given by a heal spell (the amount is written without a sign, as the
@@ -99,6 +105,9 @@ impl FightAction {
         let source: i64 = first.parse().ok()?;
         let parts: Vec<&str> = second.split(',').collect();
         match kind {
+            301 if second == "0" => Some(FightAction::WeaponCritical { caster: source }),
+            303 => Some(FightAction::WeaponStrike { caster: source, cell: CellId(second.parse().ok()?) }),
+            305 => Some(FightAction::WeaponFumble { caster: source }),
             300 | 301 => Some(FightAction::SpellCast {
                 caster: source,
                 spell: parts.first()?.parse().ok()?,
@@ -185,6 +194,9 @@ impl FightAction {
                 vec![caster.to_string(), format!("{spell},{},{animation},{level},{infos}", cell.0)],
             ),
             FightAction::SpellFailed { caster, spell } => (302, vec![caster.to_string(), spell.to_string()]),
+            FightAction::WeaponStrike { caster, cell } => (303, vec![caster.to_string(), cell.0.to_string()]),
+            FightAction::WeaponCritical { caster } => (301, vec![caster.to_string(), "0".to_owned()]),
+            FightAction::WeaponFumble { caster } => (305, vec![caster.to_string(), String::new()]),
             FightAction::Life { source, target, delta } => {
                 (100, vec![source.to_string(), format!("{target},{}", signed(*delta))])
             }

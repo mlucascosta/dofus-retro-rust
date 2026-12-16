@@ -513,3 +513,27 @@ fn the_scene_highlights_placement_reach_and_range_with_roles() {
     assert_eq!(s.cells_with(CellRole::Range), f.castable(&g, &lv));
     assert!(s.cells_with(CellRole::Reachable).is_empty() && !s.cells_with(CellRole::Range).is_empty());
 }
+
+/// A fighter that joins first stands on the cell of its group, which the other side's placement list holds: its team is
+/// the one of the cell it places on, not the one the cell it started from suggests (spec 50, T228).
+#[test]
+fn a_fighter_that_starts_on_a_cell_of_the_other_side_takes_its_team_from_the_cell_it_places_on() {
+    let (g, start) = grid();
+    let (mine, theirs) = (g.neighbor(start, 3, true), g.neighbor(start, 1, true));
+    let join = FightJoin { state: 2, cancel_button: true, duel: false, spectator: false, time_ms: 0, kind: 4 };
+    let mut f = FightState::new(join, 5);
+    // the leader (1) is seen on `theirs` before the places are known, then the places arrive
+    f.apply(&S::FightCells(vec![(1, CellId(theirs as u16))]), 0);
+    let places = FightPlaces {
+        teams: [vec![CellId(start as u16), CellId(mine as u16)], vec![CellId(theirs as u16)]],
+        my_team: 0,
+    };
+    f.apply(&S::FightPlaces(places), 0);
+    // the leader places on a cell of my team
+    f.apply(&S::FightCells(vec![(1, CellId(mine as u16))]), 0);
+    assert_eq!(f.fighters[&1].team, Some(0), "it stands on a cell of the first side now");
+    // once the fight runs the cells no longer say anything: the team stays
+    f.apply(&S::FightStarted, 0);
+    f.apply(&S::FightCells(vec![(1, CellId(theirs as u16))]), 0);
+    assert_eq!(f.fighters[&1].team, Some(0));
+}

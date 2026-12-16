@@ -450,6 +450,8 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
         mp: START_MP + worn.mp,
         prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
         stats,
+        class_mods: worn.class_mods.clone(),
+        weapon: worn.weapon.clone(),
         line: fighter_line(c, worn, level, life),
     }
 }
@@ -653,6 +655,19 @@ impl Session {
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
             (Some(fight), Some(grid)) => fight.cast(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known),
+            _ => return Reply::default(),
+        };
+        self.after_fight(messages, world)
+    }
+
+    /// `GA303<cell>` in a fight: the weapon strike on the cell (see `Fight::strike`). Nothing outside a fight.
+    pub(super) fn strike(&mut self, cell: CellId, world: &mut World) -> Reply {
+        if self.turn_expired(world) {
+            return self.pass_turn(world);
+        }
+        let hero = self.hero();
+        let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
+            (Some(fight), Some(grid)) => fight.strike(hero, grid, i32::from(cell.0), &world.spells.table),
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)

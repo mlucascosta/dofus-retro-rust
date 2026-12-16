@@ -139,8 +139,11 @@ impl FightState {
             ready: false,
         });
         f.cell = cell;
-        if f.team.is_none() {
-            f.team = team;
+        // a fighter that stands on a cell of a placement list takes the team of that list while the placement lasts: the
+        // one who made the fight starts on the cell of its group, a cell of the other side's list, and then places itself
+        // on one of its own; once the fight runs the cells say nothing more and the team stays
+        if f.team.is_none() || (self.phase == FightPhase::Placement && team.is_some()) {
+            f.team = team.or(f.team);
         }
     }
 
@@ -267,7 +270,10 @@ impl FightState {
                     | FightAction::Invisibility { .. }
                     | FightAction::Morph { .. }
                     | FightAction::Armour { .. }
-                    | FightAction::Unbewitch { .. },
+                    | FightAction::Unbewitch { .. }
+                    | FightAction::WeaponStrike { .. }
+                    | FightAction::WeaponCritical { .. }
+                    | FightAction::WeaponFumble { .. },
                 ) => {}
                 Some(FightAction::Heal { target, amount, .. }) => {
                     if let Some(f) = self.fighters.get_mut(&target) {

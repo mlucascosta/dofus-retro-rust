@@ -26,6 +26,22 @@ pub struct Model {
     pub two_handed: bool,
     /// The condition text of wearing it (spec 48 §3); empty: none; from the rules file.
     pub conditions: String,
+    /// What a weapon strike reads of the model (spec 50 T228); None for what is not a weapon; from the weapons file.
+    pub weapon: Option<WeaponSheet>,
+}
+
+/// The weapon part of a model (`armas.txt`): the AP the strike costs, its range, the rate of a critical hit and of a
+/// critical failure (a draw of 1 to the rate that equals it), the bonus a critical hit adds to the damage lines, and
+/// whether the weapon takes both hands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponSheet {
+    pub ap: i64,
+    pub min_range: i32,
+    pub max_range: i32,
+    pub critical_rate: i64,
+    pub failure_rate: i64,
+    pub critical_bonus: i64,
+    pub two_handed: bool,
 }
 
 /// The type number of the dofus: one of each can be worn.
@@ -69,6 +85,7 @@ impl ItemTable {
                 set: 0,
                 two_handed: false,
                 conditions: String::new(),
+                weapon: None,
             };
             models.insert(num(f[0], "model")?, model);
         }
@@ -86,6 +103,10 @@ impl ItemTable {
                 let rules = path.with_file_name("itens-regras.txt");
                 let table = match std::fs::read_to_string(&rules) {
                     Ok(rules) => table.with_rules(&rules)?,
+                    Err(_) => table,
+                };
+                let table = match std::fs::read_to_string(path.with_file_name("armas.txt")) {
+                    Ok(weapons) => table.with_weapons(&weapons)?,
                     Err(_) => table,
                 };
                 let table = match std::fs::read_to_string(path.with_file_name("conjuntos.txt")) {
@@ -123,6 +144,40 @@ impl ItemTable {
                 m.set = set;
                 m.two_handed = two_handed;
                 m.conditions = f[3].to_owned();
+            }
+        }
+        Ok(self)
+    }
+
+    /// Adds the weapons file (`armas.txt`): `model:ap:min range:max range:critical rate:failure rate:critical bonus:
+    /// two-handed`, one line per model. A line of a model that is not in the table is skipped.
+    pub fn with_weapons(mut self, text: &str) -> Result<Self, String> {
+        for (n, line) in text.lines().enumerate() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let bad = |what: &str| format!("armas.txt line {}: {what}", n + 1);
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() != 8 {
+                return Err(bad("eight fields expected"));
+            }
+            let num = |i: usize| f[i].parse::<i64>().map_err(|_| bad("not a number"));
+            let model: u32 = f[0].parse().map_err(|_| bad("model is not a number"))?;
+            let sheet = WeaponSheet {
+                ap: num(1)?,
+                min_range: i32::try_from(num(2)?).map_err(|_| bad("range too large"))?,
+                max_range: i32::try_from(num(3)?).map_err(|_| bad("range too large"))?,
+                critical_rate: num(4)?,
+                failure_rate: num(5)?,
+                critical_bonus: num(6)?,
+                two_handed: match f[7] {
+                    "0" => false,
+                    "1" => true,
+                    _ => return Err(bad("two-handed is 0 or 1")),
+                },
+            };
+            if let Some(m) = self.0.get_mut(&model) {
+                m.weapon = Some(sheet);
             }
         }
         Ok(self)
@@ -199,6 +254,10 @@ pub struct Bonus {
     pub traits: [i64; 6],
     /// Every effect of the worn objects by id, for the fight formulas (`formulas::FightStats`).
     pub stats: crate::formulas::FightStats,
+    /// What the worn class pieces change in the spells (object effects 281 to 291, see `fight::ClassMod`).
+    pub class_mods: Vec<crate::fight::ClassMod>,
+    /// The weapon worn (spec 50 T228); None without one.
+    pub weapon: Option<crate::fight::Weapon>,
 }
 
 impl Bonus {
@@ -229,6 +288,19 @@ impl Bonus {
             }
         }
         bonus
+    }
+
+    /// The spell changes of an effects text: each entry `id#spell#_#value#..` (numbers in hexadecimal) with an id from 281
+    /// to 291 is one [`crate::fight::ClassMod`]. Entries that do not read add nothing.
+    pub fn class_mods_of(text: &str) -> Vec<crate::fight::ClassMod> {
+        text.split(',')
+            .filter_map(|entry| {
+                let fields: Vec<&str> = entry.split('#').collect();
+                let hex = |i: usize| fields.get(i).and_then(|x| i64::from_str_radix(x, 16).ok());
+                let effect = u32::try_from(hex(0)?).ok().filter(|e| (281..=291).contains(e))?;
+                Some(crate::fight::ClassMod { spell: u32::try_from(hex(1)?).ok()?, effect, value: hex(3)? })
+            })
+            .collect()
     }
 
     /// The characteristics of a list of `(effect, value)` pairs (the bonus of a set), by the rule of `of_effects`.
@@ -267,6 +339,14 @@ impl std::ops::AddAssign for Bonus {
             *mine += theirs;
         }
         self.stats += &other.stats;
+        for entry in other.class_mods {
+            if !self.class_mods.iter().any(|m| m.spell == entry.spell) {
+                self.class_mods.push(entry);
+            }
+        }
+        if self.weapon.is_none() {
+            self.weapon = other.weapon;
+        }
     }
 }
 
@@ -305,6 +385,25 @@ mod tests {
         assert!(t.get(7777).is_none(), "a model outside the table is skipped");
         assert!(ItemTable::default().with_rules("9002:5:2:x").is_err());
         assert!(ItemTable::default().with_rules("9002:5").is_err());
+    }
+
+    #[test]
+    fn the_weapons_file_adds_the_sheet_of_a_weapon() {
+        let t = ItemTable::parse(SYNTHETIC)
+            .unwrap()
+            .with_weapons("# comment\n9002:4:1:2:50:30:5:1\n7777:1:1:1:0:0:0:0\n")
+            .unwrap();
+        let sheet = t.get(9002).unwrap().weapon.unwrap();
+        assert_eq!((sheet.ap, sheet.min_range, sheet.max_range), (4, 1, 2));
+        assert_eq!(
+            (sheet.critical_rate, sheet.failure_rate, sheet.critical_bonus, sheet.two_handed),
+            (50, 30, 5, true)
+        );
+        assert!(t.get(9001).unwrap().weapon.is_none());
+        assert!(t.get(7777).is_none(), "a model outside the table is skipped");
+        assert!(ItemTable::default().with_weapons("9002:4:1:2:50:30:5").is_err());
+        assert!(ItemTable::default().with_weapons("9002:4:1:2:50:30:5:2").is_err());
+        assert!(ItemTable::default().with_weapons("9002:x:1:2:50:30:5:0").is_err());
     }
 
     #[test]

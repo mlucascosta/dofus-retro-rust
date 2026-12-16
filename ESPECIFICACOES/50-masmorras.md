@@ -936,3 +936,140 @@ fortes é o que a próxima volta deve olhar antes de gastar mais horas.
 
 **Motor.** Nada novo portado (o motor já cobria a regra por contagem, a porta de duas chaves e o fim de luta por destino); mudaram só os testes de soquete e esta seção.
 **Estado salvo mais forte:** nível 40, `checkpoint-L40.redb` na área de rascunho da sessão.
+
+## T226 (a subida do grupo: por que ela fica no mapa 7805, e o que o ritmo diz sobre chegar ao nível 60)
+
+**O escolhedor de mapas (só ajudante de teste; o motor não mudou).** Achados, com `GRIND_RANK` ligado e cópias do estado do nível 40:
+- Dois defeitos do modelo de visita (`visit`) corrigidos. (1) Ele contava, para cada tamanho de 1 a 3 monstros, *todos* os grupos do mapa; mas o tamanho de cada grupo
+  é sorteado de `minSize` a `maxSize` (spec 46 §6.20), de modo que um mapa de 3 grupos com tamanho de 1 a 8 tem em média 3/8 de grupo de cada tamanho. Os mapas 2057 a 2060 (e a 742)
+  apareciam 3 vezes melhores do que são. (2) Contava candidatos até o nível+2, mas `beatable` só deixa o mais alto ser o do nível (a partir do 12).
+  Com o modelo certo o mapa 7805 (dez grupos fixos de um único monstro 101) é, de fato, o melhor ao alcance do grupo de nível 40: 350 a 600 de experiência por segundo medidos, contra 50 a 60 estimados nos outros.
+- Testado com `STAY_FACTOR` baixo (o grupo sai do 7805 quando o outro mapa promete só 2 vezes mais): o grupo foi aos mapas 2057 a 2060, onde só havia grupos de 6 a 8 monstros
+  (os três grupos do mapa, tamanho de 1 a 8), a saída ficou fechada por eles (`map ... is closed`) e a subida parou sem luta nenhuma. Não é um defeito de `pick_map`.
+- Testado com a soma de níveis permitida maior (3 vezes o nível): o grupo perdeu os quatro contra **um único** monstro 447 (nível 40, 270 de vida, 8 PA, magias que somam força
+  de 1 a 100 e invocam): o nível do monstro não mede a força, e `beatable` só conhece nível e soma. Com o teto de nível mais baixo (0,75 do nível) o grupo só vagou entre os mapas 96xx por falta de grupos pequenos.
+  Nada disso virou código: o limite é a força do grupo (quatro cópias do mesmo personagem, sem equipamento), não a escolha do mapa.
+- Por que o ritmo cai: o ganho de experiência de um grupo de soma de níveis `s` contra o grupo de quatro do nível `n` vale `(4,3 + s/4n) * (4n/s)^-1 / 4` quando `4n/s > 3`: no 7805 (monstro 101,
+  níveis 3 a 15) cada luta paga cerca de 30 a 200 e cai com 1/n, enquanto a experiência por nível sobe cerca de 12 % ao nível.
+
+**Subida medida (cópia do nível 40, só lutas reais, mapa 7805 o tempo todo; `climb.sh` na área de rascunho):** nível 41 em 583 s (2244 lutas), nível 42 em 677 s (2642 lutas), com 0,26 s por luta.
+Extrapolação: nível 43 perto de 13 min, nível 44 perto de 15 min, depois disso mais de 15 min por nível. Chegar ao 60 (11,65 milhões de experiência contra 1,8 milhão no 40) por esse caminho passa de 10 horas.
+Por isso o trecho parou no nível 42 e o grupo **não** chegou ao nível 60 a 70; as salas 8543 e 8547 continuam perdidas (grupo do nível 40 e do 30; ver T225) e a masmorra inteira (`LIST_ROUNDS_MIN=10`) não foi jogada.
+**Cuidado de operação:** o `ps` do hook do `rtk` embaralha a saída; para ver processos use `/bin/ps -eo pid,etime,args`. Duas subidas ao mesmo tempo no mesmo log (e na mesma máquina) já deram uma luta "perdida" falsa (três conexões sem ver o fim da luta).
+
+**Para a próxima volta.** O que falta para o nível 60 não é tempo, é força e fonte de experiência: (a) equipar o grupo com o que cai das lutas (hoje nenhum personagem veste nada) e diversificar as classes;
+(b) um critério de risco por ficha do monstro (vida, PA, danos das magias, invocação e reforços) em vez de só nível e soma; (c) experiência de missões (as de Astrub e Incarnam pagam em blocos grandes).
+**Motor.** Nada novo portado. **Estado mais forte salvo:** o do nível 40 (`checkpoint-L40.redb` do T225); o do 42 não foi guardado (a subida foi interrompida de propósito).
+
+## T227 (os objetos vestidos chegam às lutas: as mudanças de magia da classe, o grupo equipado pelas lojas do saguão e um critério de risco pela ficha do monstro)
+
+**Objetos vestidos na luta (provado).** Dois testes novos em `session/combat/tests.rs`: `worn_objects_change_the_fighter_life_damage_and_resistances_in_the_fight` (vida, vitalidade, força, dano
+fixo e resistências de objetos vestidos aparecem na luta, em `FightStats` pelo caminho `worn_bonus`, `hero_of`, `Hero.stats`; já passava) e `class_pieces_worn_on_the_armour_positions_give_the_spell_changes_and_a_spell_keeps_the_first_one`.
+
+**Motor portado: as mudanças de magia da classe (efeitos 281 a 291 do objeto).** Faltavam por inteiro: o chapéu e a capa de classe não mudavam nenhuma magia. Os testes foram escritos e **falharam antes**
+(registro `class-mods-fail-first.log`, na área de rascunho): custo, alcance, dano mais dado crítico, espera e limite por turno, taxa de crítico e linha de visão de `fight/class_mods/tests.rs`.
+- `fight/class_mods.rs`: `Fight::class_mod` e `Fight::modified_level` aplicam ao nível da magia (antes da validação do lançamento) o PA (285, tira pontos), o alcance (281 soma, 282 liga o alcance
+  modificável), dano (283) e cura (284) somados em cada efeito e no dado crítico, espera (286), crítico (287, tira da taxa), linha reta (288), linha de visão (289), limite por turno (290) e por alvo (291).
+  `Hero.class_mods` e `Fight.class_mods` (por lutador) guardam as mudanças; `Bonus::class_mods_of` lê o valor do **texto do modelo** (`id#magia#_#valor`, campo 3): o texto do objeto já rolado perde o valor.
+  `worn_bonus` lê só as posições 2 a 7 (anéis, cinto, botas, chapéu, capa); uma magia guarda a primeira mudança que recebe.
+- **Divergência registrada:** a referência liga essas mudanças ao conjunto 81 a 92 do objeto; o pacote não traz `conjuntos.txt`, e as portamos pelo intervalo de efeitos e pela posição.
+- **Lacuna:** o golpe de arma (GA303) não está portado e o jogador de luta dos testes só lança magias: armas e escudos não servem ao grupo nas simulações.
+
+**Equipamento comprado (soquetes, só caminho jogável, kamas dos próprios personagens).** Teste novo `saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets`
+(`PARTY_STATE` e `PARTY_GEAR_STATE`): cópia do `checkpoint-L40.redb`, aprende os zaapes 297 (7411) e 268 (10114), anda ao saguão (10117 e 10122), compra e veste (`OM`), volta pelo zaap ao 7411
+e salva `checkpoint-L40-geared.redb`; confere os objetos vestidos no estado salvo. Cada um dos quatro comprou: o **chapéu de classe 8619** do NPC 958 (10117) a 10 000 kamas
+(muda as magias 141, 145, 154 e 155; o da 154 tira 1 PA) e **três capas 958** do NPC 1158 (10122) a 200 000 cada (600 000), vestindo a de maior inteligência (a construção é de fogo). Total por personagem:
+610 000 kamas; sobraram 161 937, 190 860, 258 721 e 318 871. A capa vestida deu inteligência 36, 49, 46 e 42 (as outras duas rolaram menos). Os familiares da loja do NPC 812 (7415, 7518, 7711, 7712)
+foram comprados e vestidos nas voltas de teste (1 kama cada), mas o texto do familiar novo vem sem característica (spec 52 §6): não dão estatística, e saíram da lista. Escudos, armas e anéis não foram comprados: o jogador de luta só lança magias e os anéis de conjunto não estão nas lojas do saguão. Ficha depois de vestir: vida 404, 415, 412 e 378; PA 6, PM 3.
+
+**Critério de risco pela ficha (`PartyGrind::risk` e `beatable` no ajudante de teste).** Substitui a checagem de nível e soma quando o grupo está montado (a antiga fica como reserva antes da primeira
+ficha). Do lado dos monstros, lê de `monstros-fichas.txt` e `feiticos.txt`: vida, PA, o dano médio dos efeitos 91 a 100 de cada magia (lançadas pelo melhor dano por PA), a maior das características
+da ficha como multiplicador e um quinto a mais por magia de invocação (180, 181). Do lado do grupo, a ficha de cada membro (vida máxima, PA, característica do elemento e as magias escolhidas com seus
+limites). Estimativa: rodadas = vida dos monstros / dano do grupo por rodada (com `FIGHT_EFFICIENCY` 0,35, medida nas lutas); dano levado = dano dos monstros por rodada x rodadas x `FOE_UPTIME` 0,4;
+só é "vencível" se `dano levado x 1,5 <= vida do grupo` (1609). Resultado nas salas jogadas (rodadas, dano levado): 8541 (12 a 13, 711 a 770), 8545 (26 a 30, 680 a 970), vencidas de verdade;
+8544 (60, 4717 a 7016) e 8547 (43 a 57, 8786 a 22 401), perdidas de verdade; 8543 estima 2374 a 6842 e foi vencida (o critério é conservador com os monstros 601: a característica 100 da ficha dobra o dano).
+Cada rodada de `play_list_dungeon_rounds` agora imprime a estimativa de cada grupo. A subida longa (a saída do nível 1) não foi rodada de novo: ela usa o critério antigo até a primeira ficha e este depois.
+
+**Salas, com o grupo equipado (nível 40, quatro personagens, soquetes):**
+- 8541, 8542, 8545: vencidas. **8543: vencida agora** (antes perdida). Ramo direto (8545 -> 8547): perde na **8547** (monstros 600, de nível 60, dois a três deles com cinco a seis monstros 123).
+  Ramo por 8543: perde na **8544** (monstros 601 e 603, seis a sete).
+- Números por rodada de quatro turnos (`FIGHT_LOG`): **8547**, vida dos monstros 2510 -> 2127 em 5 rodadas (cerca de 77 por rodada, 22 por turno de personagem); o grupo levou cerca de 300 por rodada
+  e caiu em 5 rodadas (vida do grupo 1609). **8544**, 3530 -> 1182 em 7,75 rodadas (cerca de 300 por rodada), seis monstros caem para três; o grupo caiu na 8a rodada, a 2 de vida do último.
+  **8543** (vencida): 1450 -> 278 em 8,75 rodadas (134 por rodada), seis monstros para dois, o grupo desceu até 37 de vida.
+- Lacuna para a próxima volta: o dano do grupo é de 20 a 35 por turno de personagem com 6 PA (a magia 154 tem cerca de 23 de dano médio); a 8547 pede cerca de 5 vezes mais dano por rodada, ou
+  muito mais vida e resistência. Caminhos: o nível (cada nível dá pontos de característica e magia), o golpe de arma (GA303, hoje não portado) e os anéis e cintos de conjunto, que não estão à venda ao alcance do grupo.
+
+## T228 (a luta de grupo que falhava sozinha, o golpe de arma portado e a arma comprada pelo grupo)
+
+**O teste que falhava sozinho (`four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets`).** Reproduzido só com três baterias completas ao mesmo tempo (uma em cada três, em média),
+nunca sozinho. Prova: o servidor mandava tudo certo (a vida dos monstros chegava a 0 e o fim da luta vinha), mas no estado de luta **do cliente** de três das quatro conexões (as que entram na luta do
+líder) o líder aparecia no time dos monstros; `foes_down` contava o líder como inimigo vivo. Causa: o líder da luta começa na casa do grupo, e essa casa está na lista de colocação do **outro**
+time; o cliente deduzia o time pela casa na primeira vez que via o lutador e o guardava para sempre (`FightState::put`). Quem entra depois vê o líder antes de receber as listas
+(ou as recebe com o líder ainda na casa do grupo) e o time ficava errado; quando o líder se colocava na casa do próprio time, nada corrigia. Corrigido em `retro-game/src/fight.rs`:
+durante a colocação, uma casa de lista dá o time do lutador (a última vale); com a luta em curso as casas não dizem mais nada e o time fica. Teste novo, visto **falhar antes**
+(`retro-game/tests/fight.rs`, `a_fighter_that_starts_on_a_cell_of_the_other_side_takes_its_team_from_the_cell_it_places_on`: `left: Some(1) right: Some(0)`).
+
+**Golpe de arma (GA303), portado.** Faltava por inteiro (T227: lacuna). Camadas:
+- Pacote: `servidor/armas.txt` (novo, `modelo:pa:alcance_min:alcance_max:taxa_critico:taxa_falha:bonus_critico:duas_maos`), gerado do campo de armas do dump pelo gerador (`monta_armas`, com teste).
+  `ItemTable::with_weapons` e `WeaponSheet` o leem; sem o arquivo, nenhuma arma golpeia (cai no punho, a magia 0).
+- Protocolo: `GA303<casa>` do cliente (`UseWeapon`) e, do servidor, `GA;303` (golpe com a casa), `GA;301` (crítico) e `GA;305` (falha crítica), em `FightAction`.
+- Motor (`fight/strike.rs`): `Fight::strike` cobra o PA da arma (`Im1170` se faltar), confere o alcance da arma (`Im1171`, sem linha de visão), sorteia a falha crítica (o golpe não faz nada e o turno acaba)
+  e o crítico (taxa da arma menos o crítico do personagem, reduzida pela agilidade como nas magias), e aplica as linhas de dano da arma (efeitos 91 a 101 e 108 do texto do objeto) à primeira presença da casa
+  pelas mesmas contas das magias (`apply_spell`), com um fator a mais: `(100 + maestria da arma) x fator da classe com aquela arma` (classe 8: espada 100, martelo 95, as outras 90; a maestria vem
+  dos efeitos das magias 390 a 397). O crítico soma o bônus da arma ao mínimo e ao máximo de cada linha (menos a de tirar PA). Sem arma vestida, o golpe lança o punho (magia 0).
+  `worn_bonus` monta a arma da posição 1 (`Bonus.weapon`), `hero_of` a entrega à luta (`Hero.weapon`) e `session/combat.rs` trata `UseWeapon`.
+- **Divergências e lacunas registradas:** o alcance de arma de martelo e de bastão atinge a área da arma (em cruz ou em linha) e aqui só a casa mirada; a pá e a pedra de alma não têm golpe especial;
+  a tabela de fatores cobre as classes 1 a 10 e 12 e põe 90 nas outras.
+- Testes (escritos antes, vistos **falhar** com o golpe devolvendo `ActionRefused`: 10 de 11 vermelhos; depois verdes): linhas do texto, ordem 303 / 100 / 102 e PA gasto, recusa sem PA e fora do alcance,
+  fora do turno, falha crítica (305, turno acaba, nada aplicado), crítico (301 depois de 303, bônus somado), a agilidade sobe a taxa, classe e maestria escalam o dano, a característica do elemento, casa vazia e punho.
+  Na sessão, `the_weapon_worn_strikes_with_ga303_and_the_fight_ends_when_the_last_foe_falls` e `a_model_without_a_weapon_sheet_strikes_with_the_fist_spell`.
+- O jogador de luta dos testes (`play_fight_for`) conta a arma vestida entre as magias (`weapon_as_spell`, PA e alcance da folha, dano das linhas do objeto vezes o fator da classe) e golpeia (`C::UseWeapon`)
+  quando ela rende mais por PA do que as magias.
+
+**Arma comprada pelo grupo (soquetes, só caminho jogável, kamas dos próprios personagens).** Teste novo `saved_party_buys_and_wears_a_weapon_of_a_shop_over_sockets`
+(`PARTY_STATE` e `PARTY_GEAR_STATE`): cópia do `checkpoint-L40-geared.redb`, os quatro andam de 7411 até o mapa 7511 (pelas saídas reais), compram do NPC 482 (loja de `lojas.txt`) o **martelo 493**
+a 150 kamas cada (600 no total; sobraram 161 567, 190 490, 258 351 e 318 501), vestem na posição 1 (`OM`) e voltam ao 7411; o estado vai para `checkpoint-L40-weapon.redb` e o teste confere a arma
+vestida de cada um no estado salvo. **Por que esse e não outro:** as lojas do saguão (NPC 816, mapa 10122) só vendem armas do nível 107 para cima (`itens.txt`), que o nível 40 não veste
+(a recusa de nível já existe em `move_item`); as lojas ao alcance vendem, até o nível 40, só os martelos e adagas de nível 1 (150 kamas, dano 2 a 4 neutro, 4 PA, alcance 1) e um martelo de nível 10
+(NPC 792, sem mapa). O pacote não traz arma melhor ao alcance de quem tem nível 40 no caminho jogável.
+
+**Salas com a arma (mesmo grupo de nível 40, soquetes, `FIGHT_LOG`):** a arma vale 2,85 de dano por 4 PA (martelo a 95 %) contra cerca de 23 da melhor magia, e o jogador de luta, que pesa o
+dano por PA, **nunca a usa** (o golpe está testado nas unidades e na sessão; nas salas ele não entra). Resultado igual ao do T227: ramo direto vence 8541, 8542, 8545 e **perde a 8547**; ramo por 8543 vence
+até 8543 e **perde a 8544**. Dano por rodada na 8547 (vida dos monstros 2510): de 2510 para cerca de 2160 em 5 rodadas (cerca de 70 por rodada, 20 a 35 por turno de personagem); o grupo, com 1609 de vida,
+cai na 5a rodada (a estimativa de risco dava 43 a 57 rodadas e 8786 a 14 934 de dano levado). Na 8544 o resultado se repetiu (6 a 7 monstros, o grupo cai primeiro).
+- Lacuna para a próxima volta: o golpe de arma só passa a pesar com arma de nível alto, e as armas de nível 100 ou mais custam de 25 000 a 334 000 kamas (loja 816) mas exigem nível; o que muda a 8547 é
+  nível (pontos de característica e de magia) ou equipamento de conjunto, não a arma. A área do martelo e do bastão no golpe continua não portada.
+
+## T229 (os pontos do grupo: o que estava gasto, o que faltava no motor, a construção por força e o que ainda separa o grupo das salas 8547 e 8544)
+
+**1. O grupo já gastava os pontos.** Lido do estado salvo (`saved_party_build_is_read_from_the_store_rows`, no `checkpoint-L40-weapon.redb`): os quatro, nível 40, classe 8,
+tinham **127 pontos de vitalidade e 39 de inteligência** comprados e as magias 146, 154 e 150 no grau 5, todos iguais; o `PartyGrind::spend` já gastava a cada nível. O que faltava
+não era gastar, era **como**: (a) a regra antiga limitava o elemento ao nível do personagem (`base < nível`, 39 de 195 pontos) e punha o resto na vitalidade; (b) o elemento saía da soma das
+médias das três melhores magias, sem os PA delas nem o custo dos pontos: a inteligência (custo 1 até 19, 2 até 39, 3, 4...) alcançava só 78 de base com os 195 pontos, e a força da classe 8 (custo 1 até 99, 2 depois)
+chega a 147.
+
+**2. Motor.** Os pacotes `AB` (custo e ganho por faixa, por classe e atributo) e `SB` (grau, pontos iguais ao grau, nível exigido de `feiticos-nivel.txt`) já estavam portados e cobertos
+(`boost_stat`, `boost_spell`, spec 46 §6.21). **Lacuna achada e portada:** os pontos **ainda não gastos** (`capital` e `spell_points`) não eram guardados: o personagem carregava com zero e perdia o que sobrava ao
+sair do jogo. Registro do personagem passa à versão 7 (dois `u32` no fim; versões antigas carregam com zeros). Testes escritos antes e vistos **falhar**:
+`unspent_characteristic_and_spell_points_survive_a_save` (`left: (0, 0) right: (195, 39)`) e `a_version_6_character_record_loads_with_no_unspent_points_and_version_7_keeps_them` (a decodificação não lia os campos); depois verdes,
+com as cortes dos testes de versões antigas do `store` ajustadas (mais 8 bytes).
+
+**3. Construção (ajudante dos testes, `PartyGrind`).** O elemento sai agora do **dano de um turno de 6 PA** (mochila sobre as magias do elemento no grau 5, pelo PA de cada uma) vezes
+`(100 + base alcançada com todo o capital do nível 40) / 100`, planejado sempre para o nível 40 ou mais (todo trecho de uma subida escolhe o mesmo elemento). Para a classe 8: **força** (magias 141 e 143, base 147) vence o
+fogo (146, 154, 150, base 78). O elemento recebe o capital enquanto um ponto dele custa o mesmo que um de vitalidade (força até 99) e o resto vai para a vitalidade; `PARTY_ELEMENT_CAP` troca a regra por um teto de base. A magia de ganho de dano (efeito 112, a 144: +6 a 11 por 5 turnos, 3 PA) sobe junto e é lançada no
+primeiro turno (`BUFF_SPELL`; as threads de luta em grupo a recebem como as magias). O auxiliar `spend` continua chamado a cada nível e na carga de um estado, então **todas as subidas gastam os pontos conforme sobem**.
+
+**4. Experimento (não é caminho jogável).** Uma subida inteira com a construção nova leva horas (nível 22 após 62 min de relógio, 3809 lutas, num teste lançado e interrompido) e o estado salvo tem a construção antiga.
+Para medir o que a construção muda, `saved_party_gets_its_points_back_for_a_new_build` copia o estado do nível 40 (com as três peças vestidas) e **devolve todos os pontos** (traços e magias zerados, 195 de capital e 39 de magia por personagem); o grupo
+os gasta pelos soquetes na carga. Isto escreve o registro e **não** vale como jogo: serve só para pesar a construção.
+
+**5. Salas (estado devolvido, soquetes, `FIGHT_LOG`, cópia do estado, nada escrito durante o jogo).**
+- Ramo direto: vence 8541, 8542, 8545 e **perde a 8547** (vida dos monstros 2510): 24 turnos de personagem (6 rodadas) tiraram 889, cerca de **148 por rodada** (37 por turno de personagem; antes 70 por rodada, 20 a 35 por turno): **2,1 vezes mais**;
+  faltam ainda cerca de 2,8 vezes (o grupo cai na 6a rodada, com 1105 de vida contra 1609 antes: a vitalidade comprada era 127 e agora é cerca de 96 do que sobra acima da força 99).
+- Ramo pela 8543: vence 8541, 8542, 8545, **8543** e **perde a 8544** (vida dos monstros 3530): sobrou 1055 de 3530 (70 % do dano dado, 28 turnos, cerca de 88 por turno de personagem; o estado antigo não foi medido em números, só "perde"). Variações de `PARTY_ELEMENT_CAP` (sem teto 1491, 40, 70, 99, 150, e 99 sem e com o buff) deram **1491, 988, 1007, 1072/1062, 1366** de vida sobrando: a construção deixou de ser a diferença,
+  os três tetos de 40 a 99 ficam iguais dentro do ruído e o teto de 150 (sem vitalidade) piora.
+- Resto da masmorra (`LIST_ROUNDS_MIN=10`): **não jogada**; as salas 8547 e 8544 continuam perdidas.
+
+**Lacuna para a próxima volta.** Falta ao grupo cerca de 1,4 vez o dano na 8544 e 2,8 vezes na 8547 (e o nível 40 não tem o 6º grau das magias, que pede o nível 101). Opções que sobram: (a) a subida jogada de verdade com a construção nova (nível 22 em 62 min; chegar ao 40 leva horas),
+(b) equipamento de nível 40 com força ou dano (as lojas ao alcance só vendem as três peças já vestidas), (c) o jogador de luta passar a escolher alvo e posição para ficar fora do alcance dos monstros (hoje ele só pesa dano por PA).
+
