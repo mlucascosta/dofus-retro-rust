@@ -10,6 +10,7 @@
 //! character leaves the old one, and enters the new one with the content request (`GI`) (spec 41 §4e). Other messages
 //! are read and ignored.
 
+mod alignment;
 mod bank;
 mod chat;
 mod chest;
@@ -29,6 +30,7 @@ mod mount;
 mod movement;
 mod party;
 mod pet;
+mod pvp;
 mod quests;
 mod shop;
 mod stable;
@@ -363,6 +365,7 @@ impl Session {
                 self.follow_table(me, world);
             }
         }
+        self.take_up_fight(world);
         match message {
             ClientMessage::RequestRegionalVersion => {
                 Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
@@ -414,6 +417,17 @@ impl Session {
             ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
             ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
             ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
+            ClientMessage::Wings(kind) => self.wings(kind, world),
+            ClientMessage::ConquestBalance => self.conquest_balance(world),
+            ClientMessage::ConquestBonus => self.conquest_bonus(world),
+            ClientMessage::ConquestWorld(kind) => self.conquest_world(kind, world),
+            ClientMessage::PrismInfo => self.prism_info(world),
+            ClientMessage::PrismJoin => self.prism_join(world),
+            ClientMessage::AskDate => self.ask_date(world),
+            ClientMessage::WhoIs(name) => self.who_is(&name, world),
+            ClientMessage::SetState(kind) => self.set_state(kind, world),
+            ClientMessage::Smiley(number) => self.smiley(number, world),
+            ClientMessage::Channel { on, channel } => self.set_channel(on, channel, world),
             ClientMessage::AdminCommand(text) => self.console(&text, world),
             ClientMessage::DialogStart(actor) => self.dialog_start(actor, world),
             ClientMessage::DialogAnswer { question, answer } => self.dialog_answer(question, answer, world),
@@ -450,6 +464,10 @@ impl Session {
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
             ClientMessage::AttackCollector(actor) => self.collector_attack(actor, world),
+            ClientMessage::AskDuel(target) => self.ask_duel(target, world),
+            ClientMessage::AcceptDuel(from) => self.accept_duel(from, world),
+            ClientMessage::CancelDuel(_) => self.cancel_duel(world),
+            ClientMessage::Aggress(target) => self.aggress(target, world),
             ClientMessage::ExchangeRequest { kind: 8, target } => self.collector_open(target, world),
             ClientMessage::TradeItem { add, item, quantity } if self.house.chest.is_some() => {
                 self.chest_item(add, item, quantity, world)

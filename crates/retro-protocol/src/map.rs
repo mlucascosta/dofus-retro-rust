@@ -206,6 +206,23 @@ impl Actor {
         Actor { fields }
     }
 
+    /// The alignment a character shows to the others (field 8, `side,0,grade,level and id[,1]`): side, grade (0 without
+    /// wings) and whether the dishonor mark shows.
+    pub fn alignment(&self) -> Option<(i64, i64, bool)> {
+        let text = self.fields.get(8)?;
+        let n: Vec<&str> = text.split(',').collect();
+        Some((n.first()?.parse().ok()?, n.get(2)?.parse().ok()?, n.get(4) == Some(&"1")))
+    }
+
+    /// Writes the alignment into a character actor (see [`Actor::alignment`]); the fourth part stays as it was.
+    pub fn set_alignment(&mut self, side: i64, grade: i64, dishonored: bool) {
+        let Some(field) = self.fields.get_mut(8) else {
+            return;
+        };
+        let level_and_id = field.split(',').nth(3).unwrap_or("0").to_owned();
+        *field = format!("{side},0,{grade},{level_and_id}{}", if dishonored { ",1" } else { "" });
+    }
+
     /// Puts the actor on `cell` facing `direction` (the other fields stay as they came).
     pub fn set_place(&mut self, cell: CellId, direction: u8) {
         if let Some(field) = self.fields.get_mut(0) {
@@ -424,6 +441,7 @@ mod group {
     pub const KAMAS: usize = 1;
     pub const CAPITAL: usize = 2;
     pub const SPELL_POINTS: usize = 3;
+    pub const ALIGNMENT: usize = 4;
     pub const LIFE: usize = 5;
     pub const ENERGY: usize = 6;
     pub const INITIATIVE: usize = 7;
@@ -431,6 +449,17 @@ mod group {
     pub const AP: usize = 9;
     pub const MP: usize = 10;
     pub const STRENGTH: usize = 11;
+}
+
+/// The alignment group of the sheet (`side~side,level,grade,honor,dishonor,wings`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SheetAlignment {
+    pub side: i64,
+    pub level: i64,
+    pub grade: i64,
+    pub honor: i64,
+    pub dishonor: i64,
+    pub wings: bool,
 }
 
 /// A stat in parts: base, equipment, gifts, effects and (when present) total.
@@ -476,6 +505,23 @@ impl Stats {
     }
     pub fn spell_points(&self) -> Option<i64> {
         self.one(group::SPELL_POINTS)
+    }
+    /// The alignment group: side, level, grade, honor, dishonor and wings.
+    pub fn alignment(&self) -> Option<SheetAlignment> {
+        let text = self.groups.get(group::ALIGNMENT)?;
+        let (side, rest) = text.split_once('~')?;
+        let n: Vec<i64> = rest.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if n.len() < 6 {
+            return None;
+        }
+        Some(SheetAlignment {
+            side: side.trim().parse().ok()?,
+            level: n[1],
+            grade: n[2],
+            honor: n[3],
+            dishonor: n[4],
+            wings: n[5] == 1,
+        })
     }
     /// Current and maximum life.
     pub fn life(&self) -> Option<(i64, i64)> {
@@ -548,6 +594,16 @@ pub struct Equipment {
 }
 
 impl Stats {
+    /// Puts the alignment group in the sheet: `side~side,level,grade,honor,dishonor,wings`.
+    pub fn with_alignment(mut self, a: &SheetAlignment) -> Self {
+        let wings = i32::from(a.wings);
+        self.put(
+            group::ALIGNMENT,
+            format!("{side}~{side},{},{},{},{},{wings}", a.level, a.grade, a.honor, a.dishonor, side = a.side),
+        );
+        self
+    }
+
     /// Puts the energy and its maximum in the sheet (`energy,max`); a character dead by energy sends its own value.
     pub fn with_energy(mut self, energy: i64, max: i64) -> Self {
         self.put(group::ENERGY, format!("{energy},{max}"));

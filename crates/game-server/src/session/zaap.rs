@@ -16,12 +16,9 @@ const ZAAPI_GRAPHICS: [u32; 2] = [7030, 7031];
 const ZAAPI_SKILL: u32 = 157;
 const ZAAPI_ARRIVAL: i32 = 18;
 
-/// The price of a zaapi trip: twenty kamas, ten for a character aligned with the city. The server has no alignment
-/// yet, so every character is neutral and pays twenty (spec 41, section 24).
+/// The price of a zaapi trip: twenty kamas, ten for a character aligned with the city (spec 41, section 24 and 28).
 const ZAAPI_PRICE: u64 = 20;
 const ZAAPI_ALIGNED_PRICE: u64 = 10;
-/// The alignment of every character: neutral, `0`.
-const CHARACTER_ALIGNMENT: i32 = 0;
 
 /// The skill that saves the point on the zaap of the map.
 const SAVE_SKILL: u32 = 44;
@@ -170,7 +167,8 @@ impl Session {
         let Some(city) = world.zaaps.zaapi_city(map) else {
             return Reply::default();
         };
-        let price = zaapi_price(city);
+        let side = self.selected.and_then(|id| world.characters.get(id)).map_or(0, |c| c.standing.side);
+        let price = zaapi_price(side, city);
         let mut text = map.to_string();
         for other in world.zaaps.zaapi_maps(city) {
             text.push_str(&format!("|{other};{price}"));
@@ -195,10 +193,10 @@ impl Session {
         if world.zaaps.zaapi_city(destination) != city {
             return Reply { messages: vec![ServerMessage::ZaapRefused], close: false };
         }
-        let price = zaapi_price(city.unwrap_or(CHARACTER_ALIGNMENT));
         let Some(c) = world.characters.get(id) else {
             return Reply::default();
         };
+        let price = zaapi_price(c.standing.side, city.unwrap_or(0));
         if c.kamas < price {
             return Reply::default();
         }
@@ -269,9 +267,9 @@ fn zaap_list(id: CharacterId, map: u32, here: Zaap, world: &World) -> String {
     text
 }
 
-/// The price of a zaapi trip for a neutral character (see `ZAAPI_PRICE`).
-fn zaapi_price(city: i32) -> u64 {
-    if CHARACTER_ALIGNMENT == city {
+/// The price of a zaapi trip for a character of `side` in the city of `city` (see `ZAAPI_PRICE`).
+pub(super) fn zaapi_price(side: u8, city: i32) -> u64 {
+    if i32::from(side) == city {
         ZAAPI_ALIGNED_PRICE
     } else {
         ZAAPI_PRICE

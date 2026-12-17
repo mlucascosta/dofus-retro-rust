@@ -201,7 +201,7 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 
 - **Como o cliente fala** (`retro-protocol`, `ClientMessage::Speak` e `Whisper`): `BM*|<texto>|` é o canal do mapa;
   `BM<nome>|<texto>|` é mensagem privada para o personagem com esse nome (nome de dois caracteres ou mais; nome de um
-  caractere é lido como canal, não como privado). Outros canais ainda não são tratados.
+  caractere é lido como canal, não como privado). Os outros canais estão em "Chat completo" abaixo.
 - **Mapa**: quem está no mapa recebe a linha `cMK` com canal vazio, nome e id de quem falou, e o texto. Quem falou
   recebe a própria linha de volta (é a resposta da mensagem); os outros do mapa recebem pelo registro de conexões
   (§4d). Quem está em outro mapa não recebe nada.
@@ -214,10 +214,29 @@ limite de tamanho de linha: fica para quando houver conexão de fora do teste.
 - **Regras nossas**:
   - texto vazio ou só de espaços não é dito e não tem resposta;
   - texto com mais de 200 caracteres é cortado nos primeiros 200 (não é recusado).
-- **Fora desta volta** (anotado, a fazer): canais de equipe da luta, comércio (o grupo tem o seu canal, §4w), recrutamento, aliança, guilda e
-  Incarnam; limite de frequência (o jogo tem intervalo entre mensagens e aviso de "bloqueado" que o cliente
-  mostra); silêncio de conta e de mapa; bloqueio de inimigos e de quem não está disponível; personagem invisível para
-  quem não é da equipe; palavras proibidas; comandos de administrador; tradução de idioma de item.
+- **Chat completo (S5b, 18/12)**: o estado e os números ficam em `crate::chat` (canais de cada personagem, esperas, silêncio,
+  ausente e invisível); os tratadores em `session/chat.rs`. Ordem das checagens em `BM<canal>|<texto>|`: silêncio da conta
+  (`Im117;<conta>~<minutos>`) e do mapa (aviso; quem é da equipe fala), `<` e `>` saem do texto, texto vazio não fala, linha de
+  ponto (comandos de jogador, spec 51) não conta como fala, espera do canal, o canal está ligado, condições, alcance.
+  - **Os 9 canais** e o alcance: `*` mapa (na luta, a todos da luta); `#` equipe (só na luta, aos lutadores); `$` grupo (§4w);
+    `%` guilda (membros no jogo); `!` alinhamento (mesmo alinhamento, precisa de alinhamento e sem desonra, `Im183`);
+    `?` recrutamento e `:` comércio (todos no jogo, nível 6 ou mais, senão aviso e `BN`); `^` Incarnam (quem está nos mapas
+    da área 45, sem ligar nem desligar); `@` administração (só quem tem grupo de administração, só eles ouvem).
+  - **Esperas** por personagem e canal: mapa 500 ms (`M10`); Incarnam e alinhamento 30 s; recrutamento 40 s; comércio 50 s
+    (quem é da equipe não espera em comércio e recrutamento). O aviso é `Im0115;<segundos que faltam, inteiros, mais 1>`.
+  - **Canais ligados**: ao entrar o servidor manda `cC+<canais>^` (e `@` à equipe), depois das profissões e antes da guilda;
+    padrão `i*#$p%?!:`. `cC+<c>` liga (sem resposta se já estava ligado) e `cC-<c>` desliga; a resposta repete a mudança.
+  - **Privado** (`BM<nome>|`): sem personagem no jogo, ou invisível para quem não é da equipe: `cMEf`; ausente, inimigo da conta, ou
+    invisível para quem não é amigo: `Im114;<nome>`; conta do destinatário em silêncio: a mensagem vai e quem escreveu recebe
+    `Im0168;<nome>~<minutos>`. Conta em silêncio não fala em canal nenhum nem no privado.
+  - **Estados** `BYA` e `BYI` alternam ausente e invisível (`Im037`/`Im038`, `Im050`/`Im051`); `BD` responde `BD<ano>|<mês de 0 a
+    11>|<dia>` e `BT<ms + 1 h>`; `BW<nome>` responde `BWK<apelido>|1|<nome>|<área>` (área só para si mesmo e para amigos,
+    senão -1; nome sem personagem: `PIEn<nome>`); `BS<n>` mostra o sorriso `n` ao mapa ou à luta (`cS<id>|<n>`).
+  - **Console**: `MUTE <nome> <minutos>`, `UNMUTE <nome>` e `MUTEMAP` (alterna o silêncio do mapa de quem usa).
+  - **Standins** (sem dado no pacote): a área 45 é a faixa de mapas 10250 a 10370; alinhamento e desonra valem 0 até o S17;
+    plano de assinatura, prisão e mapa sem canal não existem; o jogo tem uma checagem de texto repetido que nunca dispara
+    (a variável é local), então não a copiamos; os canais não são gravados na ficha.
+- **Fora desta volta** (anotado, a fazer): palavras proibidas; tradução de idioma de item; gravar os canais.
 - **Testes**: unidade em `presence.rs` (achar pelo nome sem maiúscula; privado chega só ao destinatário); integração
   em `crates/server/tests/chat.rs` (Arco e Brisa no mapa sintético 1, Caio no mapa 2: fala no mapa chega a Brisa e
   não a Caio, o próprio recebe a linha; texto vazio não é dito, texto de 250 vira 200; privado chega só a Brisa com
@@ -2093,3 +2112,66 @@ no andar. (b) Alinhamento do grupo contra o do personagem (o sorteio aleatório 
 não são lidos. (c) O monstro 118 (mineiro) perde o alcance fora das subáreas 29, 31 e 96 na referência (`changeAgro`);
 isso não está feito. (d) Chegar a um mapa pela entrada (`GI`) não luta, como na referência; só o andar luta. (e) Na
 parada do meio do caminho a parte que sobrou do andar é descartada.
+
+## 28. Alinhamento, honra, patentes, asas e conquista (volta T253)
+
+**Regra da referência (conferida no código).**
+1. **Lado.** 0 neutro, 1 e 2 as duas cidades, 3 mercenário. Entrar num lado zera honra e desonra, põe as asas (`wings`) e
+   manda `ZC<lado>` mais a ficha (`As`); o mapa vê o personagem de novo (`GM|~`). Sair (lado 0) zera tudo e responde `BN`.
+   Os caminhos da referência: ação de resposta de diálogo (a 11 e a 171, com ou sem trocar), o comando `ALIGN`, e a saída
+   da guilda de alinhamento (fora do porte).
+2. **Honra e patente.** A honra vai de 0 a 18000 e não passa disso (o aviso diz o valor pedido). A patente é o número de
+   limiares atingidos entre 0, 500, 1500, 3000, 5000, 7500, 10000, 12500, 15000 e 17500 (de 1 a 10; o neutro tem 0).
+   Ganhar manda `Im080;<honra>`, perder `Im081;<honra>`; mudar de patente manda `Im082;<patente>` (subiu) ou
+   `Im083;<patente>` (desceu). Neutro não ganha nem perde honra.
+3. **Asas (`GP`).** `GP*` pergunta o custo de fechar as asas: `GIP<honra>`, 5% da honra. `GP+` abre, `GP-` fecha e paga o
+   custo; os dois mandam o mapa e a ficha de novo. Neutro, ou um tipo que o jogo não conhece, recebe `BN`.
+4. **Como os outros veem.** No `GM` do personagem, o campo do alinhamento é `lado,0,patente,nível+número[,1]`: a patente só
+   aparece com as asas abertas (senão 0), e o `,1` final é a marca de desonra, só com asas e desonra acima de zero. Na ficha
+   (`As`), o grupo 4 é `lado~lado,nível,patente,honra,desonra,asas` (o nível é 1 para quem tem lado). Na luta, a linha do
+   lutador leva lado, patente, asas e desonra.
+5. **Conquista.** `Cb` responde `Cb<mundo>;<área>`: a fatia do mundo (dez para cada quatro subáreas do lado, arredondada
+   para o par) e a da área do mapa (subáreas do lado sobre as da área). `CB` responde o bônus: a fatia do mundo, a da patente
+   (`patente/2,5 + 1`, arredondada) e a do mundo de novo, cada uma repetida para experiência, drops e coleta. `CWJ` e `CWV`
+   respondem `CW<texto>` uma vez para cada cidade: `áreas do lado|subáreas|subáreas menos as das duas cidades|lista de subáreas
+   (número,lado,0,mapa do prisma,1; neutro vira -1)|áreas do lado|áreas|lista de áreas (número,lado,1,prisma)`. `CIJ` responde o
+   estado do prisma da subárea do mapa (`-3` sem prisma, `-1` de pé, `-2` em luta); `CFJ` entra na luta do prisma, e sem luta a
+   referência não responde nada.
+6. **Zaapi.** O preço cai de vinte para dez kamas para o personagem do lado da cidade do zaapi.
+
+**Nosso.** Módulo `alignment` (regras puras: patente, honra, asas, desonra, linha da ficha) e `conquest` (quem tem cada
+subárea e as contas acima); `session/alignment.rs` traz os pacotes e as mudanças de lado e de honra. O personagem guarda um
+`Standing` (lado, honra, desonra, asas), gravado no registro versão 8 (spec 49 §4); o canal de alinhamento do chat lê dele
+(`crate::chat::ALIGNMENT`). `ZS<lado>` vai na entrada só para quem tem lado (o cliente começa neutro). Novo no console:
+`ALIGN <lado> [nome]`, `ADDHONOR <pontos> [nome]` (só mercenário, como na referência) e `HONOR <pontos> [nome]` (qualquer lado;
+negativo tira). Nova ação de diálogo `Y<lado>[,<trocar>]` (spec 46 §6.17). Desvios: neutro tem fatia 0 (a referência conta as
+subáreas neutras); `GP-` com as asas já fechadas não cobra de novo; sair do lado também mostra o personagem de novo ao mapa.
+**Stand-in:** o pacote do servidor não tem tabela de subáreas nem de prismas, então a conquista começa vazia (tudo zero) e a
+subárea do mapa é a área do mapa (`chat::area_of`); `Conquest::hold` põe um lado numa subárea.
+
+**Testes.** Unidade: patente e honra, asas, desonra, linha da ficha, as contas da conquista, o texto de `CW`, gravação (a
+linha e o registro versão 7 que lê neutro), `ZS`, ação `Y` lida e jogada por socket de sessão, console. Pacotes `GP`, `Cb`,
+`CB`, `CW`, `CIJ`, `CFJ`, `ZC`, `GIP` no protocolo; sessão por socket em `crates/server/tests/alignment.rs` (entrar no lado,
+o outro personagem vê o `GM`, honra com aviso de patente, custo e troca das asas, bônus e mapa da conquista).
+
+**Pendências.** (a) Feita no §29 (honra de luta e desonra por agredir um neutro). (b) Prisma de verdade (colocar, atacar, defender, `CF` e `CI` com luta, listas `Cp` e
+`CP`), tabela de subáreas e áreas do banco. (c) Efeitos da desonra (zaap com desonra 3, canal já feito, agressão). (d) Sair do
+lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `Ui` (hoje só o modelo em `retro_game::conquest`).
+
+## 29. Desafio (duelo) e agressão (volta T254)
+
+**Referência.** Duas lutas entre personagens: o desafio (tipo 0) e a agressão (tipo 1).
+
+- `GA900<alvo>` pede um duelo. O mapa ouve `GA;900;quem pede;alvo`. Quem pede, se ocupado (em luta, diálogo, loja, banco, ofício, estábulo, colheita, troca, ou já com um duelo pendente), ouve `GA;903;<eu>;o`. O alvo que não está no mapa, está morto, em luta, em troca ou já com duelo pendente faz quem pede ouvir `GA;903;<eu>;z`.
+- `GA901<quem pediu>` aceita: o mapa ouve `GA;901;quem pediu;quem aceitou` e a luta nasce na hora, sem sorteio de iniciativa. `GA902` recusa (o pedido que recebi) ou cancela (o que fiz): o mapa ouve `GA;902;<outro>;<eu>`. O pedido também cai quando um dos dois sai do mapa ou da conexão.
+- `GA906<alvo>` agride: os lados têm de diferir (dois neutros e dois do mesmo lado não lutam; neutro contra lado vale nos dois sentidos), o alvo no mesmo mapa, vivo e fora de luta. Se o alvo é neutro, quem agride ganha um ponto de desonra e ouve `Im084;1`. As asas de quem agride, se tem lado e estão fechadas, abrem. O mapa ouve `GA;906;agressor;alvo` e a luta começa.
+- `GJK` do desafio: botão de cancelar sim, duelo sim, tempo 0 (sem contagem de colocação); da agressão: botão de cancelar não, duelo sim, tempo 45 000 ms. O `GE` leva o tipo na posição do tipo da luta (0 ou 1).
+- Fim do desafio: nada se perde; a vida do personagem fica como estava antes. Entrada do vencedor no formato da luta contra monstros, sem ganhos; a do perdedor, `0;id;nome;nível;;morto;mín;xp;máx;;;;|` (13 campos, figura vazia).
+- Fim da agressão: o lado derrotado perde energia como na luta contra monstros (dez por nível), morre a zero, volta ao ponto de salvamento com 1 de vida e gasta uma resistência da arma; entrada de honra de 19 campos: `2|0;id;nome;nível;figura;morto;honraMín;honra;honraMáx;honraGanha;patente;desonra;desonraGanha;;0;0;0;0;0|`.
+- Honra (só quando os dois lados que abriram a luta têm alinhamento): o fator é a taxa de honra (1) vezes o fator da conquista do lado e da patente (`Conquest::factor`). Vencedor: zero se o nível médio dos vencedores passa 20 do dos perdedores; zero se a soma dos níveis dos vencedores passa a dos perdedores em mais de 20 por vencedor; diferença de níveis `−20` se a média dos vencedores é 20 abaixo da dos perdedores; resultado `round(100·fator − difNíveis + 3·(−difPatentes) + 15·perdedores)`. Perdedor: diferenças de nível e patente (a sua contra a média dos vencedores) com piso 1; resultado `round((−100·fator − difNíveis − 3·difPatentes − 5·vencedores) · m)`, em que `m` é 1,5 / 2 / 2,5 / 3 / 4 / 6 / 8 / 12 para as patentes 3 a 10 e 1 nas demais; arredonda metade para cima, como o Java. O vencedor com desonra perde um ponto dela (`−1` na coluna). A honra fica entre 0 e 18 000.
+
+**Nosso.** `crate::pvp` (regras puras: quem pode agredir quem, `honor_change`, `Duels` com `ask`, `accept` e `cancel`, os pacotes `GA` 900, 901, 902, 903 e 906); `fight::pvp` (`Fight::between_players`, times 0 e 1, `hero_lost`, `places_of`, `pvp_end_for`, `PvpEnding`, `HonorEnd`); `session/pvp.rs` (os quatro comandos, a luta a partir da conexão de quem agride ou aceita, `settle_honor`) e a mudança em `session/combat.rs::conclude` (por herói: perde quem está do lado derrotado; o desafio não tira energia nem vida). `Fight.pvp` guarda o tipo e `kind()` devolve 0 ou 1 por ele. No protocolo: `ClientMessage::{AskDuel, AcceptDuel, CancelDuel, Aggress}` e a leitura do `GE` com entrada de honra (`PvpEnd`) e de perdedor de desafio. A outra conexão (a de quem foi atacado ou aceitou) recebe seus pacotes pela presença e assume a luta na linha seguinte (`Session::take_up_fight`).
+
+**Desvios.** Sem verificação de IP; sem o dobro de honra do assinante; sem as marcas de mapa de agressão ou desafio proibidos (o pacote não tem esses dados); sem conversão de `GA900` em agressão na superárea 3; sem a regra da área 42; a luta de personagens não aceita entrada de terceiros (`GA903` recusado); sem o botão `GQ` de cancelar na colocação; sem a bandeira de luta no mapa (`Gc+`); o primeiro a jogar é quem abriu a luta. A referência dobra a perda quando a honra do perdedor chega a zero; aqui a perda para em zero. **Stand-in:** mapa sem células de colocação usa a distância, onde a referência recusa. **Limite conhecido:** o dano, as resistências e os buffs (`effects.rs`, `life.rs`, `buffs.rs`) tratam o time 0 como personagem, então o personagem do time 1 é lido ali como monstro; fica para a volta dos efeitos.
+
+**Testes.** Unidade: regras puras e `honor_change` em `pvp`; motor em `fight::pvp` (times, colocação por time, `GJK` por tipo, início com os dois prontos, sem fim por tempo no desafio, quem perdeu, os dois formatos do `GE`); sessão em `session/pvp.rs` (pedir, ocupado, fora do mapa, recusar e cancelar, sair do mapa, aceitar, assumir a luta, fim do desafio, lados que diferem, desonra do neutro, honra do vencedor e do perdedor, piso zero, desonra devolvida, derrota do agressor); protocolo (`GA900` a `GA906`, `GE` de honra e de perdedor); sessão por socket em `crates/server/tests/pvp.rs` (duelo com pedido, cancelamento, aceite, colocação e início; agressão de um lado a um neutro).

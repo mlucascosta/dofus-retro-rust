@@ -280,6 +280,10 @@ fn guild_creation_boost_and_rights_messages() {
     );
     assert_eq!(server_back("gTSe,q|5pv|5|-3|Mestre"), S::GuildCollectorNotice("Se,q|5pv|5|-3|Mestre".into()));
     assert_eq!(client_back("GA909-10000"), C::AttackCollector(-10_000));
+    assert_eq!(client_back("GA900123"), C::AskDuel(123));
+    assert_eq!(client_back("GA901123"), C::AcceptDuel(123));
+    assert_eq!(client_back("GA902123"), C::CancelDuel(123));
+    assert_eq!(client_back("GA906123"), C::Aggress(123));
     assert_eq!(server_back("gITp+-10000|1;Bow;12;0;"), S::GuildCollectorAttackers("+-10000|1;Bow;12;0;".into()));
     assert_eq!(server_back("gITP+-10000"), S::GuildCollectorDefenders("+-10000".into()));
     assert_eq!(server_back("gAAe,q|.|5|-3"), S::GuildCollectorAlert("Ae,q|.|5|-3".into()));

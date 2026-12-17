@@ -484,6 +484,16 @@ impl Session {
                 self.dialog_next(None, messages, world)
             }
             Action::Teleport { map, cell } => self.dialog_teleport(map, cell, world),
+            Action::Alignment { side, replace } => {
+                let mut messages = Vec::new();
+                if let Some(id) = self.selected {
+                    let neutral = world.characters.get(id).is_some_and(|c| !c.standing.is_aligned());
+                    if neutral || replace {
+                        self.change_side(id, side, world, &mut messages);
+                    }
+                }
+                self.dialog_next(None, messages, world)
+            }
             Action::Stable => {
                 let mut reply = self.dialog_next(None, vec![], world);
                 reply.messages.extend(self.stable_open(world));
@@ -799,6 +809,23 @@ mod tests {
         assert_eq!(moved.len(), 2, "nothing else: {moved:?}");
         assert_eq!(realm.place_of(1), Some((1002, 300)), "the arrival cell is kept, as for an exit");
         assert_eq!(s.talk, None, "no question is left on screen");
+    }
+
+    #[test]
+    fn an_alignment_answer_joins_a_neutral_character_and_a_replace_flag_changes_a_side() {
+        let (mut realm, mut s) = teaching();
+        realm.dialogs = Dialogs::parse("N7004:9201\nQ9201::9202;9203;9204\nR9202:Y1\nR9203:Y2\nR9204:Y2,1\n").unwrap();
+        let joined = answer_first(&mut realm, &mut s, 9202);
+        assert_eq!(joined.first(), Some(&ServerMessage::AlignmentChanged(1)), "{joined:?}");
+        assert!(joined.contains(&ServerMessage::DialogEnded));
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().standing.side, 1);
+        // a character that has a side keeps it unless the answer says to replace it
+        let kept = answer_first(&mut realm, &mut s, 9203);
+        assert!(!kept.contains(&ServerMessage::AlignmentChanged(2)), "{kept:?}");
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().standing.side, 1);
+        let replaced = answer_first(&mut realm, &mut s, 9204);
+        assert_eq!(replaced.first(), Some(&ServerMessage::AlignmentChanged(2)), "{replaced:?}");
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().standing.side, 2);
     }
 
     #[test]

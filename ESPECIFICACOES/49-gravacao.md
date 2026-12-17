@@ -64,6 +64,7 @@ Registros: `account` = senha, apelido. `character` = conta, nome, classe u16, se
 opt(u32 mapa, i32 casa), experiência opt(u64), kamas u64, vida opt(i64), energia i64, ponto de salvamento opt(u32, i32).
 A versão 4 do registro do personagem acrescenta, no fim, o livro de missões: lista de (missão u32, etapa u32, lista de
 objetivos feitos u32, concluída u8). Um registro sem esse fim (versão 3 ou anterior) lê livro vazio (spec 41 §26).
+A versão 8 do registro do personagem acrescenta, no fim, o alinhamento: lado u8, honra u32, desonra u32, asas u8 (spec 41 §28); um registro mais antigo lê neutro, sem honra e sem asas.
 `jobs` = lista(u32 ofício, u64 experiência). `item` = dono texto, objeto u32, modelo u32, quantidade u32, posição opt(u8), efeitos texto.
 A versão 2 do registro do item acrescenta o poço da forjamagia (i32) depois dos efeitos; a versão 1 lê poço 0 (spec 48 §8).
 `bank` = i64. `zaaps` = lista(u32).

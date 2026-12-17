@@ -110,6 +110,14 @@ pub enum ClientMessage {
     JoinFight(i64),
     /// `GA909<actor>`: attacks the collector with this actor number on the map.
     AttackCollector(i64),
+    /// `GA900<id>`: challenges the character with this id to a duel.
+    AskDuel(i64),
+    /// `GA901<id>`: accepts the duel the character with this id asked.
+    AcceptDuel(i64),
+    /// `GA902<id>`: refuses the duel asked of the character, or cancels the one it asked.
+    CancelDuel(i64),
+    /// `GA906<id>`: attacks the character with this id (alignment fight).
+    Aggress(i64),
     /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
     DialogStart(i64),
     /// `DR<question>|<answer>`: picks an answer of the question on screen.
@@ -220,6 +228,32 @@ pub enum ClientMessage {
     QuestList,
     /// `BA<text>`: a line typed in the administrator console (the server answers only to characters allowed to).
     AdminCommand(String),
+    /// `Cb`: asks the balance of the conquest (the share of the subareas the side of the character holds).
+    ConquestBalance,
+    /// `CB`: asks the bonus the alignment gives (experience, drops and gathering).
+    ConquestBonus,
+    /// `CWJ` / `CWV`: asks the world map of the conquest (`J` to join, `V` to see).
+    ConquestWorld(char),
+    /// `CIJ`: asks the state of the prism of the subarea the character stands in.
+    PrismInfo,
+    /// `CFJ`: joins the fight of the prism of the subarea.
+    PrismJoin,
+    /// `GP<kind>`: the wings of the alignment: `*` asks what turning them off costs, `+` turns them on, `-` off.
+    Wings(char),
+    /// `BD`: asks the date of the server.
+    AskDate,
+    /// `BW<name>`: who is this character (empty: myself)? The answer says the account nickname and, to a friend or to
+    /// oneself, the area.
+    WhoIs(String),
+    /// `BY<kind>`: turns away (`A`) or invisible (`I`) on or off, one toggle per packet.
+    SetState(char),
+    /// `BS<n>`: shows smiley `n` over the character, to the map or the fight.
+    Smiley(u32),
+    /// `cC+<channel>` / `cC-<channel>`: subscribes to or leaves one chat channel.
+    Channel {
+        on: bool,
+        channel: char,
+    },
     /// `QS<quest>`: asks where the character is in a quest.
     QuestSteps(u32),
     /// `ER<kind>|<target>`: asks for an exchange (kind 0: the shop of the NPC with this actor number).
@@ -407,6 +441,33 @@ impl ClientMessage {
             Some(M::QuestList)
         } else if let Some(r) = t.strip_prefix("BA") {
             Some(M::AdminCommand(r.to_owned()))
+        } else if t == "Cb" {
+            Some(M::ConquestBalance)
+        } else if t == "CB" {
+            Some(M::ConquestBonus)
+        } else if let Some(r) = t.strip_prefix("CW").filter(|r| r.chars().count() == 1) {
+            Some(M::ConquestWorld(r.chars().next()?))
+        } else if t == "CIJ" {
+            Some(M::PrismInfo)
+        } else if t == "CFJ" {
+            Some(M::PrismJoin)
+        } else if let Some(r) = t.strip_prefix("GP").filter(|r| r.chars().count() == 1) {
+            Some(M::Wings(r.chars().next()?))
+        } else if t == "BD" {
+            Some(M::AskDate)
+        } else if let Some(r) = t.strip_prefix("BW") {
+            Some(M::WhoIs(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("BY") {
+            Some(M::SetState(r.chars().next()?))
+        } else if let Some(r) = t.strip_prefix("BS") {
+            Some(M::Smiley(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("cC").filter(|r| r.chars().count() == 2) {
+            let on = match r.chars().next()? {
+                '+' => true,
+                '-' => false,
+                _ => return None,
+            };
+            Some(M::Channel { on, channel: r.chars().nth(1)? })
         } else if let Some(r) = t.strip_prefix("QS") {
             Some(M::QuestSteps(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("ER") {
@@ -561,6 +622,14 @@ impl ClientMessage {
             M::JoinFight(num(t, r, "fighter")?)
         } else if let Some(r) = t.strip_prefix("GA909") {
             M::AttackCollector(num(t, r, "collector")?)
+        } else if let Some(r) = t.strip_prefix("GA900") {
+            M::AskDuel(num(t, r, "character")?)
+        } else if let Some(r) = t.strip_prefix("GA901") {
+            M::AcceptDuel(num(t, r, "character")?)
+        } else if let Some(r) = t.strip_prefix("GA902") {
+            M::CancelDuel(num(t, r, "character")?)
+        } else if let Some(r) = t.strip_prefix("GA906") {
+            M::Aggress(num(t, r, "character")?)
         } else if t == "ping" {
             M::Ping
         } else {
@@ -645,6 +714,17 @@ impl ClientMessage {
             M::TradeItem { add, item, quantity } => format!("EMO{}{item}|{quantity}", if *add { '+' } else { '-' }),
             M::QuestList => "QL".to_owned(),
             M::AdminCommand(t) => format!("BA{t}"),
+            M::ConquestBalance => "Cb".to_owned(),
+            M::ConquestBonus => "CB".to_owned(),
+            M::ConquestWorld(kind) => format!("CW{kind}"),
+            M::PrismInfo => "CIJ".to_owned(),
+            M::PrismJoin => "CFJ".to_owned(),
+            M::Wings(kind) => format!("GP{kind}"),
+            M::AskDate => "BD".to_owned(),
+            M::WhoIs(name) => format!("BW{name}"),
+            M::SetState(kind) => format!("BY{kind}"),
+            M::Smiley(n) => format!("BS{n}"),
+            M::Channel { on, channel } => format!("cC{}{channel}", if *on { '+' } else { '-' }),
             M::QuestSteps(q) => format!("QS{q}"),
             M::ExchangeRequest { kind, target } => format!("ER{kind}|{target}"),
             M::ShopBuy { model, quantity } => format!("EB{model}|{quantity}"),
@@ -675,6 +755,10 @@ impl ClientMessage {
             M::UseWeapon(cell) => format!("GA303{cell}"),
             M::JoinFight(target) => format!("GA903;{target}"),
             M::AttackCollector(id) => format!("GA909{id}"),
+            M::AskDuel(id) => format!("GA900{id}"),
+            M::AcceptDuel(id) => format!("GA901{id}"),
+            M::CancelDuel(id) => format!("GA902{id}"),
+            M::Aggress(id) => format!("GA906{id}"),
             M::Ping => "ping".to_owned(),
             M::Unknown(t) => t.clone(),
         }

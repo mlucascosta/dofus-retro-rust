@@ -5469,6 +5469,7 @@ fn real_character(
         traits: [if level > 1 { 40 } else { 0 }, 0, 0, 0, 0, 0],
         capital: 0,
         spell_points: 0,
+        alignment: Default::default(),
     }
 }
 

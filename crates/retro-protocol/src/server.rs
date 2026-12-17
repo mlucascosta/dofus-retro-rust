@@ -511,6 +511,25 @@ pub enum ServerMessage {
     LifeRegenInterval(u32),
     /// `ILF<points>`: life regained.
     LifeRegained(u32),
+    /// `BD<year>|<month>|<day>`: the date of the server (the month counts from 0, as the game sends it).
+    ServerDate {
+        year: u32,
+        month: u32,
+        day: u32,
+    },
+    /// `BT<ms>`: the time of the server, in milliseconds since the epoch, plus one hour (as the game sends it).
+    ServerTime(u64),
+    /// `BWK<nickname>|1|<name>|<area>`: who is this character; the area is -1 when the asker may not know it.
+    WhoIsAnswer {
+        nickname: String,
+        name: String,
+        area: i32,
+    },
+    /// `cS<actor>|<n>`: the actor shows smiley `n`.
+    SmileyShown {
+        actor: i64,
+        smiley: u32,
+    },
     /// `cC+<channels>` / `cC-<channels>`: chat channels turned on or off (one character each).
     ChatChannels {
         on: bool,
@@ -562,6 +581,25 @@ pub enum ServerMessage {
     PaddockNotice(String),
     /// `ZS<side>`: the alignment side of the character (0 neutral, 1 and 2 the two cities).
     AlignmentSide(i32),
+    /// `ZC<side>`: the character just joined a side (or left it, with 0): the client shows the change.
+    AlignmentChanged(i32),
+    /// `GIP<honor>`: the honor that turning the wings off would cost.
+    WingsCost(u32),
+    /// `Cb<world>;<area>`: the percent of the world and of the area of the character held by its side.
+    ConquestBalance {
+        world: i32,
+        area: i32,
+    },
+    /// `CB<world>,<world>,<world>;<rank>,<rank>,<rank>;<world>,<world>,<world>`: the bonus of the alignment, the world
+    /// share and the grade share, each one repeated for experience, drops and gathering.
+    ConquestBonus {
+        world: i32,
+        rank: i32,
+    },
+    /// `CW<text>`: the world map of the conquest, as the game writes it (see `crate::conquest` of the server).
+    ConquestWorld(String),
+    /// `CIJ<text>`: the state of the prism of the subarea (`-3` none, `-1` standing, `-2` in a fight).
+    PrismState(String),
     /// `al|<subarea>;<side>|...`: the side that holds each conquerable subarea.
     SubareaSides(Vec<(u32, i32)>),
     /// `am<subarea>|<side>|<n>`: one subarea changed side.
@@ -628,6 +666,14 @@ pub enum ServerMessage {
 
 fn num<T: std::str::FromStr>(text: &str, field: &str, name: &str) -> Result<T, ProtocolError> {
     field.parse().map_err(|_| ProtocolError::malformed(text, format!("{name} is not a number: {field:?}")))
+}
+
+/// A percent as the game writes it: a whole number, or one with a decimal part (`12.0`), kept as a whole number.
+fn percent(text: &str, field: &str) -> Result<i32, ProtocolError> {
+    field
+        .parse::<f64>()
+        .map(|n| n.round() as i32)
+        .map_err(|_| ProtocolError::malformed(text, format!("percent is not a number: {field:?}")))
 }
 
 fn hex_colors(text: &str, c: &[&str]) -> Result<[Color; 3], ProtocolError> {
@@ -1056,6 +1102,26 @@ impl ServerMessage {
             M::WhisperRefused(name.to_owned())
         } else if t == "BN" {
             M::Nothing
+        } else if let Some(r) = t.strip_prefix("BD") {
+            let mut p = r.split('|');
+            let mut n = || p.next().and_then(|x| x.parse::<u32>().ok());
+            match (n(), n(), n()) {
+                (Some(year), Some(month), Some(day)) => M::ServerDate { year, month, day },
+                _ => return Err(ProtocolError::malformed(t, "BD without year|month|day")),
+            }
+        } else if let Some(r) = t.strip_prefix("BT") {
+            M::ServerTime(num(t, r, "time")?)
+        } else if let Some(r) = t.strip_prefix("BWK") {
+            let mut p = r.splitn(4, '|');
+            match (p.next(), p.next(), p.next(), p.next().and_then(|a| a.parse().ok())) {
+                (Some(nickname), Some(_), Some(name), Some(area)) => {
+                    M::WhoIsAnswer { nickname: nickname.to_owned(), name: name.to_owned(), area }
+                }
+                _ => return Err(ProtocolError::malformed(t, "BWK without nickname|1|name|area")),
+            }
+        } else if let Some(r) = t.strip_prefix("cS").filter(|r| r.contains('|')) {
+            let (actor, smiley) = r.split_once('|').unwrap_or_default();
+            M::SmileyShown { actor: num(t, actor, "actor")?, smiley: num(t, smiley, "smiley")? }
         } else if let Some(r) = t.strip_prefix("AR") {
             M::AccountRights(r.to_owned())
         } else if let Some(r) = t.strip_prefix("IO") {
@@ -1111,6 +1177,27 @@ impl ServerMessage {
             M::PaddockNotice(r.to_owned())
         } else if let Some(r) = t.strip_prefix("ZS") {
             M::AlignmentSide(num(t, r, "side")?)
+        } else if let Some(r) = t.strip_prefix("ZC") {
+            M::AlignmentChanged(num(t, r, "side")?)
+        } else if let Some(r) = t.strip_prefix("GIP") {
+            M::WingsCost(num(t, r, "honor")?)
+        } else if let Some(r) = t.strip_prefix("Cb") {
+            let (world, area) =
+                r.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "Cb without world;area"))?;
+            M::ConquestBalance { world: percent(t, world)?, area: percent(t, area)? }
+        } else if let Some(r) = t.strip_prefix("CB") {
+            let mut groups = r.split(';');
+            let mut first = || match groups.next() {
+                Some(group) => percent(t, group.split(',').next().unwrap_or_default()),
+                None => Err(ProtocolError::malformed(t, "CB without three groups")),
+            };
+            let world = first()?;
+            let rank = first()?;
+            M::ConquestBonus { world, rank }
+        } else if let Some(r) = t.strip_prefix("CW") {
+            M::ConquestWorld(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("CIJ") {
+            M::PrismState(r.to_owned())
         } else if let Some(r) = t.strip_prefix("al|") {
             let pairs: Option<Vec<(u32, i32)>> = r
                 .split('|')
@@ -1328,6 +1415,10 @@ impl ServerMessage {
             M::Chat(c) => c.write(),
             M::WhisperRefused(name) => format!("cMEf{name}"),
             M::Nothing => "BN".to_owned(),
+            M::ServerDate { year, month, day } => format!("BD{year}|{month}|{day}"),
+            M::ServerTime(ms) => format!("BT{ms}"),
+            M::WhoIsAnswer { nickname, name, area } => format!("BWK{nickname}|1|{name}|{area}"),
+            M::SmileyShown { actor, smiley } => format!("cS{actor}|{smiley}"),
             M::NoGroundObjects => "GDO".to_owned(),
             M::ServerNotice(x) => format!("cs{x}"),
             M::LifeRegenInterval(ms) => format!("ILS{ms}"),
@@ -1355,6 +1446,14 @@ impl ServerMessage {
             M::MountDescription(m) => format!("Rd{m}"),
             M::PaddockNotice(p) => format!("Rp{p}"),
             M::AlignmentSide(s) => format!("ZS{s}"),
+            M::AlignmentChanged(s) => format!("ZC{s}"),
+            M::WingsCost(honor) => format!("GIP{honor}"),
+            M::ConquestBalance { world, area } => format!("Cb{world};{area}"),
+            M::ConquestBonus { world, rank } => {
+                format!("CB{world},{world},{world};{rank},{rank},{rank};{world},{world},{world}")
+            }
+            M::ConquestWorld(text) => format!("CW{text}"),
+            M::PrismState(text) => format!("CIJ{text}"),
             M::SubareaSides(v) => {
                 format!("al|{}", v.iter().map(|(a, s)| format!("{a};{s}")).collect::<Vec<_>>().join("|"))
             }

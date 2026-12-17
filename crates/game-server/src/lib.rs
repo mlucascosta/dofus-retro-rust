@@ -6,13 +6,16 @@
 //!
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
+pub mod alignment;
 pub mod bank;
 pub mod boost;
 pub mod characters;
+pub mod chat;
 pub mod chests;
 pub mod collectors;
 pub mod commands;
 pub mod conditions;
+pub mod conquest;
 pub mod crafting;
 pub mod dialogs;
 pub mod documents;
@@ -44,6 +47,7 @@ pub mod parties;
 pub mod persist;
 pub mod pets;
 pub mod presence;
+pub mod pvp;
 pub mod quests;
 pub mod scripts;
 pub mod session;

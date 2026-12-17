@@ -177,6 +177,7 @@ fn console_character(name: &str) -> store::CharacterRow {
         traits: [0; 6],
         capital: 0,
         spell_points: 0,
+        alignment: Default::default(),
     }
 }
 

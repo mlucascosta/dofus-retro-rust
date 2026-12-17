@@ -435,6 +435,19 @@ pub struct FightEndEntry {
     pub kamas_won: i64,
     /// Items won, as the game writes them (empty in our fights).
     pub items: String,
+    /// What an entry of an alignment fight adds (see [`PvpEnd`]); None in the others.
+    pub pvp: Option<PvpEnd>,
+}
+
+/// The honor part of an entry of the end of an alignment fight (`2;<id>;<name>;<level>;<figure>;<dead>;<honor min>;<honor>;
+/// <honor max>;<honor won>;<grade>;<dishonor>;<dishonor won>;<items>;<kamas>;0;0;0;<xp>`, 19 fields). The fields shared
+/// with the other entries are read as in them: `xp_min`, `xp` and `xp_max` hold the honor bar and `xp_won` the honor won
+/// (negative for a loser).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PvpEnd {
+    pub grade: i64,
+    pub dishonor: i64,
+    pub dishonor_won: i64,
 }
 
 /// The items of a fight end entry (its `items` field): `model~quantity` separated by `,`, as the game writes them.
@@ -461,7 +474,17 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
     let mut entries = Vec::new();
     for entry in parts.filter(|p| !p.is_empty()) {
         let f: Vec<&str> = entry.split(';').collect();
+        if f.len() == PVP_ENTRY_FIELDS {
+            entries.push(read_pvp_entry(raw, &f)?);
+            continue;
+        }
+        let padded: Vec<&str>;
         let rest = match f.len() {
+            // the entry of a loser of a duel: the figure is empty and the gains are not there
+            13 if f[4].is_empty() => {
+                padded = f[5..].iter().copied().chain(std::iter::repeat("")).take(9).collect();
+                &padded[..]
+            }
             13 => &f[4..],
             14 => &f[5..],
             n => return Err(ProtocolError::malformed(raw, format!("a fight end entry has {n} fields"))),
@@ -485,9 +508,42 @@ pub fn read_fight_end(raw: &str) -> Result<FightEnd, ProtocolError> {
             xp_won: number(rest[4], "xp won")?,
             kamas_won: number(rest[8], "kamas won")?,
             items: rest[7].to_owned(),
+            pvp: None,
         });
     }
     Ok(FightEnd { duration_ms, me, kind, entries })
+}
+
+/// Fields of an entry of an alignment fight (see [`PvpEnd`]).
+const PVP_ENTRY_FIELDS: usize = 19;
+
+/// Reads one entry of an alignment fight; `f` has `PVP_ENTRY_FIELDS` fields. Empty numbers are zero.
+fn read_pvp_entry(raw: &str, f: &[&str]) -> Result<FightEndEntry, ProtocolError> {
+    let number = |text: &str, name: &str| -> Result<i64, ProtocolError> {
+        if text.is_empty() {
+            Ok(0)
+        } else {
+            num(raw, text, name)
+        }
+    };
+    Ok(FightEndEntry {
+        situation: num(raw, f[0], "situation")?,
+        id: num(raw, f[1], "id")?,
+        name: f[2].to_owned(),
+        level: num(raw, f[3], "level")?,
+        dead: f[5] == "1",
+        xp_min: number(f[6], "honor min")?,
+        xp: number(f[7], "honor")?,
+        xp_max: number(f[8], "honor max")?,
+        xp_won: number(f[9], "honor won")?,
+        kamas_won: number(f[14], "kamas won")?,
+        items: f[13].to_owned(),
+        pvp: Some(PvpEnd {
+            grade: number(f[10], "grade")?,
+            dishonor: number(f[11], "dishonor")?,
+            dishonor_won: number(f[12], "dishonor won")?,
+        }),
+    })
 }
 
 /// The fighter line of a character in a fight: the game's inside

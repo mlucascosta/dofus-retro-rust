@@ -934,10 +934,11 @@ Estende a linha `R` do arquivo `dialogos` (lista acima, em "dialogos"), sem muda
 | teleporte | `T<mapa>,<célula>` | não | pendente: fecha como `X` |
 | começar missão | `M<missão>` | não | começa na primeira etapa (`Im054;<missão>`) e fecha (spec 41 §26) |
 | avançar missão | `A<missão>` | não | passa para a etapa seguinte quando os objetivos da atual estão feitos; fecha, sem `Im` (spec 41 §26) |
+| alinhamento | `Y<lado>[,<trocar>]` | `trocar` é `1` para trocar de lado | o personagem neutro entra no lado `1`, `2` ou `3`; com `trocar` `1` também quem já tem lado; manda `ZC` e a ficha; fecha (spec 41 §28) |
 
 Exemplos (números inventados): `R9201:J2` aprende o ofício 2 e fecha; `R9202:J14,9209,9210` aprende o 14 e mostra a
 pergunta 9209, ou mostra 9210 se o nível não basta; `R9203:G9101,3` dá 3 do item 9101; `R9204:G9101,-2` tira 2;
-`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1; `R9207:A1` avança a missão 1 para a etapa seguinte.
+`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1; `R9207:A1` avança a missão 1 para a etapa seguinte; `R9208:Y1` põe um personagem neutro no lado 1.
 
 Regras de leitura:
 

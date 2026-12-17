@@ -98,7 +98,7 @@ impl Fight {
         if !self.started {
             let mut out = vec![self.join()];
             out.extend(self.team_packet(hero));
-            out.extend([self.gm_packet(), self.places()]);
+            out.extend([self.gm_packet(), self.places_of(hero)]);
             out.extend(self.placement_states(hero));
             return out;
         }
@@ -106,7 +106,7 @@ impl Fight {
         let mut out = vec![ServerMessage::FightJoined(FightJoin {
             state: ACTIVE,
             cancel_button: false,
-            duel: false,
+            duel: self.pvp.is_some(),
             spectator: false,
             time_ms: 0,
             kind: self.kind(),
@@ -220,7 +220,10 @@ impl Fight {
 
     /// True when the placement time is up at `now_ms` and the fight has not started (spec 41 §19).
     pub fn placement_over(&self, now_ms: u64) -> bool {
-        !self.started && self.placement_since.is_some_and(|since| now_ms.saturating_sub(since) >= PLACEMENT_MS as u64)
+        // a duel has no placement time: it starts when both are ready (spec 41 §29)
+        self.pvp != Some(crate::pvp::PvpKind::Challenge)
+            && !self.started
+            && self.placement_since.is_some_and(|since| now_ms.saturating_sub(since) >= PLACEMENT_MS as u64)
     }
 
     /// The fight starts by itself when its placement time is up (spec 41 §19); nothing once it has started.

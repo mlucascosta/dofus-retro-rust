@@ -168,7 +168,7 @@ fn game_client() {
     assert_eq!(client_back("GKK0", n), C::ActionFinished(0));
     assert_eq!(client_back("GKE0|300", n), C::ActionInterrupted { action: 0, cell: CellId(300) });
     assert_eq!(client_back("ping", n), C::Ping);
-    assert_eq!(client_back("BD", n), C::Unknown("BD".into()));
+    assert_eq!(client_back("BZ", n), C::Unknown("BZ".into()));
     assert!(C::read("AAsó|8|0", n).is_err());
     assert!(C::read("AATeste|8|2|-1|-1|-1", n).is_err());
 }
@@ -248,4 +248,49 @@ fn the_mount_messages_read_and_write_back() {
     assert_eq!(client_back("Rx25", phase), C::MountShare(25));
     assert_eq!(client_back("RnBig Rex", phase), C::MountRename("Big Rex".into()));
     assert_eq!(client_back("Rd12", phase), C::MountDescribe(12));
+}
+
+#[test]
+fn the_chat_extras_read_and_write_back() {
+    let phase = ClientPhase::Normal;
+    assert_eq!(client_back("BD", phase), C::AskDate);
+    assert_eq!(client_back("BWFulano", phase), C::WhoIs("Fulano".into()));
+    assert_eq!(client_back("BW", phase), C::WhoIs(String::new()));
+    assert_eq!(client_back("BYA", phase), C::SetState('A'));
+    assert_eq!(client_back("BYI", phase), C::SetState('I'));
+    assert_eq!(client_back("BS12", phase), C::Smiley(12));
+    assert_eq!(client_back("cC+%", phase), C::Channel { on: true, channel: '%' });
+    assert_eq!(client_back("cC-:", phase), C::Channel { on: false, channel: ':' });
+    assert_eq!(server_back("BD2026|11|17"), S::ServerDate { year: 2026, month: 11, day: 17 });
+    assert_eq!(server_back("BT1790000000000"), S::ServerTime(1_790_000_000_000));
+    assert_eq!(
+        server_back("BWKana|1|Fulano|45"),
+        S::WhoIsAnswer { nickname: "ana".into(), name: "Fulano".into(), area: 45 }
+    );
+    assert_eq!(server_back("cS7|3"), S::SmileyShown { actor: 7, smiley: 3 });
+    assert!(S::read("BD2026").is_err());
+}
+
+#[test]
+fn the_alignment_and_conquest_messages_read_and_write_back() {
+    let phase = ClientPhase::Normal;
+    assert_eq!(client_back("Cb", phase), C::ConquestBalance);
+    assert_eq!(client_back("CB", phase), C::ConquestBonus);
+    assert_eq!(client_back("CWJ", phase), C::ConquestWorld('J'));
+    assert_eq!(client_back("CWV", phase), C::ConquestWorld('V'));
+    assert_eq!(client_back("CIJ", phase), C::PrismInfo);
+    assert_eq!(client_back("CFJ", phase), C::PrismJoin);
+    assert_eq!(client_back("GP*", phase), C::Wings('*'));
+    assert_eq!(client_back("GP+", phase), C::Wings('+'));
+    assert_eq!(client_back("GP-", phase), C::Wings('-'));
+    assert_eq!(server_back("ZC2"), S::AlignmentChanged(2));
+    assert_eq!(server_back("GIP125"), S::WingsCost(125));
+    assert_eq!(server_back("Cb12;40"), S::ConquestBalance { world: 12, area: 40 });
+    assert_eq!(S::read("Cb12.0;40.0").unwrap(), S::ConquestBalance { world: 12, area: 40 }, "the game writes decimals");
+    assert_eq!(server_back("CB5,5,5;3,3,3;5,5,5"), S::ConquestBonus { world: 5, rank: 3 });
+    assert_eq!(server_back("CW1|3|2|a"), S::ConquestWorld("1|3|2|a".into()));
+    assert_eq!(server_back("CIJ-3"), S::PrismState("-3".into()));
+    assert!(S::read("Cb12").is_err());
+    assert!(S::read("CB5,5,5").is_err());
+    assert!(S::read("ZCx").is_err());
 }

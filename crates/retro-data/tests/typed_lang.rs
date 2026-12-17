@@ -168,3 +168,27 @@ fn real_counts() {
     assert!(d.questions.len() > 7000 && d.answers.len() > 6500);
     assert_eq!((n.npcs.len(), n.actions.len()), (1191, 8));
 }
+
+#[test]
+fn shortcuts_read_actions_groups_keyboards_and_keys() {
+    let s = Shortcuts::read(&lang(
+        r#"{"SH":{"CHARAC":{"c":5,"d":"Características","k":"","s":true},"CODE_CLEAR":{"c":7,"d":"Apagar","k":"","s":false}},
+            "SSC":[null,{"d":"Menus","i":5,"o":5},{"d":"Porta","i":7,"o":7}],
+            "SST":[null,null,null,{"d":"Teclado B","i":3}],
+            "SSK":{"3|CHARAC":{"c":0,"d":"CHARAC","k":67,"o":true,"s":"c"},
+                   "3|CODE_CLEAR":{"c":0,"c2":0,"d":"CODE_CLEAR","k":32,"k2":46,"s":"Espaço","s2":"Del"},
+                   "bad":{"k":1}}}"#,
+    ));
+    assert_eq!(
+        s.actions["CHARAC"],
+        ShortcutAction { name: "CHARAC".into(), description: "Características".into(), category: 5, special: true }
+    );
+    assert!(!s.actions["CODE_CLEAR"].special);
+    assert_eq!(s.categories[&7], ("Porta".to_owned(), 7));
+    assert_eq!(s.keyboards[&3], "Teclado B");
+    let clear = &s.keys[&(3, "CODE_CLEAR".to_owned())];
+    assert_eq!(clear.codes, [Some(32), Some(46)]);
+    assert_eq!(clear.labels, ["Espaço".to_owned(), "Del".to_owned()]);
+    assert_eq!(s.keys[&(3, "CHARAC".to_owned())].codes, [Some(67), None]);
+    assert_eq!(s.keys.len(), 2, "a key that does not name a keyboard is skipped");
+}

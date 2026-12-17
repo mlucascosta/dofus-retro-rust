@@ -237,3 +237,48 @@ fila, apagar, barra de jogo, efeitos (`retro-game/tests/pack_ui.rs`, `shot.rs`; 
 barra do pacote para escolher o feitiço e ficar pronto e confere o efeito desenhado). Contra os moldes reais: só a
 estrutura (`real_templates.rs`). A arte real foi aberta no Mac do autor em 20/11/2026 (§6); a igualdade ponto a ponto
 com o original continua sendo conferência do autor.
+
+## 8. Chat, menu, opções, atalhos e código da porta (`retro_game::menus`, 17/12/2026)
+
+Sete telas que não são janelas do personagem, cada uma com **tabela** (molde, controles por seletor, o que esconde ao
+abrir), **leiaute** medido do molde (`MenuLayout`: caixa de cada controle, controle sob um ponto, preenchimentos) e
+**estado** que responde a um controle com uma `Action` (sem janela, sem desenho): `Chat` (e `ChatFilters`, `Smileys`),
+`UI_Options`, `UI_MainMenu`, `UI_Shortcuts`, `UI_KeyCode`, `MouseShortcuts`. Os 34 moldes em uso estão em
+`menus::MOLDS` (as telas, a linha da lista de atalhos, os quadros de casa da barra, as células do código, os cinco ícones
+do menu, o aviso de linha do chat, o ícone do filtro 0 e a linha do painel de efeitos que substitui o chat na luta).
+
+- **Chat**: nove botões de filtro (números 0, 2 a 8 e 10; o 1, erros, não tem botão); os padrões são os do idioma
+  (`C.CHAT_FILTERS`: tudo ligado, menos o comércio). Cada canal cai num filtro (`*` comum, `$ # F T` privado, `%` guilda, `!`
+  alinhamento, `?` recrutamento, `:` comércio, `^` novatos). O painel de smileys abre e fecha; com a opção
+  `AUTOHIDESMILEYS` fecha sozinho depois de uma escolha. Sentar é o emote 1. Os botões especiais (1 e 2), a ajuda dos
+  comandos e a máscara do painel de luta ficam escondidos ao abrir.
+- **Menu principal**: opções, sair (seleção de personagem, desconectar ou sair), manual, bug e assinar; bug e assinar
+  dividem o mesmo lugar, e só um aparece (assinar, que é o caso de quem não é assinante; o porte não tem contas assinantes).
+  As dicas vêm de `MAIN_MENU_*`.
+- **Opções**: três abas (geral, áudio, exibir; textos de `OPTIONS_*`) e 33 opções de marcar (`OPTION_DEFS`), com rolagem;
+  as de número ou escolha (`DISPLAYSTYLE`, `POINTS_STYLE`, `CREATURESMODE`, `MOVABLEBARSIZE`, qualidade, cache) ficam
+  para depois. **A conferir**: a aba de cada opção e o valor inicial (o molde dá os lugares e o idioma dá os nomes).
+- **Atalhos**: o idioma `shortcuts` (tipado em `retro_data::typed_lang::Shortcuts`: 77 ações, 8 grupos, 9 tipos de
+  teclado, 617 teclas) agrupa a lista pela posição do grupo; clicar numa tecla pede outra (Esc desiste, tecla de outra ação
+  é recusada com `SHORTCUT_ALREADY_IN_USE`, senão vira o atalho, com `Ctrl+` e `Shift+` no nome); o botão de padrões e a
+  escolha do teclado perguntam antes (`SHORTCUTS_RESET_TO_DEFAULT`) e só trocam depois do sim. Padrão: teclado 3
+  (`SHORTCUTS_DEFAULT_SET`). Os campos `o` e `s` do idioma ficam sem uso (significado não confirmado).
+- **Código da porta**: oito dígitos (spec 54 §1), um botão por símbolo de 0 a 9, cursor que anda (setas) e apaga a casa
+  (espaço, Del); validar só com as oito casas, "nenhum código" manda `None`.
+- **Barra de atalhos móvel** (`MouseShortcuts`): duas fileiras de sete casas; as duas abas medem zero no molde (o tamanho
+  é posto por código), por isso o estado aceita `Control::SlotTab` mas a tabela não as tem.
+
+Falta ligar: o desenho dessas telas no `Ui` (hoje as tabelas, o leiaute e os preenchimentos estão prontos e provados contra
+os moldes reais; o `Ui` ainda usa o chat e a barra do `UI_Banner`), a gravação das opções e dos atalhos, e os pacotes de
+chat (S5b). Testes: `retro-game/tests/menus.rs` (estados sempre; moldes reais com `DOFUS_RETRO_DADOS`).
+
+## 9. Janela de conquista (`retro_game::conquest`, 18/12/2026)
+
+O molde `UI_Conquest` (742 × 432, a janela marrom em 492,28) tem os controles `_btnTabStats`, `_btnTabZones`,
+`_btnTabJoin`, `_btnClose`, `_lblTitle` e `_ctrAlignment`; os rótulos de dentro têm nomes de bytes sem sentido, então só os
+de nome legível entram. O que cada controle faz foi lido dos nomes e **falta o autor conferir**. O modelo
+(`ConquestWindow`) tem três abas: estatísticas (lado, patente, honra, desonra e asas, da ficha `As`), zonas (fatia do mundo e
+da área, e bônus: `Cb`, `CB`; o mapa `CW` fica guardado) e entrar (estado do prisma, `CIJ`). Abrir uma aba pergunta ao servidor
+o que ela mostra (`ConquestWindow::questions`); o estado do cliente guarda lado (`ZS`, `ZC`), custo das asas (`GIP`) e as
+respostas da conquista. Textos em `texts.rs` (pt-BR). Falta ligar o desenho no `Ui`. Teste: `retro-game/tests/conquest.rs`
+(modelo sempre; os controles contra o molde real com `DOFUS_RETRO_DADOS`).

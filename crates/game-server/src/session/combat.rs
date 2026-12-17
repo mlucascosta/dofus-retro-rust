@@ -143,6 +143,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     let mut endings = Vec::new();
     let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
     let lost = fight.outcome() == Some(1);
+    // a fight between characters has a winning side and a losing one; a fight against monsters or a collector, only the
+    // characters' side (spec 41 §29)
+    let pvp = fight.pvp;
+    let hero_lost = |hero: i64| if pvp.is_some() { fight.hero_lost(hero) } else { lost };
+    let mut honors = super::pvp::settle_honor(world, &fight);
+    let mut pvp_endings: Vec<fight::PvpEnding> = Vec::new();
     // the losers with energy left go back to their save point (spec 41 §22)
     let mut returns: HashMap<i64, (u32, i32)> = HashMap::new();
     // the characters the loss kills by energy (spec 41 §23)
@@ -154,13 +160,19 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         let mut loss_message = None;
         let mut life_left = None;
         let mut pet_messages = Vec::new();
-        if lost || fight.has_left(hero) {
-            // the pet worn by a loser loses one life point (spec 52 §1.8)
-            pet_messages = super::pet::pet_loses_fight(world, me, super::pet::now(world));
+        // nothing but the weapon is lost in a duel (spec 41 §29)
+        let penalised = pvp != Some(crate::pvp::PvpKind::Challenge) && (hero_lost(hero) || fight.has_left(hero));
+        if penalised || (pvp.is_some() && hero_lost(hero)) {
+            if penalised {
+                // the pet worn by a loser loses one life point (spec 52 §1.8)
+                pet_messages = super::pet::pet_loses_fight(world, me, super::pet::now(world));
+            }
             // a lost fight spends one resistance of the worn weapon (spec 41 §15)
-            if lost {
+            if hero_lost(hero) {
                 pet_messages.extend(weapon_loses_fight(world, me));
             }
+        }
+        if penalised {
             let loss = energy::loss(level_of(world, hero));
             let before = world.characters.get(me).map_or(energy::MAX_ENERGY, |c| c.energy);
             let left = energy::after_loss(before, loss);
@@ -176,7 +188,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                     pet_messages.extend(super::mount::dismount(world, &owner));
                 }
             }
-            if lost && left > 0 {
+            if hero_lost(hero) && left > 0 {
                 let start = world.start_of(me);
                 if let Some(place) = world.characters.save_point_or(me, start).filter(|p| world.maps.get(p.0).is_some())
                 {
@@ -230,7 +242,15 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 pet_messages.extend(messages);
             }
         }
-        let life = life_left.unwrap_or_else(|| fight.hero_life(hero).max(1));
+        // a duel leaves the life of its characters as it was before it
+        let life = life_left.unwrap_or_else(|| match pvp {
+            Some(crate::pvp::PvpKind::Challenge) => world
+                .characters
+                .get(me)
+                .and_then(|c| c.life)
+                .unwrap_or_else(|| fight.fighters.iter().find(|f| f.id == hero).map_or(1, |f| f.max_life)),
+            _ => fight.hero_life(hero).max(1),
+        });
         let progress = world.characters.progress(me, life, gain.xp, gain.kamas, world.levels);
         world.characters.start_regen(me, world.clock_ms);
         // the entry shows the experience bar after the gain, at the level the character has now
@@ -281,6 +301,19 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             if let Some(c) = world.characters.get(me) {
                 own.push(pods_of(c, world.items, world.inventories));
             }
+        }
+        // the honor of an attack between sides: its notices and the sheet, and its columns of the end
+        let honor = honors.remove(&hero);
+        if let Some((_, notices)) = &honor {
+            own.extend(notices.iter().cloned());
+        }
+        if pvp.is_some() {
+            pvp_endings.push(fight::PvpEnding {
+                hero,
+                who: who.clone(),
+                won: !hero_lost(hero),
+                honor: honor.map(|(columns, _)| columns),
+            });
         }
         after.push((hero, loss_message, own));
         endings.push(Ending { hero, gain, who, items: won });
@@ -346,7 +379,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             key: MapKey(entry.key.clone()),
         });
         let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
-        let mut end = fight.end_for(hero, &endings);
+        let mut end = if pvp.is_some() { fight.pvp_end_for(hero, &pvp_endings) } else { fight.end_for(hero, &endings) };
         if let (Some(entry), ServerMessage::FightEnded { raw, .. }) = (&collector_entry, &mut end) {
             raw.push_str(entry);
         }
@@ -456,9 +489,8 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
     }
 }
 
-/// The character's fighter line for a fight (spec 43 R8-O1). The record keeps neither
-/// the alignment, the grade, the wings, the dishonour nor the equipment text, so those are written as `0`, no wings,
-/// no dishonour and an empty text; the characteristics are only what the worn objects give (the base is not kept).
+/// The character's fighter line for a fight (spec 43 R8-O1). The alignment, the grade, the wings and the dishonour come
+/// from the standing of the character (spec 41 §28); the record keeps no equipment text, so it is written empty; the characteristics are only what the worn objects give (the base is not kept).
 pub(super) fn fighter_line(c: &Character, worn: &Bonus, level: i64, life: i64) -> HeroLine {
     let effects = [111, 128, 214, 210, 213, 211, 212, 160, 161];
     HeroLine {
@@ -470,10 +502,10 @@ pub(super) fn fighter_line(c: &Character, worn: &Bonus, level: i64, life: i64) -
         size: 100,
         sex: i32::from(c.gender),
         level: level as i32,
-        alignment: 0,
-        grade: 0,
-        show_wings: false,
-        dishonoured: false,
+        alignment: i32::from(c.standing.side),
+        grade: i32::from(c.standing.grade()),
+        show_wings: c.standing.wings,
+        dishonoured: c.standing.dishonor > 0,
         colors: c.colors.map(|color| color.0),
         stuff: String::new(),
         life,

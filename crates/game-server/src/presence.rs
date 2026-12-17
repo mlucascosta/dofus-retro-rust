@@ -50,6 +50,12 @@ pub struct Presence {
     pub houses: crate::houses::Houses,
     /// The chests inside the houses and who has each one open (spec 54 §2).
     pub chests: crate::chests::Chests,
+    /// Who holds each subarea of the conquest (spec 41 §28).
+    pub conquest: crate::conquest::Conquest,
+    /// What the chat remembers: channels, limits, silence and states (spec 41 §4f).
+    pub chat: crate::chat::Chat,
+    /// The duels asked and not answered yet (spec 41 §29).
+    pub duels: crate::pvp::Duels,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts (spec 23 §4).
@@ -99,6 +105,19 @@ impl Presence {
             link.on_map = Some(OnMap { map, character, actor });
         }
         others
+    }
+
+    /// What the alignment of `character` shows to the others changed: the actor kept for the later entries takes it, and
+    /// the map (the character included) is told with a `GM|~`. Nothing for a character that is not on a map.
+    pub fn show_alignment(&mut self, character: CharacterId, side: i64, grade: i64, dishonored: bool) {
+        let changed = self.links.values_mut().find_map(|link| {
+            let on = link.on_map.as_mut().filter(|on| on.character == character)?;
+            on.actor.set_alignment(side, grade, dishonored);
+            Some((on.map, on.actor.clone()))
+        });
+        if let Some((map, actor)) = changed {
+            self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Change(actor)]));
+        }
     }
 
     /// The character of `conn` stands on `cell` facing `direction`: the actor given to the later entries says so.
@@ -164,6 +183,14 @@ impl Presence {
             .find_map(|(id, l)| l.on_map.as_ref().filter(|on| on.map == map && on.character == character).map(|_| *id))
     }
 
+    /// The cell the character stands on, if it is in the game on `map` (the actor follows its walks).
+    pub fn cell_on_map(&self, map: u32, character: CharacterId) -> Option<i32> {
+        self.links.values().find_map(|l| {
+            let on = l.on_map.as_ref().filter(|on| on.map == map && on.character == character)?;
+            on.actor.cell().map(|c| i32::from(c.0))
+        })
+    }
+
     /// Sends `message` to the connection of a character that is playing, on whatever map it is or in a fight (spec 45
     /// §13.3: a reward or an experience gain goes to the character after a change of map). Nothing when none plays it.
     pub fn send_to_player(&self, character: CharacterId, message: ServerMessage) {
@@ -193,6 +220,10 @@ impl Presence {
             return;
         };
         self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(on.character.0)]));
+        // a duel asked of the character, or by it, is cancelled when it goes away (spec 41 §29)
+        if let Some(other) = self.duels.cancel(on.character.0) {
+            self.send_to_map(on.map, Some(conn), crate::pvp::duel_cancelled(on.character.0, other));
+        }
     }
 
     /// The character `character` fights through `conn`: the messages of its fight reach it with `send_to_character`.

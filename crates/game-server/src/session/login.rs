@@ -63,7 +63,7 @@ pub(super) fn figure(c: &Character) -> SpriteId {
 
 /// The body of a character as the others on its map see it: its figure, at its cell.
 pub(super) fn body(c: &Character, cell: i32) -> Actor {
-    Actor::character(
+    let mut actor = Actor::character(
         c.id.0,
         &c.name,
         c.breed.0,
@@ -73,7 +73,10 @@ pub(super) fn body(c: &Character, cell: i32) -> Actor {
         figure(c),
         c.colors,
         &[],
-    )
+    );
+    let standing = &c.standing;
+    actor.set_alignment(i64::from(standing.side), i64::from(standing.shown_grade()), standing.shown_dishonor());
+    actor
 }
 
 /// The packets of a character that the game kills by energy (spec 41 §23): the orientation is blocked and its death
@@ -206,6 +209,7 @@ pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
         .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
         .with_points(i64::from(c.capital), i64::from(c.spell_points))
+        .with_alignment(&c.standing.sheet())
         .with_base_traits(&c.base_traits.map(i64::from))
 }
 
@@ -721,7 +725,7 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let entered = realm.handle(&mut s, "AS1").messages;
-        let [_, _, ServerMessage::Pods { .. }, ServerMessage::Spells(known), ServerMessage::LifeRegenInterval(2000)] =
+        let [_, _, ServerMessage::ChatChannels { .. }, ServerMessage::Pods { .. }, ServerMessage::Spells(known), ServerMessage::LifeRegenInterval(2000)] =
             &entered[..]
         else {
             panic!("{entered:?}")
@@ -754,6 +758,7 @@ mod tests {
             save_point: None,
             group: -1,
             mount_share: 0,
+            standing: Default::default(),
             jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
@@ -908,7 +913,7 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ask = realm.handle(&mut s, "AS1").messages;
-        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(chosen), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(chosen), ServerMessage::ChatChannels { .. }, ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
             &ask[..]
         else {
             panic!("expected ASK, got {ask:?}")
@@ -1189,7 +1194,7 @@ mod tests {
         let ticket = realm.ticket("conta", SERVER);
         realm.handle(&mut s, &format!("AT{ticket}"));
         let ok = realm.handle(&mut s, "AS2").messages;
-        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(sel), ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
+        let [ServerMessage::MountExperienceShare(0), ServerMessage::SelectedCharacter(sel), ServerMessage::ChatChannels { .. }, ServerMessage::Pods { .. }, ServerMessage::Spells(_), ServerMessage::LifeRegenInterval(2000)] =
             &ok[..]
         else {
             panic!("expected ASK, got {ok:?}")
@@ -1607,6 +1612,7 @@ mod tests {
             save_point: None,
             group: -1,
             mount_share: 0,
+            standing: Default::default(),
             jobs: Vec::new(),
         };
         let worn = Bonus::default();

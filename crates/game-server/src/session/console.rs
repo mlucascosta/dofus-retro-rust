@@ -81,6 +81,9 @@ impl Session {
             "NGO" => self.console_ngo(&words, world),
             "DEBUG" => self.console_debug(&words, world),
             "KICK" => self.console_kick(text, &words, world),
+            "MUTE" => self.console_mute(&words, world),
+            "UNMUTE" => self.console_unmute(&words, world),
+            "MUTEMAP" => self.console_mute_map(world),
             "KAMAS" => self.console_kamas(&words, world),
             "LEVEL" => self.console_level(&words, world),
             "ITEM" => self.console_item(&words, world),
@@ -92,6 +95,9 @@ impl Session {
             "A" => self.console_server_message(text, world),
             "ENERGIE" => self.console_energy(&words, world),
             "LIFE" => self.console_life(&words, world),
+            "ALIGN" => self.console_align(&words, world),
+            "ADDHONOR" => self.console_honor(&words, true, world),
+            "HONOR" => self.console_honor(&words, false, world),
             _ => Vec::new(),
         };
         Reply { messages, close: false }
@@ -187,6 +193,17 @@ impl Session {
         })
     }
 
+    /// The character named in the command, or the speaker when no name is given; None for a name nobody plays.
+    fn named_or_self(&self, name: Option<&&str>, world: &World) -> Option<(CharacterId, String)> {
+        match name {
+            Some(name) => Self::playing_named(world, name).map(|(_, id, name)| (id, name)),
+            None => {
+                let id = self.selected?;
+                world.characters.get(id).map(|c| (id, c.name.clone()))
+            }
+        }
+    }
+
     /// Tells `target` its new sheet: in the reply when it is the speaker, else through the presence.
     fn sheet_for(&self, target: CharacterId, world: &mut World, out: &mut Vec<ServerMessage>) {
         let Some(c) = world.characters.get(target) else { return };
@@ -267,6 +284,45 @@ impl Session {
         }
         world.presence.give_order(conn, Order::Kick { notice });
         vec![line(2, "The player have been kicked successfully.")]
+    }
+
+    /// `MUTE <name> <minutes>`: silences the account of the character for that long (spec 41 §4f).
+    fn console_mute(&mut self, words: &[&str], world: &mut World) -> Vec<ServerMessage> {
+        let Some(name) = words.get(1) else {
+            return vec![line(1, "You need to give the name of the player!")];
+        };
+        let Some((_, target, _)) = Self::playing_named(world, name) else {
+            return vec![line(1, "The name of the player is invalid or non-existent!")];
+        };
+        let Some(minutes) = words.get(2).and_then(|w| w.parse::<u64>().ok()).filter(|m| *m > 0) else {
+            return vec![line(1, "Invalid time.")];
+        };
+        let account = world.characters.get(target).map(|c| c.account.clone()).unwrap_or_default();
+        world.presence.chat.silence(&account, world.now + minutes * 60);
+        vec![line(2, &format!("You silenced {name} for {minutes} minute(s)."))]
+    }
+
+    /// `UNMUTE <name>`: lifts the silence of the account of the character.
+    fn console_unmute(&mut self, words: &[&str], world: &mut World) -> Vec<ServerMessage> {
+        let Some(name) = words.get(1) else {
+            return vec![line(1, "You need to give the name of the player!")];
+        };
+        let Some((_, target, _)) = Self::playing_named(world, name) else {
+            return vec![line(1, "The name of the player is invalid or non-existent!")];
+        };
+        let account = world.characters.get(target).map(|c| c.account.clone()).unwrap_or_default();
+        world.presence.chat.unsilence(&account);
+        vec![line(2, &format!("{name} can speak again."))]
+    }
+
+    /// `MUTEMAP`: silences or frees the map of the staff member (the staff still speak there).
+    fn console_mute_map(&mut self, world: &mut World) -> Vec<ServerMessage> {
+        let Some((map, _)) = self.place else {
+            return Vec::new();
+        };
+        let on = !world.presence.chat.map_is_silenced(map);
+        world.presence.chat.silence_map(map, on);
+        vec![line(2, if on { "The map is silenced." } else { "The map can speak again." })]
     }
 
     /// `KAMAS <amount> [name]`.
@@ -484,6 +540,44 @@ impl Session {
         let mut out = Vec::new();
         self.sheet_for(target, world, &mut out);
         out.push(line(0, &format!("You set the vitality of {name} to {percent}%.")));
+        out
+    }
+
+    /// `ALIGN <side> [name]`: the character joins a side (1 Bonta, 2 Brakmar, 3 mercenary) or leaves it (0 or -1); honor and
+    /// dishonor start again (spec 41 §28).
+    fn console_align(&mut self, words: &[&str], world: &mut World) -> Vec<ServerMessage> {
+        let side = words.get(1).and_then(|w| w.parse::<i32>().ok()).filter(|s| (-1..=3).contains(s));
+        let Some(side) = side else {
+            return vec![line(0, "Invalid value.")];
+        };
+        let Some((target, name)) = self.named_or_self(words.get(2), world) else {
+            return vec![line(0, "The character was not found.")];
+        };
+        let mut out = Vec::new();
+        self.change_side(target, side.max(0) as u8, world, &mut out);
+        crate::persist::save(world);
+        out.push(line(0, &format!("The alignment of {name} is now {}.", side.max(0))));
+        out
+    }
+
+    /// `ADDHONOR <points> [name]` (mercenaries only, as the game has it) and `HONOR <points> [name]` (any aligned
+    /// character): adds honor; a negative number takes it away.
+    fn console_honor(&mut self, words: &[&str], mercenary_only: bool, world: &mut World) -> Vec<ServerMessage> {
+        let points = words.get(1).and_then(|w| w.parse::<i64>().ok()).unwrap_or(0);
+        let Some((target, name)) = self.named_or_self(words.get(2), world) else {
+            return vec![line(0, "The character was not found.")];
+        };
+        let side = world.characters.get(target).map_or(0, |c| c.standing.side);
+        if mercenary_only && side != crate::alignment::MERCENARY {
+            return vec![line(0, "The player is not a mercenary: the action was cancelled.")];
+        }
+        if side == crate::alignment::NEUTRAL {
+            return vec![line(0, "The player is neutral: the action was cancelled.")];
+        }
+        let mut out = Vec::new();
+        self.change_honor(target, points.unsigned_abs().min(u64::from(u32::MAX)) as u32, points >= 0, world, &mut out);
+        crate::persist::save(world);
+        out.push(line(0, &format!("You added {points} honor points to {name}.")));
         out
     }
 
@@ -965,6 +1059,36 @@ mod tests {
         assert_eq!(realm.characters.get(CharacterId(2)).unwrap().energy, 10000);
         realm.handle(&mut admin, "BAENERGIE -20000 Belle");
         assert_eq!(realm.characters.get(CharacterId(2)).unwrap().energy, 10000, "below zero changes nothing");
+    }
+
+    #[test]
+    fn align_and_the_honor_commands_change_the_side_and_the_honor_of_the_target() {
+        let (mut realm, mut admin, _other, rx) = pair(1);
+        assert_eq!(texts(&realm.handle(&mut admin, "BAALIGN 9")), vec!["Invalid value."]);
+        assert_eq!(texts(&realm.handle(&mut admin, "BAALIGN 1 Nobody")), vec!["The character was not found."]);
+        let said = realm.handle(&mut admin, "BAALIGN 1 Belle");
+        assert_eq!(texts(&said), vec!["The alignment of Belle is now 1."]);
+        let told: Vec<ServerMessage> = rx.try_iter().collect();
+        assert!(told.contains(&ServerMessage::AlignmentChanged(1)), "{told:?}");
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().standing.side, 1);
+        assert_eq!(
+            texts(&realm.handle(&mut admin, "BAADDHONOR 100 Belle")),
+            vec!["The player is not a mercenary: the action was cancelled."]
+        );
+        let said = realm.handle(&mut admin, "BAHONOR 600 Belle");
+        assert_eq!(texts(&said), vec!["You added 600 honor points to Belle."]);
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().standing.honor, 600);
+        realm.handle(&mut admin, "BAHONOR -100 Belle");
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().standing.honor, 500);
+        assert_eq!(
+            texts(&realm.handle(&mut admin, "BAHONOR 5")),
+            vec!["The player is neutral: the action was cancelled."]
+        );
+        realm.handle(&mut admin, "BAALIGN 3 Belle");
+        realm.handle(&mut admin, "BAADDHONOR 700 Belle");
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().standing.honor, 700);
+        realm.handle(&mut admin, "BAALIGN 0 Belle");
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().standing.side, 0);
     }
 
     #[test]

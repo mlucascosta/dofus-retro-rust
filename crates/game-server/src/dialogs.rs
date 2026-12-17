@@ -38,6 +38,9 @@ pub enum Action {
     Kamas(i64),
     /// Teleport to a map and cell: the dialog ends, then the character changes map (spec 18 §7).
     Teleport { map: u32, cell: i32 },
+    /// Joins a side (1 to 3); with `replace` also a character that already has one, else only a neutral one (spec 41 §28).
+    /// The dialog ends.
+    Alignment { side: u8, replace: bool },
     /// Opens the stable of the paddock (spec 52 §5.3); the dialog ends.
     Stable,
     /// Opens the guild creation panel (spec 53 §6.1); the dialog ends.
@@ -235,10 +238,15 @@ fn parse_action(text: &str) -> Result<Action, String> {
             let cell = cell.parse::<i32>().map_err(|_| format!("{cell:?} is not a cell"))?;
             Ok(Action::Teleport { map: id(map)?, cell })
         }
+        ('Y', [side]) | ('Y', [side, _]) => {
+            let side = side.parse::<u8>().ok().filter(|s| crate::alignment::is_side(*s)).ok_or("side is 1, 2 or 3")?;
+            let replace = fields.get(1).is_some_and(|f| *f == "1");
+            Ok(Action::Alignment { side, replace })
+        }
         ('M', [quest]) => Ok(Action::StartQuest(id(quest)?)),
         ('A', [quest]) => Ok(Action::AdvanceQuest(id(quest)?)),
         _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount>, \
-                  T<map>,<cell>, S, M<quest> or A<quest>"
+                  T<map>,<cell>, S, Y<side>[,<replace>], M<quest> or A<quest>"
             .to_owned()),
     }
 }
@@ -398,6 +406,14 @@ mod tests {
     }
 
     #[test]
+    fn the_alignment_action_reads_a_side_and_an_optional_replace_flag() {
+        let d = Dialogs::parse("R1:Y1\nR2:Y2,0\nR3:Y3,1\n").unwrap();
+        assert_eq!(d.action(1), Action::Alignment { side: 1, replace: false });
+        assert_eq!(d.action(2), Action::Alignment { side: 2, replace: false });
+        assert_eq!(d.action(3), Action::Alignment { side: 3, replace: true });
+    }
+
+    #[test]
     fn bad_new_actions_are_refused_with_their_number() {
         for bad in [
             "R1:J",
@@ -418,6 +434,11 @@ mod tests {
             "R1:A",
             "R1:Ax",
             "R1:A1,2",
+            "R1:Y",
+            "R1:Y0",
+            "R1:Y4",
+            "R1:Yx",
+            "R1:Y1,0,0",
         ] {
             let err = Dialogs::parse(&format!("N7000:9000\n{bad}\n")).unwrap_err();
             assert!(err.starts_with("dialogs line 2:"), "{bad:?} gave {err}");

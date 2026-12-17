@@ -78,12 +78,35 @@ fn fight_end_entries_read_back_in_both_forms() {
             xp_won: 40,
             kamas_won: 70,
             items: String::new(),
+            pvp: None,
         }
     );
     assert!(end.entries[1].dead);
     let long = read_fight_end("9|5|0|2;5;Prova;4;21;0;100;250;500;40;;;;70|").expect("the figure form reads");
     assert_eq!((long.entries[0].xp, long.entries[0].kamas_won), (250, 70));
     assert!(read_fight_end("9|5|0|2;5;Prova;4;0|").is_err(), "a short entry is an error");
+    // the loser of a duel has no figure and no gains
+    let duel = read_fight_end("9|5|0|2;5;Prova;4;21;0;100;250;500;0;;;;0|0;6;Rival;3;;1;10;20;30;;;;|").unwrap();
+    let loser = &duel.entries[1];
+    assert_eq!(
+        (loser.situation, loser.dead, loser.xp_min, loser.xp, loser.xp_max, loser.kamas_won),
+        (0, true, 10, 20, 30, 0)
+    );
+}
+
+#[test]
+fn an_alignment_fight_entry_reads_the_honor_bar_and_the_marks() {
+    use retro_protocol::fight::{read_fight_end, PvpEnd};
+    // a winner with the grade 2 and a dishonor taken off, then a loser who lost honor
+    let raw =
+        "5000|5|1|2;5;Alfa;40;21;0;500;900;1500;120;2;3;-1;;0;0;0;0;0|0;6;Beta;38;22;1;0;300;500;-95;1;0;0;;0;0;0;0;0|";
+    let end = read_fight_end(raw).expect("reads");
+    assert_eq!((end.kind, end.entries.len()), (1, 2));
+    let win = &end.entries[0];
+    assert_eq!((win.situation, win.xp_min, win.xp, win.xp_max, win.xp_won), (2, 500, 900, 1500, 120));
+    assert_eq!(win.pvp, Some(PvpEnd { grade: 2, dishonor: 3, dishonor_won: -1 }));
+    let lose = &end.entries[1];
+    assert_eq!((lose.situation, lose.dead, lose.xp_won), (0, true, -95));
 }
 
 #[test]

@@ -6,6 +6,7 @@
 //! §15), `:map:cell:xp:kamas:life:energy`. Colors are decimal, `-1` means none. Last, once the character has a job,
 //! `j<job>,<experience>;...` (spec 45 §17). Ids are the line numbers (from 1) for text, and the permanent numbers of the store rows.
 
+use crate::alignment::Standing;
 use crate::energy::{self, MAX_ENERGY};
 use crate::experience::{Levels, MAX_LEVEL};
 use crate::persist::StoreHandle;
@@ -89,6 +90,8 @@ pub struct Character {
     pub group: i32,
     /// The percent (0 to 90) of the fight experience given to the mount (spec 52 §4); 0 at first.
     pub mount_share: u32,
+    /// The alignment, honor, dishonor and wings (spec 41 §28). Neutral for a line, which does not keep them.
+    pub standing: Standing,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -218,6 +221,7 @@ impl Characters {
                 jobs,
                 group,
                 mount_share: 0,
+                standing: Standing::default(),
             });
         }
         let next = out.len() as i64 + 1;
@@ -254,6 +258,7 @@ impl Characters {
                 save_point: row.save_point,
                 group: row.group,
                 mount_share: row.mount_share,
+                standing: Standing::of_row(row.alignment),
                 jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
             })
             .collect();
@@ -391,6 +396,7 @@ impl Characters {
             jobs: Vec::new(),
             group: -1,
             mount_share: 0,
+            standing: Standing::default(),
         };
         if let Some(store) = self.1.get() {
             store.put_character(&row_of(&character, None)).map_err(|error| {
@@ -509,6 +515,7 @@ fn row_of(c: &Character, place: Option<(u32, i32)>) -> CharacterRow {
         traits: std::array::from_fn(|i| if i == 1 { c.vitality } else { c.base_traits[i] }),
         capital: c.capital,
         spell_points: c.spell_points,
+        alignment: c.standing.row(),
     }
 }
 
@@ -602,6 +609,16 @@ mod tests {
         assert_eq!((bow.vitality, bow.base_traits), (12, [3, 0, 5, 0, 7, 30]));
         let breeze = again.get(CharacterId(2)).unwrap();
         assert_eq!((breeze.vitality, breeze.base_traits), (0, [0; 6]), "an old row loads with zeros");
+    }
+
+    #[test]
+    fn the_alignment_survives_a_save_and_an_old_row_is_neutral() {
+        let (mut characters, _store) = stored("conta:Bow:2:0:5:-1:-1:-1\nconta:Breeze:4:1:1:-1:-1:-1\n");
+        let given = Standing { side: 2, honor: 3100, dishonor: 4, wings: false };
+        characters.get_mut(CharacterId(1)).unwrap().standing = given;
+        let again = save_and_reload(&characters, &Places::default(), &JobBook::default());
+        assert_eq!(again.get(CharacterId(1)).unwrap().standing, given);
+        assert_eq!(again.get(CharacterId(2)).unwrap().standing, Standing::default());
     }
 
     #[test]

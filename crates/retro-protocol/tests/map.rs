@@ -196,3 +196,23 @@ fn base_traits_show_in_the_base_part_and_keep_the_equipment() {
     assert_eq!((traits[5].base, traits[5].equipment, traits[5].value()), (20, 3, 23));
     assert_eq!(traits[0].value(), 0);
 }
+
+#[test]
+fn the_alignment_of_the_sheet_and_of_the_actor_read_and_write_back() {
+    let plain = Stats::minimal((55, 60), 6, 3, 0);
+    assert_eq!(plain.alignment(), Some(SheetAlignment::default()));
+    let given = SheetAlignment { side: 2, level: 1, grade: 4, honor: 3100, dishonor: 1, wings: true };
+    let sheet = plain.with_alignment(&given);
+    assert_eq!(sheet.groups[4], "2~2,1,4,3100,1,1");
+    let S::Stats(back_again) = back(&S::Stats(sheet).write()) else { panic!() };
+    assert_eq!(back_again.alignment(), Some(given));
+    assert_eq!(Stats::read("As0|0|0|0|oops").alignment(), None);
+
+    let mut actor = Actor::character(5, "Bloco", 8, 0, CellId(300), 1, SpriteId(80), [Color::NONE; 3], &[]);
+    assert_eq!(actor.alignment(), Some((0, 0, false)));
+    actor.set_alignment(1, 3, true);
+    assert_eq!(actor.fields[8], "1,0,3,0,1");
+    assert_eq!(actor.alignment(), Some((1, 3, true)));
+    actor.set_alignment(1, 0, false);
+    assert_eq!(actor.fields[8], "1,0,0,0");
+}

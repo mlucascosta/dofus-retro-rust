@@ -42,6 +42,8 @@ pub struct CurrentMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatLine {
+    /// The channel the line came by (`cMK<channel>`): empty for the map and for a notice of the game.
+    pub channel: String,
     pub name: String,
     pub text: String,
 }
@@ -57,6 +59,27 @@ impl ChatLine {
     }
 }
 
+/// What the server said about the conquest, as the window shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConquestState {
+    /// The share of the world and of the area held by the side of the character (`Cb`).
+    pub balance: Option<(i32, i32)>,
+    /// The bonus: world share and grade share (`CB`).
+    pub bonus: Option<(i32, i32)>,
+    /// The world maps, one for each city, as the server wrote them (`CW`); the newest two are kept.
+    pub worlds: Vec<String>,
+    /// The state of the prism of the subarea (`CIJ`): `-3` none, `-1` standing, `-2` in a fight.
+    pub prism: Option<String>,
+}
+
+impl ConquestState {
+    fn record_world(&mut self, text: &str) {
+        self.worlds.push(text.to_owned());
+        let extra = self.worlds.len().saturating_sub(2);
+        self.worlds.drain(..extra);
+    }
+}
+
 pub struct GameState {
     pub now_ms: u64,
     pub me: Option<i64>,
@@ -64,6 +87,20 @@ pub struct GameState {
     pub actors: BTreeMap<i64, MapActor>,
     pub objects: BTreeMap<u16, InteractiveState>,
     pub chat: Vec<ChatLine>,
+    /// The chat channels the server says the character listens to (`cC+`, `cC-`), as the symbols came.
+    pub channels: String,
+    /// The date of the server asked with `BD`: year, month (from 0) and day.
+    pub server_date: Option<(u32, u32, u32)>,
+    /// The last answer of the who-is (`BWK`): nickname, character name and area (-1: unknown).
+    pub who_is: Option<(String, String, i32)>,
+    /// The smileys shown on the map and not yet drawn: actor and smiley number.
+    pub smileys: Vec<(i64, u32)>,
+    /// The side the server says the character has (`ZS`, `ZC`); 0 for none.
+    pub side: i32,
+    /// What turning the wings off would cost, as the server answered (`GIP`).
+    pub wings_cost: Option<u32>,
+    /// What the server said about the conquest (`Cb`, `CB`, `CW`, `CIJ`).
+    pub conquest: ConquestState,
     pub infos: Vec<String>,
     /// How many of the notices already went to the chat box.
     pub infos_shown: usize,
@@ -158,6 +195,13 @@ impl GameState {
             actors: BTreeMap::new(),
             objects: BTreeMap::new(),
             chat: Vec::new(),
+            channels: String::new(),
+            server_date: None,
+            who_is: None,
+            smileys: Vec::new(),
+            side: 0,
+            wings_cost: None,
+            conquest: ConquestState::default(),
             infos: Vec::new(),
             infos_shown: 0,
             stats: None,
@@ -612,12 +656,31 @@ impl GameState {
                 }
             }
             S::CellChange { cell, data, .. } => self.change_cell(cell.0, data),
-            S::Chat(c) => self.chat.push(ChatLine { name: c.name.clone(), text: c.text.clone() }),
+            S::Chat(c) => {
+                self.chat.push(ChatLine { channel: c.channel.clone(), name: c.name.clone(), text: c.text.clone() })
+            }
+            S::ChatChannels { on: true, channels } => {
+                for c in channels.chars() {
+                    if !self.channels.contains(c) {
+                        self.channels.push(c);
+                    }
+                }
+            }
+            S::ChatChannels { on: false, channels } => self.channels.retain(|c| !channels.contains(c)),
+            S::ServerDate { year, month, day } => self.server_date = Some((*year, *month, *day)),
+            S::WhoIsAnswer { nickname, name, area } => self.who_is = Some((nickname.clone(), name.clone(), *area)),
+            S::SmileyShown { actor, smiley } => self.smileys.push((*actor, *smiley)),
             S::Info { code, params } => {
                 let params = params.as_deref().map(|p| crate::texts::named_params(code, p, &self.notice_names));
                 self.infos.push(crate::texts::server_notice(&self.notice_texts, code, params.as_deref()))
             }
             S::Stats(a) => self.stats = Some(a.clone()),
+            S::AlignmentSide(side) | S::AlignmentChanged(side) => self.side = *side,
+            S::WingsCost(honor) => self.wings_cost = Some(*honor),
+            S::ConquestBalance { world, area } => self.conquest.balance = Some((*world, *area)),
+            S::ConquestBonus { world, rank } => self.conquest.bonus = Some((*world, *rank)),
+            S::ConquestWorld(text) => self.conquest.record_world(text),
+            S::PrismState(text) => self.conquest.prism = Some(text.clone()),
             S::Spells(f) => {
                 self.spells = f.clone();
                 self.spell_levels.clear();
@@ -865,7 +928,11 @@ impl GameState {
     /// Puts the notices of the game that are not there yet in the chat box, as lines nobody said.
     pub fn show_notices(&mut self) {
         let from = self.infos_shown.min(self.infos.len());
-        self.chat.extend(self.infos[from..].iter().map(|t| ChatLine { name: String::new(), text: t.clone() }));
+        self.chat.extend(self.infos[from..].iter().map(|t| ChatLine {
+            channel: String::new(),
+            name: String::new(),
+            text: t.clone(),
+        }));
         self.infos_shown = self.infos.len();
     }
 
@@ -935,10 +1002,62 @@ impl GameState {
     }
 
     pub fn speak(&mut self, text: &str) -> Vec<Output> {
-        if text.trim().is_empty() {
+        self.speak_in('*', text)
+    }
+
+    /// Speaks in a channel (`*` map, `#` team, `$` group, `%` guild, `!` alignment, `?` recruitment, `:` trade, `^`
+    /// newbies, `@` admin). A text that starts with `/<name> ` is a private message to that name.
+    pub fn speak_in(&mut self, channel: char, text: &str) -> Vec<Output> {
+        let text = text.trim();
+        if text.is_empty() {
             return vec![];
         }
-        vec![Output::Send(C::Speak { channel: '*', text: text.trim().to_owned() })]
+        if let Some((name, rest)) = text
+            .strip_prefix('/')
+            .and_then(|r| r.split_once(' '))
+            .filter(|(n, r)| n.chars().count() >= 2 && !r.trim().is_empty())
+        {
+            return vec![Output::Send(C::Whisper { name: name.to_owned(), text: rest.trim().to_owned() })];
+        }
+        vec![Output::Send(C::Speak { channel, text: text.to_owned() })]
+    }
+
+    /// Turns a chat channel on or off (the chat filters and the options send it).
+    pub fn set_channel(&mut self, on: bool, channel: char) -> Vec<Output> {
+        vec![Output::Send(C::Channel { on, channel })]
+    }
+
+    /// The wings of the alignment: `*` asks what turning them off costs, `+` turns them on, `-` off (`GP`).
+    pub fn toggle_wings(&mut self, kind: char) -> Vec<Output> {
+        vec![Output::Send(C::Wings(kind))]
+    }
+
+    /// Asks the server what the conquest window shows on `tab` (`Cb`, `CB`, `CW`, `CIJ`).
+    pub fn ask_conquest(&mut self, tab: crate::conquest::Tab) -> Vec<Output> {
+        crate::conquest::ConquestWindow::questions(tab).into_iter().map(Output::Send).collect()
+    }
+
+    /// Joins the fight of the prism of the subarea (`CFJ`).
+    pub fn join_prism_fight(&mut self) -> Vec<Output> {
+        vec![Output::Send(C::PrismJoin)]
+    }
+
+    /// The date of the server (`BD`), the who-is of a name (`BW`; empty for oneself), away or invisible (`BYA`, `BYI`) and a
+    /// smiley (`BS`).
+    pub fn ask_date(&mut self) -> Vec<Output> {
+        vec![Output::Send(C::AskDate)]
+    }
+
+    pub fn ask_who_is(&mut self, name: &str) -> Vec<Output> {
+        vec![Output::Send(C::WhoIs(name.to_owned()))]
+    }
+
+    pub fn toggle_state(&mut self, invisible: bool) -> Vec<Output> {
+        vec![Output::Send(C::SetState(if invisible { 'I' } else { 'A' }))]
+    }
+
+    pub fn show_smiley(&mut self, number: u32) -> Vec<Output> {
+        vec![Output::Send(C::Smiley(number))]
     }
 
     /// The logical scene now (C23): map, actors on cells, animations by name, highlighted path. No pixels.

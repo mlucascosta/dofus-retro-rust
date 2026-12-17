@@ -1198,3 +1198,143 @@ pub fn effect_text(template: &str, effect: u32, values: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+// ----- chat, main menu, options, shortcuts and door code (`menus.rs`)
+
+/// Names of the three tabs of the options window when the lang lacks them.
+pub const OPTIONS_TAB_GENERAL: &str = "Geral";
+pub const OPTIONS_TAB_AUDIO: &str = "Áudio";
+pub const OPTIONS_TAB_DISPLAY: &str = "Exibir";
+/// Title of the options window and of the shortcuts window.
+pub const OPTIONS_TITLE: &str = "Opções";
+pub const SHORTCUTS_TITLE: &str = "Atalhos do teclado";
+/// An option whose name the lang lacks, and how an option reads when it is on and off.
+pub const OPTION_UNNAMED: &str = "Opção";
+pub const OPTION_ON: &str = "Sim";
+pub const OPTION_OFF: &str = "Não";
+/// Buttons of the options and shortcuts windows.
+pub const OPTIONS_DEFAULT: &str = "Restaurar o padrão";
+pub const SHORTCUTS_DEFAULT: &str = "Atalhos padrões";
+/// Heads of the two columns of the shortcuts list.
+pub const SHORTCUTS_DESCRIPTION: &str = "Descrição";
+pub const SHORTCUTS_KEYS: &str = "Teclas";
+/// Asked before the default keys replace the player's own.
+pub const SHORTCUTS_RESET_ASK: &str =
+    "Atenção! Se você restaurar os atalhos padrões, perderá os atalhos personalizados";
+/// Said when a key is already bound, and shown on the key of a row waiting for one.
+pub const SHORTCUT_USED: &str = "Este atalho já é usado.";
+pub const SHORTCUT_WAITING: &str = "...";
+/// Asked of the player who is binding a key: the action is `%1`.
+pub fn shortcut_ask(action: &str) -> String {
+    format!("Digite um atalho para a ação: '{action}'!")
+}
+/// Tips of the buttons of the main menu.
+pub const MENU_OPTIONS_TIP: &str = "Menu de opções";
+pub const MENU_QUIT_TIP: &str = "Seleção de personagem / Desconectar / Sair";
+pub const MENU_HELP_TIP: &str = "Manual do Jogador";
+pub const MENU_BUGS_TIP: &str = "Relatar um bug";
+pub const MENU_SUBSCRIBE_TIP: &str = "Assinar";
+/// Tips of the chat buttons, and of the filters (by the number of the filter).
+pub const CHAT_SHOW_MORE: &str = "Aumentar / Diminuir a janela de bate-papo";
+pub const CHAT_SHOW_SMILEYS: &str = "Smileys e emoticons";
+pub const CHAT_MENU: &str = "Menu de bate-papo";
+pub fn chat_filter_tip(filter: u8) -> &'static str {
+    match filter {
+        0 => "Exibir / Ocultar as mensagens de informação.",
+        1 => "Exibir / Ocultar mensagens de erro.",
+        2 => "Exibir / Ocultar mensagens comuns.",
+        3 => "Exibir / Ocultar mensagens privadas, de grupo ou de equipe.",
+        4 => "Exibir / Ocultar mensagens da guilda.",
+        5 => "Exibir / Ocultar as mensagens de conquista de território e de alinhamento.",
+        6 => "Exibir / Ocultar mensagens de recrutamento.",
+        7 => "Exibir / Ocultar mensagens de comércio.",
+        8 => "Exibir / Ocultar mensagens do canal de novatos.",
+        _ => "Exibir / Ocultar as mensagens de evento.",
+    }
+}
+/// Door code window: what it asks, and its buttons.
+pub const KEYCODE_ASK: &str = "Digite o código de oito dígitos.";
+pub const KEYCODE_NO_CODE: &str = "Nenhum código";
+pub const KEYCODE_INCOMPLETE: &str = "O código tem oito dígitos.";
+/// Name of a key in the shortcuts list (the keys the lang names are read from it; these are for the ones a player binds).
+pub fn key_name(code: u32) -> String {
+    match code {
+        8 => "Apagar".to_owned(),
+        13 => "Enter".to_owned(),
+        27 => "Esc.".to_owned(),
+        32 => "Barra de Espaço".to_owned(),
+        33 => "Página Ant.".to_owned(),
+        34 => "Página Seg.".to_owned(),
+        37 => "Esquerda".to_owned(),
+        38 => "Cima".to_owned(),
+        39 => "Direita".to_owned(),
+        40 => "Baixo".to_owned(),
+        46 => "Del".to_owned(),
+        48..=57 => char::from_u32(code).map(String::from).unwrap_or_default(),
+        65..=90 => char::from_u32(code + 32).map(String::from).unwrap_or_default(),
+        112..=123 => format!("F{}", code - 111),
+        _ => format!("Tecla {code}"),
+    }
+}
+
+// ---------------------------------------------------------------- conquest window
+
+pub fn conquest_neutral() -> &'static str {
+    "Você ainda não escolheu um lado."
+}
+
+pub fn conquest_side(side: i64) -> String {
+    format!("Lado: {side}")
+}
+
+pub fn conquest_grade(grade: i64) -> String {
+    format!("Grau: {grade}")
+}
+
+pub fn conquest_honor(honor: i64) -> String {
+    format!("Honra: {honor}")
+}
+
+pub fn conquest_dishonor(dishonor: i64) -> String {
+    format!("Desonra: {dishonor}")
+}
+
+pub fn conquest_wings(on: bool) -> &'static str {
+    if on {
+        "Asas: abertas"
+    } else {
+        "Asas: fechadas"
+    }
+}
+
+pub fn conquest_world_share(percent: i32) -> String {
+    format!("Mundo conquistado pelo seu lado: {percent}%")
+}
+
+pub fn conquest_area_share(percent: i32) -> String {
+    format!("Área conquistada pelo seu lado: {percent}%")
+}
+
+pub fn conquest_bonus(world: i32, rank: i32) -> String {
+    format!("Bônus: mundo {world}%, grau {rank}")
+}
+
+pub fn conquest_unknown() -> &'static str {
+    "Sem informação do servidor."
+}
+
+pub fn conquest_no_prism() -> &'static str {
+    "Esta sub-área não tem prisma."
+}
+
+pub fn conquest_prism_standing() -> &'static str {
+    "O prisma desta sub-área está de pé."
+}
+
+pub fn conquest_prism_fighting() -> &'static str {
+    "O prisma desta sub-área está em luta."
+}
+
+pub fn conquest_prism_placement() -> &'static str {
+    "O prisma desta sub-área está em preparação de luta."
+}

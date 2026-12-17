@@ -771,6 +771,78 @@ impl Quests {
     }
 }
 
+// ---------------------------------------------------------------- keyboard shortcuts (SH, SSC, SSK, SST)
+
+/// An action a key can be bound to (`SH`): its name, what it does and the group it is listed under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutAction {
+    pub name: String,
+    pub description: String,
+    pub category: u32,
+    /// The `s` flag of the lang (what it means is not confirmed; it is kept as it is and nothing reads it).
+    pub special: bool,
+}
+
+/// Keys of an action on one keyboard (`SSK`, key `<keyboard>|<action>`): the main key and, for a few actions, a second one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutKeys {
+    /// Key codes of the original client (main, second).
+    pub codes: [Option<u32>; 2],
+    /// What the keys are called (`Ctrl+S`, `Direita`); the modifiers are the prefixes of the name.
+    pub labels: [String; 2],
+}
+
+/// Keyboard shortcuts (`shortcuts` lang): the actions, their groups in the order the list shows them, the keyboard
+/// types and the default keys of each.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shortcuts {
+    pub actions: BTreeMap<String, ShortcutAction>,
+    /// Group number to (name, position in the list).
+    pub categories: BTreeMap<u32, (String, u32)>,
+    pub keyboards: BTreeMap<u32, String>,
+    /// By (keyboard, action name).
+    pub keys: BTreeMap<(u32, String), ShortcutKeys>,
+}
+
+impl Shortcuts {
+    pub fn read(a: &LangFile) -> Self {
+        let actions = match a.get("SH") {
+            Some(AvmValue::Object(o)) => o
+                .iter()
+                .map(|(name, v)| {
+                    let action = ShortcutAction {
+                        name: name.clone(),
+                        description: text(v, "d"),
+                        category: int(v, "c").unwrap_or(0) as u32,
+                        special: v.field("s").and_then(AvmValue::as_bool).unwrap_or(false),
+                    };
+                    (name.clone(), action)
+                })
+                .collect(),
+            _ => BTreeMap::new(),
+        };
+        let categories = entries(a.get("SSC"))
+            .into_iter()
+            .map(|(_, v)| (int(v, "i").unwrap_or(0) as u32, (text(v, "d"), int(v, "o").unwrap_or(0) as u32)))
+            .collect();
+        let keyboards =
+            entries(a.get("SST")).into_iter().map(|(_, v)| (int(v, "i").unwrap_or(0) as u32, text(v, "d"))).collect();
+        let mut keys = BTreeMap::new();
+        if let Some(AvmValue::Object(o)) = a.get("SSK") {
+            for (key, v) in o {
+                let Some((keyboard, name)) = key.split_once('|') else { continue };
+                let Ok(keyboard) = keyboard.parse::<u32>() else { continue };
+                let code = |f: &str| int(v, f).filter(|c| *c > 0).map(|c| c as u32);
+                keys.insert(
+                    (keyboard, name.to_owned()),
+                    ShortcutKeys { codes: [code("k"), code("k2")], labels: [text(v, "s"), text(v, "s2")] },
+                );
+            }
+        }
+        Shortcuts { actions, categories, keyboards, keys }
+    }
+}
+
 // ---------------------------------------------------------------- everything together
 
 /// The lang the window uses, read from the pack (`idioma/<kind>_<language>.json`). A missing kind stays empty.
@@ -800,6 +872,8 @@ pub struct GameLang {
     pub objects: InteractiveObjects,
     /// Loose texts (`lang` lang), when present.
     pub texts: BTreeMap<String, String>,
+    /// Keyboard shortcuts (`shortcuts` lang).
+    pub shortcuts: Shortcuts,
 }
 
 impl GameLang {
@@ -859,6 +933,9 @@ impl GameLang {
         }
         if let Some(a) = read("npc")? {
             r.npcs = Npcs::read(&a);
+        }
+        if let Some(a) = read("shortcuts")? {
+            r.shortcuts = Shortcuts::read(&a);
         }
         if let Some(a) = read("lang")? {
             r.texts = a.data().filter_map(|(k, v)| Some((k.clone(), v.as_text()?.to_owned()))).collect();

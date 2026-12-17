@@ -24,6 +24,8 @@ mod effects;
 mod life;
 mod messages;
 mod movement;
+mod pvp;
+pub use pvp::{HonorEnd, PvpEnding};
 mod states;
 mod strike;
 pub use strike::Weapon;
@@ -367,6 +369,8 @@ pub struct Fight {
     left: BTreeSet<i64>,
     /// The collector this fight is against (spec 53 §5), None for a fight against monsters.
     pub collector: Option<CollectorFoe>,
+    /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
+    pub pvp: Option<crate::pvp::PvpKind>,
     /// Millisecond the placement began, when the fight was created (spec 41 §19); None until the caller sets it.
     placement_since: Option<u64>,
     /// The fighter whose turn the clock counts, and the millisecond its turn began (spec 41 §18); None between turns.
@@ -762,6 +766,7 @@ impl Fight {
             disconnections: BTreeMap::new(),
             left: BTreeSet::new(),
             collector: None,
+            pvp: None,
             placement_since: None,
             turn_since: None,
         })
@@ -818,12 +823,18 @@ impl Fight {
 
     /// `GJK`: the character joined the fight, in the placement phase.
     pub fn join(&self) -> ServerMessage {
+        // a duel has the cancel button and no placement time; an attack has the time and no button (spec 41 §29)
+        let (cancel_button, duel, time_ms) = match self.pvp {
+            Some(crate::pvp::PvpKind::Challenge) => (true, true, 0),
+            Some(crate::pvp::PvpKind::Aggression) => (false, true, PLACEMENT_MS),
+            None => (true, false, PLACEMENT_MS),
+        };
         ServerMessage::FightJoined(FightJoin {
             state: 2,
-            cancel_button: true,
-            duel: false,
+            cancel_button,
+            duel,
             spectator: false,
-            time_ms: PLACEMENT_MS,
+            time_ms,
             kind: self.kind(),
         })
     }
@@ -841,7 +852,8 @@ impl Fight {
 
     /// `Gp<cell>`: the character moves to a free cell of its team during the placement. Anything else is ignored (None).
     pub fn place(&mut self, hero: i64, cell: i32) -> Option<ServerMessage> {
-        if self.started || !self.heroes.contains(&hero) || !self.places[0].contains(&cell) {
+        if self.started || !self.heroes.contains(&hero) || !self.places[usize::from(self.team_of(hero))].contains(&cell)
+        {
             return None;
         }
         if self.fighters.iter().any(|f| f.id != hero && f.cell == cell) {

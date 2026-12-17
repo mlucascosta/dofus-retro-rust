@@ -318,6 +318,7 @@ mod tests {
                 [
                     ServerMessage::MountExperienceShare(40),
                     ServerMessage::SelectedCharacter(_),
+                    ServerMessage::ChatChannels { .. },
                     ServerMessage::Pods { .. },
                     ServerMessage::Spells(_),
                     ServerMessage::LifeRegenInterval(2000)
@@ -340,6 +341,7 @@ mod tests {
                     ServerMessage::MountEquipped(_),
                     ServerMessage::MountExperienceShare(40),
                     ServerMessage::SelectedCharacter(_),
+                    ServerMessage::ChatChannels { .. },
                     ServerMessage::Pods { .. },
                     ServerMessage::Spells(_),
                     ServerMessage::LifeRegenInterval(2000)

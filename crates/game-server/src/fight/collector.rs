@@ -65,9 +65,11 @@ pub fn collector_sheet(level: u32, spells: Vec<(u32, u8)>) -> Sheet {
 }
 
 impl Fight {
-    /// The fight kind: 4 against monsters, 5 against a collector.
+    /// The fight kind: 0 a duel and 1 an attack between characters, 4 against monsters, 5 against a collector.
     pub fn kind(&self) -> i32 {
-        if self.collector.is_some() {
+        if let Some(pvp) = self.pvp {
+            pvp.number()
+        } else if self.collector.is_some() {
             KIND_COLLECTOR
         } else {
             KIND_MONSTERS

@@ -83,13 +83,20 @@ impl Session {
 
     /// What the game sends between the sheet (`ASK`) and the last packet of the entry, in its order (spec 41 §15b): the
     /// item sets worn, the jobs (spec 45 §15), the guild (`gS`), the state of a ghost or a dead one, the pods and the
-    /// spells. Not sent yet: alignment, channels, shortcuts, emotes, friends and the welcome notices (no data).
+    /// spells. The chat channels (`cC+`) come after the jobs. The side (`ZS`) comes first, for an aligned character only (a neutral one
+    /// is the client's default). Not sent yet: shortcuts, emotes, friends and the welcome notices (no data).
     pub(super) fn entry_packets(&self, chosen: CharacterId, world: &World) -> Vec<ServerMessage> {
         let Some(c) = world.characters.get(chosen) else {
             return Vec::new();
         };
-        let mut out = set_windows(&c.name, world.inventories, world.items);
+        let mut out = Vec::new();
+        if c.standing.is_aligned() {
+            out.push(ServerMessage::AlignmentSide(i32::from(c.standing.side)));
+        }
+        out.extend(set_windows(&c.name, world.inventories, world.items));
         out.extend(world.gathering.jobs.login_packets(world.gather, c.id.0));
+        let channels = world.presence.chat.entry_list(c.id, c.group >= 0);
+        out.push(ServerMessage::ChatChannels { on: true, channels });
         out.extend(self.guild_welcome(world));
         out.extend(state_messages(c));
         out.push(pods_of(c, world.items, world.inventories));
