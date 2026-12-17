@@ -1368,6 +1368,8 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
         264 => Some(ObjectiveKind::Discover(7571)),
         // the bandit camp: the only map (7386) of sub-area 174
         192 => Some(ObjectiveKind::Discover(7386)),
+        // the lair of the creature of quest 13, step 36: the map of the only fixed group of that monster (7323)
+        67 => Some(ObjectiveKind::Discover(7323)),
         // the house of the baby Kry: the map of NPC 451, who ends the quest
         198 => Some(ObjectiveKind::Discover(7424)),
         // the tour of quest 131: the castle holds the tower and the militia house, its basement the prison, the port of
@@ -2324,6 +2326,12 @@ mod tests {
         let single: Vec<u32> =
             kinds.iter().filter(|o| matches!(o.kind, ObjectiveKind::Discover(_))).map(|o| o.id).collect();
         assert_eq!(single, vec![264, 192, 198], "one real map, two single-map readings of the text");
+    }
+
+    #[test]
+    fn the_lair_objective_of_quest_13_reads_the_map_of_its_fixed_group() {
+        let quests = parse_table("Q13:0:\nS36:0:0::\nO67:discover\n").expect("file");
+        assert_eq!(quests[0].steps[0].objectives[0].kind, ObjectiveKind::Discover(7323));
     }
 
     #[test]

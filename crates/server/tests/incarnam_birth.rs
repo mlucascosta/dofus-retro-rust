@@ -10512,6 +10512,9 @@ struct Party {
     map: u32,
     cells: Vec<i32>,
     xp: Vec<u64>,
+    /// The prefix of the checkpoint files this party writes (`checkpoint-<tag>L<level>.redb`); empty for a party that
+    /// owns its whole store, a group name when two groups of one store climb one after the other (spec 50, T239).
+    tag: String,
 }
 
 /// Four level 1 characters born in Incarnam on the real server state (no console: the accounts are players), which the
@@ -10554,7 +10557,8 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     let cell = cells[0];
     cells.iter_mut().for_each(|c| *c = cell);
     let names = (first..first + 4).map(|i| format!("Grupo{i}")).collect();
-    let mut party = Party { members, names, clock, dir, _store: store, grind, map: BIRTH.0, cells, xp };
+    let mut party =
+        Party { members, names, clock, dir, _store: store, grind, map: BIRTH.0, cells, xp, tag: String::new() };
     grow_in_stretches(&mut party, &pack, target);
     eprintln!(
         "party of four grown to level {target} by {} real fights in {:?}: xp {:?}",
@@ -10601,12 +10605,14 @@ fn grow_in_stretches(party: &mut Party, pack: &Path, target: u32) {
 /// Copies the store file of the server of `party` to `dir/checkpoint-L<level>.redb`, and checks the copy by loading it.
 fn save_checkpoint(party: &Party, level: u32, dir: &Path) {
     std::fs::create_dir_all(dir).expect("the checkpoint folder");
-    let path = dir.join(format!("checkpoint-L{level}.redb"));
+    let path = dir.join(format!("checkpoint-{}L{level}.redb", party.tag));
     let _ = std::fs::remove_file(&path);
     std::fs::copy(party.dir.join("estado.redb"), &path).expect("the checkpoint is copied");
     let state = Store::open(&path).unwrap().load().unwrap();
-    assert_eq!(state.players.characters.len(), party.members.len(), "every member is checkpointed");
-    for row in &state.players.characters {
+    // the rows of this party only: a store may hold other groups, at other levels
+    let rows: Vec<_> = state.players.characters.iter().filter(|r| party.names.contains(&r.name)).collect();
+    assert_eq!(rows.len(), party.members.len(), "every member is checkpointed");
+    for row in rows {
         let at = party.grind.levels.level_for(row.xp.unwrap_or(0));
         assert!(at >= level, "{} is checkpointed at level {at}: {row:?}", row.name);
     }
@@ -10780,6 +10786,19 @@ fn party_from_state_file_with(
     saved: &Path,
     extra: impl FnOnce(&mut GameShared),
 ) -> Option<Party> {
+    party_from_state_subset(name, target, saved, None, "", extra)
+}
+
+/// `party_from_state_file_with` for the characters of the state whose numbers are in `only` (all of them when None): a store
+/// of eight holds two groups of four that climb one after the other (spec 50, T239). `tag` prefixes the checkpoint files.
+fn party_from_state_subset(
+    name: &str,
+    target: u32,
+    saved: &Path,
+    only: Option<&[u64]>,
+    tag: &str,
+    extra: impl FnOnce(&mut GameShared),
+) -> Option<Party> {
     if !saved.exists() {
         eprintln!("no saved party at {}: run the climb test first", saved.display());
         return None;
@@ -10793,8 +10812,17 @@ fn party_from_state_file_with(
     let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the clock");
     let state = store.load().unwrap();
     // the party is every character of the state, by number (four, or eight in T236)
-    let mut numbers: Vec<u64> = state.players.characters.iter().map(|r| r.number).collect();
+    let mut numbers: Vec<u64> = state
+        .players
+        .characters
+        .iter()
+        .map(|r| r.number)
+        .filter(|n| only.is_none_or(|only| only.contains(n)))
+        .collect();
     numbers.sort_unstable();
+    // the cheap spells and the weapon of this party only (a thread plays one party after another in a chain)
+    PACK_SPELLS.with(|slot| slot.borrow_mut().clear());
+    let tag = tag.to_owned();
     let mut grind = PartyGrind::new(target, numbers.len());
     let xp: Vec<u64> = numbers
         .iter()
@@ -10877,7 +10905,7 @@ fn party_from_state_file_with(
         .iter()
         .map(|n| state.players.characters.iter().find(|r| r.number == *n).map(|r| r.name.clone()).unwrap_or_default())
         .collect();
-    Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp })
+    Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp, tag })
 }
 
 /// Quest 151 played by the party together (the single character plays it in `play_quest_151`): every member takes it from
@@ -11173,24 +11201,30 @@ fn learn_zaap_here(game: &mut Connection, object: u16) -> String {
 fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
     let pack = real_pack()?;
     let mut party = party_from_saved_state(name, PARTY_DUNGEON_LEVEL)?;
+    enter_the_first_room_of_the_list_dungeon(&mut party, &pack);
+    Some(party)
+}
+
+/// The walk of `party_in_the_first_room_of_the_list_dungeon` for a party already on its server.
+fn enter_the_first_room_of_the_list_dungeon(party: &mut Party, pack: &Path) {
     const KEY_PRICE: i64 = 2000;
     let rows = party._store.load().unwrap().players.characters;
-    let mut kamas = kamas_of_members(&party, &rows);
+    let mut kamas = kamas_of_members(party, &rows);
     eprintln!("the party starts on map {} with {kamas:?} kamas", party.map);
     assert!(kamas.iter().all(|k| *k >= 2 * KEY_PRICE + 300), "each member holds the price of both keys and the trip");
     // the zaap of Astrub is learned on the way, the one of the hall when the party reaches it
     let from = party.map;
-    travel(&mut party.members, &pack, from, &mut party.cells, 7411);
+    travel(&mut party.members, pack, from, &mut party.cells, 7411);
     for (game, _) in party.members.iter_mut() {
         let list = learn_zaap_here(game, 297);
         eprintln!("zaap list at 7411: {list}");
     }
-    travel(&mut party.members, &pack, 7411, &mut party.cells, 10114);
+    travel(&mut party.members, pack, 7411, &mut party.cells, 10114);
     for (game, _) in party.members.iter_mut() {
         let list = learn_zaap_here(game, 268);
         assert!(list.starts_with("7411|") && list.contains("10114;0"), "7411 and 10114 are learned: {list}");
     }
-    travel(&mut party.members, &pack, 10114, &mut party.cells, 10121);
+    travel(&mut party.members, pack, 10114, &mut party.cells, 10121);
     let seller = real_actor(10121, 786);
     for (n, (game, _)) in party.members.iter_mut().enumerate() {
         game.seen.clear();
@@ -11210,7 +11244,7 @@ fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
         game.send(&[C::ExchangeLeave]).unwrap();
     }
     // back to the hall map and out by its zaap to Astrub (the price of the trip by the coordinates)
-    travel(&mut party.members, &pack, 10121, &mut party.cells, 10114);
+    travel(&mut party.members, pack, 10121, &mut party.cells, 10114);
     for (i, (game, id)) in party.members.iter_mut().enumerate() {
         game.seen.clear();
         use_zaap_object_at(game, 268, 114);
@@ -11221,7 +11255,7 @@ fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
         party.cells[i] = read_content(game, *id).expect("my cell");
     }
     // the real exits to the maze entrance (1413, then its exit 210)
-    travel(&mut party.members, &pack, 7411, &mut party.cells, 9397);
+    travel(&mut party.members, pack, 7411, &mut party.cells, 9397);
     let keeper = real_actor(9397, 784);
     for (i, (game, id)) in party.members.iter_mut().enumerate() {
         game.seen.clear();
@@ -11237,9 +11271,9 @@ fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
         assert_eq!(party.cells[i], 387, "the arrival cell of the maze");
     }
     // the maze: the real exits from 9396 to the maze exit 9395
-    let route = real_route(&pack, 9396, party.cells[0], 9395);
+    let route = real_route(pack, 9396, party.cells[0], 9395);
     eprintln!("the maze way: {} hops {:?}", route.len(), route.iter().map(|h| h.0).collect::<Vec<_>>());
-    travel(&mut party.members, &pack, 9396, &mut party.cells, 9395);
+    travel(&mut party.members, pack, 9396, &mut party.cells, 9395);
     let keeper = real_actor(9395, 784);
     for (game, id) in party.members.iter_mut() {
         game.seen.clear();
@@ -11255,7 +11289,6 @@ fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
         assert!(game.seen.contains(&notice("022", "1~8320")), "the dungeon key is spent: {:?}", game.seen);
         assert_eq!(read_content(game, *id), Some(336), "the character stands on the entry cell of room 1");
     }
-    Some(party)
 }
 
 #[test]
@@ -11351,6 +11384,30 @@ fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i6
 #[test]
 #[ignore = "needs the saved party of the climb test (spec 50, T205)"]
 fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("gear", PARTY_DUNGEON_LEVEL) else { return };
+    if !gear_from_the_hall_shops(&mut party, &pack) {
+        return;
+    }
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the geared state is copied");
+    let kept = Store::open(&out).unwrap().load().unwrap().players;
+    for row in &kept.characters {
+        let worn: Vec<(u32, u8)> = kept
+            .items
+            .iter()
+            .filter(|i| i.owner == row.name)
+            .filter_map(|i| i.position.map(|p| (i.model, p)))
+            .collect();
+        eprintln!("{} saved with kamas {} and worn {worn:?}", row.name, row.kamas);
+        assert!(worn.len() >= 2, "{} wears its gear in the saved state", row.name);
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// The purchases of the gear test (spec 50, T227) for every member of `party`; false when `GEAR_DRY` stops it before any.
+fn gear_from_the_hall_shops(party: &mut Party, pack: &Path) -> bool {
     // (map, NPC, model, position, effect that picks the roll, objects bought) of each member
     const GEAR: [[GearWant; 2]; 8] = {
         const fn want(map: u32, npc: u32, model: u32, slot: u8, key: i64, tries: u32) -> GearWant {
@@ -11361,11 +11418,8 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
         const MEMBER: [GearWant; 2] = [want(10117, 958, 8619, 6, 0, 1), want(10122, 1158, 958, 7, 118, 3)];
         [MEMBER; 8]
     };
-    let Some(pack) = real_pack() else { return };
-    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
-    let Some(mut party) = party_from_saved_state("gear", PARTY_DUNGEON_LEVEL) else { return };
     let rows = party._store.load().unwrap().players.characters;
-    let mut kamas = kamas_of_members(&party, &rows);
+    let mut kamas = kamas_of_members(party, &rows);
     eprintln!(
         "the fight build: element {:?}, best spells {:?}, grades {:?}",
         party.grind.element.number(),
@@ -11373,22 +11427,22 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
         party.grind.grades[0]
     );
     if std::env::var_os("GEAR_DRY").is_some() {
-        return;
+        return false;
     }
     let mut sheets: Vec<Option<retro_protocol::map::Stats>> = vec![None; party.members.len()];
     let from = party.map;
-    travel(&mut party.members, &pack, from, &mut party.cells, 7411);
+    travel(&mut party.members, pack, from, &mut party.cells, 7411);
     for (game, _) in party.members.iter_mut() {
         learn_zaap_here(game, 297);
     }
-    travel(&mut party.members, &pack, 7411, &mut party.cells, 10114);
+    travel(&mut party.members, pack, 7411, &mut party.cells, 10114);
     for (game, _) in party.members.iter_mut() {
         learn_zaap_here(game, 268);
     }
     for map in [10117, 10122] {
         let from = if map == 10117 { 10114 } else { 10117 };
         let from = if map == 10122 { 10114 } else { from };
-        travel(&mut party.members, &pack, from, &mut party.cells, map);
+        travel(&mut party.members, pack, from, &mut party.cells, map);
         for (n, (game, _)) in party.members.iter_mut().enumerate() {
             // the pet of the seller 812 (one kama; it rolls no stat, the meals give it, `saved_party_feeds_its_pets_over_sockets`)
             let pet = GearWant { map: 10122, npc: 812, model: pet_model(), slot: 8, key: 0, tries: 1 };
@@ -11414,11 +11468,11 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
             }
         }
         if map == 10117 {
-            travel(&mut party.members, &pack, 10117, &mut party.cells, 10114);
+            travel(&mut party.members, pack, 10117, &mut party.cells, 10114);
         }
     }
-    travel(&mut party.members, &pack, 10122, &mut party.cells, 10115);
-    travel(&mut party.members, &pack, 10115, &mut party.cells, 10114);
+    travel(&mut party.members, pack, 10122, &mut party.cells, 10115);
+    travel(&mut party.members, pack, 10115, &mut party.cells, 10114);
     for (i, (game, id)) in party.members.iter_mut().enumerate() {
         game.seen.clear();
         use_zaap_object_at(game, 268, 114);
@@ -11440,20 +11494,7 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
             sh.kamas()
         );
     }
-    let _ = std::fs::remove_file(&out);
-    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the geared state is copied");
-    let kept = Store::open(&out).unwrap().load().unwrap().players;
-    for row in &kept.characters {
-        let worn: Vec<(u32, u8)> = kept
-            .items
-            .iter()
-            .filter(|i| i.owner == row.name)
-            .filter_map(|i| i.position.map(|p| (i.model, p)))
-            .collect();
-        eprintln!("{} saved with kamas {} and worn {worn:?}", row.name, row.kamas);
-        assert!(worn.len() >= 2, "{} wears its gear in the saved state", row.name);
-    }
-    let _ = std::fs::remove_dir_all(&party.dir);
+    true
 }
 
 /// The weapon of each member (spec 50, T228), by the playable path: from Astrub the party walks to the shop of the NPC 482
@@ -11466,21 +11507,7 @@ fn saved_party_buys_and_wears_a_weapon_of_a_shop_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
     let Some(mut party) = party_from_saved_state("weapon", PARTY_DUNGEON_LEVEL) else { return };
-    let before: Vec<i64> =
-        party._store.load().unwrap().players.characters.iter().map(|r| i64::try_from(r.kamas).unwrap()).collect();
-    let from = party.map;
-    travel(&mut party.members, &pack, from, &mut party.cells, 7511);
-    let want = GearWant { map: 7511, npc: 482, model: 493, slot: 1, key: 0, tries: 1 };
-    let seller = real_actor(7511, want.npc);
-    let mut spent = 0;
-    for (n, (game, _)) in party.members.iter_mut().enumerate() {
-        let (cost, _, sheet) = buy_and_wear(game, seller, &want);
-        spent += cost;
-        eprintln!("member {n}: weapon {} worn, cost {cost}, kamas {:?}", want.model, sheet.kamas());
-    }
-    travel(&mut party.members, &pack, 7511, &mut party.cells, from);
-    party.map = from;
-    eprintln!("the party spent {spent} kamas on four weapons (before {before:?})");
+    let want = weapon_from_a_shop(&mut party, &pack);
     let _ = std::fs::remove_file(&out);
     std::fs::copy(party.dir.join("estado.redb"), &out).expect("the weapon state is copied");
     let kept = Store::open(&out).unwrap().load().unwrap().players;
@@ -11489,6 +11516,26 @@ fn saved_party_buys_and_wears_a_weapon_of_a_shop_over_sockets() {
         assert_eq!(weapon.map(|i| i.model), Some(want.model), "{} wears the weapon in the saved state", row.name);
     }
     let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// The hammer of the shop of NPC 482 for every member of `party` (spec 50, T228); returns the purchase.
+fn weapon_from_a_shop(party: &mut Party, pack: &Path) -> GearWant {
+    let before: Vec<i64> =
+        party._store.load().unwrap().players.characters.iter().map(|r| i64::try_from(r.kamas).unwrap()).collect();
+    let from = party.map;
+    travel(&mut party.members, pack, from, &mut party.cells, 7511);
+    let want = GearWant { map: 7511, npc: 482, model: 493, slot: 1, key: 0, tries: 1 };
+    let seller = real_actor(7511, want.npc);
+    let mut spent = 0;
+    for (n, (game, _)) in party.members.iter_mut().enumerate() {
+        let (cost, _, sheet) = buy_and_wear(game, seller, &want);
+        spent += cost;
+        eprintln!("member {n}: weapon {} worn, cost {cost}, kamas {:?}", want.model, sheet.kamas());
+    }
+    travel(&mut party.members, pack, 7511, &mut party.cells, from);
+    party.map = from;
+    eprintln!("the party spent {spent} kamas on the weapons (before {before:?})");
+    want
 }
 
 /// The model of the pet the gear test buys (`PET_MODEL`): 7518 gives vitality (its foods are of type 47), 7712 strength (its
@@ -11505,13 +11552,21 @@ fn pet_model() -> u32 {
 #[test]
 #[ignore = "needs the saved party of the climb test (spec 50, T205)"]
 fn saved_party_feeds_its_pets_over_sockets() {
+    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("pets", PARTY_DUNGEON_LEVEL) else { return };
+    feed_the_pets(&mut party);
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the fed state is copied");
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
+/// The meals of the pets of `party` (see the test above for the environment variables).
+fn feed_the_pets(party: &mut Party) {
     // the foods of the vitality pet 7518 (its line of `familiares.txt` names the item type 47: the model 366 is of that type)
     let foods_wanted: Vec<u32> = std::env::var("PET_FOODS")
         .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
         .unwrap_or_else(|_| vec![366]);
     let key: i64 = std::env::var("PET_KEY").ok().and_then(|v| v.parse().ok()).unwrap_or(125);
-    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
-    let Some(mut party) = party_from_saved_state("pets", PARTY_DUNGEON_LEVEL) else { return };
     let interval_ms: u64 = (5 * 60 + 1) * 60_000;
     let meals: u32 = std::env::var("PET_MEALS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
     let players = party._store.load().unwrap().players;
@@ -11553,9 +11608,6 @@ fn saved_party_feeds_its_pets_over_sockets() {
             sheet.traits().iter().map(|t| (t.base, t.equipment)).collect::<Vec<_>>()
         );
     }
-    let _ = std::fs::remove_file(&out);
-    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the fed state is copied");
-    let _ = std::fs::remove_dir_all(&party.dir);
 }
 
 /// A round of the list-style dungeon (spec 50, T225): the room, the cell the party stands on, the cell of the group to fight
@@ -11688,6 +11740,9 @@ fn saved_party_replays_one_room_of_the_list_dungeon_over_sockets() {
     let env = |k: &str, d: i64| std::env::var(k).ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
     let room = env("ROOM_NO", 8549) as u32;
     assert_eq!(party.map, room, "the saved party stands in the room");
+    if std::env::var_os("FORM_PARTY").is_some() {
+        form_party_of_eight(&mut party);
+    }
     let (game, id) = &mut party.members[0];
     game.seen.clear();
     game.send(&[C::RequestMapContent]).unwrap();
@@ -11727,6 +11782,438 @@ fn leave_the_list_dungeon(party: &mut Party) {
         assert_eq!(read_content(game, *id), Some(90), "member {n} leaves by the entrance map, cell 90");
     }
     eprintln!("the party left the list dungeon on map 9397, cell 90");
+}
+
+/// The seven rooms of the next dungeon after the list dungeon (spec 50, T240): the entrance NPC 780 stands on map 7453 and
+/// the key 8143 opens room 9768 on cell 306; every room holds one fixed group and the win leads to the next one
+/// (`masmorras.txt`: `S9768:9769:415` and the like); the win of 9774 leads to the exit room 9786, whose cell 260 is the real
+/// exit to map 7452, cell 292.
+const DUNGEON_780_ROUNDS: [DungeonRound; 7] = [
+    (9768, 306, Some(199), 9769, 415),
+    (9769, 415, Some(266), 9770, 308),
+    (9770, 308, Some(241), 9771, 293),
+    (9771, 293, Some(270), 9772, 394),
+    (9772, 394, Some(179), 9773, 289),
+    (9773, 289, Some(240), 9774, 276),
+    (9774, 276, Some(215), 9786, 276),
+];
+
+/// The party buys the key 8143 from NPC 786 (hall map 10121) and stands before the entrance NPC 780 of map 7453: it walks
+/// to the hall by the real exits and the zaap, buys one key each, leaves by the zaap to Astrub (7411) and walks the real
+/// exits to 7453, where the answer 2802 of the question 3178 spends the key and lands every member on cell 306 of room 9768.
+fn enter_the_first_room_of_dungeon_780(party: &mut Party, pack: &Path) {
+    let rows = party._store.load().unwrap().players.characters;
+    let mut kamas = kamas_of_members(party, &rows);
+    eprintln!("the party starts on map {} with {kamas:?} kamas", party.map);
+    if party.map != 10121 {
+        let from = party.map;
+        if from != 10114 {
+            travel(&mut party.members, pack, from, &mut party.cells, 7411);
+            travel(&mut party.members, pack, 7411, &mut party.cells, 10114);
+        }
+        travel(&mut party.members, pack, 10114, &mut party.cells, 10121);
+    }
+    let seller = real_actor(10121, 786);
+    for (n, (game, _)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        game.send(&[C::ExchangeRequest { kind: 0, target: seller }]).unwrap();
+        let S::ShopOffers(offers) = game.wait_for("EL", TIMEOUT, |m| matches!(m, S::ShopOffers(_))).unwrap() else {
+            unreachable!()
+        };
+        let offer = offers.iter().find(|o| o.model == 8143).expect("786 sells 8143");
+        assert!(offer.price <= kamas[n], "member {n} holds the price {} of the key", offer.price);
+        if n == 0 {
+            eprintln!("the key 8143 costs {} kamas", offer.price);
+        }
+        game.seen.clear();
+        game.send(&[C::ShopBuy { model: 8143, quantity: 1 }]).unwrap();
+        game.wait_for("EBK", TIMEOUT, |m| matches!(m, S::BuyAccepted)).unwrap();
+        kamas[n] -= offer.price;
+        assert_eq!(last_sheet(&game.seen).kamas(), Some(kamas[n]), "the kamas of member {n} after buying the key");
+        game.send(&[C::ExchangeLeave]).unwrap();
+    }
+    travel(&mut party.members, pack, 10121, &mut party.cells, 10114);
+    for (i, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        use_zaap_object_at(game, 268, 114);
+        game.wait_for("WC", TIMEOUT, |m| matches!(m, S::ZaapList(_))).unwrap();
+        game.send(&[C::ZaapUse(7411)]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 7411)).unwrap();
+        game.wait_for("WV", TIMEOUT, |m| matches!(m, S::ZaapClosed)).unwrap();
+        party.cells[i] = read_content(game, *id).expect("my cell");
+    }
+    travel(&mut party.members, pack, 7411, &mut party.cells, 7453);
+    let keeper = real_actor(7453, 780);
+    for (i, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        game.send(&[C::DialogStart(keeper)]).unwrap();
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(
+            matches!(&asked, S::DialogQuestion { question: 3178, answers, .. } if answers == &vec![2802u32]),
+            "the key's answer is shown: {asked:?}"
+        );
+        game.send(&[C::DialogAnswer { question: 3178, answer: 2802 }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 9768)).unwrap();
+        assert!(game.seen.contains(&notice("022", "1~8143")), "the key is spent: {:?}", game.seen);
+        party.cells[i] = read_content(game, *id).expect("my cell");
+        assert_eq!(party.cells[i], 306, "member {i} stands on the entry cell of room 9768");
+    }
+    party.map = 9768;
+}
+
+/// The first `PARTY_SIZE` (default 3) characters of a saved party (a store from the chain test, spec 50, T239: eight
+/// characters of level 40 or more, geared) buy the key of the next dungeon, enter it and play its rooms; the win of the last
+/// room ends in the exit room 9786, and its cell 260 takes the party out to map 7452, cell 292. `PARTY_STATE` names the
+/// store. A lost room is reported with the foe life left and is not a failure of the server (`LIST_ROUNDS_MIN` sets the
+/// rooms that must be won, 0 here).
+#[test]
+#[ignore = "needs a saved party of level 40 or more (spec 50, T240)"]
+fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_780_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    // the start cells of the team in rooms 9770 and 9772 are three and four (`posicoes-luta.txt`): a fight takes no more
+    // characters than the room has cells, so the party that plays this dungeon is of `PARTY_SIZE` (default 3) characters
+    let size: u64 = std::env::var("PARTY_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let only: Vec<u64> = (1..=size).collect();
+    let Some(mut party) =
+        party_from_state_subset("d780", PARTY_DUNGEON_LEVEL, &party_state_path(), Some(&only), "", |_| {})
+    else {
+        return;
+    };
+    enter_the_first_room_of_dungeon_780(&mut party, &pack);
+    if size > 1 {
+        form_party_of_eight(&mut party);
+    }
+    let won = play_list_dungeon_rounds(&mut party, &DUNGEON_780_ROUNDS);
+    eprintln!("DUNGEON 780: rooms won {won} of {}", DUNGEON_780_ROUNDS.len());
+    if won == DUNGEON_780_ROUNDS.len() {
+        let mut cells = vec![276; party.members.len()];
+        travel(&mut party.members, &pack, 9786, &mut cells, 7452);
+        assert!(
+            cells.iter().all(|c| *c == 292),
+            "the exit cell 260 of room 9786 lands on cell 292 of map 7452: {cells:?}"
+        );
+        eprintln!("the party left dungeon 780 on map 7452, cell 292");
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert!(won >= list_rounds_min(0), "the party won {won} rounds");
+}
+
+/// The members of `party` form one in-game party: the first invites the others by name and each accepts (spec 50, T236, T239).
+fn form_party_of_eight(party: &mut Party) {
+    for n in 1..party.members.len() {
+        let name = party.names[n].clone();
+        party.members[0].0.send(&[C::PartyInvite(name)]).unwrap();
+        party.members[0].0.wait_for("PIK", TIMEOUT, |m| matches!(m, S::PartyInvited { .. })).unwrap();
+        party.members[n].0.wait_for("PIK", TIMEOUT, |m| matches!(m, S::PartyInvited { .. })).unwrap();
+        party.members[n].0.send(&[C::PartyAccept]).unwrap();
+        let S::PartyMembers { members: listed, .. } =
+            party.members[n].0.wait_for("PM+", TIMEOUT, |m| matches!(m, S::PartyMembers { .. })).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(listed.len(), n + 1, "member {} is shown the party", n + 1);
+    }
+}
+
+/// The level at which the newborns of the chain take quest 193 (the forced fight against the 984 is a level 10 monster of 80
+/// life): the climb stops there, the party walks to NPC 884 of map 10332, and goes on.
+const CHAIN_QUEST_LEVEL: u32 = 9;
+
+/// `CHAIN_QUEST_LEVEL`, or the `CHAIN_QUEST_LEVEL` of the environment.
+fn chain_quest_level() -> u32 {
+    std::env::var("CHAIN_QUEST_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(CHAIN_QUEST_LEVEL)
+}
+
+/// Every member of `party`, one after the other, takes quest 193 from NPC 884 on map 10332 (the forced fight against the 984
+/// follows the dialog), wins it alone, rests and is paid the key 8545 (spec 50, T239; the way
+/// `first_dungeon_end_to_end` plays it for one character).
+fn party_plays_quest_193(party: &mut Party, pack: &Path) {
+    let from = party.map;
+    travel(&mut party.members, pack, from, &mut party.cells, 10332);
+    party.map = 10332;
+    let grid = real_grid(pack, 10332);
+    let keeper = real_actor(10332, 884);
+    let clock = party.clock.clone();
+    let notice = |code: &str, params: &str| S::Info { code: code.into(), params: Some(params.into()) };
+    for n in 0..party.members.len() {
+        let (game, id) = &mut party.members[n];
+        let id = *id;
+        game.seen.clear();
+        talk_chain_to(game, keeper, &[(3813, 3349)]);
+        assert!(game.seen.contains(&notice("054", "193")), "member {n} starts 193: {:?}", game.seen);
+        let S::FightJoined(join) = game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap() else {
+            unreachable!()
+        };
+        let mut fs = FightState::new(join, id.0);
+        let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
+        for m in &game.seen[after..] {
+            fs.apply(m, 0);
+        }
+        if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
+            let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
+            fs.apply(&places, 0);
+        }
+        if let Some(foe) = fs.fighters.values().find(|f| f.team != Some(fs.my_team)).map(|f| f.cell) {
+            let place = fs.places[usize::from(fs.my_team)]
+                .iter()
+                .copied()
+                .filter(|c| fs.place(*c).is_ok())
+                .max_by_key(|c| grid.distance(*c, foe))
+                .expect("a free placement cell");
+            game.send(&[fs.place(place).unwrap()]).unwrap();
+        }
+        game.send(&[C::Ready(true)]).unwrap();
+        game.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+        assert!(play_fight(game, &mut fs, &grid), "the forced fight of member {n} ends with a GE message");
+        assert!(
+            fs.my_fighter().is_some_and(|me| me.life > 0),
+            "member {n} is alive after the forced fight at level {}",
+            party.grind.levels.level_for(party.xp[n])
+        );
+        game.seen.clear();
+        game.send(&[C::CreateGame(1)]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 10332)).unwrap();
+        party.cells[n] = read_content(game, id).expect("my cell");
+        rest(game, &clock);
+        game.seen.clear();
+        game.send(&[C::DialogStart(keeper)]).unwrap();
+        game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { question: 3815, .. })).unwrap();
+        game.send(&[C::DialogEnd]).unwrap();
+        game.send(&[C::QuestList]).unwrap();
+        let S::QuestList(list) = game.wait_for("QL", TIMEOUT, |m| matches!(m, S::QuestList(_))).unwrap() else {
+            unreachable!()
+        };
+        assert!(list.iter().any(|q| q.id == 193 && q.finished), "193 is finished for member {n}: {list:?}");
+        for (code, params) in [("056", "193"), ("021", "1~8545")] {
+            assert!(game.seen.contains(&notice(code, params)), "member {n}: {code} {params}: {:?}", game.seen);
+        }
+    }
+    eprintln!("every member took quest 193 and holds the key 8545");
+}
+
+/// The characters of the chain's store by account number, the numbers of the rows and the level each one has.
+fn chain_rows(state: &Path, levels: &game_server::experience::Levels) -> Vec<(u64, String, u32, bool)> {
+    let rows = Store::open(state).unwrap().load().unwrap().players.characters;
+    let mut out: Vec<(u64, String, u32, bool)> = rows
+        .iter()
+        .map(|r| {
+            let done = r.quests.iter().any(|q| q.quest == 193 && q.finished);
+            (r.number, r.account.clone(), levels.level_for(r.xp.unwrap_or(0)), done)
+        })
+        .collect();
+    out.sort_by_key(|r| r.1.clone());
+    out
+}
+
+/// The least stage of the chain's store after the climb: 0 when some member lacks its gear of the hall shops, 1 its weapon,
+/// 2 its pet meals, 3 when the party is ready for the rooms.
+fn chain_stage(state: &Path) -> u8 {
+    let players = Store::open(state).unwrap().load().unwrap().players;
+    let worn = |name: &str, model: u32, slot: u8| {
+        players.items.iter().any(|i| i.owner == name && i.model == model && i.position == Some(slot))
+    };
+    let all = |f: &dyn Fn(&str) -> bool| players.characters.iter().all(|r| f(&r.name));
+    if !all(&|n| worn(n, 8619, 6) && worn(n, pet_model(), 8)) {
+        return 0;
+    }
+    if !all(&|n| worn(n, 493, 1)) {
+        return 1;
+    }
+    let fed = |name: &str| {
+        players
+            .items
+            .iter()
+            .find(|i| i.owner == name && i.position == Some(8))
+            .and_then(|i| players.pets.iter().find(|p| p.item == i.id))
+            .is_some_and(|p| p.meals >= 10)
+    };
+    if all(&fed) {
+        3
+    } else {
+        2
+    }
+}
+
+/// One group of the chain (four accounts of the store) climbs from where its rows stand to level `target` by real fights,
+/// takes quest 193 on the way, and the store is copied to `done` (spec 50, T239). Returns the seconds it took.
+fn chain_climb_group(
+    state: &mut std::path::PathBuf,
+    done: &Path,
+    pack: &Path,
+    tag: &str,
+    accounts: [&str; 4],
+    target: u32,
+) -> f64 {
+    let began = std::time::Instant::now();
+    let levels = game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap();
+    let rows = chain_rows(state, &levels);
+    let mine: Vec<&(u64, String, u32, bool)> = rows.iter().filter(|r| accounts.contains(&r.1.as_str())).collect();
+    assert_eq!(mine.len(), 4, "the group {tag} has four characters in the store");
+    let numbers: Vec<u64> = mine.iter().map(|r| r.0).collect();
+    let least = mine.iter().map(|r| r.2).min().unwrap();
+    let need_quest = !mine.iter().all(|r| r.3) && least <= chain_quest_level();
+    if least >= target {
+        eprintln!("group {tag} is at level {least}: nothing to climb");
+        return 0.0;
+    }
+    let mut party =
+        party_from_state_subset(&format!("chain-{tag}"), target, state, Some(&numbers), &format!("{tag}-"), |_| {})
+            .expect("the group logs in");
+    if need_quest {
+        grow_in_stretches(&mut party, pack, chain_quest_level().min(target));
+        party_plays_quest_193(&mut party, pack);
+    }
+    grow_in_stretches(&mut party, pack, target);
+    assert!(
+        party.xp.iter().all(|x| party.grind.levels.level_for(*x) >= target),
+        "{tag} is at {target}: {:?}",
+        party.xp
+    );
+    // both groups wait on the zaap square of Astrub (7411), where the eight meet for the shops and the dungeon
+    let from = party.map;
+    travel(&mut party.members, pack, from, &mut party.cells, 7411);
+    party.map = 7411;
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = std::fs::remove_file(done);
+    std::fs::copy(party.dir.join("estado.redb"), done).expect("the climbed state is copied");
+    eprintln!("group {tag} climbed to level {target} in {:?} and {} fights", began.elapsed(), party.grind.fights);
+    let dir = party.dir.clone();
+    drop(party);
+    let _ = std::fs::remove_dir_all(dir);
+    *state = done.to_path_buf();
+    began.elapsed().as_secs_f64()
+}
+
+/// The whole playable path in one run, with no state written by hand (spec 50, T239): eight new accounts create a breed 8
+/// character each over sockets; two groups of four climb from level 1 to 40 by real fights (quest 193 and its key 8545 on the
+/// way), one after the other in the same store, with a checkpoint at every level; the eight buy the hat, the cape, the pet
+/// and the hammer with their own kamas and feed the pets; they form one party, buy the keys, cross the maze and play the
+/// rooms 8541 to 8549 (branch through 8543), and leave by the keeper 784. `PARTY_CHECKPOINT_DIR` is the folder of the
+/// checkpoints and of the files of each phase (`chain-*.redb`); `PARTY_RESUME` names one of them (a level checkpoint
+/// `checkpoint-g<A|B>-L<level>.redb` or a phase file) and the run goes on from it. `CLIMB_LIMIT_MIN` should be large.
+#[test]
+#[ignore = "eight newborns climb to level 40 and clear the list dungeon: hours (spec 50, T239)"]
+fn newborn_party_climbs_and_clears_the_list_dungeon_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let target: u32 = std::env::var("PARTY_GROW_TO").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let dir = std::env::var_os("PARTY_CHECKPOINT_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("chain-checkpoints"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut times: Vec<(String, f64)> = Vec::new();
+    let began = std::time::Instant::now();
+    let mut state: std::path::PathBuf = match std::env::var_os("PARTY_RESUME") {
+        Some(saved) => std::path::PathBuf::from(saved),
+        None => {
+            // phase 0: eight accounts create their character, each on its own connection
+            let (login_address, game_port, store, server_dir) =
+                real_server_from("chain-create", Some(store::Players::default()), None, &party_accounts(), |game| {
+                    party_server_state(game);
+                    // a newborn starts where its breed does, as on the server of the binary
+                    game.birth_by_breed = true;
+                })
+                .expect("the pack");
+            for n in 1..=8usize {
+                let (mut game, list) =
+                    open_game_as(&login_address, game_port, &format!("acct{n}"), &format!("pass{n}"));
+                assert!(list.is_empty(), "account {n} is new");
+                game.send(&[C::CreateCharacter {
+                    // a name has letters only: Grupoa to Grupoh
+                    name: format!("Grupo{}", char::from(b'a' + u8::try_from(n).unwrap() - 1)),
+                    breed: BREED,
+                    gender: Gender::Male,
+                    colors: [Color::NONE; 3],
+                }])
+                .unwrap();
+                game.wait_for("AAK", TIMEOUT, |m| matches!(m, S::CreationAccepted)).unwrap();
+                let id = request_list(&mut game)[0].id;
+                select(&mut game, id);
+                assert_eq!(enter_map(&mut game, id), (BIRTH.0, Some(BIRTH.1)), "member {n} is born in Incarnam");
+            }
+            let created = dir.join("chain-created.redb");
+            let _ = std::fs::remove_file(&created);
+            std::fs::copy(server_dir.join("estado.redb"), &created).expect("the created state is copied");
+            assert_eq!(store.load().unwrap().players.characters.len(), 8);
+            let _ = std::fs::remove_dir_all(&server_dir);
+            times.push(("eight characters created".into(), began.elapsed().as_secs_f64()));
+            created
+        }
+    };
+    // phases 1 and 2: the groups of four climb, one after the other
+    let secs = chain_climb_group(
+        &mut state,
+        &dir.join("chain-climbed-gA.redb"),
+        &pack,
+        "gA",
+        ["acct1", "acct2", "acct3", "acct4"],
+        target,
+    );
+    times.push(("climb of group A (accounts 1 to 4)".into(), secs));
+    let secs = chain_climb_group(
+        &mut state,
+        &dir.join("chain-climbed.redb"),
+        &pack,
+        "gB",
+        ["acct5", "acct6", "acct7", "acct8"],
+        target,
+    );
+    times.push(("climb of group B (accounts 5 to 8)".into(), secs));
+    // phases 3 to 5: the gear, the weapon and the pet meals of the eight, each on a fresh server on the store of the one before
+    let stage = chain_stage(&state);
+    for (phase, name, file) in [
+        (0u8, "hat, cape and pet from the hall shops", "chain-geared.redb"),
+        (1, "hammer from the shop of NPC 482", "chain-armed.redb"),
+        (2, "ten meals of the pets", "chain-fed.redb"),
+    ] {
+        if stage > phase {
+            continue;
+        }
+        let at = std::time::Instant::now();
+        let mut party =
+            party_from_state_subset(&format!("chain-{file}"), PARTY_DUNGEON_LEVEL, &state, None, "", |_| {})
+                .expect("the party logs in");
+        assert_eq!(party.members.len(), 8);
+        match phase {
+            0 => assert!(gear_from_the_hall_shops(&mut party, &pack), "the gear is bought"),
+            1 => {
+                weapon_from_a_shop(&mut party, &pack);
+            }
+            _ => feed_the_pets(&mut party),
+        }
+        let out = dir.join(file);
+        let _ = std::fs::remove_file(&out);
+        std::fs::copy(party.dir.join("estado.redb"), &out).expect("the phase state is copied");
+        let server_dir = party.dir.clone();
+        drop(party);
+        let _ = std::fs::remove_dir_all(server_dir);
+        state = out;
+        times.push((name.into(), at.elapsed().as_secs_f64()));
+    }
+    // phase 6: one party of eight, the keys, the maze and the nine rooms
+    let at = std::time::Instant::now();
+    std::env::set_var("ROOM_SAVE_AT", "8549");
+    std::env::set_var("ROOM_SAVE_TO", dir.join("chain-at8549.redb"));
+    let mut party = party_from_state_subset("chain-rooms", PARTY_DUNGEON_LEVEL, &state, None, "", |_| {})
+        .expect("the party logs in");
+    assert_eq!(party.members.len(), 8);
+    form_party_of_eight(&mut party);
+    enter_the_first_room_of_the_list_dungeon(&mut party, &pack);
+    times.push(("keys, maze and entrance of the dungeon".into(), at.elapsed().as_secs_f64()));
+    let at = std::time::Instant::now();
+    let won = play_list_dungeon_rounds(&mut party, &LIST_DUNGEON_ROUNDS_VIA_8543);
+    times.push((
+        format!("rooms 8541 to 8549 ({won} of {} won)", LIST_DUNGEON_ROUNDS_VIA_8543.len()),
+        at.elapsed().as_secs_f64(),
+    ));
+    if won == LIST_DUNGEON_ROUNDS_VIA_8543.len() {
+        leave_the_list_dungeon(&mut party);
+    }
+    for (name, secs) in &times {
+        eprintln!("CHAIN PHASE {name}: {secs:.0} s");
+    }
+    eprintln!("CHAIN TOTAL {:.0} s", began.elapsed().as_secs_f64());
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert_eq!(won, LIST_DUNGEON_ROUNDS_VIA_8543.len(), "the party built from scratch cleared the list dungeon");
 }
 
 /// What the saved party holds before anything is spent (spec 50, T229): the base points bought with characteristic points
@@ -12362,6 +12849,126 @@ fn a_group_without_aggression_distance_attacks_only_a_walk_onto_its_cell_over_so
     let onto = find_path(&grid, beside, GROUP, &PathOptions::default()).expect("the cell of the group");
     assert_eq!(walk_notice(&mut game, &grid, id, beside, &onto), GROUP);
     game.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).expect("the walk onto the group fights it");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 10 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `saidas.txt`): NPC 463 on 7546 shows the real
+/// question 1903 (the table condition `QE!=10` holds for a character who never had the quest, T217); the answer 1648 opens
+/// 1905, whose answer 1641 has the dialog action `M10`: it starts the quest (054). Step 26 takes item 6788 to each of the
+/// NPCs 464 (7573), 482 (7511), 467 (7548) and 453 (7550) and asks one talk to 463 (1000 XP); step 28 asks a talk to 463
+/// and a generic objective (2000 XP, 500 kamas); step 29 takes item 6787 to 463 (2000 XP, 250 kamas); step 30 takes
+/// another 6788 to 477 (7551) and asks the last talk to 463 (5000 XP), which ends the quest (056). Stand-ins: the generic
+/// objective 59 has only a free text, so a rule confirms it at the talk to 463; the deliveries and the talks that move a
+/// step on are rules of the NPCs (no script of the pack reads them); the items are in the bag. The map changes are real,
+/// over the real grids.
+#[test]
+fn character_plays_quest_10_to_the_end_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let scripts = "464|todo:10:53|0|bring:10;ask:1930;else;ask:1930\n467|todo:10:54|0|bring:10;ask:1856;else;ask:1856\n\
+                   482|todo:10:55|0|bring:10;ask:2163;else;ask:2163\n453|todo:10:56|0|bring:10;ask:1879;else;ask:1879\n\
+                   477|todo:10:61|0|bring:10;ask:1852;else;ask:1852\n463|step:10:26|0|obj:10:63;ask:1906\n\
+                   463|step:10:28|0|obj:10:59;obj:10:62;ask:1906\n463|step:10:29|0|bring:10;obj:10:267;ask:1906;else;ask:1906\n\
+                   463|step:10:30|0|obj:10:64;ask:1906\n";
+    let Some((mut game, id, _, dir)) = real_astrub_session("quest10", &[], 20, |game| {
+        set_rules(game, scripts);
+        fill_bag(game, &[(6788, 5), (6787, 1)]);
+    }) else {
+        return;
+    };
+    let mut cell = walk_real_maps(&mut game, &pack, id, 7411, 262, &[7546]);
+    let giver = real_actor(7546, 463);
+
+    // the table starts the quest by the real answers 1648 and 1641
+    game.seen.clear();
+    start_by_answers_to(&mut game, giver, &[(1903, 1648), (1905, 1641)]);
+    let text = quest_steps_text(&mut game, 10);
+    assert!(text.starts_with("10;0;0|26|53,0;54,0;55,0;56,0;63,0|"), "10 starts on step 26: {text}");
+
+    // the four deliveries of step 26 (the talk to 463 comes last)
+    let mut from = 7546;
+    for (map, model, question) in [(7573, 464, 1930), (7511, 482, 2163), (7548, 467, 1856), (7550, 453, 1879)] {
+        cell = walk_real_maps(&mut game, &pack, id, from, cell, &[map]);
+        from = map;
+        let seen = listen_at(&mut game, map, model, question);
+        assert_notices(&seen, &[("022", "1~6788"), ("055", "10")]);
+    }
+    cell = walk_real_maps(&mut game, &pack, id, from, cell, &[7546]);
+    let seen = listen_at(&mut game, 7546, 463, 1906);
+    assert_notices(&seen, &[("055", "10"), ("08", "1000")]);
+    let text = quest_steps_text(&mut game, 10);
+    assert!(text.starts_with("10;0;0|28|59,0;62,1|"), "step 28 is open: {text}");
+
+    // step 28: the generic objective is confirmed by the rule, the talk is the real one
+    let seen = listen_at(&mut game, 7546, 463, 1906);
+    assert_notices(&seen, &[("055", "10"), ("08", "2000"), ("045", "500")]);
+    let text = quest_steps_text(&mut game, 10);
+    assert!(text.starts_with("10;0;0|29|60,0;267,1|"), "step 29 is open: {text}");
+
+    // step 29: item 6787 for 463
+    let seen = listen_at(&mut game, 7546, 463, 1906);
+    assert_notices(&seen, &[("022", "1~6787"), ("055", "10"), ("08", "2000"), ("045", "250")]);
+    let text = quest_steps_text(&mut game, 10);
+    assert!(text.starts_with("10;0;0|30|61,0;64,1|"), "step 30 is open: {text}");
+
+    // step 30: the talk to 463 was marked with step 29, so the last 6788 for 477 pays 5000 XP and ends the quest (056)
+    let _ = walk_real_maps(&mut game, &pack, id, 7546, cell, &[7551]);
+    let seen = listen_at(&mut game, 7551, 477, 1852);
+    assert_notices(&seen, &[("022", "1~6788"), ("055", "10"), ("056", "10"), ("08", "5000")]);
+    assert!(text_finished(&mut game, 10), "10 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Quest 13 over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `grupos-fixos.txt`, `saidas.txt`): NPC 468 on 7391
+/// shows the real question 1895 (the table condition `QE!=13` holds for a character who never had the quest, T217); the
+/// answer 1642 has the dialog action `M13` and starts it (054). Step 34 asks a generic objective (750 XP); step 35 a talk to
+/// 468 (3000 XP); step 36 the lair of the creature, the map 7323 of its fixed group (stand-in table, 3000 XP); step 37 takes
+/// item 6862 to 497 (7545) and a last talk to 468 (9000 XP, 2500 kamas) and ends the quest (056). Stand-ins: the generic
+/// objective 65 has only a free text, so a rule confirms it at the first talk after the start (that talk also marks the talk of step 35, and the rule of
+/// that step moves it on); the delivery is a rule of the NPC 497 (no script of the pack reads them); the item is in the bag (the
+/// pack drops it from the monster of the lair). The map changes are real, over the real grids.
+#[test]
+fn character_plays_quest_13_to_the_end_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let scripts = "468|step:13:34|0|obj:13:65;ask:2289\n468|step:13:35|0|obj:13:66;ask:2289\n\
+                   468|step:13:37|0|obj:13:69;ask:2289\n497|todo:13:68|0|bring:13;ask:2221;else;ask:2221\n";
+    let Some((mut game, id, _, dir)) = real_astrub_session("quest13", &[], 20, |game| {
+        set_rules(game, scripts);
+        fill_bag(game, &[(6862, 1)]);
+    }) else {
+        return;
+    };
+    let mut cell = walk_real_maps(&mut game, &pack, id, 7411, 262, &[7391]);
+    let giver = real_actor(7391, 468);
+
+    // the table starts the quest by the real answer 1642
+    game.seen.clear();
+    start_by_answers_to(&mut game, giver, &[(1895, 1642)]);
+    let text = quest_steps_text(&mut game, 13);
+    assert!(text.starts_with("13;0;0|34|65,0|"), "13 starts on step 34: {text}");
+
+    // steps 34 and 35: one talk confirms the generic objective (750 XP) and, as the quest moves to step 35, marks its talk (3000 XP)
+    let seen = listen_at(&mut game, 7391, 468, 2289);
+    assert_notices(&seen, &[("055", "13"), ("08", "750"), ("08", "3000")]);
+    let text = quest_steps_text(&mut game, 13);
+    assert!(text.starts_with("13;0;0|36|67,0|"), "step 36 is open: {text}");
+
+    // step 36: the lair marks the objective on arrival
+    game.seen.clear();
+    cell = walk_real_maps(&mut game, &pack, id, 7391, cell, &[7323]);
+    assert_notices(&game.seen.clone(), &[("055", "13"), ("08", "3000")]);
+    let text = quest_steps_text(&mut game, 13);
+    assert!(text.starts_with("13;0;0|37|68,0;69,0|"), "step 37 is open: {text}");
+
+    // step 37: the item for 497, then the last talk to 468 ends the quest
+    cell = walk_real_maps(&mut game, &pack, id, 7323, cell, &[7545]);
+    let seen = listen_at(&mut game, 7545, 497, 2221);
+    assert_notices(&seen, &[("022", "1~6862"), ("055", "13")]);
+    let _ = walk_real_maps(&mut game, &pack, id, 7545, cell, &[7391]);
+    let seen = listen_at(&mut game, 7391, 468, 2289);
+    assert_notices(&seen, &[("055", "13"), ("056", "13"), ("08", "9000"), ("045", "2500")]);
+    assert!(text_finished(&mut game, 13), "13 is finished");
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

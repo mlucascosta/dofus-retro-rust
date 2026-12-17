@@ -657,6 +657,19 @@ fn a_vitality_buff_adds_to_life_and_maximum_life_and_goes_back_when_it_ends() {
 }
 
 #[test]
+fn a_vitality_buff_cast_again_by_the_same_spell_adds_to_the_first_and_each_goes_with_its_own_turns() {
+    let (_g, mut fight) = started();
+    let (life, max) = (life_of(&fight, 1), fight.fighters[0].max_life);
+    fight.add_buff(1, 1, 125, 20, 1, 155);
+    fight.add_buff(1, 1, 125, 30, 3, 155);
+    assert_eq!(fight.fighters[0].buffs.len(), 2, "the second buff does not replace the first");
+    assert_eq!((life_of(&fight, 1), fight.fighters[0].max_life), (life + 50, max + 50), "no cap: the values add");
+    fight.end_turn_buffs(1);
+    fight.end_turn_buffs(1);
+    assert_eq!((life_of(&fight, 1), fight.fighters[0].max_life), (life + 30, max + 30), "only the first has ended");
+}
+
+#[test]
 fn the_life_saved_after_the_fight_leaves_out_the_vitality_buffs() {
     let (_g, mut fight) = started();
     let life = life_of(&fight, 1);
