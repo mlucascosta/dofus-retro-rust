@@ -84,8 +84,14 @@ pub fn build_game(
     let index = index.load_fight_places(tables.gather.as_deref())?;
     let index = index.load_documents(tables.gather.as_deref())?;
     let mut npcs = Npcs::load(tables.npcs.as_deref())?;
+    if tables.npcs.is_some() {
+        npcs = npcs.with_stand_ins();
+    }
     npcs.keep_maps_of(&index);
     let mut dialogs = Dialogs::load(tables.dialogs.as_deref())?;
+    if tables.dialogs.is_some() {
+        dialogs = dialogs.with_stand_ins();
+    }
     dialogs.scripts = game_server::scripts::Scripts::load(tables.scripts.as_deref())?;
     // the rules of the dungeon NPCs (spec 50 §4), from the pack folder of the gathering tables next to the other scripts
     if let Some(folder) = tables.gather.as_deref() {

@@ -1357,6 +1357,18 @@ const CLASS5_TEMPLE: [u32; 7] = [50, 516, 741, 1469, 1517, 1533, 1535];
 /// The maps of the mines of Astrub (sub-area 96) that have a real exit.
 const ASTRUB_MINES: [u32; 11] = [7470, 7486, 7487, 7556, 7599, 7600, 7603, 7604, 7605, 8538, 8572];
 
+/// The maps of the forest of Astrub (sub-area 97) that have a real exit: objective 127 asks for the path to the edge of
+/// the forest, north of the city, by text only.
+const ASTRUB_FOREST: [u32; 44] = [
+    7323, 7338, 7339, 7340, 7341, 7342, 7354, 7355, 7356, 7357, 7358, 7359, 7370, 7371, 7372, 7373, 7374, 7375, 7387,
+    7388, 7389, 7390, 8553, 8554, 8555, 8556, 8557, 8558, 8559, 8591, 8592, 8593, 8594, 8595, 8596, 8700, 8701, 8702,
+    8703, 8704, 8705, 8706, 8707, 8708,
+];
+
+/// The maps just southeast of Astrub (sub-area 92, east of the column 4 and south of the row -15): objective 129 asks for
+/// the path southeast of the city, by text only.
+const ASTRUB_SOUTHEAST: [u32; 6] = [7432, 7433, 7448, 7449, 7464, 7612];
+
 /// Stand-in for a `discover` objective the pack gives no coordinates (spec 41 §26): the map or maps of the place its
 /// text names in the client language, found by the NPC's map or the sub-area name. An objective not listed stays
 /// [`ObjectiveKind::Later`].
@@ -1370,6 +1382,19 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
         192 => Some(ObjectiveKind::Discover(7386)),
         // the lair of the creature of quest 13, step 36: the map of the only fixed group of that monster (7323)
         67 => Some(ObjectiveKind::Discover(7323)),
+        // quest 24, step 71: the three paths named by text only: the forest of Astrub (97), its mines (96, the cave in the
+        // northeast) and the maps southeast of the city
+        127 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_FOREST)),
+        128 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_MINES)),
+        129 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_SOUTHEAST)),
+        // quest 3, step 2: the house of the gardener, the map of NPC 449
+        2 => Some(ObjectiveKind::Discover(7396)),
+        // quest 4, step 8: a walk with the cat. The park, the florist and the fish market are named by text only: the
+        // three maps that touch the zaap map of Astrub (7410, 7412 and 7395); the starting place is the zaap map itself
+        36 => Some(ObjectiveKind::Discover(7410)),
+        37 => Some(ObjectiveKind::Discover(7412)),
+        38 => Some(ObjectiveKind::Discover(7395)),
+        40 => Some(ObjectiveKind::Discover(7411)),
         // the house of the baby Kry: the map of NPC 451, who ends the quest
         198 => Some(ObjectiveKind::Discover(7424)),
         // the tour of quest 131: the castle holds the tower and the militia house, its basement the prison, the port of
@@ -1397,6 +1422,18 @@ fn generic_stand_in(objective: u32) -> Option<ObjectiveKind> {
         204 => Some(ObjectiveKind::OnAnswer(1953)),
         // quest 25, step 73 (accept to guard the girl 483): the only answer of the girl 483, who asks to play with her
         155 => Some(ObjectiveKind::OnAnswer(176)),
+        // quest 24, step 72 (find the chest of the thief, near the mines): arriving on a map of the mines of Astrub
+        132 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_MINES)),
+        // quest 3, step 2 (water the plants of the gardener 449): the dialog with 449, who asks it
+        32 => Some(ObjectiveKind::OnOpen(449)),
+        // quest 3, step 32 (sow the seeds and wait for the plant to grow): the talk with 449 that follows the delivery of
+        // step 5, as the plant is the one the character beats next (no seed or growth exists in the server)
+        148 | 315 => Some(ObjectiveKind::OnOpen(449)),
+        // quest 4: step 7 (get information and bring food) talks to 502, a seller of the item of step 6; step 8 (go and
+        // see the owner) talks to 457 again; step 9 (find what makes the cat a hero) talks to 464, the other seller
+        35 => Some(ObjectiveKind::OnOpen(502)),
+        41 => Some(ObjectiveKind::OnOpen(457)),
+        39 => Some(ObjectiveKind::OnOpen(464)),
         // quest 44, step 134 (bring back eleven locks of hair): talking again to the hairdresser 470
         263 => Some(ObjectiveKind::OnOpen(470)),
         _ => None,
@@ -1838,7 +1875,7 @@ mod tests {
     #[test]
     fn a_generic_and_an_area_objective_read_the_stand_in_tables() {
         let quests = parse_table(
-            "Q8:0:\nS21:0:0::\nO48:later:0\nO32:later:0\nO284:later:5\nO999:later:5\nO204:later:0\nO263:later:0\n",
+            "Q8:0:\nS21:0:0::\nO48:later:0\nO149:later:0\nO284:later:5\nO999:later:5\nO204:later:0\nO263:later:0\n",
         )
         .expect("file");
         let kinds: Vec<_> = quests[0].steps[0].objectives.iter().map(|o| o.kind).collect();
@@ -2326,6 +2363,44 @@ mod tests {
         let single: Vec<u32> =
             kinds.iter().filter(|o| matches!(o.kind, ObjectiveKind::Discover(_))).map(|o| o.id).collect();
         assert_eq!(single, vec![264, 192, 198], "one real map, two single-map readings of the text");
+    }
+
+    #[test]
+    fn the_text_only_objectives_of_quests_3_4_and_24_read_their_stand_ins() {
+        let text = "Q24:0:\nS71:0:0::\nO127:discover\nO128:discover\nO129:discover\nS72:0:0::\nO132:later:0\n\
+                    Q4:0:\nS7:0:0::\nO35:later:0\nO36:discover\nO40:discover\nO41:later:0\nO39:later:0\n\
+                    Q3:0:\nS2:0:0::\nO2:discover\nO32:later:0\nS32:0:0::\nO148:later:0\nO315:later:0\n";
+        let quests = parse_table(text).expect("file");
+        let kinds: Vec<Vec<ObjectiveKind>> =
+            quests.iter().map(|q| q.steps.iter().flat_map(|s| s.objectives.iter().map(|o| o.kind)).collect()).collect();
+        assert_eq!(
+            kinds[0],
+            vec![
+                ObjectiveKind::DiscoverAny(&ASTRUB_FOREST),
+                ObjectiveKind::DiscoverAny(&ASTRUB_MINES),
+                ObjectiveKind::DiscoverAny(&ASTRUB_SOUTHEAST),
+                ObjectiveKind::DiscoverAny(&ASTRUB_MINES),
+            ]
+        );
+        assert_eq!(
+            kinds[1],
+            vec![
+                ObjectiveKind::OnOpen(502),
+                ObjectiveKind::Discover(7410),
+                ObjectiveKind::Discover(7411),
+                ObjectiveKind::OnOpen(457),
+                ObjectiveKind::OnOpen(464),
+            ]
+        );
+        assert_eq!(
+            kinds[2],
+            vec![
+                ObjectiveKind::Discover(7396),
+                ObjectiveKind::OnOpen(449),
+                ObjectiveKind::OnOpen(449),
+                ObjectiveKind::OnOpen(449),
+            ]
+        );
     }
 
     #[test]

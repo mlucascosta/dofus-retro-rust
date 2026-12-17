@@ -98,6 +98,28 @@ pub struct Reward {
     pub kamas_max: u32,
 }
 
+/// The wanted monsters of the board of NPC 606, and the monster 482 of quest 3 (last), as (monster, map, cell): stand-ins
+/// for a spawn rule the reference does not have (spec 41 §26). Each map is a field map of Astrub next to the board (its random groups give way to the wanted one,
+/// as the game's count of a map with a fixed group does) and the cell is a free one of that map that the character can reach from the entry of the map.
+pub const WANTED_STAND_INS: [(u32, u32, i32); 12] = [
+    (463, 7444, 397),
+    (460, 7445, 397),
+    (550, 7461, 393),
+    (464, 7463, 364),
+    (481, 7457, 438),
+    (462, 7458, 397),
+    (554, 7609, 397),
+    (552, 7610, 397),
+    (555, 7608, 397),
+    (459, 7474, 397),
+    (446, 7464, 393),
+    // quest 3, step 32: the monster 482 stands on 7402, the fields map the character crosses to reach step 5
+    (482, 7402, 397),
+];
+
+/// Milliseconds before a wanted monster of [`WANTED_STAND_INS`] comes back after its fight is won (stand-in).
+pub const WANTED_RESPAWN_MS: u64 = 600_000;
+
 /// One drop of a monster grade (`drops.txt`, from the drop table of the game dump): the item model, the action (-1
 /// always, -2 once per fight, 4 by a quest condition, the others need a job or a condition the server does not read
 /// yet), the prospection ceil (the drop needs a prospection at least this high), the chance in thousandths of a
@@ -416,7 +438,8 @@ impl Table {
         if let Ok(text) = read("grupos-fixos.txt") {
             table = table.with_fixed_groups(&text)?;
         }
-        Ok(table)
+        // The wanted monsters of the board of NPC 606 are in no group of the reference: stand-ins place them (spec 50 T244).
+        Ok(table.with_wanted_stand_ins())
     }
 
     /// Reads `monstros-agressao.txt`: `monster:distance`, the distance (in grid steps, |dx| + |dy|) at which a group with
@@ -471,6 +494,36 @@ impl Table {
             }
         }
         Ok(self)
+    }
+
+    /// Places the wanted monsters of the board of NPC 606 that no group of the table holds (spec 41 §26, spec 50 T244).
+    /// The reference has no spawn rule for them (no random or fixed group, no script), so each one stands alone on a map
+    /// of [`WANTED_STAND_INS`] as a fixed group of grade 1 that comes back [`WANTED_RESPAWN_MS`] after its fight is won.
+    /// A monster with no sheet of grade 1 or already in a group is left alone.
+    pub fn with_wanted_stand_ins(mut self) -> Table {
+        for (monster, map, cell) in WANTED_STAND_INS {
+            let held = self.maps.iter().any(|m| {
+                m.candidates.iter().any(|(c, _)| *c == monster)
+                    || m.fixed.iter().any(|g| g.members.iter().any(|(c, _)| *c == monster))
+            });
+            if held || !self.sheets.contains_key(&(monster, 1)) {
+                continue;
+            }
+            let group = FixedGroup { cell, members: vec![(monster, vec![1])], respawn_ms: Some(WANTED_RESPAWN_MS) };
+            match self.maps.iter_mut().find(|m| m.map == map) {
+                Some(found) => found.fixed.push(group),
+                None => self.maps.push(MapMonsters {
+                    map,
+                    groups: 0,
+                    min_size: -1,
+                    fixed_size: -1,
+                    max_size: -1,
+                    candidates: Vec::new(),
+                    fixed: vec![group],
+                }),
+            }
+        }
+        self
     }
 
     /// Reads `monstros-recompensas.txt`: `monster:grade:xp:kamas-min:kamas-max`, for the grades that have a sheet (a
@@ -911,6 +964,64 @@ mod tests {
         index.set_grid(5001, grid());
         index.set_grid(5002, grid());
         index
+    }
+
+    /// The wanted monster 463 and its sheet of grade 1 (the numbers of the pack), on a pack with `groups` map lines.
+    fn wanted_table(groups: &str) -> Table {
+        Table::parse("463:1:7001:100:a1120a:-1:501c1c:3\n", groups)
+            .unwrap()
+            .with_sheets("463:1:5:50:6:3:10:1,2,3,4,5,6,7:\n")
+            .unwrap()
+    }
+
+    #[test]
+    fn a_wanted_monster_in_no_group_stands_alone_on_its_map_and_comes_back() {
+        let map = WANTED_STAND_INS[0].1;
+        assert_eq!(WANTED_STAND_INS[0].0, 463);
+        let table = wanted_table("").with_wanted_stand_ins();
+        assert_eq!(table.maps.len(), 1);
+        let mut index = MapIndex::with(&[(map, "synthetic", "ab")]);
+        index.set_grid(map, grid());
+        let npcs = Npcs::default();
+        let monsters = Monsters::place(&table, &index, &npcs);
+        assert_eq!(monsters.count(map), 1);
+        let group = monsters.group(map, 0, 0, &index, &npcs).expect("the wanted group");
+        assert_eq!(group.members.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), vec![(463, 1)]);
+        assert_eq!(monsters.respawn_wait(map, group.id, 0), Some(WANTED_RESPAWN_MS / 1000));
+        // it stands on its own cell and comes back on it
+        assert_eq!(group.cell, WANTED_STAND_INS[0].2);
+        assert_eq!(monsters.respawn_cell(map, group.id, 1, &index, &npcs, &[]), None);
+    }
+
+    #[test]
+    fn the_monster_of_quest_3_step_32_stands_alone_on_its_fields_map() {
+        let (monster, map, cell) = WANTED_STAND_INS[11];
+        assert_eq!((monster, map), (482, 7402));
+        let table = Table::parse("482:1:7001:100:a1120a:-1:501c1c:3\n", "")
+            .unwrap()
+            .with_sheets("482:1:35:500:1:1:600:1,2,3,4,5,6,7:\n")
+            .unwrap()
+            .with_wanted_stand_ins();
+        assert_eq!(table.maps.len(), 1);
+        let mut index = MapIndex::with(&[(map, "synthetic", "ab")]);
+        index.set_grid(map, grid());
+        let npcs = Npcs::default();
+        let monsters = Monsters::place(&table, &index, &npcs);
+        let group = monsters.group(map, 0, 0, &index, &npcs).expect("the group of 482");
+        assert_eq!((group.members.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), group.cell), (vec![(482, 1)], cell));
+    }
+
+    #[test]
+    fn a_wanted_monster_already_in_a_group_or_with_no_sheet_gets_no_stand_in() {
+        // the monster is a candidate of another map: the pack places it, the stand-in does nothing
+        let held = wanted_table("5001:1:1:-1:8:463,1\n").with_wanted_stand_ins();
+        assert!(held.maps.iter().all(|m| m.map != WANTED_STAND_INS[0].1), "{:?}", held.maps);
+        // a fixed group of the pack holds it too
+        let fixed = wanted_table("").with_fixed_groups("5001:100:463,1:1000\n").unwrap().with_wanted_stand_ins();
+        assert!(fixed.maps.iter().all(|m| m.map != WANTED_STAND_INS[0].1));
+        // no sheet of grade 1: nothing to fight
+        let bare = Table::parse("463:1:7001:100:a1120a:-1:501c1c:3\n", "").unwrap().with_wanted_stand_ins();
+        assert!(bare.maps.is_empty());
     }
 
     #[test]

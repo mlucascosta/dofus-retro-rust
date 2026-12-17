@@ -14,6 +14,51 @@ use retro_protocol::map::Actor;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// NPCs the data pack gives no map, with the line of the table that places each (spec 41 §26 stand-in table). NPC 813
+/// speaks the question 3379 and is the one the last step of quest 152 asks to talk to: the stand-in puts it on the map of
+/// NPC 811, who starts that quest. NPC 488 is the one step 5 of quest 3 asks to talk to: the pack has no map for it, so the
+/// stand-in puts it on map 2060, a field of the walk the same step asks (the prison area), with the question of
+/// [`crate::dialogs::STAND_IN_DIALOGS`].
+const STAND_INS: [(u32, &str); 2] = [
+    (813, "7429:371:3:813:9007:100:0:ccfcff:61b4d:c3aa6:,,,,:-1"),
+    (488, "2060:198:1:488:9039:100:0:-1:-1:-1:,,,,:-1"),
+];
+
+/// Reads one line of the table into `by_map` (the line number is for the error message).
+fn read_line(by_map: &mut BTreeMap<u32, Vec<Actor>>, number: usize, line: &str) -> Result<(), String> {
+    let at = |msg: &str| format!("npcs line {}: {msg}", number + 1);
+    let fields: Vec<&str> = line.split(':').collect();
+    let [map, cell, direction, model, figure, size, sex, c1, c2, c3, accessories, clip] = fields[..] else {
+        return Err(at("expected 12 fields"));
+    };
+    let map: u32 = map.parse().map_err(|_| at("map is not a number"))?;
+    let cell: u16 = cell.parse().map_err(|_| at("cell is not a number"))?;
+    let direction: u8 = direction.parse().ok().filter(|d| *d < 8).ok_or_else(|| at("direction is 0 to 7"))?;
+    let model: u32 = model.parse().map_err(|_| at("model is not a number"))?;
+    let figure: u32 = figure.parse().map_err(|_| at("figure is not a number"))?;
+    let size: u32 = size.parse().ok().filter(|s| *s > 0).ok_or_else(|| at("size is not a number"))?;
+    let sex: u8 = sex.parse().ok().filter(|s| *s < 2).ok_or_else(|| at("sex is 0 or 1"))?;
+    let colors = [c1, c2, c3].map(|c| Color::from_hex(c).map(|_| c));
+    let [Some(c1), Some(c2), Some(c3)] = colors else {
+        return Err(at("color is not hexadecimal"));
+    };
+    let accessories_ok = accessories
+        .split(',')
+        .all(|a| a.is_empty() || u32::from_str_radix(a.split('~').next().unwrap_or(""), 16).is_ok());
+    if !accessories_ok {
+        return Err(at("accessory is not hexadecimal"));
+    }
+    let clip: i64 = clip.parse().map_err(|_| at("extraClip is not a number"))?;
+
+    let list = by_map.entry(map).or_default();
+    let id = -(list.len() as i64) - 1;
+    // NPC item, in the field order of the protocol: cell;direction;0;id;model;-4;figure^size;sex;colors;accessories;clip;0
+    let item =
+        format!("{cell};{direction};0;{id};{model};-4;{figure}^{size};{sex};{c1};{c2};{c3};{accessories};{clip};0");
+    list.push(Actor::read(&item));
+    Ok(())
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Npcs {
     by_map: BTreeMap<u32, Vec<Actor>>,
@@ -28,39 +73,21 @@ impl Npcs {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let at = |msg: &str| format!("npcs line {}: {msg}", number + 1);
-            let fields: Vec<&str> = line.split(':').collect();
-            let [map, cell, direction, model, figure, size, sex, c1, c2, c3, accessories, clip] = fields[..] else {
-                return Err(at("expected 12 fields"));
-            };
-            let map: u32 = map.parse().map_err(|_| at("map is not a number"))?;
-            let cell: u16 = cell.parse().map_err(|_| at("cell is not a number"))?;
-            let direction: u8 = direction.parse().ok().filter(|d| *d < 8).ok_or_else(|| at("direction is 0 to 7"))?;
-            let model: u32 = model.parse().map_err(|_| at("model is not a number"))?;
-            let figure: u32 = figure.parse().map_err(|_| at("figure is not a number"))?;
-            let size: u32 = size.parse().ok().filter(|s| *s > 0).ok_or_else(|| at("size is not a number"))?;
-            let sex: u8 = sex.parse().ok().filter(|s| *s < 2).ok_or_else(|| at("sex is 0 or 1"))?;
-            let colors = [c1, c2, c3].map(|c| Color::from_hex(c).map(|_| c));
-            let [Some(c1), Some(c2), Some(c3)] = colors else {
-                return Err(at("color is not hexadecimal"));
-            };
-            let accessories_ok = accessories
-                .split(',')
-                .all(|a| a.is_empty() || u32::from_str_radix(a.split('~').next().unwrap_or(""), 16).is_ok());
-            if !accessories_ok {
-                return Err(at("accessory is not hexadecimal"));
-            }
-            let clip: i64 = clip.parse().map_err(|_| at("extraClip is not a number"))?;
-
-            let list = by_map.entry(map).or_default();
-            let id = -(list.len() as i64) - 1;
-            // NPC item, in the field order of the protocol: cell;direction;0;id;model;-4;figure^size;sex;colors;accessories;clip;0
-            let item = format!(
-                "{cell};{direction};0;{id};{model};-4;{figure}^{size};{sex};{c1};{c2};{c3};{accessories};{clip};0"
-            );
-            list.push(Actor::read(&item));
+            read_line(&mut by_map, number, line)?;
         }
         Ok(Npcs { by_map })
+    }
+
+    /// Places the NPCs of [`STAND_INS`] whose model the table does not place anywhere (spec 41 §26).
+    pub fn with_stand_ins(mut self) -> Npcs {
+        for (model, line) in STAND_INS {
+            let placed = self.by_map.values().flatten().any(|npc| npc.name() == model.to_string().as_str());
+            if !placed {
+                // the lines of the constant are fixed and read (the unit test below reads them)
+                let _ = read_line(&mut self.by_map, 0, line);
+            }
+        }
+        self
     }
 
     /// Reads the table of `path`, if one is given (an empty table otherwise).
@@ -132,6 +159,19 @@ mod tests {
         assert_eq!(first.accessories(), vec![None; 5]);
         // the ids restart on each map
         assert_eq!(npcs.on(5002)[0].id(), Some(-1));
+    }
+
+    #[test]
+    fn stand_in_npcs_are_placed_only_when_the_table_has_no_such_model() {
+        let npcs = Npcs::parse("7429:369:3:811:9045:140:0:696969:341105:f2f6a1:1c18,1a9d,304,,1baa:-1\n").unwrap();
+        assert!(npcs.on(7429).iter().all(|n| n.name() != "813"));
+        let npcs = npcs.with_stand_ins();
+        let ids: Vec<(Option<i64>, &str)> = npcs.on(7429).iter().map(|n| (n.id(), n.name())).collect();
+        assert_eq!(ids, vec![(Some(-1), "811"), (Some(-2), "813")]);
+        assert_eq!(npcs.on(2060).iter().map(|n| (n.id(), n.name())).collect::<Vec<_>>(), vec![(Some(-1), "488")]);
+        // a table that already places the model keeps its own line
+        let own = Npcs::parse("5001:296:1:813:7101:100:1:-1:-1:-1:,,,,:-1\n").unwrap().with_stand_ins();
+        assert_eq!((own.len(), own.on(5001).len(), own.on(7429).len()), (2, 1, 0));
     }
 
     #[test]

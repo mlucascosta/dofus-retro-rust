@@ -59,6 +59,11 @@ pub struct Question {
     pub condition: String,
 }
 
+/// Dialogs the data pack gives no model: (NPC model, first question). The question has no answer and no condition, so the
+/// dialog only opens (spec 41 §26 stand-in table). NPC 488 is the one step 5 of quest 3 asks to talk to; the pack has
+/// neither a map nor a question for it, so the number of the question is a free one (the client shows no text for it).
+pub const STAND_IN_DIALOGS: [(u32, u32); 1] = [(488, 90488)];
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Dialogs {
     starts: BTreeMap<u32, u32>,
@@ -116,6 +121,22 @@ impl Dialogs {
             }
         }
         Ok(dialogs)
+    }
+
+    /// Gives the models of [`STAND_IN_DIALOGS`] that have no first question their question, with no answer (spec 41 §26).
+    pub fn with_stand_ins(mut self) -> Dialogs {
+        for (model, question) in STAND_IN_DIALOGS {
+            if let std::collections::btree_map::Entry::Vacant(start) = self.starts.entry(model) {
+                start.insert(question);
+                self.questions.entry(question).or_insert(Question {
+                    params: Vec::new(),
+                    answers: Vec::new(),
+                    if_false: None,
+                    condition: String::new(),
+                });
+            }
+        }
+        self
     }
 
     /// Reads the table of `path`, if one is given (an empty table otherwise).
@@ -243,6 +264,19 @@ mod tests {
         R9102:X\n\
         R9103:F\n\
         R9104:P9101\n";
+
+    #[test]
+    fn the_stand_in_dialog_opens_for_a_model_with_no_question_and_leaves_a_real_one() {
+        let d = Dialogs::parse(TABLE).unwrap().with_stand_ins();
+        let (model, question) = STAND_IN_DIALOGS[0];
+        assert_eq!(d.start(model), Some(question));
+        let row = d.question(question).expect("the stand-in question");
+        assert!(row.answers.is_empty() && row.condition.is_empty());
+        assert_eq!(d.shown(question, &Facts::default()), Some(question));
+        // a model that has its own first question keeps it
+        let own = Dialogs::parse(&format!("N{model}:9001\nQ9001::\n")).unwrap().with_stand_ins();
+        assert_eq!((own.start(model), own.questions()), (Some(9001), 1));
+    }
 
     #[test]
     fn starts_questions_and_actions_are_read() {

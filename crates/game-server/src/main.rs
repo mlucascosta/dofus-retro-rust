@@ -146,6 +146,7 @@ fn main() {
         }
     };
     let mut npcs = match Npcs::load(args.npcs.as_deref()) {
+        Ok(npcs) if args.npcs.is_some() => npcs.with_stand_ins(),
         Ok(npcs) => npcs,
         Err(message) => {
             eprintln!("game-server: {message}");
@@ -160,6 +161,7 @@ fn main() {
         }
     };
     let dialogs = match Dialogs::load(args.dialogs.as_deref()) {
+        Ok(dialogs) if args.dialogs.is_some() => dialogs.with_stand_ins(),
         Ok(dialogs) => dialogs,
         Err(message) => {
             eprintln!("game-server: {message}");
