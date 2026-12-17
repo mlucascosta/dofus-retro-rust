@@ -77,7 +77,8 @@ impl Fight {
     pub(super) fn dormant_buff(&mut self, caster: i64, holder: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
         let value = if e.id == 89 { e.min } else { 0 };
         let b = self.add_buff(holder, caster, e.id, value, e.turns, spell);
-        if e.id == 89 {
+        // 85 to 88 keep the line too (effect 143 reads a 87 of spell 1009). Only 89 is in the turn-start list.
+        if matches!(e.id, 85..=89) {
             let level = self.cast_level;
             if let Some(last) = self.fighter_mut(holder).and_then(|f| f.buffs.last_mut()) {
                 last.over_time = Some(e.clone());
@@ -85,6 +86,20 @@ impl Fight {
             }
         }
         vec![ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, Some(e)))]
+    }
+
+    /// A buff of value 0 with no `GA`, only the `GIE` (effects 81, 130 and 140 with a duration, and 143).
+    pub(super) fn quiet_buff(
+        &mut self,
+        caster: i64,
+        holder: i64,
+        effect: u32,
+        turns: i32,
+        spell: u32,
+        line: Option<&Effect>,
+    ) -> Vec<ServerMessage> {
+        let b = self.add_buff(holder, caster, effect, 0, turns, spell);
+        vec![ServerMessage::FightBuff(gie_packet(&b, holder, caster, spell, line))]
     }
 
     /// Puts a reacting buff of the effects 606 to 609 or 611 on `target`: it holds the first value of the line as the
@@ -115,11 +130,9 @@ impl Fight {
         vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
     }
 
-    /// The reacting buffs of `target` when it takes damage from `caster` with the spell `spell`, in the game's order:
-    /// first the effects 79 (the damage multiplied, or turned into a heal by a chance), then the effect 788 (a
-    /// characteristic gained, see [`Fight::gain_punishment`]), then the effects 606 to 609 and 611. Takes the `raw`
-    /// damage (before the life is taken) and returns it as changed, with the messages. The 606 roll is taken with the
-    /// damage: its characteristic is added after the damage is worked out, as the game's hook does.
+    /// The reacting buffs of `target` when it takes damage from `caster` with the spell `spell`, in the game's order.
+    /// Callers that do not know the grid or the element (percent life, a gift of life, punishment, damage to the caster)
+    /// come here: effect 9 does not push, and effect 107 uses neutral resistances.
     pub(super) fn on_hit_buffs(
         &mut self,
         caster: i64,
@@ -129,11 +142,36 @@ impl Fight {
         spell: u32,
         raw: i64,
     ) -> (i64, Vec<ServerMessage>) {
+        self.on_hit_from(None, Element::Neutral, caster, target, seed, n, spell, raw)
+    }
+
+    /// The same hook with the hit's grid and element. Order: 9 (a step back that can cancel the hit), 79, 107 (damage
+    /// sent back, after 79 has changed the hit), 788, then 606 to 609 and 611. Takes the `raw` damage (before the life
+    /// is taken) and returns it as changed, with the messages.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn on_hit_from(
+        &mut self,
+        grid: Option<&Grid>,
+        element: Element,
+        caster: i64,
+        target: i64,
+        seed: u64,
+        n: u32,
+        spell: u32,
+        raw: i64,
+    ) -> (i64, Vec<ServerMessage>) {
         let reacting: Vec<Buff> = self
-            .fighter_mut(target)
+            .fighters
+            .iter()
+            .find(|f| f.id == target)
             .map(|f| f.buffs.iter().filter(|b| b.on_hit.is_some()).cloned().collect())
             .unwrap_or_default();
         let mut raw = raw;
+        let mut out = Vec::new();
+        for (i, b) in reacting.iter().enumerate() {
+            let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 9) else { continue };
+            self.step_back(grid, caster, target, seed, n, spell, i, b.value, line, &mut raw, &mut out);
+        }
         for (i, b) in reacting.iter().enumerate() {
             let Some(line) = b.on_hit.as_ref().filter(|l| l.id == 79) else { continue };
             // the game's draw from 0 to 99: under the chance, the damage turns into a heal, capped at the life missing
@@ -145,7 +183,7 @@ impl Fight {
                 raw * line.min
             };
         }
-        let mut out = Vec::new();
+        out.extend(self.damage_returned(&reacting, element, caster, target, seed, n, spell, &mut raw));
         // the effect 788 does not trigger for these spells (the game's list)
         if !matches!(spell, 66 | 71 | 196 | 213 | 181 | 200) {
             for b in &reacting {
@@ -168,6 +206,276 @@ impl Fight {
             out.push(game(Some(n), FightAction::Buff { effect: stat as i32, caster, target, value: jet, turns: -1 }));
         }
         (raw, out)
+    }
+
+    /// Effect 9 on one buff: a close hit can push the holder away and cancel that hit. A poison spell and a hit on
+    /// oneself never push. Without a grid the push is not done (the damage stays). A push that cannot move leaves the
+    /// damage: the collision roll of 28 to 33 and the packet to cell 0 are not done.
+    #[allow(clippy::too_many_arguments)]
+    fn step_back(
+        &mut self,
+        grid: Option<&Grid>,
+        caster: i64,
+        target: i64,
+        seed: u64,
+        n: u32,
+        spell: u32,
+        index: usize,
+        chance: i64,
+        line: &Effect,
+        raw: &mut i64,
+        out: &mut Vec<ServerMessage>,
+    ) {
+        // 66, 164, 71, 196, 219, 181, 200: the poison list, which never steps back
+        if matches!(spell, 66 | 164 | 71 | 196 | 219 | 181 | 200) || caster == target {
+            return;
+        }
+        let jet = (roll(seed, 0x0009_0000 + index as u64) % 100) as i64 + 1;
+        if jet >= chance {
+            return;
+        }
+        let Some(grid) = grid else { return };
+        let steps = line.max;
+        if grid.distance(self.cell_of(target), self.cell_of(caster)) > 1 || steps == 0 {
+            return;
+        }
+        let before = self.cell_of(target);
+        let moved = self.displace_target(grid, caster, target, steps, false, n);
+        if self.cell_of(target) != before {
+            *raw = 0;
+            out.extend(moved);
+            out.extend(self.after_move(grid, target));
+        }
+    }
+
+    /// Effect 107: each buff sends part of the hit back to the attacker, capped at the hit still left. Spells 66, 71,
+    /// 196, 181 and 200, and a hit on oneself, send the packets with a total of 0. The holder loses a tenth of what was
+    /// sent back from its maximum life.
+    #[allow(clippy::too_many_arguments)]
+    fn damage_returned(
+        &mut self,
+        reacting: &[Buff],
+        element: Element,
+        mut caster: i64,
+        holder: i64,
+        seed: u64,
+        n: u32,
+        spell: u32,
+        raw: &mut i64,
+    ) -> Vec<ServerMessage> {
+        let buffs: Vec<(usize, Effect)> = reacting
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.on_hit.as_ref().filter(|l| l.id == 107).cloned().map(|l| (i, l)))
+            .collect();
+        if buffs.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut total = 0i64;
+        // the skip stops every remaining 107, and the packets below still go out
+        let skip = matches!(spell, 66 | 71 | 196 | 181 | 200) || holder == caster;
+        if !skip {
+            for (i, line) in buffs {
+                if self.buff_active(caster, 765) {
+                    let (redirected, swapped) = self.sacrifice_target(caster, n);
+                    out.extend(swapped);
+                    caster = redirected;
+                }
+                let wis = self.total_stats(holder).effect(crate::items::effect::WISDOM);
+                let factor = 1.0 + wis as f64 / 100.0;
+                let base = if line.max == -1 {
+                    line.min
+                } else {
+                    self.span_roll(seed, 0x0107_0000 + i as u64, line.min, line.max)
+                };
+                let mut back = (factor * base as f64) as i64;
+                back = back.min(*raw);
+                *raw -= back;
+                back = self.return_resisted(element, back, caster);
+                let life = self.fighters.iter().find(|f| f.id == caster).map(|f| f.life).unwrap_or(0);
+                back = back.min(life);
+                *raw = (*raw).max(0);
+                back -= self.flat_return_armour(caster);
+                if self
+                    .fighters
+                    .iter()
+                    .any(|f| f.id == caster && f.buffs.iter().any(|b| b.effect == 149 && b.spell == 197 && b.turns > 0))
+                {
+                    back = 0;
+                }
+                if let Some(cut) = self.active_value(caster, REDUCTION_BUFF) {
+                    back -= cut;
+                }
+                if back < 0 {
+                    back = 0;
+                }
+                if back > 0 {
+                    let life = self.fighters.iter().find(|f| f.id == caster).map(|f| f.life).unwrap_or(0);
+                    if back > life {
+                        back = life;
+                    }
+                    self.take_life(caster, back);
+                    self.cut_max_life(holder, back / 10);
+                    total += back;
+                }
+            }
+        }
+        if let Some(cut) = self.active_value(caster, REDUCTION_BUFF) {
+            out.push(game(Some(n), FightAction::Armour { caster, target: holder, amount: cut }));
+        }
+        // a total of 0 is written `,-0`, which the life action would write as `,+0`
+        out.push(ServerMessage::GameAction {
+            action: Some(n),
+            kind: 107,
+            fields: vec!["-1".into(), format!("{holder},{total}")],
+        });
+        out.push(ServerMessage::GameAction {
+            action: Some(n),
+            kind: 100,
+            fields: vec![caster.to_string(), format!("{caster},-{total}")],
+        });
+        out
+    }
+
+    /// A draw from `low` to `high`, both included.
+    fn span_roll(&self, seed: u64, index: u64, low: i64, high: i64) -> i64 {
+        if high <= low {
+            return low;
+        }
+        let span = (high - low + 1) as u64;
+        low + (roll(seed, index) % span) as i64
+    }
+
+    /// Resistances on damage sent back: percent and fixed of the element, the shared fixed (184 or 183), then the two
+    /// raw numbers against a character. A character's percent is capped at 50.
+    fn return_resisted(&self, element: Element, damage: i64, bearer: i64) -> i64 {
+        let (percent, fixed_elem, shared, pvp_percent, pvp_fixed) = match element {
+            Element::Neutral => (214, 241, 184, 254, 264),
+            Element::Earth => (210, 242, 184, 250, 260),
+            Element::Water => (211, 243, 183, 251, 261),
+            Element::Fire => (213, 240, 183, 253, 263),
+            Element::Air => (212, 244, 183, 252, 262),
+        };
+        let stats = self.total_stats(bearer);
+        let res_fixed = stats.effect(fixed_elem) + stats.effect(shared) + stats.get(pvp_fixed);
+        let mut res_percent = stats.effect(percent) + stats.get(pvp_percent);
+        if self.heroes.contains(&bearer) {
+            res_percent = res_percent.min(50);
+        }
+        let damage = damage - res_fixed;
+        (damage as f64 * (1.0 - res_percent as f64 / 100.0)) as i64
+    }
+
+    /// Flat armour on damage sent back (the stat id is not an element): elemental armours are skipped, and every other
+    /// 265 and every 105 use the bearer's intelligence only.
+    fn flat_return_armour(&self, bearer: i64) -> i64 {
+        let Some(f) = self.fighters.iter().find(|f| f.id == bearer) else { return 0 };
+        let intel = self.total_stats(bearer).effect(crate::items::effect::INTELLIGENCE);
+        let scaled = |value: i64| value * (100 + intel / 2) / 100;
+        let mut armour = 0;
+        for b in &f.buffs {
+            if b.effect == ARMOUR_BUFF && !matches!(b.spell, 1 | 452 | 6 | 453 | 14 | 454 | 18 | 451) {
+                armour += scaled(b.value);
+            }
+        }
+        for b in &f.buffs {
+            if b.effect == REDUCTION_BUFF {
+                armour += scaled(b.value);
+            }
+        }
+        armour
+    }
+
+    /// Whether `id` has a buff of `effect` with turns left (a buff of -1 does not count).
+    pub(super) fn buff_active(&self, id: i64, effect: u32) -> bool {
+        self.active_value(id, effect).is_some()
+    }
+
+    /// The value of the first buff of `effect` on `id` that still has turns, when there is one.
+    fn active_value(&self, id: i64, effect: u32) -> Option<i64> {
+        self.fighters
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.buffs.iter().find(|b| b.effect == effect && b.turns > 0).map(|b| b.value))
+    }
+
+    /// Takes `by` off the maximum life of `id` (effect 107's tenth). Life above the new maximum is cut to it.
+    fn cut_max_life(&mut self, id: i64, by: i64) {
+        if by <= 0 {
+            return;
+        }
+        if let Some(f) = self.fighter_mut(id) {
+            f.max_life -= by;
+            if f.life > f.max_life {
+                f.life = f.max_life;
+            }
+        }
+    }
+
+    /// Effect 131 at the end of the turn of `id`: damage is the line's second value times the AP spent this turn
+    /// divided by the step (the buff's value). AP spent is the AP at the opening of the turn minus the AP left. A step
+    /// of 0 or less, or a second value of -1, does nothing. Spell 200 raises the damage by the caster's intelligence
+    /// and percent damage, the division done first.
+    pub(super) fn poison_from_ap(&mut self, id: i64) -> Vec<ServerMessage> {
+        let held: Vec<Buff> = self
+            .fighters
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.buffs.iter().filter(|b| b.effect == 131).cloned().collect())
+            .unwrap_or_default();
+        let used = self.fighters.iter().find(|f| f.id == id).map(|f| (f.ap_opened - f.ap).max(0)).unwrap_or(0);
+        let mut out = Vec::new();
+        for b in held {
+            let Some(line) = b.on_hit.as_ref() else { continue };
+            let (pas, val) = (b.value, line.max);
+            if pas <= 0 || val == -1 {
+                continue;
+            }
+            let mut dgt = val * (used / pas);
+            if b.spell == 200 {
+                let stats = self.total_stats(b.caster);
+                let inte = stats.effect(crate::items::effect::INTELLIGENCE).max(0);
+                let percent = stats.effect(formulas::id::PERCENT_DAMAGE).max(0);
+                dgt *= (100 + inte + percent) / 100;
+            }
+            if let Some(cut) = self.active_value(id, 184) {
+                out.push(game(None, FightAction::Armour { caster: id, target: id, amount: cut }));
+                dgt -= cut;
+            }
+            if let Some(cut) = self.active_value(id, REDUCTION_BUFF) {
+                out.push(game(None, FightAction::Armour { caster: id, target: id, amount: cut }));
+                dgt -= cut;
+            }
+            if dgt <= 0 {
+                continue;
+            }
+            let life = self.fighters.iter().find(|f| f.id == id).map(|f| f.life).unwrap_or(0);
+            if dgt > life {
+                dgt = life;
+            }
+            self.take_life(id, dgt);
+            out.push(game(None, FightAction::Life { source: b.caster, target: id, delta: -dgt }));
+        }
+        out
+    }
+
+    /// Effect 140, or the morph 149 of spell 197, ends the turn before it is announced.
+    pub(super) fn skips_opening(&self, id: i64) -> bool {
+        self.buff_active(id, 140)
+            || self
+                .fighters
+                .iter()
+                .any(|f| f.id == id && f.buffs.iter().any(|b| b.effect == 149 && b.spell == 197 && b.turns > 0))
+    }
+
+    /// Closes a turn that was skipped: the poison of AP spent (none, the turn just opened), the end glyphs, the buff
+    /// clock and the end of the turn. No start packet was sent.
+    pub(super) fn close_skipped_turn(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
+        out.extend(self.poison_from_ap(id));
+        out.extend(self.glyphs_at_turn_end(grid, id));
+        out.extend(self.end_turn_buffs(id));
+        out.push(ServerMessage::TurnFinished(id));
     }
 
     /// The effect 788 for one characteristic: the gain (the damage divided, `gain`) cut to the cap `max` less what the
@@ -226,9 +534,15 @@ impl Fight {
             .map_or(0, |(_, total)| *total)
     }
 
-    /// Whether `id` counts as a character's side for the effect 788's divisor: a character, or a summon of one.
+    /// Whether `id` counts as a character's side for the effect 788's divisor: a character, or any summon.
     pub(super) fn is_character_side(&self, id: i64) -> bool {
-        self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.team == 0 || f.summoner.is_some())
+        self.fighters.iter().find(|f| f.id == id).is_some_and(|f| super::is_player(f) || f.summoner.is_some())
+    }
+
+    /// Whether `id` is a character for resistances, erosion and a buff of 0 turns: no monster sheet, no summoner and
+    /// not a clone. A summon and a clone stay non-characters. A monster on team 1 stays a monster.
+    pub(super) fn counts_as_character(&self, id: i64) -> bool {
+        self.fighters.iter().find(|f| f.id == id).is_some_and(super::is_player)
     }
 
     /// The roll of a reacting buff's dice: the maximum when `target` has the effect 782, the
@@ -369,6 +683,12 @@ impl Fight {
                 self.take_points(target, false, lost);
             }
         }
+        // Templates 232, 233 and 423: AP loss fires when points were lost and the buff does not last.
+        // MP loss fires when points were lost.
+        if lost > 0 && (mp || turns <= 0) {
+            let kind = if mp { 127 } else { 101 };
+            out.extend(self.check_monsters(caster, target, kind, spell, n));
+        }
         out
     }
 
@@ -434,10 +754,12 @@ impl Fight {
         if self.is_active(target) {
             self.take_points(target, mp, value);
         }
-        vec![game(
+        let mut out = vec![game(
             Some(n),
             FightAction::Points { kind: kind as i32, actor: target, target, delta: -value, turns: None },
-        )]
+        )];
+        out.extend(self.check_monsters(caster, target, kind, spell, n));
+        out
     }
 
     /// True when `id` is the fighter whose turn it is.
@@ -659,7 +981,8 @@ impl Fight {
     /// Puts a buff on `holder` and returns it, with the game's count of turns: a shield spell
     /// cast on someone else gets one more turn; a buff the caster puts on itself gets one more turn too (it is counted
     /// down at the end of the turn in which it was cast), but for the effects 84 and 950, the spell 446, and the spells
-    /// 114, 138 and 170; a monster's buff of 0 turns lasts the whole fight (-1).
+    /// 114, 138 and 170; a team-1 fighter that is not a character gets -1 for a buff of 0 turns (it lasts the fight).
+    /// A character on team 1 keeps 0.
     pub fn add_buff(&mut self, holder: i64, caster: i64, effect: u32, value: i64, turns: i32, spell: u32) -> Buff {
         let mut d = turns;
         if SHIELD_SPELLS.contains(&spell) && holder != caster {
@@ -671,7 +994,7 @@ impl Fight {
                 d -= 1;
             }
         }
-        let monster = self.fighters.iter().any(|f| f.id == holder && f.team == 1);
+        let monster = self.fighters.iter().any(|f| f.id == holder && f.team == 1 && !super::is_player(f));
         if monster && d == 0 {
             d = -1;
         }

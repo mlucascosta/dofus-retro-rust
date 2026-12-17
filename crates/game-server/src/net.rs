@@ -246,6 +246,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         banks: &shared.banks,
         quest_books: &shared.quest_books,
         clock_ms: shared.clock.millis(),
+        fight_challenges: true,
     };
     f(&mut world, &mut tickets)
 }

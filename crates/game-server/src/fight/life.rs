@@ -140,8 +140,10 @@ impl Fight {
             88 => Element::Fire,
             _ => Element::Neutral,
         };
-        let Some(to) = self.fighters.iter().find(|f| f.id == target) else { return Vec::new() };
-        let to_character = to.team == 0 && to.summoner.is_none();
+        if self.fighters.iter().all(|f| f.id != target) {
+            return Vec::new();
+        }
+        let to_character = self.counts_as_character(target);
         let ((rp, rf), (rp_character, rf_character)) = resistance_ids(element);
         let stats = self.total_stats(target);
         let (mut percent, mut fixed) = (stats.effect(rp), stats.effect(rf));
@@ -153,6 +155,7 @@ impl Fight {
         let life = self.fighters.iter().find(|f| f.id == caster).map_or(0, |f| f.life);
         let mut val = life / 100 * jet - fixed;
         val -= ((val as f32) / 100.0) as i64 * percent;
+        val = formulas::reduce_by_percent(val, stats.get(164));
         let (val, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, val.max(0));
         let taken = self.take_life(target, val);
         if e.id == 671 {

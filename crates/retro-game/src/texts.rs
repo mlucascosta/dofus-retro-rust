@@ -1338,3 +1338,27 @@ pub fn conquest_prism_fighting() -> &'static str {
 pub fn conquest_prism_placement() -> &'static str {
     "O prisma desta sub-área está em preparação de luta."
 }
+
+// ---------------------------------------------------------------- fight options and the fights of the map
+
+pub fn fight_option_block_joiners() -> &'static str {
+    "Bloquear a entrada de outros jogadores"
+}
+
+pub fn fight_option_party_only() -> &'static str {
+    "Permitir só os membros do grupo"
+}
+
+pub fn fight_option_ask_help() -> &'static str {
+    "Pedir ajuda"
+}
+
+pub fn fight_option_block_spectators() -> &'static str {
+    "Bloquear os espectadores"
+}
+
+/// A fight of the list of the map: its number, whether it began, and how many are in each team.
+pub fn fight_listing(id: i64, began: bool, first: u32, second: u32) -> String {
+    let state = if began { "em andamento" } else { "em preparação" };
+    format!("Luta {id} ({state}): {first} contra {second}")
+}

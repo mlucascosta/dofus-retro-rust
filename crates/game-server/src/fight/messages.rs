@@ -148,8 +148,10 @@ impl Fight {
         let mut messages =
             vec![self.positions(), ServerMessage::FightStarted, ServerMessage::TurnOrder(self.order.clone())];
         messages.push(self.states());
-        if let Some(first) = self.order.first() {
-            messages.push(ServerMessage::TurnStarted { id: *first, time_ms: TURN_MS });
+        messages.extend(self.begin_challenges());
+        if let Some(first) = self.order.first().copied() {
+            messages.extend(self.challenges_turn_start(first));
+            messages.push(ServerMessage::TurnStarted { id: first, time_ms: TURN_MS });
         }
         messages
     }

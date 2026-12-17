@@ -174,3 +174,39 @@ fn weapon_strike_actions() {
         assert_eq!(FightAction::read(kind, &fields), Some(a));
     }
 }
+
+#[test]
+fn fight_list_details_and_options() {
+    use retro_protocol::fight::{FightDetails, FightListing, TeamListing};
+    let t = |kind, alignment, size| TeamListing { kind, alignment, size };
+    let S::FightList(list) = round_trip("fL3;-1;0,0,2;1,0,3|4;1700000;0,1,1;0,2,1") else { panic!() };
+    assert_eq!(list[0], FightListing { id: 3, started: None, teams: [t(0, 0, 2), t(1, 0, 3)] });
+    assert_eq!(list[1].started, Some(1_700_000));
+    assert_eq!(round_trip("fL"), S::FightList(Vec::new()));
+    assert!(S::read("fL3;x").is_err());
+    let S::FightDetails(d) = round_trip("fD3|Ana~12;Bia~9;|42~5;") else { panic!() };
+    assert_eq!(d, FightDetails { id: 3, teams: [vec![("Ana".into(), 12), ("Bia".into(), 9)], vec![("42".into(), 5)]] });
+    assert_eq!(round_trip("Go+A77"), S::FightOption { on: true, option: 'A', owner: 77 });
+    assert_eq!(round_trip("Go-S77"), S::FightOption { on: false, option: 'S', owner: 77 });
+    assert!(S::read("Go+Z77").is_err());
+    assert_eq!(round_trip("GV"), S::FightLeft);
+}
+
+#[test]
+fn fight_option_requests() {
+    use retro_protocol::ClientMessage as C;
+    for (text, message) in [
+        ("fD12", C::FightDetails(12)),
+        ("fL", C::FightList),
+        ("fN", C::FightBlockJoiners),
+        ("fP", C::FightPartyOnly),
+        ("fH", C::FightAskHelp),
+        ("fS", C::FightBlockSpectators),
+        ("GQ", C::LeaveFight(None)),
+        ("GQ77", C::LeaveFight(Some(77))),
+    ] {
+        let read = C::read(text, retro_protocol::ClientPhase::Normal).unwrap();
+        assert_eq!(read, message);
+        assert_eq!(read.write(), text);
+    }
+}

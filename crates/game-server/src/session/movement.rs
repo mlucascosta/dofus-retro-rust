@@ -160,7 +160,7 @@ impl Session {
         }
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => Some(fight.walk(hero, grid, path)),
+            (Some(fight), Some(grid)) => Some(fight.walk_watched(hero, grid, path)),
             _ => None,
         };
         if let Some(messages) = messages {

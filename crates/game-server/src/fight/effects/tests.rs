@@ -564,3 +564,441 @@ fn move_autour_falls_back_to_a_foe_when_no_free_cell_is_round_the_target() {
     assert_ne!(fight.cell_of(MONSTER), start);
     assert!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().mp < 10);
 }
+
+fn known7() -> [Starting; 1] {
+    [Starting { spell: 7, level: 1, place: 1 }]
+}
+
+fn cast_line(line: &str, on_self: bool) -> (Fight, Vec<ServerMessage>, i32) {
+    let (g, mut fight) = started();
+    let cell = if on_self { fight.cell_of(1) } else { next_to(&g, fight.cell_of(1)) };
+    if !on_self {
+        set_cell(&mut fight, MONSTER, cell);
+    }
+    let table = SpellTable::parse(&format!("7:1:3:0:1:0:{line}\n")).unwrap();
+    // a cast on the caster's own cell uses range 0; the line above allows 0 to 1
+    let cell = if on_self { fight.cell_of(1) } else { cell };
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    (fight, out, cell)
+}
+
+#[test]
+fn effect_9_steps_back_and_cancels_the_hit() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("7:1:3:1:1:0:9,101,1,3,0,0d0+0|100,20,20\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    assert_ne!(fight.cell_of(MONSTER), cell, "the holder is pushed off the cell");
+    assert_eq!(life_of(&fight, MONSTER), 50, "the hit that pushed does no damage");
+    assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 5, .. })));
+}
+
+#[test]
+fn effect_81_heals_up_to_the_missing_life() {
+    let (g, mut fight) = started();
+    set_life(&mut fight, 1, 30);
+    let table = SpellTable::parse("7:1:3:0:0:0:81,10,10\n").unwrap();
+    let out = fight.cast(1, &g, 7, fight.cell_of(1), &table, &known7());
+    assert_eq!(life_of(&fight, 1), 40);
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 108, fields, .. } if fields.get(1).is_some_and(|f| f == "1,10")
+    )));
+}
+
+#[test]
+fn effect_107_sends_damage_back_to_the_attacker() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("7:1:3:1:1:0:107,5,-1,3,0,0d0+0|100,20,20\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    assert_eq!(life_of(&fight, MONSTER), 35, "the hit keeps what was not sent back");
+    assert_eq!(life_of(&fight, 1), 45, "the attacker takes the part sent back");
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 107, fields, .. }
+            if fields.len() == 2 && fields[0] == "-1" && fields[1] == format!("{MONSTER},5")
+    )));
+}
+
+#[test]
+fn effect_115_is_a_critical_bonus() {
+    let (fight, _, _) = cast_line("115,6,6", true);
+    let bonus = fight.total_stats(1).effect(crate::items::effect::CRITICAL);
+    assert_eq!(bonus, 6);
+    assert!(crate::formulas::critical_rate(10 - bonus, 0) < crate::formulas::critical_rate(10, 0));
+}
+
+#[test]
+fn effect_116_lowers_the_spell_range() {
+    let (fight, _, _) = cast_line("116,2,2", true);
+    let ranged = SpellTable::parse("8:1:3:1:5:0:100,1,1\n").unwrap().with_targets("8:1:-:-:0:0:0:0:0:1\n").unwrap();
+    let level = ranged.level(8, 1).unwrap();
+    assert_eq!(fight.spell_range(1, level), (1, 3));
+}
+
+#[test]
+fn effect_117_raises_the_spell_range() {
+    let (fight, _, _) = cast_line("117,2,2", true);
+    let ranged = SpellTable::parse("8:1:3:1:5:0:100,1,1\n").unwrap().with_targets("8:1:-:-:0:0:0:0:0:1\n").unwrap();
+    let level = ranged.level(8, 1).unwrap();
+    assert_eq!(fight.spell_range(1, level), (1, 7));
+}
+
+#[test]
+fn effect_122_is_kept_as_a_stat() {
+    let (fight, _, _) = cast_line("122,3,3", true);
+    assert_eq!(fight.total_stats(1).effect(122), 3);
+}
+
+#[test]
+fn effect_130_moves_kamas_to_the_caster() {
+    let g = grid();
+    let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap();
+    fight.join_hero(2, hero()).unwrap();
+    fight.set_ready(1, true);
+    fight.set_ready(2, true);
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, 2, cell);
+    fight.fighters.iter_mut().find(|f| f.id == 2).unwrap().kamas = 3;
+    let table = SpellTable::parse("7:1:3:1:1:0:130,10,10\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    let kamas = |id: i64| fight.fighters.iter().find(|f| f.id == id).unwrap().kamas;
+    assert_eq!(kamas(2), 0, "the target cannot go below 0");
+    assert_eq!(kamas(1), 10, "the caster gains the whole roll");
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 130, fields, .. } if fields.as_slice() == ["1", "10"]
+    )));
+}
+
+#[test]
+fn effect_131_damages_for_the_ap_spent() {
+    let (g, mut fight) = started();
+    let table = SpellTable::parse("7:1:3:0:0:0:131,3,5,2,0,0d0+0\n").unwrap();
+    fight.cast(1, &g, 7, fight.cell_of(1), &table, &known7());
+    assert_eq!(life_of(&fight, 1), 50, "nothing at the cast");
+    let out = fight.pass(1, &g, &table);
+    assert_eq!(life_of(&fight, 1), 45);
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 100, fields, .. } if fields.get(1).is_some_and(|f| f == "1,-5")
+    )));
+}
+
+#[test]
+fn effect_140_skips_the_turn_before_it_starts() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("7:1:3:1:1:0:140,0,0,2,0,0d0+0\n").unwrap();
+    fight.cast(1, &g, 7, cell, &table, &known7());
+    let out = fight.pass(1, &g, &table);
+    assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id == MONSTER)));
+    assert!(!out.iter().any(|m| matches!(m, ServerMessage::TurnStarted { id, .. } if *id == MONSTER)));
+}
+
+#[test]
+fn effect_141_kills_and_spares_monster_1088() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("7:1:3:1:1:0:141,0,0\n").unwrap();
+    fight.cast(1, &g, 7, cell, &table, &known7());
+    assert!(life_of(&fight, MONSTER) <= 0);
+
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().template = Some(1088);
+    let table = SpellTable::parse("7:1:3:1:1:0:141,0,0\n").unwrap();
+    fight.cast(1, &g, 7, cell, &table, &known7());
+    assert_eq!(life_of(&fight, MONSTER), 50);
+}
+
+#[test]
+fn effect_143_heals_like_a_spell_heal() {
+    let (g, mut fight) = started();
+    set_life(&mut fight, 1, 30);
+    let table = SpellTable::parse("7:1:3:0:0:0:143,10,10\n").unwrap();
+    let out = fight.cast(1, &g, 7, fight.cell_of(1), &table, &known7());
+    assert_eq!(life_of(&fight, 1), 40);
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 108, fields, .. } if fields.get(1).is_some_and(|f| f == "1,10")
+    )));
+}
+
+#[test]
+fn effect_144_puts_two_damage_malus_buffs() {
+    let (fight, _, _) = cast_line("144,4,4,2,0,0d0+0", false);
+    let values: Vec<i64> = fight
+        .fighters
+        .iter()
+        .find(|f| f.id == MONSTER)
+        .unwrap()
+        .buffs
+        .iter()
+        .filter(|b| b.effect == 145)
+        .map(|b| b.value)
+        .collect();
+    assert_eq!(values, vec![4, 4]);
+}
+
+#[test]
+fn effect_145_lowers_the_casters_damage() {
+    let (mut fight, _, _) = cast_line("145,5,5", true);
+    assert_eq!(fight.total_stats(1).effect(crate::formulas::id::DAMAGE), -5);
+    hit_of(&mut fight, 1, MONSTER, 100, 4);
+    assert_eq!(life_of(&fight, MONSTER), 50, "a roll of 4 is cancelled by 5 of malus");
+}
+
+#[test]
+fn effect_164_takes_a_percent_off_the_hit() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("21:1:3:1:1:0:164,50,50|100,20,20\n").unwrap();
+    let known = [Starting { spell: 21, level: 1, place: 1 }];
+    fight.cast(1, &g, 21, cell, &table, &known);
+    let turns = fight
+        .fighters
+        .iter()
+        .find(|f| f.id == MONSTER)
+        .unwrap()
+        .buffs
+        .iter()
+        .find(|b| b.effect == 164)
+        .map(|b| b.turns);
+    assert_eq!(turns, Some(-1), "a monster keeps the percent for the fight");
+    assert_eq!(life_of(&fight, MONSTER), 40, "20 loses half");
+}
+
+#[test]
+fn effect_165_stores_the_second_value_on_the_caster() {
+    let (g, mut fight) = started();
+    fight.hero_lines.get_mut(&1).unwrap().class = 1;
+    fight.weapons.insert(
+        1,
+        Weapon {
+            kind: 4,
+            ap: 4,
+            min_range: 1,
+            max_range: 1,
+            critical_rate: 0,
+            failure_rate: 0,
+            critical_bonus: 0,
+            effects: vec![Effect::new(100, 10, 10)],
+        },
+    );
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("390:1:0:1:1:0:165,4,10\n").unwrap();
+    let known = [Starting { spell: 390, level: 1, place: 1 }];
+    fight.cast(1, &g, 390, cell, &table, &known);
+    fight.strike(1, &g, cell, &SpellTable::default());
+    let buff = fight.fighters.iter().find(|f| f.id == 1).unwrap().buffs.iter().find(|b| b.effect == 165).unwrap();
+    assert_eq!((buff.value, buff.spell), (10, 390));
+    assert!(fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().buffs.iter().all(|b| b.effect != 165));
+    assert_eq!(life_of(&fight, MONSTER), 39, "10 raised by 10 percent of mastery");
+}
+
+#[test]
+fn effect_171_is_a_critical_malus() {
+    let (fight, _, _) = cast_line("171,4,4", true);
+    assert_eq!(fight.total_stats(1).effect(crate::items::effect::CRITICAL), -4);
+    assert!(crate::formulas::critical_rate(14, 0) > crate::formulas::critical_rate(10, 0));
+}
+
+#[test]
+fn effect_179_lowers_the_heal() {
+    let (g, mut fight) = started();
+    set_life(&mut fight, 1, 20);
+    let table = SpellTable::parse("7:1:3:0:0:0:179,10,10|81,20,20\n").unwrap();
+    fight.cast(1, &g, 7, fight.cell_of(1), &table, &known7());
+    assert_eq!(life_of(&fight, 1), 30, "a heal roll of 20 loses 10");
+}
+
+#[test]
+fn effect_183_lowers_magical_damage() {
+    let (mut fight, _, _) = cast_line("183,10,10", false);
+    assert_eq!(fight.total_stats(MONSTER).effect(crate::formulas::id::MAGICAL_REDUCTION), 10);
+    hit_of(&mut fight, 1, MONSTER, 99, 30);
+    assert_eq!(life_of(&fight, MONSTER), 30);
+}
+
+#[test]
+fn effect_184_lowers_physical_damage() {
+    let (mut fight, _, _) = cast_line("184,10,10", false);
+    assert_eq!(fight.total_stats(MONSTER).effect(crate::formulas::id::PHYSICAL_REDUCTION), 10);
+    hit_of(&mut fight, 1, MONSTER, 100, 30);
+    assert_eq!(life_of(&fight, MONSTER), 30);
+}
+
+#[test]
+fn effect_185_puts_a_rooted_copy_on_the_cast_cell() {
+    let (g, fight) = started();
+    let mut sheets = std::collections::BTreeMap::new();
+    sheets.insert((282u32, 1u8), members()[0].2.clone());
+    let mut fight = fight.with_summon_sheets(sheets);
+    let order = fight.order.clone();
+    let free = cells()
+        .into_iter()
+        .find(|&c| fight.fighters.iter().all(|f| f.cell != c) && (1..=8).contains(&g.distance(fight.cell_of(1), c)));
+    let free = free.expect("a free cell in range");
+    let table = SpellTable::parse("7:1:3:0:8:0:185,282,1\n").unwrap();
+    let out = fight.cast(1, &g, 7, free, &table, &known7());
+    let (cell, state, summoner, is_clone, id) = {
+        let copy = fight.fighters.iter().find(|f| f.template == Some(282)).expect("the copy");
+        (copy.cell, copy.states.get(&6).copied(), copy.summoner, copy.clone, copy.id)
+    };
+    assert_eq!(cell, free);
+    assert_eq!(state, Some(9999));
+    assert_eq!(summoner, Some(1));
+    assert!(!is_clone);
+    assert!(!fight.order.contains(&id));
+    assert_eq!(fight.order, order);
+    assert!(out.iter().any(|m| m.write().starts_with("GA;185;1;+")), "{out:?}");
+    assert!(!out.iter().any(|m| m.write().starts_with("GA;999")));
+    let other = cells().into_iter().find(|&c| {
+        c != free && fight.fighters.iter().all(|f| f.cell != c) && (0..=8).contains(&g.distance(fight.cell_of(1), c))
+    });
+    let other = other.expect("another free cell in range");
+    let summon = SpellTable::parse("8:1:3:0:8:0:181,282,1\n").unwrap();
+    let known = [Starting { spell: 7, level: 1, place: 1 }, Starting { spell: 8, level: 1, place: 2 }];
+    fight.cast(1, &g, 8, other, &summon, &known);
+    assert!(
+        fight.fighters.iter().any(|f| f.template == Some(282) && f.id != id && fight.order.contains(&f.id)),
+        "the rooted copy does not use the summon limit"
+    );
+    assert!(!fight.order.contains(&id));
+}
+
+#[test]
+fn effect_186_lowers_the_damage_factor() {
+    let (mut fight, _, _) = cast_line("186,50,50", false);
+    hit_of(&mut fight, 1, MONSTER, 100, 40);
+    assert_eq!(life_of(&fight, MONSTER), 30, "a factor of 50 leaves half of 40");
+}
+
+#[test]
+fn effect_220_returns_damage_to_the_caster() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    let table = SpellTable::parse("7:1:3:1:1:0:220,8,8,1,0,0d0+0|100,20,20\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    assert_eq!(life_of(&fight, MONSTER), 38, "20 loses the stored 8");
+    assert_eq!(life_of(&fight, 1), 42);
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 107, fields, .. }
+            if fields.len() == 2 && fields[0] == "-1" && fields[1] == format!("{MONSTER},8")
+    )));
+}
+
+#[test]
+fn effect_232_adds_a_damage_buff_when_one_is_already_active() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().template = Some(232);
+    fight.add_buff(MONSTER, 1, 112, 1, -1, 9);
+    let table = SpellTable::parse("7:1:3:1:1:0:100,5,5\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    let extra: Vec<i32> = fight
+        .fighters
+        .iter()
+        .find(|f| f.id == MONSTER)
+        .unwrap()
+        .buffs
+        .iter()
+        .filter(|b| b.effect == 112 && b.value == 5)
+        .map(|b| b.turns)
+        .collect();
+    assert_eq!(extra, vec![-1]);
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 112, fields, .. }
+            if fields.len() == 2 && fields[0] == "1" && fields[1] == format!("{MONSTER},5,-1")
+    )));
+}
+
+#[test]
+fn effect_233_takes_life_from_the_caster_on_a_neutral_hit() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().template = Some(233);
+    let known = [Starting { spell: 21, level: 1, place: 1 }];
+    let loss = SpellTable::parse("21:1:3:1:1:0:168,0,0\n").unwrap();
+    fight.cast(1, &g, 21, cell, &loss, &known);
+    let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+    let points = monster.buffs.iter().find(|b| b.effect == 128).map(|b| (b.value, b.turns, b.caster));
+    assert_eq!(points, Some((1, 2, 1)));
+    assert_eq!(monster.mp, 4, "the point is given now");
+    set_life(&mut fight, 1, 30);
+    let table = SpellTable::parse("21:1:3:1:1:0:100,5,5\n").unwrap();
+    let out = fight.cast(1, &g, 21, cell, &table, &known);
+    assert_eq!(life_of(&fight, 1), 10, "20 missing life comes off the caster");
+    assert!(out.iter().any(|m| matches!(
+        m,
+        ServerMessage::GameAction { kind: 108, fields, .. }
+            if fields.len() == 2 && fields[0] == "1" && fields[1] == format!("{MONSTER},20")
+    )));
+}
+
+#[test]
+fn effect_320_trades_range_once_for_the_zone() {
+    let (fight, _, _) = cast_line("320,1,-1,1,0,0d0+1", false);
+    let monster = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+    assert_eq!(monster.buffs.iter().find(|b| b.effect == 116).map(|b| b.value), Some(1));
+    assert_eq!(fight.total_stats(1).effect(117), 1);
+    let ranged = SpellTable::parse("8:1:3:1:5:0:100,1,1\n").unwrap().with_targets("8:1:-:-:0:0:0:0:0:1\n").unwrap();
+    let level = ranged.level(8, 1).unwrap();
+    assert_eq!(fight.spell_range(1, level), (1, 6));
+    assert_eq!(fight.spell_range(MONSTER, level), (1, 4));
+}
+
+#[test]
+fn effect_423_sets_one_element_state_and_clears_the_others() {
+    let (g, mut fight) = started();
+    let cell = next_to(&g, fight.cell_of(1));
+    set_cell(&mut fight, MONSTER, cell);
+    {
+        let monster = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        monster.template = Some(423);
+        monster.states.insert(38, 1);
+        monster.states.insert(36, 1);
+        monster.states.insert(35, 1);
+    }
+    let table = SpellTable::parse("7:1:3:1:1:0:99,5,5\n").unwrap();
+    let out = fight.cast(1, &g, 7, cell, &table, &known7());
+    let states = &fight.fighters.iter().find(|f| f.id == MONSTER).unwrap().states;
+    assert_eq!(states.get(&37), Some(&1));
+    assert!(states.get(&38).is_none() && states.get(&36).is_none() && states.get(&35).is_none());
+    assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 950, .. })));
+}
+
+#[test]
+fn a_team_one_character_is_not_treated_as_a_monster() {
+    let g = grid();
+    let mut fight =
+        Fight::between_players(crate::pvp::PvpKind::Challenge, &g, (1, 200, hero()), (2, 202, hero()), &cells(), None)
+            .unwrap();
+    let stored = fight.add_buff(2, 1, 118, 5, 0, 9);
+    assert_eq!(stored.turns, 0, "a character on team 1 keeps a buff of 0 turns");
+    assert!(fight.is_character_side(2));
+    fight.fighters.iter_mut().find(|f| f.id == 2).unwrap().stats.add(214, 80);
+    let (damage, _) = fight.damage_before_hit(1, 2, 100, 100);
+    assert_eq!(damage, 50, "a character's percent resistance stops at 50");
+    let before = fight.fighters.iter().find(|f| f.id == 2).unwrap().max_life;
+    fight.take_life(2, 10);
+    let after = fight.fighters.iter().find(|f| f.id == 2).unwrap().max_life;
+    assert_eq!(after, before - 1);
+    let (_, mut monsters) = started();
+    let stored = monsters.add_buff(MONSTER, 1, 122, 5, 0, 9);
+    assert_eq!(stored.turns, -1, "a monster on team 1 keeps a buff of 0 turns for the fight");
+}

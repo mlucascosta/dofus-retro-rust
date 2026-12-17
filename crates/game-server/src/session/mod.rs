@@ -20,6 +20,7 @@ mod console;
 mod dialog;
 mod document;
 mod dungeon;
+mod fight_options;
 mod forge;
 mod friends;
 mod guild;
@@ -168,6 +169,8 @@ pub struct World<'a> {
     pub recipes: &'a Recipes,
     /// Milliseconds of the server clock: the gathering counts them (tests give their own).
     pub clock_ms: u64,
+    /// The fights against monsters draw a challenge (spec 41 §31); the realm turns it on, most tests leave it off.
+    pub fight_challenges: bool,
 }
 
 /// Direction the character looks at when it enters (south-east, the client's default).
@@ -357,7 +360,8 @@ impl Session {
         let Some(account) = self.account.clone() else {
             return Reply::default();
         };
-        if self.fight.is_some_and(|id| world.fights.get(id).is_none()) {
+        let me_id = self.selected.map_or(-1, |c| c.0);
+        if self.fight.is_some_and(|id| world.fights.get(id).is_none_or(|f| !f.heroes.contains(&me_id))) {
             // the fight ended on another connection of its group: this character is back on its map, where it stood
             self.fight = None;
             self.pending = None;
@@ -459,6 +463,13 @@ impl Session {
             ClientMessage::PassTurn => self.pass_turn(world),
             ClientMessage::Release => self.release(world),
             ClientMessage::JoinFight(target) => self.join_fight(target, world),
+            ClientMessage::FightList => self.fight_list(world),
+            ClientMessage::FightDetails(id) => self.fight_details(id, world),
+            ClientMessage::FightBlockJoiners => self.fight_option(fight::FightOption::BlockJoiners, world),
+            ClientMessage::FightPartyOnly => self.fight_option(fight::FightOption::PartyOnly, world),
+            ClientMessage::FightAskHelp => self.fight_option(fight::FightOption::AskHelp, world),
+            ClientMessage::FightBlockSpectators => self.fight_option(fight::FightOption::BlockSpectators, world),
+            ClientMessage::LeaveFight(target) => self.leave_placement(target, world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),

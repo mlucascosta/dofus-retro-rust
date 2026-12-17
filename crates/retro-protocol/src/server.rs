@@ -4,7 +4,7 @@
 //! What is unknown becomes [`ServerMessage::Unknown`], with the whole text.
 
 use crate::error::ProtocolError;
-use crate::fight::{self, FightJoin, FightPlaces, FighterTurnState};
+use crate::fight::{self, FightDetails, FightJoin, FightListing, FightPlaces, FighterTurnState};
 use crate::ids::*;
 use crate::inventory::{
     CarriedItem, CraftResult, FriendEntry, GuildMember, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus,
@@ -174,6 +174,19 @@ pub enum ServerMessage {
     GroundObject(GroundObject),
     /// `fC<n>`: how many fights there are on the map.
     FightsOnMap(u32),
+    /// `GV`: the character leaves its fight before it began (it left, was expelled, or the chief cancelled the fight).
+    FightLeft,
+    /// `fL<fight>|<fight>...`: the fights of the map (answer of `fL`).
+    FightList(Vec<FightListing>),
+    /// `fD<id>|<team>|<team>`: who is in a fight of the list (answer of `fD`).
+    FightDetails(FightDetails),
+    /// `Go<+|-><option><owner>`: the chief of a fight (`owner`) turned an option on or off; the whole map hears it.
+    /// `option` is `A` (block joiners), `P` (party only), `H` (asks for help) or `S` (block spectators).
+    FightOption {
+        on: bool,
+        option: char,
+        owner: i64,
+    },
 
     // ----- fight (C19, `15-luta.md`) -----
     /// `GJK...`: the character joined a fight (placement phase).
@@ -1084,6 +1097,22 @@ impl ServerMessage {
             M::GroundObject(GroundObject { placed, cell, rest: c.map(str::to_owned).collect() })
         } else if let Some(r) = t.strip_prefix("fC") {
             M::FightsOnMap(num(t, r, "fights")?)
+        } else if t == "GV" {
+            M::FightLeft
+        } else if let Some(r) = t.strip_prefix("fL") {
+            let v: Option<Vec<FightListing>> = r.split('|').filter(|e| !e.is_empty()).map(FightListing::read).collect();
+            M::FightList(v.ok_or_else(|| ProtocolError::malformed(t, "fight list entry is not id;start;team;team"))?)
+        } else if let Some(r) = t.strip_prefix("fD") {
+            M::FightDetails(
+                FightDetails::read(r)
+                    .ok_or_else(|| ProtocolError::malformed(t, "fight details are not id|team|team"))?,
+            )
+        } else if let Some(r) = t.strip_prefix("Go").filter(|r| r.starts_with(['+', '-'])) {
+            let mut c = r.chars();
+            let on = c.next() == Some('+');
+            let option = c.next().filter(|o| matches!(o, 'A' | 'P' | 'H' | 'S'));
+            let option = option.ok_or_else(|| ProtocolError::malformed(t, "unknown fight option"))?;
+            M::FightOption { on, option, owner: num(t, c.as_str(), "owner")? }
         } else if let Some(r) = t.strip_prefix("As") {
             M::Stats(Stats::read(r))
         } else if let Some(r) = t.strip_prefix("Ow") {
@@ -1392,6 +1421,10 @@ impl ServerMessage {
                 s
             }
             M::FightsOnMap(n) => format!("fC{n}"),
+            M::FightLeft => "GV".to_owned(),
+            M::FightList(list) => format!("fL{}", list.iter().map(FightListing::write).collect::<Vec<_>>().join("|")),
+            M::FightDetails(d) => format!("fD{}", d.write()),
+            M::FightOption { on, option, owner } => format!("Go{}{option}{owner}", if *on { '+' } else { '-' }),
             M::FightJoined(j) => fight::write_join(j),
             M::FightPlaces(p) => fight::write_places(p),
             M::FightCells(v) => fight::write_cell_changes(v),

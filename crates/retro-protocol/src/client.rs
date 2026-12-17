@@ -118,6 +118,20 @@ pub enum ClientMessage {
     CancelDuel(i64),
     /// `GA906<id>`: attacks the character with this id (alignment fight).
     Aggress(i64),
+    /// `fD<id>`: asks who is in a fight of the map.
+    FightDetails(i64),
+    /// `fL`: asks for the fights of the map.
+    FightList,
+    /// `fN`: the chief of a fight blocks or lets in the joiners.
+    FightBlockJoiners,
+    /// `fP`: the chief of a fight lets in only the members of its party, or everyone.
+    FightPartyOnly,
+    /// `fH`: the chief of a fight asks for help, or stops asking.
+    FightAskHelp,
+    /// `fS`: the chief of a fight blocks or lets in the spectators.
+    FightBlockSpectators,
+    /// `GQ[<id>]`: leaves the fight (placement), or expels the teammate with this id.
+    LeaveFight(Option<i64>),
     /// `DC<actor>`: starts talking to the NPC with this actor number on the map.
     DialogStart(i64),
     /// `DR<question>|<answer>`: picks an answer of the question on screen.
@@ -630,6 +644,20 @@ impl ClientMessage {
             M::CancelDuel(num(t, r, "character")?)
         } else if let Some(r) = t.strip_prefix("GA906") {
             M::Aggress(num(t, r, "character")?)
+        } else if let Some(r) = t.strip_prefix("fD") {
+            M::FightDetails(num(t, r, "fight")?)
+        } else if t == "fL" {
+            M::FightList
+        } else if t == "fN" {
+            M::FightBlockJoiners
+        } else if t == "fP" {
+            M::FightPartyOnly
+        } else if t == "fH" {
+            M::FightAskHelp
+        } else if t == "fS" {
+            M::FightBlockSpectators
+        } else if let Some(r) = t.strip_prefix("GQ") {
+            M::LeaveFight(if r.is_empty() { None } else { Some(num(t, r, "teammate")?) })
         } else if t == "ping" {
             M::Ping
         } else {
@@ -759,6 +787,14 @@ impl ClientMessage {
             M::AcceptDuel(id) => format!("GA901{id}"),
             M::CancelDuel(id) => format!("GA902{id}"),
             M::Aggress(id) => format!("GA906{id}"),
+            M::FightDetails(id) => format!("fD{id}"),
+            M::FightList => "fL".to_owned(),
+            M::FightBlockJoiners => "fN".to_owned(),
+            M::FightPartyOnly => "fP".to_owned(),
+            M::FightAskHelp => "fH".to_owned(),
+            M::FightBlockSpectators => "fS".to_owned(),
+            M::LeaveFight(None) => "GQ".to_owned(),
+            M::LeaveFight(Some(id)) => format!("GQ{id}"),
             M::Ping => "ping".to_owned(),
             M::Unknown(t) => t.clone(),
         }

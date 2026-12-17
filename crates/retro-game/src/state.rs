@@ -101,6 +101,8 @@ pub struct GameState {
     pub wings_cost: Option<u32>,
     /// What the server said about the conquest (`Cb`, `CB`, `CW`, `CIJ`).
     pub conquest: ConquestState,
+    /// The fights of the map and the options their chiefs set (`fL`, `fD`, `Go`).
+    pub fights: crate::fight_options::FightsState,
     pub infos: Vec<String>,
     /// How many of the notices already went to the chat box.
     pub infos_shown: usize,
@@ -202,6 +204,7 @@ impl GameState {
             side: 0,
             wings_cost: None,
             conquest: ConquestState::default(),
+            fights: Default::default(),
             infos: Vec::new(),
             infos_shown: 0,
             stats: None,
@@ -681,6 +684,14 @@ impl GameState {
             S::ConquestBonus { world, rank } => self.conquest.bonus = Some((*world, *rank)),
             S::ConquestWorld(text) => self.conquest.record_world(text),
             S::PrismState(text) => self.conquest.prism = Some(text.clone()),
+            S::FightList(list) => self.fights.list = list.clone(),
+            S::FightDetails(details) => self.fights.details = Some(details.clone()),
+            S::FightOption { on, option, owner } => self.fights.set(*owner, *option, *on),
+            S::FightLeft => {
+                // out of the fight before it began: the server waits for the game to be created again
+                self.fight = None;
+                out.push(Output::Send(C::CreateGame(1)));
+            }
             S::Spells(f) => {
                 self.spells = f.clone();
                 self.spell_levels.clear();
@@ -1035,6 +1046,21 @@ impl GameState {
     /// Asks the server what the conquest window shows on `tab` (`Cb`, `CB`, `CW`, `CIJ`).
     pub fn ask_conquest(&mut self, tab: crate::conquest::Tab) -> Vec<Output> {
         crate::conquest::ConquestWindow::questions(tab).into_iter().map(Output::Send).collect()
+    }
+
+    /// Asks the server for the fights of the map (`fL`).
+    pub fn ask_fights(&mut self) -> Vec<Output> {
+        crate::fight_options::questions().into_iter().map(Output::Send).collect()
+    }
+
+    /// The chief turns an option of its fight on or off (`fN`, `fP`, `fH`, `fS`); the answer is `Go`.
+    pub fn toggle_fight_option(&mut self, option: crate::fight_options::Option4) -> Vec<Output> {
+        vec![Output::Send(option.click())]
+    }
+
+    /// Leaves the fight in its placement, or (the chief) expels the teammate (`GQ`).
+    pub fn leave_fight(&mut self, teammate: Option<i64>) -> Vec<Output> {
+        vec![Output::Send(C::LeaveFight(teammate))]
     }
 
     /// Joins the fight of the prism of the subarea (`CFJ`).

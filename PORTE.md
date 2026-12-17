@@ -169,7 +169,7 @@ antes de a fase G fechar: o cliente joga quase todo o tutorial de Incarnam contr
 sustenta entrada, mapas, NPCs, luta (inclusive em grupo), loja, troca e grupo. O servidor real segue como referência; o
 que o servidor em Rust usa de número próprio está marcado "nosso" nas linhas abaixo e na spec 41.
 
-**Estado em 17/12/2026** (medição pela referência; ver "Medição do porte" logo abaixo): servidor **64%**, cliente **51%**, total **57%**. Servidor: 26 linhas, feito 2 (S5c, S20), parcial 25, a fazer 0. Cliente: 22 de 36 linhas feitas, 14 parciais, 61 de 295 telas em uso. Desde 27/11 entraram mais de 150 voltas (itens e missões de Astrub e de Incarnam, masmorras 775, 777, 780 e a lista 8541 a 8549 jogadas por socket, 25 modelos de IA, armadilhas, glifos, forja, banco, coletores, casas, guildas, comandos, zaaps, amigos, troca). A coluna Estado das tabelas detalhadas mais abaixo vale até 27/11; **a tabela de medição prevalece**.
+**Estado em 17/12/2026** (medição pela referência; ver "Medição do porte" logo abaixo): servidor **66%**, cliente **54%**, total **60%**. Servidor: 26 linhas, feito 2 (S5c, S20), parcial 25, a fazer 0. Cliente: 22 de 36 linhas feitas, 14 parciais, 80 de 295 telas em uso. Desde 27/11 entraram mais de 150 voltas (itens e missões de Astrub e de Incarnam, masmorras 775, 777, 780 e a lista 8541 a 8549 jogadas por socket, 25 modelos de IA, armadilhas, glifos, forja, banco, coletores, casas, guildas, comandos, zaaps, amigos, troca). A coluna Estado das tabelas detalhadas mais abaixo vale até 27/11; **a tabela de medição prevalece**.
 
 ### Medição do porte (17/12/2026)
 
@@ -179,8 +179,8 @@ Método de contagem (uma linha cada):
 
 - **Servidor, por sistema:** feito ÷ total de uma unidade contável tirada da referência (pacotes tratados, efeitos, modelos de IA, tabelas, mapas e saídas, missões, masmorras, comandos); onde não há unidade natural, feito ÷ (feito + lacunas listadas na própria linha).
 - **Servidor, geral:** média simples das 26 linhas (S1, S2, S3, S4, S5, S5b, S5c, S5d, S6, S7, S8, S9, S10, S11, S12, S12b, S13, S14, S14b, S15, S16, S17, S18, S19, S20, S21); S8a a S8d entram em S8.
-- **Cliente:** média de dois números: (a) linhas C da tabela do cliente, feito = 1, parcial = ½, em 36 linhas (22 feitas, 14 parciais = 80,6%); (b) moldes de tela em uso no código ÷ 295 moldes do pacote (61 = 20,7%). Média 50,6%.
-- **Total:** média simples de servidor e cliente (58%).
+- **Cliente:** média de dois números: (a) linhas C da tabela do cliente, feito = 1, parcial = ½, em 36 linhas (22 feitas, 14 parciais = 80,6%); (b) moldes de tela em uso no código ÷ 295 moldes do pacote (80 = 27,1%). Média 53,9%.
+- **Total:** média simples de servidor e cliente (60%).
 - **Unidades da referência (contadas em 17/12):** 152 tratadores de pacote do jogo (pares de duas letras, a ação `GA` aberta nos 16 tipos), 10 do login, 141 números de efeito no despacho de efeitos, 25 modelos de IA, 48 tabelas do banco (40 de dados), 362 missões, 26 masmorras, 135 comandos de administrador e cerca de 23 de jogador, 295 moldes de tela, 9.346 mapas e 23.629 saídas.
 
 | # | Sistema | Estado | Unidade | Feito / total | % | O que falta (concreto) |
@@ -188,14 +188,14 @@ Método de contagem (uma linha cada):
 | S1 | Login | parcial | tratadores de pacote do login | 6 / 10 | 60 | apelido novo, lista de servidores de amigos, pacote de administração, fila real, banimento, pergunta secreta |
 | S2 | Rede do jogo e sessões | parcial | pacotes `A` e `H` | 8 / 16 | 50 | `Ag`, `AG` (presentes), `Ai` (identidade), `AR` (reviver), `AP` (gerador de nome), `AE` (mimibiote), `HS` (trocar de personagem), resposta secreta |
 | S3 | Mundo: mapas, células, saídas | feito | mapas decifrados + saídas | 32.824 / 32.975 | 99 | 101 mapas sem chave; 50 saídas sem destino no pacote |
-| S4 | Movimento e ações do jogo | parcial | pacotes `G` (com `GA` aberto em 16 tipos) | 19 / 27 | 70 | `GA` 512, 618, 619 (casamento), 912 (prisma); `Gd`, `Gf`, `GF`, `GQ`; ações de célula (portas, alavancas, células com roteiro) |
+| S4 | Movimento e ações do jogo | parcial | pacotes `G` (com `GA` aberto em 16 tipos) | 22 / 27 | 81 | `GA` 512, 618, 619 (casamento), 912 (prisma); `GF` (`GQ` feito em 18/12; `Gd` e `Gf` feitos com os desafios de luta, spec 41 §31); ações de célula (portas, alavancas, células com roteiro) |
 | S5 | Personagens, classes, XP | parcial | capacidades da linha | 3 / 5 | 60 | valores de base por classe, estado de morto e fantasma, ponto de salvamento |
 | S5b | Chat | feito | pacotes `B` e `c` | 8 / 8 | 100 | persistir os canais na ficha; plano de assinatura, prisão e mapa sem canal (sem dado); texto repetido (o jogo não barra); área do canal de Incarnam por tabela (hoje faixa de mapas) |
 | S5c | NPCs no mapa | feito | linha única | 1 / 1 | 100 | NPC que anda (S14) |
 | S5d | Energia | parcial | regras + pendências da spec 41 §15 | 9 / 16 | 56 | morto e fantasma, ponto de salvamento, mascote e familiar, recuperação na taverna e por efeito, perda no fim da luta e não na saída |
 | S6 | Fórmulas | parcial | famílias de fórmula (dano, resistência, esquiva, cura, XP, drop) + golpe com arma | 6 / 7 | 86 | multiplicador e reenvio do golpe com arma; prova contra o servidor real (0 de 6) |
-| S7 | Feitiços e efeitos | parcial | números de efeito do despacho | 105 / 141 | 74 | 36 sem código: 9, 81, 107, 115 a 117, 122, 130, 131, 140, 141, 143 a 145, 164, 165, 171, 179, 183 a 186, 220, 232, 233, 320, 423, 666, 776, 780, 783, 784, 786, 787, 1002, 1071 (parte tem só leitura de dados, sem regra) |
-| S8 | Luta (S8a a S8d dentro) | parcial | tipos de luta (5) + pacotes `f` (6) | 4 / 11 | 36 | tipo prisma; pacotes `fD`, `fH`, `fL`, `fN`, `fP`, `fS`; 57 números de desafio de luta (0 feitos); entrar numa luta de personagens já começada (`GA903` é recusado), iniciativa dos dois lados; atraso da vez do monstro; motor de PvM completo |
+| S7 | Feitiços e efeitos | parcial | números de efeito do despacho | 132 / 141 | 93 | 9 sem código: 666, 776, 780, 783, 784, 786, 787, 1002, 1071 (parte tem só leitura de dados, sem regra) |
+| S8 | Luta (S8a a S8d dentro) | parcial | tipos de luta (5) + pacotes `f` (6) | 10 / 11 | 91 | tipo prisma; desafios de luta: 42 dos 57 números têm regra (spec 41 §31), faltam 7, 12, 14, 15 (pedem feitiço de classe conhecido: o `Fight` não guarda os feitiços dos personagens) e a tela de resultado (`GameResult*`); espectador de verdade (`GA903` só com o número da luta; `fS` só guarda a opção), perda de energia de quem cancela a luta na colocação, bandeira de luta no mapa (`Gc+`) e contagem `fC` ao mapa, tempo real de início na lista `fL`, iniciativa dos dois lados; atraso da vez do monstro; motor de PvM completo |
 | S9 | IA dos monstros | feito (modelos) | modelos de IA do despacho | 25 / 25 | 100 | passos dos modelos 110 a 121 com invocador nulo, ficar na frente do alvo, recuo por alcance mínimo; modelo 20 com inimigo longe; passos que evitam armadilha; IA do coletor (modelo 7) |
 | S10 | Monstros, grupos, volta | parcial | capacidades + lacunas | 6 / 10 | 60 | guardas de facção, grupo sem tempo (30 s), drops por ofício e condição, orientação ímpar, grupos heroicos e extras |
 | S11 | Itens, conjuntos, forjamagia | parcial | capacidades + lacunas | 7 / 10 | 70 | tipos especiais no sorteio (familiar, certificado, armas de encarnação); tabela de ações de objeto |
@@ -212,7 +212,7 @@ Método de contagem (uma linha cada):
 | S20 | Gravação | feito | linha única | 1 / 1 | 100 | pendências P1 a P4 e P6 da spec 49 §9 |
 | S21 | Importador | parcial | tabelas de dados do banco | 28 / 40 | 70 | 12 tabelas: bandidos, desafios, ação de fim de luta, monstros extras, morfos, grupos heroicos (2), ações de objeto, esquemas de luta, tutorial, leilão (2); nível exigido (P-S1), drops de perícia (P-S4), gerador de saídas (P6) |
 
-**Servidor: 64%** (1.657 ÷ 26 = 63,7).
+**Servidor: 67%** (1.738 ÷ 26 = 66,8).
 
 #### Cliente (medição)
 
@@ -223,16 +223,16 @@ Método de contagem (uma linha cada):
 | C17 | parcial | entrada, servidores, personagens e criação funcionam sem janela; faltam `UI_Register`, `UI_ChooseNickName`, `UI_ServerList`, `UI_CharactersMigration`, perguntas `Ask*` |
 | C18, C18c | parcial | inventário e equipamento: grade, lista, busca, peso, mimibiote, conjuntos personalizados; barra: ícones do banner e relógio |
 | C18a, C18b | feito | custo por ponto, rolagem e visores laterais dos feitiços |
-| C19 | parcial | opções de luta (`FightOption*`, 16 moldes), informações de luta, resultado (`GameResult*`, 11 moldes), espectador, sala de espera de luta |
+| C19 | parcial | resultado (`GameResult*`, 11 moldes), espectador, sala de espera de luta; opções de luta e lista de lutas feitas em 18/12 (`fight_options`: 19 moldes como modelo, falta desenhar no `Ui`) |
 | C20, C20b, C20e | parcial | NPC e diálogo feitos; faltam mercado (`BigStore*`, 7), mercado de jogador (`PlayerShop*`), cartas, ofício público (`Crafter*`), criação segura (`SecureCraft*`), forjamagia (`Forgemagus*`), guilda (membros, direitos), casa (venda, direitos), montaria e estábulo (`Mount*`), coletor, conquista, presentes, caminhos de zaap (`Waypoints*`, `Subway*`) |
 | C20c, C20d | parcial | colheita e criação ligadas ao servidor; faltam a rolagem das listas e as animações de ofício |
 | C21e, C21f, C21h | feito | 23 efeitos de partícula sem animação |
 | C21g | parcial | luta inteira contra o servidor real em Rust (ainda sem prova por socket com o cliente de janela) |
 | C24 | parcial | casca Bevy no passo 2; faltam som e entrada de teclado completos |
 | C25 | parcial | missões de Incarnam jogadas pelo cliente sem janela; faltam quadros PNG por passo |
-| 295 telas | 61 em uso (20,7%) | 234 moldes (chat, opções, atalhos, menu e código da porta feitos em 17/12, `menus::MOLDS`; conquista, `UI_Conquest`, em 18/12, `conquest`): mercado (7), cartas (6), `Temporis`, `CustomSet*`, `Mount*` (5), guilda (3), casa (2), ofício (`Crafter*`, `SecureCraft*`, `Forgemagus*`: 8), 33 janelas `Ask*` e `Popup*`, banner (21 peças), `GameResult*` (11), `FightOption*` (16), `Quests*` (8), `Cinematic`, `Tutorial`, `KnownledgeBase*`, `Gifts*`, `Waypoints*`, `PayZone*` |
+| 295 telas | 80 em uso (27,1%) | 215 moldes (chat, opções, atalhos, menu e código da porta feitos em 17/12, `menus::MOLDS`; conquista, `UI_Conquest`, em 18/12, `conquest`; opções de luta e lista de lutas, `FightOption*` (16) e `FightsInfos*` (3), em 18/12, `fight_options`): mercado (7), cartas (6), `Temporis`, `CustomSet*`, `Mount*` (5), guilda (3), casa (2), ofício (`Crafter*`, `SecureCraft*`, `Forgemagus*`: 8), 33 janelas `Ask*` e `Popup*`, banner (21 peças), `GameResult*` (11), `Quests*` (8), `Cinematic`, `Tutorial`, `KnownledgeBase*`, `Gifts*`, `Waypoints*`, `PayZone*` |
 
-**Cliente: 51%** (média de 80,6% das linhas C e 20,7% das telas).
+**Cliente: 54%** (média de 80,6% das linhas C e 27,1% das telas).
 
 **Total: 58%** (média de 65% do servidor, com o chat S5b e o alinhamento S17 em 100% das unidades, e 51% do cliente).
 
@@ -309,13 +309,13 @@ Ordem em largura, maiores lacunas primeiro, medidas na tabela "Medição do port
 2. **Chat completo (S5b).** **Feito (18/12):** 8 de 8 pacotes `B`/`c` (`BD`, `BW`, `BY`, `BS`, `cC+`, `cC-` novos; `BM` nos 9 canais), esperas, silêncio, ausente e invisível no servidor; canais e envio no estado do cliente; testes de unidade por regra, sessão curta de três personagens em `crates/server/tests/chat.rs`. Falta: ligar o desenho do chat (menus) ao estado de canais. Pacotes `BD`, `BW`, `BY`, `BS`, `cC`, `c+`, `c-` e os 9 canais com frequência e silêncio, no servidor e no cliente. Pronto: 8 de 8 pacotes `B`/`c` tratados, um teste de sessão por canal.
 3. **Alinhamento e conquista (S17).** **Feito (18/12):** 5 de 5 pacotes `C` (`Cb`, `CB`, `CW`, `CIJ`, `CFJ`) e `GP` (asas), honra, desonra e patente, lado por diálogo, console e gravação; molde `UI_Conquest` como modelo (`retro_game::conquest`, 61 moldes em uso); testes de unidade por regra e pacote e uma sessão de socket (`crates/server/tests/alignment.rs`). Falta: honra ganha nas lutas (item 4), prisma de verdade e tabela de subáreas, efeitos da desonra, ligar o desenho do molde no `Ui`.
 4. **Tipos de luta: desafio (duelo) e agressão.** **Feito (18/12, spec 41 §29):** `GA` 900, 901, 902 e 906, luta entre dois personagens (`Fight::between_players`, times 0 e 1, colocação por time, sem tempo no desafio), `GE` com tipo 0 ou 1 (entrada de vencedor e perdedor do desafio, entrada de honra de 19 campos), honra pela fórmula de referência, desonra do ataque a neutro (`Im084`), energia e volta ao ponto de salvamento do perdedor da agressão; testes de unidade por regra e sessão curta com dois personagens por socket (`crates/server/tests/pvp.rs`). Pronto: 4 de 5 tipos de luta (falta o prisma).
-5. **Pacotes `f` e opções de luta.** `fD`, `fH`, `fL`, `fN`, `fP`, `fS` (bloqueio de entrada, só grupo, espectador, pedir ajuda, lista de lutas); moldes `FightOption*` e `FightsInfos*`. Pronto: 6 de 6 pacotes `f`, 16 moldes de opção de luta em uso.
-6. **Desafios de luta, 1ª metade.** Tabela dos 57 números de desafio, avaliação e prêmio no `GE`, os 28 primeiros. Pronto: 28 desafios com um teste cada.
-7. **Desafios de luta, 2ª metade** e `GameResult*` (11 moldes). Pronto: 57 de 57 desafios, resultado da luta desenhado pelos moldes.
+5. **Pacotes `f` e opções de luta.** **Feito (18/12, spec 41 §30):** 6 de 6 pacotes `f` (`fD`, `fL`, `fN`, `fP`, `fH`, `fS`), o `Go` ao mapa e o aviso `Im` à equipe, `GQ` (sair da colocação, expulsar colega, o chefe cancela a luta, `GV`), e a entrada em luta já criada de personagens (`GA903` na equipe do alvo, em desafio e agressão, com bloqueio, só grupo e lado; recusa `GA;903;<alvo>;f`); cliente: `fight_options` (19 moldes `FightOption*` e `FightsInfos*` como modelo, estado de lista, detalhes e opções, `GV`); testes de unidade por regra e pacote e uma sessão de socket (`crates/server/tests/fight_options.rs`). Falta: espectador de verdade (`GA903` com o número da luta), energia de quem cancela a luta, bandeira `Gc+` e contagem `fC` ao mapa, ligar o desenho dos moldes no `Ui`.
+6. **Desafios de luta, 1ª metade.** **Feito (18/12, spec 41 §31):** tabela do jogo (46 linhas: número, XP, drop, bônus por monstro e bits de condição), sorteio no início da luta contra monstros (condições, grupos que não combinam, bônus por monstro do grupo), `Gd`/`Gf` ao mapa, `GdOK`/`GdKO` com `Im0188`, fechamento no fim da luta, bônus de XP (fator `1 + soma/100` na partilha) e de drop (fator sobre a chance) dos desafios cumpridos; regras 1 a 6, 8 a 11, 17 a 25, 28 a 50 (42 regras), um teste de unidade por regra. Falta o que o item 7 lista.
+7. **Desafios de luta, 2ª metade** e `GameResult*` (11 moldes). **Feito:** as regras das duas metades (item 6). **Falta:** 7, 12, 14 e 15 (pedem os feitiços do personagem na luta), os números 13, 16, 26, 27 e 51 a 57 (a referência não os sorteia: sem linha na tabela), e desenhar o resultado da luta pelos moldes `GameResult*` (o `GE` da referência não leva os desafios; o estado do cliente já os guarda, C21h).
 8. **Mercado de preços e leilão (S12).** Pacotes `EH`, `EL`, `EP`, tabelas de leilão, molde `BigStore*`. Pronto: vender, buscar e comprar entre duas sessões; 7 moldes em uso.
 9. **Objetos e troca restantes (S12).** `Ox`, `Of`, `Os`, `Or`, `OD`, `Eq`, `EQ` (modo comerciante), `Ef`, `EJ`, `EW`, `PlayerShop*`. Pronto: 24 de 24 pacotes `O`/`E`.
-10. **Efeitos de feitiço, lote A (S7).** 9, 81, 107, 115 a 117, 122, 130, 131, 140, 141, 143 a 145. Pronto: 14 efeitos novos, um teste por número; S7 em 119 de 141.
-11. **Efeitos de feitiço, lote B (S7).** 164, 165, 171, 179, 183 a 186, 220, 232, 233, 320, 423 (13 efeitos). Pronto: S7 em 132 de 141.
+10. **Efeitos de feitiço, lote A (S7).** **Feito (17/12):** 9, 81, 107, 115 a 117, 122, 130, 131, 140, 141, 143 a 145, um teste por número; S7 em 119 de 141. Falta: colisão do 9 (28 a 33 e célula 0), empurrão do 9 e resistência do 107 nos golpes sem grelha, cor do pacote de cura do 81, PA do 131 sem ganho no meio do turno, sorteio do 144 por alvo. Pronto: 14 efeitos novos, um teste por número; S7 em 119 de 141.
+11. **Efeitos de feitiço, lote B (S7).** **Feito (17/12):** 164, 165, 171, 179, 183 a 186, 220, 232, 233, 320, 423, um teste por número; personagem no time 1 conta como personagem. Pronto: S7 em 132 de 141.
 12. **Efeitos de feitiço, lote C (S7).** 666, 776, 780, 783, 784, 786, 787, 1002, 1071 e os que sobrarem. Pronto: 141 de 141, com a conta feita pelo despacho.
 13. **Comandos de administrador, lote 1 (S19).** Moderação e consulta: WHO, MUTE, JAIL, BAN, RES, KICKALL, SHUTDOWN, SPAWN e 40 vizinhos. Pronto: 60 comandos de administrador (de 135) com teste.
 14. **Comandos, lote 2 (S19).** Os 75 restantes de administrador e os 17 de jogador (`.all`, `.noall`, `.master`, `.banque`, `.groupe`, `.vip`, `.transfert`...). Pronto: 158 de 158.

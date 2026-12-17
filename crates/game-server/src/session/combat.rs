@@ -575,7 +575,7 @@ impl Session {
         };
         let Some(mut fight) =
             Fight::new_on(grid, id.0, end, group.cell, hero, &group.members, &candidates, world.maps.fight_places(map))
-                .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+                .map(|f| f.with_summon_sheets(world.monsters.sheets()).with_challenges(world.fight_challenges))
         else {
             return nothing;
         };
@@ -633,7 +633,7 @@ impl Session {
         };
         let Some(mut fight) =
             Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.maps.fight_places(map))
-                .map(|f| f.with_summon_sheets(world.monsters.sheets()))
+                .map(|f| f.with_summon_sheets(world.monsters.sheets()).with_challenges(world.fight_challenges))
         else {
             return Vec::new();
         };
@@ -686,7 +686,9 @@ impl Session {
         let known = known.unwrap_or_default();
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => fight.cast(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known),
+            (Some(fight), Some(grid)) => {
+                fight.cast_watched(hero, grid, spell, i32::from(cell.0), &world.spells.table, &known)
+            }
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
@@ -699,7 +701,7 @@ impl Session {
         }
         let hero = self.hero();
         let messages = match (self.fight.and_then(|id| world.fights.get_mut(id)), self.grid.as_ref()) {
-            (Some(fight), Some(grid)) => fight.strike(hero, grid, i32::from(cell.0), &world.spells.table),
+            (Some(fight), Some(grid)) => fight.strike_watched(hero, grid, i32::from(cell.0), &world.spells.table),
             _ => return Reply::default(),
         };
         self.after_fight(messages, world)
@@ -750,18 +752,40 @@ impl Session {
             return refused;
         };
         let stats = hero_of(c, &worn_bonus(c, world.inventories, world.items));
-        let Some(fight) = world.fights.get_mut(fight_id) else {
+        let my_side = c.standing.side;
+        let my_conn = self.link;
+        let Some(fight) = world.fights.get(fight_id) else {
             return refused;
         };
-        let refusal = fight::join_refusal(fight.started, fight.heroes.len(), fight.map == map);
+        let team = fight.team_of_hero(target);
+        let refusal = fight::join_refusal(fight.started, fight.team_heroes(team).len(), fight.map == map);
         if refusal.is_some() || !fight.is_alive(target) || fight.heroes.contains(&me.0) {
             return refused;
         }
-        let Some(cell) = fight.join_hero(me.0, stats) else {
+        // the options of the chief of the team and the sides of an attack (spec 41 §30): refused with `GA;903;<target>;f`
+        let blocked = Reply { messages: vec![crate::pvp::duel_refused(target, 'f')], close: false };
+        let options = fight.options.teams[usize::from(team)];
+        let chief = fight.chief(team);
+        let sides_differ = fight.pvp == Some(crate::pvp::PvpKind::Aggression)
+            && chief
+                .and_then(|c| world.characters.get(CharacterId(c)))
+                .is_some_and(|c| my_side == 0 || c.standing.side != my_side);
+        let outside_party = options.party_only
+            && chief
+                .and_then(|c| world.presence.fight_conn(c))
+                .and_then(|conn| world.presence.parties.group(conn))
+                .is_some_and(|group| !group.members.iter().any(|m| Some(m.conn) == my_conn));
+        if options.block_joiners || outside_party || sides_differ {
+            return blocked;
+        }
+        let Some(fight) = world.fights.get_mut(fight_id) else {
+            return refused;
+        };
+        let Some(cell) = fight.join_hero_in(team, me.0, stats) else {
             return refused;
         };
         let gm = fight.gm_packet();
-        let messages = vec![fight.join(), fight.places(), gm.clone(), fight.positions()];
+        let messages = vec![fight.join(), fight.places_of(me.0), gm.clone(), fight.positions()];
         let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != me.0).collect();
         for hero in others {
             world.presence.send_to_character(hero, gm.clone());

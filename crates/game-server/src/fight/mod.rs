@@ -16,6 +16,7 @@
 
 mod ai;
 mod buffs;
+mod challenges;
 mod class_mods;
 mod clock;
 mod collector;
@@ -24,6 +25,8 @@ mod effects;
 mod life;
 mod messages;
 mod movement;
+mod options;
+pub use options::{Departure, FightOption, FightOptions, TeamOptions};
 mod pvp;
 pub use pvp::{HonorEnd, PvpEnding};
 mod states;
@@ -34,6 +37,7 @@ mod summons;
 mod test_support;
 mod traps;
 
+pub use self::challenges::{Challenge, Challenges, Event as ChallengeEvent, Verdict};
 use self::{ai::*, buffs::*, effects::*, messages::*, movement::*, states::*, traps::*};
 use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::{Look, Sheet};
@@ -210,6 +214,10 @@ pub struct Fighter {
     pub carrying: Option<i64>,
     /// The fighter that carries this one (effect 50), None when it is not carried (spec 47 §24).
     pub carried_by: Option<i64>,
+    /// Kamas this fighter holds in the fight (effect 130). Starts at 0.
+    pub kamas: i64,
+    /// AP this fighter had when its turn opened, so effect 131 can read what the turn spent.
+    pub ap_opened: i64,
 }
 
 /// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
@@ -255,9 +263,10 @@ pub struct Buff {
     /// The effect a damage, life steal or heal over time (91 to 100, 108) applies again at the start of the holder's
     /// turn, with its dice (ours for the list); None for the other buffs.
     pub over_time: Option<Effect>,
-    /// The line of a buff that reacts when its holder takes damage: the effects 79 (damage multiplied or turned into
-    /// a heal), 788 (a characteristic gained, up to a cap) and 606 to 609 and 611 (the dice of the characteristic the
-    /// buff holds). None for the other buffs.
+    /// The line of a buff that reacts when its holder takes damage: the effects 9 (a step back that can cancel the
+    /// hit), 79 (damage multiplied or turned into a heal), 107 (damage sent back), 131 (damage from AP spent, read at
+    /// the end of the turn), 788 (a characteristic gained, up to a cap) and 606 to 609 and 611 (the dice of the
+    /// characteristic the buff holds). None for the other buffs.
     pub on_hit: Option<Effect>,
     /// The state a 950 buff puts on its holder, taken off when the buff ends (spec 47 §5); None for the other buffs.
     pub state: Option<i64>,
@@ -297,8 +306,15 @@ const CHARACTERISTIC_STEALS: [(u32, u32, u32); 6] =
 
 fn is_buff(effect: u32) -> bool {
     effect == REDUCTION_BUFF
+        || matches!(effect, 115 | 116 | 117 | 122 | 145)
         || STAT_BUFFS.contains(&(effect as i32))
         || CHARACTERISTIC_STEALS.iter().any(|(steal, _, _)| *steal == effect)
+}
+
+/// A character of either team: no monster sheet, not a summon and not a clone. A summon and a clone stay monsters for
+/// erosion, the resistance cap and a buff of 0 turns. A monster on team 1 stays a monster.
+fn is_player(f: &Fighter) -> bool {
+    f.template.is_none() && f.summoner.is_none() && !f.clone
 }
 
 /// A fight on the server: the fighters (the character first), the placement cells of both teams, the ready state, and
@@ -371,6 +387,10 @@ pub struct Fight {
     pub collector: Option<CollectorFoe>,
     /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
     pub pvp: Option<crate::pvp::PvpKind>,
+    /// What the chiefs of the teams set: block joiners, party only, help, spectators (spec 41 §30).
+    pub options: FightOptions,
+    /// The challenges of the fight (spec 41 §31): off until [`Fight::with_challenges`].
+    pub challenges: Challenges,
     /// Millisecond the placement began, when the fight was created (spec 41 §19); None until the caller sets it.
     placement_since: Option<u64>,
     /// The fighter whose turn the clock counts, and the millisecond its turn began (spec 41 §18); None between turns.
@@ -589,6 +609,19 @@ pub fn share_xp_with(
     losers_levels: u32,
     wisdom: Option<f64>,
 ) -> Vec<u64> {
+    share_xp_bonus(group_xp, group_factor, winners, losers_levels, wisdom, 0)
+}
+
+/// [`share_xp_with`] with the experience percent of the challenges won (spec 41 §31) put on top: the factor
+/// `1 + percent / 100` multiplies the share.
+pub fn share_xp_bonus(
+    group_xp: u64,
+    group_factor: f64,
+    winners: &[u32],
+    losers_levels: u32,
+    wisdom: Option<f64>,
+    challenge_percent: u32,
+) -> Vec<u64> {
     if winners.is_empty() {
         return Vec::new();
     }
@@ -612,8 +645,13 @@ pub fn share_xp_with(
         .iter()
         .map(|&level| {
             let wisdom = wisdom.unwrap_or_else(|| f64::from(level) * 0.5);
-            ((1.0 + wisdom / 100.0) * (party_bonus(winners) + rapport) * group_factor * group_xp as f64 / size).floor()
-                as u64
+            ((1.0 + wisdom / 100.0)
+                * (1.0 + f64::from(challenge_percent) / 100.0)
+                * (party_bonus(winners) + rapport)
+                * group_factor
+                * group_xp as f64
+                / size)
+                .floor() as u64
         })
         .collect()
 }
@@ -691,6 +729,8 @@ impl Fight {
             template: None,
             carrying: None,
             carried_by: None,
+            kamas: 0,
+            ap_opened: hero.ap,
         }];
         for (i, (monster, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -716,6 +756,8 @@ impl Fight {
                 template: Some(*monster),
                 carrying: None,
                 carried_by: None,
+                kamas: 0,
+                ap_opened: sheet.ap,
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -767,6 +809,8 @@ impl Fight {
             left: BTreeSet::new(),
             collector: None,
             pvp: None,
+            options: FightOptions::default(),
+            challenges: Challenges::on_map(grid.width, grid.height),
             placement_since: None,
             turn_since: None,
         })
@@ -776,16 +820,22 @@ impl Fight {
     /// characters already in the fight (they have the same initiative). None when the fight started, the character is
     /// already in it, or no cell of the team is free.
     pub fn join_hero(&mut self, hero: i64, stats: Hero) -> Option<i32> {
-        if self.started || self.heroes.contains(&hero) {
+        self.join_hero_in(0, hero, stats)
+    }
+
+    /// As [`Fight::join_hero`], into `team` (a fight between characters takes joiners on both sides).
+    pub fn join_hero_in(&mut self, team: u8, hero: i64, stats: Hero) -> Option<i32> {
+        if self.started || self.heroes.contains(&hero) || team > 1 {
             return None;
         }
-        let cell = self.places[0].iter().copied().find(|&c| !self.fighters.iter().any(|f| f.cell == c))?;
+        let cell =
+            self.places[usize::from(team)].iter().copied().find(|&c| !self.fighters.iter().any(|f| f.cell == c))?;
         let at = self.order.iter().take_while(|id| self.heroes.contains(id)).count();
         self.order.insert(at, hero);
         self.heroes.push(hero);
         self.fighters.push(Fighter {
             id: hero,
-            team: 0,
+            team,
             life: stats.life,
             max_life: stats.max_life,
             ap: stats.ap,
@@ -806,6 +856,8 @@ impl Fight {
             template: None,
             carrying: None,
             carried_by: None,
+            kamas: 0,
+            ap_opened: stats.ap,
         });
         self.prospects.push((hero, stats.prospecting));
         self.hero_lines.insert(hero, stats.line.clone());
@@ -942,7 +994,7 @@ impl Fight {
         let levels: Vec<u32> = winners.iter().map(|(_, level)| *level).collect();
         let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
         let group_factor = group_factor(losers_levels, levels.iter().sum());
-        let xp = share_xp(group, group_factor, &levels, losers_levels);
+        let xp = share_xp_bonus(group, group_factor, &levels, losers_levels, None, self.challenge_xp());
         winners
             .iter()
             .zip(xp)
@@ -1006,7 +1058,8 @@ impl Fight {
         }
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
-        self.roll_items(seed, prospecting, u64::try_from(prospecting.max(100)).unwrap_or(100), quest_holds)
+        let factor = u64::try_from(prospecting.max(100)).unwrap_or(100) * u64::from(100 + self.challenge_drop()) / 100;
+        self.roll_items(seed, prospecting, factor, quest_holds)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
@@ -1097,10 +1150,13 @@ impl Fight {
         if !self.is_my_turn(hero) {
             return Vec::new();
         }
-        let mut out = self.glyphs_at_turn_end(grid, hero);
+        let mut out = self.poison_from_ap(hero);
+        out.extend(self.glyphs_at_turn_end(grid, hero));
         out.extend(self.end_turn_buffs(hero));
+        out.extend(self.challenges_turn_end(hero));
         out.push(ServerMessage::TurnFinished(hero));
         self.next_turn(grid, table, &mut out);
+        out.extend(self.challenges_settle());
         out
     }
 
@@ -1126,6 +1182,7 @@ impl Fight {
             if let Some(f) = self.fighter_mut(id) {
                 f.ap = (f.max_ap + ap).max(0);
                 f.mp = (f.max_mp + mp).max(0);
+                f.ap_opened = f.ap;
             }
             self.begin_turn_effects(grid, id, out);
             if self.outcome().is_some() {
@@ -1135,11 +1192,22 @@ impl Fight {
             if !self.alive(id) {
                 continue;
             }
+            // effect 140, or the morph 149 of spell 197, ends the turn before it is announced
+            if self.skips_opening(id) {
+                self.close_skipped_turn(grid, id, out);
+                continue;
+            }
+            out.extend(self.challenges_turn_start(id));
             out.push(self.states());
             out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
             out.extend(self.glyphs_at_turn_start(grid, id));
             if self.outcome().is_some() {
                 return;
+            }
+            // a 140 that arrived with the opening glyphs still ends the turn, after the start packet
+            if self.buff_active(id, 140) {
+                self.close_skipped_turn(grid, id, out);
+                continue;
             }
             if self.heroes.contains(&id) {
                 return;
@@ -1148,6 +1216,7 @@ impl Fight {
             if self.outcome().is_some() {
                 return;
             }
+            out.extend(self.poison_from_ap(id));
             out.extend(self.glyphs_at_turn_end(grid, id));
             out.extend(self.end_turn_buffs(id));
             out.push(ServerMessage::TurnFinished(id));

@@ -32,8 +32,16 @@ impl Fight {
     /// second; a grade the monster has no sheet for is replaced by one of its grades, drawn. No monster: nothing.
     pub(super) fn summon_effect(&mut self, caster: i64, e: &Effect, cell: i32, seed: u64) -> Vec<ServerMessage> {
         let occupied = self.fighters.iter().any(|f| f.life > 0 && f.cell == cell);
-        let alive =
-            self.fighters.iter().filter(|f| f.summoner == Some(caster) && f.life > 0 && !f.clone).count() as i64;
+        let alive = self
+            .fighters
+            .iter()
+            .filter(|f| {
+                f.summoner == Some(caster)
+                    && f.life > 0
+                    && !f.clone
+                    && f.states.get(&super::ROOTED_STATE) != Some(&9999)
+            })
+            .count() as i64;
         if occupied || alive >= self.summon_limit(caster) {
             return Vec::new();
         }
@@ -100,6 +108,8 @@ impl Fight {
             template: None,
             carrying: None,
             carried_by: None,
+            kamas: 0,
+            ap_opened: sheet.ap,
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -107,6 +117,52 @@ impl Fight {
             self.current += 1;
         }
         Some(id)
+    }
+
+    /// Effect 185: one monster grade (the line's two fields) on the cast cell, even when that cell is taken, in the
+    /// caster's team, with the summoner set so it dies with them. State 6 at 9999 keeps it out of the turn order and
+    /// out of the summon limit. The packet is `GA;185` with the fighter line only. A missing sheet or a bad grade
+    /// does nothing. No trap step.
+    pub(super) fn rooted_summon(&mut self, caster: i64, e: &Effect, cell: i32) -> Vec<ServerMessage> {
+        let (Ok(monster), Ok(grade)) = (u32::try_from(e.min), u8::try_from(e.max)) else {
+            return Vec::new();
+        };
+        let Some(sheet) = self.summon_sheets.get(&(monster, grade)).cloned() else {
+            return Vec::new();
+        };
+        let Some(team) = self.fighters.iter().find(|f| f.id == caster).map(|f| f.team) else {
+            return Vec::new();
+        };
+        let id = self.fighters.iter().map(|f| f.id).min().unwrap_or(FIRST_MONSTER_ID).min(FIRST_MONSTER_ID) - 1;
+        let look = sheet.look.clone();
+        self.fighters.push(Fighter {
+            id,
+            team,
+            life: sheet.life,
+            max_life: sheet.life,
+            ap: sheet.ap,
+            max_ap: sheet.ap,
+            mp: sheet.mp,
+            max_mp: sheet.mp,
+            cell,
+            spells: sheet.spells.clone(),
+            stats: FightStats::of_monster_grade(&sheet.resistances, sheet.characteristics, sheet.numbers),
+            buffs: Vec::new(),
+            summoner: Some(caster),
+            clone: false,
+            ia: sheet.ia,
+            ia_state: IaState::default(),
+            launched: Vec::new(),
+            punishments: Vec::new(),
+            states: BTreeMap::from([(super::ROOTED_STATE, 9999)]),
+            template: Some(monster),
+            carrying: None,
+            carried_by: None,
+            kamas: 0,
+            ap_opened: sheet.ap,
+        });
+        let body = monster_line(self.fighters.last().expect("the copy was just added"), &look);
+        vec![ServerMessage::GameAction { action: None, kind: 185, fields: vec![caster.to_string(), body] }]
     }
 
     /// Effect 180, the clone of a character (spec 43 R7-J2): on a cell with no living
@@ -144,6 +200,8 @@ impl Fight {
             template: None,
             carrying: None,
             carried_by: None,
+            kamas: 0,
+            ap_opened: max_ap,
         });
         let at = self.order.iter().position(|&o| o == caster)?;
         self.order.insert(at + 1, id);

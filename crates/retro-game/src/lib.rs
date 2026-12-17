@@ -21,6 +21,7 @@ pub mod dialog;
 pub mod dialog_panel;
 pub mod effects;
 pub mod fight;
+pub mod fight_options;
 pub mod fight_panel;
 pub mod font;
 pub mod gather_panel;

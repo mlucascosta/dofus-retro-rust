@@ -20,6 +20,83 @@ pub struct FightJoin {
     pub kind: i32,
 }
 
+/// One team of an entry of the fights list (`fL`): the kind of its side (0 players, 1 monsters), its alignment and its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeamListing {
+    pub kind: u8,
+    pub alignment: i32,
+    pub size: u32,
+}
+
+/// One fight of the list the map gives (`fL<id>;<start>;<kind>,<alignment>,<size>;<kind>,<alignment>,<size>|...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FightListing {
+    pub id: i64,
+    /// When the fight began (the game's clock); None while it is still in placement (written `-1`).
+    pub started: Option<i64>,
+    pub teams: [TeamListing; 2],
+}
+
+impl FightListing {
+    /// Reads one entry of the list.
+    pub fn read(text: &str) -> Option<FightListing> {
+        let mut f = text.split(';');
+        let id = f.next()?.parse().ok()?;
+        let started = match f.next()?.parse::<i64>().ok()? {
+            -1 => None,
+            t => Some(t),
+        };
+        let mut team = || {
+            let mut t = f.next()?.split(',');
+            Some(TeamListing {
+                kind: t.next()?.parse().ok()?,
+                alignment: t.next()?.parse().ok()?,
+                size: t.next()?.parse().ok()?,
+            })
+        };
+        let teams = [team()?, team()?];
+        Some(FightListing { id, started, teams })
+    }
+
+    /// The entry as the game writes it.
+    pub fn write(&self) -> String {
+        let t = |t: &TeamListing| format!("{},{},{}", t.kind, t.alignment, t.size);
+        format!("{};{};{};{}", self.id, self.started.unwrap_or(-1), t(&self.teams[0]), t(&self.teams[1]))
+    }
+}
+
+/// `fD<id>|<name>~<level>;...|<name>~<level>;...`: who is in each team of a fight of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FightDetails {
+    pub id: i64,
+    pub teams: [Vec<(String, i32)>; 2],
+}
+
+impl FightDetails {
+    pub fn read(text: &str) -> Option<FightDetails> {
+        let mut parts = text.split('|');
+        let id = parts.next()?.parse().ok()?;
+        let mut team = || -> Option<Vec<(String, i32)>> {
+            parts
+                .next()?
+                .split(';')
+                .filter(|e| !e.is_empty())
+                .map(|e| {
+                    let (name, level) = e.rsplit_once('~')?;
+                    Some((name.to_owned(), level.parse().ok()?))
+                })
+                .collect()
+        };
+        let teams = [team()?, team()?];
+        Some(FightDetails { id, teams })
+    }
+
+    pub fn write(&self) -> String {
+        let team = |t: &[(String, i32)]| t.iter().map(|(n, l)| format!("{n}~{l};")).collect::<String>();
+        format!("{}|{}|{}", self.id, team(&self.teams[0]), team(&self.teams[1]))
+    }
+}
+
 /// `GP<cells of team 0>|<cells of team 1>|<my team>`: placement cells, two letters per cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FightPlaces {

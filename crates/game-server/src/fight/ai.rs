@@ -673,7 +673,11 @@ impl Fight {
         out: &mut Vec<ServerMessage>,
         skip: &[u32],
     ) -> bool {
-        let alive = self.fighters.iter().filter(|f| f.summoner == Some(id) && f.life > 0).count() as i64;
+        let alive = self
+            .fighters
+            .iter()
+            .filter(|f| f.summoner == Some(id) && f.life > 0 && f.states.get(&super::ROOTED_STATE) != Some(&9999))
+            .count() as i64;
         if alive >= self.summon_limit(id) {
             return false;
         }

@@ -1567,3 +1567,38 @@ depois dos dois desvios, no alvo final.
 5. No 82, 91 a 95 o lançador ganha metade do dano; com o desvio de 106 o lançador é o alvo e também quem se cura, como o jogo.
 6. Pesquisa da comunidade: a busca trouxe só guias de classe, sem descrição dos turnos acima de 0 desses efeitos nem da conta do sacrifício e
    do retorno. Seguimos só o código.
+
+## Lote A — efeitos 9, 81, 107, 115, 116, 117, 122, 130, 131, 140, 141, 143, 144 e 145
+
+Cada número tem um braço no despacho e um teste.
+
+- 115, 116, 117, 122 e 145 são buffs de característica (o 145 baixa o dano 121 de quem o carrega; o 116 baixa o alcance 117; o 115 entra na taxa de crítico). O 117 não soma outra vez fora do buff.
+- 144 grava dois buffs 145 no alvo: o primeiro com o valor ajustado pelos buffs 782 e 781 do alvo, o segundo com um novo sorteio. O segundo acontece mesmo se o primeiro sorteio for inválido.
+- 81 e 143 curam na hora (conta da cura de feitiço sobre as características totais do lançador, teto na vida que falta, `GA;108` sem cor). Com turnos acima de 0 ficam buff parado (valor 0), fora da lista do começo do turno. O 521 (no 81) e o 470 (no 143) só curam o mesmo time; o 470 cura na hora mesmo com turnos. O 450 (no 143) usa o valor cru. O 143, se o alvo tem o buff 87 do feitiço 1009, faz o dano percentual desse buff em vez de curar.
+- 9 guarda um buff. Ao receber dano em corpo a corpo, se a chance passa, empurra o alvo para longe e o dano desse golpe vira 0. Veneno e golpe em si mesmo não empurram. Sem grelha (dano percentual, dano em si, punição, dom) não empurra. A colisão que rola 28 a 33 e o pacote para a célula 0 não está feita: se o empurrão não anda, o dano fica.
+- 107 guarda um buff com a linha. No golpe, devolve dano ao atacante (teto no dano que entrou), com resistências, armadura plana 265, morfo 149 do feitiço 197 e redução 105. O dono perde um décimo do devolvido na vida máxima. Os feitiços 66, 71, 196, 181 e 200 e o golpe em si mesmo mandam os pacotes com total 0. O sacrifício 765 no atacante desvia a devolução.
+- 130 tira kamas de um personagem (piso 0) e o lançador recebe o valor rolado inteiro. Contra monstro o valor vai a 0. Com turnos, buff parado.
+- 131 no fim do turno: dano = valor da linha × (PA gastos no turno / passo). Os PA gastos são os do começo do turno menos os que restam. As reduções 184 e 105 saem antes; o feitiço 200 sobe o dano com inteligência e dano percentual, divisão inteira primeiro.
+- 140 pula a vez (sem pacote de início) se os turnos do buff são acima de 0. O morfo 149 do feitiço 197 também pula a abertura da vez.
+- 141 mata com a vida que resta, menos o monstro de ficha 1088. O buff 765 desvia o alvo.
+
+Pendências: colisão do 9 (28 a 33 e célula 0); o 9 e a resistência do 107 nos golpes sem grelha usam o caminho neutro ou não empurram; os PA do 131 não contam um ganho de PA no meio do turno; o 144 sorteia de novo por alvo.
+
+## Lote B — efeitos 164, 165, 171, 179, 183, 184, 185, 186, 220, 232, 233, 320 e 423
+
+- 164: buff no alvo com o primeiro valor da linha (sem sorteio; -1 não faz nada). O dano que entra desce essa percentagem, divisão inteira, depois da fórmula, nunca abaixo de 0. Vale no dano direto e no dano percentual de vida. Turnos -1 também contam.
+- 165: buff só no lançador, uma vez, valor é o segundo campo, feitiço é o feitiço lançado. O golpe com arma soma os buffs cujo feitiço é o da maestria do tipo.
+- 171: buff no alvo com o sorteio. A taxa de crítico lê 115 menos 171 (feitiço e arma).
+- 179: buff no alvo com o sorteio ajustado por 781 e 782. A cura de feitiço (81, 108, 143) tira esse valor do sorteio antes da fórmula, piso 0. A metade da cura do roubo de vida não entra.
+- 183 e 184: buff com o sorteio. A fórmula já tira 183 do dano mágico e 184 do físico.
+- 185: invocação parada. Não olha o limite nem a célula ocupada, não entra na ordem dos turnos, não conta no limite do 181, fica no estado 6 por 9999 turnos. Mensagem GA 185, sem GA 999.
+- 186: buff no alvo com o sorteio ajustado por 781 e 782. A fórmula já tira esse valor do fator de dano de quem recebe. Cada alvo ajusta o seu sorteio.
+- 220: com turnos abaixo de 1 não faz nada. Com turnos, o buff guarda o primeiro valor (não lê o equipamento). No dano direto e no roubo, depois do 107 e depois da fórmula, esse valor sai do dano já calculado, teto no dano, e o lançador perde essa vida (GA 107 com origem -1 e GA 100). Não vale no dano percentual de vida. A vida perdida pelo lançador também leva o décimo, como qualquer perda.
+- 320: o primeiro valor vira buff 116 em cada alvo e um buff 117 no lançador com a soma (uma vez por linha, não por alvo).
+- 232, 233 e 423 não são linhas de feitiço. São reações de um lutador cuja ficha é esse número, depois de 91 a 100, 101 (sem turnos e com perda), 127 (com perda), 168 e 169. As fichas 1045 e 1071 ficam de fora.
+  - 232: se já tem buff 112, ganha outro 112 de 5 por -1 turno (só GA).
+  - 233: 168 ou 101 dão 1 PM no próprio lutador (buff 128, 2 turnos, lançador é quem lançou o feitiço) já neste turno; 169 ou 127 dão 1 PA; 100 ou 97 tiram vida do lançador (até 200, teto na vida que falta; 0 se estiver cheio) e o pacote é GA 108 no lutador da ficha. O pacote é de cura; a conta tira vida, sem erosão.
+  - 423: o elemento do golpe põe um estado e tira os outros três: 99 ou 94 põem 37, 98 ou 93 põem 35, 97 ou 92 põem 38, 96 ou 91 põem 36. GA 950 só nos que estavam ligados e no novo. Os estados são escritos direto.
+- Um personagem no time 1 (sem ficha de monstro, sem invocador, não é cópia) conta como personagem: erosão, teto de resistência e buff de 0 turnos que não vira permanente. Um monstro no time 1 segue monstro. Uma invocação e uma cópia continuam a não ser personagem.
+
+Lote C por fazer: 666, 776, 780, 783, 784, 786, 787, 1002, 1071.
