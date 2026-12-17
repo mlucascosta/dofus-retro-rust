@@ -1185,3 +1185,139 @@ Nenhuma política vence a das casas da lista, então o teste de sala **não mand
 Do nível 12 ao 40: cerca de 3100 lutas, quase todas no mapa 7454 (o seletor passou pelo 7856 uma vez e pelos 8580 e 8612 em visitas curtas); de 12 a 30 menos de 20 minutos, de 30 a 40 cerca de 50 minutos. O custo por nível cresce porque a experiência por luta no mapa 7454 se mantém e a necessária por nível sobe; a partir do 36 são 6 a 12 minutos por nível.
 
 **4. Para a próxima volta.** (a) Com o `checkpoint-L40` (cópia), jogar de novo as salas da lista (8541 a 8549) pelo teste de salas e ver se a 8547 cai: o grupo agora chega com cerca de 1,78 milhão de experiência, cada personagem no nível 40, mas a construção (pontos de característica e feitiços) é a da regra da T229 aplicada a cada nível. (b) Do nível 36 em diante o mapa 7454 paga pouco; ligar `GRIND_RANK=1` ali para ver o que os mapas vizinhos valem e se um `STAY_FACTOR` menor ainda ajuda. (c) Rodar uma execução só por vez sobre o diretório de pontos de controle.
+
+## T234 (o grupo do nível 40 de verdade nas salas da lista: o relógio dos familiares, o familiar de vitalidade e a sala 8547 ainda perdida por 170 de vida)
+
+Estado de partida: `checkpoint-L40.redb` da T233, copiado (`scratchpad/t234/l40.redb`); nada do original foi tocado.
+
+**1. O estado de nível 40 conferido** (`saved_party_build_is_read_from_the_store_rows`, que agora imprime também o capital, os pontos de magia, as kamas e, com `BAG=1`, a mochila). Os quatro personagens estão no nível 40 (classe 8), com 100 de força comprada e 90 de vitalidade, as magias 141, 143 e 144 no grau 5 e a 155 no grau 4, e **5 pontos de característica e 3 de magia por gastar** (os da última subida; a 155 no grau 5 pede 4 pontos, então os 3 ficam). Kamas: 593 027, 595 067, 602 749 e 631 902; a mochila traz o saque da subida (pesa mais que os 10 000 de capacidade e o servidor não recusa por isso). Na carga, `PartyGrind::spend` gasta pelos soquetes o que sobra (força até a base 100, o resto em vitalidade: 100 e 95; capital 0). O estado **não traz equipamento**: o `respec40` das voltas T230 a T232 trazia o chapéu, a capa e o martelo.
+
+**2. Sem equipamento, o grupo real vence 5 salas** (8541, 8542, 8545, 8543, 8544) e perde a 8546 (3640 de vida dos monstros, restam 174; o ramo da 8543). Com o chapéu de classe 8619 (10 000 kamas), a capa 958 (200 000 cada, a melhor de 3 por força; o teste antes comprava três e a terceira passava das kamas: agora o último pedido recusado encerra a compra e o custo é o das compradas) e o martelo 493 (150 kamas): **7 de 10 salas** (as sete da T231), perde a 8547 (2510 de vida, restam 750, cinco criaturas 123; ambos os 600 caem).
+
+**3. O familiar da loja do NPC 812 (1 kama) dá características com refeições, e a refeição pedia o relógio de verdade.** O objeto novo não traz característica (spec 52 §6); alimentando o familiar vestido (`OM<comida>|8`) a característica sobe uma `ganho` por refeição, com o intervalo da linha dele (5 a 72 horas). O servidor media o intervalo pelo **relógio do sistema** e não pelo relógio do servidor (`Clock`, o que os testes avançam para o grupo sentar e curar): a segunda refeição, mesmo "seis horas depois", contava como cedo demais (aviso 027, corpulência 2, um ponto de vida do familiar a menos). Corrigido em `session/pet.rs` (`pet::now(world)`, o `clock_ms` do servidor, que em produção é o relógio do sistema mais o avanço): a entrada no jogo, a refeição, a luta perdida e as almas usam essa hora. Teste escrito antes e **visto falhar** (`the_meal_interval_runs_on_the_server_clock`: aviso `027`, vida 9), depois verde; o teste de envelhecimento na entrada passou a pôr o relógio do servidor na hora real (a base do relógio dos testes de unidade é 0). Os montarias e os cercados seguem no relógio do sistema (não mexidos).
+Teste novo `saved_party_feeds_its_pets_over_sockets` (`PARTY_STATE` e `PARTY_GEAR_STATE`): cada membro compra o familiar no teste de equipamento (`PET_MODEL`, padrão 7518), os quatro comem do saque da mochila (modelo 366, do tipo 47 que a linha do familiar nomeia) a cada 5 horas e 1 minuto do relógio do servidor (o relógio avança, como no descanso do grupo; é o único trecho em que o tempo passa por ajuda do teste) dez vezes: vitalidade do familiar 15, 30, ... **150**. O familiar de força 7712 (comida: modelos 287, 288 e 300; 8 refeições, 80) também foi medido (`PET_MODEL=7712 PET_FOODS=287,288,300 PET_KEY=118 PET_MEALS=8`).
+Só há um lugar de familiar. Sala 8547, mesmo grupo, mesmas regras (vida dos monstros que restou ao perder; a regra do jogador igual à T231):
+| equipamento | restam | personagens que sobraram vivos | turnos de personagem |
+|---|---|---|---|
+| chapéu, capa e martelo | 750 (5 criaturas) | os quatro caem | 40 |
+| mais o familiar de força (+80 de força) | 640 | caem | 48 |
+| mais o familiar de vitalidade (+150 de vida) | 470 (3 criaturas) | caem | 61 |
+O de vitalidade vale mais (cada ponto de força soma cerca de 0,4 % de dano, a vida do grupo sobe 30 %).
+
+**4. A fuga do personagem ferido, descartada na T231, agora compensa.** Com a vida do familiar a regra `RETREAT` (o personagem com menos vida que a exposição da casa, sem como terminar um monstro, sai do alcance) deixa a 8547 em **170 de vida dos monstros (uma criatura 123 de 170)**: 80 turnos de personagem; com o familiar de força piora (750); a posição de partida `near` somada a ela trava a sala 8545 (10 000 turnos, derrota por tempo). Os botões `FOCUS_WEIGHT`, `KILL_BONUS` e `RETREAT_SURVIVE` não mudam o resultado. A fuga passou a ser padrão nas salas da lista (`RETREAT_ON`, `NO_RETREAT` a desliga); nas subidas segue desligada como era.
+**A sorte da capa manda:** as capas rolam cada característica de 0 a 50 ao serem compradas e o desvio entre cadeias é grande. A cadeia completa de ponta a ponta com as regras finais (estado de nível 40, martelo, chapéu e capa, familiar de vitalidade, dez refeições, salas) deu **552** de vida restando na 8547 (capas de força 41, 46, 21 e 24) e a cadeia anterior, **170** (força 25 a 48). O estado de 170 ficou como melhor ponto de controle.
+
+**5. As salas, ramo da 8543, melhor estado (força de capa 15 a 48, familiar de vitalidade, fuga):** 8541 vencida (10 rodadas), 8542 vencida (22), 8545 vencida (26), 8543 vencida (15), 8544 vencida (11), 8546 vencida (18), 8545 na segunda visita vencida (17), **8547 perdida na rodada 22** (restam 170 de 2510); 8548 e 8549 não jogadas. Ramo direto: 8541, 8542, 8545 vencidas (10, 22, 20 rodadas), 8547 perdida (552 na cadeia final). A "rodada" é a do maior turno que um personagem jogou.
+
+**6. Para a próxima volta.** (a) Falta pouco na 8547 (de 7 % a 22 % da vida dos monstros): o que tira o grupo da luta é o fim, em que a última criatura 123 foge com o grupo a 10 a 100 de vida por personagem. (b) Alavancas reais ainda não usadas: a terceira capa para os que vendem o saque (cerca de 23 000 kamas na mochila, o suficiente para a terceira capa de três dos quatro), e **subir de nível**: o nível 48 abre a magia 153 (bônus de 20 a 70 por cento de dano por 3 a 5 turnos, 5 PA no grau 5) e o 54 a 149 (40 por cento de dano mais dano fixo); pela curva da T233 chegar ao nível 48 custa cerca de 3,5 horas de subida (840 s no 41, 2540 s no 48). (c) Receitas: nenhuma com peças vestíveis é feita só com o que a mochila traz.
+
+## T235 (a regressão do teste da missão 44 e a sala 8547 outra vez: o que o grupo de nível 40 não alcança)
+
+**1. A missão 44 voltou a ser verde: o teste de farm descansava pouco, e a bissecção enganou por um motivo de compilação.** `character_plays_quest_44_to_the_end_over_sockets` (com o pacote de dados) falhava com "o grupo [(118, 2), ... (118, 2)] foi vencido: terminou, vivo não, monstros caídos não". Bissecção por commit, cada um construído em uma árvore de trabalho separada sobre o **mesmo** `CARGO_TARGET_DIR`: `24aea84` e `f452f53` passam, `53e93b7` (T230) e todos os seguintes falham. **Armadilha medida:** com o diretório de compilação compartilhado, o cargo reaproveita o binário de teste mais novo quando os arquivos-fonte da outra árvore são mais antigos que o arquivo de dependências (o binário de teste fica em `target/release/build/server/<hash>/out/`, sem o caminho no hash). Rodando o teste na árvore principal logo depois de uma bissecção, ele "passava" (105 testes filtrados, o binário do `f452f53`) e o resultado só era confiável depois de tocar o arquivo ou rodar na mesma árvore. Os resultados em que "o teste passa sozinho" das voltas T230 a T234 podem ter vindo disso.
+**Causa.** Com o jogador de luta da T230 (planejador por casa, foco do grupo) o mesmo grupo de oito monstros 118 do mapa 1051 já não é vencido a partir da vida em que o teste o encontrava: a luta anterior termina com o personagem a 330 de 1740, e `farm_item` descansava **uma** vez (a hora e meia que o relógio avança dá cerca de mil de vida), então a luta seguinte, justamente a do grupo de oito, começava com 1229 de 1740 e o personagem caía na rodada 9. Nenhum bug de motor (o servidor deu a cura que a regra dá). **Correção** (só no teste, `farm_item`): descansa três vezes (três meias horas) depois de cada luta, e o personagem começa cada luta com a vida cheia, como um jogador que se senta até curar. O filtro de grupos (`max_members`, `SAFE_GROUP_LIFE`) ficou como estava: uma troca para escolher pelo produto vida×membros ainda deixava o grupo de oito como único que sobrava no fim do farm. Medido: a missão 44 fecha em 52 s.
+
+**2. Sala 8547 com o grupo de nível 40 (estado `e-pets`, mesmas regras da T234): nada do que foi tentado a vence, e a 8548 e a 8549 estão muito acima do grupo.** Salas pelo ramo da 8543: 8541, 8542, 8545, 8543, 8544, 8546 e 8545 (2ª visita) vencidas, **8547 perdida (restam 170 de 2510, uma criatura 123)**, 8548 e 8549 não jogadas; pelo ramo direto: 8541, 8542, 8545 vencidas, 8547 perdida (restam 400). O resultado de uma configuração se repete, mas **qualquer mudança mínima de rota ou de regra move a sobra de 170 a 650** (as lutas são determinísticas pela ordem das lutas, não pela regra): não há como julgar uma mudança de tática por uma só execução.
+Por que a 8547 pede mais do que o grupo tem: os dois monstros 600 do grupo (900 e 750 de vida) **se curam** (o feitiço 596 rouba 71 a 100 de vida a cada golpe e o 598 cura 71 a 100 em si), então o dano líquido do grupo neles é de uns 110 por rodada, não de 280; as criaturas 123 (feitiço 312: 4 PA, alcance de 1 a 6, **sem linha de visão**, 11 a 15 de dano de ar) acertam de 6 casas e andam 3, ou seja, alcançam de 9 casas: nem o recuo nem a perseguição (3 PM e alcance 2 de cada personagem, 5 casas) as pegam; o grupo gasta cerca de um terço dos turnos de personagem andando sem lançar. A vida do grupo (4 x cerca de 600) acaba antes de a última criatura cair.
+**Medido, tudo sobre o estado `e-pets` (ramo direto, sobra de vida dos monstros; linha de base 400):**
+| mudança | sobra | leitura |
+|---|---|---|
+| familiar de dano percentual 7522 (10 por refeição, dez refeições: +100 por cento; comida 301, 366, 367) no lugar do de vitalidade | 750 | pior: a vida do familiar vale mais que o dano |
+| capa de 1 PM (953, 3075 kamas) no lugar da capa de seis características | 1736 | muito pior: perde força e vida; o PM a mais não alcança as criaturas |
+| alcance de exposição dos monstros pelo alcance dos feitiços deles (123: 9 casas, não 4) no recuo e na exposição | 630 e 658 (ramo da 8543 e direto; antes 170 e 400) | pior, e reordena o foco das salas anteriores; descartado |
+| `PLACE_MODE=near`, `NO_RETREAT=1`, `FOCUS_WEIGHT=0,5` | 618, 555, 400 | sem ganho |
+Equipamento que as lojas **do mundo do pacote** oferecem a um personagem de nível 40: os anéis de dano fixo (modelo 2420, mais 4 a 5 de dano), as botas de dano percentual (2422), o amuleto de força (2425) e o cinto vêm dos vendedores 792 e 794, **que nenhum mapa do pacote traz** (`npcs.txt` não tem NPC com esses modelos); os escudos do vendedor 816 só dão resistência contra personagens (efeitos 250 a 264); as armas boas (1934 a 1943) são ferramentas de ofício de vendedores fora do caminho; sobram as capas de 1158 e o chapéu de classe, que o grupo já usa. O grupo tem 21 000 a 192 000 kamas e cerca de 4 700 de venda do saque por personagem: nenhuma capa a mais (200 000 cada). Pontos: 3 de magia (a 155 no grau 5 pede 4) e nenhum de característica.
+**Subir ao nível 48 não foi feito, e a conta mostra que não resolve:** a magia 153 soma 20 a 70 por cento de dano (efeito 138) por 3 a 5 turnos, o que sobre um golpe de 10 de base vale uns 7 de dano a mais, o mesmo que a 144 (soma fixa de 6 a 11) faz por 3 PA, e a 153 custa 5 PA; oito níveis dão cerca de 40 de vida e 40 de força a cada um (algo como 10 por cento de dano e 7 por cento de vida): menos que o necessário para a 8547 e longe do necessário para as salas seguintes. (A conta da T234, "20 a 70 por cento do dano total", estava errada: o bônus soma à característica, não multiplica o dano.)
+**A 8548 e a 8549 estão fora do alcance de quatro personagens de nível 40:** vida somada dos grupos fixos (média dos graus, `grupos-fixos.txt` e `monstros-fichas.txt`): 8541, 750; 8542, 1800; 8545, 1530 a 1740; **8547, 2500 e 3150; 8548, 4070 e 4430; 8549, 6520** (o chefe 113 com os 600 e os 601 e 603); o modelo de risco do teste dá 38 a 51 rodadas para a 8547 e o grupo de nível 40 faz cerca de 65 de dano líquido por rodada nos monstros 600. Esses grupos pedem oito jogadores de nível 60 (a masmorra é de oito). O que falta para a 8549 pelo caminho real é a **subida de verdade de mais personagens** (oito no grupo: o teste do grupo tem quatro contas fixas, `party_accounts`, e a subida inteira de oito leva mais de duas horas por parte) ou nível 60 (de 40 a 60, dezenas de horas de luta pelo seletor de mapas), e não uma tática.
+**Estado e ferramentas.** Melhor ponto de controle: `scratchpad/t234/e-pets.redb` (copiado a `scratchpad/t235/p-base.redb`; a sobra de 170 no ramo da 8543, de 400 no direto). Dois botões novos do teste de equipamento (o estado do grupo não é refeito, as capas, que são sorteio, ficam): `PET_ONLY=1` troca só o familiar (`PET_MODEL`) e `CAPE_ONLY=<modelo>` troca só a capa por um modelo do mesmo vendedor.
+
+## T236 (a masmorra em lista com oito personagens de nível 40: sete das nove salas vencidas até a 8548, a 8549 perdida por 433 de vida)
+
+**1. O que a T235 pedia.** A masmorra em lista (salas 8541 a 8549) é feita para oito jogadores; quatro de nível 40 perdiam a 8547 e não chegavam à 8548 nem à 8549. O maior grupo do jogo é de oito (`TEAM_MAX`). Esta volta põe oito de nível 40 no mesmo armazém.
+
+**2. Ferramentas do teste (só `crates/server/tests/incarnam_birth.rs`; nenhum motor mexido).** (a) `party_accounts` dá oito contas; `PARTY_FIRST=5` numera os quatro recém-nascidos de uma subida como 5 a 8 (contas `acct5` a `acct8`, nomes `Grupo5` a `Grupo8`), sem tocar nos quatro primeiros. (b) O grupo carregado de um armazém salvo passa a ser **todos os personagens do estado, por número** (quatro ou oito): contas, experiência, graus de magia, nomes e kamas vêm das linhas do armazém (`kamas_of_members`), e o auxiliar da arma lê o último membro, não o nome fixo `Grupo4`; os testes de equipamento e de familiar valem para oito. (c) `eight_characters_form_one_party_over_sockets`: o primeiro convida os outros sete pelo nome, cada um aceita (`PI`, `PA`), cada recém-chegado recebe o painel com todos os membros até então, e o nono convite é recusado com o código `f` (grupo cheio). A entrada na luta já era para qualquer tamanho (`JoinFight` do líder e dos companheiros, `Gp` de cada um); com oito, as casas de colocação dos mapas da masmorra bastam e o servidor aceitou os oito. (d) `two_saved_parties_are_merged_into_one_store` (`PARTY_MERGE_A`, `PARTY_MERGE_B`, `PARTY_MERGE_OUT`): às linhas de uma cópia do primeiro armazém somam-se as do segundo (personagens, mochilas, familiares, zaaps, ofícios, montarias), **sem mudar nenhuma característica**; só os números dos objetos do segundo são levantados acima dos do primeiro (o número do objeto é a chave do familiar, e dois armazéns contam objetos separadamente). Recusa se números ou nomes se repetirem. (e) O jogador de sala imprime por sala `ROOM <sala>: won|lost after <rodadas> rounds, foe life left <vida>, <vivos> of <n> characters alive` (`MateOutcome` ganhou `turns` e `foe_left`).
+
+**3. A subida dos quatro novos** (`four_newborns_climb_with_checkpoints_over_sockets`, `PARTY_FIRST=5`, `PARTY_CHECKPOINT_EVERY=1`, `STAY_FACTOR` 3, só lutas reais, uma execução só, **4321 s e 2473 lutas** do nível 1 ao 40; mesma classe 8 e mesma regra de construção, que vale sem mudança). Segundos por nível (a partir do anterior) e lutas acumuladas:
+| nível | s | lutas | mapa |
+|---|---|---|---|
+| 2 a 5 | 1, 3, 11, 37 | 1, 4, 15, 54 | 10295 |
+| 6, 7, 8 | 13, 17, 12 | 70, 88, 101 | 10333 |
+| 9 | 48 | 144 | 7422 |
+| 10 a 16 | 3, 7, 11, 17, 7, 5, 9 | 145, 147, 150, 157, 160, 162, 167 | 7438 |
+| 17 a 20 | 24, 26, 34, 19 | 179, 193, 210, 218 | 7438 |
+| 21 a 25 | 33, 36, 55, 51, 53 | 234, 252, 278, 309, 342 | 7438 |
+| 26 a 30 | 54, 68, 90, 80, 148 | 372, 413, 464, 508, 597 | 7438 |
+| 31 a 35 | 97, 163, 175, 256, 226 | 655, 754, 855, 1009, 1142 | 7438 |
+| 36 | 252 | 1292 | 7438 |
+| 37 | 381 | 1494 | 7438 |
+| 38 | 553 | 1793 | 7438 |
+| 39 | 542 | 2086 | 7438 |
+| 40 | 702 | 2473 | 7438 |
+Os quatro chegam com 1 781 289 de experiência cada. O seletor escolheu o mapa 7438 do nível 10 ao 40 (a T233 ficou no 7454: grupos de sorteio diferentes por sessão), e a subida toda cabe em pouco mais de uma hora. Pontos de controle a cada nível em `scratchpad/t236/cp/checkpoint-L<nível>.redb` (2 a 40; o 40 é o estado final, `scratchpad/t236/new4-l40.redb`). Pontos gastos pela regra pelos soquetes: força 100, vitalidade 95, magias 141, 143, 144 no grau 5 e 155 no grau 4, 3 pontos de magia sobrando, como os quatro primeiros.
+
+**4. O equipamento dos quatro novos, pelos mesmos testes da T234** sobre a cópia do estado de nível 40, com as kamas reais deles: martelo 493 da loja de 150 kamas, chapéu de classe 8619 e capa 958 (a melhor de três por força) e o familiar de vitalidade 7518 (10 refeições com o saque da mochila, uma a cada 5 h e 1 min do relógio do servidor). Kamas que sobraram: 177 985, 194 212, 137 233 e 176 026.
+
+**5. A fusão.** `p-base.redb` (os quatro da T235, estado `e-pets`) e o estado equipado dos novos viraram uma cópia só, `scratchpad/t236/e8.redb`: oito personagens de nível 40 no mesmo armazém; os originais não foram tocados.
+
+**6. As salas com oito** (cada ramo com um armazém copiado; uma configuração se repete, como na T235):
+| sala | ramo da 8543 | rodadas | vida dos monstros que sobrou | vivos |
+|---|---|---|---|---|
+| 8541 | vencida | 4 | 0 | 8 |
+| 8542 | vencida | 20 | 0 | 8 |
+| 8545 (1ª) | vencida | 14 | 0 | 8 |
+| 8543 | vencida | 6 | 0 | 8 |
+| 8544 | vencida | 8 | 0 | 8 |
+| 8546 | vencida | 12 | 0 | 7 |
+| 8545 (2ª) | vencida | 10 | 0 | 8 |
+| **8547** | **vencida** | 11 | 0 | 7 |
+| **8548** | **vencida** | 17 | 0 | 8 |
+| 8549 | **perdida** | 43 | **433** | 1 |
+Ramo direto: 8541, 8542, 8545 (10 rodadas), 8547 (11, 7 vivos) e 8548 (17, 7 vivos) vencidas; **8549 perdida** em 36 rodadas com **625** de vida dos monstros restando e 2 vivos. A 8547, perdida por quatro por 170 a 650 de vida, cai em 11 rodadas com oito; a 8548 (4070 a 4430 de vida de grupo) também. A 8549 (cerca de 6520 de vida, o monstro 113 com 600, 601 e 603) é o que falta: o grupo tira cerca de 85 a 90 por cento dela. 
+
+**7. Para a próxima volta.** (a) A 8549 pede um pouco mais: a terceira capa, a magia 153 (nível 48), ou dois personagens de classe diferente com cura/escudo para os oito; o desvio entre execuções (433 e 625 em dois ramos) é o da sorte das capas e da ordem das lutas. (b) Subir ao nível 48 custa cerca de 3,5 h por parte.
+
+## T237 (a sala 8549 vencida: o buff de vida recarregado a cada 5 turnos, e o fim da masmorra em lista)
+
+Estado de partida: `e8.redb` da T236 (oito personagens de nível 40, copiado; nada do original foi tocado). **Todas as salas da lista são vencidas pelo caminho real, nos dois ramos da 8545, e o grupo sai da masmorra pelo guardião.**
+
+**1. A sala 8549 (levantamento com o registro novo `CAST_LOG`).** Grupos fixos (grau sorteado): o monstro 113 (2250 a 2650 de vida) com os 600 (700 a 900, curam), os 601 (700 a 900), os 603 (300 a 420, invocados) e um 123; cerca de 6700 de vida. Quem lança o quê numa luta perdida (40 rodadas, 8 personagens, vida do grupo 4255):
+| lançador | feitiço | lançamentos | vida tirada ao grupo | vida dada aos monstros |
+|---|---|---|---|---|
+| 601 | 593 (4 PA, alcance 1 a 6, **círculo de raio 2**) | 23 | **2377** (cerca de 103 por lançamento: acerta vários personagens juntos) | 0 |
+| 113 | 229 (roubo de terra e empurrão) | 66 | 1446 | 0 |
+| 600 | 596 (rouba vida) e 598 (cura em si) | 12 e 7 | 934 | 457 e 260 |
+| 123 | 312 | 11 | 144 | 0 |
+Os 603 nunca lançam. O grupo dá cerca de 4,6 lançamentos do 141 por rodada contra os 16 que os 6 PA de oito personagens dariam (os de trás ficam parados quando os da frente ocupam as casas junto aos monstros); a corrida é por pouco: **a luta perdida tirava 6700 de vida dos monstros e curava 700 em 40 rodadas, enquanto o grupo perdia 4900 de vida: o mesmo número que a vida dele (4255 mais o buff).** Qualquer mudança mínima (um personagem que lança o buff de dano um turno depois, `JITTER`) vira o resultado: a linha de base ganha **3 de 8**, e por isso uma tática só vale se mexe a conta, não se ganha numa execução.
+
+**2. Ferramentas de teste (só `crates/server/tests/incarnam_birth.rs`).** `ROOM_SAVE_AT=<sala>` e `ROOM_SAVE_TO=<arquivo>` copiam o armazém quando o grupo, que chegou pelas salas anteriores do caminho real, está na sala; `saved_party_replays_one_room_of_the_list_dungeon_over_sockets` (`ROOM_NO`, `ROOM_FROM`, `ROOM_NEXT`, `ROOM_RESTS`) volta a jogar só essa sala em cerca de 7 s (os personagens recarregam a vida com descansos, porque a cópia traz a vida da linha gravada no fim da luta anterior). `CAST_LOG=1` imprime ao fim de cada luta os lançamentos por lançador e feitiço, a vida tirada ao grupo e a dada aos monstros (`log_casts`, o primeiro lutador do grupo só). `JITTER=k` atrasa um turno o buff de dano do membro de número k módulo 8, para ter outra luta da mesma força. A repetição determinística: o sorteio da luta é fixo, repetir a mesma configuração dá o mesmo resultado (3 execuções com 3, 4 ou 5 descansos deram a mesma sobra).
+
+**3. O que foi medido na 8549 (8 execuções por linha, `JITTER` 0 a 7, a partir do estado salvo na sala).**
+| tática | vitórias de 8 | leitura |
+|---|---|---|
+| linha de base (buff de vida uma vez por luta) | 3 | |
+| ameaça dos feitiços de círculo multiplicada pelo raio | 2 | sem ganho; descartada |
+| o personagem sem alvo a pé escolhe a casa de flanco pela distância em linha reta | 2 | sem ganho; descartada |
+| matar os 601 primeiro (ameaça ×4) | 0 | pior: os 600 curam enquanto o grupo anda até os 601 |
+| matar os 600 primeiro (ameaça ×3) | 3 | igual à base, com sobras menores |
+| os 601 por último (ameaça ×0,3) | 0 | pior |
+| **o buff de vida 155 a cada vez que a espera passa (5 turnos)** | **7** | **adotada** |
+
+**4. A causa do ganho: o buff 155 se soma.** O feitiço 155 (4 PA, grau 5) dá +151 a 180 de vitalidade (efeito 125) por 20 turnos, com **espera de 5 turnos** (`feiticos-alvos.txt`, coluna da recarga). O jogador o lançava **uma vez por luta** (T230). A lista de buffs do jogo só acrescenta (`add_buff` não troca o buff do mesmo feitiço: o servidor em Rust já fazia assim, lido da função de buff, spec 43 grupo 4), então cada lançamento soma a vida máxima e a atual do lançador: a vida máxima de um personagem passa de 660 a mais de 1000 no meio da luta. O custo é 4 de 6 PA a cada 6 turnos (cerca de 11 % dos PA); o ganho cobre o dano que a 593 e a 229 tiram, e os personagens ficam vivos por tempo bastante para o dano deles fechar a conta. Não há bug de motor aqui: o servidor aplicou o que o jogo aplica, e nenhum efeito saiu diferente da referência. O jogador de salas (`LIFE_RECAST`, 5 turnos, ligado por `play_list_dungeon_rounds`; `NO_LIFE_RECAST=1` volta ao uso único) relança o buff quando a espera acaba; as subidas continuam usando-o uma vez, como era.
+
+**5. A cadeia inteira, jogada do começo e sem estado intermediário** (o grupo de oito de `e8.redb`, o jogador final, execução única; as lutas são determinísticas pela configuração):
+| sala | ramo da 8543 | rodadas | vivos | ramo direto | rodadas | vivos |
+|---|---|---|---|---|---|---|
+| 8541 | vencida | 4 | 8 | vencida | 4 | 8 |
+| 8542 | vencida | 22 | 8 | vencida | 22 | 8 |
+| 8545 (1ª) | vencida | 16 | 8 | vencida | 11 | 8 |
+| 8543 | vencida | 6 | 8 | | | |
+| 8544 | vencida | 9 | 8 | | | |
+| 8546 | vencida | 12 | 8 | | | |
+| 8545 (2ª) | vencida | 11 | 8 | | | |
+| 8547 | vencida | 12 | 8 | vencida | 12 | 8 |
+| 8548 | vencida | 18 | 8 | vencida | 19 | 7 |
+| **8549** | **vencida** | 42 | 6 | **vencida** | 42 | 7 |
+Dez salas de dez pelo ramo da 8543 e seis de seis pelo ramo direto (antes: 9 de 10 e 5 de 6). Os oito saem de nível 44 (3 024 245 e 3 025 176 de experiência pelas salas, contra 1 781 289 na entrada): não foi preciso subir de nível para fechar a 8549.
+
+**6. O fim da masmorra, verificado.** O destino de vitória da 8549 é `S8549:9989:422` (`masmorras.txt`): o fim da luta leva os vencedores à **sala do tesouro, mapa 9989, casa 422**, como em qualquer sala da tabela. Nesse mapa está o guardião (NPC 784, casa 284); o roteiro dele (`roteiros-masmorra.txt`: `784|map:9989|0|ask:3231:2855` e `784|map:9989|2855|tp:9397:90`) pergunta 3231 com a única resposta 2855, que leva o personagem **ao mapa 9397, casa 90** (a sala de entrada do labirinto, de onde a masmorra começou; a saída da tabela de saídas do 9989, `404>9397:90`, é a mesma). O teste `leave_the_list_dungeon` faz o diálogo com os oito (`DialogStart`, `DQ` 3231 com a resposta 2855, `DialogAnswer`, `GDM` do 9397, casa 90): verde nos dois ramos. **Recompensa:** não há baú nem tabela de fim de masmorra no pacote (`baus.txt` não traz o mapa 9989); o que o grupo recebe é o da última luta: experiência (nível 44 no fim da cadeia) e o saque sorteado (nessa execução, o modelo 10741 para um membro e os modelos 901 e 8391 para outro). Chaves já foram gastas na entrada (`take:7511` e `take:8320` na 9395).
+
+**7. Estado e comandos.** O armazém salvo na entrada da 8549 (a cadeia da T236 jogada pelo caminho real): `scratchpad/t237/best-at8549.redb`; o de partida, `scratchpad/t237/base.redb` (cópia do `e8.redb`). Rodar a sala: `PARTY_STATE=<cópia> DOFUS_RETRO_DADOS=~/DofusDados cargo test --release -p server --test incarnam_birth saved_party_replays_one_room -- --ignored --nocapture`. A tática é um comportamento do jogo de teste, não do servidor.

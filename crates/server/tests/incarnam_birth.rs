@@ -501,6 +501,8 @@ thread_local! {
     /// The raw `GE` message of the last fight `play_fight` saw end.
     static LAST_FIGHT_END: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The last `As` sheet the fight player read while a fight ran (the fight loop consumes them).
+    /// The turns the fight player has played in the fight on this thread (the rounds a character took part in, T236).
+    static TURNS_PLAYED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static LAST_SHEET: std::cell::RefCell<Option<retro_protocol::map::Stats>> = const { std::cell::RefCell::new(None) };
     /// The experience the character has after the last fight `fight_group` won (from its entry of the fight end).
     static LAST_FIGHT_XP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
@@ -612,6 +614,65 @@ fn expected_damage(spell: &PackSpell, resistances: &[i64; 7]) -> f64 {
         .sum()
 }
 
+/// Per caster and spell: casts, life taken from my team, life given to the foes.
+type CastTotals = BTreeMap<String, (u32, i64, i64)>;
+
+thread_local! {
+    /// `CAST_LOG`: per (caster, spell) the casts, the life taken from my team and the life the foes were given.
+    static CAST_STATS: std::cell::RefCell<(Option<String>, CastTotals)> =
+        const { std::cell::RefCell::new((None, BTreeMap::new())) };
+}
+
+/// `CAST_LOG`: the spells of a fight by who cast them (read by the first fighter of my team only, since all see the same
+/// fight), printed at the end: how many casts, the life they took from my team and the life they gave the foes.
+fn log_casts(m: &S, fs: &FightState, models: &BTreeMap<i64, (u32, u8)>) {
+    use retro_protocol::fight::FightAction as A;
+    let team = fs.my_fighter().and_then(|f| f.team);
+    if fs.fighters.values().filter(|f| f.team == team).map(|f| f.id).min() != Some(fs.me) {
+        return;
+    }
+    let name = |id: i64| match models.get(&id) {
+        Some((model, _)) => format!("foe {model}"),
+        None => "ally".to_string(),
+    };
+    let ally = |id: i64| fs.fighters.get(&id).is_some_and(|f| f.team == team);
+    CAST_STATS.with(|cell| {
+        let (cur, stats) = &mut *cell.borrow_mut();
+        match m {
+            S::GameAction { kind, fields, .. } => match A::read(*kind, fields) {
+                Some(A::SpellCast { caster, spell, .. }) => {
+                    let key = format!("{} spell {spell}", name(caster));
+                    stats.entry(key.clone()).or_default().0 += 1;
+                    *cur = Some(key);
+                }
+                Some(A::Life { target, delta, .. }) => {
+                    if let Some(k) = cur.clone() {
+                        if delta < 0 && ally(target) {
+                            stats.entry(k).or_default().1 -= delta;
+                        } else if delta > 0 && !ally(target) {
+                            stats.entry(k).or_default().2 += delta;
+                        }
+                    }
+                }
+                Some(A::Heal { target, amount, .. }) if !ally(target) => {
+                    if let Some(k) = cur.clone() {
+                        stats.entry(k).or_default().2 += amount;
+                    }
+                }
+                _ => {}
+            },
+            S::FightEnded { .. } => {
+                for (k, v) in stats.iter() {
+                    eprintln!("CASTS {k}: casts {}, taken from my team {}, given to foes {}", v.0, v.1, v.2);
+                }
+                stats.clear();
+                *cur = None;
+            }
+            _ => {}
+        }
+    });
+}
+
 /// How much more the life of the focus foe is worth to the fight player (spec 50, T230).
 const FOCUS_WEIGHT: f64 = 1.5;
 
@@ -659,6 +720,9 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 });
             }
             note_monsters(&m, &mut models.borrow_mut());
+            if std::env::var_os("CAST_LOG").is_some() {
+                log_casts(&m, fs, &models.borrow());
+            }
             if matches!(m, S::Info { .. }) {
                 FIGHT_NOTICES.with(|slot| slot.borrow_mut().push(m.clone()));
             }
@@ -728,6 +792,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
     let mut turn_no: u32 = 0;
     let mut last_buff: Option<u32> = None;
     let mut life_cast = false;
+    let mut last_life: u32 = 0;
     while std::time::Instant::now() < deadline {
         match drain(game, fs, &my_turn) {
             None => {
@@ -740,6 +805,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         casts.clear();
         refused.clear();
         turn_no += 1;
+        TURNS_PLAYED.with(|t| t.set(turn_no));
         let turn_start = fs.my_fighter().map(|m| (m.ap, m.mp, m.cell)).unwrap_or_default();
         let foe_total = |fs: &FightState| -> i64 {
             let team = fs.my_fighter().and_then(|m| m.team);
@@ -751,7 +817,13 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         // with no answer at all, and the test then waited `TIMEOUT` (5 s) for it every turn (spec 50, T232)
         if let Some((buff, cost, turns, wait)) = BUFF_SPELL.get() {
             let me = fs.my_fighter().cloned().expect("me");
-            if me.ap >= cost && last_buff.is_none_or(|t| turn_no >= t + turns.max(wait)) {
+            // `JITTER=k`: the member whose id is k modulo 8 casts the damage buff one turn late; the dice of the fight are
+            // fixed by what was cast, so this gives another fight of the same strength to compare tactics over
+            let late = std::env::var("JITTER")
+                .ok()
+                .and_then(|v| v.parse::<i64>().ok())
+                .is_some_and(|k| k > 0 && turn_no == 1 && fs.me % 8 == k % 8);
+            if me.ap >= cost && !late && last_buff.is_none_or(|t| turn_no >= t + turns.max(wait)) {
                 cast_seen.set(false);
                 game.send(&[C::CastSpell { spell: buff, cell: CellId(me.cell as u16) }]).unwrap();
                 if drain(game, fs, &cast_done).is_none() {
@@ -768,7 +840,11 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         // the life buff goes on the caster once, from the second turn when its AP are there
         if let Some((spell, cost)) = LIFE_BUFF.get() {
             let me = fs.my_fighter().cloned().expect("me");
-            if me.ap >= cost && !life_cast && turn_no >= 2 {
+            // in the rooms of the list dungeon it is cast again each time its wait is over (5 turns; it lasts 20 and the
+            // bonuses of the casts add up, as the game's buff list adds them: spec 50, T237)
+            let again = LIFE_RECAST.load(std::sync::atomic::Ordering::Relaxed);
+            let due = !life_cast || (again > 0 && turn_no >= last_life + again);
+            if me.ap >= cost && due && turn_no >= 2 {
                 cast_seen.set(false);
                 game.send(&[C::CastSpell { spell, cell: CellId(me.cell as u16) }]).unwrap();
                 if drain(game, fs, &cast_done).is_none() {
@@ -781,7 +857,8 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                         FIGHT_NOTICES.with(|n| n.borrow().last().cloned())
                     );
                 }
-                life_cast = cast_seen.get();
+                life_cast = cast_seen.get() || life_cast;
+                last_life = turn_no;
             }
         }
         for _ in 0..12 {
@@ -917,28 +994,30 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             // a wounded character that staying would kill and that cannot finish a foe from anywhere it reaches steps out of
             // the foes' reach once its casts are made (spec 50, T231)
             let survive = std::env::var_os("RETREAT_SURVIVE").is_some();
-            let retreat = (me.mp > 0 && !moved && std::env::var_os("RETREAT").is_some())
-                .then(|| {
-                    let here_risk = exposure(me.cell);
-                    let cells = fs.reachable(grid);
-                    let can_finish = |from: i32| {
-                        foes.iter().any(|f| {
-                            spells.iter().any(|s| usable(s, from, me.ap, f, &casts).is_some_and(|t| t >= f.life as f64))
-                        })
-                    };
-                    (me.life as f64 <= here_risk && !can_finish(me.cell) && !cells.iter().any(|&c| can_finish(c)))
-                        .then(|| {
-                            cells
-                                .iter()
-                                .copied()
-                                .map(|c| (c, exposure(c)))
-                                .filter(|(_, e)| *e < here_risk && (!survive || *e < me.life as f64))
-                                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-                                .map(|(c, _)| c)
-                        })
-                        .flatten()
-                })
-                .flatten();
+            let retreat = (me.mp > 0
+                && !moved
+                && (RETREAT_ON.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("RETREAT").is_some()))
+            .then(|| {
+                let here_risk = exposure(me.cell);
+                let cells = fs.reachable(grid);
+                let can_finish = |from: i32| {
+                    foes.iter().any(|f| {
+                        spells.iter().any(|s| usable(s, from, me.ap, f, &casts).is_some_and(|t| t >= f.life as f64))
+                    })
+                };
+                (me.life as f64 <= here_risk && !can_finish(me.cell) && !cells.iter().any(|&c| can_finish(c)))
+                    .then(|| {
+                        cells
+                            .iter()
+                            .copied()
+                            .map(|c| (c, exposure(c)))
+                            .filter(|(_, e)| *e < here_risk && (!survive || *e < me.life as f64))
+                            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                            .map(|(c, _)| c)
+                    })
+                    .flatten()
+            })
+            .flatten();
             let better = (me.mp > 0 && !moved && me.ap >= cheapest && retreat.is_none())
                 .then(|| {
                     fs.reachable(grid)
@@ -1256,7 +1335,11 @@ fn farm_item(
         cell = next.expect("my cell");
         got += LAST_FIGHT_ITEMS.with(|s| s.borrow().iter().filter(|(m, _)| *m == item).map(|(_, q)| q).sum::<u32>());
         fights += 1;
-        rest(game, &clock);
+        // a half hour of rest gives back about a thousand life, and a crowd of eight leaves the character with less than
+        // that: sit until the life is whole again, so the next fight does not start wounded
+        for _ in 0..3 {
+            rest(game, &clock);
+        }
         std::thread::sleep(Duration::from_millis(1300));
         cell = read_content(game, id).unwrap_or(cell);
     }
@@ -1544,6 +1627,9 @@ struct MateOutcome {
     sheet: Option<retro_protocol::map::Stats>,
     /// The items (model, quantity) its entry of the fight end gave it.
     items: Vec<(u32, u32)>,
+    /// The turns this character played, and the life the foes still had when the fight ended (T236).
+    turns: u32,
+    foe_left: i64,
 }
 
 /// What a character reads of the fight it joined before it places itself: the messages after the join, the placement cells
@@ -1660,7 +1746,7 @@ fn fight_group_together(
     let buff = BUFF_SPELL.get();
     let life_buff = LIFE_BUFF.get();
     let focus = std::sync::Arc::new(std::sync::Mutex::new(None::<i64>));
-    type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>, Vec<(u32, u32)>);
+    type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>, Vec<(u32, u32)>, u32);
     let played: Vec<Played> = std::thread::scope(|scope| {
         let handles: Vec<_> = group
             .iter_mut()
@@ -1676,6 +1762,7 @@ fn fight_group_together(
                     LIFE_BUFF.set(life_buff);
                     FOCUS.with(|slot| *slot.borrow_mut() = Some(focus));
                     LAST_SHEET.with(|slot| *slot.borrow_mut() = None);
+                    TURNS_PLAYED.with(|t| t.set(0));
                     let ended = play_fight_for(game, fs, grid, limit);
                     let end =
                         LAST_FIGHT_END.with(|slot| slot.borrow_mut().take()).and_then(|raw| read_fight_end(&raw).ok());
@@ -1685,7 +1772,7 @@ fn fight_group_together(
                         .and_then(|e| e.entries.iter().find(|x| x.id == me))
                         .map(|x| read_items(&x.items))
                         .unwrap_or_default();
-                    (ended, xp, LAST_SHEET.with(|slot| slot.borrow_mut().take()), items)
+                    (ended, xp, LAST_SHEET.with(|slot| slot.borrow_mut().take()), items, TURNS_PLAYED.with(|t| t.get()))
                 })
             })
             .collect();
@@ -1696,7 +1783,7 @@ fn fight_group_together(
     // point of life, no energy lost; only a team with nobody standing has lost
     let someone_stands =
         group.iter().zip(states.iter()).any(|((_, id), fs)| fs.fighters.get(&id.0).is_some_and(|m| m.life > 0));
-    for (((game, id), fs), (ended, xp, mut sheet, items)) in group.iter_mut().zip(states.iter()).zip(played) {
+    for (((game, id), fs), (ended, xp, mut sheet, items, turns)) in group.iter_mut().zip(states.iter()).zip(played) {
         let me = fs.fighters.get(&id.0).expect("me");
         let outcome = FightOutcome {
             ended,
@@ -1713,7 +1800,9 @@ fn fight_group_together(
         } else {
             None
         };
-        out.push(MateOutcome { outcome, cell, xp, sheet, items });
+        let foe_left =
+            fs.fighters.values().filter(|f| f.team != me.team && !f.dead).map(|f| f.life.max(0)).sum::<i64>();
+        out.push(MateOutcome { outcome, cell, xp, sheet, items, turns, foe_left });
     }
     out
 }
@@ -10401,6 +10490,16 @@ fn travel_gated(
     None
 }
 
+/// The kamas each member of `party` holds in `rows`, in the order of the party (its members are the characters of the state by
+/// number, the names tell which row is whose).
+fn kamas_of_members(party: &Party, rows: &[store::CharacterRow]) -> Vec<i64> {
+    party
+        .names
+        .iter()
+        .map(|name| i64::try_from(rows.iter().find(|r| &r.name == name).map_or(0, |r| r.kamas)).unwrap())
+        .collect()
+}
+
 /// The party of the grown-by-play tests: four breed 8 characters born at level 1 in Incarnam on the real server state.
 struct Party {
     members: Vec<(Connection, CharacterId)>,
@@ -10426,8 +10525,9 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
         grow_in_stretches(&mut party, &pack, target);
         return Some(party);
     }
+    let first = party_first();
     let players = store::Players {
-        characters: (1..=4)
+        characters: (first..first + 4)
             .map(|i| real_character(i, &format!("acct{i}"), &format!("Grupo{i}"), 1, BIRTH, 0))
             .collect(),
         ..store::Players::default()
@@ -10437,13 +10537,13 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the clock");
     let mut grind = PartyGrind::new(target, 4);
     let mut members = Vec::new();
-    for n in 1..=4usize {
+    for (k, n) in (first..first + 4).enumerate() {
         let (mut game, list) = open_game_as(&login_address, game_port, &format!("acct{n}"), &format!("pass{n}"));
         let id = list[0].id;
         select(&mut game, id);
         assert_eq!(enter_map(&mut game, id), (BIRTH.0, Some(BIRTH.1)));
         let sheet = last_sheet(&game.seen);
-        grind.spend(n - 1, &mut game, sheet, 1);
+        grind.spend(k, &mut game, sheet, 1);
         members.push((game, id));
     }
     let started = std::time::Instant::now();
@@ -10453,7 +10553,7 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     }
     let cell = cells[0];
     cells.iter_mut().for_each(|c| *c = cell);
-    let names = (1..=4).map(|i| format!("Grupo{i}")).collect();
+    let names = (first..first + 4).map(|i| format!("Grupo{i}")).collect();
     let mut party = Party { members, names, clock, dir, _store: store, grind, map: BIRTH.0, cells, xp };
     grow_in_stretches(&mut party, &pack, target);
     eprintln!(
@@ -10505,7 +10605,7 @@ fn save_checkpoint(party: &Party, level: u32, dir: &Path) {
     let _ = std::fs::remove_file(&path);
     std::fs::copy(party.dir.join("estado.redb"), &path).expect("the checkpoint is copied");
     let state = Store::open(&path).unwrap().load().unwrap();
-    assert_eq!(state.players.characters.len(), 4, "four characters are checkpointed");
+    assert_eq!(state.players.characters.len(), party.members.len(), "every member is checkpointed");
     for row in &state.players.characters {
         let at = party.grind.levels.level_for(row.xp.unwrap_or(0));
         assert!(at >= level, "{} is checkpointed at level {at}: {row:?}", row.name);
@@ -10513,9 +10613,16 @@ fn save_checkpoint(party: &Party, level: u32, dir: &Path) {
     eprintln!("checkpoint of level {level} saved to {} ({} fights)", path.display(), party.grind.fights);
 }
 
-/// The accounts of the party tests.
+/// The accounts of the party tests: eight (the most a party holds, spec 50, T236); a party of four logs in with its own.
 fn party_accounts() -> String {
-    (1..=4).map(|i| format!("acct{i}:pass{i}:Tester\n")).collect()
+    (1..=8).map(|i| format!("acct{i}:pass{i}:Tester\n")).collect()
+}
+
+/// The number of the first character of a party grown by fights: `PARTY_FIRST` from the environment (5 grows the four
+/// characters that join the first four in a party of eight, T236), 1 by default. The characters of one party are numbered
+/// from it, and so are their accounts and names.
+fn party_first() -> u64 {
+    std::env::var("PARTY_FIRST").ok().and_then(|v| v.parse().ok()).filter(|n| (1..=5).contains(n)).unwrap_or(1)
 }
 
 /// The server state of the party tests: the pack's groups on every map, as it ships (no stand-in draw).
@@ -10540,12 +10647,120 @@ fn save_party_state(party: &Party, target: u32) {
     let _ = std::fs::remove_file(&path);
     std::fs::copy(party.dir.join("estado.redb"), &path).expect("the party state is copied");
     let state = Store::open(&path).unwrap().load().unwrap();
-    assert_eq!(state.players.characters.len(), 4, "four characters are saved");
+    assert_eq!(state.players.characters.len(), party.members.len(), "every member is saved");
     for row in &state.players.characters {
         let level = party.grind.levels.level_for(row.xp.unwrap_or(0));
         assert!(level >= target, "{} is saved at level {level}: {row:?}", row.name);
     }
     eprintln!("party state saved to {}", path.display());
+}
+
+/// Two saved parties in one store (spec 50, T236): every character of `second` (its rows, bags, pets, zaaps, jobs, mounts)
+/// is added to a copy of `first`, written to `out`. The two parties never shared a store, so the characters are numbered
+/// apart (`PARTY_FIRST`) and the objects of the second one are renumbered above the first one's (an object number is the
+/// key of its pet row, and a store holds one object under one number); nothing of any character is changed.
+fn merge_saved_parties(first: &Path, second: &Path, out: &Path) {
+    let _ = std::fs::remove_file(out);
+    std::fs::copy(first, out).expect("the first state is copied");
+    let target = Store::open(out).unwrap();
+    let mut players = target.load().unwrap().players;
+    let other = Store::open(second).unwrap().load().unwrap();
+    let numbers: Vec<u64> = players.characters.iter().map(|r| r.number).collect();
+    assert!(
+        other.players.characters.iter().all(|r| !numbers.contains(&r.number)),
+        "the two parties are numbered apart: {numbers:?}"
+    );
+    let names: Vec<&String> = players.characters.iter().map(|r| &r.name).collect();
+    assert!(other.players.characters.iter().all(|r| !names.contains(&&r.name)), "the two parties are named apart");
+    let lift = players
+        .items
+        .iter()
+        .map(|i| i.id)
+        .max()
+        .unwrap_or(0)
+        .max(players.pets.iter().map(|p| p.item).max().unwrap_or(0));
+    let mount_lift = players.mounts.iter().map(|m| m.id).max().unwrap_or(0);
+    players.characters.extend(other.players.characters);
+    players.jobs.extend(other.players.jobs);
+    players.items.extend(other.players.items.into_iter().map(|mut i| {
+        i.id += lift;
+        i
+    }));
+    players.banks.extend(other.players.banks);
+    players.zaaps.extend(other.players.zaaps);
+    players.pets.extend(other.players.pets.into_iter().map(|mut p| {
+        p.item += lift;
+        p
+    }));
+    players.mounts.extend(other.players.mounts.into_iter().map(|mut m| {
+        m.id += mount_lift;
+        m
+    }));
+    let ids: std::collections::BTreeSet<u32> = players.items.iter().map(|i| i.id).collect();
+    assert_eq!(ids.len(), players.items.len(), "every object keeps its own number");
+    target.save_players(&players).expect("the merged party is written");
+    let back = Store::open(out).unwrap().load().unwrap();
+    assert_eq!(back.players.characters.len(), players.characters.len());
+    eprintln!(
+        "merged: {} characters, {} objects, {} pets (the second party's objects lifted by {lift})",
+        back.players.characters.len(),
+        back.players.items.len(),
+        back.players.pets.len()
+    );
+}
+
+/// The two saved parties of `PARTY_MERGE_A` and `PARTY_MERGE_B` (copies) in one store, written to `PARTY_MERGE_OUT` (T236).
+#[test]
+#[ignore = "merges two saved parties into one store of eight (spec 50, T236)"]
+fn two_saved_parties_are_merged_into_one_store() {
+    let get = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+    let (Some(a), Some(b), Some(out)) = (get("PARTY_MERGE_A"), get("PARTY_MERGE_B"), get("PARTY_MERGE_OUT")) else {
+        return;
+    };
+    merge_saved_parties(&a, &b, &out);
+}
+
+/// Eight characters form one party over sockets (spec 50, T236): the first invites the other seven by name, each accepts, the
+/// panel of every member lists the eight, the leader stays the first, and a ninth invitation is refused for a full group.
+#[test]
+fn eight_characters_form_one_party_over_sockets() {
+    let players = store::Players {
+        characters: (1..=9)
+            .map(|i| real_character(i, &format!("acct{i}"), &format!("Grupo{i}"), 1, BIRTH, 0))
+            .collect(),
+        ..store::Players::default()
+    };
+    let accounts: String = (1..=9).map(|i| format!("acct{0}:pass{0}:Tester\n", i)).collect();
+    let Some((login_address, game_port, _store, dir)) = real_server("party-of-eight", players, &accounts, |_| {})
+    else {
+        return;
+    };
+    let mut members = Vec::new();
+    for n in 1..=9usize {
+        let (mut game, list) = open_game_as(&login_address, game_port, &format!("acct{n}"), &format!("pass{n}"));
+        let id = list[0].id;
+        select(&mut game, id);
+        enter_map(&mut game, id);
+        members.push((game, id));
+    }
+    for n in 1..8usize {
+        members[0].0.send(&[C::PartyInvite(format!("Grupo{}", n + 1))]).unwrap();
+        members[0].0.wait_for("PIK", TIMEOUT, |m| matches!(m, S::PartyInvited { .. })).unwrap();
+        members[n].0.wait_for("PIK", TIMEOUT, |m| matches!(m, S::PartyInvited { .. })).unwrap();
+        members[n].0.send(&[C::PartyAccept]).unwrap();
+        let S::PartyMembers { members: listed, .. } =
+            members[n].0.wait_for("PM+", TIMEOUT, |m| matches!(m, S::PartyMembers { .. })).unwrap()
+        else {
+            unreachable!()
+        };
+        // the newcomer is shown the whole party at once: the members so far and itself
+        assert_eq!(listed.len(), n + 1, "member {} is shown the party", n + 1);
+    }
+    members[0].0.seen.clear();
+    members[0].0.send(&[C::PartyInvite("Grupo9".into())]).unwrap();
+    let refused = members[0].0.wait_for("PIE", TIMEOUT, |m| matches!(m, S::PartyInviteRefused(_))).unwrap();
+    assert!(matches!(&refused, S::PartyInviteRefused(code) if code == "f"), "a group of nine is refused: {refused:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The party of the saved state (`save_party_state`) on a fresh server: the members log in where the climb left them.
@@ -10576,13 +10791,18 @@ fn party_from_state_file_with(
             extra(game);
         })?;
     let clock = SESSION_CLOCK.with(|c| c.borrow().clone()).expect("the clock");
-    let mut grind = PartyGrind::new(target, 4);
     let state = store.load().unwrap();
-    let xp: Vec<u64> = (1..=4u64)
-        .map(|n| state.players.characters.iter().find(|r| r.number == n).and_then(|r| r.xp).unwrap_or(0))
+    // the party is every character of the state, by number (four, or eight in T236)
+    let mut numbers: Vec<u64> = state.players.characters.iter().map(|r| r.number).collect();
+    numbers.sort_unstable();
+    let mut grind = PartyGrind::new(target, numbers.len());
+    let xp: Vec<u64> = numbers
+        .iter()
+        .map(|n| state.players.characters.iter().find(|r| r.number == *n).and_then(|r| r.xp).unwrap_or(0))
         .collect();
     let (mut members, mut cells, mut map) = (Vec::new(), Vec::new(), 0);
-    for n in 1..=4usize {
+    for (k, n) in numbers.iter().copied().enumerate() {
+        let n = n as usize;
         let (mut game, list) = open_game_as(&login_address, game_port, &format!("acct{n}"), &format!("pass{n}"));
         let id = list[0].id;
         select(&mut game, id);
@@ -10602,10 +10822,10 @@ fn party_from_state_file_with(
         // the fight player casts the spells the saved character holds, at the grades the list shows (the fight build
         // is set as after a level-up; the points left, if any, are spent on the best spells)
         for spell in held.into_iter().flatten() {
-            grind.grades[n - 1].insert(spell.id, spell.level);
+            grind.grades[k].insert(spell.id, spell.level);
         }
         let sheet = last_sheet(&game.seen);
-        grind.spend(n - 1, &mut game, sheet, grind.levels.level_for(xp[n - 1]));
+        grind.spend(k, &mut game, sheet, grind.levels.level_for(xp[k]));
         cells.push(cell.or_else(|| read_content(&mut game, id)).expect("my cell"));
         members.push((game, id));
     }
@@ -10619,7 +10839,8 @@ fn party_from_state_file_with(
     }
     // the best spells cost 5 and 6 AP and the foes of the first maps take AP away: the fight player keeps the cheaper damage
     // spells the characters hold for the turns with fewer AP, or it stands still next to a foe that kites it
-    let cheap: Vec<PackSpell> = grind.grades[3]
+    let last = numbers.len() - 1;
+    let cheap: Vec<PackSpell> = grind.grades[last]
         .iter()
         .filter(|(sp, _)| !grind.best.iter().any(|(b, _)| b == *sp))
         .filter_map(|(sp, gr)| {
@@ -10629,15 +10850,21 @@ fn party_from_state_file_with(
         .filter(|l| l.average > 0.0 && l.ap <= 4)
         .collect();
     PACK_SPELLS.with(|slot| slot.borrow_mut().extend(cheap));
-    // the weapon the last member wears (the four are alike) joins the spells: the fight player strikes when it is worth more
+    // the weapon the last member wears (the members are alike) joins the spells: the fight player strikes when it is worth more
     if let Some(pack) = real_pack() {
-        let weapon = state.players.items.iter().find(|i| i.owner == "Grupo4" && i.position == Some(1)).and_then(|i| {
-            let kind = std::fs::read_to_string(pack.join("servidor/itens.txt")).ok()?.lines().find_map(|l| {
-                let f: Vec<&str> = l.split(':').collect();
-                (f.first()? == &i.model.to_string()).then(|| f[1].parse().ok())?
-            })?;
-            weapon_as_spell(&pack, i.model, kind, &i.effects)
-        });
+        let last_name = state.players.characters.iter().find(|r| r.number == numbers[last]).map(|r| r.name.clone());
+        let weapon = state
+            .players
+            .items
+            .iter()
+            .find(|i| Some(&i.owner) == last_name.as_ref() && i.position == Some(1))
+            .and_then(|i| {
+                let kind = std::fs::read_to_string(pack.join("servidor/itens.txt")).ok()?.lines().find_map(|l| {
+                    let f: Vec<&str> = l.split(':').collect();
+                    (f.first()? == &i.model.to_string()).then(|| f[1].parse().ok())?
+                })?;
+                weapon_as_spell(&pack, i.model, kind, &i.effects)
+            });
         if let Some(weapon) = weapon.filter(|w| w.average > 0.0) {
             eprintln!(
                 "the worn weapon joins the fight spells: {} AP, range {} to {}, average {}",
@@ -10646,7 +10873,10 @@ fn party_from_state_file_with(
             PACK_SPELLS.with(|slot| slot.borrow_mut().push(weapon));
         }
     }
-    let names = (1..=4).map(|i| format!("Grupo{i}")).collect();
+    let names = numbers
+        .iter()
+        .map(|n| state.players.characters.iter().find(|r| r.number == *n).map(|r| r.name.clone()).unwrap_or_default())
+        .collect();
     Some(Party { members, names, clock, dir, _store: store, grind, map, cells, xp })
 }
 
@@ -10945,9 +11175,7 @@ fn party_in_the_first_room_of_the_list_dungeon(name: &str) -> Option<Party> {
     let mut party = party_from_saved_state(name, PARTY_DUNGEON_LEVEL)?;
     const KEY_PRICE: i64 = 2000;
     let rows = party._store.load().unwrap().players.characters;
-    let mut kamas: Vec<i64> = (1..=4u64)
-        .map(|n| i64::try_from(rows.iter().find(|r| r.number == n).map_or(0, |r| r.kamas)).unwrap())
-        .collect();
+    let mut kamas = kamas_of_members(&party, &rows);
     eprintln!("the party starts on map {} with {kamas:?} kamas", party.map);
     assert!(kamas.iter().all(|k| *k >= 2 * KEY_PRICE + 300), "each member holds the price of both keys and the trip");
     // the zaap of Astrub is learned on the way, the one of the hall when the party reaches it
@@ -11078,7 +11306,12 @@ fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i6
     for _ in 0..want.tries {
         game.seen.clear();
         game.send(&[C::ShopBuy { model: want.model, quantity: 1 }]).unwrap();
-        game.wait_for("EBK", TIMEOUT, |m| matches!(m, S::BuyAccepted)).unwrap();
+        // a member that cannot pay for one more of the tries keeps the best of what it has (the kamas are the climb's)
+        let answer = game.wait_for("EBK or EBE", TIMEOUT, |m| matches!(m, S::BuyAccepted | S::BuyRefused)).unwrap();
+        if answer == S::BuyRefused && !bought.is_empty() {
+            break;
+        }
+        assert_eq!(answer, S::BuyAccepted, "the first object of {} is paid for", want.model);
         let added = game.seen.iter().find_map(|m| match m {
             S::ItemsAdded(items) => items.first().cloned(),
             _ => None,
@@ -11088,12 +11321,12 @@ fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i6
             bought.push((item.id, item.effects));
         }
     }
-    game.send(&[C::ExchangeLeave]).unwrap();
     let (id, effects) = bought
         .iter()
         .max_by_key(|(_, e)| effect_value(e, want.key))
         .cloned()
         .unwrap_or_else(|| panic!("an object of {} was announced", want.model));
+    game.send(&[C::ExchangeLeave]).unwrap();
     game.seen.clear();
     game.send(&[C::MoveItem { id, position: i32::from(want.slot), quantity: None }]).unwrap();
     game.wait_for(
@@ -11108,7 +11341,7 @@ fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i6
         "  {} x{} of {} at {price} each: rolls of effect {} {rolls:?}, worn {id} with {effects}",
         want.npc, want.tries, want.model, want.key
     );
-    (price * i64::from(want.tries), effect_value(&effects, want.key), sheet)
+    (price * i64::try_from(bought.len()).unwrap(), effect_value(&effects, want.key), sheet)
 }
 
 /// The gear of the party (spec 50, T227), by the shops of the key seller hall, on a copy of the saved level 40 state and
@@ -11119,22 +11352,20 @@ fn buy_and_wear(game: &mut Connection, seller: i64, want: &GearWant) -> (i64, i6
 #[ignore = "needs the saved party of the climb test (spec 50, T205)"]
 fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
     // (map, NPC, model, position, effect that picks the roll, objects bought) of each member
-    const GEAR: [[GearWant; 2]; 4] = {
+    const GEAR: [[GearWant; 2]; 8] = {
         const fn want(map: u32, npc: u32, model: u32, slot: u8, key: i64, tries: u32) -> GearWant {
             GearWant { map, npc, model, slot, key, tries }
         }
         // the class hat of the spells 141, 145, 154 and 155 (the one of 154 takes an AP off its cost) and the cape of the six
-        // characteristics, the best of three by its intelligence (the build is the fire one)
-        const MEMBER: [GearWant; 2] = [want(10117, 958, 8619, 6, 0, 1), want(10122, 1158, 958, 7, 126, 3)];
-        [MEMBER, MEMBER, MEMBER, MEMBER]
+        // characteristics, the best of three by its strength (the build is the strength one, T229)
+        const MEMBER: [GearWant; 2] = [want(10117, 958, 8619, 6, 0, 1), want(10122, 1158, 958, 7, 118, 3)];
+        [MEMBER; 8]
     };
     let Some(pack) = real_pack() else { return };
     let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
     let Some(mut party) = party_from_saved_state("gear", PARTY_DUNGEON_LEVEL) else { return };
     let rows = party._store.load().unwrap().players.characters;
-    let mut kamas: Vec<i64> = (1..=4u64)
-        .map(|n| i64::try_from(rows.iter().find(|r| r.number == n).map_or(0, |r| r.kamas)).unwrap())
-        .collect();
+    let mut kamas = kamas_of_members(&party, &rows);
     eprintln!(
         "the fight build: element {:?}, best spells {:?}, grades {:?}",
         party.grind.element.number(),
@@ -11144,7 +11375,7 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
     if std::env::var_os("GEAR_DRY").is_some() {
         return;
     }
-    let mut sheets: Vec<Option<retro_protocol::map::Stats>> = vec![None; 4];
+    let mut sheets: Vec<Option<retro_protocol::map::Stats>> = vec![None; party.members.len()];
     let from = party.map;
     travel(&mut party.members, &pack, from, &mut party.cells, 7411);
     for (game, _) in party.members.iter_mut() {
@@ -11159,7 +11390,19 @@ fn saved_party_buys_and_wears_the_gear_of_the_hall_shops_over_sockets() {
         let from = if map == 10122 { 10114 } else { from };
         travel(&mut party.members, &pack, from, &mut party.cells, map);
         for (n, (game, _)) in party.members.iter_mut().enumerate() {
-            for want in GEAR[n].iter().filter(|w| w.map == map) {
+            // the pet of the seller 812 (one kama; it rolls no stat, the meals give it, `saved_party_feeds_its_pets_over_sockets`)
+            let pet = GearWant { map: 10122, npc: 812, model: pet_model(), slot: 8, key: 0, tries: 1 };
+            // `PET_ONLY` swaps the pet of a state that already has its gear (the capes are a lottery: they are kept)
+            let pet_only = std::env::var_os("PET_ONLY").is_some();
+            // `CAPE_ONLY` swaps the cape for another model of the same seller (one object, no roll to pick)
+            let cape_only: Option<u32> = std::env::var("CAPE_ONLY").ok().and_then(|v| v.parse().ok());
+            let other = cape_only.map(|model| GearWant { map: 10122, npc: 1158, model, slot: 7, key: 0, tries: 1 });
+            for want in GEAR[n]
+                .iter()
+                .chain(std::iter::once(&pet))
+                .filter(|w| w.map == map && (!pet_only || w.npc == 812) && (other.is_none() || w.npc == 1158))
+            {
+                let want = other.as_ref().unwrap_or(want);
                 let seller = real_actor(map, want.npc);
                 let (cost, roll, sheet) = buy_and_wear(game, seller, want);
                 sheets[n] = Some(sheet);
@@ -11248,6 +11491,73 @@ fn saved_party_buys_and_wears_a_weapon_of_a_shop_over_sockets() {
     let _ = std::fs::remove_dir_all(&party.dir);
 }
 
+/// The model of the pet the gear test buys (`PET_MODEL`): 7518 gives vitality (its foods are of type 47), 7712 strength (its
+/// foods are the models 287, 288 and 300); both are fed with `saved_party_feeds_its_pets_over_sockets`.
+fn pet_model() -> u32 {
+    std::env::var("PET_MODEL").ok().and_then(|v| v.parse().ok()).unwrap_or(7518)
+}
+
+/// The pets of the party grow by meals (spec 50, T234; spec 52 §1.4 and §1.5): the pet of the shop worn at position 8 (the
+/// bought one rolls no stat, the stat comes with the meals) eats the food of the bag that its table line names, one meal
+/// each time the interval of its line has passed (5 hours for both pets: the clock of the server is moved, as the party
+/// does to sit and heal), `PET_MEALS` times (10 give the 150 of the vitality pet, 8 the 80 of the strength one; `PET_FOODS` and
+/// `PET_KEY` name the food models and the effect for the strength one). The state goes to `PARTY_GEAR_STATE`.
+#[test]
+#[ignore = "needs the saved party of the climb test (spec 50, T205)"]
+fn saved_party_feeds_its_pets_over_sockets() {
+    // the foods of the vitality pet 7518 (its line of `familiares.txt` names the item type 47: the model 366 is of that type)
+    let foods_wanted: Vec<u32> = std::env::var("PET_FOODS")
+        .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
+        .unwrap_or_else(|_| vec![366]);
+    let key: i64 = std::env::var("PET_KEY").ok().and_then(|v| v.parse().ok()).unwrap_or(125);
+    let Some(out) = std::env::var_os("PARTY_GEAR_STATE").map(std::path::PathBuf::from) else { return };
+    let Some(mut party) = party_from_saved_state("pets", PARTY_DUNGEON_LEVEL) else { return };
+    let interval_ms: u64 = (5 * 60 + 1) * 60_000;
+    let meals: u32 = std::env::var("PET_MEALS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    let players = party._store.load().unwrap().players;
+    let clock = party.clock.clone();
+    let mut worn_pets = Vec::new();
+    let mut foods = Vec::new();
+    for name in &party.names {
+        let pet = players.items.iter().find(|i| &i.owner == name && i.position == Some(8)).expect("a pet is worn");
+        let food = players
+            .items
+            .iter()
+            .filter(|i| &i.owner == name && i.position.is_none() && foods_wanted.contains(&i.model))
+            .find(|i| i.quantity >= meals)
+            .expect("the bag holds enough of the pet's food");
+        worn_pets.push(pet.id);
+        foods.push(food.id);
+    }
+    for meal in 0..meals {
+        if meal > 0 {
+            clock.advance(interval_ms);
+        }
+        for (n, (game, _)) in party.members.iter_mut().enumerate() {
+            game.seen.clear();
+            game.send(&[C::MoveItem { id: foods[n], position: 8, quantity: Some(1) }]).unwrap();
+            let S::ItemsChanged(now) = game.wait_for("OCO", TIMEOUT, |m| matches!(m, S::ItemsChanged(_))).unwrap()
+            else {
+                unreachable!()
+            };
+            let pet = now.iter().find(|i| i.id == worn_pets[n]).expect("the pet is the item that changed");
+            eprintln!("meal {meal}, member {n}: stat {key} of the pet {}", effect_value(&pet.effects, key));
+        }
+    }
+    for (n, (game, _)) in party.members.iter_mut().enumerate() {
+        let S::Stats(sheet) = game.wait_for("As", TIMEOUT, |m| matches!(m, S::Stats(_))).unwrap() else {
+            unreachable!()
+        };
+        eprintln!(
+            "member {n}: traits (base, worn) {:?}",
+            sheet.traits().iter().map(|t| (t.base, t.equipment)).collect::<Vec<_>>()
+        );
+    }
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(party.dir.join("estado.redb"), &out).expect("the fed state is copied");
+    let _ = std::fs::remove_dir_all(&party.dir);
+}
+
 /// A round of the list-style dungeon (spec 50, T225): the room, the cell the party stands on, the cell of the group to fight
 /// (None: the weakest group of the room; a negative cell: any group but the one on that cell), the map the win leads to and the cell it lands on.
 type DungeonRound = (u32, i32, Option<i32>, u32, i32);
@@ -11278,13 +11588,33 @@ const LIST_DUNGEON_ROUNDS_DIRECT: [DungeonRound; 6] = [
     (8549, 422, None, 9989, 422),
 ];
 
+/// The turns between two casts of the life buff (0: once per fight, as the climbs play it); the dungeon rooms set it.
+static LIFE_RECAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Whether the fight player lets a wounded character step out of the foes' reach (set by the dungeon rooms, or by `RETREAT`).
+static RETREAT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Plays `rounds` with the saved party (every member rests between rooms) and stops at the first room the party loses.
 /// Returns how many rounds were won. A loss is not a failure of the engine: the groups of the later rooms are of level 60
 /// and more, and the party the climb has saved is of level 30 to 40 (spec 50, T225).
 fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize {
     let Some(pack) = real_pack() else { return 0 };
+    // the wounded step out of the foes' reach in the rooms (T234: with the pet's life it no longer costs the party the
+    // fight; `NO_RETREAT` plays the rooms without it)
+    RETREAT_ON.store(std::env::var_os("NO_RETREAT").is_none(), std::sync::atomic::Ordering::Relaxed);
+    // the life buff, whose wait is 5 turns and whose bonus stays 20, goes on again and again (`NO_LIFE_RECAST` plays it once)
+    LIFE_RECAST
+        .store(if std::env::var_os("NO_LIFE_RECAST").is_some() { 0 } else { 5 }, std::sync::atomic::Ordering::Relaxed);
     let clock = party.clock.clone();
     for (n, &(room, from, wanted, next, landing)) in rounds.iter().enumerate() {
+        // `ROOM_SAVE_AT=<room>` and `ROOM_SAVE_TO=<file>`: the store is copied as the party stands in that room, rested (the
+        // fights of the earlier rooms were played on the real path), so that one room can be played again quickly
+        if std::env::var("ROOM_SAVE_AT").ok().and_then(|v| v.parse::<u32>().ok()) == Some(room) {
+            if let Some(to) = std::env::var_os("ROOM_SAVE_TO") {
+                std::fs::copy(party.dir.join("estado.redb"), &to).expect("the room state is copied");
+                eprintln!("the party state at room {room} is saved in {to:?}");
+            }
+        }
         let groups = group_members(&party.members[0].0.seen);
         eprintln!("round {n}, room {room}: groups {groups:?}");
         for g in &groups {
@@ -11318,6 +11648,19 @@ fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize
             next,
             Duration::from_secs(300),
         );
+        let turns = results.iter().map(|r| r.turns).max().unwrap_or(0);
+        let alive = results.iter().filter(|r| r.outcome.alive).count();
+        eprintln!(
+            "ROOM {room}: {} after {turns} rounds, foe life left {}, {alive} of {} characters alive",
+            if results.iter().any(|r| r.outcome.ended && r.outcome.foes_down) { "won" } else { "lost" },
+            results.iter().map(|r| r.foe_left).max().unwrap_or(0),
+            results.len()
+        );
+        if n + 1 == rounds.len() {
+            for (r, name) in results.iter().zip(&party.names) {
+                eprintln!("  the end of room {room}, {name}: experience {:?}, items {:?}", r.xp, r.items);
+            }
+        }
         let summary: Vec<(bool, bool, bool)> =
             results.iter().map(|r| (r.outcome.ended, r.outcome.alive, r.outcome.foes_down)).collect();
         if !results.iter().any(|r| r.outcome.ended && r.outcome.foes_down) {
@@ -11333,6 +11676,57 @@ fn play_list_dungeon_rounds(party: &mut Party, rounds: &[DungeonRound]) -> usize
         }
     }
     rounds.len()
+}
+
+/// One room of the list-style dungeon played again from a state saved there by `ROOM_SAVE_AT` (`ROOM_SAVE_TO`): the party
+/// of the state stands in `ROOM_NO` (default 8549) on `ROOM_FROM` (default 422) and fights the weakest group; the win leads
+/// to `ROOM_NEXT` (default 9989). The state was reached by playing the earlier rooms, so this is only a quick loop.
+#[test]
+#[ignore = "needs a state saved in a room of the list dungeon (spec 50, T237)"]
+fn saved_party_replays_one_room_of_the_list_dungeon_over_sockets() {
+    let Some(mut party) = party_from_saved_state("room", PARTY_DUNGEON_LEVEL) else { return };
+    let env = |k: &str, d: i64| std::env::var(k).ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
+    let room = env("ROOM_NO", 8549) as u32;
+    assert_eq!(party.map, room, "the saved party stands in the room");
+    let (game, id) = &mut party.members[0];
+    game.seen.clear();
+    game.send(&[C::RequestMapContent]).unwrap();
+    game.wait_for("GDK", TIMEOUT, |m| matches!(m, S::MapComplete)).unwrap();
+    let _ = id;
+    // the state was copied as the party stood, before the rest of the fight before was written to the rows
+    let clock = party.clock.clone();
+    for (game, _) in party.members.iter_mut() {
+        for _ in 0..env("ROOM_RESTS", 3) {
+            rest(game, &clock);
+        }
+    }
+    let round =
+        [(room, env("ROOM_FROM", 422) as i32, None, env("ROOM_NEXT", 9989) as u32, env("ROOM_FROM", 422) as i32)];
+    let won = play_list_dungeon_rounds(&mut party, &round);
+    if won == round.len() && room == 8549 {
+        leave_the_list_dungeon(&mut party);
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert!(won >= list_rounds_min(1), "the party won {won} rounds");
+}
+
+/// The end of the list dungeon (spec 50, T237): the win of the last room leaves the party on map 9989, cell 422, the
+/// treasure room of the script, where the keeper (NPC 784) has one answer, which takes the party back to map 9397, cell 90.
+fn leave_the_list_dungeon(party: &mut Party) {
+    let keeper = real_actor(9989, 784);
+    for (n, (game, id)) in party.members.iter_mut().enumerate() {
+        game.seen.clear();
+        game.send(&[C::DialogStart(keeper)]).unwrap();
+        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        assert!(
+            matches!(&asked, S::DialogQuestion { question: 3231, answers, .. } if answers == &vec![2855u32]),
+            "the keeper of the last room asks the way out: {asked:?}"
+        );
+        game.send(&[C::DialogAnswer { question: 3231, answer: 2855 }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 9397)).unwrap();
+        assert_eq!(read_content(game, *id), Some(90), "member {n} leaves by the entrance map, cell 90");
+    }
+    eprintln!("the party left the list dungeon on map 9397, cell 90");
 }
 
 /// What the saved party holds before anything is spent (spec 50, T229): the base points bought with characteristic points
@@ -11354,9 +11748,16 @@ fn saved_party_build_is_read_from_the_store_rows() {
     for row in &state.players.characters {
         let level = levels.level_for(row.xp.unwrap_or(0));
         eprintln!(
-            "{}: level {level}, breed {}, bought points {:?}, spells {:?}",
-            row.name, row.breed, row.traits, row.spells
+            "{}: level {level}, breed {}, bought points {:?}, spells {:?}, capital {}, spell points {}, kamas {}",
+            row.name, row.breed, row.traits, row.spells, row.capital, row.spell_points, row.kamas
         );
+        if std::env::var_os("BAG").is_some() {
+            let mut bag: BTreeMap<u32, u32> = BTreeMap::new();
+            for item in state.players.items.iter().filter(|i| i.owner == row.name && i.position.is_none()) {
+                *bag.entry(item.model).or_default() += item.quantity;
+            }
+            eprintln!("  bag: {bag:?}");
+        }
     }
 }
 
@@ -11402,6 +11803,9 @@ fn saved_party_plays_the_rooms_of_the_list_dungeon_taking_both_branches_of_room_
     let Some(mut party) = party_in_the_first_room_of_the_list_dungeon("rooms") else { return };
     let won = play_list_dungeon_rounds(&mut party, &LIST_DUNGEON_ROUNDS_VIA_8543);
     eprintln!("rounds won: {won} of {}", LIST_DUNGEON_ROUNDS_VIA_8543.len());
+    if won == LIST_DUNGEON_ROUNDS_VIA_8543.len() {
+        leave_the_list_dungeon(&mut party);
+    }
     let _ = std::fs::remove_dir_all(&party.dir);
     assert!(won >= list_rounds_min(3), "the party won {won} rounds");
 }
@@ -11414,6 +11818,9 @@ fn saved_party_plays_the_rooms_of_the_list_dungeon_taking_the_direct_branch_of_r
     let Some(mut party) = party_in_the_first_room_of_the_list_dungeon("direct") else { return };
     let won = play_list_dungeon_rounds(&mut party, &LIST_DUNGEON_ROUNDS_DIRECT);
     eprintln!("rounds won: {won} of {}", LIST_DUNGEON_ROUNDS_DIRECT.len());
+    if won == LIST_DUNGEON_ROUNDS_DIRECT.len() {
+        leave_the_list_dungeon(&mut party);
+    }
     let _ = std::fs::remove_dir_all(&party.dir);
     assert!(won >= list_rounds_min(3), "the party won {won} rounds");
 }

@@ -476,7 +476,7 @@ impl Session {
             return Reply::default();
         };
         if position == i32::from(inventory::slot::PET) && self.fight.is_none() {
-            if let Some(reply) = self.feed_pet(&current, world, pet::unix_ms()) {
+            if let Some(reply) = self.feed_pet(&current, world, pet::now(world)) {
                 return reply;
             }
         }

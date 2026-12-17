@@ -13,6 +13,12 @@ pub(super) fn unix_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// The time the pets count: the clock of the server (the system time plus what `Clock::advance` moved), so a pet's meal
+/// interval passes when the server's time does (spec 50, T234).
+pub(super) fn now(world: &World) -> i64 {
+    i64::try_from(world.clock_ms).unwrap_or(i64::MAX)
+}
+
 /// The pet object worn at the pet position, with its state (made when the object has none yet).
 fn worn_pet(world: &mut World, owner: &str, now: i64) -> Option<(CarriedItem, PetState)> {
     let id = world.inventories.worn_at(owner, slot::PET).first().copied()?;
@@ -222,6 +228,23 @@ mod tests {
     }
 
     #[test]
+    fn the_meal_interval_runs_on_the_server_clock() {
+        // the pet's table line asks 5 hours between meals; the server clock (the one that tests and the party move) passes
+        // 6 of them, so the second meal is on time (spec 50, T234): the pet grows again and loses no life
+        let (mut realm, pet, food) = realm_with_pet();
+        realm.clock_ms = u64::try_from(unix_ms()).unwrap();
+        let mut s = enter(&mut realm);
+        messages_with(&mut realm, &mut s, &format!("OM{pet}|8"));
+        messages_with(&mut realm, &mut s, &format!("OM{food}|8"));
+        realm.clock_ms += 6 * 3_600_000;
+        let out = messages_with(&mut realm, &mut s, &format!("OM{food}|8"));
+        assert!(out.contains(&ServerMessage::Info { code: "032".into(), params: None }), "{out:?}");
+        let worn = realm.inventories.of("Bow").into_iter().find(|i| i.id == pet).unwrap();
+        assert!(worn.effects.contains("7c#2#0#0#0d0+2"), "{}", worn.effects);
+        assert_eq!(realm.inventories.pet(pet).unwrap().life, 10);
+    }
+
+    #[test]
     fn a_food_the_pet_does_not_eat_is_refused_and_kept() {
         let (mut realm, pet, _) = realm_with_pet();
         let other = realm.inventories.give("Bow", 7239, 1, "");
@@ -266,6 +289,7 @@ mod tests {
     fn the_entry_into_the_game_ages_a_pet_that_was_not_fed_and_a_dead_one_becomes_its_ghost() {
         let (mut realm, pet, _) = realm_with_pet();
         realm.inventories.set_position("Bow", pet, Some(8));
+        realm.clock_ms = u64::try_from(unix_ms()).unwrap();
         let long_ago = unix_ms() - 200 * 3_600_000;
         realm.inventories.set_pet(pet, PetState { life: 1, corpulence: 1, ..PetState::new(7000, long_ago) });
         let mut s = Session::new(SERVER);

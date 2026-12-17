@@ -376,7 +376,7 @@ impl Session {
                     Some((chosen, name)) => {
                         self.selected = Some(chosen);
                         self.tell_friends_of(chosen, world);
-                        self.pets_on_login(&name, world, pet::unix_ms());
+                        self.pets_on_login(&name, world, pet::now(world));
                         let mut messages = self.mount_on_login(world, &name);
                         messages.extend(
                             world

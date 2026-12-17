@@ -156,7 +156,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         let mut pet_messages = Vec::new();
         if lost || fight.has_left(hero) {
             // the pet worn by a loser loses one life point (spec 52 §1.8)
-            pet_messages = super::pet::pet_loses_fight(world, me, super::pet::unix_ms());
+            pet_messages = super::pet::pet_loses_fight(world, me, super::pet::now(world));
             // a lost fight spends one resistance of the worn weapon (spec 41 §15)
             if lost {
                 pet_messages.extend(weapon_loses_fight(world, me));
@@ -258,7 +258,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                     None => killed.push((monster, 1)),
                 }
             }
-            own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::unix_ms()));
+            own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::now(world)));
             // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50 T208)
             let gains = world.quest_books.defeat(me, &killed);
             // the reference moves a step on as soon as its last objective is done, a win included
