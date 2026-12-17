@@ -329,6 +329,32 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_with_two_key_rooms_and_a_keyless_way_picks_by_the_key_held() {
+        // the rules the maze dungeon converter writes for the gate of the second level (spec 50, T246)
+        let scripts = Scripts::parse(
+            "778|item:8142|0|ask:3176:2798,2799,2800\n778|-|0|ask:3176:2800\n778|item:8142|2798|take:8142:1;tp:9528:462\n\
+             778|item:8142|2799|take:8142:1;tp:9529:422\n778|-|2800|tp:9530:90\n",
+        )
+        .unwrap();
+        let with_key = |s: State| matches!(s, State::Any | State::Holds(8142));
+        let without = |s: State| s == State::Any;
+        assert_eq!(
+            scripts.pick(778, 0, with_key).unwrap().steps,
+            vec![Step::Ask { question: 3176, answers: vec![2798, 2799, 2800] }]
+        );
+        assert_eq!(
+            scripts.pick(778, 0, without).unwrap().steps,
+            vec![Step::Ask { question: 3176, answers: vec![2800] }]
+        );
+        assert_eq!(
+            scripts.pick(778, 2799, with_key).unwrap().steps,
+            vec![Step::Take { model: 8142, count: 1 }, Step::Teleport { map: 9529, cell: 422 }]
+        );
+        assert!(scripts.pick(778, 2799, without).is_none(), "no key, no room");
+        assert_eq!(scripts.pick(778, 2800, without).unwrap().steps, vec![Step::Teleport { map: 9530, cell: 90 }]);
+    }
+
+    #[test]
     fn effect_steps_read_with_their_numbers() {
         let scripts = Scripts::parse("7|-|-|take:8529:1;obj:182:746;xp:20;else;ask:3666;end\n").unwrap();
         let rule = scripts.pick(7, 0, |_| true).unwrap();

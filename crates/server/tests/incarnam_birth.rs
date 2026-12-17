@@ -537,10 +537,22 @@ struct FightDetail {
 /// in the eighth field).
 fn note_monsters(m: &S, models: &mut BTreeMap<i64, (u32, u8)>) {
     use retro_protocol::map::{ActorChange, ActorKind};
+    // a summon comes in the action 181 of its summoner: the fields are the summoner, the cell with its sign, 1, 0, the id, the
+    // monster, -2, the look and the grade
+    if let S::GameAction { kind: 181, fields, .. } = m {
+        if let (Some(Ok(id)), Some(Ok(model)), Some(Ok(grade))) = (
+            fields.get(4).map(|x| x.parse::<i64>()),
+            fields.get(5).map(|x| x.parse::<u32>()),
+            fields.get(8).map(|x| x.parse::<u8>()),
+        ) {
+            models.insert(id, (model, grade));
+        }
+        return;
+    }
     let S::MapActors(changes) = m else { return };
     for change in changes {
         let (ActorChange::Enter(a) | ActorChange::Change(a)) = change else { continue };
-        if let (Some(ActorKind::Fighter(-2)), Some(id), Ok(model)) = (a.kind(), a.id(), a.name().parse::<u32>()) {
+        if let (Some(ActorKind::Fighter(-2 | -1)), Some(id), Ok(model)) = (a.kind(), a.id(), a.name().parse::<u32>()) {
             if let Some(grade) = a.fields.get(7).and_then(|g| g.parse::<u8>().ok()) {
                 models.insert(id, (model, grade));
             }
@@ -672,6 +684,9 @@ fn log_casts(m: &S, fs: &FightState, models: &BTreeMap<i64, (u32, u8)>) {
         }
     });
 }
+
+/// The damage a point of AP is worth to the fight player in one turn (about what a cast of the class spells takes per AP).
+const AP_WORTH: f64 = 8.0;
 
 /// How much more the life of the focus foe is worth to the fight player (spec 50, T230).
 const FOCUS_WEIGHT: f64 = 1.5;
@@ -872,6 +887,13 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             // the damage a foe deals in a round (the sheet's spells), what a player reads to pick whom to kill first
             let allies: Vec<i32> =
                 fs.fighters.values().filter(|f| f.team == me.team && !f.dead && f.life > 0).map(|f| f.cell).collect();
+            // whether some spell of the party takes life from `foe` (a cast on a foe that resists its element at 100 percent
+            // takes none: spec 50, T247); the party kills only what it can hurt while such a foe is in the fight
+            let hurts = |foe: &retro_game::fight::Fighter| -> bool {
+                let resistances = foe_resistances(models.borrow().get(&foe.id).copied());
+                spells.iter().any(|s| s.average > 0.0 && expected_damage(s, &resistances) > 0.0)
+            };
+            let any_hurt = foes.iter().any(&hurts);
             // the foe the party kills together (the most dangerous one that can strike it soon, kept until it falls): the
             // life a spell takes from it counts more, so the four do not split their damage over foes that heal
             let focus_id = FOCUS.with(|slot| {
@@ -888,7 +910,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                     };
                     *held = foes
                         .iter()
-                        .filter(|f| near(f))
+                        .filter(|f| near(f) && (hurts(f) || !any_hurt))
                         .max_by(|a, b| rank(a).total_cmp(&rank(b)).then(b.life.cmp(&a.life)))
                         .map(|f| f.id);
                 }
@@ -930,6 +952,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                         || (line_of_sight(grid, from, foe.cell)
                             && !middle_cells(grid, from, foe.cell).iter().any(|c| others.contains(c)))))
                 .then(|| expected_damage(s, &foe_resistances(models.borrow().get(&foe.id).copied())))
+                .filter(|taken| *taken > 0.0)
             };
             // the worth of that damage per AP: the share of the foe's life it takes (a kill counting one more) times the
             // damage the foe deals in a round, so the weak and dangerous die first
@@ -1060,7 +1083,10 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                     let cost = |f: &retro_game::fight::Fighter| -> f64 {
                         walk(me.cell, f.cell).map_or(1e9, |w| w as f64) - threat(f) / 20.0
                     };
-                    let target = foes.iter().min_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.life.cmp(&b.life)))?;
+                    let target = foes
+                        .iter()
+                        .filter(|f| hurts(f) || !any_hurt)
+                        .min_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.life.cmp(&b.life)))?;
                     let now = walk(me.cell, target.cell)?;
                     reachable
                         .iter()
@@ -9937,7 +9963,10 @@ impl PartyGrind {
         // The build is planned for the level the strongest rooms ask (never below 40), so every stretch of a climb picks the
         // same element: the one whose spells hit hardest in one turn of the points it can pay (spec 50, T229).
         let costs = game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap();
-        let plan = target.max(BUILD_LEVEL);
+        // `PARTY_PLAN` fixes the level the build is planned for: a climb past 40 keeps the element and the spells of the
+        // characters it started with (spec 50, T248)
+        let plan =
+            std::env::var("PARTY_PLAN").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| target.max(BUILD_LEVEL));
         let mut elements: BTreeMap<u8, Vec<(u32, f64, i64)>> = BTreeMap::new();
         for k in classes.at_level(BREED.0, plan) {
             let line = all_spells.lines().find(|l| l.starts_with(&format!("{}:5:", k.spell))).map(PackSpell::parse);
@@ -10052,6 +10081,17 @@ impl PartyGrind {
         FOE_THREAT.get_or_init(|| self.monster_sheet.keys().map(|k| (*k, self.foe_round(k))).collect());
         let number = self.element.number();
         while let Some(capital) = sheet.capital().filter(|c| *c > 0) {
+            // `PARTY_WISDOM=n`: the first points go to wisdom up to a base of n, a quarter of it being the AP and MP dodge that
+            // keeps the AP of the party from the foes that take them away (spec 50, T248)
+            let wisdom = sheet.traits()[2].base as u32;
+            let wanted = std::env::var("PARTY_WISDOM").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            if wisdom < wanted
+                && self.costs.step(u32::from(BREED.0), 12, wisdom).is_some_and(|(cost, _)| i64::from(cost) <= capital)
+            {
+                game.send(&[C::BoostStat(BaseStat::Wisdom)]).unwrap();
+                sheet = next_sheet(game);
+                continue;
+            }
             let base = sheet.traits()[usize::from(number - 10)].base as u32;
             let step = self
                 .costs
@@ -10166,6 +10206,11 @@ impl PartyGrind {
                 let p: Vec<i64> = e.split(',').filter_map(|x| x.parse().ok()).collect();
                 match p.first() {
                     Some(91..=100) if p.len() >= 3 => average += (p[1] + p[2]) as f64 / 2.0,
+                    // a loss of AP (101) takes the damage the party would have dealt with them: each point worth `AP_WORTH` for
+                    // the turns it lasts (at most four), so the drainers die first (spec 50, T248)
+                    Some(101) if p.len() >= 4 => {
+                        average += (p[1] + p[2].max(p[1])) as f64 / 2.0 * AP_WORTH * p[3].clamp(1, 4) as f64
+                    }
                     Some(180 | 181) => summons += 0.2,
                     _ => {}
                 }
@@ -10919,7 +10964,16 @@ fn eight_characters_form_one_party_over_sockets() {
 
 /// The party of the saved state (`save_party_state`) on a fresh server: the members log in where the climb left them.
 fn party_from_saved_state(name: &str, target: u32) -> Option<Party> {
-    party_from_state_file(name, target, &party_state_path())
+    let pick = party_pick();
+    party_from_state_subset(name, target, &party_state_path(), pick.as_deref(), "", |_| {})
+}
+
+/// The characters of the saved store a test plays, by number: `PARTY_PICK` (a list such as `3,6`), or None for all of them
+/// (spec 50, T248).
+fn party_pick() -> Option<Vec<u64>> {
+    let list = std::env::var("PARTY_PICK").ok()?;
+    let numbers: Vec<u64> = list.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    (!numbers.is_empty()).then_some(numbers)
 }
 
 /// The party of the store file `saved` on a fresh server (`target` is the level the build is planned for).
@@ -11946,10 +12000,36 @@ const DUNGEON_780_ROUNDS: [DungeonRound; 7] = [
     (9774, 276, Some(215), 9786, 276),
 ];
 
-/// The party buys the key 8143 from NPC 786 (hall map 10121) and stands before the entrance NPC 780 of map 7453: it walks
-/// to the hall by the real exits and the zaap, buys one key each, leaves by the zaap to Astrub (7411) and walks the real
-/// exits to 7453, where the answer 2802 of the question 3178 spends the key and lands every member on cell 306 of room 9768.
-fn enter_the_first_room_of_dungeon_780(party: &mut Party, pack: &Path) {
+/// How a dungeon of the table `masmorras.txt` is entered (spec 50, T246): the key bought from NPC 786 (hall map 10121), the
+/// entrance NPC and the map it stands on, the question and answer that spend the key (the keeper of some dungeons opens on a
+/// question of its own first: `opening`) and the room and cell the answer lands on.
+struct KeyEntrance {
+    key: u32,
+    keeper_map: u32,
+    keeper: u32,
+    opening: Option<(u32, u32)>,
+    question: u32,
+    answer: u32,
+    room: u32,
+    cell: i32,
+}
+
+/// The entrance of dungeon 780.
+const ENTRANCE_780: KeyEntrance = KeyEntrance {
+    key: 8143,
+    keeper_map: 7453,
+    keeper: 780,
+    opening: None,
+    question: 3178,
+    answer: 2802,
+    room: 9768,
+    cell: 306,
+};
+
+/// The party buys the key of `e` from NPC 786 (hall map 10121) and stands before the entrance NPC: it walks to the hall by
+/// the real exits and the zaap, buys one key each, leaves by the zaap to Astrub (7411) and walks the real exits to the map
+/// of the keeper, where the answer spends the key and lands every member on the first room.
+fn enter_dungeon_by_key(party: &mut Party, pack: &Path, e: &KeyEntrance) {
     let rows = party._store.load().unwrap().players.characters;
     let mut kamas = kamas_of_members(party, &rows);
     eprintln!("the party starts on map {} with {kamas:?} kamas", party.map);
@@ -11968,13 +12048,13 @@ fn enter_the_first_room_of_dungeon_780(party: &mut Party, pack: &Path) {
         let S::ShopOffers(offers) = game.wait_for("EL", TIMEOUT, |m| matches!(m, S::ShopOffers(_))).unwrap() else {
             unreachable!()
         };
-        let offer = offers.iter().find(|o| o.model == 8143).expect("786 sells 8143");
+        let offer = offers.iter().find(|o| o.model == e.key).expect("786 sells the key");
         assert!(offer.price <= kamas[n], "member {n} holds the price {} of the key", offer.price);
         if n == 0 {
-            eprintln!("the key 8143 costs {} kamas", offer.price);
+            eprintln!("the key {} costs {} kamas", e.key, offer.price);
         }
         game.seen.clear();
-        game.send(&[C::ShopBuy { model: 8143, quantity: 1 }]).unwrap();
+        game.send(&[C::ShopBuy { model: e.key, quantity: 1 }]).unwrap();
         game.wait_for("EBK", TIMEOUT, |m| matches!(m, S::BuyAccepted)).unwrap();
         kamas[n] -= offer.price;
         assert_eq!(last_sheet(&game.seen).kamas(), Some(kamas[n]), "the kamas of member {n} after buying the key");
@@ -11990,60 +12070,298 @@ fn enter_the_first_room_of_dungeon_780(party: &mut Party, pack: &Path) {
         game.wait_for("WV", TIMEOUT, |m| matches!(m, S::ZaapClosed)).unwrap();
         party.cells[i] = read_content(game, *id).expect("my cell");
     }
-    travel(&mut party.members, pack, 7411, &mut party.cells, 7453);
-    let keeper = real_actor(7453, 780);
+    // a small party leaves alone the large groups of the open maps on the way (they would beat it), and waits for them to move
+    let size = party.members.len();
+    let mut shut = std::collections::BTreeSet::new();
+    let mut at = 7411;
+    while at != e.keeper_map {
+        let stopped = travel_gated(
+            &mut party.members,
+            pack,
+            at,
+            &mut party.cells,
+            e.keeper_map,
+            Some(&party.clock),
+            &mut shut,
+            &|group| group.len() <= 3 * size,
+        );
+        // a group that never moves shuts one exit: the walk goes on by another way from the map it stopped on
+        match stopped {
+            None => at = e.keeper_map,
+            Some(map) => {
+                assert_ne!(map, at, "a way to the keeper stays open (shut exits {shut:?})");
+                at = map;
+            }
+        }
+    }
+    let keeper = real_actor(e.keeper_map, e.keeper);
     for (i, (game, id)) in party.members.iter_mut().enumerate() {
         game.seen.clear();
         game.send(&[C::DialogStart(keeper)]).unwrap();
-        let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        let mut asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        if let Some((question, answer)) = e.opening {
+            assert!(
+                matches!(&asked, S::DialogQuestion { question: q, answers, .. } if *q == question && answers == &vec![answer]),
+                "the keeper opens on its own question: {asked:?}"
+            );
+            game.send(&[C::DialogAnswer { question, answer }]).unwrap();
+            asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+        }
         assert!(
-            matches!(&asked, S::DialogQuestion { question: 3178, answers, .. } if answers == &vec![2802u32]),
+            matches!(&asked, S::DialogQuestion { question, answers, .. } if *question == e.question && answers == &vec![e.answer]),
             "the key's answer is shown: {asked:?}"
         );
-        game.send(&[C::DialogAnswer { question: 3178, answer: 2802 }]).unwrap();
-        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == 9768)).unwrap();
-        assert!(game.seen.contains(&notice("022", "1~8143")), "the key is spent: {:?}", game.seen);
+        game.send(&[C::DialogAnswer { question: e.question, answer: e.answer }]).unwrap();
+        game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == e.room)).unwrap();
+        assert!(game.seen.contains(&notice("022", &format!("1~{}", e.key))), "the key is spent: {:?}", game.seen);
         party.cells[i] = read_content(game, *id).expect("my cell");
-        assert_eq!(party.cells[i], 306, "member {i} stands on the entry cell of room 9768");
+        assert_eq!(party.cells[i], e.cell, "member {i} stands on the entry cell of room {}", e.room);
     }
-    party.map = 9768;
+    party.map = e.room;
+}
+
+/// One stage of a dungeon played over sockets (spec 50, T246): rooms won by fights, a walk by the real exits to a map, or the
+/// one answer of an NPC that takes the party to another room.
+enum DungeonStage<'a> {
+    Rooms(&'a [DungeonRound]),
+    Walk(u32),
+    Talk { npc: u32, question: u32, answer: u32, room: u32, cell: i32 },
+}
+
+/// Plays a dungeon with the first `PARTY_SIZE` (default `size`) characters of the saved party (`PARTY_STATE`): buys the key,
+/// enters and plays the stages. The party ends on `(map, cell)` when every room was won. Prints `DUNGEON <tag>: rooms won`.
+/// A lost room is reported with the foe life left and is not a failure of the server (`LIST_ROUNDS_MIN` sets the rooms that
+/// must be won, 0 here).
+fn play_dungeon_over_sockets(tag: &str, size: u64, entrance: &KeyEntrance, stages: &[DungeonStage], ends: (u32, i32)) {
+    let Some(pack) = real_pack() else { return };
+    // the start cells of the team in a room are as many as the characters a fight takes (`posicoes-luta.txt`), so the party
+    // is as large as the smallest room allows
+    let size: u64 = std::env::var("PARTY_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(size);
+    let only: Vec<u64> = party_pick().unwrap_or_else(|| (1..=size).collect());
+    let Some(mut party) =
+        party_from_state_subset(tag, PARTY_DUNGEON_LEVEL, &party_state_path(), Some(&only), "", |_| {})
+    else {
+        return;
+    };
+    enter_dungeon_by_key(&mut party, &pack, entrance);
+    if size > 1 {
+        form_party_of_eight(&mut party);
+    }
+    let total: usize = stages.iter().map(|s| if let DungeonStage::Rooms(r) = s { r.len() } else { 0 }).sum();
+    let (mut won, mut complete) = (0, true);
+    for stage in stages {
+        match stage {
+            DungeonStage::Rooms(rounds) => {
+                let n = play_list_dungeon_rounds(&mut party, rounds);
+                won += n;
+                if n < rounds.len() {
+                    complete = false;
+                    break;
+                }
+                let last = rounds[rounds.len() - 1];
+                party.map = last.3;
+                party.cells = vec![last.4; party.members.len()];
+            }
+            DungeonStage::Walk(to) => {
+                let from = party.map;
+                travel(&mut party.members, &pack, from, &mut party.cells, *to);
+                party.map = *to;
+            }
+            DungeonStage::Talk { npc, question, answer, room, cell } => {
+                let who = real_actor(party.map, *npc);
+                for (i, (game, id)) in party.members.iter_mut().enumerate() {
+                    game.seen.clear();
+                    game.send(&[C::DialogStart(who)]).unwrap();
+                    let asked = game.wait_for("DQ", TIMEOUT, |m| matches!(m, S::DialogQuestion { .. })).unwrap();
+                    assert!(
+                        matches!(&asked, S::DialogQuestion { question: q, answers, .. } if q == question && answers == &vec![*answer]),
+                        "the NPC {npc} asks the question {question}: {asked:?}"
+                    );
+                    game.send(&[C::DialogAnswer { question: *question, answer: *answer }]).unwrap();
+                    game.wait_for("GDM", TIMEOUT, |m| matches!(m, S::MapData { map: m, .. } if m.0 == *room)).unwrap();
+                    party.cells[i] = read_content(game, *id).expect("my cell");
+                    assert_eq!(party.cells[i], *cell, "member {i} lands on cell {cell} of room {room}");
+                }
+                party.map = *room;
+            }
+        }
+    }
+    eprintln!("DUNGEON {tag}: rooms won {won} of {total}, complete {complete}");
+    if complete {
+        assert_eq!(party.map, ends.0, "the party leaves on map {}", ends.0);
+        assert!(party.cells.iter().all(|c| *c == ends.1), "the exit lands on cell {}: {:?}", ends.1, party.cells);
+        eprintln!("the party left dungeon {tag} on map {}, cell {}", ends.0, ends.1);
+    }
+    let _ = std::fs::remove_dir_all(&party.dir);
+    assert!(won >= list_rounds_min(0), "the party won {won} rounds");
 }
 
 /// The first `PARTY_SIZE` (default 3) characters of a saved party (a store from the chain test, spec 50, T239: eight
 /// characters of level 40 or more, geared) buy the key of the next dungeon, enter it and play its rooms; the win of the last
 /// room ends in the exit room 9786, and its cell 260 takes the party out to map 7452, cell 292. `PARTY_STATE` names the
-/// store. A lost room is reported with the foe life left and is not a failure of the server (`LIST_ROUNDS_MIN` sets the
-/// rooms that must be won, 0 here).
+/// store. The start cells of the team in rooms 9770 and 9772 are three and four (`posicoes-luta.txt`).
 #[test]
 #[ignore = "needs a saved party of level 40 or more (spec 50, T240)"]
 fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_780_over_sockets() {
-    let Some(pack) = real_pack() else { return };
-    // the start cells of the team in rooms 9770 and 9772 are three and four (`posicoes-luta.txt`): a fight takes no more
-    // characters than the room has cells, so the party that plays this dungeon is of `PARTY_SIZE` (default 3) characters
-    let size: u64 = std::env::var("PARTY_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
-    let only: Vec<u64> = (1..=size).collect();
-    let Some(mut party) =
-        party_from_state_subset("d780", PARTY_DUNGEON_LEVEL, &party_state_path(), Some(&only), "", |_| {})
-    else {
-        return;
+    play_dungeon_over_sockets(
+        "d780",
+        3,
+        &ENTRANCE_780,
+        &[DungeonStage::Rooms(&DUNGEON_780_ROUNDS), DungeonStage::Walk(7452)],
+        (7452, 292),
+    );
+}
+
+/// Dungeon 775 (key 8135, entrance NPC 775 on map 9470, spec 50, T246): three rooms to the hub 9753, a walk by the exits
+/// 9753 to 9754 to 9755, then five rooms to the last room 9767. Eight start cells at least in every room.
+#[test]
+#[ignore = "needs a saved party of level 40 or more (spec 50, T246)"]
+fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_775_over_sockets() {
+    const ENTRANCE: KeyEntrance = KeyEntrance {
+        key: 8135,
+        keeper_map: 9470,
+        keeper: 775,
+        opening: None,
+        question: 3172,
+        answer: 2794,
+        room: 9750,
+        cell: 351,
     };
-    enter_the_first_room_of_dungeon_780(&mut party, &pack);
-    if size > 1 {
-        form_party_of_eight(&mut party);
-    }
-    let won = play_list_dungeon_rounds(&mut party, &DUNGEON_780_ROUNDS);
-    eprintln!("DUNGEON 780: rooms won {won} of {}", DUNGEON_780_ROUNDS.len());
-    if won == DUNGEON_780_ROUNDS.len() {
-        let mut cells = vec![276; party.members.len()];
-        travel(&mut party.members, &pack, 9786, &mut cells, 7452);
-        assert!(
-            cells.iter().all(|c| *c == 292),
-            "the exit cell 260 of room 9786 lands on cell 292 of map 7452: {cells:?}"
-        );
-        eprintln!("the party left dungeon 780 on map 7452, cell 292");
-    }
-    let _ = std::fs::remove_dir_all(&party.dir);
-    assert!(won >= list_rounds_min(0), "the party won {won} rounds");
+    const FIRST: [DungeonRound; 3] =
+        [(9750, 351, None, 9751, 399), (9751, 399, None, 9752, 366), (9752, 366, None, 9753, 380)];
+    const SECOND: [DungeonRound; 5] = [
+        (9755, 351, None, 9757, 375),
+        (9757, 375, None, 9758, 366),
+        (9758, 366, None, 9759, 366),
+        (9759, 366, None, 9760, 403),
+        (9760, 403, None, 9767, 403),
+    ];
+    play_dungeon_over_sockets(
+        "d775",
+        8,
+        &ENTRANCE,
+        &[
+            DungeonStage::Rooms(&FIRST),
+            DungeonStage::Walk(9754),
+            DungeonStage::Walk(9755),
+            DungeonStage::Rooms(&SECOND),
+        ],
+        (9767, 403),
+    );
+}
+
+/// Dungeon 772 (key 7927, entrance NPC 772 on map 749 which opens on a question of its own, spec 50, T246): eight rooms in a
+/// line to the hub 9588, a walk to the boss room 9580 and its win, which leads out to map 749, cell 291. The team has two
+/// start cells in room 9586, so two characters play it.
+#[test]
+#[ignore = "needs a saved party of level 40 or more (spec 50, T246)"]
+fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_772_over_sockets() {
+    const ENTRANCE: KeyEntrance = KeyEntrance {
+        key: 7927,
+        keeper_map: 749,
+        keeper: 772,
+        opening: Some((3162, 2780)),
+        question: 3163,
+        answer: 2781,
+        room: 9578,
+        cell: 384,
+    };
+    const LINE: [DungeonRound; 8] = [
+        (9578, 384, None, 9581, 427),
+        (9581, 427, None, 9582, 235),
+        (9582, 235, None, 9583, 338),
+        (9583, 338, None, 9584, 36),
+        (9584, 36, None, 9585, 165),
+        (9585, 165, None, 9586, 326),
+        (9586, 326, None, 9587, 360),
+        (9587, 360, None, 9588, 407),
+    ];
+    const BOSS: [DungeonRound; 1] = [(9580, 286, None, 749, 291)];
+    play_dungeon_over_sockets(
+        "d772",
+        2,
+        &ENTRANCE,
+        &[DungeonStage::Rooms(&LINE), DungeonStage::Walk(9580), DungeonStage::Rooms(&BOSS)],
+        (749, 291),
+    );
+}
+
+/// Dungeon 781 (key 8139, entrance NPC 781 on map 1298, spec 50, T246): one room, the hub 9776 (its cell 112 is the way on),
+/// six rooms to the exit room 9785, whose cell 112 leads out to map 1298, cell 148.
+#[test]
+#[ignore = "needs a saved party of level 40 or more (spec 50, T246)"]
+fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_781_over_sockets() {
+    const ENTRANCE: KeyEntrance = KeyEntrance {
+        key: 8139,
+        keeper_map: 1298,
+        keeper: 781,
+        opening: None,
+        question: 3179,
+        answer: 2947,
+        room: 9775,
+        cell: 436,
+    };
+    const FIRST: [DungeonRound; 1] = [(9775, 436, None, 9776, 422)];
+    const SECOND: [DungeonRound; 6] = [
+        (9778, 436, None, 9779, 436),
+        (9779, 436, None, 9780, 436),
+        (9780, 436, None, 9781, 394),
+        (9781, 394, None, 9782, 436),
+        (9782, 436, None, 9784, 436),
+        (9784, 436, None, 9785, 436),
+    ];
+    play_dungeon_over_sockets(
+        "d781",
+        8,
+        &ENTRANCE,
+        &[
+            DungeonStage::Rooms(&FIRST),
+            DungeonStage::Walk(9778),
+            DungeonStage::Rooms(&SECOND),
+            DungeonStage::Walk(1298),
+        ],
+        (1298, 148),
+    );
+}
+
+/// Dungeon 777 (key 7918, entrance NPC 777 on map 1384 which opens on a question of its own, spec 50, T246): three rooms to
+/// the hole room 9525 (most of its cells drop to 9526; cell 67 leads to 9527), where the gate NPC 778 has one answer without
+/// a key (the rule of `roteiros-masmorra.txt`) to room 9530; four rooms to the exit room 9522, whose cell 462 leads out to
+/// map 524, cell 360.
+#[test]
+#[ignore = "needs a saved party of level 40 or more (spec 50, T246)"]
+fn saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_777_over_sockets() {
+    const ENTRANCE: KeyEntrance = KeyEntrance {
+        key: 7918,
+        keeper_map: 1384,
+        keeper: 777,
+        opening: Some((3174, 2796)),
+        question: 3175,
+        answer: 2797,
+        room: 9521,
+        cell: 451,
+    };
+    const FIRST: [DungeonRound; 3] =
+        [(9521, 451, None, 9523, 436), (9523, 436, None, 9524, 436), (9524, 436, None, 9525, 436)];
+    const SECOND: [DungeonRound; 4] = [
+        (9530, 90, None, 9533, 450),
+        (9533, 450, None, 9765, 436),
+        (9765, 436, None, 9766, 436),
+        (9766, 436, None, 9522, 436),
+    ];
+    play_dungeon_over_sockets(
+        "d777",
+        8,
+        &ENTRANCE,
+        &[
+            DungeonStage::Rooms(&FIRST),
+            DungeonStage::Walk(9527),
+            DungeonStage::Talk { npc: 778, question: 3176, answer: 2800, room: 9530, cell: 90 },
+            DungeonStage::Rooms(&SECOND),
+            DungeonStage::Walk(524),
+        ],
+        (524, 360),
+    );
 }
 
 /// The members of `party` form one in-game party: the first invites the others by name and each accepts (spec 50, T236, T239).
@@ -12422,6 +12740,36 @@ fn saved_party_gets_its_points_back_for_a_new_build() {
         store.put_character(&row).unwrap();
     }
     eprintln!("the points are given back in {}", out.display());
+}
+
+/// An experiment, not the playable path (spec 50, T248): the saved party raised to the level `EXP_LEVEL` in the rows of a copy
+/// (`PARTY_RESPEC_STATE`): the experience of the level and the points that the levels pay (5 capital, 1 spell point each).
+/// It shows what a level is worth against a room before the climb that earns it is paid for.
+#[test]
+#[ignore = "an experiment on a copy of the saved party (spec 50, T248)"]
+fn saved_party_is_given_the_experience_of_a_level_for_a_trial() {
+    let Some(out) = std::env::var_os("PARTY_RESPEC_STATE").map(std::path::PathBuf::from) else { return };
+    let target: u32 = std::env::var("EXP_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(45);
+    let path = party_state_path();
+    if !path.exists() || real_pack().is_none() {
+        return;
+    }
+    let _ = std::fs::remove_file(&out);
+    std::fs::copy(&path, &out).unwrap();
+    let store = Store::open(&out).unwrap();
+    let levels = game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap();
+    for mut row in store.load().unwrap().players.characters {
+        let level = levels.level_for(row.xp.unwrap_or(0));
+        if level >= target {
+            continue;
+        }
+        row.xp = Some(levels.floor_xp(target));
+        row.capital += 5 * (target - level);
+        row.spell_points += target - level;
+        row.life = None;
+        store.put_character(&row).unwrap();
+    }
+    eprintln!("the levels are given in {}", out.display());
 }
 
 /// The rounds the party must win, from `LIST_ROUNDS_MIN` (the default is what a level 30 to 40 party reaches).
