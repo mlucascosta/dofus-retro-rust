@@ -477,6 +477,10 @@ enum Stage {
 
 type Observer = Box<dyn FnMut(Stage, &FightState, &retro_game::grid::Grid)>;
 
+/// What each monster grade deals in a round (the sheet's spells at their average), set once by the party's helper: the fight
+/// player kills the dangerous ones first.
+static FOE_THREAT: std::sync::OnceLock<BTreeMap<(u32, u8), f64>> = std::sync::OnceLock::new();
+
 thread_local! {
     /// Where the connections opened by `open_game_as` copy every message they read (a graphical client reads it).
     static TAP: std::cell::RefCell<Option<std::sync::mpsc::Sender<S>>> = const { std::cell::RefCell::new(None) };
@@ -485,7 +489,11 @@ thread_local! {
     /// The class spells the fight player picks from (read from the pack); empty: the player casts spell 143 next to the foe.
     static PACK_SPELLS: std::cell::RefCell<Vec<PackSpell>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The self buff the fight player casts first and again when it ends: spell, AP and the turns it lasts (spec 50, T229).
-    static BUFF_SPELL: std::cell::Cell<Option<(u32, i64, u32)>> = const { std::cell::Cell::new(None) };
+    /// The foe the whole party hits (the same cell of memory for the four threads of a group fight): set per fight.
+    static FOCUS: std::cell::RefCell<Option<std::sync::Arc<std::sync::Mutex<Option<i64>>>>> = const { std::cell::RefCell::new(None) };
+    /// The self buff that adds life for many turns (effect 125): spell and AP; cast once a fight, after the damage buff.
+    static LIFE_BUFF: std::cell::Cell<Option<(u32, i64)>> = const { std::cell::Cell::new(None) };
+    static BUFF_SPELL: std::cell::Cell<Option<(u32, i64, u32, u32)>> = const { std::cell::Cell::new(None) };
     /// The characteristics of the character the fight player plays (strength, vitality, wisdom, chance, agility,
     /// intelligence) as its last sheet showed them: `grow_character` sets them; zeros weigh the spells by their base damage.
     static TRAITS: std::cell::Cell<[i64; 6]> = const { std::cell::Cell::new([0; 6]) };
@@ -604,6 +612,9 @@ fn expected_damage(spell: &PackSpell, resistances: &[i64; 7]) -> f64 {
         .sum()
 }
 
+/// How much more the life of the focus foe is worth to the fight player (spec 50, T230).
+const FOCUS_WEIGHT: f64 = 1.5;
+
 /// Plays the fight as the client does until the end: answers the actions of the others, and in my turn walks the fight
 /// grid toward the foe and casts the class spell 143 when next to it (4 AP, range 1: spec 41 section 4m, spec 31
 /// section 3). Returns whether the GE message came.
@@ -716,6 +727,7 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
     let mut last_cast: BTreeMap<u32, u32> = BTreeMap::new();
     let mut turn_no: u32 = 0;
     let mut last_buff: Option<u32> = None;
+    let mut life_cast = false;
     while std::time::Instant::now() < deadline {
         match drain(game, fs, &my_turn) {
             None => {
@@ -728,10 +740,18 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
         casts.clear();
         refused.clear();
         turn_no += 1;
+        let turn_start = fs.my_fighter().map(|m| (m.ap, m.mp, m.cell)).unwrap_or_default();
+        let foe_total = |fs: &FightState| -> i64 {
+            let team = fs.my_fighter().and_then(|m| m.team);
+            fs.fighters.values().filter(|f| f.team != team && !f.dead).map(|f| f.life.max(0)).sum()
+        };
+        let life_start = foe_total(fs);
         // the buff goes on the caster first, when the fight starts and each time it has run out
-        if let Some((buff, cost, turns)) = BUFF_SPELL.get() {
+        // the buff is cast again once it has run out and the spell's wait is over: the server refuses a cast inside the wait
+        // with no answer at all, and the test then waited `TIMEOUT` (5 s) for it every turn (spec 50, T232)
+        if let Some((buff, cost, turns, wait)) = BUFF_SPELL.get() {
             let me = fs.my_fighter().cloned().expect("me");
-            if me.ap >= cost && last_buff.is_none_or(|t| turn_no >= t + turns) {
+            if me.ap >= cost && last_buff.is_none_or(|t| turn_no >= t + turns.max(wait)) {
                 cast_seen.set(false);
                 game.send(&[C::CastSpell { spell: buff, cell: CellId(me.cell as u16) }]).unwrap();
                 if drain(game, fs, &cast_done).is_none() {
@@ -740,12 +760,31 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 if std::env::var_os("FIGHT_LOG").is_some() {
                     eprintln!("buff {buff} cast on turn {turn_no}: done {}", cast_seen.get());
                 }
-                if cast_seen.get() {
-                    last_buff = Some(turn_no);
-                }
+                // a refused cast is not tried again before the buff would have run out
+                last_buff = Some(turn_no);
             }
         }
-        for _ in 0..8 {
+        let mut moved = false;
+        // the life buff goes on the caster once, from the second turn when its AP are there
+        if let Some((spell, cost)) = LIFE_BUFF.get() {
+            let me = fs.my_fighter().cloned().expect("me");
+            if me.ap >= cost && !life_cast && turn_no >= 2 {
+                cast_seen.set(false);
+                game.send(&[C::CastSpell { spell, cell: CellId(me.cell as u16) }]).unwrap();
+                if drain(game, fs, &cast_done).is_none() {
+                    return true;
+                }
+                if std::env::var_os("FIGHT_LOG").is_some() {
+                    eprintln!(
+                        "life buff {spell} cast on turn {turn_no}: done {} notice {:?}",
+                        cast_seen.get(),
+                        FIGHT_NOTICES.with(|n| n.borrow().last().cloned())
+                    );
+                }
+                life_cast = cast_seen.get();
+            }
+        }
+        for _ in 0..12 {
             let me = fs.my_fighter().cloned().expect("me");
             let others = fs.occupied(fs.me);
             let foes: Vec<retro_game::fight::Fighter> =
@@ -753,17 +792,57 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
             if foes.is_empty() {
                 break;
             }
-            // what a cast of spell `s` from `from` on `foe` is worth: None when the spell cannot be cast now (AP, range, line
-            // of sight, the limits of the level), else the life it is expected to take after the resistances of that
-            // monster (and the characteristic of its element)
-            let worth = |s: &PackSpell, from: i32, ap: i64, foe: &retro_game::fight::Fighter| -> Option<f64> {
+            // the damage a foe deals in a round (the sheet's spells), what a player reads to pick whom to kill first
+            let allies: Vec<i32> =
+                fs.fighters.values().filter(|f| f.team == me.team && !f.dead && f.life > 0).map(|f| f.cell).collect();
+            // the foe the party kills together (the most dangerous one that can strike it soon, kept until it falls): the
+            // life a spell takes from it counts more, so the four do not split their damage over foes that heal
+            let focus_id = FOCUS.with(|slot| {
+                let slot = slot.borrow();
+                let shared = slot.as_ref()?;
+                let mut held = shared.lock().ok()?;
+                if held.is_none_or(|id| !foes.iter().any(|f| f.id == id)) {
+                    let near = |f: &retro_game::fight::Fighter| {
+                        fs.fighters.values().any(|a| a.team == me.team && !a.dead && grid.distance(a.cell, f.cell) <= 5)
+                    };
+                    let rank = |f: &retro_game::fight::Fighter| -> f64 {
+                        let key = models.borrow().get(&f.id).copied();
+                        key.and_then(|k| FOE_THREAT.get().and_then(|t| t.get(&k).copied())).unwrap_or(50.0)
+                    };
+                    *held = foes
+                        .iter()
+                        .filter(|f| near(f))
+                        .max_by(|a, b| rank(a).total_cmp(&rank(b)).then(b.life.cmp(&a.life)))
+                        .map(|f| f.id);
+                }
+                *held
+            });
+            let threat = |foe: &retro_game::fight::Fighter| -> f64 {
+                let key = models.borrow().get(&foe.id).copied();
+                let base = key.and_then(|k| FOE_THREAT.get().and_then(|t| t.get(&k).copied())).unwrap_or(50.0).max(1.0);
+                let base = if Some(foe.id) == focus_id { base * FOCUS_WEIGHT } else { base };
+                // a foe too far to strike the party next turn (its MP and a step) weighs less
+                if allies.iter().all(|&a| grid.distance(a, foe.cell) > 4) {
+                    base * 0.3
+                } else {
+                    base
+                }
+            };
+            // the life a cast of `s` from `from` on `foe` is expected to take (None when it cannot be cast: AP, range, line of
+            // sight, the limits of the level), `casts` being the casts already made or planned this turn
+            let usable = |s: &PackSpell,
+                          from: i32,
+                          ap: i64,
+                          foe: &retro_game::fight::Fighter,
+                          casts: &[(u32, i32)]|
+             -> Option<f64> {
                 let (per_turn, per_target, wait) = s.limits;
                 let (turn, target) = (
                     casts.iter().filter(|c| c.0 == s.id).count() as u32,
                     casts.iter().filter(|c| **c == (s.id, foe.cell)).count() as u32,
                 );
                 let distance = grid.distance(from, foe.cell);
-                let usable = s.average > 0.0
+                (s.average > 0.0
                     && !refused.contains(&(s.id, foe.cell))
                     && (per_turn == 0 || turn < per_turn)
                     && (per_target == 0 || target < per_target)
@@ -772,26 +851,109 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                     && (s.min..=s.max).contains(&distance)
                     && (!s.sight
                         || (line_of_sight(grid, from, foe.cell)
-                            && !middle_cells(grid, from, foe.cell).iter().any(|c| others.contains(c))));
-                usable.then(|| {
-                    let taken = expected_damage(s, &foe_resistances(models.borrow().get(&foe.id).copied()));
-                    // the share of its life the foe loses, a kill counting one more, for each AP: the cheapest cast that
-                    // kills, else the one that brings the weakest foe closest to its end
-                    let life = foe.life.max(1) as f64;
-                    (taken.min(life) / life + if taken >= life { 1.0 } else { 0.0 }) / s.ap.max(1) as f64
-                })
+                            && !middle_cells(grid, from, foe.cell).iter().any(|c| others.contains(c)))))
+                .then(|| expected_damage(s, &foe_resistances(models.borrow().get(&foe.id).copied())))
             };
-            // the best cast from `from`: spell, foe and worth
-            let best_from = |from: i32, ap: i64| -> Option<(u32, retro_game::fight::Fighter, f64)> {
-                foes.iter()
-                    .flat_map(|foe| {
-                        spells.iter().filter_map(move |s| worth(s, from, ap, foe).map(|w| (s.id, foe.clone(), w)))
+            // the worth of that damage per AP: the share of the foe's life it takes (a kill counting one more) times the
+            // damage the foe deals in a round, so the weak and dangerous die first
+            let value = |taken: f64, s: &PackSpell, life: i64, foe: &retro_game::fight::Fighter| -> f64 {
+                let life = life.max(1) as f64;
+                (taken.min(life) / life + if taken >= life { 1.0 } else { 0.0 }) * threat(foe) / s.ap.max(1) as f64
+            };
+            // the turn played greedily from `from`: the total worth of what the AP buy there and the first cast, the foes'
+            // life going down as the casts land
+            let plan = |from: i32, ap: i64| -> (f64, Option<(u32, retro_game::fight::Fighter)>) {
+                let mut lives: Vec<i64> = foes.iter().map(|f| f.life).collect();
+                let mut sim = casts.clone();
+                let (mut left, mut total, mut first) = (ap, 0.0, None);
+                loop {
+                    let pick = foes
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| lives[*i] > 0)
+                        .flat_map(|(i, foe)| {
+                            let sim = &sim;
+                            let live = lives[i];
+                            spells.iter().filter_map(move |s| {
+                                usable(s, from, left, foe, sim).map(|t| (i, s, t, value(t, s, live, foe)))
+                            })
+                        })
+                        .max_by(|a, b| a.3.total_cmp(&b.3).then(foes[b.0].life.cmp(&foes[a.0].life)));
+                    let Some((i, s, taken, w)) = pick else { break };
+                    lives[i] -= taken as i64;
+                    sim.push((s.id, foes[i].cell));
+                    left -= s.ap;
+                    total += w * s.ap as f64;
+                    first.get_or_insert((s.id, foes[i].clone()));
+                }
+                (total, first)
+            };
+            let engaged = |cell: i32| foes.iter().any(|f| grid.distance(cell, f.cell) == 1);
+            // the damage the foes can bring to a cell next turn: those a walk of their MP and a step reach
+            let exposure =
+                |cell: i32| foes.iter().filter(|f| grid.distance(cell, f.cell) <= 4).map(&threat).sum::<f64>();
+            let here = plan(me.cell, me.ap);
+            if turn_no == 1 && std::env::var_os("FIGHT_LOG").is_some() && !moved && casts.is_empty() {
+                let list: Vec<_> = foes
+                    .iter()
+                    .map(|f| {
+                        (
+                            models.borrow().get(&f.id).copied(),
+                            f.cell,
+                            f.life,
+                            threat(f) as i64,
+                            grid.distance(me.cell, f.cell),
+                        )
                     })
-                    .max_by(|a, b| a.2.total_cmp(&b.2).then(b.1.life.cmp(&a.1.life)))
-            };
+                    .collect();
+                eprintln!("FOES (model, cell, life, threat, distance): {list:?}");
+            }
+            let cheapest = spells.iter().filter(|s| s.average > 0.0).map(|s| s.ap).min().unwrap_or(1);
             let mut casting = false;
             let mut cast_on = None;
-            let sent = if let Some((spell, foe, _)) = best_from(me.cell, me.ap) {
+            // a better place to stand: leaving a cell next to a foe risks its tackle (the walk cut, AP lost), so the worth
+            // of a place there counts that risk
+            let tackle = if engaged(me.cell) { 0.5 } else { 0.0 };
+            // a wounded character that staying would kill and that cannot finish a foe from anywhere it reaches steps out of
+            // the foes' reach once its casts are made (spec 50, T231)
+            let survive = std::env::var_os("RETREAT_SURVIVE").is_some();
+            let retreat = (me.mp > 0 && !moved && std::env::var_os("RETREAT").is_some())
+                .then(|| {
+                    let here_risk = exposure(me.cell);
+                    let cells = fs.reachable(grid);
+                    let can_finish = |from: i32| {
+                        foes.iter().any(|f| {
+                            spells.iter().any(|s| usable(s, from, me.ap, f, &casts).is_some_and(|t| t >= f.life as f64))
+                        })
+                    };
+                    (me.life as f64 <= here_risk && !can_finish(me.cell) && !cells.iter().any(|&c| can_finish(c)))
+                        .then(|| {
+                            cells
+                                .iter()
+                                .copied()
+                                .map(|c| (c, exposure(c)))
+                                .filter(|(_, e)| *e < here_risk && (!survive || *e < me.life as f64))
+                                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                                .map(|(c, _)| c)
+                        })
+                        .flatten()
+                })
+                .flatten();
+            let better = (me.mp > 0 && !moved && me.ap >= cheapest && retreat.is_none())
+                .then(|| {
+                    fs.reachable(grid)
+                        .iter()
+                        .map(|&c| (c, (1.0 - tackle) * plan(c, me.ap).0 + tackle * 0.6 * here.0))
+                        .filter(|(_, v)| *v > here.0 * 1.05 + 1e-9)
+                        .max_by(|a, b| a.1.total_cmp(&b.1).then(exposure(b.0).total_cmp(&exposure(a.0))))
+                        .map(|(c, _)| c)
+                })
+                .flatten();
+            let sent = if let Some(cell) = better {
+                moved = true;
+                game.send(&[fs.move_to(grid, cell).expect("a fight step")]).unwrap();
+                true
+            } else if let Some((spell, foe)) = here.1 {
                 let at = CellId(foe.cell as u16);
                 game.send(&[if spell == WEAPON_SPELL { C::UseWeapon(at) } else { C::CastSpell { spell, cell: at } }])
                     .unwrap();
@@ -799,9 +961,15 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                 cast_on = Some((spell, foe.cell));
                 cast_seen.set(false);
                 true
+            } else if let Some(cell) = retreat {
+                moved = true;
+                if std::env::var_os("FIGHT_LOG").is_some() {
+                    eprintln!("retreat from {} to {cell}: life {} exposure {}", me.cell, me.life, exposure(me.cell));
+                }
+                game.send(&[fs.move_to(grid, cell).expect("a fight step")]).unwrap();
+                true
             } else if me.mp > 0 {
-                // nothing reaches: spend the MP to stand where a spell does, else to get closer (by the walk, not the
-                // straight line) to the foe nearest on foot, the weakest of them
+                // nothing reaches from anywhere: with AP left, get closer (by the walk) to the most dangerous foe near on foot
                 let walk = |from: i32, to: i32| -> Option<usize> {
                     let mut occupied = others.clone();
                     occupied.remove(&to);
@@ -809,13 +977,11 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                         .map(|p| p.len())
                 };
                 let reachable = fs.reachable(grid);
-                let firing = reachable
-                    .iter()
-                    .filter_map(|&c| best_from(c, me.ap).map(|(_, _, w)| (c, w)))
-                    .max_by(|a, b| a.1.total_cmp(&b.1).then(walk(me.cell, b.0).cmp(&walk(me.cell, a.0))))
-                    .map(|(c, _)| c);
                 let closer = || {
-                    let target = foes.iter().min_by_key(|f| (walk(me.cell, f.cell).unwrap_or(usize::MAX), f.life))?;
+                    let cost = |f: &retro_game::fight::Fighter| -> f64 {
+                        walk(me.cell, f.cell).map_or(1e9, |w| w as f64) - threat(f) / 20.0
+                    };
+                    let target = foes.iter().min_by(|a, b| cost(a).total_cmp(&cost(b)).then(a.life.cmp(&b.life)))?;
                     let now = walk(me.cell, target.cell)?;
                     reachable
                         .iter()
@@ -824,8 +990,10 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                         .min_by_key(|(c, d)| (*d, walk(me.cell, *c)))
                         .map(|(c, _)| c)
                 };
-                match firing.or_else(closer) {
+                let step = if me.ap >= cheapest { closer() } else { None };
+                match step {
                     Some(cell) => {
+                        moved = true;
                         game.send(&[fs.move_to(grid, cell).expect("a fight step")]).unwrap();
                         true
                     }
@@ -849,6 +1017,19 @@ fn play_fight_for(game: &mut Connection, fs: &mut FightState, grid: &retro_game:
                     refused.push((spell, cell));
                 }
             }
+        }
+        if std::env::var_os("FIGHT_LOG").is_some() {
+            let me = fs.my_fighter().cloned();
+            eprintln!(
+                "TURN {turn_no}: ap {}->{} mp {}->{} cell {}->{} casts {casts:?} refused {refused:?} foe life taken {}",
+                turn_start.0,
+                me.as_ref().map_or(0, |m| m.ap),
+                turn_start.1,
+                me.as_ref().map_or(0, |m| m.mp),
+                turn_start.2,
+                me.as_ref().map_or(0, |m| m.cell),
+                life_start - foe_total(fs)
+            );
         }
         game.send(&[C::PassTurn]).unwrap();
     }
@@ -1365,6 +1546,42 @@ struct MateOutcome {
     items: Vec<(u32, u32)>,
 }
 
+/// What a character reads of the fight it joined before it places itself: the messages after the join, the placement cells
+/// (`GP`) and the cell of every fighter (`GIC`, the last of the messages the join brings), applied to `fs` in that order.
+fn settle_join(game: &mut Connection, fs: &mut FightState, after: usize) {
+    for m in &game.seen[after..] {
+        fs.apply(m, 0);
+    }
+    if !game.seen[after..].iter().any(|m| matches!(m, S::FightPlaces(_))) {
+        let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
+        fs.apply(&places, 0);
+    }
+    if !game.seen[after..].iter().any(|m| matches!(m, S::FightCells(_))) {
+        let cells = game.wait_for("GIC", TIMEOUT, |m| matches!(m, S::FightCells(_))).unwrap();
+        fs.apply(&cells, 0);
+    }
+}
+
+/// The start cell a character of a group takes in the placement phase (spec 50, T231): of the cells of its team that the
+/// server shows free and that nobody of the group took yet, the one farthest from the nearest foe of `foes` (the cells of
+/// the monsters); `PLACE_MODE=near` takes the nearest instead. None when no cell is left.
+fn member_start_cell(fs: &FightState, grid: &retro_game::grid::Grid, foes: &[i32], taken: &[i32]) -> Option<i32> {
+    let near = std::env::var("PLACE_MODE").is_ok_and(|m| m == "near");
+    let reach = |c: &i32| foes.iter().map(|f| grid.distance(*c, *f)).min().unwrap_or(0);
+    let free =
+        fs.places[usize::from(fs.my_team)].iter().copied().filter(|c| !taken.contains(c) && fs.place(*c).is_ok());
+    if near {
+        free.min_by_key(|c| (reach(c), *c))
+    } else if std::env::var("PLACE_MODE").is_ok_and(|m| m == "edge") {
+        // the nearest cell outside what the foes reach in their first turn (their MP and a step)
+        let cells: Vec<i32> = free.collect();
+        let outside = cells.iter().copied().filter(|c| reach(c) >= 5).min_by_key(|c| (reach(c), *c));
+        outside.or_else(|| cells.iter().copied().max_by_key(|c| (reach(c), -*c)))
+    } else {
+        free.max_by_key(|c| (reach(c), -*c))
+    }
+}
+
 /// The fixed group of a dungeon room fought by a group of characters: the leader (the first connection) walks onto the
 /// group and gets the placement, each mate joins its fight (`JoinFight`) before the start, all are ready, and every
 /// character plays its own turns on its own thread, as every player of a group plays on its own machine. The winners are
@@ -1392,25 +1609,26 @@ fn fight_group_together(
     };
     let mut states = vec![FightState::new(join, leader.1 .0)];
     let after = leader.0.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
-    for m in &leader.0.seen[after..] {
-        states[0].apply(m, 0);
-    }
-    if !leader.0.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
-        let places = leader.0.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
-        states[0].apply(&places, 0);
-    }
-    let foe = states[0].fighters.values().find(|f| f.team != Some(states[0].my_team)).map(|f| f.cell);
-    if let Some(foe) = foe {
-        let cell = states[0].places[usize::from(states[0].my_team)]
-            .iter()
-            .copied()
-            .filter(|c| states[0].place(*c).is_ok())
-            .max_by_key(|c| grid.distance(*c, foe))
-            .expect("a free placement cell");
-        leader.0.send(&[states[0].place(cell).unwrap()]).unwrap();
+    settle_join(&mut leader.0, &mut states[0], after);
+    // the characters place themselves, each on its own cell (spec 50, T231): the leader first, the mates after they join
+    let leader_id = leader.1 .0;
+    let group_ids: Vec<i64> = std::iter::once(leader_id).chain(mates.iter().map(|m| m.1 .0)).collect();
+    let place = std::env::var("PLACE_MODE").is_ok_and(|m| m != "server");
+    let foes_of = |fs: &FightState| -> Vec<i32> {
+        fs.fighters
+            .values()
+            .filter(|f| !group_ids.contains(&f.id) && f.team != Some(fs.my_team))
+            .map(|f| f.cell)
+            .collect()
+    };
+    let mut taken: Vec<i32> = Vec::new();
+    if place {
+        if let Some(cell) = member_start_cell(&states[0], grid, &foes_of(&states[0]), &taken) {
+            leader.0.send(&[states[0].place(cell).unwrap()]).unwrap();
+            taken.push(cell);
+        }
     }
     // the mates join the fight of the leader while it is still being placed
-    let leader_id = leader.1 .0;
     for (game, id) in mates.iter_mut() {
         game.seen.clear();
         game.send(&[C::JoinFight(leader_id)]).unwrap();
@@ -1419,14 +1637,17 @@ fn fight_group_together(
         };
         let mut fs = FightState::new(join, id.0);
         let after = game.seen.iter().position(|m| matches!(m, S::FightJoined(_))).map_or(0, |i| i + 1);
-        for m in &game.seen[after..] {
-            fs.apply(m, 0);
-        }
-        if !game.seen.iter().any(|m| matches!(m, S::FightPlaces(_))) {
-            let places = game.wait_for("GP", TIMEOUT, |m| matches!(m, S::FightPlaces(_))).unwrap();
-            fs.apply(&places, 0);
+        settle_join(game, &mut fs, after);
+        if place {
+            if let Some(cell) = member_start_cell(&fs, grid, &foes_of(&fs), &taken) {
+                game.send(&[fs.place(cell).unwrap()]).unwrap();
+                taken.push(cell);
+            }
         }
         states.push(fs);
+    }
+    if std::env::var_os("FIGHT_LOG").is_some() {
+        eprintln!("start cells: {taken:?}");
     }
     for (game, _) in group.iter_mut() {
         game.send(&[C::Ready(true)]).unwrap();
@@ -1437,6 +1658,8 @@ fn fight_group_together(
     let spells = PACK_SPELLS.with(|slot| slot.borrow().clone());
     let traits = TRAITS.get();
     let buff = BUFF_SPELL.get();
+    let life_buff = LIFE_BUFF.get();
+    let focus = std::sync::Arc::new(std::sync::Mutex::new(None::<i64>));
     type Played = (bool, Option<u64>, Option<retro_protocol::map::Stats>, Vec<(u32, u32)>);
     let played: Vec<Played> = std::thread::scope(|scope| {
         let handles: Vec<_> = group
@@ -1444,11 +1667,14 @@ fn fight_group_together(
             .zip(states.iter_mut())
             .map(|((game, id), fs)| {
                 let spells = spells.clone();
+                let focus = focus.clone();
                 let me = id.0;
                 scope.spawn(move || {
                     PACK_SPELLS.with(|slot| *slot.borrow_mut() = spells);
                     TRAITS.set(traits);
                     BUFF_SPELL.set(buff);
+                    LIFE_BUFF.set(life_buff);
+                    FOCUS.with(|slot| *slot.borrow_mut() = Some(focus));
                     LAST_SHEET.with(|slot| *slot.borrow_mut() = None);
                     let ended = play_fight_for(game, fs, grid, limit);
                     let end =
@@ -9288,6 +9514,8 @@ struct PartyGrind {
     /// The characteristic of the element the party builds, and the three best spells of that element at the final level.
     element: retro_protocol::inventory::BaseStat,
     best: Vec<(u32, f64)>,
+    /// The class spell that gives the caster life for ten turns or more (effect 125), raised with the points the others leave.
+    life_spell: Option<u32>,
     /// The self buff of damage the class has (spell 144 here): upgraded with the damage spells and cast first in a fight.
     buff: Option<u32>,
     /// Grade of each spell each character holds (they are built alike).
@@ -9528,6 +9756,20 @@ impl PartyGrind {
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|b| b.0);
+        // the class spell that gives life for the most turns at the least AP, by the pack line of its highest grade
+        let life_spell = classes
+            .at_level(BREED.0, plan)
+            .iter()
+            .filter_map(|k| {
+                let text = all_spells.lines().find(|l| l.starts_with(&format!("{}:5:", k.spell)))?;
+                let (ap, effect) = (text.split(':').nth(2)?.parse::<f64>().ok()?, text.splitn(7, ':').nth(6)?);
+                let p: Vec<f64> = effect.split('|').next()?.split(',').filter_map(|x| x.parse().ok()).collect();
+                (p.first() == Some(&125.0) && p.get(3).is_some_and(|d| *d >= 10.0))
+                    .then(|| (k.spell, (p[1] + p[2]) / 2.0 / ap))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|b| b.0)
+            .filter(|_| std::env::var_os("NO_LIFE_POINTS").is_none());
         PartyGrind {
             levels: game_server::experience::Levels::parse(&pack_file("experiencia.txt")).unwrap(),
             costs: game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap(),
@@ -9543,6 +9785,7 @@ impl PartyGrind {
             element: BaseStat::from_number(number).unwrap(),
             best,
             buff,
+            life_spell,
             grades: vec![BTreeMap::new(); size],
             fights: 0,
             rates: BTreeMap::new(),
@@ -9569,6 +9812,7 @@ impl PartyGrind {
         level: u32,
     ) -> retro_protocol::map::Stats {
         use retro_protocol::inventory::BaseStat;
+        FOE_THREAT.get_or_init(|| self.monster_sheet.keys().map(|k| (*k, self.foe_round(k))).collect());
         let number = self.element.number();
         while let Some(capital) = sheet.capital().filter(|c| *c > 0) {
             let base = sheet.traits()[usize::from(number - 10)].base as u32;
@@ -9585,7 +9829,9 @@ impl PartyGrind {
         }
         loop {
             let mut raised = false;
-            for spell in self.best.iter().map(|b| b.0).chain(self.buff) {
+            // the life buff comes before the damage buff: grade 5 of it holds the party longer than grade 5 of the other
+            let order: Vec<u32> = self.best.iter().map(|b| b.0).chain(self.life_spell).chain(self.buff).collect();
+            for spell in order {
                 let Some(&grade) = self.grades[member].get(&spell) else { continue };
                 if grade >= 6
                     || sheet.spell_points().unwrap_or(0) < i64::from(grade)
@@ -9635,12 +9881,33 @@ impl PartyGrind {
         if std::env::var_os("FIGHT_LOG").is_some() {
             eprintln!("member {member}: buff {:?}, grades {:?}, traits {traits:?}", self.buff, self.grades[member]);
         }
+        LIFE_BUFF.set(
+            self.grades[member]
+                .iter()
+                .filter_map(|(&spell, &grade)| {
+                    let text = self.all_spells.lines().find(|l| l.starts_with(&format!("{spell}:{grade}:")))?;
+                    let ap: i64 = text.split(':').nth(2)?.parse().ok()?;
+                    let p: Vec<f64> = text
+                        .splitn(7, ':')
+                        .nth(6)?
+                        .split('|')
+                        .next()?
+                        .split(',')
+                        .filter_map(|x| x.parse().ok())
+                        .collect();
+                    (p.first() == Some(&125.0) && p.get(3).is_some_and(|d| *d >= 10.0))
+                        .then(|| (spell, ap, (p[1] + p[2]) / 2.0 / ap as f64))
+                })
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|b| (b.0, b.1)),
+        );
         BUFF_SPELL.set(self.buff.and_then(|spell| {
             let grade = *self.grades[member].get(&spell)?;
             let text = self.all_spells.lines().find(|l| l.starts_with(&format!("{spell}:{grade}:")))?;
             let ap = text.split(':').nth(2)?.parse().ok()?;
             let turns = text.splitn(7, ':').nth(6)?.split('|').next()?.split(',').nth(3)?.parse().ok()?;
-            Some((spell, ap, turns))
+            let wait = self.table.level(spell, grade).map_or(0, |l| l.cooldown);
+            Some((spell, ap, turns, wait))
         }));
         sheet
     }
@@ -9850,7 +10117,7 @@ impl PartyGrind {
             eprintln!("rank at {at} (level {level}): here {here:?}, best {top:?}, secs/hop {:.1}", self.hop_secs());
         }
         match (best, here) {
-            (Some((_, b)), Some(h)) if h * STAY_FACTOR >= b => Some(at),
+            (Some((_, b)), Some(h)) if h * stay_factor() >= b => Some(at),
             (Some((m, _)), _) => Some(m),
             (None, Some(_)) => Some(at),
             (None, None) => reach
@@ -9921,8 +10188,9 @@ impl PartyGrind {
                 return map;
             }
             assert!(
-                self.born.elapsed() < CLIMB_LIMIT,
-                "the climb passed {CLIMB_LIMIT:?} at level {level} on map {map} after {} fights: xp {xp:?}",
+                self.born.elapsed() < climb_limit(),
+                "the climb passed {:?} at level {level} on map {map} after {} fights: xp {xp:?}",
+                climb_limit(),
                 self.fights
             );
             // when every map near was given up, the party forgets the list and tries them again (the groups moved)
@@ -10197,19 +10465,30 @@ fn party_grown_by_fights(name: &str, target: u32) -> Option<Party> {
     Some(party)
 }
 
-/// Levels between two checkpoints of the climb.
+/// Levels between two checkpoints of the climb (also the size of a climb that is modeled, not timed).
 const CHECKPOINT_EVERY: u32 = 5;
 
-/// Grows `party` to `target` by real fights, five levels at a time. With `PARTY_CHECKPOINT_DIR` set, the state is copied to
+/// The levels between two checkpoints: `PARTY_CHECKPOINT_EVERY` from the environment (1 saves at every level, spec 50,
+/// T232), `CHECKPOINT_EVERY` by default.
+fn checkpoint_every() -> u32 {
+    std::env::var("PARTY_CHECKPOINT_EVERY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(CHECKPOINT_EVERY)
+}
+
+/// Grows `party` to `target` by real fights, `checkpoint_every` levels at a time (five by default). With `PARTY_CHECKPOINT_DIR` set, the state is copied to
 /// `checkpoint-L<level>.redb` there after each step, and a later stretch of the test resumes from one (`PARTY_RESUME`).
 fn grow_in_stretches(party: &mut Party, pack: &Path, target: u32) {
     let checkpoints = std::env::var_os("PARTY_CHECKPOINT_DIR").map(std::path::PathBuf::from);
+    let every = checkpoint_every();
     loop {
         let level = party.xp.iter().map(|x| party.grind.levels.level_for(*x)).min().unwrap_or(1);
         if level >= target {
             return;
         }
-        let step = (level / CHECKPOINT_EVERY + 1) * CHECKPOINT_EVERY;
+        let step = (level / every + 1) * every;
         let step = step.min(target);
         party.map =
             party.grind.grow(&mut party.members, pack, &party.clock, party.map, &mut party.cells, &mut party.xp, step);
@@ -10461,7 +10740,12 @@ const QUEST_151_MAPS: [(u32, u32, usize); 3] = [(174, 31, 1), (7989, 61, 2), (85
 
 /// A fight on a map costs a fraction of a second and a walk to another one tens of seconds (T210: map 7805 paid 500
 /// experience per second, the walks 15), so the party stays on its map while it pays at least 1 / this of the best one.
-const STAY_FACTOR: f64 = 12.0;
+const STAY_FACTOR: f64 = 3.0;
+
+/// `STAY_FACTOR`, or the `STAY_FACTOR` of the environment (a number, for measuring a climb with another one).
+fn stay_factor() -> f64 {
+    std::env::var("STAY_FACTOR").ok().and_then(|v| v.parse().ok()).unwrap_or(STAY_FACTOR)
+}
 
 /// The seconds a fight costs, rest included (map 7805 of the pack: a fight every 0.3 s), and the seconds a visit to a map
 /// costs besides its fights (the waits for new groups when the map runs dry, the walk between the groups).
@@ -10484,6 +10768,15 @@ fn element_cap() -> Option<u32> {
 /// The level the character build is planned for (spec 50, T229).
 const BUILD_LEVEL: u32 = 40;
 const CLIMB_LIMIT: Duration = Duration::from_secs(75 * 60);
+
+/// The time a climb may take: `CLIMB_LIMIT`, or `CLIMB_LIMIT_MIN` minutes from the environment (a long climb with checkpoints).
+fn climb_limit() -> Duration {
+    std::env::var("CLIMB_LIMIT_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(|m: u64| Duration::from_secs(m * 60))
+        .unwrap_or(CLIMB_LIMIT)
+}
 
 /// The level the party of the tests grown by play reaches before the second dungeon.
 const PARTY_DUNGEON_LEVEL: u32 = 30;
@@ -10517,6 +10810,17 @@ fn four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_
     let Some(party) = party_grown_by_fights("long", PARTY_DUNGEON_LEVEL) else { return };
     save_party_state(&party, PARTY_DUNGEON_LEVEL);
     quest_151_and_second_dungeon(party, &pack);
+}
+
+/// The whole climb from level 1 to `PARTY_GROW_TO` (40 by default) by real fights alone, with the checkpoints of
+/// `PARTY_CHECKPOINT_DIR` every five levels (spec 50, T231); a later round resumes from one with `PARTY_RESUME`.
+#[test]
+#[ignore = "the climb from level 1 with checkpoints: hours (spec 50, T231)"]
+fn four_newborns_climb_with_checkpoints_over_sockets() {
+    let target: u32 = std::env::var("PARTY_GROW_TO").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let Some(party) = party_grown_by_fights("climb1", target) else { return };
+    assert!(party.xp.iter().all(|x| party.grind.levels.level_for(*x) >= target), "level {target}: {:?}", party.xp);
+    save_party_state(&party, target);
 }
 
 /// One stretch of the climb past level 30 (spec 50, T225): the party of the saved state (`PARTY_STATE`, a copy) goes on by

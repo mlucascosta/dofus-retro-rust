@@ -113,6 +113,17 @@ fn a_line_spell_needs_a_diagonal_and_is_refused_with_1173_off_it() {
 }
 
 #[test]
+fn a_line_spell_cast_on_the_casters_own_cell_is_not_refused() {
+    // the game takes a cell as in line with itself: a line spell that reaches the caster's cell (range from 0) casts on it
+    let (g, mut fight) = started();
+    let table = launch_table((0, 1), 0, "1:0:0:0:0");
+    let me = fight.cell_of(1);
+    let out = cast_7(&mut fight, &g, &table, me);
+    assert!(!out.contains(&ServerMessage::Info { code: "1173".into(), params: None }), "{out:?}");
+    assert!(out.iter().any(|m| matches!(m, ServerMessage::GameAction { kind: 300, .. })), "{out:?}");
+}
+
+#[test]
 fn spell_67_needs_the_sight_from_the_neighbour_cell_and_is_refused_with_1174() {
     let (g, mut fight) = started();
     let mut g = g;

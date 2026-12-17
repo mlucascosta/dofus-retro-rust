@@ -1073,3 +1073,115 @@ os gasta pelos soquetes na carga. Isto escreve o registro e **não** vale como j
 **Lacuna para a próxima volta.** Falta ao grupo cerca de 1,4 vez o dano na 8544 e 2,8 vezes na 8547 (e o nível 40 não tem o 6º grau das magias, que pede o nível 101). Opções que sobram: (a) a subida jogada de verdade com a construção nova (nível 22 em 62 min; chegar ao 40 leva horas),
 (b) equipamento de nível 40 com força ou dano (as lojas ao alcance só vendem as três peças já vestidas), (c) o jogador de luta passar a escolher alvo e posição para ficar fora do alcance dos monstros (hoje ele só pesa dano por PA).
 
+
+## T230 (o jogador de luta de teste: onde os turnos se perdiam, foco do grupo, buff de vida e a linha do feitiço lançado em si mesmo)
+
+Estado usado: `respec40.redb` da T229 §4 (estado reescrito por experimento, com os pontos devolvidos e gastos pela construção por força). **Não é caminho jogável**: serve só para pesar o jogador. Medido com `FIGHT_LOG`, que agora imprime por turno de personagem
+`TURN n: ap a->b mp m->k cell c->d casts [...] refused [...] foe life taken x` (o `ap` inclui o custo dos buffs lançados no começo do turno).
+
+**1. Onde os turnos se perdiam (sala 8547, antes).** Os PA **não** se perdiam: 6 de 6 gastos em quase todo turno, nenhum lançamento recusado (nem por alcance, visão, PA, espera ou limite). O que faltava era a **ordem dos alvos e a soma dos efeitos**:
+(a) cada personagem batia no que estava ao alcance, então os dois monstros 600 (ameaça por rodada 171 cada; o feitiço 596 rouba vida e o 598 cura) levavam dano repartido e se curavam: o 600 que começa na casa 152 caía de 750 a 266 em 7 rodadas e o da casa 221 ficava em 850 a 900;
+(b) o jogador só andava quando nada alcançava, e então ia para o inimigo mais perto a pé e mais fraco, mesmo sendo uma pequena criatura 123 do outro lado do mapa (turnos 4 e 5 de um personagem perdidos, 6 PA parados);
+(c) o primeiro buff (144) era lançado, mas **o buff de vida da classe (155, 4 PA, +81 a +90 de vida por 20 turnos no grau 1) nunca era usado**;
+(d) com 3 PM sobrando todo turno, nenhuma regra de uso (o único uso útil, fugir, não existe: um monstro 600 tem 3 PM e alcance 1, e deixar uma casa ao lado de inimigo arrisca a retenção, que corta o passo e tira PA; ver `tackled`).
+Medida da sala 8547 (24 turnos de personagem, 8 rodadas): **1449 de vida tirada, 181 por rodada, 60 por turno**, restavam 1621 de 2510. A rodada contada aqui é a de um personagem (cada turno de um deles), não o total do grupo.
+
+**2. O jogador (ajudante de teste, `play_fight_for`).** Continua determinístico e com a mesma troca de mensagens; muda a decisão do turno:
+- *Plano por casa*: para cada casa que os PM alcançam, simula-se o turno (guloso, a vida dos alvos caindo, os limites do nível respeitados) e escolhe-se a casa de maior valor; o valor de um lançamento é a fração da vida do alvo que ele tira (mais um por morte) vezes a ameaça do alvo por rodada (lida das fichas dos monstros e dos feitiços, `FOE_THREAT`), por PA; um alvo longe demais de qualquer aliado (mais de 4 casas) vale 0,3.
+- *Retenção*: andar de uma casa ao lado de inimigo custa, em valor esperado, a metade do plano (probabilidade 0,5, 40 % do valor perdido); sem nada para lançar ali, anda de qualquer jeito.
+- *Foco do grupo*: as quatro threads de uma luta compartilham o alvo (o mais perigoso que está a 5 casas de algum aliado, mantido até cair) e o valor dele é multiplicado por 1,5 (`FOCUS_WEIGHT`; 1 a 1,5 dão o mesmo, 2 a 10 pioram 8547 por poucos pontos).
+- *Aproximação*: sem alvo ao alcance de lugar nenhum e com PA, anda para o inimigo cuja distância a pé menos a ameaça/20 é menor (as criaturas fracas distantes deixam de atrair o personagem).
+- *Buff de vida*: o feitiço de ganho de vida duradouro da classe (efeito 125 com 10 turnos ou mais; o 155) é lançado em si uma vez por luta, do 2º turno em diante, quando há PA.
+Variações medidas (sala 8547, vida tirada): sem o buff de dano 1036 (com ele 1586); sem o foco 1449 a 1586; fugir com os PM que sobram 1618 (pior que 1918: o personagem sai do combate); `KILL_BONUS` 0, 0,3 e 1 dão o mesmo.
+
+**3. Motor: lacuna portada, com teste visto falhar.** O 155 era recusado com `Im1173` quando lançado no próprio personagem: o feitiço marca `line` e a casa do lançador não está nas quatro diagonais. No jogo de referência a verificação de linha dá **verdadeiro para duas casas iguais** (a mesma casa), então um feitiço de linha lança em si. `direction_rules` (`fight/effects.rs`) passa a aceitar `from == cell`. Teste escrito antes e visto **falhar** (`a_line_spell_cast_on_the_casters_own_cell_is_not_refused`:
+`[Info { code: "1173" ...}]`), depois verde. Vale também para os monstros (o 598, de cura em si, é de linha e agora é lançado), então as salas ficaram um pouco mais duras e mesmo assim melhoraram com o jogador novo.
+Os outros limites que o jogador respeita (alcance, visão, espera, por turno, por alvo) o servidor já aplicava como a referência; nenhum lançamento foi recusado depois.
+
+**4. Resultado (estado `respec40`, copiado, soquetes, três a quatro execuções por ponto; o desvio entre execuções é pequeno: 1709 ou 1918 de vida tirada na 8547 conforme a ordem das threads).**
+| sala | antes | depois |
+|---|---|---|
+| 8544 (ramo pela 8543) | perde, 8 rodadas de personagem, 1064 tirados de 3530, 133 por rodada, restavam 1055 | **vence**, 14 rodadas, 1884 tirados, 135 por rodada (o ganho é de sobrevivência e de dano que não se desperdiça nos monstros que curam) |
+| 8547 | perde, 1449 tirados (181 por rodada), restavam 1621 | perde, 1918 tirados (160 por rodada, mais rodadas vivas: 12 contra 8), restam cerca de 940; **um dos dois 600 cai e o outro chega perto (restam cerca de 190), sobram as seis criaturas 123 fracas (860 de vida)** |
+Salas vencidas pelo ramo pela 8543: 8541, 8542, 8545, 8543, **8544**, 8546, 8545 (2ª visita): 7 de 10; pelo ramo direto: 3 de 6 (8541, 8542, 8545). A 8547 ainda falta cerca de 1,3 vez o que o grupo faz; as salas 8548 e 8549 não foram jogadas.
+Sobra para a próxima volta: o 155 no grau 5 (+151 a 180 de vida; pede pontos de magia, hoje nos três feitiços de dano e no buff 144), a fuga de personagens com pouca vida (as criaturas fracas fogem do combate e se curam, os 600 não), e a posição de partida (o líder escolhe a casa mais longe do inimigo; os companheiros ficam onde o servidor os põe).
+
+## T231 (a subida de verdade com pontos de salvamento, a posição de partida, o 155 com pontos de magia e a fuga: o que mediu e o que ficou)
+
+**1. A subida real do nível 1 (parte A).** Teste novo `four_newborns_climb_with_checkpoints_over_sockets` (ignorado): quatro personagens de nível 1 nascidos em Incarnam, só lutas de verdade, a regra de construção da T229 (força até a base 99, o resto em vitalidade, buff), pontos de salvamento a cada 5 níveis em `PARTY_CHECKPOINT_DIR` (`checkpoint-L<nível>.redb`), retomada com `PARTY_RESUME`. O teto de 75 minutos agora se muda com `CLIMB_LIMIT_MIN` (a subida real passa de uma hora). Rodou em segundo plano durante toda a volta, com log próprio; os níveis e o tempo por nível estão no relatório da volta. A subida só é boa com a máquina livre: cada medição de sala em paralelo a atrasa.
+
+**2. A posição de partida: o que estava errado na T230.** Na T230 escrevi que o líder escolhia a casa mais longe do inimigo. **Não escolhia nunca:** na hora da colocação o estado do cliente ainda não tinha lutadores (o `GP` chega antes do `GM` e do `GIC`, e o teste só esperava o `GP`), então `foe` era vazio e nenhum personagem mandava o pacote de colocação; todos ficavam nas primeiras casas livres da lista do servidor. Agora `settle_join` espera também o `GIC` e cada personagem, o líder primeiro e cada companheiro depois de entrar, pode mandar o seu `Gp` (`member_start_cell`, casas livres da equipe que o grupo ainda não tomou). **O servidor aceita a colocação de qualquer companheiro como a referência** (a troca de casa vale para quem está na luta, na equipe, antes de pronto, em casa livre da lista): não houve recusa, então não há porte de motor nem teste de motor visto falhar. Medido na sala 8547 pelo ramo direto (vida tirada, restante; o resultado é determinístico por configuração, repetido duas vezes onde conta):
+| política de partida | sala 8547 | resultado |
+|---|---|---|
+| casas da lista do servidor (sem pacote) | 1918 tiradas, restam 937 | perde |
+| a mais perto do inimigo mais próximo (`PLACE_MODE=near`) | 1640, restam 1322 | perde |
+| a mais longe (`far`) ou a mais perto fora do alcance de 4 casas (`edge`) | a sala 8545 trava: o grupo parte a 8 a 21 casas e **nenhum caminho a pé liga as casas dele aos monstros** (`find_path` vazio), 78 turnos sem andar | perde a 8545 |
+Nenhuma política vence a das casas da lista, então o teste de sala **não manda colocação por padrão** (`PLACE_MODE=near|far|edge` liga). A capacidade fica provada pelos soquetes (quatro casas diferentes aceitas pelo servidor). Dado para a próxima volta: antes de escolher casa o jogador precisaria de um alcance a pé (caminho existe), não do ar.
+
+**3. O 155 com os pontos de magia (parte B.3).** O estado jogável (`respec40`) já tinha 9 pontos de magia sobrando por personagem depois dos grau 5 nos três feitiços (141, 143, 144); a construção passou a gastá-los no feitiço de vida duradoura da classe (`life_spell`, efeito 125 de 10 turnos ou mais, escolhido pela vida por PA, e **antes do buff de dano 144**). O 155 sobe do grau 1 ao 5 (exige o nível 36, o estado é de 40), o 144 cai ao grau 4. Sem reescrever estado: são os pontos que o personagem ganhou por nível.
+| construção | sala 8547 |
+|---|---|
+| T230 (155 no grau 1, 144 no 5) | 1918 tiradas, restam 937 |
+| 155 no grau 4 com os pontos que sobravam (depois do 144) | 1962 tiradas, restam 877 |
+| **155 no grau 5, 144 no grau 4 (adotada)** | **2077 tiradas, 16 rodadas de personagem vivas (contra 12), restam 750** |
+
+**4. A fuga do personagem ferido (parte B.2): medida e não adotada.** Implementada em `play_fight_for`: ao fim do turno, sem nada para lançar, o personagem cuja vida é menor ou igual ao que os monstros a 4 casas tiram numa rodada (a ameaça das fichas) e que não termina nenhum monstro de lugar nenhum que alcance, anda para a casa de menor exposição (`RETREAT=1` liga; `RETREAT_SURVIVE=1` exige que ele sobreviva à exposição da casa nova). Resultado na 8547: **pior em todos os casos**: fuga sozinha 1439 tiradas (restam 1533), com o 155 no grau 4 1749 (restam 1154), com a exigência de sobreviver o mesmo 1749. O personagem que sai deixa de bater (o monstro 600 tem 3 PM e alcance 1: andar três casas de quem está ao lado deixa a 4 casas, ainda ao alcance) e os que ficam apanham o que ele apanharia. Fica desligada.
+
+**5. Resultado e salas.** Sala 8547 pelo ramo direto com o jogador final: **2077 de vida tirada (130 por rodada, 16 rodadas de personagem), restam 750 de 2510** (T230: 1918 tiradas, restavam 937); pelo ramo da 8543: 2082 tiradas, restam 750. O resultado é o mesmo em execuções repetidas desta configuração. Salas vencidas pelo ramo da 8543: 8541, 8542, 8545, 8543, 8544, 8546, 8545 (2ª visita): **7 de 10, como na T230**; pelo ramo direto: 3 de 6. **A 8547 continua perdida** (um dos 600 cai, restam as criaturas 123 e o outro 600 com pouca vida), a falta é de cerca de um terço do que o grupo faz; por isso a continuação até a 8549 com `LIST_ROUNDS_MIN=10` (parte C) não foi tentada.
+
+**6. Para a próxima volta.** (a) O jogador de partida precisa de uma distância a pé (caminho existe e é curto) antes de escolher casa; só então vale medir de novo `far`/`edge`. (b) O que falta ao grupo de nível 40 na 8547 é dano e vida, não posição nem fuga: o estado vem de um experimento; a subida real (parte A) mostra o que o jogo dá de verdade. (c) Com o estado real, repetir a 8547 e só então mexer em pontos (o 155 no grau 5 tem de custar menos que um feitiço de dano no grau 6, que pede nível mais alto).
+
+## T232 (por que a subida real estava 20 vezes mais lenta: uma espera de 5 s por turno, e o ponto de controle a cada nível)
+
+**1. Medida.** Com a máquina só para a subida (a partir do `checkpoint-L5` da T231, a mesma construção, o mesmo planejador por casa, o seletor de mapas da T226), o gasto era o seguinte, olhando o log da T231 (792 lutas, 4313 s): a mediana de uma luta era 0,85 s, mas 316 das 792 lutas tinham um intervalo de 5,9 s ou de 21,4 s antes da seguinte, e essas lutas somavam quase todo o tempo (cerca de 3900 s de 4313). O tempo de CPU do processo inteiro (servidor, quatro clientes e planejador) ficou em 13% de um núcleo ao longo da subida (1 min 40 s de CPU em 14 min de relógio): **o planejador por casa não é o gargalo**. O seletor de mapas ficou em 10295 todo o tempo, nos dois casos, e as lutas por nível foram parecidas (a T231 precisou de 97, 236 e 445 lutas para os níveis 6, 7 e 8 contando desde o nível 5; a execução corrigida, 85, 219 e 437); a diferença está só nos segundos por luta.
+
+**2. Causa.** O feitiço de bônus de dano da classe (144) dura 5 turnos mas só se lança de novo a cada 6 (espera do grau). A rotina do jogador de luta o relançava ao primeiro turno em que o bônus acabava (turno 6); o servidor recusa um lançamento dentro da espera **sem resposta nenhuma** (como a referência), e o teste esperava `TIMEOUT` (5 s) por uma resposta que não vinha. Como a tentativa que falha não marcava o turno, ela se repetia **a cada turno**; os quatro personagens esperam em paralelo, então cada turno de uma luta de 6 turnos ou mais custava 5 s (lutas de 5,9 s, de 21,4 s com quatro turnos assim). Não é falha do motor: a recusa silenciosa é o comportamento documentado do servidor, e o teste de unidade do motor que cobre a espera já existe; o erro era do auxiliar do teste. A T221 (`4 recém-nascidos do nível 1 ao 30 em 2340 a 2466 s, 3859 lutas`, 0,6 s por luta) subia sem esse bônus de dano; a T229 o trouxe junto da construção de força.
+
+**3. Correção (só o auxiliar do teste).** `BUFF_SPELL` passou a levar também a espera do feitiço, lida de `feiticos-nivel` no grau que o personagem tem; o bônus só se relança quando acabou **e** a espera passou (`turn_no >= último + max(duração, espera)`), e um lançamento recusado marca o turno, para não repetir a cada turno. Nenhum efeito no jogo: antes, o lançamento do turno 6 falhava e o do turno 7 valia; agora o do turno 7 é o primeiro.
+| medida | antes (T231) | depois (T232) |
+|---|---|---|
+| nível 5 a 6 | 135 s | 76 s |
+| nível 6 a 7 | 868 s | 123 s |
+| nível 7 a 8 | 1188 s | 193 s |
+| sala de lista, ramo da 8543, nove rodadas | 379 s | 29 s |
+
+**4. Salas conferidas.** O ramo da 8543 sobre o `respec40` (a cópia de `t229/respec40.redb`) ganhou as mesmas 7 de 10 salas na T231 e na T232: 8541, 8542, 8545, 8543, **8544**, 8546 e 8545 de novo vencidas, a 8547 perdida na rodada 7; os ganhos do jogador da T230 ficam. O tempo do teste de salas caiu de 379 s para 29 s.
+
+**5. Ponto de controle a cada nível.** `PARTY_CHECKPOINT_EVERY=<n>` (padrão 5; 1 salva a cada nível) em `grow_in_stretches`; `CHECKPOINT_EVERY` segue sendo o tamanho de um trecho modelado, não cronometrado.
+
+**6. A subida de verdade com a correção** (a partir do nível 5, só lutas reais, mapa 10295 todo o tempo, ponto de controle em cada nível em `scratchpad/t232/cp/checkpoint-L<nível>.redb`): nível 6 em 76 s (85 lutas), 7 em 123 s, 8 em 193 s, 9 em 262 s, 10 em 369 s, 11 em 444 s, 12 em 568 s (2505 lutas desde o nível 5; parada logo depois do ponto de controle do nível 12). O custo por nível sobe cerca de 1,3 vez por nível, com 0,6 a 0,8 s por luta, mas cada luta paga só 5 a 11 pontos de experiência para a faixa (monstros 972, 973, 974, 982), de modo que o número de lutas por nível cresce com a experiência exigida.
+
+**7. Para a próxima volta.** (a) O seletor de mapas não sai do 10295 (`STAY_FACTOR` 12): ligar `GRIND_RANK=1` na retomada de um ponto de controle para ver o que o mapa 7411 e as vizinhas valem a partir do nível 8, e testar um fator menor; é o que faz o número de lutas por nível crescer acima do 8 (cerca de 600 a 760 lutas por nível a partir do 10). (b) Retomar do `checkpoint-L12` com `PARTY_RESUME` e `PARTY_CHECKPOINT_EVERY=1`.
+
+## T233 (por que a subida real ficava no mapa 10295: o fator de permanência 12; o grupo de quatro chega ao nível 40 por lutas de verdade)
+
+**1. Medida.** Com `GRIND_RANK=1` a partir de uma cópia do `checkpoint-L12` (a T232), o seletor de mapas listava, no nível 12: o mapa 10295 rendia 2 a 19 de experiência por segundo (a taxa medida na própria execução, 5 a 11 por luta) e os melhores candidatos eram os mapas 8612 e 8613 com 24 a 81 (estimativa ainda sem medida), depois 10346 e 10287 com 10 a 33. A razão entre o melhor e o mapa atual ficava em 4 a 5, e a regra de permanência (`h * STAY_FACTOR >= b`, `STAY_FACTOR` 12) mandava ficar sempre: o fator 12 foi posto na T210 para o caso de um mapa que rendia 500 por segundo contra 15 de uma caminhada, e não valia mais quando as taxas são da mesma ordem.
+
+**2. Correção (só o auxiliar do teste).** `STAY_FACTOR` passou de 12 para 3; o ambiente `STAY_FACTOR` o substitui para medir (função `stay_factor`). Nenhuma mudança no motor nem no servidor; o resto da estimativa de risco (`beatable`, `cap_sum`) ficou como estava, e os mapas escolhidos só têm grupos que o grupo vence. Resultado do nível 12 ao 14: 29 s e 10 lutas (antes, 124 s só para o nível 11 ao 12 no mapa 10295, e crescendo).
+
+**3. A subida de verdade** (a partir do `checkpoint-L12` copiado, só lutas reais, ponto de controle em cada nível em `scratchpad/t233/cp/checkpoint-L<nível>.redb`; o `L40` é o estado final salvo):
+| nível | s (a partir do anterior) | lutas acumuladas (desde o 12) | mapa |
+|---|---|---|---|
+| 13 | 20 | 5 | 7856 |
+| 14 | 11 | 10 | 7454 |
+| 15 | 14 | 18 | 7454 |
+| 16 | 14 | 25 | 7454 |
+| 17 a 19 | 24 a 25 | 42, 56, 72 | 7454 |
+| 20 a 24 | 39 a 46* | 98, 123, 152, 185, 221 | 7454 |
+| 25 a 28 | 59, 66, 77*, 105* | 265, 319, 355, 447 | 7454 |
+| 29 | 104 | 89 (contagem recomeçada no 28) | 7454 |
+| 30 | 122 | 187 | 7454 |
+| 31 | 135 | 287 | 7454 |
+| 32 | 128 | 390 | 7454 |
+| 33 | 185 | 546 | 7454 |
+| 34 | 157 | 672 | 7454 |
+| 35 | 230 | 846 | 7454 |
+| 36 | 256 | 1057 | 7454 |
+| 37 | 400 | 1324 | 7454 |
+| 38 | 615 | 1749 | 7454 |
+| 39 | 610 | 2174 | 7454 |
+| 40 | 718 | 2653 | 7454 |
+(* dos níveis 20 a 28 os segundos estão inflados: por engano três execuções correram ao mesmo tempo sobre o mesmo diretório de pontos de controle; os estados são válidos, as lutas contadas são as da execução original. Do 29 ao 40 foi uma execução só, `finished in 3665 s`, a partir do `checkpoint-L28`; as lutas dessa parte contam desde o nível 28.)
+Do nível 12 ao 40: cerca de 3100 lutas, quase todas no mapa 7454 (o seletor passou pelo 7856 uma vez e pelos 8580 e 8612 em visitas curtas); de 12 a 30 menos de 20 minutos, de 30 a 40 cerca de 50 minutos. O custo por nível cresce porque a experiência por luta no mapa 7454 se mantém e a necessária por nível sobe; a partir do 36 são 6 a 12 minutos por nível.
+
+**4. Para a próxima volta.** (a) Com o `checkpoint-L40` (cópia), jogar de novo as salas da lista (8541 a 8549) pelo teste de salas e ver se a 8547 cai: o grupo agora chega com cerca de 1,78 milhão de experiência, cada personagem no nível 40, mas a construção (pontos de característica e feitiços) é a da regra da T229 aplicada a cada nível. (b) Do nível 36 em diante o mapa 7454 paga pouco; ligar `GRIND_RANK=1` ali para ver o que os mapas vizinhos valem e se um `STAY_FACTOR` menor ainda ajuda. (c) Rodar uma execução só por vez sobre o diretório de pontos de controle.

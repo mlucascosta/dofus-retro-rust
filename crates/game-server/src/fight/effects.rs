@@ -40,7 +40,8 @@ pub(super) fn direction_rules(
     l: &SpellLevel,
 ) -> Result<(), &'static str> {
     let straight = sight::straight_direction(grid, from, cell);
-    if l.line_only && straight.is_none() {
+    // the game takes a cell as in line with itself, so a line spell may be cast on the caster's own cell
+    if l.line_only && straight.is_none() && from != cell {
         return Err("1173");
     }
     if spell == SPELL_OF_THE_NEIGHBOUR_SIGHT {
