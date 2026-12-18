@@ -1362,3 +1362,442 @@ pub fn fight_listing(id: i64, began: bool, first: u32, second: u32) -> String {
     let state = if began { "em andamento" } else { "em preparação" };
     format!("Luta {id} ({state}): {first} contra {second}")
 }
+
+// ---------------------------------------------------------------- administration console, lookup and moderation
+
+pub fn admin_who_heading() -> &'static str {
+    "\n<u>Lista dos jogadores em linha:</u>"
+}
+
+/// A line of `WHO`: name, number, class number, gender, level, map, and whether the player is in a fight.
+pub fn admin_who_line(name: &str, id: i64, breed: u8, female: bool, level: u32, map: u32, fighting: bool) -> String {
+    let gender = if female { "F" } else { "M" };
+    let fight = if fighting { " Luta" } else { "" };
+    format!("{name} ({id}) classe {breed} {gender} {level} mapa {map}{fight}")
+}
+
+pub fn admin_who_more(count: usize) -> String {
+    format!("E mais {count} personagens")
+}
+
+pub fn admin_who_fighting_heading() -> &'static str {
+    "\n<u>Lista dos jogadores em linha e em luta:</u>"
+}
+
+pub fn admin_nobody_fighting() -> &'static str {
+    "Nenhum jogador em luta."
+}
+
+pub fn admin_character_not_found() -> &'static str {
+    "O personagem não foi encontrado."
+}
+
+pub fn admin_character_missing() -> &'static str {
+    "O personagem não existe."
+}
+
+pub fn admin_name_missing() -> &'static str {
+    "É preciso dar o nome do personagem."
+}
+
+pub fn admin_invalid_value() -> &'static str {
+    "Valor inválido."
+}
+
+pub fn admin_in_fight() -> &'static str {
+    "O personagem está em luta."
+}
+
+pub fn admin_whois_heading(name: &str, account: &str) -> String {
+    format!("Quem é o jogador {name} (conta {account}):")
+}
+
+pub fn admin_whois_account_line(index: usize, account: &str, characters: &str, banned: bool) -> String {
+    let ban = if banned { " : banido" } else { "" };
+    format!("[{index}] {account} - {characters}{ban}")
+}
+
+pub fn admin_map_info_heading(map: u32, players: usize) -> String {
+    format!("==========\nMapa {map}: {players} jogador(es). Lista dos NPCs do mapa (número | célula):")
+}
+
+pub fn admin_map_info_npc(id: i64, cell: i32) -> String {
+    format!("{id} | {cell}")
+}
+
+pub fn admin_state_set(state: u8) -> String {
+    format!("Você mudou o estado do servidor para {state}.")
+}
+
+pub fn admin_items_heading() -> &'static str {
+    "==========\nLista de objetos do personagem:"
+}
+
+pub fn admin_bank_heading() -> &'static str {
+    "==========\nLista de objetos do banco:"
+}
+
+/// A line of an item list: number, model and quantity.
+pub fn admin_item_line(id: u32, model: u32, quantity: u32) -> String {
+    format!("{id} || modelo {model} || {quantity}")
+}
+
+pub fn admin_kamas_held(kamas: u64) -> String {
+    format!("O personagem possui {kamas} kamas.\n==========")
+}
+
+pub fn admin_bank_kamas_held(kamas: i64) -> String {
+    format!("A conta possui {kamas} kamas no banco.\n==========")
+}
+
+pub fn admin_jail_forbidden() -> &'static str {
+    "É proibido prender um personagem que tem direitos de administração."
+}
+
+pub fn admin_jail_not_found() -> &'static str {
+    "O personagem não foi encontrado ou está em luta."
+}
+
+pub fn admin_jail_invalid_place() -> &'static str {
+    "O mapa ou a célula da prisão é inválido."
+}
+
+pub fn admin_jailed(name: &str) -> String {
+    format!("O jogador {name} foi teleportado e preso.")
+}
+
+pub fn admin_freed(name: &str) -> String {
+    format!("O jogador {name} foi teleportado ao ponto de salvamento.")
+}
+
+pub fn admin_not_in_jail(name: &str) -> String {
+    format!("O jogador {name} não está preso.")
+}
+
+pub fn admin_ban_days_missing() -> &'static str {
+    "Você não deu o número de dias: a conta fica banida sem prazo."
+}
+
+pub fn admin_banned(name: &str, account: &str, days: u64) -> String {
+    let time = if days == 0 { "sem prazo".to_owned() } else { format!("por {days} dia(s)") };
+    format!("Você expulsou e baniu o jogador {name} (conta {account}) {time}.")
+}
+
+pub fn admin_account_banned(account: &str) -> String {
+    format!("Você baniu a conta {account}.")
+}
+
+pub fn admin_account_missing() -> &'static str {
+    "A conta não foi encontrada."
+}
+
+pub fn admin_account_name_needed() -> &'static str {
+    "É preciso dar o nome da conta."
+}
+
+pub fn admin_id_needed() -> &'static str {
+    "É preciso dar o número do personagem."
+}
+
+pub fn admin_unbanned(name: &str) -> String {
+    format!("Você desbaniu {name}.")
+}
+
+pub fn admin_kick_all() -> &'static str {
+    "Todos serão expulsos."
+}
+
+/// What the player sees when the console bans an account while it is in a fight: the number of the information text.
+pub const ADMIN_BANNED_IN_FIGHT_CODE: &str = "1201";
+
+pub fn admin_revived(name: &str) -> String {
+    format!("O jogador '{name}' foi ressuscitado.")
+}
+
+pub fn admin_restart_scheduled() -> &'static str {
+    "Reinício programado."
+}
+
+pub fn admin_restart_already() -> &'static str {
+    "Um reinício já está programado."
+}
+
+pub fn admin_restart_cancelled() -> &'static str {
+    "Reinício cancelado."
+}
+
+pub fn admin_restart_none() -> &'static str {
+    "Nenhum reinício está programado."
+}
+
+pub fn admin_restart_minutes(minutes: u64) -> String {
+    if minutes <= 1 {
+        format!("{minutes} minuto")
+    } else {
+        format!("{minutes} minutos")
+    }
+}
+
+pub fn admin_restart_now() -> &'static str {
+    "O reinício começou."
+}
+
+pub fn admin_fights_blocked_notice() -> &'static str {
+    "Os combates estão bloqueados: o servidor vai reiniciar."
+}
+
+pub fn admin_fights_open_notice() -> &'static str {
+    "Os combates foram liberados."
+}
+
+pub fn admin_no_information() -> &'static str {
+    "Nenhuma informação."
+}
+
+pub fn admin_fights_blocked() -> &'static str {
+    "Os combates foram bloqueados."
+}
+
+pub fn admin_fights_unblocked() -> &'static str {
+    "Os combates foram desbloqueados."
+}
+
+pub fn admin_maps_blocked() -> &'static str {
+    "Os mapas foram bloqueados."
+}
+
+pub fn admin_maps_unblocked() -> &'static str {
+    "Os mapas foram desbloqueados."
+}
+
+pub fn admin_trades_blocked() -> &'static str {
+    "Todas as trocas foram bloqueadas."
+}
+
+pub fn admin_trades_unblocked() -> &'static str {
+    "As trocas foram desbloqueadas."
+}
+
+pub fn admin_frozen(on: bool) -> &'static str {
+    if on {
+        "O jogador está bloqueado."
+    } else {
+        "O jogador não está mais bloqueado."
+    }
+}
+
+pub fn admin_aggro(name: &str, can: bool) -> String {
+    if can {
+        format!("{name} pode ser agredido agora.")
+    } else {
+        format!("{name} não pode mais ser agredido.")
+    }
+}
+
+pub fn admin_max_players(max: u32) -> String {
+    format!("O máximo de jogadores foi fixado em {max}.")
+}
+
+pub fn admin_spell_points_added(points: i64, name: &str) -> String {
+    format!("Você adicionou {points} ponto(s) de feitiço a {name}.")
+}
+
+pub fn admin_capital_added(points: i64, name: &str) -> String {
+    format!("Você adicionou {points} ponto(s) de capital a {name}.")
+}
+
+pub fn admin_inventory_cleared(count: usize, name: &str) -> String {
+    format!("Você apagou {count} objeto(s) de {name}.")
+}
+
+pub fn admin_packet_sent(packet: &str) -> String {
+    format!("O pacote foi enviado: {packet}")
+}
+
+pub fn admin_packet_sent_to(packet: &str, name: &str) -> String {
+    format!("O pacote foi enviado: {packet} a {name}.")
+}
+
+pub fn admin_group_invalid() -> &'static str {
+    "O grupo é inválido."
+}
+
+pub fn admin_group_commands(group: &str, part: bool) -> String {
+    if part {
+        format!("\nComandos encontrados para o grupo {group}:\n")
+    } else {
+        format!("\nComandos disponíveis para o grupo {group}:\n")
+    }
+}
+
+pub fn admin_job_action_cancelled() -> &'static str {
+    "A ação de ofício foi cancelada."
+}
+
+pub fn admin_walk_fast(on: bool) -> &'static str {
+    if on {
+        "A marcha instantânea foi ativada."
+    } else {
+        "A marcha instantânea foi desativada."
+    }
+}
+
+pub fn admin_message_to_teleport(on: bool) -> &'static str {
+    if on {
+        "Você ativou o MP para TP."
+    } else {
+        "Você desativou o MP para TP."
+    }
+}
+
+// ---- Console, lote 2 (spec 51 §8) ----
+
+pub fn admin_points_shop(name: &str, points: u64) -> String {
+    format!("{name} possui {points} ponto(s) de loja.")
+}
+
+pub fn admin_store_heading() -> &'static str {
+    "==========\nObjetos na banca:"
+}
+
+pub fn admin_store_end() -> &'static str {
+    "=========="
+}
+
+pub fn admin_online_reset(name: &str) -> String {
+    format!("As variáveis do jogador {name} foram reiniciadas.")
+}
+
+pub fn admin_job_xp_added(xp: u64, job: u32, name: &str) -> String {
+    format!("Você adicionou {xp} ponto(s) de experiência ao ofício {job} de {name}.")
+}
+
+pub fn admin_job_values_invalid() -> &'static str {
+    "Valores inválidos."
+}
+
+pub fn admin_job_not_known() -> &'static str {
+    "O jogador não possui o ofício pedido."
+}
+
+pub fn admin_job_invalid() -> &'static str {
+    "Valor inválido."
+}
+
+pub fn admin_job_learned(job: u32, name: &str) -> String {
+    format!("O ofício {job} foi aprendido por {name}.")
+}
+
+pub fn admin_job_deleted(job: u32, name: &str) -> String {
+    format!("Você apagou o ofício {job} do personagem {name}.")
+}
+
+pub fn admin_job_forgotten_notice() -> &'static str {
+    "Um ofício foi apagado do seu personagem."
+}
+
+pub fn admin_guild_missing() -> &'static str {
+    "A guilda não existe."
+}
+
+pub fn admin_guild_renamed(name: &str) -> String {
+    format!("Você renomeou a guilda para {name}.")
+}
+
+pub fn admin_guild_name_taken() -> &'static str {
+    "Já existe uma guilda com esse nome."
+}
+
+pub fn admin_no_extra_monsters() -> &'static str {
+    "Não existe nenhum monstro extra."
+}
+
+pub fn admin_rename_missing() -> &'static str {
+    "O personagem não existe."
+}
+
+pub fn admin_rename_taken(name: &str) -> String {
+    format!("O personagem {name} já existe.")
+}
+
+pub fn admin_renamed(old: &str, new: &str) -> String {
+    format!("Você renomeou {old} para {new}.")
+}
+
+pub fn admin_type_list(items: &str) -> String {
+    format!("Modelos do tipo: {items}")
+}
+
+pub fn admin_item_set_missing(set: u32) -> String {
+    format!("A panóplia {set} não existe.")
+}
+
+pub fn admin_item_set_created(set: u32) -> String {
+    format!("Criação da panóplia {set} concluída.")
+}
+
+pub fn admin_reset_done(name: &str) -> String {
+    format!("Você reiniciou as características de {name}.")
+}
+
+pub fn admin_reset_all_done() -> &'static str {
+    "Você reiniciou as características de todos os personagens."
+}
+
+pub fn admin_log_toggled(on: bool) -> &'static str {
+    if on {
+        "Os registros do console foram ativados."
+    } else {
+        "Os registros do console foram desativados."
+    }
+}
+
+// ---- Comandos de jogador, lote 2 (spec 51 §9) ----
+
+pub fn player_channel_off() -> &'static str {
+    "O seu canal geral está desativado."
+}
+
+pub fn player_all_on() -> &'static str {
+    "O canal geral foi ativado."
+}
+
+pub fn player_all_off() -> &'static str {
+    "O canal geral foi desativado."
+}
+
+pub fn player_all_wait(seconds: u64) -> String {
+    format!("Você precisa esperar mais {seconds} segundo(s).")
+}
+
+pub fn player_all_prefix(hour: u64, minute: u64, name: &str) -> String {
+    format!("<font color='#C35617'>[{hour:02}:{minute:02}] (Geral) {name}")
+}
+
+pub fn player_vip() -> &'static str {
+    "BÔNUS VIP: voto x2, experiência x1,5, baús de objetos, .vida e .transfert, modo ilimitado, .interval e .pass"
+}
+
+pub fn player_not_in_bank() -> &'static str {
+    "Você precisa estar no banco para transferir os objetos."
+}
+
+pub fn player_transferred(count: usize) -> String {
+    format!("{count} objeto(s) transferido(s).")
+}
+
+pub fn player_master_no_group() -> &'static str {
+    "Você não está em nenhum grupo."
+}
+
+pub fn player_master_not_leader() -> &'static str {
+    "Você não é o líder do grupo."
+}
+
+pub fn player_pass_no_master() -> &'static str {
+    "O seu personagem não tem um mestre."
+}
+
+pub fn player_interval_no_master() -> &'static str {
+    "Você precisa estar em um grupo com um mestre para usar este comando."
+}

@@ -20,6 +20,13 @@ use retro_protocol::{ClientMessage as C, ServerMessage as S};
 use std::collections::BTreeMap;
 
 /// What the shell must do.
+/// A stand window: whose it is (None for the own stand) and what is on it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StandWindow {
+    pub seller: Option<i64>,
+    pub lines: Vec<retro_protocol::inventory::StoreLine>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
     Send(C),
@@ -101,6 +108,16 @@ pub struct GameState {
     pub wings_cost: Option<u32>,
     /// What the server said about the conquest (`Cb`, `CB`, `CW`, `CIJ`).
     pub conquest: ConquestState,
+    /// The market window open now (`ECK10`, `ECK11`), None outside one.
+    pub market: Option<crate::market::MarketState>,
+    /// The stand window open now: the own one (`ECK6`) or the one of a merchant (`ECK4`), None outside one.
+    pub stand: Option<StandWindow>,
+    /// What leaving the character as a merchant costs, as the server answered (`Eq`).
+    pub merchant_tax: Option<u64>,
+    /// The shortcut bar the server filled (`OrA`, `OrR`): place, model and effects.
+    pub shortcuts: std::collections::BTreeMap<u32, (u32, String)>,
+    /// The lines of the book of artisans the server sent (`EJ`).
+    pub book: Vec<String>,
     /// The fights of the map and the options their chiefs set (`fL`, `fD`, `Go`).
     pub fights: crate::fight_options::FightsState,
     pub infos: Vec<String>,
@@ -204,6 +221,11 @@ impl GameState {
             side: 0,
             wings_cost: None,
             conquest: ConquestState::default(),
+            market: None,
+            stand: None,
+            merchant_tax: None,
+            shortcuts: Default::default(),
+            book: Vec::new(),
             fights: Default::default(),
             infos: Vec::new(),
             infos_shown: 0,
@@ -479,6 +501,37 @@ impl GameState {
                     b.kamas = *k;
                 }
             }
+            S::ExchangeStarted { kind: kind @ (4 | 6), target } => {
+                self.stand = Some(StandWindow { seller: if *kind == 4 { *target } else { None }, lines: Vec::new() });
+            }
+            S::StoreList(v) => {
+                if let Some(w) = &mut self.stand {
+                    w.lines = v.clone();
+                }
+            }
+            S::MerchantTax(tax) => self.merchant_tax = Some(*tax),
+            S::ShortcutAdded { place, model, effects } => {
+                self.shortcuts.insert(*place, (*model, effects.clone()));
+            }
+            S::ShortcutRemoved(place) => {
+                self.shortcuts.remove(place);
+            }
+            S::BookEntry(line) => self.book.push(line.clone()),
+            S::ExchangeEnded(_) if self.stand.is_some() => self.stand = None,
+            S::MarketOpened { kind, info } => self.market = Some(crate::market::MarketState::opened(*kind, info)),
+            S::MarketCategory { .. }
+            | S::MarketLines { .. }
+            | S::MarketLineAdd(_)
+            | S::MarketLineDel(_)
+            | S::MarketAverage { .. }
+            | S::MarketSearch(_)
+            | S::MarketMine(_)
+            | S::MarketMoved { .. } => {
+                if let Some(w) = &mut self.market {
+                    w.apply(m);
+                }
+            }
+            S::ExchangeEnded(_) if self.market.is_some() => self.market = None,
             S::ExchangeEnded(_) if self.bank.is_some() => self.bank = None,
             S::CraftStarted { slots, skill, .. } => {
                 self.craft = Some(crate::dialog::Craft {

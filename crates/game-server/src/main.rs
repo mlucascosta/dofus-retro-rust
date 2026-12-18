@@ -256,6 +256,7 @@ fn main() {
         presence.collectors = loaded.collectors;
         presence.friends = loaded.friends;
         presence.enemies = loaded.enemies;
+        presence.moderation = std::mem::take(&mut presence.moderation).with_ban_rows(&loaded.bans);
         presence.houses = match game_server::houses::Houses::load(args.gather.as_deref()) {
             Ok(houses) => houses.with_rows(&loaded.house_rows),
             Err(e) => {
@@ -267,6 +268,14 @@ fn main() {
             Ok(chests) => chests.with_rows(&loaded.chest_rows),
             Err(e) => {
                 eprintln!("game-server: --gather (chests): {e}");
+                std::process::exit(1);
+            }
+        };
+        presence.merchants = game_server::persist::merchants_from_rows(&loaded.merchant_rows);
+        presence.markets = match game_server::markets::Markets::load(args.gather.as_deref()) {
+            Ok(markets) => markets.with_rows(&loaded.market_rows),
+            Err(e) => {
+                eprintln!("game-server: --gather (markets): {e}");
                 std::process::exit(1);
             }
         };

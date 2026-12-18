@@ -54,10 +54,16 @@ pub struct Loaded {
     /// What the store kept of the houses and of the chests (spec 54).
     pub house_rows: Vec<store::houses::HouseRow>,
     pub chest_rows: Vec<store::houses::ChestRow>,
+    /// What the store kept of the objects for sale in the markets (spec 41 §32).
+    pub market_rows: Vec<store::markets::ListingRow>,
+    /// What the store kept of the stands and the merchants (spec 41 §33).
+    pub merchant_rows: Vec<store::merchants::StandRow>,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts, kept the same way.
     pub enemies: crate::friends::Friends,
+    /// The banned accounts (spec 51 §8).
+    pub bans: Vec<(String, Option<u64>)>,
     /// Quest progress of each character (spec 41 §26). The catalog is not stored.
     pub quest_books: QuestBooks,
 }
@@ -82,8 +88,11 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         collectors: crate::collectors::Collectors::from_rows(&state.collectors),
         house_rows: state.houses,
         chest_rows: state.chests,
+        market_rows: state.market_listings,
+        merchant_rows: state.merchant_stands,
         friends: crate::friends::Friends::from_rows(&state.friends),
         enemies: crate::friends::Friends::from_rows(&state.enemies),
+        bans: state.bans,
         quest_books,
     })
 }
@@ -176,6 +185,51 @@ pub fn save_houses(world: &World) {
     }
 }
 
+/// Writes the listings of the markets, only the rows that changed (spec 41 §32); nothing without a store. A failure is
+/// printed; the answer to the player stays.
+pub fn save_markets(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_markets(&world.presence.markets.rows()) {
+        eprintln!("game-server: the markets were not written: {error}");
+    }
+}
+
+/// The merchants of the file, as the table keeps them.
+pub fn merchants_from_rows(rows: &[store::merchants::StandRow]) -> crate::merchants::Merchants {
+    let rows: Vec<crate::merchants::Row> = rows
+        .iter()
+        .map(|r| {
+            let placed = r.placed.map(|(map, cell, direction)| crate::merchants::Placed { map, cell, direction });
+            (r.character, r.prices.clone(), placed)
+        })
+        .collect();
+    crate::merchants::Merchants::default().with_rows(&rows)
+}
+
+/// Writes the stands of the characters and the merchants, only the rows that changed (spec 41 §33); nothing without a
+/// store. A failure is printed; the answer to the player stays.
+pub fn save_merchants(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    let rows: Vec<store::merchants::StandRow> = world
+        .presence
+        .merchants
+        .rows()
+        .into_iter()
+        .map(|(character, prices, placed)| store::merchants::StandRow {
+            character,
+            prices,
+            placed: placed.map(|p| (p.map, p.cell, p.direction)),
+        })
+        .collect();
+    if let Err(error) = store.put_merchants(&rows) {
+        eprintln!("game-server: the merchants were not written: {error}");
+    }
+}
+
 /// Writes the friends of the accounts, only the rows that changed (spec 23 §4); nothing without a store. A failure is
 /// printed; the answer to the player stays.
 pub fn save_friends(world: &World) {
@@ -187,6 +241,16 @@ pub fn save_friends(world: &World) {
     }
     if let Err(error) = store.put_enemies(&world.presence.enemies.rows()) {
         eprintln!("game-server: the enemies were not written: {error}");
+    }
+}
+
+/// Writes the banned accounts, only the rows that changed (spec 51 §8); nothing without a store.
+pub fn save_bans(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_bans(&world.presence.moderation.ban_rows()) {
+        eprintln!("game-server: the bans were not written: {error}");
     }
 }
 

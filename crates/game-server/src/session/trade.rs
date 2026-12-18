@@ -234,6 +234,12 @@ impl Session {
 
     /// `EV`: ends the trade or the invitation of this connection when there is one, else leaves the shop.
     pub(super) fn leave_exchange(&mut self, world: &mut World) -> Reply {
+        if self.stand.is_some() {
+            return self.stand_leave();
+        }
+        if self.market.is_some() {
+            return self.market_leave();
+        }
         if self.collecting.is_some() {
             return self.collector_close(world);
         }

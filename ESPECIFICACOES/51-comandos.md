@@ -146,3 +146,83 @@ Pendências da volta 3:
   que ainda não guardamos), `KICKALL`, `SHUTDOWN`/`EXIT`/`ETATSERVER`, `MORPH`/`SIZE`, `ADDNPC`/`DELNPC`, os de
   armadilha (`…TRIGGER`), os de mapa de luta (`…FIGHTPOS`, `…SF`), os de missão, de ofício, de guilda, de monstros
   de sub-área e os de pacote bruto (`SEND…`).
+
+## 7. Lote 1 de moderação e consulta (18/12)
+
+Código em `session/console_admin.rs`; estado em `moderation.rs` (na `Presence`); respostas ao jogador em português em
+`retro_game::texts` (`admin_*`). Um teste por comando.
+
+| Comando | Efeito |
+|---|---|
+| `WHO`, `WHOALL`, `WHOFIGHT` | lista (30 primeiros, todos, só os em luta): nome, número, classe, sexo, nível, mapa e "Luta"; `WHO` conta os que passam do limite; sem ninguém em luta o texto diz isso |
+| `WHOIS <nome>` | os personagens da conta do alvo, com o grupo e "banido" (o jogo agrupa por IP; aqui não há IP) |
+| `MAPINFO` | jogadores e NPCs do mapa de quem digita |
+| `ETATSERVER <n>` | guarda o estado do servidor (1 sem número) |
+| `SHOWITEM`, `SHOWBANK <nome>` | objetos (número, modelo, quantidade) e kamas do personagem ou do banco da conta |
+| `JAIL <nome>`, `UNJAIL <nome>` | prisão: mapa 666, uma de quatro células sorteada; grupo de administração não se prende; alvo em luta ou fora de linha: erro; `UNJAIL` leva ao ponto de salvamento só quem está no mapa da prisão |
+| `BAN <nome> [dias]`, `BANACCOUNT <conta>`, `BANBYID <n>`, `UNBAN <nome>` | banem ou liberam a conta (sem dias, para sempre); quem está em linha recebe a expulsão (em luta, só o aviso `Im1201`); uma conta banida não escolhe mais personagem. Só memória: a recusa no login e a gravação são da S1 |
+| `KICKALL` | expulsa (`M04`) todos os que não têm grupo |
+| `RES [nome]` | morto por energia volta com 1000; os outros ficam com a vida cheia; em luta: erro |
+| `SHUTDOWN <1\|0> [min]`, `EXIT` | agenda (30 min sem número) ou cancela o reinício; com 15 min ou menos bloqueia as lutas; avisa todos (`Im115`); ao fim da contagem, ou com `EXIT`, o relógio do servidor grava e sai (`net::restart_tick`). O jogo, ao cancelar, deixa as lutas bloqueadas; aqui elas se liberam |
+| `FREEZE`, `NOAGRO`, `BLOCKFIGHT`, `BLOCKMAP`, `BLOCKTRADE`, `SETMAX`, `WALKFAST`, `MPTOTP` | guardam o marcador ou o bloqueio e respondem; **o jogo ainda não os lê** (andar, agressão, luta, mapa, troca e limite de jogadores) |
+| `SPELLPOINT`, `CAPITAL <n> [nome]` | somam (ou tiram, até zero) pontos; o alvo recebe a ficha |
+| `DELINVENTORY <nome>` | apaga todos os objetos (`OR` de cada um e a ficha) |
+| `SEND`, `SENDTO`, `SENDTOMAP` | pacote bruto para si, para um jogador, para o mapa |
+| `SHOWRIGHTGROUPE <grupo> [parte]` | comandos do catálogo que o grupo tem |
+| `JOBLEFT` | solta a oficina que espera |
+
+Pendências: comandos de IP (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; o servidor de jogo não guarda o IP), `KICKFIGHT`,
+`RENAMEPERSO` (o nome é a chave dos objetos), `SPAWN` (§6), `XPJOB`, `LJOB` e os demais do lote 2.
+
+## 8. Lote 2 de administração (18/12)
+
+Código em `session/console_lot2.rs`; respostas em português em `retro_game::texts` (`admin_*`). Um teste por comando.
+
+| Comando | Efeito |
+|---|---|
+| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; o servidor não tem pontos de loja, então N é sempre 0 |
+| `SHOWSTORE <nome>` | os objetos da banca do personagem (número, modelo, quantidade), entre duas linhas de `=` |
+| `ONLINE [nome]` | grava e manda o jogador embora (`M04`) para ele entrar de novo com o estado lido; sobre si mesmo só grava e responde |
+| `XPJOB <ofício> <xp> [nome]` | soma experiência a um ofício que o alvo conhece; valor que não é número, ofício -1 ou experiência negativa: "valores inválidos"; ofício que o alvo não tem: erro; o alvo recebe `JX` (e `JN` se subiu de nível) |
+| `LJOB <ofício> [nome]` | o alvo aprende o ofício no nível 1 (`JS`, `JX`, `JO`); número que não é ofício: "valor inválido" |
+| `DELJOB <ofício> [nome]` | o alvo esquece o ofício; número menor que 1 ou ofício que o alvo não tem: nada; nome que não está em linha: erro |
+| `RENAMEGUILDE <antigo> <novo>` | renomeia a guilda (sem distinguir maiúsculas no antigo); guilda que não existe ou nome já usado: erro; grava as guildas |
+| `RENAMEPERSO <antigo> <novo>` | renomeia o personagem (qualquer um da lista, não só os em linha); os objetos e a banca vão junto; nome já usado: erro; o jogo não confere as letras do nome novo, nem aqui |
+| `LISTEXTRA` | "não existe nenhum monstro extra" (o servidor não tem monstros extras) |
+| `LISTTYPE <tipo>` | os números dos modelos de objeto daquele tipo, em ordem |
+| `ITEMSET <panóplia> [MAX]` | um objeto de cada peça da panóplia na bolsa de quem digita; panóplia 0 ou desconhecida: erro |
+| `RESET [nome]`, `RESETALL` | zera os pontos comprados (base e vitalidade) e devolve ao capital 5 pontos por nível depois do primeiro; `RESETALL` vale para todos os personagens do servidor |
+| `LOG` | liga e desliga o registro do console (só o marcador) |
+
+### Banimento gravado
+
+O banimento (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) agora vai ao banco (`store`, tabela `bans`: conta e segundo em
+que acaba, ou sem fim), em cada mudança, e o servidor o relê ao ligar. A recusa ao escolher personagem (`AS`) já
+existia (§7) e passa a valer depois de um reinício.
+
+Pendências do lote 2:
+- `SPAWN` (§6), os de IP (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`: o servidor de jogo não guarda o IP).
+- `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: mexem no motor de luta, que outra frente está
+  tocando.
+- `MORPH`, `SIZE`, `DEMORPHALL`, `FULLMORPH`, `UNFULLMORPH` (o personagem não tem aparência trocável), `TITRE`, `INV`,
+  `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `LISTMAP` (sem coordenadas de mapa), `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
+- Armadilhas (`ADDTRIGGER`...), mapa (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), monstros de sub-área,
+  `SF`, `FIGHTPOS`, guilda criada por comando, presentes, `RELOAD`, `UTILITY`.
+- `RENAMEPERSO`: quem está em linha vê o nome antigo até entrar de novo; o nome é chave dos objetos e da banca (feito)
+  e de nada mais que o servidor guarde por nome (a conferir quando o nome deixar de ser chave).
+
+## 9. Lote 2 de comandos de jogador (18/12)
+
+| Comando | Efeito |
+|---|---|
+| `.all <texto>` | uma linha no canal geral (`Im116`, com a hora, "Geral" e o nome), para todos em linha que não desligaram o canal, quem fala incluído; `;` vira `:` e `~`, `<` e `>` somem; quem não tem grupo espera 10 s entre duas linhas ("espere mais N segundo(s)"); preso (mapa 666) não fala; o canal desligado responde "seu canal geral está desativado". Sem o envio a outros servidores (o servidor é um só) |
+| `.noall` | liga e desliga o canal geral só para quem digitou |
+| `.walkfast` | liga e desliga a marcha instantânea (o mesmo marcador do console, sem checar grupo; o jogo ainda não o lê) |
+| `.vip` | mostra o texto do bônus VIP |
+| `.banque` | abre o banco da conta de qualquer lugar (o jogo exige assinatura; aqui toda conta tem); sem efeito em luta, preso, ou com banco, loja ou oficina abertos |
+| `.transfert [bank]` | com o banco aberto, passa para o banco todo objeto solto da bolsa (fora os modelos 491, 493 a 496); `bank` traz de volta só os objetos sem efeitos; responde "N objeto(s) transferido(s)" e mostra o banco de novo; sem o banco aberto: aviso |
+| `.master`, `.pass`, `.interval` | só as recusas do jogo: sem grupo ("você não está em nenhum grupo"), sem ser o líder, sem mestre; o modo mestre (seguidores, passar a vez, intervalo) não existe, então o grupo nunca tem mestre |
+
+Pendências: `.groupe` (grupo com os outros personagens da mesma conexão), `.event`, `.auction`; o modo mestre inteiro;
+`.transfert` sem a exclusão dos tipos de objeto do jogo (poção, documento, missão e outros) e sem a variante do mestre
+(recolher os objetos dos seguidores); `.banque` sem a assinatura.

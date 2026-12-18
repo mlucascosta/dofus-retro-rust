@@ -11,12 +11,15 @@
 //! are read and ignored.
 
 mod alignment;
+mod artisan;
 mod bank;
 mod chat;
 mod chest;
 mod collector;
 mod combat;
 mod console;
+mod console_admin;
+mod console_lot2;
 mod dialog;
 mod document;
 mod dungeon;
@@ -27,8 +30,11 @@ mod guild;
 mod house;
 mod jobs;
 mod login;
+mod market;
+mod merchant;
 mod mount;
 mod movement;
+mod object;
 mod party;
 mod pet;
 mod pvp;
@@ -241,6 +247,10 @@ pub struct Session {
     zaapi: bool,
     /// The bank is open for the character (spec 21 §4).
     bank: bool,
+    /// The market window open for the character (spec 41 §32), None outside a market.
+    market: Option<market::MarketOpen>,
+    /// The stand window open for the character: its own, or the one of a merchant (spec 41 §33).
+    stand: Option<merchant::StandUse>,
     /// The mount stable is open for the character (spec 52 §5).
     stable: bool,
     /// The number of the collector whose exchange is open for the character (spec 53 §4).
@@ -329,6 +339,8 @@ impl Session {
             zaap: false,
             zaapi: false,
             bank: false,
+            market: None,
+            stand: None,
             stable: false,
             collecting: None,
             banker: false,
@@ -378,10 +390,14 @@ impl Session {
                 Reply { messages: vec![self.list(world.characters, &account)], close: false }
             }
             ClientMessage::SelectCharacter(id) => {
+                if world.presence.moderation.is_banned(&account, world.now) {
+                    return Reply { messages: vec![], close: true };
+                }
                 let mine = world.characters.get(id).filter(|c| c.account == account).map(|c| (c.id, c.name.clone()));
                 let messages = match mine {
                     Some((chosen, name)) => {
                         self.selected = Some(chosen);
+                        self.merchant_returns(chosen, world);
                         self.tell_friends_of(chosen, world);
                         self.pets_on_login(&name, world, pet::now(world));
                         let mut messages = self.mount_on_login(world, &name);
@@ -471,6 +487,28 @@ impl Session {
             ClientMessage::FightBlockSpectators => self.fight_option(fight::FightOption::BlockSpectators, world),
             ClientMessage::LeaveFight(target) => self.leave_placement(target, world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
+            ClientMessage::ExchangeRequest { kind: 6, .. } => self.stand_open_own(world),
+            ClientMessage::ExchangeRequest { kind: 4, target } => self.stand_open_at(target, world),
+            ClientMessage::MarketPut { item, lot, price } if self.stand.is_some() => {
+                self.stand_add(item, u32::from(lot), price, world)
+            }
+            ClientMessage::StoreAdd { item, quantity, price } => self.stand_add(item, quantity, price, world),
+            ClientMessage::TradeItem { add: false, item, quantity } if self.stand.is_some() => {
+                self.stand_take(item, quantity, world)
+            }
+            ClientMessage::ShopBuy { model, quantity } if self.stand.is_some() => {
+                self.stand_buy(model, quantity, world)
+            }
+            ClientMessage::MerchantTax => self.merchant_tax(world),
+            ClientMessage::MerchantConfirm => self.merchant_confirm(world),
+            ClientMessage::PublicMode(on) => self.public_mode(on, world),
+            ClientMessage::BookSearch(job) => self.book_search(job, world),
+            ClientMessage::ShortcutAdd { place, item } => self.shortcut_add(place, item, world),
+            ClientMessage::ShortcutMove { from, to } => self.shortcut_move(from, to, world),
+            ClientMessage::ShortcutRemove(place) => self.shortcut_remove(place, world),
+            ClientMessage::ObviDissociate { id, .. } => self.obvi_dissociate(id, world),
+            ClientMessage::ObviFeed { id, victim, .. } => self.obvi_feed(id, victim, world),
+            ClientMessage::ObviSkin { id, skin, .. } => self.obvi_skin(id, skin, world),
             ClientMessage::ShopBuy { model, quantity } => self.shop_buy(model, quantity, world),
             ClientMessage::ShopSell { item, quantity } => self.shop_sell(item, quantity, world),
             ClientMessage::ExchangeLeave => self.leave_exchange(world),
@@ -488,6 +526,16 @@ impl Session {
                 self.collector_item(add, item, quantity, world)
             }
             ClientMessage::TradeKamas(kamas) if self.collecting.is_some() => self.collector_kamas(kamas, world),
+            ClientMessage::ExchangeRequest { kind: kind @ (10 | 11), .. } => self.market_open(kind, world),
+            ClientMessage::MarketCategory(category) => self.market_category(category, world),
+            ClientMessage::MarketLines(model) => self.market_lines(model, world),
+            ClientMessage::MarketAverage(model) => self.market_average(model, world),
+            ClientMessage::MarketSearch { category, model } => self.market_search(category, model, world),
+            ClientMessage::MarketBuy { line, lot, price } => self.market_buy(line, lot, price, world),
+            ClientMessage::MarketPut { item, lot, price } => self.market_put(item, lot, price, world),
+            ClientMessage::TradeItem { add: false, item, quantity } if self.market.is_some() => {
+                self.market_take(item, quantity, world)
+            }
             ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
             ClientMessage::ExchangeAccept => self.trade_accept(world),
             ClientMessage::TradeItem { add, item, quantity } if self.bank => self.bank_item(add, item, quantity, world),

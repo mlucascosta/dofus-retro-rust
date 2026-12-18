@@ -448,6 +448,21 @@ impl Characters {
         self.0.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
+    /// Gives the character a new name; false when another character already has it (any letter case) or the
+    /// character does not exist. Spec 51 §8 (`RENAMEPERSO`: the game does not check the letters of the new name).
+    pub fn rename(&mut self, id: CharacterId, new: &str) -> bool {
+        if new.is_empty() || self.0.iter().any(|c| c.id != id && c.name.eq_ignore_ascii_case(new)) {
+            return false;
+        }
+        match self.get_mut(id) {
+            Some(c) => {
+                c.name = new.to_owned();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// After a fight: the life left, the experience and kamas won. The experience of a line without it starts at the floor
     /// of its level. The level follows the experience and never goes down. Returns the old and the new level (None when
     /// the character does not exist). Kept in memory until the next `save_places`.

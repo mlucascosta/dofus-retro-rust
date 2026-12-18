@@ -205,6 +205,11 @@ impl ItemTable {
         &self.1
     }
 
+    /// Every model with its number, in no fixed order.
+    pub fn models(&self) -> impl Iterator<Item = (u32, &Model)> {
+        self.0.iter().map(|(n, m)| (*n, m))
+    }
+
     pub fn get(&self, model: u32) -> Option<&Model> {
         self.0.get(&model)
     }

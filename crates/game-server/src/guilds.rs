@@ -390,6 +390,17 @@ impl Guilds {
         Some((guild, guild.members.get(&who)?))
     }
 
+    /// Gives the guild called `old` the name `new` (any letter case matches `old`); false when no guild has the old
+    /// name or another one has the new name.
+    pub fn rename(&mut self, old: &str, new: &str) -> bool {
+        if new.is_empty() || self.all().any(|g| g.name.eq_ignore_ascii_case(new)) {
+            return false;
+        }
+        let Some(guild) = self.guilds.values_mut().find(|g| g.name.eq_ignore_ascii_case(old)) else { return false };
+        guild.name = new.to_owned();
+        true
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &Guild> {
         self.guilds.values()
     }

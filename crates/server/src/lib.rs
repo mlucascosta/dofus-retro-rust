@@ -127,12 +127,17 @@ pub fn build_game(
         presence.collectors = loaded.collectors;
         presence.friends = loaded.friends;
         presence.enemies = loaded.enemies;
+        presence.moderation = std::mem::take(&mut presence.moderation).with_ban_rows(&loaded.bans);
         presence.houses = game_server::houses::Houses::load(tables.gather.as_deref())
             .map_err(|e| format!("houses: {e}"))?
             .with_rows(&loaded.house_rows);
         presence.chests = game_server::chests::Chests::load(tables.gather.as_deref())
             .map_err(|e| format!("chests: {e}"))?
             .with_rows(&loaded.chest_rows);
+        presence.merchants = game_server::persist::merchants_from_rows(&loaded.merchant_rows);
+        presence.markets = game_server::markets::Markets::load(tables.gather.as_deref())
+            .map_err(|e| format!("markets: {e}"))?
+            .with_rows(&loaded.market_rows);
     }
     let gather = tables.gather.as_deref();
     game.gather = game_server::jobs::GatherTable::load(gather).map_err(|e| format!("gathering: {e}"))?;

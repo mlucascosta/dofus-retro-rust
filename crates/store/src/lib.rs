@@ -7,6 +7,8 @@
 pub mod codec;
 pub mod guilds;
 pub mod houses;
+pub mod markets;
+pub mod merchants;
 pub mod password;
 
 use codec::{Reader, Writer};
@@ -40,6 +42,8 @@ const ZAAPS: TableDefinition<u64, &[u8]> = TableDefinition::new("zaaps");
 const FRIENDS: TableDefinition<&str, &[u8]> = TableDefinition::new("friends");
 /// Keyed by the account: the accounts it has as enemies (spec 23 §4).
 const ENEMIES: TableDefinition<&str, &[u8]> = TableDefinition::new("enemies");
+/// Keyed by the account: the second its ban ends, `u64::MAX` for a ban without end (spec 51 §8).
+const BANS: TableDefinition<&str, &[u8]> = TableDefinition::new("bans");
 /// Keyed by the object number of the pet (format 5).
 const PETS: TableDefinition<u64, &[u8]> = TableDefinition::new("pets");
 /// Keyed by the number of the mount (format 6).
@@ -215,10 +219,16 @@ pub struct State {
     /// What changed in the houses and the chests inside them (spec 54).
     pub houses: Vec<houses::HouseRow>,
     pub chests: Vec<houses::ChestRow>,
+    /// The objects for sale in the markets (spec 41 §32).
+    pub market_listings: Vec<markets::ListingRow>,
+    /// The stands of the characters and the merchants on the maps (spec 41 §33).
+    pub merchant_stands: Vec<merchants::StandRow>,
     /// The friends of each account: (account, friend accounts in the order added).
     pub friends: Vec<(String, Vec<String>)>,
     /// The enemies of each account, in the same form.
     pub enemies: Vec<(String, Vec<String>)>,
+    /// The banned accounts and the second the ban ends (`None`: never).
+    pub bans: Vec<(String, Option<u64>)>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -572,6 +582,19 @@ fn decode_friends(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(friends)
 }
 
+fn encode_ban(until: Option<u64>) -> Vec<u8> {
+    let mut w = Writer::new(NEWEST);
+    w.u64(until.unwrap_or(u64::MAX));
+    w.finish()
+}
+
+fn decode_ban(bytes: &[u8]) -> Result<Option<u64>, String> {
+    let (mut r, _) = Reader::new("bans", bytes, NEWEST)?;
+    let until = r.u64()?;
+    r.done("bans")?;
+    Ok((until != u64::MAX).then_some(until))
+}
+
 fn encode_pet(p: &PetRow) -> Vec<u8> {
     let mut w = Writer::new(NEWEST);
     w.u32(p.item).u32(p.model).i64(p.last_meal).u32(p.meals).i64(i64::from(p.life)).i64(i64::from(p.corpulence));
@@ -728,8 +751,11 @@ impl Store {
             tx.open_table(guilds::COLLECTORS).map_err(|e| db_err("collectors", e))?;
             tx.open_table(houses::HOUSES).map_err(|e| db_err("houses", e))?;
             tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
+            tx.open_table(markets::LISTINGS).map_err(|e| db_err("market_listings", e))?;
+            tx.open_table(merchants::STANDS).map_err(|e| db_err("merchant_stands", e))?;
             tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
             tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
+            tx.open_table(BANS).map_err(|e| db_err("bans", e))?;
         }
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(Store { db })
@@ -799,6 +825,16 @@ impl Store {
             let (_, v) = entry.map_err(|e| db_err("chests", e))?;
             state.chests.push(houses::decode_chest(v.value())?);
         }
+        let table = tx.open_table(markets::LISTINGS).map_err(|e| db_err("market_listings", e))?;
+        for entry in table.iter().map_err(|e| db_err("market_listings", e))? {
+            let (_, v) = entry.map_err(|e| db_err("market_listings", e))?;
+            state.market_listings.push(markets::decode_listing(v.value())?);
+        }
+        let table = tx.open_table(merchants::STANDS).map_err(|e| db_err("merchant_stands", e))?;
+        for entry in table.iter().map_err(|e| db_err("merchant_stands", e))? {
+            let (_, v) = entry.map_err(|e| db_err("merchant_stands", e))?;
+            state.merchant_stands.push(merchants::decode_stand(v.value())?);
+        }
         let table = tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
         for entry in table.iter().map_err(|e| db_err("friends", e))? {
             let (k, v) = entry.map_err(|e| db_err("friends", e))?;
@@ -808,6 +844,11 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("enemies", e))? {
             let (k, v) = entry.map_err(|e| db_err("enemies", e))?;
             state.enemies.push((k.value().to_owned(), decode_friends(v.value())?));
+        }
+        let table = tx.open_table(BANS).map_err(|e| db_err("bans", e))?;
+        for entry in table.iter().map_err(|e| db_err("bans", e))? {
+            let (k, v) = entry.map_err(|e| db_err("bans", e))?;
+            state.bans.push((k.value().to_owned(), decode_ban(v.value())?));
         }
         let meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
         let stored = match meta.get(NEXT_CHARACTER).map_err(|e| db_err("meta", e))? {
@@ -903,6 +944,26 @@ impl Store {
         Ok(changed)
     }
 
+    /// Makes the market listings table hold these rows, writing only the rows that changed (spec 41 §32). Returns how
+    /// many rows were written or removed.
+    pub fn put_markets(&self, rows: &[markets::ListingRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|l| (u64::from(l.id), markets::encode_listing(l))).collect();
+        let changed = sync_numbers(&tx, "market_listings", markets::LISTINGS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the merchant stands table hold these rows, writing only the rows that changed (spec 41 §33). Returns how
+    /// many rows were written or removed.
+    pub fn put_merchants(&self, rows: &[merchants::StandRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|s| (s.character as u64, merchants::encode_stand(s))).collect();
+        let changed = sync_numbers(&tx, "merchant_stands", merchants::STANDS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
     /// Makes the friends table hold these rows (account, friend accounts), writing only the rows that changed (spec 23
     /// §4). Returns how many rows were written or removed.
     pub fn put_friends(&self, rows: &[(String, Vec<String>)]) -> Result<usize, String> {
@@ -918,6 +979,16 @@ impl Store {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let new = rows.iter().filter(|(_, f)| !f.is_empty()).map(|(a, f)| (a.clone(), encode_friends(f))).collect();
         let changed = sync_texts(&tx, "enemies", ENEMIES, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the bans table hold these rows (account, second the ban ends or `None`), writing only what changed
+    /// (spec 51 §8). Returns how many rows were written or removed.
+    pub fn put_bans(&self, rows: &[(String, Option<u64>)]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|(a, until)| (a.clone(), encode_ban(*until))).collect();
+        let changed = sync_texts(&tx, "bans", BANS, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }
@@ -1145,6 +1216,17 @@ mod tests {
         assert_eq!((loaded.enemies, loaded.friends.is_empty()), (rows.clone(), true));
         assert_eq!(store.put_enemies(&[]).unwrap(), 1, "no rows removes the old one");
         assert!(store.load().unwrap().enemies.is_empty());
+    }
+
+    #[test]
+    fn bans_are_written_per_account_and_read_back() {
+        let store = Store::in_memory().unwrap();
+        let rows = vec![("ana".to_owned(), Some(500)), ("bia".to_owned(), None)];
+        assert_eq!(store.put_bans(&rows).unwrap(), 2);
+        assert_eq!(store.load().unwrap().bans, rows);
+        assert_eq!(store.put_bans(&rows).unwrap(), 0, "equal rows are not written");
+        assert_eq!(store.put_bans(&rows[1..]).unwrap(), 1, "a lifted ban removes the row");
+        assert_eq!(store.load().unwrap().bans, rows[1..]);
     }
 
     #[test]

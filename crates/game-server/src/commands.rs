@@ -55,6 +55,54 @@ pub const COMMANDS: &[CommandInfo] = &[
         desc: "Sets the life of a player as a percentage of the maximum.",
     },
     CommandInfo { name: "ANAME", args: "[message]", desc: "Sends a message to the whole server; HTML is allowed." },
+    CommandInfo { name: "WHO", args: "", desc: "Lists the players in the game (the first 30)." },
+    CommandInfo { name: "WHOALL", args: "", desc: "Lists every player in the game." },
+    CommandInfo { name: "WHOFIGHT", args: "", desc: "Lists the players in a fight." },
+    CommandInfo { name: "WHOIS", args: "[Pseudo]", desc: "Shows the characters of the account of a player." },
+    CommandInfo { name: "MAPINFO", args: "", desc: "Lists the NPCs and the players of your map." },
+    CommandInfo { name: "ETATSERVER", args: "[etat]", desc: "Changes the state of the server." },
+    CommandInfo { name: "SHOWITEM", args: "[Pseudo]", desc: "Lists what a player carries." },
+    CommandInfo { name: "SHOWBANK", args: "[Pseudo]", desc: "Lists what the bank of a player holds." },
+    CommandInfo { name: "JAIL", args: "[Pseudo]", desc: "Sends a player to the jail." },
+    CommandInfo { name: "UNJAIL", args: "[Pseudo]", desc: "Takes a jailed player to the save point." },
+    CommandInfo { name: "BAN", args: "[Pseudo] [jours]", desc: "Bans the account of a player (no days: for ever)." },
+    CommandInfo { name: "BANACCOUNT", args: "[compte]", desc: "Bans an account for ever." },
+    CommandInfo { name: "BANBYID", args: "[id]", desc: "Bans the account of the character with that number." },
+    CommandInfo { name: "UNBAN", args: "[Pseudo]", desc: "Lifts the ban of the account of a player." },
+    CommandInfo { name: "KICKALL", args: "", desc: "Removes every player that is not staff." },
+    CommandInfo { name: "RES", args: "[Pseudo]", desc: "Revives a player." },
+    CommandInfo { name: "SHUTDOWN", args: "[1|0] [minutes]", desc: "Schedules (1) or cancels (0) a restart." },
+    CommandInfo { name: "EXIT", args: "", desc: "Restarts the server now." },
+    CommandInfo { name: "FREEZE", args: "[Pseudo]", desc: "Blocks or frees the movement of a player." },
+    CommandInfo { name: "NOAGRO", args: "[Pseudo]", desc: "Protects a player from attacks, or ends it." },
+    CommandInfo { name: "BLOCKFIGHT", args: "[1|0]", desc: "Blocks (1) or frees (0) the fights." },
+    CommandInfo { name: "BLOCKMAP", args: "[1|0]", desc: "Blocks (1) or frees (0) the maps." },
+    CommandInfo { name: "BLOCKTRADE", args: "[1|0]", desc: "Blocks (1) or frees (0) the trades." },
+    CommandInfo { name: "SETMAX", args: "[nombre]", desc: "Sets the most players the server takes." },
+    CommandInfo { name: "SPELLPOINT", args: "[nombre] [Pseudo]", desc: "Adds spell points." },
+    CommandInfo { name: "CAPITAL", args: "[nombre] [Pseudo]", desc: "Adds characteristic points." },
+    CommandInfo { name: "DELINVENTORY", args: "[Pseudo]", desc: "Deletes everything a player carries." },
+    CommandInfo { name: "SEND", args: "[paquet]", desc: "Sends a raw packet to yourself." },
+    CommandInfo { name: "SENDTO", args: "[Pseudo] [paquet]", desc: "Sends a raw packet to a player." },
+    CommandInfo { name: "SENDTOMAP", args: "[paquet]", desc: "Sends a raw packet to your map." },
+    CommandInfo { name: "SHOWRIGHTGROUPE", args: "[groupe] [Commande]", desc: "Lists the commands of a group." },
+    CommandInfo { name: "JOBLEFT", args: "", desc: "Cancels the job action in progress." },
+    CommandInfo { name: "WALKFAST", args: "", desc: "Turns instant walking on or off." },
+    CommandInfo { name: "SHOWPOINTS", args: "[Pseudo]", desc: "Shows the shop points of a player." },
+    CommandInfo { name: "SHOWSTORE", args: "[Pseudo]", desc: "Lists what is on the stand of a player." },
+    CommandInfo { name: "ONLINE", args: "[Pseudo]", desc: "Sends a player away and reads its state again." },
+    CommandInfo { name: "XPJOB", args: "[job] [xp] [Pseudo]", desc: "Adds experience to a job of a player." },
+    CommandInfo { name: "LJOB", args: "[job] [Pseudo]", desc: "Makes a player learn a job." },
+    CommandInfo { name: "DELJOB", args: "[job] [Pseudo]", desc: "Makes a player forget a job." },
+    CommandInfo { name: "RENAMEGUILDE", args: "[ancien] [nouveau]", desc: "Renames a guild." },
+    CommandInfo { name: "RENAMEPERSO", args: "[ancien] [nouveau]", desc: "Renames a character." },
+    CommandInfo { name: "LISTEXTRA", args: "", desc: "Lists the extra monsters." },
+    CommandInfo { name: "LISTTYPE", args: "[type]", desc: "Lists the item models of a type." },
+    CommandInfo { name: "ITEMSET", args: "[panoplie] [MAX]", desc: "Adds the pieces of an item set to your bag." },
+    CommandInfo { name: "RESET", args: "[Pseudo]", desc: "Takes back the characteristic points of a player." },
+    CommandInfo { name: "RESETALL", args: "", desc: "Takes back the characteristic points of everyone." },
+    CommandInfo { name: "LOG", args: "", desc: "Turns the console records on or off." },
+    CommandInfo { name: "MPTOTP", args: "", desc: "Turns the private message teleport on or off." },
 ];
 
 /// What a group of administration may use.
@@ -240,6 +288,22 @@ pub enum PlayerCommand {
     Deblo,
     SavePos,
     Start,
+    /// `.all <text>`: the general channel.
+    All,
+    /// `.noall`: turns the general channel off or on for the speaker.
+    NoAll,
+    /// `.walkfast`: instant walking on or off.
+    WalkFast,
+    /// `.vip`: what the VIP gives.
+    Vip,
+    /// `.banque`: the bank from anywhere.
+    Bank,
+    /// `.transfert [bank]`: moves the bag to the bank, or back.
+    Transfer,
+    /// `.master`, `.pass` and `.interval`: the mules of the group.
+    Master,
+    Pass,
+    Interval,
     /// A command of the game that this server does not run yet (spec 51 §4): the line is taken and nothing is said.
     NotPorted,
     /// Not a command of the game: the help text answers.
@@ -263,23 +327,35 @@ pub fn player_command(text: &str) -> Option<PlayerCommand> {
     let any = |names: &[&str]| names.iter().any(|n| is(n));
     Some(if is("help") {
         PlayerCommand::Help
-    } else if (is("all") && line.len() > 5) || is("noall") {
-        PlayerCommand::NotPorted
+    } else if is("all") && line.len() > 5 {
+        PlayerCommand::All
+    } else if is("noall") {
+        PlayerCommand::NoAll
     } else if any(&["staff", "admin"]) {
         PlayerCommand::Staff
     } else if is("deblo") {
         PlayerCommand::Deblo
     } else if is("infos") {
         PlayerCommand::Infos
-    } else if any(&["master", "maitre", "maître", "maestro", "pass", "interval"]) {
-        PlayerCommand::NotPorted
+    } else if any(&["master", "maitre", "maître", "maestro"]) {
+        PlayerCommand::Master
+    } else if is("pass") {
+        PlayerCommand::Pass
+    } else if is("interval") {
+        PlayerCommand::Interval
     } else if any(&["start", "astrub"]) {
         PlayerCommand::Start
-    } else if any(&["walkfast", "vip"]) {
-        PlayerCommand::NotPorted
+    } else if is("walkfast") {
+        PlayerCommand::WalkFast
+    } else if is("vip") {
+        PlayerCommand::Vip
     } else if is("savepos") {
         PlayerCommand::SavePos
-    } else if any(&["transfert", "banque", "groupe", "event", "auction"]) {
+    } else if is("transfert") {
+        PlayerCommand::Transfer
+    } else if is("banque") {
+        PlayerCommand::Bank
+    } else if any(&["groupe", "event", "auction"]) {
         PlayerCommand::NotPorted
     } else {
         PlayerCommand::Unknown
@@ -379,8 +455,16 @@ mod tests {
         assert_eq!(player_command(".astrub"), Some(PlayerCommand::Start));
         assert_eq!(player_command(".start"), Some(PlayerCommand::Start));
         assert_eq!(player_command(".savepos"), Some(PlayerCommand::SavePos));
-        assert_eq!(player_command(".maître"), Some(PlayerCommand::NotPorted));
-        assert_eq!(player_command(".all hi"), Some(PlayerCommand::NotPorted));
+        assert_eq!(player_command(".maître"), Some(PlayerCommand::Master));
+        assert_eq!(player_command(".all hi"), Some(PlayerCommand::All));
+        assert_eq!(player_command(".noall"), Some(PlayerCommand::NoAll));
+        assert_eq!(player_command(".pass"), Some(PlayerCommand::Pass));
+        assert_eq!(player_command(".interval 3"), Some(PlayerCommand::Interval));
+        assert_eq!(player_command(".walkfast"), Some(PlayerCommand::WalkFast));
+        assert_eq!(player_command(".vip"), Some(PlayerCommand::Vip));
+        assert_eq!(player_command(".banque"), Some(PlayerCommand::Bank));
+        assert_eq!(player_command(".transfert bank"), Some(PlayerCommand::Transfer));
+        assert_eq!(player_command(".groupe"), Some(PlayerCommand::NotPorted));
         assert_eq!(player_command(".all"), Some(PlayerCommand::Unknown), "`all` needs a message after it");
         assert_eq!(player_command(".nothing"), Some(PlayerCommand::Unknown));
     }

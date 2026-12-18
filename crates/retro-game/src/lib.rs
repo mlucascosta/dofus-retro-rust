@@ -28,6 +28,7 @@ pub mod gather_panel;
 pub mod grid;
 pub mod inventory_panel;
 pub mod logical;
+pub mod market;
 pub mod menus;
 pub mod particles;
 pub mod pathfinding;

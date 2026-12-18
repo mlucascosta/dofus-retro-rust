@@ -16,6 +16,7 @@ pub mod frame;
 pub mod ids;
 pub mod inventory;
 pub mod map;
+pub mod market;
 pub mod path;
 pub mod server;
 

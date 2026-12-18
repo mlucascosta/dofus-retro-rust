@@ -122,6 +122,18 @@ impl Inventories {
         self.objects.retain(|o| o.owner != owner);
     }
 
+    /// Gives the objects of `old` (and of its stand) to `new`: a renamed character.
+    pub fn rename_owner(&mut self, old: &str, new: &str) {
+        let (old_stand, new_stand) = (crate::merchants::owner(old), crate::merchants::owner(new));
+        for o in &mut self.objects {
+            if o.owner == old {
+                o.owner = new.to_owned();
+            } else if o.owner == old_stand {
+                o.owner = new_stand.clone();
+            }
+        }
+    }
+
     /// The objects of a character, in file order.
     pub fn of(&self, owner: &str) -> Vec<CarriedItem> {
         self.objects.iter().filter(|o| o.owner == owner).map(|o| o.item.clone()).collect()

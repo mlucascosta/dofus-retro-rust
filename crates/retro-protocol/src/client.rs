@@ -287,6 +287,78 @@ pub enum ClientMessage {
     },
     /// `EV`: leaves the exchange.
     ExchangeLeave,
+    /// `EHT<category>`: the models of a category that have a listing in the market that is open.
+    MarketCategory(u32),
+    /// `EHl<model>`: the lines of one model.
+    MarketLines(u32),
+    /// `EHP<model>`: the average price of one model.
+    MarketAverage(u32),
+    /// `EHS<category>|<model>`: searches one model in a category.
+    MarketSearch {
+        category: u32,
+        model: u32,
+    },
+    /// `EHB<line>|<lot>|<price>`: buys the cheapest lot of a line (`lot` is 1, 2 or 3 for one, ten or a hundred).
+    MarketBuy {
+        line: u32,
+        lot: u8,
+        price: u64,
+    },
+    /// `EMO+<object>|<lot>|<price>`: puts a lot of an object of the bag up for sale.
+    MarketPut {
+        item: u32,
+        lot: u8,
+        price: u64,
+    },
+    /// `EMO+<object>|<quantity>|<price>` with a quantity above 255 (the market never has one): puts the object in the
+    /// shop of the character's own stand.
+    StoreAdd {
+        item: u32,
+        quantity: u32,
+        price: u64,
+    },
+    /// `Eq`: asks what it costs to leave the character as a merchant on the map.
+    MerchantTax,
+    /// `EQ`: pays that tax; the character becomes a merchant and its connection closes.
+    MerchantConfirm,
+    /// `EW+` / `EW-`: opens or closes the character's public workshop (the book of artisans).
+    PublicMode(bool),
+    /// `EJF<job>`: asks the artisans of one job.
+    BookSearch(u32),
+    /// `OD<object>|<quantity>`: drops that many of the object on the ground.
+    DropItem {
+        id: u32,
+        quantity: u32,
+    },
+    /// `Ox<object>|<position>`: takes an obvijevan off the object it is on.
+    ObviDissociate {
+        id: u32,
+        position: i32,
+    },
+    /// `Of<object>|<position>|<victim>`: feeds an obvijevan with an object.
+    ObviFeed {
+        id: u32,
+        position: i32,
+        victim: u32,
+    },
+    /// `Os<object>|<position>|<skin>`: chooses the look (1 to 20) an obvijevan shows.
+    ObviSkin {
+        id: u32,
+        position: i32,
+        skin: u32,
+    },
+    /// `OrA<place>;<object>`: puts an object of the bag on a place of the shortcut bar.
+    ShortcutAdd {
+        place: u32,
+        item: u32,
+    },
+    /// `OrM<place>;<other place>`: moves a shortcut.
+    ShortcutMove {
+        from: u32,
+        to: u32,
+    },
+    /// `OrR<place>`: takes a shortcut off the bar.
+    ShortcutRemove(u32),
     /// `WU<map>`: travels to a zaap of the list (spec 41, section 24).
     ZaapUse(u32),
     /// `WV`: closes the list of the zaaps (spec 41, section 24).
@@ -439,10 +511,43 @@ impl ClientMessage {
             Some(M::FriendRemove { enemy: t.starts_with('i'), nickname: r.to_owned() })
         } else if t == "EA" {
             Some(M::ExchangeAccept)
+        } else if t == "Eq" {
+            Some(M::MerchantTax)
+        } else if t == "EQ" {
+            Some(M::MerchantConfirm)
+        } else if t == "EW+" || t == "EW-" {
+            Some(M::PublicMode(t == "EW+"))
+        } else if let Some(r) = t.strip_prefix("EJF") {
+            Some(M::BookSearch(r.parse().ok()?))
         } else if t == "EK" {
             Some(M::TradeReady)
         } else if let Some(r) = t.strip_prefix("EMG") {
             Some(M::TradeKamas(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EMO+").filter(|r| r.matches('|').count() == 2) {
+            let mut c = r.split('|');
+            let item = c.next()?.parse().ok()?;
+            let quantity: u32 = c.next()?.parse().ok()?;
+            let price = c.next()?.parse().ok()?;
+            Some(match u8::try_from(quantity) {
+                Ok(lot) => M::MarketPut { item, lot, price },
+                Err(_) => M::StoreAdd { item, quantity, price },
+            })
+        } else if let Some(r) = t.strip_prefix("EHT") {
+            Some(M::MarketCategory(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EHl") {
+            Some(M::MarketLines(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EHP") {
+            Some(M::MarketAverage(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EHS") {
+            let (category, model) = r.split_once('|')?;
+            Some(M::MarketSearch { category: category.parse().ok()?, model: model.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("EHB") {
+            let mut c = r.split('|');
+            Some(M::MarketBuy {
+                line: c.next()?.parse().ok()?,
+                lot: c.next()?.parse().ok()?,
+                price: c.next()?.parse().ok()?,
+            })
         } else if let Some(r) = t.strip_prefix("EMO") {
             let add = match r.chars().next()? {
                 '+' => true,
@@ -485,7 +590,8 @@ impl ClientMessage {
         } else if let Some(r) = t.strip_prefix("QS") {
             Some(M::QuestSteps(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("ER") {
-            let (kind, target) = r.split_once('|')?;
+            let (kind, target) = r.split_once('|').unwrap_or((r, ""));
+            let target = if target.is_empty() && matches!(kind, "6" | "10" | "11") { "0" } else { target };
             Some(M::ExchangeRequest { kind: kind.parse().ok()?, target: target.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("EB") {
             let (model, q) = two(r)?;
@@ -543,6 +649,28 @@ impl ClientMessage {
             Some(M::DestroyItem { id, quantity: q.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("OU") {
             Some(M::UseItem(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("OD") {
+            let (id, q) = two(r)?;
+            Some(M::DropItem { id, quantity: q.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("Ox") {
+            let (id, p) = two(r)?;
+            Some(M::ObviDissociate { id, position: p.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("Of") {
+            let (id, rest) = two(r)?;
+            let (p, v) = rest.split_once('|')?;
+            Some(M::ObviFeed { id, position: p.parse().ok()?, victim: v.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("Os") {
+            let (id, rest) = two(r)?;
+            let (p, v) = rest.split_once('|')?;
+            Some(M::ObviSkin { id, position: p.parse().ok()?, skin: v.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OrA") {
+            let (place, item) = r.split_once(';')?;
+            Some(M::ShortcutAdd { place: place.parse().ok()?, item: item.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OrM") {
+            let (from, to) = r.split_once(';')?;
+            Some(M::ShortcutMove { from: from.parse().ok()?, to: to.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("OrR") {
+            Some(M::ShortcutRemove(r.parse().ok()?))
         } else {
             None
         }
@@ -758,6 +886,24 @@ impl ClientMessage {
             M::ShopBuy { model, quantity } => format!("EB{model}|{quantity}"),
             M::ShopSell { item, quantity } => format!("ES{item}|{quantity}"),
             M::ExchangeLeave => "EV".to_owned(),
+            M::MarketCategory(c) => format!("EHT{c}"),
+            M::MarketLines(m) => format!("EHl{m}"),
+            M::MarketAverage(m) => format!("EHP{m}"),
+            M::MarketSearch { category, model } => format!("EHS{category}|{model}"),
+            M::MarketBuy { line, lot, price } => format!("EHB{line}|{lot}|{price}"),
+            M::MarketPut { item, lot, price } => format!("EMO+{item}|{lot}|{price}"),
+            M::StoreAdd { item, quantity, price } => format!("EMO+{item}|{quantity}|{price}"),
+            M::MerchantTax => "Eq".to_owned(),
+            M::MerchantConfirm => "EQ".to_owned(),
+            M::PublicMode(on) => format!("EW{}", if *on { '+' } else { '-' }),
+            M::BookSearch(job) => format!("EJF{job}"),
+            M::DropItem { id, quantity } => format!("OD{id}|{quantity}"),
+            M::ObviDissociate { id, position } => format!("Ox{id}|{position}"),
+            M::ObviFeed { id, position, victim } => format!("Of{id}|{position}|{victim}"),
+            M::ObviSkin { id, position, skin } => format!("Os{id}|{position}|{skin}"),
+            M::ShortcutAdd { place, item } => format!("OrA{place};{item}"),
+            M::ShortcutMove { from, to } => format!("OrM{from};{to}"),
+            M::ShortcutRemove(place) => format!("OrR{place}"),
             M::ZaapUse(map) => format!("WU{map}"),
             M::ZaapLeave => "WV".to_owned(),
             M::ZaapiUse(map) => format!("Wu{map}"),

@@ -8,9 +8,10 @@ use crate::fight::{self, FightDetails, FightJoin, FightListing, FightPlaces, Fig
 use crate::ids::*;
 use crate::inventory::{
     CarriedItem, CraftResult, FriendEntry, GuildMember, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus,
-    ShopOffer, TradeItem,
+    ShopOffer, StoreLine, TradeItem,
 };
 use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
+use crate::market::{MarketLine, MarketListingEntry};
 use crate::path::MovePath;
 
 /// A server in the status list (`AH`).
@@ -426,11 +427,64 @@ pub enum ServerMessage {
     },
     /// `Ec<result>`: what came of a crafting attempt.
     CraftResult(CraftResult),
+    /// `ECK10|<info>` / `ECK11|<info>`: the market opened to sell (10) or to buy (11); `info` is `1,10,100;<categories>;
+    /// <tax>;<level>;<most listings>;-1;<hours>`.
+    MarketOpened {
+        kind: u8,
+        info: String,
+    },
+    /// `EHL<category>|<model>;<model>...`: the models of a category that have a listing.
+    MarketCategory {
+        category: u32,
+        models: Vec<u32>,
+    },
+    /// `EHl<model>|<line>|<line>...`: the lines of one model.
+    MarketLines {
+        model: u32,
+        lines: Vec<MarketLine>,
+    },
+    /// `EHm+<line>|<model>|<effects>|<price>|<price>|<price>`: a line appeared or changed its prices.
+    MarketLineAdd(MarketLine),
+    /// `EHm-<line>`: a line is gone.
+    MarketLineDel(u32),
+    /// `EHP<model>|<price>`: the average price the model sold for.
+    MarketAverage {
+        model: u32,
+        price: u64,
+    },
+    /// `EHSK` (found) / `EHS` (nothing).
+    MarketSearch(bool),
+    /// `EL<listing>|...` in the selling window: the objects of the account for sale.
+    MarketMine(Vec<MarketListingEntry>),
+    /// `EmK+<object>|<quantity>|<model>|<effects>|<price>|<hours>` (put up) / `EmK-<listing>` (taken off).
+    MarketMoved {
+        add: bool,
+        text: String,
+    },
     /// `ERE<reason>`: the exchange did not start.
     ExchangeRefused(String),
     /// `EL<offer>|...` while a shop is open: what the NPC sells. (Other exchanges use `EL` for their own lists; a
     /// list that is not made of offers stays unknown.)
     ShopOffers(Vec<ShopOffer>),
+    /// `EL<line>|...` while the shop of a merchant (or the own stand) is open: `object;quantity;model;effects;price`.
+    StoreList(Vec<StoreLine>),
+    /// `Eq1|1|<tax>`: what leaving the character as a merchant costs.
+    MerchantTax(u64),
+    /// `EW<text>`: the public workshop opened (`+`, then `+<id>|<skills>`) or closed (`-`, then `-<id>`).
+    PublicMode(String),
+    /// `Ej<text>`: a job of the character is on (`+<job>`) or off (`-<job>`) the book of artisans.
+    BookJob(String),
+    /// `EJ<text>`: one artisan of the book (`+<job>;<id>;<name>;<level>;<map>;<in workshop>;<class>;<sex>;<colors>;
+    /// <accessories>;<options>,<places>`).
+    BookEntry(String),
+    /// `OrA<place>;<model>;<effects>`: an object is on a place of the shortcut bar.
+    ShortcutAdded {
+        place: u32,
+        model: u32,
+        effects: String,
+    },
+    /// `OrR<place>`: a place of the shortcut bar is free.
+    ShortcutRemoved(u32),
     /// `EBK` / `EBE`: bought, or not.
     BuyAccepted,
     BuyRefused,
@@ -805,6 +859,35 @@ impl ServerMessage {
         } else if let Some(r) = t.strip_prefix("JN") {
             let (job, level) = r.split_once('|')?;
             Some(M::JobLevelUp { job: job.parse().ok()?, level: level.parse().ok()? })
+        } else if let Some(r) =
+            t.strip_prefix("ECK10|").map(|r| (10, r)).or_else(|| t.strip_prefix("ECK11|").map(|r| (11, r)))
+        {
+            Some(M::MarketOpened { kind: r.0, info: r.1.to_owned() })
+        } else if let Some(r) = t.strip_prefix("EHL") {
+            let (category, models) = r.split_once('|')?;
+            let models: Option<Vec<u32>> =
+                models.split(';').filter(|m| !m.is_empty()).map(|m| m.parse().ok()).collect();
+            Some(M::MarketCategory { category: category.parse().ok()?, models: models? })
+        } else if let Some(r) = t.strip_prefix("EHl") {
+            let (model, lines) = r.split_once('|')?;
+            let lines: Option<Vec<MarketLine>> =
+                lines.split('|').filter(|l| !l.is_empty()).map(MarketLine::read_entry).collect();
+            Some(M::MarketLines { model: model.parse().ok()?, lines: lines? })
+        } else if let Some(r) = t.strip_prefix("EHm+") {
+            Some(M::MarketLineAdd(MarketLine::read_add(r)?))
+        } else if let Some(r) = t.strip_prefix("EHm-") {
+            Some(M::MarketLineDel(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EHP") {
+            let (model, price) = r.split_once('|')?;
+            Some(M::MarketAverage { model: model.parse().ok()?, price: price.parse().ok()? })
+        } else if t == "EHSK" || t == "EHS" {
+            Some(M::MarketSearch(t == "EHSK"))
+        } else if let Some(r) = t.strip_prefix("EmK+") {
+            MarketListingEntry::read_move(r)?;
+            Some(M::MarketMoved { add: true, text: r.to_owned() })
+        } else if let Some(r) = t.strip_prefix("EmK-") {
+            r.parse::<u32>().ok()?;
+            Some(M::MarketMoved { add: false, text: r.to_owned() })
         } else if let Some(r) = t.strip_prefix("ERK") {
             let mut c = r.split('|');
             let (from, to, kind) = (c.next()?.parse().ok()?, c.next()?.parse().ok()?, c.next()?.parse().ok()?);
@@ -842,6 +925,24 @@ impl ServerMessage {
             Some(M::CraftResult(CraftResult::read(r)?))
         } else if let Some(r) = t.strip_prefix("ERE") {
             Some(M::ExchangeRefused(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("Eq1|1|") {
+            Some(M::MerchantTax(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("EW").filter(|r| !r.contains('|')) {
+            // with a `|` it is the craftsman line (`PublicCraftsman`), read further down
+            Some(M::PublicMode(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("Ej") {
+            Some(M::BookJob(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("EJ") {
+            Some(M::BookEntry(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("OrA") {
+            let mut c = r.splitn(3, ';');
+            Some(M::ShortcutAdded {
+                place: c.next()?.parse().ok()?,
+                model: c.next()?.parse().ok()?,
+                effects: c.next()?.to_owned(),
+            })
+        } else if let Some(r) = t.strip_prefix("OrR") {
+            Some(M::ShortcutRemoved(r.parse().ok()?))
         } else if t == "EBK" {
             Some(M::BuyAccepted)
         } else if t == "EBE" {
@@ -857,6 +958,18 @@ impl ServerMessage {
         } else if let Some(r) = t.strip_prefix("EsKG") {
             Some(M::BankKamas(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("EL") {
+            let mine: Option<Vec<MarketListingEntry>> = r
+                .split('|')
+                .filter(|e| !e.is_empty())
+                .map(|e| MarketListingEntry::read_list(e).filter(|m| (1..=100).contains(&m.quantity)))
+                .collect();
+            if let Some(v) = mine.filter(|v| !v.is_empty()) {
+                return Some(M::MarketMine(v));
+            }
+            let lines: Option<Vec<StoreLine>> = r.split('|').filter(|o| !o.is_empty()).map(StoreLine::read).collect();
+            if let Some(v) = lines.filter(|v| !v.is_empty()) {
+                return Some(M::StoreList(v));
+            }
             let offers: Option<Vec<ShopOffer>> = r.split('|').filter(|o| !o.is_empty()).map(ShopOffer::read).collect();
             if let Some(v) = offers.filter(|v| !v.is_empty()) {
                 return Some(M::ShopOffers(v));
@@ -1587,8 +1700,30 @@ impl ServerMessage {
             M::StableEntry { kind, text } => format!("Ee{kind}{text}"),
             M::CraftStarted { kind, slots, skill } => format!("ECK{kind}|{slots};{skill}"),
             M::CraftResult(r) => format!("Ec{}", r.write()),
+            M::MarketOpened { kind, info } => format!("ECK{kind}|{info}"),
+            M::MarketCategory { category, models } => {
+                format!("EHL{category}|{}", models.iter().map(u32::to_string).collect::<Vec<_>>().join(";"))
+            }
+            M::MarketLines { model, lines } => {
+                format!("EHl{model}|{}", lines.iter().map(MarketLine::write_entry).collect::<Vec<_>>().join("|"))
+            }
+            M::MarketLineAdd(l) => format!("EHm+{}", l.write_add()),
+            M::MarketLineDel(line) => format!("EHm-{line}"),
+            M::MarketAverage { model, price } => format!("EHP{model}|{price}"),
+            M::MarketSearch(found) => if *found { "EHSK" } else { "EHS" }.to_owned(),
+            M::MarketMine(v) => {
+                format!("EL{}", v.iter().map(MarketListingEntry::write_list).collect::<Vec<_>>().join("|"))
+            }
+            M::MarketMoved { add, text } => format!("EmK{}{text}", if *add { '+' } else { '-' }),
             M::ExchangeRefused(r) => format!("ERE{r}"),
             M::ShopOffers(v) => format!("EL{}", v.iter().map(ShopOffer::write).collect::<Vec<_>>().join("|")),
+            M::StoreList(v) => format!("EL{}", v.iter().map(StoreLine::write).collect::<Vec<_>>().join("|")),
+            M::MerchantTax(tax) => format!("Eq1|1|{tax}"),
+            M::PublicMode(t) => format!("EW{t}"),
+            M::BookJob(t) => format!("Ej{t}"),
+            M::BookEntry(t) => format!("EJ{t}"),
+            M::ShortcutAdded { place, model, effects } => format!("OrA{place};{model};{effects}"),
+            M::ShortcutRemoved(place) => format!("OrR{place}"),
             M::BuyAccepted => "EBK".to_owned(),
             M::BuyRefused => "EBE".to_owned(),
             M::SellAccepted => "ESK".to_owned(),

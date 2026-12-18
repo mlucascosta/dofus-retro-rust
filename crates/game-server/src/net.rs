@@ -170,6 +170,18 @@ fn gather_tick(shared: &Shared) {
     gathering.doors.tick(&presence, &shared.maps, shared.clock.millis());
 }
 
+/// Closes the server when the console asked for it (`EXIT`, or a `SHUTDOWN` whose countdown ran out): the state of the
+/// players is written first.
+fn restart_tick(shared: &Shared) {
+    let due = shared.presence.lock().unwrap_or_else(|p| p.into_inner()).moderation.restart_due(shared.clock.secs());
+    if due == crate::moderation::Restart::Now {
+        if let Err(message) = crate::persist::save_shared(shared) {
+            eprintln!("game-server: {message}");
+        }
+        std::process::exit(0);
+    }
+}
+
 /// Runs the clock of the fights: the counts of the fighters whose player is away (spec 41 §7), their removal when the count
 /// is at zero (§11), the turns of the connected fighters and the placement times (§18, §19), the passes when a turn is up,
 /// and the end of the fights they finish (§13). Locks in the order of `connection` (see `with_world`).
@@ -190,6 +202,7 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
         respawn_tick(&clock);
         gather_tick(&clock);
         fight_tick(&clock);
+        restart_tick(&clock);
     });
     for stream in listener.incoming().flatten() {
         let shared = shared.clone();

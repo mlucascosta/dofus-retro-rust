@@ -4,16 +4,16 @@
 use super::*;
 use crate::commands::{self, Order, PlayerCommand};
 
-fn notice(text: &str) -> ServerMessage {
+pub(super) fn notice(text: &str) -> ServerMessage {
     ServerMessage::ServerNotice(format!("<font color='#B9121B'>{text}</font>"))
 }
 
-fn line(kind: u8, text: &str) -> ServerMessage {
+pub(super) fn line(kind: u8, text: &str) -> ServerMessage {
     ServerMessage::AdminOutput { kind, rest: format!("|12||{text}") }
 }
 
 /// A number from 0 to `n - 1` drawn from the server clock (a fixed mixer: the same clock gives the same number).
-fn pick(clock_ms: u64, salt: i64, n: usize) -> usize {
+pub(super) fn pick(clock_ms: u64, salt: i64, n: usize) -> usize {
     let mut z = clock_ms.wrapping_add(salt as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -22,7 +22,7 @@ fn pick(clock_ms: u64, salt: i64, n: usize) -> usize {
 
 impl Session {
     /// Moves the character to `cell` of `map` (a map change: the client asks for the content again).
-    fn teleport_self(&mut self, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
+    pub(super) fn teleport_self(&mut self, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
         let Some(id) = self.selected else { return Vec::new() };
         self.change_map(id, Exit { map, cell, side: None }, world).messages
     }
@@ -98,7 +98,10 @@ impl Session {
             "ALIGN" => self.console_align(&words, world),
             "ADDHONOR" => self.console_honor(&words, true, world),
             "HONOR" => self.console_honor(&words, false, world),
-            _ => Vec::new(),
+            other => self
+                .console_admin(other, text, &words, world)
+                .or_else(|| self.console_lot2(other, &words, world))
+                .unwrap_or_default(),
         };
         Reply { messages, close: false }
     }
@@ -113,7 +116,7 @@ impl Session {
     }
 
     /// The character called `name` that is in the game: connection, number and name.
-    fn playing_named(world: &World, name: &str) -> Option<(ConnId, CharacterId, String)> {
+    pub(super) fn playing_named(world: &World, name: &str) -> Option<(ConnId, CharacterId, String)> {
         world.presence.find_playing(name)
     }
 
@@ -185,7 +188,7 @@ impl Session {
 
     /// The target of a command: the character called `name` that is in the game, else the speaker (the game falls back
     /// to the speaker). Returns its number and name.
-    fn target_or_self(&self, name: Option<&&str>, world: &World) -> Option<(CharacterId, String)> {
+    pub(super) fn target_or_self(&self, name: Option<&&str>, world: &World) -> Option<(CharacterId, String)> {
         let found = name.and_then(|n| Self::playing_named(world, n)).map(|(_, id, name)| (id, name));
         found.or_else(|| {
             let id = self.selected?;
@@ -194,7 +197,7 @@ impl Session {
     }
 
     /// The character named in the command, or the speaker when no name is given; None for a name nobody plays.
-    fn named_or_self(&self, name: Option<&&str>, world: &World) -> Option<(CharacterId, String)> {
+    pub(super) fn named_or_self(&self, name: Option<&&str>, world: &World) -> Option<(CharacterId, String)> {
         match name {
             Some(name) => Self::playing_named(world, name).map(|(_, id, name)| (id, name)),
             None => {
@@ -205,7 +208,7 @@ impl Session {
     }
 
     /// Tells `target` its new sheet: in the reply when it is the speaker, else through the presence.
-    fn sheet_for(&self, target: CharacterId, world: &mut World, out: &mut Vec<ServerMessage>) {
+    pub(super) fn sheet_for(&self, target: CharacterId, world: &mut World, out: &mut Vec<ServerMessage>) {
         let Some(c) = world.characters.get(target) else { return };
         let sheet = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items)));
         if Some(target) == self.selected {
@@ -628,6 +631,7 @@ impl Session {
                 messages.extend(self.teleport_self(map, cell, world));
             }
             PlayerCommand::Deblo | PlayerCommand::SavePos | PlayerCommand::Start => {}
+            other => messages.extend(self.dot_lot2(other, text, world)),
         }
         messages.push(ServerMessage::Nothing);
         Some(Reply { messages, close: false })
@@ -784,7 +788,7 @@ mod tests {
         assert!(matches!(&said.messages[0], ServerMessage::Chat(_)));
         let unknown = realm.handle(&mut s, "BM*|.nothing|");
         assert!(matches!(&unknown.messages[0], ServerMessage::ServerNotice(t) if t.contains(".help")));
-        let not_ported = realm.handle(&mut s, "BM*|.banque|");
+        let not_ported = realm.handle(&mut s, "BM*|.event|");
         assert_eq!(not_ported.messages, vec![ServerMessage::Nothing]);
     }
 

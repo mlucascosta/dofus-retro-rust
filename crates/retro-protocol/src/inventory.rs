@@ -98,6 +98,36 @@ impl ShopOffer {
     }
 }
 
+/// One object of a merchant's shop (`EL`): `object;quantity;model;effects;price of one`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreLine {
+    pub id: u32,
+    pub quantity: u32,
+    pub model: u32,
+    pub effects: String,
+    pub price: u64,
+}
+
+impl StoreLine {
+    pub fn read(s: &str) -> Option<Self> {
+        let c: Vec<&str> = s.split(';').collect();
+        if c.len() != 5 {
+            return None;
+        }
+        Some(StoreLine {
+            id: c[0].parse().ok()?,
+            quantity: c[1].parse().ok()?,
+            model: c[2].parse().ok()?,
+            effects: c[3].to_owned(),
+            price: c[4].parse().ok()?,
+        })
+    }
+
+    pub fn write(&self) -> String {
+        format!("{};{};{};{};{}", self.id, self.quantity, self.model, self.effects, self.price)
+    }
+}
+
 /// A member of the guild (`id;name;level;sprite;rank;experience given;share given;rights;connected;alignment;hours
 /// since the last connection`), kept as it came.
 #[derive(Debug, Clone, PartialEq, Eq)]

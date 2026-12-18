@@ -21,6 +21,7 @@ impl Session {
             || self.fight.is_some()
             || self.talk.is_some()
             || self.shop.is_some()
+            || self.stand.is_some()
             || self.link.is_some_and(|conn| world.presence.trades.busy(conn))
         {
             return refused;

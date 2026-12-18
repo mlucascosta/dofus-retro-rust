@@ -64,6 +64,7 @@ impl Session {
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         changes.extend(super::collector::collector_actors(world, map));
+        changes.extend(super::merchant::merchant_actors(world, map));
         let mut messages = vec![
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
@@ -100,6 +101,7 @@ impl Session {
         out.extend(self.guild_welcome(world));
         out.extend(state_messages(c));
         out.push(pods_of(c, world.items, world.inventories));
+        out.extend(self.shortcut_messages(chosen, world));
         out.push(learned(world, c));
         out
     }

@@ -50,10 +50,18 @@ pub struct Presence {
     pub houses: crate::houses::Houses,
     /// The chests inside the houses and who has each one open (spec 54 §2).
     pub chests: crate::chests::Chests,
+    /// The markets and what is for sale in them (spec 41 §32).
+    pub markets: crate::markets::Markets,
+    /// The stands of the characters and the merchants on the maps (spec 41 §33).
+    pub merchants: crate::merchants::Merchants,
+    /// The shortcut bars of the characters (spec 41 §33).
+    pub shortcuts: crate::shortcuts::Shortcuts,
     /// Who holds each subarea of the conquest (spec 41 §28).
     pub conquest: crate::conquest::Conquest,
     /// What the chat remembers: channels, limits, silence and states (spec 41 §4f).
     pub chat: crate::chat::Chat,
+    /// What the moderation commands left: bans, markers, blocks, state and restart (spec 51 §7).
+    pub moderation: crate::moderation::Moderation,
     /// The duels asked and not answered yet (spec 41 §29).
     pub duels: crate::pvp::Duels,
     /// The friends of the accounts (spec 23 §4).

@@ -76,6 +76,11 @@ impl JobBook {
         known.insert(job, Job { level, xp, slot });
     }
 
+    /// Takes a job away from a character; false when it did not know it.
+    pub fn unlearn(&mut self, character: i64, job: u32) -> bool {
+        self.jobs.get_mut(&character).is_some_and(|known| known.remove(&job).is_some())
+    }
+
     /// The level of a job; 0 for a job the character does not know.
     pub fn level(&self, character: i64, job: u32) -> u32 {
         self.jobs.get(&character).and_then(|j| j.get(&job)).map_or(0, |j| j.level)

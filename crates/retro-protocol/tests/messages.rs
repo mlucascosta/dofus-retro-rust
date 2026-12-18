@@ -1,6 +1,7 @@
 //! Round trip of the typed messages, with hand-built protocol texts (synthetic data).
 
 use retro_protocol::ids::*;
+use retro_protocol::inventory::StoreLine;
 use retro_protocol::path::MovePath;
 use retro_protocol::server::{CharacterSummary, CreationRefusal, SelectedCharacter, ServerStatus};
 use retro_protocol::{ClientMessage as C, ClientPhase, ServerMessage as S};
@@ -293,4 +294,80 @@ fn the_alignment_and_conquest_messages_read_and_write_back() {
     assert!(S::read("Cb12").is_err());
     assert!(S::read("CB5,5,5").is_err());
     assert!(S::read("ZCx").is_err());
+}
+
+#[test]
+fn market_packets_round_trip() {
+    use retro_protocol::market::{MarketLine, MarketListingEntry};
+    let info = "1,10,100;1,9;1;2000;200;-1;1500";
+    assert_eq!(server_back(&format!("ECK11|{info}")), S::MarketOpened { kind: 11, info: info.into() });
+    assert_eq!(server_back("ECK10|x"), S::MarketOpened { kind: 10, info: "x".into() });
+    assert_eq!(server_back("EHL1|9101;9102"), S::MarketCategory { category: 1, models: vec![9101, 9102] });
+    assert_eq!(server_back("EHL9|"), S::MarketCategory { category: 9, models: vec![] });
+    let line = MarketLine { line: 2, model: 9101, effects: "7e#1#2#3".into(), prices: [50, 0, 900] };
+    assert_eq!(
+        server_back("EHl9101|2;7e#1#2#3;50;;900;9101"),
+        S::MarketLines { model: 9101, lines: vec![line.clone()] }
+    );
+    assert_eq!(server_back("EHm+2|9101|7e#1#2#3|50||900"), S::MarketLineAdd(line));
+    assert_eq!(server_back("EHm-2"), S::MarketLineDel(2));
+    assert_eq!(server_back("EHP9101|45"), S::MarketAverage { model: 9101, price: 45 });
+    assert_eq!(server_back("EHSK"), S::MarketSearch(true));
+    assert_eq!(server_back("EHS"), S::MarketSearch(false));
+    let mine = MarketListingEntry { id: 5, quantity: 10, model: 9101, effects: "7e#1".into(), price: 300, hours: 72 };
+    assert_eq!(server_back("EL5;10;9101;7e#1;300;72"), S::MarketMine(vec![mine]));
+    assert_eq!(
+        server_back("EmK+88|10|9101|7e#1|300|72"),
+        S::MarketMoved { add: true, text: "88|10|9101|7e#1|300|72".into() }
+    );
+    assert_eq!(server_back("EmK-5"), S::MarketMoved { add: false, text: "5".into() });
+
+    let p = ClientPhase::Normal;
+    assert_eq!(client_back("EHT3", p), C::MarketCategory(3));
+    assert_eq!(client_back("EHl9101", p), C::MarketLines(9101));
+    assert_eq!(client_back("EHP9101", p), C::MarketAverage(9101));
+    assert_eq!(client_back("EHS3|9101", p), C::MarketSearch { category: 3, model: 9101 });
+    assert_eq!(client_back("EHB2|2|900", p), C::MarketBuy { line: 2, lot: 2, price: 900 });
+    assert_eq!(client_back("EMO+88|3|1500", p), C::MarketPut { item: 88, lot: 3, price: 1500 });
+    assert_eq!(client_back("EMO-5|1", p), C::TradeItem { add: false, item: 5, quantity: 1 });
+    assert_eq!(client_back("EMO+88|3", p), C::TradeItem { add: true, item: 88, quantity: 3 });
+    assert_eq!(C::read("ER11|", p).unwrap(), C::ExchangeRequest { kind: 11, target: 0 });
+}
+
+#[test]
+fn merchants_book_shortcuts_and_obvijevans() {
+    assert_eq!(server_back("Eq1|1|42"), S::MerchantTax(42));
+    assert_eq!(
+        server_back("EL7;3;9101;7e#1;500|8;1;9102;;60"),
+        S::StoreList(vec![
+            StoreLine { id: 7, quantity: 3, model: 9101, effects: "7e#1".into(), price: 500 },
+            StoreLine { id: 8, quantity: 1, model: 9102, effects: String::new(), price: 60 },
+        ])
+    );
+    assert_eq!(server_back("EW+"), S::PublicMode("+".into()));
+    assert_eq!(server_back("EW-5"), S::PublicMode("-5".into()));
+    assert_eq!(server_back("Ej+2"), S::BookJob("+2".into()));
+    assert_eq!(
+        server_back("EJ+2;5;Ana;40;1001;0;3;1;1,2,3;;0,0"),
+        S::BookEntry("+2;5;Ana;40;1001;0;3;1;1,2,3;;0,0".into())
+    );
+    assert_eq!(server_back("OrA4;9101;7e#1"), S::ShortcutAdded { place: 4, model: 9101, effects: "7e#1".into() });
+    assert_eq!(server_back("OrR4"), S::ShortcutRemoved(4));
+
+    let p = ClientPhase::Normal;
+    assert_eq!(client_back("Eq", p), C::MerchantTax);
+    assert_eq!(client_back("EQ", p), C::MerchantConfirm);
+    assert_eq!(client_back("EW+", p), C::PublicMode(true));
+    assert_eq!(client_back("EW-", p), C::PublicMode(false));
+    assert_eq!(client_back("EJF11", p), C::BookSearch(11));
+    assert_eq!(client_back("EMO+88|300|1500", p), C::StoreAdd { item: 88, quantity: 300, price: 1500 });
+    assert_eq!(C::read("ER6|", p).unwrap(), C::ExchangeRequest { kind: 6, target: 0 });
+    assert_eq!(client_back("ER4|9", p), C::ExchangeRequest { kind: 4, target: 9 });
+    assert_eq!(client_back("OD5|2", p), C::DropItem { id: 5, quantity: 2 });
+    assert_eq!(client_back("Ox5|-1", p), C::ObviDissociate { id: 5, position: -1 });
+    assert_eq!(client_back("Of5|1|9", p), C::ObviFeed { id: 5, position: 1, victim: 9 });
+    assert_eq!(client_back("Os5|1|12", p), C::ObviSkin { id: 5, position: 1, skin: 12 });
+    assert_eq!(client_back("OrA3;88", p), C::ShortcutAdd { place: 3, item: 88 });
+    assert_eq!(client_back("OrM3;4", p), C::ShortcutMove { from: 3, to: 4 });
+    assert_eq!(client_back("OrR3", p), C::ShortcutRemove(3));
 }
