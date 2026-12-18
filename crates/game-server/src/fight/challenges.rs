@@ -432,6 +432,13 @@ impl Fight {
         out
     }
 
+    /// The mark on the cell of the target of the challenge `id` (`Gf`), None when the fight has no such challenge or it
+    /// points at nobody.
+    pub fn challenge_pointer(&self, id: u32) -> Option<ServerMessage> {
+        let c = self.challenges.list.iter().find(|c| c.id == id)?;
+        self.point_at(c.target)
+    }
+
     fn point_at(&self, target: Option<i64>) -> Option<ServerMessage> {
         let f = self.fighters.iter().find(|f| Some(f.id) == target)?;
         Some(ServerMessage::FighterPointed { fighter: f.id, cell: f.cell as u16 })

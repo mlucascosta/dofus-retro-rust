@@ -279,6 +279,13 @@ fn main() {
                 std::process::exit(1);
             }
         };
+        presence.catalog = match game_server::catalogs::Catalog::load(args.gather.as_deref()) {
+            Ok(catalog) => catalog,
+            Err(e) => {
+                eprintln!("game-server: --gather (catalogs): {e}");
+                std::process::exit(1);
+            }
+        };
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,

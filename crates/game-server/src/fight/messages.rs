@@ -145,6 +145,9 @@ impl Fight {
     /// character is ready and when the placement time is up (spec 41 §19).
     pub(super) fn start_messages(&mut self) -> Vec<ServerMessage> {
         self.started = true;
+        if self.start_cells.is_empty() {
+            self.start_cells = self.fighters.iter().map(|f| (f.id, f.cell)).collect();
+        }
         let mut messages =
             vec![self.positions(), ServerMessage::FightStarted, ServerMessage::TurnOrder(self.order.clone())];
         messages.push(self.states());

@@ -156,6 +156,7 @@ impl Fight {
         if let Some(f) = self.fighter_mut(hero) {
             f.life = 0;
         }
+        self.note_death(hero);
         self.kill_summons(hero);
         if was_its_turn {
             return self.pass(hero, grid, table);

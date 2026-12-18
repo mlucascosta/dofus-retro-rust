@@ -474,7 +474,7 @@ impl Fight {
     pub(super) fn close_skipped_turn(&mut self, grid: &Grid, id: i64, out: &mut Vec<ServerMessage>) {
         out.extend(self.poison_from_ap(id));
         out.extend(self.glyphs_at_turn_end(grid, id));
-        out.extend(self.end_turn_buffs(id));
+        out.extend(self.end_turn_buffs_on(id, Some(grid)));
         out.push(ServerMessage::TurnFinished(id));
     }
 
@@ -647,8 +647,8 @@ impl Fight {
     /// game's condition). The game takes the points off at once only for the AP of the fighter whose turn it is
     /// The MP of 127 is not taken off at once, and the loss is read from the buff at the start of the
     /// next turn (`Fight::buff_points`).
-    // Eight inputs, as `apply_effect` takes them: the buff needs the caster, the target, the draw, its seed, its spell,
-    // its turns and the message number; a struct would only move them.
+    // Nine inputs, as `apply_effect` takes them: the buff needs the caster, the target, the draw, its seed, its spell,
+    // its turns, the message number and the line's first field; a struct would only move them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn remove_points(
         &mut self,
@@ -660,6 +660,7 @@ impl Fight {
         mp: bool,
         turns: i32,
         spell: u32,
+        line_min: i64,
     ) -> Vec<ServerMessage> {
         let lost = self.points_taken(caster, target, value, mp, seed);
         let mut out = Vec::new();
@@ -683,11 +684,21 @@ impl Fight {
                 self.take_points(target, false, lost);
             }
         }
-        // Templates 232, 233 and 423: AP loss fires when points were lost and the buff does not last.
-        // MP loss fires when points were lost.
+        // Template 1071 with a lasting AP loss stores the jet as buff 111 and does not reach the reaction.
+        if !mp && turns > 0 && self.fighters.iter().any(|f| f.id == target && f.template == Some(1071)) {
+            let b = self.add_buff(target, target, 111, value, turns, spell);
+            out.push(ServerMessage::FightBuff(gie_packet(&b, target, target, spell, None)));
+            out.push(game(
+                Some(n),
+                FightAction::Points { kind: 111, actor: target, target, delta: value, turns: None },
+            ));
+        }
+        // Templates 232, 233, 423 and 1071: AP loss fires when points were lost and the buff does not last.
+        // MP loss fires when points were lost. The 1071 AP arm reads the line's first field, not the points lost.
         if lost > 0 && (mp || turns <= 0) {
             let kind = if mp { 127 } else { 101 };
-            out.extend(self.check_monsters(caster, target, kind, spell, n));
+            let worth = if mp { 0 } else { line_min };
+            out.extend(self.check_monsters(caster, target, kind, spell, n, worth));
         }
         out
     }
@@ -758,7 +769,7 @@ impl Fight {
             Some(n),
             FightAction::Points { kind: kind as i32, actor: target, target, delta: -value, turns: None },
         )];
-        out.extend(self.check_monsters(caster, target, kind, spell, n));
+        out.extend(self.check_monsters(caster, target, kind, spell, n, 0));
         out
     }
 
@@ -1032,14 +1043,58 @@ impl Fight {
     ///
     /// Returns the packets of the states that the 950 buffs which went took off (spec 47 §5).
     pub fn end_turn_buffs(&mut self, id: i64) -> Vec<ServerMessage> {
+        self.end_turn_buffs_on(id, None)
+    }
+
+    /// Casts the spell level a buff 787 stored, from the holder, when that buff ends.
+    /// Effect 89 of the stored level hits the four fight neighbours first. The holder is the caster of those hits.
+    /// The whole level is then cast by the fighter whose turn it is, on the holder's cell.
+    /// Nothing happens when the level was not in the table at the cast that stored the buff.
+    fn release_stored_spell(&mut self, grid: &Grid, holder: i64, buff: &Buff) -> Vec<ServerMessage> {
+        if buff.effect != 787 {
+            return Vec::new();
+        }
+        let Some(line) = buff.on_hit.as_ref() else { return Vec::new() };
+        let key = (line.min as u32, line.max as u8);
+        let Some(level) = self.zone_levels.get(&key).cloned() else { return Vec::new() };
+        let cell = self.cell_of(holder);
+        let mut around = Vec::new();
+        for dir in [1u8, 3, 5, 7] {
+            if let Some(id) = self.fighter_on_cell(grid.neighbor(cell, dir, true)) {
+                around.push(id);
+            }
+        }
+        around.reverse();
+        let n = self.next_action();
+        let mut out = Vec::new();
+        let hits: Vec<_> = level.effects.iter().filter(|e| e.id == 89).cloned().collect();
+        for effect in &hits {
+            for (k, id) in around.iter().copied().enumerate() {
+                let seed = u64::from(n).wrapping_add(k as u64);
+                out.extend(self.apply_effect(grid, holder, id, cell, effect, buff.spell, seed, n));
+            }
+        }
+        let caster = self.order.get(self.current).copied().unwrap_or(holder);
+        out.extend(self.apply_spell(grid, caster, cell, buff.spell, &level, u64::from(n), n));
+        out
+    }
+
+    /// As [`Fight::end_turn_buffs`]. When `grid` is set, a buff 787 that ends casts the spell level it stored.
+    pub fn end_turn_buffs_on(&mut self, id: i64, grid: Option<&Grid>) -> Vec<ServerMessage> {
         self.count_down_launches(id);
         let hidden_by = self.fighter_buff_caster(id, INVISIBILITY_EFFECT);
         let mut lapsed = Vec::new();
+        let mut released = Vec::new();
         for f in &mut self.fighters {
+            let holder = f.id;
             lapsed.extend(drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
                     b.turns -= 1;
-                    return b.turns != 0;
+                    let keep = b.turns != 0;
+                    if !keep && b.effect == 787 {
+                        released.push((holder, b.clone()));
+                    }
+                    return keep;
                 }
                 true
             }));
@@ -1051,7 +1106,11 @@ impl Fight {
                     return true;
                 }
                 b.turns -= 1;
-                b.turns != 0 && !dead.contains(&b.caster)
+                let keep = b.turns != 0 && !dead.contains(&b.caster);
+                if !keep && b.effect == 787 {
+                    released.push((id, b.clone()));
+                }
+                keep
             }));
         }
         // the game names the caster in both fields of this packet, not the fighter who lost the state (spec 47 §5)
@@ -1064,6 +1123,11 @@ impl Fight {
             if !self.fighters.iter().any(|f| f.id == id && is_hidden(f)) {
                 out.push(game(None, FightAction::Invisibility { actor: by, target: id, turns: 0 }));
                 out.push(ServerMessage::FightCells(vec![(id, CellId(self.cell_of(id) as u16))]));
+            }
+        }
+        if let Some(grid) = grid {
+            for (holder, buff) in released {
+                out.extend(self.release_stored_spell(grid, holder, &buff));
             }
         }
         out

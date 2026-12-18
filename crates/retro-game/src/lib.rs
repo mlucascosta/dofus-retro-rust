@@ -11,6 +11,7 @@
 //! - [`sound`]: choice of music, ambience and effects (C21), without playing.
 //! - [`shot`]: frames without server or window (map, fight), to check the drawing with the real pack.
 //! - [`synthetic`]: made-up data pack for tests and demos.
+pub mod account;
 pub mod actors;
 pub mod animation;
 pub mod character;

@@ -52,10 +52,16 @@ pub struct Presence {
     pub chests: crate::chests::Chests,
     /// The markets and what is for sale in them (spec 41 §32).
     pub markets: crate::markets::Markets,
+    /// The twelve catalog files (spec 46 §30). Loaded, and not applied to play yet.
+    pub catalog: crate::catalogs::Catalog,
     /// The stands of the characters and the merchants on the maps (spec 41 §33).
     pub merchants: crate::merchants::Merchants,
     /// The shortcut bars of the characters (spec 41 §33).
     pub shortcuts: crate::shortcuts::Shortcuts,
+    /// The cells that do something when a walk ends on them or an object on them is used (spec 41 §35).
+    pub cell_actions: crate::cell_actions::CellActions,
+    /// The marriages and the answers at the wedding in progress (spec 41 §35).
+    pub marriages: crate::marriages::Marriages,
     /// Who holds each subarea of the conquest (spec 41 §28).
     pub conquest: crate::conquest::Conquest,
     /// What the chat remembers: channels, limits, silence and states (spec 41 §4f).
@@ -68,6 +74,10 @@ pub struct Presence {
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts (spec 23 §4).
     pub enemies: crate::friends::Friends,
+    /// The gifts waiting for each account (spec 41 §3c).
+    pub gifts: crate::gifts::Gifts,
+    /// The objects whose look sits on a host, to be given back (spec 48 §12b).
+    pub eaten: crate::mimibiotes::Eaten,
     /// Characters in a fight and the connection each one plays through (see `join_fight`).
     fight_links: HashMap<i64, ConnId>,
     /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.

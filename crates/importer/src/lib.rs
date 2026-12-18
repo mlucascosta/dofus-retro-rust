@@ -1,6 +1,7 @@
 //! Importer of the server's own data: reads a MySQL dump and the game's data scripts, and writes the lab's data tables
 //! (see spec 46, section 6).
 
+pub mod catalogs;
 pub mod chests;
 pub mod data_dir;
 pub mod dungeons;

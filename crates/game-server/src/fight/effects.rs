@@ -347,6 +347,33 @@ impl Fight {
                 }
                 continue;
             }
+            // 666 does nothing. The arm below covers a direct call, including a zone with no fighter.
+            if e.id == 666 {
+                continue;
+            }
+            // 776 draws once for every target. The arm below covers a direct call.
+            if e.id == 776 {
+                let roll = spells::draw(e.clone(), seed);
+                if roll != -1 {
+                    for target in self.effect_targets(grid, caster, cell, level.zone(num), level.target(num)) {
+                        out.extend(self.buff_effect(caster, target, e, roll, spell, n));
+                    }
+                }
+                continue;
+            }
+            // 780, 783 and 784 act once, on the cell of the cast. The arms below cover a direct call.
+            if e.id == 780 {
+                out.extend(self.effect_780(caster, cell, e, n));
+                continue;
+            }
+            if e.id == 783 {
+                out.extend(self.effect_783(grid, caster, cell, n));
+                continue;
+            }
+            if e.id == 784 {
+                out.extend(self.effect_784(n));
+                continue;
+            }
             // the Odorat (115) draws once for its AP and MP effects: every target gets the first target's points
             let repeated = spell == 115 && matches!(e.id, 111 | 128 | 168 | 169);
             for (k, target) in targets.into_iter().enumerate() {
@@ -454,12 +481,14 @@ impl Fight {
         let (raw, returned) = self.return_to_caster(caster, target, raw, n);
         out.extend(returned);
         let v = self.take_life(target, raw);
+        let tree = self.life_tree(caster, target, v, n);
         let heal = self.heal_target(caster, v / 2);
         out.extend(armour_message(caster, target, armour, n));
+        out.extend(tree);
         out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
         out.extend(self.free_dead_carriers(n));
         out.push(game(Some(n), FightAction::Life { source: target, target: caster, delta: heal }));
-        out.extend(self.check_monsters(caster, target, effect, spell, n));
+        out.extend(self.check_monsters(caster, target, effect, spell, n, 0));
         out
     }
 
@@ -533,9 +562,10 @@ impl Fight {
                 out.extend(returned);
                 out.extend(armour_message(caster, target, armour, n));
                 let v = self.take_life(target, raw);
+                out.extend(self.life_tree(caster, target, v, n));
                 out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -v }));
                 out.extend(self.free_dead_carriers(n));
-                out.extend(self.check_monsters(caster, target, e.id, spell, n));
+                out.extend(self.check_monsters(caster, target, e.id, spell, n, 0));
                 out
             }
             82 | 91..=95 => self.steal_life(grid, caster, target, e.id, roll, spell, seed, n),
@@ -571,8 +601,8 @@ impl Fight {
                 out.extend(self.after_move(grid, target));
                 out
             }
-            spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell),
-            spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell),
+            spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell, e.min),
+            spells::MP_REMOVAL => self.remove_points(caster, target, roll, seed, n, true, e.turns, spell, e.min),
             spells::MP_GAIN => self.gain_mp(caster, target, roll, e.turns, spell, n),
             111 => self.gain_ap(caster, target, roll, e.turns, spell, n),
             168 | 169 => self.lose_points(caster, target, roll, e.turns, spell, e.id == 169, n),
@@ -606,6 +636,18 @@ impl Fight {
                 let healed = self.heal_target(target, formulas::heal((roll - cut).max(0), &stats));
                 vec![game(Some(n), FightAction::Heal { source: caster, target, amount: healed })]
             }
+            666 => Vec::new(),
+            776 => {
+                if roll == -1 {
+                    Vec::new()
+                } else {
+                    self.buff_effect(caster, target, e, roll, spell, n)
+                }
+            }
+            780 => self.effect_780(caster, cell, e, n),
+            783 => self.effect_783(grid, caster, cell, n),
+            784 => self.effect_784(n),
+            786 | 787 => self.store_flag(caster, target, e, spell),
             _ => Vec::new(),
         }
     }
@@ -672,8 +714,191 @@ impl Fight {
         let taken = before - f.life;
         if f.life <= 0 {
             self.kill_summons(target);
+            self.note_death(target);
         }
         taken
+    }
+
+    /// Buff 786: after life is taken, the attacker gains that much, capped at the life it is missing.
+    /// The packet is sent even when the gain is 0. A heal (`taken` of 0 or less) does nothing.
+    pub(super) fn life_tree(&mut self, attacker: i64, holder: i64, taken: i64, n: u32) -> Vec<ServerMessage> {
+        if taken <= 0 {
+            return Vec::new();
+        }
+        let armed = self.fighters.iter().any(|f| f.id == holder && f.buffs.iter().any(|b| b.effect == 786));
+        if !armed {
+            return Vec::new();
+        }
+        let heal = taken.min(self.missing_life(attacker).max(0));
+        if let Some(f) = self.fighter_mut(attacker) {
+            f.life += heal;
+        }
+        vec![game(Some(n), FightAction::Life { source: holder, target: attacker, delta: heal })]
+    }
+
+    /// Effects 786 and 787: a buff of the line's first field, `GIE` only. 787 also keeps the line for the end of the turn.
+    fn store_flag(&mut self, caster: i64, target: i64, e: &Effect, spell: u32) -> Vec<ServerMessage> {
+        let b = self.add_buff(target, caster, e.id, e.min, e.turns, spell);
+        if e.id == 787 {
+            if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+                last.on_hit = Some(e.clone());
+            }
+        }
+        vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+    }
+
+    /// Effect 780: the last dead fighter of the caster's team (a character wins over a later monster) stands on `cell`
+    /// with life cut by the percent the first field is short of 100. The caster becomes its summoner. It is placed in
+    /// the turn order just after the caster.
+    fn effect_780(&mut self, caster: i64, cell: i32, e: &Effect, n: u32) -> Vec<ServerMessage> {
+        let team = self.team_of(caster);
+        let mut last = None;
+        let mut player = None;
+        for &id in &self.dead.clone() {
+            if self.left.contains(&id) {
+                continue;
+            }
+            let Some(f) = self.fighters.iter().find(|f| f.id == id) else { continue };
+            if f.team != team || f.life > 0 {
+                continue;
+            }
+            last = Some(id);
+            if is_player(f) {
+                player = Some(id);
+            }
+        }
+        let Some(id) = player.or(last) else { return Vec::new() };
+        if let Some(f) = self.fighter_mut(id) {
+            let vitality: i64 = f.buffs.iter().filter(|b| b.effect == VITALITY_BUFF).map(|b| b.value).sum();
+            f.life -= vitality;
+            f.max_life -= vitality;
+            f.buffs.clear();
+            f.summoner = Some(caster);
+        }
+        self.order.retain(|&x| x != id);
+        if let Some(pos) = self.order.iter().position(|&x| x == caster) {
+            self.order.insert(pos + 1, id);
+            self.current = pos;
+        }
+        self.put_on(id, cell);
+        let max = self.fighters.iter().find(|f| f.id == id).map(|f| f.max_life).unwrap_or(0);
+        let life = (max - (100 - e.min).max(0) * max / 100).max(0);
+        if let Some(f) = self.fighter_mut(id) {
+            f.life = life;
+        }
+        self.dead.retain(|&x| x != id);
+        let body = self.revive_line(id);
+        let order_text = ServerMessage::TurnOrder(self.order.clone()).write();
+        vec![
+            self.positions(),
+            ServerMessage::GameAction { action: Some(n), kind: 780, fields: vec![id.to_string(), body] },
+            ServerMessage::TurnOrder(self.order.clone()),
+            self.states(),
+            ServerMessage::GameAction { action: Some(n), kind: 999, fields: vec![id.to_string(), order_text] },
+        ]
+    }
+
+    /// The `+` body of a fighter brought back by effect 780. A monster line shows the maximum life. No look gives `+`.
+    fn revive_line(&self, id: i64) -> String {
+        let Some(f) = self.fighters.iter().find(|f| f.id == id) else { return "+".to_owned() };
+        if let Some(look) = self.monster_looks.get(&id) {
+            return monster_line(f, look);
+        }
+        if let Some(hero) = self.hero_lines.get(&id) {
+            let line = HeroLine { cell: f.cell, id: f.id, team: f.team, life: f.life, ..hero.clone() };
+            return write_hero_line(&line, '+', false);
+        }
+        "+".to_owned()
+    }
+
+    /// Effect 783: the living fighter on the next diagonal, in the direction of the cast, is pushed onto the cast cell.
+    /// State 6 and a static summon do not move. The push stops on the cell before one that is blocked, and on a trap.
+    /// `GA;5` names the caster. The move is settled at once.
+    fn effect_783(&mut self, grid: &Grid, caster: i64, cell: i32, n: u32) -> Vec<ServerMessage> {
+        let from = self.cell_of(caster);
+        let Some(dir) = sight::straight_direction(grid, from, cell) else { return Vec::new() };
+        let neighbour = grid.neighbor(from, dir, true);
+        let Some(target) = self.fighter_on_cell(neighbour) else { return Vec::new() };
+        let blocked = self.fighters.iter().any(|f| {
+            f.id == target
+                && (f.states.contains_key(&ROOTED_STATE) || f.template.is_some_and(|m| STATIC_SUMMONS.contains(&m)))
+        });
+        if blocked {
+            return Vec::new();
+        }
+        let mut at = neighbour;
+        let mut reached = false;
+        for _ in 0..50 {
+            let next = grid.neighbor(at, dir, true);
+            if next < 0 {
+                return Vec::new();
+            }
+            if next == cell {
+                reached = true;
+                break;
+            }
+            at = next;
+        }
+        if !reached {
+            return Vec::new();
+        }
+        let dest = self.push_limit(grid, from, cell, dir).unwrap_or(cell);
+        let old = self.cell_of(target);
+        let carried = self.fighters.iter().find(|f| f.id == target).and_then(|f| f.carrying);
+        let mut out =
+            vec![game(Some(n), FightAction::Displace { kind: 5, actor: caster, target, cell: CellId(dest as u16) })];
+        self.put_on(target, dest);
+        out.extend(self.set_down(target, old, n));
+        if let Some(c) = carried {
+            if self.fighters.iter().any(|f| f.id == c && f.carried_by.is_none()) {
+                out.extend(self.after_move(grid, c));
+            }
+        }
+        out.extend(self.after_move(grid, target));
+        out
+    }
+
+    /// The cell a push toward `end` stops on: the cell before one that is not walkable or that any fighter holds
+    /// (a dead fighter holds its cell), or the cell of a trap the push steps on. None keeps `end`.
+    fn push_limit(&self, grid: &Grid, start: i32, end: i32, dir: u8) -> Option<i32> {
+        let mut current = grid.neighbor(start, dir, true);
+        if current < 0 {
+            return Some(start);
+        }
+        while current != end {
+            let next = grid.neighbor(current, dir, true);
+            if next < 0 || !grid.walkable(next, true) || self.fighters.iter().any(|f| f.cell == next) {
+                return Some(current);
+            }
+            current = next;
+            if self.traps.iter().any(|t| grid.distance(t.cell, current) <= t.size as i32) {
+                return Some(current);
+            }
+        }
+        None
+    }
+
+    /// Effect 784: each living fighter that is not already home moves there when nobody, living or dead, holds the cell.
+    /// Several passes let a chain of homes free itself. `GA;4` names the fighter that moves.
+    fn effect_784(&mut self, n: u32) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        let passes = self.fighters.len().saturating_sub(1);
+        for _ in 0..passes {
+            let ids: Vec<i64> = self.fighters.iter().map(|f| f.id).collect();
+            for id in ids {
+                let Some(home) = self.start_cells.get(&id).copied() else { continue };
+                let Some(f) = self.fighters.iter().find(|f| f.id == id) else { continue };
+                if f.life <= 0 || f.cell == home || self.fighters.iter().any(|o| o.cell == home) {
+                    continue;
+                }
+                self.put_on(id, home);
+                out.push(game(
+                    Some(n),
+                    FightAction::Displace { kind: 4, actor: id, target: id, cell: CellId(home as u16) },
+                ));
+            }
+        }
+        out
     }
 
     /// The roll adjusted by the target's buffs 782 (the line's maximum, or the minimum when the maximum is -1) and 781
@@ -946,8 +1171,9 @@ impl Fight {
         (raw, out)
     }
 
-    /// Templates 232, 233 and 423 react to a hit or to a loss of points. Any other template does nothing.
-    /// 1045 and 1071, which share the same switch, are left for later.
+    /// Templates 232, 233, 423 and 1071 react to a hit or to a loss of points. Any other template does nothing.
+    /// Effect 1045 stays out. `worth` is the line's first field for an AP loss and 0 otherwise.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_monsters(
         &mut self,
         caster: i64,
@@ -955,14 +1181,67 @@ impl Fight {
         effect: u32,
         spell: u32,
         n: u32,
+        worth: i64,
     ) -> Vec<ServerMessage> {
         let template = self.fighters.iter().find(|f| f.id == target).and_then(|f| f.template);
         match template {
             Some(232) => self.template_232(caster, target, spell, n),
             Some(233) => self.template_233(caster, target, effect, spell, n),
             Some(423) => self.template_423(caster, target, effect, n),
+            Some(1071) => self.template_1071(caster, target, effect, spell, n, worth),
             _ => Vec::new(),
         }
+    }
+
+    /// Template 1071. An AP loss with no duration stores buff 111 of `worth` for one turn and does not give the points.
+    /// A hit of an element, and only while buff 214 is on, stores four buffs of 50 for four turns (spell 1039, not
+    /// removable) and one `GA;1039`. Effects 100 and 95 do not react.
+    #[allow(clippy::too_many_arguments)]
+    fn template_1071(
+        &mut self,
+        caster: i64,
+        target: i64,
+        effect: u32,
+        spell: u32,
+        n: u32,
+        worth: i64,
+    ) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        if effect == 101 {
+            let b = self.add_buff(target, target, 111, worth, 1, spell);
+            out.push(ServerMessage::FightBuff(gie_packet(&b, target, target, spell, None)));
+            out.push(game(
+                Some(n),
+                FightAction::Points { kind: 111, actor: target, target, delta: worth, turns: None },
+            ));
+        }
+        let armed =
+            self.fighters.iter().find(|f| f.id == target).is_some_and(|f| f.buffs.iter().any(|b| b.effect == 214));
+        if !armed {
+            return out;
+        }
+        let Some(stats) = (match effect {
+            99 | 94 => Some([218u32, 210, 211, 212]),
+            98 | 93 => Some([217, 210, 211, 213]),
+            97 | 92 => Some([215, 212, 211, 213]),
+            96 | 91 => Some([216, 212, 210, 213]),
+            _ => None,
+        }) else {
+            return out;
+        };
+        for stat in stats {
+            let b = self.add_buff(target, target, stat, 50, 4, 1039);
+            if let Some(last) = self.fighter_mut(target).and_then(|f| f.buffs.last_mut()) {
+                last.debuffable = false;
+            }
+            out.push(ServerMessage::FightBuff(gie_packet(&b, target, target, 1039, None)));
+        }
+        out.push(ServerMessage::GameAction {
+            action: Some(n),
+            kind: 1039,
+            fields: vec![caster.to_string(), format!("{target},,1")],
+        });
+        out
     }
 
     /// Template 232: while any buff 112 is on (a duration of -1 counts), add another 112 of 5 for the whole fight.
@@ -990,6 +1269,7 @@ impl Fight {
                 if let Some(f) = self.fighter_mut(caster) {
                     f.life = (f.life - amount).max(0);
                 }
+                self.note_death(caster);
                 vec![game(Some(n), FightAction::Heal { source: caster, target, amount })]
             }
             _ => Vec::new(),

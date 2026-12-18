@@ -26,6 +26,12 @@ pub const VALIDATE: &str = "Validar";
 pub const CLASS_HISTORY: &str = "História";
 pub const SPELLS: &str = "Feitiços";
 pub const CHOOSE_NICKNAME: &str = "Escolha um apelido";
+pub const NICKNAME_INVALID: &str = "O apelido só pode ter letras, números, ponto, arroba e hífen.";
+pub const NICKNAME_IS_ACCOUNT: &str = "O apelido não pode ser igual ao nome da conta.";
+pub const NICKNAME_TAKEN: &str = "Este apelido já está em uso ou não é válido.";
+pub const REGISTER_ACCOUNT_INVALID: &str = "O nome da conta só pode ter letras, números, ponto, arroba e hífen.";
+pub const REGISTER_PASSWORD_SHORT: &str = "A senha precisa de pelo menos 5 caracteres.";
+pub const REGISTER_PASSWORD_DIFFERENT: &str = "As senhas não são iguais.";
 pub const OK: &str = "OK";
 pub const CANCEL: &str = "Cancelar";
 pub const LEAVE_QUEUE: &str = "Sair da fila";
@@ -1800,4 +1806,36 @@ pub fn player_pass_no_master() -> &'static str {
 
 pub fn player_interval_no_master() -> &'static str {
     "Você precisa estar em um grupo com um mestre para usar este comando."
+}
+
+// ---------------------------------------------------------------- wedding (spec 41 §35)
+
+/// The name that speaks for the priest in the chat of the map.
+pub fn wedding_priest_name() -> &'static str {
+    "Sacerdote"
+}
+
+/// What a character says on the map when it answers yes at the wedding.
+pub fn wedding_says_yes() -> &'static str {
+    "Sim, aceito."
+}
+
+/// What a character says on the map when it answers no at the wedding.
+pub fn wedding_says_no() -> &'static str {
+    "Não, não aceito."
+}
+
+/// The priest asks the other one to answer.
+pub fn wedding_priest_asks() -> &'static str {
+    "Vocês dois aceitam se casar? Respondam agora."
+}
+
+/// The priest declares the wedding done.
+pub fn wedding_priest_done() -> &'static str {
+    "Eu os declaro casados. Que a união dure para sempre."
+}
+
+/// The map is told that one of the two is already married.
+pub fn wedding_already_married(name: &str) -> String {
+    format!("{name} já é casado(a)!")
 }

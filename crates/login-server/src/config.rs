@@ -2,6 +2,8 @@
 //! (`Accounts::parse`, tests and the one-time import).
 
 use retro_protocol::ids::ServerId;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// What an account keeps to check the password with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +20,41 @@ pub enum Secret {
 pub struct Account {
     pub name: String,
     pub secret: Secret,
+    /// The nickname; empty until the player chooses one (the login then asks for it).
     pub nickname: String,
+    /// The secret question the login sends (`AQ`); empty for none.
+    pub question: String,
+    /// A game master: the login sends `AlK1` and takes the `BA` commands.
+    pub moderator: bool,
+    /// The ban on the account, if any.
+    pub ban: Option<Ban>,
+}
+
+/// A ban on an account: `until` is the second it ends (None: it never ends).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ban {
+    pub until: Option<u64>,
+}
+
+impl Ban {
+    /// Whether the ban still holds at second `now`.
+    pub fn holds(&self, now: u64) -> bool {
+        self.until.is_none_or(|end| end > now)
+    }
+}
+
+impl Account {
+    /// An account with no question, no ban and no rights.
+    pub fn new(name: &str, secret: Secret, nickname: &str) -> Self {
+        Account {
+            name: name.into(),
+            secret,
+            nickname: nickname.into(),
+            question: String::new(),
+            moderator: false,
+            ban: None,
+        }
+    }
 }
 
 impl Account {
@@ -40,8 +76,26 @@ impl Account {
 }
 
 /// The accounts known to the login.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Accounts(Vec<Account>);
+#[derive(Debug, Clone, Default)]
+pub struct Accounts {
+    list: Vec<Account>,
+    /// What the connections change while the login runs: the nicknames chosen and the authorized addresses.
+    live: Arc<Mutex<Live>>,
+}
+
+#[derive(Debug, Default)]
+struct Live {
+    nicknames: BTreeMap<String, String>,
+    authorized: Vec<String>,
+}
+
+impl PartialEq for Accounts {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+    }
+}
+
+impl Eq for Accounts {}
 
 impl Accounts {
     /// Reads lines `account:password:nickname`. Empty lines and lines starting with `#` are ignored. A password
@@ -60,29 +114,90 @@ impl Accounts {
             if name.is_empty() || password.is_empty() || nickname.is_empty() {
                 return Err(format!("line {}: empty field", number + 1));
             }
-            out.push(Account { name: name.into(), secret: Secret::Clear(password.into()), nickname: nickname.into() });
+            out.push(Account::new(name, Secret::Clear(password.into()), nickname));
         }
-        Ok(Accounts(out))
+        Ok(Accounts { list: out, live: Arc::default() })
     }
 
-    /// The accounts the store holds.
+    /// The accounts the store holds, with the bans it keeps (spec 49).
     pub fn from_store(store: &store::Store) -> Result<Self, String> {
-        let accounts = store.load()?.accounts;
-        Ok(Accounts(
-            accounts
-                .into_iter()
-                .map(|a| Account { name: a.name, secret: Secret::Hash(a.password_hash), nickname: a.nickname })
-                .collect(),
-        ))
+        let state = store.load()?;
+        let list = state
+            .accounts
+            .into_iter()
+            .map(|a| {
+                let mut account = Account::new(&a.name, Secret::Hash(a.password_hash), &a.nickname);
+                account.ban = state.bans.iter().find(|(who, _)| *who == a.name).map(|(_, until)| Ban { until: *until });
+                account
+            })
+            .collect();
+        Ok(Accounts { list, live: Arc::default() })
+    }
+
+    /// The same accounts with `account` added or replaced (tests and the caller that builds the list by hand).
+    pub fn with(mut self, account: Account) -> Self {
+        self.list.retain(|a| a.name != account.name);
+        self.list.push(account);
+        self
     }
 
     /// Every account, in name order when it comes from the store.
     pub fn all(&self) -> &[Account] {
-        &self.0
+        &self.list
     }
 
     pub fn get(&self, name: &str) -> Option<&Account> {
-        self.0.iter().find(|a| a.name == name)
+        self.list.iter().find(|a| a.name == name)
+    }
+
+    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The nickname of the account: the one chosen while the login runs, else the one it holds.
+    pub fn nickname_of(&self, name: &str) -> String {
+        self.live()
+            .nicknames
+            .get(name)
+            .cloned()
+            .or_else(|| self.get(name).map(|a| a.nickname.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Whether `nickname` is an account name or the nickname of an account (letter case does not matter).
+    pub fn nickname_taken(&self, nickname: &str) -> bool {
+        let same = |other: &str| other.eq_ignore_ascii_case(nickname);
+        self.list.iter().any(|a| same(&a.name) || same(&self.nickname_of(&a.name)))
+    }
+
+    /// Keeps the nickname chosen for the account (in memory: the store is not written by the login).
+    pub fn set_nickname(&self, name: &str, nickname: &str) {
+        self.live().nicknames.insert(name.to_owned(), nickname.to_owned());
+    }
+
+    /// The addresses the moderators authorized (`BA` commands).
+    pub fn authorized(&self) -> Vec<String> {
+        self.live().authorized.clone()
+    }
+
+    pub fn authorize(&self, address: &str) {
+        let mut live = self.live();
+        if !live.authorized.iter().any(|a| a == address) {
+            live.authorized.push(address.to_owned());
+        }
+    }
+
+    /// Takes one address out; false when it was not there.
+    pub fn unauthorize(&self, address: &str) -> bool {
+        let mut live = self.live();
+        let before = live.authorized.len();
+        live.authorized.retain(|a| a != address);
+        live.authorized.len() != before
+    }
+
+    /// Empties the list; returns how many were in it.
+    pub fn clear_authorized(&self) -> usize {
+        std::mem::take(&mut self.live().authorized).len()
     }
 }
 

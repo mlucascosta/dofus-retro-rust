@@ -11,14 +11,15 @@ Não há código do servidor real aqui.
 - Bilhete de troca para o servidor de jogo, guardado em memória para o S2 usar.
 - Recusas: conta inexistente ou senha errada (`f`), versão diferente (`v`), servidor fora da lista (`r`).
 
-## 2. O que não faz ainda (o S1 não está completo)
+## 2. O que não faz ainda (o S1 tem os 10 tratadores; lacunas)
 
-- Fila de espera de verdade: `Af` responde na hora.
-- Apelido novo (`AlEr`), pergunta secreta (`AQ`), banimento (`b`, `k`), conta já conectada (`d`).
+- Fila de espera de verdade: a referência também responde sempre `Af0|0|0|1|-1`; o login faz o mesmo (spec 40 §8b).
+- Conta já conectada (`AlEc`, `AlEd`): o login não conversa com o servidor de jogo para expulsar o jogador antigo.
+- O apelido escolhido e as perguntas secretas ficam só na memória do login (a gravação não tem coluna para eles); o banimento é lido do banco ao ligar.
 - Banco de contas: as contas ficam no banco embutido (spec 49, tabela `account`). Entram por `--import-text` (uma vez, a partir do texto antigo) ou por `Store::put_accounts`.
-- Personagens por servidor: a contagem em `AxK` é sempre 1.
+- Personagens por servidor: a contagem em `AxK` e em `AF` é sempre 1.
 - Estado dos servidores: sempre 1 (disponível) e sempre pode entrar.
-- Versão regional (`AV`) e expiração de bilhete.
+- Versão regional (`AV`), expiração de bilhete, bloqueio por endereço (VPN) e o comando `SERVERSTATE` do `BA`.
 
 ## 3. Conexão
 
@@ -70,3 +71,16 @@ padrão do Rust com semente de sistema: serve ao teste local, não é criptográ
   do `login-server` em porta livre e recebe o endereço e o bilhete; senha errada, versão errada e servidor fora da
   lista chegam como recusa.
 - Nada disso abre o servidor de jogo: o S2 é que vai usar o bilhete.
+
+## 8b. Apelido, banimento, amigos, administração e troca (volta T263)
+
+Os dez tratadores do login: versão, conta, senha, apelido, `AF`, `Af`, `AX`, `Ax`, `BA` e `Ai`/`Ap` (lidos, sem resposta).
+
+- **Apelido.** Conta sem apelido: `Af` responde `AlEr` e a próxima linha é o apelido. Igual ao nome da conta (sem distinguir caixa): `AlEr` de novo. Símbolo fora de letras, números e `.@-`, vazio ou já usado (como conta ou como apelido): `AlEs`. Bom: guarda em memória (`Accounts::set_nickname`) e segue com a resposta do `Af`.
+- **Resposta do `Af`.** `Af0|0|0|1|-1`, `Ad<apelido>`, `Ac0`, `AH...`, `AlK<moderador>` e `AQ<pergunta secreta>` (vazia quando a conta não tem).
+- **Banimento.** Conta banida: `AlEb` (para sempre) ou `AlEk<dias>|<horas>|<minutos>` (minutos contam um a mais, como a referência; as horas são as do dia, não o total) e a conexão fecha. Banimento que acabou deixa entrar. Vem da tabela `bans` ao ligar.
+- **`AF<conta>`.** `AF<servidor>,<quantidade>;...` para a conta que existe; `AF` vazio para nome inválido ou desconhecido.
+- **`BA<comando>`.** Só conta de moderador: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` e `EMPTYAUTHORIZED` mexem na lista de endereços e respondem em `BAT` (textos em `login-server/src/texts.rs`). A lista ainda não dispensa a senha.
+- **Troca de personagem.** `#S` no lugar da conta: a linha seguinte é a ficha que o jogo deu em `HS` (spec 41 §34); vale uma vez, entra sem senha e segue com `Af`. Ficha desconhecida: `AlEf` e fecha.
+- **Testes.** Unidade em `session.rs`: apelido pedido e guardado, apelido recusado (conta, símbolo, usado, vazio), `AF`, banimento eterno e com prazo, banimento vencido, pergunta e moderador, ficha de troca, `BA`, `Ai`/`Ap`.
+

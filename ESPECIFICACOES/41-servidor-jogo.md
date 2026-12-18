@@ -2238,3 +2238,46 @@ lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `U
 **Falta.** `OD` (largar no chão e pegar ao andar) e `Ef` (estábulo e cercado), a tabela de mapas que proíbem comerciante (arena e mapas sem vendedor, `Im113`), gravar os atalhos e a oficina pública entre reinícios, opções de ofício (`JO`) no livro, acessórios no ator do comerciante e no livro, aparência do obvijevan nos atores.
 
 **Testes.** Unidade: `merchants.rs` (limites por mapa, preços, taxa, comerciante por mapa e linhas gravadas, ator, oficina pública), `shortcuts.rs`, `obvijevans.rs` (tipos, tirar, alimentar, aparência), `session/merchant.rs` (abrir as janelas, pôr e tirar, taxa e recusas, pagar e fechar a conexão, comprar, recusas, último objeto, voltar a jogar), `session/object.rs` (atalhos, obvijevan, janela aberta), `session/artisan.rs`, `store` (tabela `merchant_stands`), `retro-protocol` (ida e volta dos pacotes) e `retro-game` (`tests/stand.rs`).
+
+## 34. Conta: fila, presentes, nome sorteado, reviver, mimibiote e trocar de personagem (volta T263)
+
+**Referência.** Os 16 pacotes `A`/`H` do jogo: `AA`, `AB`, `AD`, `AL`, `AS`, `AT`, `AV` já existiam; entram `Af`, `Ag`, `AG`, `Ai`, `Ak`, `AR`, `AP`, `AE` e `HS`.
+
+**Pacotes.**
+- `Af`: `Af1|1|1|1|<servidor>` (o jogo não tem fila; é sempre o primeiro lugar).
+- `Ag<idioma>`: `Ag1|<primeiro modelo>|<título>|<texto>|DOFUS|<presentes>`, cada presente `1~<modelo hex>~<quantidade hex>~~<efeitos do modelo>` separados por `;`; sem presentes não há resposta. O título e o texto são nossos (em português, em `session/account.rs`).
+- `AG<modelo>|<personagem>`: um objeto do presente vai para a mochila do personagem (que precisa ser da conta; `perfeito` rola o máximo), o que sobrou é reenviado em `Ag` e `AG` fecha. Modelo que não é presente, personagem de outra conta ou inexistente: sem resposta e nada muda.
+- `Ai` e `Ak`: lidos, sem resposta.
+- `AR<id>`: `BN` e a lista. Só revive personagem da conta morto por energia e fora do jogo, e só antes de escolher personagem: volta ao nível 1, sem experiência, kamas, pontos, feitiços subidos, honra nem lugar, com a energia cheia; a mochila fica. Qualquer outro caso responde só `BN`.
+- `AP`: `APK<nome>`, sorteado de três listas de sílabas nossas (`names.rs`) a partir do relógio; pula nomes que já existem.
+- `AEi1|<ficado>|<comido>` e `AEi0|<objeto>`: o mimibiote põe a aparência de um objeto em outro (`mimibiotes.rs`, efeito 969 `<número>;<modelo>` em hexadecimal). Regras: fora de luta, os dois na mochila e não vestidos, nenhum com aparência, mesmo tipo, tipo de chapéu, capa, mochila, escudo ou arma, nível do que fica não menor que o do comido, e o mimibiote (modelo 4) na mochila. O comido e o mimibiote saem (`Im022;1~<modelo>` para cada); `AEi0` devolve o comido (como era, se o servidor ainda o guarda; senão um novo do modelo) e um mimibiote novo (`Im021`).
+- `HS`: `HS<ficha>`, uma ficha de uso único no repositório de bilhetes compartilhado (`Grant` da conta e do servidor). O login a aceita no lugar da senha (spec 40 §8b).
+
+**Nosso.** `gifts.rs` (presentes por conta, `Presence::gifts`), `names.rs`, `mimibiotes.rs` (texto de efeitos e objetos comidos, `Presence::eaten`), `session/account.rs` (os tratadores). Protocolo: `ClientMessage::{FriendServers, Gifts, GiftAttribute, Identity, KeyIndex, Revive, RandomName, MimibioteAssociate, MimibioteDissociate, SwitchCharacter}` e `ServerMessage::{FriendServers, Gifts, GiftsDone, RandomName, SwitchToken}`. Cliente: `retro_game::account` (`ChooseNickName`, `Register`, `Gifts`, só estado e pacotes; textos em `retro_game::texts`).
+
+**Desvios.** Os presentes e os objetos comidos ficam só na memória (sem tabela na gravação). A referência revive qualquer personagem da conta no modo heroico; aqui só o morto por energia. Mimibiote em objeto vestido não manda a troca de aparência ao mapa (fica para o desenho). O sorteio de nome não usa a lista de sílabas da referência.
+
+**Falta.** Gravar presentes e objetos comidos; dar presentes por comando ou por missão; troca de aparência no mapa do objeto vestido; desenho dos moldes `Register`, `ChooseNickName` e `Gifts`; resposta secreta no apagar (nível 20).
+
+**Testes.** Unidade, um por pacote ou regra: `session/account.rs` (`Af`, `Ai`/`Ak`, `Ag` com e sem presentes, `AG` um por vez, `AG` recusado, presente perfeito, `AP`, `AR` e recusas, `HS`, mimibiote: associar, recusas, sem mimibiote, dissociar), `gifts.rs`, `names.rs`, `mimibiotes.rs`, `retro-protocol/tests/messages.rs` (ida e volta dos pacotes), `retro_game::account`.
+
+## 35. Ações do jogo restantes: prisma, casamento, marcas de luta e ações de célula (volta T265)
+
+**Referência.** Os pacotes `G` que faltavam: `GA512` (menu de prismas), `GA618`/`GA619` (resposta do casamento), `GA912` (ataque ao prisma), `Gd` (alvo de um desafio), `Gf` (marca de célula) e `GF` (virar fantasma).
+
+**Pacotes.**
+- `GA512`: neutro, em luta, morto, ocupado: nada. Com desonra 3 ou mais, `Im183`. Senão `Wp<mapa>|<mapa do prisma>;<custo>...`, um item por prisma do lado do personagem; o custo é o da viagem pelas coordenadas dos zaaps (zero no mapa onde está, nunca negativo).
+- `GA618<resposta>` e `GA619`: o personagem diz "sim" ou "não" no mapa (chat). O noivo é quem está na célula 282 (homem) e a noiva na 297 (mulher). Com os dois em "sim": o sacerdote declara o casamento e os dois ficam casados, respostas zeradas. Com um só "sim": se algum já é casado, o mapa recebe o aviso; senão o sacerdote pede a resposta e o outro recebe `GA;617;<ele>;<ele>,<outro>,-1`. Um "não" limpa as respostas e o mapa ouve `Im048;<noivo>~<noiva>`. Sem alguém numa das células, só a fala vale.
+- `GA912<prisma>`: vivo, livre, alinhado, o prisma no mapa onde está e de outro lado: passa. A luta não começa (não portada).
+- `Gdi<desafio>`: a resposta é `Gf<lutador>|<célula>` do alvo do desafio; nada fora de luta, para desafio que a luta não tem ou que não aponta ninguém.
+- `Gf<célula>`: a equipe de quem pediu (e ele mesmo) recebe `Gf<personagem>|<célula>`; quem não está na luta não marca.
+- `GF`: o `F` que já existia (virar fantasma) agora também é lido como `GF`, a forma do jogo.
+
+**Ações de célula.** `cell_actions.rs`: regras por (mapa, célula) com gatilho `step` (o passo terminou na célula, depois das portas deslizantes) ou `use:<perícia>` (alavanca: o objeto da célula usado com a perícia, antes das outras tratas de `GA500`) e efeitos em ordem: `tp:<mapa>:<célula>` (encerra a série), `kamas:<valor>` (`Im045`/`Im046`), `info:<código>`. Formato de texto `mapa|célula|gatilho|efeitos` com `CellActions::parse`; o servidor ainda não lê arquivo (o pacote não tem a tabela; a leitura entra com as tabelas do importador).
+
+**Nosso.** `session/prism.rs`, `session/wedding.rs`, `session/fight_marks.rs`, `session/cell_action.rs`, `marriages.rs`, `cell_actions.rs`, `Conquest::prisms_of`, `Fight::challenge_pointer`, textos em `retro_game::texts` (`wedding_*`). Protocolo: `ClientMessage::{PrismMenu, WeddingAnswer, PrismAttack, ChallengeTarget, FlagCell}`, `ServerMessage::PrismMenu`.
+
+**Desvios.** O prisma é nomeado pela subárea (o pacote não tem números de prisma) e o ataque só passa pelas checagens; sem espera de 10 minutos depois do início do servidor, sem `Im1154`/`Im1157` (sem estado novo de prisma nem vizinhança de subáreas). Casamento só na memória, sem o diálogo do sacerdote que o abre e sem travar o movimento dos noivos. O nome que fala pelo sacerdote e os textos são nossos.
+
+**Testes.** Unidade, um por pacote e regra: protocolo (`tests/messages.rs`: os cinco pedidos, `Wp`, `GF`), `session/prism.rs` (lista com custo, neutro e desonra, ataque passa e recusas), `session/wedding.rs` (sim, os dois sim, não, já casado, ninguém na célula), `session/fight_marks.rs` (alvo do desafio, fora de luta, marca da equipe), `session/cell_action.rs` (passo com kamas e aviso, teletransporte, célula sem regra, alavanca por perícia, ocupado), `cell_actions.rs`, `marriages.rs`, `conquest.rs`.
+

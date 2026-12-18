@@ -41,6 +41,11 @@ impl Conquest {
         self.subareas.get(&subarea).map(|h| h.prism_map).filter(|m| *m != 0)
     }
 
+    /// The maps of the prisms of a side, in the order of the subareas.
+    pub fn prisms_of(&self, side: u8) -> Vec<u32> {
+        self.subareas.values().filter(|h| h.side == side && h.prism_map != 0).map(|h| h.prism_map).collect()
+    }
+
     /// The share of the world a side holds: the game counts the subareas of the side, ten for each four, rounded to the
     /// nearest whole (the half goes to the even one). A neutral side, or one with no subarea, has zero.
     pub fn balance_world(&self, side: u8) -> i32 {
@@ -128,6 +133,18 @@ fn round_even(x: f64) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_prisms_of_a_side_are_listed_by_subarea() {
+        let mut c = Conquest::default();
+        c.hold(5, 1, 1, 500);
+        c.hold(2, 1, 1, 200);
+        c.hold(3, 1, 1, 0);
+        c.hold(4, 1, 2, 400);
+        assert_eq!(c.prisms_of(1), vec![200, 500]);
+        assert_eq!(c.prisms_of(2), vec![400]);
+        assert!(c.prisms_of(0).is_empty());
+    }
+
     use super::*;
 
     fn world() -> Conquest {

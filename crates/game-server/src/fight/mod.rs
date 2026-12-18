@@ -383,6 +383,10 @@ pub struct Fight {
     disconnections: BTreeMap<i64, i32>,
     /// Characters that left the fight dead, at zero in their count or by the sixth disconnection (spec 41 §11, §12).
     left: BTreeSet<i64>,
+    /// Cell of each fighter when the fight started (effect 784). Filled once, in `start_messages`.
+    start_cells: BTreeMap<i64, i32>,
+    /// Fighters whose life reached 0, in that order (effect 780). Setting life from a test does not record one.
+    dead: Vec<i64>,
     /// The collector this fight is against (spec 53 §5), None for a fight against monsters.
     pub collector: Option<CollectorFoe>,
     /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
@@ -807,6 +811,8 @@ impl Fight {
             away_since: None,
             disconnections: BTreeMap::new(),
             left: BTreeSet::new(),
+            start_cells: BTreeMap::new(),
+            dead: Vec::new(),
             collector: None,
             pvp: None,
             options: FightOptions::default(),
@@ -960,6 +966,16 @@ impl Fight {
     /// True while the fighter `id` has life.
     fn alive(&self, id: i64) -> bool {
         self.fighters.iter().any(|f| f.id == id && f.life > 0)
+    }
+
+    /// Records `id` in the death order when its life is already at 0. A second call does nothing.
+    pub(super) fn note_death(&mut self, id: i64) {
+        if self.dead.contains(&id) {
+            return;
+        }
+        if self.fighters.iter().any(|f| f.id == id && f.life <= 0) {
+            self.dead.push(id);
+        }
     }
 
     /// The team that won (0 the character's, 1 the monsters'), None while both teams have a fighter alive.
@@ -1152,7 +1168,7 @@ impl Fight {
         }
         let mut out = self.poison_from_ap(hero);
         out.extend(self.glyphs_at_turn_end(grid, hero));
-        out.extend(self.end_turn_buffs(hero));
+        out.extend(self.end_turn_buffs_on(hero, Some(grid)));
         out.extend(self.challenges_turn_end(hero));
         out.push(ServerMessage::TurnFinished(hero));
         self.next_turn(grid, table, &mut out);
@@ -1218,7 +1234,7 @@ impl Fight {
             }
             out.extend(self.poison_from_ap(id));
             out.extend(self.glyphs_at_turn_end(grid, id));
-            out.extend(self.end_turn_buffs(id));
+            out.extend(self.end_turn_buffs_on(id, Some(grid)));
             out.push(ServerMessage::TurnFinished(id));
         }
     }

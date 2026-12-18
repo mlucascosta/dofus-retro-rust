@@ -158,6 +158,7 @@ impl Fight {
         val = formulas::reduce_by_percent(val, stats.get(164));
         let (val, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, val.max(0));
         let taken = self.take_life(target, val);
+        out.extend(self.life_tree(caster, target, taken, n));
         if e.id == 671 {
             out.push(life_with_element(caster, target, &(-taken).to_string()));
         } else {

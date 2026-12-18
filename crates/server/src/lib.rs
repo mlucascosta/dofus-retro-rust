@@ -138,6 +138,8 @@ pub fn build_game(
         presence.markets = game_server::markets::Markets::load(tables.gather.as_deref())
             .map_err(|e| format!("markets: {e}"))?
             .with_rows(&loaded.market_rows);
+        presence.catalog =
+            game_server::catalogs::Catalog::load(tables.gather.as_deref()).map_err(|e| format!("catalogs: {e}"))?;
     }
     let gather = tables.gather.as_deref();
     game.gather = game_server::jobs::GatherTable::load(gather).map_err(|e| format!("gathering: {e}"))?;

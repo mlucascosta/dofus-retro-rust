@@ -359,6 +359,13 @@ impl Fight {
         vec![game(Some(n), FightAction::Displace { kind: 4, actor: caster, target: caster, cell: CellId(cell as u16) })]
     }
 
+    /// Moves fighter `id` onto `cell` with no walkable or occupancy check (effects 780 and 784).
+    pub(super) fn put_on(&mut self, id: i64, cell: i32) {
+        if let Some(f) = self.fighter_mut(id) {
+            f.cell = cell;
+        }
+    }
+
     /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
     /// is not walkable in the fight or that a living fighter holds (as the game does, and a cell in the zone of a trap ends it, spec 43 R16).
     pub(super) fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {

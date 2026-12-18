@@ -31,7 +31,7 @@ const BANNED_IN_NAMES: [&str; 5] = ["modo", "admin", "putain", "administrateur",
 
 /// Name rules, in our words: 3 to 20 characters, letters (without accent) and hyphens, at most six hyphens, no three
 /// equal letters in a row, and no banned word. Case does not matter.
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let length = lower.chars().count();
     if !(3..=20).contains(&length) || !lower.chars().all(|c| c.is_ascii_lowercase() || c == '-') {

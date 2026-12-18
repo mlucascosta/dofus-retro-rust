@@ -6,8 +6,8 @@
 
 use importer::scripts::Script;
 use importer::{
-    chests, data_dir, dungeons, experience, gathering, groups, houses, items, monsters, paddocks, pets, recipes,
-    spells, store, zaaps,
+    catalogs, chests, data_dir, dungeons, experience, gathering, groups, houses, items, monsters, paddocks, pets,
+    recipes, spells, store, zaaps,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -31,6 +31,7 @@ const TABLES: &[&str] = &[
     "paddocks",
     "houses",
     "chests",
+    "catalogs",
 ];
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -44,7 +45,17 @@ struct Options {
 fn needs_dump(table: &str) -> bool {
     matches!(
         table,
-        "spells" | "monsters" | "groups" | "recipes" | "items" | "zaaps" | "pets" | "paddocks" | "houses" | "chests"
+        "spells"
+            | "monsters"
+            | "groups"
+            | "recipes"
+            | "items"
+            | "zaaps"
+            | "pets"
+            | "paddocks"
+            | "houses"
+            | "chests"
+            | "catalogs"
     )
 }
 
@@ -295,6 +306,53 @@ fn chests_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+/// The twelve catalog files. A table that does not read is left unwritten; the others are still written.
+fn catalogs_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    let store = store::load(dumps, catalogs::TABLES)?;
+    let made = [
+        ("bandidos.txt", catalogs::bandits(&store)),
+        ("desafios.txt", catalogs::challenges(&store)),
+        ("acoes-fim-luta.txt", catalogs::end_fights(&store)),
+        ("monstros-extras.txt", catalogs::extras(&store)),
+        ("morfos.txt", catalogs::morphs(&store)),
+        ("grupos-heroicos.txt", catalogs::heroic(&store)),
+        ("grupos-heroicos-fixos.txt", catalogs::heroic_fixed(&store)),
+        ("acoes-objeto.txt", catalogs::object_actions(&store)),
+        ("esquemas-luta.txt", catalogs::schemas(&store)),
+        ("tutorial.txt", catalogs::tutorials(&store)),
+        ("mercados.txt", catalogs::markets(&store)),
+        ("anuncios-mercado.txt", catalogs::market_items(&store)),
+    ];
+    let mut written = Vec::new();
+    let mut errors = 0;
+    for (name, result) in made {
+        match result {
+            Ok(file) => {
+                for warning in &file.warnings {
+                    println!("catalogs: {warning}");
+                }
+                println!("catalogs: {name} {} lines", file.lines);
+                written.push((name, file.text));
+            }
+            Err(list) => {
+                for error in &list {
+                    eprintln!("catalogs: {error}");
+                }
+                errors += 1;
+            }
+        }
+    }
+    if let Some(out) = out {
+        let files: Vec<(&str, &str)> = written.iter().map(|(name, text)| (*name, text.as_str())).collect();
+        write_files(out, &files)?;
+    }
+    if errors == 0 {
+        Ok(())
+    } else {
+        Err(format!("catalogs: {errors} table(s) refused, the others were still written"))
+    }
+}
+
 fn paddocks_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     let store = store::load(dumps, &[paddocks::PADDOCK_TABLE])?;
     let files = paddocks::convert(&store).map_err(|errors| {
@@ -510,6 +568,9 @@ fn run(options: &Options) -> Result<(), String> {
     if wants("chests") {
         report(chests_step(&options.dumps, out));
     }
+    if wants("catalogs") {
+        report(catalogs_step(&options.dumps, out));
+    }
     if wants("pets") {
         report(pets_step(&options.dumps, out));
     }
@@ -575,7 +636,10 @@ mod tests {
     #[test]
     fn without_a_list_every_table_whose_input_is_given_is_chosen() {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
-        assert_eq!(dumps.only, ["spells", "monsters", "recipes", "items", "pets", "paddocks", "houses", "chests"]);
+        assert_eq!(
+            dumps.only,
+            ["spells", "monsters", "recipes", "items", "pets", "paddocks", "houses", "chests", "catalogs"]
+        );
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering", "dungeons"]);
         let both = parse_args(&args(&["--dump", "game.sql", "--scripts", "scripts"])).expect("parses");
@@ -594,7 +658,8 @@ mod tests {
                 "pets",
                 "paddocks",
                 "houses",
-                "chests"
+                "chests",
+                "catalogs",
             ]
         );
     }

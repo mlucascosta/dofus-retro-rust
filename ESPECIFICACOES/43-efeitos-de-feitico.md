@@ -1377,7 +1377,7 @@ pacotes de armadilha de um monstro não saem.
 1. Lançamento da IA: `fight/ai.rs` precisa chamar `remember_zone_levels(table, nivel)` antes de `apply_spell`, senão um
    monstro que lança 400 a 402 não coloca nada.
 2. Efeitos 4 (teletransporte), 783 e 1002 mandam olhar armadilhas; dos efeitos de movimento, nossos 4/5/6/8/51 estão
-   ligados. O 1002 está na R17. O 783 não existe no servidor.
+   ligados. O 1002 está na R17. O 783 empurra e olha as armadilhas (lote C).
 3. A caminhada do monstro não para cedo por armadilha (o jogo corta o caminho do personagem; o do monstro não foi lido).
 4. O disparo em quem é carregado e o glifo 1072/1073 (par e ímpar) não foram portados.
 5. A revelação de armadilha ao time do lançador do efeito 202 (R13): o jogo guarda o time que a revelou e manda a ele os
@@ -1595,10 +1595,21 @@ Pendências: colisão do 9 (28 a 33 e célula 0); o 9 e a resistência do 107 no
 - 186: buff no alvo com o sorteio ajustado por 781 e 782. A fórmula já tira esse valor do fator de dano de quem recebe. Cada alvo ajusta o seu sorteio.
 - 220: com turnos abaixo de 1 não faz nada. Com turnos, o buff guarda o primeiro valor (não lê o equipamento). No dano direto e no roubo, depois do 107 e depois da fórmula, esse valor sai do dano já calculado, teto no dano, e o lançador perde essa vida (GA 107 com origem -1 e GA 100). Não vale no dano percentual de vida. A vida perdida pelo lançador também leva o décimo, como qualquer perda.
 - 320: o primeiro valor vira buff 116 em cada alvo e um buff 117 no lançador com a soma (uma vez por linha, não por alvo).
-- 232, 233 e 423 não são linhas de feitiço. São reações de um lutador cuja ficha é esse número, depois de 91 a 100, 101 (sem turnos e com perda), 127 (com perda), 168 e 169. As fichas 1045 e 1071 ficam de fora.
+- 232, 233 e 423 não são linhas de feitiço. São reações de um lutador cuja ficha é esse número, depois de 91 a 100, 101 (sem turnos e com perda), 127 (com perda), 168 e 169. A ficha 1045 fica de fora. A 1071 está no lote C.
   - 232: se já tem buff 112, ganha outro 112 de 5 por -1 turno (só GA).
   - 233: 168 ou 101 dão 1 PM no próprio lutador (buff 128, 2 turnos, lançador é quem lançou o feitiço) já neste turno; 169 ou 127 dão 1 PA; 100 ou 97 tiram vida do lançador (até 200, teto na vida que falta; 0 se estiver cheio) e o pacote é GA 108 no lutador da ficha. O pacote é de cura; a conta tira vida, sem erosão.
   - 423: o elemento do golpe põe um estado e tira os outros três: 99 ou 94 põem 37, 98 ou 93 põem 35, 97 ou 92 põem 38, 96 ou 91 põem 36. GA 950 só nos que estavam ligados e no novo. Os estados são escritos direto.
 - Um personagem no time 1 (sem ficha de monstro, sem invocador, não é cópia) conta como personagem: erosão, teto de resistência e buff de 0 turnos que não vira permanente. Um monstro no time 1 segue monstro. Uma invocação e uma cópia continuam a não ser personagem.
 
-Lote C por fazer: 666, 776, 780, 783, 784, 786, 787, 1002, 1071.
+Lote C (17/12):
+
+- 666: braço vazio. Não muda vida nem guarda buff.
+- 776: um sorteio para todos os alvos, guardado como buff. Não é gasto no golpe.
+- 780: o último morto do mesmo time (um personagem ganha de um monstro) volta na célula do lançamento. A vida é o máximo menos a percentagem que falta até 100 no primeiro campo. O invocador passa a ser o lançador. Entra na ordem logo a seguir ao lançador. Sem pacote de ficha. A linha de monstro mostra a vida máxima.
+- 783: empurra o lutador vivo da próxima diagonal (`GA;5`, autor é o lançador). Salta o estado 6 e as invocações paradas 282, 556, 2750 e 7000. Célula ocupada (corpo morto conta) ou não andável pára na anterior. Armadilha pára na célula da armadilha. O movimento assenta logo a seguir.
+- 784: volta às células do início da luta, em várias passagens, `GA;4`. Um corpo morto ocupa a célula. As células são as do começo da luta.
+- 786: só `GIE`. No dano 96 a 100, no roubo e no dano percentual 85 a 89 e 671, quem bate recupera a vida tirada (teto na que falta), com `GA;100` antes do pacote de dano.
+- 787: só `GIE`. No fim do turno, se o nível de dentro estava na tabela no lançamento, o efeito 89 desse nível acerta as quatro diagonais de luta (o dono do buff é o lançador) e o nível inteiro é lançado por quem joga agora, na célula do dono.
+- 1002: o despacho continua na R17 (`place_ia20`). Célula não andável não faz nada. O feitiço de dentro fica vazio.
+- 1071: a reação do elemento só com o buff 214 (não vale 100 nem 95): quatro buffs de 50 por 4 turnos (5 guardados, feitiço 1039, não se tiram) e um `GA;1039`. O 101 sem turnos vira buff 111 do primeiro campo por 1 turno. Com turnos, buff 111 do sorteio e o PA não é dado na hora.
+- A ficha 1045 fica de fora.

@@ -222,6 +222,9 @@ impl Session {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
             world.gathering.doors.stepped(world.presence, world.maps, map, end, world.clock_ms);
+            if let Some(reply) = self.cell_step(id, map, end, world) {
+                return reply;
+            }
             let mut reply = self.meet_group(id, map, end, world);
             reply.messages.extend(self.read_sign(map, end, world));
             return reply;

@@ -11,6 +11,7 @@
 pub mod config;
 pub mod net;
 pub mod session;
+pub mod texts;
 
 pub use server_common::{random, tickets};
 

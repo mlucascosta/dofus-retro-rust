@@ -1278,3 +1278,27 @@ O gerador é `ferramentas/servidor/gerar_missoes.py` (sala suja). Diferenças j�
 - `missao:<missão>:<documento>`: o link do documento pode começar a missão (11 missões do quadro do 606).
 
 O servidor lê com `Documents::parse` (`crates/game-server/src/documents.rs`); linha malformada ou casa repetida recusa o arquivo. Sem o arquivo não há placa.
+
+## 30. As doze tabelas que faltavam (volta T264)
+
+O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs`) lê doze tabelas do dump e grava um arquivo por tabela. Uma tabela ausente ou sem a coluna esperada não é gravada; as outras seguem. Uma linha que não lê fica de fora, com aviso. Colunas de nome não são gravadas. O servidor (`catalogs::Catalog::load`, pasta `--gather`) lê cada arquivo: arquivo ausente vale vazio, linha ruim recusa o arquivo. Id repetido recusa o arquivo onde o id é único (desafios, morfos, esquemas, tutorial, anúncios). Nada disto muda a luta, o mapa ou o objeto: os arquivos só ficam carregados.
+
+`mercados.txt` continua o arquivo de seis campos que `Markets` já lia (`mapa:categorias:taxa:nível:anúncios:horas`). O importador grava o mesmo formato e fica com a primeira linha de um mapa. Os anúncios vivos continuam no registro; `anuncios-mercado.txt` é só a semente.
+
+| Arquivo | Campos |
+|---|---|
+| `bandidos.txt` | mobs:mapas:tempo (listas com vírgula; tempo em milissegundos) |
+| `desafios.txt` | id:xp:drop:por monstro:condições (a luta segue com a tabela fixa de 46 linhas) |
+| `acoes-fim-luta.txt` | mapa:tipo:ação:args:cond (args e cond sem `:`; o mesmo mapa pode repetir) |
+| `monstros-extras.txt` | monstro:superáreas:subáreas:chance (área vazia vale; chance `-1` fica) |
+| `morfos.txt` | id:gfx:feitiços:args (`0` não tem lista; senão texto `@` e números; gfx pode ser `-1`) |
+| `grupos-heroicos.txt` | id:mapa:casa:grupo:objetos:estrelas (grupo é `monstro,nível,nível` separado por `;`) |
+| `grupos-heroicos-fixos.txt` | mapa:casa:grupo:objetos (a origem não tem estrelas) |
+| `acoes-objeto.txt` | modelo:tipo:args (várias linhas do mesmo modelo; args pode ter `:`) |
+| `esquemas-luta.txt` | id:casas (times com `|`; cada casa são dois símbolos do caminho) |
+| `tutorial.txt` | id:início:prêmio1:prêmio2:prêmio3:prêmio4:fim |
+| `anuncios-mercado.txt` | id:mapa:dono:preço:quantidade:item:data (a data é o último campo e pode ter `:`) |
+
+Amostra sintética de `monstros-extras.txt`: `253::4,5:-1`.
+
+Ainda de fora: nível exigido do feitiço (P-S1, §6.9), drops de perícia (P-S4), gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump fica para a fase de jogar.

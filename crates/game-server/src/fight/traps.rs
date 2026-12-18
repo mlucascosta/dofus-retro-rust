@@ -97,7 +97,9 @@ impl Fight {
     /// Keeps the levels of the spells that the effects 400 to 402 of `level` put in the fight (they come from the
     /// spell table, which the fight does not hold). Called by the cast before its effects apply.
     pub(super) fn remember_zone_levels(&mut self, table: &SpellTable, level: &SpellLevel) {
-        for e in level.effects.iter().filter(|e| (400..=402).contains(&e.id) || e.id == 1000 || e.id == 1001) {
+        for e in
+            level.effects.iter().filter(|e| (400..=402).contains(&e.id) || e.id == 1000 || e.id == 1001 || e.id == 787)
+        {
             let key = (e.min as u32, e.max as u8);
             if let Some(l) = table.level(key.0, key.1) {
                 self.zone_levels.insert(key, l.clone());

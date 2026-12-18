@@ -24,6 +24,14 @@ pub struct ServerStatus {
     pub can_enter: bool,
 }
 
+/// One gift of the account: the model, how many, and the effect text of the model (`Ag`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GiftEntry {
+    pub model: u32,
+    pub quantity: u32,
+    pub effects: String,
+}
+
 /// A character in the account list (`ALK`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterSummary {
@@ -112,6 +120,22 @@ pub enum ServerMessage {
     TicketAccepted(String),
     /// `ATE`: ticket refused.
     TicketRefused,
+    /// `AF<server>,<count>;...`: the servers where a friend's account has characters.
+    FriendServers(Vec<(ServerId, u32)>),
+    /// `Ag1|<first model>|<title>|<text>|DOFUS|<gifts>`: the gifts waiting for the account; each gift is
+    /// `1~<model hex>~<quantity hex>~~<effects>`, joined by `;`.
+    Gifts {
+        first: u32,
+        title: String,
+        text: String,
+        gifts: Vec<GiftEntry>,
+    },
+    /// `AG`: the gift list was answered (sent after a gift was taken).
+    GiftsDone,
+    /// `APK<name>`: a name for a new character.
+    RandomName(String),
+    /// `HS<token>`: the token to change character.
+    SwitchToken(String),
     /// `AV<number>`: regional version.
     RegionalVersion(String),
     /// `ALK<subscription>|<count>|<character>|...`.
@@ -667,6 +691,9 @@ pub enum ServerMessage {
     ConquestWorld(String),
     /// `CIJ<text>`: the state of the prism of the subarea (`-3` none, `-1` standing, `-2` in a fight).
     PrismState(String),
+    /// `Wp<map>|<map>;<cost>|...`: the menu of the prisms of the side of the character (`*` instead of the cost for a
+    /// prism in a fight).
+    PrismMenu(String),
     /// `al|<subarea>;<side>|...`: the side that holds each conquerable subarea.
     SubareaSides(Vec<(u32, i32)>),
     /// `am<subarea>|<side>|<n>`: one subarea changed side.
@@ -1103,6 +1130,36 @@ impl ServerMessage {
             M::TicketAccepted(r.to_owned())
         } else if t == "ATE" {
             M::TicketRefused
+        } else if let Some(r) = t.strip_prefix("AF") {
+            let mut list = Vec::new();
+            for part in r.split(';').filter(|p| !p.is_empty()) {
+                let (id, count) =
+                    part.split_once(',').ok_or_else(|| ProtocolError::malformed(t, "AF entry without count"))?;
+                list.push((ServerId(num(t, id, "server")?), num(t, count, "count")?));
+            }
+            M::FriendServers(list)
+        } else if let Some(r) = t.strip_prefix("Ag1|") {
+            let mut f = r.splitn(5, '|');
+            let first = num(t, f.next().unwrap_or(""), "first")?;
+            let title = f.next().unwrap_or("").to_owned();
+            let text = f.next().unwrap_or("").to_owned();
+            f.next();
+            let mut gifts = Vec::new();
+            for g in f.next().unwrap_or("").split(';').filter(|g| !g.is_empty()) {
+                let c: Vec<&str> = g.splitn(5, '~').collect();
+                if c.len() != 5 {
+                    return Err(ProtocolError::malformed(t, "gift needs 5 fields"));
+                }
+                let hex = |x: &str| u32::from_str_radix(x, 16).map_err(|_| ProtocolError::malformed(t, "gift number"));
+                gifts.push(GiftEntry { model: hex(c[1])?, quantity: hex(c[2])?, effects: c[4].to_owned() });
+            }
+            M::Gifts { first, title, text, gifts }
+        } else if t == "AG" {
+            M::GiftsDone
+        } else if let Some(r) = t.strip_prefix("APK") {
+            M::RandomName(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("HS") {
+            M::SwitchToken(r.to_owned())
         } else if let Some(r) = t.strip_prefix("AV") {
             M::RegionalVersion(r.to_owned())
         } else if let Some(r) = t.strip_prefix("ALK") {
@@ -1338,6 +1395,8 @@ impl ServerMessage {
             M::ConquestBonus { world, rank }
         } else if let Some(r) = t.strip_prefix("CW") {
             M::ConquestWorld(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Wp") {
+            M::PrismMenu(r.to_owned())
         } else if let Some(r) = t.strip_prefix("CIJ") {
             M::PrismState(r.to_owned())
         } else if let Some(r) = t.strip_prefix("al|") {
@@ -1449,6 +1508,21 @@ impl ServerMessage {
             M::GameHello => "HG".to_owned(),
             M::TicketAccepted(r) => format!("ATK{r}"),
             M::TicketRefused => "ATE".to_owned(),
+            M::FriendServers(list) => {
+                let mut s = String::from("AF");
+                for (id, count) in list {
+                    s.push_str(&format!("{id},{count};"));
+                }
+                s
+            }
+            M::Gifts { first, title, text, gifts } => {
+                let list: Vec<String> =
+                    gifts.iter().map(|g| format!("1~{:x}~{:x}~~{}", g.model, g.quantity, g.effects)).collect();
+                format!("Ag1|{first}|{title}|{text}|DOFUS|{}", list.join(";"))
+            }
+            M::GiftsDone => "AG".to_owned(),
+            M::RandomName(n) => format!("APK{n}"),
+            M::SwitchToken(t) => format!("HS{t}"),
             M::RegionalVersion(v) => format!("AV{v}"),
             M::CharacterList { subscription_ms, characters } => {
                 let mut s = format!("ALK{subscription_ms}|{}", characters.len());
@@ -1600,6 +1674,7 @@ impl ServerMessage {
             }
             M::ConquestWorld(text) => format!("CW{text}"),
             M::PrismState(text) => format!("CIJ{text}"),
+            M::PrismMenu(text) => format!("Wp{text}"),
             M::SubareaSides(v) => {
                 format!("al|{}", v.iter().map(|(a, s)| format!("{a};{s}")).collect::<Vec<_>>().join("|"))
             }

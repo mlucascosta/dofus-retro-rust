@@ -56,6 +56,32 @@ pub enum ClientMessage {
         id: CharacterId,
         answer: String,
     },
+    /// `AF<account>`: asks in which servers a friend's account has characters (login).
+    FriendServers(String),
+    /// `Ag<language>`: asks for the gifts of the account.
+    Gifts(String),
+    /// `AG<model>|<character>`: takes one gift of the account for the character.
+    GiftAttribute {
+        model: u32,
+        character: CharacterId,
+    },
+    /// `Ai<...>`: the identity of the client; the game does not answer it.
+    Identity(String),
+    /// `Ak<index>`: the key index of the client; the game does not answer it.
+    KeyIndex(String),
+    /// `AR<id>`: brings a dead character back.
+    Revive(CharacterId),
+    /// `AP`: asks for a name for a new character.
+    RandomName,
+    /// `AEi1|<kept>|<eaten>`: puts the look of an object on another with a mimibiote.
+    MimibioteAssociate {
+        keep: u32,
+        eat: u32,
+    },
+    /// `AEi0|<object>`: takes the look off the object.
+    MimibioteDissociate(u32),
+    /// `HS`: asks for a token to change character without typing the password again.
+    SwitchCharacter,
     /// The nickname the login asked for (`AlEr`), sent as the whole line. Read back as [`ClientMessage::Unknown`].
     ChooseNickname(String),
     /// `GC<kind>`: creates the game (1 = normal game).
@@ -106,6 +132,16 @@ pub enum ClientMessage {
     },
     /// `GA303<cell>`: strikes a cell with the weapon (the bare fist without one).
     UseWeapon(CellId),
+    /// `GA512`: opens the menu of the prisms of the side of the character.
+    PrismMenu,
+    /// `GA618<answer>` / `GA619`: the answer of one of the two at the wedding (1 yes, 0 no).
+    WeddingAnswer(bool),
+    /// `GA912<prism>`: attacks the prism on the map.
+    PrismAttack(u32),
+    /// `Gdi<challenge>`: asks the game to point out the target of a challenge of the fight.
+    ChallengeTarget(u32),
+    /// `Gf<cell>`: shows a cell to the team in the fight.
+    FlagCell(CellId),
     /// `GA903;<id>`: asks to join the fight of the character with this id (placement phase only).
     JoinFight(i64),
     /// `GA909<actor>`: attacks the collector with this actor number on the map.
@@ -697,6 +733,30 @@ impl ClientMessage {
             M::RequestRegionalVersion
         } else if t == "AL" {
             M::RequestCharacters
+        } else if let Some(r) = t.strip_prefix("AF") {
+            M::FriendServers(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Ag") {
+            M::Gifts(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("AG") {
+            let (model, character) =
+                r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "AG without character"))?;
+            M::GiftAttribute { model: num(t, model, "model")?, character: CharacterId(num(t, character, "character")?) }
+        } else if let Some(r) = t.strip_prefix("Ai") {
+            M::Identity(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("Ak") {
+            M::KeyIndex(r.to_owned())
+        } else if let Some(r) = t.strip_prefix("AR") {
+            M::Revive(CharacterId(num(t, r, "character")?))
+        } else if t == "AP" {
+            M::RandomName
+        } else if let Some(r) = t.strip_prefix("AEi1|") {
+            let (keep, eat) =
+                r.split_once('|').ok_or_else(|| ProtocolError::malformed(t, "AEi1 without second object"))?;
+            M::MimibioteAssociate { keep: num(t, keep, "object")?, eat: num(t, eat, "object")? }
+        } else if let Some(r) = t.strip_prefix("AEi0|") {
+            M::MimibioteDissociate(num(t, r, "object")?)
+        } else if t == "HS" {
+            M::SwitchCharacter
         } else if let Some(r) = t.strip_prefix("AA") {
             let c: Vec<&str> = r.split('|').collect();
             if c.len() != 6 {
@@ -746,7 +806,7 @@ impl ClientMessage {
             m
         } else if t == "Gt" {
             M::PassTurn
-        } else if t == "F" {
+        } else if t == "F" || t == "GF" {
             M::Release
         } else if let Some(r) = t.strip_prefix("GA034") {
             M::DocumentQuest(num(t, r, "quest")?)
@@ -762,6 +822,18 @@ impl ClientMessage {
             M::UseWeapon(num(t, r, "cell")?)
         } else if let Some(r) = t.strip_prefix("GA903;") {
             M::JoinFight(num(t, r, "fighter")?)
+        } else if t == "GA512" {
+            M::PrismMenu
+        } else if let Some(r) = t.strip_prefix("GA618") {
+            M::WeddingAnswer(r.trim() != "0")
+        } else if t.starts_with("GA619") {
+            M::WeddingAnswer(false)
+        } else if let Some(r) = t.strip_prefix("GA912") {
+            M::PrismAttack(num(t, r, "prism")?)
+        } else if let Some(r) = t.strip_prefix("Gdi") {
+            M::ChallengeTarget(num(t, r, "challenge")?)
+        } else if let Some(r) = t.strip_prefix("Gf") {
+            M::FlagCell(num(t, r, "cell")?)
         } else if let Some(r) = t.strip_prefix("GA909") {
             M::AttackCollector(num(t, r, "collector")?)
         } else if let Some(r) = t.strip_prefix("GA900") {
@@ -806,6 +878,16 @@ impl ClientMessage {
             M::SelectServer(s) => format!("AX{s}"),
             M::SendTicket(b) => format!("AT{}", b.0),
             M::RequestRegionalVersion => "AV".to_owned(),
+            M::FriendServers(a) => format!("AF{a}"),
+            M::Gifts(l) => format!("Ag{l}"),
+            M::GiftAttribute { model, character } => format!("AG{model}|{character}"),
+            M::Identity(r) => format!("Ai{r}"),
+            M::KeyIndex(r) => format!("Ak{r}"),
+            M::Revive(c) => format!("AR{c}"),
+            M::RandomName => "AP".to_owned(),
+            M::MimibioteAssociate { keep, eat } => format!("AEi1|{keep}|{eat}"),
+            M::MimibioteDissociate(o) => format!("AEi0|{o}"),
+            M::SwitchCharacter => "HS".to_owned(),
             M::RequestCharacters => "AL".to_owned(),
             M::CreateCharacter { name, breed, gender, colors } => format!(
                 "AA{name}|{breed}|{}|{}|{}|{}",
@@ -825,6 +907,12 @@ impl ClientMessage {
             M::DocumentQuest(quest) => format!("GA034{quest}"),
             M::DocumentClose => "dV".to_owned(),
             M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
+            M::PrismMenu => "GA512".to_owned(),
+            M::WeddingAnswer(true) => "GA6181".to_owned(),
+            M::WeddingAnswer(false) => "GA619".to_owned(),
+            M::PrismAttack(prism) => format!("GA912{prism}"),
+            M::ChallengeTarget(challenge) => format!("Gdi{challenge}"),
+            M::FlagCell(cell) => format!("Gf{cell}"),
             M::Speak { channel, text } => format!("BM{channel}|{text}|"),
             M::Whisper { name, text } => format!("BM{name}|{text}|"),
             M::Place(c) => format!("Gp{c}"),

@@ -10,9 +10,11 @@
 //! character leaves the old one, and enters the new one with the content request (`GI`) (spec 41 §4e). Other messages
 //! are read and ignored.
 
+mod account;
 mod alignment;
 mod artisan;
 mod bank;
+mod cell_action;
 mod chat;
 mod chest;
 mod collector;
@@ -23,6 +25,7 @@ mod console_lot2;
 mod dialog;
 mod document;
 mod dungeon;
+mod fight_marks;
 mod fight_options;
 mod forge;
 mod friends;
@@ -37,6 +40,7 @@ mod movement;
 mod object;
 mod party;
 mod pet;
+mod prism;
 mod pvp;
 mod quests;
 mod shop;
@@ -44,6 +48,7 @@ mod stable;
 #[cfg(test)]
 mod test_support;
 mod trade;
+mod wedding;
 mod zaap;
 
 pub use self::combat::{away_ticks, connected_ticks, respawn_groups};
@@ -386,6 +391,15 @@ impl Session {
             ClientMessage::RequestRegionalVersion => {
                 Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
             }
+            ClientMessage::RequestQueue => self.queue_position(),
+            ClientMessage::Gifts(_) => self.gifts(&account, world),
+            ClientMessage::GiftAttribute { model, character } => self.gift_attribute(&account, model, character, world),
+            ClientMessage::Identity(_) | ClientMessage::KeyIndex(_) => Reply::default(),
+            ClientMessage::Revive(id) => self.revive(&account, id, world),
+            ClientMessage::RandomName => self.random_name(world),
+            ClientMessage::MimibioteAssociate { keep, eat } => self.mimibiote_associate(keep, eat, world),
+            ClientMessage::MimibioteDissociate(id) => self.mimibiote_dissociate(id, world),
+            ClientMessage::SwitchCharacter => self.switch_token(&account, tickets),
             ClientMessage::RequestCharacters => {
                 Reply { messages: vec![self.list(world.characters, &account)], close: false }
             }
@@ -568,13 +582,21 @@ impl Session {
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
-            ClientMessage::UseSkill { cell, skill } => match self.use_zaap(cell, skill, world) {
+            ClientMessage::UseSkill { cell, skill } => match self.use_cell_action(cell, skill, world) {
                 Some(reply) => reply,
-                None => match self.use_house_object(cell, skill, world) {
+                None => match self.use_zaap(cell, skill, world) {
                     Some(reply) => reply,
-                    None => self.use_skill(cell, skill, world),
+                    None => match self.use_house_object(cell, skill, world) {
+                        Some(reply) => reply,
+                        None => self.use_skill(cell, skill, world),
+                    },
                 },
             },
+            ClientMessage::PrismMenu => self.prism_menu(world),
+            ClientMessage::PrismAttack(subarea) => self.prism_attack(subarea, world),
+            ClientMessage::WeddingAnswer(yes) => self.wedding_answer(yes, world),
+            ClientMessage::ChallengeTarget(challenge) => self.challenge_target(challenge, world),
+            ClientMessage::FlagCell(cell) => self.flag_cell(cell, world),
             ClientMessage::DocumentClose => self.document_close(),
             ClientMessage::DocumentQuest(quest) => self.document_quest(quest, world),
             ClientMessage::HouseBuy => self.house_buy(world),

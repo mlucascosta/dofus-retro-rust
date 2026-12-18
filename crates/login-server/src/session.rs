@@ -6,10 +6,22 @@
 
 use crate::config::Config;
 use crate::random::Random;
+use crate::texts;
 use crate::tickets::{Grant, TicketStore};
 use retro_protocol::cipher;
 use retro_protocol::server::ServerStatus;
 use retro_protocol::{ClientMessage, ClientPhase, ServerMessage};
+
+/// Whether `text` is a name the login accepts: letters, digits and `.`, `@`, `-`, not empty.
+fn valid_name(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '@' | '-'))
+}
+
+/// The servers the login lists for an account, with the characters it has in each. The count per server is not kept
+/// yet: every server shows one.
+fn server_counts(config: &Config) -> Vec<(retro_protocol::ids::ServerId, u32)> {
+    config.servers.iter().map(|s| (s.id, 1)).collect()
+}
 
 /// What to send after one line, and whether to close the connection after sending it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -27,12 +39,38 @@ pub struct Session {
     logged_in: Option<String>,
     /// Reason of the refusal, the first one found (`f`, `v`...). Sent when the queue is requested.
     refusal: Option<char>,
+    /// The client sent `#S`: its next line is the token to change character, not the account.
+    switching: bool,
+    /// The login asked for a nickname (`AlEr`): the next line is the nickname.
+    asking_nickname: bool,
+    /// The second of the clock the bans are judged by; None reads the system clock.
+    now: Option<u64>,
 }
 
 impl Session {
     /// `key` is the cipher key sent in the greeting; the client encrypts the password with it.
     pub fn new(key: String) -> Self {
-        Session { key, phase: ClientPhase::AwaitingVersion, account: String::new(), logged_in: None, refusal: None }
+        Session {
+            key,
+            phase: ClientPhase::AwaitingVersion,
+            account: String::new(),
+            logged_in: None,
+            refusal: None,
+            switching: false,
+            asking_nickname: false,
+            now: None,
+        }
+    }
+
+    /// A session whose bans are judged at second `now` (tests).
+    pub fn at(key: String, now: u64) -> Self {
+        Session { now: Some(now), ..Session::new(key) }
+    }
+
+    fn now(&self) -> u64 {
+        self.now.unwrap_or_else(|| {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+        })
     }
 
     /// First message of the connection.
@@ -42,6 +80,16 @@ impl Session {
 
     /// Handles one line. Lines that do not parse or are not expected in this state get no answer.
     pub fn handle(&mut self, line: &str, config: &Config, tickets: &mut TicketStore, rng: &mut Random) -> Reply {
+        if self.phase == ClientPhase::AwaitingAccount && self.account.is_empty() && line == "#S" {
+            self.switching = true;
+            return Reply::default();
+        }
+        if self.switching && self.logged_in.is_none() {
+            return self.switch(line, config, tickets);
+        }
+        if self.asking_nickname {
+            return self.choose_nickname(line, config);
+        }
         let Ok(message) = self.parse(line) else {
             return Reply::default();
         };
@@ -71,13 +119,16 @@ impl Session {
                 Some(_) => Reply {
                     messages: vec![ServerMessage::AccountServers {
                         subscription_ms: 0,
-                        // Characters per server are not stored yet (S2): every server shows one.
-                        servers: config.servers.iter().map(|s| (s.id, 1)).collect(),
+                        servers: server_counts(config),
                     }],
                     close: false,
                 },
                 None => Reply::default(),
             },
+            ClientMessage::FriendServers(name) => self.friend_servers(&name, config),
+            ClientMessage::AdminCommand(text) => self.administer(&text, config),
+            // `Ai` and `Ap` are read and left without an answer
+            ClientMessage::Identity(_) => Reply::default(),
             ClientMessage::SelectServer(id) => self.select(id, config, tickets, rng),
             _ => Reply::default(),
         }
@@ -114,12 +165,39 @@ impl Session {
             (None, None) => Some('f'),
             (None, Some(_)) => None,
         };
+        let refused = |reason: char, detail: String| Reply {
+            messages: vec![ServerMessage::AccountRefused { reason, detail }],
+            close: true,
+        };
         if let Some(reason) = reason {
-            return Reply {
-                messages: vec![ServerMessage::AccountRefused { reason, detail: String::new() }],
-                close: true,
+            return refused(reason, String::new());
+        }
+        let Some(account) = self.logged_in.as_deref().and_then(|name| config.accounts.get(name)) else {
+            return refused('f', String::new());
+        };
+        // a ban that still holds refuses the account: forever (`b`) or with the time left (`k`)
+        if let Some(ban) = account.ban.filter(|ban| ban.holds(self.now())) {
+            return match ban.until {
+                None => refused('b', String::new()),
+                Some(end) => {
+                    let left = end.saturating_sub(self.now());
+                    refused('k', format!("{}|{}|{}", left / 86_400, left / 3_600 % 24, left / 60 % 60 + 1))
+                }
             };
         }
+        if config.accounts.nickname_of(&account.name).is_empty() {
+            self.asking_nickname = true;
+            return Reply {
+                messages: vec![ServerMessage::AccountRefused { reason: 'r', detail: String::new() }],
+                close: false,
+            };
+        }
+        self.information(config)
+    }
+
+    /// What the client gets once the account is accepted: the queue, the nickname, the community, the servers, the
+    /// right to play as a moderator and the secret question.
+    fn information(&self, config: &Config) -> Reply {
         let Some(account) = self.logged_in.as_deref().and_then(|name| config.accounts.get(name)) else {
             return Reply {
                 messages: vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }],
@@ -133,13 +211,99 @@ impl Session {
             .collect();
         Reply {
             messages: vec![
-                ServerMessage::Nickname(account.nickname.clone()),
+                ServerMessage::Queue(["0", "0", "0", "1", "-1"].map(str::to_owned).to_vec()),
+                ServerMessage::Nickname(config.accounts.nickname_of(&account.name)),
                 ServerMessage::Community(0),
                 ServerMessage::ServerStatuses(statuses),
-                ServerMessage::AccountAccepted { moderator: false },
+                ServerMessage::AccountAccepted { moderator: account.moderator },
+                ServerMessage::SecretQuestion(account.question.clone()),
             ],
             close: false,
         }
+    }
+
+    /// The line after `AlEr`: the nickname. The account name, a name with a symbol outside letters, digits and `.@-`,
+    /// or one that is taken is refused (`AlEs`); a good one is kept and the account goes on as if it had one.
+    fn choose_nickname(&mut self, line: &str, config: &Config) -> Reply {
+        let refuse = |reason: char| Reply {
+            messages: vec![ServerMessage::AccountRefused { reason, detail: String::new() }],
+            close: false,
+        };
+        if line.eq_ignore_ascii_case(&self.account) {
+            return refuse('r');
+        }
+        if !valid_name(line) || config.accounts.nickname_taken(line) {
+            return refuse('s');
+        }
+        config.accounts.set_nickname(&self.account, line);
+        self.asking_nickname = false;
+        self.information(config)
+    }
+
+    /// `AF<account>`: the servers where that account has characters; an empty list for a name that is not valid or not known.
+    fn friend_servers(&self, name: &str, config: &Config) -> Reply {
+        let known = valid_name(name) && config.accounts.get(&name.to_lowercase()).is_some();
+        let list = if known { server_counts(config) } else { Vec::new() };
+        Reply { messages: vec![ServerMessage::FriendServers(list)], close: false }
+    }
+
+    /// The token line after `#S`: a token the game gave to a character that wants to change character takes the
+    /// connection straight to the logged state, without the password.
+    fn switch(&mut self, token: &str, config: &Config, tickets: &mut TicketStore) -> Reply {
+        let grant = tickets.take(token).filter(|g| config.accounts.get(&g.account).is_some());
+        let Some(grant) = grant else {
+            return Reply {
+                messages: vec![ServerMessage::AccountRefused { reason: 'f', detail: String::new() }],
+                close: true,
+            };
+        };
+        self.account = grant.account.clone();
+        self.logged_in = Some(grant.account);
+        self.phase = ClientPhase::Normal;
+        self.switching = false;
+        Reply::default()
+    }
+
+    /// `BA<command>`: the commands of a moderator on the addresses that skip the password; others are left unanswered.
+    fn administer(&self, text: &str, config: &Config) -> Reply {
+        let moderator =
+            self.logged_in.as_deref().and_then(|name| config.accounts.get(name)).is_some_and(|a| a.moderator);
+        if !moderator {
+            return Reply::default();
+        }
+        let words: Vec<&str> = text.split(' ').collect();
+        let command = words[0].to_uppercase();
+        let say = |kind: u8, text: String| ServerMessage::AdminOutput { kind, rest: text };
+        let accounts = &config.accounts;
+        let messages = match (command.as_str(), words.get(1)) {
+            ("AUTHORIZED", Some(address)) => {
+                accounts.authorize(address);
+                vec![say(2, texts::fill(texts::AUTHORIZED, address))]
+            }
+            ("UNAUTHORIZED", Some(address)) => {
+                if accounts.unauthorize(address) {
+                    vec![say(2, texts::fill(texts::UNAUTHORIZED, address))]
+                } else {
+                    vec![say(1, texts::fill(texts::NOT_AUTHORIZED, address))]
+                }
+            }
+            ("AUTHORIZED" | "UNAUTHORIZED", None) => vec![say(1, texts::fill(texts::SYNTAX_ADDRESS, &command))],
+            ("LISTAUTHORIZED", _) => {
+                let list = accounts.authorized();
+                if list.is_empty() {
+                    vec![say(1, texts::LIST_EMPTY.to_owned())]
+                } else {
+                    let mut lines = vec![say(0, texts::LIST_HEADER.to_owned())];
+                    lines.extend(list.iter().map(|a| say(0, format!("- {a}"))));
+                    lines
+                }
+            }
+            ("EMPTYAUTHORIZED", _) => {
+                vec![say(2, texts::fill(texts::CLEARED, &accounts.clear_authorized().to_string()))]
+            }
+            _ => Vec::new(),
+        };
+        Reply { messages, close: false }
     }
 
     fn select(
@@ -167,7 +331,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Accounts, ServerEntry};
+    use crate::config::{Account, Accounts, Secret, ServerEntry};
     use retro_protocol::ids::ServerId;
     use retro_protocol::CLIENT_VERSION;
 
@@ -246,6 +410,7 @@ mod tests {
         assert_eq!(
             reply.messages,
             vec![
+                ServerMessage::Queue(["0", "0", "0", "1", "-1"].map(str::to_owned).to_vec()),
                 ServerMessage::Nickname("Nick".into()),
                 ServerMessage::Community(0),
                 ServerMessage::ServerStatuses(vec![ServerStatus {
@@ -255,8 +420,142 @@ mod tests {
                     can_enter: true
                 }]),
                 ServerMessage::AccountAccepted { moderator: false },
+                ServerMessage::SecretQuestion(String::new()),
             ]
         );
+    }
+
+    fn with_account(h: &mut Rig, edit: impl FnOnce(&mut Account)) {
+        let mut account = h.config.accounts.get("conta").unwrap().clone();
+        edit(&mut account);
+        h.config.accounts = h.config.accounts.clone().with(account);
+    }
+
+    fn refusal(reason: char, detail: &str, close: bool) -> Reply {
+        Reply { messages: vec![ServerMessage::AccountRefused { reason, detail: detail.into() }], close }
+    }
+
+    #[test]
+    fn an_account_without_a_nickname_is_asked_for_one_and_the_good_one_is_kept() {
+        let mut h = Rig::new();
+        with_account(&mut h, |a| a.nickname = String::new());
+        h.login_with("conta", "password");
+        assert_eq!(h.say("Af"), refusal('r', "", false));
+        let accepted = h.say("Novo-Apelido.1");
+        assert!(accepted.messages.contains(&ServerMessage::Nickname("Novo-Apelido.1".into())), "{accepted:?}");
+        assert!(accepted.messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+        assert_eq!(h.config.accounts.nickname_of("conta"), "Novo-Apelido.1");
+    }
+
+    #[test]
+    fn a_nickname_equal_to_the_account_is_asked_again_and_a_bad_or_taken_one_is_refused() {
+        let mut h2 = Rig::new();
+        with_account(&mut h2, |a| a.nickname = String::new());
+        h2.config.accounts =
+            h2.config.accounts.clone().with(Account::new("outra", Secret::Clear("x".into()), "Ocupado"));
+        h2.login_with("conta", "password");
+        h2.say("Af");
+        assert_eq!(h2.say("CONTA"), refusal('r', "", false), "the account name");
+        assert_eq!(h2.say("com espaco"), refusal('s', "", false), "a symbol outside the set");
+        assert_eq!(h2.say("ocupado"), refusal('s', "", false), "taken, whatever the case");
+        assert_eq!(h2.say(""), refusal('s', "", false), "empty");
+        assert!(h2.say("Livre").messages.contains(&ServerMessage::Nickname("Livre".into())));
+    }
+
+    #[test]
+    fn the_friend_servers_list_the_servers_of_a_known_account_only() {
+        let mut h = Rig::new();
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(h.say("AFconta").messages, vec![ServerMessage::FriendServers(vec![(ServerId(601), 1)])]);
+        assert_eq!(h.say("AFnao-existe").messages, vec![ServerMessage::FriendServers(vec![])]);
+        assert_eq!(h.say("AFcom espaco").messages, vec![ServerMessage::FriendServers(vec![])]);
+    }
+
+    #[test]
+    fn a_ban_for_ever_refuses_with_b_and_a_timed_one_says_the_time_left() {
+        let mut h = Rig::new();
+        with_account(&mut h, |a| a.ban = Some(crate::config::Ban { until: None }));
+        h.login_with("conta", "password");
+        assert_eq!(h.say("Af"), refusal('b', "", true));
+        let mut h = Rig::new();
+        h.session = Session::at(KEY.into(), 1_000);
+        // 1 day, 2 hours and 30 minutes left: the minutes count one more, as the reference does
+        let end = 1_000 + 86_400 + 2 * 3_600 + 30 * 60;
+        with_account(&mut h, |a| a.ban = Some(crate::config::Ban { until: Some(end) }));
+        h.login_with("conta", "password");
+        assert_eq!(h.say("Af"), refusal('k', "1|2|31", true));
+    }
+
+    #[test]
+    fn a_ban_that_ended_lets_the_account_in() {
+        let mut h = Rig::new();
+        h.session = Session::at(KEY.into(), 5_000);
+        with_account(&mut h, |a| a.ban = Some(crate::config::Ban { until: Some(4_000) }));
+        h.login_with("conta", "password");
+        assert!(h.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+    }
+
+    #[test]
+    fn the_secret_question_and_the_moderator_flag_go_with_the_answer() {
+        let mut h = Rig::new();
+        with_account(&mut h, |a| {
+            a.question = "pergunta".into();
+            a.moderator = true;
+        });
+        h.login_with("conta", "password");
+        let messages = h.say("Af").messages;
+        assert!(messages.contains(&ServerMessage::AccountAccepted { moderator: true }));
+        assert_eq!(messages.last(), Some(&ServerMessage::SecretQuestion("pergunta".into())));
+    }
+
+    #[test]
+    fn a_token_from_the_game_logs_in_without_the_password() {
+        let mut h = Rig::new();
+        let token = h.tickets.issue(Grant { account: "conta".into(), server: ServerId(601) }, &mut h.rng);
+        h.say(CLIENT_VERSION);
+        assert_eq!(h.say("#S"), Reply::default());
+        assert_eq!(h.say(&token.0), Reply::default());
+        assert!(h.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+        // the token worked once
+        let mut other = Rig::new();
+        other.tickets = std::mem::take(&mut h.tickets);
+        other.say(CLIENT_VERSION);
+        other.say("#S");
+        assert_eq!(other.say(&token.0), refusal('f', "", true));
+    }
+
+    #[test]
+    fn the_administration_command_works_for_a_moderator_only() {
+        let mut h = Rig::new();
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(h.say("BAAUTHORIZED 10.0.0.1"), Reply::default(), "not a moderator");
+        assert!(h.config.accounts.authorized().is_empty());
+        let mut h = Rig::new();
+        with_account(&mut h, |a| a.moderator = true);
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(h.say("BAAUTHORIZED 10.0.0.1").messages.len(), 1);
+        assert_eq!(h.config.accounts.authorized(), vec!["10.0.0.1".to_owned()]);
+        assert_eq!(h.say("BALISTAUTHORIZED").messages.len(), 2);
+        assert_eq!(h.say("BAUNAUTHORIZED 10.0.0.1").messages.len(), 1);
+        assert!(h.config.accounts.authorized().is_empty());
+        h.say("BAAUTHORIZED a");
+        h.say("BAAUTHORIZED b");
+        assert_eq!(
+            h.say("BAEMPTYAUTHORIZED").messages,
+            vec![ServerMessage::AdminOutput { kind: 2, rest: "2 endereço(s) removido(s) da lista.".into() }]
+        );
+    }
+
+    #[test]
+    fn identity_and_ap_are_read_without_an_answer() {
+        let mut h = Rig::new();
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(h.say("Aiabc"), Reply::default());
+        assert_eq!(h.say("Ap"), Reply::default());
     }
 
     #[test]

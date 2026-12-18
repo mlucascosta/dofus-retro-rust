@@ -6,8 +6,12 @@ impl Fight {
     /// Kills the summons of `owner`: a summon dies with its summoner, without a turn of its own; the summoner does not die
     /// with its summons (rule of the game, confirmed by the author on 25/11).
     pub(super) fn kill_summons(&mut self, owner: i64) {
-        for f in self.fighters.iter_mut().filter(|f| f.summoner == Some(owner)) {
-            f.life = 0;
+        let ids: Vec<i64> = self.fighters.iter().filter(|f| f.summoner == Some(owner)).map(|f| f.id).collect();
+        for id in ids {
+            if let Some(f) = self.fighter_mut(id) {
+                f.life = 0;
+            }
+            self.note_death(id);
         }
     }
 

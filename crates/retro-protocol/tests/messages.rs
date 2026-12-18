@@ -371,3 +371,66 @@ fn merchants_book_shortcuts_and_obvijevans() {
     assert_eq!(client_back("OrM3;4", p), C::ShortcutMove { from: 3, to: 4 });
     assert_eq!(client_back("OrR3", p), C::ShortcutRemove(3));
 }
+
+#[test]
+fn account_packets_of_the_character_list() {
+    use retro_protocol::server::GiftEntry;
+    let n = ClientPhase::Normal;
+    assert_eq!(client_back("AFamigo", n), C::FriendServers("amigo".into()));
+    assert_eq!(client_back("Agpt", n), C::Gifts("pt".into()));
+    assert_eq!(client_back("AG9101|7", n), C::GiftAttribute { model: 9101, character: CharacterId(7) });
+    assert!(C::read("AG9101", n).is_err(), "a gift needs its character");
+    assert_eq!(client_back("Ai12ab", n), C::Identity("12ab".into()));
+    assert_eq!(client_back("Ak1f", n), C::KeyIndex("1f".into()));
+    assert_eq!(client_back("AR5", n), C::Revive(CharacterId(5)));
+    assert_eq!(client_back("AP", n), C::RandomName);
+    assert_eq!(client_back("AEi1|10|11", n), C::MimibioteAssociate { keep: 10, eat: 11 });
+    assert_eq!(client_back("AEi0|10", n), C::MimibioteDissociate(10));
+    assert!(C::read("AEi1|10", n).is_err());
+    assert_eq!(client_back("HS", n), C::SwitchCharacter);
+
+    assert_eq!(server_back("AF601,2;602,1;"), S::FriendServers(vec![(ServerId(601), 2), (ServerId(602), 1)]));
+    assert_eq!(server_back("AF"), S::FriendServers(vec![]));
+    assert_eq!(
+        server_back("Ag1|9101|Titulo|Texto|DOFUS|1~2385~2~~7d#1#2#3#0d0+3;1~2386~1~~"),
+        S::Gifts {
+            first: 9101,
+            title: "Titulo".into(),
+            text: "Texto".into(),
+            gifts: vec![
+                GiftEntry { model: 0x2385, quantity: 2, effects: "7d#1#2#3#0d0+3".into() },
+                GiftEntry { model: 0x2386, quantity: 1, effects: String::new() },
+            ],
+        }
+    );
+    assert_eq!(server_back("AG"), S::GiftsDone);
+    assert_eq!(server_back("APKBraselor"), S::RandomName("Braselor".into()));
+    assert_eq!(server_back("HSabcDEF123"), S::SwitchToken("abcDEF123".into()));
+}
+
+#[test]
+fn the_prism_menu_request_and_the_menu_are_read_and_written() {
+    assert_eq!(C::read("GA512", ClientPhase::Normal).unwrap(), C::PrismMenu);
+    assert_eq!(C::PrismMenu.write(), "GA512");
+    assert_eq!(server_back("Wp10294|10294;0|7411;*"), S::PrismMenu("10294|10294;0|7411;*".into()));
+}
+
+#[test]
+fn the_wedding_answers_are_read_and_written() {
+    assert_eq!(C::read("GA6181", ClientPhase::Normal).unwrap(), C::WeddingAnswer(true));
+    assert_eq!(C::read("GA6180", ClientPhase::Normal).unwrap(), C::WeddingAnswer(false));
+    assert_eq!(C::read("GA619", ClientPhase::Normal).unwrap(), C::WeddingAnswer(false));
+    assert_eq!(C::WeddingAnswer(true).write(), "GA6181");
+    assert_eq!(C::WeddingAnswer(false).write(), "GA619");
+}
+
+#[test]
+fn the_prism_attack_the_challenge_target_and_the_flag_are_read_and_written() {
+    assert_eq!(C::read("GA91277", ClientPhase::Normal).unwrap(), C::PrismAttack(77));
+    assert_eq!(C::PrismAttack(77).write(), "GA91277");
+    assert_eq!(C::read("Gdi12", ClientPhase::Normal).unwrap(), C::ChallengeTarget(12));
+    assert_eq!(C::ChallengeTarget(12).write(), "Gdi12");
+    assert_eq!(C::read("Gf310", ClientPhase::Normal).unwrap(), C::FlagCell(CellId(310)));
+    assert_eq!(C::FlagCell(CellId(310)).write(), "Gf310");
+    assert_eq!(C::read("GF", ClientPhase::Normal).unwrap(), C::Release);
+}
