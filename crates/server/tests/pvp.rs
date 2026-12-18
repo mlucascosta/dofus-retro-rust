@@ -23,7 +23,13 @@ const PASSWORD: &str = "password";
 const SERVER: ServerId = ServerId(601);
 
 /// Starts the game server and the login that offers it, on free ports.
-fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> (String, u16) {
+fn start(
+    accounts: &Path,
+    characters: &Path,
+    pack: &Path,
+    start: (u32, i32),
+    extra: impl FnOnce(&mut GameShared),
+) -> (String, u16) {
     let tickets = new_shared_tickets();
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_port = game_listener.local_addr().unwrap().port();
@@ -34,6 +40,7 @@ fn start(accounts: &Path, characters: &Path, pack: &Path, start: (u32, i32)) -> 
     );
     game.maps = maps::load(Some(pack), None, start).unwrap();
     game.start = start;
+    extra(&mut game);
     std::thread::spawn(move || game_server::serve(game_listener, Arc::new(game)));
 
     let login_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -95,6 +102,14 @@ fn enter(game: &mut Connection, id: CharacterId) -> u32 {
 
 /// Bow and Breeze (each on its own connection, in the game on the first synthetic map), and the folder to remove.
 fn two_players(name: &str) -> (Connection, Connection, CharacterId, CharacterId, std::path::PathBuf) {
+    two_players_with(name, |_| {})
+}
+
+/// `two_players` with a hook on the game state before it serves.
+fn two_players_with(
+    name: &str,
+    extra: impl FnOnce(&mut GameShared),
+) -> (Connection, Connection, CharacterId, CharacterId, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("server-pvp-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -106,7 +121,7 @@ fn two_players(name: &str) -> (Connection, Connection, CharacterId, CharacterId,
     std::fs::write(&characters, "alfa:Bow:2:0:7:-1:-1:-1:g2\nbravo:Breeze:4:1:7:-1:-1:-1\n").unwrap();
     let pack = dir.join("pack");
     synthetic::write_pack(&pack).unwrap();
-    let (login_address, game_port) = start(&accounts, &characters, &pack, (first, from));
+    let (login_address, game_port) = start(&accounts, &characters, &pack, (first, from), extra);
     let (mut alfa, list) = open_game(&login_address, game_port, "alfa");
     let bow = id_of(&list, "Bow");
     enter(&mut alfa, bow);
@@ -174,5 +189,84 @@ fn a_character_of_a_side_attacks_a_neutral_one() {
     alfa.send(&[C::Ready(true)]).unwrap();
     bravo.send(&[C::Ready(true)]).unwrap();
     alfa.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The duel objective over real sockets (T307, `later:11` of the pack): both characters hold a quest whose step asks to win a
+/// duel. The one that plays first kills the other with a spell of the test (neutral damage at any distance, three casts a
+/// turn), and only the winner hears the step paid (055) and the quest finished (056). Stand-in: a synthetic quest with the one
+/// objective of that kind (the pack's quests of this kind hang on NPC scripts the test pack lacks) and a synthetic spell.
+#[test]
+fn a_duel_won_over_sockets_meets_the_duel_objective() {
+    use game_server::quests::{Objective, ObjectiveKind, Quest, Reward, Step};
+    use retro_protocol::fight::FighterTurnState;
+    use retro_protocol::ids::CellId;
+    const SPELL: u32 = 9100;
+    let (mut alfa, mut bravo, bow, breeze, dir) = two_players_with("duelquest", |game| {
+        let folder = std::env::temp_dir().join(format!("server-pvp-spell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("feiticos.txt"), format!("{SPELL}:1:2:1:60:0:100,30,40\n")).unwrap();
+        std::fs::write(folder.join("feiticos-classe.txt"), format!("2:{SPELL}:1:1\n4:{SPELL}:1:1\n")).unwrap();
+        game.spells = game_server::spells::load(Some(&folder)).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        let quest = Quest {
+            id: 105,
+            account: false,
+            repeatable: false,
+            order: None,
+            requires: None,
+            steps: vec![Step {
+                id: 186,
+                objectives: vec![Objective { id: 445, kind: ObjectiveKind::Duel }],
+                previous: None,
+                next: None,
+                question: None,
+                reward: Reward { xp: 0, kamas: 0, items: vec![] },
+            }],
+        };
+        game.quest_books.table_mut().insert(quest).expect("quest");
+        for name in ["Bow", "Breeze"] {
+            let who = game.characters.lock().unwrap().named(name).expect("character").id;
+            assert!(game.quest_books.begin(who, 105).is_some());
+        }
+    });
+    alfa.send(&[C::AskDuel(breeze.0)]).unwrap();
+    bravo.wait_for("GA;900", TIMEOUT, |m| matches!(m, S::GameAction { kind: 900, .. })).unwrap();
+    bravo.send(&[C::AcceptDuel(bow.0)]).unwrap();
+    alfa.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap();
+    bravo.wait_for("GJK", TIMEOUT, |m| matches!(m, S::FightJoined(_))).unwrap();
+    alfa.send(&[C::Ready(true)]).unwrap();
+    bravo.send(&[C::Ready(true)]).unwrap();
+    alfa.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+    bravo.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
+    let order = match alfa.wait_for("GTL", TIMEOUT, |m| matches!(m, S::TurnOrder(_))).unwrap() {
+        S::TurnOrder(order) => order,
+        other => unreachable!("{other:?}"),
+    };
+    let states = match alfa.wait_for("GTM", TIMEOUT, |m| matches!(m, S::FighterStates(_))).unwrap() {
+        S::FighterStates(states) => states,
+        other => unreachable!("{other:?}"),
+    };
+    let cell_of = |id: i64| {
+        states.iter().find_map(|s| match s {
+            FighterTurnState::Alive { id: who, cell: Some(cell), .. } if *who == id => Some(*cell),
+            _ => None,
+        })
+    };
+    let first = order[0];
+    let (winner, loser, killer) =
+        if first == bow.0 { (&mut alfa, &mut bravo, bow) } else { (&mut bravo, &mut alfa, breeze) };
+    let victim = if first == bow.0 { breeze } else { bow };
+    let target = cell_of(victim.0).expect("the cell of the other duellist");
+    winner.wait_for("TS", TIMEOUT, |m| matches!(m, S::TurnStarted { id, .. } if *id == killer.0)).unwrap();
+    let cast = C::CastSpell { spell: SPELL, cell: CellId(target.0) };
+    winner.send(&[cast.clone(), cast.clone(), cast, C::PassTurn]).unwrap();
+    winner.wait_for("GE", TIMEOUT, |m| matches!(m, S::FightEnded { .. })).unwrap();
+    let is = |code: &'static str| move |m: &S| matches!(m, S::Info { code: c, params } if c == code && params.as_deref() == Some("105"));
+    winner.wait_for("Im055", TIMEOUT, is("055")).expect("the duel won pays the step");
+    winner.wait_for("Im056", TIMEOUT, is("056")).expect("and finishes the quest");
+    loser.wait_for("GE", TIMEOUT, |m| matches!(m, S::FightEnded { .. })).unwrap();
+    assert!(!loser.seen.iter().any(|m| matches!(m, S::Info { code, .. } if code == "056")), "the loser gets nothing");
     let _ = std::fs::remove_dir_all(&dir);
 }

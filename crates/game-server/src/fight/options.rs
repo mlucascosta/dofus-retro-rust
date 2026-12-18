@@ -64,6 +64,12 @@ pub enum Departure {
     Left(i64),
 }
 
+/// The begin time of a fight in the list of its map: the clock reading plus the raw offset of the host zone, in
+/// milliseconds (the game adds it to the start time, with no daylight saving).
+pub fn listed_begin(clock_ms: u64, offset_hours: i32) -> i64 {
+    clock_ms as i64 + i64::from(offset_hours) * 3_600_000
+}
+
 impl Fight {
     /// The chief of `team`: the first character of it (the one that opened the fight, or that was attacked). None for a
     /// team of monsters.
@@ -94,7 +100,8 @@ impl Fight {
     }
 
     /// The entry of this fight in the list of its map (`fL`): `side_of` gives the alignment side of a character. The
-    /// begin time is the one the fight really started, in UTC (the placement's while the clock has not seen the start).
+    /// begin time is the one the fight really started, moved by the raw zone offset of the host as the game does (the
+    /// placement's while the clock has not seen the start).
     pub fn listing(&self, id: i64, side_of: impl Fn(i64) -> i32) -> FightListing {
         let aggression = self.pvp == Some(crate::pvp::PvpKind::Aggression);
         let team = |t: u8| {
@@ -109,7 +116,9 @@ impl Fight {
             };
             TeamListing { kind: 0, alignment, size: heroes.len() as u32 }
         };
-        let started = self.started.then(|| self.started_at.or(self.placement_since).unwrap_or(0) as i64);
+        let started = self.started.then(|| {
+            listed_begin(self.started_at.or(self.placement_since).unwrap_or(0), crate::gather::SERVER_UTC_OFFSET_HOURS)
+        });
         FightListing { id, started, teams: [team(0), team(1)] }
     }
 
@@ -246,6 +255,13 @@ mod tests {
         assert!(!fight.options.teams[1].block_joiners);
         assert_eq!(fight.toggle_option(1, FightOption::BlockJoiners), Some(false));
         assert_eq!(FightOption::BlockSpectators.letter(), 'S');
+    }
+
+    #[test]
+    fn the_listed_begin_adds_the_raw_offset_of_the_host_zone() {
+        assert_eq!(listed_begin(1_000_000, 0), 1_000_000);
+        assert_eq!(listed_begin(10_000_000, -3), 10_000_000 - 10_800_000);
+        assert_eq!(listed_begin(0, 2), 7_200_000);
     }
 
     #[test]

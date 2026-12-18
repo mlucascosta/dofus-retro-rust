@@ -385,6 +385,8 @@ pub struct Ask {
     pub text: String,
     pub yes: C,
     pub no: C,
+    /// The invitation is mine and the other has not answered: the box has only a cancel button (`yes` sends it).
+    pub waiting: bool,
 }
 
 impl Ask {
@@ -405,10 +407,14 @@ pub fn ask_from(game: &GameState) -> Option<Ask> {
             text: texts::guild_invited(&i.name, &i.guild),
             yes: C::GuildAnswer { accept: true, inviter: i.inviter },
             no: C::GuildAnswer { accept: false, inviter: i.inviter },
+            waiting: false,
         });
     }
-    let (from, _) = game.party_invite.as_ref()?;
-    Some(Ask { text: texts::party_invited(from), yes: C::PartyAccept, no: C::PartyRefuse })
+    let (from, to) = game.party_invite.as_ref()?;
+    if game.own_actor().is_some_and(|a| a.name == *from) {
+        return Some(Ask { text: texts::party_waiting(to), yes: C::PartyRefuse, no: C::PartyRefuse, waiting: true });
+    }
+    Some(Ask { text: texts::party_invited(from), yes: C::PartyAccept, no: C::PartyRefuse, waiting: false })
 }
 
 // ---------------------------------------------------------------- quantity popup
@@ -568,4 +574,31 @@ pub fn banner_target(icon: &str) -> Option<BannerTarget> {
 /// Keeps in the game state what these windows show; true when the message was about them.
 pub fn apply(game: &mut GameState, message: &S) -> bool {
     game.document.apply(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::MapActor;
+    use retro_protocol::ids::{CellId, Color, SpriteId};
+    use retro_protocol::map::Actor;
+
+    /// The invitation I sent waits for the answer in a box with only the cancel button, not in the reserve panel.
+    #[test]
+    fn my_own_invitation_is_a_waiting_box_that_cancels() {
+        let mut g = GameState::new(1);
+        let me = Actor::character(1, "ana", 1, 0, CellId(200), 1, SpriteId(10), [Color(None); 3], &[]);
+        g.actors.insert(1, MapActor::from_protocol(&me, 0).unwrap());
+        g.me = Some(1);
+        g.party_invite = Some(("ana".into(), "bia".into()));
+        let a = ask_from(&g).unwrap();
+        assert!(a.waiting);
+        assert_eq!(a.text, texts::party_waiting("bia"));
+        assert_eq!(a.click("yes"), Some(C::PartyRefuse));
+        // an invitation someone else sent is still the question with two answers
+        g.party_invite = Some(("bia".into(), "ana".into()));
+        let b = ask_from(&g).unwrap();
+        assert!(!b.waiting);
+        assert_eq!(b.click("yes"), Some(C::PartyAccept));
+    }
 }

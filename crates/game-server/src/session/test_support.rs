@@ -80,7 +80,7 @@ impl Realm {
             clock_ms: 0,
             now: 0,
             challenges: false,
-            by_initiative: false,
+            by_initiative: true,
         }
     }
 

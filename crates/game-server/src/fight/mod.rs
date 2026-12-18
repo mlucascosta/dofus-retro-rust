@@ -621,12 +621,15 @@ pub fn turn_order(heroes: &[(i64, i64)], monsters: &[(i64, i64)]) -> Vec<i64> {
     all.into_iter().map(|(id, _, _)| id).collect()
 }
 
-/// Turn order of a fight by the rule of the game: each team lists its fighters by initiative, highest first (the order
-/// of the list on a tie); the team with the highest initiative plays first (team 1 on a tie of the two bests), then the
+/// Turn order of a fight by the rule of the game: each team lists its fighters by initiative, highest first (on a tie
+/// the one later in the list of the team goes first: the game picks the highest with "at least", so the last equal
+/// one wins, and the iteration order of its table is not kept here, only the list order of the fight); the team with the highest initiative plays first (team 1 on a tie of the two bests), then the
 /// teams alternate, and what is left of the longer team follows. `team0` and `team1` are (fighter id, initiative).
 pub fn alternating_order(team0: &[(i64, i64)], team1: &[(i64, i64)]) -> Vec<i64> {
     let sorted = |team: &[(i64, i64)]| {
         let mut v = team.to_vec();
+        // reversed first, so that the stable sort leaves the later of two equals ahead
+        v.reverse();
         v.sort_by_key(|&(_, initiative)| std::cmp::Reverse(initiative));
         v
     };
@@ -700,10 +703,26 @@ pub fn share_xp_bonus(
     wisdom: Option<f64>,
     challenge_percent: u32,
 ) -> Vec<u64> {
+    let each: Vec<(u32, f64)> =
+        winners.iter().map(|&level| (level, wisdom.unwrap_or_else(|| f64::from(level) * 0.5))).collect();
+    share_xp_wise(group_xp, group_factor, &each, losers_levels, challenge_percent)
+}
+
+/// The shares of [`share_xp_bonus`] with the wisdom of each winner given with its level: the game adds half the level to
+/// the wisdom the character has (its total characteristic, the objects counted). The game divides the percent of the won
+/// challenges by 100 in whole numbers (`1 + challenge / 100`), so a bonus under 100 gives nothing and 100 to 199 doubles.
+pub fn share_xp_wise(
+    group_xp: u64,
+    group_factor: f64,
+    winners: &[(u32, f64)],
+    losers_levels: u32,
+    challenge_percent: u32,
+) -> Vec<u64> {
     if winners.is_empty() {
         return Vec::new();
     }
-    let winners_levels: u32 = winners.iter().sum();
+    let levels: Vec<u32> = winners.iter().map(|w| w.0).collect();
+    let winners_levels: u32 = levels.iter().sum();
     let rapport = if winners.len() == 1 {
         0.6
     } else if losers_levels == 0 || winners_levels == 0 {
@@ -721,11 +740,10 @@ pub fn share_xp_bonus(
     let size = winners.len().min(TEAM_MAX) as f64;
     winners
         .iter()
-        .map(|&level| {
-            let wisdom = wisdom.unwrap_or_else(|| f64::from(level) * 0.5);
+        .map(|&(_, wisdom)| {
             ((1.0 + wisdom / 100.0)
-                * (1.0 + f64::from(challenge_percent) / 100.0)
-                * (party_bonus(winners) + rapport)
+                * f64::from(1 + challenge_percent / 100)
+                * (party_bonus(&levels) + rapport)
                 * group_factor
                 * group_xp as f64
                 / size)
@@ -1106,7 +1124,19 @@ impl Fight {
         let levels: Vec<u32> = winners.iter().map(|(_, level)| *level).collect();
         let losers_levels: u32 = self.foes.iter().map(|(l, _)| *l).sum();
         let group_factor = group_factor(losers_levels, levels.iter().sum());
-        let xp = share_xp_bonus(group, group_factor, &levels, losers_levels, None, self.challenge_xp());
+        // the wisdom of each winner is half its level plus the wisdom it fights with (base, objects and fight buffs)
+        let each: Vec<(u32, f64)> = winners
+            .iter()
+            .map(|&(hero, level)| {
+                let wisdom = if self.fighters.iter().any(|f| f.id == hero) {
+                    self.total_stats(hero).effect(formulas::id::WISDOM)
+                } else {
+                    0
+                };
+                (level, f64::from(level) * 0.5 + wisdom as f64)
+            })
+            .collect();
+        let xp = share_xp_wise(group, group_factor, &each, losers_levels, self.challenge_xp());
         winners
             .iter()
             .zip(xp)
@@ -1192,7 +1222,12 @@ impl Fight {
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
         let factor = u64::try_from(prospecting.max(100)).unwrap_or(100) * u64::from(100 + self.challenge_drop()) / 100;
-        self.roll_items(seed, prospecting, factor, quest_holds, hunter_level, env)
+        // the ceil of a drop is compared with the prospecting of the whole winning side, as the game sums it (a group of
+        // three characters of 100 reaches a ceil of 300), and the challenges raise that sum as they raise the chance
+        let team = self.team_heroes(self.team_of_hero(hero));
+        let side: i64 = self.prospects.iter().filter(|(id, _)| team.contains(id)).map(|(_, p)| *p).sum::<i64>().max(0);
+        let ceiling = side * i64::from(100 + self.challenge_drop()) / 100;
+        self.roll_items(seed, ceiling, factor, quest_holds, hunter_level, env)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
@@ -1475,6 +1510,11 @@ mod group_rules_tests {
         assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id < 0)), "{out:?}");
         assert!(fight.heroes.contains(&fight.order[fight.current]), "and the turn comes to the character");
         assert!(fight.play_opening(&g, &table).is_empty(), "once");
+    }
+
+    #[test]
+    fn inside_a_team_the_later_of_two_equal_initiatives_goes_first() {
+        assert_eq!(alternating_order(&[(10, 40), (11, 40), (12, 90)], &[]), vec![12, 11, 10]);
     }
 
     #[test]
@@ -1766,6 +1806,44 @@ mod tests {
     }
 
     #[test]
+    fn the_wisdom_of_the_character_raises_its_experience_as_the_reference_sums_it() {
+        let reward = |xp| crate::monsters::Reward { xp, kamas_min: 0, kamas_max: 0 };
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(1, reward(200))];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        // level 1 and no wisdom: (1 + 0.5 / 100) * (0.5 + 0.6) * 200
+        let plain = fight.gain(1, 1).xp;
+        assert_eq!(plain, 221);
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().stats.add(formulas::id::WISDOM, 50);
+        // (1 + (0.5 + 50) / 100) * 1.1 * 200 = 331.1
+        assert_eq!(fight.gain(1, 1).xp, 331);
+    }
+
+    #[test]
+    fn the_ceil_of_a_drop_counts_the_prospecting_of_the_whole_winning_side() {
+        use crate::monsters::DropRule;
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        fight.drops = vec![vec![DropRule {
+            model: 9104,
+            action: -1,
+            ceil: 250,
+            chance: 100_000,
+            condition: 0,
+            list: Vec::new(),
+        }]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        fight.prospects = vec![(1, 100)];
+        assert!(fight.items_for(1, |_| false).is_empty(), "100 is under a ceil of 250");
+        // a second character of the same side adds its 150: the game sums the winners
+        fight.heroes.push(2);
+        fight.prospects.push((2, 150));
+        assert_eq!(fight.items_for(1, |_| false), vec![(9104, 1)]);
+    }
+
+    #[test]
     fn a_lost_fight_gives_nothing_and_a_group_of_ratio_three_or_more_gives_less() {
         let reward = |xp, kamas_min, kamas_max| crate::monsters::Reward { xp, kamas_min, kamas_max };
         let (_grid, mut fight) = started();
@@ -1788,6 +1866,19 @@ mod tests {
         assert!(fight.on_cooldown(1, 7), "still waiting at the caster's next turn");
         fight.end_turn_buffs(1);
         assert!(fight.launches(1, 7).is_empty() && !fight.on_cooldown(1, 7));
+    }
+
+    #[test]
+    fn a_buff_of_no_duration_on_a_player_goes_at_the_end_of_its_turn_and_one_of_minus_one_stays() {
+        let (_, mut fight) = started();
+        fight.add_buff(1, MONSTER, 131, 1, 0, 585);
+        fight.add_buff(1, MONSTER, 131, 1, -1, 585);
+        let held = |fight: &Fight| fight.fighters.iter().find(|f| f.id == 1).map_or(0, |f| f.buffs.len());
+        assert_eq!(held(&fight), 2);
+        fight.end_turn_buffs(1);
+        assert_eq!(held(&fight), 1, "the buff with no turns went, the endless one stayed");
+        fight.end_turn_buffs(1);
+        assert_eq!(held(&fight), 1);
     }
 
     #[test]

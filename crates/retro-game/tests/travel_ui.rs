@@ -219,9 +219,9 @@ fn the_subway_lists_the_prisms_and_a_prism_in_a_fight_cannot_be_chosen() {
     assert!(w.ui.travel.is_open(Screen::Subway));
     let shown = w.shown(&mut rec);
     assert!(shown.contains(&name_a) && shown.contains(&"em luta".to_owned()), "{shown:?}");
-    assert_eq!(w.row(Screen::Subway, "list", 0, 25.0, 40.0), vec![C::ZaapiUse(a)]);
+    assert_eq!(w.row(Screen::Subway, "list", 0, 25.0, 40.0), vec![C::PrismUse(a)]);
     assert!(w.row(Screen::Subway, "list", 1, 25.0, 40.0).is_empty(), "the prism in a fight does not answer");
-    assert_eq!(w.press(Screen::Subway, "close2"), vec![C::ZaapiLeave]);
+    assert_eq!(w.press(Screen::Subway, "close2"), vec![C::PrismLeave]);
     assert!(!w.ui.travel.is_open(Screen::Subway));
 }
 

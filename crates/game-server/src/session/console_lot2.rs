@@ -44,12 +44,18 @@ impl Session {
         }
     }
 
-    /// `SHOWPOINTS [name]`: the shop points of the account. The server has no shop points: every account has none.
+    /// `SHOWPOINTS [name]`: the shop points the account of the character keeps in the store (none without a store or
+    /// without the account there).
     fn console_show_points(&mut self, words: &[&str], world: &mut World) -> Vec<ServerMessage> {
-        let Some((_, name)) = self.named_or_self(words.get(1), world) else {
+        let Some((id, name)) = self.named_or_self(words.get(1), world) else {
             return vec![line(0, texts::admin_rename_missing())];
         };
-        vec![line(0, &texts::admin_points_shop(&name, 0))]
+        let points = world
+            .characters
+            .get(id)
+            .and_then(|c| world.characters.account_secrets(&c.account))
+            .map_or(0, |(_, points)| points);
+        vec![line(0, &texts::admin_points_shop(&name, points))]
     }
 
     /// `SHOWSTORE <name>`: the objects on the stand of the character.
@@ -413,6 +419,25 @@ mod tests {
         let (mut realm, mut admin, _o, _rx) = pair(2);
         assert_eq!(said(&mut realm, &mut admin, "SHOWPOINTS belle"), vec!["Belle possui 0 ponto(s) de loja."]);
         assert_eq!(said(&mut realm, &mut admin, "SHOWPOINTS nobody"), vec!["O personagem não existe."]);
+    }
+
+    #[test]
+    fn showpoints_reads_the_points_of_the_account_from_the_store() {
+        let (mut realm, mut admin, _o, _rx) = pair(2);
+        let store = std::sync::Arc::new(store::Store::in_memory().expect("memory store"));
+        let account = realm.characters.get(CharacterId(2)).unwrap().account.clone();
+        store
+            .put_accounts(&[store::Account {
+                name: account,
+                password_hash: store::password::hash("password").unwrap(),
+                nickname: String::new(),
+                question: String::new(),
+                answer: String::new(),
+                points: 37,
+            }])
+            .unwrap();
+        realm.characters = std::mem::take(&mut realm.characters).attach(store);
+        assert_eq!(said(&mut realm, &mut admin, "SHOWPOINTS belle"), vec!["Belle possui 37 ponto(s) de loja."]);
     }
 
     #[test]

@@ -28,14 +28,17 @@ impl Session {
         })
     }
 
-    /// `GETAREA`: the sub-area of the map of the speaker. The data holds no area nor super-area, so they read -1, as the
-    /// game does for a map without them.
+    /// `GETAREA`: the sub-area of the map of the speaker, the area it belongs to (the table of the sub-areas) and the super-area of the map (the positions of the language file). Each reads -1
+    /// when the data does not give it, as the game does for a map without them.
     fn console_get_area(&self, world: &World) -> Vec<ServerMessage> {
-        let subarea = self
-            .place
-            .and_then(|(map, _)| world.presence.map_positions.get(&map).map(|p| i64::from(p.subarea)))
-            .unwrap_or(-1);
-        say(&texts::admin_area(subarea, -1, -1))
+        let Some((map, _)) = self.place else {
+            return say(&texts::admin_area(-1, -1, -1));
+        };
+        let subarea = world.presence.map_positions.get(&map).map(|p| p.subarea);
+        let area = subarea.and_then(|s| world.presence.conquest.area_of(s));
+        let superarea = world.quest_books.super_area_of(map);
+        let n = |v: Option<u32>| v.map_or(-1, i64::from);
+        say(&texts::admin_area(n(subarea), n(area), n(superarea)))
     }
 
     /// The dot commands of this lot; the line is the text the player typed.
@@ -365,6 +368,10 @@ mod tests {
         let map = admin.place.unwrap().0;
         realm.presence.map_positions = crate::collectors::parse_map_positions(&format!("{map}:5:-3:12\n")).unwrap();
         assert_eq!(said(&mut realm, &mut admin, "GETAREA"), vec![texts::admin_area(12, -1, -1)]);
+        // the area comes from the table of the sub-areas and the super-area from the positions of the map
+        realm.presence.conquest.load_subareas("12:60:1:0:\n").unwrap();
+        realm.quest_books.set_positions([(map, (5, -3, 7))].into_iter().collect());
+        assert_eq!(said(&mut realm, &mut admin, "GETAREA"), vec![texts::admin_area(12, 60, 7)]);
     }
 
     #[test]
@@ -470,6 +477,30 @@ mod tests {
             .unwrap();
         said(&mut realm, &mut bow, &format!("TP {map} {to}"));
         assert_eq!(realm.presence.take_orders(2), vec![Order::Teleport { map, cell: to }]);
+    }
+
+    #[test]
+    fn the_followers_join_the_fight_of_the_master_after_their_interval() {
+        let (mut realm, mut bow, mut belle, _rx) = grouped();
+        dot(&mut realm, &mut bow, ".master");
+        dot(&mut realm, &mut belle, ".interval 3");
+        realm.presence.take_orders(2);
+        let map = bow.place.unwrap().0;
+        realm.places.lock().unwrap().insert(CharacterId(2), (map, 100));
+        realm.clock_ms = 10_000;
+        bow.call_followers_to_fight(CharacterId(1), 1, map, &mut world_of(&mut realm));
+        assert_eq!(realm.presence.take_orders(2), vec![Order::JoinFight { target: 1, due_ms: 13_000 }]);
+        // before the wait is over the order stays; afterwards it is carried out (here the fight is gone: refused)
+        realm.presence.give_order(2, Order::JoinFight { target: 1, due_ms: 13_000 });
+        assert!(belle.orders_tick(&mut world_of(&mut realm)).messages.is_empty());
+        assert!(realm.presence.has_orders(2));
+        realm.clock_ms = 13_000;
+        assert_eq!(belle.orders_tick(&mut world_of(&mut realm)).messages, vec![ServerMessage::ActionRefused]);
+        assert!(!realm.presence.has_orders(2));
+        // a follower on another map stays out
+        realm.places.lock().unwrap().insert(CharacterId(2), (map + 1, 100));
+        bow.call_followers_to_fight(CharacterId(1), 1, map, &mut world_of(&mut realm));
+        assert!(realm.presence.take_orders(2).is_empty());
     }
 
     #[test]

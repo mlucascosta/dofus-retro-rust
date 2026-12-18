@@ -624,10 +624,12 @@ impl Script {
 
     fn click_cell(app: &mut App, cell: i32) {
         let Some(map) = &app.game.map else { return };
-        let (x, y) = clickable_point(&map.grid, cell).unwrap_or_else(|| {
-            let (x, y) = map.grid.center(cell);
-            (x, y + 2.0)
-        });
+        let (x, y) = uncovered_point(&map.grid, cell, |x, y| app.ui.menus.takes_click(x, y))
+            .or_else(|| clickable_point(&map.grid, cell))
+            .unwrap_or_else(|| {
+                let (x, y) = map.grid.center(cell);
+                (x, y + 2.0)
+            });
         app.event(Event::Click { x, y });
     }
 
@@ -1014,6 +1016,27 @@ pub fn clickable_point(grid: &retro_game::grid::Grid, cell: i32) -> Option<(f32,
         .into_iter()
         .map(|(dx, dy)| (cx + dx, cy + dy))
         .find(|(x, y)| grid.cell_at_point(*x, *y) == Some(cell))
+}
+
+/// Like [`clickable_point`], but a point no interface box covers (the chat lines lie over the foot of the map and take the
+/// clicks inside them, as in the game, so a cell under them is clicked on the part that sticks out). `None` when every
+/// free point of the cell is covered.
+pub fn uncovered_point(
+    grid: &retro_game::grid::Grid,
+    cell: i32,
+    covered: impl Fn(f32, f32) -> bool,
+) -> Option<(f32, f32)> {
+    let (cx, cy) = grid.center(cell);
+    let mut spots = vec![(0.0, 2.0)];
+    for dy in [-9.0, -7.0, -5.0, -3.0, -1.0, 0.0, 4.0, 7.0] {
+        for dx in [0.0, -8.0, 8.0, -16.0, 16.0, -24.0, 24.0] {
+            spots.push((dx, dy));
+        }
+    }
+    spots
+        .into_iter()
+        .map(|(dx, dy)| (cx + dx, cy + dy))
+        .find(|(x, y)| grid.cell_at_point(*x, *y) == Some(cell) && !covered(*x, *y))
 }
 
 /// The stop of [`Script`]'s walks: when the direct path from `from` to `to` crosses one of `exits`, the farthest

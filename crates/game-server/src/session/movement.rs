@@ -364,7 +364,8 @@ mod tests {
         // the figure is the class times ten plus the gender (Bow: class 2, male); the sheet has the start values
         assert_eq!(actor.sprite().map(|s| s.sprite), Some(SpriteId(20)));
         // Bow is level 5: 50 life plus 5 per level above 1
-        assert_eq!(sheet, &Stats::minimal((70, 70), START_AP, START_MP, 0));
+        // its initiative is the game's formula: (70 - 55) / 4 = 3 with no characteristic
+        assert_eq!(sheet, &Stats::minimal((70, 70), START_AP, START_MP, 0).with_initiative_and_prospecting(3, 100));
         // messages after entering get no answer and do not close the connection
         assert_eq!(realm.handle(&mut s, "GA001;1;1;x"), Reply::default());
     }

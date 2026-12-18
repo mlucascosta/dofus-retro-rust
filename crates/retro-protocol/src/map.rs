@@ -148,6 +148,17 @@ impl Actor {
         };
         read_accessories(self.fields.get(i).map_or("", String::as_str))
     }
+    /// The side of a fighter's line in a fight (`GM` sent inside a fight): the field after the nine characteristics of a
+    /// character's line, the last field of a monster's. A fighter that comes back into a fight in progress gets no placement
+    /// cells, so this field is what tells the client who is on whose side.
+    pub fn fight_team(&self) -> Option<u8> {
+        let at = match self.kind()? {
+            ActorKind::Character { .. } if self.fields.len() >= 25 => 24,
+            ActorKind::Fighter(_) if self.fields.len() >= 14 => self.fields.len() - 1,
+            _ => return None,
+        };
+        field::<u8>(&self.fields, at).filter(|t| *t < 2)
+    }
     /// Mount (mounted character): the field as it came, empty when on foot.
     pub fn mount(&self) -> Option<&str> {
         match self.kind()? {
@@ -659,6 +670,13 @@ impl Stats {
         }
         self
     }
+    /// Puts the initiative and the prospecting the sheet shows (single numbers): the game shows the initiative of its formula
+    /// (the life left, the equipment and the characteristics) and the prospecting with a tenth of the chance added.
+    pub fn with_initiative_and_prospecting(mut self, initiative: i64, prospecting: i64) -> Self {
+        self.put(group::INITIATIVE, initiative.to_string());
+        self.put(group::PROSPECTING, prospecting.to_string());
+        self
+    }
     /// Puts the base part (bought with characteristic points) of the six characteristics, in the order of
     /// `Stats::traits`, keeping the equipment part each one already shows.
     pub fn with_base_traits(mut self, base: &[i64; 6]) -> Self {
@@ -736,5 +754,23 @@ impl ChatMessage {
             s.push_str(e);
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod fight_team_tests {
+    use super::Actor;
+
+    #[test]
+    fn a_fighter_line_names_its_side_in_the_last_field_of_a_monster_and_after_the_stats_of_a_character() {
+        let monster = Actor::read("270;1;0;-2000;973;-2;1234^100;1;ff0000;-1;-1;0,0,0,0;17;4;3;1");
+        assert_eq!(monster.fight_team(), Some(1));
+        let hero = Actor::read("5;1;0;1;N;8;80^100;0;1;0,0,0,0;-1;-1;-1;,,,,;50;0;0;0;0;0;0;0;0;0;1");
+        assert_eq!(hero.fight_team(), Some(1));
+        // a map line has no side, and a number that is no side is none
+        let on_the_map = Actor::read("309;1;0;1;N;8;80^100;0;0,0,0,0;-1;-1;-1;,,,,;0;;;;;0;;0;");
+        assert_eq!(on_the_map.fight_team(), None);
+        let odd = Actor::read("270;1;0;-2000;973;-2;1234^100;1;ff0000;-1;-1;0,0,0,0;17;4;3;9");
+        assert_eq!(odd.fight_team(), None);
     }
 }

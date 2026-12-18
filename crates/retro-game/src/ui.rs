@@ -388,8 +388,30 @@ pub fn spell_slot_at(x: f32, y: f32) -> Option<u8> {
     (i < 10 && (x - 400.0) - f32::from(i) * 33.0 < 30.0).then_some(i + 1)
 }
 
-/// Number of breeds offered on the creation screen.
+/// Breeds offered on the creation screen when there is no pack (tests and runs without data): the numbers 1 to 12.
 pub const BREEDS: u16 = 12;
+
+/// The breeds of the creation screen as `(number, name)`: the ones the lang of the pack lists, in number order, each
+/// with its own name; without a pack (or with a lang that has none) the numbers 1 to [`BREEDS`] by number.
+pub fn breed_list(rec: Option<&Resources>) -> Vec<(u16, String)> {
+    let listed: Vec<(u16, String)> = rec
+        .map(|r| {
+            r.lang
+                .breeds
+                .values()
+                .filter_map(|b| {
+                    let name = if b.long_name.is_empty() { texts::breed_by_number(b.id) } else { b.long_name.clone() };
+                    Some((u16::try_from(b.id).ok()?, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if listed.is_empty() {
+        (1..=BREEDS).map(|n| (n, texts::breed_by_number(n))).collect()
+    } else {
+        listed
+    }
+}
 
 pub struct Ui {
     pub screen: Screen,
@@ -404,6 +426,8 @@ pub struct Ui {
     pub characters: Vec<CharacterSummary>,
     pub selected: usize,
     pub breed: u16,
+    /// The breeds offered at creation, from the lang of the pack (see [`breed_list`]).
+    pub breeds: Vec<(u16, String)>,
     pub gender: Gender,
     pub version: String,
     pub preferred_server: Option<ServerId>,
@@ -468,6 +492,7 @@ impl Ui {
             .as_deref()
             .map(|r| crate::shortcut_keys::KeyMap::from_lang(&r.lang.shortcuts, crate::menus::DEFAULT_KEYBOARD))
             .unwrap_or_default();
+        let breeds = breed_list(rec.as_deref());
         let mut layouts = Vec::new();
         for (t, template, roles) in [
             (Screen::Input, LOGIN_TEMPLATE, &[Role::Account, Role::Password, Role::Enter][..]),
@@ -545,7 +570,8 @@ impl Ui {
             servers: Vec::new(),
             characters: Vec::new(),
             selected: 0,
-            breed: 1,
+            breed: breeds.first().map_or(1, |b| b.0),
+            breeds,
             gender: Gender::Male,
             version: retro_protocol::CLIENT_VERSION.into(),
             preferred_server: None,
@@ -1114,7 +1140,9 @@ impl Ui {
                 Role::List | Role::Breeds => {
                     let i = ((y - c.y) / LINE_HEIGHT) as usize;
                     if *p == Role::Breeds {
-                        self.breed = (i as u16 + 1).min(BREEDS);
+                        if let Some(b) = self.breeds.get(i).or(self.breeds.last()) {
+                            self.breed = b.0;
+                        }
                     } else {
                         self.selected = i;
                     }
@@ -1677,9 +1705,13 @@ impl Ui {
                     (Screen::Characters, _) => {
                         self.characters.iter().map(|p| texts::character_row(&p.name, p.level)).collect()
                     }
-                    _ => (1..=BREEDS).map(texts::breed_by_number).collect(),
+                    _ => self.breeds.iter().map(|b| b.1.clone()).collect(),
                 };
-                let sel = if *p == Role::Breeds { usize::from(self.breed.saturating_sub(1)) } else { self.selected };
+                let sel = if *p == Role::Breeds {
+                    self.breeds.iter().position(|b| b.0 == self.breed).unwrap_or(0)
+                } else {
+                    self.selected
+                };
                 for (i, t) in lines.iter().enumerate() {
                     let y = k.y + i as f32 * LINE_HEIGHT;
                     if y + LINE_HEIGHT > k.y + k.h {
@@ -1930,5 +1962,20 @@ impl Ui {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod breed_tests {
+    use super::*;
+
+    /// Without a pack the creation screen offers the numbers 1 to 12; the list is the one the screen draws and clicks.
+    #[test]
+    fn the_creation_list_without_data_is_the_numbered_range() {
+        let ui = Ui::new(None);
+        assert_eq!(ui.breeds.len(), usize::from(BREEDS));
+        assert_eq!(ui.breeds[0], (1, texts::breed_by_number(1)));
+        assert_eq!(ui.breed, 1);
+        assert_eq!(breed_list(None), ui.breeds);
     }
 }

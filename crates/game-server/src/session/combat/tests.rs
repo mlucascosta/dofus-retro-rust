@@ -157,13 +157,15 @@ fn walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group(
     assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 1 });
     assert_eq!(started[2], ServerMessage::FightStarted);
     let monsters = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map_or(0, |g| g.members.len()) as i64;
-    // the monsters play by initiative (not by their place in the group): the character first, then each monster once
+    // everyone plays by initiative (not by place): the character and each monster once, in any position
     let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
-    let mut rest: Vec<i64> = order.iter().skip(1).copied().collect();
-    rest.sort_unstable_by(|a, b| b.cmp(a));
-    assert_eq!(order[0], 1);
-    assert_eq!(rest, (0..monsters).map(|i| -2000 - i).collect::<Vec<i64>>());
-    assert_eq!(started[5], ServerMessage::TurnStarted { id: 1, time_ms: 30_000 });
+    let mut all: Vec<i64> = order.clone();
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    let mut want: Vec<i64> = std::iter::once(1).chain((0..monsters).map(|i| -2000 - i)).collect();
+    want.sort_unstable_by(|a, b| b.cmp(a));
+    assert_eq!(all, want);
+    // the monsters ahead of the character play their opening turns before its first one
+    assert_eq!(started.last(), Some(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }), "{started:?}");
     assert!(realm.handle(&mut s1, "GR1").messages.is_empty());
 
     // the character passes its turn: the monsters play (walk, hit) and the turn comes back to the character
@@ -249,31 +251,44 @@ fn a_second_character_joins_the_placement_and_the_fight_starts_when_all_are_read
     assert_eq!(started[0], ServerMessage::FighterReady { ready: true, id: 2 });
     assert_eq!(started[2], ServerMessage::FightStarted);
     let ServerMessage::TurnOrder(order) = &started[3] else { panic!("turn order, got {:?}", started[3]) };
-    assert_eq!(order[..2], [1, 2], "the characters play in the order they joined");
-    assert!(started.contains(&ServerMessage::TurnStarted { id: 1, time_ms: 30_000 }));
+    let heroes: Vec<i64> = order.iter().copied().filter(|id| *id > 0).collect();
+    assert_eq!(heroes, [2, 1], "the characters play by initiative (here the second one has more)");
+    let playing_first = started.iter().find_map(|m| match m {
+        ServerMessage::TurnStarted { id, .. } => Some(*id),
+        _ => None,
+    });
+    assert!(playing_first.is_some(), "a turn starts: {started:?}");
     assert!(rx1.try_iter().any(|m| m == ServerMessage::FightStarted));
     // after the start a third character is refused
     assert_eq!(realm.handle(&mut s3, "GA903;1").messages, vec![ServerMessage::ActionRefused]);
 
     // the turns alternate: the second character cannot pass on the first one's turn
-    assert!(realm.handle(&mut s2, "Gt").messages.is_empty());
-    let passed = realm.handle(&mut s1, "Gt").messages;
-    assert!(passed.contains(&ServerMessage::TurnStarted { id: 2, time_ms: 30_000 }), "{passed:?}");
+    let fight_now = realm.fights.find_by_hero(1).expect("the fight");
+    let first_id = playing(&realm, fight_now);
+    let second_id = 3 - first_id;
+    let (first, second) = if first_id == 1 { (&mut s1, &mut s2) } else { (&mut s2, &mut s1) };
+    assert!(realm.handle(second, "Gt").messages.is_empty());
+    let passed = realm.handle(first, "Gt").messages;
+    assert!(passed.contains(&ServerMessage::TurnFinished(first_id)), "{passed:?}");
+    assert!(passed.contains(&ServerMessage::TurnStarted { id: second_id, time_ms: 30_000 }), "{passed:?}");
 
     // the monsters fall: the second character's pass ends the fight for both
     let id = realm.fights.find_by_hero(1).expect("the fight");
     for f in realm.fights.get_mut(id).unwrap().fighters.iter_mut().filter(|f| f.team == 1) {
         f.life = 0;
     }
-    let ended = realm.handle(&mut s2, "Gt").messages;
+    let last = if second_id == 1 { &mut s1 } else { &mut s2 };
+    let ended = realm.handle(last, "Gt").messages;
     let end = ending_of(&ended);
-    assert_eq!(end.me, 2, "the header names the one it is for");
+    assert_eq!(end.me, second_id, "the header names the one it is for");
     assert_eq!(end.entries.iter().map(|e| e.id).collect::<Vec<_>>(), vec![1, 2], "one entry per character");
     assert!(end.entries[0].xp_won > 0 && end.entries[0].xp_won == end.entries[1].xp_won, "{end:?}");
     assert!(end.entries.iter().all(|e| e.kamas_won >= 10), "{end:?}");
-    assert_eq!(ending_of(&rx1.try_iter().collect::<Vec<_>>()).me, 1, "the first one hears its own end");
+    if second_id == 2 {
+        assert_eq!(ending_of(&rx1.try_iter().collect::<Vec<_>>()).me, 1, "the other one hears its own end");
+    }
     assert!(realm.place_of(1).is_some() && realm.place_of(2).is_some(), "both go back to the map");
-    assert!(s2.fight.is_none(), "the second session leaves the fight");
+    assert!(s1.fight.is_none() || s2.fight.is_none(), "the session that ended the fight leaves it");
     assert!(realm.fights.get(id).is_none());
 }
 
@@ -415,14 +430,16 @@ fn the_turn_of_a_connected_character_passes_by_itself_after_its_time_and_the_oth
 fn a_character_that_comes_back_gets_the_time_left_of_its_turn() {
     let (mut realm, grid, from, group) = three_heroes();
     realm.clock_ms = 10_000_000;
-    let (_s1, mut s2, id, _rx1) = fight_of_two(&mut realm, &grid, from, group);
+    let (mut s1, mut s2, id, _rx1) = fight_of_two(&mut realm, &grid, from, group);
     let playing_now = playing(&realm, id);
-    disconnect(&mut realm, &mut s2);
+    // the character that leaves is the one that is not playing (the order is by initiative)
+    let away = if playing_now == 2 { 1 } else { 2 };
+    disconnect(&mut realm, if away == 2 { &mut s2 } else { &mut s1 });
     realm.clock_ms = 10_010_000;
     clock(&mut realm, 10_010_000);
     let (tx, _rx) = std::sync::mpsc::channel();
     realm.presence.open(12, tx);
-    let mut back = log_in_as(&mut realm, 12, 2);
+    let mut back = log_in_as(&mut realm, 12, away);
     let reply = realm.handle(&mut back, "GI");
     assert!(
         reply.messages.contains(&ServerMessage::TurnStarted { id: playing_now, time_ms: 20_000 }),

@@ -37,6 +37,15 @@ impl Session {
                     reply.messages.extend(self.teleport_self(map, cell, world));
                 }
                 Order::Teleport { .. } => {}
+                Order::JoinFight { target, due_ms } => {
+                    if world.clock_ms < due_ms {
+                        if let Some(conn) = self.link {
+                            world.presence.give_order(conn, Order::JoinFight { target, due_ms });
+                        }
+                    } else if self.fight.is_none() {
+                        reply.messages.extend(self.join_fight(target, world).messages);
+                    }
+                }
                 Order::Kick { notice } => {
                     // the game shows the text as an `M` message (info text 18)
                     reply.messages.push(ServerMessage::Unknown(notice));

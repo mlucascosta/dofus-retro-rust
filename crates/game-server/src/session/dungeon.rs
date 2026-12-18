@@ -1142,6 +1142,10 @@ mod room_tests {
         };
         let life_before = realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(i64::MAX);
         let mut walked = false;
+        let reached_by_foe = {
+            let (mine, _, foe, _, _) = snapshot(&realm, warrior.fight.expect("the fight goes on"));
+            grid.distance(mine, foe) == 1
+        };
         let mut won: Vec<ServerMessage> = Vec::new();
         for _ in 0..80 {
             if warrior.fight.is_none() {
@@ -1176,7 +1180,9 @@ mod room_tests {
                 realm.handle(&mut warrior, "Gt");
             }
         }
-        assert!(walked, "the character reached the monster by walking");
+        // the monster plays first by initiative: its opening turn may already close the distance, so the walk is
+        // only needed when it did not
+        assert!(walked || reached_by_foe, "the two met, by the character's walk or by the monster's opening");
         assert!(warrior.fight.is_none(), "the fight is over");
         let life_after = realm.characters.named("Warrior").expect("Warrior").life.unwrap_or(i64::MAX);
         assert!(life_after > 0, "the low-level character survives the monster's turns ({life_before} -> {life_after})");

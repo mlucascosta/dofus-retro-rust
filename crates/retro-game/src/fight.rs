@@ -154,6 +154,17 @@ impl FightState {
         }
     }
 
+    /// The side a fighter's line names (the `GM` of the fight): it settles the team whatever the placement cells said, and
+    /// for my own fighter it is my team (a character that comes back into a fight in progress never gets the cells).
+    pub fn set_team(&mut self, id: i64, team: u8) {
+        if let Some(f) = self.fighters.get_mut(&id) {
+            f.team = Some(team);
+        }
+        if id == self.me {
+            self.my_team = team;
+        }
+    }
+
     /// Marks a fighter as a summoned creature (it came in as the actor of kind -1).
     pub fn mark_summoned(&mut self, id: i64) {
         if let Some(f) = self.fighters.get_mut(&id) {

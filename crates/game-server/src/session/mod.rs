@@ -406,7 +406,8 @@ impl Session {
 
     /// Handles one line. Lines that do not parse or are not expected in this state get no answer.
     pub fn handle(&mut self, line: &str, world: &mut World, tickets: &mut TicketStore) -> Reply {
-        let reply = self.handle_line(line, world, tickets);
+        let mut reply = self.handle_line(line, world, tickets);
+        self.fill_experience(&mut reply, world);
         // the login lists how many characters the account has here: tell it again when they may have changed
         if let Some(account) =
             self.account.as_deref().filter(|_| ["AT", "AA", "AD"].iter().any(|p| line.starts_with(p)))
@@ -419,6 +420,25 @@ impl Session {
             tickets.enter(account, self.server);
         }
         reply
+    }
+
+    /// The sheets in a reply carry the experience bar of the character (`<where its level starts>,<its experience>,<where
+    /// the next level starts>`): the sheet builders do not know the level table, so the bar is written here, the one place
+    /// every answer of the connection goes through. Without a level table the sheet keeps the bar it was built with.
+    fn fill_experience(&self, reply: &mut Reply, world: &World) {
+        if world.levels.is_empty() {
+            return;
+        }
+        let Some(c) = self.selected.and_then(|id| world.characters.get(id)) else { return };
+        let xp = c.xp.unwrap_or_else(|| world.levels.floor_xp(c.level));
+        let bar = format!("{},{},{}", world.levels.floor_xp(c.level), xp, world.levels.floor_xp(c.level + 1).max(xp));
+        for message in &mut reply.messages {
+            if let ServerMessage::Stats(stats) = message {
+                if let Some(group) = stats.groups.first_mut() {
+                    *group = bar.clone();
+                }
+            }
+        }
     }
 
     /// The account of the connection, once its ticket was taken.

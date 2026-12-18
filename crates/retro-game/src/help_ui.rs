@@ -601,6 +601,11 @@ impl Prompt {
         Prompt { on_yes: yes, on_no: no, ..Prompt::new(Screen::AskYesNo, text) }
     }
 
+    /// A box with only a cancel button, for an invitation that waits for the answer.
+    pub fn waiting(text: impl Into<String>, cancel: Option<C>) -> Self {
+        Prompt { on_yes: cancel, ..Prompt::new(Screen::AskCancel, text) }
+    }
+
     /// A private message to a character.
     pub fn whisper(name: &str) -> Self {
         Prompt { target: name.to_owned(), ..Prompt::new(Screen::AskPrivateChat, texts::ask_private_chat(name)) }
@@ -967,7 +972,11 @@ impl HelpUi {
             (Some(a), _) => {
                 self.answered = None;
                 if !self.prompt.as_ref().is_some_and(|p| p.invitation && p.text == a.text) {
-                    let mut p = Prompt::confirm(a.text.clone(), Some(a.yes.clone()), Some(a.no.clone()));
+                    let mut p = if a.waiting {
+                        Prompt::waiting(a.text.clone(), Some(a.yes.clone()))
+                    } else {
+                        Prompt::confirm(a.text.clone(), Some(a.yes.clone()), Some(a.no.clone()))
+                    };
                     p.invitation = true;
                     self.ask(p);
                 }

@@ -293,10 +293,10 @@ impl Subway {
         self.open = true;
     }
 
-    /// The click on row `index`: a trip to the prism, unless it is in a fight.
+    /// The click on row `index`: a trip to the prism (`Wp`), unless it is in a fight.
     pub fn go(&self, index: usize) -> Option<C> {
         let p = self.prisms.get(index).filter(|p| p.cost.is_some())?;
-        Some(C::ZaapiUse(p.map))
+        Some(C::PrismUse(p.map))
     }
 }
 
@@ -577,4 +577,18 @@ pub fn apply(game: &mut GameState, message: &S) -> bool {
         || game.guild_houses.apply(message)
         || game.house.apply(message)
         || game.guild_panels.apply(message)
+}
+
+#[cfg(test)]
+mod subway_tests {
+    use super::*;
+
+    /// A row of the prism menu asks the prism trip (`Wp`), not the zaapi one; a prism in a fight does not answer.
+    #[test]
+    fn the_subway_row_travels_by_the_prism_request() {
+        let mut s = Subway::default();
+        s.open_list("10|10;0|20;45|30;*");
+        assert_eq!(s.go(1), Some(C::PrismUse(20)));
+        assert_eq!(s.go(2), None);
+    }
 }

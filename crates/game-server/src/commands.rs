@@ -13,6 +13,9 @@ pub enum Order {
     Teleport { map: u32, cell: i32 },
     /// The connection is closed after this text is shown to the player.
     Kick { notice: String },
+    /// Join the fight of the character `target` once the server clock reaches `due_ms` (a follower of the master of
+    /// the group, after its interval).
+    JoinFight { target: i64, due_ms: u64 },
 }
 
 /// One command of the console: name, arguments and what it does.

@@ -515,6 +515,8 @@ thread_local! {
     /// Set while a test builds a leveled session: the character is seeded at level 1, in the administration group (the
     /// console `LEVEL` raises it), and the session loads the class and the experience tables of the pack.
     static LEVELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The base points of wisdom `grow_character` buys before the element (read once, then back to 0).
+    static WISDOM_POINTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// What one fight cost the character and paid: the life at the placement, the life taken and given back by effects during
@@ -6610,6 +6612,11 @@ fn grow_character(game: &mut Connection, level: u32) {
     // needs to live through the fights (the soft cap is at the `custos-capital.txt` tier the points are paid by).
     let costs = game_server::boost::BoostCosts::parse(&pack_file("custos-capital.txt")).unwrap();
     let soft_cap = level;
+    // `WISDOM_POINTS`: a test that reads the experience of a fight puts this many points on wisdom first (three capital each)
+    for _ in 0..WISDOM_POINTS.take() {
+        game.send(&[C::BoostStat(BaseStat::Wisdom)]).unwrap();
+        sheet = next_sheet(game);
+    }
     let mut base = 0u32;
     while let Some(capital) = sheet.capital().filter(|c| *c > 0) {
         let step = costs
@@ -7060,7 +7067,7 @@ fn play_quest_151(game: &mut Connection, id: CharacterId, pack: &Path) -> (u32, 
 }
 
 /// Quest 152, step 268, over real sockets (`missoes.txt`, `dialogos.txt`, `npcs.txt`, `grupos-mapas.txt`): the level 120
-/// character walks the real exits to NPC 811 on 7429 (cell 369). The real question 3364 offers the answer 3008, which
+/// character, built as a player builds one (`grow_character`: points on its element and its best spells), walks the real exits to NPC 811 on 7429 (cell 369). The real question 3364 offers the answer 3008, which
 /// opens 3365 (answer 3009), which opens 3366 whose answer 3010 has the action `M152`: it starts the quest (054; step 268
 /// asks two 47, two 344, one 343 and a talk). The next talk to 811 marks the talk (573). None of the three monsters is in
 /// a real group of Astrub, so the character walks the real exits (38 real map changes in all) to the first group of 2180
@@ -7074,7 +7081,7 @@ fn play_quest_151(game: &mut Connection, id: CharacterId, pack: &Path) -> (u32, 
 fn character_plays_quest_152_first_step_over_sockets() {
     let Some(pack) = real_pack() else { return };
     let mut clock = None;
-    let Some((mut game, id, _, dir)) = real_astrub_session("quest152", &[], 120, |game| {
+    let Some((mut game, id, _, dir)) = real_leveled_session("quest152", 120, |game| {
         clock = Some(game.clock.clone());
         game.dialogs.scripts = game_server::scripts::Scripts::parse("").unwrap();
         let lines = pack_group_lines_with(&[2180], &[47], (2, 2))
@@ -7084,7 +7091,6 @@ fn character_plays_quest_152_first_step_over_sockets() {
     }) else {
         return;
     };
-    use_spell_141();
     let mut cell = walk_real_route(&mut game, &pack, id, 262, &ROUTE_Q152);
     let npc = real_actor(7429, 811);
 
@@ -13680,6 +13686,294 @@ fn character_plays_quest_3_to_the_end_over_sockets() {
     rest(&mut game, clock.as_ref().expect("the clock handle"));
     assert_notices(&game.seen.clone(), &[("055", "3"), ("056", "3"), ("08", "15000"), ("045", "2500")]);
     assert!(text_finished(&mut game, 3), "3 is finished");
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The damage of the reference formula for one jet, written from its code (the float arithmetic of the game, strength and
+/// the like read as the sheet shows them, no bonus damage, no armour): `jet * (100 + stat) / 100`, less the percent of the
+/// target's resistance cut to a whole number, nothing below 1, cut to a whole number again.
+fn reference_damage(jet: i32, stat: i64, resistance_percent: i64) -> i32 {
+    let stat = stat.max(0) as f32;
+    let raw = jet as f32 * ((100.0 + stat) / 100.0);
+    let cut = ((raw / 100.0_f32) * resistance_percent as f32) as i32;
+    let left = raw - cut as f32;
+    if left < 1.0 {
+        0
+    } else {
+        left as i32
+    }
+}
+
+/// The experience of the reference for a character that fights alone (`getXp`): `(1 + wisdom / 100) * (0.5 + 0.6) * ratio *
+/// group experience / 1`, the wisdom being half the level plus the wisdom stat, the ratio 1 under a spread of 3 between the sums of
+/// the levels and its inverse above, cut to a whole number. The percent of the challenges won is divided by 100 in whole
+/// numbers by the game, so one challenge of less than 100 adds nothing (the fight of the test has at most one).
+fn reference_xp(level: u32, wisdom: i64, foes_levels: u32, group_xp: u64) -> i64 {
+    reference_xp_with(level, wisdom, foes_levels, group_xp, 1)
+}
+
+/// `reference_xp` with the whole-number factor `1 + challenge / 100` the game multiplies by.
+fn reference_xp_with(level: u32, wisdom: i64, foes_levels: u32, group_xp: u64, challenge_factor: i64) -> i64 {
+    let sage = f64::from(level) * 0.5 + wisdom as f64;
+    let (high, low) = (foes_levels.max(level), foes_levels.min(level));
+    let spread = f64::from(high) / f64::from(low);
+    let ratio = if spread < 3.0 { 1.0 } else { 1.0 / spread };
+    ((1.0 + sage / 100.0) * challenge_factor as f64 * (0.5 + 0.6) * ratio * (group_xp as f64)) as i64
+}
+
+/// The initiative of the reference (`getInitiative`) of a character of a class other than the one with the double life
+/// divisor: the maximum life less 55 over 4 (whole), plus the equipment and the four characteristics, times the share of the
+/// life left.
+fn reference_initiative(life: i64, max_life: i64, characteristics: i64) -> i64 {
+    let coef = ((max_life - 55) / 4 + characteristics) as f64;
+    ((coef * ((life - 55) as f64 / (max_life - 55) as f64)) as i64).max(0)
+}
+
+/// A cast seen in the fight: spell, level, critical, and the (target, life change) pairs.
+type Cast = (u32, u8, bool, Vec<(i64, i64)>);
+
+/// S6, damage, initiative, experience and drops against the reference (T307): a character built as a player builds one
+/// (wisdom bought first) beats a real group of 7410 over sockets. Every damage line of every cast of the character (the
+/// critical casts left out) must be a number the reference formula gives for one of the jets of its line, with the strength,
+/// chance, intelligence or agility of the sheet and the resistance of the sheet of the monster hit; the initiative of the
+/// sheet is the reference's; the experience of the end of the fight is the reference's, from the sheets and the rewards of the
+/// monsters; and every item won is a drop of a monster of the group whose ceil is within the prospecting of the sheet.
+#[test]
+fn fight_numbers_match_the_reference_formulas_over_sockets() {
+    use retro_protocol::fight::FightAction as A;
+    let Some(pack) = real_pack() else { return };
+    WISDOM_POINTS.set(20);
+    let Some((mut game, id, _store, dir)) = real_leveled_session("formulas", GRIND_LEVEL, |_| {}) else { return };
+    let (tx, rx) = std::sync::mpsc::channel();
+    game.tap = Some(tx);
+    let level_of: BTreeMap<(u32, u8), u32> = pack_file("monstros-fichas.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            Some(((f.first()?.parse().ok()?, f.get(1)?.parse().ok()?), f.get(2)?.parse().ok()?))
+        })
+        .collect();
+    walk(&mut game, &real_grid(&pack, 7411), id, 262, 22);
+    assert_eq!(arrive(&mut game, id, 7410), Some(458));
+    let grid = real_grid(&pack, 7410);
+    let (_, group_cell, members) = group_members(&game.seen)
+        .into_iter()
+        .min_by_key(|(_, _, m)| m.iter().map(|k| level_of.get(k).copied().unwrap_or(99)).sum::<u32>())
+        .expect("a real group on 7410");
+    let traits: Vec<i64> = TRAITS.get().to_vec();
+    let (_, _, outcome) = fight_group(&mut game, &grid, id, 458, group_cell, 7410, Duration::from_secs(90));
+    assert!(outcome.ended && outcome.alive && outcome.foes_down, "the group {members:?} is beaten");
+
+    // what the tap saw: the monsters, the casts of the character and the life each one took
+    let mut models: BTreeMap<i64, (u32, u8)> = BTreeMap::new();
+    let mut casts: Vec<Cast> = Vec::new();
+    let mut sheet = None;
+    let mut end = None;
+    while let Ok(m) = rx.try_recv() {
+        note_monsters(&m, &mut models);
+        match &m {
+            S::Stats(s) => sheet = Some(s.clone()),
+            S::FightEnded { raw, .. } => end = Some(read_fight_end(raw).unwrap()),
+            S::GameAction { kind, fields, .. } => match A::read(*kind, fields) {
+                Some(A::SpellCast { caster, spell, level, critical, .. }) if caster == id.0 => {
+                    casts.push((spell, level, critical, Vec::new()))
+                }
+                Some(A::SpellCast { .. }) => casts.push((0, 0, true, Vec::new())),
+                Some(A::Life { source, target, delta }) if source == id.0 && delta < 0 => {
+                    if let Some(last) = casts.last_mut() {
+                        last.3.push((target, -delta));
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    if std::env::var_os("FORMULAS_LOG").is_some() {
+        eprintln!("FORMULAS traits {traits:?} casts {casts:?} models {models:?}");
+    }
+    let spells = pack_file("feiticos.txt");
+    let (mut checked, mut critical, mut killing) = (0, 0, 0);
+    // the hit that kills a monster shows the life it had left, which is below the jet: the last cast on each target
+    let mut last_cast: BTreeMap<i64, usize> = BTreeMap::new();
+    for (index, cast) in casts.iter().enumerate() {
+        for hit in &cast.3 {
+            last_cast.insert(hit.0, index);
+        }
+    }
+    for (index, (spell, level, is_critical, hits)) in casts.iter().enumerate() {
+        if *spell == 0 {
+            continue;
+        }
+        if *is_critical {
+            critical += 1;
+            continue;
+        }
+        let line = spells.lines().find(|l| l.starts_with(&format!("{spell}:{level}:"))).expect("the spell line");
+        let lines: Vec<(i64, i32, i32)> = line
+            .splitn(7, ':')
+            .nth(6)
+            .unwrap()
+            .split('|')
+            .filter_map(|e| {
+                let p: Vec<i64> = e.split(',').filter_map(|x| x.parse().ok()).collect();
+                (p.len() >= 3 && (96..=100).contains(&p[0])).then(|| (p[0], p[1] as i32, p[2] as i32))
+            })
+            .collect();
+        let mut targets: Vec<i64> = hits.iter().map(|h| h.0).collect();
+        targets.dedup();
+        for target in targets {
+            let taken: Vec<i64> = hits.iter().filter(|h| h.0 == target).map(|h| h.1).collect();
+            assert_eq!(taken.len(), lines.len(), "one hit per damage line of {spell}:{level} on {target}: {taken:?}");
+            let resistances = foe_resistances(models.get(&target).copied());
+            for (&(effect, low, high), &got) in lines.iter().zip(&taken) {
+                // strength for neutral and earth, chance for water, intelligence for fire, agility for air
+                let (stat, resistance) = match effect {
+                    100 => (traits[0], resistances[0]),
+                    97 => (traits[0], resistances[1]),
+                    99 => (traits[5], resistances[2]),
+                    96 => (traits[3], resistances[3]),
+                    _ => (traits[4], resistances[4]),
+                };
+                let allowed: Vec<i32> = (low..=high).map(|j| reference_damage(j, stat, resistance)).collect();
+                if last_cast.get(&target) == Some(&index) && (got as i32) < *allowed.iter().min().unwrap() {
+                    killing += 1;
+                    continue;
+                }
+                assert!(
+                    allowed.contains(&(got as i32)),
+                    "spell {spell}:{level} effect {effect} took {got} from {:?}; the reference gives {allowed:?} (stat {stat}, resistance {resistance})",
+                    models.get(&target)
+                );
+                checked += 1;
+            }
+        }
+    }
+    eprintln!(
+        "FORMULAS damage lines checked {checked}, critical casts left out {critical}, killing hits left out {killing}"
+    );
+    assert!(checked >= 3, "the fight has damage lines to check: {casts:?}");
+
+    // the initiative of the sheet
+    let sheet = sheet.expect("a sheet after the fight");
+    let (life, max_life) = sheet.life().expect("life");
+    let characteristics = traits[0] + traits[3] + traits[4] + traits[5];
+    assert_eq!(
+        sheet.initiative(),
+        Some(reference_initiative(life, max_life, characteristics)),
+        "initiative of life {life}/{max_life} and characteristics {characteristics}"
+    );
+
+    // the experience of the fight: the sheets give the levels and the rewards the experience of each monster
+    let end = end.expect("the end of the fight");
+    let mine = end.entries.iter().find(|e| e.id == id.0).expect("my entry");
+    let rewards = pack_file("monstros-recompensas.txt");
+    let group_xp: u64 = members
+        .iter()
+        .map(|(model, grade)| {
+            rewards
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{model}:{grade}:")))
+                .and_then(|r| r.split(':').next()?.parse::<u64>().ok())
+                .expect("the reward of the monster")
+        })
+        .sum();
+    let foes_levels: u32 = members.iter().map(|k| level_of[k]).sum();
+    // the challenge of the fight (75 here) is under 100 and adds nothing; one of 150 would double the share
+    let plain = reference_xp(GRIND_LEVEL, traits[2], foes_levels, group_xp);
+    assert!(
+        mine.xp_won == plain || mine.xp_won == reference_xp_with(GRIND_LEVEL, traits[2], foes_levels, group_xp, 2),
+        "experience {} of {members:?} (wisdom {}, group {group_xp}); the reference gives {plain}",
+        mine.xp_won,
+        traits[2]
+    );
+
+    // the drops: only what the monsters of the group can drop, with a ceil within the prospecting
+    let prospecting = sheet.prospecting().expect("prospecting");
+    let drops = pack_file("drops.txt");
+    for (model, _) in read_items(&mine.items) {
+        let possible = drops.lines().filter(|l| !l.starts_with('#')).any(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            let monster: u32 = f.first().and_then(|x| x.parse().ok()).unwrap_or(u32::MAX);
+            f.get(1).and_then(|x| x.parse::<u32>().ok()) == Some(model)
+                && (monster == 0 || members.iter().any(|(m, _)| *m == monster))
+                && f.get(4).and_then(|x| x.parse::<i64>().ok()).is_some_and(|ceil| ceil <= prospecting)
+        });
+        assert!(possible, "item {model} is a drop of {members:?} within a prospecting of {prospecting}");
+    }
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The show objective over real sockets (T307, quest 304, `missoes.txt`): NPC 726 (map 7760, question 2975) asks to be shown
+/// the item 9110 (objective 1149, step 526). Stand-in: the pack names no giver, so the rules written here start the quest on
+/// the first talk and take the show on the second. The show marks the objective and the step moves on (938), and unlike a
+/// delivery the item stays in the bag.
+#[test]
+fn character_is_shown_an_item_for_quest_304_over_sockets() {
+    let Some(pack) = real_pack() else { return };
+    let scripts = "726|avail:304|0|quest:304;ask:2975\n726|step:304:526|0|bring:304;ask:2975;else;ask:2975\n";
+    let Some((mut game, id, store, dir)) = real_astrub_session("quest304", &[], 5, |game| {
+        set_rules(game, scripts);
+        fill_bag(game, &[(9110, 1)]);
+    }) else {
+        return;
+    };
+    let _ = walk_real_maps(&mut game, &pack, id, 7411, 262, &[7760]);
+    let seen = listen_at(&mut game, 7760, 726, 2975);
+    assert_notices(&seen, &[("054", "304")]);
+    let text = quest_steps_text(&mut game, 304);
+    assert!(text.starts_with("304;0;0|526|1149,0|"), "304 asks the show: {text}");
+    let seen = listen_at(&mut game, 7760, 726, 2975);
+    assert!(!seen.contains(&notice("022", "1~9110")), "nothing is taken by a show: {seen:?}");
+    let text = quest_steps_text(&mut game, 304);
+    assert!(text.starts_with("304;0;0|938|"), "the show moves the quest to step 938: {text}");
+    assert_eq!(store_bag(&store, id).iter().filter(|i| i.model == 9110).map(|i| i.quantity).sum::<u32>(), 1);
+    drop(game);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The escort objective over real sockets (T307, quest 31, `missoes.txt`): the step 116 asks a generic objective (211) and an escort to the map at 7,-18 (212, map 7460 by the table of positions). A
+/// rule starts the quest at NPC 808 (7314, question 3336); from then on the entry of each map shows the escorted NPC (the actor
+/// of negative id the session gives it), and the walk over the real exits to 7460 meets the objective, which ends the escort (the generic objective stays open: nothing in the pack meets it).
+#[test]
+fn character_escorts_an_npc_to_the_map_of_quest_31_over_sockets() {
+    use retro_protocol::map::ActorChange;
+    let Some(pack) = real_pack() else { return };
+    let scripts = "808|avail:31|0|quest:31;ask:3336\n";
+    let Some((mut game, id, _, dir)) = real_astrub_session("quest31", &[], 5, |game| set_rules(game, scripts)) else {
+        return;
+    };
+    let cell = walk_real_maps(&mut game, &pack, id, 7411, 262, &[7314]);
+    let seen = listen_at(&mut game, 7314, 808, 3336);
+    assert_notices(&seen, &[("054", "31")]);
+    let text = quest_steps_text(&mut game, 31);
+    assert!(text.starts_with("31;0;0|116|"), "31 is open on step 116: {text}");
+    // the escorted NPC enters the next map with the character, and again on each map after it
+    game.seen.clear();
+    let escort = -3_000_000 - id.0;
+    let shows = |seen: &[S]| {
+        seen.iter().any(|m| {
+            matches!(m, S::MapActors(changes)
+                if changes.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(escort))))
+        })
+    };
+    let cell = walk_real_maps(&mut game, &pack, id, 7314, cell, &[7329]);
+    assert!(shows(&game.seen), "the escort walks in: {:?}", game.seen);
+    game.seen.clear();
+    let cell = walk_real_maps(&mut game, &pack, id, 7329, cell, &[7331]);
+    assert!(shows(&game.seen), "and follows to the next map: {:?}", game.seen);
+    game.seen.clear();
+    let _ = walk_real_maps(&mut game, &pack, id, 7331, cell, &[7332, 7348, 7381, 7380, 7396, 7412, 7428, 7444, 7460]);
+    let text = quest_steps_text(&mut game, 31);
+    assert!(text.contains("212,1") && text.contains("211,0"), "the arrival meets only the escort objective: {text}");
+    assert!(
+        !game.seen.iter().any(|m| matches!(m, S::MapActors(c)
+            if c.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(escort))))),
+        "the escort is gone on arrival"
+    );
     drop(game);
     let _ = std::fs::remove_dir_all(&dir);
 }

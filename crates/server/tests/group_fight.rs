@@ -154,7 +154,7 @@ fn fight_with_both(
     bow: CharacterId,
     breeze: CharacterId,
     walk: retro_protocol::path::MovePath,
-) -> Vec<i32> {
+) -> (Vec<i32>, Vec<i64>) {
     alfa.send(&[C::RequestMove(walk)]).unwrap();
     expect(alfa, "GA Movement", |m| matches!(m, S::Movement { action: 1, .. }));
     alfa.send(&[C::ActionFinished(1)]).unwrap();
@@ -170,17 +170,23 @@ fn fight_with_both(
     bravo.send(&[C::Ready(true)]).unwrap();
     expect(bravo, "GS", |m| matches!(m, S::FightStarted));
     expect(alfa, "GS", |m| matches!(m, S::FightStarted));
+    // the turn order is by initiative: the characters play in the order it gives, not the order they joined
+    let order = match expect(alfa, "GTL", |m| matches!(m, S::TurnOrder(_))) {
+        S::TurnOrder(order) => order.into_iter().filter(|id| *id > 0).collect::<Vec<i64>>(),
+        other => unreachable!("{other:?}"),
+    };
     let states = match expect(alfa, "GTM", |m| matches!(m, S::FighterStates(_))) {
         S::FighterStates(states) => states,
         other => unreachable!("{other:?}"),
     };
-    states
+    let cells = states
         .iter()
         .filter_map(|s| match s {
             FighterTurnState::Alive { id, cell: Some(cell), .. } if *id < 0 => Some(i32::from(cell.0)),
             _ => None,
         })
-        .collect()
+        .collect();
+    (cells, order)
 }
 
 #[test]
@@ -197,14 +203,16 @@ fn two_characters_beat_a_group_together_and_each_gets_its_share() {
     let breeze = id_of(&list, "Breeze");
     enter(&mut bravo, breeze);
 
-    let monsters = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
+    let (monsters, order) = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
     assert_eq!(monsters.len(), 2, "the two monsters of the group, with their cells: {monsters:?}");
+    let heroes: Vec<(u8, CharacterId)> =
+        order.iter().map(|id| if *id == bow.0 { (0, bow) } else { (1, breeze) }).collect();
 
     // turns: the one whose turn it is casts on the first monster not hit yet, then passes; the other waits for its turn
     let mut hit: Vec<i32> = Vec::new();
     let mut end: Option<(String, u8)> = None;
     'fight: for _ in 0..ROUNDS {
-        for (me, hero) in [(0u8, bow), (1, breeze)] {
+        for &(me, hero) in &heroes {
             let game = if me == 0 { &mut alfa } else { &mut bravo };
             let turn = game
                 .wait_for("TUR or GE", TIMEOUT, |m| {
@@ -318,7 +326,7 @@ fn a_character_that_drops_in_the_fight_comes_back_to_it_in_its_place_and_finishe
     let (mut bravo, list) = open_game(&login_address, "bravo");
     let breeze = id_of(&list, "Breeze");
     enter(&mut bravo, breeze);
-    let monsters = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
+    let (monsters, _) = fight_with_both(&mut alfa, &mut bravo, bow, breeze, walk_to(&grid, synth.input, group));
     assert_eq!(monsters.len(), 2);
 
     let (own_cell, own_life) = match expect(&mut bravo, "GTM", |m| matches!(m, S::FighterStates(_))) {

@@ -180,7 +180,7 @@ Código em `session/console_lot2.rs`; respostas em português em `retro_game::te
 
 | Comando | Efeito |
 |---|---|
-| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; o servidor não tem pontos de loja, então N é sempre 0 |
+| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; N são os pontos da conta do personagem no armazém (0 sem armazém ou sem a conta, T305) |
 | `SHOWSTORE <nome>` | os objetos da banca do personagem (número, modelo, quantidade), entre duas linhas de `=` |
 | `ONLINE [nome]` | grava e manda o jogador embora (`M04`) para ele entrar de novo com o estado lido; sobre si mesmo só grava e responde |
 | `XPJOB <ofício> <xp> [nome]` | soma experiência a um ofício que o alvo conhece; valor que não é número, ofício -1 ou experiência negativa: "valores inválidos"; ofício que o alvo não tem: erro; o alvo recebe `JX` (e `JN` se subiu de nível) |
@@ -262,7 +262,7 @@ refeita, fim de luta).
 | `EMOTE <n> [nome]` | dá o emoticon n (a lista é enviada de novo) |
 | `LSPELL <feitiço> [nome]` | o personagem aprende o feitiço no nível 1 |
 | `PETSRES <objeto>` | ressuscita o mascote do objeto (vida 1) |
-| `SHOWMOUNT <nome>` | lista o que a montaria carrega (aqui a montaria não carrega objetos: só o cabeçalho) |
+| `SHOWMOUNT <nome>` | lista o que a montaria carrega (aqui a montaria não carrega objetos: só o cabeçalho; a referência lista os objetos do inventário da montaria, que não existe aqui, T305) |
 | `ERASEMAP`, `ERASEALLMAP` | apagam os objetos do chão do mapa / de todos os mapas |
 | `ADDTRIGGER <mapa>,<célula>`, `DELTRIGGER <célula>` | gatilho de passo que leva a outro lugar / apaga os gatilhos da célula |
 | `SAVETHAT` (`STRIGGER`), `APPLYTHAT`, `APTRIGGER` | guarda o lugar; gatilho daqui para o lugar guardado; do lugar guardado para cá |
@@ -273,7 +273,7 @@ refeita, fim de luta).
 | `ADDSF`, `RSF`, `MSF <de> <para>`, `SF <n>`, `ISSF <n>`, `SHOWSF`, `HAVESF` | esquemas de posicionamento: criar do mapa, apagar o do mapa, trocar um por outro, dar ao mapa, ver se cabe, listar, ver o do mapa |
 | `DALLSFBUG`, `APPLYALEASF` | tira as células ruins dos mapas com monstros / dá esquema que cabe aos mapas sem células |
 | `GETCASES` (`B1`), `A1`, `C1` | captura as células por onde quem digita anda (liga e desliga); célula das montarias do cercado; células de objeto do cercado |
-| `FLOOD <nome> <n>` | substituto: só confere as palavras e recusa (o servidor nunca abre páginas no computador do jogador) |
+| `FLOOD <nome> <n>` | só confere as palavras e recusa (o servidor nunca abre páginas no computador do jogador); a referência não tem esse comando, então não há comportamento a portar (T305) |
 | `MUTEIP <nome> <min>`, `UNMUTEIP <nome>` | silencia / libera todas as contas que jogam do endereço do personagem |
 | `BANIP <nome>`, `BANBYIP <ip>`, `UNBANIP <nome ou ip>` | bane o endereço (e as contas em linha dele) / bane o endereço dado / retira o ban |
 
@@ -292,7 +292,7 @@ Administrador:
 
 | Comando | O que faz |
 |---|---|
-| `GETAREA` | mostra a sub-área do mapa de quem digita (a área e a superárea ficam em -1: o pacote não as traz) |
+| `GETAREA` | mostra a sub-área do mapa de quem digita, a área (tabela de subáreas) e a superárea (posições do arquivo de língua); o que o dado não traz fica em -1 (T305) |
 | `ITEMTYPE <tipos>` | lista os modelos de equipamento dos tipos dados, nível de 2 a 50, sem os tipos 23 e 18 |
 | `LINEM <monstro>,<nível>` | monta a linha de grupo `\|monstro,nível\|` |
 
@@ -301,15 +301,14 @@ Jogador:
 | Comando | O que faz |
 |---|---|
 | `.groupe` | junta num grupo os personagens em jogo do mesmo endereço de quem digita (`Parties::join`, sem convite) |
-| `.event` | entra no evento aberto (`Events`: aberto, cheio, mesma rede, já começou); o evento em si não tem jogos ainda |
+| `.event` | entra no evento aberto (`Events`: aberto, cheio, mesma rede, já começou); o evento em si não tem jogos ainda (a referência tem dois e lê a tabela de um banco que o pacote não traz; fica marcado, T305) |
 | `.auction [mostrar\|preço]` | fila de venda do leiloeiro: até 3 por vendedor, preço de 10 a 1.000.000; a troca com o leiloeiro não está feita, o "aberto" é marcado por código |
 | `.master [nome]` | liga e desliga o modo mestre, ou passa a chefia a outro do grupo; avisa o grupo |
 | `.pass` | liga e desliga, para o seguidor, a opção de passar a vez |
 | `.interval <s>` | intervalo do seguidor, de 1 a 29 segundos (outros valores são recusados) |
 
 Modo mestre: quem tem o modo ligado leva os seguidores do grupo ao mesmo mapa e célula a cada troca de mapa
-(`Order::Teleport`). A saída do grupo, ou a mudança de chefe, apaga o mestre e as opções de quem sai. Substitutos: o
-seguidor não entra nas lutas do mestre depois do intervalo, e `.pass` só guarda a opção.
+(`Order::Teleport`). Quando o mestre entra numa luta que já existe (`GA903`), cada seguidor que está no mesmo mapa e fora de luta recebe `Order::JoinFight` e entra na mesma luta depois dos segundos do seu `.interval` (T305). A saída do grupo, ou a mudança de chefe, apaga o mestre e as opções de quem sai. Substituto: `.pass` só guarda a opção.
 
 Efeitos reais (antes só guardavam o sinal), cada um com um teste:
 

@@ -320,6 +320,9 @@ impl GameState {
                     if let ActorChange::Enter(a) | ActorChange::Change(a) = x {
                         if let (Some(id), Some(c)) = (a.id(), a.cell()) {
                             f.put(id, i32::from(c.0));
+                            if let Some(team) = a.fight_team() {
+                                f.set_team(id, team);
+                            }
                             if a.kind() == Some(retro_protocol::map::ActorKind::Fighter(-1)) {
                                 f.mark_summoned(id);
                             }

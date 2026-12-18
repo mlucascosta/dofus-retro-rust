@@ -1083,7 +1083,7 @@ impl TravelUi {
             (Screen::Subway, "close" | "close2") => {
                 game.waypoints.subway.open = false;
                 self.close(screen);
-                return vec![C::ZaapiLeave];
+                return vec![C::PrismLeave];
             }
             (Screen::Subway, "list") => {
                 let n = game.waypoints.subway.prisms.len();

@@ -251,6 +251,9 @@ pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
     Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, kamas)
         .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
+        // the sheet shows the initiative of the game's formula and the prospecting with a tenth of the chance added (the
+        // fights use the prospecting without it)
+        .with_initiative_and_prospecting(hero.stats.effect(174), hero.prospecting + hero.stats.effect(123).max(0) / 10)
         .with_points(i64::from(c.capital), i64::from(c.spell_points))
         .with_alignment(&c.standing.sheet())
         .with_base_traits(&c.base_traits.map(i64::from))

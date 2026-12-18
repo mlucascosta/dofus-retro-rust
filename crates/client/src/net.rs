@@ -69,3 +69,11 @@ impl Connection {
         let _ = self.writer.shutdown(std::net::Shutdown::Both);
     }
 }
+
+/// A connection that goes away (the application is closed, or its player drops) closes the socket for good: the reader
+/// thread holds a second handle to it, so letting go of the writer alone would leave the server's end open.
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

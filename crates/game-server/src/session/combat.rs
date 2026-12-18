@@ -963,7 +963,24 @@ impl Session {
             world.presence.join_fight(conn, me.0);
         }
         self.fight = Some(fight_id);
+        self.call_followers_to_fight(me, target, map, world);
         Reply { messages, close: false }
+    }
+
+    /// The master of the group joined the fight of `target` on `map`: each follower of the group that stands on that map,
+    /// out of a fight, joins it after the seconds of its interval (`.interval`).
+    pub(super) fn call_followers_to_fight(&self, master: CharacterId, target: i64, map: u32, world: &mut World) {
+        let Some(conn) = self.link else { return };
+        let Some(group) = world.presence.parties.group(conn).filter(|g| g.master == Some(master)) else { return };
+        let members = group.members.clone();
+        for member in members.iter().filter(|m| m.character != master) {
+            let there = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&member.character).copied();
+            if there.map(|(m, _)| m) == Some(map) && world.presence.fight_conn(member.character.0).is_none() {
+                let wait = u64::from(world.presence.parties.option(member.character).seconds) * 1000;
+                let due_ms = world.clock_ms + wait;
+                world.presence.give_order(member.conn, crate::commands::Order::JoinFight { target, due_ms });
+            }
+        }
     }
 
     /// The character of this session (the hero of its fight actions); -1 without one.

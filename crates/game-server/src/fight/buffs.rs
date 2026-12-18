@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// One turn off a buff, as the game counts it: only a buff with turns left loses one, so a buff of 0 turns (a line with
+/// no duration, put on a player) goes at the end of the turn it was held through and a buff of -1 turns never goes.
+fn count_down(b: &mut Buff) {
+    if b.turns > 0 {
+        b.turns -= 1;
+    }
+}
+
 /// Keeps the buffs of `f` that `keep` accepts (it may count their turns down). A vitality buff that goes takes its value off
 /// the life and the maximum life again, as the game reads them (is the raw life plus the buff).
 /// The states that dropped 950 buffs take off come back as (state, caster of the buff): the state goes with its buff
@@ -1096,7 +1104,7 @@ impl Fight {
             let holder = f.id;
             lapsed.extend(drop_buffs(f, |b| {
                 if SHIELD_SPELLS.contains(&b.spell) && b.caster == id {
-                    b.turns -= 1;
+                    count_down(b);
                     let keep = b.turns != 0;
                     if !keep && b.effect == 787 {
                         released.push((holder, b.clone()));
@@ -1112,7 +1120,7 @@ impl Fight {
                 if SHIELD_SPELLS.contains(&b.spell) {
                     return true;
                 }
-                b.turns -= 1;
+                count_down(b);
                 let keep = b.turns != 0 && !dead.contains(&b.caster);
                 if !keep && b.effect == 787 {
                     released.push((id, b.clone()));

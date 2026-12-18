@@ -31,6 +31,8 @@ pub mod id {
     /// AP and MP as the game reads them: the buffs of the turn start add to the sheet's points.
     pub const AP: u32 = 111;
     pub const MP: u32 = 128;
+    /// Wisdom (`STATS_ADD_SAGE`): read as it is, no loss taken off.
+    pub const WISDOM: u32 = 124;
     pub const DODGE_AP: u32 = 160;
     pub const DODGE_MP: u32 = 161;
 }
@@ -684,5 +686,94 @@ mod tests {
         assert_eq!(critical_rate(30, 88), 19, "ln 100 is about 4.605");
         assert_eq!(critical_rate(3, 100), 2, "trunc(1.9) is 1, raised to 2");
         assert_eq!(critical_rate(-5, 0), 2, "a bonus above the rate still leaves 2");
+    }
+
+    /// The reference's removal chance, written from its code with its float arithmetic: every point is lost when the draw
+    /// (0 to 100) is at most `round(pts / max * caster / target * 0.5 * 100)`, the dodges below 1 counting as 1.
+    fn reference_points_lost(value: i64, left: i64, max: i64, caster: i64, target: i64, draws: &[i64]) -> i64 {
+        let caster = if caster <= 0 { 1.0_f32 } else { caster as f32 };
+        let target = if target <= 0 { 1.0_f32 } else { target as f32 };
+        let mut lost = 0;
+        for i in 0..value {
+            let pts = (left - lost) as f32;
+            let chance =
+                (((pts / max as f32 * caster / target) as f64 * 0.5) as f32 * 100.0_f32 + 0.5_f32).floor() as i64;
+            if chance >= draws[i as usize] {
+                lost += 1;
+            }
+        }
+        lost
+    }
+
+    #[test]
+    fn the_points_lost_follow_the_reference_over_a_grid_of_cases() {
+        // (value, points left, points of a turn, dodge of the caster, dodge of the target)
+        let cases = [
+            (1, 6, 6, 1, 1),
+            (2, 6, 6, 10, 1),
+            (2, 3, 6, 10, 10),
+            (4, 6, 6, 4, 12),
+            (3, 1, 3, 0, 0),
+            (2, 4, 6, -3, 7),
+            (5, 9, 6, 20, 2),
+            (1, 0, 6, 5, 5),
+        ];
+        for (value, left, max, caster, target) in cases {
+            for base in [0_i64, 7, 23, 49, 50, 51, 77, 100] {
+                let draws: Vec<i64> = (0..value).map(|i| (base + i * 13) % 101).collect();
+                let mut at = 0;
+                let got = points_lost(value, left, max, caster, target, || {
+                    at += 1;
+                    draws[at - 1]
+                });
+                assert_eq!(
+                    got,
+                    reference_points_lost(value, left, max, caster, target, &draws),
+                    "{value} points of {left}/{max}, dodges {caster} against {target}, draws {draws:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_monster_dodge_is_its_sixth_resistance_and_a_quarter_of_the_wisdom_it_made_from_it() {
+        // the reference reads a grade's AP dodge from the sixth resistance, sets its wisdom to three times that number
+        // and adds a quarter of the wisdom to both dodges: 6 + 18 / 4 = 10
+        let grade = FightStats::of_monster_grade(&[0, 0, 0, 0, 0, 6, 8], Some([0, 40, 0, 0, 0]), None);
+        assert_eq!(grade.effect(id::WISDOM), 18, "the wisdom is read as it is");
+        assert_eq!((grade.effect(id::DODGE_AP), grade.effect(id::DODGE_MP)), (6 + 18 / 4, 8 + 18 / 4));
+    }
+
+    /// The heal of the reference (`calculFinalHealCac` for a spell: the rank times `(100 + intelligence) / 100`, plus half
+    /// of the heals, cut to a whole number), with its whole-number halving.
+    fn reference_heal(rank: i64, intelligence: i64, heals: i64) -> i64 {
+        let intelligence = intelligence.max(0) as f64;
+        (rank as f64 * ((100.00 + intelligence) / 100.0) + (heals / 2) as f64) as i64
+    }
+
+    #[test]
+    fn the_heal_follows_the_reference_over_a_grid_of_cases() {
+        for rank in [1, 5, 8, 13, 20, 31] {
+            for intelligence in [-20, 0, 1, 33, 100, 215] {
+                for heals in [0, 1, 7, 20, 41] {
+                    let healer = FightStats::default().with(id::INTELLIGENCE, intelligence).with(id::HEALS, heals);
+                    assert_eq!(
+                        heal(rank, &healer),
+                        reference_heal(rank, intelligence, heals),
+                        "rank {rank}, intelligence {intelligence}, heals {heals}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The reference's `getTacleChance` (written from its code): `300 * (a + 25) / (a + b + 50) - 100` in whole numbers.
+    #[test]
+    fn the_tackle_chance_follows_the_reference() {
+        for (a, b) in [(0, 0), (100, 0), (0, 100), (40, 40), (200, 100), (-25, -25)] {
+            let div = if a + b + 50 == 0 { 1 } else { a + b + 50 };
+            let reference = 300 * (a + 25) / div - 100;
+            assert_eq!(tackle_chance(a, b), reference, "{a} against {b}");
+        }
     }
 }

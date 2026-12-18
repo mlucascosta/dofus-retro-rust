@@ -586,3 +586,22 @@ fn a_summoned_creature_is_marked() {
     f.mark_summoned(77);
     assert!(!f.fighters.contains_key(&77));
 }
+
+#[test]
+fn a_fighter_line_settles_the_side_without_placement_cells() {
+    // a character that comes back into a fight in progress gets no placement cells: the sides come from the lines of the
+    // fighters, and my own side from my own line
+    let mut f = FightState::new(
+        FightJoin { state: 3, cancel_button: false, duel: false, spectator: false, time_ms: 0, kind: 0 },
+        5,
+    );
+    f.put(5, 100);
+    f.put(-9, 200);
+    assert_eq!((f.fighters[&5].team, f.fighters[&-9].team), (None, None));
+    f.set_team(5, 1);
+    f.set_team(-9, 0);
+    assert_eq!((f.fighters[&5].team, f.fighters[&-9].team), (Some(1), Some(0)));
+    assert_eq!(f.my_team, 1, "my side is the one of my line");
+    f.set_team(-77, 1);
+    assert!(!f.fighters.contains_key(&-77), "a line for a fighter not put on the map does not make one");
+}

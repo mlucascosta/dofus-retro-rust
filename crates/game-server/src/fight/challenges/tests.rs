@@ -182,16 +182,21 @@ fn won_challenges_add_their_percent_to_the_experience_and_to_the_drop_chance() {
     for foe in [LOW, HIGH] {
         set_life(&mut fight, foe, 0);
     }
-    fight.challenges.list = vec![Challenge::new(1, 50, 30), Challenge::new(2, 10, 5)];
+    fight.challenges.list = vec![Challenge::new(1, 150, 30), Challenge::new(2, 10, 5)];
     fight.challenges.list[0].verdict = Verdict::Won;
-    assert_eq!((fight.challenge_xp(), fight.challenge_drop()), (50, 30));
+    assert_eq!((fight.challenge_xp(), fight.challenge_drop()), (150, 30));
     let reward = crate::monsters::Reward { xp: 100, kamas_min: 1, kamas_max: 1 };
     fight.foes = vec![(3, reward), (4, reward)];
     let with_bonus = fight.gains(&[(1, 10)])[0].xp;
     fight.challenges.list[0].verdict = Verdict::Alive;
     let without = fight.gains(&[(1, 10)])[0].xp;
     assert!(with_bonus > without && without > 0, "{with_bonus} {without} {plain:?}");
-    assert_eq!(with_bonus, share_xp_bonus(200, group_factor(7, 10), &[10], 7, None, 50)[0]);
+    assert_eq!(with_bonus, share_xp_bonus(200, group_factor(7, 10), &[10], 7, None, 150)[0]);
+    // the game divides the percent by 100 in whole numbers: a bonus under 100 gives nothing
+    let plain_share = share_xp_bonus(200, group_factor(7, 10), &[10], 7, None, 0)[0];
+    assert_eq!(share_xp_bonus(200, group_factor(7, 10), &[10], 7, None, 75)[0], plain_share);
+    assert_eq!(share_xp_bonus(200, group_factor(7, 10), &[10], 7, None, 99)[0], plain_share);
+    assert!(with_bonus >= plain_share * 2 - 1);
 }
 
 #[test]
