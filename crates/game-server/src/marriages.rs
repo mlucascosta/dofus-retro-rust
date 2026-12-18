@@ -1,5 +1,6 @@
 //! Who is married to whom and who said yes at the wedding in progress (spec 41 §35). The reference keeps the spouse in the
-//! character and the answer in a counter of the character; here both live in memory (a stand-in: a restart forgets them).
+//! character and the answer in a counter of the character; here the marriages are kept in the store (`marriages` table,
+//! [`Marriages::rows`] and [`Marriages::with_rows`]) and the answers of a wedding in progress live in memory.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +37,24 @@ impl Marriages {
         self.clear(groom, bride);
     }
 
+    /// Ends the marriage of a character: both spouses are free again. Returns the former spouse.
+    pub fn end(&mut self, character: i64) -> Option<i64> {
+        let other = self.spouse.remove(&character)?;
+        self.spouse.remove(&other);
+        Some(other)
+    }
+
+    /// The marriages as rows for the store, one per married character.
+    pub fn rows(&self) -> Vec<store::marriages::MarriageRow> {
+        self.spouse.iter().map(|(&character, &spouse)| store::marriages::MarriageRow { character, spouse }).collect()
+    }
+
+    /// Takes the marriages back from the rows the store kept.
+    pub fn with_rows(mut self, rows: &[store::marriages::MarriageRow]) -> Self {
+        self.spouse = rows.iter().map(|r| (r.character, r.spouse)).collect();
+        self
+    }
+
     /// Clears the answers of the two (the wedding ended without a marriage).
     pub fn clear(&mut self, groom: i64, bride: i64) {
         self.said_yes.remove(&groom);
@@ -60,5 +79,19 @@ mod tests {
         assert_eq!((m.spouse_of(1), m.spouse_of(2)), (Some(2), Some(1)));
         assert!(!m.said_yes(1) && !m.said_yes(2));
         assert_eq!(m.spouse_of(3), None);
+    }
+
+    #[test]
+    fn marriages_go_to_rows_and_come_back_and_can_end() {
+        let mut m = Marriages::default();
+        m.answer(5, true);
+        m.wed(1, 2);
+        let back = Marriages::default().with_rows(&m.rows());
+        assert_eq!((back.spouse_of(1), back.spouse_of(2)), (Some(2), Some(1)));
+        assert!(!back.said_yes(5), "the answers of a wedding in progress are not kept");
+        let mut back = back;
+        assert_eq!(back.end(2), Some(1));
+        assert!(back.rows().is_empty());
+        assert_eq!(back.end(2), None);
     }
 }

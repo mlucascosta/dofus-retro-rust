@@ -5,10 +5,13 @@
 //! action of a player is saved whole or not at all.
 
 pub mod codec;
+pub mod gifts;
 pub mod guilds;
 pub mod houses;
 pub mod markets;
+pub mod marriages;
 pub mod merchants;
+pub mod paddocks;
 pub mod password;
 
 use codec::{Reader, Writer};
@@ -17,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 10;
+pub const FORMAT: u32 = 11;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
@@ -230,6 +233,14 @@ pub struct State {
     pub market_listings: Vec<markets::ListingRow>,
     /// The stands of the characters and the merchants on the maps (spec 41 §33).
     pub merchant_stands: Vec<merchants::StandRow>,
+    /// The marriages, one row per married character (spec 41 §35).
+    pub marriages: Vec<marriages::MarriageRow>,
+    /// What the players changed in the paddocks (spec 52 §7.1).
+    pub paddocks: Vec<paddocks::PaddockRow>,
+    /// The gifts waiting for the accounts (spec 41 §3c).
+    pub gifts: Vec<gifts::GiftsRow>,
+    /// The objects eaten by mimibiotes (spec 48 §12b).
+    pub eaten: Vec<gifts::EatenRow>,
     /// The friends of each account: (account, friend accounts in the order added).
     pub friends: Vec<(String, Vec<String>)>,
     /// The enemies of each account, in the same form.
@@ -765,6 +776,10 @@ impl Store {
             tx.open_table(houses::CHESTS).map_err(|e| db_err("chests", e))?;
             tx.open_table(markets::LISTINGS).map_err(|e| db_err("market_listings", e))?;
             tx.open_table(merchants::STANDS).map_err(|e| db_err("merchant_stands", e))?;
+            tx.open_table(marriages::MARRIAGES).map_err(|e| db_err("marriages", e))?;
+            tx.open_table(paddocks::PADDOCKS).map_err(|e| db_err("paddock_states", e))?;
+            tx.open_table(gifts::GIFTS).map_err(|e| db_err("gifts", e))?;
+            tx.open_table(gifts::EATEN).map_err(|e| db_err("eaten", e))?;
             tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
             tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
             tx.open_table(BANS).map_err(|e| db_err("bans", e))?;
@@ -846,6 +861,26 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("merchant_stands", e))? {
             let (_, v) = entry.map_err(|e| db_err("merchant_stands", e))?;
             state.merchant_stands.push(merchants::decode_stand(v.value())?);
+        }
+        let table = tx.open_table(marriages::MARRIAGES).map_err(|e| db_err("marriages", e))?;
+        for entry in table.iter().map_err(|e| db_err("marriages", e))? {
+            let (_, v) = entry.map_err(|e| db_err("marriages", e))?;
+            state.marriages.push(marriages::decode_marriage(v.value())?);
+        }
+        let table = tx.open_table(paddocks::PADDOCKS).map_err(|e| db_err("paddock_states", e))?;
+        for entry in table.iter().map_err(|e| db_err("paddock_states", e))? {
+            let (_, v) = entry.map_err(|e| db_err("paddock_states", e))?;
+            state.paddocks.push(paddocks::decode_paddock(v.value())?);
+        }
+        let table = tx.open_table(gifts::GIFTS).map_err(|e| db_err("gifts", e))?;
+        for entry in table.iter().map_err(|e| db_err("gifts", e))? {
+            let (k, v) = entry.map_err(|e| db_err("gifts", e))?;
+            state.gifts.push(gifts::decode_gifts(k.value(), v.value())?);
+        }
+        let table = tx.open_table(gifts::EATEN).map_err(|e| db_err("eaten", e))?;
+        for entry in table.iter().map_err(|e| db_err("eaten", e))? {
+            let (_, v) = entry.map_err(|e| db_err("eaten", e))?;
+            state.eaten.push(gifts::decode_eaten(v.value())?);
         }
         let table = tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
         for entry in table.iter().map_err(|e| db_err("friends", e))? {
@@ -972,6 +1007,45 @@ impl Store {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let new = rows.iter().map(|s| (s.character as u64, merchants::encode_stand(s))).collect();
         let changed = sync_numbers(&tx, "merchant_stands", merchants::STANDS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the marriages table hold these rows (one per married character), writing only the rows that changed
+    /// (spec 41 §35). Returns how many rows were written or removed.
+    pub fn put_marriages(&self, rows: &[marriages::MarriageRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|m| (m.character as u64, marriages::encode_marriage(m))).collect();
+        let changed = sync_numbers(&tx, "marriages", marriages::MARRIAGES, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the paddock states table hold these rows, writing only the rows that changed (spec 52 §7.1).
+    pub fn put_paddocks(&self, rows: &[paddocks::PaddockRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|p| (u64::from(p.map), paddocks::encode_paddock(p))).collect();
+        let changed = sync_numbers(&tx, "paddock_states", paddocks::PADDOCKS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the gifts table hold these rows (an account with no gift has no row), writing only the rows that changed
+    /// (spec 41 §3c).
+    pub fn put_gifts(&self, rows: &[gifts::GiftsRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new =
+            rows.iter().filter(|g| !g.gifts.is_empty()).map(|g| (g.account.clone(), gifts::encode_gifts(g))).collect();
+        let changed = sync_texts(&tx, "gifts", gifts::GIFTS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the table of the objects eaten by mimibiotes hold these rows, writing only the rows that changed.
+    pub fn put_eaten(&self, rows: &[gifts::EatenRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|e| (u64::from(e.number), gifts::encode_eaten(e))).collect();
+        let changed = sync_numbers(&tx, "eaten", gifts::EATEN, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }

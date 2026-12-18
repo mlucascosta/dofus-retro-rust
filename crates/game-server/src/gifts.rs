@@ -1,6 +1,6 @@
 //! The gifts waiting for an account (spec 41 §3c): objects the account may give to one of its characters, one at a
-//! time, from the character list (`Ag` asks for them, `AG` takes one). They live in memory; the game gives them with
-//! `Gifts::add`.
+//! time, from the character list (`Ag` asks for them, `AG` takes one). They are kept in the store (`gifts` table, [`Gifts::rows`] and
+//! [`Gifts::with_rows`]); the game gives them with `Gifts::add`.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +26,30 @@ impl Gifts {
             Some(gift) => gift.quantity += quantity,
             None => list.push(Gift { model, quantity, perfect }),
         }
+    }
+
+    /// The gifts as rows for the store.
+    pub fn rows(&self) -> Vec<store::gifts::GiftsRow> {
+        self.0
+            .iter()
+            .map(|(account, list)| store::gifts::GiftsRow {
+                account: account.clone(),
+                gifts: list.iter().map(|g| (g.model, g.quantity, g.perfect)).collect(),
+            })
+            .collect()
+    }
+
+    /// Takes the gifts back from the rows the store kept.
+    pub fn with_rows(mut self, rows: &[store::gifts::GiftsRow]) -> Self {
+        self.0 = rows
+            .iter()
+            .map(|r| {
+                let list =
+                    r.gifts.iter().map(|&(model, quantity, perfect)| Gift { model, quantity, perfect }).collect();
+                (r.account.clone(), list)
+            })
+            .collect();
+        self
     }
 
     /// What waits for `account`.
@@ -66,5 +90,14 @@ mod tests {
         assert_eq!(gifts.take_one("conta", 7), None);
         assert!(gifts.of("conta").is_empty());
         assert!(gifts.of("outra").is_empty());
+    }
+
+    #[test]
+    fn gifts_go_to_rows_and_come_back() {
+        let mut gifts = Gifts::default();
+        gifts.add("conta", 7, 2, false);
+        gifts.add("conta", 8, 1, true);
+        let back = Gifts::default().with_rows(&gifts.rows());
+        assert_eq!(back.of("conta"), gifts.of("conta"));
     }
 }

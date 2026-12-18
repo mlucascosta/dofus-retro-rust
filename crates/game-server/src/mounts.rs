@@ -2,6 +2,7 @@
 //! experience of a fight. Pure: the caller gives the clock and the dice.
 
 use crate::mount_colors::{GENERATIONS, STATS};
+use retro_protocol::ids::CharacterId;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The lowest character level that rides.
@@ -393,6 +394,60 @@ impl Mounts {
     pub fn raising_maps(&self) -> Vec<u32> {
         let maps: BTreeSet<u32> = self.all.values().filter(|m| m.raising).filter_map(|m| m.stable).collect();
         maps.into_iter().collect()
+    }
+
+    /// The paddocks the players changed, as rows for the store (an untouched paddock has no row).
+    pub fn park_rows(&self) -> Vec<store::paddocks::PaddockRow> {
+        self.parks
+            .iter()
+            .filter(|(_, p)| **p != crate::breeding::ParkState::default())
+            .map(|(&map, p)| store::paddocks::PaddockRow {
+                map,
+                owner: p.owner.map(|o| o.0),
+                guild: p.guild,
+                price: p.price,
+                objects: p
+                    .objects
+                    .iter()
+                    .map(|(&cell, o)| store::paddocks::ObjectRow {
+                        cell,
+                        model: o.model,
+                        owner: o.owner.0,
+                        durability: o.durability,
+                        max: o.max,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Takes the paddocks back from the rows the store kept.
+    pub fn restore_parks(&mut self, rows: &[store::paddocks::PaddockRow]) {
+        self.parks = rows
+            .iter()
+            .map(|r| {
+                let objects = r
+                    .objects
+                    .iter()
+                    .map(|o| {
+                        let object = crate::breeding::ParkObject {
+                            model: o.model,
+                            owner: CharacterId(o.owner),
+                            durability: o.durability,
+                            max: o.max,
+                        };
+                        (o.cell, object)
+                    })
+                    .collect();
+                let state = crate::breeding::ParkState {
+                    owner: r.owner.map(CharacterId),
+                    guild: r.guild,
+                    price: r.price,
+                    objects,
+                };
+                (r.map, state)
+            })
+            .collect();
     }
 
     pub fn park_mut(&mut self, map: u32) -> &mut crate::breeding::ParkState {

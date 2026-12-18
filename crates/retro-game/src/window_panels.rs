@@ -258,6 +258,46 @@ pub struct Waypoints {
     pub destinations: Vec<Destination>,
     /// The last trip was refused (`WUE`), until the next list.
     pub refused: bool,
+    /// The menu of the prisms (the subway, `Wp`).
+    pub subway: Subway,
+}
+
+/// A prism of the subway menu: the map and the price of the trip (none for a prism that is in a fight, which the server
+/// writes `*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prism {
+    pub map: u32,
+    pub cost: Option<u32>,
+}
+
+/// The menu of the prisms of the side of the character (`Wp<map>|<map>;<cost>|...`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Subway {
+    pub open: bool,
+    /// The map the character stands on.
+    pub current: u32,
+    pub prisms: Vec<Prism>,
+}
+
+impl Subway {
+    /// Keeps the menu the server sent.
+    pub fn open_list(&mut self, text: &str) {
+        let mut parts = text.split('|');
+        self.current = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+        self.prisms = parts
+            .filter_map(|p| {
+                let (map, cost) = p.split_once(';')?;
+                Some(Prism { map: map.parse().ok()?, cost: cost.parse().ok() })
+            })
+            .collect();
+        self.open = true;
+    }
+
+    /// The click on row `index`: a trip to the prism, unless it is in a fight.
+    pub fn go(&self, index: usize) -> Option<C> {
+        let p = self.prisms.get(index).filter(|p| p.cost.is_some())?;
+        Some(C::ZaapiUse(p.map))
+    }
 }
 
 impl Waypoints {
@@ -271,6 +311,7 @@ impl Waypoints {
                 self.destinations.clear();
             }
             S::ZaapRefused => self.refused = true,
+            S::PrismMenu(text) => self.subway.open_list(text),
             _ => return false,
         }
         true

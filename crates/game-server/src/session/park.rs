@@ -110,6 +110,7 @@ impl Session {
         park.guild = Some(guild);
         out.extend(self.paddock_refresh(world, map));
         crate::persist::save(world);
+        crate::persist::save_paddocks(world);
         Reply { messages: out, close: false }
     }
 
@@ -142,6 +143,7 @@ impl Session {
                 world.inventories.mounts_mut().park_mut(map).price = Some(price);
                 out.extend(self.paddock_refresh(world, map));
                 crate::persist::save(world);
+                crate::persist::save_paddocks(world);
             }
         }
         Reply { messages: out, close: false }
@@ -183,6 +185,7 @@ impl Session {
         world.presence.send_to_map(map, self.link, gone.clone());
         out.push(gone);
         crate::persist::save(world);
+        crate::persist::save_paddocks(world);
         Reply { messages: out, close: false }
     }
 
@@ -482,5 +485,25 @@ mod tests {
         let emblem = realm.presence.guilds.of(bow).unwrap().emblem.clone();
         let again = Session::paddock_notice(&world_of(&mut realm), map);
         assert_eq!(again, Some(ServerMessage::PaddockNotice(format!("{};0;2;3;Guilda;{emblem}", bow.0))));
+    }
+
+    #[test]
+    fn the_paddock_bought_survives_a_restart_with_owner_price_and_objects() {
+        let (mut realm, mut s, map) = realm_with_paddock();
+        let store = std::sync::Arc::new(store::Store::in_memory().unwrap());
+        realm.characters = std::mem::take(&mut realm.characters).attach(store.clone());
+        let bow = realm.characters.named("Bow").unwrap().id;
+        sent(&mut realm, &mut s, C::MountBuyPark);
+        let loaded = crate::persist::testing::reload(&store);
+        let park = loaded.inventories.mounts().park(map).unwrap();
+        assert_eq!((park.owner, park.price), (Some(bow), Some(0)));
+        let guild = realm.presence.guilds.of(bow).unwrap().id;
+        assert_eq!(park.guild, Some(guild));
+        // an object and an asking price are written too, and the removal of the object
+        let object = ParkObject { model: 7590, owner: bow, durability: 3, max: 5 };
+        realm.inventories.mounts_mut().park_mut(map).objects.insert(50, object.clone());
+        sent(&mut realm, &mut s, C::MountSellPark(900_000));
+        let park = crate::persist::testing::reload(&store).inventories.mounts().park(map).cloned().unwrap();
+        assert_eq!((park.price, park.objects.get(&50)), (Some(900_000), Some(&object)));
     }
 }

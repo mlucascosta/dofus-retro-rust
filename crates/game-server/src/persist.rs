@@ -58,6 +58,10 @@ pub struct Loaded {
     pub market_rows: Vec<store::markets::ListingRow>,
     /// What the store kept of the stands and the merchants (spec 41 §33).
     pub merchant_rows: Vec<store::merchants::StandRow>,
+    /// The marriages (spec 41 §35), the gifts of the accounts (§3c) and the objects the mimibiotes ate (spec 48 §12b).
+    pub marriages: crate::marriages::Marriages,
+    pub gifts: crate::gifts::Gifts,
+    pub eaten: crate::mimibiotes::Eaten,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts, kept the same way.
@@ -76,11 +80,15 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
     let known_zaaps = players.zaaps.iter().map(|(number, maps)| (CharacterId(*number as i64), maps.clone())).collect();
     let quest_books = QuestBooks::default();
     quest_books.restore(&players.characters);
+    let mut inventories =
+        Inventories::from_rows(&players.items).with_pet_rows(&players.pets).with_mount_rows(&players.mounts);
+    inventories.mounts_mut().restore_parks(&state.paddocks);
     Ok(Loaded {
         characters: Characters::from_rows(store, &players.characters, &players.jobs, next),
-        inventories: Inventories::from_rows(&players.items)
-            .with_pet_rows(&players.pets)
-            .with_mount_rows(&players.mounts),
+        inventories,
+        marriages: crate::marriages::Marriages::default().with_rows(&state.marriages),
+        gifts: crate::gifts::Gifts::default().with_rows(&state.gifts),
+        eaten: crate::mimibiotes::Eaten::default().with_rows(&state.eaten),
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
         accounts: state.accounts,
@@ -193,6 +201,53 @@ pub fn save_markets(world: &World) {
     };
     if let Err(error) = store.put_markets(&world.presence.markets.rows()) {
         eprintln!("game-server: the markets were not written: {error}");
+    }
+}
+
+/// Writes the marriages, only the rows that changed (spec 41 §35); nothing without a store. A failure is printed; the
+/// answer to the player stays.
+pub fn save_marriages(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_marriages(&world.presence.marriages.rows()) {
+        eprintln!("game-server: the marriages were not written: {error}");
+    }
+}
+
+/// Writes the gifts of the accounts, only the rows that changed (spec 41 §3c); nothing without a store.
+pub fn save_gifts(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_gifts(&world.presence.gifts.rows()) {
+        eprintln!("game-server: the gifts were not written: {error}");
+    }
+}
+
+/// Writes the objects the mimibiotes ate, only the rows that changed (spec 48 §12b); nothing without a store.
+pub fn save_eaten(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_eaten(&world.presence.eaten.rows()) {
+        eprintln!("game-server: the eaten objects were not written: {error}");
+    }
+}
+
+/// Writes what the players changed in the paddocks (owner, guild, price, breeding objects), only the rows that changed
+/// (spec 52 §7.1); nothing without a store. The mounts in the pens are in the mount table.
+pub fn save_paddocks(world: &World) {
+    save_paddocks_of(world.characters.store(), world.inventories.mounts());
+}
+
+/// Like [`save_paddocks`], for a caller that holds the parts and not the world (the clock of the pens).
+pub fn save_paddocks_of(store: Option<&Arc<Store>>, mounts: &crate::mounts::Mounts) {
+    let Some(store) = store else {
+        return;
+    };
+    if let Err(error) = store.put_paddocks(&mounts.park_rows()) {
+        eprintln!("game-server: the paddocks were not written: {error}");
     }
 }
 

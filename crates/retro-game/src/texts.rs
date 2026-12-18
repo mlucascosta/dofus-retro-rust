@@ -2039,3 +2039,299 @@ pub fn mount_level(n: u32) -> String {
 pub fn mount_row(name: &str, level: u32) -> String {
     format!("{name} ({level})")
 }
+/// The zaap, zaapi and subway lists: the heads of the columns and the line under the list.
+pub const WAYPOINT_HEAD_NAME: &str = "Destino";
+pub const WAYPOINT_HEAD_COORD: &str = "Coord.";
+pub const WAYPOINT_HEAD_COST: &str = "Preço";
+pub const SUBWAY_TITLE: &str = "Prismas do seu lado";
+pub const SUBWAY_FIGHTING: &str = "em luta";
+pub fn waypoint_coordinates(x: i32, y: i32) -> String {
+    format!("{x},{y}")
+}
+/// The pay zone: the title, the explanation and the button of the second dialog.
+pub const PAY_ZONE_TITLE: &str = "Zona de assinantes";
+pub const PAY_ZONE_CONTENT: &str =
+    "Esta zona é reservada a quem tem assinatura. Sem ela, só é possível passar de um lado a outro.";
+/// The market windows.
+pub const MARKET_CATEGORY: &str = "Tipo";
+pub const MARKET_MODELS: &str = "Objetos à venda";
+pub const MARKET_SEARCH: &str = "Buscar";
+pub const MARKET_GO_SELL: &str = "Vender";
+pub const MARKET_GO_BUY: &str = "Comprar";
+pub const MARKET_FIND_TITLE: &str = "Nome do objeto";
+pub const MARKET_VIEW: &str = "Ver";
+pub const MARKET_PUT: &str = "Pôr à venda";
+pub const MARKET_TAKE: &str = "Retirar";
+pub const MARKET_LOT: &str = "Lote";
+pub const MARKET_PRICE: &str = "Preço";
+pub const MARKET_NO_CATEGORY: &str = "Escolha um tipo";
+pub fn market_lot(size: u8) -> String {
+    format!("x{size}")
+}
+pub fn market_average(price: u64) -> String {
+    format!("Preço médio: {price} kamas")
+}
+pub fn market_fee(fee: u64) -> String {
+    format!("Taxa: {fee} kamas")
+}
+pub fn market_found(n: usize) -> String {
+    format!("{n} objeto(s)")
+}
+pub fn market_listing(name: &str, quantity: u32, hours: u32) -> String {
+    format!("{name} x{quantity} ({hours} h)")
+}
+/// The stand of a merchant and the own stand.
+pub const STAND_BUY: &str = "Comprar";
+pub const STAND_PUT: &str = "Pôr na banca";
+pub const STAND_TAKE: &str = "Retirar";
+pub const STAND_MODIFY: &str = "Mudar o preço";
+pub const STAND_QUANTITY: &str = "Quantidade";
+pub const STAND_PRICE: &str = "Preço";
+pub fn stand_price(price: u64) -> String {
+    format!("{price} kamas")
+}
+/// The strip of the group and the explorer of the world.
+pub const MAP_EXPLORER_TITLE: &str = "Explorador do mundo";
+pub fn map_explorer_here(x: i32, y: i32) -> String {
+    format!("[{x}, {y}]")
+}
+
+// ----- questions, popups, cards, help and documents (`help_ui`)
+pub const ASK_SEND: &str = "Enviar";
+pub const ASK_IGNORE: &str = "Ignorar";
+pub const ASK_DISCONNECT: &str = "Desconectar";
+pub const ASK_CHANGE_CHARACTER: &str = "Trocar de personagem";
+pub const ASK_QUIT: &str = "Sair do jogo";
+pub const ASK_NO_KEY: &str = "Nenhuma";
+pub const ASK_RESET: &str = "Padrão";
+pub const ASK_HIDE_NEXT: &str = "Não mostrar de novo";
+pub const ASK_SECRET_PROMPT: &str = "Responda à sua pergunta secreta:";
+pub const ASK_NICKNAME_PROMPT: &str = "Escolha o apelido da sua conta:";
+pub const ASK_SHORTCUT_PROMPT: &str = "Aperte a tecla do novo atalho:";
+pub const ASK_BEGIN_TITLE: &str = "Bem-vindo";
+pub const ASK_REPORT_TITLE: &str = "Denunciar a mensagem";
+pub const ASK_LINK_WARNING: &str =
+    "Você vai sair do jogo para abrir um endereço da internet. Só continue se confiar nele.";
+pub fn ask_private_chat(name: &str) -> String {
+    format!("Mensagem para {name}")
+}
+pub const QUANTITY_MIN: &str = "Mín.";
+pub const QUANTITY_MAX: &str = "Máx.";
+pub fn quantity_ask(item: &str) -> String {
+    format!("Quantos de {item}?")
+}
+pub const KNOWLEDGE_TITLE: &str = "Base de conhecimento";
+pub const KNOWLEDGE_SEARCH: &str = "Buscar";
+pub const KNOWLEDGE_NONE: &str = "Nenhum artigo encontrado.";
+pub fn knowledge_found(n: usize) -> String {
+    format!("{n} artigo(s)")
+}
+pub const TIPS_TITLE: &str = "Dicas";
+pub const TIPS_ON_START: &str = "Mostrar as dicas ao entrar";
+pub const TIPS_NEXT: &str = ">";
+pub const TIPS_PREVIOUS: &str = "<";
+pub const TIPS_LEARN_MORE: &str = "Saiba mais";
+pub const TIPS_EMPTY: &str = "Nenhuma dica.";
+pub const TEMPORIS_WELCOME: &str = "Temporis: o servidor que recomeça do zero";
+pub fn temporis_tempotons(n: u32) -> String {
+    format!("{n} tempotons")
+}
+pub const TEMPORIS_MIN: &str = "0";
+pub const TUTORIAL_STOP: &str = "Parar o tutorial";
+pub const CINEMATIC_SKIP: &str = "Pular";
+pub const CARDS_TITLE: &str = "Coleção de cartas";
+pub const CARDS_FAMILIES: &str = "Famílias";
+pub const CARDS_SEARCH: &str = "Ok";
+pub const CARDS_RECYCLE: &str = "Reciclar";
+pub const CARDS_RECYCLER_TITLE: &str = "Reciclagem de cartas";
+pub const CARDS_UPGRADER_TITLE: &str = "Melhoria de cartas";
+pub const CARDS_RESET: &str = "Limpar";
+pub const CARDS_UPGRADE: &str = "Melhorar";
+pub fn cards_owned(have: u32, total: u32) -> String {
+    format!("{have}/{total}")
+}
+pub const BOOK_NO_PAGES: &str = "(sem páginas)";
+pub fn book_page(n: usize) -> String {
+    format!("{n}")
+}
+pub const TRACKER_TITLE: &str = "Missão em andamento";
+pub const TRACKER_NONE: &str = "Nenhuma missão em andamento.";
+
+// ---------------------------------------------------------------- the end of fight, the fights of the map, the conquest
+
+pub const RESULT_NAME: &str = "Nome";
+pub const RESULT_LEVEL: &str = "Nível";
+pub const RESULT_XP: &str = "Experiência";
+pub const RESULT_GUILD_XP: &str = "Guilda";
+pub const RESULT_MOUNT_XP: &str = "Montaria";
+pub const RESULT_KAMAS: &str = "Kamas";
+pub const RESULT_ITEMS: &str = "Objetos";
+pub const RESULT_HONOR: &str = "Honra";
+pub const RESULT_GRADE: &str = "Grau";
+pub const RESULT_DISHONOR: &str = "Desonra";
+pub const RESULT_CLOSE: &str = "Fechar";
+pub const GAME_OVER_CONTINUE: &str = "Continuar";
+
+pub fn result_duration(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    format!("Duração: {} min {} s", s / 60, s % 60)
+}
+
+pub fn result_challenges(met: usize, total: usize) -> String {
+    format!("Desafios: {met} de {total} cumpridos")
+}
+
+/// The number won with its sign (`+120`), or nothing for zero.
+pub fn result_gain(n: i64) -> String {
+    if n == 0 {
+        String::new()
+    } else {
+        format!("{n:+}")
+    }
+}
+
+pub const FIGHTS_TITLE: &str = "Lutas do mapa";
+pub const FIGHTS_JOIN: &str = "Entrar";
+pub const FIGHTS_FIRST_TEAM: &str = "Primeira equipe";
+pub const FIGHTS_SECOND_TEAM: &str = "Segunda equipe";
+pub const FIGHTS_EMPTY: &str = "Nenhuma luta neste mapa.";
+pub const FIGHTS_PICK: &str = "Escolha uma luta na lista para ver quem está nela.";
+pub const FIGHTS_BEGAN: &str = "em andamento";
+pub const FIGHTS_PREPARING: &str = "em preparação";
+
+pub fn fight_player(name: &str) -> String {
+    name.to_owned()
+}
+
+pub const CONQUEST_TITLE: &str = "Conquista";
+pub const CONQUEST_TAB_STATS: &str = "Estatísticas";
+pub const CONQUEST_TAB_ZONES: &str = "Zonas";
+pub const CONQUEST_TAB_JOIN: &str = "Participar";
+pub const CONQUEST_SIDE_LABEL: &str = "Lado:";
+pub const CONQUEST_GRADE_LABEL: &str = "Grau:";
+
+pub const FIGHT_TOGGLE_TACTIC: &str = "Modo tático";
+pub const FIGHT_TOGGLE_SPRITES: &str = "Esconder os personagens";
+
+// ---------------------------------------------------------------- the rest of the screens (login parts, spells, buffs, tools)
+
+/// The fixed texts of the screens of [`crate::rest_ui`]: screen, control, text.
+pub const REST_LABELS: &[(&str, &str, &str)] = &[
+    ("Register", "title", "Criar uma conta"),
+    ("Register", "accept_label", "Aceito as condições de uso"),
+    ("ServerList", "head1", "Procurar"),
+    ("ServerList", "head2", "Servidores"),
+    ("ServerList", "ok", "Entrar"),
+    ("ServerList", "back", "Voltar"),
+    ("ServerInfo", "title", "Servidor"),
+    ("ServerInfo", "subtitle", "Informações"),
+    ("AutoServer", "title", "Escolher o servidor automaticamente"),
+    ("AutoServer", "l1", "O jogo escolhe o servidor menos cheio."),
+    ("JoinFriend", "title", "Juntar-se a um amigo"),
+    ("JoinFriend", "l1", "Nome do amigo"),
+    ("Migration", "head", "Personagens a migrar"),
+    ("Migration", "skip", "Pular"),
+    ("Gifts", "title", "Presentes da conta"),
+    ("Gifts", "items", "Presentes"),
+    ("Gifts", "select", "Receber"),
+    ("Gifts", "close", "Fechar"),
+    ("Gifts", "head", "Escolha o personagem que recebe o presente"),
+    ("SkinChoice", "ok", "Escolher"),
+    ("ItemSelector", "select", "Escolher"),
+    ("ItemSelector", "cancel", "Cancelar"),
+    ("ItemSelector", "l1", "Objeto"),
+    ("ItemSummoner", "select", "Invocar"),
+    ("ItemSummoner", "cancel", "Cancelar"),
+    ("ItemSummoner", "l1", "Objeto"),
+    ("ItemUtility", "l1", "Receitas"),
+    ("Mimibiote", "validate", "Associar"),
+    ("Feed", "feed", "Alimentar"),
+    ("Feed", "text", "Escolha o objeto que alimenta o companheiro."),
+    ("Reward", "validate", "Escolher"),
+    ("Reward", "l1", "Recompensa"),
+    ("Reward", "l2", "Bônus"),
+    ("SpellForget", "validate", "Esquecer"),
+    ("SpellForget", "cancel", "Cancelar"),
+    ("SpellForget", "head", "Feitiço"),
+    ("SpellForget", "head2", "Nível"),
+    ("SpellInfos", "tab_normal", "Normal"),
+    ("SpellInfos", "tab_crit", "Crítico"),
+    ("BuffInfos", "close2", "Fechar"),
+    ("PlayerInfos", "title", "Efeitos"),
+    ("Challenge", "ready", "Pronto"),
+    ("Challenge", "waiting", "Aguardando"),
+    ("EditPlayer", "validate", "Validar"),
+    ("EditPlayer", "cancel", "Cancelar"),
+    ("EditPlayer", "name", "Nome"),
+    ("Report", "ok", "Enviar"),
+    ("Report", "cancel", "Cancelar"),
+    ("Report", "title", "Denunciar uma mensagem"),
+    ("Monster", "select", "Escolher"),
+    ("Monster", "cancel", "Cancelar"),
+    ("Debug", "title", "Console"),
+    ("Retry", "text", "Tentando de novo..."),
+    ("Course", "title", "Caminho"),
+    ("GameBegin", "title", "Boa aventura"),
+    ("GameBegin", "ok", "Jogar"),
+    ("UpgraderTriple", "title", "Melhoria de cartas"),
+    ("MarketTriple", "title", "Mercado"),
+];
+
+/// The fixed text of a control of a screen of [`crate::rest_ui`], or nothing.
+pub fn rest_label(screen: &str, key: &str) -> &'static str {
+    REST_LABELS.iter().find(|(s, k, _)| *s == screen && *k == key).map_or("", |(_, _, t)| *t)
+}
+
+pub fn server_status_text(state: u8) -> &'static str {
+    match state {
+        1 => "Conectado",
+        2 => "Salvando",
+        _ => "Fora de linha",
+    }
+}
+
+pub fn server_label(id: u16) -> String {
+    format!("Servidor {id}")
+}
+
+pub fn server_completeness(percent: u32) -> String {
+    format!("{percent}%")
+}
+
+pub fn queue_line(position: u32, size: u32) -> String {
+    format!("Fila de espera: {position} de {size}")
+}
+
+pub const WAITING_PLAIN: &str = "Aguarde...";
+
+pub fn map_coordinates(x: i32, y: i32) -> String {
+    format!("[{x},{y}]")
+}
+
+pub fn spell_level_line(level: u8) -> String {
+    format!("Nível {level}")
+}
+
+pub fn spell_ap(ap: i64) -> String {
+    format!("{ap} PA")
+}
+
+pub fn buff_turns(turns: i64) -> String {
+    format!("{turns} turnos")
+}
+
+pub fn gift_row(model: u32, quantity: u32) -> String {
+    format!("{quantity} x objeto {model}")
+}
+
+pub fn feed_pick(name: &str) -> String {
+    format!("Alimentar com: {name}")
+}
+
+pub fn challenge_seconds(s: u64) -> String {
+    format!("{s} s")
+}
+
+pub fn migration_row(name: &str) -> String {
+    name.to_owned()
+}

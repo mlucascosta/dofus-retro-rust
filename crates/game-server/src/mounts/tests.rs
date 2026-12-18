@@ -207,3 +207,20 @@ fn a_guild_counts_the_paddocks_it_owns() {
     all.park_mut(9).guild = Some(3);
     assert_eq!((all.parks_of_guild(2), all.parks_of_guild(3), all.parks_of_guild(4)), (2, 1, 0));
 }
+
+#[test]
+fn the_state_of_the_paddocks_goes_to_rows_and_comes_back() {
+    use crate::breeding::ParkObject;
+    let mut all = Mounts::default();
+    all.park_mut(7).guild = Some(2);
+    all.park_mut(7).owner = Some(CharacterId(4));
+    all.park_mut(7).price = Some(900);
+    all.park_mut(7).objects.insert(50, ParkObject { model: 7590, owner: CharacterId(4), durability: 3, max: 5 });
+    all.park_mut(8);
+    let rows = all.park_rows();
+    assert_eq!(rows.len(), 1, "a paddock nobody changed has no row");
+    let mut back = Mounts::default();
+    back.restore_parks(&rows);
+    assert_eq!(back.park(7), all.park(7));
+    assert!(back.park(8).is_none());
+}

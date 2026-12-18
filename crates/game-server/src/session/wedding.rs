@@ -62,6 +62,7 @@ impl Session {
         let marriages = &world.presence.marriages;
         if marriages.said_yes(groom.0) && marriages.said_yes(bride.0) {
             world.presence.marriages.wed(groom.0, bride.0);
+            crate::persist::save_marriages(world);
             self.say_on_map(world, map, -1, priest, texts::wedding_priest_done());
             return Reply::default();
         }
@@ -194,5 +195,22 @@ mod tests {
         realm.presence.close(2);
         assert!(realm.handle(&mut s[0], "GA6181").messages.is_empty());
         assert_eq!(said(&rx[0]), vec![format!("Bow:{}", texts::wedding_says_yes())]);
+    }
+
+    #[test]
+    fn the_marriage_survives_a_restart_and_its_end_is_kept_too() {
+        let (mut realm, mut s, _rx) = couple();
+        let store = std::sync::Arc::new(store::Store::in_memory().unwrap());
+        realm.characters = std::mem::take(&mut realm.characters).attach(store.clone());
+        realm.handle(&mut s[0], "GA6181");
+        realm.handle(&mut s[1], "GA6181");
+        let mut loaded = crate::persist::testing::reload(&store);
+        assert_eq!((loaded.marriages.spouse_of(1), loaded.marriages.spouse_of(2)), (Some(2), Some(1)));
+        assert!(!loaded.marriages.said_yes(1));
+        // the end of the marriage is written the same way
+        assert_eq!(realm.presence.marriages.end(1), Some(2));
+        crate::persist::save_marriages(&world_of(&mut realm));
+        loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.marriages.spouse_of(1), None);
     }
 }

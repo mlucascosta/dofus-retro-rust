@@ -176,12 +176,16 @@ fn gather_tick(shared: &Shared) {
 /// The hour of rest of the mounts and the work of the pens of the paddocks (spec 52 §7.5); the maps are told of the
 /// breeding objects that wore. Locks in the order of `connection`: presence, then the bags.
 fn breeding_tick(shared: &Shared) {
+    let characters = shared.characters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut inventories = shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut schedule = shared.breeding.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = i64::try_from(shared.clock.millis()).unwrap_or(i64::MAX);
     let mut rng = crate::item_roll::ItemRng::seeded(now as u64);
     let changed = crate::breeding::tick(inventories.mounts_mut(), &mut schedule, now, &mut |lo, hi| rng.range(lo, hi));
+    if !changed.is_empty() {
+        crate::persist::save_paddocks_of(characters.store(), inventories.mounts());
+    }
     for (map, cell, object) in changed {
         let rest = vec![object.model.to_string(), "1".into(), object.durability.to_string(), object.max.to_string()];
         let notice = retro_protocol::ServerMessage::GroundObject(retro_protocol::map::GroundObject {

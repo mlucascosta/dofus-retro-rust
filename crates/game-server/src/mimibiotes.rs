@@ -50,7 +50,7 @@ pub fn take_look(effects: &str) -> String {
 }
 
 /// The objects whose look sits on a host: number to (model, effect text). Kept in memory; a number the table does
-/// not know gives back a new object of the model.
+/// not know gives back a new object of the model. Kept in the store (`eaten` table).
 #[derive(Debug, Default)]
 pub struct Eaten {
     next: u32,
@@ -67,6 +67,25 @@ impl Eaten {
         self.next += 1;
         self.kept.insert(number, (model, effects.to_owned()));
         number
+    }
+
+    /// The kept objects as rows for the store.
+    pub fn rows(&self) -> Vec<store::gifts::EatenRow> {
+        self.kept
+            .iter()
+            .map(|(&number, (model, effects))| store::gifts::EatenRow {
+                number,
+                model: *model,
+                effects: effects.clone(),
+            })
+            .collect()
+    }
+
+    /// Takes the kept objects back from the rows the store kept; the next number goes past the highest one.
+    pub fn with_rows(mut self, rows: &[store::gifts::EatenRow]) -> Self {
+        self.kept = rows.iter().map(|r| (r.number, (r.model, r.effects.clone()))).collect();
+        self.next = rows.iter().map(|r| r.number.saturating_sub(Self::FIRST) + 1).max().unwrap_or(0);
+        self
     }
 
     pub fn give_back(&mut self, number: u32) -> Option<(u32, String)> {
@@ -97,6 +116,16 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(eaten.give_back(a), Some((30, "76#1#a#0#0d0+5".into())));
         assert_eq!(eaten.give_back(a), None);
+    }
+
+    #[test]
+    fn eaten_objects_go_to_rows_and_come_back_with_the_numbers_going_on() {
+        let mut eaten = Eaten::default();
+        let a = eaten.keep(30, "76#1#a#0#0d0+5");
+        let b = eaten.keep(31, "");
+        let mut back = Eaten::default().with_rows(&eaten.rows());
+        assert_eq!(back.keep(32, ""), b + 1);
+        assert_eq!(back.give_back(a), Some((30, "76#1#a#0#0d0+5".into())));
     }
 
     #[test]

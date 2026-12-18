@@ -768,7 +768,13 @@ impl GameState {
             S::DocumentOpen { .. } | S::DocumentClosed => {
                 crate::extra_panels::apply(self, m);
             }
-            S::ZaapList(_) | S::ZaapiList(_) | S::ZaapClosed | S::ZaapiClosed | S::ZaapRefused | S::GuildHouses(_) => {
+            S::ZaapList(_)
+            | S::ZaapiList(_)
+            | S::ZaapClosed
+            | S::ZaapiClosed
+            | S::ZaapRefused
+            | S::PrismMenu(_)
+            | S::GuildHouses(_) => {
                 crate::window_panels::apply(self, m);
             }
             S::House(_) | S::GuildBoosts(_) | S::GuildCollectors(_) => {

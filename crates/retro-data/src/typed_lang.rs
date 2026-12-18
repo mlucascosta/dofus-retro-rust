@@ -843,6 +843,65 @@ impl Shortcuts {
     }
 }
 
+// ---------------------------------------------------------------- knowledge base (KBA, KBC, KBT)
+
+/// A category of the knowledge base (`KBC`): its number, name and place in the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KbCategory {
+    pub id: u32,
+    pub name: String,
+    pub order: i64,
+}
+
+/// An article of the knowledge base (`KBA`): its category, title, body and keywords.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KbArticle {
+    pub id: u32,
+    pub category: u32,
+    pub title: String,
+    pub body: String,
+    pub keywords: Vec<String>,
+}
+
+/// The knowledge base (`kb` lang): categories, articles and the tips (`KBT`, text by number).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KnowledgeBase {
+    pub categories: Vec<KbCategory>,
+    pub articles: Vec<KbArticle>,
+    pub tips: BTreeMap<u32, String>,
+}
+
+impl KnowledgeBase {
+    pub fn read(a: &LangFile) -> Self {
+        let mut categories: Vec<KbCategory> = entries(a.get("KBC"))
+            .into_iter()
+            .map(|(_, v)| KbCategory {
+                id: int(v, "i").unwrap_or(0) as u32,
+                name: text(v, "n"),
+                order: int(v, "o").unwrap_or(0),
+            })
+            .collect();
+        categories.sort_by_key(|c| (c.order < 0, c.order, c.id));
+        let articles = entries(a.get("KBA"))
+            .into_iter()
+            .map(|(_, v)| KbArticle {
+                id: int(v, "i").unwrap_or(0) as u32,
+                category: int(v, "c").unwrap_or(0) as u32,
+                title: text(v, "n"),
+                body: text(v, "a"),
+                keywords: v
+                    .field("k")
+                    .and_then(AvmValue::as_list)
+                    .map(|l| l.iter().filter_map(|x| x.as_text().map(str::to_owned)).collect())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let tips =
+            entries(a.get("KBT")).into_iter().map(|(_, v)| (int(v, "i").unwrap_or(0) as u32, text(v, "c"))).collect();
+        KnowledgeBase { categories, articles, tips }
+    }
+}
+
 // ---------------------------------------------------------------- everything together
 
 /// The lang the window uses, read from the pack (`idioma/<kind>_<language>.json`). A missing kind stays empty.
@@ -874,6 +933,8 @@ pub struct GameLang {
     pub texts: BTreeMap<String, String>,
     /// Keyboard shortcuts (`shortcuts` lang).
     pub shortcuts: Shortcuts,
+    /// Help articles and tips (`kb` lang).
+    pub knowledge: KnowledgeBase,
 }
 
 impl GameLang {
@@ -936,6 +997,9 @@ impl GameLang {
         }
         if let Some(a) = read("shortcuts")? {
             r.shortcuts = Shortcuts::read(&a);
+        }
+        if let Some(a) = read("kb")? {
+            r.knowledge = KnowledgeBase::read(&a);
         }
         if let Some(a) = read("lang")? {
             r.texts = a.data().filter_map(|(k, v)| Some((k.clone(), v.as_text()?.to_owned()))).collect();

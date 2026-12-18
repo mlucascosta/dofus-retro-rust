@@ -156,6 +156,14 @@ impl Scene {
         self.items.push((order, n, d));
     }
 
+    /// Moves every item of `other` into this scene, each one passed through `turn` first (a mold drawn apart and
+    /// then turned, like the arrow of the compass).
+    pub fn absorb(&mut self, other: Scene, turn: impl Fn(Drawing) -> Drawing) {
+        for (order, _, drawing) in other.items {
+            self.push(order, turn(drawing));
+        }
+    }
+
     /// The items in drawing order (the first one is at the bottom).
     pub fn items(&self) -> Vec<(&DrawOrder, &Drawing)> {
         let mut v: Vec<&(DrawOrder, usize, Drawing)> = self.items.iter().collect();

@@ -211,3 +211,22 @@ adivinhar bilhões de senhas por segundo.
 - Pendências: P8. Troca de senha (não existe comando no jogo para isso). P9. Refazer o hash no login quando os parâmetros
   mudarem. P10. A conferência de uma conta que não existe não gasta o tempo de um hash, o que deixa um atacante local
   descobrir nomes de conta pelo tempo; irrelevante enquanto o login só escuta em 127.0.0.1.
+
+## 13. Casamento, cercado, presentes e objetos comidos (T281, formato 11)
+
+O formato do arquivo passa de 10 para 11 (arquivos mais antigos abrem: as tabelas novas nascem vazias). Quatro tabelas novas,
+cada uma com versão própria de registro (1), escrita só das linhas que mudaram (`sync_numbers`/`sync_texts`) e lida em
+`Store::load` para o `persist::load`:
+
+| Tabela | Chave | Valor |
+|---|---|---|
+| `marriages` | número do personagem | o cônjuge; uma linha por casado, então um par ocupa duas (spec 41 §35). As respostas do casamento em andamento não são gravadas: reiniciar cancela a cerimônia. O fim do casamento (`Marriages::end`) grava a remoção das duas linhas |
+| `paddock_states` | mapa do cercado | dono (opcional), guilda (opcional), preço pedido (opcional), objetos de criação (célula, modelo, quem pôs, durabilidade, máximo) (spec 52 §7.1). Cercado intocado não tem linha; a tabela do cercado (`cercados.txt`) é dado e as montarias postas ficam em `mounts` (versão 4) |
+| `gifts` | conta | lista de (modelo, quantidade, perfeito) na ordem em que entraram; conta sem presente não tem linha (spec 41 §3c) |
+| `eaten` | número guardado no efeito 969 do hospedeiro | modelo e efeitos do objeto comido pelo mimibiote (spec 48 §12b); o contador de números recomeça depois do maior número gravado |
+
+Quem grava: `persist::save_marriages` (depois do casamento), `save_paddocks` (comprar, pôr à venda, tirar objeto; e o relógio
+dos cercados, que gasta a durabilidade, por `save_paddocks_of`), `save_gifts` (depois de `AG`) e `save_eaten` (depois de
+`AEi1` e `AEi0`). Testes: um de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro
+estragado recusado) e um de reinício por estado no servidor (`persist::testing::reload` lê o que o arquivo guardou).
+Pendências: o item 9 da lista 2 do `PORTE.md` (apelido, pergunta secreta, canais, atalhos, preço médio, oficina pública).

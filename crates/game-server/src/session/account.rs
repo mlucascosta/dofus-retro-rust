@@ -69,6 +69,7 @@ impl Session {
         };
         world.inventories.create(world.items, &name, model, 1, perfect, world.clock_ms);
         crate::persist::save(world);
+        crate::persist::save_gifts(world);
         let mut messages: Vec<ServerMessage> = self.gift_list(account, world).into_iter().collect();
         messages.push(ServerMessage::GiftsDone);
         Reply { messages, close: false }
@@ -172,6 +173,7 @@ impl Session {
             messages.push(ServerMessage::Info { code: "022".into(), params: Some(format!("1~{model}")) });
         }
         crate::persist::save(world);
+        crate::persist::save_eaten(world);
         Reply { messages, close: false }
     }
 
@@ -216,6 +218,7 @@ impl Session {
             messages.push(ServerMessage::Info { code: "021".into(), params: Some(format!("1~{model}")) });
         }
         crate::persist::save(world);
+        crate::persist::save_eaten(world);
         Reply { messages, close: false }
     }
 }
@@ -420,5 +423,26 @@ mod tests {
         let models: Vec<u32> = realm.inventories.of("Bow").iter().map(|i| i.model).collect();
         assert!(models.contains(&9104) && models.contains(&4));
         assert_eq!(realm.handle(&mut s, &format!("AEi0|{keep}")), Reply::default(), "no look left");
+    }
+
+    #[test]
+    fn the_gifts_and_the_eaten_objects_survive_a_restart() {
+        let (mut realm, mut s, [keep, _, _, eat, _]) = dressing();
+        let store = std::sync::Arc::new(store::Store::in_memory().unwrap());
+        realm.characters = std::mem::take(&mut realm.characters).attach(store.clone());
+        realm.presence.gifts.add("conta", 9101, 2, false);
+        realm.handle(&mut s, &format!("AEi1|{keep}|{eat}"));
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.eaten.rows(), realm.presence.eaten.rows());
+        assert_eq!(loaded.eaten.rows().len(), 1);
+        // the look comes off after the restart: the object that gave it comes back
+        realm.presence.eaten = loaded.eaten;
+        let back = realm.handle(&mut s, &format!("AEi0|{keep}")).messages;
+        assert!(back.iter().any(|m| matches!(m, ServerMessage::ItemsAdded(_))), "{back:?}");
+        assert!(crate::persist::testing::reload(&store).eaten.rows().is_empty());
+        // gifts: written when one is taken
+        realm.handle(&mut s, "AG9101|1");
+        let after = crate::persist::testing::reload(&store);
+        assert_eq!(after.gifts.of("conta").iter().map(|g| g.quantity).sum::<u32>(), 1);
     }
 }

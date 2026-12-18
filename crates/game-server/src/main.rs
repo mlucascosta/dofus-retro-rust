@@ -254,6 +254,9 @@ fn main() {
         let presence = shared.presence.get_mut().unwrap_or_else(|p| p.into_inner());
         presence.guilds = loaded.guilds;
         presence.collectors = loaded.collectors;
+        presence.marriages = loaded.marriages;
+        presence.gifts = loaded.gifts;
+        presence.eaten = loaded.eaten;
         presence.friends = loaded.friends;
         presence.enemies = loaded.enemies;
         presence.moderation = std::mem::take(&mut presence.moderation).with_ban_rows(&loaded.bans);

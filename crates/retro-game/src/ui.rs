@@ -438,6 +438,14 @@ pub struct Ui {
     pub items: crate::items_ui::ItemsUi,
     /// The artisans, the bench, the guild, house and mount screens (C18), drawn from their molds.
     pub panels: crate::window_ui::WindowUi,
+    /// The lists of travel, the market, the stands, the group strip and the explorer of the world (C18).
+    pub travel: crate::travel_ui::TravelUi,
+    /// The questions, popups, banner parts, cards, help and documents (C18).
+    pub help: crate::help_ui::HelpUi,
+    /// The end of the fight, the options and the list of fights, the conquest (C18).
+    pub results: crate::result_ui::ResultUi,
+    /// The login parts, the item tools, the spell and buff cards and the small parts of the HUD (C18).
+    pub rest: crate::rest_ui::RestUi,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -474,10 +482,18 @@ impl Ui {
         let mut menus = crate::menu_ui::MenuUi::default();
         let mut items = crate::items_ui::ItemsUi::default();
         let mut panels = crate::window_ui::WindowUi::default();
+        let mut travel = crate::travel_ui::TravelUi::default();
+        let mut help = crate::help_ui::HelpUi::default();
+        let mut results = crate::result_ui::ResultUi::default();
+        let mut rest = crate::rest_ui::RestUi::default();
         if let Some(r) = rec {
+            results = crate::result_ui::ResultUi::from_pack(r);
+            rest = crate::rest_ui::RestUi::from_pack(r);
             menus = crate::menu_ui::MenuUi::from_pack(r);
             items = crate::items_ui::ItemsUi::from_pack(r);
             panels = crate::window_ui::WindowUi::from_pack(r);
+            travel = crate::travel_ui::TravelUi::from_pack(r);
+            help = crate::help_ui::HelpUi::from_pack(r);
             for (kind, t) in ui_roles::WINDOWS {
                 if let Some(l) = ScreenLayout::window_from_pack(r, t) {
                     window_layouts.push((*kind, l));
@@ -495,6 +511,10 @@ impl Ui {
             menus,
             items,
             panels,
+            travel,
+            help,
+            results,
+            rest,
             screen: Screen::Input,
             account: String::new(),
             password: String::new(),
@@ -601,6 +621,24 @@ impl Ui {
             };
         }
         if let (Screen::Game, Event::Click { x, y }) = (self.screen, &e) {
+            self.rest.sync(game);
+            if self.rest.takes_click(*x, *y) {
+                let (servers, characters, queue) = (self.servers.clone(), self.characters.clone(), self.queue);
+                let ctx = crate::rest_ui::Context { servers: &servers, characters: &characters, queue };
+                return self.rest.click(*x, *y, game, &ctx).into_iter().map(Request::Send).collect();
+            }
+            self.results.sync(game);
+            if self.results.takes_click(game, *x, *y) {
+                return self.results.click(*x, *y, game).into_iter().map(Request::Send).collect();
+            }
+            self.help.sync(game);
+            if self.help.takes_click(*x, *y) {
+                return self.help.click(*x, *y, game).into_iter().map(Request::Send).collect();
+            }
+            self.travel.sync(game);
+            if self.travel.takes_click(*x, *y) {
+                return self.travel.click(*x, *y, game).into_iter().map(Request::Send).collect();
+            }
             self.panels.sync(game);
             if self.panels.takes_click(*x, *y) {
                 return self.panels.click(*x, *y, game).into_iter().map(Request::Send).collect();
@@ -626,6 +664,45 @@ impl Ui {
                     }
                     return out.requests;
                 }
+            }
+        }
+        if self.screen == Screen::Game && self.rest.wants_keys() {
+            match e {
+                Event::Text(c) => {
+                    self.rest.type_char(c);
+                    return Vec::new();
+                }
+                Event::Backspace => {
+                    self.rest.backspace();
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
+        if self.screen == Screen::Game && self.help.wants_keys() {
+            match e {
+                Event::Text(c) => {
+                    self.help.type_char(c);
+                    return Vec::new();
+                }
+                Event::Backspace => {
+                    self.help.backspace();
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
+        if self.screen == Screen::Game && self.travel.wants_keys() {
+            match e {
+                Event::Text(c) => {
+                    self.travel.type_char(c);
+                    return Vec::new();
+                }
+                Event::Backspace => {
+                    self.travel.backspace();
+                    return Vec::new();
+                }
+                _ => {}
             }
         }
         if self.screen == Screen::Game && self.panels.wants_keys() {
@@ -715,6 +792,33 @@ impl Ui {
     /// Opens an item screen (or closes it when it is open): the bag viewer, the search, the custom sets.
     pub fn toggle_items(&mut self, screen: crate::items_ui::Screen) {
         self.items.toggle(screen);
+    }
+
+    /// Opens a question, popup, card, help or story screen (or closes it when it is open).
+    pub fn toggle_help(&mut self, screen: crate::help_ui::Screen) {
+        self.help.toggle(screen);
+    }
+
+    /// Opens the end of the fight, the list of the fights of the map or the conquest window (or closes it when it is
+    /// open); what the window asks the server comes back.
+    pub fn toggle_results(&mut self, screen: crate::result_ui::Screen) -> Vec<Request> {
+        self.results.toggle(screen).into_iter().map(Request::Send).collect()
+    }
+
+    /// Opens a screen of the rest of the molds (or closes it when it is open); what it asks the server comes back.
+    pub fn toggle_rest(&mut self, screen: crate::rest_ui::Screen) -> Vec<Request> {
+        self.rest.toggle(screen).into_iter().map(Request::Send).collect()
+    }
+
+    /// Draws the variants of the pack made for the triple framerate where it has them.
+    pub fn set_triple_framerate(&mut self, on: bool) {
+        self.rest.triple = on;
+        self.results.triple = on;
+    }
+
+    /// Opens a screen of travel, shops or the world (or closes it when it is open).
+    pub fn toggle_travel(&mut self, screen: crate::travel_ui::Screen) {
+        self.travel.toggle(screen);
     }
 
     /// Opens an artisan, guild, house or mount screen (or closes it when it is open).
@@ -817,6 +921,18 @@ impl Ui {
 
     /// Opens a game window, or closes it when it is the open one.
     pub fn toggle(&mut self, k: crate::windows::Kind, game: &mut GameState) -> Vec<Request> {
+        // the explorer and the emotes have a mold in the pack: they open there, not in the reserve panel
+        match k {
+            crate::windows::Kind::WorldMap if self.travel.place(crate::travel_ui::Screen::Map).is_some() => {
+                self.travel.toggle(crate::travel_ui::Screen::Map);
+                return vec![];
+            }
+            crate::windows::Kind::Emotes if self.menus.layout(crate::menus::Kind::Smileys).is_some() => {
+                self.menus.chat.smileys_open = !self.menus.chat.smileys_open;
+                return vec![];
+            }
+            _ => {}
+        }
         if self.window.as_ref().is_some_and(|w| w.kind == k) {
             self.window = None;
             return vec![];
@@ -994,6 +1110,10 @@ impl Ui {
         let at_ms = self.started.elapsed().as_millis() as u64;
         self.items.message(m, at_ms);
         self.panels.message(m, game);
+        self.travel.message(m, game);
+        self.help.sync(game);
+        self.results.message(m, game);
+        self.rest.message(m);
         // the shop window follows the exchange: the server opens and closes it
         match m {
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_NPC_SHOP => {
@@ -1163,6 +1283,12 @@ impl Ui {
                 let now_ms = self.started.elapsed().as_millis() as u64;
                 self.items.draw(&mut c, r, game, crate::items_ui::Context { now_ms, exchange, inventory });
                 self.panels.draw(&mut c, r, game);
+                self.travel.draw(&mut c, r, game);
+                self.help.draw(&mut c, r, game, self.pointer);
+                self.results.draw(&mut c, r, game);
+                let ctx =
+                    crate::rest_ui::Context { servers: &self.servers, characters: &self.characters, queue: self.queue };
+                self.rest.draw(&mut c, r, game, &ctx);
                 if let Some(w) = &self.window {
                     let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
                     let layout = layout.filter(|_| crate::windows::from_pack_now(w.kind, game));
