@@ -79,7 +79,7 @@ impl Session {
             c.gender,
             CellId(cell as u16),
             self.direction,
-            figure(c),
+            world.presence.morph_of(c.id.0).map_or_else(|| figure(c), SpriteId),
             c.colors,
             &[],
         );
@@ -92,6 +92,7 @@ impl Session {
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         changes.extend(super::collector::collector_actors(world, map));
+        changes.extend(world.presence.conquest.prism_on(map).and_then(|p| p.actor()).map(ActorChange::Enter));
         changes.extend(super::merchant::merchant_actors(world, map));
         let mut messages = vec![
             ServerMessage::MapActors(changes),

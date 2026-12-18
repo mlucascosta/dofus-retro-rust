@@ -9,57 +9,11 @@
 
 use super::*;
 
-/// The game's table of challenges: id, experience percent, drop percent, bonus per monster of the group and the
-/// condition bits (1 several foes, 2 several allies, 4 both sexes among the allies, 8 an even number of foes, 16 not alone,
-/// as read by [`eligible`]; bit 16 also asks for more than one character).
-pub const TABLE: [(u32, u32, u32, u32, u32); 46] = [
-    (1, 40, 40, 2, 0),
-    (2, 35, 35, 2, 0),
-    (3, 20, 20, 4, 1),
-    (4, 10, 10, 5, 1),
-    (5, 150, 150, 10, 0),
-    (6, 75, 75, 5, 0),
-    (7, 15, 15, 1, 0),
-    (8, 25, 25, 2, 0),
-    (9, 60, 60, 3, 0),
-    (10, 35, 35, 10, 1),
-    (11, 60, 60, 5, 0),
-    (12, 10, 10, 0, 0),
-    (14, 15, 15, 1, 0),
-    (15, 15, 15, 1, 0),
-    (17, 40, 40, 5, 0),
-    (18, 25, 25, 5, 0),
-    (19, 105, 105, 5, 0),
-    (20, 55, 55, 5, 0),
-    (21, 20, 20, 5, 0),
-    (22, 20, 20, 5, 0),
-    (23, 20, 20, 5, 0),
-    (24, 70, 70, 5, 0),
-    (25, 10, 10, 10, 1),
-    (28, 35, 35, 2, 4),
-    (29, 35, 35, 2, 4),
-    (30, 40, 40, 2, 2),
-    (31, 20, 20, 5, 1),
-    (32, 40, 40, 2, 1),
-    (33, 15, 15, 2, 2),
-    (34, 40, 40, 5, 1),
-    (35, 10, 10, 10, 1),
-    (36, 30, 30, 3, 0),
-    (37, 30, 30, 3, 2),
-    (38, 70, 70, 5, 0),
-    (39, 30, 30, 3, 2),
-    (40, 20, 20, 5, 0),
-    (41, 15, 15, 3, 0),
-    (42, 50, 50, 3, 8),
-    (43, 25, 25, 5, 0),
-    (44, 30, 30, 3, 16),
-    (45, 35, 35, 5, 2),
-    (46, 65, 65, 10, 16),
-    (47, 90, 90, 8, 0),
-    (48, 95, 95, 5, 2),
-    (49, 65, 65, 3, 2),
-    (50, 1, 1, 0, 0),
-];
+/// One row of the table of challenges (`desafios.txt`, from the game's data): id, experience percent, drop percent,
+/// bonus per monster of the group and the condition bits (1 several foes, 2 several allies, 4 both sexes among the allies,
+/// 8 an even number of foes, 16 not alone, as read by [`eligible`]; bit 16 also asks for more than one character). The
+/// fight draws from the table it is given (`Fight::with_challenge_table`); the engine keeps no table of its own.
+pub type Row = (u32, u32, u32, u32, u32);
 
 /// Challenges that move the character: only one of them is drawn at a time. The same for the other four groups.
 const MOVING: [u32; 7] = [1, 2, 8, 36, 37, 39, 40];
@@ -152,6 +106,8 @@ impl Challenge {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Challenges {
     pub enabled: bool,
+    /// The table the draw takes from (`desafios.txt`); a fight with none draws nothing.
+    pub table: Vec<Row>,
     pub list: Vec<Challenge>,
     /// The shape of the map (width and height) for the distances; the cells of the grid are not kept.
     pub(super) shape: (i32, i32),
@@ -223,15 +179,15 @@ pub fn eligible(id: u32, bits: u32, c: &Conditions) -> bool {
     c.boss.is_none_or(|b| !BOSS_BANS.iter().any(|(t, bans)| *t == b && bans.contains(&id)))
 }
 
-/// The rows of [`TABLE`] a fight under `c` may draw, in table order.
-pub fn eligible_rows(c: &Conditions) -> Vec<(u32, u32, u32, u32, u32)> {
-    TABLE.iter().copied().filter(|r| eligible(r.0, r.4, c)).collect()
+/// The rows of `table` a fight under `c` may draw, in table order.
+pub fn eligible_rows(table: &[Row], c: &Conditions) -> Vec<Row> {
+    table.iter().copied().filter(|r| eligible(r.0, r.4, c)).collect()
 }
 
 /// Draws `count` rows from `rows` (the game's way: a row at random, never twice, and one at most of each group of
 /// challenges that cannot go together), with the rolls of `seed`.
-pub fn pick(rows: &[(u32, u32, u32, u32, u32)], count: usize, seed: u64) -> Vec<(u32, u32, u32, u32, u32)> {
-    let mut chosen: Vec<(u32, u32, u32, u32, u32)> = Vec::new();
+pub fn pick(rows: &[Row], count: usize, seed: u64) -> Vec<Row> {
+    let mut chosen: Vec<Row> = Vec::new();
     if rows.is_empty() {
         return chosen;
     }
@@ -292,6 +248,12 @@ impl Fight {
     /// Turns the challenges on or off: the fight draws one when it starts (see [`Challenges`]).
     pub fn with_challenges(mut self, on: bool) -> Fight {
         self.challenges.enabled = on;
+        self
+    }
+
+    /// The table the fight draws its challenge from (the rows of `desafios.txt`).
+    pub fn with_challenge_table(mut self, table: Vec<Row>) -> Fight {
+        self.challenges.table = table;
         self
     }
 
@@ -407,11 +369,12 @@ impl Fight {
         if !self.challenges.enabled
             || self.pvp.is_some()
             || self.collector.is_some()
+            || self.prism.is_some()
             || !self.challenges.list.is_empty()
         {
             return Vec::new();
         }
-        let rows = eligible_rows(&self.challenge_conditions());
+        let rows = eligible_rows(&self.challenges.table, &self.challenge_conditions());
         let seed = self.roll_challenge();
         let foes = self.mob_ids(false).len() as u32;
         for (id, xp, drop, per_mob, _) in pick(&rows, 1, seed) {

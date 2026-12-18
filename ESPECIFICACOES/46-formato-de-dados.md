@@ -1288,7 +1288,7 @@ O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 | Arquivo | Campos |
 |---|---|
 | `bandidos.txt` | mobs:mapas:tempo (listas com vírgula; tempo em milissegundos) |
-| `desafios.txt` | id:xp:drop:por monstro:condições (a luta segue com a tabela fixa de 46 linhas) |
+| `desafios.txt` | id:xp:drop:por monstro:condições (a luta sorteia desta tabela; o motor não guarda tabela própria) |
 | `acoes-fim-luta.txt` | mapa:tipo:ação:args:cond (args e cond sem `:`; o mesmo mapa pode repetir) |
 | `monstros-extras.txt` | monstro:superáreas:subáreas:chance (área vazia vale; chance `-1` fica) |
 | `morfos.txt` | id:gfx:feitiços:args (`0` não tem lista; senão texto `@` e números; gfx pode ser `-1`) |
@@ -1301,7 +1301,7 @@ O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 
 Amostra sintética de `monstros-extras.txt`: `253::4,5:-1`.
 
-Ainda de fora: nível exigido do feitiço (P-S1, §6.9), drops de perícia (P-S4), gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump fica para a fase de jogar.
+Como o jogo aplica cada uma está em §32. Ainda de fora: nível exigido do feitiço (P-S1, §6.9), drops de perícia (P-S4), gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump fica para a fase de jogar.
 
 ## 31. Posição e subárea dos mapas (volta T283)
 
@@ -1312,3 +1312,53 @@ ausente vale vazio, linha ruim recusa o arquivo. Serve ao limite de um coletor p
 coordenadas dos avisos do coletor e da lista de casas e ao `LISTMAP` (spec 51). Comando para regenerar no pacote:
 `retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor` (os
 mesmos dumps das outras tabelas do banco, na ordem 04 a 09).
+
+## 32. Tabela de subáreas (volta T284)
+
+`retro-importer --only catalogs` também grava `subareas.txt`, uma linha `subárea:área:conquistável:lado:vizinhas` por subárea
+da tabela `world_base_sub_areas` do dump de login (número, área, e `nearest_sub_areas`, os números das subáreas vizinhas
+separados por vírgula, vazio para nenhuma), juntada com `subarea_data` do dump do jogo (`alignement` é o lado de partida;
+`conquistable` com valor 0 quer dizer conquistável, e vira `1` no arquivo; subárea sem linha lá não é conquistável e não tem
+lado). A primeira linha de uma subárea vale; linha que não lê fica de fora, com aviso. O servidor lê o arquivo na pasta
+`--gather` (`Conquest::load`): arquivo ausente vale vazio (a conquista começa vazia e a área do mapa faz de subárea, como
+antes), linha ruim recusa o arquivo. **Comando para regenerar no pacote** (o dump de login entra além dos do jogo, porque a
+tabela de subáreas e vizinhas mora nele):
+`retro-importer --only catalogs --dump 02-login.sql --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor`
+(ordem 02, 04 a 09, os mesmos dumps das outras tabelas). Regenerar também reescreve `mapas-posicao.txt`, que é a ligação
+do mapa com a subárea.
+
+## 33. Como o jogo aplica as tabelas do §30 (volta T286)
+
+As tabelas deixam de só carregar: cada uma muda o jogo. `Catalog` continua guardado em `Presence::catalog`; a pasta `--gather` é lida
+também antes da tabela de monstros (`Table::with_catalog`), porque três tabelas põem monstros nos mapas.
+
+- **Desafios (`desafios.txt`).** A luta sorteia o desafio da tabela que recebe (`Fight::with_challenge_table`, linhas
+  `(id, xp, drop, por monstro, condições)`); sem tabela não sorteia, e a tabela fixa de 46 linhas saiu do motor (ficou só nos testes).
+  As condições e o bônus por monstro do grupo valem como antes.
+- **Bandidos (`bandidos.txt`, a última linha).** Cada mapa da lista ganha um grupo fixo adormecido com todos os monstros da linha
+  (o último dos fixos, célula sorteada ao acordar; não tira vaga dos grupos aleatórios do mapa). `Presence::arm_bandits` o põe
+  para dormir; `Presence::bandit_pop`, chamada pelo relógio dos grupos (`respawn_groups`), o acorda num mapa da lista quando não há
+  nenhum de pé e passou o tempo da última aparição mais 6 a 18 horas (o mesmo número para a mesma aparição; tempo `0` ou menos
+  aparece logo). Vencido, volta a dormir; só o relógio dos bandidos o acorda (`bandits::Bandits`). O instante da última aparição
+  não é gravado: ao reiniciar vale o `tempo` do arquivo.
+- **Monstros extras (`monstros-extras.txt`).** Para cada linha, um mapa das subáreas dela (com grupos aleatórios e sem grupo fixo) é
+  sorteado pelo número do monstro, e o primeiro grupo aleatório desse mapa leva o monstro em toda geração; chance acima de zero dá o
+  monstro também a cada grupo aleatório dos mapas da subárea, essa porcentagem das vezes. A tabela não tem linha com superárea.
+- **Grupos heroicos e fixos (`grupos-heroicos*.txt`).** Grupo fixo na célula da linha; cada membro toma os graus cujo nível está entre os
+  dois níveis da linha; não volta depois de vencido. Os números de objeto são de um mundo só e não são usados; as estrelas
+  também não.
+- **Esquemas de luta (`esquemas-luta.txt`).** Mapa com monstros e sem casas próprias (`posicoes-luta.txt` manda onde tem linha) toma as
+  casas de um esquema de dois times, escolhido pelo número do mapa, se as casas andam na grade de 479 células
+  (`MapIndex::with_schema_places`).
+- **Ação de fim de luta (`acoes-fim-luta.txt`).** Ao concluir a luta, cada vencedor que ficou até o fim roda as linhas do mapa da luta e
+  do tipo dela (0 duelo, 1 agressão, 4 monstros, 5 coletor) cuja condição vale, na ordem da tabela: 0 e 2 teletransporte, 4 kamas,
+  5 objetos, 7 ponto de salvamento, 24 e 25 morfo e volta, 40 e 42 começa e adianta missão. Número fora dessa lista não faz nada.
+- **Ação de objeto (`acoes-objeto.txt`).** `OU` de um modelo que tem linhas roda os tipos delas (separados por `;`, argumentos por `|`):
+  0 teletransporte, 1 ponto de salvamento, 2 kamas, 26 objetos; gasta um objeto. Os outros tipos não fazem nada ainda; o consumível
+  sem linha segue pelo efeito de vida e energia do próprio objeto.
+- **Morfos (`morfos.txt`).** A ação 24 (`morfo <id>`) troca a figura do personagem pela do morfo (`Presence::show_morph`, guardada em
+  memória, vale na entrada do mapa e avisa o mapa); a 25 devolve a própria. A lista de feitiços e as características do morfo não valem.
+
+Dentro da pasta do pacote falta ainda: pacote do tutorial `T` (`tutorial.txt`) e a semente de anúncios (`anuncios-mercado.txt`, vazia no
+dump). As ações `W` (casar) e `D` (divórcio) do sacerdote vêm do gerador de diálogos: o tipo 102 da resposta vira `W` e o 103 vira `D`
+(`acao_resposta` de `gerar_tabelas_servidor.py`); o pacote só as tem depois de gerar `dialogos.txt` de novo.

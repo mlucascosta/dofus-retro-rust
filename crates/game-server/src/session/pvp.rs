@@ -245,13 +245,16 @@ const HONOR_RATE: f64 = 1.0;
 /// a fight that has no winner.
 pub(super) fn settle_honor(world: &mut World, fight: &Fight) -> HashMap<i64, (fight::HonorEnd, Vec<ServerMessage>)> {
     let mut out = HashMap::new();
-    if fight.pvp != Some(PvpKind::Aggression) || fight.outcome().is_none() {
+    let prism = fight.prism.as_ref();
+    if (fight.pvp != Some(PvpKind::Aggression) && prism.is_none()) || fight.outcome().is_none() {
         return out;
     }
     let standing = |world: &World, id: i64| world.characters.get(CharacterId(id)).map(|c| (c.level, c.standing));
     let team = |t: u8| fight.heroes.iter().copied().filter(move |&h| fight.team_of_hero(h) == t);
+    // against a prism only the attackers began the fight: the prism's side has no character to ask
     let beginners_aligned = [0u8, 1]
         .iter()
+        .filter(|&&t| prism.is_none() || t == 0)
         .all(|&t| team(t).next().and_then(|h| standing(world, h)).is_some_and(|(_, st)| st.is_aligned()));
     let combatant =
         |world: &World, id: i64| standing(world, id).map(|(level, st)| pvp::Combatant { level, grade: st.grade() });
@@ -261,8 +264,19 @@ pub(super) fn settle_honor(world: &mut World, fight: &Fight) -> HashMap<i64, (fi
     let winning = fight.outcome().unwrap_or(0);
     let winners = side(world, winning);
     let losers = side(world, 1 - winning);
-    let all_winners: Vec<pvp::Combatant> = winners.iter().map(|(_, c)| *c).collect();
-    let all_losers: Vec<pvp::Combatant> = losers.iter().map(|(_, c)| *c).collect();
+    let mut all_winners: Vec<pvp::Combatant> = winners.iter().map(|(_, c)| *c).collect();
+    let mut all_losers: Vec<pvp::Combatant> = losers.iter().map(|(_, c)| *c).collect();
+    // the prism counts as a fighter of its team, by its level and grade
+    if let Some(foe) = prism {
+        let counted = pvp::Combatant { level: foe.level, grade: foe.grade };
+        if winning == 1 {
+            all_winners.push(counted);
+        } else {
+            all_losers.push(counted);
+        }
+    }
+    // a prism alone on the losing side gives nothing to who took it
+    let prism_alone = prism.is_some() && winning == 0 && losers.is_empty();
     for (&hero, wins) in winners.iter().map(|(h, _)| (h, true)).chain(losers.iter().map(|(h, _)| (h, false))) {
         let id = CharacterId(hero);
         let Some((_, before)) = standing(world, hero) else {
@@ -270,9 +284,13 @@ pub(super) fn settle_honor(world: &mut World, fight: &Fight) -> HashMap<i64, (fi
         };
         let me = pvp::Combatant { level: 0, grade: before.grade() };
         let factor = HONOR_RATE * world.presence.conquest.factor(before.side, before.grade());
-        let mut amount =
-            if beginners_aligned { pvp::honor_change(&all_winners, &all_losers, me, wins, factor) } else { 0 };
-        let mut dishonor_won = if wins && beginners_aligned && before.dishonor > 0 { -1 } else { 0 };
+        let mut amount = if beginners_aligned && !prism_alone {
+            pvp::honor_change(&all_winners, &all_losers, me, wins, factor)
+        } else {
+            0
+        };
+        // only an attack between sides gives a point of dishonor back
+        let mut dishonor_won = if wins && beginners_aligned && before.dishonor > 0 && prism.is_none() { -1 } else { 0 };
         let mut notices = Vec::new();
         if before.is_aligned() {
             if let Some(c) = world.characters.get_mut(id) {

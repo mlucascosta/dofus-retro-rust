@@ -171,6 +171,8 @@ impl Fight {
                 if let Some(hero) = self.hero_lines.get(&f.id) {
                     let line = HeroLine { cell: f.cell, id: f.id, team: f.team, life: f.life, ..hero.clone() };
                     Some(write_hero_line(&line, '+', false))
+                } else if let Some(foe) = self.prism.as_ref().filter(|_| f.team == 1 && f.id < 0) {
+                    Some(foe.line(f))
                 } else if let Some(foe) = self.collector.as_ref().filter(|_| f.team == 1) {
                     Some(foe.line(f))
                 } else {

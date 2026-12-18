@@ -299,6 +299,24 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 world.quest_books.advance(me, quest);
             }
         }
+        // the actions the map has for the end of a fight of this kind (`acoes-fim-luta.txt`) run for a winner
+        if !(if pvp.is_some() { lost } else { hero_lost(hero) }) && !fight.has_left(hero) {
+            let done =
+                super::catalog_actions::end_of_fight(world, fight.map, super::catalog_actions::fight_kind(&fight), me);
+            own.extend(done.messages);
+            if let Some(place) = done.place {
+                returns.insert(hero, place);
+            }
+        }
+        // winning a duel marks the duel objective of the quest (spec 31 §24)
+        if pvp == Some(crate::pvp::PvpKind::Challenge) && !hero_lost(hero) && !fight.has_left(hero) {
+            let gains = world.quest_books.duel_won(me);
+            let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
+            own.extend(super::quests::quest_notices(world, me, gains));
+            for quest in moved {
+                world.quest_books.advance(me, quest);
+            }
+        }
         if let Some((before, after_level)) = progress {
             own.extend((before + 1..=after_level).map(ServerMessage::LevelUp));
             if let Some(c) = world.characters.get(me) {
@@ -318,7 +336,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         if let Some((_, notices)) = &honor {
             own.extend(notices.iter().cloned());
         }
-        if pvp.is_some() {
+        if pvp.is_some() || fight.prism.is_some() {
             pvp_endings.push(fight::PvpEnding {
                 hero,
                 who: who.clone(),
@@ -330,6 +348,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         endings.push(Ending { hero, gain, who, items: won });
     }
     super::collector::collector_fight_over(world, &fight);
+    super::prism::prism_fight_over(world, &fight);
     // the collector of a guild on the map takes its share of a won fight (spec 53 §3.4)
     let collector_entry = super::collector::collector_after_fight(world, &fight);
     // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)
@@ -359,6 +378,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             // A fixed group with no time never comes back: its wait ends after the end of time (spec 41 §21).
             let delay = world.monsters.respawn_wait(map, group, generation).unwrap_or(u64::MAX - world.now);
             world.presence.group_won(map, group, world.now, delay);
+            world.presence.bandit_beaten(map, group, world.monsters);
         } else if let Some(back) =
             group_now(world.monsters, world.maps, world.npcs, world.presence, map, (GROUP_ID - group) as usize)
         {
@@ -390,7 +410,11 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             key: MapKey(entry.key.clone()),
         });
         let mut theirs: Vec<ServerMessage> = loss_message.into_iter().collect();
-        let mut end = if pvp.is_some() { fight.pvp_end_for(hero, &pvp_endings) } else { fight.end_for(hero, &endings) };
+        let mut end = if pvp.is_some() || fight.prism.is_some() {
+            fight.pvp_end_for(hero, &pvp_endings)
+        } else {
+            fight.end_for(hero, &endings)
+        };
         if let (Some(entry), ServerMessage::FightEnded { raw, .. }) = (&collector_entry, &mut end) {
             raw.push_str(entry);
         }
@@ -431,7 +455,8 @@ pub fn respawn_groups(
     npcs: &Npcs,
     presence: &mut Presence,
 ) -> Vec<(u32, i64)> {
-    let due = presence.respawn_due(now);
+    let mut due = presence.respawn_due(now);
+    due.extend(presence.bandit_pop(now.saturating_mul(1000), monsters));
     for &(map, group) in &due {
         let generation = presence.group_generation(map, group);
         // A random group draws its cell now, among the free ones: the groups on the map at this moment are left out.
@@ -586,7 +611,11 @@ impl Session {
         };
         let Some(mut fight) =
             Fight::new_on(grid, id.0, end, group.cell, hero, &group.members, &candidates, world.maps.fight_places(map))
-                .map(|f| f.with_summon_sheets(world.monsters.sheets()).with_challenges(world.fight_challenges))
+                .map(|f| {
+                    f.with_summon_sheets(world.monsters.sheets())
+                        .with_challenges(world.fight_challenges)
+                        .with_challenge_table(world.presence.catalog.challenge_table())
+                })
         else {
             return nothing;
         };
@@ -643,8 +672,13 @@ impl Session {
             return Vec::new();
         };
         let Some(mut fight) =
-            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.maps.fight_places(map))
-                .map(|f| f.with_summon_sheets(world.monsters.sheets()).with_challenges(world.fight_challenges))
+            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.maps.fight_places(map)).map(
+                |f| {
+                    f.with_summon_sheets(world.monsters.sheets())
+                        .with_challenges(world.fight_challenges)
+                        .with_challenge_table(world.presence.catalog.challenge_table())
+                },
+            )
         else {
             return Vec::new();
         };
@@ -794,6 +828,10 @@ impl Session {
                 .is_some_and(|group| !group.members.iter().any(|m| Some(m.conn) == my_conn));
         if options.block_joiners || outside_party || sides_differ {
             return blocked;
+        }
+        // a fight against a prism takes the side of the prism in its team and the others in the other one
+        if !fight.prism_joinable_by(team, my_side) {
+            return refused;
         }
         let Some(fight) = world.fights.get_mut(fight_id) else {
             return refused;

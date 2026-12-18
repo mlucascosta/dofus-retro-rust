@@ -577,7 +577,7 @@ impl Session {
     }
 
     /// The map change of a teleport; empty when the character is in a fight, the map is unknown or has no such cell.
-    fn teleport_messages(&mut self, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
+    pub(super) fn teleport_messages(&mut self, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
         let Some(id) = self.selected.filter(|_| self.fight.is_none()) else {
             return Vec::new();
         };
@@ -660,67 +660,80 @@ impl Session {
     /// the bag (`Ow`), `Im021;<quantity>~<model>`. Taken: each object of the model gives up units until the amount is
     /// gone, as the bag changes (`OR` or `OQ`), `Ow`, `Im022;<quantity>~<model>`. A model with no line is nothing.
     pub(super) fn dialog_items(&mut self, model: u32, quantity: i64, world: &mut World) -> Vec<ServerMessage> {
-        let Some(owner) = self.selected.and_then(|id| world.characters.get(id)).map(|c| c.name.clone()) else {
-            return vec![];
-        };
-        if world.items.get(model).is_none() || quantity == 0 {
-            return vec![];
+        match self.selected {
+            Some(id) => give_items(world, id, model, quantity),
+            None => vec![],
         }
-        let mut messages = Vec::new();
-        if quantity > 0 {
-            let amount = u32::try_from(quantity).unwrap_or(u32::MAX);
-            let object = world.inventories.create(world.items, &owner, model, amount, false, world.clock_ms);
-            if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
-                messages.push(ServerMessage::ItemsAdded(vec![item]));
-            }
-        } else {
-            let mut left = u32::try_from(quantity.unsigned_abs()).unwrap_or(u32::MAX);
-            for carried in world.inventories.of(&owner).into_iter().filter(|i| i.model == model) {
-                if left == 0 {
-                    break;
-                }
-                let taken = left.min(carried.quantity);
-                left -= taken;
-                let Some(remaining) = world.inventories.take(&owner, carried.id, taken) else {
-                    continue;
-                };
-                messages.push(if remaining == 0 {
-                    ServerMessage::ItemRemoved(carried.id)
-                } else {
-                    ServerMessage::ItemQuantity { id: carried.id, quantity: remaining }
-                });
-            }
-        }
-        if let Some(c) = self.selected.and_then(|id| world.characters.get(id)) {
-            messages.push(pods_of(c, world.items, world.inventories));
-        }
-        let text = format!("{}~{model}", quantity.unsigned_abs());
-        messages.push(im_message(if quantity > 0 { "021" } else { "022" }, Some(text)));
-        messages
     }
 
     /// `K`: adds kamas (a negative amount takes them), spec 46 §6.17. Refused (`Im182`) when the character would have
     /// less than nothing. Done: `Im045;<amount>` (or `Im046;<amount>` when taken), then the sheet (`STATS`).
     pub(super) fn dialog_kamas(&mut self, amount: i64, world: &mut World) -> Vec<ServerMessage> {
-        let Some(id) = self.selected else {
-            return vec![];
-        };
-        let Some(c) = world.characters.get_mut(id) else {
-            return vec![];
-        };
-        let now = i64::try_from(c.kamas).unwrap_or(i64::MAX);
-        let next = now.saturating_add(amount);
-        let Ok(next) = u64::try_from(next) else {
-            return vec![im_message("182", None)];
-        };
-        c.kamas = next;
-        let code = if amount < 0 { "046" } else { "045" };
-        let mut messages = vec![im_message(code, Some(amount.unsigned_abs().to_string()))];
-        if let Some(c) = world.characters.get(id) {
-            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+        match self.selected {
+            Some(id) => give_kamas(world, id, amount),
+            None => vec![],
         }
-        messages
     }
+}
+
+/// `G` for the character `id` (see [`Session::dialog_items`]); the actions of the catalog tables use it too.
+pub(super) fn give_items(world: &mut World, id: CharacterId, model: u32, quantity: i64) -> Vec<ServerMessage> {
+    let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
+        return vec![];
+    };
+    if world.items.get(model).is_none() || quantity == 0 {
+        return vec![];
+    }
+    let mut messages = Vec::new();
+    if quantity > 0 {
+        let amount = u32::try_from(quantity).unwrap_or(u32::MAX);
+        let object = world.inventories.create(world.items, &owner, model, amount, false, world.clock_ms);
+        if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
+            messages.push(ServerMessage::ItemsAdded(vec![item]));
+        }
+    } else {
+        let mut left = u32::try_from(quantity.unsigned_abs()).unwrap_or(u32::MAX);
+        for carried in world.inventories.of(&owner).into_iter().filter(|i| i.model == model) {
+            if left == 0 {
+                break;
+            }
+            let taken = left.min(carried.quantity);
+            left -= taken;
+            let Some(remaining) = world.inventories.take(&owner, carried.id, taken) else {
+                continue;
+            };
+            messages.push(if remaining == 0 {
+                ServerMessage::ItemRemoved(carried.id)
+            } else {
+                ServerMessage::ItemQuantity { id: carried.id, quantity: remaining }
+            });
+        }
+    }
+    if let Some(c) = world.characters.get(id) {
+        messages.push(pods_of(c, world.items, world.inventories));
+    }
+    let text = format!("{}~{model}", quantity.unsigned_abs());
+    messages.push(im_message(if quantity > 0 { "021" } else { "022" }, Some(text)));
+    messages
+}
+
+/// `K` for the character `id` (see [`Session::dialog_kamas`]); the actions of the catalog tables use it too.
+pub(super) fn give_kamas(world: &mut World, id: CharacterId, amount: i64) -> Vec<ServerMessage> {
+    let Some(c) = world.characters.get_mut(id) else {
+        return vec![];
+    };
+    let now = i64::try_from(c.kamas).unwrap_or(i64::MAX);
+    let next = now.saturating_add(amount);
+    let Ok(next) = u64::try_from(next) else {
+        return vec![im_message("182", None)];
+    };
+    c.kamas = next;
+    let code = if amount < 0 { "046" } else { "045" };
+    let mut messages = vec![im_message(code, Some(amount.unsigned_abs().to_string()))];
+    if let Some(c) = world.characters.get(id) {
+        messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+    }
+    messages
 }
 
 #[cfg(test)]

@@ -2157,16 +2157,17 @@ subárea e as contas acima); `session/alignment.rs` traz os pacotes e as mudanç
 `ALIGN <lado> [nome]`, `ADDHONOR <pontos> [nome]` (só mercenário, como na referência) e `HONOR <pontos> [nome]` (qualquer lado;
 negativo tira). Nova ação de diálogo `Y<lado>[,<trocar>]` (spec 46 §6.17). Desvios: neutro tem fatia 0 (a referência conta as
 subáreas neutras); `GP-` com as asas já fechadas não cobra de novo; sair do lado também mostra o personagem de novo ao mapa.
-**Stand-in:** o pacote do servidor não tem tabela de subáreas nem de prismas, então a conquista começa vazia (tudo zero) e a
-subárea do mapa é a área do mapa (`chat::area_of`); `Conquest::hold` põe um lado numa subárea.
+**Stand-in (T253; superado em parte na T284, §35b):** o pacote do servidor não tinha tabela de subáreas nem de prismas, então a conquista
+começava vazia (tudo zero) e a subárea do mapa era a área do mapa (`chat::area_of`); `Conquest::hold` põe um lado numa subárea. Hoje a
+tabela vem de `subareas.txt` e a subárea do mapa de `mapas-posicao.txt`; a área do mapa só serve quando o dado não tem a subárea.
 
 **Testes.** Unidade: patente e honra, asas, desonra, linha da ficha, as contas da conquista, o texto de `CW`, gravação (a
 linha e o registro versão 7 que lê neutro), `ZS`, ação `Y` lida e jogada por socket de sessão, console. Pacotes `GP`, `Cb`,
 `CB`, `CW`, `CIJ`, `CFJ`, `ZC`, `GIP` no protocolo; sessão por socket em `crates/server/tests/alignment.rs` (entrar no lado,
 o outro personagem vê o `GM`, honra com aviso de patente, custo e troca das asas, bônus e mapa da conquista).
 
-**Pendências.** (a) Feita no §29 (honra de luta e desonra por agredir um neutro). (b) Prisma de verdade (colocar, atacar, defender, `CF` e `CI` com luta, listas `Cp` e
-`CP`), tabela de subáreas e áreas do banco. (c) Efeitos da desonra (zaap com desonra 3, canal já feito, agressão). (d) Sair do
+**Pendências.** (a) Feita no §29 (honra de luta e desonra por agredir um neutro). (b) Prisma: colocar, tirar, estado e tabela de subáreas feitos no §35b; atacar, defender, `CFJ`, `CIJ` com luta e as listas `Cp` e
+`CP` feitos no §35c. (c) Efeitos da desonra: zaap com desonra 3, zapi com 2 e canal feitos (§35c); falta o banco, o cercado e a agressão por pedido de duelo. (d) Sair do
 lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `Ui` (hoje só o modelo em `retro_game::conquest`).
 
 ## 29. Desafio (duelo) e agressão (volta T254)
@@ -2291,6 +2292,73 @@ lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `U
 **Desvios.** O prisma é nomeado pela subárea (o pacote não tem números de prisma) e o ataque só passa pelas checagens; sem espera de 10 minutos depois do início do servidor, sem `Im1154`/`Im1157` (sem estado novo de prisma nem vizinhança de subáreas). Casamento: o diálogo do sacerdote abre a cerimônia (ação `W`, volta T285), os dois noivos ficam presos (`GA001` recusado) até o sim dos dois, um não ou o aviso de já casado, e `D` é o divórcio (50 000 kamas, `Im047`, remoção gravada); o jogo de referência não tem aliança. As respostas em andamento ficam só na memória. O nome que fala pelo sacerdote e os textos são nossos.
 
 **Testes.** Unidade, um por pacote e regra: protocolo (`tests/messages.rs`: os cinco pedidos, `Wp`, `GF`), `session/prism.rs` (lista com custo, neutro e desonra, ataque passa e recusas), `session/wedding.rs` (sim, os dois sim, não, já casado, ninguém na célula, o sacerdote abre e prende os dois, preso não anda e a cerimônia solta, sacerdote recusa casado, divórcio com kamas e gravado), `session/fight_marks.rs` (alvo do desafio, fora de luta, marca da equipe), `session/cell_action.rs` (passo com kamas e aviso, teletransporte, célula sem regra, alavanca por perícia, ocupado), `cell_actions.rs`, `marriages.rs`, `conquest.rs`.
+
+## 35b. Prismas: tabela, número, colocar, tirar e estado (volta T284)
+
+**Referência (conferida no código).** 1. **Tabela.** Cada subárea tem área, vizinhas, lado e a marca de conquistável; só as
+conquistáveis entram nas contas de `Cb` e `CW`. O prisma tem número negativo (o primeiro `-105`, cada novo três abaixo do menor),
+lado, nível (1), mapa, célula, honra de quem o pôs e a área que tomou. 2. **Colocar (objeto com a ação 22).** Pela ordem: nível
+abaixo de 10, neutro ou mercenário `Im1155`; sem asas `Im1148`; nenhuma subárea vizinha do lado `Im1147`; área 42, subárea 9 ou 95,
+mapa que proíbe prisma, com menos de duas casas de luta ou com monstro fixo `Im1146`; subárea que já tem lado ou não é conquistável
+`Im1149`; os do lado na subárea mais numerosos que os outros `Im1153` (a conta do Brakmar começa em 1, então um personagem sozinho
+desse lado sempre cai aqui). Passando: o prisma fica na célula do personagem, a subárea toma o lado, a área também se ainda não
+tinha lado (o prisma guarda a área que tomou), todos recebem `am<subárea>|<lado>|<n>` (n = 1 para neutro) e, se a área foi tomada,
+`aM<área>|<lado>`, o mapa recebe o `GM` do prisma (`célula;1;0;número;nome;-10;sprite^100;nível;patente;lado`, nome 1111 e sprite 8101
+para o lado 1, 1112 e 8100 para o outro), o objeto some e vem `Im022;1~<modelo>`. Recusado: nada se gasta. 3. **Estado.** Novo por uma
+hora (não pode ser atacado), depois normal; em luta enquanto a luta dura (o `GM` some). `CIJ` responde `-3` sem prisma, `-2` em luta e
+`-1` de pé. `Wp` põe `*` no lugar do custo do prisma em luta. 4. **Atacar (`GA912<número>`).** Com o prisma no mapa, de outro lado e
+fora de luta; prisma novo manda `Im1154` (e a referência segue), e sem subárea vizinha do lado `Im1157` (para).
+
+**Nosso.** `conquest.rs` (`Prism`, `PrismState`, `Conquest::{load, place, remove, set_fighting, state_text, owns_near, rows,
+with_rows}`), `session/prism.rs` (`prism_place`, `prism_remove`, `prism_attack`, `prism_menu`), `session/alignment.rs`
+(`subarea_of`: subarea pelo mapa de posições e área pela tabela), gancho em `use_item` (ação 22 da tabela de ações de objeto),
+`ServerMessage::AreaSide` (`aM`), `ClientMessage::PrismAttack(i32)`, gravação (spec 49 §15) e `subareas.txt` (spec 46 §32). O prisma
+aparece a quem entra no mapa (`movement.rs`).
+
+**Desvios.** Não portados por falta de dado no pacote: o mapa que proíbe prisma, o mínimo de duas casas de luta e o monstro fixo
+(a recusa `Im1146` só vale para a área 42 e as subáreas 9 e 95 e para subárea fora da tabela). O objeto de recordar o prisma (ação 23) e a luta
+entraram na volta T287 (§35c). A espera de dez minutos do servidor para atacar não existe. Sem `subareas.txt` o prisma não pode ser posto (a subárea fica fora da tabela: `Im1146`).
+
+**Testes.** Unidade, um por regra em `session/prism.rs` (menu com custo e com `*`, ataque que passa e as recusas, `Im1154` e `Im1157`,
+o objeto que põe o prisma com `am`, `aM` e `GM`, cada recusa com seu aviso, a regra do mais numeroso, números e remoção, estado novo e
+normal, `CIJ` pelo estado real, a linha do `GM`, o prisma visto ao entrar, subárea pelas posições e área pela tabela, a leitura do
+arquivo, reinício), `store/prisms.rs` e `importer/catalogs.rs` (tabela juntada).
+
+## 35c. A luta contra o prisma (volta T287)
+
+**Referência (conferida no código).** 1. **Atacar.** `GA912<número>` passa pelas checagens do §35b e começa uma luta de tipo 2 (a
+conquista): o personagem é o time 0 e o prisma o único lutador do time 1; o mapa o vê sair, o lado do prisma recebe `CA<mapa>|<x>|<y>` e as
+listas `Cp+<prisma>|<id>;<nome>;<nível>;0;...` (atacantes) e `CP+<prisma>|<id>;<nome>;<figura>;<nível>;<cores>;<lotado>;...`
+(defensores), os números em base 36 com o sinal. 2. **O lutador.** Nome 1111 ou 1112 e sprite 8101 ou 8100 pelo lado; vida de 10 000 por
+nível, 6 PA, nenhum PM, nenhum feitiço (a vez passa), resistência de 9 por nível nos cinco elementos e nas duas esquivas; a linha do
+lutador é `célula;1;0;id;nome;-2;sprite^100;nível;-1;-1;-1;0,0,0,0;vida;PA;PM;cinco resistências;duas esquivas;time`. 3. **Defender.**
+`CFJ`: quem é do lado do prisma entra no time 1 em qualquer mapa (o jogo o leva ao mapa), só na colocação; falha é `BN` (outro lado,
+ocupado, morto, luta já começada). Sem luta do prisma não responde nada. Por `GA903` o time é escolhido pelo lado: o do prisma entra
+no time do prisma e todo outro (neutro também) no dos atacantes. 4. **Fim.** Prisma vivo: volta a ser ator do mapa, o lado ouve
+`CS<mapa>|<x>|<y>`, e os atacantes perdem energia como em toda luta perdida. Prisma morto: o lado ouve `CD...`, o prisma sai da conquista
+(a área que ele tomou volta a ninguém, `aM`) e todos recebem `am` da subárea. A subárea fica sem lado e não conquistável por cinco
+minutos (T288, como a referência; a T287 a dava ao lado dos atacantes): `Conquest::remove(id, agora)` marca `neutral_until = agora + 300` (`NEUTRAL_SECONDS`),
+`Conquest::place` recusa com `Held` (`Im1149`) antes disso, `is_waiting` diz se a espera corre, e passados os cinco minutos ela pode ser tomada de novo
+por qualquer lado. Todos recebem `am` da subárea com lado 0. A espera não é gravada (o prazo é do relógio da partida, como o do jogo de referência). 5. **Honra.** Só a luta de aliança conta: o prisma entra na conta como um
+lutador do seu time (nível e patente); um prisma sozinho no time perdedor não dá honra a ninguém; sem o ponto de desonra de volta
+que a agressão dá. `GE` com o tipo 2 e as colunas de honra. 6. **Desonra.** A lista do zaap é recusada com `Im183` a partir de 3, a viagem
+ao zapi a partir de 2 (o jogo faz o mesmo no menu de prismas e `Wp`: 3 e 2); o canal de alinhamento a partir de 1 já estava. O jogo não dá desonra
+por atacar um prisma. 7. **Ação 23 do objeto (recordar o prisma).** Fora de luta, leva ao prisma do lado mais perto do mapa (o quadrado da
+distância das coordenadas, o primeiro entre iguais) e gasta um objeto; sem lado ou sem prisma não faz nada.
+
+**Nosso.** `fight/prism.rs` (`PrismFoe`, `prism_sheet`, `Fight::against_prism`, `Fight::prism_joinable_by`, `KIND_PRISM`), `Fight.prism`,
+`session/prism.rs` (`prism_attack`, `prism_join`, `prism_fight_over`, `prism_recall`, as listas), `Presence::everyone` (quem está no
+jogo ou em luta), `ServerMessage::PrismNotice` (`CA`, `CS`, `CD`, `Cp`, `CP`), `Conquest::give`, `session/pvp.rs::settle_honor` (luta de
+prisma), `session/zaap.rs` (limites de desonra). Os defensores entram pela mesma função dos defensores do coletor.
+
+**Desvios.** O prazo de colocação é o nosso (45 s, a referência 60 s), sem o segundo prazo. A espera de dez minutos depois de ligar o
+servidor não existe. A viagem do `Wp` (`Wv`, desonra 2), o limite de desonra do banco (1) e do cercado (5) e a agressão a quem tem desonra
+por pedido de duelo não foram feitos. As cores das linhas `CP` vão como `-1`.
+
+**Testes.** Unidade, um por regra: `fight/prism.rs` (time 1 com vida por nível, a linha do lutador, quem entra em que time),
+`session/prism.rs` (a luta de tipo 2 e as notas ao lado do prisma, a recusa `Im1157` sem luta, `CFJ` com defensor e recusas, sem luta
+ou com luta começada, a escolha de time por `GA903`, prisma que morre é tomado, prisma que vence volta de pé, honra com defensores,
+ação 23), `session/zaap.rs` (desonra), protocolo (`tests/messages.rs`, `CA` e `CP`).
 
 ## 36. Valores de base por classe e energia: taverna, objeto, roteiro e estátuas (volta T268)
 

@@ -306,7 +306,7 @@ fn chests_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-/// The twelve catalog files and the map positions. A table that does not read is left unwritten; the others are still written.
+/// The twelve catalog files, the map positions and the subareas. A table that does not read is left unwritten; the others are still written.
 fn catalogs_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
     let store = store::load(dumps, catalogs::TABLES)?;
     let made = [
@@ -323,6 +323,7 @@ fn catalogs_step(dumps: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
         ("mercados.txt", catalogs::markets(&store)),
         ("anuncios-mercado.txt", catalogs::market_items(&store)),
         ("mapas-posicao.txt", catalogs::map_positions(&store)),
+        ("subareas.txt", catalogs::subareas(&store)),
     ];
     let mut written = Vec::new();
     let mut errors = 0;

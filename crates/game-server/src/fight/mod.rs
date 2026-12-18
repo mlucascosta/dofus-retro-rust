@@ -21,6 +21,8 @@ mod class_mods;
 mod clock;
 mod collector;
 pub use collector::CollectorFoe;
+mod prism;
+pub use prism::{prism_sheet, PrismFoe, KIND_PRISM};
 mod effects;
 mod life;
 mod messages;
@@ -37,7 +39,7 @@ mod summons;
 mod test_support;
 mod traps;
 
-pub use self::challenges::{Challenge, Challenges, Event as ChallengeEvent, Verdict};
+pub use self::challenges::{Challenge, Challenges, Event as ChallengeEvent, Row as ChallengeRow, Verdict};
 use self::{ai::*, buffs::*, effects::*, messages::*, movement::*, states::*, traps::*};
 use crate::formulas::{self, Element, FightStats, Target};
 use crate::monsters::{Look, Sheet};
@@ -389,6 +391,8 @@ pub struct Fight {
     dead: Vec<i64>,
     /// The collector this fight is against (spec 53 §5), None for a fight against monsters.
     pub collector: Option<CollectorFoe>,
+    /// The prism this fight is against (spec 41 §35c), None for any other fight.
+    pub prism: Option<PrismFoe>,
     /// True once the defenders of the collector were called into team 1 (they come once, when the fight starts).
     pub defenders_called: bool,
     /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
@@ -819,6 +823,7 @@ impl Fight {
             start_cells: BTreeMap::new(),
             dead: Vec::new(),
             collector: None,
+            prism: None,
             defenders_called: false,
             pvp: None,
             options: FightOptions::default(),

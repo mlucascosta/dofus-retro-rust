@@ -66,6 +66,14 @@ pub enum ObjectiveKind {
     OnOpen(u32),
     /// Type 0, a generic objective met by choosing this dialog answer (spec 41 §26 stand-in table).
     OnAnswer(u32),
+    /// A generic objective of a quest that names no NPC at all (the pack gives no NPC, item, map or monster, and the
+    /// reference meets it by a script the pack does not carry): met by opening a dialog with any NPC (spec 31 §24).
+    OnAnyOpen,
+    /// Type 6 with more than one pair (the pack keeps only the type): a won fight must kill every pair, a model and its
+    /// count (spec 31 §24).
+    DefeatAll(&'static [(u32, u32)]),
+    /// Type 11: win a duel against another character (the pack gives no data; spec 31 §24).
+    Duel,
 }
 
 /// One deliver-item objective the current step still asks of an NPC.
@@ -344,7 +352,8 @@ impl QuestBooks {
             };
             let mut gained = false;
             for objective in &step.objectives {
-                let met = matches!(objective.kind, ObjectiveKind::Talk(m) | ObjectiveKind::OnOpen(m) if m == npc);
+                let met = objective.kind == ObjectiveKind::OnAnyOpen
+                    || matches!(objective.kind, ObjectiveKind::Talk(m) | ObjectiveKind::OnOpen(m) if m == npc);
                 if met && prog.done.insert(objective.id) {
                     gained = true;
                 }
@@ -437,11 +446,44 @@ impl QuestBooks {
             };
             let mut gained = false;
             for objective in &step.objectives {
-                let ObjectiveKind::Defeat { model, count } = objective.kind else {
-                    continue;
+                let has = |model: u32, count: u32| {
+                    count > 0 && killed.iter().any(|&(killed_model, n)| killed_model == model && n >= count)
                 };
-                let enough = count > 0 && killed.iter().any(|&(killed_model, n)| killed_model == model && n >= count);
+                let enough = match objective.kind {
+                    ObjectiveKind::Defeat { model, count } => has(model, count),
+                    ObjectiveKind::DefeatAll(pairs) => !pairs.is_empty() && pairs.iter().all(|&(m, n)| has(m, n)),
+                    _ => continue,
+                };
                 if enough && prog.done.insert(objective.id) {
+                    gained = true;
+                }
+            }
+            if gained {
+                let (reward, finished) = reward_of(step, prog);
+                marked.push(QuestGain { quest: *quest_id, reward, finished });
+            }
+        }
+        marked
+    }
+
+    /// Marks every current-step duel objective as done for a character that won a duel against another character.
+    /// Same gains as [`Self::talk`].
+    pub fn duel_won(&self, character: CharacterId) -> Vec<QuestGain> {
+        let mut progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(book) = progress.get_mut(&character) else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for (quest_id, prog) in book.iter_mut() {
+            if prog.finished {
+                continue;
+            }
+            let Some(step) = self.table.step(*quest_id, prog.step) else {
+                continue;
+            };
+            let mut gained = false;
+            for objective in &step.objectives {
+                if objective.kind == ObjectiveKind::Duel && prog.done.insert(objective.id) {
                     gained = true;
                 }
             }
@@ -1420,6 +1462,9 @@ fn discover_stand_in(objective: u32) -> Option<ObjectiveKind> {
         466 => Some(ObjectiveKind::DiscoverAny(&PORT_SUBAREA_1)),
         // the statue of class 5 of quest 128: the maps of the temple of class 5
         454 => Some(ObjectiveKind::DiscoverAny(&CLASS5_TEMPLE)),
+        // quest 6, step 15 (the house of the grandfather of the NPC 450 and its attic): both named by text only, so the map
+        // of NPC 450, whom the objective texts name
+        189 | 190 => Some(ObjectiveKind::Discover(7573)),
         // the bottom of the mine of quest 27: the maps of the mines of Astrub
         159 => Some(ObjectiveKind::DiscoverAny(&ASTRUB_MINES)),
         _ => None,
@@ -1449,6 +1494,8 @@ fn generic_stand_in(objective: u32) -> Option<ObjectiveKind> {
         35 => Some(ObjectiveKind::OnOpen(502)),
         41 => Some(ObjectiveKind::OnOpen(457)),
         39 => Some(ObjectiveKind::OnOpen(464)),
+        // quest 271, step 486 (take care of the strategy): the strategist the step text names, NPC 969
+        1086 => Some(ObjectiveKind::OnOpen(969)),
         // quest 44, step 134 (bring back eleven locks of hair): talking again to the hairdresser 470
         263 => Some(ObjectiveKind::OnOpen(470)),
         _ => None,
@@ -1573,6 +1620,10 @@ pub fn parse_table_with(text: &str, hints: &GenericHints) -> Result<Vec<Quest>, 
                     },
                     ("later", ["0"]) => generic_stand_in(objective).unwrap_or(ObjectiveKind::Generic),
                     ("later", ["5"]) => area_stand_in(objective).unwrap_or(ObjectiveKind::Later),
+                    // talk (1), show (2) and deliver (3) with no NPC or item in the dump: met like a generic one, by the
+                    // NPC its texts name (spec 31 §24)
+                    ("later", ["1" | "2" | "3"]) => ObjectiveKind::Generic,
+                    ("later", ["11"]) => ObjectiveKind::Duel,
                     ("later", [_type]) => ObjectiveKind::Later,
                     _ => return Err(at("unknown objective kind or wrong field count")),
                 };
@@ -1607,6 +1658,10 @@ pub struct GenericHints {
     pub texts: BTreeMap<u32, String>,
     /// Quest id -> name of the quest.
     pub titles: BTreeMap<u32, String>,
+    /// Objective id -> the (monster, count) pairs of a type 6 objective that has more than one.
+    pub pairs: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// Step id -> description of the step (a step whose objectives name no one may still name an NPC).
+    pub step_texts: BTreeMap<u32, String>,
     /// NPC model by name, for the names long enough (three letters) to be told apart in a sentence.
     pub npcs: BTreeMap<String, u32>,
     /// A capitalised word of a name that at most four NPC names carry -> the NPC with the shortest of those names.
@@ -1667,7 +1722,14 @@ impl GenericHints {
         if let Some(lang) = read("quests_pt.json")? {
             let quests = retro_data::typed_lang::Quests::read(&lang);
             hints.titles = quests.names.clone();
+            hints.step_texts = quests.steps.iter().map(|(id, step)| (*id, step.description.clone())).collect();
             for (id, objective) in quests.objectives {
+                if objective.kind == 6 {
+                    let numbers: Vec<u32> = objective.params.iter().filter_map(|p| p.parse().ok()).collect();
+                    if numbers.len() >= 4 && numbers.len() % 2 == 0 {
+                        hints.pairs.insert(id, numbers.chunks(2).map(|c| (c[0], c[1])).collect());
+                    }
+                }
                 if objective.kind == 0 {
                     if let Some(text) = objective.params.into_iter().next() {
                         hints.texts.insert(id, text);
@@ -1703,7 +1765,8 @@ impl GenericHints {
 /// them and the reference meets them by scripts the pack does not carry. Each one is met by opening the dialog with
 /// the NPC its own text names; else the NPC of the nearest other objective of the quest (the same step, then the later
 /// steps, then the earlier ones); else the NPC the texts of the quest name most; else the NPC that gives the quest. A
-/// quest with no NPC at all keeps the objective as [`ObjectiveKind::Generic`].
+/// quest with no NPC at all is met by opening a dialog with any NPC ([`ObjectiveKind::OnAnyOpen`]). A type 6 objective
+/// the pack gives with several pairs reads them from the language file ([`ObjectiveKind::DefeatAll`]).
 fn resolve_generic(quest: &mut Quest, giver: Option<u32>, hints: &GenericHints) {
     let mut named: BTreeMap<u32, u32> = BTreeMap::new();
     for objective in quest.steps.iter().flat_map(|s| &s.objectives) {
@@ -1714,18 +1777,30 @@ fn resolve_generic(quest: &mut Quest, giver: Option<u32>, hints: &GenericHints) 
     if let Some(npc) = hints.titles.get(&quest.id).and_then(|t| hints.named_in(t)) {
         *named.entry(npc).or_default() += 1;
     }
+    for step in &quest.steps {
+        if let Some(npc) = hints.step_texts.get(&step.id).and_then(|t| hints.named_in(t)) {
+            *named.entry(npc).or_default() += 1;
+        }
+    }
     let common = named.iter().max_by_key(|(npc, n)| (**n, std::cmp::Reverse(**npc))).map(|(npc, _)| *npc);
     for index in 0..quest.steps.len() {
         let order = std::iter::once(index).chain(index + 1..quest.steps.len()).chain((0..index).rev());
         let near = order.flat_map(|i| quest.steps[i].objectives.iter()).find_map(|o| npc_of(o.kind));
+        let step_named = hints.step_texts.get(&quest.steps[index].id).and_then(|t| hints.named_in(t));
         for objective in &mut quest.steps[index].objectives {
+            if objective.kind == ObjectiveKind::Later {
+                if let Some(pairs) = hints.pairs.get(&objective.id) {
+                    // a few small lists, read once at start-up: kept for the whole run
+                    objective.kind = ObjectiveKind::DefeatAll(Box::leak(pairs.clone().into_boxed_slice()));
+                }
+                continue;
+            }
             if objective.kind != ObjectiveKind::Generic || hints.scripted.contains(&objective.id) {
                 continue;
             }
             let own = hints.texts.get(&objective.id).and_then(|t| hints.named_in(t));
-            if let Some(npc) = own.or(near).or(common).or(giver) {
-                objective.kind = ObjectiveKind::OnOpen(npc);
-            }
+            let own = own.or(step_named);
+            objective.kind = own.or(near).or(common).or(giver).map_or(ObjectiveKind::OnAnyOpen, ObjectiveKind::OnOpen);
         }
     }
 }
@@ -2719,7 +2794,7 @@ mod tests {
         assert_eq!(kind(&plain, 0, 3), ObjectiveKind::OnOpen(70), "the NPC of the same step");
         assert_eq!(kind(&plain, 0, 6), ObjectiveKind::OnOpen(70), "the NPC of an earlier step");
         assert_eq!(kind(&plain, 1, 9), ObjectiveKind::OnOpen(8), "the giver");
-        assert_eq!(kind(&plain, 2, 12), ObjectiveKind::Generic, "no NPC at all");
+        assert_eq!(kind(&plain, 2, 12), ObjectiveKind::OnAnyOpen, "no NPC at all");
         let mut hints = GenericHints::default();
         hints.npcs.insert("Dona Rita".to_string(), 55);
         hints.words.insert("Rita".to_string(), 55);
@@ -2729,6 +2804,37 @@ mod tests {
         assert_eq!(kind(&named, 0, 3), ObjectiveKind::OnOpen(55), "the whole name");
         assert_eq!(kind(&named, 2, 12), ObjectiveKind::OnOpen(55), "a word of the name");
         assert_eq!(kind(&named, 0, 6), ObjectiveKind::OnOpen(55), "the NPC the quest names most");
+    }
+
+    #[test]
+    fn a_quest_with_no_npc_a_list_of_monsters_and_a_duel_are_met_by_their_own_rules() {
+        let text = "Q1:0:\nS2:0:0::\nO3:later:0\nO4:later:1\nS5:0:0::\nO6:later:6\nS7:0:0::\nO8:later:11\n";
+        let mut hints = GenericHints::default();
+        hints.pairs.insert(6, vec![(10, 1), (11, 2)]);
+        let quests = parse_table_with(text, &hints).expect("file");
+        let kinds: Vec<_> = quests[0].steps.iter().flat_map(|s| s.objectives.iter().map(|o| o.kind)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ObjectiveKind::OnAnyOpen,
+                ObjectiveKind::OnAnyOpen,
+                ObjectiveKind::DefeatAll(&[(10, 1), (11, 2)]),
+                ObjectiveKind::Duel
+            ]
+        );
+        let mut books = QuestBooks::default();
+        books.table_mut().insert(quests[0].clone()).expect("quest");
+        let who = CharacterId(1);
+        books.begin(who, 1);
+        assert!(books.talk(who, 999).iter().any(|g| g.reward.is_some()), "any NPC meets both");
+        books.advance(who, 1);
+        assert!(books.defeat(who, &[(10, 1)]).is_empty(), "one pair is not the list");
+        assert!(books.defeat(who, &[(10, 1), (11, 1)]).is_empty(), "nor is a short count");
+        assert_eq!(books.defeat(who, &[(11, 2), (10, 3)]).len(), 1, "every pair in one fight");
+        books.advance(who, 1);
+        assert!(books.talk(who, 999).is_empty(), "a talk is not a duel");
+        assert_eq!(books.duel_won(who).len(), 1);
+        assert!(books.duel_won(who).is_empty(), "once");
     }
 
     /// Plays one quest from its first step to the last at the engine level (no sockets): hands over the items and the
@@ -2760,6 +2866,15 @@ mod tests {
                 match objective.kind {
                     ObjectiveKind::Talk(npc) | ObjectiveKind::OnOpen(npc) => {
                         books.talk(who, npc);
+                    }
+                    ObjectiveKind::OnAnyOpen => {
+                        books.talk(who, 0);
+                    }
+                    ObjectiveKind::DefeatAll(pairs) => {
+                        books.defeat(who, pairs);
+                    }
+                    ObjectiveKind::Duel => {
+                        books.duel_won(who);
                     }
                     ObjectiveKind::Bring { npc, .. }
                     | ObjectiveKind::Show { npc, .. }

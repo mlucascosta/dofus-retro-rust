@@ -69,6 +69,9 @@ pub struct Loaded {
     pub workshops: Vec<i64>,
     pub job_options: Vec<store::settings::JobOptionsRow>,
     pub sales: Vec<store::settings::SaleRow>,
+    /// The prisms and the sides of the subareas and areas (spec 41 §28 and §35).
+    pub prisms: Vec<store::prisms::PrismRow>,
+    pub conquest_sides: Vec<store::prisms::SideRow>,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts, kept the same way.
@@ -101,6 +104,8 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         workshops: state.workshops,
         job_options: state.job_options,
         sales: state.sales,
+        prisms: state.prisms,
+        conquest_sides: state.conquest_sides,
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
         accounts: state.accounts,
@@ -284,6 +289,18 @@ pub fn save_workshops(world: &World) {
     };
     if let Err(error) = store.put_workshops(&world.presence.merchants.public_rows()) {
         eprintln!("game-server: the public workshops were not written: {error}");
+    }
+}
+
+/// Writes the prisms and the sides of the subareas and areas, only the rows that changed (spec 41 §35); nothing without a
+/// store.
+pub fn save_conquest(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    let (prisms, sides) = world.presence.conquest.rows();
+    if let Err(error) = store.put_prisms(&prisms).and_then(|_| store.put_conquest_sides(&sides)) {
+        eprintln!("game-server: the conquest was not written: {error}");
     }
 }
 

@@ -98,7 +98,7 @@ impl Fight {
     /// the plain entry and the loser the one of the game with no figure and no gains.
     pub fn pvp_end_for(&self, me: i64, endings: &[PvpEnding]) -> ServerMessage {
         let duration = i64::from(self.actions) * 1000;
-        let kind = self.pvp.map_or(0, PvpKind::number);
+        let kind = self.pvp.map_or_else(|| self.kind(), PvpKind::number);
         let line = |e: &PvpEnding| -> String {
             let dead = u8::from(!self.alive(e.hero));
             let who = &e.who;

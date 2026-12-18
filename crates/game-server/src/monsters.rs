@@ -38,6 +38,8 @@ const SEED: u64 = 0x4D4F_4E53;
 
 /// The salt of the draw of the cell of a group that comes back.
 const RESPAWN_CELL_SALT: u64 = 0x5A17;
+/// The cell of the dormant bandit group of a map: a free cell, drawn when the group pops (spec 46 §6.19, the bandits).
+pub const BANDIT_CELL: i32 = -2;
 /// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
 const MAX_GROUPS: usize = 50;
 /// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
@@ -231,6 +233,11 @@ pub struct Table {
     pub sheets: BTreeMap<(u32, u8), Sheet>,
     /// The aggression distance of each monster that has one (`monstros-agressao.txt`); a monster not in it has none (zero).
     pub aggression: BTreeMap<u32, i32>,
+    /// The extra monsters of each map as (monster, chance) (`monstros-extras.txt`, see [`Table::with_catalog`]): a chance of
+    /// `-1` is the one group of the map that holds the monster, a chance above zero the percent of each random group.
+    pub extras: BTreeMap<u32, Vec<(u32, i64)>>,
+    /// The maps that hold the dormant bandit group, as the last of their fixed groups (see [`Table::with_catalog`]).
+    pub bandit_maps: Vec<u32>,
 }
 
 /// The groups the maps can have: the table, and how many groups each map gets.
@@ -560,6 +567,112 @@ impl Table {
         self
     }
 
+    /// Applies the catalog tables that put monsters on the maps (spec 46 §30). `subareas` is the subarea of each map.
+    ///
+    /// - heroic groups and fixed heroic groups (`grupos-heroicos*.txt`): a fixed group on its cell, its members the grades
+    ///   whose level lies in the level range of the row; it never comes back after its fight. The object numbers of a row
+    ///   are objects of the one world that wrote them and are not used;
+    /// - extra monsters (`monstros-extras.txt`): for each row, one map of its subareas that has random groups and no fixed
+    ///   group is drawn (by the monster number), and the first random group of that map holds the monster; a chance above
+    ///   zero also gives the monster to each random group of the subarea maps, that percent of the time;
+    /// - the bandits (`bandidos.txt`, the last row): a dormant fixed group of all its monsters on each of its maps, last of
+    ///   the fixed groups, that `Presence` wakes on one of them (see `crate::bandits`).
+    pub fn with_catalog(mut self, catalog: &crate::catalogs::Catalog, subareas: &BTreeMap<u32, u32>) -> Table {
+        let heroic = catalog
+            .heroic
+            .iter()
+            .map(|g| (g.map, g.cell, g.group.as_str()))
+            .chain(catalog.heroic_fixed.iter().map(|g| (g.map, g.cell, g.group.as_str())));
+        for (map, cell, text) in heroic {
+            let members: Vec<(u32, Vec<u8>)> = text
+                .split(';')
+                .filter_map(|part| {
+                    let mut f = part.split(',').map(|n| n.parse::<i64>().ok());
+                    let (monster, low, high) = (f.next()??, f.next()??, f.next()??);
+                    let monster = u32::try_from(monster).ok()?;
+                    let grades: Vec<u8> = self
+                        .templates
+                        .range((monster, 0)..=(monster, u8::MAX))
+                        .filter(|(_, t)| (low..=high).contains(&i64::from(t.level)))
+                        .map(|(key, _)| key.1)
+                        .collect();
+                    (!grades.is_empty()).then_some((monster, grades))
+                })
+                .collect();
+            if members.is_empty() || cell < 0 {
+                continue;
+            }
+            let group = FixedGroup { cell, members, respawn_ms: None };
+            self.put_fixed(map, group);
+        }
+        // the maps an extra monster may go to: random groups and no fixed group
+        let possible = |table: &Table, wanted: &[i64]| -> Vec<u32> {
+            let mut maps: Vec<u32> = table
+                .maps
+                .iter()
+                .filter(|m| m.groups > 0 && m.fixed.is_empty() && !m.candidates.is_empty())
+                .filter(|m| subareas.get(&m.map).is_some_and(|a| wanted.contains(&i64::from(*a))))
+                .map(|m| m.map)
+                .collect();
+            maps.sort_unstable();
+            maps
+        };
+        for extra in &catalog.extras {
+            let maps = possible(&self, &extra.sub_areas);
+            if maps.is_empty() {
+                continue;
+            }
+            let mut rng = Seeded(u64::from(extra.monster) ^ SEED ^ 0xE47A);
+            let chosen = maps[rng.below(maps.len())];
+            self.extras.entry(chosen).or_default().push((extra.monster, -1));
+            if extra.chance > 0 {
+                for map in maps {
+                    self.extras.entry(map).or_default().push((extra.monster, extra.chance));
+                }
+            }
+        }
+        if let Some(row) = catalog.bandits.last() {
+            let members: Vec<(u32, Vec<u8>)> = row
+                .mobs
+                .iter()
+                .filter_map(|m| {
+                    let monster = u32::try_from(*m).ok()?;
+                    let grades: Vec<u8> =
+                        self.templates.range((monster, 0)..=(monster, u8::MAX)).map(|(key, _)| key.1).collect();
+                    (!grades.is_empty()).then_some((monster, grades))
+                })
+                .collect();
+            if !members.is_empty() {
+                for &map in &row.maps {
+                    let Ok(map) = u32::try_from(map) else { continue };
+                    self.put_fixed(map, FixedGroup { cell: BANDIT_CELL, members: members.clone(), respawn_ms: None });
+                    self.bandit_maps.push(map);
+                }
+            }
+        }
+        self
+    }
+
+    /// Adds a fixed group to `map` (a map with no line gets one with no random group); a group already on that cell is
+    /// replaced.
+    fn put_fixed(&mut self, map: u32, group: FixedGroup) {
+        match self.maps.iter_mut().find(|m| m.map == map) {
+            Some(found) => {
+                found.fixed.retain(|g| g.cell != group.cell || group.cell < 0);
+                found.fixed.push(group);
+            }
+            None => self.maps.push(MapMonsters {
+                map,
+                groups: 0,
+                min_size: -1,
+                fixed_size: -1,
+                max_size: -1,
+                candidates: Vec::new(),
+                fixed: vec![group],
+            }),
+        }
+    }
+
     /// Reads `monstros-recompensas.txt`: `monster:grade:xp:kamas-min:kamas-max`, for the grades that have a sheet (a
     /// line of a grade without a sheet is skipped). A bad line is refused with its number.
     pub fn with_rewards(mut self, text: &str) -> Result<Table, String> {
@@ -784,8 +897,10 @@ impl Monsters {
                 continue;
             }
             let fixed = placed_fixed(map, &table.sheets).len();
-            let random = random_count(map, &table.templates, fixed);
-            let guards = guard_alignments(map, &table.templates, random, fixed).len();
+            // the dormant bandit group is no fixed group of the map: it takes no place from the random ones
+            let held = placed_fixed(map, &table.sheets).iter().filter(|g| g.cell != BANDIT_CELL).count();
+            let random = random_count(map, &table.templates, held);
+            let guards = guard_alignments(map, &table.templates, random, held).len();
             let counts = Counts { random, fixed, guards };
             if counts.random + counts.fixed + counts.guards > 0 {
                 by_map.insert(map.map, counts);
@@ -809,7 +924,7 @@ impl Monsters {
         let mut groups = Vec::new();
         let pool = neutral_candidates(pack, &self.table.templates);
         for (j, fixed) in placed_fixed(pack, &self.table.sheets).iter().enumerate() {
-            let cell = if fixed.cell == -1 {
+            let cell = if fixed.cell < 0 {
                 if cells.is_empty() {
                     break;
                 }
@@ -839,13 +954,32 @@ impl Monsters {
         }
         for k in 0..counts.random {
             let size = group_size(&mut rng, pack.min_size, pack.max_size);
-            let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
+            let mut members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
                 .filter_map(|_| {
                     let (monster, grade) = pool[rng.below(pool.len())];
                     let t = self.table.templates.get(&(monster, grade))?;
                     self.table.sheets.get(&(monster, grade)).map(|s| (monster, t, grade, s.clone()))
                 })
                 .collect();
+            // the extra monsters of the map join the group: the single one in the first group, the others by their chance
+            for &(monster, chance) in self.table.extras.get(&map).into_iter().flatten() {
+                let hit = if chance < 0 { k == 0 } else { (rng.below(100) as i64) < chance };
+                let grades: Vec<u8> = self
+                    .table
+                    .templates
+                    .range((monster, 0)..=(monster, u8::MAX))
+                    .map(|(key, _)| key.1)
+                    .filter(|g| self.table.sheets.contains_key(&(monster, *g)))
+                    .collect();
+                if hit && !grades.is_empty() {
+                    let grade = grades[rng.below(grades.len())];
+                    if let (Some(t), Some(sheet)) =
+                        (self.table.templates.get(&(monster, grade)), self.table.sheets.get(&(monster, grade)))
+                    {
+                        members.push((monster, t, grade, sheet.clone()));
+                    }
+                }
+            }
             if cells.is_empty() {
                 break;
             }
@@ -861,7 +995,8 @@ impl Monsters {
             groups.push(Group { id, cell, direction, members, actor });
         }
         // the guards of the factions come last: one group of each faction the map has candidates for
-        let guards = guard_alignments(pack, &self.table.templates, counts.random, counts.fixed);
+        let held = placed_fixed(pack, &self.table.sheets).iter().filter(|g| g.cell != BANDIT_CELL).count();
+        let guards = guard_alignments(pack, &self.table.templates, counts.random, held);
         for (i, align) in guards.into_iter().enumerate() {
             let pool = aligned_candidates(pack, &self.table.templates, align);
             let size = group_size(&mut rng, pack.min_size, pack.max_size);
@@ -911,7 +1046,7 @@ impl Monsters {
                 .maps
                 .iter()
                 .find(|m| m.map == map)
-                .and_then(|m| placed_fixed(m, &self.table.sheets).get(k - counts.random).map(|g| g.cell == -1))
+                .and_then(|m| placed_fixed(m, &self.table.sheets).get(k - counts.random).map(|g| g.cell < 0))
                 .unwrap_or(false);
         if !drawn {
             return None;
@@ -931,6 +1066,29 @@ impl Monsters {
                 ^ RESPAWN_CELL_SALT,
         );
         Some(cells[rng.below(cells.len())])
+    }
+
+    /// The maps that get groups, in order.
+    pub fn map_ids(&self) -> Vec<u32> {
+        self.by_map.keys().copied().collect()
+    }
+
+    /// The group id of the dormant bandit group of `map`, when the map holds one (it is the last of its fixed groups).
+    pub fn bandit_group(&self, map: u32) -> Option<i64> {
+        let counts = self.by_map.get(&map).copied()?;
+        let pack = self.table.maps.iter().find(|m| m.map == map)?;
+        let placed = placed_fixed(pack, &self.table.sheets);
+        let at = placed.iter().position(|g| g.cell == BANDIT_CELL)?;
+        Some(group_id(counts.random + at))
+    }
+
+    /// The maps that hold a dormant bandit group, in order.
+    pub fn bandit_maps(&self) -> Vec<u32> {
+        let mut maps: Vec<u32> =
+            self.table.bandit_maps.iter().copied().filter(|m| self.bandit_group(*m).is_some()).collect();
+        maps.sort_unstable();
+        maps.dedup();
+        maps
     }
 
     /// Group `k` of `map` (0 is the first) in `generation`; None when the map has no such group in that generation.
@@ -1676,5 +1834,125 @@ mod tests {
         assert_eq!(monsters.respawn_cell(5001, group_id(0), 1, &small_index(), &npcs, &[120, 121, 122, 123]), None);
         let moved = monsters.group(5001, 0, 1, &index, &npcs).unwrap().moved_to(130);
         assert_eq!((moved.cell, moved.actor.cell()), (130, Some(retro_protocol::ids::CellId(130))));
+    }
+
+    /// Monster 9003 (level 6), only in the catalog tests: no random group draws it.
+    const CATALOG_TEMPLATES: &str = "9001:1:7001:100:a1120a:-1:501c1c:3\n9001:2:7001:90:-1:-1:-1:5\n\
+        9002:1:7002:120:ffffff:-1:-1:4\n9003:1:7003:100:ffffff:-1:-1:6\n";
+    const CATALOG_SHEETS: &str = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:\n9001:2:5:70:6:3:10:1,2,3,4,5,6,7:\n\
+        9002:1:4:60:6:3:5:0,0,0,0,0,0,0:\n9003:1:6:80:6:3:5:0,0,0,0,0,0,0:\n";
+
+    fn with_catalog(maps: &str, catalog: &crate::catalogs::Catalog) -> Monsters {
+        let subareas = BTreeMap::from([(5001, 33), (5002, 33)]);
+        let table = Table::parse(CATALOG_TEMPLATES, maps)
+            .unwrap()
+            .with_sheets(CATALOG_SHEETS)
+            .unwrap()
+            .with_catalog(catalog, &subareas);
+        Monsters::place(&table, &index(), &Npcs::default())
+    }
+
+    #[test]
+    fn heroic_groups_stand_on_their_cells_with_the_grades_of_their_levels() {
+        use crate::catalogs::{parse_heroic, parse_heroic_fixed, Catalog};
+        let catalog = Catalog {
+            heroic: parse_heroic("1:5001:100:9001,3,3;9002,4,4:7:2\n").unwrap(),
+            heroic_fixed: parse_heroic_fixed("5001:101:9001,5,5:7\n").unwrap(),
+            ..Catalog::default()
+        };
+        let monsters = with_catalog("5001:3:3:-1:8:9001,1|9002,1\n", &catalog);
+        // two fixed groups count twice each against the three of the map: no random group is left
+        assert_eq!(monsters.count(5001), 2);
+        let groups: Vec<Group> =
+            (0..2).map(|k| monsters.group(5001, k, 0, &index(), &Npcs::default()).unwrap()).collect();
+        assert_eq!(groups[0].cell, 100);
+        assert_eq!(groups[0].members.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), vec![(9001, 1), (9002, 1)]);
+        assert_eq!(groups[1].cell, 101);
+        assert_eq!(
+            groups[1].members.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(),
+            vec![(9001, 2)],
+            "level 5 is grade 2"
+        );
+        assert_eq!(monsters.respawn_wait(5001, group_id(0), 0), None, "a heroic group does not come back");
+    }
+
+    #[test]
+    fn an_extra_monster_joins_one_map_of_its_subareas_and_a_chance_gives_it_to_the_others() {
+        use crate::catalogs::{parse_extras, Catalog};
+        let maps = "5001:3:3:-1:8:9001,1|9002,1\n5002:2:1:-1:4:9001,2\n";
+        let has = |monsters: &Monsters, map: u32, generation: u32| {
+            (0..monsters.count(map)).any(|k| {
+                monsters
+                    .group(map, k, generation, &index(), &Npcs::default())
+                    .unwrap()
+                    .members
+                    .iter()
+                    .any(|m| m.0 == 9003)
+            })
+        };
+        // the single one (chance -1): exactly one of the two maps of subarea 33 holds it, in every generation
+        let single = Catalog { extras: parse_extras("9003::33:-1\n").unwrap(), ..Catalog::default() };
+        let monsters = with_catalog(maps, &single);
+        for generation in 0..4 {
+            assert_ne!(has(&monsters, 5001, generation), has(&monsters, 5002, generation), "one map only");
+        }
+        // a subarea no map is in: nothing changes
+        let far = Catalog { extras: parse_extras("9003::99:-1\n").unwrap(), ..Catalog::default() };
+        assert!(!has(&with_catalog(maps, &far), 5001, 0) && !has(&with_catalog(maps, &far), 5002, 0));
+        // a chance of 100: every random group of both maps has it
+        let sure = Catalog { extras: parse_extras("9003::33:100\n").unwrap(), ..Catalog::default() };
+        let monsters = with_catalog(maps, &sure);
+        for map in [5001, 5002] {
+            for k in 0..monsters.count(map) {
+                let group = monsters.group(map, k, 0, &index(), &Npcs::default()).unwrap();
+                assert!(group.members.iter().any(|m| m.0 == 9003), "map {map} group {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_bandit_group_is_the_last_fixed_group_of_each_of_its_maps_and_takes_no_place_from_the_random_ones() {
+        use crate::catalogs::{parse_bandits, Catalog};
+        let catalog = Catalog { bandits: parse_bandits("9001,9002:5001,5002,5003:0\n").unwrap(), ..Catalog::default() };
+        let monsters = with_catalog("5001:3:3:-1:8:9001,1|9002,1\n5002:2:1:-1:4:9001,2\n", &catalog);
+        // 5003 has no grid: no group; 5001 and 5002 keep their random groups and add the dormant one
+        assert_eq!(monsters.bandit_maps(), vec![5001, 5002]);
+        assert_eq!((monsters.count(5001), monsters.count(5002)), (4, 3));
+        assert_eq!((monsters.bandit_group(5001), monsters.bandit_group(5002)), (Some(group_id(3)), Some(group_id(2))));
+        let bandit = monsters.group(5001, 3, 1, &index(), &Npcs::default()).expect("the bandit group");
+        assert_eq!(bandit.members.iter().map(|m| m.0).collect::<Vec<_>>(), vec![9001, 9002]);
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), None, "only the bandit clock wakes it");
+        assert!(
+            monsters.respawn_cell(5001, group_id(3), 1, &index(), &Npcs::default(), &[]).is_some(),
+            "a free cell is drawn"
+        );
+    }
+
+    #[test]
+    fn the_bandit_group_sleeps_pops_once_on_one_map_and_waits_six_to_eighteen_hours_after_a_pop() {
+        use crate::catalogs::{parse_bandits, Catalog};
+        use crate::presence::Presence;
+        let catalog = Catalog { bandits: parse_bandits("9001,9002:5001,5002:0\n").unwrap(), ..Catalog::default() };
+        let monsters = with_catalog("5001:3:3:-1:8:9001,1|9002,1\n5002:2:1:-1:4:9001,2\n", &catalog);
+        let mut presence = Presence::default();
+        presence.catalog = catalog;
+        presence.arm_bandits(&monsters);
+        let slots = [(5001, group_id(3)), (5002, group_id(2))];
+        assert!(slots.iter().all(|&(map, group)| presence.group_hidden(map, group)), "asleep on both maps");
+        // never popped: it pops at once, on one of its maps, and that group is on its map now in a new generation
+        let (map, group) = presence.bandit_pop(1_000, &monsters).expect("it pops");
+        assert!(slots.contains(&(map, group)));
+        assert!(!presence.group_hidden(map, group));
+        assert_eq!(presence.group_generation(map, group), 1);
+        let other = slots.iter().find(|s| s.0 != map).unwrap();
+        assert!(presence.group_hidden(other.0, other.1), "the other map's slot sleeps");
+        // while it stands nothing pops; beaten, it sleeps and the wait counts from its pop
+        assert_eq!(presence.bandit_pop(100 * 3_600_000, &monsters), None);
+        presence.group_won(map, group, 1, u64::MAX - 1);
+        presence.bandit_beaten(map, group, &monsters);
+        assert_eq!(presence.bandit_pop(1_000 + 5 * 3_600_000, &monsters), None, "before six hours");
+        assert!(presence.group_hidden(map, group));
+        let (again, _) = presence.bandit_pop(1_000 + 19 * 3_600_000, &monsters).expect("after eighteen hours");
+        assert!(slots.iter().any(|s| s.0 == again));
     }
 }

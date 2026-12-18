@@ -704,6 +704,9 @@ pub enum ServerMessage {
     /// `Wp<map>|<map>;<cost>|...`: the menu of the prisms of the side of the character (`*` instead of the cost for a
     /// prism in a fight).
     PrismMenu(String),
+    /// `C<tag><text>`: a notice of the prism fights to the side of the prism: `CA` attacked, `CS` survived, `CD` died (each
+    /// `<map>|<x>|<y>`), `Cp` the attackers and `CP` the defenders (`+<prism>|<id>;<name>;...`). The text keeps the tag.
+    PrismNotice(String),
     /// `al|<subarea>;<side>|...`: the side that holds each conquerable subarea.
     SubareaSides(Vec<(u32, i32)>),
     /// `am<subarea>|<side>|<n>`: one subarea changed side.
@@ -711,6 +714,11 @@ pub enum ServerMessage {
         subarea: u32,
         side: i32,
         n: i32,
+    },
+    /// `aM<area>|<side>`: one area took a side (the first prism of the area was set).
+    AreaSide {
+        area: u32,
+        side: i32,
     },
     /// `GIE<effect>;<fighter>;...`: a lasting effect on a fighter (the values, text, turns left and spell follow, as
     /// they came).
@@ -1415,6 +1423,8 @@ impl ServerMessage {
             M::PrismMenu(r.to_owned())
         } else if let Some(r) = t.strip_prefix("CIJ") {
             M::PrismState(r.to_owned())
+        } else if let Some(r) = t.strip_prefix('C').filter(|r| r.starts_with(['A', 'S', 'D', 'p', 'P'])) {
+            M::PrismNotice(r.to_owned())
         } else if let Some(r) = t.strip_prefix("al|") {
             let pairs: Option<Vec<(u32, i32)>> = r
                 .split('|')
@@ -1433,6 +1443,10 @@ impl ServerMessage {
                 side: num(t, field(1), "side")?,
                 n: num(t, field(2), "n")?,
             }
+        } else if let Some(r) = t.strip_prefix("aM") {
+            let c: Vec<&str> = r.split('|').collect();
+            let field = |i: usize| c.get(i).copied().unwrap_or("");
+            M::AreaSide { area: num(t, field(0), "area")?, side: num(t, field(1), "side")? }
         } else if let Some(r) = t.strip_prefix("GIE") {
             let mut c = r.split(';');
             let effect = num(t, c.next().unwrap_or(""), "effect")?;
@@ -1691,10 +1705,12 @@ impl ServerMessage {
             M::ConquestWorld(text) => format!("CW{text}"),
             M::PrismState(text) => format!("CIJ{text}"),
             M::PrismMenu(text) => format!("Wp{text}"),
+            M::PrismNotice(text) => format!("C{text}"),
             M::SubareaSides(v) => {
                 format!("al|{}", v.iter().map(|(a, s)| format!("{a};{s}")).collect::<Vec<_>>().join("|"))
             }
             M::SubareaSide { subarea, side, n } => format!("am{subarea}|{side}|{n}"),
+            M::AreaSide { area, side } => format!("aM{area}|{side}"),
             M::FighterEffect { effect, fighter, fields } => {
                 let mut s = format!("GIE{effect};{fighter}");
                 for f in fields {

@@ -128,6 +128,34 @@ impl MapIndex {
         self
     }
 
+    /// Gives the maps in `maps` that have no placement cells of their own the cells of a fight schema (`esquemas-luta.txt`):
+    /// the schema is picked by the map number among the schemas that have two teams, and kept only when `fits` agrees (the
+    /// caller checks the cells against the grid of the map). The cells of `posicoes-luta.txt` stay where the file has them.
+    pub fn with_schema_places(
+        mut self,
+        schemas: &std::collections::BTreeMap<u32, crate::catalogs::Schema>,
+        maps: &[u32],
+        fits: impl Fn(&MapIndex, u32, &[Vec<i32>; 2]) -> bool,
+    ) -> Self {
+        let rows: Vec<[Vec<i32>; 2]> = schemas
+            .values()
+            .filter(|s| s.teams.len() >= 2 && !s.teams[0].is_empty() && !s.teams[1].is_empty())
+            .map(|s| [0, 1].map(|t| s.teams[t].iter().map(|c| i32::from(c.0)).collect()))
+            .collect();
+        if rows.is_empty() {
+            return self;
+        }
+        let mut given = Vec::new();
+        for &map in maps {
+            let places = &rows[map as usize % rows.len()];
+            if !self.fight_places.contains_key(&map) && fits(&self, map, places) {
+                given.push((map, places.clone()));
+            }
+        }
+        self.fight_places.extend(given);
+        self
+    }
+
     /// The documents of the maps.
     pub fn documents(&self) -> &crate::documents::Documents {
         &self.documents
@@ -449,6 +477,13 @@ mod tests {
         let index = MapIndex::default().with_fight_places(p);
         assert_eq!(index.fight_places(7552).map(|p| p[1].len()), Some(3));
         assert_eq!(index.fight_places(1), None);
+        // a map with no cells of its own takes a schema's, picked by its number; a map that has cells keeps them
+        let schemas = crate::catalogs::parse_schemas("11:cWcXcY|dndodp\n").unwrap();
+        let index = index.with_schema_places(&schemas, &[1, 7552, 2], |_, map, _| map != 2);
+        assert_eq!(index.fight_places(1).map(|p| (p[0].len(), p[1].len())), Some((3, 3)));
+        assert_eq!(index.fight_places(7552).map(|p| p[1].len()), Some(3), "its own cells stay");
+        assert_eq!(index.fight_places(7552).map(|p| p[0].len()), Some(2));
+        assert_eq!(index.fight_places(2), None, "cells that do not fit the grid are not kept");
     }
 
     #[test]

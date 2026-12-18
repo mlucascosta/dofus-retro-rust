@@ -1,6 +1,9 @@
 //! The twelve catalog files (spec 46 §30). Each file is optional: a missing file is an empty list. A bad line
-//! refuses that file. Nothing here changes a fight, a map or an object. The fight challenges keep the built-in
-//! table, and the market listings stay in the store. `mercados.txt` is read by [`crate::markets`], not here.
+//! refuses that file. This module only reads them; the game applies them where they act (spec 46 §32): the fights draw
+//! their challenge from `desafios.txt`, the monster table takes the heroic groups, the extra monsters and the bandits
+//! (`monsters::Table::with_catalog`), the maps take the fight schemas, a finished fight and a used object run their action
+//! rows (`session::catalog_actions`). The market listings stay in the store, and `mercados.txt` is read by
+//! [`crate::markets`], not here.
 
 use retro_protocol::ids::CellId;
 use retro_protocol::path::decode_cell;
@@ -166,6 +169,15 @@ impl Catalog {
             tutorials: read(dir, TUTORIALS, parse_tutorials)?,
             market_seeds: read(dir, MARKET_SEEDS, parse_market_seeds)?,
         })
+    }
+
+    /// The table the fights draw their challenge from, as the rows the fight reads (`desafios.txt`).
+    pub fn challenge_table(&self) -> Vec<crate::fight::ChallengeRow> {
+        let narrow = |n: i64| u32::try_from(n).unwrap_or(0);
+        self.challenges
+            .iter()
+            .map(|c| (c.id, narrow(c.xp), narrow(c.drop), narrow(c.per_monster), narrow(c.conditions)))
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {

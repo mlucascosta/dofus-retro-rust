@@ -252,3 +252,22 @@ Conjuntos personalizados: o servidor não os guarda (o Retro 1.39 não tem pacot
 Testes: uma volta de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado), apelido e pergunta no `store`, e um teste de reinício por estado: login (apelido por `AlEr` e pergunta, relidos por um login novo), canais (`cC-*`), atalhos (`OrA`, `OrM`, `OrR`), opções de ofício (`JO`), oficina pública (`EW+`/`EW-`) e preço médio (`EHB`).
 
 Lista exata do que sobra de P1 a P4 e P6 (seção 9): P1, P2, P3 e P6 estão feitas (seções 10 a 12); sobram P4 (cópia de segurança do arquivo), P5 (atualizar os textos antigos das specs 21, 40, 41 e 46), P8 (troca de senha), P9 (novo hash quando os parâmetros mudarem) e P10 (tempo da conta que não existe).
+
+## 15. Prismas e lados da conquista (T284, formato 13)
+
+O formato passa de 12 para 13 (arquivos mais antigos abrem: as tabelas novas nascem vazias). Duas tabelas, cada uma com versão
+própria de registro (1), escritas só das linhas que mudaram:
+
+| Tabela | Chave | Valor |
+|---|---|---|
+| `prisms` | valor absoluto do número do prisma (os números são negativos, `-105`, `-108`, ...) | lado, nível, mapa, célula, honra de quem o pôs, subárea, área que tomou (-1 se a área já tinha lado) e o segundo do relógio em que foi posto |
+| `conquest_sides` | número da subárea, ou da área com 1 na metade alta | o lado que a tem (0 ninguém); uma linha por subárea da tabela e por área já tocada, para o lado de partida do dump não voltar depois de um prisma cair |
+
+Jogo: `persist::save_conquest` escreve as duas depois de pôr um prisma (e depois de tirá-lo). Ao iniciar, `main` lê `subareas.txt`
+(spec 46 §32), cria a `Conquest` e aplica as linhas por cima (`Conquest::with_rows`: primeiro os lados, depois os prismas; prisma
+de subárea que a tabela não conhece fica de fora). O estado do prisma (novo por uma hora, normal depois) sai do segundo gravado;
+"em luta" não é gravado (a luta não sobrevive a um reinício).
+
+Testes: ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado) e um teste de
+reinício no servidor (`session/prism.rs`: o objeto põe o prisma, a gravação é relida e a `Conquest` volta igual).
+

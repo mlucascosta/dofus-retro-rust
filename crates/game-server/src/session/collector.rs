@@ -19,7 +19,7 @@ fn draw(top: u32) -> u32 {
 
 /// The coordinates of a map as the notices give them: the ones the importer read from the dump, else the ones the zaaps
 /// know, `0,0` for the others.
-fn coordinates(world: &World, map: u32) -> (i32, i32) {
+pub(super) fn coordinates(world: &World, map: u32) -> (i32, i32) {
     known_coordinates(world, map).unwrap_or((0, 0))
 }
 
@@ -479,7 +479,7 @@ pub(super) fn collector_bring_defenders(world: &mut World, fight_id: FightId) {
 }
 
 /// One defender of [`collector_bring_defenders`] into the fight: its packets, the others of the fight told, its map left.
-fn bring_defender(world: &mut World, fight_id: FightId, id: CharacterId, conn: ConnId) -> bool {
+pub(super) fn bring_defender(world: &mut World, fight_id: FightId, id: CharacterId, conn: ConnId) -> bool {
     super::combat::recover_life(world, id);
     let Some(stats) =
         world.characters.get(id).map(|c| super::combat::hero_of(c, &worn_bonus(c, world.inventories, world.items)))

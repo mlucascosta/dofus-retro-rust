@@ -14,6 +14,7 @@ mod account;
 mod alignment;
 mod artisan;
 mod bank;
+mod catalog_actions;
 mod cell_action;
 mod chat;
 mod chest;
@@ -601,7 +602,7 @@ impl Session {
                 },
             },
             ClientMessage::PrismMenu => self.prism_menu(world),
-            ClientMessage::PrismAttack(subarea) => self.prism_attack(subarea, world),
+            ClientMessage::PrismAttack(prism) => self.prism_attack(prism, world),
             ClientMessage::WeddingAnswer(yes) => self.wedding_answer(yes, world),
             ClientMessage::ChallengeTarget(challenge) => self.challenge_target(challenge, world),
             ClientMessage::FlagCell(cell) => self.flag_cell(cell, world),

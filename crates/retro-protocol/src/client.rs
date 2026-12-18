@@ -136,8 +136,8 @@ pub enum ClientMessage {
     PrismMenu,
     /// `GA618<answer>` / `GA619`: the answer of one of the two at the wedding (1 yes, 0 no).
     WeddingAnswer(bool),
-    /// `GA912<prism>`: attacks the prism on the map.
-    PrismAttack(u32),
+    /// `GA912<prism>`: attacks the prism on the map (the number of a prism is negative).
+    PrismAttack(i32),
     /// `Gdi<challenge>`: asks the game to point out the target of a challenge of the fight.
     ChallengeTarget(u32),
     /// `Gf<cell>`: shows a cell to the team in the fight.

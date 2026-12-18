@@ -20,6 +20,10 @@ pub const MARKETS: &str = "hdvs";
 pub const MARKET_ITEMS: &str = "hdvs_items";
 /// The map table of the dump: only its position column is read (spec 46 §31).
 pub const MAPS: &str = "maps";
+/// The subarea tables: the area and the neighbours of each subarea (login dump) and its side and whether it can be
+/// conquered (game dump), for the conquest (spec 41 §28).
+pub const SUB_AREAS: &str = "world_base_sub_areas";
+pub const SUB_AREA_DATA: &str = "subarea_data";
 
 /// Every table this module reads, in the order the files are written.
 pub const TABLES: &[&str] = &[
@@ -36,6 +40,8 @@ pub const TABLES: &[&str] = &[
     MARKETS,
     MARKET_ITEMS,
     MAPS,
+    SUB_AREAS,
+    SUB_AREA_DATA,
 ];
 
 /// One written file: its text, how many lines, and the rows left out.
@@ -462,6 +468,44 @@ pub fn map_positions(store: &Store) -> Result<FileOut, Vec<String>> {
     Ok(out)
 }
 
+/// `subarea:area:conquerable:side:neighbours`, one line per subarea of the login dump (the first row of a subarea is kept).
+/// The side and the flag come from `subarea_data` (the dump keeps `conquistable` as 0 for a conquerable one); a subarea
+/// with no row there is not conquerable and has no side. The neighbours are the `nearest_sub_areas` numbers, comma
+/// separated. A row that does not read is left out.
+pub fn subareas(store: &Store) -> Result<FileOut, Vec<String>> {
+    let base = table(store, SUB_AREAS)?;
+    let at = columns(base, SUB_AREAS, &["id", "area", "nearest_sub_areas"])?;
+    let data = table(store, SUB_AREA_DATA)?;
+    let dat = columns(data, SUB_AREA_DATA, &["id", "alignement", "conquistable"])?;
+    let mut state = std::collections::HashMap::new();
+    for row in &data.rows {
+        if let (Some(id), Some(side), Some(flag)) = (whole(&row[dat[0]]), whole(&row[dat[1]]), whole(&row[dat[2]])) {
+            state.entry(id).or_insert((side, flag));
+        }
+    }
+    let mut out = FileOut { text: String::new(), lines: 0, warnings: Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    for row in &base.rows {
+        let (Some(id), Some(area)) = (whole(&row[at[0]]).filter(|i| *i >= 0), whole(&row[at[1]]).filter(|a| *a >= 0))
+        else {
+            out.warnings.push(format!("{SUB_AREAS}: a row has a number that does not read, left out"));
+            continue;
+        };
+        let near = text_of(&row[at[2]]);
+        let near: Vec<Option<i64>> =
+            near.split(',').filter(|n| !n.trim().is_empty()).map(|n| n.trim().parse().ok()).collect();
+        if near.iter().any(Option::is_none) || !seen.insert(id) {
+            out.warnings.push(format!("{SUB_AREAS}: subarea {id} has bad neighbours or is given twice, left out"));
+            continue;
+        }
+        let near: Vec<String> = near.iter().flatten().map(i64::to_string).collect();
+        let (side, flag) = state.get(&id).copied().unwrap_or((0, 1));
+        out.text.push_str(&format!("{id}:{area}:{}:{side}:{}\n", i32::from(flag == 0), near.join(",")));
+        out.lines += 1;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,6 +670,23 @@ mod tests {
             INSERT INTO `maps` VALUES (7414, '0,0,0');";
         let out = map_positions(&store_of(sql, &[MAPS])).expect("converts");
         assert_eq!(out.text, "7411:5:-3:12\n7412:5:-4:12\n7414:0:0:0\n");
+        assert_eq!(out.lines, 3);
+        assert_eq!(out.warnings.len(), 2);
+    }
+
+    #[test]
+    fn subareas_join_the_area_neighbours_side_and_conquerable_flag() {
+        let sql = "CREATE TABLE `world_base_sub_areas` (`id` int, `area` int, `name` text, `nearest_sub_areas` text);
+            INSERT INTO `world_base_sub_areas` VALUES (10, 1, 'a', '11,12');
+            INSERT INTO `world_base_sub_areas` VALUES (11, 1, 'b', '');
+            INSERT INTO `world_base_sub_areas` VALUES (12, 2, 'c', '10');
+            INSERT INTO `world_base_sub_areas` VALUES (10, 9, 'dup', '');
+            INSERT INTO `world_base_sub_areas` VALUES (13, 2, 'bad', '1,x');
+            CREATE TABLE `subarea_data` (`id` int, `alignement` int, `conquistable` int, `prisme` int);
+            INSERT INTO `subarea_data` VALUES (10, 1, 0, 0);
+            INSERT INTO `subarea_data` VALUES (11, 0, 1, 0);";
+        let out = subareas(&store_of(sql, &[SUB_AREAS, SUB_AREA_DATA])).expect("converts");
+        assert_eq!(out.text, "10:1:1:1:11,12\n11:1:0:0:\n12:2:0:0:10\n");
         assert_eq!(out.lines, 3);
         assert_eq!(out.warnings.len(), 2);
     }

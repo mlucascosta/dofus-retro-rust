@@ -421,6 +421,28 @@ impl Session {
         let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == id && i.position.is_none()) else {
             return Reply::default();
         };
+        let sets_prism = world
+            .presence
+            .catalog
+            .object_actions
+            .get(&object.model)
+            .is_some_and(|actions| actions.iter().any(|a| a.kind == super::prism::PLACE_ACTION));
+        if sets_prism {
+            return self.prism_place(id, object.model, world);
+        }
+        let recalls = world
+            .presence
+            .catalog
+            .object_actions
+            .get(&object.model)
+            .is_some_and(|actions| actions.iter().any(|a| a.kind == super::prism::RECALL_ACTION));
+        if recalls {
+            return self.prism_recall(id, world);
+        }
+        // an object with rows in the table of object actions does what they say (`acoes-objeto.txt`)
+        if let Some(reply) = self.object_action(id, object.model, world) {
+            return reply;
+        }
         // an effect: `<code>#<min>#<max>#...` (hex); a fixed value when the maximum is 0, else a roll between them
         let effect = |code: i64| {
             object.effects.split(',').find_map(|e| {

@@ -13,9 +13,17 @@ const HONOR_LOST: &str = "081";
 const GRADE_UP: &str = "082";
 const GRADE_DOWN: &str = "083";
 
-/// What the `CIJ` of a subarea without a prism, and of one whose prism is standing, says.
-const NO_PRISM: &str = "-3";
-const PRISM_STANDING: &str = "-1";
+/// The subarea and the area of a map: the subarea of the positions of the maps and the area of the subarea table, or the
+/// area of the map for both when the data has no subarea for it (a stand-in).
+pub(super) fn subarea_of(world: &World, map: u32) -> Option<(u32, u32)> {
+    let known = world.presence.map_positions.get(&map).map(|p| p.subarea).filter(|s| *s != 0);
+    if let Some(subarea) = known {
+        let area = world.presence.conquest.area_of(subarea).or_else(|| u32::try_from(chat::area_of(map)).ok())?;
+        return Some((subarea, area));
+    }
+    let area = u32::try_from(chat::area_of(map)).ok()?;
+    Some((area, area))
+}
 
 /// The notices of a change of honor.
 pub(super) fn honor_notices(change: HonorChange, gained: bool) -> Vec<ServerMessage> {
@@ -116,11 +124,12 @@ impl Session {
         Reply { messages, close: false }
     }
 
-    /// The area of the map the character stands on, as the number of the subarea (stand-in: the pack has no subarea table,
-    /// so the area stands for it), None when it is not known.
-    fn subarea_here(&self) -> Option<u32> {
+    /// The subarea and the area of the map the character stands on. The subarea comes from the positions of the maps (the
+    /// dump) and its area from the subarea table; a map the data does not give falls back to the area of the map standing
+    /// for both (a stand-in), None when that is not known either.
+    pub(super) fn subarea_here(&self, world: &World) -> Option<(u32, u32)> {
         let (map, _) = self.place?;
-        u32::try_from(chat::area_of(map)).ok()
+        subarea_of(world, map)
     }
 
     fn side_and_grade(&self, world: &World) -> (u8, u8) {
@@ -130,7 +139,7 @@ impl Session {
     /// `Cb`: the share of the world and of the area of the map that the side of the character holds.
     pub(super) fn conquest_balance(&self, world: &World) -> Reply {
         let (side, _) = self.side_and_grade(world);
-        let Some(area) = self.subarea_here() else {
+        let Some((_, area)) = self.subarea_here(world) else {
             return Reply::default();
         };
         let conquest = &world.presence.conquest;
@@ -165,20 +174,16 @@ impl Session {
         Reply { messages, close: false }
     }
 
-    /// `CIJ`: the state of the prism of the subarea of the map: none (`-3`) or standing (`-1`). The prism fights (`-2` and
-    /// the lists of attackers and defenders) come with the prism fight, not ported.
+    /// `CIJ`: the state of the prism of the subarea of the map: none (`-3`), in a fight (`-2`) or standing (`-1`). The
+    /// lists of attackers and defenders of a prism in a fight come with it, to the characters of its side.
     pub(super) fn prism_info(&self, world: &World) -> Reply {
-        let Some(area) = self.subarea_here() else {
+        let Some((subarea, _)) = self.subarea_here(world) else {
             return Reply::default();
         };
-        let text = if world.presence.conquest.prism_map(area).is_some() { PRISM_STANDING } else { NO_PRISM };
-        Reply { messages: vec![ServerMessage::PrismState(text.to_owned())], close: false }
-    }
-
-    /// `CFJ`: joins the fight of the prism of the subarea. There is no prism fight to join yet (the game answers nothing
-    /// without one), so nothing comes back.
-    pub(super) fn prism_join(&self, _world: &World) -> Reply {
-        Reply::default()
+        let text = world.presence.conquest.state_text(subarea);
+        let mut messages = self.prism_fight_lists(subarea, world);
+        messages.push(ServerMessage::PrismState(text.to_owned()));
+        Reply { messages, close: false }
     }
 }
 

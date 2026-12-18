@@ -335,3 +335,11 @@ Mudanças do motor que levaram de 3 a 320 (a primeira medição, sem os tipos no
 - Falar sem NPC (tipo 1 com número 0) (2): 101, 129.
 - Matar por lista de monstros (tipo 6 com mais de um par) (1): 130.
 
+**T288 (18/12): 17 das 42 passam a cumprir, 337 de 362.** As causas e a regra de cada uma:
+
+- **Objetivo genérico sem NPC no texto do objetivo** (6, 63, 70, 78, 83, 86, 211, 222, 271, 401, 470, 492): `GenericHints` passa a ler também a descrição da etapa (`quests_pt.json`, campo `d` da etapa) para achar o NPC, o da própria etapa primeiro e depois o mais citado da missão. Isso cumpre 70, 83, 86 e 211 (a descrição da etapa cita o NPC). 271 (objetivo 1086): a descrição cita o estrategista em minúsculas, então a regra é do objetivo (`OnOpen` do NPC 969). 6: os dois `discover` sem coordenada (189, 190) valem o mapa do NPC 450 (7573), que os textos do objetivo citam; os `later:0` e o `later:2` (objetivo 248, mostrar item de modelo 0) caem no NPC 450. Quando a missão não cita NPC nenhum (63, 78, 222, 401, 470, 492) o objetivo passa a valer **abrir diálogo com qualquer NPC** (`ObjectiveKind::OnAnyOpen`, no lugar de ficar parado em `Generic`): o jogo de referência os cumpre por roteiros que o pacote não traz, então é o stand-in mais fraco e fica listado aqui.
+- **Falar, mostrar ou entregar sem NPC no dump** (`later:1`, `later:2`, `later:3`: 101, 129): lidos como genéricos e resolvidos pelo mesmo caminho (NPC que a etapa cita, vizinho, mais citado, quem dá, qualquer um).
+- **Lista de monstros com mais de um par** (130, objetivo 468): o pacote guarda só o tipo; os pares (776/1, 777/1, 778/1) vêm do arquivo de idioma na partida (`GenericHints::pairs`) e viram `ObjectiveKind::DefeatAll`: uma luta ganha tem de matar todos os pares, com a contagem.
+- **Duelo** (tipo 11, 104 e 105): `ObjectiveKind::Duel`, cumprido por `QuestBooks::duel_won`, chamado quando o personagem ganha um duelo contra outro (`GA` de desafio, tipo de luta 0), sem sair da luta. O pacote não diz contra quem; o stand-in vale qualquer duelo vencido.
+
+Ainda não cumprem (25): descobrir lugar só por texto (21: 18, 42, 134, 137, 153, 158, 161, 177, 208, 246, 248, 259, 264, 265, 270, 276, 278, 286, 299, 310, 490; a 6 foi resolvida pela T288), escolta (31, 99, 120, 274). Teste: `a_quest_with_no_npc_a_list_of_monsters_and_a_duel_are_met_by_their_own_rules` e o lote.

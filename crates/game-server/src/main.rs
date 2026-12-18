@@ -177,7 +177,23 @@ fn main() {
         }
     }
     let left_out = npcs.keep_maps_of(&index);
-    let table = match MonsterTable::load(args.monsters.as_deref()) {
+    let catalog = match game_server::catalogs::Catalog::load(args.gather.as_deref()) {
+        Ok(catalog) => catalog,
+        Err(e) => {
+            eprintln!("game-server: --gather (catalogs): {e}");
+            std::process::exit(1);
+        }
+    };
+    let positions = match game_server::collectors::load_map_positions(args.gather.as_deref()) {
+        Ok(positions) => positions,
+        Err(e) => {
+            eprintln!("game-server: --gather (map positions): {e}");
+            std::process::exit(1);
+        }
+    };
+    let table = match MonsterTable::load(args.monsters.as_deref())
+        .map(|t| t.with_catalog(&catalog, &game_server::collectors::subareas_of(&positions)))
+    {
         Ok(table) => table,
         Err(message) => {
             eprintln!("game-server: {message}");
@@ -285,21 +301,18 @@ fn main() {
                 std::process::exit(1);
             }
         };
-        presence.map_positions = match game_server::collectors::load_map_positions(args.gather.as_deref()) {
-            Ok(positions) => positions,
-            Err(e) => {
-                eprintln!("game-server: --gather (map positions): {e}");
+        presence.map_subareas = game_server::collectors::subareas_of(&positions);
+        presence.map_positions = positions;
+        presence.conquest = {
+            let mut conquest = game_server::conquest::Conquest::default();
+            if let Err(e) = conquest.load(args.gather.as_deref()) {
+                eprintln!("game-server: --gather (subareas): {e}");
                 std::process::exit(1);
             }
+            conquest.with_rows(&loaded.prisms, &loaded.conquest_sides)
         };
-        presence.map_subareas = game_server::collectors::subareas_of(&presence.map_positions);
-        presence.catalog = match game_server::catalogs::Catalog::load(args.gather.as_deref()) {
-            Ok(catalog) => catalog,
-            Err(e) => {
-                eprintln!("game-server: --gather (catalogs): {e}");
-                std::process::exit(1);
-            }
-        };
+        presence.catalog = catalog;
+        presence.arm_bandits(&shared.monsters);
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,

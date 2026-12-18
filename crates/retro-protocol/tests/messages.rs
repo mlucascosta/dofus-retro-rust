@@ -206,6 +206,7 @@ fn more_messages_seen_on_the_game_server() {
     assert_eq!(server_back("al|0;0|512;1|513;-1"), S::SubareaSides(vec![(0, 0), (512, 1), (513, -1)]));
     assert_eq!(server_back("am512|1|1"), S::SubareaSide { subarea: 512, side: 1, n: 1 });
     assert_eq!(server_back("am512|-1|0"), S::SubareaSide { subarea: 512, side: -1, n: 0 });
+    assert_eq!(server_back("aM12|2"), S::AreaSide { area: 12, side: 2 });
     let gie = server_back("GIE101;2;1;;;;1;249");
     assert_eq!(
         gie,
@@ -304,6 +305,8 @@ fn the_alignment_and_conquest_messages_read_and_write_back() {
     assert_eq!(server_back("CB5,5,5;3,3,3;5,5,5"), S::ConquestBonus { world: 5, rank: 3 });
     assert_eq!(server_back("CW1|3|2|a"), S::ConquestWorld("1|3|2|a".into()));
     assert_eq!(server_back("CIJ-3"), S::PrismState("-3".into()));
+    assert_eq!(server_back("CA10294|5|-3"), S::PrismNotice("A10294|5|-3".into()));
+    assert_eq!(server_back("CP+-9|2;1111"), S::PrismNotice("P+-9|2;1111".into()));
     assert!(S::read("Cb12").is_err());
     assert!(S::read("CB5,5,5").is_err());
     assert!(S::read("ZCx").is_err());
@@ -441,6 +444,8 @@ fn the_wedding_answers_are_read_and_written() {
 fn the_prism_attack_the_challenge_target_and_the_flag_are_read_and_written() {
     assert_eq!(C::read("GA91277", ClientPhase::Normal).unwrap(), C::PrismAttack(77));
     assert_eq!(C::PrismAttack(77).write(), "GA91277");
+    assert_eq!(C::read("GA912-105", ClientPhase::Normal).unwrap(), C::PrismAttack(-105));
+    assert_eq!(C::PrismAttack(-105).write(), "GA912-105");
     assert_eq!(C::read("Gdi12", ClientPhase::Normal).unwrap(), C::ChallengeTarget(12));
     assert_eq!(C::ChallengeTarget(12).write(), "Gdi12");
     assert_eq!(C::read("Gf310", ClientPhase::Normal).unwrap(), C::FlagCell(CellId(310)));

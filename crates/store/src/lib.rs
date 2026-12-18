@@ -13,6 +13,7 @@ pub mod marriages;
 pub mod merchants;
 pub mod paddocks;
 pub mod password;
+pub mod prisms;
 pub mod settings;
 
 use codec::{Reader, Writer};
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 12;
+pub const FORMAT: u32 = 13;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
@@ -255,6 +256,10 @@ pub struct State {
     pub workshops: Vec<i64>,
     /// The units sold and the kamas paid by model, for the average price of the market (spec 41 §32).
     pub sales: Vec<settings::SaleRow>,
+    /// The prisms standing on the maps (spec 41 §35).
+    pub prisms: Vec<prisms::PrismRow>,
+    /// The side that holds each subarea and area the conquest has touched (spec 41 §28).
+    pub conquest_sides: Vec<prisms::SideRow>,
     /// The friends of each account: (account, friend accounts in the order added).
     pub friends: Vec<(String, Vec<String>)>,
     /// The enemies of each account, in the same form.
@@ -801,6 +806,8 @@ impl Store {
             tx.open_table(settings::JOB_OPTIONS).map_err(|e| db_err("job_options", e))?;
             tx.open_table(settings::WORKSHOPS).map_err(|e| db_err("workshops", e))?;
             tx.open_table(settings::SALES).map_err(|e| db_err("market_sales", e))?;
+            tx.open_table(prisms::PRISMS).map_err(|e| db_err("prisms", e))?;
+            tx.open_table(prisms::SIDES).map_err(|e| db_err("conquest_sides", e))?;
             tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
             tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
             tx.open_table(BANS).map_err(|e| db_err("bans", e))?;
@@ -928,6 +935,16 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("market_sales", e))? {
             let (k, v) = entry.map_err(|e| db_err("market_sales", e))?;
             state.sales.push(settings::decode_sale(k.value(), v.value())?);
+        }
+        let table = tx.open_table(prisms::PRISMS).map_err(|e| db_err("prisms", e))?;
+        for entry in table.iter().map_err(|e| db_err("prisms", e))? {
+            let (k, v) = entry.map_err(|e| db_err("prisms", e))?;
+            state.prisms.push(prisms::decode_prism(k.value(), v.value())?);
+        }
+        let table = tx.open_table(prisms::SIDES).map_err(|e| db_err("conquest_sides", e))?;
+        for entry in table.iter().map_err(|e| db_err("conquest_sides", e))? {
+            let (k, v) = entry.map_err(|e| db_err("conquest_sides", e))?;
+            state.conquest_sides.push(prisms::decode_side(k.value(), v.value())?);
         }
         let table = tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
         for entry in table.iter().map_err(|e| db_err("friends", e))? {
@@ -1147,6 +1164,25 @@ impl Store {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let new = rows.iter().map(|s| (u64::from(s.model), settings::encode_sale(s))).collect();
         let changed = sync_numbers(&tx, "market_sales", settings::SALES, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the table of the prisms hold these rows, writing only the rows that changed (spec 41 §35).
+    pub fn put_prisms(&self, rows: &[prisms::PrismRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|p| (u64::from(p.id.unsigned_abs()), prisms::encode_prism(p))).collect();
+        let changed = sync_numbers(&tx, "prisms", prisms::PRISMS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the table of the sides of the subareas and areas hold these rows, writing only the rows that changed
+    /// (spec 41 §28).
+    pub fn put_conquest_sides(&self, rows: &[prisms::SideRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|s| (s.key(), prisms::encode_side(s))).collect();
+        let changed = sync_numbers(&tx, "conquest_sides", prisms::SIDES, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }

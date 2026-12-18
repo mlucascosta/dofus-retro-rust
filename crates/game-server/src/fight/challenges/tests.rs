@@ -5,6 +5,56 @@ use crate::fight::test_support::*;
 const LOW: i64 = MONSTER;
 const HIGH: i64 = MONSTER - 1;
 
+/// The rows of the game's table, as the importer writes them to `desafios.txt` (the engine keeps none of its own).
+const TABLE: [Row; 46] = [
+    (1, 40, 40, 2, 0),
+    (2, 35, 35, 2, 0),
+    (3, 20, 20, 4, 1),
+    (4, 10, 10, 5, 1),
+    (5, 150, 150, 10, 0),
+    (6, 75, 75, 5, 0),
+    (7, 15, 15, 1, 0),
+    (8, 25, 25, 2, 0),
+    (9, 60, 60, 3, 0),
+    (10, 35, 35, 10, 1),
+    (11, 60, 60, 5, 0),
+    (12, 10, 10, 0, 0),
+    (14, 15, 15, 1, 0),
+    (15, 15, 15, 1, 0),
+    (17, 40, 40, 5, 0),
+    (18, 25, 25, 5, 0),
+    (19, 105, 105, 5, 0),
+    (20, 55, 55, 5, 0),
+    (21, 20, 20, 5, 0),
+    (22, 20, 20, 5, 0),
+    (23, 20, 20, 5, 0),
+    (24, 70, 70, 5, 0),
+    (25, 10, 10, 10, 1),
+    (28, 35, 35, 2, 4),
+    (29, 35, 35, 2, 4),
+    (30, 40, 40, 2, 2),
+    (31, 20, 20, 5, 1),
+    (32, 40, 40, 2, 1),
+    (33, 15, 15, 2, 2),
+    (34, 40, 40, 5, 1),
+    (35, 10, 10, 10, 1),
+    (36, 30, 30, 3, 0),
+    (37, 30, 30, 3, 2),
+    (38, 70, 70, 5, 0),
+    (39, 30, 30, 3, 2),
+    (40, 20, 20, 5, 0),
+    (41, 15, 15, 3, 0),
+    (42, 50, 50, 3, 8),
+    (43, 25, 25, 5, 0),
+    (44, 30, 30, 3, 16),
+    (45, 35, 35, 5, 2),
+    (46, 65, 65, 10, 16),
+    (47, 90, 90, 8, 0),
+    (48, 95, 95, 5, 2),
+    (49, 65, 65, 3, 2),
+    (50, 1, 1, 0, 0),
+];
+
 /// A started fight of the character (id 1) with the challenge `id` alive on it.
 fn with(id: u32) -> (Grid, Fight) {
     let (g, mut fight) = started();
@@ -87,7 +137,10 @@ fn the_draw_takes_one_row_by_the_seed_and_never_two_of_a_group() {
 #[test]
 fn a_fight_that_asks_for_them_draws_and_shows_a_challenge_at_its_start() {
     let g = grid();
-    let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap().with_challenges(true);
+    let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells())
+        .unwrap()
+        .with_challenges(true)
+        .with_challenge_table(TABLE.to_vec());
     let out = fight.set_ready(1, true);
     let shown: Vec<&ServerMessage> = out.iter().filter(|m| matches!(m, ServerMessage::ChallengeShown { .. })).collect();
     assert_eq!(shown.len(), 1);
@@ -580,4 +633,29 @@ fn passing_the_turn_tells_the_challenges_the_turn_ended() {
     let (g, mut fight) = with(1);
     let out = fight.pass(1, &g, &SpellTable::default());
     assert!(out.contains(&ServerMessage::ChallengeResult { challenge: 1, met: false }), "{out:?}");
+}
+
+#[test]
+fn the_fight_draws_only_from_the_table_it_is_given() {
+    let g = grid();
+    // a table of one row: that row is the challenge, with the bonus per monster of the group of two
+    let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells())
+        .unwrap()
+        .with_challenges(true)
+        .with_challenge_table(vec![(50, 7, 9, 3, 0)]);
+    fight.set_ready(1, true);
+    let c = &fight.challenges.list[0];
+    assert_eq!((c.id, c.xp, c.drop), (50, 13, 15));
+    // no table, no challenge: the engine has no table of its own
+    let mut bare = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap().with_challenges(true);
+    let out = bare.set_ready(1, true);
+    assert!(bare.challenges.list.is_empty());
+    assert!(!out.iter().any(|m| matches!(m, ServerMessage::ChallengeShown { .. })));
+    // a row whose condition bits do not hold is not drawn
+    let mut gated = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells())
+        .unwrap()
+        .with_challenges(true)
+        .with_challenge_table(vec![(3, 20, 20, 4, 2)]);
+    gated.set_ready(1, true);
+    assert!(gated.challenges.list.is_empty(), "bit 2 asks for several allies and the team is alone");
 }

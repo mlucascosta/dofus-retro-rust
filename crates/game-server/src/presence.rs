@@ -52,8 +52,13 @@ pub struct Presence {
     pub chests: crate::chests::Chests,
     /// The markets and what is for sale in them (spec 41 §32).
     pub markets: crate::markets::Markets,
-    /// The twelve catalog files (spec 46 §30). Loaded, and not applied to play yet.
+    /// The twelve catalog files (spec 46 §30), read from the folder of the tables; the tables are applied where they act
+    /// (the fights, the monster table, the objects, the maps).
     pub catalog: crate::catalogs::Catalog,
+    /// The figure each morphed character shows instead of its own (spec 46 §30, the morphs table); kept in memory.
+    morphs: BTreeMap<i64, u32>,
+    /// The bandit group: when and where it pops (see [`crate::bandits`]).
+    pub bandits: crate::bandits::Bandits,
     /// The subarea of each map (spec 53 §6.2); empty without the data, and then no limit per subarea applies.
     pub map_subareas: BTreeMap<u32, u32>,
     /// The position of each map on the world grid and its subarea (spec 46 §31); empty without the data.
@@ -142,6 +147,32 @@ impl Presence {
         }
     }
 
+    /// The figure the morph of `character` shows, when it has one.
+    pub fn morph_of(&self, character: i64) -> Option<u32> {
+        self.morphs.get(&character).copied()
+    }
+
+    /// `character` takes the figure `figure` (a morph) or goes back to its own `own` (none): the figure kept for the
+    /// later entries changes, and the map (the character included) is told with a `GM|~`. Nothing is sent for a character
+    /// that is not on a map; it shows the figure when it enters one.
+    pub fn show_morph(&mut self, character: CharacterId, figure: Option<u32>, own: u32) {
+        match figure {
+            Some(figure) => self.morphs.insert(character.0, figure),
+            None => self.morphs.remove(&character.0),
+        };
+        let shown = figure.unwrap_or(own);
+        let changed = self.links.values_mut().find_map(|link| {
+            let on = link.on_map.as_mut().filter(|on| on.character == character)?;
+            let mut fields: Vec<String> = on.actor.write().split(';').map(str::to_owned).collect();
+            *fields.get_mut(6)? = format!("{shown}^100");
+            on.actor = Actor::read(&fields.join(";"));
+            Some((on.map, on.actor.clone()))
+        });
+        if let Some((map, actor)) = changed {
+            self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Change(actor)]));
+        }
+    }
+
     /// The character of `conn` stands on `cell` facing `direction`: the actor given to the later entries says so.
     pub fn set_place(&mut self, conn: ConnId, cell: CellId, direction: u8) {
         if let Some(on) = self.links.get_mut(&conn).and_then(|l| l.on_map.as_mut()) {
@@ -167,6 +198,17 @@ impl Presence {
             })
             .collect();
         out.sort_by_key(|(conn, ..)| *conn);
+        out
+    }
+
+    /// Every character of the world to tell something to: the ones in the game and the ones in a fight (connection and
+    /// character), the first ones in the order of the connections.
+    pub fn everyone(&self) -> Vec<(ConnId, CharacterId)> {
+        let mut out: Vec<(ConnId, CharacterId)> = self.playing().into_iter().map(|(conn, id, ..)| (conn, id)).collect();
+        let mut fighting: Vec<(ConnId, CharacterId)> =
+            self.fight_links.iter().map(|(id, conn)| (*conn, CharacterId(*id))).collect();
+        fighting.sort();
+        out.extend(fighting);
         out
     }
 
@@ -321,6 +363,36 @@ impl Presence {
             *self.generation.entry(*key).or_insert(0) += 1;
         }
         due
+    }
+
+    /// Puts the dormant bandit groups to sleep (they stay off their maps until [`Presence::bandit_pop`] wakes one) and
+    /// reads the state of the bandits from the first row of the catalog.
+    pub fn arm_bandits(&mut self, monsters: &crate::monsters::Monsters) {
+        let last = self.catalog.bandits.last().map_or(0, |b| b.time);
+        self.bandits = crate::bandits::Bandits::new(monsters, last);
+        for map in monsters.bandit_maps() {
+            if let Some(group) = monsters.bandit_group(map) {
+                self.gone.insert((map, group), u64::MAX);
+            }
+        }
+    }
+
+    /// The bandit group pops when its time came (`now_ms`, server clock): it wakes on its map in a new generation. Returns
+    /// that group (map, group id), which the caller tells the map.
+    pub fn bandit_pop(&mut self, now_ms: u64, monsters: &crate::monsters::Monsters) -> Option<(u32, i64)> {
+        let map = self.bandits.due(now_ms)?;
+        let group = monsters.bandit_group(map)?;
+        self.gone.remove(&(map, group));
+        *self.generation.entry((map, group)).or_insert(0) += 1;
+        self.bandits.popped(map, now_ms);
+        Some((map, group))
+    }
+
+    /// The fight of group `group` of `map` was won: when it was the bandit group, it sleeps again until its next pop.
+    pub fn bandit_beaten(&mut self, map: u32, group: i64, monsters: &crate::monsters::Monsters) {
+        if monsters.bandit_group(map) == Some(group) {
+            self.bandits.beaten(map);
+        }
     }
 
     /// The cell group `group` of `map` came back on, when one was drawn.

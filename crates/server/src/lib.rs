@@ -97,7 +97,14 @@ pub fn build_game(
     if let Some(folder) = tables.gather.as_deref() {
         dialogs.scripts.extend(game_server::scripts::Scripts::load(Some(&folder.join("roteiros-masmorra.txt")))?);
     }
-    let table = MonsterTable::load(tables.monsters.as_deref())?;
+    // the catalog tables that put monsters on the maps (heroic groups, extra monsters, bandits) need the subareas
+    let catalog =
+        game_server::catalogs::Catalog::load(tables.gather.as_deref()).map_err(|e| format!("catalogs: {e}"))?;
+    let subareas = game_server::collectors::subareas_of(
+        &game_server::collectors::load_map_positions(tables.gather.as_deref())
+            .map_err(|e| format!("map positions: {e}"))?,
+    );
+    let table = MonsterTable::load(tables.monsters.as_deref())?.with_catalog(&catalog, &subareas);
     let spells = game_server::spells::load(tables.spells.as_deref())?;
     let shops = game_server::Shops::load(tables.shops.as_deref())?;
     let levels = game_server::Levels::load(tables.monsters.as_deref())?;
@@ -105,6 +112,13 @@ pub fn build_game(
     let items =
         inventories::start(&mut loaded.inventories, &loaded.characters, tables.items.as_deref(), &tables.gives)?;
     let monsters = Monsters::place(&table, &index, &npcs);
+    // the maps with monsters and no cells of their own take the cells of a fight schema (when the cells walk on the grid)
+    let index = index.with_schema_places(&catalog.schemas, &monsters.map_ids(), |index, map, places| {
+        index.grid(map).is_some_and(|grid| {
+            grid.cells.len() == 479
+                && places.iter().flatten().all(|&c| grid.cell(c).is_some_and(|g| g.active && g.movement >= 1))
+        })
+    });
 
     let mut game = GameShared::new(server, loaded.characters, tickets);
     game.maps = index;
@@ -138,8 +152,8 @@ pub fn build_game(
         presence.markets = game_server::markets::Markets::load(tables.gather.as_deref())
             .map_err(|e| format!("markets: {e}"))?
             .with_rows(&loaded.market_rows);
-        presence.catalog =
-            game_server::catalogs::Catalog::load(tables.gather.as_deref()).map_err(|e| format!("catalogs: {e}"))?;
+        presence.catalog = catalog;
+        presence.arm_bandits(&game.monsters);
     }
     let gather = tables.gather.as_deref();
     game.gather = game_server::jobs::GatherTable::load(gather).map_err(|e| format!("gathering: {e}"))?;

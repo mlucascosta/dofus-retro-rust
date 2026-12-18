@@ -87,6 +87,9 @@ impl Session {
         if self.fight.is_some() {
             return Reply::default();
         }
+        if dishonor_of(world, id) >= ZAAP_DISHONOR_LIMIT {
+            return Reply { messages: vec![crate::session::dialog::im_message("183", None)], close: false };
+        }
         let Some(here) = world.zaaps.get(map) else {
             return Reply::default();
         };
@@ -186,6 +189,9 @@ impl Session {
         let (Some(id), Some((here, _))) = (self.selected, self.place) else {
             return Reply::default();
         };
+        if dishonor_of(world, id) >= ZAAPI_DISHONOR_LIMIT {
+            return Reply { messages: vec![crate::session::dialog::im_message("183", None)], close: false };
+        }
         let city = world.zaaps.zaapi_city(here);
         if self.fight.is_some() || city.is_none() {
             return self.close_zaapi();
@@ -249,6 +255,17 @@ impl Session {
 
 /// The list of the zaaps: the save map first (the map of the point, or the start when the line has none), then each
 /// learned zaap of the same super area as the map of the character, `|map;cost`. The map of the character costs `0`.
+/// The dishonor from which the game refuses the list of the zaaps (`Im183`).
+const ZAAP_DISHONOR_LIMIT: u32 = 3;
+
+/// The dishonor from which the game refuses a trip to a zaapi (`Im183`).
+const ZAAPI_DISHONOR_LIMIT: u32 = 2;
+
+/// The dishonor of a character (none for one the server does not know).
+fn dishonor_of(world: &World, id: CharacterId) -> u32 {
+    world.characters.get(id).map_or(0, |c| c.standing.dishonor)
+}
+
 fn zaap_list(id: CharacterId, map: u32, here: Zaap, world: &World) -> String {
     let save_map = world.characters.save_point_or(id, world.start_of(id)).map_or(map, |(m, _)| m);
     let mut text = save_map.to_string();
@@ -482,6 +499,28 @@ mod tests {
         let (mut s, _other, _fight, _rx) = fight_of_two(&mut realm, &grid, from, group);
         assert!(realm.handle(&mut s, &format!("GA500{from};114")).messages.is_empty());
         assert_eq!(realm.characters.named("Bow").expect("Bow").save_point, None, "the point does not move either");
+    }
+
+    #[test]
+    fn three_dishonor_refuse_the_list_of_the_zaaps_and_two_a_trip_to_a_zaapi() {
+        let mut t = setup(500, t_cell());
+        let id = bow(&t.realm);
+        t.realm.characters.get_mut(id).unwrap().standing.dishonor = 2;
+        let open = format!("GA500{};114", t.object);
+        assert!(list_of(&t.realm.handle(&mut t.s, &open).messages).is_some(), "two dishonor still open the list");
+        t.realm.characters.get_mut(id).unwrap().standing.dishonor = 3;
+        assert_eq!(t.realm.handle(&mut t.s, &open).messages, vec![crate::session::dialog::im_message("183", None)]);
+        t.realm.characters.get_mut(id).unwrap().standing.dishonor = 2;
+        t.s.zaapi = true;
+        assert_eq!(
+            t.realm.handle(&mut t.s, &format!("Wu{}", t.there)).messages,
+            vec![crate::session::dialog::im_message("183", None)]
+        );
+        t.realm.characters.get_mut(id).unwrap().standing.dishonor = 1;
+        assert_ne!(
+            t.realm.handle(&mut t.s, &format!("Wu{}", t.there)).messages,
+            vec![crate::session::dialog::im_message("183", None)]
+        );
     }
 
     #[test]

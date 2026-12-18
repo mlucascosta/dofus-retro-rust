@@ -72,6 +72,8 @@ impl Fight {
     pub fn kind(&self) -> i32 {
         if let Some(pvp) = self.pvp {
             pvp.number()
+        } else if self.prism.is_some() {
+            KIND_PRISM
         } else if self.collector.is_some() {
             KIND_COLLECTOR
         } else {
