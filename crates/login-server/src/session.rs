@@ -17,10 +17,10 @@ fn valid_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '@' | '-'))
 }
 
-/// The servers the login lists for an account, with the characters it has in each. The count per server is not kept
-/// yet: every server shows one.
-fn server_counts(config: &Config) -> Vec<(retro_protocol::ids::ServerId, u32)> {
-    config.servers.iter().map(|s| (s.id, 1)).collect()
+/// The servers the login lists for an account, with the characters it has in each: the count the game server of the
+/// same process gave (`TicketStore::set_characters`), and one while it gave none.
+fn server_counts(config: &Config, account: &str, tickets: &TicketStore) -> Vec<(retro_protocol::ids::ServerId, u32)> {
+    config.servers.iter().map(|s| (s.id, tickets.characters_of(account, s.id).unwrap_or(1))).collect()
 }
 
 /// What to send after one line, and whether to close the connection after sending it.
@@ -45,6 +45,10 @@ pub struct Session {
     asking_nickname: bool,
     /// The second of the clock the bans are judged by; None reads the system clock.
     now: Option<u64>,
+    /// The address the client connected from; an authorized one enters without the password.
+    peer: Option<String>,
+    /// The connection entered with the token of a character that changes character: its game connection is still open.
+    by_token: bool,
 }
 
 impl Session {
@@ -59,7 +63,15 @@ impl Session {
             switching: false,
             asking_nickname: false,
             now: None,
+            peer: None,
+            by_token: false,
         }
+    }
+
+    /// The same session for a client that connected from `address`.
+    pub fn from_address(mut self, address: &str) -> Self {
+        self.peer = Some(address.to_owned());
+        self
     }
 
     /// A session whose bans are judged at second `now` (tests).
@@ -107,25 +119,27 @@ impl Session {
             }
             ClientMessage::Password(encrypted) => {
                 self.phase = ClientPhase::Normal;
-                if self.password_matches(&encrypted, config) {
+                let skipped = self.peer.as_deref().is_some_and(|a| config.accounts.is_authorized(a))
+                    && config.accounts.get(&self.account).is_some();
+                if skipped || self.password_matches(&encrypted, config) {
                     self.logged_in = Some(self.account.clone());
                 } else {
                     self.refuse('f');
                 }
                 Reply::default()
             }
-            ClientMessage::RequestQueue => self.queue(config),
+            ClientMessage::RequestQueue => self.queue(config, tickets),
             ClientMessage::RequestServers => match &self.logged_in {
                 Some(_) => Reply {
                     messages: vec![ServerMessage::AccountServers {
                         subscription_ms: 0,
-                        servers: server_counts(config),
+                        servers: server_counts(config, self.logged_in.as_deref().unwrap_or_default(), tickets),
                     }],
                     close: false,
                 },
                 None => Reply::default(),
             },
-            ClientMessage::FriendServers(name) => self.friend_servers(&name, config),
+            ClientMessage::FriendServers(name) => self.friend_servers(&name, config, tickets),
             ClientMessage::AdminCommand(text) => self.administer(&text, config),
             // `Ai` and `Ap` are read and left without an answer
             ClientMessage::Identity(_) => Reply::default(),
@@ -159,7 +173,7 @@ impl Session {
         cipher::decrypt_password(encrypted, &self.key).is_ok_and(|typed| account.password_is(&typed))
     }
 
-    fn queue(&mut self, config: &Config) -> Reply {
+    fn queue(&mut self, config: &Config, tickets: &mut TicketStore) -> Reply {
         let reason = match (self.refusal, &self.logged_in) {
             (Some(reason), _) => Some(reason),
             (None, None) => Some('f'),
@@ -185,6 +199,11 @@ impl Session {
                 }
             };
         }
+        // an account with a character in a game server is refused (`d`) and the game is asked to close that connection
+        if tickets.connected_on(&account.name).is_some() {
+            tickets.ask_kick(&account.name);
+            return refused('d', String::new());
+        }
         if config.accounts.nickname_of(&account.name).is_empty() {
             self.asking_nickname = true;
             return Reply {
@@ -207,7 +226,10 @@ impl Session {
         let statuses = config
             .servers
             .iter()
-            .map(|s| ServerStatus { id: s.id, state: 1, completeness: 0, can_enter: true })
+            .map(|s| {
+                let state = config.accounts.server_state(s.id);
+                ServerStatus { id: s.id, state, completeness: 0, can_enter: state == 1 }
+            })
             .collect();
         Reply {
             messages: vec![
@@ -241,9 +263,9 @@ impl Session {
     }
 
     /// `AF<account>`: the servers where that account has characters; an empty list for a name that is not valid or not known.
-    fn friend_servers(&self, name: &str, config: &Config) -> Reply {
+    fn friend_servers(&self, name: &str, config: &Config, tickets: &TicketStore) -> Reply {
         let known = valid_name(name) && config.accounts.get(&name.to_lowercase()).is_some();
-        let list = if known { server_counts(config) } else { Vec::new() };
+        let list = if known { server_counts(config, &name.to_lowercase(), tickets) } else { Vec::new() };
         Reply { messages: vec![ServerMessage::FriendServers(list)], close: false }
     }
 
@@ -261,6 +283,7 @@ impl Session {
         self.logged_in = Some(grant.account);
         self.phase = ClientPhase::Normal;
         self.switching = false;
+        self.by_token = true;
         Reply::default()
     }
 
@@ -301,9 +324,29 @@ impl Session {
             ("EMPTYAUTHORIZED", _) => {
                 vec![say(2, texts::fill(texts::CLEARED, &accounts.clear_authorized().to_string()))]
             }
+            ("SERVERSTATE", _) => self.set_server_state(&words, config),
             _ => Vec::new(),
         };
         Reply { messages, close: false }
+    }
+
+    /// `SERVERSTATE <server> <state>`: sets the state the list shows and the choice checks; a server that is not
+    /// offered gets the list of the ones that are.
+    fn set_server_state(&self, words: &[&str], config: &Config) -> Vec<ServerMessage> {
+        let say = |kind: u8, text: String| ServerMessage::AdminOutput { kind, rest: text };
+        let (Some(server), Some(state)) =
+            (words.get(1).and_then(|w| w.parse::<u16>().ok()), words.get(2).and_then(|w| w.parse::<u8>().ok()))
+        else {
+            return vec![say(1, texts::SERVER_STATE_SYNTAX.to_owned())];
+        };
+        let id = retro_protocol::ids::ServerId(server);
+        if !config.servers.iter().any(|s| s.id == id) {
+            let mut lines = vec![say(0, texts::SERVER_UNKNOWN.to_owned())];
+            lines.extend(config.servers.iter().map(|s| say(0, texts::fill(texts::SERVER_LINE, &s.id.0.to_string()))));
+            return lines;
+        }
+        config.accounts.set_server_state(id, state);
+        vec![say(2, texts::fill2(texts::SERVER_STATE_SET, &server.to_string(), &state.to_string()))]
     }
 
     fn select(
@@ -320,6 +363,16 @@ impl Session {
         let Some(server) = config.servers.iter().find(|s| s.id == id) else {
             return refused();
         };
+        if config.accounts.server_state(id) != 1 {
+            return Reply { messages: vec![ServerMessage::ServerRefused("d".into())], close: false };
+        }
+        if !self.by_token && tickets.connected_on(&account).is_some() {
+            tickets.ask_kick(&account);
+            return Reply {
+                messages: vec![ServerMessage::AccountRefused { reason: 'd', detail: String::new() }],
+                close: true,
+            };
+        }
         let ticket = tickets.issue(Grant { account, server: id }, rng);
         Reply {
             messages: vec![ServerMessage::GameAddress { host: server.host.clone(), port: server.port, ticket }],
@@ -384,6 +437,8 @@ mod tests {
                 password_hash: hash.clone(),
                 nickname: "Nick".into(),
                 question: String::new(),
+                answer: String::new(),
+                points: 0,
             }])
             .unwrap();
         let from_store = Accounts::from_store(&store).unwrap();
@@ -457,6 +512,8 @@ mod tests {
             password_hash: hash,
             nickname: String::new(),
             question: String::new(),
+            answer: String::new(),
+            points: 0,
         };
         store.put_accounts(&[blank]).unwrap();
         let mut h = Rig::new();
@@ -574,6 +631,89 @@ mod tests {
             h.say("BAEMPTYAUTHORIZED").messages,
             vec![ServerMessage::AdminOutput { kind: 2, rest: "2 endereço(s) removido(s) da lista.".into() }]
         );
+    }
+
+    #[test]
+    fn an_account_with_a_character_in_a_game_server_is_refused_with_d_and_the_game_is_asked_to_close_it() {
+        let mut h = Rig::new();
+        h.tickets.enter("conta", ServerId(601));
+        h.login_with("conta", "password");
+        assert_eq!(h.say("Af"), refusal('d', "", true));
+        assert!(h.tickets.take_kick("conta"), "the game server hears the request");
+        // the same account in the choice of a server, after the list
+        let mut h = Rig::new();
+        h.login_with("conta", "password");
+        assert!(h.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+        h.tickets.enter("conta", ServerId(601));
+        assert_eq!(h.say("AX601"), refusal('d', "", true));
+        assert!(h.tickets.take_kick("conta"));
+        // once it left, the account goes in
+        h.tickets.leave("conta");
+        let mut h2 = Rig::new();
+        h2.tickets = std::mem::take(&mut h.tickets);
+        h2.login_with("conta", "password");
+        assert!(h2.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+    }
+
+    #[test]
+    fn the_list_shows_the_characters_the_game_server_counted() {
+        let mut h = Rig::new();
+        h.tickets.set_characters("conta", ServerId(601), 3);
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(
+            h.say("Ax").messages,
+            vec![ServerMessage::AccountServers { subscription_ms: 0, servers: vec![(ServerId(601), 3)] }]
+        );
+        assert_eq!(
+            h.say("AFconta").messages,
+            vec![ServerMessage::FriendServers(vec![(ServerId(601), 3)])],
+            "the friend search counts the same way"
+        );
+    }
+
+    #[test]
+    fn serverstate_changes_the_list_and_a_server_that_is_not_on_refuses_the_choice_with_d() {
+        let mut h = Rig::new();
+        with_account(&mut h, |a| a.moderator = true);
+        h.login_with("conta", "password");
+        h.say("Af");
+        assert_eq!(
+            h.say("BASERVERSTATE 601 0").messages,
+            vec![ServerMessage::AdminOutput { kind: 2, rest: "O servidor 601 passou ao estado 0.".into() }]
+        );
+        let listed = h.session.information(&h.config).messages;
+        let Some(ServerMessage::ServerStatuses(list)) =
+            listed.iter().find(|m| matches!(m, ServerMessage::ServerStatuses(_)))
+        else {
+            panic!("{listed:?}")
+        };
+        assert_eq!((list[0].state, list[0].can_enter), (0, false));
+        assert_eq!(h.say("AX601").messages, vec![ServerMessage::ServerRefused("d".into())]);
+        let unknown = h.say("BASERVERSTATE 999 1").messages;
+        assert_eq!(unknown.len(), 2, "the refusal and the list of the servers");
+        assert!(matches!(h.say("BASERVERSTATE x").messages[..], [ServerMessage::AdminOutput { kind: 1, .. }]));
+        h.say("BASERVERSTATE 601 1");
+        assert!(matches!(h.say("AX601").messages[..], [ServerMessage::GameAddress { .. }]));
+    }
+
+    #[test]
+    fn an_authorized_address_enters_without_the_right_password_and_others_do_not() {
+        let mut h = Rig::new();
+        h.config.accounts.authorize("10.0.0.1");
+        h.session = Session::new(KEY.into()).from_address("10.0.0.1");
+        h.login_with("conta", "wrong");
+        assert!(h.say("Af").messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
+        let mut other = Rig::new();
+        other.config.accounts.authorize("10.0.0.1");
+        other.session = Session::new(KEY.into()).from_address("10.0.0.2");
+        other.login_with("conta", "wrong");
+        assert_eq!(other.say("Af"), refusal('f', "", true));
+        let mut unknown = Rig::new();
+        unknown.config.accounts.authorize("10.0.0.1");
+        unknown.session = Session::new(KEY.into()).from_address("10.0.0.1");
+        unknown.login_with("nao", "wrong");
+        assert_eq!(unknown.say("Af"), refusal('f', "", true), "an address does not open an account that is not there");
     }
 
     #[test]

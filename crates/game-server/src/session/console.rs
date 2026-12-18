@@ -101,6 +101,8 @@ impl Session {
             other => self
                 .console_admin(other, text, &words, world)
                 .or_else(|| self.console_lot2(other, &words, world))
+                .or_else(|| self.console_lot3(other, &words, world))
+                .or_else(|| self.console_lot4(other, &words, world))
                 .unwrap_or_default(),
         };
         Reply { messages, close: false }
@@ -209,6 +211,7 @@ impl Session {
 
     /// Tells `target` its new sheet: in the reply when it is the speaker, else through the presence.
     pub(super) fn sheet_for(&self, target: CharacterId, world: &mut World, out: &mut Vec<ServerMessage>) {
+        super::party::party_refresh(world, target);
         let Some(c) = world.characters.get(target) else { return };
         let sheet = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items)));
         if Some(target) == self.selected {
@@ -591,7 +594,6 @@ impl Session {
         let in_fight = self.fight.is_some();
         match command {
             PlayerCommand::Help | PlayerCommand::Unknown => messages.push(notice(commands::PLAYER_HELP)),
-            PlayerCommand::NotPorted => {}
             PlayerCommand::Infos => {
                 let online = world.presence.playing().len();
                 let mut text = format!("Online since: {}.", commands::uptime_text(commands::uptime_secs()));

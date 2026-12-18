@@ -12,6 +12,9 @@ impl Session {
     /// shop or a fight, or the character is not on the map. The invitation goes to both: `ERK<asker>|<asked>|1`.
     pub(super) fn trade_ask(&mut self, target: i64, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ExchangeRefused("E".into())], close: false };
+        if world.presence.moderation.blocked(Block::Trades) {
+            return refused; // `BLOCKTRADE`
+        }
         let (Some(me), Some(id), Some((map, _))) = (self.link, self.selected, self.place) else {
             return refused;
         };
@@ -33,6 +36,9 @@ impl Session {
 
     /// `EA`: accepts the invitation. The trade opens for both: `ECK1|<the other character>`.
     pub(super) fn trade_accept(&mut self, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let Some(me) = self.link else {
             return Reply::default();
         };
@@ -53,6 +59,9 @@ impl Session {
     /// quantity is the total now in the trade. Refused silently: a worn object, one of another bag, more than the bag has,
     /// nothing to take out. Any change takes the ready marks of both sides back.
     pub(super) fn trade_item(&mut self, add: bool, item: u32, quantity: u32, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let (Some(me), Some(id)) = (self.link, self.selected) else {
             return Reply::default();
         };
@@ -102,6 +111,9 @@ impl Session {
     /// `EMG<kamas>`: sets the kamas this side offers. Refused silently above the kamas of the character. Any change
     /// takes the ready marks of both sides back.
     pub(super) fn trade_kamas(&mut self, kamas: i64, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let (Some(me), Some(id)) = (self.link, self.selected) else {
             return Reply::default();
         };
@@ -131,6 +143,9 @@ impl Session {
     /// `EK`: toggles the ready mark of this side (`EK1<character>` or `EK0<character>` to both). When both are ready the
     /// trade is done at once (see `swap`), and the trade ends for both.
     pub(super) fn trade_ready(&mut self, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let (Some(me), Some(id)) = (self.link, self.selected) else {
             return Reply::default();
         };

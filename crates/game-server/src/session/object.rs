@@ -145,7 +145,11 @@ impl Session {
     /// The walk of the character ended on `cell`: the object lying there goes to its bag (`OQ` or `OAKO`, `GDO-` to the map,
     /// the pods). Nothing for a character in a fight.
     pub(super) fn pick_up(&mut self, id: CharacterId, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
-        if self.fight.is_some() || !world.presence.ground.has(map, cell) {
+        // `BLOCKMAP`: nothing is picked up from the ground
+        if self.fight.is_some()
+            || world.presence.moderation.blocked(Block::Maps)
+            || !world.presence.ground.has(map, cell)
+        {
             return Vec::new();
         }
         let Some(name) = world.characters.get(id).map(|c| c.name.clone()) else { return Vec::new() };

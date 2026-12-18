@@ -31,8 +31,8 @@ impl Session {
         let (Some(me), Some((map, _))) = (self.selected, self.place) else {
             return Reply::default();
         };
-        if target == me.0 {
-            return Reply::default();
+        if target == me.0 || world.presence.moderation.blocked(Block::Fights) {
+            return Reply::default(); // `BLOCKFIGHT` takes the asking in silence
         }
         let refused = |why| Reply { messages: vec![pvp::duel_refused(me.0, why)], close: false };
         if !Self::pvp_alive(world, me) || self.pvp_busy(world) || world.presence.duels.busy(me.0) {
@@ -63,7 +63,11 @@ impl Session {
         let (Some(me), Some((map, _))) = (self.selected, self.place) else {
             return Reply::default();
         };
-        if !Self::pvp_alive(world, me) || self.fight.is_some() || !world.presence.duels.accept(me.0, from) {
+        if world.presence.moderation.blocked(Block::Fights)
+            || !Self::pvp_alive(world, me)
+            || self.fight.is_some()
+            || !world.presence.duels.accept(me.0, from)
+        {
             return Reply::default();
         }
         let accepted = pvp::duel_accepted(from, me.0);
@@ -181,7 +185,7 @@ impl Session {
             (first, first_cell, first_hero),
             (second, second_cell, second_hero),
             &candidates,
-            world.maps.fight_places(map),
+            world.fight_places(map).as_ref(),
         )
         .map(|f| f.with_summon_sheets(world.monsters.sheets())) else {
             return Reply { messages: preface, close: false };

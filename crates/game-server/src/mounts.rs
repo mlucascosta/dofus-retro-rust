@@ -184,6 +184,16 @@ impl Mount {
         }
     }
 
+    /// Puts the mount at its best: the highest level, all the love and endurance, full energy and full maturity (the
+    /// mount a certificate won in a fight carries).
+    pub fn to_max(&mut self) {
+        self.add_xp(xp_floor(MAX_LEVEL));
+        self.love = 10_000;
+        self.endurance = 10_000;
+        self.energy = self.max_energy();
+        self.maturity = self.max_maturity();
+    }
+
     /// Adds experience; the level goes up while the experience reaches the ceiling of the level.
     pub fn add_xp(&mut self, amount: u64) {
         self.exp += amount;

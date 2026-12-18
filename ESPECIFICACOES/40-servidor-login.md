@@ -14,12 +14,10 @@ Não há código do servidor real aqui.
 ## 2. O que não faz ainda (o S1 tem os 10 tratadores; lacunas)
 
 - Fila de espera de verdade: a referência também responde sempre `Af0|0|0|1|-1`; o login faz o mesmo (spec 40 §8b).
-- Conta já conectada (`AlEc`, `AlEd`): o login não conversa com o servidor de jogo para expulsar o jogador antigo.
+- Conta já conectada (`AlEd`): feito na T294 (spec 40 §8c). `AlEc` não tem causa na referência do login.
 - O apelido escolhido e as perguntas secretas ficam só na memória do login (a gravação não tem coluna para eles); o banimento é lido do banco ao ligar.
 - Banco de contas: as contas ficam no banco embutido (spec 49, tabela `account`). Entram por `--import-text` (uma vez, a partir do texto antigo) ou por `Store::put_accounts`.
-- Personagens por servidor: a contagem em `AxK` e em `AF` é sempre 1.
-- Estado dos servidores: sempre 1 (disponível) e sempre pode entrar.
-- Versão regional (`AV`), expiração de bilhete, bloqueio por endereço (VPN) e o comando `SERVERSTATE` do `BA`.
+- Versão regional (`AV`), expiração de bilhete e bloqueio por endereço (VPN): sem tratador na referência do login.
 
 ## 3. Conexão
 
@@ -72,6 +70,24 @@ padrão do Rust com semente de sistema: serve ao teste local, não é criptográ
   lista chegam como recusa.
 - Nada disso abre o servidor de jogo: o S2 é que vai usar o bilhete.
 
+## 8c. Conta já conectada, contagem, estado dos servidores e endereços autorizados (volta T294)
+
+- **Conta já conectada (`AlEd`).** O repositório de bilhetes compartilhado (`server_common::TicketStore`, o mesmo que o jogo lê) guarda
+  as contas que estão num servidor de jogo: o jogo registra a conta quando aceita o bilhete (`enter`) e a tira quando a conexão fecha
+  (`leave`). `Af` (e `AX`) de uma conta que está no jogo respondem `AlEd` e fecham, e pedem ao jogo que feche a conexão antiga
+  (`ask_kick`; o jogo olha o pedido a cada volta do laço da conexão). Quem entrou por ficha de troca (`#S`) não é recusado em `AX`: a
+  conexão antiga do jogo ainda está aberta de propósito. O banimento é julgado antes, como na referência.
+- **Contagem de personagens.** `AxK` e `AF` mostram quantos personagens a conta tem em cada servidor: o servidor que sobe com o
+  jogo conta todos ao ligar (`set_characters`, `mark_counted`) e o jogo atualiza a conta a cada `AT`, `AA` e `AD`. Sem contagem
+  do jogo (login sozinho) o valor segue 1.
+- **Estado dos servidores.** `SERVERSTATE <servidor> <estado>` (moderador, no `BA`) muda o estado que `AH` mostra e que `AX` confere:
+  servidor que não está no estado 1 responde `AXEd` e `can_enter` sai 0. Servidor desconhecido: o aviso e a lista dos que existem;
+  sintaxe errada: o uso. O estado vale só enquanto o login roda (a referência também não o grava).
+- **Endereços autorizados.** Um endereço da lista (`AUTHORIZED`) entra sem a senha certa, desde que a conta exista; o login passa o
+  endereço do cliente à sessão (`Session::from_address`).
+- **Testes.** Unidade em `session.rs` (`AlEd` no `Af` e no `AX` com o pedido de saída, contagem em `Ax` e `AF`, `SERVERSTATE` com lista,
+  recusa `AXEd` e volta, endereço autorizado, de outro endereço e de conta que não existe) e em `server-common` (`TicketStore`).
+
 ## 8b. Apelido, banimento, amigos, administração e troca (volta T263)
 
 Os dez tratadores do login: versão, conta, senha, apelido, `AF`, `Af`, `AX`, `Ax`, `BA` e `Ai`/`Ap` (lidos, sem resposta).
@@ -80,7 +96,7 @@ Os dez tratadores do login: versão, conta, senha, apelido, `AF`, `Af`, `AX`, `A
 - **Resposta do `Af`.** `Af0|0|0|1|-1`, `Ad<apelido>`, `Ac0`, `AH...`, `AlK<moderador>` e `AQ<pergunta secreta>` (vazia quando a conta não tem).
 - **Banimento.** Conta banida: `AlEb` (para sempre) ou `AlEk<dias>|<horas>|<minutos>` (minutos contam um a mais, como a referência; as horas são as do dia, não o total) e a conexão fecha. Banimento que acabou deixa entrar. Vem da tabela `bans` ao ligar.
 - **`AF<conta>`.** `AF<servidor>,<quantidade>;...` para a conta que existe; `AF` vazio para nome inválido ou desconhecido.
-- **`BA<comando>`.** Só conta de moderador: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` e `EMPTYAUTHORIZED` mexem na lista de endereços e respondem em `BAT` (textos em `login-server/src/texts.rs`). A lista ainda não dispensa a senha.
+- **`BA<comando>`.** Só conta de moderador: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` e `EMPTYAUTHORIZED` mexem na lista de endereços e respondem em `BAT` (textos em `login-server/src/texts.rs`). Os dois últimos comandos da referência estão em §8c (`SERVERSTATE`); a lista dispensa a senha (§8c).
 - **Troca de personagem.** `#S` no lugar da conta: a linha seguinte é a ficha que o jogo deu em `HS` (spec 41 §34); vale uma vez, entra sem senha e segue com `Af`. Ficha desconhecida: `AlEf` e fecha.
 - **Testes.** Unidade em `session.rs`: apelido pedido e guardado, apelido recusado (conta, símbolo, usado, vazio), `AF`, banimento eterno e com prazo, banimento vencido, pergunta e moderador, ficha de troca, `BA`, `Ai`/`Ap`.
 

@@ -19,7 +19,12 @@ pub(super) fn group_now(
     k: usize,
 ) -> Option<Group> {
     let id = group_id(k);
-    let group = monsters.group(map, k, presence.group_generation(map, id), maps, npcs)?;
+    let base = monsters.count(map);
+    let group = if k >= base {
+        presence.edits.spawned(map).get(k - base)?.clone()
+    } else {
+        monsters.group(map, k, presence.group_generation(map, id), maps, npcs)?
+    };
     Some(match presence.group_cell(map, id) {
         Some(cell) => group.moved_to(cell),
         None => group,
@@ -27,7 +32,7 @@ pub(super) fn group_now(
 }
 
 fn visible_groups_of(monsters: &Monsters, maps: &MapIndex, npcs: &Npcs, presence: &Presence, map: u32) -> Vec<Group> {
-    (0..monsters.count(map))
+    (0..monsters.count(map) + presence.edits.spawned(map).len())
         .filter(|k| !presence.group_hidden(map, group_id(*k)))
         .filter_map(|k| group_now(monsters, maps, npcs, presence, map, k))
         .collect()
@@ -224,6 +229,18 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                     continue;
                 }
                 let existing: Vec<u32> = world.inventories.of(&owner).iter().map(|i| i.id).collect();
+                // a certificate of a mount carries a mount of its own, at its best (spec 52 §5.2)
+                if super::stable::certificate_color(model).is_some() {
+                    for _ in 0..quantity {
+                        if let Some(object) = super::stable::win_certificate(world, &owner, model) {
+                            if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
+                                announced.push(ServerMessage::ItemsAdded(vec![item]));
+                            }
+                        }
+                    }
+                    won.push((model, quantity));
+                    continue;
+                }
                 let object = world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
                 // a stack that grows is told by its new quantity (`OQ`), a new object by itself (`OAKO`)
                 if let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) {
@@ -380,6 +397,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             let delay = world.monsters.respawn_wait(map, group, generation).unwrap_or(u64::MAX - world.now);
             world.presence.group_won(map, group, world.now, delay);
             world.presence.bandit_beaten(map, group, world.monsters);
+            world.presence.boss_beaten(map, group, world.monsters);
         } else if let Some(back) =
             group_now(world.monsters, world.maps, world.npcs, world.presence, map, (GROUP_ID - group) as usize)
         {
@@ -457,6 +475,7 @@ pub(super) fn end_without_action(world: &mut World, id: FightId) {
         for message in messages {
             world.presence.send_to_character(hero, message);
         }
+        party::party_refresh(world, CharacterId(hero));
         world.presence.leave_fight(hero);
     }
 }
@@ -472,6 +491,7 @@ pub fn respawn_groups(
 ) -> Vec<(u32, i64)> {
     let mut due = presence.respawn_due(now);
     due.extend(presence.bandit_pop(now.saturating_mul(1000), monsters));
+    due.extend(presence.boss_pop(monsters));
     for &(map, group) in &due {
         let generation = presence.group_generation(map, group);
         // A random group draws its cell now, among the free ones: the groups on the map at this moment are left out.
@@ -585,7 +605,7 @@ fn picked_group(groups: &[(i32, i32)], end: i32, distance: impl Fn(i32, i32) -> 
 /// and the cell within it, spec 41 §27); empty on a map without placement cells, where the game never aggresses.
 pub(super) fn aggression_cells(world: &World, map: u32, grid: &Grid) -> HashSet<i32> {
     let mut cells = HashSet::new();
-    if world.maps.fight_places(map).is_none() {
+    if world.fight_places(map).is_none() {
         return cells;
     }
     for group in visible_groups(world, map) {
@@ -604,13 +624,17 @@ impl Session {
     /// the walk, or the character has no fight to start.
     pub(super) fn meet_group(&mut self, id: CharacterId, map: u32, end: i32, world: &mut World) -> Reply {
         let nothing = Reply::default();
+        // `NOAGRO` and `BLOCKFIGHT`: no group starts a fight (spec 51 §11)
+        if world.presence.moderation.has(id, Mark::NoAggro) || world.presence.moderation.blocked(Block::Fights) {
+            return nothing;
+        }
         let Some(grid) = self.grid.as_ref() else {
             return nothing;
         };
         let groups = visible_groups(world, map);
         let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
         // a reach above zero counts only on a map with placement cells; a group on the cell itself is met on any map
-        let places = world.maps.fight_places(map).is_some();
+        let places = world.fight_places(map).is_some();
         let reaches: Vec<(i32, i32)> =
             groups.iter().map(|g| (g.cell, if places { world.monsters.aggression(g) } else { 0 })).collect();
         let Some(group) = picked_group(&reaches, end, |a, b| grid.distance(a, b)).map(|k| &groups[k]) else {
@@ -627,14 +651,21 @@ impl Session {
         else {
             return Reply::default();
         };
-        let Some(mut fight) =
-            Fight::new_on(grid, id.0, end, group.cell, hero, &group.members, &candidates, world.maps.fight_places(map))
-                .map(|f| {
-                    f.with_summon_sheets(world.monsters.sheets())
-                        .with_challenges(world.fight_challenges)
-                        .with_challenge_table(world.presence.catalog.challenge_table())
-                })
-        else {
+        let Some(mut fight) = Fight::new_on(
+            grid,
+            id.0,
+            end,
+            group.cell,
+            hero,
+            &group.members,
+            &candidates,
+            world.fight_places(map).as_ref(),
+        )
+        .map(|f| {
+            f.with_summon_sheets(world.monsters.sheets())
+                .with_challenges(world.fight_challenges)
+                .with_challenge_table(world.presence.catalog.challenge_table())
+        }) else {
             return nothing;
         };
         fight.start_placement(world.clock_ms);
@@ -697,13 +728,12 @@ impl Session {
             return Vec::new();
         };
         let Some(mut fight) =
-            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.maps.fight_places(map)).map(
-                |f| {
+            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.fight_places(map).as_ref())
+                .map(|f| {
                     f.with_summon_sheets(world.monsters.sheets())
                         .with_challenges(world.fight_challenges)
                         .with_challenge_table(world.presence.catalog.challenge_table())
-                },
-            )
+                })
         else {
             return Vec::new();
         };
@@ -821,6 +851,9 @@ impl Session {
         let (Some(me), Some((map, _)), None) = (self.selected, self.place, self.fight) else {
             return refused;
         };
+        if world.presence.moderation.blocked(Block::Fights) {
+            return Reply::default(); // `BLOCKFIGHT`
+        }
         if self.trading(world) {
             return refused;
         }
@@ -927,6 +960,7 @@ impl Session {
                     world.presence.send_to_character(hero, message);
                 }
             }
+            party::party_refresh(world, CharacterId(hero));
             world.presence.leave_fight(hero);
         }
         if let Some(id) = mine {

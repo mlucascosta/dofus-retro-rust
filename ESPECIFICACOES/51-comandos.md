@@ -229,3 +229,96 @@ Pendências: `.groupe` (grupo com os outros personagens da mesma conexão), `.ev
 
 `LISTMAP` (T283): lista os mapas que estão na mesma posição do mundo que o mapa de quem digita, `número | ` para cada um, pela tabela de
 posição do importador (spec 46 §31); sem posição para o mapa, uma linha avisando.
+
+## 10. Lote 3 de administração e o grupo (18/12, T292)
+
+Código: `session/console_lot3.rs` (comandos), `edits.rs` (ajustes dos comandos, só na memória: o servidor ao reiniciar volta
+às tabelas), `parties.rs` e `session/party.rs` (grupo). Textos em `retro_game::texts` (bloco "Console, lote 3").
+
+**Pacotes do grupo (S12b).** `PF+<id>` / `PF-<id>`: seguir (bússola `IC` na célula do seguido, resposta `PF+<id>`; o seguido
+recebe `Info` 052 com o nome de quem o segue); `PF-` desfaz (bússola apagada, `PF-`, o seguido recebe `Info` 053). `PG+<id>` /
+`PG-<id>`: o mesmo para todo o grupo (`Info` 0178). `PW`: lista `x;y;mapa;2;id;nome` de cada membro. Sair do grupo desfaz o
+seguir. A ficha ao vivo `PM~` vai a todo o grupo quando a vida, o nível ou a posição do membro mudam (comando `LIFE`, ficha
+refeita, fim de luta).
+
+**Endereço (IP).** Cada conexão guarda o endereço do par (`Presence::set_ip`). O servidor recusa conexão de endereço banido
+(tabela de bans, linha `ip:<endereço>`).
+
+| Comando | Efeito |
+|---|---|
+| `KICKFIGHT <nome>` | tira o personagem da luta (os outros veem a saída; ele volta ao mapa); luta sem um dos lados termina |
+| `ENDFIGHT <0\|1\|2> [nome]` | encerra a luta do personagem (ou de quem digita): 0 sem vencedor, 1 time vermelho vence, 2 time azul |
+| `ENDFIGHTNULL [nome]` | o mesmo com tipo 0 |
+| `ENDFIGHTALL` | encerra as lutas ainda não começadas (time vermelho vence) |
+| `CLEANFIGHT` | desfaz as lutas do mapa de quem digita, sem vencedor |
+| `SPAWN <monstro,min,max;...>` | grupo de monstros na célula de quem digita (grau entre min e max) |
+| `RMOBS` | apaga os grupos postos à mão e traz de volta os que sumiram do mapa |
+| `MOVEMOB` | um grupo do mapa dá um passo para uma célula livre ao lado |
+| `ADDMOBSUBAREA <grupo>` / `GSMOBSUBAREA <4 números>` | põe o grupo nos mapas da sub-área do mapa / guarda os limites da sub-área (só guarda) |
+| `FINDEXTRAMONSTER` | lista os mapas dos monstros extras |
+| `MORPH <figura> [nome]` | troca a figura (-1 devolve a própria); `FULLMORPH <figura>` o faz em quem digita; `UNFULLMORPH [nome]` e `DEMORPHALL` devolvem |
+| `SIZE <percentual> [nome]`, `INV` | tamanho; `INV` liga e desliga o tamanho 0 (invisível) |
+| `TITRE <título> [nome]` | título mostrado ao lado da classe |
+| `EMOTE <n> [nome]` | dá o emoticon n (a lista é enviada de novo) |
+| `LSPELL <feitiço> [nome]` | o personagem aprende o feitiço no nível 1 |
+| `PETSRES <objeto>` | ressuscita o mascote do objeto (vida 1) |
+| `SHOWMOUNT <nome>` | lista o que a montaria carrega (aqui a montaria não carrega objetos: só o cabeçalho) |
+| `ERASEMAP`, `ERASEALLMAP` | apagam os objetos do chão do mapa / de todos os mapas |
+| `ADDTRIGGER <mapa>,<célula>`, `DELTRIGGER <célula>` | gatilho de passo que leva a outro lugar / apaga os gatilhos da célula |
+| `SAVETHAT` (`STRIGGER`), `APPLYTHAT`, `APTRIGGER` | guarda o lugar; gatilho daqui para o lugar guardado; do lugar guardado para cá |
+| `RETURNTP` | devolve quem foi levado por mensagem privada (`MPTOTP`) ao lugar de onde saiu |
+| `ADDNPC <modelo>`, `DELNPC <número>` | põe um NPC (cópia do modelo da tabela) na célula de quem digita / tira o NPC do mapa |
+| `ADDNPCITEM <npc> <objeto>`, `DELNPCITEM <npc> <objeto>` | põe e tira um objeto da loja do NPC (preço da tabela de objetos) |
+| `SHOWFIGHTPOS`, `ADDFIGHTPOS <time> [célula]`, `DELFIGHTPOS <time> [célula]`, `DELALLFIGHTPOS` | células de posicionamento do mapa (valem na luta seguinte) |
+| `ADDSF`, `RSF`, `MSF <de> <para>`, `SF <n>`, `ISSF <n>`, `SHOWSF`, `HAVESF` | esquemas de posicionamento: criar do mapa, apagar o do mapa, trocar um por outro, dar ao mapa, ver se cabe, listar, ver o do mapa |
+| `DALLSFBUG`, `APPLYALEASF` | tira as células ruins dos mapas com monstros / dá esquema que cabe aos mapas sem células |
+| `GETCASES` (`B1`), `A1`, `C1` | captura as células por onde quem digita anda (liga e desliga); célula das montarias do cercado; células de objeto do cercado |
+| `FLOOD <nome> <n>` | substituto: só confere as palavras e recusa (o servidor nunca abre páginas no computador do jogador) |
+| `MUTEIP <nome> <min>`, `UNMUTEIP <nome>` | silencia / libera todas as contas que jogam do endereço do personagem |
+| `BANIP <nome>`, `BANBYIP <ip>`, `UNBANIP <nome ou ip>` | bane o endereço (e as contas em linha dele) / bane o endereço dado / retira o ban |
+
+`MPTOTP`: uma mensagem privada para quem o ligou leva essa pessoa ao lugar do remetente (fora de luta); o lugar de origem
+fica guardado para o `RETURNTP`. Os ajustes de posicionamento, NPC, loja, grupos postos e gatilhos valem enquanto o servidor
+roda.
+
+Pendências do lote 3: resolvidas no lote 4 (§11), menos `GSMOBSUBAREA` e `ADDMOBSUBAREA`, que só guardam os números (o
+sorteio de grupos não os lê), e as células de cercado de `A1` e `C1`, que ainda não entram no cercado real.
+
+## 11. Lote 4 (T296, 18/12/2026): os últimos comandos e os efeitos reais
+
+Com este lote o catálogo fecha em 158 de 158 comandos (módulo `session/console_lot4.rs`; um teste por comando).
+
+Administrador:
+
+| Comando | O que faz |
+|---|---|
+| `GETAREA` | mostra a sub-área do mapa de quem digita (a área e a superárea ficam em -1: o pacote não as traz) |
+| `ITEMTYPE <tipos>` | lista os modelos de equipamento dos tipos dados, nível de 2 a 50, sem os tipos 23 e 18 |
+| `LINEM <monstro>,<nível>` | monta a linha de grupo `\|monstro,nível\|` |
+
+Jogador:
+
+| Comando | O que faz |
+|---|---|
+| `.groupe` | junta num grupo os personagens em jogo do mesmo endereço de quem digita (`Parties::join`, sem convite) |
+| `.event` | entra no evento aberto (`Events`: aberto, cheio, mesma rede, já começou); o evento em si não tem jogos ainda |
+| `.auction [mostrar\|preço]` | fila de venda do leiloeiro: até 3 por vendedor, preço de 10 a 1.000.000; a troca com o leiloeiro não está feita, o "aberto" é marcado por código |
+| `.master [nome]` | liga e desliga o modo mestre, ou passa a chefia a outro do grupo; avisa o grupo |
+| `.pass` | liga e desliga, para o seguidor, a opção de passar a vez |
+| `.interval <s>` | intervalo do seguidor, de 1 a 29 segundos (outros valores são recusados) |
+
+Modo mestre: quem tem o modo ligado leva os seguidores do grupo ao mesmo mapa e célula a cada troca de mapa
+(`Order::Teleport`). A saída do grupo, ou a mudança de chefe, apaga o mestre e as opções de quem sai. Substitutos: o
+seguidor não entra nas lutas do mestre depois do intervalo, e `.pass` só guarda a opção.
+
+Efeitos reais (antes só guardavam o sinal), cada um com um teste:
+
+| Sinal | Efeito |
+|---|---|
+| `FREEZE` | o personagem não anda fora de luta |
+| `NOAGRO` | o caminho não para em grupo de monstro que agride |
+| `BLOCKFIGHT` | sem encontro de monstros, sem entrar em luta, sem duelo (calado) |
+| `BLOCKMAP` | sem pegar objeto do chão |
+| `BLOCKTRADE` | sem troca, sem banco (recusa `E`) |
+| `SETMAX <n>` | a escolha de personagem é recusada quando já há n jogando, salvo quem tem grupo |
+| `WALKFAST` | o passo termina na hora (os outros ainda veem a animação) |

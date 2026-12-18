@@ -97,6 +97,9 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { name: "RENAMEGUILDE", args: "[ancien] [nouveau]", desc: "Renames a guild." },
     CommandInfo { name: "RENAMEPERSO", args: "[ancien] [nouveau]", desc: "Renames a character." },
     CommandInfo { name: "LISTEXTRA", args: "", desc: "Lists the extra monsters." },
+    CommandInfo { name: "GETAREA", args: "", desc: "Shows the sub-area of your map." },
+    CommandInfo { name: "ITEMTYPE", args: "[type,type,]", desc: "Lists the equipment models of the types." },
+    CommandInfo { name: "LINEM", args: "[monster,monster]", desc: "Lists the levels of the grades of the monsters." },
     CommandInfo { name: "LISTMAP", args: "", desc: "Lists the maps on the position of your map." },
     CommandInfo { name: "LISTTYPE", args: "[type]", desc: "Lists the item models of a type." },
     CommandInfo { name: "ITEMSET", args: "[panoplie] [MAX]", desc: "Adds the pieces of an item set to your bag." },
@@ -305,8 +308,12 @@ pub enum PlayerCommand {
     Master,
     Pass,
     Interval,
-    /// A command of the game that this server does not run yet (spec 51 §4): the line is taken and nothing is said.
-    NotPorted,
+    /// `.groupe`: a group with the other characters that play from the same address.
+    Group,
+    /// `.event`: subscribes to the open event.
+    Event,
+    /// `.auction [show|price]`: the auction queue.
+    Auction,
     /// Not a command of the game: the help text answers.
     Unknown,
 }
@@ -356,8 +363,12 @@ pub fn player_command(text: &str) -> Option<PlayerCommand> {
         PlayerCommand::Transfer
     } else if is("banque") {
         PlayerCommand::Bank
-    } else if any(&["groupe", "event", "auction"]) {
-        PlayerCommand::NotPorted
+    } else if is("groupe") {
+        PlayerCommand::Group
+    } else if is("event") {
+        PlayerCommand::Event
+    } else if is("auction") {
+        PlayerCommand::Auction
     } else {
         PlayerCommand::Unknown
     })
@@ -465,7 +476,9 @@ mod tests {
         assert_eq!(player_command(".vip"), Some(PlayerCommand::Vip));
         assert_eq!(player_command(".banque"), Some(PlayerCommand::Bank));
         assert_eq!(player_command(".transfert bank"), Some(PlayerCommand::Transfer));
-        assert_eq!(player_command(".groupe"), Some(PlayerCommand::NotPorted));
+        assert_eq!(player_command(".groupe"), Some(PlayerCommand::Group));
+        assert_eq!(player_command(".event"), Some(PlayerCommand::Event));
+        assert_eq!(player_command(".auction show"), Some(PlayerCommand::Auction));
         assert_eq!(player_command(".all"), Some(PlayerCommand::Unknown), "`all` needs a message after it");
         assert_eq!(player_command(".nothing"), Some(PlayerCommand::Unknown));
     }

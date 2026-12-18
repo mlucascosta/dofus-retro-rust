@@ -271,3 +271,15 @@ de subárea que a tabela não conhece fica de fora). O estado do prisma (novo po
 Testes: ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado) e um teste de
 reinício no servidor (`session/prism.rs`: o objeto põe o prisma, a gravação é relida e a `Conquest` volta igual).
 
+## 16. Resposta secreta e pontos da conta (T294, formato 14)
+
+O formato passa de 13 para 14 (arquivos mais antigos abrem). O registro da conta (`account`) passa à versão 4 e termina com a
+resposta à pergunta secreta (texto) e os pontos da conta (número); a versão 3 lê-se com resposta vazia e zero ponto.
+
+- A resposta é pedida ao apagar personagem de nível 20 ou mais (`AD<id>|<resposta>`, spec 41 §3); conta com resposta vazia recusa. Quem
+  grava é `Store::set_account_answer` (a referência a tem na conta; aqui nenhum pacote a muda, ela vem do banco ou de `Accounts::set_answer`
+  quando o login ganhar o comando).
+- Os pontos são a moeda `-2` das lojas (`lojas.txt`, spec 41 §4t): `Characters::spend_points` lê e grava na mesma volta
+  (`Store::account_secrets`, `Store::set_account_points`) e só tira quando há o bastante. Nenhum comando soma pontos ainda.
+- Testes: ida e volta no `store` (resposta e pontos gravados, lidos sozinhos, conta que não existe) e, no jogo, apagar com a resposta
+  certa, errada e sem resposta guardada, e a compra por pontos (cobra, recusa e não tira nada quando faltam).

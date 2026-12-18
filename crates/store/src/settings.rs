@@ -184,6 +184,8 @@ mod tests {
                 password_hash: hash.clone(),
                 nickname: String::new(),
                 question: String::new(),
+                answer: String::new(),
+                points: 0,
             }])
             .unwrap();
         assert!(store.set_account_nickname("conta", "Nick").unwrap());
@@ -194,6 +196,28 @@ mod tests {
             (account.password_hash, account.nickname, account.question),
             (hash, "Nick".into(), "pergunta".into())
         );
+    }
+
+    #[test]
+    fn the_answer_and_the_points_of_an_account_are_kept_and_read_alone() {
+        let store = Store::in_memory().unwrap();
+        let hash = crate::password::hash("password").unwrap();
+        let account = crate::Account {
+            name: "conta".into(),
+            password_hash: hash,
+            nickname: "Nick".into(),
+            question: "pergunta".into(),
+            answer: String::new(),
+            points: 0,
+        };
+        store.put_accounts(&[account]).unwrap();
+        assert!(store.set_account_answer("conta", "resposta").unwrap());
+        assert!(store.set_account_points("conta", 120).unwrap());
+        assert!(!store.set_account_points("outra", 1).unwrap(), "no account, no row");
+        assert_eq!(store.account_secrets("conta").unwrap(), Some(("resposta".into(), 120)));
+        assert_eq!(store.account_secrets("outra").unwrap(), None);
+        let loaded = store.load().unwrap().accounts.remove(0);
+        assert_eq!((loaded.question, loaded.answer, loaded.points), ("pergunta".into(), "resposta".into(), 120));
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub fn import_text(store: &Store, dir: &Path) -> Result<Imported, String> {
                 password_hash,
                 nickname: a.nickname.clone(),
                 question: String::new(),
+                answer: String::new(),
+                points: 0,
             })
         })
         .collect::<Result<Vec<store::Account>, String>>()?;

@@ -61,6 +61,8 @@ pub struct Presence {
     morphs: BTreeMap<i64, u32>,
     /// The bandit group: when and where it pops (see [`crate::bandits`]).
     pub bandits: crate::bandits::Bandits,
+    /// The boss of a dungeon that stands on a room it was drawn for (spec 50 §9).
+    pub boss: crate::dungeons::RoamingBoss,
     /// The subarea of each map (spec 53 §6.2); empty without the data, and then no limit per subarea applies.
     pub map_subareas: BTreeMap<u32, u32>,
     /// The position of each map on the world grid and its subarea (spec 46 §31); empty without the data.
@@ -81,6 +83,10 @@ pub struct Presence {
     pub chat: crate::chat::Chat,
     /// What the moderation commands left: bans, markers, blocks, state and restart (spec 51 §7).
     pub moderation: crate::moderation::Moderation,
+    /// The open event and who subscribed to it (spec 51 §11).
+    pub events: crate::events::Events,
+    /// The auction queue and the prices the sellers set (spec 51 §11).
+    pub auctions: crate::auctions::Auctions,
     /// The duels asked and not answered yet (spec 41 §29).
     pub duels: crate::pvp::Duels,
     /// The friends of the accounts (spec 23 §4).
@@ -95,6 +101,14 @@ pub struct Presence {
     fight_links: HashMap<i64, ConnId>,
     /// What the console left for each connection to do (spec 51); the connection takes it at its next tick.
     orders: HashMap<ConnId, Vec<crate::commands::Order>>,
+    /// What the administration commands changed while the server runs (spec 51 §10).
+    pub edits: crate::edits::Edits,
+    /// The address each connection came from (spec 51 §10); a connection without one is not in the table.
+    conn_ips: HashMap<ConnId, String>,
+    /// The size (percent) the console gave each character, 100 for the others (`SIZE`, `INV`).
+    sizes: BTreeMap<i64, u32>,
+    /// The title the console gave each character (`TITRE`).
+    titles: BTreeMap<i64, u32>,
 }
 
 impl Presence {
@@ -119,6 +133,7 @@ impl Presence {
             }
         }
         self.links.remove(&conn);
+        self.conn_ips.remove(&conn);
     }
 
     /// The character of `conn` stands on `map` as `actor`. The others on that map are told (`GM|+`). Returns the actors
@@ -151,6 +166,83 @@ impl Presence {
         }
     }
 
+    /// The address the connection `conn` came from.
+    pub fn set_ip(&mut self, conn: ConnId, ip: &str) {
+        self.conn_ips.insert(conn, ip.to_owned());
+    }
+
+    pub fn ip_of(&self, conn: ConnId) -> Option<&str> {
+        self.conn_ips.get(&conn).map(String::as_str)
+    }
+
+    /// The connections that came from `ip`, in order.
+    pub fn conns_with_ip(&self, ip: &str) -> Vec<ConnId> {
+        let mut out: Vec<ConnId> = self.conn_ips.iter().filter(|(_, i)| i.as_str() == ip).map(|(c, _)| *c).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The size (percent) `character` shows; 100 unless the console changed it.
+    pub fn size_of(&self, character: i64) -> u32 {
+        self.sizes.get(&character).copied().unwrap_or(100)
+    }
+
+    /// `character` shows the size `size` (percent; 0 is invisible): the entries to come and the map (the character
+    /// included) get it with a `GM|~`.
+    pub fn show_size(&mut self, character: CharacterId, size: u32) {
+        if size == 100 {
+            self.sizes.remove(&character.0);
+        } else {
+            self.sizes.insert(character.0, size);
+        }
+        self.change_actor(character, |actor| {
+            if let Some(field) = actor.fields.get_mut(6) {
+                let figure = field.split('^').next().unwrap_or("").to_owned();
+                *field = format!("{figure}^{size}");
+            }
+        });
+    }
+
+    /// `character` shows the title `title` (0: none), as `GM|~`.
+    pub fn show_title(&mut self, character: CharacterId, title: u32) {
+        if title == 0 {
+            self.titles.remove(&character.0);
+        } else {
+            self.titles.insert(character.0, title);
+        }
+        self.change_actor(character, |actor| write_title(actor, title));
+    }
+
+    /// The title `character` shows (0: none).
+    pub fn title_of(&self, character: i64) -> u32 {
+        self.titles.get(&character).copied().unwrap_or(0)
+    }
+
+    /// What the console changed in the look of `character` (size and title) goes into `actor` before it enters a map.
+    pub fn dress(&self, actor: &mut Actor, character: CharacterId) {
+        if let Some(size) = self.sizes.get(&character.0) {
+            if let Some(field) = actor.fields.get_mut(6) {
+                let figure = field.split('^').next().unwrap_or("").to_owned();
+                *field = format!("{figure}^{size}");
+            }
+        }
+        if let Some(title) = self.titles.get(&character.0) {
+            write_title(actor, *title);
+        }
+    }
+
+    /// Changes the actor of `character` (the one kept for the entries and the one the map sees): the map is told with `GM|~`.
+    fn change_actor(&mut self, character: CharacterId, change: impl Fn(&mut Actor)) {
+        let changed = self.links.values_mut().find_map(|link| {
+            let on = link.on_map.as_mut().filter(|on| on.character == character)?;
+            change(&mut on.actor);
+            Some((on.map, on.actor.clone()))
+        });
+        if let Some((map, actor)) = changed {
+            self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Change(actor)]));
+        }
+    }
+
     /// The figure the morph of `character` shows, when it has one.
     pub fn morph_of(&self, character: i64) -> Option<u32> {
         self.morphs.get(&character).copied()
@@ -168,7 +260,7 @@ impl Presence {
         let changed = self.links.values_mut().find_map(|link| {
             let on = link.on_map.as_mut().filter(|on| on.character == character)?;
             let mut fields: Vec<String> = on.actor.write().split(';').map(str::to_owned).collect();
-            *fields.get_mut(6)? = format!("{shown}^100");
+            *fields.get_mut(6)? = format!("{shown}^{}", self.sizes.get(&character.0).copied().unwrap_or(100));
             on.actor = Actor::read(&fields.join(";"));
             Some((on.map, on.actor.clone()))
         });
@@ -420,6 +512,35 @@ impl Presence {
         Some((map, group))
     }
 
+    /// Puts the dormant boss groups of a dungeon to sleep (they stay off their rooms until [`Presence::boss_pop`] wakes one).
+    pub fn arm_boss(&mut self, monsters: &crate::monsters::Monsters) {
+        self.boss = crate::dungeons::RoamingBoss::new(monsters.boss_maps());
+        for map in monsters.boss_maps() {
+            if let Some(group) = monsters.boss_group(map) {
+                self.gone.insert((map, group), u64::MAX);
+            }
+        }
+    }
+
+    /// The boss comes on a room when none stands (at the first call after the start, and after each fight it is beaten
+    /// in): it wakes on the room its draw gives, in a new generation. Returns that group (map, group id), which the
+    /// caller tells the map.
+    pub fn boss_pop(&mut self, monsters: &crate::monsters::Monsters) -> Option<(u32, i64)> {
+        let map = self.boss.due()?;
+        let group = monsters.boss_group(map)?;
+        self.gone.remove(&(map, group));
+        *self.generation.entry((map, group)).or_insert(0) += 1;
+        self.boss.popped(map);
+        Some((map, group))
+    }
+
+    /// The fight of group `group` of `map` was won: when it was the boss of the dungeon, the next one comes on a draw.
+    pub fn boss_beaten(&mut self, map: u32, group: i64, monsters: &crate::monsters::Monsters) {
+        if monsters.boss_group(map) == Some(group) {
+            self.boss.beaten(map);
+        }
+    }
+
     /// The fight of group `group` of `map` was won: when it was the bandit group, it sleeps again until its next pop.
     pub fn bandit_beaten(&mut self, map: u32, group: i64, monsters: &crate::monsters::Monsters) {
         if monsters.bandit_group(map) == Some(group) {
@@ -435,6 +556,16 @@ impl Presence {
     /// Records the cell group `group` of `map` came back on.
     pub fn set_group_cell(&mut self, map: u32, group: i64, cell: i32) {
         self.group_cells.insert((map, group), cell);
+    }
+
+    /// The groups of `map` that were away (won fights) are back in their next generation; the players there are told.
+    pub fn refresh_groups(&mut self, map: u32) {
+        let back: Vec<(u32, i64)> = self.gone.keys().filter(|(m, _)| *m == map).copied().collect();
+        for key in back {
+            self.gone.remove(&key);
+            *self.generation.entry(key).or_insert(0) += 1;
+        }
+        self.fighting.retain(|(m, _)| *m != map);
     }
 
     /// The group `actor` is on the map again: the players there are told (`GM|+`).
@@ -461,6 +592,14 @@ impl Presence {
                 }
             }
         }
+    }
+}
+
+/// Writes the title into the class field of a character actor (`class,title`).
+fn write_title(actor: &mut Actor, title: u32) {
+    if let Some(field) = actor.fields.get_mut(5) {
+        let class = field.split(',').next().unwrap_or("").to_owned();
+        *field = if title == 0 { class } else { format!("{class},{title}") };
     }
 }
 

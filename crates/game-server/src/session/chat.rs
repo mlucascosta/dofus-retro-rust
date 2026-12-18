@@ -242,6 +242,7 @@ impl Session {
             ChatMessage { channel: "F".into(), id: sender_id, name: sender_name, text: text.clone(), extra: vec![] };
         world.presence.send_to(target_conn, ServerMessage::Chat(received));
         let echo = ChatMessage { channel: "T".into(), id: target_id.0, name: target_name.clone(), text, extra: vec![] };
+        self.message_takes_to(target_id, world);
         let mut messages = vec![ServerMessage::Chat(echo)];
         if let Some(minutes) = world.presence.chat.silenced_minutes(&target_account, world.now) {
             messages.push(im_message("0168", Some(format!("{target_name}~{minutes}"))));

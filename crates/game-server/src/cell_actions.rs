@@ -51,6 +51,11 @@ impl CellActions {
             .collect()
     }
 
+    /// Takes every rule of the cell away; false when it had none.
+    pub fn remove(&mut self, map: u32, cell: i32) -> bool {
+        self.rules.remove(&(map, cell)).is_some()
+    }
+
     /// How many rules there are.
     pub fn len(&self) -> usize {
         self.rules.values().map(Vec::len).sum()

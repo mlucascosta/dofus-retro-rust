@@ -189,8 +189,8 @@ da masmorra substitui a lista de grupos fixos do mapa, como o jogo faz ao carreg
   do NPC 886 usa a chave 8545, a pergunta 3828, a resposta 3358 (chave e chaveiro; 3359 recusa) e o destino 10360, célula 364; em `npcs.txt:746`
   ele está no mapa 10352, célula 255 (`10352:255:1:886:...`). Logo o guardião é o modelo **886**, não o 7004 dos testes.
   **P-M0 agora:** a missão 193 está semeada (spec 31 §3, linha 12) e os testes de sessão usam o guardião 886; falta só a cadeia do recém-nascido jogar a luta contra o 984 e receber a chave.
-- **P-M1.** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
-  vêm da tabela de diálogos do dump; não conferimos se o dump as tem.
+- **P-M1 (fechada na T295, §9).** Guardiões com pergunta de abertura (forma com abertura): a primeira pergunta e a passagem para a da masmorra
+  vêm da tabela de diálogos do dump ou de regras do mapa; o teste confere cada mapa.
 - **P-M2 (11/12, em parte).** Lido do script da referência: o guardião 886 aparece em três mapas, e o da **entrada da
   masmorra é o do mapa 10359, célula 213** (o do 10352 é o da missão 198; o do 10364, célula 170, é o da saída). O 10359
   se alcança pela saída por célula 84 do 10352 (`saidas.txt`), mas essa saída fica atrás de uma rocha deslizante (célula 98,
@@ -1490,9 +1490,27 @@ Tempos de teste: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (versão `--release`
 
 **Fichas de monstro.** 85 fichas de grau e 5 modelos que o importador gera e o pacote não tinha entraram (o monstro 607 era de uma sala da masmorra do guardião 706 e não tinha ficha em grau nenhum).
 
-**Lacunas que o teste congela por número (uma delas some do teste quando for corrigida).**
+**Lacunas que o teste congela por número (estado depois da T295, §9).** P-M7: o 1162 (a sala do tesouro só tem um NPC que fala; a referência não leva o jogador a lugar nenhum), a única masmorra sem saída, e a 707 sem sala; as outras três saídas (758, 783, 797) e o chefe sorteado da 774 (P-M8) fecharam na §9.
 
-- **P-M7. Sem saída na tabela:** guardiões 758, 783, 797 e 1162. Em 758 a última sala só se abre com uma conversa por posse de itens (4 objetos) e a saída depois dela gasta vários itens; em 783 a conversa da sala final tem estados que o servidor não lê; em 797 a sala final tem a conversa do guardião (várias respostas, formas que o conversor não lê); em 1162 a conversa da sala final só fala (a referência não a leva a lugar nenhum).
-- **P-M8. Chefe sorteado (774):** o script põe o chefe numa sala escolhida por sorteio e o recoloca a cada luta. O servidor não faz o grupo aparecer, então as regras `R` do chefe existem mas nenhum grupo as dispara; as de baixo e da direita funcionam. Falta o mapa onde o grupo do chefe nasce (estado de execução, `grupos-fixos` não o tem) e a dica do NPC dentro das salas (onde está o chefe).
-- **P-M9. Sem sala (707):** a referência não tem script de salas para esta masmorra: só a porta e o primeiro mapa.
-- **Dos testes por soquete (fase de jogar):** as salas perdidas das masmorras 781 e 772 e P-M1 a P-M6 continuam como estavam.
+## 9. O resto das masmorras (T295, 18/12/2026)
+
+**Resultado.** 26 de 26 masmorras servidas pelo teste de dados (`the_real_pack_serves_each_dungeon_from_the_door_to_the_way_out`, 212 salas com grupo): a porta, a cadeia de salas, o destino de cada vitória e a saída. A 707 é porta e primeiro mapa (a referência não lista salas para ela) e a 1162 termina numa sala em que o único NPC só fala (a referência não move o jogador; o teste a lista em `NO_WAY_OUT_IN_REFERENCE`, a única).
+
+**O chefe da 774 (P-M8, fechada).** O script da masmorra põe o grupo do chefe numa sala sorteada da lista de 16 ao ligar o servidor e de novo toda vez que uma luta contra ele começa. No pacote: o conversor (`gerar_tabelas_dados.py`, tabela `masmorras`) escreve o registro `B<monstro,grau,grau|...>:<sala>,<sala>...` (os membros do grupo do chefe e as salas da lista, na ordem do script; no máximo um por arquivo) e as 48 linhas `R` por sala (descer, direita, chefe) que antes vinham de uma versão do conversor fora do repositório. No servidor: o chefe é um grupo fixo **dormente** (casa `-3`, `monsters::BOSS_CELL`) em cada sala da lista, o último dos fixos da sala e sem tirar lugar dos grupos sorteados, como o grupo dos bandidos (`-2`); o estado `dungeons::RoamingBoss` o acorda numa sala sorteada (`mix(contagem de sorteios)` pela lista, a mesma sequência a cada partida) na primeira volta do relógio e, depois, **logo que a luta contra ele é vencida** (a referência o põe de novo quando a luta contra ele começa; aqui o próximo nasce ao fim da luta vencida, para não existir o chefe duas vezes se o grupo perder e voltar à sala). Nenhum chefe com a luta em andamento sai da sala. A casa do grupo é sorteada entre as livres na hora (`respawn_cell`). A dica do NPC dentro das salas (onde está o chefe) segue só fechando a conversa: a sala do chefe já está em `Presence::boss` (`active()`), mas a pergunta da dica depende da sala e ainda não é ligada ao NPC (falta).
+
+**As saídas (P-M7, três das quatro fechadas).** O conversor (`gerar_roteiros_masmorra.py`, função `conversas_lidas`) leva as conversas que os scripts escrevem com condições de itens e de sala, lidas uma a uma (só o comportamento): 760 (a saída da masmorra de quatro broches pede os quatro broches e a chave, gasta os cinco e dá o item 8072) e 759 (o portão da sala do chefe, só abre com os quatro broches); 783 (a entrada do labirinto pede a chave do labirinto sem gastá-la, a sala das lajes, as 24 salas do labirinto, a sala central com as relíquias, a saída do labirinto e a da masmorra, que gasta a chave 8307); 797 (a entrada com a pergunta de abertura, que não tinha conversa nenhuma na tabela de diálogos, a sala das lajes que só abre de pé na casa 142 e a entrada da segunda masmorra com a chave 8436); e 1277 (a despedida do 1162, que só fala). O ramo do chaveiro dessas conversas fica fora: o formato de regras não tem estado de chaveiro; vale a chave de verdade (a regra da §2 continua valendo na entrada comum).
+
+**Estado de casa (`cell:N`).** Novo no formato de regras (`scripts::State::OnCell`, lido do lugar vivo do personagem como `map:`): a sala das lajes do 797 só fala a quem está na casa 142. A referência pede também a direção do personagem (7); o servidor não guarda a direção, então a casa basta (substituto escrito aqui).
+
+**P-M1 a P-M6, um a um.**
+
+- **P-M1 (fechada).** Todo guardião de forma com abertura (772, 797) fala em cada mapa onde está: por uma regra do mapa (`map:` no estado, resposta 0) ou pela tabela de diálogos. O teste confere isso mapa a mapa; o 797 não tinha conversa no mapa 9127, e agora tem (a pergunta de abertura, depois a da masmorra com a resposta da chave só para quem a leva).
+- **P-M2 (já fechada, T184).** Portas e alavancas: `portas.txt` e a máquina de `doors.rs`.
+- **P-M3 (fechada pelo que a referência faz).** As salas de transformação do 797 e a do 748 trazem no script a anotação de transformação como pendente: a referência só teletransporta, sem transformar nem restaurar o personagem; o servidor em Rust faz o mesmo (regras de teletransporte). Os teletransportes que só conferem o item (labirinto do 783) não gastam a chave: as regras novas não têm `take`.
+- **P-M4 (fechada, T186) e o reinício do mapa.** O tempo de volta vem do dump; a referência não tem gancho que reinicie o mapa de masmorra quando todos saem, então o servidor também não.
+- **P-M5 (fechada pelo que a referência faz).** Os scripts atuais não mandam mensagem de "sem chave" nem de "mapa errado": a resposta só não é oferecida (ou a conversa acaba). As regras novas fazem assim.
+- **P-M6 (fechada).** O conversor lê os arquivos em ordem de nome e o mapa que dois scripts dão como sala fica com o do último, com aviso (DragonPig na 8545, OtomaiArk e TynrilLab na 11235); o servidor recusa a tabela com sala repetida, então o resultado é o mesmo toda vez.
+
+**Salas perdidas.** A 781 foi vencida inteira na T247 (8 de 8 masmorras completas por soquete, a sala 9784 era do jogador de teste). A 772 continua perdida na sala 9583 para o grupo de dois que o teste monta (sabedoria, T248): é equilíbrio de jogo, não regra ausente, e fica para a fase de jogar (lista de pendentes do `PORTE.md`).
+
+**Dados.** `roteiros-masmorra.txt` passou de 383 para 483 linhas e `masmorras.txt` de 392 para 393 (nenhuma linha perdida; cópias `.bak-t295` no pacote).

@@ -256,6 +256,18 @@ pub enum ClientMessage {
     PartyRefuse,
     /// `PV` leaves the group; `PV<member>` takes a member out of it (only the leader).
     PartyLeave(Option<i64>),
+    /// `PF+<member>` / `PF-<member>`: follows a member of the group, or stops following.
+    PartyFollow {
+        on: bool,
+        who: i64,
+    },
+    /// `PG+<member>` / `PG-<member>`: makes the whole group follow a member, or stop.
+    PartyFollowAll {
+        on: bool,
+        who: i64,
+    },
+    /// `PW`: asks where the members of the group are.
+    PartyWhere,
     /// `FL` / `iL`: asks for the list of friends, or of enemies.
     FriendList {
         enemy: bool,
@@ -584,6 +596,16 @@ impl ClientMessage {
             Some(M::PartyRefuse)
         } else if let Some(r) = t.strip_prefix("PV") {
             Some(M::PartyLeave(if r.is_empty() { None } else { Some(r.parse().ok()?) }))
+        } else if let Some(r) = t.strip_prefix("PF").or_else(|| t.strip_prefix("PG")) {
+            let on = match r.chars().next()? {
+                '+' => true,
+                '-' => false,
+                _ => return None,
+            };
+            let who = r[1..].parse().ok()?;
+            Some(if t.starts_with("PF") { M::PartyFollow { on, who } } else { M::PartyFollowAll { on, who } })
+        } else if t == "PW" {
+            Some(M::PartyWhere)
         } else if let Some(r) = t.strip_prefix("PI") {
             Some(M::PartyInvite(r.to_owned()))
         } else if t == "FL" || t == "iL" {
@@ -1028,6 +1050,9 @@ impl ClientMessage {
             M::PartyRefuse => "PR".to_owned(),
             M::PartyLeave(None) => "PV".to_owned(),
             M::PartyLeave(Some(id)) => format!("PV{id}"),
+            M::PartyFollow { on, who } => format!("PF{}{who}", if *on { '+' } else { '-' }),
+            M::PartyFollowAll { on, who } => format!("PG{}{who}", if *on { '+' } else { '-' }),
+            M::PartyWhere => "PW".to_owned(),
             M::FriendList { enemy } => (if *enemy { "iL" } else { "FL" }).to_owned(),
             M::FriendAdd { enemy, name } => format!("{}A%{name}", if *enemy { 'i' } else { 'F' }),
             M::FriendAddAccount { enemy, nickname } => format!("{}A*{nickname}", if *enemy { 'i' } else { 'F' }),

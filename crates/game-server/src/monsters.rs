@@ -40,6 +40,14 @@ const SEED: u64 = 0x4D4F_4E53;
 const RESPAWN_CELL_SALT: u64 = 0x5A17;
 /// The cell of the dormant bandit group of a map: a free cell, drawn when the group pops (spec 46 §6.19, the bandits).
 pub const BANDIT_CELL: i32 = -2;
+/// The cell of the dormant boss group of a dungeon with a boss on a drawn room: a free cell, drawn when the group comes on
+/// (spec 50 §9).
+pub const BOSS_CELL: i32 = -3;
+/// Whether a fixed group is dormant (the bandits, the boss of a dungeon): it takes no place from the random groups and
+/// waits for the state that wakes it.
+fn dormant(cell: i32) -> bool {
+    cell == BANDIT_CELL || cell == BOSS_CELL
+}
 /// Most groups a map gets (ids `GROUP_ID` down to `GROUP_ID - 49`, still below the NPC ids).
 const MAX_GROUPS: usize = 50;
 /// The alignment the game gives a monster that is neutral: the only one a random group draws (spec 46 §6.18).
@@ -238,6 +246,8 @@ pub struct Table {
     pub extras: BTreeMap<u32, Vec<(u32, i64)>>,
     /// The maps that hold the dormant bandit group, as the last of their fixed groups (see [`Table::with_catalog`]).
     pub bandit_maps: Vec<u32>,
+    /// The rooms that hold the dormant boss group of a dungeon (spec 50 §9), as the last of their fixed groups.
+    pub boss_maps: Vec<u32>,
 }
 
 /// The groups the maps can have: the table, and how many groups each map gets.
@@ -653,6 +663,30 @@ impl Table {
         self
     }
 
+    /// Puts the boss a dungeon script spawns on a drawn room (spec 50 §9) as a dormant fixed group on each room of its
+    /// list, last of the fixed groups; `Presence` wakes it on one of them. A member keeps the grades that have a template (the
+    /// sheets filter it again when the group is placed); a member with none is dropped.
+    pub fn with_dungeon_boss(mut self, boss: Option<&crate::dungeons::Boss>) -> Table {
+        let Some(boss) = boss else { return self };
+        let members: Vec<(u32, Vec<u8>)> = boss
+            .members
+            .iter()
+            .filter_map(|(monster, grades)| {
+                let kept: Vec<u8> =
+                    grades.iter().copied().filter(|g| self.templates.contains_key(&(*monster, *g))).collect();
+                (!kept.is_empty()).then_some((*monster, kept))
+            })
+            .collect();
+        if members.is_empty() {
+            return self;
+        }
+        for &map in &boss.maps {
+            self.put_fixed(map, FixedGroup { cell: BOSS_CELL, members: members.clone(), respawn_ms: None });
+            self.boss_maps.push(map);
+        }
+        self
+    }
+
     /// Adds a fixed group to `map` (a map with no line gets one with no random group); a group already on that cell is
     /// replaced.
     fn put_fixed(&mut self, map: u32, group: FixedGroup) {
@@ -898,7 +932,7 @@ impl Monsters {
             }
             let fixed = placed_fixed(map, &table.sheets).len();
             // the dormant bandit group is no fixed group of the map: it takes no place from the random ones
-            let held = placed_fixed(map, &table.sheets).iter().filter(|g| g.cell != BANDIT_CELL).count();
+            let held = placed_fixed(map, &table.sheets).iter().filter(|g| !dormant(g.cell)).count();
             let random = random_count(map, &table.templates, held);
             let guards = guard_alignments(map, &table.templates, random, held).len();
             let counts = Counts { random, fixed, guards };
@@ -995,7 +1029,7 @@ impl Monsters {
             groups.push(Group { id, cell, direction, members, actor });
         }
         // the guards of the factions come last: one group of each faction the map has candidates for
-        let held = placed_fixed(pack, &self.table.sheets).iter().filter(|g| g.cell != BANDIT_CELL).count();
+        let held = placed_fixed(pack, &self.table.sheets).iter().filter(|g| !dormant(g.cell)).count();
         let guards = guard_alignments(pack, &self.table.templates, counts.random, held);
         for (i, align) in guards.into_iter().enumerate() {
             let pool = aligned_candidates(pack, &self.table.templates, align);
@@ -1082,6 +1116,24 @@ impl Monsters {
         Some(group_id(counts.random + at))
     }
 
+    /// The group id of the dormant boss group of `map`, when the map holds one (it is the last of its fixed groups).
+    pub fn boss_group(&self, map: u32) -> Option<i64> {
+        let counts = self.by_map.get(&map).copied()?;
+        let pack = self.table.maps.iter().find(|m| m.map == map)?;
+        let placed = placed_fixed(pack, &self.table.sheets);
+        let at = placed.iter().position(|g| g.cell == BOSS_CELL)?;
+        Some(group_id(counts.random + at))
+    }
+
+    /// The rooms that hold a dormant boss group, in order.
+    pub fn boss_maps(&self) -> Vec<u32> {
+        let mut maps: Vec<u32> =
+            self.table.boss_maps.iter().copied().filter(|m| self.boss_group(*m).is_some()).collect();
+        maps.sort_unstable();
+        maps.dedup();
+        maps
+    }
+
     /// The maps that hold a dormant bandit group, in order.
     pub fn bandit_maps(&self) -> Vec<u32> {
         let mut maps: Vec<u32> =
@@ -1089,6 +1141,41 @@ impl Monsters {
         maps.sort_unstable();
         maps.dedup();
         maps
+    }
+
+    /// A group made on request (`SPAWN`): the given monsters with their grades, standing on `cell`, with the group number
+    /// `id`. None when none of the members has a template and a sheet.
+    pub fn make_group(&self, id: i64, cell: i32, members: &[(u32, u8)]) -> Option<Group> {
+        let found: Vec<(u32, &Template, u8, Sheet)> = members
+            .iter()
+            .filter_map(|&(monster, grade)| {
+                let t = self.table.templates.get(&(monster, grade))?;
+                self.table.sheets.get(&(monster, grade)).map(|s| (monster, t, grade, s.clone()))
+            })
+            .collect();
+        if found.is_empty() {
+            return None;
+        }
+        let direction = 3;
+        let shown: Vec<(u32, &Template, u8)> = found.iter().map(|(m, t, g, _)| (*m, *t, *g)).collect();
+        let actor = Actor::read(&group_item(id, cell, direction, &shown));
+        let members = found.into_iter().map(|(m, _, g, s)| (m, g, s)).collect();
+        Some(Group { id, cell, direction, members, actor })
+    }
+
+    /// The maps where an extra monster may come out, with the monster.
+    pub fn extra_maps(&self) -> Vec<(u32, u32)> {
+        self.table.extras.iter().flat_map(|(map, list)| list.iter().map(|(m, _)| (*map, *m))).collect()
+    }
+
+    /// The grades the table has a template and a sheet for, for a monster, from the lowest.
+    pub fn grades_of(&self, monster: u32) -> Vec<u8> {
+        self.table
+            .templates
+            .range((monster, 0)..=(monster, u8::MAX))
+            .map(|(key, _)| key.1)
+            .filter(|g| self.table.sheets.contains_key(&(monster, *g)))
+            .collect()
     }
 
     /// Group `k` of `map` (0 is the first) in `generation`; None when the map has no such group in that generation.
@@ -1954,5 +2041,46 @@ mod tests {
         assert!(presence.group_hidden(map, group));
         let (again, _) = presence.bandit_pop(1_000 + 19 * 3_600_000, &monsters).expect("after eighteen hours");
         assert!(slots.iter().any(|s| s.0 == again));
+    }
+
+    #[test]
+    fn the_dungeon_boss_sleeps_on_every_room_of_its_list_and_stands_on_one_it_is_drawn_for_after_each_fight() {
+        use crate::dungeons::Dungeons;
+        use crate::presence::Presence;
+        let dungeons = Dungeons::parse("B9001,1,2|9002,1:5001,5002,5003\n").unwrap();
+        let table = Table::parse(CATALOG_TEMPLATES, "5001:3:3:-1:8:9001,1|9002,1\n5002:2:1:-1:4:9001,2\n")
+            .unwrap()
+            .with_sheets(CATALOG_SHEETS)
+            .unwrap()
+            .with_dungeon_boss(dungeons.boss());
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        // 5003 has no grid: no group; the two others add a dormant group that takes no place from the random ones
+        assert_eq!(monsters.boss_maps(), vec![5001, 5002]);
+        assert_eq!((monsters.count(5001), monsters.count(5002)), (4, 3));
+        assert_eq!(monsters.bandit_maps(), Vec::<u32>::new());
+        assert_eq!((monsters.boss_group(5001), monsters.boss_group(5002)), (Some(group_id(3)), Some(group_id(2))));
+        assert_eq!(monsters.respawn_wait(5001, group_id(3), 0), None, "only its own state wakes it");
+        let mut presence = Presence::default();
+        presence.arm_boss(&monsters);
+        let slots = [(5001, group_id(3)), (5002, group_id(2))];
+        assert!(slots.iter().all(|&(map, group)| presence.group_hidden(map, group)), "asleep on both rooms");
+        let (map, group) = presence.boss_pop(&monsters).expect("it comes on at the first call");
+        assert!(slots.contains(&(map, group)) && !presence.group_hidden(map, group));
+        assert_eq!(presence.group_generation(map, group), 1);
+        assert_eq!(presence.boss_pop(&monsters), None, "none while it stands");
+        assert!(monsters.group(map, (GROUP_ID - group) as usize, 1, &index(), &Npcs::default()).is_some());
+        // beaten: the room goes quiet and the next one comes at once on a room of the list, the same draw every time
+        presence.group_won(map, group, 1, u64::MAX - 1);
+        presence.boss_beaten(map, group, &monsters);
+        assert!(presence.group_hidden(map, group));
+        let (next, _) = presence.boss_pop(&monsters).expect("the next one");
+        assert!(slots.iter().any(|s| s.0 == next));
+        let mut again = Presence::default();
+        again.arm_boss(&monsters);
+        assert_eq!(again.boss_pop(&monsters).map(|p| p.0), Some(map), "the first draw is the same");
+        // a boss with no member that has a template leaves the table as it was
+        let empty = Dungeons::parse("B777,1:5001\n").unwrap();
+        let bare = Table::parse(CATALOG_TEMPLATES, "5001:1:1:-1:2:9001,1\n").unwrap().with_dungeon_boss(empty.boss());
+        assert!(bare.boss_maps.is_empty());
     }
 }

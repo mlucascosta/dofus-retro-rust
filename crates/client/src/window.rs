@@ -2,6 +2,7 @@
 //! (keeping the aspect ratio) and forwards mouse and keyboard to the application. No graphics card involved.
 
 use crate::app::App;
+use retro_game::shortcut_keys::KeyPress;
 use retro_game::ui::{Event, HEIGHT, WIDTH};
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -10,7 +11,8 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{Window, WindowId};
 
 /// What drives the window without hands (`--script`, `--enter`, `--record`): the same loop the windowless run has.
@@ -30,8 +32,42 @@ struct Shell {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     mouse: PhysicalPosition<f64>,
+    mods: ModifiersState,
     error: Option<String>,
     exit_code: Option<u8>,
+}
+
+/// The press of a key as the shortcuts of the screens read it: the key without its modifiers, and the modifiers held.
+fn shortcut_of(event: &winit::event::KeyEvent, mods: ModifiersState) -> Option<KeyPress> {
+    let key = match event.key_without_modifiers() {
+        Key::Named(NamedKey::Escape) => KeyPress::plain(retro_game::shortcut_keys::code::ESCAPE),
+        Key::Named(named) => {
+            let n = (1..=12).find(|n| named_function(*n) == Some(named))?;
+            KeyPress::function(n)?
+        }
+        Key::Character(text) => KeyPress::from_char(text.chars().next()?)?,
+        _ => return None,
+    };
+    Some(key.with(mods.control_key() || mods.super_key(), mods.shift_key(), mods.alt_key()))
+}
+
+/// The named key of the function key `n`.
+fn named_function(n: u32) -> Option<NamedKey> {
+    Some(match n {
+        1 => NamedKey::F1,
+        2 => NamedKey::F2,
+        3 => NamedKey::F3,
+        4 => NamedKey::F4,
+        5 => NamedKey::F5,
+        6 => NamedKey::F6,
+        7 => NamedKey::F7,
+        8 => NamedKey::F8,
+        9 => NamedKey::F9,
+        10 => NamedKey::F10,
+        11 => NamedKey::F11,
+        12 => NamedKey::F12,
+        _ => return None,
+    })
 }
 
 /// Where the frame lands in the window: scale and margin (keep the aspect ratio).
@@ -150,7 +186,13 @@ impl ApplicationHandler for Shell {
                     self.app.event(Event::Click { x, y });
                 }
             }
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if let Some(key) = shortcut_of(&event, self.mods) {
+                    if self.app.key(key) {
+                        return;
+                    }
+                }
                 let e = match &event.logical_key {
                     Key::Named(NamedKey::Enter) => Some(Event::Confirm),
                     Key::Named(NamedKey::Backspace) => Some(Event::Backspace),
@@ -198,6 +240,7 @@ pub fn run(app: App, drive: Drive) -> Result<u8, String> {
         window: None,
         surface: None,
         mouse: PhysicalPosition::new(0.0, 0.0),
+        mods: ModifiersState::default(),
         error: None,
         exit_code: None,
     };

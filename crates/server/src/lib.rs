@@ -104,7 +104,11 @@ pub fn build_game(
         &game_server::collectors::load_map_positions(tables.gather.as_deref())
             .map_err(|e| format!("map positions: {e}"))?,
     );
-    let table = MonsterTable::load(tables.monsters.as_deref())?.with_catalog(&catalog, &subareas);
+    let dungeons =
+        game_server::dungeons::Dungeons::load(tables.gather.as_deref()).map_err(|e| format!("dungeons: {e}"))?;
+    let table = MonsterTable::load(tables.monsters.as_deref())?
+        .with_catalog(&catalog, &subareas)
+        .with_dungeon_boss(dungeons.boss());
     let spells = game_server::spells::load(tables.spells.as_deref())?;
     let shops = game_server::Shops::load(tables.shops.as_deref())?;
     let levels = game_server::Levels::load(tables.monsters.as_deref())?;
@@ -120,6 +124,18 @@ pub fn build_game(
         })
     });
 
+    // the login lists the characters of each account: count them now, before anyone enters the game
+    {
+        let mut counts: std::collections::BTreeMap<&str, u32> = std::collections::BTreeMap::new();
+        for character in loaded.characters.all() {
+            *counts.entry(character.account.as_str()).or_default() += 1;
+        }
+        let mut shared = tickets.lock().unwrap_or_else(|p| p.into_inner());
+        for (account, count) in counts {
+            shared.set_characters(account, server, count);
+        }
+        shared.mark_counted(server);
+    }
     let mut game = GameShared::new(server, loaded.characters, tickets);
     game.maps = index;
     game.npcs = npcs;
@@ -154,6 +170,7 @@ pub fn build_game(
             .with_rows(&loaded.market_rows);
         presence.catalog = catalog;
         presence.arm_bandits(&game.monsters);
+        presence.arm_boss(&game.monsters);
     }
     let gather = tables.gather.as_deref();
     game.gather = game_server::jobs::GatherTable::load(gather).map_err(|e| format!("gathering: {e}"))?;

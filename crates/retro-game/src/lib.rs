@@ -44,6 +44,7 @@ pub mod resources;
 pub mod rest_ui;
 pub mod result_ui;
 pub mod scene;
+pub mod shortcut_keys;
 pub mod shot;
 pub mod sight;
 pub mod sound;

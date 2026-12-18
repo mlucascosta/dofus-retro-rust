@@ -31,6 +31,9 @@ pub enum State {
     /// The character stands on this map (a model that stands on several maps speaks differently on each: the door keeper
     /// of the first dungeon asks about the key on one map and about the way out on another, spec 50 §2, §4).
     OnMap(u32),
+    /// The character stands on this cell of its map (the slab room of a dungeon talks only to who stands on one cell;
+    /// the direction the character faces is not tracked and is not asked, spec 50 §9).
+    OnCell(i32),
 }
 
 /// What a rule does, in order.
@@ -185,6 +188,7 @@ fn parse_state(text: &str) -> Result<(State, bool), String> {
         ["item", m] => State::Holds(number(m)?),
         ["friends", n] => State::Friends(number(n)?),
         ["map", m] => State::OnMap(number(m)?),
+        ["cell", c] => State::OnCell(c.parse().map_err(|_| format!("{c} is not a number"))?),
         _ => return Err(format!("unknown state {text}")),
     };
     Ok((state, not))
@@ -321,6 +325,18 @@ mod tests {
         );
         let alone = |s: State| s == State::Open(189);
         assert_eq!(scripts.pick(9, 0, alone).unwrap().steps, vec![Step::Ask { question: 3795, answers: vec![] }]);
+    }
+
+    #[test]
+    fn the_cell_state_reads_and_joins_the_map_state() {
+        let scripts = Scripts::parse("797|map:10154+cell:142|0|ask:3274:2928\n797|map:10154|0|ask:3273\n").unwrap();
+        let at = |cell: i32| move |s: State| matches!(s, State::OnMap(10154)) || s == State::OnCell(cell);
+        assert_eq!(
+            scripts.pick(797, 0, at(142)).unwrap().steps,
+            vec![Step::Ask { question: 3274, answers: vec![2928] }]
+        );
+        assert_eq!(scripts.pick(797, 0, at(7)).unwrap().steps, vec![Step::Ask { question: 3273, answers: vec![] }]);
+        assert!(Scripts::parse("1|cell:x|0|end\n").is_err());
     }
 
     #[test]

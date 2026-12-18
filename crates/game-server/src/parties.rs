@@ -17,7 +17,21 @@ pub const MAX_MEMBERS: usize = 8;
 pub struct Group {
     pub leader: CharacterId,
     pub members: Vec<Player>,
+    /// The member the others follow (`.master`); `None` while the group has no master.
+    pub master: Option<CharacterId>,
 }
+
+/// What a follower of a master keeps (`.pass`, `.interval`): whether it passes its turns, and the seconds it waits
+/// before it does what the master did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowerOption {
+    pub pass: bool,
+    pub seconds: u8,
+}
+
+/// The shortest and the longest wait of a follower, in seconds.
+pub const MIN_INTERVAL: u8 = 1;
+pub const MAX_INTERVAL: u8 = 29;
 
 /// An invitation waiting for an answer: `from` asked `to` to join.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +89,10 @@ pub struct Departure {
 pub struct Parties {
     groups: Vec<Group>,
     invites: Vec<Invite>,
+    /// Who follows whom (`PF`, `PG`): follower character → followed character.
+    follows: std::collections::BTreeMap<i64, i64>,
+    /// What each follower of a master keeps, by character.
+    options: std::collections::BTreeMap<i64, FollowerOption>,
 }
 
 impl Parties {
@@ -114,23 +132,91 @@ impl Parties {
     pub fn accept(&mut self, conn: ConnId) -> Result<Joined, Refusal> {
         let k = self.invites.iter().position(|i| i.to.conn == conn).ok_or(Refusal::NoInvite)?;
         let invite = self.invites.remove(k);
-        match self.group_index(invite.from.conn) {
+        self.join(invite.from, invite.to)
+    }
+
+    /// `newcomer` enters the group of `host`, or the two make one with `host` as leader (no invitation: `.groupe`).
+    /// `Busy` when the newcomer is in a group already; `Full` when the group of `host` has filled.
+    pub fn join(&mut self, host: Player, newcomer: Player) -> Result<Joined, Refusal> {
+        if host.conn == newcomer.conn || self.group(newcomer.conn).is_some() {
+            return Err(Refusal::Busy);
+        }
+        match self.group_index(host.conn) {
             Some(gi) => {
                 let group = &mut self.groups[gi];
                 if group.members.len() >= MAX_MEMBERS {
                     return Err(Refusal::Full);
                 }
-                group.members.push(invite.to);
-                Ok(Joined { created: false, leader: group.leader, members: group.members.clone(), newcomer: invite.to })
+                group.members.push(newcomer);
+                Ok(Joined { created: false, leader: group.leader, members: group.members.clone(), newcomer })
             }
             None => {
-                let group = Group { leader: invite.from.character, members: vec![invite.from, invite.to] };
-                let joined =
-                    Joined { created: true, leader: group.leader, members: group.members.clone(), newcomer: invite.to };
+                let group = Group { leader: host.character, members: vec![host, newcomer], master: None };
+                let joined = Joined { created: true, leader: group.leader, members: group.members.clone(), newcomer };
                 self.groups.push(group);
                 Ok(joined)
             }
         }
+    }
+
+    /// Gives the lead of the group of `conn` to the member `to`; false when `conn` is in no group or `to` is no member.
+    pub fn set_leader(&mut self, conn: ConnId, to: CharacterId) -> bool {
+        let Some(gi) = self.group_index(conn) else { return false };
+        if !self.groups[gi].members.iter().any(|p| p.character == to) {
+            return false;
+        }
+        self.groups[gi].leader = to;
+        true
+    }
+
+    /// The master of the group of `conn`.
+    pub fn master(&self, conn: ConnId) -> Option<CharacterId> {
+        self.group(conn)?.master
+    }
+
+    /// Sets (or, with `None`, clears) the master of the group of `conn`; false when it is in no group or the master is not
+    /// a member. The options of the followers start again.
+    pub fn set_master(&mut self, conn: ConnId, master: Option<CharacterId>) -> bool {
+        let Some(gi) = self.group_index(conn) else { return false };
+        if master.is_some_and(|m| !self.groups[gi].members.iter().any(|p| p.character == m)) {
+            return false;
+        }
+        self.groups[gi].master = master;
+        for member in &self.groups[gi].members {
+            self.options.remove(&member.character.0);
+        }
+        true
+    }
+
+    /// The option of a follower: the default is not to pass and to wait one second.
+    pub fn option(&self, character: CharacterId) -> FollowerOption {
+        self.options.get(&character.0).copied().unwrap_or(FollowerOption { pass: false, seconds: MIN_INTERVAL })
+    }
+
+    /// `.pass`: turns the passing of the turns of the follower on or off; returns the new state.
+    pub fn toggle_pass(&mut self, character: CharacterId) -> bool {
+        let mut option = self.option(character);
+        option.pass = !option.pass;
+        self.options.insert(character.0, option);
+        option.pass
+    }
+
+    /// `.interval`: sets the wait of the follower in seconds (kept between `MIN_INTERVAL` and `MAX_INTERVAL`); false
+    /// when another member of its group has already set that wait.
+    pub fn set_interval(&mut self, conn: ConnId, character: CharacterId, seconds: u8) -> bool {
+        let seconds = seconds.clamp(MIN_INTERVAL, MAX_INTERVAL);
+        let taken = self.group(conn).is_some_and(|g| {
+            g.members.iter().any(|m| {
+                m.character != character && self.options.get(&m.character.0).is_some_and(|o| o.seconds == seconds)
+            })
+        });
+        if taken {
+            return false;
+        }
+        let mut option = self.option(character);
+        option.seconds = seconds;
+        self.options.insert(character.0, option);
+        true
     }
 
     /// The connection that invited `conn`, while its answer is awaited.
@@ -158,6 +244,21 @@ impl Parties {
         others
     }
 
+    /// `follower` follows `target` (`PF+`); the follower follows one member at a time.
+    pub fn follow(&mut self, follower: CharacterId, target: CharacterId) {
+        self.follows.insert(follower.0, target.0);
+    }
+
+    /// `follower` follows no one; true when it did.
+    pub fn unfollow(&mut self, follower: CharacterId) -> bool {
+        self.follows.remove(&follower.0).is_some()
+    }
+
+    /// Who `follower` follows.
+    pub fn following(&self, follower: CharacterId) -> Option<CharacterId> {
+        self.follows.get(&follower.0).map(|t| CharacterId(*t))
+    }
+
     /// `conn` leaves its group (`PV`).
     pub fn leave(&mut self, conn: ConnId) -> Option<Departure> {
         self.depart(conn, None)
@@ -180,11 +281,16 @@ impl Parties {
         let group = &mut self.groups[gi];
         let k = group.members.iter().position(|m| m.conn == conn)?;
         let gone = group.members.remove(k);
+        self.follows.retain(|f, t| *f != gone.character.0 && *t != gone.character.0);
         let mut new_leader = None;
         if gone.character == group.leader && !group.members.is_empty() {
             group.leader = group.members[0].character;
             new_leader = Some(group.leader);
         }
+        if group.master == Some(gone.character) {
+            group.master = None;
+        }
+        self.options.remove(&gone.character.0);
         let dissolved = group.members.len() <= 1;
         let remaining = group.members.clone();
         if dissolved {
@@ -323,5 +429,22 @@ mod tests {
         let out = p.leave(2).unwrap();
         assert!(out.dissolved && out.remaining.iter().all(|m| m.conn == 1));
         assert!(p.group_conns(1).is_empty());
+    }
+
+    #[test]
+    fn join_makes_a_group_without_an_invitation_and_the_master_and_options_follow_the_members() {
+        let mut p = Parties::default();
+        let joined = p.join(player(1, 1), player(2, 2)).unwrap();
+        assert!(joined.created && joined.leader == CharacterId(1));
+        assert_eq!(p.join(player(3, 3), player(2, 2)), Err(Refusal::Busy), "already in a group");
+        assert!(p.set_master(1, Some(CharacterId(1))));
+        assert!(!p.set_master(1, Some(CharacterId(9))), "not a member");
+        assert_eq!(p.master(2), Some(CharacterId(1)));
+        assert!(p.toggle_pass(CharacterId(2)) && !p.toggle_pass(CharacterId(2)));
+        assert!(p.set_interval(2, CharacterId(2), 40) && p.option(CharacterId(2)).seconds == MAX_INTERVAL);
+        p.join(player(1, 1), player(3, 3)).unwrap();
+        assert!(!p.set_interval(3, CharacterId(3), 29), "another member has it");
+        assert!(p.set_leader(1, CharacterId(2)) && p.group(1).unwrap().leader == CharacterId(2));
+        assert!(p.leave(1).is_some() && p.master(2).is_none(), "the master leaving ends the mode");
     }
 }

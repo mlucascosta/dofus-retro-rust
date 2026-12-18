@@ -87,6 +87,7 @@ impl Session {
             actor.set_mount(&look);
         }
         let sheet_message = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items)));
+        world.presence.dress(&mut actor, id);
         let others = match self.link {
             Some(conn) => world.presence.enter(conn, map, id, actor.clone()),
             None => Vec::new(),
@@ -94,7 +95,7 @@ impl Session {
         self.escort_sync(id, map, cell, world);
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
-        changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
+        changes.extend(world.npcs_on(map).into_iter().map(ActorChange::Enter));
         changes.extend(world.presence.escort_actors(map).into_iter().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         changes.extend(super::collector::collector_actors(world, map));
@@ -195,6 +196,10 @@ impl Session {
         if self.fight.is_none() && self.selected.is_some_and(|id| world.presence.marriages.is_blocked(id.0)) {
             return refused; // held before the priest (spec 41 §35)
         }
+        // `FREEZE`: the character does not walk (spec 51 §11)
+        if self.fight.is_none() && self.selected.is_some_and(|id| world.presence.moderation.has(id, Mark::Frozen)) {
+            return refused;
+        }
         if self.turn_expired(world) {
             return self.pass_turn(world);
         }
@@ -217,7 +222,12 @@ impl Session {
         // a sliding door that stands open lets the walk through (spec 50 §7)
         let opened = world.gathering.doors.walkable(map, world.clock_ms, grid);
         // a group that reaches a cell on the way stops the walk there (spec 41 §27)
-        let stops = aggression_cells(world, map, grid);
+        // `NOAGRO`: no group stops the walk of a character that cannot be aggressed
+        let stops = if world.presence.moderation.has(id, Mark::NoAggro) {
+            HashSet::new()
+        } else {
+            aggression_cells(world, map, grid)
+        };
         let (walked, end) = match check(opened.as_ref().unwrap_or(grid), from, path, &stops) {
             PathCheck::Accepted { path: walked, .. } => {
                 let end = walked.destination().map_or(from, |c| i32::from(c.0));
@@ -235,6 +245,12 @@ impl Session {
         let movement = ServerMessage::Movement { action, actor: id.0, path: notice };
         if let Some(conn) = self.link {
             world.presence.send_to_others(conn, movement.clone());
+        }
+        // `WALKFAST`: the walk ends at once, without the animation of the walker (`GA;0`)
+        if world.presence.moderation.has(id, Mark::WalkFast) {
+            let mut reply = self.finish(action, world);
+            reply.messages.insert(0, ServerMessage::ActionRefused);
+            return reply;
         }
         Reply { messages: vec![movement], close: false }
     }
@@ -291,6 +307,7 @@ impl Session {
         self.grid = world.maps.grid(exit.map);
         world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(id, (exit.map, exit.cell));
         crate::persist::save(world);
+        self.call_followers(id, exit.map, exit.cell, world);
         let map = exit.map;
         let mut messages = vec![ServerMessage::MapData {
             map: MapId(map),

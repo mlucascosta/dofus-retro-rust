@@ -247,10 +247,23 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
 fn connection(stream: TcpStream, shared: &Shared) {
     let conn: ConnId = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
     let (outbox, inbox) = channel();
-    shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).open(conn, outbox);
+    let ip = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+    {
+        let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if presence.moderation.is_ip_banned(&ip) {
+            return;
+        }
+        presence.open(conn, outbox);
+        presence.set_ip(conn, &ip);
+    }
     let mut session = Session::linked(shared.server, conn);
     lines(stream, shared, &mut session, &inbox);
-    with_world(shared, |world, _| session.disconnected(world));
+    with_world(shared, |world, tickets| {
+        session.disconnected(world);
+        if let Some(account) = session.account_name() {
+            tickets.leave(account);
+        }
+    });
     shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).close(conn);
 }
 
@@ -335,6 +348,13 @@ fn lines(mut stream: TcpStream, shared: &Shared, session: &mut Session, inbox: &
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(_) => return,
+        }
+        // the login asked to close this connection: the same account tried to enter again
+        if let Some(account) = session.account_name() {
+            if shared.tickets.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take_kick(account) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return;
+            }
         }
         if session.craft_waiting() {
             let reply = with_world(shared, |world, _| session.craft_tick(world));

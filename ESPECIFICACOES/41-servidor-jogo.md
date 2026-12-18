@@ -82,8 +82,8 @@ Criar (`AA<nome>|<classe>|<sexo>|<cor1>|<cor2>|<cor3>`, cores em decimal, `-1` s
 
 Apagar (`AD<id>|<resposta>`):
 
-- Só personagem da própria conta, de nível abaixo de 20. A resposta secreta não é lida: o banco não guarda
-  resposta, então o personagem de nível 20 ou mais fica (`ADE`). Id desconhecido, de outra conta, ou personagem
+- Só personagem da própria conta. De nível 20 em diante a resposta secreta tem de ser igual à que a conta guarda no
+  banco (formato 14, spec 49 §16; os espaços chegam como `%20`); conta sem resposta guardada recusa (`ADE`) o nível 20 ou mais. Id desconhecido, de outra conta, ou personagem
   escolhido nesta conexão: `ADE`.
 - Aceito: o personagem sai do banco e os ids depois dele descem um (spec 49, §3). A mesma transação renumera
   `character`, `jobs` e `zaaps`, e os lugares e zaaps guardados na memória descem junto. Responde a lista (`ALK`); não
@@ -769,7 +769,7 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 - **Preço e moeda por oferta (T270).** Uma entrada de `lojas.txt` pode ser `modelo@preço` ou `modelo@preço@moeda`
   (moeda positiva = modelo de item pago da bolsa, nunca o vestido; -1 kamas; -2 pontos da conta; preço vazio = o da tabela).
   O `EL` mostra o preço e a moeda de item da oferta; `EB` cobra do mesmo jeito. Item como moeda sem quantidade bastante na
-  bolsa: `EBE` e nada sai. Pontos: o servidor não guarda pontos de conta, a oferta mostra-se e a compra é recusada.
+  bolsa: `EBE` e nada sai. Pontos (T294): os pontos ficam na conta do banco (formato 14, spec 49 §16); `EB` cobra deles na hora e recusa (`EBE`, nada sai) quando faltam. O preço que muda por jogador é escrito em roteiro Lua na referência e fica de fora.
   Quantidade acima de 100000: sem resposta (como o jogo). Mascote (tipo 18) em quantidade maior que 1: aviso
   `texts::PET_ONE_ONLY` e nada muda. Testes em `session/shop.rs` e `shops.rs`.
 
@@ -2267,9 +2267,9 @@ lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `U
 
 **Nosso.** `gifts.rs` (presentes por conta, `Presence::gifts`), `names.rs`, `mimibiotes.rs` (texto de efeitos e objetos comidos, `Presence::eaten`), `session/account.rs` (os tratadores). Protocolo: `ClientMessage::{FriendServers, Gifts, GiftAttribute, Identity, KeyIndex, Revive, RandomName, MimibioteAssociate, MimibioteDissociate, SwitchCharacter}` e `ServerMessage::{FriendServers, Gifts, GiftsDone, RandomName, SwitchToken}`. Cliente: `retro_game::account` (`ChooseNickName`, `Register`, `Gifts`, só estado e pacotes; textos em `retro_game::texts`).
 
-**Desvios.** Os presentes e os objetos comidos ficam só na memória (sem tabela na gravação). A referência revive qualquer personagem da conta no modo heroico; aqui só o morto por energia. Mimibiote em objeto vestido não manda a troca de aparência ao mapa (fica para o desenho). O sorteio de nome não usa a lista de sílabas da referência.
+**Desvios.** (Os presentes e os objetos comidos são gravados desde a T281.) A referência revive qualquer personagem da conta no modo heroico; aqui só o morto por energia. Mimibiote em objeto vestido não manda a troca de aparência ao mapa: o servidor ainda não manda os acessórios vestidos dos personagens ao mapa (`GM`/`Oa`), nem ao vestir; a troca vem junto com isso. O sorteio de nome não usa a lista de sílabas da referência.
 
-**Falta.** Gravar presentes e objetos comidos; dar presentes por comando ou por missão; troca de aparência no mapa do objeto vestido; desenho dos moldes `Register`, `ChooseNickName` e `Gifts`; resposta secreta no apagar (nível 20).
+**Falta.** Gravar presentes e objetos comidos; dar presentes por comando ou por missão; troca de aparência no mapa do objeto vestido; desenho dos moldes `Register`, `ChooseNickName` e `Gifts`; (a resposta secreta no apagar passou a valer na T294).
 
 **Testes.** Unidade, um por pacote ou regra: `session/account.rs` (`Af`, `Ai`/`Ak`, `Ag` com e sem presentes, `AG` um por vez, `AG` recusado, presente perfeito, `AP`, `AR` e recusas, `HS`, mimibiote: associar, recusas, sem mimibiote, dissociar), `gifts.rs`, `names.rs`, `mimibiotes.rs`, `retro-protocol/tests/messages.rs` (ida e volta dos pacotes), `retro_game::account`.
 

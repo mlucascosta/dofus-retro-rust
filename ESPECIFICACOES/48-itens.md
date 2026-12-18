@@ -263,7 +263,6 @@ relógio do servidor misturado com o próximo número de objeto.
   da encarnação, `3c2#3c2#0#1` (nível 1), entra depois dos efeitos que ficam (arma e a resistência) e antes das
   características sorteadas. A referência também guarda um segundo contador (1000, sem texto): não tem texto, não entra.
 - **Quem chama:** `Inventories::create`, a função única de criação (§10), passa o modelo e o relógio.
-- **Segue de fora:** certificado de montaria (tipo 97, a referência sorteia as características do modelo; o texto
-  guardado do modelo fica até o certificado ter o estado da montaria, spec 52), pedra da alma e a tabela de ações de objeto.
+- **Segue de fora:** pedra da alma. O certificado de montaria ganho na luta ganhou a montaria própria na T294 (spec 52 §5.2); a tabela de ações de objeto roda em `OU` desde a T286 (spec 46 §33).
 - **Testes:** data do certificado (ano, mês de 0, dia, hora), só o tipo 24, e a ordem do texto da arma de encarnação.
 

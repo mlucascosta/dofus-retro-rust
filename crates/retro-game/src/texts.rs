@@ -2347,3 +2347,438 @@ pub fn challenge_seconds(s: u64) -> String {
 pub fn migration_row(name: &str) -> String {
     name.to_owned()
 }
+
+// Console, lote 3 (spec 51 §10)
+
+pub fn admin_all_fights_ended() -> &'static str {
+    "Todos os combates não iniciados foram encerrados."
+}
+
+pub fn admin_capture_not_on() -> &'static str {
+    "A captura de células não está ligada."
+}
+
+pub fn admin_capture_off() -> &'static str {
+    "Captura de células desligada. Células:"
+}
+
+pub fn admin_capture_on() -> &'static str {
+    "Captura de células ligada: ande pelas células."
+}
+
+pub fn admin_demorph_all() -> &'static str {
+    "Todos os personagens voltaram à própria figura."
+}
+
+pub fn admin_emote_added(emote: u32, name: &str) -> String {
+    format!("Emoticon {emote} dado a {name}.")
+}
+
+pub fn admin_extra_done() -> &'static str {
+    "Fim da busca de monstros extras."
+}
+
+pub fn admin_extra_found(map: u32, monster: u32) -> String {
+    format!("Mapa {map}: monstro extra {monster}.")
+}
+
+pub fn admin_fight_ended() -> &'static str {
+    "O combate foi encerrado."
+}
+
+pub fn admin_fight_of_ended(name: &str) -> String {
+    format!("O combate de {name} foi encerrado.")
+}
+
+pub fn admin_fight_type_needed() -> &'static str {
+    "Informe o tipo de fim: 0 sem vencedor, 1 time vermelho, 2 time azul."
+}
+
+pub fn admin_fightpos_added(team: usize, cell: i32) -> String {
+    format!("Célula {cell} adicionada ao time {team}.")
+}
+
+pub fn admin_fightpos_cleared() -> &'static str {
+    "Todas as células de posicionamento do mapa foram apagadas."
+}
+
+pub fn admin_fightpos_heading() -> &'static str {
+    "Células de posicionamento do mapa:"
+}
+
+pub fn admin_fightpos_none() -> &'static str {
+    "O mapa não tem células de posicionamento."
+}
+
+pub fn admin_fightpos_removed(team: usize, cell: i32) -> String {
+    format!("Célula {cell} removida do time {team}.")
+}
+
+pub fn admin_fightpos_team(team: usize, cells: &str) -> String {
+    format!("Time {team}: {cells}")
+}
+
+pub fn admin_flood_refused() -> &'static str {
+    "Este servidor não abre páginas no computador do jogador."
+}
+
+pub fn admin_full_morphed() -> &'static str {
+    "Você assumiu a nova figura."
+}
+
+pub fn admin_ground_all_erased() -> &'static str {
+    "Os objetos do chão de todos os mapas foram apagados."
+}
+
+pub fn admin_ground_erased() -> &'static str {
+    "Os objetos do chão do mapa foram apagados."
+}
+
+pub fn admin_group_moved() -> &'static str {
+    "Um grupo de monstros foi movido."
+}
+
+pub fn admin_invisible() -> &'static str {
+    "Você está invisível."
+}
+
+pub fn admin_ip_account_banned(account: &str) -> String {
+    format!("A conta {account} foi banida.")
+}
+
+pub fn admin_ip_args_invalid() -> &'static str {
+    "Argumentos inválidos: informe o nome e os minutos."
+}
+
+pub fn admin_ip_banned(ip: &str) -> String {
+    format!("O endereço {ip} foi banido.")
+}
+
+pub fn admin_ip_invalid() -> &'static str {
+    "O endereço do personagem é desconhecido."
+}
+
+pub fn admin_ip_muted(ip: &str, minutes: i64) -> String {
+    format!("Os jogadores do endereço {ip} foram silenciados por {minutes} minutos.")
+}
+
+pub fn admin_ip_needed() -> &'static str {
+    "Informe o endereço."
+}
+
+pub fn admin_ip_none() -> &'static str {
+    "O endereço do personagem é desconhecido."
+}
+
+pub fn admin_ip_player_missing() -> &'static str {
+    "O jogador não foi encontrado ou o tempo é inválido."
+}
+
+pub fn admin_ip_unbanned() -> &'static str {
+    "O banimento do endereço foi retirado."
+}
+
+pub fn admin_ip_unmuted(ip: &str) -> String {
+    format!("Os jogadores do endereço {ip} podem falar de novo.")
+}
+
+pub fn admin_kicked_from_fight(name: &str) -> String {
+    format!("{name} foi retirado do combate.")
+}
+
+pub fn admin_map_fights_cleaned() -> &'static str {
+    "Os combates do mapa foram limpos."
+}
+
+pub fn admin_morph_invalid() -> &'static str {
+    "A figura é inválida."
+}
+
+pub fn admin_morph_original(name: &str) -> String {
+    format!("{name} voltou à própria figura.")
+}
+
+pub fn admin_morphed(name: &str) -> String {
+    format!("{name} mudou de figura.")
+}
+
+pub fn admin_mount_heading() -> &'static str {
+    "Objetos da montaria:"
+}
+
+pub fn admin_not_in_fight() -> &'static str {
+    "O personagem não está em combate."
+}
+
+pub fn admin_not_in_fight_stuck() -> &'static str {
+    "O personagem não está em combate."
+}
+
+pub fn admin_npc_added() -> &'static str {
+    "O NPC foi colocado no mapa."
+}
+
+pub fn admin_npc_guid_invalid() -> &'static str {
+    "O número do NPC é inválido."
+}
+
+pub fn admin_npc_invalid() -> &'static str {
+    "O modelo de NPC é inválido."
+}
+
+pub fn admin_npc_item_added() -> &'static str {
+    "O objeto foi posto à venda."
+}
+
+pub fn admin_npc_item_removed() -> &'static str {
+    "O objeto saiu da venda."
+}
+
+pub fn admin_npc_removed() -> &'static str {
+    "O NPC foi removido."
+}
+
+pub fn admin_param_invalid() -> &'static str {
+    "Os parâmetros são inválidos."
+}
+
+pub fn admin_park_cells(count: usize) -> String {
+    format!("{count} células guardadas no cercado.")
+}
+
+pub fn admin_park_missing() -> &'static str {
+    "O mapa não tem cercado."
+}
+
+pub fn admin_park_mount_cell(cell: i32) -> String {
+    format!("A célula {cell} é a das montarias.")
+}
+
+pub fn admin_pet_missing() -> &'static str {
+    "O animal não foi encontrado."
+}
+
+pub fn admin_pet_revived() -> &'static str {
+    "O animal foi ressuscitado."
+}
+
+pub fn admin_place_not_saved() -> &'static str {
+    "Nenhum lugar foi guardado."
+}
+
+pub fn admin_place_saved(map: u32, cell: i32) -> String {
+    format!("Lugar guardado: mapa {map}, célula {cell}.")
+}
+
+pub fn admin_return_tp() -> &'static str {
+    "Os jogadores voltaram ao lugar de origem."
+}
+
+pub fn admin_schema_added(number: u32) -> String {
+    format!("Esquema {number} criado.")
+}
+
+pub fn admin_schema_applied(number: u32) -> String {
+    format!("O esquema {number} foi aplicado ao mapa.")
+}
+
+pub fn admin_schema_cleaned(count: usize) -> String {
+    format!("{count} mapas perderam suas células.")
+}
+
+pub fn admin_schema_fits(fits: bool) -> &'static str {
+    if fits {
+        "O esquema cabe no mapa."
+    } else {
+        "O esquema não cabe no mapa."
+    }
+}
+
+pub fn admin_schema_have(number: Option<u32>) -> String {
+    match number {
+        Some(n) => format!("O mapa usa o esquema {n}."),
+        None => "O mapa não tem esquema.".to_owned(),
+    }
+}
+
+pub fn admin_schema_missing() -> &'static str {
+    "O esquema não existe."
+}
+
+pub fn admin_schema_random(count: usize) -> String {
+    format!("{count} mapas receberam um esquema.")
+}
+
+pub fn admin_schema_removed(number: u32) -> String {
+    format!("O esquema {number} foi removido.")
+}
+
+pub fn admin_schema_replaced(from: u32, to: u32, count: usize) -> String {
+    format!("O esquema {from} virou {to} em {count} mapas.")
+}
+
+pub fn admin_schema_row(number: u32, blue: &str, red: &str) -> String {
+    format!("Esquema {number}: time 0 [{blue}] time 1 [{red}]")
+}
+
+pub fn admin_schemas_none() -> &'static str {
+    "Não há esquemas."
+}
+
+pub fn admin_size_invalid() -> &'static str {
+    "O tamanho é inválido."
+}
+
+pub fn admin_size_set(name: &str) -> String {
+    format!("O tamanho de {name} foi mudado.")
+}
+
+pub fn admin_spawned() -> &'static str {
+    "O grupo de monstros foi criado."
+}
+
+pub fn admin_spawns_refreshed() -> &'static str {
+    "Os grupos do mapa foram renovados."
+}
+
+pub fn admin_spell_learned(spell: u32, name: &str) -> String {
+    format!("{name} aprendeu o feitiço {spell}.")
+}
+
+pub fn admin_subarea_group_set(subarea: u32, placed: usize) -> String {
+    format!("Grupo posto na sub-área {subarea}: {placed} mapas.")
+}
+
+pub fn admin_subarea_limits_set(subarea: u32, limits: [i32; 4]) -> String {
+    format!("Sub-área {subarea}: limites {limits:?}.")
+}
+
+pub fn admin_subarea_unknown() -> &'static str {
+    "A sub-área do mapa é desconhecida."
+}
+
+pub fn admin_title_set(name: &str) -> String {
+    format!("O título de {name} foi mudado.")
+}
+
+pub fn admin_trigger_added() -> &'static str {
+    "O gatilho foi criado."
+}
+
+pub fn admin_trigger_dest_invalid() -> &'static str {
+    "O destino do gatilho é inválido: use mapa,célula."
+}
+
+pub fn admin_trigger_missing() -> &'static str {
+    "A célula não tem gatilho."
+}
+
+pub fn admin_trigger_removed() -> &'static str {
+    "O gatilho foi removido."
+}
+
+pub fn admin_unfull_morphed(name: &str) -> String {
+    format!("{name} voltou à própria figura.")
+}
+
+pub fn admin_visible() -> &'static str {
+    "Você está visível."
+}
+
+pub fn admin_value_invalid() -> &'static str {
+    "O valor é inválido."
+}
+
+// Console e comandos de jogador, lote 4 (spec 51 §11)
+
+pub fn admin_area(subarea: i64, area: i64, super_area: i64) -> String {
+    format!("Sub-área: {subarea}\nÁrea: {area}\nSuper-área: {super_area}")
+}
+
+pub fn admin_item_types(types: &str, count: usize, models: &str) -> String {
+    format!("Tipos {types}: {count} modelo(s) de equipamento entre os níveis 2 e 50: {models}")
+}
+
+pub fn admin_monster_levels(line: &str) -> String {
+    line.to_owned()
+}
+
+pub fn player_master_disabled() -> &'static str {
+    "O modo mestre foi desativado."
+}
+
+pub fn player_master_not_following(master: &str) -> String {
+    format!("Você não segue mais {master}.")
+}
+
+pub fn player_master_following(master: &str) -> String {
+    format!("Você segue {master}.")
+}
+
+pub fn player_master_you() -> &'static str {
+    "Você é o mestre do grupo."
+}
+
+pub fn player_master_unavailable() -> &'static str {
+    "O personagem não está disponível."
+}
+
+pub fn player_master_not_in_group(name: &str) -> String {
+    format!("{name} não está no seu grupo.")
+}
+
+pub fn player_pass_toggled(on: bool) -> &'static str {
+    if on {
+        "Você passa os turnos dos combates."
+    } else {
+        "Você joga os seus turnos."
+    }
+}
+
+pub fn player_interval_error() -> &'static str {
+    "Intervalo inválido: use um número de 1 a 29 que nenhum outro membro use."
+}
+
+pub fn player_interval_set(seconds: u8) -> String {
+    format!("O seu intervalo é de {seconds} segundo(s).")
+}
+
+pub fn player_event_full(name: &str) -> String {
+    format!("O evento {name} está lotado.")
+}
+
+pub fn player_event_left(name: &str) -> String {
+    format!("Você desistiu do evento {name}.")
+}
+
+pub fn player_event_same_network() -> &'static str {
+    "Alguém da sua rede já está inscrito no evento."
+}
+
+pub fn player_event_joined(name: &str) -> String {
+    format!("Você se inscreveu no evento {name}.")
+}
+
+pub fn player_event_missing(missing: usize) -> String {
+    format!("Faltam {missing} jogador(es) para o evento começar.")
+}
+
+pub fn player_event_started(name: &str) -> String {
+    format!("O evento {name} já começou.")
+}
+
+pub fn player_auction_waiting(count: usize) -> String {
+    format!("Há {count} leilão(ões) na fila.")
+}
+
+pub fn player_auction_price() -> &'static str {
+    "O preço deve ficar entre 10 e 1.000.000 de kamas."
+}
+
+pub fn player_auction_too_many() -> &'static str {
+    "Você já tem 3 objetos na fila de leilões."
+}
+
+pub fn player_auction_confirm(price: u32) -> String {
+    format!("Preço fixado em {price} kamas: confirme a troca para pôr o objeto na fila.")
+}

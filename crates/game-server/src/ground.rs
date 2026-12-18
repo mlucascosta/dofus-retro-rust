@@ -31,6 +31,20 @@ impl GroundItems {
         self.0.remove(&(map, cell))
     }
 
+    /// Takes every object off the ground of `map`; the cells they were on.
+    pub fn clear_map(&mut self, map: u32) -> Vec<i32> {
+        let cells: Vec<i32> = self.on(map).into_iter().map(|(c, _)| c).collect();
+        self.0.retain(|(m, _), _| *m != map);
+        cells
+    }
+
+    /// Takes every object off the ground of every map; the maps and cells they were on.
+    pub fn clear_all(&mut self) -> Vec<(u32, i32)> {
+        let all: Vec<(u32, i32)> = self.0.keys().copied().collect();
+        self.0.clear();
+        all
+    }
+
     pub fn has(&self, map: u32, cell: i32) -> bool {
         self.0.contains_key(&(map, cell))
     }

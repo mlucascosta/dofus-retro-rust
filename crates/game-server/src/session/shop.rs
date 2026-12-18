@@ -43,6 +43,22 @@ fn pay_with_item(world: &mut World, owner: &str, currency: u32, count: u64) -> O
     Some(messages)
 }
 
+/// How the NPC model sells `item`: the table's offer, or the plain one (the price of the item table, in kamas) for an
+/// item a command put on sale; none for an item taken off sale.
+fn shop_offer(world: &World, npc: u32, item: u32) -> Option<crate::shops::Offer> {
+    let edits = &world.presence.edits;
+    if edits.shop_items(npc, world.shops.items(npc)).contains(&item) {
+        return world.shops.offer(npc, item).or_else(|| {
+            edits.shop_has_added(npc, item).then_some(crate::shops::Offer {
+                model: item,
+                price: None,
+                currency: crate::shops::Currency::Kamas,
+            })
+        });
+    }
+    None
+}
+
 impl Session {
     /// `ER0|<actor>`: opens the shop of the NPC with this actor number. The NPC must be on the map of the character, its
     /// model must sell an item the item table prices, and no dialog or fight may be on; otherwise refused (`ERE`).
@@ -62,8 +78,7 @@ impl Session {
             return refused;
         }
         let model = world
-            .npcs
-            .on(map)
+            .npcs_on(map)
             .iter()
             .find(|npc| npc.id() == Some(actor))
             .and_then(|npc| npc.name().parse::<u32>().ok());
@@ -71,12 +86,13 @@ impl Session {
             return refused;
         };
         let offers: Vec<ShopOffer> = world
-            .shops
-            .items(model)
+            .presence
+            .edits
+            .shop_items(model, world.shops.items(model))
             .iter()
             .filter_map(|&item| {
                 let table = world.items.get(item)?.price;
-                let offer = world.shops.offer(model, item)?;
+                let offer = shop_offer(world, model, item)?;
                 Some(ShopOffer {
                     model: item,
                     effects: String::new(),
@@ -123,7 +139,7 @@ impl Session {
             };
         }
         let table = world.items.get(model).map(|m| m.price);
-        let offer = world.shops.offer(npc, model);
+        let offer = shop_offer(world, npc, model);
         let unit = table.zip(offer).map(|(t, o)| u64::from(o.price.unwrap_or(t)));
         let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
         let (Some(total), Some(offer), true) = (total, offer, quantity > 0) else {
@@ -132,7 +148,7 @@ impl Session {
         let Some(c) = world.characters.get(id) else {
             return refused;
         };
-        let owner = c.name.clone();
+        let (owner, account) = (c.name.clone(), c.account.clone());
         let mut messages = Vec::new();
         match offer.currency {
             Currency::Kamas => {
@@ -140,8 +156,12 @@ impl Session {
                     return refused;
                 }
             }
-            // the server keeps no points of the account: such an offer cannot be paid
-            Currency::Points => return refused,
+            // the points of the account are in the store: the price is taken from them at once
+            Currency::Points => {
+                if !world.characters.spend_points(&account, total) {
+                    return refused;
+                }
+            }
             Currency::Item(currency) => match pay_with_item(world, &owner, currency, total) {
                 Some(taken) => messages = taken,
                 None => return refused,
@@ -248,6 +268,31 @@ mod tests {
             "no shop"
         );
         assert_eq!(realm.handle(&mut s, "EV"), Reply::default(), "nothing open, nothing written");
+    }
+
+    #[test]
+    fn an_offer_in_account_points_takes_them_from_the_store_and_is_refused_when_they_fall_short() {
+        let (mut realm, mut s) = shop_realm(0);
+        realm.shops = Shops::parse("7001:9101@30@-2\n").unwrap();
+        let (characters, store) = crate::persist::testing::stored("conta:Bow:2:0:5:-1:-1:-1\n");
+        realm.characters = characters;
+        let hash = store::password::hash("password").unwrap();
+        let account = store::Account {
+            name: "conta".into(),
+            password_hash: hash,
+            nickname: "Nick".into(),
+            question: String::new(),
+            answer: String::new(),
+            points: 50,
+        };
+        store.put_accounts(&[account]).unwrap();
+        realm.handle(&mut s, "ER0|-1");
+        let bought = realm.handle(&mut s, "EB9101|1").messages;
+        assert_eq!(bought.last(), Some(&ServerMessage::BuyAccepted), "{bought:?}");
+        assert_eq!(store.account_secrets("conta").unwrap().map(|(_, points)| points), Some(20), "30 of the 50 points");
+        assert_eq!(realm.handle(&mut s, "EB9101|1").messages, vec![ServerMessage::BuyRefused], "20 are not enough");
+        assert_eq!(store.account_secrets("conta").unwrap().map(|(_, points)| points), Some(20), "nothing taken");
+        assert_eq!(realm.inventories.of("Bow").len(), 1, "one bought");
     }
 
     #[test]

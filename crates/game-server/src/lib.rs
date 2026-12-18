@@ -7,6 +7,7 @@
 //! The protocol and the limits are written in `ESPECIFICACOES/41-servidor-jogo.md`.
 
 pub mod alignment;
+pub mod auctions;
 pub mod bandits;
 pub mod bank;
 pub mod boost;
@@ -26,8 +27,10 @@ pub mod dialogs;
 pub mod documents;
 pub mod doors;
 pub mod dungeons;
+pub mod edits;
 pub mod energy;
 pub mod escort;
+pub mod events;
 pub mod experience;
 pub mod fight;
 pub mod fights;

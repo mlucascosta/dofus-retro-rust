@@ -394,6 +394,8 @@ pub enum ServerMessage {
     PartyMemberLeft(i64),
     /// `PV[<who>]`: the character is out of the group (with a number: taken out by that member).
     PartyLeft(String),
+    /// `PF+<member>` / `PF-`: the character follows that member now (its flag is on the compass), or follows none.
+    PartyFollowing(Option<i64>),
     /// `FL|<entry>|...` / `iL|<entry>|...`: the friends, or the enemies, of the account.
     FriendList {
         enemy: bool,
@@ -890,6 +892,12 @@ impl ServerMessage {
             let members: Option<Vec<PartyMember>> =
                 r.split('|').filter(|m| !m.is_empty()).map(PartyMember::read).collect();
             Some(M::PartyMembers { joined: t.starts_with("PM+"), members: members? })
+        } else if let Some(r) = t.strip_prefix("PF") {
+            Some(M::PartyFollowing(match r.strip_prefix('+') {
+                Some(id) => Some(id.parse().ok()?),
+                None if r == "-" => None,
+                None => return None,
+            }))
         } else if let Some(r) = t.strip_prefix("PV") {
             Some(M::PartyLeft(r.to_owned()))
         } else if let Some(r) =
@@ -1813,6 +1821,8 @@ impl ServerMessage {
                 format!("PM{}{}", if *joined { '+' } else { '~' }, list.join("|"))
             }
             M::PartyLeft(who) => format!("PV{who}"),
+            M::PartyFollowing(Some(id)) => format!("PF+{id}"),
+            M::PartyFollowing(None) => "PF-".to_owned(),
             M::FriendList { enemy, entries } => {
                 let list: String = entries.iter().map(|e| format!("|{}", e.write())).collect();
                 format!("{}L{list}", if *enemy { 'i' } else { 'F' })

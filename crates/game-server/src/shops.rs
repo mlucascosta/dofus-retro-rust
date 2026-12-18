@@ -21,7 +21,7 @@ pub struct Offer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Currency {
     Kamas,
-    /// The points of the account (the server keeps none: such an offer cannot be bought).
+    /// The points of the account, kept in the store (format 14).
     Points,
     /// An item model the bag gives up.
     Item(u32),

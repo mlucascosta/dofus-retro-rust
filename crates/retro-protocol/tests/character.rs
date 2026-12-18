@@ -220,6 +220,11 @@ fn party_messages() {
     assert_eq!(client_back("PR"), C::PartyRefuse);
     assert_eq!(client_back("PV"), C::PartyLeave(None));
     assert_eq!(client_back("PV900"), C::PartyLeave(Some(900)));
+    assert_eq!(client_back("PF+7"), C::PartyFollow { on: true, who: 7 });
+    assert_eq!(client_back("PG-7"), C::PartyFollowAll { on: false, who: 7 });
+    assert_eq!(client_back("PW"), C::PartyWhere);
+    assert_eq!(server_back("PF+7"), S::PartyFollowing(Some(7)));
+    assert_eq!(server_back("PF-"), S::PartyFollowing(None));
     assert_eq!(server_back("PIKQuadrado|Vizinho"), S::PartyInvited { from: "Quadrado".into(), to: "Vizinho".into() });
     assert_eq!(server_back("PIEn"), S::PartyInviteRefused("n".into()));
     assert_eq!(server_back("PR"), S::PartyInviteClosed);

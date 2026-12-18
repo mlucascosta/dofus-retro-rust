@@ -155,7 +155,7 @@ impl Session {
         let Some((map, _)) = self.place else { return Vec::new() };
         let players = world.presence.player_cells(map).len();
         let mut out = vec![line(0, &texts::admin_map_info_heading(map, players))];
-        for actor in world.npcs.on(map) {
+        for actor in world.npcs_on(map) {
             if let (Some(id), Some(cell)) = (actor.id(), actor.cell()) {
                 out.push(line(0, &texts::admin_map_info_npc(id, i32::from(cell.0))));
             }
@@ -243,7 +243,7 @@ impl Session {
     }
 
     /// Bans the account of `target` and sends its player away (a player in a fight only gets the notice).
-    fn ban_character(&mut self, target: CharacterId, days: u64, world: &mut World) -> Vec<ServerMessage> {
+    pub(super) fn ban_character(&mut self, target: CharacterId, days: u64, world: &mut World) -> Vec<ServerMessage> {
         let Some(c) = world.characters.get(target) else { return Vec::new() };
         let account = c.account.clone();
         world.presence.moderation.ban(&account, days, world.now);

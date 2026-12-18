@@ -328,6 +328,8 @@ montaria passa à versão 3 e ganha o mapa do estábulo (vazio = nenhum); a vers
 `3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. A montaria de um certificado é a de número igual ao
 efeito 995. Cor sem certificado na tabela: nada acontece.
 
+**Certificado ganho na luta (T294).** O item de certificado que cai de uma luta (`combat.rs`) traz uma montaria nova da cor do modelo, no máximo (nível 100, amor e resistência 10 000, energia e maturidade cheias; `Mount::to_max`), do jogador que ganhou, e os três efeitos acima; cada certificado é um objeto próprio (`stable::win_certificate`). Os outros caminhos de criação (loja, ação de diálogo, console) seguem como na referência: o certificado nasce só com o texto do modelo e a saída do estábulo o tira da bolsa (§5, saída do estábulo). A troca com NPC que cria a montaria na referência não existe aqui.
+
 ### 5.3 Abrir o estábulo
 
 Uma resposta de diálogo com a ação `S` (no jogo, a ação 70) abre o estábulo. O cercado é o do mapa 8743, ou o do mapa 8848

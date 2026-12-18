@@ -49,6 +49,10 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
             let live = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
             live.or_else(|| world.characters.get(id).and_then(|c| c.place)).is_some_and(|p| p.0 == map)
         }
+        State::OnCell(cell) => {
+            let live = world.places.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
+            live.or_else(|| world.characters.get(id).and_then(|c| c.place)).is_some_and(|p| p.1 == cell)
+        }
     }
 }
 
@@ -151,8 +155,7 @@ impl Session {
             return refused;
         }
         let model = world
-            .npcs
-            .on(map)
+            .npcs_on(map)
             .iter()
             .find(|npc| npc.id() == Some(actor))
             .and_then(|npc| npc.name().parse::<u32>().ok());
@@ -1119,6 +1122,56 @@ mod tests {
         assert_eq!(realm.characters.get(CharacterId(4)).unwrap().name, "Chris");
         assert_eq!(realm.place_of(2), Some((1002, 7)));
         assert_eq!(realm.place_of(1), None);
+    }
+
+    #[test]
+    fn the_ticket_puts_the_account_in_the_game_and_the_login_hears_of_each_creation_and_deletion() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        assert_eq!(realm.store.connected_on("conta"), None);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        assert_eq!(realm.store.connected_on("conta"), None, "a connection that only lists is not in the game");
+        assert_eq!(realm.store.characters_of("conta", SERVER), Some(1));
+        realm.handle(&mut s, &create_line("Edson", 1));
+        assert_eq!(realm.store.characters_of("conta", SERVER), Some(2));
+        realm.handle(&mut s, "AD1|");
+        assert_eq!(realm.store.characters_of("conta", SERVER), Some(1));
+        realm.handle(&mut s, "AS2");
+        assert_eq!(realm.store.connected_on("conta"), Some(SERVER), "the chosen character is");
+        assert_eq!(s.account_name(), Some("conta"));
+    }
+
+    #[test]
+    fn a_character_of_level_20_goes_only_with_the_answer_the_account_keeps() {
+        let text = "conta:Dani:3:0:20:-1:-1:-1\nconta:Bow:2:0:5:-1:-1:-1\n";
+        let mut realm = Realm::new(text);
+        let (characters, store) = crate::persist::testing::stored(text);
+        realm.characters = characters;
+        let hash = store::password::hash("password").unwrap();
+        let account = store::Account {
+            name: "conta".into(),
+            password_hash: hash,
+            nickname: "Nick".into(),
+            question: "pergunta".into(),
+            answer: String::new(),
+            points: 0,
+        };
+        store.put_accounts(&[account]).unwrap();
+        let mut s = Session::new(SERVER);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut s, &format!("AT{ticket}"));
+        // an account with no answer kept refuses level 20, even with an empty answer
+        assert_eq!(realm.handle(&mut s, "AD1|").messages, [ServerMessage::DeletionRefused]);
+        store.set_account_answer("conta", "minha resposta").unwrap();
+        assert_eq!(realm.handle(&mut s, "AD1|errada").messages, [ServerMessage::DeletionRefused]);
+        assert_eq!(
+            realm.handle(&mut s, "AD1|minha resposta").messages,
+            [ServerMessage::DeletionRefused],
+            "spaces go as %20"
+        );
+        assert_eq!(names(&realm.handle(&mut s, "AD1|minha%20resposta").messages), ["Bow"]);
+        assert!(realm.characters.get(CharacterId(1)).is_none());
     }
 
     #[test]

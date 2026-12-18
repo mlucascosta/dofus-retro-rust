@@ -23,6 +23,8 @@ mod combat;
 mod console;
 mod console_admin;
 mod console_lot2;
+mod console_lot3;
+mod console_lot4;
 mod dialog;
 mod document;
 mod dungeon;
@@ -84,6 +86,7 @@ use crate::jobs::{tool_matches, GatherTable};
 
 use crate::maps::{Exit, MapIndex};
 
+use crate::moderation::{Block, Mark};
 use crate::monsters::{group_id, Group, Monsters, GROUP_ID};
 
 use crate::npcs::Npcs;
@@ -322,6 +325,19 @@ pub(crate) fn gather_sheet(
 }
 
 impl World<'_> {
+    /// The NPCs on `map` as the table has them, with the ones the commands put there and without the ones they took off.
+    pub fn npcs_on(&self, map: u32) -> Vec<Actor> {
+        self.presence.edits.npcs_on(map, self.npcs.on(map))
+    }
+
+    /// The fight placement cells of `map`: the ones a command gave it, else the ones of the table.
+    pub fn fight_places(&self, map: u32) -> Option<[Vec<i32>; 2]> {
+        match self.presence.edits.places(map) {
+            Some(places) => places.clone(),
+            None => self.maps.fight_places(map).cloned(),
+        }
+    }
+
     /// The place a character without one starts at, and the save point it has before it sets one: where its class is
     /// born when `birth_by_breed` is on, else `start`.
     pub fn start_of(&self, id: CharacterId) -> (u32, i32) {
@@ -377,6 +393,27 @@ impl Session {
 
     /// Handles one line. Lines that do not parse or are not expected in this state get no answer.
     pub fn handle(&mut self, line: &str, world: &mut World, tickets: &mut TicketStore) -> Reply {
+        let reply = self.handle_line(line, world, tickets);
+        // the login lists how many characters the account has here: tell it again when they may have changed
+        if let Some(account) =
+            self.account.as_deref().filter(|_| ["AT", "AA", "AD"].iter().any(|p| line.starts_with(p)))
+        {
+            let count = world.characters.of_account(account).count();
+            tickets.set_characters(account, self.server, u32::try_from(count).unwrap_or(u32::MAX));
+        }
+        // the reference refuses a second login only while a character of the account is in the game: from the choice on
+        if let (Some(account), Some(_), true) = (self.account.as_deref(), self.selected, line.starts_with("AS")) {
+            tickets.enter(account, self.server);
+        }
+        reply
+    }
+
+    /// The account of the connection, once its ticket was taken.
+    pub fn account_name(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    fn handle_line(&mut self, line: &str, world: &mut World, tickets: &mut TicketStore) -> Reply {
         let Ok(message) = ClientMessage::read(line, ClientPhase::Normal) else {
             return self.unread(line);
         };
@@ -419,6 +456,14 @@ impl Session {
                 if world.presence.moderation.is_banned(&account, world.now) {
                     return Reply { messages: vec![], close: true };
                 }
+                // `SETMAX`: a character without a group does not come in when the server is full
+                let full = world.presence.moderation.max_players().is_some_and(|max| {
+                    world.presence.playing().len() >= max as usize
+                        && world.characters.get(id).is_some_and(|c| crate::commands::group(c.group).is_none())
+                });
+                if full {
+                    return Reply { messages: vec![ServerMessage::SelectionRefused], close: false };
+                }
                 let mine = world.characters.get(id).filter(|c| c.account == account).map(|c| (c.id, c.name.clone()));
                 let messages = match mine {
                     Some((chosen, name)) => {
@@ -460,7 +505,7 @@ impl Session {
             ClientMessage::CreateCharacter { name, breed, gender, colors } => {
                 self.create(&account, &name, breed, gender, colors, world)
             }
-            ClientMessage::DeleteCharacter { id, .. } => self.delete(&account, id, world),
+            ClientMessage::DeleteCharacter { id, answer } => self.delete(&account, id, &answer, world),
             ClientMessage::Speak { channel, text } => self.speak(channel, &text, world),
             ClientMessage::Whisper { name, text } => self.whisper(&name, &text, world),
             ClientMessage::Wings(kind) => self.wings(kind, world),
@@ -608,6 +653,9 @@ impl Session {
             ClientMessage::PartyAccept => self.party_accept(world),
             ClientMessage::PartyRefuse => self.party_refuse(world),
             ClientMessage::PartyLeave(target) => self.party_leave(target, world),
+            ClientMessage::PartyFollow { on, who } => self.party_follow(on, who, world),
+            ClientMessage::PartyFollowAll { on, who } => self.party_follow_all(on, who, world),
+            ClientMessage::PartyWhere => self.party_where(world),
             ClientMessage::UseSkill { cell, skill } => match self.use_cell_action(cell, skill, world) {
                 Some(reply) => reply,
                 None => match self.use_zaap(cell, skill, world) {

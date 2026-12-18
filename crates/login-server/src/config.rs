@@ -90,6 +90,8 @@ struct Live {
     nicknames: BTreeMap<String, String>,
     questions: BTreeMap<String, String>,
     authorized: Vec<String>,
+    /// The state a moderator set for a server (`SERVERSTATE`); a server not here is on.
+    states: BTreeMap<ServerId, u8>,
 }
 
 impl PartialEq for Accounts {
@@ -205,6 +207,20 @@ impl Accounts {
         if let Some(Err(error)) = self.store.as_ref().map(|s| s.set_account_question(name, question)) {
             eprintln!("login-server: the question was not written: {error}");
         }
+    }
+
+    /// The state of a server for the list and for the choice: 1 on, 0 off, 2 saving. A moderator sets it with `SERVERSTATE`.
+    pub fn server_state(&self, id: ServerId) -> u8 {
+        self.live().states.get(&id).copied().unwrap_or(1)
+    }
+
+    pub fn set_server_state(&self, id: ServerId, state: u8) {
+        self.live().states.insert(id, state);
+    }
+
+    /// Whether the address skips the password: a moderator authorized it.
+    pub fn is_authorized(&self, address: &str) -> bool {
+        self.live().authorized.iter().any(|a| a == address)
     }
 
     /// The addresses the moderators authorized (`BA` commands).

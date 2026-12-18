@@ -425,3 +425,28 @@ Quais controles são quais foi lido pelos nomes do pacote e fica **a conferir pe
 `result_ui` (campo `Ui::results`) desenha, pelos moldes do pacote e pelo estado do cliente, a tela de fim de luta (`UI_GameResult*`, vencedores e perdedores com nível, barra e ganho de XP, kamas, itens, guilda e montaria; na luta de alinhamento, honra e grau; desafios cumpridos e duração), a versão leve, a tela de derrota (`UI_GameOver`, um clique fecha), a barra de opções da luta (cinco botões da chefia na colocação e dois do cliente depois; cada rosto é o molde "cima" ou "baixo" do estado em `FightsState`; variantes `_TripleFramerate` com `set_triple_framerate`), a lista e os detalhes das lutas do mapa (`FightList`, `FightDetails`, `JoinFight`) e a janela de conquista (abas, asas, honra). Os dois jogos de botões da barra dividem o mesmo lugar: o clique é lido pela fase da luta.
 
 `rest_ui` (campo `Ui::rest`) desenha as 46 telas restantes: as partes da entrada (servidores, migração, espera, presentes), as ferramentas de item (skin, seletor, invocador, utilidade, mimibiote, alimentar, recompensa), as cartas de feitiço e de reforço, os buffs e os efeitos de um lutador, e as peças soltas do HUD. Os textos fixos moram em `texts::rest_label`; o resto vem do estado. Telas que seguem o jogo (informação do mapa, menu de desafios, buffs, moldura do diálogo) abrem e fecham por `sync`. Os controles foram lidos pelos nomes no pacote e ficam **a conferir pelo autor**. Testes de dados em `tests/result_ui.rs` e `tests/rest_ui.rs`; este último falha se algum molde das famílias não é chamado por um módulo.
+
+## 15. Teclas que abrem as telas (`retro_game::shortcut_keys`, T296, 18/12/2026)
+
+Cada tela desenhada desde a T275 abre por uma tecla, pelos mesmos modelos de estado que o clique usa (`Ui::toggle`,
+`toggle_menu`, `toggle_items`, `toggle_help`, `toggle_results`, `toggle_rest`, `toggle_travel`, `toggle_panel`), reunidos em
+`Ui::toggle_target` e `Ui::shortcut`. Sem janela: a tecla é um dado (`KeyPress`: código, Ctrl, Shift, Alt) e o teste confere
+tecla -> tela aberta.
+
+- **Tabela do pacote.** `KeyMap::from_lang` lê o arquivo de atalhos do pacote (`lang.shortcuts`, teclado 3): o código da
+  tecla (código de tecla do sistema original) e os modificadores que o nome da tecla traz (`Ctrl+G`). Sem o arquivo, vale a
+  tabela de reserva com os mesmos valores. As ações que abrem tela: `CHARAC` (c), `SPELLS` (s), `INVENTORY` (i), `QUESTS`
+  (q), `MAP` (m), `FRIENDS` (f), `GUILD` (g), `GUILD_TAX_COLLECTOR` (Ctrl+G, o coletor), `MOUNT` (d), `MOUNT_INVENTORY`
+  (Ctrl+D, o armazém da montaria) e `CONQUEST_AND_HUNT` (p, a conquista). A mesma tecla fecha a tela aberta; outra tecla
+  troca a janela.
+- **Telas sem atalho no pacote.** Perguntas, popups, cartas, mercado, viagem, ofícios e o resto dos moldes só abrem por
+  um evento do servidor na referência. Para poder ver cada uma sem o servidor, **F12** (Shift+F12 volta) percorre a lista
+  inteira, família por família (`Target::all`: janelas, menus, itens, ajuda, resultado, resto, viagem, painéis), fecha a
+  anterior e abre a próxima que o pacote tenha molde para (a que não tem é pulada).
+- **Esc** fecha a janela aberta e tira o foco do chat.
+- **Chat.** Com o chat em foco, a tecla sem Ctrl nem Alt é caractere digitado: o atalho não rouba a conversa. Fora do jogo
+  (entrada, servidores, personagens) nenhuma tecla é atalho.
+- **Janela.** `client/src/window.rs` lê a tecla do winit sem modificadores e os modificadores à parte e a entrega a
+  `App::key`; se não for atalho, segue como caractere (`Event::Text`).
+- **Testes.** `retro_game/tests/shortcut_keys.rs` (7: teclas, trocar e fechar, chat, fora do jogo, navegador com e sem
+  pacote) e `client/tests/shortcut_keys.rs` (4, por `App::key`); mais 5 de unidade no módulo.

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 13;
+pub const FORMAT: u32 = 14;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
@@ -32,8 +32,8 @@ const MOUNT_VERSION: u8 = 4;
 /// the experience given to the mount; version 4 adds the quest book (spec 41 §26); version 5 adds the raised spell levels (spec 41 §4l); version 6 adds the base points bought with capital; version 7 adds the points not spent yet.
 const CHARACTER_VERSION: u8 = 8;
 /// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12);
-/// version 3 ends with the secret question.
-const ACCOUNT_VERSION: u8 = 3;
+/// version 3 ends with the secret question; version 4 adds the answer to it and the points of the account.
+const ACCOUNT_VERSION: u8 = 4;
 /// Version 1 of an item record ended at the effect text. Version 2 adds the forge well (spec 48 §8, spec 49).
 const ITEM_VERSION: u8 = 2;
 
@@ -65,6 +65,10 @@ pub struct Account {
     pub nickname: String,
     /// The secret question the login sends; empty for none.
     pub question: String,
+    /// The answer to the question, asked to delete a character of level 20 or more; empty for none.
+    pub answer: String,
+    /// The points of the account, the currency of the shops that sell for points (format 14).
+    pub points: u64,
 }
 
 /// Where one character is in one quest (spec 41 §26). The catalog stays out of the store.
@@ -435,7 +439,7 @@ fn sync_texts(
 
 fn encode_account(a: &Account) -> Vec<u8> {
     let mut w = Writer::new(ACCOUNT_VERSION);
-    w.text(&a.password_hash).text(&a.nickname).text(&a.question);
+    w.text(&a.password_hash).text(&a.nickname).text(&a.question).text(&a.answer).u64(a.points);
     w.finish()
 }
 
@@ -443,7 +447,8 @@ fn decode_account(name: &str, bytes: &[u8]) -> Result<Account, String> {
     let (mut r, version) = Reader::new("account", bytes, ACCOUNT_VERSION)?;
     let (password_hash, nickname) = (r.text()?, r.text()?);
     let question = if version >= 3 { r.text()? } else { String::new() };
-    let account = Account { name: name.to_owned(), password_hash, nickname, question };
+    let (answer, points) = if version >= 4 { (r.text()?, r.u64()?) } else { (String::new(), 0) };
+    let account = Account { name: name.to_owned(), password_hash, nickname, question, answer, points };
     r.done("account")?;
     Ok(account)
 }
@@ -1197,6 +1202,27 @@ impl Store {
         self.change_account(name, |a| a.question = question.to_owned())
     }
 
+    /// Keeps the answer to the secret question of one account. False when the account does not exist.
+    pub fn set_account_answer(&self, name: &str, answer: &str) -> Result<bool, String> {
+        self.change_account(name, |a| a.answer = answer.to_owned())
+    }
+
+    /// Keeps the points of one account (format 14). False when the account does not exist.
+    pub fn set_account_points(&self, name: &str, points: u64) -> Result<bool, String> {
+        self.change_account(name, |a| a.points = points)
+    }
+
+    /// The answer and the points of one account, read alone; none for an account the store does not hold.
+    pub fn account_secrets(&self, name: &str) -> Result<Option<(String, u64)>, String> {
+        let tx = self.db.begin_read().map_err(|e| db_err("begin", e))?;
+        let table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
+        let Some(found) = table.get(name).map_err(|e| db_err("account", e))? else {
+            return Ok(None);
+        };
+        let account = decode_account(name, found.value())?;
+        Ok(Some((account.answer, account.points)))
+    }
+
     fn change_account(&self, name: &str, change: impl FnOnce(&mut Account)) -> Result<bool, String> {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let found = {
@@ -1503,6 +1529,8 @@ mod tests {
             password_hash: password::hash(clear).unwrap(),
             nickname: "Nick".into(),
             question: String::new(),
+            answer: String::new(),
+            points: 0,
         }
     }
 
@@ -1514,6 +1542,8 @@ mod tests {
             password_hash: "segredo".into(),
             nickname: "Nick".into(),
             question: String::new(),
+            answer: String::new(),
+            points: 0,
         };
         let error = store.put_accounts(std::slice::from_ref(&clear)).unwrap_err();
         assert!(error.contains("not a hash"), "{error}");

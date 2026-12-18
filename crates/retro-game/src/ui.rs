@@ -446,6 +446,8 @@ pub struct Ui {
     pub results: crate::result_ui::ResultUi,
     /// The login parts, the item tools, the spell and buff cards and the small parts of the HUD (C18).
     pub rest: crate::rest_ui::RestUi,
+    /// The keys that open the screens of the game (the reference shortcuts of the pack) and the place of the browser.
+    pub keys: crate::shortcut_keys::KeyMap,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -454,6 +456,10 @@ pub struct Ui {
 impl Ui {
     /// The UI; with the pack, every screen that has a template there is drawn from it.
     pub fn new(mut rec: Option<&mut Resources>) -> Self {
+        let keys = rec
+            .as_deref()
+            .map(|r| crate::shortcut_keys::KeyMap::from_lang(&r.lang.shortcuts, crate::menus::DEFAULT_KEYBOARD))
+            .unwrap_or_default();
         let mut layouts = Vec::new();
         for (t, template, roles) in [
             (Screen::Input, LOGIN_TEMPLATE, &[Role::Account, Role::Password, Role::Enter][..]),
@@ -501,6 +507,7 @@ impl Ui {
             }
         }
         Ui {
+            keys,
             pointer: None,
             dialog_boxes: Default::default(),
             menu_boxes: Default::default(),
@@ -782,6 +789,95 @@ impl Ui {
             // (taken at the top)
             (_, Event::Pointer { .. }) => vec![],
         }
+    }
+
+    /// Whether the screen is open, in whichever family it lives.
+    pub fn is_target_open(&self, target: crate::shortcut_keys::Target) -> bool {
+        use crate::shortcut_keys::Target as T;
+        match target {
+            T::Window(k) => {
+                self.window_is(k)
+                    || (k == crate::windows::Kind::WorldMap && self.travel.is_open(crate::travel_ui::Screen::Map))
+                    || (k == crate::windows::Kind::Emotes && self.menus.chat.smileys_open)
+            }
+            T::Menu(k) => self.menus.is_open(k),
+            T::Items(s) => self.items.is_open(s),
+            T::Help(s) => self.help.is_open(s),
+            T::Results(s) => self.results.is_open(s),
+            T::Rest(s) => self.rest.is_open(s),
+            T::Travel(s) => self.travel.is_open(s),
+            T::Panel(s) => self.panels.is_open(s),
+        }
+    }
+
+    /// Opens the screen, or closes it when it is open: the same call a click on its button makes.
+    pub fn toggle_target(&mut self, target: crate::shortcut_keys::Target, game: &mut GameState) -> Vec<Request> {
+        use crate::shortcut_keys::Target as T;
+        match target {
+            T::Window(k) => self.toggle(k, game),
+            T::Menu(k) => {
+                self.toggle_menu(k);
+                vec![]
+            }
+            T::Items(s) => {
+                self.toggle_items(s);
+                vec![]
+            }
+            T::Help(s) => {
+                self.toggle_help(s);
+                vec![]
+            }
+            T::Results(s) => self.toggle_results(s),
+            T::Rest(s) => self.toggle_rest(s),
+            T::Travel(s) => {
+                self.toggle_travel(s);
+                vec![]
+            }
+            T::Panel(s) => {
+                self.toggle_panel(s);
+                vec![]
+            }
+        }
+    }
+
+    /// A key pressed in the game. `None` when it is not a shortcut of the screens (the shell goes on with it as a typed
+    /// character): outside the game, or while the player types in the chat without a modifier. `Escape` closes the open
+    /// window and leaves the chat; the browser key opens the next screen of the list (Shift: the previous one) that the pack
+    /// has a mold for; any other key opens the screen the pack binds to it, or closes it when it is open.
+    pub fn shortcut(&mut self, key: crate::shortcut_keys::KeyPress, game: &mut GameState) -> Option<Vec<Request>> {
+        use crate::shortcut_keys as keys;
+        if self.screen != Screen::Game {
+            return None;
+        }
+        if key == keys::KeyPress::plain(keys::code::ESCAPE) {
+            self.window = None;
+            self.chat_focused = false;
+            return Some(vec![]);
+        }
+        if self.chat_focused && !key.ctrl && !key.alt && keys::browse_direction(key).is_none() {
+            return None;
+        }
+        if let Some(forward) = keys::browse_direction(key) {
+            return Some(self.browse(forward, game));
+        }
+        let target = self.keys.target(key)?;
+        Some(self.toggle_target(target, game))
+    }
+
+    /// Closes the screen the browser stands on and opens the next one the pack has a mold for (a lap of the list at
+    /// most); with no mold anywhere nothing opens.
+    fn browse(&mut self, forward: bool, game: &mut GameState) -> Vec<Request> {
+        if let Some(current) = self.keys.browsing().filter(|t| self.is_target_open(*t)) {
+            self.toggle_target(current, game);
+        }
+        for _ in 0..crate::shortcut_keys::Target::all().len() {
+            let target = self.keys.browse(forward);
+            let requests = self.toggle_target(target, game);
+            if self.is_target_open(target) {
+                return requests;
+            }
+        }
+        vec![]
     }
 
     /// Opens a screen of the menus (or closes it when it is open): main menu, options, shortcuts, door code.

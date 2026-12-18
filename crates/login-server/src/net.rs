@@ -55,6 +55,9 @@ fn connection(mut stream: TcpStream, shared: &Shared) {
     let mut rng = Random::from_entropy();
     let key = rng.text(KEY_LENGTH, ALPHABET);
     let mut session = Session::new(key);
+    if let Ok(peer) = stream.peer_addr() {
+        session = session.from_address(&peer.ip().to_string());
+    }
     if send(&mut stream, &session.greeting()).is_err() {
         return;
     }

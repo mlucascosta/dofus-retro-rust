@@ -75,7 +75,7 @@ como regra.
 
 - **Perícia 161 aparece duas vezes** no mineiro: Bauxita (nível 70) e Dolomita (nível 100). O último registro substitui o primeiro na tabela `SKILLS`, então a Bauxita não é alcançada pela
   perícia 161. Não corrigido: fica como erro conhecido até conferir no jogo oficial.
-- Pendente: os tempos de reaparecimento e as recompensas das listas de lenhador e mineiro ainda não estão confirmados.
+- Pendente: os tempos de reaparecimento e as recompensas das listas de lenhador e mineiro ainda não estão confirmados. Peixe raro e distância da vara não têm regra na referência (T294: a pesca de lá é só a tabela de peixes por perícia, 124 a 131, sem sorteio raro nem alcance): deixam de ser lacuna.
 - **Recusa**: pendente. Nenhuma recusa manda pacote (`GA;0` não aparece neste caminho), e o cliente fica sem resposta. Não sabemos
   se o cliente espera algo (`GKK`, `GA` de fim).
 - **`GKK` depois de `GA501`**: pendente o que o jogo faz no fim de ação de coleta.

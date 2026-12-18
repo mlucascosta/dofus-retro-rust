@@ -238,6 +238,18 @@ impl App {
         self.run(p);
     }
 
+    /// A key pressed in the game: true when it is a shortcut of a screen (it opens or closes it, through the same state
+    /// models the clicks use) and the shell must not type it; false when it goes on as a typed character.
+    pub fn key(&mut self, key: retro_game::shortcut_keys::KeyPress) -> bool {
+        match self.ui.shortcut(key, &mut self.game) {
+            Some(requests) => {
+                self.run(requests);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The current frame, in pixels (742 × 556).
     pub fn frame(&mut self) -> &Image {
         let scene = self.ui.scene(&self.game, self.resources.as_mut());

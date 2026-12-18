@@ -34,7 +34,7 @@ impl Session {
             || self.collecting.is_some()
             || self.ghost.is_some()
             || self.link.is_some_and(|conn| world.presence.trades.busy(conn));
-        if busy || !world.npcs.on(map).iter().any(|a| a.id() == Some(npc)) {
+        if busy || !world.npcs_on(map).iter().any(|a| a.id() == Some(npc)) {
             return Reply::default();
         }
         self.ghost = Some(GhostTrade { npc, offered: Vec::new(), ready: false });

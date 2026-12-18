@@ -25,6 +25,23 @@ pub(crate) fn certificate_effects(owner: &str, mount: &mounts::Mount) -> String 
     )
 }
 
+/// The model a certificate of the color has, and the color of a certificate model.
+pub(crate) fn certificate_color(model: u32) -> Option<u32> {
+    CERTIFICATES.iter().find(|(_, m)| *m == model).map(|(color, _)| *color)
+}
+
+/// A certificate won (a fight drop): a new mount of the color of the model at its best, owned by `owner`, and the
+/// certificate that carries it, in the bag as a new object of its own. None when the model is not a certificate.
+pub(crate) fn win_certificate(world: &mut World, owner: &str, model: u32) -> Option<u32> {
+    let color = certificate_color(model)?;
+    let id = world.inventories.mounts().next_id();
+    let mut mount = mounts::Mount::new(id, owner, color, u8::try_from(world.clock_ms % 2).unwrap_or(0), false);
+    mount.to_max();
+    let effects = certificate_effects(owner, &mount);
+    world.inventories.mounts_mut().insert(mount);
+    Some(world.inventories.add(owner, model, 1, &effects))
+}
+
 /// The number of the mount a certificate carries (its effect `3e3`), if the text has one.
 pub(crate) fn certificate_mount(effects: &str) -> Option<u32> {
     effects.split(',').find_map(|e| {
@@ -244,6 +261,25 @@ mod tests {
         let mut m = mount(id, size);
         m.stable = Some(8743);
         realm.inventories.mounts_mut().insert(m);
+    }
+
+    #[test]
+    fn a_certificate_won_in_a_fight_carries_a_new_mount_at_its_best() {
+        let (mut realm, _s) = stable_realm();
+        let before = realm.inventories.mounts().len();
+        let mut world = world_of(&mut realm);
+        let object = win_certificate(&mut world, "Bow", 7811).unwrap();
+        let item = world.inventories.of("Bow").into_iter().find(|i| i.id == object).unwrap();
+        let number = certificate_mount(&item.effects).expect("the effects name the mount");
+        let mount = world.inventories.mounts().get(number).unwrap();
+        assert_eq!((mount.color, mount.owner.as_str(), mount.level), (10, "Bow", mounts::MAX_LEVEL));
+        assert_eq!((mount.love, mount.endurance), (10_000, 10_000));
+        assert_eq!((mount.energy, mount.maturity), (mount.max_energy(), mount.max_maturity()));
+        assert!(world.inventories.mounts().in_certificate(number), "in no stable and not equipped: in the certificate");
+        assert_eq!(world.inventories.mounts().len(), before + 1);
+        assert_eq!(win_certificate(&mut world, "Bow", 9101), None, "an object that is not a certificate");
+        let second = win_certificate(&mut world, "Bow", 7811).unwrap();
+        assert_ne!(second, object, "each certificate has its own mount, so its own object");
     }
 
     #[test]

@@ -191,9 +191,17 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let table = match MonsterTable::load(args.monsters.as_deref())
-        .map(|t| t.with_catalog(&catalog, &game_server::collectors::subareas_of(&positions)))
-    {
+    let dungeon_boss = match game_server::dungeons::Dungeons::load(args.gather.as_deref()) {
+        Ok(dungeons) => dungeons.boss().cloned(),
+        Err(e) => {
+            eprintln!("game-server: --gather (dungeons): {e}");
+            std::process::exit(1);
+        }
+    };
+    let table = match MonsterTable::load(args.monsters.as_deref()).map(|t| {
+        t.with_catalog(&catalog, &game_server::collectors::subareas_of(&positions))
+            .with_dungeon_boss(dungeon_boss.as_ref())
+    }) {
         Ok(table) => table,
         Err(message) => {
             eprintln!("game-server: {message}");
@@ -313,6 +321,7 @@ fn main() {
         };
         presence.catalog = catalog;
         presence.arm_bandits(&shared.monsters);
+        presence.arm_boss(&shared.monsters);
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {
         Ok(table) => table,

@@ -120,6 +120,12 @@ impl Npcs {
         self.by_map.get(&map).map_or(&[], Vec::as_slice)
     }
 
+    /// An NPC of the table with the model `model` (the name of its actor), as a template for a new one.
+    pub fn template(&self, model: u32) -> Option<&Actor> {
+        let name = model.to_string();
+        self.by_map.values().flatten().find(|npc| npc.name() == name)
+    }
+
     /// Number of NPCs in the table.
     pub fn len(&self) -> usize {
         self.by_map.values().map(Vec::len).sum()

@@ -150,6 +150,9 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
     // 1. the first character of the first account is alone on the map
     let (mut alfa, list) = open_game(&login_address, game_port, "alfa");
     let bow = id_of(&list, "Bow");
+    // a second connection of the account, opened before a character is chosen: the login refuses an account only
+    // while one of its characters is in the game (the reference answers `AlEd` and closes the old connection then)
+    let (mut other, other_list) = open_game(&login_address, game_port, "alfa");
     select(&mut alfa, bow);
     let (entered_map, cell) = enter_map(&mut alfa, bow);
     assert_eq!((entered_map, cell), (map, Some(from)));
@@ -189,7 +192,7 @@ fn players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept() 
     alfa.wait_for("GM", TIMEOUT, |m| leaves(m, breeze.0)).unwrap();
 
     // 5. a character in the game cannot be deleted from another connection of its account
-    let (mut other, list) = open_game(&login_address, game_port, "alfa");
+    let list = other_list;
     other.send(&[C::DeleteCharacter { id: bow, answer: String::new() }]).unwrap();
     let refused = other.wait_for("ALK/ADE", TIMEOUT, |m| matches!(m, S::CharacterList { .. } | S::DeletionRefused));
     assert_eq!(refused.unwrap(), S::DeletionRefused, "Bow is in the game on the first connection");

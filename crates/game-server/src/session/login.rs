@@ -356,14 +356,19 @@ impl Session {
     }
 
     /// `AD<id>|<answer>`: removes the character and answers with the list; `ADE` when it cannot be removed. The answer
-    /// is not read: a character of level 20 or more is refused (no secret answer is kept yet). Refused once a
+    /// is read from level 20: the character goes only when it equals the answer the account keeps (spec 41 §3). Refused once a
     /// character is chosen, and while the character is in the game on another connection. Ids are permanent: no other
     /// character, job, zaap or object changes.
-    pub(super) fn delete(&mut self, account: &str, id: CharacterId, world: &mut World) -> Reply {
+    pub(super) fn delete(&mut self, account: &str, id: CharacterId, answer: &str, world: &mut World) -> Reply {
         let name = world.characters.get(id).map(|c| c.name.clone());
+        // the answer to the secret question, as the account keeps it (the client sends the spaces as `%20`)
+        let answered = world
+            .characters
+            .account_secrets(account)
+            .is_some_and(|(kept, _)| !kept.is_empty() && answer == kept.replace(' ', "%20"));
         if self.selected.is_some()
             || world.presence.is_playing(id)
-            || !world.characters.delete(account, id, world.places)
+            || !world.characters.delete_answered(account, id, world.places, answered)
         {
             return Reply { messages: vec![ServerMessage::DeletionRefused], close: false };
         }

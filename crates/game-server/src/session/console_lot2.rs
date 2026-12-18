@@ -294,9 +294,12 @@ impl Session {
             PlayerCommand::Vip => vec![notice(texts::player_vip())],
             PlayerCommand::Bank if !in_jail && self.fight.is_none() => self.dot_bank(world),
             PlayerCommand::Transfer if !in_jail && self.fight.is_none() => self.dot_transfer(text, world),
-            PlayerCommand::Master => self.dot_master(text, world),
-            PlayerCommand::Pass => vec![notice(texts::player_pass_no_master())],
-            PlayerCommand::Interval => vec![notice(texts::player_interval_no_master())],
+            PlayerCommand::Master
+            | PlayerCommand::Pass
+            | PlayerCommand::Interval
+            | PlayerCommand::Group
+            | PlayerCommand::Event
+            | PlayerCommand::Auction => self.dot_lot4(command, text, world),
             _ => Vec::new(),
         }
     }
@@ -391,20 +394,6 @@ impl Session {
             out.push(pods_of(c, world.items, world.inventories));
         }
         out
-    }
-
-    /// `.master`: the mule mode of the group. Only the refusals are here: the mode itself (the followers, `.pass` and
-    /// `.interval`) is pending, so the group never has a master.
-    fn dot_master(&mut self, text: &str, world: &mut World) -> Vec<ServerMessage> {
-        if text.split(' ').count() == 2 {
-            return Vec::new();
-        }
-        let (Some(me), Some(conn)) = (self.selected, self.link) else { return Vec::new() };
-        match world.presence.parties.group(conn) {
-            None => vec![notice(texts::player_master_no_group())],
-            Some(group) if group.leader != me => vec![notice(texts::player_master_not_leader())],
-            Some(_) => Vec::new(),
-        }
     }
 }
 

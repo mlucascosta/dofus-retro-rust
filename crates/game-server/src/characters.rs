@@ -427,10 +427,33 @@ impl Characters {
     /// is permanent and never handed out again). Its place in `places` is forgotten. Refused (false) when the character is not
     /// of the account, is level `SECRET_ANSWER_LEVEL` or more, or the store cannot be written.
     pub fn delete(&mut self, account: &str, id: CharacterId, places: &Places) -> bool {
+        self.delete_answered(account, id, places, false)
+    }
+
+    /// The answer the account keeps to its secret question, and its points, read from the store; none without a store.
+    pub fn account_secrets(&self, account: &str) -> Option<(String, u64)> {
+        self.1.get()?.account_secrets(account).ok().flatten()
+    }
+
+    /// Takes `points` from the points of the account, written to the store at once. False when the account has fewer,
+    /// when it has none in the store, or when the store cannot be written; then nothing is taken.
+    pub fn spend_points(&self, account: &str, points: u64) -> bool {
+        let Some(store) = self.1.get() else {
+            return false;
+        };
+        let Ok(Some((_, kept))) = store.account_secrets(account) else {
+            return false;
+        };
+        kept >= points && store.set_account_points(account, kept - points).unwrap_or(false)
+    }
+
+    /// Like `delete`, with whether the client gave the right answer to the secret question: a character of level
+    /// `SECRET_ANSWER_LEVEL` or more goes only then.
+    pub fn delete_answered(&mut self, account: &str, id: CharacterId, places: &Places, answered: bool) -> bool {
         let Some(level) = self.get(id).filter(|c| c.account == account).map(|c| c.level) else {
             return false;
         };
-        if level >= SECRET_ANSWER_LEVEL {
+        if level >= SECRET_ANSWER_LEVEL && !answered {
             return false;
         }
         if let Some(store) = self.1.get() {

@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const JAIL_MAP: u32 = 666;
 pub const JAIL_CELLS: [i32; 4] = [148, 156, 380, 388];
 
+/// The start of the name of a ban row that holds an address (`BANIP`) and not an account.
+const IP_ROW: &str = "ip:";
+
 /// A restart announced with this many minutes or fewer blocks the fights at once.
 pub const FIGHT_BLOCK_MINUTES: u64 = 15;
 
@@ -54,6 +57,8 @@ pub enum Restart {
 pub struct Moderation {
     /// Banned accounts and the second the ban ends (`None`: never).
     banned: BTreeMap<String, Option<u64>>,
+    /// The addresses banned (`BANIP`, `BANBYIP`): no connection from them is taken.
+    ip_bans: BTreeSet<String>,
     marks: BTreeSet<(i64, Mark)>,
     fights_blocked: bool,
     maps_blocked: bool,
@@ -87,14 +92,32 @@ impl Moderation {
         self.banned.get(account).is_some_and(|until| until.is_none_or(|u| u > now))
     }
 
-    /// The bans as rows (account, second the ban ends) for the store, in the order of the account names.
+    /// Bans the address `ip`; false when it was banned already.
+    pub fn ban_ip(&mut self, ip: &str) -> bool {
+        self.ip_bans.insert(ip.to_owned())
+    }
+
+    /// Lifts the ban of the address `ip`; false when it had none.
+    pub fn unban_ip(&mut self, ip: &str) -> bool {
+        self.ip_bans.remove(ip)
+    }
+
+    pub fn is_ip_banned(&self, ip: &str) -> bool {
+        self.ip_bans.contains(ip)
+    }
+
+    /// The bans as rows (account, second the ban ends) for the store, in the order of the account names; an address
+    /// ban is a row whose name is `ip:` and the address.
     pub fn ban_rows(&self) -> Vec<(String, Option<u64>)> {
-        self.banned.iter().map(|(a, u)| (a.clone(), *u)).collect()
+        let mut rows: Vec<(String, Option<u64>)> = self.banned.iter().map(|(a, u)| (a.clone(), *u)).collect();
+        rows.extend(self.ip_bans.iter().map(|ip| (format!("{IP_ROW}{ip}"), None)));
+        rows
     }
 
     /// Takes the bans back from the rows the store kept.
     pub fn with_ban_rows(mut self, rows: &[(String, Option<u64>)]) -> Self {
-        self.banned = rows.iter().cloned().collect();
+        self.banned = rows.iter().filter(|(a, _)| !a.starts_with(IP_ROW)).cloned().collect();
+        self.ip_bans = rows.iter().filter_map(|(a, _)| a.strip_prefix(IP_ROW)).map(str::to_owned).collect();
         self
     }
 

@@ -92,6 +92,9 @@ impl Session {
     /// `EMG<kamas>`: a positive amount goes from the character to the bank, a negative one the other way; the amount is
     /// cut at what the giving side has. Answered with the sheet (`As`) and `EsKG`.
     pub(super) fn bank_kamas(&mut self, kamas: i64, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let Some(who) = self.who(world) else {
             return Reply::default();
         };
@@ -114,6 +117,9 @@ impl Session {
 
     /// `EMO+<item>|<quantity>` puts an object of the bag in the bank, `EMO-` takes one out. See spec 21, section 4.2.
     pub(super) fn bank_item(&mut self, add: bool, item: u32, quantity: u32, world: &mut World) -> Reply {
+        if world.presence.moderation.blocked(Block::Trades) {
+            return Reply::default(); // `BLOCKTRADE`
+        }
         let Some(who) = self.who(world) else {
             return Reply::default();
         };
