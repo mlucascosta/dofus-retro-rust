@@ -1854,3 +1854,37 @@ pub fn park_not_empty() -> &'static str {
 pub fn park_sold(price: u64) -> String {
     format!("O seu cercado foi vendido por {price} kamas.")
 }
+
+// ------------------------------------------------------------ travel, guild houses and house sale windows
+
+/// One line of the zaap or zaapi list: where it goes and what it costs.
+pub fn waypoint_row(map: &str, cost: u32) -> String {
+    format!("{map} ({cost} kamas)")
+}
+
+/// The line of the zaap list that marks the save point.
+pub fn waypoint_save_point(map: &str) -> String {
+    format!("Ponto de salvamento: {map}")
+}
+
+/// The trip was refused by the server.
+pub const WAYPOINT_REFUSED: &str = "Não foi possível viajar para este destino.";
+
+/// One line of the houses of the guild: the owner and the coordinates when the server told them.
+pub fn guild_house_row(owner: &str, coordinates: &str) -> String {
+    if coordinates.is_empty() {
+        format!("Casa de {owner}")
+    } else {
+        format!("Casa de {owner} [{coordinates}]")
+    }
+}
+
+/// The house sale window asks for a price; zero takes the house off sale.
+pub const HOUSE_SALE_HINT: &str = "Preço de venda em kamas (0 retira a casa da venda).";
+
+// ------------------------------------------------------------ Temporis and the last windows
+
+pub const TEMPORIS_GENERAL: &str = "Geral";
+pub const TEMPORIS_DROP: &str = "Drops";
+pub const TEMPORIS_CHALLENGE: &str = "Desafios";
+pub const TEMPORIS_DOFUS: &str = "Dofus";

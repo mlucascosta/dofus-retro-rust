@@ -315,3 +315,23 @@ A luta de grupo do mapa 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972
 - **Saída real 2, por casa:** em 10318, as casas 198 e 320 levam a 7395:371 (Astrub); em 7395, a casa 260 leva a 7411:262 (mapa do zaap). Ao chegar a 10318 pela casa 320 o personagem já está numa casa de saída: é preciso sair dela e voltar.
 - **Provado pela rede:** `newborn_breed_8_walks_the_real_exits_from_incarnam_to_astrub_7411_over_sockets` (do mapa de nascimento a 7411 só pelas saídas reais, sem console) e `newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets` (a resposta 3373 leva a 7427).
 - **Luta em Astrub (T142):** `newborn_wins_a_real_astrub_group_with_xp_and_drop_over_sockets` sai de 7411 pela saída real 22, entra em 7410 e vence o grupo mais fraco da linha real (491 grau 2, 491 grau 5 e 236 grau 5) com o feitiço 141 no nível 5 (estado a que a caminhada da masmorra chega; um personagem de nível 1 perde para todo grupo de 7410). O fim da luta traz experiência e objeto e a mochila recebe `OAKO` ou `OQ`.
+
+## 24. Missões em lote no motor (T273, 17/12)
+
+O teste `the_real_pack_quests_play_to_the_end_at_the_engine_level` (crate `game-server`, só com `DOFUS_RETRO_DADOS`) monta o catálogo como o servidor (as missões escritas à mão, depois `missoes.txt`) e joga as 362 missões do começo ao fim chamando o motor direto (`begin`, `talk`, `deliver`, `defeat`, `arrive`, `answer`, `complete`, `advance`), sem soquete: os itens vêm dados, os grupos de monstros contam como derrotados e um objetivo de roteiro (`Complete` em `roteiros-npc.txt`) conta como cumprido pelo roteiro. Roda em menos de um segundo. Resultado: **320 de 362 cumpridas**.
+
+Mudanças do motor que levaram de 3 a 320 (a primeira medição, sem os tipos novos, deu 168):
+
+- **Tipo 12 (almas) e tipo 2 (mostrar item)**: o gerador `gerar_missoes.py` passou a escrever `souls:<npc>:<monstro>:<qtd>` e `show:<npc>:<modelo>:<qtd>` (antes saíam `later:12` e `later:2`, 655 objetivos). `BringSouls` e `Show` entram em `ObjectiveKind`; `deliver` cumpre os dois. `Show` aparece em `due_items` com `keep` (a bolsa só precisa ter o item, nada sai dela; a sessão confere). `BringSouls` não aparece em `due_items`: o jogo ainda não tem pedra da alma na bolsa (spec 48), então a sessão não cumpre esse tipo.
+- **Objetivo genérico (tipo 0) sem regra própria** (347 no pacote; a referência só os cumpre por roteiros que o pacote não traz): passa a abrir o diálogo com um NPC (`OnOpen`), escolhido assim: o NPC que o texto do objetivo cita (nomes e textos lidos em `idioma/npc_pt.json` e `idioma/quests_pt.json` na partida, por `GenericHints`; nada disso fica no repositório; vale o nome inteiro, o mais longo, ou uma palavra de nome que no máximo quatro NPCs dividem); senão o NPC do objetivo mais próximo da missão (a mesma etapa, as seguintes, as anteriores); senão o NPC que o texto da missão e dos objetivos mais cita; senão o NPC que dá a missão (campo da linha `Q`). Objetivo que um roteiro de NPC completa (`Complete`) não é tocado. Sem nenhum NPC, fica `Generic` e não cumpre.
+- Comportamento novo, ainda sem teste de sessão: as missões do pacote com objetivo genérico passam a cumprir o objetivo ao abrir o diálogo com o NPC escolhido.
+
+**As 42 missões que o motor ainda não cumpre, por causa**
+
+- Objetivo genérico sem NPC em nenhum texto nem na missão (12): 6, 63, 70, 78, 83, 86, 211, 222, 271, 401, 470, 492.
+- Descobrir lugar só por texto, sem coordenada nem mapa no pacote (21): 18, 42, 134, 137, 153, 158, 161, 177, 208, 246, 248, 259, 264, 265, 270, 276, 278, 286, 299, 310, 490. Resolver pede ligar o texto ao mapa (nome de mapa ou subárea no arquivo de idioma) ou uma regra por objetivo como em `discover_stand_in`.
+- Escolta (tipo 10, sem NPC nem mapa no pacote; só as coordenadas do texto) (4): 31, 99, 120, 274.
+- Duelo (tipo 11, sem dados) (2): 104, 105.
+- Falar sem NPC (tipo 1 com número 0) (2): 101, 129.
+- Matar por lista de monstros (tipo 6 com mais de um par) (1): 130.
+

@@ -39,10 +39,17 @@ pub enum ObjectiveKind {
     /// Not one of the kinds this turn meets. Talking, delivering, winning a fight and arriving on a map do not
     /// complete it.
     Later,
+    /// Type 0 with no rule of its own and no NPC to open the dialog with (see [`resolve_generic`]).
+    Generic,
     /// Type 1: talk to the NPC of this model (spec 19 §2).
     Talk(u32),
     /// Deliver `count` of `model` to the NPC of this model.
     Bring { npc: u32, model: u32, count: u32 },
+    /// Type 2: show `count` of `model` to the NPC of this model. The bag keeps the items.
+    Show { npc: u32, model: u32, count: u32 },
+    /// Type 12: bring the souls of `count` monsters of `monster` to the NPC of this model. The game has no soul stone
+    /// check yet, so only a caller that already checked the bag meets it ([`QuestBooks::deliver`]).
+    BringSouls { npc: u32, monster: u32, count: u32 },
     /// Defeat `count` monsters of `model` while the character is the only one in the fight.
     Defeat { model: u32, count: u32 },
     /// Arrive on this map by a map change. Creating the game there does not meet it.
@@ -68,6 +75,8 @@ pub struct DueItem {
     pub objective: u32,
     pub model: u32,
     pub count: u32,
+    /// The items are only shown: the bag keeps them.
+    pub keep: bool,
 }
 
 /// One objective of a step. `QS` sends the id. `kind` says how it is met.
@@ -368,10 +377,13 @@ impl QuestBooks {
                 if prog.done.contains(&objective.id) {
                     continue;
                 }
-                if let ObjectiveKind::Bring { npc: wanted, model, count } = objective.kind {
-                    if wanted == npc && count > 0 {
-                        due.push(DueItem { quest: *quest_id, objective: objective.id, model, count });
-                    }
+                let (wanted, model, count, keep) = match objective.kind {
+                    ObjectiveKind::Bring { npc, model, count } => (npc, model, count, false),
+                    ObjectiveKind::Show { npc, model, count } => (npc, model, count, true),
+                    _ => continue,
+                };
+                if wanted == npc && count > 0 {
+                    due.push(DueItem { quest: *quest_id, objective: objective.id, model, count, keep });
                 }
             }
         }
@@ -391,7 +403,10 @@ impl QuestBooks {
         let step = self.table.step(quest, prog.step)?;
         let asks = step.objectives.iter().any(|o| {
             o.id == objective
-                && matches!(o.kind, ObjectiveKind::Bring { npc: wanted, count, .. } if wanted == npc && count > 0)
+                && matches!(o.kind,
+                    ObjectiveKind::Bring { npc: wanted, count, .. }
+                    | ObjectiveKind::Show { npc: wanted, count, .. }
+                    | ObjectiveKind::BringSouls { npc: wanted, count, .. } if wanted == npc && count > 0)
         });
         if !asks || !prog.done.insert(objective) {
             return None;
@@ -1456,7 +1471,13 @@ fn area_stand_in(objective: u32) -> Option<ObjectiveKind> {
 /// (`later`, `discover` with no field) becomes [`ObjectiveKind::Later`]. A line that does not read is refused with
 /// its number.
 pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
+    parse_table_with(text, &GenericHints::default())
+}
+
+/// [`parse_table`] with the language hints that tie a generic objective to the NPC its text names.
+pub fn parse_table_with(text: &str, hints: &GenericHints) -> Result<Vec<Quest>, String> {
     let mut quests: Vec<Quest> = Vec::new();
+    let mut givers: BTreeMap<u32, u32> = BTreeMap::new();
     for (number, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -1470,11 +1491,15 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
         match kind {
             "Q" => {
                 let fields: Vec<&str> = rest.splitn(3, ':').collect();
-                let [id, _npc, _condition] = fields.as_slice() else {
+                let [id, npc, _condition] = fields.as_slice() else {
                     return Err(at("a quest has three fields: Q<quest>:<npc>:<condition>"));
                 };
+                let id = num(id, "quest")?;
+                if let Some(npc) = npc.parse::<u32>().ok().filter(|n| *n != 0) {
+                    givers.insert(id, npc);
+                }
                 quests.push(Quest {
-                    id: num(id, "quest")?,
+                    id,
                     account: false,
                     repeatable: false,
                     order: None,
@@ -1528,6 +1553,16 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                         model: num(model, "item model")?,
                         count: num(count, "count")?,
                     },
+                    ("show", [npc, model, count]) => ObjectiveKind::Show {
+                        npc: num(npc, "npc")?,
+                        model: num(model, "item model")?,
+                        count: num(count, "count")?,
+                    },
+                    ("souls", [npc, monster, count]) => ObjectiveKind::BringSouls {
+                        npc: num(npc, "npc")?,
+                        monster: num(monster, "monster")?,
+                        count: num(count, "count")?,
+                    },
                     ("defeat", [model, count]) => {
                         ObjectiveKind::Defeat { model: num(model, "monster")?, count: num(count, "count")? }
                     }
@@ -1536,7 +1571,7 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
                         x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
                         y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
                     },
-                    ("later", ["0"]) => generic_stand_in(objective).unwrap_or(ObjectiveKind::Later),
+                    ("later", ["0"]) => generic_stand_in(objective).unwrap_or(ObjectiveKind::Generic),
                     ("later", ["5"]) => area_stand_in(objective).unwrap_or(ObjectiveKind::Later),
                     ("later", [_type]) => ObjectiveKind::Later,
                     _ => return Err(at("unknown objective kind or wrong field count")),
@@ -1546,7 +1581,153 @@ pub fn parse_table(text: &str) -> Result<Vec<Quest>, String> {
             _ => return Err(at("a line starts with Q, S or O")),
         }
     }
+    for quest in &mut quests {
+        resolve_generic(quest, givers.get(&quest.id).copied(), hints);
+    }
     Ok(quests)
+}
+
+/// The NPC an objective already talks to, when its kind names one.
+fn npc_of(kind: ObjectiveKind) -> Option<u32> {
+    match kind {
+        ObjectiveKind::Talk(npc)
+        | ObjectiveKind::OnOpen(npc)
+        | ObjectiveKind::Bring { npc, .. }
+        | ObjectiveKind::Show { npc, .. }
+        | ObjectiveKind::BringSouls { npc, .. } => Some(npc),
+        _ => None,
+    }
+}
+
+/// What the language files say about the generic objectives: the free text of each one and the NPC names, so a text
+/// that names an NPC can be tied to that NPC (read from the pack at start-up, never kept in the repository).
+#[derive(Debug, Default, Clone)]
+pub struct GenericHints {
+    /// Objective id -> free text.
+    pub texts: BTreeMap<u32, String>,
+    /// Quest id -> name of the quest.
+    pub titles: BTreeMap<u32, String>,
+    /// NPC model by name, for the names long enough (three letters) to be told apart in a sentence.
+    pub npcs: BTreeMap<String, u32>,
+    /// A capitalised word of a name that at most four NPC names carry -> the NPC with the shortest of those names.
+    pub words: BTreeMap<String, u32>,
+    /// Objective ids an NPC script completes by itself (`roteiros-npc.txt`): they keep their own rule.
+    pub scripted: BTreeSet<u32>,
+}
+
+impl GenericHints {
+    /// The model of the NPC the text names: a whole name that occurs in it (the longest wins), else a capitalised word
+    /// of a name (a given name or a surname) that few NPCs share.
+    fn named_in(&self, text: &str) -> Option<u32> {
+        self.whole_name_in(text)
+            .or_else(|| text.split(|c: char| !c.is_alphanumeric()).find_map(|word| self.words.get(word).copied()))
+    }
+
+    fn whole_name_in(&self, text: &str) -> Option<u32> {
+        let word = |c: char| c.is_alphanumeric();
+        self.npcs
+            .iter()
+            .filter(|(name, _)| {
+                text.match_indices(name.as_str()).any(|(at, found)| {
+                    let before = text[..at].chars().next_back().is_none_or(|c| !word(c));
+                    let after = text[at + found.len()..].chars().next().is_none_or(|c| !word(c));
+                    before && after
+                })
+            })
+            .max_by_key(|(name, _)| name.chars().count())
+            .map(|(_, id)| *id)
+    }
+
+    /// Reads the objective texts and the NPC names of the language files next to `maps` (`quests_pt.json` and
+    /// `npc_pt.json`). No path or no file means no hints.
+    pub fn load(maps: Option<&std::path::Path>, scripts: Option<&std::path::Path>) -> Result<GenericHints, String> {
+        let mut hints = GenericHints::default();
+        if let Some(path) = scripts.filter(|p| p.exists()) {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let rules = crate::scripts::Scripts::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            for (_, rule) in rules.all_rules() {
+                for act in rule.steps.iter().chain(&rule.otherwise) {
+                    if let crate::scripts::Step::Complete { objective, .. } = *act {
+                        hints.scripted.insert(objective);
+                    }
+                }
+            }
+        }
+        let Some(dir) = maps.and_then(|m| m.parent()) else {
+            return Ok(hints);
+        };
+        let read = |name: &str| -> Result<Option<retro_data::lang::LangFile>, String> {
+            let path = dir.join(name);
+            if !path.exists() {
+                return Ok(None);
+            }
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            retro_data::destination::lang_from_json(&text).map(Some).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        if let Some(lang) = read("quests_pt.json")? {
+            let quests = retro_data::typed_lang::Quests::read(&lang);
+            hints.titles = quests.names.clone();
+            for (id, objective) in quests.objectives {
+                if objective.kind == 0 {
+                    if let Some(text) = objective.params.into_iter().next() {
+                        hints.texts.insert(id, text);
+                    }
+                }
+            }
+        }
+        if let Some(lang) = read("npc_pt.json")? {
+            for npc in retro_data::typed_lang::Npcs::read(&lang).npcs.into_values() {
+                if npc.name.chars().count() >= 3 {
+                    hints.npcs.entry(npc.name).or_insert(npc.id);
+                }
+            }
+            let mut carriers: BTreeMap<String, Vec<(usize, u32)>> = BTreeMap::new();
+            for (name, id) in &hints.npcs {
+                for word in name.split(|c: char| !c.is_alphanumeric()) {
+                    if word.chars().count() >= 3 && word.chars().next().is_some_and(char::is_uppercase) {
+                        carriers.entry(word.to_string()).or_default().push((name.chars().count(), *id));
+                    }
+                }
+            }
+            hints.words = carriers
+                .into_iter()
+                .filter(|(_, who)| who.len() <= 4)
+                .filter_map(|(word, who)| Some((word, who.into_iter().min()?.1)))
+                .collect();
+        }
+        Ok(hints)
+    }
+}
+
+/// Stand-in for the generic objectives with no rule of their own (spec 31 §24): the pack keeps only a free text for
+/// them and the reference meets them by scripts the pack does not carry. Each one is met by opening the dialog with
+/// the NPC its own text names; else the NPC of the nearest other objective of the quest (the same step, then the later
+/// steps, then the earlier ones); else the NPC the texts of the quest name most; else the NPC that gives the quest. A
+/// quest with no NPC at all keeps the objective as [`ObjectiveKind::Generic`].
+fn resolve_generic(quest: &mut Quest, giver: Option<u32>, hints: &GenericHints) {
+    let mut named: BTreeMap<u32, u32> = BTreeMap::new();
+    for objective in quest.steps.iter().flat_map(|s| &s.objectives) {
+        if let Some(npc) = hints.texts.get(&objective.id).and_then(|t| hints.named_in(t)) {
+            *named.entry(npc).or_default() += 1;
+        }
+    }
+    if let Some(npc) = hints.titles.get(&quest.id).and_then(|t| hints.named_in(t)) {
+        *named.entry(npc).or_default() += 1;
+    }
+    let common = named.iter().max_by_key(|(npc, n)| (**n, std::cmp::Reverse(**npc))).map(|(npc, _)| *npc);
+    for index in 0..quest.steps.len() {
+        let order = std::iter::once(index).chain(index + 1..quest.steps.len()).chain((0..index).rev());
+        let near = order.flat_map(|i| quest.steps[i].objectives.iter()).find_map(|o| npc_of(o.kind));
+        for objective in &mut quest.steps[index].objectives {
+            if objective.kind != ObjectiveKind::Generic || hints.scripted.contains(&objective.id) {
+                continue;
+            }
+            let own = hints.texts.get(&objective.id).and_then(|t| hints.named_in(t));
+            if let Some(npc) = own.or(near).or(common).or(giver) {
+                objective.kind = ObjectiveKind::OnOpen(npc);
+            }
+        }
+    }
 }
 
 /// Reads the map positions (x, y, super-area) of the language file `maps` at `path` (spec 46 §28). No path or no
@@ -1575,11 +1756,16 @@ pub fn load_areas(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, u32>, 
 
 /// Reads the file of `path`. No path or no file means no quests.
 pub fn load_table(path: Option<&std::path::Path>) -> Result<Vec<Quest>, String> {
+    load_table_with(path, &GenericHints::default())
+}
+
+/// [`load_table`] with the language hints of [`GenericHints::load`].
+pub fn load_table_with(path: Option<&std::path::Path>, hints: &GenericHints) -> Result<Vec<Quest>, String> {
     let Some(path) = path.filter(|p| p.exists()) else {
         return Ok(Vec::new());
     };
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_table(&text)
+    parse_table_with(&text, hints)
 }
 
 impl QuestTable {
@@ -1753,7 +1939,10 @@ mod tests {
 
         assert!(books.talk(who, 7001).is_empty(), "delivering is not talking");
         assert!(books.due_items(who, 7002).is_empty(), "another npc");
-        assert_eq!(books.due_items(who, 7001), vec![DueItem { quest: 1, objective: 100, model: 9101, count: 3 }]);
+        assert_eq!(
+            books.due_items(who, 7001),
+            vec![DueItem { quest: 1, objective: 100, model: 9101, count: 3, keep: false }]
+        );
         assert_eq!(books.deliver(who, 1, 7001, 100), Some(open(1)));
         assert_eq!(books.status(who, 1).expect("step").objectives, vec![(100, true), (101, false)]);
         assert!(books.due_items(who, 7001).is_empty(), "the next step stays open");
@@ -1883,7 +2072,7 @@ mod tests {
             kinds,
             vec![
                 ObjectiveKind::OnAnswer(1973),
-                ObjectiveKind::Later,
+                ObjectiveKind::OnOpen(470),
                 ObjectiveKind::DiscoverArea(3),
                 ObjectiveKind::Later,
                 ObjectiveKind::OnAnswer(1953),
@@ -2495,6 +2684,184 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn show_and_soul_objectives_read_and_a_show_keeps_the_bag() {
+        let quests = parse_table("Q1:0:\nS2:0:0::\nO3:show:70:1501:2\nO4:souls:71:799:3\n").expect("file");
+        let kinds: Vec<_> = quests[0].steps[0].objectives.iter().map(|o| o.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ObjectiveKind::Show { npc: 70, model: 1501, count: 2 },
+                ObjectiveKind::BringSouls { npc: 71, monster: 799, count: 3 }
+            ]
+        );
+        let mut books = QuestBooks::default();
+        books.table_mut().insert(quests[0].clone()).expect("quest");
+        let who = CharacterId(1);
+        books.begin(who, 1);
+        assert_eq!(
+            books.due_items(who, 70),
+            vec![DueItem { quest: 1, objective: 3, model: 1501, count: 2, keep: true }]
+        );
+        assert!(books.due_items(who, 71).is_empty(), "souls need a check the bag cannot make yet");
+        assert!(books.deliver(who, 1, 70, 3).is_some());
+    }
+
+    #[test]
+    fn a_generic_objective_takes_the_npc_of_its_text_then_its_neighbours_then_the_giver() {
+        let text = "Q1:9:\nS2:0:0::\nO3:later:0\nO4:talk:70\nS5:0:0::\nO6:later:0\nQ7:8:\nS8:0:0::\nO9:later:0\nQ10:0:\nS11:0:0::\nO12:later:0\n";
+        let kind = |quests: &[Quest], q: usize, o: u32| {
+            quests[q].steps.iter().flat_map(|s| &s.objectives).find(|x| x.id == o).expect("objective").kind
+        };
+        let plain = parse_table(text).expect("file");
+        assert_eq!(kind(&plain, 0, 3), ObjectiveKind::OnOpen(70), "the NPC of the same step");
+        assert_eq!(kind(&plain, 0, 6), ObjectiveKind::OnOpen(70), "the NPC of an earlier step");
+        assert_eq!(kind(&plain, 1, 9), ObjectiveKind::OnOpen(8), "the giver");
+        assert_eq!(kind(&plain, 2, 12), ObjectiveKind::Generic, "no NPC at all");
+        let mut hints = GenericHints::default();
+        hints.npcs.insert("Dona Rita".to_string(), 55);
+        hints.words.insert("Rita".to_string(), 55);
+        hints.texts.insert(3, "Fale com Dona Rita".to_string());
+        hints.texts.insert(12, "Traga o pão para Rita".to_string());
+        let named = parse_table_with(text, &hints).expect("file");
+        assert_eq!(kind(&named, 0, 3), ObjectiveKind::OnOpen(55), "the whole name");
+        assert_eq!(kind(&named, 2, 12), ObjectiveKind::OnOpen(55), "a word of the name");
+        assert_eq!(kind(&named, 0, 6), ObjectiveKind::OnOpen(55), "the NPC the quest names most");
+    }
+
+    /// Plays one quest from its first step to the last at the engine level (no sockets): hands over the items and the
+    /// kamas, treats the monsters as defeated and walks to the maps the objectives ask for. Returns the objective kinds
+    /// that stopped it, or an empty list when the quest finished.
+    fn play_whole_quest(
+        books: &QuestBooks,
+        who: CharacterId,
+        quest: &Quest,
+        scripted: &BTreeSet<(u32, u32)>,
+        maps: &[(u32, i32, i32, u32)],
+    ) -> Vec<String> {
+        if let Some(first) = quest.requires.and_then(|id| books.table.get(id)).cloned() {
+            let stuck = play_whole_quest(books, who, &first, scripted, maps);
+            if !stuck.is_empty() {
+                return stuck;
+            }
+        }
+        if books.begin(who, quest.id).is_none() {
+            return vec!["no first step".to_string()];
+        }
+        for _ in 0..quest.steps.len() + 1 {
+            let Some(step_id) = books.step_of(who, quest.id) else {
+                return Vec::new();
+            };
+            let step = quest.steps.iter().find(|s| s.id == step_id).expect("step");
+            let mut stuck = Vec::new();
+            for objective in &step.objectives {
+                match objective.kind {
+                    ObjectiveKind::Talk(npc) | ObjectiveKind::OnOpen(npc) => {
+                        books.talk(who, npc);
+                    }
+                    ObjectiveKind::Bring { npc, .. }
+                    | ObjectiveKind::Show { npc, .. }
+                    | ObjectiveKind::BringSouls { npc, .. } => {
+                        books.deliver(who, quest.id, npc, objective.id);
+                    }
+                    ObjectiveKind::Defeat { model, count } => {
+                        books.defeat(who, &[(model, count)]);
+                    }
+                    ObjectiveKind::Discover(map) => {
+                        books.arrive(who, map, None);
+                    }
+                    ObjectiveKind::DiscoverAny(list) => {
+                        books.arrive(who, list[0], None);
+                    }
+                    ObjectiveKind::DiscoverArea(area) => {
+                        if let Some((&map, _)) = books.areas.iter().find(|(_, a)| **a == area) {
+                            books.arrive(who, map, None);
+                        }
+                    }
+                    ObjectiveKind::DiscoverAt { x, y } => {
+                        if let Some(&(map, ..)) = maps.iter().find(|m| (m.1, m.2) == (x, y)) {
+                            books.arrive(who, map, None);
+                        }
+                    }
+                    ObjectiveKind::OnAnswer(answer) => {
+                        books.answer(who, answer);
+                    }
+                    ObjectiveKind::Later | ObjectiveKind::Generic => {
+                        if scripted.contains(&(quest.id, objective.id)) {
+                            books.complete(who, quest.id, objective.id);
+                        }
+                    }
+                }
+                if books.step_of(who, quest.id).is_none() {
+                    return Vec::new();
+                }
+                if !books.objective_is(who, quest.id, objective.id, true) {
+                    stuck.push(format!("{:?}", objective.kind));
+                }
+            }
+            if !stuck.is_empty() {
+                return stuck;
+            }
+            books.advance(who, quest.id);
+        }
+        Vec::new()
+    }
+
+    /// With the real pack, every quest of the catalog the server runs with is played at the engine level (spec 31 §24):
+    /// the test lists the ones the engine still cannot finish, by the kind of objective that stops them.
+    #[test]
+    fn the_real_pack_quests_play_to_the_end_at_the_engine_level() {
+        use crate::scripts::{Scripts, Step as Act};
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let dir = std::path::Path::new(&pack).join("servidor");
+        let Ok(missoes) = std::fs::read_to_string(dir.join("missoes.txt")) else { return };
+        let mut books = QuestBooks::default();
+        for quest in incarnam().into_iter().chain(astrub()).chain(wanted()) {
+            books.table_mut().insert(quest).unwrap_or_else(|m| panic!("{m}"));
+        }
+        let maps_path = std::path::Path::new(&pack).join("idioma").join("maps_pt.json");
+        let hints = GenericHints::load(Some(&maps_path), Some(&dir.join("roteiros-npc.txt"))).expect("hints");
+        books.table_mut().merge_missing(parse_table_with(&missoes, &hints).expect("table reads"));
+        let positions = load_positions(Some(&maps_path)).expect("positions");
+        books.set_areas(load_areas(Some(&maps_path)).expect("areas"));
+        let maps: Vec<(u32, i32, i32, u32)> = positions.iter().map(|(m, &(x, y, sa))| (*m, x, y, sa)).collect();
+        books.set_positions(positions);
+        let mut scripted = BTreeSet::new();
+        if let Ok(text) = std::fs::read_to_string(dir.join("roteiros-npc.txt")) {
+            for (_, rule) in Scripts::parse(&text).expect("scripts read").all_rules() {
+                for act in rule.steps.iter().chain(&rule.otherwise) {
+                    if let Act::Complete { quest, objective } = *act {
+                        scripted.insert((quest, objective));
+                    }
+                }
+            }
+        }
+        let quests: Vec<Quest> = books.table.quests.values().cloned().collect();
+        let mut failing: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        let mut done = 0;
+        for (n, quest) in quests.iter().enumerate() {
+            let who = CharacterId(1000 + n as i64);
+            let stuck = play_whole_quest(&books, who, quest, &scripted, &maps);
+            if stuck.is_empty() {
+                done += 1;
+            } else {
+                let mut causes = stuck;
+                causes.sort();
+                causes.dedup();
+                for cause in causes {
+                    let cause = cause.split(['{', '(']).next().unwrap_or("").trim().to_string();
+                    failing.entry(cause).or_default().push(quest.id);
+                }
+            }
+        }
+        for (cause, ids) in &failing {
+            eprintln!("QUEST-BATCH {cause}: {} quests {ids:?}", ids.len());
+        }
+        eprintln!("QUEST-BATCH: {done} of {} quests play to the end", quests.len());
+        assert_eq!(quests.len(), 362);
+        assert!(done >= 300, "only {done} of {} quests play to the end", quests.len());
     }
 
     /// With the real pack: every quest, step and objective id the NPC script rules (`roteiros-npc.txt`) name exists in

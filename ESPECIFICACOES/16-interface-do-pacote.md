@@ -282,3 +282,34 @@ da área, e bônus: `Cb`, `CB`; o mapa `CW` fica guardado) e entrar (estado do p
 o que ela mostra (`ConquestWindow::questions`); o estado do cliente guarda lado (`ZS`, `ZC`), custo das asas (`GIP`) e as
 respostas da conquista. Textos em `texts.rs` (pt-BR). Falta ligar o desenho no `Ui`. Teste: `retro-game/tests/conquest.rs`
 (modelo sempre; os controles contra o molde real com `DOFUS_RETRO_DADOS`).
+
+## 10. Inventário, ofício, guilda, casa, viagem e lojas (`retro_game::window_panels`, 18/12/2026)
+
+Segundo terço das telas: 78 moldes do pacote entram em uso (de 85 para 163 de 295). Famílias: inventário e fichas de item
+(`Inventory*`, `ItemViewer*`, listas de itens, grades de troca, `ChooseItemSkin`), jogos salvos (`CustomSet*`), ofício
+(`Crafter*`, `SecureCraft*`, `Forgemagus*`, peças de `StatsJob`), guilda (`GuildHouseRights`, `GuildMemberInfos`,
+`CreateGuild`, brasão, baú do coletor), casa (`HouseSale`, `HouseIndoor`), montaria (peças), viagem (`Waypoints*`,
+`Subway*`, `PayZone*`) e lojas (`BigStore*`, `PlayerShop*`). Cada molde abre e mede no teste de leiaute; 13 telas principais
+têm os controles nomeados conferidos contra o pacote (`SCREENS`).
+
+Estado guardado: a lista de zaaps (`WC`, primeiro campo é o ponto de salvamento) e de zaapis (`Wc`) com fechamento (`WV`,
+`Wv`) e recusa (`WUE`); clicar numa linha manda `WU<mapa>` ou `Wu<mapa>`. A lista de casas da guilda (`gIH`) guarda casa,
+dono, coordenada (pode vir vazia) e direitos; clicar manda `gh<casa>`. A venda da casa lê o preço digitado (só dígitos; vazio
+é zero, que tira da venda): validar manda `hS<preço>`, cancelar e fechar mandam `hV`. Textos em `texts.rs` (pt-BR).
+Falta ligar o desenho no `Ui`, os filtros do inventário por tipo e os painéis que o servidor ainda não manda (direitos da
+casa da guilda, jogos salvos). Teste: `retro-game/tests/window_panels.rs`.
+
+## 11. O resto dos moldes (`retro_game::extra_panels`, 18/12/2026)
+
+Último terço das telas: 182 moldes entram em uso e fecham os 295 de 295 (a pasta do pacote tem 351 arquivos; todos têm dono e o
+teste `every_template_of_the_pack_is_in_use` confere). Famílias: `Ask*` (26), `Popup*` (7), banner (20), cartas (8), `Quests*`
+(8), conhecimento e ajuda (7), `Temporis`, tutorial, cinematic, documentos e recompensas (11), fim de luta `GameResult*` (12),
+feitiços, efeitos e fichas (26), login, servidores e espera (22) e peças soltas (35). Três moldes não têm componente próprio
+(`UI_Indicator`, `UI_IndicatorLight`, `DefaultCellRenderer`): a arte entra em tempo de execução.
+
+Modelos ligados ao estado do cliente: convite de guilda (`gJ`) e de grupo (`PI`) viram a pergunta sim/não (`ask_from`: sim manda
+`gJK`/`PA`, não manda `gJE`/`PR`); a quantidade (`Quantity`) guarda só dígitos e prende o valor entre mínimo e máximo; a busca da
+base de conhecimento exige todas as palavras; as abas do `Temporis`; o documento aberto (`dCK`, `dV`, `GameState::document`) com
+página e fechamento (`DocumentClose`); e a tabela dos ícones do banner e da janela que cada um abre. 23 janelas principais têm os
+controles nomeados conferidos contra o pacote (`SCREENS`). Textos em `texts.rs` (pt-BR). Falta ligar o desenho no `Ui` e os pacotes
+que o servidor não manda (cartas, Temporis). Teste: `retro-game/tests/extra_panels.rs`.

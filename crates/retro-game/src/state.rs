@@ -110,6 +110,12 @@ pub struct GameState {
     pub conquest: ConquestState,
     /// The stable, the pen and the sale panel of the mounts (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`).
     pub mounts: crate::mount_panels::MountState,
+    /// The zaap and zaapi lists (`WC`, `Wc`, `WV`, `Wv`, `WUE`).
+    pub waypoints: crate::window_panels::Waypoints,
+    /// The houses of the guild panel (`gIH`).
+    pub guild_houses: crate::window_panels::GuildHouses,
+    /// The document (sign or book) open now (`dCK`, `dV`).
+    pub document: crate::extra_panels::Document,
     /// The market window open now (`ECK10`, `ECK11`), None outside one.
     pub market: Option<crate::market::MarketState>,
     /// The stand window open now: the own one (`ECK6`) or the one of a merchant (`ECK4`), None outside one.
@@ -224,6 +230,9 @@ impl GameState {
             wings_cost: None,
             conquest: ConquestState::default(),
             mounts: Default::default(),
+            waypoints: Default::default(),
+            guild_houses: Default::default(),
+            document: Default::default(),
             market: None,
             stand: None,
             merchant_tax: None,
@@ -746,6 +755,12 @@ impl GameState {
             | S::MountDescription(_)
             | S::MountPanelClosed => {
                 self.mounts.apply(m);
+            }
+            S::DocumentOpen { .. } | S::DocumentClosed => {
+                crate::extra_panels::apply(self, m);
+            }
+            S::ZaapList(_) | S::ZaapiList(_) | S::ZaapClosed | S::ZaapiClosed | S::ZaapRefused | S::GuildHouses(_) => {
+                crate::window_panels::apply(self, m);
             }
             S::FightList(list) => self.fights.list = list.clone(),
             S::FightDetails(details) => self.fights.details = Some(details.clone()),

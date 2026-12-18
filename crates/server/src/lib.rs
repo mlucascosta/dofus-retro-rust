@@ -164,7 +164,8 @@ pub fn build_game(
     {
         game.quest_books.table_mut().insert(quest)?;
     }
-    let more = game_server::quests::load_table(tables.quests.as_deref())?;
+    let hints = game_server::quests::GenericHints::load(tables.map_positions.as_deref(), tables.scripts.as_deref())?;
+    let more = game_server::quests::load_table_with(tables.quests.as_deref(), &hints)?;
     for refused in game.quest_books.table_mut().merge_missing(more) {
         eprintln!("server: --quests: {refused}");
     }

@@ -350,10 +350,18 @@ impl Session {
         let due = world.quest_books.due_items(id, npc).into_iter().filter(|d| only.is_none_or(|q| q == d.quest));
         let mut messages = Vec::new();
         for item in due {
-            let Some(taken) = self.take_model(&owner, item.model, item.count, world) else {
-                continue;
-            };
-            messages.extend(taken);
+            if item.keep {
+                let held: u32 =
+                    world.inventories.of(&owner).iter().filter(|i| i.model == item.model).map(|i| i.quantity).sum();
+                if held < item.count {
+                    continue;
+                }
+            } else {
+                let Some(taken) = self.take_model(&owner, item.model, item.count, world) else {
+                    continue;
+                };
+                messages.extend(taken);
+            }
             if let Some(gain) = world.quest_books.deliver(id, item.quest, npc, item.objective) {
                 gains.push(gain);
             }
