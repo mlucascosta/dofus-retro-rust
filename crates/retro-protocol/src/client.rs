@@ -144,6 +144,8 @@ pub enum ClientMessage {
     FlagCell(CellId),
     /// `GA903;<id>`: asks to join the fight of the character with this id (placement phase only).
     JoinFight(i64),
+    /// `GA903<fight>`: asks to watch the fight with this number from the map (it must have started).
+    SpectateFight(u32),
     /// `GA909<actor>`: attacks the collector with this actor number on the map.
     AttackCollector(i64),
     /// `GA900<id>`: challenges the character with this id to a duel.
@@ -472,6 +474,13 @@ pub enum ClientMessage {
     },
     /// `OU<item>`: uses the item on the character itself.
     UseItem(u32),
+    /// `OU<object>|<target>|<cell>`: uses an object on a cell (a breeding object put in a paddock); `target` is the character
+    /// aimed at, -1 for none.
+    UseItemAt {
+        id: u32,
+        target: i64,
+        cell: i32,
+    },
     /// `ping`.
     Ping,
     /// Any other line, kept whole.
@@ -739,7 +748,15 @@ impl ClientMessage {
             let (id, q) = two(r)?;
             Some(M::DestroyItem { id, quantity: q.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("OU") {
-            Some(M::UseItem(r.parse().ok()?))
+            let mut parts = r.split('|');
+            let id = parts.next()?.parse().ok()?;
+            match (parts.next(), parts.next()) {
+                (Some(target), Some(cell)) => {
+                    Some(M::UseItemAt { id, target: target.parse().unwrap_or(-1), cell: cell.parse().ok()? })
+                }
+                (None, _) => Some(M::UseItem(id)),
+                _ => None,
+            }
         } else if let Some(r) = t.strip_prefix("OD") {
             let (id, q) = two(r)?;
             Some(M::DropItem { id, quantity: q.parse().ok()? })
@@ -877,6 +894,12 @@ impl ClientMessage {
             M::UseWeapon(num(t, r, "cell")?)
         } else if let Some(r) = t.strip_prefix("GA903;") {
             M::JoinFight(num(t, r, "fighter")?)
+        } else if let Some(r) = t.strip_prefix("GA903") {
+            // the client names the fight too: `GA903<fight>;<fighter>` joins, `GA903<fight>` watches
+            match r.split_once(';') {
+                Some((_, fighter)) => M::JoinFight(num(t, fighter, "fighter")?),
+                None => M::SpectateFight(num(t, r, "fight")?),
+            }
         } else if t == "GA512" {
             M::PrismMenu
         } else if let Some(r) = t.strip_prefix("GA618") {
@@ -1077,9 +1100,11 @@ impl ClientMessage {
             M::MoveItem { id, position, quantity: None } => format!("OM{id}|{position}"),
             M::DestroyItem { id, quantity } => format!("Od{id}|{quantity}"),
             M::UseItem(id) => format!("OU{id}"),
+            M::UseItemAt { id, target, cell } => format!("OU{id}|{target}|{cell}"),
             M::CastSpell { spell, cell } => format!("GA300{spell};{cell}"),
             M::UseWeapon(cell) => format!("GA303{cell}"),
             M::JoinFight(target) => format!("GA903;{target}"),
+            M::SpectateFight(fight) => format!("GA903{fight}"),
             M::AttackCollector(id) => format!("GA909{id}"),
             M::AskDuel(id) => format!("GA900{id}"),
             M::AcceptDuel(id) => format!("GA901{id}"),

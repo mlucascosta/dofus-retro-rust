@@ -174,6 +174,36 @@ impl Fight {
     }
 }
 
+impl Fight {
+    /// Everyone who hears what happens in the fight: the characters fighting, then those watching.
+    pub fn audience(&self) -> Vec<i64> {
+        self.heroes.iter().chain(self.spectators.iter()).copied().collect()
+    }
+
+    /// What a character that comes to watch a fight that started gets (`GA903<fight>`): the join as a spectator, the
+    /// start, the fighters, the turn order and the turn that is open. A fight that has not started or whose chiefs
+    /// blocked the spectators refuses (`Im157`).
+    pub fn spectate_messages(&self) -> Option<Vec<ServerMessage>> {
+        if !self.started || self.options.block_spectators || self.outcome().is_some() {
+            return None;
+        }
+        let join = ServerMessage::FightJoined(retro_protocol::fight::FightJoin {
+            state: 3,
+            cancel_button: false,
+            duel: false,
+            spectator: true,
+            time_ms: 0,
+            kind: self.kind(),
+        });
+        let mut out =
+            vec![join, ServerMessage::FightStarted, self.gm_packet(), ServerMessage::TurnOrder(self.order.clone())];
+        if let Some(&id) = self.order.get(self.current) {
+            out.push(ServerMessage::TurnStarted { id, time_ms: TURN_MS });
+        }
+        Some(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +211,21 @@ mod tests {
 
     fn against_monsters() -> Fight {
         Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap()
+    }
+
+    #[test]
+    fn a_started_fight_can_be_watched_until_the_spectators_are_blocked() {
+        let mut fight = against_monsters();
+        assert!(fight.spectate_messages().is_none(), "a fight in its placement cannot be watched");
+        fight.set_ready(1, true);
+        let seen = fight.spectate_messages().expect("started");
+        let ServerMessage::FightJoined(join) = &seen[0] else { panic!("the join comes first") };
+        assert!(join.spectator && join.state == 3 && !join.cancel_button);
+        assert!(seen.iter().any(|m| matches!(m, ServerMessage::TurnStarted { .. })));
+        fight.toggle_option(1, FightOption::BlockSpectators);
+        assert!(fight.spectate_messages().is_none());
+        fight.spectators.push(9);
+        assert_eq!(fight.audience(), vec![1, 9]);
     }
 
     #[test]

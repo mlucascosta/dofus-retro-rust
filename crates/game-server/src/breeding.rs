@@ -666,14 +666,65 @@ pub fn deliver(mounts: &mut Mounts, map: u32, now_ms: i64, roll: &mut dyn FnMut(
 pub const GRAZE_EVERY_MS: i64 = 30_000;
 
 /// When the server last gave the hour of rest and let the pens work.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Schedule {
     rested_hour: i64,
     grazed_at: i64,
+    /// The wild mounts that mated and left their pen, not yet told to the map and the owner (the server drains it).
+    pub left: Vec<Departure>,
+}
+
+/// A wild mount that mated in the pen of a paddock and left it (it has no owner any more).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Departure {
+    pub map: u32,
+    pub mount: u32,
+    /// The character that had raised it.
+    pub owner: String,
 }
 
 /// An object of a paddock that changed: the map and the cell, and the object as it is now.
 pub type Changed = (u32, i32, ParkObject);
+
+/// A mount out in the pen of a paddock as the map shows it (`GM|+`, kind -9): the cell, the sprite of its color, its size, the
+/// name of its owner and its level and color.
+pub fn pen_actor(mount: &Mount, cell: i32) -> retro_protocol::map::Actor {
+    let sprite = if mount.color == 88 { 7005 } else { 7002 };
+    let owner = if mount.owner.is_empty() { retro_game::texts::PEN_NO_OWNER } else { mount.owner.as_str() };
+    retro_protocol::map::Actor {
+        fields: vec![
+            cell.to_string(),
+            "1".into(),
+            "0".into(),
+            mount.id.to_string(),
+            mount.name.clone(),
+            "-9".into(),
+            format!("{sprite}^{}", mount.size),
+            owner.to_owned(),
+            mount.level.to_string(),
+            mount.color.to_string(),
+        ],
+    }
+}
+
+/// Tells what the wild mounts that left their pens left behind: the map sees the mount go (`GM|-`), and the character that
+/// raised it, when it is in the game, hears that the mount went (`Im0111` with the coordinates of the map, `Ee-` and `Ef-`).
+pub fn tell_departures(
+    presence: &crate::presence::Presence,
+    characters: &crate::characters::Characters,
+    left: &[Departure],
+) {
+    use retro_protocol::{map::ActorChange, ServerMessage};
+    for d in left {
+        presence.send_to_map(d.map, None, ServerMessage::MapActors(vec![ActorChange::Leave(i64::from(d.mount))]));
+        let Some(owner) = characters.named(&d.owner) else { continue };
+        let at = presence.map_positions.get(&d.map).map_or_else(String::new, |p| format!("~{},{}", p.x, p.y));
+        let notice = ServerMessage::Info { code: "0111".into(), params: Some(at) };
+        presence.send_to_player(owner.id, notice);
+        presence.send_to_player(owner.id, ServerMessage::StableEntry { kind: '-', text: d.mount.to_string() });
+        presence.send_to_player(owner.id, ServerMessage::PenEntry { kind: '-', text: d.mount.to_string() });
+    }
+}
 
 /// The work of the clock (spec 52 §7.5): each hour every mount rests; each `GRAZE_EVERY_MS` every mount out in a pen passes
 /// over an object of its paddock and the mounts that can mate do. Returns the objects that wore, for the map to be told.
@@ -703,7 +754,17 @@ pub fn tick(
                 out.push((map, cell, object));
             }
         }
+        let wild: Vec<(u32, String)> = mounts
+            .raising_ids(map)
+            .into_iter()
+            .filter_map(|id| mounts.get(id).filter(|m| m.savage).map(|m| (id, m.owner.clone())))
+            .collect();
         pair_up(mounts, map, now_ms);
+        for (mount, owner) in wild {
+            if mounts.get(mount).is_some_and(|m| !m.raising) {
+                schedule.left.push(Departure { map, mount, owner });
+            }
+        }
     }
     out
 }

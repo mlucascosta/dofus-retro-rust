@@ -29,6 +29,8 @@ struct Link {
 #[derive(Default)]
 pub struct Presence {
     links: HashMap<ConnId, Link>,
+    /// The walking NPCs that follow a character for an escort quest (spec 31 §24).
+    pub escorts: crate::escort::Escorts,
     /// Groups (map, group id) in a fight: hidden from their map while it lasts.
     fighting: HashSet<(u32, i64)>,
     /// Groups that left their map after a won fight, with the second they come back (see `respawn_due`).
@@ -71,6 +73,8 @@ pub struct Presence {
     pub cell_actions: crate::cell_actions::CellActions,
     /// The marriages and the answers at the wedding in progress (spec 41 §35).
     pub marriages: crate::marriages::Marriages,
+    /// The objects lying on the ground of the maps (spec 41 §37).
+    pub ground: crate::ground::GroundItems,
     /// Who holds each subarea of the conquest (spec 41 §28).
     pub conquest: crate::conquest::Conquest,
     /// What the chat remembers: channels, limits, silence and states (spec 41 §4f).
@@ -166,6 +170,20 @@ impl Presence {
             let mut fields: Vec<String> = on.actor.write().split(';').map(str::to_owned).collect();
             *fields.get_mut(6)? = format!("{shown}^100");
             on.actor = Actor::read(&fields.join(";"));
+            Some((on.map, on.actor.clone()))
+        });
+        if let Some((map, actor)) = changed {
+            self.send_to_map(map, None, ServerMessage::MapActors(vec![ActorChange::Change(actor)]));
+        }
+    }
+
+    /// `character` got on a mount (`look` is the look of the mount) or off it (none): the actor kept for the later entries
+    /// takes it, and the map (the character included) is told with a `GM|~`. Nothing is sent for a character that is not on
+    /// a map.
+    pub fn show_mount(&mut self, character: CharacterId, look: Option<&str>) {
+        let changed = self.links.values_mut().find_map(|link| {
+            let on = link.on_map.as_mut().filter(|on| on.character == character)?;
+            on.actor.set_mount(look.unwrap_or(""));
             Some((on.map, on.actor.clone()))
         });
         if let Some((map, actor)) = changed {
@@ -289,6 +307,10 @@ impl Presence {
             return;
         };
         self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(on.character.0)]));
+        // the escort of the character goes with it
+        if let Some(npc) = self.escorts.of(on.character).filter(|npc| npc.map == on.map) {
+            self.send_to_map(on.map, Some(conn), ServerMessage::MapActors(vec![ActorChange::Leave(npc.actor)]));
+        }
         // a duel asked of the character, or by it, is cancelled when it goes away (spec 41 §29)
         if let Some(other) = self.duels.cancel(on.character.0) {
             self.send_to_map(on.map, Some(conn), crate::pvp::duel_cancelled(on.character.0, other));
@@ -303,6 +325,16 @@ impl Presence {
     /// The character leaves its fight (its end): it hears nothing of the fights any more.
     pub fn leave_fight(&mut self, character: i64) {
         self.fight_links.remove(&character);
+    }
+
+    /// The escorts standing on `map` whose character is there too, as the actors the map shows.
+    pub fn escort_actors(&self, map: u32) -> Vec<Actor> {
+        self.escorts
+            .on_map(map)
+            .into_iter()
+            .filter(|(character, _)| self.find_on_map(map, *character).is_some())
+            .map(|(_, npc)| npc.actor())
+            .collect()
     }
 
     /// The character `character`, which fights through a connection, leaves the map it stands on: the others there are

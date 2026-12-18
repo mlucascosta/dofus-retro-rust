@@ -127,7 +127,7 @@ valor maior que os pontos, mantém o valor. A característica passa a valer os p
 ### 1.10 Pendências (volta 1)
 
 - P-F1: (resolvida em 27/11) a poção segue o jogo: só o item é marcado, o estado não muda (1.7).
-- P-F2: a troca com o NPC que ressuscita o familiar (o jogador entrega o fantasma) fica pendente: depende do diálogo.
+- P-F2: (resolvida na seção 7.9, T289) a troca com o NPC que ressuscita o familiar.
 - P-F3: o uso do item de poção pelo menu do item (ação de uso) fica pendente; só a alimentação pela posição está feita.
 - P-F4: o jogo percorre as características de um familiar por uma tabela de espalhamento; o servidor as percorre em ordem
   crescente de número. Só importa quando uma comida aparece em duas características.
@@ -237,7 +237,7 @@ porcentagem da experiência. Estar montado não é guardado.
 - P-M1: (resolvida na seção 5) o certificado, o estábulo e o equipar existem; a criação (P-C2) segue pendente.
 - P-M2: o descanso do cansaço (o jogo tira 10 de cansaço de toda montaria a cada hora) e o cansaço que sobe no cercado ficam
   pendentes, com o cercado.
-- P-M3: a aparência do personagem montado no mapa e na luta (a montaria no desenho) e o aviso aos outros jogadores ficam
+- P-M3: (a parte do mapa foi resolvida na seção 7.9; a luta segue pendente) a aparência do personagem montado no mapa e na luta (a montaria no desenho) e o aviso aos outros jogadores ficam
   pendentes: o servidor ainda não reenvia o personagem no mapa.
 - P-M4: a opção de servidor "assinatura" (o jogo recusa montar com `Im1115`) e a casa (`Im1117`) não existem aqui.
 - P-M5: (resolvida na seção 4) a porcentagem fica no personagem.
@@ -441,12 +441,12 @@ Resolve P-S5 e a parte de gestação de P-C2.
 ### 7.5 Persistência
 
 A montaria guarda no banco (formato de montaria versão 4) se está criando, a data da gestação e a companheira. O estado do
-cercado (dono, guilda, preço, objetos) fica **só em memória**: reinício do servidor volta ao estado da tabela.
+cercado (dono, guilda, preço, objetos) é gravado desde a T281 (spec 49 §13).
 
 ### 7.6 Ressurreição do familiar
 
 `pets::resurrect_ghost` gasta um item de ressurreição (modelo 8012) do saco, volta o modelo vivo, 1 de vida, corpulência 0 e refeição
-nova, e devolve o objeto com os efeitos. A troca com o NPC (P-F2) ainda não chama a regra.
+nova, e devolve o objeto com os efeitos. A troca com o NPC (P-F2) chama a regra desde a T289 (7.9).
 
 ### 7.7 Cliente
 
@@ -456,7 +456,31 @@ estábulo e do cercado (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) em `GameState::mounts` 
 
 ### 7.8 Pendências
 
-- P-C2b: pôr o objeto de criação no cercado depende do uso de item (`OU`), que o servidor não tem; só a regra existe.
-- P-C4: as montarias do cercado como atores do mapa (`GM`), a posição e o caminho no cercado, e o `Im0111` com as coordenadas.
-- P-C6: guardar o estado do cercado (dono, preço, objetos) no banco.
-- P-F2: ligar a troca do fantasma com o NPC a `resurrect_ghost`.
+- P-C2b, P-C6, P-F2: resolvidas na seção 7.9 (T289).
+- P-C4: resolvida em parte (7.9): as montarias são atores do mapa; falta o caminho: a montaria não anda sozinha pelo cercado.
+
+### 7.9 Objetos postos, montaria no mapa e troca do fantasma (T289, 18/12/2026)
+
+- **`OU<objeto>|<alvo>|<célula>`** (`UseItemAt`): põe um objeto de criação (modelo das faixas de `kind_of`) na célula do cercado do
+  mapa. Recusas, nesta ordem: sem guilda e célula que não leva objeto ou já ocupada, resposta `BN`; sem o direito de cercados
+  `Im193`; cercado com todos os objetos `Im1107`. Dá certo: um objeto sai da bolsa, `Im022;1~<modelo>`, `GDO+<célula>;<modelo>;1;<dur>;<máx>`
+  ao mapa. A durabilidade vem do efeito `32c#<máx>#<agora>#<máx>` do objeto (em hexadecimal); a forma `32c####<agora>` (a que o `Ro`
+  escreve) tem só o agora e o máximo vem do modelo; sem efeito o objeto é novo e tem a durabilidade do modelo. Qualquer outro
+  objeto com `OU` e alvo segue o uso de antes.
+- **Montaria no cercado como ator do mapa**: `GM|+<célula>;1;0;<número>;<nome>;-9;<7002 ou 7005 (cor 88)>^<tamanho>;<dono>;<nível>;<cor>`
+  (`breeding::pen_actor`; o dono vazio mostra "Sem dono"). Quem entra no mapa as recebe junto dos outros atores; `Efp` manda o
+  `GM|+` ao mapa do cercado e `Efg` o `GM|-`. A célula é a de partida do cercado (`mount_cell`).
+- **Montaria montada**: o campo da montaria do ator do personagem (`Actor::set_mount`) leva a cor da montaria e, se ela tem a
+  capacidade 9, as três cores do personagem em decimal (`10,-1,-1,-1`). Montar e desmontar manda `GM|~` ao mapa (quem monta
+  também), e quem entra montado aparece assim. Não se manda nada quando a energia acaba na troca (`Im1114`).
+- **`Im0111;~x,y`**: o macho selvagem que cruza e sai do cercado (`Schedule::left`, consumido pelo relógio) some do mapa (`GM|-`)
+  e o dono, se está no jogo, recebe o aviso com as coordenadas do mapa, `Ee-<número>` e `Ef-<número>`.
+- **Troca do fantasma (`session/ghost.rs`)**: `ER17|<npc>` abre a janela (`ECK9|<npc>`) se o NPC está no mapa; `EMO+`/`EMO-` põem e
+  tiram objetos (a quantidade cabe no que a bolsa tem); com o fantasma e um item de ressurreição, um de cada, o NPC mostra o familiar
+  vivo; `EK` com os dois no lugar chama `resurrect_ghost`, manda o objeto de novo (`OCO`) e fecha com `EVa`; `EV` fecha sem mudar a bolsa.
+  A mudança de qualquer objeto tira a marca de pronto.
+- **Fica de fora**: o caminho automático da montaria pelo cercado (cada uma fica na célula de partida).
+
+Testes: `session/park.rs` (montaria no cercado como ator ao entrar e ao sair, `OU` com as três recusas, objetos do cercado ao entrar, aviso do
+macho que saiu), `session/mount.rs` (montar mostra a montaria ao mapa e à entrada), `session/ghost.rs`, `breeding/tests.rs` (o relógio
+registra o macho que saiu; o ator do cercado), `retro-protocol/tests` (`OU` com célula; campo da montaria do ator).

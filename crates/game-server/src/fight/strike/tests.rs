@@ -240,3 +240,68 @@ fn without_a_weapon_the_strike_casts_the_fist_spell() {
     assert!((2..=6).contains(&lost), "1d5+1: {lost}");
     assert_eq!(fight.fighters[0].ap, 2);
 }
+
+/// A second monster (the id below the first) on the cell next to the hero in direction `d`.
+fn flank(fight: &mut Fight, g: &Grid, d: u8) -> i64 {
+    let other = MONSTER - 1;
+    let at = g.neighbor(fight.cell_of(1), d, false);
+    set_cell(fight, other, at);
+    set_life(fight, other, 500);
+    fight.fighters.iter_mut().find(|f| f.id == other).unwrap().max_life = 500;
+    other
+}
+
+#[test]
+fn a_type_4_weapon_also_hits_the_fighters_on_the_sides_of_the_wielder() {
+    let (g, mut fight) = fight_with(Some(weapon(4, &sheet())), 1);
+    let other = flank(&mut fight, &g, 2);
+    strike(&mut fight, &g);
+    assert!(life_of(&fight, MONSTER) < 500, "the target");
+    assert!(life_of(&fight, other) < 500, "the fighter next to the wielder in the turned direction");
+}
+
+#[test]
+fn a_type_7_weapon_hits_the_sides_too_and_a_sword_hits_only_the_target() {
+    let (g, mut fight) = fight_with(Some(weapon(7, &sheet())), 1);
+    let other = flank(&mut fight, &g, 4);
+    strike(&mut fight, &g);
+    assert!(life_of(&fight, MONSTER) < 500 && life_of(&fight, other) < 500);
+    let (g, mut fight) = fight_with(Some(weapon(6, &sheet())), 1);
+    let other = flank(&mut fight, &g, 4);
+    strike(&mut fight, &g);
+    assert!(life_of(&fight, MONSTER) < 500 && life_of(&fight, other) == 500, "a sword has no zone");
+}
+
+#[test]
+fn a_strike_off_the_straight_lines_hits_only_the_first_fighter_of_the_cell() {
+    let long = WeaponSheet { max_range: 3, ..sheet() };
+    let (g, mut fight) = fight_with(Some(weapon(4, &long)), 0);
+    let near = g.neighbor(g.neighbor(200, 3, true), 1, true);
+    set_cell(&mut fight, MONSTER, near);
+    let other = flank(&mut fight, &g, 2);
+    fight.strike(1, &g, near, &SpellTable::default());
+    assert!(life_of(&fight, MONSTER) < 500 && life_of(&fight, other) == 500);
+}
+
+#[test]
+fn a_weapon_of_type_83_always_fumbles_and_spends_nothing() {
+    let (g, mut fight) = fight_with(Some(weapon(83, &sheet())), 1);
+    let out = strike(&mut fight, &g);
+    assert_eq!(kinds(&out).first(), Some(&305), "{out:?}");
+    assert_eq!(life_of(&fight, MONSTER), 500);
+    assert_eq!(fight.fighters[0].ap, 6, "no AP are spent");
+    assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(1))), "the turn ended: {out:?}");
+}
+
+#[test]
+fn a_healing_weapon_heals_the_fighter_it_reaches_up_to_its_top_heal() {
+    let healing = Weapon::of_item(6, &sheet(), "").with_model(7172);
+    assert_eq!(healing.heal, Some(100));
+    let (g, mut fight) = fight_with(Some(healing), 1);
+    set_life(&mut fight, MONSTER, 100);
+    let out = strike(&mut fight, &g);
+    let life = life_of(&fight, MONSTER);
+    assert!((101..=200).contains(&life), "healed from 1 to 100, got {life}");
+    assert!(kinds(&out).contains(&100), "{out:?}");
+    assert_eq!(Weapon::of_item(6, &sheet(), "").with_model(1).heal, None);
+}

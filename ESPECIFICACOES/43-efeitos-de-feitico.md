@@ -1582,7 +1582,7 @@ Cada número tem um braço no despacho e um teste.
 - 140 pula a vez (sem pacote de início) se os turnos do buff são acima de 0. O morfo 149 do feitiço 197 também pula a abertura da vez.
 - 141 mata com a vida que resta, menos o monstro de ficha 1088. O buff 765 desvia o alvo.
 
-Pendências: colisão do 9 (28 a 33 e célula 0); o 9 e a resistência do 107 nos golpes sem grelha usam o caminho neutro ou não empurram; os PA do 131 não contam um ganho de PA no meio do turno; o 144 sorteia de novo por alvo.
+Pendências (fechadas na T290, ver o fim deste documento): colisão do 9 (28 a 33 e célula 0); o 9 e a resistência do 107 nos golpes sem grelha usam o caminho neutro ou não empurram; os PA do 131 não contam um ganho de PA no meio do turno; o 144 sorteia de novo por alvo.
 
 ## Lote B — efeitos 164, 165, 171, 179, 183, 184, 185, 186, 220, 232, 233, 320 e 423
 
@@ -1612,4 +1612,17 @@ Lote C (17/12):
 - 787: só `GIE`. No fim do turno, se o nível de dentro estava na tabela no lançamento, o efeito 89 desse nível acerta as quatro diagonais de luta (o dono do buff é o lançador) e o nível inteiro é lançado por quem joga agora, na célula do dono.
 - 1002: o despacho continua na R17 (`place_ia20`). Célula não andável não faz nada. O feitiço de dentro fica vazio.
 - 1071: a reação do elemento só com o buff 214 (não vale 100 nem 95): quatro buffs de 50 por 4 turnos (5 guardados, feitiço 1039, não se tiram) e um `GA;1039`. O 101 sem turnos vira buff 111 do primeiro campo por 1 turno. Com turnos, buff 111 do sorteio e o PA não é dado na hora.
-- A ficha 1045 fica de fora.
+- A ficha 1045 entrou na T290 (abaixo).
+
+## Volta T290 (18/12/2026): o que sobrava de S6 e S7
+
+Cada regra com um teste de unidade em `fight/effects/tests.rs`, `fight/strike/tests.rs` e `fight/ai/*_tests.rs` (sem socket).
+
+- **Colisão do 9.** Se o empurrão não anda nem uma casa (outro lutador ou parede logo atrás, e o alvo não está enraizado), o golpe deixa de ser 0 e passa a tirar de 28 a 33 de vida, e o pacote do deslocamento (`GA;5`) vai para a célula 0. Se anda uma ou mais casas, o dano é 0 como antes; o empurrão que sobra depois de bater anda só até onde dá.
+- **Dano percentual e punição passam pela grelha.** Os efeitos 85 a 89 e 671 sem turnos e o 672 chamavam o gancho de reação sem grelha nem elemento. Passam a chamá-lo com a grelha e com o elemento do efeito (neutro no 672): o 9 empurra de verdade e o 107 devolve com a resistência do elemento do golpe. Dom de vida, dano em si e `heal_as_percent` seguem sem grelha (quem bate é quem recebe, ou o buff 87 já vem de dentro).
+- **Cor do 81.** A cura imediata do 81 manda o `GA;108` com o terceiro campo de cor 2 (`alvo,cura,2`); o 143 e o 108 seguem sem cor.
+- **131 e os PA gastos.** O fim do turno conta os PA que o turno gastou (`Fighter::ap_used`: custo de cada feitiço e de cada golpe com arma, zerado ao abrir a vez), não a diferença para os PA da abertura. Ganhar PA no meio do turno não reduz mais o dano.
+- **144.** Os dois sorteios (o do primeiro buff e o do segundo) são tirados uma vez por efeito e valem para todos os alvos da zona, como no jogo; antes cada alvo recebia uma semente própria.
+- **Ficha 1045.** Depois de um dano ou roubo, a linha par (93, 94, 98, 99) liga o estado 30 e desliga o 29; a ímpar (91, 92, 96, 97) liga o 29 e desliga o 30. O estado novo vai primeiro (`GA;950`), depois o que sai.
+- **Golpe com arma (spec 50 T228).** O multiplicador (domínio do tipo e fator da classe) já valia; entram a zona por tipo de arma e as sobras: tipo 4 atinge também o primeiro lutador ao lado do lançador (ou da célula antes do alvo, se longe) nas duas direções vizinhas; tipo 7, o lutador a duas casas, as duas vizinhas e o alvo; os tipos 2, 3, 5, 6, 8 e 19 a 22 só o primeiro lutador da célula; fora de linha reta, só o primeiro lutador da célula; um lutador que cai duas vezes apanha duas vezes. O tipo 83 sempre falha (`GA;305` e a vez acaba, sem gastar PA). As armas que curam (modelos da lista do jogo, de 1355 a 8118) curam cada alvo atingido de 1 até a cura máxima do modelo, pela inteligência e pelas curas de quem bate, mais o bônus de crítico, com `GA;100` positivo. O reenvio (107) e as demais reações vêm pelo mesmo caminho do feitiço.
+- **Iniciativa por classe na luta.** `hero_of` põe no `Hero` a estatística 174 (a função `breeds::initiative`: vida agora e máxima, objetos e características). Quem entra na luta (`join_hero_in`) toma a vez antes dos personagens que têm menos; empate fica depois dos que já estavam. **Nossa:** os personagens continuam antes dos monstros (a abertura da luta supõe um personagem na primeira vez); a ordem mista com monstros fica para a fase de jogar.

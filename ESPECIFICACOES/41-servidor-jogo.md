@@ -2199,7 +2199,7 @@ lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `U
 
 **Nosso.** `fight::options` (`FightOptions`, `TeamOptions`, `FightOption`, `Departure`; `Fight::chief`, `team_heroes`, `toggle_option`, `listing`, `details`, `remove_hero`, `leave_placement`), `Fight::join_hero_in` (equipe 0 ou 1), `session/fight_options.rs` (`fL`, `fD`, as quatro opções, `GQ`) e a mudança em `session/combat.rs::join_fight` (equipe do alvo, bloqueios, lado). A sessão de quem saiu limpa a luta na hora; a das outras conexões na linha seguinte (`Session::handle` confere se o personagem ainda está na luta). No protocolo: `ClientMessage::{FightDetails, FightList, FightBlockJoiners, FightPartyOnly, FightAskHelp, FightBlockSpectators, LeaveFight}`, `ServerMessage::{FightList, FightDetails, FightOption, FightLeft}` e `FightListing`, `TeamListing`, `FightDetails`. No cliente: `retro_game::fight_options` (19 moldes, botões por estado, linhas da janela de lutas, pedidos) e o estado `GameState::fights`; `GV` volta ao mapa com `GC`.
 
-**Desvios.** O início na lista `fL` é o da colocação (a luta não guarda outro); `fS` guarda a opção, mas não há espectador de verdade (`GA903` só com o número da luta continua sem tratamento), então a opção não expulsa ninguém; o chefe que cancela a luta não perde energia (a referência cobra na luta contra monstros e na agressão) e a agressão cancelada não passa pela honra; sem a bandeira de luta no mapa (`Gc+`), sem `fC` ao mapa quando a luta nasce ou acaba, sem as asas ligadas de quem entra na agressão, sem a verificação de IP. Os moldes são modelo (estado, moldes por botão, pedidos): o desenho no `Ui` fica para depois.
+**Desvios.** O início na lista `fL` é o da colocação (a luta não guarda outro); a agressão cancelada não passa pela honra; sem as asas ligadas de quem entra na agressão, sem a verificação de IP. (Espectador, energia de quem cancela, `Gc+` e `fC` foram feitos na T293: §38.) Os moldes são modelo (estado, moldes por botão, pedidos): o desenho no `Ui` fica para depois.
 
 **Testes.** Unidade: `fight::options` (chefe e opções, lista e detalhes de luta contra monstros, saída da colocação), `session/fight_options.rs` (lista, lados na agressão, detalhes, as quatro opções com `Go` e aviso, quem não é chefe, entrada em equipe de desafio e de agressão, bloqueio e só grupo, `GQ` de saída, expulsão, cancelamento e luta começada), protocolo (`fL`, `fD`, `Go`, `GV`, os sete pedidos do cliente) e cliente (`tests/fight_options.rs`: lista, detalhes, opções por chefe, pedidos, `GV`, os 19 moldes no pacote real). Sessão por socket em `crates/server/tests/fight_options.rs`: duelo, lista e detalhes vistos por um terceiro, bloqueio com `Go` ao mapa e recusa `f`, `GQ` do chefe com `GV` para os dois.
 
@@ -2402,3 +2402,38 @@ Testes desta seção:
   fantasma recebe `IH` com a lista e a volta à vida recebe `IH` vazio; a classe 3 luta com prospecção 120 e a 1 com 100; um
   ponto de vitalidade da classe 11 dá 2 de vida por 1 de capital; o passo de roteiro `energy` sobe a energia e manda a ficha.
 - `retro-protocol`: `IH<lista>` e `IH` vazio vão e voltam.
+
+## 37. Objetos no chão (volta T289)
+
+Módulo `crate::ground` (`GroundItems`, em `Presence::ground`), `session/object.rs`.
+
+- **`OD<objeto>|<quantidade>`** (largar): ignorado em luta e com janela aberta. O objeto cai na primeira célula livre das quatro
+  abaixo do personagem, na ordem do jogo: `célula - largura`, `célula - largura + 1`, `célula + largura - 1`, `célula +
+  largura`. Livre quer dizer: existe, anda-se nela, não tem objeto no chão, nenhum personagem e nenhum objeto interativo. Sem
+  nenhuma livre: `Im1145` e nada muda. Um objeto vestido sai da posição antes (`OM`). A quantidade passa do que há: larga tudo
+  o que há. Resposta: `OR` ou `OQ`, `GDO+<célula>;<modelo>;0` ao mapa inteiro e a ficha com o peso. Os efeitos do objeto ficam
+  com ele.
+- **Pegar**: quando o personagem termina a caminhada (`GKK`) numa célula com objeto, o objeto vai para a bolsa (junta-se ao
+  mesmo modelo e efeitos), a célula é limpa (`GDO-<célula>` ao mapa) e o peso é enviado. Em luta nada se pega. O pegar vem antes
+  da regra de célula e do encontro com o grupo.
+- **Estado do mapa**: quem entra recebe um `GDO+` por objeto do chão e, no mapa de um cercado, um `GDO+<célula>;<modelo>;1;<dur>;<máx>`
+  por objeto de criação posto.
+- **Persistência**: nenhuma, como no jogo (o chão fica na memória; reiniciar o servidor o limpa). O estado do cercado já é gravado
+  (spec 49 §13).
+
+Testes: `ground.rs` (uma célula, um objeto; o primeiro a chegar leva), `object.rs` (largar com as quatro células, tudo de uma vez,
+objeto que não é da bolsa; pegar ao andar e juntar à pilha; quem entra recebe os objetos).
+
+## 38. Espectador, bandeira da luta, energia de quem sai e desafios de feitiço (volta T293)
+
+**Referência.** `GA903<luta>` (um campo só) põe o personagem a olhar a luta de número `<luta>` do mapa dele; com dois campos (`<luta>;<alvo>`) entra na equipe do alvo, como antes. Quem olha precisa de luta já começada, não pode estar em outra luta e, se o `fS` está ligado, é recusado com `Im157`. Entrando: sai do mapa (`GM|-` para os outros), recebe `GJK` com o estado de luta ativa e a marca de espectador, `GS`, os lutadores, a ordem de turnos e o turno aberto; a luta ouve `Im036;<nome>`. Daí em diante ouve tudo o que a luta manda; `GQ` o devolve ao mapa (`GV`); `fS` ligado devolve todos os que olham (`GV`); no fim recebe o `GE` e o mapa. A luta, ao nascer, põe uma bandeira no mapa (`Gc+<chefe>;<tipo>|<chefe>;<célula>;<aparência>|<outro>;<célula>;<aparência>`, tipo 0 entre personagens, 4 contra monstros, 5 contra coletor) e a tira (`Gc-<chefe>`) quando a luta começa ou é cancelada; o mapa ouve `fC<n>` com quantas lutas tem quando uma acaba ou é cancelada. Quem sai da colocação por vontade própria, ou cancela a luta sendo o chefe, perde energia em luta de monstro, agressão, coletor e prisma (10 por nível, mais 3000 contra coletor; o duelo não cobra, e o expulso pelo chefe também não): `Im034;<perda>`, vida 1 se sobra energia, morte por energia se zera. Os desafios 7, 12, 14 e 15 são os dos feitiços 367, 373, 101 e 370: só saem no sorteio se um aliado conhece o feitiço; 7, 12 e 15 perdem no fim do turno de quem o conhece e o tem pronto (sem espera); o 14 perde se o feitiço estava pronto no começo do turno e não foi lançado.
+
+**Nosso.** `Fight::{spectators, audience, spectate_messages, known_spells, flag}`; `session/fight_watch.rs` (`spectate_fight`, `stop_spectating`, `kick_spectators`, `announce_flag`, `sweep_flags`, `tell_fight_count`, `refresh_known_spells`, `leave_penalty`); `energy::leave_loss`; protocolo `ClientMessage::SpectateFight`, `ServerMessage::{FightFlag, FightFlagGone}` (`FlagSide`); `fight/challenges.rs` (`Conditions::spells`, `Fight::can_launch`). A bandeira sai na primeira mensagem que um personagem manda depois do início (o que cobre o início pelo relógio também, pela mensagem seguinte de qualquer um).
+
+**Desvios.** Quem cancela não é levado ao ponto de salvamento (só energia, vida 1 e, sem energia, a morte); o administrador não fura o `fS`; o aviso de início real na lista `fL` segue sendo o da colocação; os feitiços dos personagens são lidos ao começar a luta.
+
+**Testes.** Unidade: protocolo (`GA903<luta>`, `Gc+`, `Gc-`), `fight/options.rs` (luta começada olhável até o `fS`), `fight/challenges/tests.rs` (sorteio por feitiço conhecido, 7, 12, 15 com e sem espera, 14 lançado ou não), `energy.rs`, `session/fight_options.rs` (bandeira, espectador entra e ouve, recusa na colocação, `fS` devolve, `GQ` do espectador, chefe que cancela perde energia e o duelo não, quem sai perde e o expulso não).
+
+## 39. Escolta na sessão (volta T293)
+
+**Referência.** A missão de escolta (tipo 10) leva um NPC que anda atrás do personagem até as coordenadas do objetivo (spec 31 §24). **Nosso.** `session/escort.rs`: enquanto `QuestBooks::escorting` diz que há objetivo de escolta aberto, a entrada no mapa (`GI`) põe o NPC (`WalkingNpc`, ator `-3000000 - personagem`, aparência de reserva: o pacote não nomeia o escoltado) numa célula livre ao lado do personagem, os outros do mapa recebem `GM|+`, e quem entra depois o recebe entre os atores (`Presence::escort_actors`, só com o dono no mapa); a cada fim de caminhada o NPC anda até uma célula vizinha com um `GA` de movimento ao mapa (`Escorts::follow`); na troca de mapa sai do mapa velho com o personagem (`Presence::leave`) e aparece no novo ao `GI`; ao chegar às coordenadas (`QuestBooks::arrive`) a entrada seguinte o termina. **Desvios.** A patrulha por rota (`patrol`) ainda não tem tique na sessão; o escoltado não sobrevive a reiniciar o servidor (volta na primeira entrada no mapa se o objetivo segue aberto). **Teste.** `an_escort_quest_shows_the_walking_npc_follows_the_walk_changes_map_and_ends_on_arrival` (`session/quests.rs`) e `the_escorts_of_a_map_are_listed_with_their_characters` (`escort.rs`).

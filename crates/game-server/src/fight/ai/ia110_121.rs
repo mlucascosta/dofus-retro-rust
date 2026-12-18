@@ -356,6 +356,11 @@ impl Fight {
                     m.time = if walked { 1500 } else { 0 };
                 }
             }
+            (113, 2) => {
+                if self.summon_step(grid, table, id, n, out) {
+                    m.next(1, 3, 1500);
+                }
+            }
             (113, 3) => {
                 if self.spell_of(id, 183).is_some() && foe.is_some() {
                     if self.dp_walk_or_cast(grid, table, id, foe, 183, n, out) {
@@ -366,7 +371,17 @@ impl Fight {
                     }
                 }
             }
-            // class 2
+            // class 2 (phase 0: toward the summoner with the spell 23; the game only reads its cell when it has no better
+            // zone, so with no summoner the step is a no-op)
+            (114, 0) => {
+                if self.spell_of(id, 23).is_some() {
+                    if self.dp_walk(grid, table, id, friend, 23, n, out) {
+                        m.next(-1, 5, 1500);
+                    } else if self.dp_cast(grid, table, id, friend, 23, n, out) {
+                        m.next(0, 4, 1500);
+                    }
+                }
+            }
             (114, 1) => {
                 if self.spell_of(id, 22).is_some() {
                     if self.dp_walk(grid, table, id, friend, 22, n, out) {
@@ -443,7 +458,10 @@ impl Fight {
                 }
             }
             (116, 3) => {
-                // without a foe the game fails (undefined): nothing
+                // without a foe the game reads the cell of nothing: the step fails and the machine stops
+                if foe.is_none() {
+                    m.stop = true;
+                }
                 if let Some(target) = foe {
                     let mine = self.cell_of(id);
                     let own = self.cells_around(grid, mine, true);
@@ -469,9 +487,17 @@ impl Fight {
                     }
                 }
             }
-            // class 5 (phase 0 is not ported; phase 1 reads the summoner)
+            // class 5 (phase 0 summons; phase 1 reads the summoner)
+            (117, 0) => {
+                if self.summon_step(grid, table, id, n, out) {
+                    m.time = 1500;
+                }
+            }
             (117, 1) => {
-                if let (Some(f), Some(_)) = (friend, self.spell_of(id, 94)) {
+                if friend.is_none() {
+                    // the cell of the summoner is read first: the step fails and the machine stops
+                    m.stop = true;
+                } else if let (Some(f), Some(_)) = (friend, self.spell_of(id, 94)) {
                     if self.dp_may_launch(table, id, 94, Some(f)) {
                         if self.dp_walk(grid, table, id, friend, 94, n, out) {
                             m.next(0, 4, 1500);
@@ -575,7 +601,7 @@ impl Fight {
     }
 
     /// The phases that read the summoner (class 6 0 and 1, class 7 0, class 8 1, class 9 1): the game reads the summoner's cell
-    /// without a check, so with no summoner they are left out (spec 44 §91, pending 1). With one: when the limits of
+    /// without a check, so with no summoner the step fails and the machine stops (spec 44 §91, pending 1). With one: when the limits of
     /// `spell` allow it on the summoner, walk to cast on it (next phase `next`), else cast on it.
     #[allow(clippy::too_many_arguments)]
     fn friend_phase(
@@ -590,7 +616,12 @@ impl Fight {
         spell: u32,
         next: (i32, i32),
     ) {
-        let Some(f) = friend else { return };
+        // the game reads the cell of the summoner before it looks at the spell: without one the step fails and the machine
+        // stops there (the turn is left to the clock)
+        let Some(f) = friend else {
+            m.stop = true;
+            return;
+        };
         if !self.dp_may_launch(table, id, spell, Some(f)) {
             return;
         }

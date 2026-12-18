@@ -200,6 +200,7 @@ impl Fight {
         }
         if let Some(f) = self.fighter_mut(me) {
             f.ap -= cost;
+            f.ap_used += cost;
         }
         let n = self.next_action();
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
@@ -323,7 +324,7 @@ impl Fight {
             }
             // the punishment draws once for all its targets (spec 43 R17)
             if e.id == 672 {
-                out.extend(self.punishment_damage(caster, &targets, e, spell, seed, n));
+                out.extend(self.punishment_damage(grid, caster, &targets, e, spell, seed, n));
                 continue;
             }
             // the gift of life acts once, even without a target (spec 43 R15)
@@ -375,7 +376,8 @@ impl Fight {
                 continue;
             }
             // the Odorat (115) draws once for its AP and MP effects: every target gets the first target's points
-            let repeated = spell == 115 && matches!(e.id, 111 | 128 | 168 | 169);
+            // the 144 draws its two values once for the whole zone too
+            let repeated = (spell == 115 && matches!(e.id, 111 | 128 | 168 | 169)) || e.id == 144;
             for (k, target) in targets.into_iter().enumerate() {
                 let seed = if repeated { seed } else { seed.wrapping_add(k as u64) };
                 out.extend(self.apply_effect(grid, caster, target, cell, e, spell, seed, n));
@@ -400,6 +402,9 @@ impl Fight {
         zone: (ZoneShape, u32),
         te: u32,
     ) -> Vec<i64> {
+        if let Some(list) = &self.strike_targets {
+            return list.clone();
+        }
         let Some(me) = self.fighters.iter().find(|f| f.id == caster) else { return Vec::new() };
         let mut cells = sight::zone(grid, cell, me.cell, zone.0, zone.1);
         if te & 32 != 0 && !cells.contains(&me.cell) {
@@ -550,10 +555,10 @@ impl Fight {
             606 | 607 | 608 | 609 | 611 => self.put_on_hit(caster, target, e, spell),
             79 | 788 => self.put_reacting(caster, target, e, spell),
             // reached from a trap, which applies its effects target by target (a cast goes through `apply_spell`)
-            672 => self.punishment_damage(caster, &[target], e, spell, seed, n),
+            672 => self.punishment_damage(grid, caster, &[target], e, spell, seed, n),
             // the life effects with turns put a buff, which only the 89 lets act at the start of the turn (spec 43 R18)
             82 | 85..=88 | 89 if e.turns > 0 => self.dormant_buff(caster, target, e, spell),
-            85..=89 | 671 => self.percent_life_damage(caster, target, e, spell, seed, n),
+            85..=89 | 671 => self.percent_life_damage(Some(grid), caster, target, e, spell, seed, n),
             96..=100 => {
                 let (raw, armour) = self.damage_before_hit(caster, target, e.id, roll);
                 let element = Element::of_damage_effect(e.id).unwrap_or(Element::Neutral);
@@ -954,7 +959,18 @@ impl Fight {
             if spell == same_team_spell && self.team_of(caster) != self.team_of(target) {
                 return Vec::new();
             }
-            self.heal_now(caster, target, roll, e, n, false)
+            let mut out = self.heal_now(caster, target, roll, e, n, false);
+            // the 81 heals with the colour of the element 3 (the third field of the `GA;108`)
+            if e.id == 81 {
+                for m in &mut out {
+                    if let ServerMessage::GameAction { kind: 108, fields, .. } = m {
+                        if let Some(last) = fields.last_mut() {
+                            last.push_str(",2");
+                        }
+                    }
+                }
+            }
+            out
         } else {
             self.quiet_buff(caster, target, e.id, e.turns, spell, Some(e))
         }
@@ -1002,7 +1018,7 @@ impl Fight {
         let mut line = found.over_time.unwrap_or_else(|| Effect::new(87, found.value, found.value));
         line.id = 87;
         line.turns = 0;
-        Some(self.percent_life_damage(found.caster, target, &line, found.spell, seed, n))
+        Some(self.percent_life_damage(None, found.caster, target, &line, found.spell, seed, n))
     }
 
     /// Effect 130. With turns above 0, a stored buff of value 0. Otherwise the roll leaves a character (never below 0)
@@ -1171,8 +1187,8 @@ impl Fight {
         (raw, out)
     }
 
-    /// Templates 232, 233, 423 and 1071 react to a hit or to a loss of points. Any other template does nothing.
-    /// Effect 1045 stays out. `worth` is the line's first field for an AP loss and 0 otherwise.
+    /// Templates 232, 233, 423, 1045 and 1071 react to a hit or to a loss of points. Any other template does nothing.
+    /// `worth` is the line's first field for an AP loss and 0 otherwise.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_monsters(
         &mut self,
@@ -1188,6 +1204,7 @@ impl Fight {
             Some(232) => self.template_232(caster, target, spell, n),
             Some(233) => self.template_233(caster, target, effect, spell, n),
             Some(423) => self.template_423(caster, target, effect, n),
+            Some(1045) => self.template_1045(caster, target, effect, n),
             Some(1071) => self.template_1071(caster, target, effect, spell, n, worth),
             _ => Vec::new(),
         }
@@ -1298,6 +1315,23 @@ impl Fight {
 
     /// Template 423: one element state comes on and the other three go off. `GA;950` is sent for a state that was on
     /// and for the state that comes on. The states are written directly, not through effect 950.
+    /// Template 1045: a damage or steal of the even-numbered lines (93, 94, 98, 99) puts the state 30 on and takes the
+    /// state 29 off; the odd-numbered lines (91, 92, 96, 97) do the reverse. The state goes on first, then the other off.
+    fn template_1045(&mut self, caster: i64, target: i64, effect: u32, n: u32) -> Vec<ServerMessage> {
+        let (on, off) = match effect {
+            93 | 94 | 98 | 99 => (30, 29),
+            91 | 92 | 96 | 97 => (29, 30),
+            _ => return Vec::new(),
+        };
+        let Some(f) = self.fighter_mut(target) else { return Vec::new() };
+        f.states.insert(on, 1);
+        let mut out = vec![game(Some(n), FightAction::State { caster, target, state: on, on: true })];
+        if self.fighter_mut(target).is_some_and(|f| f.states.remove(&off).is_some()) {
+            out.push(game(Some(n), FightAction::State { caster, target, state: off, on: false }));
+        }
+        out
+    }
+
     fn template_423(&mut self, caster: i64, target: i64, effect: u32, n: u32) -> Vec<ServerMessage> {
         let Some((on, clear)) = (match effect {
             99 | 94 => Some((37, [38, 36, 35])),

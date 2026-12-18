@@ -20,6 +20,27 @@ fn info(code: &str) -> ServerMessage {
     ServerMessage::Info { code: code.into(), params: None }
 }
 
+/// The durability an object carries and the most it can have, from its effects (`32c#<most>#<now>#<most>`, in hexadecimal;
+/// the form `32c####<now>` has only the durability, and then the most comes from the effects of the model). An object
+/// with none is new: it has all the durability its model gives, and 0 for a model with none.
+fn durability_of(effects: &str, model_effects: Option<&str>) -> (i32, i32) {
+    let find = |text: &str| -> Option<Vec<String>> {
+        text.split(',')
+            .find(|e| e.split('#').next() == Some(EFFECT_DURABILITY))
+            .map(|e| e.split('#').map(str::to_owned).collect())
+    };
+    let hex = |s: Option<&String>| s.filter(|s| !s.is_empty()).and_then(|s| i32::from_str_radix(s, 16).ok());
+    let model_max = model_effects.and_then(find).and_then(|f| hex(f.get(1)));
+    match find(effects) {
+        Some(f) => {
+            let now = hex(f.get(2)).or_else(|| hex(f.last())).unwrap_or(0);
+            let max = hex(f.get(1)).or(model_max).unwrap_or(now);
+            (now.min(max), max)
+        }
+        None => (model_max.unwrap_or(0), model_max.unwrap_or(0)),
+    }
+}
+
 fn seconds() -> u64 {
     u64::try_from(super::pet::unix_ms() / 1000).unwrap_or(0)
 }
@@ -48,6 +69,19 @@ impl Session {
         reply.messages.insert(0, gone);
         crate::persist::save(world);
         reply
+    }
+
+    /// The mounts out in the pen of the paddock of `map`, as the actors of the map: they stand on the cell where the mounts
+    /// of the paddock start.
+    pub(super) fn pen_actors(world: &World, map: u32) -> Vec<ActorChange> {
+        let Some(paddock) = world.paddocks.get(map) else { return Vec::new() };
+        let mounts = world.inventories.mounts();
+        mounts
+            .raising_ids(map)
+            .into_iter()
+            .filter_map(|id| mounts.get(id))
+            .map(|m| ActorChange::Enter(breeding::pen_actor(m, paddock.mount_cell)))
+            .collect()
     }
 
     /// The notice of the paddock of `map` as the players left it (spec 52 §7.1), None when the map has no paddock.
@@ -154,6 +188,59 @@ impl Session {
         Reply { messages: vec![ServerMessage::MountPanelClosed], close: false }
     }
 
+    /// `OU<object>|<target>|<cell>`: a breeding object is put on a cell of the paddock of the map (spec 52 §7.2); any other
+    /// object is used as `OU<object>` is.
+    pub(super) fn use_item_at(&mut self, id: u32, cell: i32, world: &mut World) -> Reply {
+        let (Some(me), Some((map, _))) = (self.selected, self.place) else { return Reply::default() };
+        let Some(name) = world.characters.get(me).map(|c| c.name.clone()) else { return Reply::default() };
+        let Some(item) = world.inventories.of(&name).into_iter().find(|i| i.id == id && i.position.is_none()) else {
+            return Reply::default();
+        };
+        if breeding::kind_of(item.model).is_none() {
+            return self.use_item(id, world);
+        }
+        let Some(paddock) = world.paddocks.get(map).cloned() else { return Reply::default() };
+        if self.fight.is_some() {
+            return Reply::default();
+        }
+        let (durability, max) = durability_of(&item.effects, world.items.get(item.model).map(|m| m.effects.as_str()));
+        let (has_guild, may_arrange) =
+            world.presence.guilds.member(me).map_or((false, false), |(_, m)| (true, m.can(guilds::SET_PADDOCKS)));
+        let object = breeding::ParkObject { model: item.model, owner: me, durability, max };
+        let placed = world.inventories.mounts_mut().park_mut(map).place(
+            cell,
+            object,
+            &paddock.object_cells,
+            paddock.most_objects,
+            has_guild,
+            may_arrange,
+        );
+        match placed {
+            Err(breeding::PlaceRefusal::NoGuild | breeding::PlaceRefusal::BadCell) => {
+                return Reply { messages: vec![ServerMessage::Nothing], close: false }
+            }
+            Err(breeding::PlaceRefusal::NoRight) => return Reply { messages: vec![info("193")], close: false },
+            Err(breeding::PlaceRefusal::Full) => return Reply { messages: vec![info("1107")], close: false },
+            Ok(()) => {}
+        }
+        let left = world.inventories.take(&name, id, 1).unwrap_or(0);
+        let mut out = vec![
+            ServerMessage::Info { code: "022".into(), params: Some(format!("1~{}", item.model)) },
+            if left == 0 { ServerMessage::ItemRemoved(id) } else { ServerMessage::ItemQuantity { id, quantity: left } },
+        ];
+        let shown = ServerMessage::GroundObject(GroundObject {
+            placed: true,
+            cell: CellId(cell as u16),
+            rest: vec![item.model.to_string(), "1".into(), durability.to_string(), max.to_string()],
+        });
+        world.presence.send_to_map(map, self.link, shown.clone());
+        out.push(shown);
+        out.extend(gather_sheet(world.characters, world.items, me.0, false, world.inventories));
+        crate::persist::save(world);
+        crate::persist::save_paddocks(world);
+        Reply { messages: out, close: false }
+    }
+
     /// `Ro<cell>`: a member with the right to arrange the paddock takes the breeding object off the cell; it comes back to
     /// the bag with the durability it has left, and the map is told the cell is empty (spec 52 §7.2).
     pub(super) fn park_remove_object(&mut self, cell: i32, world: &mut World) -> Reply {
@@ -212,6 +299,19 @@ impl Session {
         out >= size
     }
 
+    /// The map of the paddock sees a mount go out to the pen or come back (`GM|+`, `GM|-`). The character itself is told in
+    /// its reply when it stands on that map.
+    fn tell_pen_map(&self, world: &World, map: u32, change: ActorChange, out: &mut Vec<ServerMessage>) {
+        let message = ServerMessage::MapActors(vec![change]);
+        if self.place.map(|p| p.0) == Some(map) {
+            out.push(message.clone());
+        }
+        match self.link {
+            Some(conn) => world.presence.send_to_map(map, Some(conn), message),
+            None => world.presence.send_to_map(map, None, message),
+        }
+    }
+
     /// `Ef<action><number>` with the stable open: `p` sends a mount of the stable out to the pen, `g` takes it back.
     pub(super) fn pen_move(&mut self, action: char, number: u32, world: &mut World) -> Reply {
         if !self.stable {
@@ -235,6 +335,11 @@ impl Session {
                     out.push(ServerMessage::PenEntry { kind: '+', text: m.packet(now) });
                 }
                 out.push(ServerMessage::StableEntry { kind: '-', text: number.to_string() });
+                let cell = world.paddocks.get(map).map_or(0, |p| p.mount_cell);
+                let actor = world.inventories.mounts().get(number).map(|m| breeding::pen_actor(m, cell));
+                if let Some(actor) = actor {
+                    self.tell_pen_map(world, map, ActorChange::Enter(actor), &mut out);
+                }
             }
             'g' => {
                 let in_pen = world.inventories.mounts().raised(&owner, map).iter().any(|m| m.id == number);
@@ -250,6 +355,7 @@ impl Session {
                     let kind = if m.size == 50 { '~' } else { '+' };
                     out.push(ServerMessage::StableEntry { kind, text: m.packet(now) });
                 }
+                self.tell_pen_map(world, map, ActorChange::Leave(i64::from(number)), &mut out);
             }
             _ => return Reply::default(),
         }
@@ -505,5 +611,121 @@ mod tests {
         sent(&mut realm, &mut s, C::MountSellPark(900_000));
         let park = crate::persist::testing::reload(&store).inventories.mounts().park(map).cloned().unwrap();
         assert_eq!((park.price, park.objects.get(&50)), (Some(900_000), Some(&object)));
+    }
+
+    #[test]
+    fn a_mount_in_the_pen_is_an_actor_of_the_map_for_who_enters_and_who_is_there() {
+        let (mut realm, mut s, map) = realm_with_paddock();
+        let mut mount = Mount::new(4, "Bow", 10, 0, false);
+        mount.stable = Some(map);
+        realm.inventories.mounts_mut().insert(mount);
+        s.stable = true;
+        let out = sent(&mut realm, &mut s, C::PenMove { action: 'p', id: 4 });
+        let enters = |messages: &[ServerMessage]| {
+            messages
+                .iter()
+                .filter_map(|m| match m {
+                    ServerMessage::MapActors(changes) => Some(changes.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|c| match c {
+                    ActorChange::Enter(a) if a.id() == Some(4) => Some((a.cell(), a.name().to_owned())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(enters(&out), vec![(Some(CellId(60)), "SansNom".to_owned())], "{out:?}");
+        let entry = sent(&mut realm, &mut s, C::RequestMapContent);
+        assert_eq!(enters(&entry), vec![(Some(CellId(60)), "SansNom".to_owned())], "{entry:?}");
+        s.stable = true;
+        let back = sent(&mut realm, &mut s, C::PenMove { action: 'g', id: 4 });
+        assert!(
+            back.iter().any(|m| matches!(m, ServerMessage::MapActors(c) if c == &[ActorChange::Leave(4)])),
+            "{back:?}"
+        );
+        assert!(
+            enters(&sent(&mut realm, &mut s, C::RequestMapContent)).is_empty(),
+            "back in the stable: not on the map"
+        );
+    }
+
+    /// Bow with a breeding object (7590, effect `32c#64#14#64`: 20 of 100) in the bag.
+    fn with_object(realm: &mut Realm) -> u32 {
+        realm.items = crate::items::ItemTable::parse("7590:12:1:1:0::\n").unwrap();
+        realm.inventories.give("Bow", 7590, 2, "32c#64#14#64")
+    }
+
+    #[test]
+    fn ou_on_a_cell_of_the_paddock_places_the_breeding_object_and_the_map_is_told() {
+        let (mut realm, mut s, map) = realm_with_paddock();
+        let item = with_object(&mut realm);
+        let bow = realm.characters.named("Bow").unwrap().id;
+        let out = sent(&mut realm, &mut s, C::UseItemAt { id: item, target: -1, cell: 50 });
+        assert!(out.contains(&ServerMessage::ItemQuantity { id: item, quantity: 1 }), "{out:?}");
+        assert!(
+            out.iter().any(|m| matches!(m, ServerMessage::GroundObject(o)
+            if o.placed && o.cell == CellId(50) && o.rest == ["7590", "1", "20", "100"])),
+            "{out:?}"
+        );
+        let placed = realm.inventories.mounts().park(map).unwrap().objects.get(&50).cloned().unwrap();
+        assert_eq!((placed.model, placed.owner, placed.durability, placed.max), (7590, bow, 20, 100));
+        // the same cell, a cell that takes no object, and a paddock with the objects it takes: refused, the bag keeps it
+        assert_eq!(
+            sent(&mut realm, &mut s, C::UseItemAt { id: item, target: -1, cell: 50 }),
+            vec![ServerMessage::Nothing]
+        );
+        assert_eq!(
+            sent(&mut realm, &mut s, C::UseItemAt { id: item, target: -1, cell: 99 }),
+            vec![ServerMessage::Nothing]
+        );
+        let bag = realm.inventories.of("Bow").into_iter().find(|i| i.id == item).unwrap();
+        assert_eq!(bag.quantity, 1);
+        let state = realm.inventories.mounts_mut().park_mut(map);
+        for cell in [200, 201] {
+            state.objects.insert(cell, ParkObject { model: 7590, owner: bow, durability: 1, max: 1 });
+        }
+        assert_eq!(
+            info_codes(&sent(&mut realm, &mut s, C::UseItemAt { id: item, target: -1, cell: 51 })),
+            vec!["1107"]
+        );
+        // without the right to arrange the paddock
+        realm.inventories.mounts_mut().park_mut(map).objects.retain(|c, _| *c != 200);
+        realm.presence.guilds.of_mut(bow).unwrap().members.get_mut(&bow).unwrap().rights = 0;
+        assert_eq!(info_codes(&sent(&mut realm, &mut s, C::UseItemAt { id: item, target: -1, cell: 51 })), vec!["193"]);
+    }
+
+    #[test]
+    fn the_objects_of_a_paddock_are_sent_to_who_enters_its_map() {
+        let (mut realm, mut s, map) = realm_with_paddock();
+        let bow = realm.characters.named("Bow").unwrap().id;
+        realm
+            .inventories
+            .mounts_mut()
+            .park_mut(map)
+            .objects
+            .insert(50, ParkObject { model: 7590, owner: bow, durability: 12, max: 100 });
+        let entry = sent(&mut realm, &mut s, C::RequestMapContent);
+        assert!(
+            entry.iter().any(|m| matches!(m, ServerMessage::GroundObject(o)
+            if o.placed && o.cell == CellId(50) && o.rest == ["7590", "1", "12", "100"])),
+            "{entry:?}"
+        );
+    }
+
+    #[test]
+    fn a_wild_mount_that_mated_and_left_is_told_to_the_map_and_to_its_raiser() {
+        let (mut realm, _, map) = realm_with_paddock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let _bow = trader(&mut realm, 1, 1);
+        heard(&rx);
+        realm.presence.map_positions.insert(map, crate::collectors::MapPosition { x: 4, y: -7, subarea: 1 });
+        let left = [breeding::Departure { map, mount: 12, owner: "Bow".into() }];
+        breeding::tell_departures(&realm.presence, &realm.characters, &left);
+        let got = heard(&rx);
+        assert!(got.contains(&ServerMessage::MapActors(vec![ActorChange::Leave(12)])), "{got:?}");
+        assert!(got.contains(&ServerMessage::Info { code: "0111".into(), params: Some("~4,-7".into()) }), "{got:?}");
+        assert!(got.contains(&ServerMessage::PenEntry { kind: '-', text: "12".into() }));
     }
 }

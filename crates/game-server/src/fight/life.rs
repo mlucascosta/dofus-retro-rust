@@ -123,6 +123,7 @@ impl Fight {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn percent_life_damage(
         &mut self,
+        grid: Option<&Grid>,
         caster: i64,
         target: i64,
         e: &Effect,
@@ -156,7 +157,7 @@ impl Fight {
         let mut val = life / 100 * jet - fixed;
         val -= ((val as f32) / 100.0) as i64 * percent;
         val = formulas::reduce_by_percent(val, stats.get(164));
-        let (val, mut out) = self.on_hit_buffs(caster, target, seed, n, spell, val.max(0));
+        let (val, mut out) = self.on_hit_from(grid, element, caster, target, seed, n, spell, val.max(0));
         let taken = self.take_life(target, val);
         out.extend(self.life_tree(caster, target, taken, n));
         if e.id == 671 {
@@ -218,8 +219,10 @@ impl Fight {
     /// Effect 672 (spec 43 R17): the punishment. One draw for all the targets; the damage depends on the caster's base
     /// maximum life and on how much life it has left (most with half of it), and takes the neutral resistance and the 105
     /// reduction of each target, with no armour.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn punishment_damage(
         &mut self,
+        grid: &Grid,
         caster: i64,
         targets: &[i64],
         e: &Effect,
@@ -239,7 +242,8 @@ impl Fight {
         for &target in targets {
             let (target, redirect) = self.redirect_target(caster, target, spell, true, n);
             out.extend(redirect);
-            let (mut dmg, hooks) = self.on_hit_buffs(caster, target, seed, n, spell, damage);
+            let (mut dmg, hooks) =
+                self.on_hit_from(Some(grid), Element::Neutral, caster, target, seed, n, spell, damage);
             out.extend(hooks);
             let neutral = self.total_stats(target).effect(214);
             // Outside -2..=2 the percent applies with its sign, so a negative resistance raises the damage (spec 43 R17).

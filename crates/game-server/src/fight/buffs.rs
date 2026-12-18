@@ -209,8 +209,8 @@ impl Fight {
     }
 
     /// Effect 9 on one buff: a close hit can push the holder away and cancel that hit. A poison spell and a hit on
-    /// oneself never push. Without a grid the push is not done (the damage stays). A push that cannot move leaves the
-    /// damage: the collision roll of 28 to 33 and the packet to cell 0 are not done.
+    /// oneself never push. Without a grid the push is not done (the damage stays). A push blocked at its first cell is a
+    /// collision: the hit becomes 28 to 33 damage and the packet goes to cell 0.
     #[allow(clippy::too_many_arguments)]
     fn step_back(
         &mut self,
@@ -245,6 +245,13 @@ impl Fight {
             *raw = 0;
             out.extend(moved);
             out.extend(self.after_move(grid, target));
+        } else if self.fighters.iter().any(|f| f.id == target && !f.states.contains_key(&ROOTED_STATE))
+            && sight::straight_direction(grid, self.cell_of(caster), before).is_some()
+        {
+            // the collision: a push blocked at its first cell replaces the hit by 28 to 33 damage and sends the
+            // displacement to cell 0
+            *raw = 28 + (roll(seed, 0x0009_1000 + index as u64) % 6) as i64;
+            out.push(game(Some(n), FightAction::Displace { kind: 5, actor: target, target, cell: CellId(0) }));
         }
     }
 
@@ -424,7 +431,7 @@ impl Fight {
             .find(|f| f.id == id)
             .map(|f| f.buffs.iter().filter(|b| b.effect == 131).cloned().collect())
             .unwrap_or_default();
-        let used = self.fighters.iter().find(|f| f.id == id).map(|f| (f.ap_opened - f.ap).max(0)).unwrap_or(0);
+        let used = self.fighters.iter().find(|f| f.id == id).map(|f| f.ap_used.max(0)).unwrap_or(0);
         let mut out = Vec::new();
         for b in held {
             let Some(line) = b.on_hit.as_ref() else { continue };

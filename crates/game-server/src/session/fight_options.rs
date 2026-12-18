@@ -50,6 +50,7 @@ impl Session {
             return Reply { messages: vec![ServerMessage::Nothing], close: false };
         };
         let map = fight.map;
+        let kick = on && option == FightOption::BlockSpectators;
         let team = fight.team_of_hero(me);
         let (yes, no) = option.notices();
         let params = (option == FightOption::BlockSpectators)
@@ -68,6 +69,9 @@ impl Session {
         for hero in others {
             world.presence.send_to_character(hero, go.clone());
         }
+        if kick {
+            super::fight_watch::kick_spectators(world, id);
+        }
         Reply { messages: vec![go, notice], close: false }
     }
 
@@ -82,6 +86,9 @@ impl Session {
         let Some(fight) = world.fights.get_mut(id) else {
             return Reply::default();
         };
+        if fight.spectators.contains(&me) {
+            return self.stop_spectating(world);
+        }
         let Some(departure) = fight.leave_placement(me, target) else {
             return Reply::default();
         };
@@ -91,6 +98,13 @@ impl Session {
         };
         let remaining = fight.heroes.clone();
         let (map, group) = (fight.map, fight.group);
+        let flag = fight.flag.as_ref().filter(|f| !f.gone).map(|f| f.chief.id);
+        // who leaves by itself (or cancels) pays energy, unless the fight is a duel (spec 41 §38)
+        let mut paid = Vec::new();
+        if target.is_none() && gone.contains(&me) {
+            let cell = self.place.map_or(0, |p| p.1);
+            paid = super::fight_watch::leave_penalty(world, id, me, map, cell);
+        }
         let left = ServerMessage::FightLeft;
         for &who in &gone {
             let leave = ServerMessage::MapActors(vec![ActorChange::Leave(who)]);
@@ -104,6 +118,10 @@ impl Session {
         }
         if departure == Departure::Cancelled {
             world.fights.remove(id);
+            if let Some(chief) = flag {
+                world.presence.send_to_map(map, None, ServerMessage::FightFlagGone(chief));
+            }
+            super::fight_watch::tell_fight_count(world, map);
             if let Some(group) = group {
                 let back = combat::group_now(
                     world.monsters,
@@ -128,7 +146,9 @@ impl Session {
         self.fight = None;
         self.pending = None;
         self.follow_table(CharacterId(me), world);
-        Reply { messages: vec![left], close: false }
+        let mut messages = vec![left];
+        messages.extend(paid);
+        Reply { messages, close: false }
     }
 }
 
@@ -374,6 +394,107 @@ mod tests {
         assert!(realm.presence.fight_conn(1).is_none() && realm.presence.fight_conn(2).is_none());
         realm.handle(&mut s[1], "GI");
         assert!(s[1].fight.is_none());
+    }
+
+    /// The duel of Bow and Belle, started (both ready), with Chris on the map and every listener emptied.
+    fn started_duel() -> (Realm, [Session; 3], [Receiver<ServerMessage>; 3]) {
+        let (mut realm, mut s, rx) = duel();
+        realm.handle(&mut s[0], "GR1");
+        realm.handle(&mut s[1], "GR1");
+        rx.iter().for_each(|rx| while rx.try_recv().is_ok() {});
+        (realm, s, rx)
+    }
+
+    #[test]
+    fn a_fight_shows_its_flag_to_the_map_until_it_starts() {
+        let (mut realm, mut s, rx) = trio();
+        realm.handle(&mut s[0], "GA9002");
+        realm.handle(&mut s[1], "GA9011");
+        let seen = heard(&rx[2]);
+        let flag = seen.iter().find_map(|m| match m {
+            ServerMessage::FightFlag { kind, chief, other } => Some((*kind, chief.id, other.id)),
+            _ => None,
+        });
+        assert_eq!(flag, Some((0, 1, 2)), "{seen:?}");
+        realm.handle(&mut s[0], "GR1");
+        realm.handle(&mut s[1], "GR1");
+        realm.handle(&mut s[2], "fL");
+        assert!(heard(&rx[2]).contains(&ServerMessage::FightFlagGone(1)));
+    }
+
+    #[test]
+    fn a_character_watches_a_fight_that_started_and_hears_it_and_the_fight_hears_its_name() {
+        let (mut realm, mut s, rx) = started_duel();
+        let reply = realm.handle(&mut s[2], "GA9031").messages;
+        assert!(matches!(&reply[0], ServerMessage::FightJoined(j) if j.spectator && j.state == 3), "{reply:?}");
+        assert_eq!(realm.fights.get(1).unwrap().spectators, vec![3]);
+        assert!(heard(&rx[0]).iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "036")));
+        // what the fight does reaches the spectator
+        realm.handle(&mut s[0], "Gt");
+        realm.handle(&mut s[1], "Gt");
+        assert!(!heard(&rx[2]).is_empty());
+    }
+
+    #[test]
+    fn a_fight_in_its_placement_and_an_unknown_fight_cannot_be_watched() {
+        let (mut realm, mut s, _rx) = duel();
+        let refused = vec![notice("157")];
+        assert_eq!(realm.handle(&mut s[2], "GA9031").messages, refused);
+        assert_eq!(realm.handle(&mut s[2], "GA9039").messages, refused);
+        assert!(realm.fights.get(1).unwrap().spectators.is_empty());
+    }
+
+    #[test]
+    fn blocking_the_spectators_sends_the_watching_ones_back_and_refuses_new_ones() {
+        let (mut realm, mut s, rx) = started_duel();
+        realm.handle(&mut s[2], "GA9031");
+        heard(&rx[2]);
+        realm.handle(&mut s[0], "fS");
+        assert!(heard(&rx[2]).contains(&ServerMessage::FightLeft));
+        assert!(realm.fights.get(1).unwrap().spectators.is_empty());
+        assert_eq!(realm.handle(&mut s[2], "GA9031").messages, vec![notice("157")]);
+    }
+
+    #[test]
+    fn a_spectator_that_leaves_is_back_on_the_map() {
+        let (mut realm, mut s, _rx) = started_duel();
+        realm.handle(&mut s[2], "GA9031");
+        assert_eq!(realm.handle(&mut s[2], "GQ").messages, vec![ServerMessage::FightLeft]);
+        assert!(s[2].fight.is_none() && realm.presence.fight_conn(3).is_none());
+        assert!(realm.fights.get(1).unwrap().spectators.is_empty());
+    }
+
+    #[test]
+    fn the_chief_that_cancels_an_attack_loses_energy_and_a_duel_costs_none() {
+        let (mut realm, mut s, _rx) = trio();
+        side(&mut realm, 1, 1);
+        side(&mut realm, 2, 2);
+        realm.handle(&mut s[0], "GA9062");
+        let level = realm.characters.get(CharacterId(1)).unwrap().level;
+        let reply = realm.handle(&mut s[0], "GQ").messages;
+        let loss = 10 * i64::from(level);
+        let notice = ServerMessage::Info { code: "034".into(), params: Some(loss.to_string()) };
+        assert!(reply.contains(&notice), "{reply:?}");
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().energy, crate::energy::MAX_ENERGY - loss);
+        let (mut realm, mut s, _rx) = duel();
+        realm.handle(&mut s[0], "GQ");
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().energy, crate::energy::MAX_ENERGY);
+    }
+
+    #[test]
+    fn a_team_member_that_leaves_an_attack_loses_energy_but_one_that_is_expelled_does_not() {
+        let (mut realm, mut s, _rx) = trio();
+        side(&mut realm, 1, 1);
+        side(&mut realm, 2, 2);
+        side(&mut realm, 3, 1);
+        realm.handle(&mut s[0], "GA9062");
+        assert!(matches!(&realm.handle(&mut s[2], "GA903;1").messages[0], ServerMessage::FightJoined(_)));
+        realm.handle(&mut s[0], "GQ3");
+        assert_eq!(realm.characters.get(CharacterId(3)).unwrap().energy, crate::energy::MAX_ENERGY, "expelled");
+        realm.handle(&mut s[2], "GA903;1");
+        let reply = realm.handle(&mut s[2], "GQ").messages;
+        assert!(reply.iter().any(|m| matches!(m, ServerMessage::Info { code, .. } if code == "034")), "{reply:?}");
+        assert!(realm.characters.get(CharacterId(3)).unwrap().energy < crate::energy::MAX_ENERGY);
     }
 
     #[test]

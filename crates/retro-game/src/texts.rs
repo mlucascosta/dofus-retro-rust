@@ -2038,6 +2038,8 @@ pub const MOUNT_MATURITY: &str = "Maturidade";
 pub const MOUNT_LOVE: &str = "Amor";
 pub const MOUNT_SHARE: &str = "Experiência para a montaria";
 pub const MOUNT_NONE: &str = "Nenhuma montaria";
+/// The owner shown on a mount in a pen that has no owner.
+pub const PEN_NO_OWNER: &str = "Sem dono";
 pub const MOUNT_STABLE: &str = "Estábulo";
 pub const MOUNT_PEN: &str = "Cercado";
 pub const MOUNT_TO_PEN: &str = "Para o cercado";

@@ -2702,7 +2702,14 @@ mínimo; IA 20 com inimigo longe).
   feitiço (e não vizinho, e sem poder lançar da casa de agora): até 30 vezes o monstro procura um vizinho mais longe do alvo de
   onde o feitiço alcança, e anda até a casa achada (cabendo nos PM), sem seguir para o andar comum. Ours: o vizinho tem de ser
   andável e livre. O andar comum do §17 dos outros modelos (IA 102) segue sem recuo.
-- **Falta:** passos que leem o invocador nulo (o jogo falha, indefinido), invocação das classes 10 e 5, IA 20 com inimigo longe e
+- **Falta (fechado na T290, §95):** passos que leem o invocador nulo, invocação das classes 10 e 5, IA 20 com inimigo longe e
   o passo que evita armadilha.
 - **Testes** (`ai/ia110_121_tests.rs`): passo para a reta, sem passo ao lado do alvo ou sem PM, recuo até o alcance mínimo.
 
+## 95. O que sobrava de S9 (T290, 18/12/2026)
+
+- **Invocador nulo (IA 110 a 121).** O jogo trata o invocador de dois jeitos. As funções de ajuda (`moveToAttack`, `tryCastSpell`) aceitam alvo nulo e não fazem nada: esses passos seguem sem efeito e a máquina segue contando. Os passos que leem a célula do invocador antes de olhar o feitiço (`canLaunchSpell(..., invocador.getCell())`) falham: a máquina para ali e a vez fica para o relógio. No porte, `friend_phase` e a fase 1 da classe 5 param a máquina (`Machine::stop`) quando não há invocador; a fase 0 da classe 2 (feitiço 23) é a versão que não lê a célula e fica sem efeito. A fase 3 da classe 4 sem inimigo também falha (célula de nada) e para a máquina.
+- **Invocação das classes 10 e 5.** A fase 2 da classe 10 (`(113, 2)`) e a fase 0 da classe 5 (`(117, 0)`) chamam `summon_step` (o `invocIfPossible` do jogo); a da classe 10 grava `(1, 3, 1500)` se invocou, a da classe 5 só o tempo 1500.
+- **IA 20 com inimigo longe.** Quando o inimigo não está ao lado depois de andar, o ataque (feitiço 949) vai a uma célula do caminho até ele: das duas primeiras casas do caminho guloso (a de menor distância ao inimigo a cada passo), a última que não é a do inimigo nem uma glifo do monstro; sem nenhuma, a casa vizinha na direção do inimigo (nada se ocupada). **Nossa:** o caminho é o guloso de quatro direções, não o `getShortestPathBetween` do jogo.
+- **Passo da armadilha (IA 2 e IA 3, fase 6).** Com feitiço de armadilha (tipo 5) e um inimigo, as casas que o jogo lista ao redor do inimigo (livres, andáveis, sem armadilha, e as vizinhas livres delas) menos as vizinhas do monstro e a do inimigo; sorteia-se uma e tenta-se cada armadilha nela; se lançou, grava `(2, 2)`. As casas com armadilha já ficam de fora da lista (`cells_around`). O buff de inimigo (132) segue de fora.
+- Testes: `ai/ia110_121_tests.rs`, `ai/glyphs_tests.rs` e `ai/tests.rs`.

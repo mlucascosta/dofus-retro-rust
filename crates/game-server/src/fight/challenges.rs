@@ -44,6 +44,9 @@ const BOSS_BANS: [(u32, &[u32]); 14] = [
 const NEAR_TEMPLATES: [u32; 22] =
     [98, 111, 120, 382, 473, 794, 796, 800, 801, 803, 805, 806, 807, 808, 841, 847, 868, 970, 171, 200, 666, 582];
 
+/// The spells the challenges 7, 12, 14 and 15 are about.
+const SPELL_CHALLENGES: [u32; 4] = [367, 373, 101, 370];
+
 /// The damage effects the rules look at, and the heal, the MP, AP and range effects.
 const DAMAGING: [u32; 17] = [82, 85, 86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 141];
 const HEALING: u32 = 108;
@@ -154,10 +157,12 @@ pub struct Conditions {
     /// An ally is of a class whose damage is indirect.
     pub indirect: bool,
     pub solo: bool,
+    /// An ally knows spell 367, 373, 101 and 370, in this order (challenges 7, 12, 14 and 15).
+    pub spells: [bool; 4],
 }
 
-/// Whether challenge `id` (with its condition bits) may be drawn under `c`. The challenges that need a spell the character
-/// knows (7, 12, 14, 15) are never drawn: the fight does not keep the spells of the characters.
+/// Whether challenge `id` (with its condition bits) may be drawn under `c`. The challenges that need a spell (7, 12, 14,
+/// 15) are drawn only when an ally of the fight knows it.
 pub fn eligible(id: u32, bits: u32, c: &Conditions) -> bool {
     if bits & 1 != 0 && !c.several_foes
         || bits & 2 != 0 && !c.several_allies
@@ -168,7 +173,10 @@ pub fn eligible(id: u32, bits: u32, c: &Conditions) -> bool {
         return false;
     }
     match id {
-        7 | 12 | 14 | 15 => return false,
+        7 if !c.spells[0] => return false,
+        12 if !c.spells[1] => return false,
+        14 if !c.spells[2] => return false,
+        15 if !c.spells[3] => return false,
         48 if !c.level_gap => return false,
         5 if c.boss.is_some() => return false,
         36 if !c.far_foes => return false,
@@ -272,6 +280,11 @@ impl Fight {
         roll(self.seed ^ CHALLENGE_SALT, self.challenges.draws)
     }
 
+    /// Whether character `who` knows `spell` and it is not waiting for its cooldown.
+    fn can_launch(&self, who: i64, spell: u32) -> bool {
+        self.known_spells.get(&who).is_some_and(|k| k.contains(&spell)) && !self.on_cooldown(who, spell)
+    }
+
     fn is_summon(&self, id: i64) -> bool {
         self.fighters.iter().find(|f| f.id == id).is_some_and(|f| f.summoner.is_some() || f.clone)
     }
@@ -359,6 +372,8 @@ impl Fight {
                 .filter_map(|id| self.hero_lines.get(id))
                 .any(|l| matches!(l.class, 1 | 2 | 4 | 5 | 10)),
             solo: allies.len() == 1,
+            spells: SPELL_CHALLENGES
+                .map(|spell| allies.iter().any(|id| self.known_spells.get(id).is_some_and(|k| k.contains(&spell)))),
         }
     }
 
@@ -498,6 +513,27 @@ impl Fight {
             (6, Event::TurnStart(_)) => c.casts.clear(),
             // 8: walk without a tackle and end every turn without MP
             (8, Event::Moved { failed: true, .. }) => return lose_turn,
+            // 7, 12 and 15: a turn that ends with the spell known and ready is lost
+            (7 | 12 | 15, Event::TurnEnd(who)) if self.is_hero_of_team0(*who) => {
+                let spell = SPELL_CHALLENGES[if c.id == 7 {
+                    0
+                } else if c.id == 12 {
+                    1
+                } else {
+                    3
+                }];
+                if self.can_launch(*who, spell) {
+                    return Ruling::Lose(Some(*who));
+                }
+            }
+            // 14: the spell was ready at the start of the turn and was not cast
+            (14, Event::TurnStart(who)) if self.is_hero_of_team0(*who) => {
+                c.mark = i64::from(self.can_launch(*who, SPELL_CHALLENGES[2]));
+            }
+            (14, Event::Cast { who, spell: 101 }) if self.is_hero_of_team0(*who) => c.mark = 0,
+            (14, Event::TurnEnd(who)) if self.is_hero_of_team0(*who) && c.mark == 1 => {
+                return Ruling::Lose(Some(*who));
+            }
             (8, Event::TurnEnd(who)) if self.mp_of(Some(*who)) != 0 => return Ruling::Lose(Some(*who)),
             // 9: no spell, only the weapon; 11: no weapon
             (9, Event::Cast { who, spell }) if *spell != 0 && self.is_hero_of_team0(*who) => return lose_turn,

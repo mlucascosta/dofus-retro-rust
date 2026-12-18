@@ -72,7 +72,7 @@ impl Session {
         let Some(c) = world.characters.get(id) else {
             return Reply::default();
         };
-        let actor = Actor::character(
+        let mut actor = Actor::character(
             c.id.0,
             &c.name,
             c.breed.0,
@@ -83,23 +83,28 @@ impl Session {
             c.colors,
             &[],
         );
+        if let Some(look) = super::mount::rider_look(world, &name) {
+            actor.set_mount(&look);
+        }
+        let sheet_message = ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items)));
         let others = match self.link {
             Some(conn) => world.presence.enter(conn, map, id, actor.clone()),
             None => Vec::new(),
         };
+        self.escort_sync(id, map, cell, world);
         let mut changes = vec![ActorChange::Enter(actor)];
         changes.extend(others.into_iter().map(ActorChange::Enter));
         changes.extend(world.npcs.on(map).iter().cloned().map(ActorChange::Enter));
+        changes.extend(world.presence.escort_actors(map).into_iter().map(ActorChange::Enter));
         changes.extend(visible_groups(world, map).into_iter().map(|g| ActorChange::Enter(g.actor)));
         changes.extend(super::collector::collector_actors(world, map));
         changes.extend(world.presence.conquest.prism_on(map).and_then(|p| p.actor()).map(ActorChange::Enter));
         changes.extend(super::merchant::merchant_actors(world, map));
-        let mut messages = vec![
-            ServerMessage::MapActors(changes),
-            ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
-        ];
+        changes.extend(Self::pen_actors(world, map));
+        let mut messages = vec![ServerMessage::MapActors(changes), sheet_message];
         messages.extend(tavern);
         messages.extend(Self::paddock_notice(world, map));
+        messages.extend(super::object::ground_entry(world, map));
         messages.extend(self.house_notices(map, world));
         messages.push(ServerMessage::MapComplete);
         let objects = gather::map_states(world.gathering, world.maps, map);
@@ -255,10 +260,14 @@ impl Session {
                 world.presence.set_place(conn, CellId(end as u16), direction);
             }
             world.gathering.doors.stepped(world.presence, world.maps, map, end, world.clock_ms);
-            if let Some(reply) = self.cell_step(id, map, end, world) {
+            let mut picked = self.pick_up(id, map, end, world);
+            picked.extend(self.escort_walk(id, map, end, world));
+            if let Some(mut reply) = self.cell_step(id, map, end, world) {
+                reply.messages.splice(0..0, picked);
                 return reply;
             }
             let mut reply = self.meet_group(id, map, end, world);
+            reply.messages.splice(0..0, picked);
             reply.messages.extend(self.read_sign(map, end, world));
             return reply;
         }

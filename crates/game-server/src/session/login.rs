@@ -109,9 +109,10 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
         bonus += Bonus::of_effects(&item.effects);
         // the weapon worn: the strike reads the sheet of its model and the damage lines of the object
         if item.position == Some(slot::WEAPON) {
-            let weapon = items
-                .get(item.model)
-                .and_then(|m| m.weapon.map(|sheet| crate::fight::Weapon::of_item(m.kind, &sheet, &item.effects)));
+            let weapon = items.get(item.model).and_then(|m| {
+                m.weapon
+                    .map(|sheet| crate::fight::Weapon::of_item(m.kind, &sheet, &item.effects).with_model(item.model))
+            });
             bonus += Bonus { weapon, ..Bonus::default() };
         }
         let set = items.get(item.model).map_or(0, |m| m.set);

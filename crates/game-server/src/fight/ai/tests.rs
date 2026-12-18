@@ -984,6 +984,40 @@ fn ia_3_walks_away_in_phase_6_and_ia_2_walks_towards_the_foe() {
 }
 
 #[test]
+fn ia_2_and_ia_3_set_a_trap_on_a_free_cell_around_the_foe_in_phase_6() {
+    for ia in [2u8, 3] {
+        let (g, mut fight) = started();
+        let table = SpellTable::parse("30:1:2:0:8:0:100,4,4,0,100,0d0+0\n").unwrap().with_types("30:5\n").unwrap();
+        let near = cells().into_iter().find(|&c| g.distance(200, c) == 3).unwrap();
+        set_cell(&mut fight, MONSTER, near);
+        ia_2_monster(&mut fight, vec![(30, 1)], 6, 3);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().ia = ia;
+        let out = fight.pass(1, &g, &table);
+        let me = fight.fighters.iter().find(|f| f.id == MONSTER).unwrap();
+        assert_eq!(me.ap, 4, "IA {ia}: the trap spell cost its 2 AP, once");
+        let cast = out.iter().find_map(|m| match m {
+            ServerMessage::GameAction { kind: 300, fields, .. }
+                if fields.get(1).is_some_and(|f| f.starts_with("30,")) =>
+            {
+                fields[1].split(',').nth(1).and_then(|c| c.parse::<i32>().ok())
+            }
+            _ => None,
+        });
+        let cell = cast.expect("the cast of the spell 30 is announced");
+        assert_ne!(cell, 200, "IA {ia}: not on the foe");
+        assert!(g.distance(cell, 200) <= 2, "IA {ia}: around the foe");
+    }
+}
+
+#[test]
+fn a_monster_with_no_trap_spell_does_not_try_one() {
+    let (g, mut fight) = started();
+    let table = SpellTable::parse("").unwrap();
+    ia_2_monster(&mut fight, Vec::new(), 6, 3);
+    assert!(!fight.ia2_trap(&g, &table, MONSTER, 1, &mut Vec::new()));
+}
+
+#[test]
 fn ia_2_with_no_ap_and_no_mp_does_nothing() {
     let (g, mut fight) = started();
     let table = SpellTable::parse("11:1:2:1:1:0:100,4,4,0,100,0d0+0\n").unwrap().with_types("11:0\n").unwrap();

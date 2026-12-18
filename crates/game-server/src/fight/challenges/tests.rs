@@ -104,6 +104,7 @@ fn the_condition_bits_and_the_special_cases_keep_a_challenge_out() {
         far_foes: true,
         indirect: true,
         solo: false,
+        spells: [true; 4],
     };
     assert!(eligible(3, 1, &all) && eligible(36, 0, &all) && eligible(44, 16, &all));
     assert!(!eligible(3, 1, &Conditions { several_foes: false, ..all }));
@@ -115,7 +116,11 @@ fn the_condition_bits_and_the_special_cases_keep_a_challenge_out() {
     assert!(!eligible(36, 0, &Conditions { far_foes: false, ..all }));
     assert!(!eligible(19, 0, &Conditions { indirect: false, ..all }));
     assert!(!eligible(46, 16, &Conditions { solo: true, ..all }));
-    assert!(!eligible(7, 0, &all), "the challenges of a class spell are never drawn");
+    for (id, k) in [(7, 0), (12, 1), (14, 2), (15, 3)] {
+        let mut spells = [true; 4];
+        spells[k] = false;
+        assert!(eligible(id, 0, &all) && !eligible(id, 0, &Conditions { spells, ..all }), "challenge {id}");
+    }
     assert!(!eligible(5, 0, &Conditions { boss: Some(1045), ..all }));
     assert!(
         !eligible(37, 2, &Conditions { boss: Some(1045), ..all })
@@ -658,4 +663,39 @@ fn the_fight_draws_only_from_the_table_it_is_given() {
         .with_challenge_table(vec![(3, 20, 20, 4, 2)]);
     gated.set_ready(1, true);
     assert!(gated.challenges.list.is_empty(), "bit 2 asks for several allies and the team is alone");
+}
+
+/// A fight with the challenge `id` where the character (1) knows `spell`.
+fn with_spell(id: u32, spell: u32) -> (Grid, Fight) {
+    let (g, mut fight) = with(id);
+    fight.known_spells.insert(1, vec![spell]);
+    (g, fight)
+}
+
+#[test]
+fn challenges_7_12_and_15_are_lost_by_a_turn_that_ends_with_the_spell_ready() {
+    for (id, spell) in [(7, 367), (12, 373), (15, 370)] {
+        let (_, mut fight) = with_spell(id, spell);
+        assert_eq!(feed(&mut fight, Event::TurnEnd(1)), Verdict::Lost, "challenge {id}");
+        let (_, mut other) = with_spell(id, 1);
+        assert_eq!(feed(&mut other, Event::TurnEnd(1)), Verdict::Alive, "a character without the spell");
+    }
+}
+
+#[test]
+fn a_spell_waiting_for_its_cooldown_does_not_lose_challenge_7() {
+    let (_, mut fight) = with_spell(7, 367);
+    fight.fighter_mut(1).unwrap().launched.push(Launch { spell: 367, target: None, cooldown: 2 });
+    assert_eq!(feed(&mut fight, Event::TurnEnd(1)), Verdict::Alive);
+}
+
+#[test]
+fn challenge_14_is_lost_only_when_the_spell_was_ready_and_not_cast() {
+    let (_, mut fight) = with_spell(14, 101);
+    feed(&mut fight, Event::TurnStart(1));
+    assert_eq!(feed(&mut fight, Event::TurnEnd(1)), Verdict::Lost);
+    let (_, mut cast) = with_spell(14, 101);
+    feed(&mut cast, Event::TurnStart(1));
+    feed(&mut cast, Event::Cast { who: 1, spell: 101 });
+    assert_eq!(feed(&mut cast, Event::TurnEnd(1)), Verdict::Alive);
 }

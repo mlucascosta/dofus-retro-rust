@@ -503,6 +503,68 @@ mod tests {
         assert_eq!(wrote(&realm.handle(&mut bow, "QS1")), "QS1;0;0|10|100,1;101,0||11");
     }
 
+    #[test]
+    fn an_escort_quest_shows_the_walking_npc_follows_the_walk_changes_map_and_ends_on_arrival() {
+        let (mut realm, grid, from) = walking();
+        let (here, other, third) = (realm.start.0, 1002, 1003);
+        let (_, away, _) = neighbours(&grid, from).into_iter().find(|n| n.2).expect("a cell to leave by");
+        let (land, hop) = landing(&grid, away);
+        let mut index = MapIndex::with(&[(here, "synthetic", "ab"), (other, "other", "cd"), (third, "third", "ef")]);
+        for map in [here, other, third] {
+            index.set_grid(map, grid.clone());
+        }
+        let exits =
+            crate::maps::parse_exits(&format!("{here}:{away}>{other}:{land}\n{other}:{hop}>{third}:{land}\n")).unwrap();
+        realm.maps = index.with_exits(exits).unwrap();
+        realm.quest_books.set_positions(std::collections::BTreeMap::from([(third, (5, 6, 0))]));
+        let objective = Objective { id: 200, kind: ObjectiveKind::Escort { x: 5, y: 6 } };
+        let quest = lone(2, 20, objective, Reward { xp: 0, kamas: 0, items: vec![] }, None);
+        realm.quest_books.table_mut().insert(quest).expect("quest");
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = Session::linked(SERVER, 1);
+        let ticket = realm.ticket("conta", SERVER);
+        realm.handle(&mut bow, &format!("AT{ticket}"));
+        realm.handle(&mut bow, "AS1");
+        let bow_id = realm.characters.named("Bow").expect("Bow").id;
+        let escort_id = -3_000_000 - bow_id.0;
+        let shows = |messages: &[ServerMessage]| {
+            messages.iter().any(|m| {
+                matches!(m, ServerMessage::MapActors(c)
+                    if c.iter().any(|c| matches!(c, ActorChange::Enter(a) if a.id() == Some(escort_id))))
+            })
+        };
+        realm.handle(&mut bow, "GC1");
+        assert!(!shows(&realm.handle(&mut bow, "GI").messages), "no quest, no escort");
+        assert!(realm.quest_books.begin(bow_id, 2).is_some());
+        // the entry of the map shows the escort next to the character
+        realm.handle(&mut bow, "GC1");
+        let entered = realm.handle(&mut bow, "GI").messages;
+        assert!(shows(&entered), "{entered:?}");
+        let at = realm.presence.escorts.of(bow_id).expect("escort").cell;
+        assert_ne!(at, from, "never on the cell of the character");
+        // a walk makes it follow with its own movement notice
+        let walked = finish_walk(&mut realm, &mut bow, &grid, from, land);
+        let notice = walked.messages.iter().find_map(|m| match m {
+            ServerMessage::Movement { actor, .. } if *actor == escort_id => Some(()),
+            _ => None,
+        });
+        assert!(notice.is_some(), "{walked:?}");
+        // the exit takes the escort along to the next map
+        let left = finish_walk(&mut realm, &mut bow, &grid, land, away);
+        assert!(matches!(left.messages[0], ServerMessage::MapData { .. }));
+        let there = realm.handle(&mut bow, "GI").messages;
+        assert!(shows(&there), "the escort came to the new map: {there:?}");
+        assert_eq!(realm.presence.escorts.of(bow_id).expect("escort").map, other);
+        // arriving at the coordinates meets the objective and the escort is gone
+        finish_walk(&mut realm, &mut bow, &grid, land, hop);
+        assert!(!realm.quest_books.escorting(bow_id));
+        let end = realm.handle(&mut bow, "GI").messages;
+        assert!(!shows(&end), "{end:?}");
+        assert!(realm.presence.escorts.of(bow_id).is_none());
+    }
+
     /// One step and no neighbour, so completing it finishes the quest.
     fn lone(id: u32, step: u32, objective: Objective, reward: Reward, requires: Option<u32>) -> Quest {
         Quest {

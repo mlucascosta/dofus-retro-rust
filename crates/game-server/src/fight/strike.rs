@@ -21,9 +21,24 @@ pub struct Weapon {
     pub critical_bonus: i64,
     /// The damage, steal and heal lines of the weapon (effects 91 to 101 and 108), with their dice.
     pub effects: Vec<Effect>,
+    /// The top heal of a healing weapon (a short list of models heals each fighter the strike reaches); None for any other.
+    pub heal: Option<i64>,
 }
 
+/// The healing weapons' models and the heal each gives at most.
+const HEALING_WEAPONS: [(u32, i64); 8] =
+    [(1355, 42), (6519, 23), (6539, 80), (7040, 10), (7156, 80), (7172, 100), (7182, 100), (8118, 30)];
+
+/// The weapon type that always ends the turn with a critical failure (the game reads it as a tool, not a weapon).
+const FUMBLE_KIND: u32 = 83;
+
 impl Weapon {
+    /// The same weapon, known by the model of its item: a healing model heals with its strike.
+    pub fn with_model(mut self, model: u32) -> Weapon {
+        self.heal = HEALING_WEAPONS.iter().find(|(m, _)| *m == model).map(|(_, heal)| *heal);
+        self
+    }
+
     /// The weapon of a worn object: the sheet of its model and the damage lines of its own effect text.
     pub fn of_item(kind: u32, sheet: &crate::items::WeaponSheet, effects: &str) -> Weapon {
         Weapon {
@@ -35,6 +50,7 @@ impl Weapon {
             failure_rate: sheet.failure_rate,
             critical_bonus: sheet.critical_bonus,
             effects: effects.split(',').filter_map(damage_line).collect(),
+            heal: None,
         }
     }
 }
@@ -120,6 +136,10 @@ impl Fight {
         let Some(weapon) = self.weapons.get(&hero).cloned() else {
             return self.cast(hero, grid, 0, cell, table, &[Starting { spell: 0, level: 1, place: 0 }]);
         };
+        if weapon.kind == FUMBLE_KIND {
+            let n = self.next_action();
+            return self.weapon_fumble(hero, n, grid, table);
+        }
         let my_ap = self.fighters.iter().find(|f| f.id == hero).map_or(0, |f| f.ap);
         if my_ap < weapon.ap {
             return refusal(hero, Some(("1170", format!("{my_ap}~{}", weapon.ap))));
@@ -134,13 +154,7 @@ impl Fight {
         let n = self.next_action();
         let seed = (303u64 << 32) ^ (cell as u64) << 16 ^ u64::from(n);
         if one_in(seed ^ FAILURE_SALT, weapon.failure_rate) {
-            let mut out = vec![
-                ServerMessage::ActionStarted(hero),
-                game(Some(n), FightAction::WeaponFumble { caster: hero }),
-                ServerMessage::ActionFinishedBy { n: i64::from(n), id: hero },
-            ];
-            out.extend(self.pass(hero, grid, table));
-            return out;
+            return self.weapon_fumble(hero, n, grid, table);
         }
         let critical = self.weapon_critical(hero, &weapon, seed);
         let mut out = vec![
@@ -153,14 +167,89 @@ impl Fight {
         let level = weapon_level(&weapon, critical);
         out.extend(self.cast_reveal(hero, 0, n));
         self.strike_scale = self.weapon_scale(hero, &weapon);
+        let reached = self.weapon_targets(grid, weapon.kind, self.cell_of(hero), cell);
+        self.strike_targets = Some(reached.clone());
         out.extend(self.apply_spell(grid, hero, cell, 0, &level, seed, n));
+        self.strike_targets = None;
         self.strike_scale = 10_000;
+        if let Some(top) = weapon.heal {
+            out.extend(self.weapon_heal(hero, &reached, top, critical.then_some(weapon.critical_bonus), seed, n));
+        }
         if let Some(f) = self.fighter_mut(hero) {
             f.ap -= weapon.ap;
+            f.ap_used += weapon.ap;
         }
         out.push(game(Some(n), FightAction::Ap { target: hero, delta: -weapon.ap }));
         out.push(self.states());
         out.push(ServerMessage::ActionFinishedBy { n: i64::from(n), id: hero });
+        out
+    }
+
+    /// A critical failure of the strike: `GA;305` and the turn ends (the game's order, no AP spent).
+    fn weapon_fumble(&mut self, hero: i64, n: u32, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        let mut out = vec![
+            ServerMessage::ActionStarted(hero),
+            game(Some(n), FightAction::WeaponFumble { caster: hero }),
+            ServerMessage::ActionFinishedBy { n: i64::from(n), id: hero },
+        ];
+        out.extend(self.pass(hero, grid, table));
+        out
+    }
+
+    /// The fighters a weapon of type `kind` reaches when it strikes `cell` from `from` (the game's zone by type). Off a
+    /// straight line, or for most types, it is the first fighter on the cell. The type 4 adds the first fighter on each
+    /// side of the cell next to the wielder (or of the cell before the target when it is farther), and the type 7 the
+    /// one two cells before the wielder's side, and both sides. A fighter can come twice; the strike hits it twice.
+    fn weapon_targets(&self, grid: &Grid, kind: u32, from: i32, cell: i32) -> Vec<i64> {
+        let mut found = Vec::new();
+        let on = |c: i32| if c >= 0 { self.fighter_on_cell(c) } else { None };
+        let Some(dir) = sight::straight_direction(grid, from, cell) else {
+            found.extend(on(cell));
+            return found;
+        };
+        let step = |c: i32, d: u8| if c >= 0 { grid.neighbor(c, d % 8, false) } else { -1 };
+        let (before, after) = ((dir + 7) % 8, (dir + 1) % 8);
+        match kind {
+            4 => {
+                let base = if grid.distance(cell, from) > 1 { step(from, dir) } else { from };
+                found.extend(on(step(base, before)));
+                found.extend(on(step(base, after)));
+                found.extend(on(cell));
+            }
+            7 => {
+                found.extend(on(step(step(from, dir), dir)));
+                found.extend(on(step(from, before)));
+                found.extend(on(step(from, after)));
+                found.extend(on(cell));
+            }
+            2 | 3 | 5 | 6 | 8 | 19..=22 => found.extend(on(cell)),
+            _ => {}
+        }
+        found
+    }
+
+    /// The heal of a healing weapon on each fighter the strike reached: from 1 to the weapon's top heal (both raised by the
+    /// critical bonus), through the intelligence of the wielder, plus its heals, never above the life missing.
+    fn weapon_heal(
+        &mut self,
+        hero: i64,
+        reached: &[i64],
+        top: i64,
+        bonus: Option<i64>,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let stats = self.total_stats(hero);
+        let (intelligence, heals) = (stats.effect(crate::items::effect::INTELLIGENCE), stats.get(formulas::id::HEALS));
+        let (low, high) = (1 + bonus.unwrap_or(0), top + bonus.unwrap_or(0));
+        let (low, high) = (low * (100 + intelligence) / 100 + heals, high * (100 + intelligence) / 100 + heals);
+        let mut out = Vec::new();
+        for (i, &target) in reached.iter().enumerate() {
+            let span = (high - low + 1).max(1) as u64;
+            let amount = low + (roll(seed, 0x0153_0000 + i as u64) % span) as i64;
+            let healed = self.heal_target(target, amount);
+            out.push(game(Some(n), FightAction::Life { source: target, target, delta: healed }));
+        }
         out
     }
 

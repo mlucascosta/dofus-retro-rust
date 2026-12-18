@@ -6,6 +6,33 @@ use super::merchant::texts;
 use super::*;
 use crate::obvijevans;
 use crate::shortcuts::Shown;
+use retro_protocol::map::GroundObject;
+
+/// `GDO+<cell>;<model>;0`: an object lying on the ground.
+fn ground_notice(cell: i32, model: u32) -> ServerMessage {
+    ServerMessage::GroundObject(GroundObject {
+        placed: true,
+        cell: CellId(u16::try_from(cell).unwrap_or(0)),
+        rest: vec![model.to_string(), "0".into()],
+    })
+}
+
+/// What a character is told of the objects of the map it enters: those on the ground, then the breeding objects of a
+/// paddock (`GDO+<cell>;<model>;1;<durability>;<most>`).
+pub(super) fn ground_entry(world: &World, map: u32) -> Vec<ServerMessage> {
+    let mut out: Vec<ServerMessage> =
+        world.presence.ground.on(map).into_iter().map(|(cell, item)| ground_notice(cell, item.model)).collect();
+    if let Some(park) = world.inventories.mounts().park(map) {
+        for (cell, o) in &park.objects {
+            out.push(ServerMessage::GroundObject(GroundObject {
+                placed: true,
+                cell: CellId(u16::try_from(*cell).unwrap_or(0)),
+                rest: vec![o.model.to_string(), "1".into(), o.durability.to_string(), o.max.to_string()],
+            }));
+        }
+    }
+    out
+}
 
 impl Session {
     /// True when a window is open: the object packets are ignored then (as the game does).
@@ -65,6 +92,86 @@ impl Session {
             ServerMessage::Nothing
         };
         Reply { messages: vec![message], close: false }
+    }
+
+    /// `OD<object>|<quantity>`: drops that much of an object on the ground (spec 41 §37). The object lands on the first free
+    /// cell of the four below the character (`Im1145` when none is), a worn object is taken off first, and the map is told
+    /// of the object on the ground (`GDO+`). Ignored in a fight and with a window open.
+    pub(super) fn drop_item(&mut self, id: u32, quantity: u32, world: &mut World) -> Reply {
+        let (Some((cid, name)), Some((map, cell))) = (self.bag_name(world), self.place) else {
+            return Reply::default();
+        };
+        if quantity == 0 || self.fight.is_some() || self.object_busy(world) {
+            return Reply::default();
+        }
+        let Some(object) = world.inventories.of(&name).into_iter().find(|i| i.id == id) else {
+            return Reply::default();
+        };
+        let landing = self.grid.as_ref().and_then(|grid| {
+            let occupied = world.presence.player_cells(map);
+            let interactive: Vec<i32> = world.maps.interactive_cells(map).into_iter().map(|(c, _)| c).collect();
+            world.presence.ground.landing(map, grid, cell, &occupied, &interactive)
+        });
+        let Some(landing) = landing else {
+            return Reply { messages: vec![ServerMessage::Info { code: "1145".into(), params: None }], close: false };
+        };
+        let mut messages = Vec::new();
+        if object.position.is_some() {
+            world.inventories.set_position(&name, id, None);
+            messages.push(ServerMessage::ItemMoved { id, position: None });
+        }
+        let given = quantity.min(object.quantity);
+        let left = world.inventories.take(&name, id, given).unwrap_or(0);
+        messages.push(if left == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: left }
+        });
+        world.presence.ground.put(
+            map,
+            landing,
+            crate::ground::Dropped { model: object.model, quantity: given, effects: object.effects },
+        );
+        let notice = ground_notice(landing, object.model);
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, notice.clone());
+        }
+        messages.push(notice);
+        messages.extend(gather_sheet(world.characters, world.items, cid.0, true, world.inventories));
+        crate::persist::save(world);
+        Reply { messages, close: false }
+    }
+
+    /// The walk of the character ended on `cell`: the object lying there goes to its bag (`OQ` or `OAKO`, `GDO-` to the map,
+    /// the pods). Nothing for a character in a fight.
+    pub(super) fn pick_up(&mut self, id: CharacterId, map: u32, cell: i32, world: &mut World) -> Vec<ServerMessage> {
+        if self.fight.is_some() || !world.presence.ground.has(map, cell) {
+            return Vec::new();
+        }
+        let Some(name) = world.characters.get(id).map(|c| c.name.clone()) else { return Vec::new() };
+        let Some(item) = world.presence.ground.take(map, cell) else { return Vec::new() };
+        let joined = world.inventories.similar(&name, item.model, &item.effects).is_some();
+        let arrived = world.inventories.add(&name, item.model, item.quantity, &item.effects);
+        let mut messages = Vec::new();
+        if let Some(now) = world.inventories.of(&name).into_iter().find(|o| o.id == arrived) {
+            messages.push(if joined {
+                ServerMessage::ItemQuantity { id: now.id, quantity: now.quantity }
+            } else {
+                ServerMessage::ItemsAdded(vec![now])
+            });
+        }
+        let gone = ServerMessage::GroundObject(GroundObject {
+            placed: false,
+            cell: CellId(u16::try_from(cell).unwrap_or(0)),
+            rest: Vec::new(),
+        });
+        if let Some(conn) = self.link {
+            world.presence.send_to_others(conn, gone.clone());
+        }
+        messages.push(gone);
+        messages.extend(gather_sheet(world.characters, world.items, id.0, false, world.inventories));
+        crate::persist::save(world);
+        messages
     }
 
     /// The shortcuts a character gets when it enters the game.
@@ -300,5 +407,77 @@ mod tests {
         assert_eq!(realm.handle(&mut s, &format!("Os{hat}|-1|3")), Reply::default());
         assert_eq!(realm.handle(&mut s, &format!("Of{hat}|-1|{food}")), Reply::default());
         assert_eq!(realm.handle(&mut s, &format!("Ox{hat}|-1")), Reply::default());
+    }
+
+    /// Bow stands on the synthetic map with 5 of an object (9201); returns the realm, the session, the grid, the cell Bow
+    /// stands on and the object.
+    fn dropper() -> (Realm, Session, retro_game::grid::Grid, i32, u32) {
+        let (mut realm, grid, from) = walking();
+        let item = realm.inventories.give("Bow", 9201, 5, "");
+        let s = enter(&mut realm);
+        (realm, s, grid, from, item)
+    }
+
+    fn ground_cells(messages: &[ServerMessage]) -> Vec<(bool, u16)> {
+        messages
+            .iter()
+            .filter_map(|m| match m {
+                ServerMessage::GroundObject(o) => Some((o.placed, o.cell.0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dropped_object_lies_on_a_free_cell_below_and_is_told_to_the_map() {
+        let (mut realm, mut s, _, from, item) = dropper();
+        let map = realm.start.0;
+        let out = realm.handle(&mut s, &format!("OD{item}|2")).messages;
+        assert!(out.contains(&ServerMessage::ItemQuantity { id: item, quantity: 3 }), "{out:?}");
+        let cells = ground_cells(&out);
+        assert_eq!(cells.len(), 1, "{out:?}");
+        let landing = i32::from(cells[0].1);
+        let grid_width = realm.maps.grid(map).unwrap().width;
+        assert!(
+            [from - grid_width, from - grid_width + 1, from + grid_width - 1, from + grid_width].contains(&landing),
+            "one of the four cells below: {landing}"
+        );
+        let held = realm.presence.ground.on(map);
+        assert_eq!((held.len(), held[0].0, held[0].1.model, held[0].1.quantity), (1, landing, 9201, 2));
+        // the whole stack goes at once, onto another cell, and the bag has no more of it
+        let all = realm.handle(&mut s, &format!("OD{item}|9")).messages;
+        assert!(all.contains(&ServerMessage::ItemRemoved(item)), "{all:?}");
+        assert_eq!(realm.presence.ground.on(map).len(), 2);
+        assert_eq!(realm.handle(&mut s, "OD999|1"), Reply::default(), "not an object of the bag");
+        assert_eq!(realm.handle(&mut s, &format!("OD{item}|0")), Reply::default(), "nothing to drop");
+    }
+
+    #[test]
+    fn the_character_that_walks_onto_the_object_picks_it_up_and_the_map_is_told() {
+        let (mut realm, mut s, grid, from, item) = dropper();
+        let map = realm.start.0;
+        realm.handle(&mut s, &format!("OD{item}|2"));
+        let landing = realm.presence.ground.on(map)[0].0;
+        let walk = realm.handle(&mut s, &ClientMessage::RequestMove(walk_to(&grid, from, landing)).write());
+        let [ServerMessage::Movement { action, .. }] = &walk.messages[..] else { panic!("{walk:?}") };
+        let done = realm.handle(&mut s, &ClientMessage::ActionFinished(*action).write()).messages;
+        assert!(done.contains(&ServerMessage::ItemQuantity { id: item, quantity: 5 }), "joined its stack: {done:?}");
+        assert_eq!(ground_cells(&done), vec![(false, landing as u16)], "{done:?}");
+        assert!(realm.presence.ground.on(map).is_empty());
+    }
+
+    #[test]
+    fn the_objects_on_the_ground_are_sent_to_the_character_that_enters_the_map() {
+        let (mut realm, mut s, _, _, item) = dropper();
+        let map = realm.start.0;
+        realm.handle(&mut s, &format!("OD{item}|2"));
+        let landing = realm.presence.ground.on(map)[0].0;
+        let entry = realm.handle(&mut s, "GI").messages;
+        let model_of = |m: &ServerMessage| match m {
+            ServerMessage::GroundObject(o) => o.model(),
+            _ => None,
+        };
+        assert!(entry.iter().any(|m| model_of(m) == Some(9201)), "{entry:?}");
+        assert_eq!(ground_cells(&entry), vec![(true, landing as u16)]);
     }
 }

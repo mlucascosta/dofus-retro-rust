@@ -29,14 +29,38 @@ fn count(fight: &Fight, spell: u32) -> usize {
 }
 
 #[test]
-fn the_class9_casts_its_far_shot_on_itself_with_no_summoner_then_repeats_its_arrow_with_the_ap_left() {
+fn the_class9_casts_its_far_shot_on_itself_with_no_summoner_then_stops_at_the_phase_that_reads_the_summoner() {
     let (g, mut fight, table) = ia110_121(121);
     let mut out = Vec::new();
     fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
     assert_eq!(count(&fight, 172), 1, "phase 0: the far shot on itself, once");
-    // phase 1 reads the summoner and is left out; phase 2 casts the slowing arrow and sends the machine back to phase 2
-    // (next phase 1 plus one), so it repeats while the AP pay: 1 AP for the far shot and 5 for the arrows
-    assert_eq!(count(&fight, 177), 5, "the slowing arrow on the foe, repeated with the AP left");
+    // phase 1 reads the cell of the summoner without a check: the game fails there and nothing more is played
+    assert_eq!(count(&fight, 177), 0, "the machine stopped before the slowing arrow");
+}
+
+#[test]
+fn a_phase_that_reads_the_summoner_cell_stops_the_machine_when_there_is_none() {
+    // class 7 (phase 0) and class 5 (phase 1) read it first; the foe in reach would have been hit by the next phases
+    for (ia, spell) in [(119, 123), (117, 87)] {
+        let (g, mut fight, table) = ia110_121(ia);
+        fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(spell, 1), (132, 1), (94, 1)];
+        let mut out = Vec::new();
+        fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
+        assert_eq!(count(&fight, spell), 0, "IA {ia}: nothing after the failed step");
+    }
+}
+
+#[test]
+fn a_step_that_walks_to_the_summoner_does_nothing_when_there_is_none_and_the_machine_goes_on() {
+    // class 2 phase 0 (spell 23) with no summoner is a no-op, and phase 1 does not need the summoner's cell checked first
+    let (g, mut fight, _) = ia110_121(114);
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().spells = vec![(23, 1), (24, 1)];
+    let rows = "23:1:1:0:8:0:100,4,4,0,100,1d1+0\n24:1:1:0:8:0:100,4,4,0,100,1d1+0\n";
+    let table = SpellTable::parse(rows).unwrap().with_types("23:0\n24:0\n").unwrap();
+    let mut out = Vec::new();
+    fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
+    assert_eq!(count(&fight, 23), 0, "no summoner, no cast of the 23");
+    assert!(count(&fight, 24) >= 1, "the machine reached the phase that attacks the foe");
 }
 
 #[test]
@@ -78,6 +102,8 @@ fn the_class3_throws_a_coin_at_a_foe_it_has_not_thrown_at() {
 #[test]
 fn the_class8_casts_its_cut_on_the_foe_in_reach() {
     let (g, mut fight, table) = ia110_121(120);
+    // a summoner (the hero stands in for it) lets phase 1 pass: without one the machine stops there
+    fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap().summoner = Some(1);
     let mut out = Vec::new();
     fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
     assert_eq!(count(&fight, 150), 6, "phase 3 cuts and goes back to phase 3 while the 6 AP pay");
@@ -128,4 +154,30 @@ fn a_foe_nearer_than_the_minimum_range_makes_the_monster_back_away_to_a_cell_tha
     assert!(g.distance(fight.cell_of(MONSTER), hero_cell) >= 3, "back at the minimum range");
     // a monster already at the range, or a spell with no minimum, does not retreat
     assert_eq!(fight.retreat_for_min_range(&g, level, MONSTER, hero, 1, &mut out), None);
+}
+
+#[test]
+fn the_class4_with_no_foe_stops_the_machine_at_phase_3() {
+    let (g, mut fight, table) = ia110_121(116);
+    set_life(&mut fight, 1, 0);
+    let mut out = Vec::new();
+    fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
+    assert_eq!(count(&fight, 65), 0, "no foe, no cell for the trap");
+}
+
+#[test]
+fn the_classes_10_and_5_summon_in_their_summon_phase() {
+    for ia in [113, 117] {
+        let (g, mut fight, _) = ia110_121(ia);
+        let sheet = members()[0].2.clone();
+        fight.summon_sheets = [((424, 1), sheet)].into_iter().collect();
+        let m = fight.fighters.iter_mut().find(|f| f.id == MONSTER).unwrap();
+        m.spells = vec![(1107, 1)];
+        m.stats.add(182, 3);
+        let table = SpellTable::parse("1107:1:1:0:30:0:181,424,1\n").unwrap();
+        let mut out = Vec::new();
+        fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
+        let summons = fight.fighters.iter().filter(|f| f.summoner == Some(MONSTER) && f.life > 0).count();
+        assert!(summons >= 1, "IA {ia} summons in its summon phase");
+    }
 }

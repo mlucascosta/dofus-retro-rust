@@ -11,6 +11,23 @@ pub(super) fn text(world: &mut World, owner: &str) -> Option<String> {
     world.inventories.mounts_mut().equipped_of_mut(owner).map(|m| m.packet(now))
 }
 
+/// The look the character shows on its mount, None on foot (the mount field of its actor).
+pub(super) fn rider_look(world: &World, owner: &str) -> Option<String> {
+    let mounts = world.inventories.mounts();
+    if !mounts.is_riding(owner) {
+        return None;
+    }
+    let colors = world.characters.named(owner)?.colors;
+    Some(mounts.equipped_of(owner)?.rider_look(&colors))
+}
+
+/// The map is told the character got on or off its mount (`GM|~`).
+fn show_ride(world: &mut World, owner: &str) {
+    let Some(id) = world.characters.named(owner).map(|c| c.id) else { return };
+    let look = rider_look(world, owner);
+    world.presence.show_mount(id, look.as_deref());
+}
+
 /// The messages after the state of the character changed: the sheet again.
 fn sheet_message(world: &World, owner: &str) -> Option<ServerMessage> {
     let c = world.characters.named(owner)?;
@@ -26,6 +43,7 @@ pub(super) fn dismount(world: &mut World, owner: &str) -> Vec<ServerMessage> {
     let Some(mount) = world.inventories.mounts_mut().equipped_of_mut(owner) else { return Vec::new() };
     let Ride::Changed { riding, .. } = mount.toggle(true) else { return Vec::new() };
     world.inventories.mounts_mut().set_riding(owner, riding);
+    show_ride(world, owner);
     let mut out = Vec::new();
     out.extend(text(world, owner).map(ServerMessage::MountEquipped));
     out.push(ServerMessage::MountRiding(riding));
@@ -86,6 +104,7 @@ impl Session {
                 if exhausted {
                     out.push(ServerMessage::Info { code: "1114".into(), params: None });
                 } else {
+                    show_ride(world, &owner);
                     out.extend(text(world, &owner).map(ServerMessage::MountEquipped));
                     out.push(ServerMessage::MountRiding(now));
                     out.extend(sheet_message(world, &owner));
@@ -400,6 +419,50 @@ mod tests {
         let (kept0, mount0) = won_xp(true, 0);
         assert_eq!(kept0, plain);
         assert_eq!(mount0, crate::mounts::fight_share(plain, 0, 5, 1).0);
+    }
+
+    #[test]
+    fn riding_shows_the_mount_to_the_others_on_the_map_and_the_entry_of_a_rider_shows_it() {
+        let mut realm = Realm::new("conta:Bow:2:0:60:-1:-1:-1\nconta:Breeze:2:0:5:-1:-1:-1\n");
+        let mut mount = Mount::new(1, "Bow", 10, 0, false);
+        mount.maturity = mount.max_maturity();
+        mount.energy = 100;
+        mount.level = 40;
+        mount.equipped = true;
+        mount.capacities = vec![9];
+        realm.inventories.mounts_mut().insert(mount);
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx1);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let mut bow = trader(&mut realm, 1, 1);
+        let _breeze = trader(&mut realm, 2, 2);
+        heard(&rx1);
+        heard(&rx2);
+        realm.handle(&mut bow, "Rr");
+        let seen = |rx: &std::sync::mpsc::Receiver<ServerMessage>| {
+            heard(rx).into_iter().find_map(|m| match m {
+                ServerMessage::MapActors(changes) => changes.into_iter().find_map(|c| match c {
+                    retro_protocol::map::ActorChange::Change(a) if a.id() == Some(1) => {
+                        Some(a.mount().map(str::to_owned))
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+        };
+        assert_eq!(seen(&rx2), Some(Some("10,-1,-1,-1".to_owned())), "the mount color, then the colors of the rider");
+        assert_eq!(seen(&rx1), Some(Some("10,-1,-1,-1".to_owned())), "the rider sees it too");
+        // entering the map again while riding shows the mount in the actors sent
+        let entry = realm.handle(&mut bow, "GI").messages;
+        let ServerMessage::MapActors(changes) = &entry[0] else { panic!("{entry:?}") };
+        let rider = changes.iter().find_map(|c| match c {
+            retro_protocol::map::ActorChange::Enter(a) if a.id() == Some(1) => Some(a.mount().map(str::to_owned)),
+            _ => None,
+        });
+        assert_eq!(rider, Some(Some("10,-1,-1,-1".to_owned())));
+        realm.handle(&mut bow, "Rr");
+        assert_eq!(seen(&rx2), Some(None), "on foot the mount field is empty");
     }
 }
 

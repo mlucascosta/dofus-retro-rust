@@ -122,6 +122,14 @@ impl Session {
         }
         world.presence.send_to_map(map, conn, leaves);
         let fight_id = world.fights.create(fight);
+        let look = format!("0;{}", p.side);
+        super::fight_watch::announce_flag(
+            world,
+            fight_id,
+            0,
+            super::fight_watch::side(me.0, cell, &look),
+            super::fight_watch::side(i64::from(p.id), prism_cell, &look),
+        );
         self.fight = Some(fight_id);
         if let Some(conn) = conn {
             world.presence.join_fight(conn, me.0);

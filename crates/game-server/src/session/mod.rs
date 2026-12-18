@@ -26,10 +26,13 @@ mod console_lot2;
 mod dialog;
 mod document;
 mod dungeon;
+mod escort;
 mod fight_marks;
 mod fight_options;
+mod fight_watch;
 mod forge;
 mod friends;
+mod ghost;
 mod guild;
 mod house;
 mod jobs;
@@ -261,6 +264,8 @@ pub struct Session {
     stand: Option<merchant::StandUse>,
     /// The mount stable is open for the character (spec 52 §5).
     stable: bool,
+    /// The exchange with the NPC that brings a ghost pet back is open (spec 52 §7.6).
+    ghost: Option<ghost::GhostTrade>,
     /// The number of the collector whose exchange is open for the character (spec 53 §4).
     collecting: Option<u32>,
     /// The dialog on screen is with a banker (its answer 259 opens the bank).
@@ -350,6 +355,7 @@ impl Session {
             market: None,
             stand: None,
             stable: false,
+            ghost: None,
             collecting: None,
             banker: false,
             keeper: None,
@@ -381,7 +387,9 @@ impl Session {
             return Reply::default();
         };
         let me_id = self.selected.map_or(-1, |c| c.0);
-        if self.fight.is_some_and(|id| world.fights.get(id).is_none_or(|f| !f.heroes.contains(&me_id))) {
+        if self.fight.is_some_and(|id| {
+            world.fights.get(id).is_none_or(|f| !f.heroes.contains(&me_id) && !f.spectators.contains(&me_id))
+        }) {
             // the fight ended on another connection of its group: this character is back on its map, where it stood
             self.fight = None;
             self.pending = None;
@@ -390,6 +398,7 @@ impl Session {
             }
         }
         self.take_up_fight(world);
+        fight_watch::sweep_flags(world);
         match message {
             ClientMessage::RequestRegionalVersion => {
                 Reply { messages: vec![ServerMessage::RegionalVersion("0".into())], close: false }
@@ -509,6 +518,7 @@ impl Session {
             ClientMessage::FightAskHelp => self.fight_option(fight::FightOption::AskHelp, world),
             ClientMessage::FightBlockSpectators => self.fight_option(fight::FightOption::BlockSpectators, world),
             ClientMessage::LeaveFight(target) => self.leave_placement(target, world),
+            ClientMessage::SpectateFight(number) => self.spectate_fight(number, world),
             ClientMessage::ExchangeRequest { kind: 0, target } => self.shop_open(target, world),
             ClientMessage::ExchangeRequest { kind: 6, .. } => self.stand_open_own(world),
             ClientMessage::ExchangeRequest { kind: 4, target } => self.stand_open_at(target, world),
@@ -560,18 +570,25 @@ impl Session {
                 self.market_take(item, quantity, world)
             }
             ClientMessage::ExchangeRequest { kind: 1, target } => self.trade_ask(target, world),
+            ClientMessage::ExchangeRequest { kind: 17, target } => self.ghost_open(target, world),
             ClientMessage::ExchangeAccept => self.trade_accept(world),
             ClientMessage::TradeItem { add, item, quantity } if self.bank => self.bank_item(add, item, quantity, world),
             ClientMessage::TradeKamas(kamas) if self.bank => self.bank_kamas(kamas, world),
+            ClientMessage::TradeItem { add, item, quantity } if self.ghost.is_some() => {
+                self.ghost_item(add, item, quantity, world)
+            }
             ClientMessage::TradeItem { add, item, quantity } if self.craft.is_some() => {
                 self.craft_item(add, item, quantity, world)
             }
             ClientMessage::TradeItem { add, item, quantity } => self.trade_item(add, item, quantity, world),
             ClientMessage::TradeKamas(kamas) => self.trade_kamas(kamas, world),
+            ClientMessage::TradeReady if self.ghost.is_some() => self.ghost_ready(world),
             ClientMessage::TradeReady if self.craft.is_some() => self.craft_ask(world),
             ClientMessage::TradeReady => self.trade_ready(world),
             ClientMessage::DestroyItem { id, quantity } => self.destroy_item(id, quantity, world),
+            ClientMessage::DropItem { id, quantity } => self.drop_item(id, quantity, world),
             ClientMessage::UseItem(id) => self.use_item(id, world),
+            ClientMessage::UseItemAt { id, cell, .. } => self.use_item_at(id, cell, world),
             ClientMessage::GuildCreate { emblem, name } => self.guild_create(emblem, &name, world),
             ClientMessage::GuildPanelClose => Reply::default(),
             ClientMessage::GuildInfo(what) => self.guild_info(what, world),

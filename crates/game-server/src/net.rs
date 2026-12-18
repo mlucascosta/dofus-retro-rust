@@ -186,6 +186,11 @@ fn breeding_tick(shared: &Shared) {
     if !changed.is_empty() {
         crate::persist::save_paddocks_of(characters.store(), inventories.mounts());
     }
+    let left = std::mem::take(&mut schedule.left);
+    if !left.is_empty() {
+        crate::persist::save_paddocks_of(characters.store(), inventories.mounts());
+        crate::breeding::tell_departures(&presence, &characters, &left);
+    }
     for (map, cell, object) in changed {
         let rest = vec![object.model.to_string(), "1".into(), object.durability.to_string(), object.max.to_string()];
         let notice = retro_protocol::ServerMessage::GroundObject(retro_protocol::map::GroundObject {

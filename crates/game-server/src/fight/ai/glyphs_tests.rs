@@ -98,3 +98,15 @@ fn ia20_on_its_glyph_teleports_next_to_the_foe_once() {
     fight.ia20_turn(&g, &table, MONSTER, 1, &mut out);
     assert_eq!(count(&fight, 445), 1, "cast once: coop is on after it, and the second step does not cast again");
 }
+
+#[test]
+fn ia20_with_a_foe_far_away_attacks_a_cell_on_the_way_to_it() {
+    let (g, mut fight, table) = fight_with(IA_20);
+    set_cell(&mut fight, MONSTER, along(&g, 200, 3, 6));
+    set_mp_ap(&mut fight, MONSTER, 0, 6); // it cannot walk, so the foe stays far
+    let mut out = Vec::new();
+    fight.ia20_turn(&g, &table, MONSTER, 1, &mut out);
+    let casts = fight.launches(MONSTER, 949);
+    assert!(!casts.is_empty(), "the attack is cast even with the foe out of reach");
+    assert!(casts.iter().all(|c| c.target.is_none()), "on a free cell, not on the foe");
+}

@@ -74,6 +74,15 @@ pub enum ObjectiveKind {
     DefeatAll(&'static [(u32, u32)]),
     /// Type 11: win a duel against another character (the pack gives no data; spec 31 §24).
     Duel,
+    /// Type 4 with a place only in words: arrive on any map of this sub-area, found by tying the words of the objective,
+    /// of its step and of its quest to the sub-area names of the language file (spec 31 §24).
+    DiscoverSub(u32),
+    /// Type 4 (or type 10 with no coordinates) whose words name no sub-area: met by arriving on any map by a map
+    /// change (spec 31 §24).
+    DiscoverAnyMap,
+    /// Type 10: take the escorted NPC to the map at these world coordinates. Met by arriving there with the escort
+    /// following ([`QuestBooks::arrive`], and the walking NPC of `crate::escort`) (spec 31 §24).
+    Escort { x: i32, y: i32 },
 }
 
 /// One deliver-item objective the current step still asks of an NPC.
@@ -213,6 +222,8 @@ pub struct QuestBooks {
     positions: BTreeMap<u32, (i32, i32, u32)>,
     /// Map id -> area, for the `DiscoverArea` objectives.
     areas: BTreeMap<u32, u32>,
+    /// Map id -> sub-area, for the `DiscoverSub` objectives.
+    subareas: BTreeMap<u32, u32>,
     /// Quest id -> minimum character level to start it (spec 41 §26). A quest not listed has none.
     min_levels: BTreeMap<u32, u32>,
 }
@@ -221,6 +232,11 @@ impl QuestBooks {
     /// Gives the area of every map so a `DiscoverArea` objective can be met.
     pub fn set_areas(&mut self, areas: BTreeMap<u32, u32>) {
         self.areas = areas;
+    }
+
+    /// Gives the sub-area of every map so a `DiscoverSub` objective can be met.
+    pub fn set_subareas(&mut self, subareas: BTreeMap<u32, u32>) {
+        self.subareas = subareas;
     }
 
     /// Gives the world position of every map (x, y, super-area) so a `DiscoverAt` objective can be met.
@@ -526,13 +542,17 @@ impl QuestBooks {
                     ObjectiveKind::Discover(m) => m == map,
                     ObjectiveKind::DiscoverAny(maps) => maps.contains(&map),
                     ObjectiveKind::DiscoverArea(area) => self.areas.get(&map) == Some(&area),
-                    ObjectiveKind::DiscoverAt { x, y } => match self.positions.get(&map) {
-                        Some(&(mx, my, sa)) => {
-                            let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
-                            (mx, my) == (x, y) && (sa == 0 || from_sa == 0 || sa == from_sa)
+                    ObjectiveKind::DiscoverSub(sub) => self.subareas.get(&map) == Some(&sub),
+                    ObjectiveKind::DiscoverAnyMap => true,
+                    ObjectiveKind::DiscoverAt { x, y } | ObjectiveKind::Escort { x, y } => {
+                        match self.positions.get(&map) {
+                            Some(&(mx, my, sa)) => {
+                                let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
+                                (mx, my) == (x, y) && (sa == 0 || from_sa == 0 || sa == from_sa)
+                            }
+                            None => false,
                         }
-                        None => false,
-                    },
+                    }
                     _ => false,
                 };
                 if met && prog.done.insert(objective.id) {
@@ -670,6 +690,21 @@ impl QuestBooks {
         progress
             .get(&character)
             .map_or_else(Vec::new, |have| have.values().filter(|prog| !prog.finished).map(|prog| prog.step).collect())
+    }
+
+    /// True while `character` has a quest in progress whose current step has an escort objective not met yet.
+    pub fn escorting(&self, character: CharacterId) -> bool {
+        let progress = self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(have) = progress.get(&character) else {
+            return false;
+        };
+        have.iter().filter(|(_, prog)| !prog.finished).any(|(quest, prog)| {
+            self.table.step(*quest, prog.step).is_some_and(|step| {
+                step.objectives
+                    .iter()
+                    .any(|o| matches!(o.kind, ObjectiveKind::Escort { .. }) && !prog.done.contains(&o.id))
+            })
+        })
     }
 
     /// `QL` rows for `character`, in quest id order. A quest the catalog does not know is left out.
@@ -1668,6 +1703,12 @@ pub struct GenericHints {
     pub words: BTreeMap<String, u32>,
     /// Objective ids an NPC script completes by itself (`roteiros-npc.txt`): they keep their own rule.
     pub scripted: BTreeSet<u32>,
+    /// Type 4 objective id -> the place in words.
+    pub places: BTreeMap<u32, String>,
+    /// Type 10 (escort) objective id -> where to, when the objective carries coordinates.
+    pub escorts: BTreeMap<u32, Option<(i32, i32)>>,
+    /// Sub-areas that have maps: id and lower-case name (the ones whose name starts with `//` are not places).
+    pub subareas: Vec<(u32, String)>,
 }
 
 impl GenericHints {
@@ -1676,6 +1717,44 @@ impl GenericHints {
     fn named_in(&self, text: &str) -> Option<u32> {
         self.whole_name_in(text)
             .or_else(|| text.split(|c: char| !c.is_alphanumeric()).find_map(|word| self.words.get(word).copied()))
+    }
+
+    /// The sub-area the words of a place name: the one whose whole name is the text, else the one sharing the most
+    /// words with the text (heavier), the step description and the quest title, a word weighing less the more
+    /// sub-areas carry it. None when no word ties them (spec 31 §24).
+    fn place_for(&self, text: &str, step: &str, title: &str) -> Option<u32> {
+        let lower = text.to_lowercase();
+        if let Some((id, _)) = self.subareas.iter().find(|(_, name)| *name == lower) {
+            return Some(*id);
+        }
+        let words = |t: &str| -> BTreeSet<String> {
+            t.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 4)
+                .map(str::to_string)
+                .collect()
+        };
+        let mut carriers: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        for (id, name) in &self.subareas {
+            for word in words(name) {
+                carriers.entry(word).or_default().push(*id);
+            }
+        }
+        let mut score: BTreeMap<u32, f64> = BTreeMap::new();
+        for (weight, source) in [(6.0, text), (2.0, step), (1.0, title)] {
+            for word in words(source) {
+                if let Some(ids) = carriers.get(&word) {
+                    for id in ids {
+                        *score.entry(*id).or_default() += weight / ids.len() as f64;
+                    }
+                }
+            }
+        }
+        score
+            .into_iter()
+            .filter(|(_, s)| *s >= 1.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            .map(|(id, _)| id)
     }
 
     fn whole_name_in(&self, text: &str) -> Option<u32> {
@@ -1723,6 +1802,17 @@ impl GenericHints {
             let quests = retro_data::typed_lang::Quests::read(&lang);
             hints.titles = quests.names.clone();
             hints.step_texts = quests.steps.iter().map(|(id, step)| (*id, step.description.clone())).collect();
+            for (id, objective) in &quests.objectives {
+                match (objective.kind, objective.params.first()) {
+                    (4, Some(text)) => {
+                        hints.places.insert(*id, text.clone());
+                    }
+                    (10, _) => {
+                        hints.escorts.insert(*id, quests.points.get(id).copied());
+                    }
+                    _ => {}
+                }
+            }
             for (id, objective) in quests.objectives {
                 if objective.kind == 6 {
                     let numbers: Vec<u32> = objective.params.iter().filter_map(|p| p.parse().ok()).collect();
@@ -1736,6 +1826,16 @@ impl GenericHints {
                     }
                 }
             }
+        }
+        if let Some(lang) = read("maps_pt.json")? {
+            let maps = retro_data::typed_lang::Maps::read(&lang);
+            let with_maps: BTreeSet<u32> = maps.maps.values().map(|m| m.subarea).collect();
+            hints.subareas = maps
+                .subareas
+                .values()
+                .filter(|sub| with_maps.contains(&sub.id) && !sub.name.starts_with("//"))
+                .map(|sub| (sub.id, sub.name.to_lowercase()))
+                .collect();
         }
         if let Some(lang) = read("npc_pt.json")? {
             for npc in retro_data::typed_lang::Npcs::read(&lang).npcs.into_values() {
@@ -1786,12 +1886,22 @@ fn resolve_generic(quest: &mut Quest, giver: Option<u32>, hints: &GenericHints) 
     for index in 0..quest.steps.len() {
         let order = std::iter::once(index).chain(index + 1..quest.steps.len()).chain((0..index).rev());
         let near = order.flat_map(|i| quest.steps[i].objectives.iter()).find_map(|o| npc_of(o.kind));
-        let step_named = hints.step_texts.get(&quest.steps[index].id).and_then(|t| hints.named_in(t));
+        let step_text = hints.step_texts.get(&quest.steps[index].id).map_or("", String::as_str);
+        let step_named = hints.named_in(step_text);
         for objective in &mut quest.steps[index].objectives {
             if objective.kind == ObjectiveKind::Later {
                 if let Some(pairs) = hints.pairs.get(&objective.id) {
                     // a few small lists, read once at start-up: kept for the whole run
                     objective.kind = ObjectiveKind::DefeatAll(Box::leak(pairs.clone().into_boxed_slice()));
+                } else if hints.scripted.contains(&objective.id) {
+                } else if let Some(text) = hints.places.get(&objective.id) {
+                    let title = hints.titles.get(&quest.id).map_or("", String::as_str);
+                    objective.kind = hints
+                        .place_for(text, step_text, title)
+                        .map_or(ObjectiveKind::DiscoverAnyMap, ObjectiveKind::DiscoverSub);
+                } else if let Some(point) = hints.escorts.get(&objective.id) {
+                    objective.kind =
+                        point.map_or(ObjectiveKind::DiscoverAnyMap, |(x, y)| ObjectiveKind::Escort { x, y });
                 }
                 continue;
             }
@@ -1815,6 +1925,16 @@ pub fn load_positions(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, (i
     let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let maps = retro_data::typed_lang::Maps::read(&lang);
     Ok(maps.maps.values().map(|m| (m.id, (m.x, m.y, maps.superarea_of(m.id).unwrap_or(0)))).collect())
+}
+
+/// Reads the sub-area of every map of the language file `maps` at `path`. No path or no file means none.
+pub fn load_subareas(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, u32>, String> {
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(BTreeMap::new());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(retro_data::typed_lang::Maps::read(&lang).maps.values().map(|m| (m.id, m.subarea)).collect())
 }
 
 /// Reads the area of every map of the language file `maps` at `path`, through its sub-area. No path or no file means
@@ -2837,6 +2957,50 @@ mod tests {
         assert!(books.duel_won(who).is_empty(), "once");
     }
 
+    #[test]
+    fn a_place_in_words_is_tied_to_a_sub_area_and_an_escort_to_its_coordinates() {
+        let text =
+            "Q1:0:\nS2:0:0::\nO3:discover\nS4:0:0::\nO5:discover\nS6:0:0::\nO7:later:10\nS8:0:0::\nO9:later:10\n";
+        let mut hints = GenericHints {
+            subareas: vec![
+                (40, "cabana do lenhador".into()),
+                (41, "floresta dos lenhadores".into()),
+                (42, "porto".into()),
+            ],
+            ..GenericHints::default()
+        };
+        hints.places.insert(3, "A cabana do lenhador".into());
+        hints.places.insert(5, "Um lugar sem nome conhecido".into());
+        hints.escorts.insert(7, Some((7, -18)));
+        hints.escorts.insert(9, None);
+        let quests = parse_table_with(text, &hints).expect("file");
+        let kinds: Vec<_> = quests[0].steps.iter().flat_map(|s| s.objectives.iter().map(|o| o.kind)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ObjectiveKind::DiscoverSub(40),
+                ObjectiveKind::DiscoverAnyMap,
+                ObjectiveKind::Escort { x: 7, y: -18 },
+                ObjectiveKind::DiscoverAnyMap
+            ]
+        );
+        let mut books = QuestBooks::default();
+        books.table_mut().insert(quests[0].clone()).expect("quest");
+        books.set_subareas(BTreeMap::from([(100, 41), (101, 40)]));
+        books.set_positions(BTreeMap::from([(200, (7, -18, 3)), (201, (7, -17, 3))]));
+        let who = CharacterId(1);
+        books.begin(who, 1);
+        assert!(books.arrive(who, 100, None).is_empty(), "another sub-area");
+        assert_eq!(books.arrive(who, 101, None).len(), 1, "a map of the sub-area");
+        books.advance(who, 1);
+        assert_eq!(books.arrive(who, 100, None).len(), 1, "any map change");
+        books.advance(who, 1);
+        assert!(books.arrive(who, 201, None).is_empty(), "not the destination");
+        assert_eq!(books.arrive(who, 200, None).len(), 1, "the destination of the escort");
+        books.advance(who, 1);
+        assert_eq!(books.arrive(who, 201, None).len(), 1);
+    }
+
     /// Plays one quest from its first step to the last at the engine level (no sockets): hands over the items and the
     /// kamas, treats the monsters as defeated and walks to the maps the objectives ask for. Returns the objective kinds
     /// that stopped it, or an empty list when the quest finished.
@@ -2895,10 +3059,18 @@ mod tests {
                             books.arrive(who, map, None);
                         }
                     }
-                    ObjectiveKind::DiscoverAt { x, y } => {
+                    ObjectiveKind::DiscoverAt { x, y } | ObjectiveKind::Escort { x, y } => {
                         if let Some(&(map, ..)) = maps.iter().find(|m| (m.1, m.2) == (x, y)) {
                             books.arrive(who, map, None);
                         }
+                    }
+                    ObjectiveKind::DiscoverSub(sub) => {
+                        if let Some((&map, _)) = books.subareas.iter().find(|(_, s)| **s == sub) {
+                            books.arrive(who, map, None);
+                        }
+                    }
+                    ObjectiveKind::DiscoverAnyMap => {
+                        books.arrive(who, 1, None);
                     }
                     ObjectiveKind::OnAnswer(answer) => {
                         books.answer(who, answer);
@@ -2941,6 +3113,7 @@ mod tests {
         books.table_mut().merge_missing(parse_table_with(&missoes, &hints).expect("table reads"));
         let positions = load_positions(Some(&maps_path)).expect("positions");
         books.set_areas(load_areas(Some(&maps_path)).expect("areas"));
+        books.set_subareas(load_subareas(Some(&maps_path)).expect("subareas"));
         let maps: Vec<(u32, i32, i32, u32)> = positions.iter().map(|(m, &(x, y, sa))| (*m, x, y, sa)).collect();
         books.set_positions(positions);
         let mut scripted = BTreeSet::new();
@@ -2974,9 +3147,18 @@ mod tests {
         for (cause, ids) in &failing {
             eprintln!("QUEST-BATCH {cause}: {} quests {ids:?}", ids.len());
         }
+        let kinds: Vec<ObjectiveKind> =
+            quests.iter().flat_map(|q| &q.steps).flat_map(|s| &s.objectives).map(|o| o.kind).collect();
+        let count = |f: fn(&ObjectiveKind) -> bool| kinds.iter().filter(|k| f(k)).count();
+        eprintln!(
+            "QUEST-BATCH places: {} by sub-area, {} by any map, {} escorts",
+            count(|k| matches!(k, ObjectiveKind::DiscoverSub(_))),
+            count(|k| matches!(k, ObjectiveKind::DiscoverAnyMap)),
+            count(|k| matches!(k, ObjectiveKind::Escort { .. }))
+        );
         eprintln!("QUEST-BATCH: {done} of {} quests play to the end", quests.len());
         assert_eq!(quests.len(), 362);
-        assert!(done >= 300, "only {done} of {} quests play to the end", quests.len());
+        assert!(done >= 362, "only {done} of {} quests play to the end", quests.len());
     }
 
     /// With the real pack: every quest, step and objective id the NPC script rules (`roteiros-npc.txt`) name exists in

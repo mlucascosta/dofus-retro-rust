@@ -202,6 +202,20 @@ impl Session {
         }
         world.presence.leave(other_conn);
         let fight_id = world.fights.create(fight);
+        let look = |id: i64| match kind {
+            PvpKind::Aggression => {
+                format!("0;{}", world.characters.get(CharacterId(id)).map_or(0, |c| c.standing.side))
+            }
+            PvpKind::Challenge => "0;-1".to_owned(),
+        };
+        let (first_look, second_look) = (look(first), look(second));
+        super::fight_watch::announce_flag(
+            world,
+            fight_id,
+            0,
+            super::fight_watch::side(first, first_cell, &first_look),
+            super::fight_watch::side(second, second_cell, &second_look),
+        );
         self.fight = Some(fight_id);
         if let Some(conn) = conn {
             world.presence.join_fight(conn, me.0);

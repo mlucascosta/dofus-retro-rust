@@ -223,6 +223,14 @@ impl Actor {
         *field = format!("{side},0,{grade},{level_and_id}{}", if dishonored { ",1" } else { "" });
     }
 
+    /// Writes the look of the mount the character rides (empty: on foot) in the mount field of a character actor.
+    pub fn set_mount(&mut self, look: &str) {
+        let Some(i) = self.fields.len().checked_sub(3) else { return };
+        if self.kind().is_some_and(|k| matches!(k, ActorKind::Character { .. })) {
+            self.fields[i] = look.to_owned();
+        }
+    }
+
     /// Puts the actor on `cell` facing `direction` (the other fields stay as they came).
     pub fn set_place(&mut self, cell: CellId, direction: u8) {
         if let Some(field) = self.fields.get_mut(0) {
@@ -408,6 +416,15 @@ impl SkillUse {
         }
         vec![self.actor.to_string(), rest]
     }
+}
+
+/// One side of the flag of a fight on the map (`Gc+`): who stands for it, on which cell, and how it is drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagSide {
+    pub id: i64,
+    pub cell: i32,
+    /// The two numbers the client draws the side with, as written (`0;-1`).
+    pub look: String,
 }
 
 /// Object placed on the ground or removed (`GDO+cell;item;extra` or `GDO-cell`).

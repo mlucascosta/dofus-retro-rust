@@ -89,6 +89,10 @@ fn map_objects() {
     assert!(!o.placed && o.rest.is_empty());
     assert_eq!(back("GDFxyz"), S::Unknown("GDFxyz".into()));
     assert_eq!(back("fC2"), S::FightsOnMap(2));
+    let flag = "Gc+1;4|1;120;0;-1|-3;150;1;-1";
+    let side = |id, cell, look: &str| retro_protocol::map::FlagSide { id, cell, look: look.into() };
+    assert_eq!(back(flag), S::FightFlag { kind: 4, chief: side(1, 120, "0;-1"), other: side(-3, 150, "1;-1") });
+    assert_eq!(back("Gc-1"), S::FightFlagGone(1));
 }
 
 #[test]
@@ -215,4 +219,15 @@ fn the_alignment_of_the_sheet_and_of_the_actor_read_and_write_back() {
     assert_eq!(actor.alignment(), Some((1, 3, true)));
     actor.set_alignment(1, 0, false);
     assert_eq!(actor.fields[8], "1,0,0,0");
+}
+
+#[test]
+fn a_character_actor_takes_and_loses_the_look_of_its_mount() {
+    let mut a = Actor::character(1, "Bow", 2, 0, CellId(10), 1, SpriteId(20), [Color::NONE; 3], &[]);
+    assert_eq!(a.mount(), None);
+    a.set_mount("10,-1,-1,-1");
+    assert_eq!(a.mount(), Some("10,-1,-1,-1"));
+    assert_eq!(Actor::read(&a.write()).mount(), Some("10,-1,-1,-1"));
+    a.set_mount("");
+    assert_eq!(a.mount(), None);
 }

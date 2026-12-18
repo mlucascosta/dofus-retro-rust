@@ -10,7 +10,7 @@ use crate::inventory::{
     CarriedItem, CraftResult, FriendEntry, GuildMember, JobProgress, JobSkills, PartyMember, QuestEntry, QuestStatus,
     ShopOffer, StoreLine, TradeItem,
 };
-use crate::map::{ActorChange, ChatMessage, GroundObject, InteractiveState, LearnedSpell, Stats};
+use crate::map::{ActorChange, ChatMessage, FlagSide, GroundObject, InteractiveState, LearnedSpell, Stats};
 use crate::market::{MarketLine, MarketListingEntry};
 use crate::path::MovePath;
 
@@ -199,6 +199,16 @@ pub enum ServerMessage {
     GroundObject(GroundObject),
     /// `fC<n>`: how many fights there are on the map.
     FightsOnMap(u32),
+    /// `Gc+<chief>;<kind>|<chief>;<cell>;<look>|<other>;<cell>;<look>`: a flag on the map shows a fight in its placement
+    /// (`kind` 0 between characters, 4 against monsters, 5 against a collector; `look` is the two numbers the client
+    /// draws the side with, as written).
+    FightFlag {
+        kind: u8,
+        chief: FlagSide,
+        other: FlagSide,
+    },
+    /// `Gc-<chief>`: the flag of the fight whose first chief is `chief` leaves the map (the fight started or was cancelled).
+    FightFlagGone(i64),
     /// `GV`: the character leaves its fight before it began (it left, was expelled, or the chief cancelled the fight).
     FightLeft,
     /// `fL<fight>|<fight>...`: the fights of the map (answer of `fL`).
@@ -1289,6 +1299,26 @@ impl ServerMessage {
             let mut c = cs.as_str().split(';');
             let cell = num(t, c.next().unwrap_or(""), "cell")?;
             M::GroundObject(GroundObject { placed, cell, rest: c.map(str::to_owned).collect() })
+        } else if let Some(r) = t.strip_prefix("Gc+") {
+            let mut parts = r.split('|');
+            let head = parts.next().unwrap_or("");
+            let (_, kind) = head.split_once(';').ok_or_else(|| ProtocolError::malformed(t, "Gc+ without kind"))?;
+            let mut side = |name: &str| -> Result<FlagSide, ProtocolError> {
+                let text = parts.next().ok_or_else(|| ProtocolError::malformed(t, name))?;
+                let mut f = text.splitn(3, ';');
+                Ok(FlagSide {
+                    id: num(t, f.next().unwrap_or(""), "flag side")?,
+                    cell: num(t, f.next().unwrap_or(""), "flag cell")?,
+                    look: f.next().unwrap_or("").to_owned(),
+                })
+            };
+            M::FightFlag {
+                kind: num(t, kind, "flag kind")?,
+                chief: side("Gc+ without chief")?,
+                other: side("Gc+ without other")?,
+            }
+        } else if let Some(r) = t.strip_prefix("Gc-") {
+            M::FightFlagGone(num(t, r, "chief")?)
         } else if let Some(r) = t.strip_prefix("fC") {
             M::FightsOnMap(num(t, r, "fights")?)
         } else if t == "GV" {
@@ -1638,6 +1668,11 @@ impl ServerMessage {
                 s
             }
             M::FightsOnMap(n) => format!("fC{n}"),
+            M::FightFlag { kind, chief, other } => format!(
+                "Gc+{};{kind}|{};{};{}|{};{};{}",
+                chief.id, chief.id, chief.cell, chief.look, other.id, other.cell, other.look
+            ),
+            M::FightFlagGone(chief) => format!("Gc-{chief}"),
             M::FightLeft => "GV".to_owned(),
             M::FightList(list) => format!("fL{}", list.iter().map(FightListing::write).collect::<Vec<_>>().join("|")),
             M::FightDetails(d) => format!("fD{}", d.write()),

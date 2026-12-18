@@ -127,10 +127,14 @@ impl Fight {
             }
             if let Some(foe) = nearest {
                 let (mine, theirs) = (self.cell_of(id), self.cell_of(foe));
-                // only the foe within one cell (spec 44 §90, pending 1)
-                if grid.distance(mine, theirs) <= 1 {
-                    let seed = IA_20_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ u64::from(step);
-                    let cell = self.free_cell_around_shuffled(grid, theirs, seed);
+                let seed = IA_20_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ u64::from(step);
+                // next to the foe: a free cell around it; farther: a cell on the way to it (spec 44 §90)
+                let cell = if grid.distance(mine, theirs) <= 1 {
+                    Some(self.free_cell_around_shuffled(grid, theirs, seed))
+                } else {
+                    self.ia20_cell_toward(grid, id, theirs)
+                };
+                if let Some(cell) = cell {
                     let occupied = self.fighters.iter().any(|f| f.cell == cell && f.life > 0 && f.carried_by.is_none());
                     if !occupied {
                         self.cast_known(grid, table, id, IA_20_ATTACK, cell, n, out);
@@ -138,6 +142,33 @@ impl Fight {
                 }
             }
         }
+    }
+
+    /// The cell IA 20 monster attacks when the foe is not next to it: of the cells of the way to the foe (one step at a
+    /// time to the one nearest to it) within two cells of the monster, the last one that is neither the foe's cell nor one
+    /// of the monster's glyphs. With none, the cell next to the monster toward the foe, and nothing if it is occupied.
+    fn ia20_cell_toward(&self, grid: &Grid, id: i64, foe_cell: i32) -> Option<i32> {
+        let mine = self.cell_of(id);
+        let glyphs: Vec<i32> = self.glyphs.iter().filter(|g| g.caster == id).map(|g| g.cell).collect();
+        let (mut at, mut seen, mut best) = (mine, vec![mine], None);
+        for _ in 0..2 {
+            let next = [1u8, 3, 5, 7]
+                .into_iter()
+                .map(|d| grid.neighbor(at, d, true))
+                .filter(|&c| c >= 0 && grid.walkable(c, true) && !seen.contains(&c))
+                .min_by_key(|&c| grid.distance(c, foe_cell));
+            let Some(c) = next else { break };
+            seen.push(c);
+            at = c;
+            if c != foe_cell && !glyphs.contains(&c) && grid.distance(mine, c) < 3 {
+                best = Some(c);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        let dir = sight::straight_direction(grid, mine, foe_cell).unwrap_or_else(|| grid.facing(mine, foe_cell) | 1);
+        Some(grid.neighbor(mine, dir, true)).filter(|&c| c >= 0)
     }
 
     /// The first free walkable cell next to `cell`, the four directions in a random order (the game's), or 0 when none.

@@ -427,3 +427,30 @@ fn the_teleport_to_a_paddock_of_the_guild_needs_the_guild_the_paddock_and_the_it
     assert_eq!(guild_paddock_check(Some(3), Some(3), false), Err("1159"), "no item");
     assert_eq!(guild_paddock_check(Some(3), Some(3), true), Ok(()));
 }
+
+#[test]
+fn the_clock_records_the_wild_male_that_left_the_pen_with_the_one_that_raised_it() {
+    let mut mounts = Mounts::default();
+    mounts.insert(penned(1, 1, 7));
+    let mut wild = penned(4, 0, 7);
+    wild.savage = true;
+    mounts.insert(wild);
+    let mut schedule = Schedule::default();
+    tick(&mut mounts, &mut schedule, 100 * HOUR_MS, &mut rolls(&[0]));
+    assert_eq!(schedule.left, vec![Departure { map: 7, mount: 4, owner: "Bow".into() }]);
+    tick(&mut mounts, &mut schedule, 100 * HOUR_MS + 2 * GRAZE_EVERY_MS, &mut rolls(&[0]));
+    assert_eq!(schedule.left.len(), 1, "it left once");
+}
+
+#[test]
+fn a_pen_actor_shows_the_color_size_owner_and_level_of_the_mount() {
+    let mut m = penned(4, 0, 7);
+    m.name = "Trotter".into();
+    m.color = 88;
+    m.size = 80;
+    m.level = 12;
+    let actor = pen_actor(&m, 60);
+    assert_eq!(actor.write(), "60;1;0;4;Trotter;-9;7005^80;Bow;12;88");
+    m.owner = String::new();
+    assert!(pen_actor(&m, 60).write().contains(";Sem dono;"));
+}

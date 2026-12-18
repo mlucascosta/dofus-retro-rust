@@ -740,6 +740,8 @@ pub struct Quests {
     pub steps: BTreeMap<u32, QuestStep>,
     pub objectives: BTreeMap<u32, QuestObjective>,
     pub objective_texts: BTreeMap<u32, String>,
+    /// World coordinates some objectives carry (`x`, `y`): where to go or whom to take where.
+    pub points: BTreeMap<u32, (i32, i32)>,
 }
 
 impl Quests {
@@ -767,7 +769,11 @@ impl Quests {
                 (id, QuestObjective { kind: int(v, "t").unwrap_or(0) as u32, params })
             })
             .collect();
-        Quests { names: texts("q"), steps, objectives, objective_texts: texts("t") }
+        let points = entries(q.field("o"))
+            .into_iter()
+            .filter_map(|(id, v)| Some((id, (int(v, "x")? as i32, int(v, "y")? as i32))))
+            .collect();
+        Quests { names: texts("q"), steps, objectives, objective_texts: texts("t"), points }
     }
 }
 

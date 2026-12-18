@@ -32,7 +32,7 @@ foram mantidos como estão, mesmo diferindo da numeração mais conhecida.
 
 **Erosão**: personagem atingido perde da vida máxima um décimo do dano, arredondado para baixo, até o fim da luta.
 
-Fora por enquanto: golpe com arma (bônus por classe e domínio de arma), multiplicador de dano (114), armaduras de
+Fora por enquanto (o golpe com arma, o multiplicador de golpe e a zona por tipo entraram em S6, spec 43 T290): multiplicador de dano (114), armaduras de
 feitiço (265 e 105), reenvio de dano (220), feitiços com regra própria (66, 71, 164, 181, 196, 200, 219, 450),
 armadilhas (225, 226). Entram com os efeitos de feitiço (S7).
 

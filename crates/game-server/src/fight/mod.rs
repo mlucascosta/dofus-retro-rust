@@ -220,6 +220,9 @@ pub struct Fighter {
     pub kamas: i64,
     /// AP this fighter had when its turn opened, so effect 131 can read what the turn spent.
     pub ap_opened: i64,
+    /// AP the turn has spent on spells and weapon strikes (what effect 131 counts: a gain or a loss of AP by an effect
+    /// does not change it). Zero when the turn opens.
+    pub ap_used: i64,
 }
 
 /// A cast that still counts for the limits of a spell: the spell, the fighter on the target cell (None for an empty
@@ -335,6 +338,8 @@ pub struct Fight {
     pub class_mods: BTreeMap<i64, Vec<ClassMod>>,
     /// The weapon each character strikes with, by id (absent for a character with no weapon).
     pub weapons: BTreeMap<i64, Weapon>,
+    /// The fighters a weapon strike reaches, set for the length of the strike (the weapon type draws its own zone).
+    strike_targets: Option<Vec<i64>>,
     /// The factor a weapon strike puts on the roll of its damage lines, in ten thousandths (the game's factor of the
     /// weapon mastery and of the class with that weapon); 10 000 outside a strike.
     strike_scale: i64,
@@ -395,6 +400,12 @@ pub struct Fight {
     pub prism: Option<PrismFoe>,
     /// True once the defenders of the collector were called into team 1 (they come once, when the fight starts).
     pub defenders_called: bool,
+    /// Characters watching the fight from the map (`GA903<fight>`), in the order they came (spec 41 §38).
+    pub spectators: Vec<i64>,
+    /// The spells each character of the fight knows, by id; the rules of challenges 7, 12, 14 and 15 read them.
+    pub known_spells: BTreeMap<i64, Vec<u32>>,
+    /// The flag the map shows while the fight is in its placement (`Gc+`), until the map is told it left.
+    pub flag: Option<FightFlag>,
     /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
     pub pvp: Option<crate::pvp::PvpKind>,
     /// What the chiefs of the teams set: block joiners, party only, help, spectators (spec 41 §30).
@@ -538,6 +549,16 @@ const LINE_EFFECT: u32 = 6;
 
 /// Most fighters of a team, and most characters of a group that shares a fight (the game caps the share at 8).
 pub const TEAM_MAX: usize = 8;
+
+/// The flag a fight in its placement shows on its map (`Gc+`): the kind and the two sides, and whether the map was
+/// told the flag left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FightFlag {
+    pub kind: u8,
+    pub chief: retro_protocol::map::FlagSide,
+    pub other: retro_protocol::map::FlagSide,
+    pub gone: bool,
+}
 
 /// Why a character cannot join a fight that is already on (`GA903`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -744,6 +765,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: hero.ap,
+            ap_used: 0,
         }];
         for (i, (monster, _, sheet)) in members.iter().take(team1.len()).enumerate() {
             fighters.push(Fighter {
@@ -771,6 +793,7 @@ impl Fight {
                 carried_by: None,
                 kamas: 0,
                 ap_opened: sheet.ap,
+                ap_used: 0,
             });
         }
         // The character plays first; the monsters follow by initiative, highest first (the order of the group on a tie).
@@ -791,6 +814,7 @@ impl Fight {
             class_mods: BTreeMap::from([(me, hero.class_mods.clone())]),
             weapons: hero.weapon.iter().map(|w| (me, w.clone())).collect(),
             strike_scale: 10_000,
+            strike_targets: None,
             monster_looks: members
                 .iter()
                 .take(team1.len())
@@ -825,6 +849,9 @@ impl Fight {
             collector: None,
             prism: None,
             defenders_called: false,
+            spectators: Vec::new(),
+            known_spells: BTreeMap::new(),
+            flag: None,
             pvp: None,
             options: FightOptions::default(),
             challenges: Challenges::on_map(grid.width, grid.height),
@@ -847,7 +874,15 @@ impl Fight {
         }
         let cell =
             self.places[usize::from(team)].iter().copied().find(|&c| !self.fighters.iter().any(|f| f.cell == c))?;
-        let at = self.order.iter().take_while(|id| self.heroes.contains(id)).count();
+        // among the characters the one with more initiative (the stat 174) plays first; a tie plays after those already there
+        let mine = stats.stats.effect(crate::items::effect::INITIATIVE);
+        let at = self
+            .order
+            .iter()
+            .take_while(|id| {
+                self.heroes.contains(id) && self.total_stats(**id).effect(crate::items::effect::INITIATIVE) >= mine
+            })
+            .count();
         self.order.insert(at, hero);
         self.heroes.push(hero);
         self.fighters.push(Fighter {
@@ -875,6 +910,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: stats.ap,
+            ap_used: 0,
         });
         self.prospects.push((hero, stats.prospecting));
         self.hero_lines.insert(hero, stats.line.clone());
@@ -1243,6 +1279,7 @@ impl Fight {
                 f.ap = (f.max_ap + ap).max(0);
                 f.mp = (f.max_mp + mp).max(0);
                 f.ap_opened = f.ap;
+                f.ap_used = 0;
             }
             self.begin_turn_effects(grid, id, out);
             if self.outcome().is_some() {

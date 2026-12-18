@@ -686,7 +686,8 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
             ap: 6,
             mp: 3,
             prospecting: 100,
-            stats: crate::formulas::FightStats::default(),
+            // the initiative of the fight (stat 174) comes from the life and the characteristics: (70 - 55) / 4
+            stats: crate::formulas::FightStats::default().with(174, 3),
             class_mods: Vec::new(),
             weapon: None,
             line: fighter_line(&c, &none, 5, 70),
@@ -705,7 +706,7 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
             ap: 7,
             mp: 3,
             prospecting: 100,
-            stats: crate::formulas::FightStats::default(),
+            stats: crate::formulas::FightStats::default().with(174, 122),
             class_mods: Vec::new(),
             weapon: None,
             line: fighter_line(&c, &none, 100, 545),
@@ -992,7 +993,8 @@ fn bought_intelligence(intelligence: u32) -> Character {
 #[test]
 fn base_points_bought_with_capital_join_the_fight_stats_and_zero_leaves_them_untouched() {
     let none = Bonus::default();
-    assert_eq!(hero_of(&bought_intelligence(0), &none).stats, crate::formulas::FightStats::default());
+    let untouched = hero_of(&bought_intelligence(0), &none).stats;
+    assert_eq!((untouched.get(126), untouched.get(118), untouched.get(123), untouched.get(119)), (0, 0, 0, 0));
     let mut c = bought_intelligence(30);
     c.base_traits[0] = 4;
     let worn = Bonus { stats: crate::formulas::FightStats::default().with(126, 10), ..Bonus::default() };

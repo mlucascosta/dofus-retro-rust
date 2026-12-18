@@ -143,6 +143,9 @@ const SOUL_STATE: i64 = 1;
 pub const HELPER_IA: u8 = 23;
 const HELPER_STEPS: u8 = 3;
 
+/// The salt of the draw of the cell of a trap of IA 2 and IA 3, apart from the others.
+const TRAP_SALT: u64 = 0x5452_4150_0000_0005;
+
 impl Fight {
     /// Whether monster `caster` may launch the level `l` now, at `cell` (or at no cell): AP, wait, per turn and per target
     /// (spec 43, volta 4). The per-target count needs the fighter on `cell`.
@@ -1331,6 +1334,11 @@ impl Fight {
                         }
                     }
                 }
+                // the trap of phase 6 comes before the walk (spec 44 §32): a cast that goes through ends the phase
+                6 if self.ia2_trap(grid, table, id, n, out) => {
+                    next = 2;
+                    next_count = 2;
+                }
                 6 if mp > 0 => {
                     let walked = if retreat {
                         let steps = self.far_from_foes(grid, id);
@@ -1349,6 +1357,34 @@ impl Fight {
             flag = next.wrapping_add(1);
             count = next_count - 1;
         }
+    }
+
+    /// The trap step of IA 2 and IA 3, phase 6 (spec 44 §32): with a trap spell (type 5) and a foe, the cells the game lists
+    /// around the foe (free, walkable, without a trap, and their free neighbours) less the cells around the monster and the
+    /// foe's own cell; one is drawn and each trap spell is tried on it in turn. True when a cast went through.
+    pub(super) fn ia2_trap(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let spells = self.ia1_spells(table, id, 5);
+        let Some(foe) = self.nearest_foe(grid, id).filter(|_| !spells.is_empty()) else { return false };
+        let (mine, theirs) = (self.cell_of(id), self.cell_of(foe));
+        let near_me = self.cells_around(grid, mine, true);
+        let cells: Vec<i32> = self
+            .cells_around(grid, theirs, false)
+            .into_iter()
+            .filter(|c| !near_me.contains(c) && *c != theirs)
+            .collect();
+        if cells.is_empty() {
+            return false;
+        }
+        let seed = TRAP_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ (self.fighters.len() as u64);
+        let cell = cells[(roll(seed, cells.len() as u64) % cells.len() as u64) as usize];
+        spells.into_iter().any(|level| self.try_cast_at(grid, table, id, cell, level, n, out))
     }
 
     /// The turn of IA 1 (spec 44 §27 and §29): the four phases of the game, in steps. A step first repeats the saved

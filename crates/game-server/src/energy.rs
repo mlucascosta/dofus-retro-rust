@@ -14,6 +14,12 @@ pub fn loss(level: u32) -> i64 {
     10 * i64::from(level)
 }
 
+/// Energy taken from a character that leaves or cancels a fight in its placement (spec 41 §38): the loss of a lost fight
+/// and, against a collector, 3000 more. A duel takes none.
+pub fn leave_loss(level: u32, against_collector: bool) -> i64 {
+    loss(level) + if against_collector { 3000 } else { 0 }
+}
+
 /// The energy left after `loss` is taken from `energy`: never under zero, and a loss that reaches zero is `DEAD`.
 pub fn after_loss(energy: i64, loss: i64) -> i64 {
     let left = (energy - loss).max(0);
@@ -111,5 +117,16 @@ mod tests {
         assert!(is_valid(MAX_ENERGY));
         assert!(!is_valid(-2));
         assert!(!is_valid(MAX_ENERGY + 1));
+    }
+}
+
+#[cfg(test)]
+mod leave_tests {
+    use super::*;
+
+    #[test]
+    fn leaving_a_fight_costs_ten_per_level_and_3000_more_against_a_collector() {
+        assert_eq!(leave_loss(20, false), 200);
+        assert_eq!(leave_loss(20, true), 3200);
     }
 }

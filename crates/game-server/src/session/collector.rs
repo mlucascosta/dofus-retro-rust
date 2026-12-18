@@ -578,6 +578,13 @@ impl Session {
         world.presence.send_to_map(map, conn, leaves);
         fight.map = map;
         let fight_id = world.fights.create(fight);
+        super::fight_watch::announce_flag(
+            world,
+            fight_id,
+            5,
+            super::fight_watch::side(me.0, cell, "0;-1"),
+            super::fight_watch::side(actor, collector_cell, "3;-1"),
+        );
         self.fight = Some(fight_id);
         if let Some(conn) = conn {
             world.presence.join_fight(conn, me.0);

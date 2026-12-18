@@ -58,6 +58,7 @@ fn client_character_messages() {
     assert_eq!(client_back("OM31|-1|2"), C::MoveItem { id: 31, position: -1, quantity: Some(2) });
     assert_eq!(client_back("Od31|2"), C::DestroyItem { id: 31, quantity: 2 });
     assert_eq!(client_back("OU31"), C::UseItem(31));
+    assert_eq!(client_back("OU31|-1|250"), C::UseItemAt { id: 31, target: -1, cell: 250 });
     for b in BaseStat::ALL {
         assert_eq!(BaseStat::from_number(b.number()), Some(b));
     }
@@ -281,6 +282,8 @@ fn guild_creation_boost_and_rights_messages() {
     assert_eq!(server_back("gTSe,q|5pv|5|-3|Mestre"), S::GuildCollectorNotice("Se,q|5pv|5|-3|Mestre".into()));
     assert_eq!(client_back("GA909-10000"), C::AttackCollector(-10_000));
     assert_eq!(client_back("GA900123"), C::AskDuel(123));
+    assert_eq!(client_back("GA9037"), C::SpectateFight(7));
+    assert_eq!(client_back("GA903;5"), C::JoinFight(5));
     assert_eq!(client_back("GA901123"), C::AcceptDuel(123));
     assert_eq!(client_back("GA902123"), C::CancelDuel(123));
     assert_eq!(client_back("GA906123"), C::Aggress(123));

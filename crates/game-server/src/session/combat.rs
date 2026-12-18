@@ -52,7 +52,7 @@ pub fn away_ticks(now_ms: u64, world: &mut World) {
                 }
             }
         }
-        for &hero in &fight.heroes {
+        for hero in fight.audience() {
             for message in &messages {
                 world.presence.send_to_character(hero, message.clone());
             }
@@ -68,6 +68,7 @@ pub fn connected_ticks(now_ms: u64, world: &mut World) {
     for id in world.fights.ids() {
         if world.fights.get(id).is_some_and(|f| f.placement_over(now_ms)) {
             super::collector::collector_bring_defenders(world, id);
+            super::fight_watch::refresh_known_spells(world, id);
         }
         let Some(fight) = world.fights.get_mut(id) else {
             continue;
@@ -84,7 +85,7 @@ pub fn connected_ticks(now_ms: u64, world: &mut World) {
         };
         // the turn that is now in play (a new one after a pass, or the first one) starts at `now_ms`
         fight.mark_clock(now_ms);
-        for &hero in &fight.heroes {
+        for hero in fight.audience() {
             for message in &messages {
                 world.presence.send_to_character(hero, message.clone());
             }
@@ -426,6 +427,20 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
         theirs.extend(map_data.clone());
         out.push((hero, theirs));
     }
+    // the spectators hear the end and go back to the map of the fight
+    let watching: Vec<ServerMessage> = out
+        .first()
+        .map(|(_, m)| m.iter().filter(|x| matches!(x, ServerMessage::FightEnded { .. })).cloned().collect())
+        .unwrap_or_default();
+    let back = world.maps.get(map).map(|entry| ServerMessage::MapData {
+        map: MapId(map),
+        data: MapDate(entry.date.clone()),
+        key: MapKey(entry.key.clone()),
+    });
+    for &spectator in &fight.spectators {
+        out.push((spectator, watching.iter().cloned().chain(back.clone()).collect()));
+    }
+    super::fight_watch::tell_fight_count(world, map);
     out
 }
 
@@ -512,6 +527,9 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
             stats.add(effect, i64::from(c.base_traits[slot]));
         }
     }
+    // the initiative of the fight (the stat 174): the life, the objects and the four characteristics, as outside a fight
+    let characteristics: i64 = [118, 123, 126, 119].iter().map(|&e| stats.effect(e)).sum();
+    stats.add(174, crate::breeds::initiative(c.breed.0, life, max_life, worn.initiative, characteristics));
     Hero {
         life,
         max_life,
@@ -635,6 +653,13 @@ impl Session {
         fight.map = map;
         fight.group = Some(group.id);
         let fight_id = world.fights.create(fight);
+        super::fight_watch::announce_flag(
+            world,
+            fight_id,
+            4,
+            super::fight_watch::side(id.0, end, "0;-1"),
+            super::fight_watch::side(group.id, group.cell, "1;-1"),
+        );
         self.fight = Some(fight_id);
         if let Some(conn) = conn {
             world.presence.join_fight(conn, id.0);
@@ -719,6 +744,9 @@ impl Session {
             ready && world.fights.get(id).is_some_and(|f| f.heroes.contains(&hero) && f.defenders_due_on_ready(hero))
         }) {
             super::collector::collector_bring_defenders(world, id);
+        }
+        if let Some(id) = self.fight.filter(|_| ready) {
+            super::fight_watch::refresh_known_spells(world, id);
         }
         let messages =
             self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
@@ -866,7 +894,7 @@ impl Session {
             return;
         };
         let me = self.hero();
-        for &hero in fight.heroes.iter().filter(|&&h| h != me) {
+        for hero in fight.audience().into_iter().filter(|&h| h != me) {
             for message in messages.iter().filter(|m| !matches!(m, ServerMessage::ActionRefused)) {
                 world.presence.send_to_character(hero, message.clone());
             }

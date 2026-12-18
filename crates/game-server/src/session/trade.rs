@@ -249,6 +249,9 @@ impl Session {
         if self.bank {
             return self.bank_leave();
         }
+        if self.ghost.is_some() {
+            return self.ghost_leave();
+        }
         if self.craft.is_some() {
             return self.leave_craft();
         }

@@ -185,5 +185,6 @@ pub fn build_game(
     }
     game.quest_books.set_positions(game_server::quests::load_positions(tables.map_positions.as_deref())?);
     game.quest_books.set_areas(game_server::quests::load_areas(tables.map_positions.as_deref())?);
+    game.quest_books.set_subareas(game_server::quests::load_subareas(tables.map_positions.as_deref())?);
     Ok(game)
 }

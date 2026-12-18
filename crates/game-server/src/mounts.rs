@@ -136,6 +136,16 @@ impl Mount {
         }
     }
 
+    /// What a rider on this mount shows to the others (the mount field of its actor): the color of the mount and, when the
+    /// mount has the capacity of wearing the colors of its rider (9), the three colors of the rider.
+    pub fn rider_look(&self, colors: &[retro_protocol::ids::Color; 3]) -> String {
+        if self.capacities.contains(&9) {
+            format!("{},{},{},{}", self.color, colors[0].decimal(), colors[1].decimal(), colors[2].decimal())
+        } else {
+            self.color.to_string()
+        }
+    }
+
     pub fn max_pods(&self) -> i64 {
         let g = i64::from(generation(self.color));
         100 + 50 * g - 1 + (5 + 5 * (g / 2)) * i64::from(self.level)

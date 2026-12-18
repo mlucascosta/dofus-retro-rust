@@ -114,6 +114,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: sheet.ap,
+            ap_used: 0,
         });
         let at = self.order.iter().position(|&o| o == owner)?;
         self.order.insert(at + 1, id);
@@ -164,6 +165,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: sheet.ap,
+            ap_used: 0,
         });
         let body = monster_line(self.fighters.last().expect("the copy was just added"), &look);
         vec![ServerMessage::GameAction { action: None, kind: 185, fields: vec![caster.to_string(), body] }]
@@ -206,6 +208,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: max_ap,
+            ap_used: 0,
         });
         let at = self.order.iter().position(|&o| o == caster)?;
         self.order.insert(at + 1, id);
