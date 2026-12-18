@@ -94,7 +94,7 @@ impl Fight {
     }
 
     /// The entry of this fight in the list of its map (`fL`): `side_of` gives the alignment side of a character. The
-    /// begin time is the one of the placement (the fight keeps no other).
+    /// begin time is the one the fight really started, in UTC (the placement's while the clock has not seen the start).
     pub fn listing(&self, id: i64, side_of: impl Fn(i64) -> i32) -> FightListing {
         let aggression = self.pvp == Some(crate::pvp::PvpKind::Aggression);
         let team = |t: u8| {
@@ -109,7 +109,7 @@ impl Fight {
             };
             TeamListing { kind: 0, alignment, size: heroes.len() as u32 }
         };
-        let started = self.started.then(|| self.placement_since.unwrap_or(0) as i64);
+        let started = self.started.then(|| self.started_at.or(self.placement_since).unwrap_or(0) as i64);
         FightListing { id, started, teams: [team(0), team(1)] }
     }
 

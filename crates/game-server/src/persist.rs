@@ -43,6 +43,8 @@ impl Eq for StoreHandle {}
 
 /// What the store held at the start, as game values.
 pub struct Loaded {
+    /// The millisecond of the last bandit pop the store kept (spec 49 §17).
+    pub bandit_last: Option<i64>,
     pub characters: Characters,
     pub inventories: Inventories,
     pub banks: BankKamas,
@@ -118,6 +120,7 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         friends: crate::friends::Friends::from_rows(&state.friends),
         enemies: crate::friends::Friends::from_rows(&state.enemies),
         bans: state.bans,
+        bandit_last: state.bandit_last,
         quest_books,
     })
 }

@@ -21,6 +21,7 @@ use crate::texts;
 use crate::ui::{HEIGHT, WIDTH};
 use crate::ui_roles;
 use retro_data::typed_lang::KnowledgeBase;
+use retro_protocol::ids::CharacterId;
 use retro_protocol::ClientMessage as C;
 
 /// Depth of the screens of this module (above the shops and the lists of travel of [`crate::travel_ui`]).
@@ -211,6 +212,20 @@ impl Screen {
         self.modal() && !matches!(self, Quantity | QuantityText | Cinematic)
     }
 }
+
+/// How the player leaves the game from the main menu: the shell does it (the screens only say it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    /// Back to the login: the connection closes.
+    Disconnect,
+    /// Back to the list of characters of the account.
+    ChangeCharacter,
+    /// Closes the program.
+    Quit,
+}
+
+/// The keys the player gave to the slots that have a custom shortcut, by slot name: the label of the key typed.
+pub type CustomKeys = std::collections::BTreeMap<String, String>;
 
 /// How a screen sits on the display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,6 +606,20 @@ impl Prompt {
         Prompt { target: name.to_owned(), ..Prompt::new(Screen::AskPrivateChat, texts::ask_private_chat(name)) }
     }
 
+    /// The answer to the secret question that lets a character of high level be erased.
+    pub fn secret(character: i64) -> Self {
+        Prompt { target: character.to_string(), ..Prompt::new(Screen::AskSecret, texts::ASK_SECRET_DELETE) }
+    }
+
+    /// The ask of the key of a slot with a custom shortcut: the key it holds now is shown.
+    pub fn shortcut(slot: &str, current: &str) -> Self {
+        Prompt {
+            target: slot.to_owned(),
+            input: current.to_owned(),
+            ..Prompt::new(Screen::AskShortcut, texts::ASK_SHORTCUT_PROMPT)
+        }
+    }
+
     /// The question of a kind of screen (the text is the one the player reads).
     pub fn of(screen: Screen, text: impl Into<String>) -> Self {
         Prompt::new(screen, text)
@@ -713,6 +742,8 @@ const SLOT: f32 = 25.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Field {
     Prompt,
+    /// The key of a custom shortcut: the last one pressed is the one kept.
+    Key,
     Hex,
     Quantity,
     Query,
@@ -732,6 +763,10 @@ pub struct HelpUi {
     pub tips_on_start: bool,
     /// The text of the cinematic and of the tutorial.
     pub story: String,
+    /// The ways out the main menu asked for and the shell did not take yet.
+    pub exits: Vec<Exit>,
+    /// The custom shortcuts the player set (kept on the client side, see `client_store`).
+    pub keys: CustomKeys,
     /// The hour and the minute the clock of the banner shows (none: the arrows stand at the top).
     pub clock: Option<(u32, u32)>,
     open: Vec<Screen>,
@@ -968,6 +1003,7 @@ impl HelpUi {
     fn typing(&self) -> Option<Field> {
         match self.open.last()? {
             Screen::AskPrivateChat | Screen::AskNickname | Screen::AskSecret | Screen::AskReport => Some(Field::Prompt),
+            Screen::AskShortcut => Some(Field::Key),
             Screen::Hexa => Some(Field::Hex),
             Screen::Quantity | Screen::QuantityText => Some(Field::Quantity),
             Screen::Knowledge => Some(Field::Query),
@@ -989,6 +1025,11 @@ impl HelpUi {
             Some(Field::Prompt) => {
                 if let Some(p) = self.prompt.as_mut().filter(|p| p.input.chars().count() < 200) {
                     p.input.push(c);
+                }
+            }
+            Some(Field::Key) => {
+                if let (Some(p), Some(_)) = (self.prompt.as_mut(), crate::shortcut_keys::KeyPress::from_char(c)) {
+                    p.input = c.to_ascii_uppercase().to_string();
                 }
             }
             Some(Field::Hex) => {
@@ -1014,7 +1055,7 @@ impl HelpUi {
 
     pub fn backspace(&mut self) {
         match self.typing() {
-            Some(Field::Prompt | Field::Hex) => {
+            Some(Field::Prompt | Field::Hex | Field::Key) => {
                 if let Some(p) = self.prompt.as_mut() {
                     p.input.pop();
                 }
@@ -1615,7 +1656,9 @@ impl HelpUi {
             (Screen::AskCancel, "cancel") | (Screen::AskAlert | Screen::AskPayZone, "close") => {
                 out.extend(p.on_yes.clone());
             }
-            (Screen::AskMainMenu, "cancel" | "disconnect" | "change" | "quit") => {}
+            (Screen::AskMainMenu, "disconnect") => self.exits.push(Exit::Disconnect),
+            (Screen::AskMainMenu, "change") => self.exits.push(Exit::ChangeCharacter),
+            (Screen::AskMainMenu, "quit") => self.exits.push(Exit::Quit),
             (Screen::AskPrivateChat, "send") => {
                 let text = p.input.trim();
                 if !text.is_empty() && !p.target.is_empty() {
@@ -1636,7 +1679,22 @@ impl HelpUi {
                     out.push(C::ChooseNickname(p.input.trim().to_owned()));
                 }
             }
-            (Screen::AskSecret, "ok") => {}
+            (Screen::AskSecret, "ok") => match p.target.parse::<i64>() {
+                Ok(id) if !p.input.trim().is_empty() => {
+                    out.push(C::DeleteCharacter { id: CharacterId(id), answer: p.input.trim().to_owned() });
+                }
+                _ => close = false,
+            },
+            (Screen::AskShortcut, "ok") => {
+                let taken = !p.input.is_empty() && self.keys.iter().any(|(slot, k)| *slot != p.target && *k == p.input);
+                if taken {
+                    close = false;
+                } else if p.input.is_empty() {
+                    self.keys.remove(&p.target);
+                } else {
+                    self.keys.insert(p.target.clone(), p.input.clone());
+                }
+            }
             (Screen::AskShortcut, "none" | "reset") => {
                 if let Some(p) = self.prompt.as_mut() {
                     p.input.clear();
@@ -1649,7 +1707,7 @@ impl HelpUi {
                 }
                 close = false;
             }
-            (_, "cancel") | (Screen::AskShortcut | Screen::AskReport, "ok") => {}
+            (_, "cancel") | (Screen::AskReport, "ok") => {}
             _ => close = false,
         }
         if close {

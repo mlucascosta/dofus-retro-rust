@@ -454,3 +454,58 @@ fn a_pen_actor_shows_the_color_size_owner_and_level_of_the_mount() {
     m.owner = String::new();
     assert!(pen_actor(&m, 60).write().contains(";Sem dono;"));
 }
+
+fn open_grid() -> retro_game::grid::Grid {
+    let synth = retro_game::synthetic::maps().remove(0);
+    retro_game::grid::Grid::from_cells(synth.plain.width, synth.plain.height, &synth.plain.cells)
+}
+
+#[test]
+fn a_mount_walks_up_to_three_cells_and_stops_before_a_door_an_object_or_a_blocked_cell() {
+    let grid = open_grid();
+    let from = 200;
+    let ahead = |n: usize| (0..n).fold(from, |c, _| grid.neighbor(c, 1, false));
+    let first = ahead(1);
+    assert!(grid.walkable(first, false), "the synthetic map is open around the start");
+    let none = BTreeMap::new();
+    let (cell, notice) = walk_step(&grid, from, 1, -1, &none, 5, 7).expect("walks");
+    assert_eq!(cell, ahead(3), "three cells");
+    let retro_protocol::ServerMessage::Movement { action, actor, path } = notice else { panic!("a movement") };
+    assert_eq!((action, actor, path.0.len()), (5, 7, 4), "the path has the start and the three cells");
+    // the door stops it before the door, an object before the object, the first cell blocked gives no step
+    assert_eq!(walk_step(&grid, from, 1, ahead(3), &none, 1, 7).map(|w| w.0), Some(ahead(2)));
+    let mut objects = BTreeMap::new();
+    objects.insert(ahead(2), object(7590, 10, 10));
+    assert_eq!(walk_step(&grid, from, 1, -1, &objects, 1, 7).map(|w| w.0), Some(ahead(1)));
+    assert!(walk_step(&grid, from, 1, first, &none, 1, 7).is_none(), "the door is the first cell");
+}
+
+#[test]
+fn the_mounts_in_the_pen_walk_on_the_beat_of_the_clock_and_keep_their_cell() {
+    let grid = open_grid();
+    let mut mounts = Mounts::default();
+    let mut mount = grown(1, 0);
+    mount.stable = Some(4000);
+    mount.raising = true;
+    mounts.insert(mount);
+    let mut schedule = Schedule::default();
+    let grid_of = |_: u32| Some(grid.clone());
+    let place = |_: u32| Some((200, -1));
+    let now = 10 * GRAZE_EVERY_MS;
+    let walked = walk_pens(&mut mounts, &mut schedule, now, &grid_of, &place, &mut rolls(&[0]));
+    assert_eq!(walked.len(), 1);
+    let cell = mounts.get(1).unwrap().pen_cell.expect("walked");
+    assert_ne!(cell, 200);
+    // too soon: nothing; on the next beat it goes on from where it is
+    assert!(walk_pens(&mut mounts, &mut schedule, now + 1, &grid_of, &place, &mut rolls(&[0])).is_empty());
+    let again = walk_pens(&mut mounts, &mut schedule, now + GRAZE_EVERY_MS, &grid_of, &place, &mut rolls(&[2]));
+    assert_eq!(again.len(), 1);
+    assert_ne!(mounts.get(1).unwrap().pen_cell, Some(cell));
+    // a pen without a grid keeps its mounts still
+    let mut still = Mounts::default();
+    let mut other = grown(2, 1);
+    other.stable = Some(4000);
+    other.raising = true;
+    still.insert(other);
+    assert!(walk_pens(&mut still, &mut Schedule::default(), now, &|_| None, &place, &mut rolls(&[0])).is_empty());
+}

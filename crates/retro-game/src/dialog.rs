@@ -321,6 +321,52 @@ pub fn draw_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, 
     boxes
 }
 
+/// Draws the menu of the skills of an object next to it and returns the click box of each skill, with the name of the
+/// skill from the lang and the one of its job.
+pub fn draw_gather_menu(c: &mut Scene, rec: &Resources, game: &GameState) -> Vec<(u32, Widget)> {
+    let (Some((cell, skills)), Some(map)) = (&game.gather_menu, &game.map) else { return Vec::new() };
+    let order = |depth| DrawOrder { layer: layer::UI, depth };
+    let (cx, cy) = map.grid.center(*cell);
+    let height = skills.len() as f32 * MENU_ROW + 6.0;
+    let (x, y) = (cx + 12.0, (cy - 40.0).max(4.0));
+    let rect = |x: f32, y: f32, w: f32, h: f32, color| Drawing::Rect { x, y, width: w, height: h, color };
+    c.push(order(190), rect(x, y, MENU_WIDTH, height, FRAME));
+    c.push(order(190), rect(x + 1.0, y + 1.0, MENU_WIDTH - 2.0, height - 2.0, PAPER));
+    let mut boxes = Vec::new();
+    for (i, skill) in skills.iter().enumerate() {
+        let w = Widget { x: x + 2.0, y: y + 3.0 + i as f32 * MENU_ROW, w: MENU_WIDTH - 4.0, h: MENU_ROW };
+        let name = rec.lang.skills.get(skill).map_or_else(|| texts::unknown_text(*skill), |s| s.name.clone());
+        c.push(
+            order(191),
+            Drawing::Label {
+                rect: (w.x + 4.0, w.y, w.w, w.h),
+                text: name,
+                color: INK,
+                align: 0,
+                face: "Font1".into(),
+                size: 10,
+            },
+        );
+        boxes.push((*skill, w));
+    }
+    boxes
+}
+
+/// The bar over the head of the character while a skill runs on an object: how much of its time went. Nothing when
+/// no skill runs.
+pub fn draw_gather_bar(c: &mut Scene, game: &GameState) {
+    let (Some(g), Some(map), Some(me)) = (&game.gathering, &game.map, game.own_actor()) else { return };
+    let panel =
+        crate::gather_panel::Waiting { remaining_ms: g.until_ms.saturating_sub(game.now_ms), total_ms: g.duration_ms };
+    let (cx, cy) = map.grid.center(me.cell);
+    let (w, h) = (36.0, 5.0);
+    let (x, y) = (cx - w / 2.0, cy - 58.0);
+    let order = |depth| DrawOrder { layer: layer::UI, depth };
+    let rect = |x: f32, y: f32, w: f32, h: f32, color| Drawing::Rect { x, y, width: w, height: h, color };
+    c.push(order(188), rect(x - 1.0, y - 1.0, w + 2.0, h + 2.0, FRAME));
+    c.push(order(189), rect(x, y, w * panel.fraction(), h, [120, 180, 70, 255]));
+}
+
 // ---------------------------------------------------------------- new level
 
 /// Place of the box of a new level (the middle of the game screen, a bit up). Our own box: the original has its own art.

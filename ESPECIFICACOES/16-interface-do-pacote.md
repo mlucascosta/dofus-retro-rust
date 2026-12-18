@@ -450,3 +450,35 @@ tecla -> tela aberta.
   `App::key`; se não for atalho, segue como caractere (`Event::Text`).
 - **Testes.** `retro_game/tests/shortcut_keys.rs` (7: teclas, trocar e fechar, chat, fora do jogo, navegador com e sem
   pacote) e `client/tests/shortcut_keys.rs` (4, por `App::key`); mais 5 de unidade no módulo.
+
+## 16. Sobras do cliente (T300, 19/12/2026)
+
+- **Menu principal (`AskMainMenu`).** Os três botões deixam um pedido de saída em `HelpUi::exits` (`Exit::Disconnect`,
+  `Exit::ChangeCharacter`, `Exit::Quit`); o `Ui` o traduz em `Request::Disconnect`, `Request::Send(SwitchCharacter)`
+  (`HS`) e `Request::Quit` (fecha a conexão e o programa: `App::quit`, lido pela casca de janela). Cancelar só fecha.
+- **Pergunta secreta (`AskSecret`).** `Prompt::secret(personagem)`: a resposta vazia mantém a pergunta aberta; com
+  texto, manda `AD<personagem>|<resposta>` (a resposta que o servidor exige para apagar personagem de nível alto).
+- **Atalho personalizado (`AskShortcut`).** `Prompt::shortcut(espaço, tecla)`: a tecla digitada vira o rótulo (maiúscula;
+  caractere sem código de tecla é ignorado); "Nenhuma" e "Padrão" limpam; OK grava em `HelpUi::keys` e recusa a tecla que
+  outro espaço já tem.
+- **Guardado do cliente (`retro_game::client_store`).** O servidor não conhece os jogos de equipamento nem as teclas
+  personalizadas: o cliente os guarda, por número de personagem, em JSON (`Ui::load_store`, `Ui::sync_store`); o `App`
+  lê e grava o arquivo (`App::use_store`; `main` usa `~/.retro-client/client-store.json`). Trocar de personagem traz
+  só o que é dele.
+- **Guilda, abas.** Aba 1 (bônus): pontos restantes e as quatro linhas `k`, `o`, `p`, `x`; a ação da linha escolhida
+  gasta um ponto (`gB<letra>`) e só vale com pontos. Aba 2 (coletores): retira (`gF<id>`). Aba 3 (cercados, `gIE`):
+  vai ao cercado (`gf<mapa>`). Aba 4 (casas, `gIH`): vai à casa (`gh<casa>`). Abrir a aba pede a lista (`gI` + `B`,
+  `T`, `E`, `H`); a lista vazia diz isso numa linha. A mensagem `gIE+<mapa>;<montarias>;<capacidade>|...` é nova no
+  protocolo (`ServerMessage::GuildPaddocks`); o servidor ainda não responde a `gIE`.
+- **Custo por ponto (`retro_game::boost_cost`).** Tabela `servidor/custos-capital.txt` do pacote lida pelo cliente
+  (`GameState::boost_costs`, classe de `ASK` em `GameState::breed`): o "+" do atributo some quando o capital não paga e o
+  clique só vai quando paga; sem linha na tabela o custo é 1.
+- **Efeitos sobre lutadores.** O bônus de feitiço (`GA` com efeito de `STAT_BUFFS`) entra em `FightState::effects_on`
+  como o `GIE`, com os turnos no campo `EFFECT_TURNS`; ao fim do turno do alvo perde um turno e sai ao chegar a zero
+  (turnos negativos não acabam); o desfazer feitiço e a morte tiram os efeitos do alvo. A criatura de ator tipo -1 fica
+  marcada em `Fighter::summoned`.
+- **Colheita.** Objeto com mais de uma habilidade possível abre um menu ao lado dele (`GameState::gather_menu`,
+  `dialog::draw_gather_menu`); a escolha anda e pede a habilidade (`use_skill_on`). Enquanto a habilidade corre, a barra
+  do tempo fica sobre o personagem (`dialog::draw_gather_bar`, fração de `Waiting`).
+- **Testes.** `retro_game/tests/client_leftovers.rs` (10) e 3 em `tests/help_ui.rs` e `tests/fight.rs`, mais os de unidade
+  de `client_store` e `boost_cost`; sem janela e sem imagem.

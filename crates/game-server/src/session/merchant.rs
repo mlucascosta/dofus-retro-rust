@@ -30,6 +30,8 @@ pub(super) enum StandUse {
 /// the tax.
 const EMPTY_STAND: &str = "123";
 const MAP_FULL: &str = "125";
+/// `Im113`: the map takes no merchant.
+const MAP_FORBIDDEN: &str = "113";
 const NO_KAMAS_FOR_TAX: &str = "176";
 
 /// The message that tells the bag the object `id` of `bag` changed: the object, or its new total.
@@ -265,6 +267,9 @@ impl Session {
         if world.inventories.of(&merchants::owner(&name)).is_empty() {
             return Some(im_message(EMPTY_STAND, None));
         }
+        if world.presence.merchants.is_banned(map) {
+            return Some(im_message(MAP_FORBIDDEN, None));
+        }
         let limit = merchants::limit_of(map);
         if world.presence.merchants.on_map(map).len() >= limit {
             return Some(im_message(MAP_FULL, Some(limit.to_string())));
@@ -474,6 +479,19 @@ mod tests {
         }
         assert_eq!(realm.handle(&mut a, "Eq").messages, vec![im_message("125", Some("6".into()))]);
         assert_eq!(realm.handle(&mut a, "EQ").messages, vec![im_message("125", Some("6".into()))]);
+    }
+
+    #[test]
+    fn a_map_that_forbids_merchants_refuses_the_tax_and_the_leaving() {
+        let (mut realm, mut a, _b, _rx_a, _rx_b) = market_stalls();
+        let object = id_of(&realm, "Bow", 9101);
+        realm.handle(&mut a, "ER6|");
+        realm.handle(&mut a, &format!("EMO+{object}|3|5000"));
+        realm.handle(&mut a, "EV");
+        realm.presence.merchants = std::mem::take(&mut realm.presence.merchants).with_banned("1001\n").unwrap();
+        assert_eq!(realm.handle(&mut a, "Eq").messages, vec![im_message("113", None)]);
+        assert_eq!(realm.handle(&mut a, "EQ").messages, vec![im_message("113", None)]);
+        assert!(realm.presence.merchants.on_map(1001).is_empty());
     }
 
     #[test]

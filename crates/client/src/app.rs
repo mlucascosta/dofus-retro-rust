@@ -44,6 +44,10 @@ pub struct App {
     pub unknown: std::collections::BTreeMap<String, (usize, String)>,
     /// Every message sent and received, in order (`>` sent, `<` received), up to [`TRAFFIC_LIMIT`] lines.
     pub traffic: Vec<String>,
+    /// The player asked to leave the program (the shell closes the window).
+    pub quit: bool,
+    /// Where the client keeps what the server does not (the equipment sets and the custom keys); none: nowhere.
+    pub store_path: Option<std::path::PathBuf>,
 }
 
 /// Most lines kept in [`App::traffic`].
@@ -52,9 +56,15 @@ pub const TRAFFIC_LIMIT: usize = 100_000;
 impl App {
     pub fn new(resources: Option<Resources>, login: String, player: Box<dyn SoundPlayer>) -> Self {
         let mut resources = resources;
+        let mut game = GameState::new(0x5eed);
+        // what a characteristic point costs, from the table the pack carries beside the server tables
+        if let Some(r) = &resources {
+            let table = std::fs::read_to_string(r.root.join("servidor").join("custos-capital.txt")).unwrap_or_default();
+            game.boost_costs = retro_game::boost_cost::BoostCosts::read(&table);
+        }
         App {
             ui: Ui::new(resources.as_mut()),
-            game: GameState::new(0x5eed),
+            game,
             resources,
             login,
             player,
@@ -63,6 +73,8 @@ impl App {
             client_dir: None,
             unknown: std::collections::BTreeMap::new(),
             traffic: Vec::new(),
+            quit: false,
+            store_path: None,
         }
     }
 
@@ -98,6 +110,12 @@ impl App {
                     if let Some(c) = self.connection.take() {
                         c.close();
                     }
+                }
+                Request::Quit => {
+                    if let Some(c) = self.connection.take() {
+                        c.close();
+                    }
+                    self.quit = true;
                 }
                 Request::Game(Output::Send(m)) => queue.push_back(Request::Send(m)),
                 Request::Game(Output::Sound(c)) => self.player.play(&c),
@@ -171,6 +189,27 @@ impl App {
             self.game.sync_spell_levels(&rec.lang);
             let s = self.game.advance(rec, now_ms);
             self.run(s.into_iter().map(Request::Game).collect());
+        }
+        self.keep_store();
+    }
+
+    /// Reads what a past session kept for the characters (equipment sets, custom keys) from the file at `path` and
+    /// keeps writing it there. A missing or unreadable file is a new player.
+    pub fn use_store(&mut self, path: std::path::PathBuf) {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        self.ui.load_store(&text);
+        self.store_path = Some(path);
+    }
+
+    /// Writes the store when the character changed a set or a key (a failure is told to the player, not hidden).
+    fn keep_store(&mut self) {
+        let Some(path) = self.store_path.clone() else { return };
+        let Some(text) = self.ui.sync_store(&self.game) else { return };
+        if let Some(folder) = path.parent().filter(|f| !f.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if let Err(e) = std::fs::write(&path, text) {
+            self.notify(texts::store_error(&e));
         }
     }
 

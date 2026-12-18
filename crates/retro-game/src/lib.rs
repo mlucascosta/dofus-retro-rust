@@ -14,7 +14,9 @@
 pub mod account;
 pub mod actors;
 pub mod animation;
+pub mod boost_cost;
 pub mod character;
+pub mod client_store;
 pub mod compositor;
 pub mod conquest;
 pub mod craft_panel;

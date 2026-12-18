@@ -42,7 +42,7 @@ mod traps;
 pub use self::challenges::{Challenge, Challenges, Event as ChallengeEvent, Row as ChallengeRow, Verdict};
 use self::{ai::*, buffs::*, effects::*, messages::*, movement::*, states::*, traps::*};
 use crate::formulas::{self, Element, FightStats, Target};
-use crate::monsters::{Look, Sheet};
+use crate::monsters::{DropRule, Look, Sheet};
 use crate::spells::{self, Effect, SpellLevel, SpellTable, Starting};
 use retro_game::grid::{self, Grid};
 use retro_game::pathfinding::{compress, expand, find_path, PathOptions};
@@ -367,7 +367,7 @@ pub struct Fight {
     /// Level and reward of each monster of the group that fights (the ones that got a cell).
     foes: Vec<(u32, crate::monsters::Reward)>,
     /// The drops of each monster of `foes` (the rules of its grade) and the seed of the rolls of the fight.
-    drops: Vec<Vec<crate::monsters::DropRule>>,
+    drops: Vec<Vec<DropRule>>,
     seed: u64,
     /// Prospection of each character of the fight (id, value): it multiplies its chances and lets a drop come when its
     /// ceil is at most it.
@@ -416,6 +416,14 @@ pub struct Fight {
     placement_since: Option<u64>,
     /// The fighter whose turn the clock counts, and the millisecond its turn began (spec 41 §18); None between turns.
     turn_since: Option<(i64, u64)>,
+    /// The initiative of each monster of the sheets (the characters carry theirs in the stat 174), for the turn order.
+    monster_initiative: BTreeMap<i64, i64>,
+    /// When set, the turn order is drawn again at the start of the fight, by initiative, alternating the teams.
+    by_initiative: bool,
+    /// The first turn after the start is a monster's: it still has to be played (see [`Fight::play_opening`]).
+    opening_pending: bool,
+    /// The millisecond the fight really started (`fL` shows it, not the placement); noted by [`Fight::mark_clock`].
+    started_at: Option<u64>,
 }
 
 /// What the clock of the fight did at one tick (spec 41 §7 and §11): the count message, and whether the turn of the away
@@ -489,6 +497,19 @@ const HIDDEN_SALT: u64 = 0x41DD_E000_0000_0005;
 /// Whether a draw from 1 to `rate` gives `rate`: a chance of 1 in `rate`; never when `rate` is 0 (no draw).
 fn one_in(seed: u64, rate: i64) -> bool {
     rate > 0 && (roll(seed, 0) % rate as u64) + 1 == rate as u64
+}
+
+/// The object of action 6 that only counts in one place, and the map of that place (a drop of the reference).
+const CONDITION_BOUND_OBJECT: u32 = 2039;
+const CONDITION_BOUND_MAP: u32 = 7388;
+
+/// What the conditions of the drops ask about the winner and the place (spec 41 §4r): whether the winner has an object
+/// (None for a winner that is not a character, a collector, for which those conditions never hold) and the side that
+/// holds the subarea of the map (None when the map has no subarea).
+#[derive(Default)]
+pub struct DropEnv<'a> {
+    pub owns: Option<&'a dyn Fn(u32) -> bool>,
+    pub side: Option<u8>,
 }
 
 /// One roll of splitmix64 for `seed` and `index`: the same fight always gives the same kamas.
@@ -598,6 +619,29 @@ pub fn turn_order(heroes: &[(i64, i64)], monsters: &[(i64, i64)]) -> Vec<i64> {
     // Stable sort: equal keys keep the order built above.
     all.sort_by_key(|&(_, initiative, is_monster)| (std::cmp::Reverse(initiative), is_monster));
     all.into_iter().map(|(id, _, _)| id).collect()
+}
+
+/// Turn order of a fight by the rule of the game: each team lists its fighters by initiative, highest first (the order
+/// of the list on a tie); the team with the highest initiative plays first (team 1 on a tie of the two bests), then the
+/// teams alternate, and what is left of the longer team follows. `team0` and `team1` are (fighter id, initiative).
+pub fn alternating_order(team0: &[(i64, i64)], team1: &[(i64, i64)]) -> Vec<i64> {
+    let sorted = |team: &[(i64, i64)]| {
+        let mut v = team.to_vec();
+        v.sort_by_key(|&(_, initiative)| std::cmp::Reverse(initiative));
+        v
+    };
+    let (a, b) = (sorted(team0), sorted(team1));
+    let best = |v: &[(i64, i64)]| v.first().map_or(0, |&(_, i)| i);
+    let (first, second) = if best(&a) > best(&b) { (a, b) } else { (b, a) };
+    let mut order = Vec::with_capacity(first.len() + second.len());
+    let (mut x, mut y) = (first.into_iter(), second.into_iter());
+    loop {
+        match (x.next(), y.next()) {
+            (None, None) => break,
+            (p, q) => order.extend(p.into_iter().chain(q).map(|(id, _)| id)),
+        }
+    }
+    order
 }
 
 /// The bonus of the number of characters that carry a fight (spec 42 §XP): the characters whose level is above a third
@@ -803,6 +847,7 @@ impl Fight {
         // Heroes have no initiative yet: they play first, as the one character did (`i64::MAX`).
         let monster_turns: Vec<(i64, i64)> = monsters.iter().map(|f| (f.id, initiative(f))).collect();
         let order = turn_order(&[(me, i64::MAX)], &monster_turns);
+        let monsters_initiative: BTreeMap<i64, i64> = monster_turns.iter().copied().collect();
         let foes = members.iter().take(team1.len()).map(|(_, _, sheet)| (sheet.level, sheet.reward)).collect();
         let drops = members.iter().take(team1.len()).map(|(_, _, sheet)| sheet.drops.clone()).collect();
         let seed = roll(me as u64, u64::from(group_cell as u32));
@@ -857,6 +902,10 @@ impl Fight {
             challenges: Challenges::on_map(grid.width, grid.height),
             placement_since: None,
             turn_since: None,
+            monster_initiative: monsters_initiative,
+            by_initiative: false,
+            opening_pending: false,
+            started_at: None,
         })
     }
 
@@ -1102,6 +1151,7 @@ impl Fight {
             u64::from(prospecting),
             |_| false,
             0,
+            &DropEnv::default(),
         );
         (xp / 10, kamas, items)
     }
@@ -1121,20 +1171,28 @@ impl Fight {
     /// A drop of action 4 comes whenever `quest_holds` says its quest condition holds (no roll, no chance, as the
     /// reference does: its ceil still has to be within the prospection).
     pub fn items_for(&self, hero: i64, quest_holds: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
-        self.items_for_hunter(hero, quest_holds, 0)
+        self.items_for_hunter(hero, quest_holds, 0, &DropEnv::default())
     }
 
     /// [`Fight::items_for`] for a character whose hunter job (job 41) has level `hunter_level` (0 for a character that does
     /// not know the job). A drop of action 1 is rolled like the others, but only for a character that knows the job at a
     /// level at least the one the drop asks for (its `condition`, spec 41 §4r).
-    pub fn items_for_hunter(&self, hero: i64, quest_holds: impl Fn(u32) -> bool, hunter_level: u32) -> Vec<(u32, u32)> {
+    ///
+    /// `env` tells what the conditions of the other drops ask about the winner and the place (see [`DropEnv`]).
+    pub fn items_for_hunter(
+        &self,
+        hero: i64,
+        quest_holds: impl Fn(u32) -> bool,
+        hunter_level: u32,
+        env: &DropEnv,
+    ) -> Vec<(u32, u32)> {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
         let factor = u64::try_from(prospecting.max(100)).unwrap_or(100) * u64::from(100 + self.challenge_drop()) / 100;
-        self.roll_items(seed, prospecting, factor, quest_holds, hunter_level)
+        self.roll_items(seed, prospecting, factor, quest_holds, hunter_level, env)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
@@ -1146,13 +1204,14 @@ impl Fight {
         factor: u64,
         quest_holds: impl Fn(u32) -> bool,
         hunter_level: u32,
+        env: &DropEnv,
     ) -> Vec<(u32, u32)> {
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2 | 1 | 4)
+                if !matches!(rule.action, -1 | -2 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
                     || i64::from(rule.ceil) > ceiling
                     || once.contains(&rule.model)
                 {
@@ -1172,7 +1231,10 @@ impl Fight {
                 index += 1;
                 let chance = u64::from(rule.chance) * factor / 100;
                 if jet < chance {
-                    *won.entry(rule.model).or_default() += 1;
+                    let Some(quantity) = self.drop_quantity(rule, env, roll(seed, index + (1 << 32))) else {
+                        continue;
+                    };
+                    *won.entry(rule.model).or_default() += quantity;
                     if rule.action == -2 {
                         once.push(rule.model);
                     }
@@ -1180,6 +1242,40 @@ impl Fight {
             }
         }
         won.into_iter().collect()
+    }
+
+    /// What a drop whose roll came gives: the quantity, or None when its condition does not hold for the winner or the
+    /// place. Action 2 asks for the map to be in its list; action 3 for the side that holds the subarea (condition 1, 3
+    /// as they are, 0 and 2 both for the second side, another value for any holder; a map without a subarea gives
+    /// nothing); action 5 for the winner not to have the object; action 6 for it to have the object of the condition
+    /// (the one object of [`CONDITION_BOUND_OBJECT`] only counts on [`CONDITION_BOUND_MAP`]); action 7 both the map and the
+    /// missing object; action 8 a quantity between the two bounds of its list. The others give one.
+    fn drop_quantity(&self, rule: &DropRule, env: &DropEnv, draw: u64) -> Option<u32> {
+        let owns = |model: u32| env.owns.is_some_and(|f| f(model));
+        let has_player = env.owns.is_some();
+        let on_map = rule.list.contains(&self.map);
+        let ok = match rule.action {
+            2 => on_map,
+            3 => match (env.side, rule.condition) {
+                (None, _) => false,
+                (Some(side), 0 | 2) => side == 2,
+                (Some(side), 1) => side == 1,
+                (Some(side), 3) => side == 3,
+                (Some(_), _) => true,
+            },
+            5 => has_player && !owns(rule.model),
+            6 => owns(rule.condition) && (rule.condition != CONDITION_BOUND_OBJECT || self.map == CONDITION_BOUND_MAP),
+            7 => has_player && !owns(rule.model) && on_map,
+            _ => true,
+        };
+        if !ok {
+            return None;
+        }
+        if rule.action == 8 {
+            let (&low, &high) = (rule.list.first()?, rule.list.get(1)?);
+            return Some(low + u32::try_from(draw % (u64::from(high.saturating_sub(low)) + 1)).unwrap_or(0));
+        }
+        Some(1)
     }
 
     /// The end of the fight (`GE`, the game layout read in `retro_protocol::fight::read_fight_end`): the header
@@ -1345,6 +1441,43 @@ mod group_rules_tests {
     }
 
     #[test]
+    fn the_teams_alternate_from_the_one_with_the_best_initiative() {
+        // team 0 has the fastest (90): it opens; each team lists by initiative; the longer team ends the order
+        let order = alternating_order(&[(10, 50), (11, 90)], &[(-2000, 70), (-2001, 20), (-2002, 10)]);
+        assert_eq!(order, vec![11, -2000, 10, -2001, -2002]);
+        // a tie of the two bests opens with team 1
+        assert_eq!(alternating_order(&[(10, 40)], &[(-2000, 40)]), vec![-2000, 10]);
+    }
+
+    #[test]
+    fn the_start_draws_the_order_by_initiative_only_when_asked() {
+        use crate::fight::test_support::*;
+        let mut fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        let before = fight.order.clone();
+        // the hero has initiative 0 and monster 9001 has 10: asked, the monster opens
+        let mut drawn =
+            Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap().with_initiative_order(true);
+        drawn.start_on_time();
+        assert!(drawn.order[0] < 0, "{:?}", drawn.order);
+        fight.start_on_time();
+        assert_eq!(fight.order, before);
+    }
+
+    #[test]
+    fn a_monster_that_opens_the_fight_plays_its_turn_at_the_start() {
+        use crate::fight::test_support::*;
+        let g = grid();
+        let table = SpellTable::default();
+        let mut fight = Fight::new(&g, 1, 200, 150, hero(), &members(), &cells()).unwrap().with_initiative_order(true);
+        fight.start_on_time();
+        assert!(fight.order[0] < 0, "the monster opens");
+        let out = fight.play_opening(&g, &table);
+        assert!(out.iter().any(|m| matches!(m, ServerMessage::TurnFinished(id) if *id < 0)), "{out:?}");
+        assert!(fight.heroes.contains(&fight.order[fight.current]), "and the turn comes to the character");
+        assert!(fight.play_opening(&g, &table).is_empty(), "once");
+    }
+
+    #[test]
     fn between_two_characters_on_a_tie_the_list_order_holds() {
         assert_eq!(turn_order(&[(10, 40), (11, 40)], &[]), vec![10, 11]);
         assert_eq!(turn_order(&[], &[(-2000, 40), (-2001, 40)]), vec![-2000, -2001]);
@@ -1492,10 +1625,10 @@ mod tests {
 
     #[test]
     fn a_won_fight_rolls_its_drops_from_its_seed_and_the_end_lists_them() {
-        use crate::monsters::DropRule;
         // Invented items (not the dump): 9101 always drops (100 %), 9102 never (0 %), 9103 has a ceil over the
         // prospection of 100, 9104 is a job drop (action 1, not rolled), 9105 is a drop of action -2 (once per fight).
-        let rule = |model, action, ceil, chance| DropRule { model, action, ceil, chance, condition: 0 };
+        let rule =
+            |model, action, ceil, chance| DropRule { model, action, ceil, chance, condition: 0, list: Vec::new() };
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default()), (4, crate::monsters::Reward::default())];
         fight.drops = vec![
@@ -1535,13 +1668,64 @@ mod tests {
         // Invented item 9108, a sure drop of the hunter job from level 20.
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default())];
-        fight.drops = vec![vec![DropRule { model: 9108, action: 1, ceil: 100, chance: 100_000, condition: 20 }]];
+        fight.drops = vec![vec![DropRule {
+            model: 9108,
+            action: 1,
+            ceil: 100,
+            chance: 100_000,
+            condition: 20,
+            list: Vec::new(),
+        }]];
         set_life(&mut fight, FIRST_MONSTER_ID, 0);
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
         assert!(fight.items_for(1, |_| false).is_empty(), "no hunter job");
-        assert!(fight.items_for_hunter(1, |_| false, 0).is_empty(), "level 0 is no job");
-        assert!(fight.items_for_hunter(1, |_| false, 19).is_empty(), "a level too low");
-        assert_eq!(fight.items_for_hunter(1, |_| false, 20), vec![(9108, 1)]);
+        assert!(fight.items_for_hunter(1, |_| false, 0, &DropEnv::default()).is_empty(), "level 0 is no job");
+        assert!(fight.items_for_hunter(1, |_| false, 19, &DropEnv::default()).is_empty(), "a level too low");
+        assert_eq!(fight.items_for_hunter(1, |_| false, 20, &DropEnv::default()), vec![(9108, 1)]);
+    }
+
+    #[test]
+    fn the_drops_with_a_condition_come_only_where_and_to_whom_the_condition_holds() {
+        // Invented items. Every drop is a sure one (100 %); the condition decides.
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        let map = fight.map;
+        let rule = |model, action, condition, list: Vec<u32>| DropRule {
+            model,
+            action,
+            ceil: 0,
+            chance: 100_000,
+            condition,
+            list,
+        };
+        fight.drops = vec![vec![
+            rule(9201, 2, 0, vec![map + 1, map]),
+            rule(9202, 2, 0, vec![map + 1]),
+            rule(9203, 3, 1, Vec::new()),
+            rule(9204, 3, 3, Vec::new()),
+            rule(9205, 3, 0, Vec::new()),
+            rule(9206, 5, 0, Vec::new()),
+            rule(9207, 5, 0, Vec::new()),
+            rule(9208, 6, 9300, Vec::new()),
+            rule(9209, 6, 9301, Vec::new()),
+            rule(9210, 7, 0, vec![map]),
+            rule(9211, 7, 0, vec![map + 1]),
+            rule(9212, 8, 0, vec![3, 3]),
+            rule(9213, 9, 0, Vec::new()),
+        ]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        let owns = |model: u32| model == 9207 || model == 9300;
+        let env = DropEnv { owns: Some(&owns), side: Some(2) };
+        let got: Vec<u32> = fight.items_for_hunter(1, |_| false, 0, &env).iter().map(|(m, _)| *m).collect();
+        // map list ok (9201), side 1 and 3 no, side 0 reads as 2 (9205), does not own 9206 (yes) and owns 9207 (no),
+        // owns 9300 (9208) and not 9301, map ok and missing (9210), map elsewhere (no), quantity 3 (9212), plain (9213)
+        assert_eq!(got, vec![9201, 9205, 9206, 9208, 9210, 9212, 9213]);
+        assert_eq!(fight.items_for_hunter(1, |_| false, 0, &env).iter().find(|(m, _)| *m == 9212), Some(&(9212, 3)));
+        // a map without a subarea and a winner that is not a character: none of the conditions on them hold
+        let got: Vec<u32> =
+            fight.items_for_hunter(1, |_| false, 0, &DropEnv::default()).iter().map(|(m, _)| *m).collect();
+        assert_eq!(got, vec![9201, 9212, 9213]);
     }
 
     #[test]
@@ -1551,8 +1735,8 @@ mod tests {
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default())];
         fight.drops = vec![vec![
-            DropRule { model: 9106, action: 4, ceil: 0, chance: 0, condition: 77 },
-            DropRule { model: 9107, action: 4, ceil: 150, chance: 100_000, condition: 78 },
+            DropRule { model: 9106, action: 4, ceil: 0, chance: 0, condition: 77, list: Vec::new() },
+            DropRule { model: 9107, action: 4, ceil: 150, chance: 100_000, condition: 78, list: Vec::new() },
         ]];
         set_life(&mut fight, FIRST_MONSTER_ID, 0);
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
@@ -1566,7 +1750,14 @@ mod tests {
         // Invented item 9103 with a ceil of 150: out of reach of the base prospection (100), in reach with 160.
         let (_grid, mut fight) = started();
         fight.foes = vec![(3, crate::monsters::Reward::default())];
-        fight.drops = vec![vec![DropRule { model: 9103, action: -1, ceil: 150, chance: 100_000, condition: 0 }]];
+        fight.drops = vec![vec![DropRule {
+            model: 9103,
+            action: -1,
+            ceil: 150,
+            chance: 100_000,
+            condition: 0,
+            list: Vec::new(),
+        }]];
         set_life(&mut fight, FIRST_MONSTER_ID, 0);
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
         assert!(fight.items_won().is_empty(), "the base prospection is under the ceil");

@@ -214,6 +214,52 @@ impl Fight {
         self.pass(id, grid, table)
     }
 
+    /// The turn order is drawn again when the fight starts, by initiative with the teams alternating, as the game does
+    /// (spec 41 §38); the characters carry the initiative of their sheet (stat 174), the monsters that of their grade.
+    pub fn with_initiative_order(mut self, on: bool) -> Fight {
+        self.by_initiative = on;
+        self
+    }
+
+    /// When the order puts a monster first, plays its turn and the ones after it up to the next character, right after
+    /// the start (the grid and the spells come from the caller). Nothing otherwise.
+    pub fn play_opening(&mut self, grid: &Grid, table: &SpellTable) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        if !std::mem::take(&mut self.opening_pending) || self.outcome().is_some() {
+            return out;
+        }
+        let Some(&id) = self.order.get(self.current) else { return out };
+        self.monster_turn(grid, table, id, &mut out);
+        if self.outcome().is_none() {
+            out.extend(self.poison_from_ap(id));
+            out.extend(self.glyphs_at_turn_end(grid, id));
+            out.extend(self.end_turn_buffs_on(id, Some(grid)));
+            out.push(ServerMessage::TurnFinished(id));
+            self.next_turn(grid, table, &mut out);
+        }
+        out
+    }
+
+    /// Draws the order of the fighters alive now, by [`alternating_order`].
+    pub(super) fn draw_order(&mut self) {
+        let of = |f: &Fighter| {
+            let initiative = match self.monster_initiative.get(&f.id) {
+                Some(&i) if !self.heroes.contains(&f.id) => i,
+                _ => self.total_stats(f.id).effect(crate::items::effect::INITIATIVE),
+            };
+            (f.id, initiative)
+        };
+        let team = |t: u8| -> Vec<(i64, i64)> {
+            self.order
+                .iter()
+                .filter_map(|id| self.fighters.iter().find(|f| f.id == *id && f.team == t))
+                .map(of)
+                .collect()
+        };
+        self.order = super::alternating_order(&team(0), &team(1));
+        self.current = 0;
+    }
+
     /// Notes when the placement began, at `now_ms` (spec 41 §19): the fight was just created.
     pub fn start_placement(&mut self, now_ms: u64) {
         self.placement_since = Some(now_ms);
@@ -241,6 +287,9 @@ impl Fight {
         if !self.started || self.outcome().is_some() {
             self.turn_since = None;
             return;
+        }
+        if self.started_at.is_none() {
+            self.started_at = Some(now_ms);
         }
         let Some(&id) = self.order.get(self.current) else {
             return;
@@ -293,6 +342,18 @@ impl Fight {
 mod tests {
     use super::*;
     use crate::fight::test_support::*;
+
+    #[test]
+    fn the_list_shows_the_real_start_and_not_the_placement() {
+        let mut fight = Fight::new(&grid(), 1, 200, 150, hero(), &members(), &cells()).unwrap();
+        fight.start_placement(1_000);
+        fight.set_ready(1, true);
+        assert_eq!(fight.listing(1, |_| 0).started, Some(1_000), "before the clock sees it, the placement time");
+        fight.mark_clock(61_000);
+        assert_eq!(fight.listing(1, |_| 0).started, Some(61_000));
+        fight.mark_clock(70_000);
+        assert_eq!(fight.listing(1, |_| 0).started, Some(61_000), "noted once");
+    }
 
     #[test]
     fn the_turn_of_a_connected_character_passes_by_itself_after_the_turn_time_and_two_seconds() {

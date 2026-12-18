@@ -56,7 +56,15 @@ pub struct Merchants {
     stands: BTreeMap<i64, Stand>,
     /// The characters whose workshop shows in the book of artisans (not kept when the server stops).
     public: BTreeSet<i64>,
+    /// The maps that take no merchant (spec 41 §33): the arenas and the ones the map scripts forbid.
+    banned: BTreeSet<u32>,
 }
+
+/// The file of the maps that forbid merchants: one map number per line.
+pub const BANNED_FILE: &str = "mapas-sem-comerciante.txt";
+
+/// The maps of the arenas, where the game takes no merchant either.
+pub const ARENA_MAPS: [u32; 8] = [10131, 10132, 10133, 10134, 10135, 10136, 10137, 10138];
 
 impl Merchants {
     pub fn with_rows(mut self, rows: &[Row]) -> Self {
@@ -124,6 +132,33 @@ impl Merchants {
     }
 
     /// Opens again the public workshops the store kept.
+    /// Takes the maps that forbid merchants from the text of [`BANNED_FILE`]; a line that is no number is refused.
+    pub fn with_banned(mut self, text: &str) -> Result<Self, String> {
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let map = line.parse().map_err(|_| format!("{BANNED_FILE} line {}: not a map number", n + 1))?;
+            self.banned.insert(map);
+        }
+        Ok(self)
+    }
+
+    /// Reads [`BANNED_FILE`] from the folder of the tables; without a folder or a file no map is banned.
+    pub fn load_banned(self, dir: Option<&std::path::Path>) -> Result<Self, String> {
+        let Some(path) = dir.map(|d| d.join(BANNED_FILE)).filter(|p| p.exists()) else {
+            return Ok(self);
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.with_banned(&text)
+    }
+
+    /// Whether `map` takes no merchant: an arena, or a map the scripts forbid.
+    pub fn is_banned(&self, map: u32) -> bool {
+        ARENA_MAPS.contains(&map) || self.banned.contains(&map)
+    }
+
     pub fn with_public(mut self, characters: &[i64]) -> Self {
         self.public.extend(characters.iter().copied());
         self
@@ -189,6 +224,14 @@ mod tests {
         assert_eq!(limit_of(33), 25);
         assert_eq!(limit_of(10301), 25);
         assert_eq!(limit_of(1001), 6);
+    }
+
+    #[test]
+    fn the_arenas_and_the_listed_maps_take_no_merchant() {
+        let m = Merchants::default().with_banned("# maps\n2000\n\n3000\n").unwrap();
+        assert!(m.is_banned(2000) && m.is_banned(3000) && m.is_banned(10131));
+        assert!(!m.is_banned(1001));
+        assert!(Merchants::default().with_banned("x\n").is_err());
     }
 
     #[test]

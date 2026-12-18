@@ -89,16 +89,14 @@ impl Session {
         Reply { messages: vec![ServerMessage::RandomName(name)], close: false }
     }
 
-    /// `AR<id>`: brings a character of the account that died by energy back at level 1, with its points, spells, kamas,
-    /// honor and place as a new character has them (its bag stays). `BN` answers first, as the game does, then the
-    /// list. A character that is not dead, or not of the account, only gets the `BN`.
+    /// `AR<id>`: brings a character of the account back at level 1, with its points, spells, kamas, honor and place as a
+    /// new character has them (its bag stays). Any character of the account goes back, dead by energy or not (the game
+    /// asks nothing of its state). `BN` answers first, as the game does, then the list. A character that is in the
+    /// game, or not of the account, only gets the `BN`.
     pub(super) fn revive(&mut self, account: &str, id: CharacterId, world: &mut World) -> Reply {
         let nothing = Reply { messages: vec![ServerMessage::Nothing], close: false };
-        let dead = world
-            .characters
-            .get(id)
-            .is_some_and(|c| c.account == account && c.energy == crate::energy::DEAD && !world.presence.is_playing(id));
-        if self.selected.is_some() || !dead {
+        let own = world.characters.get(id).is_some_and(|c| c.account == account && !world.presence.is_playing(id));
+        if self.selected.is_some() || !own {
             return nothing;
         }
         if let Some(c) = world.characters.get_mut(id) {
@@ -219,6 +217,12 @@ impl Session {
         }
         crate::persist::save(world);
         crate::persist::save_eaten(world);
+        // a worn object that lost its look shows its own again to the map (`Oa`)
+        if host.position.is_some() {
+            if let Some(character) = self.selected {
+                super::login::show_worn(world, character);
+            }
+        }
         Reply { messages, close: false }
     }
 }
@@ -325,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn ar_brings_a_dead_character_back_at_level_one() {
+    fn ar_brings_any_character_of_the_account_back_at_level_one() {
         let (mut realm, mut s) =
             listing("conta:Bow:2:0:5:-1:-1:-1\nconta:Dani:3:0:40:-1:-1:-1\nouta:Breeze:4:1:1:-1:-1:-1\n");
         for id in [1, 3] {
@@ -338,11 +342,14 @@ mod tests {
         let bow = realm.characters.get(CharacterId(1)).unwrap();
         assert_eq!((bow.level, bow.kamas, bow.energy), (1, 0, crate::energy::MAX_ENERGY));
         assert_eq!(bow.xp, Some(0));
-        // not dead (Dani is alive), another account (Breeze, dead) or unknown: only the `BN`
-        for line in ["AR2", "AR3", "AR99"] {
+        // another account (Breeze) or unknown: only the `BN`
+        for line in ["AR3", "AR99"] {
             assert_eq!(realm.handle(&mut s, line).messages, vec![ServerMessage::Nothing], "{line}");
         }
         assert_eq!(realm.characters.get(CharacterId(3)).unwrap().energy, crate::energy::DEAD);
+        // a living character of the account goes back too
+        realm.handle(&mut s, "AR2");
+        assert_eq!(realm.characters.get(CharacterId(2)).unwrap().level, 1);
     }
 
     #[test]
@@ -423,6 +430,21 @@ mod tests {
         let models: Vec<u32> = realm.inventories.of("Bow").iter().map(|i| i.model).collect();
         assert!(models.contains(&9104) && models.contains(&4));
         assert_eq!(realm.handle(&mut s, &format!("AEi0|{keep}")), Reply::default(), "no look left");
+    }
+
+    #[test]
+    fn the_map_shows_the_model_of_a_worn_object_or_the_look_a_mimibiote_gave_it() {
+        let (mut realm, mut s, [keep, _low, _cape, eat, _tool]) = dressing();
+        realm.inventories.set_position("Bow", keep, Some(retro_protocol::inventory::slot::HAT));
+        let worn = |realm: &Realm| super::super::login::worn_looks("Bow", &realm.inventories);
+        assert_eq!(worn(&realm), [None, Some(9101), None, None, None], "its own model");
+        // a look given to a worn object needs the object off first; the look is read from its effects
+        realm.inventories.set_position("Bow", keep, None);
+        realm.handle(&mut s, &format!("AEi1|{keep}|{eat}"));
+        realm.inventories.set_position("Bow", keep, Some(retro_protocol::inventory::slot::HAT));
+        assert_eq!(worn(&realm), [None, Some(9104), None, None, None], "the look of the object eaten");
+        realm.handle(&mut s, &format!("AEi0|{keep}"));
+        assert_eq!(worn(&realm), [None, Some(9101), None, None, None], "back to its own after the look came off");
     }
 
     #[test]

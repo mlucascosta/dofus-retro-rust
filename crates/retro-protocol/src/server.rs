@@ -351,6 +351,8 @@ pub enum ServerMessage {
     Code(String),
     /// `gIH<list>`: the houses of the guild (`+<house>;<owner>;<x,y>;0;<rights>|...`), kept as it came.
     GuildHouses(String),
+    /// `gIE<list>`: the paddocks of the guild (`+<map>;<mounts>;<capacity>|...`), kept as it came.
+    GuildPaddocks(String),
     /// `gITp<...>`: the attackers of a collector of the guild that is in a fight, kept as it came.
     GuildCollectorAttackers(String),
     /// `gITP<...>`: the defenders of a collector of the guild that is in a fight, kept as it came.
@@ -783,6 +785,8 @@ pub enum ServerMessage {
     ZaapiList(String),
     /// `Wv`: the list of the zaapi is closed (spec 41, section 24).
     ZaapiClosed,
+    /// `Ww`: the menu of the prisms is closed.
+    PrismClosed,
 
     /// Anything else, kept whole.
     Unknown(String),
@@ -857,6 +861,8 @@ impl ServerMessage {
             Some(M::GuildCollectorNotice(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("gIH") {
             Some(M::GuildHouses(r.to_owned()))
+        } else if let Some(r) = t.strip_prefix("gIE") {
+            Some(M::GuildPaddocks(r.to_owned()))
         } else if let Some(r) = t.strip_prefix('h') {
             Some(M::House(r.to_owned()))
         } else if let Some(r) = t.strip_prefix('K') {
@@ -1525,6 +1531,8 @@ impl ServerMessage {
             M::DocumentClosed
         } else if t == "Wv" {
             M::ZaapiClosed
+        } else if t == "Ww" {
+            M::PrismClosed
         } else if let Some(r) = t.strip_prefix("WC") {
             M::ZaapList(r.to_owned())
         } else if t == "WV" {
@@ -1776,6 +1784,7 @@ impl ServerMessage {
             M::ZaapRefused => "WUE".to_owned(),
             M::ZaapiList(list) => format!("Wc{list}"),
             M::ZaapiClosed => "Wv".to_owned(),
+            M::PrismClosed => "Ww".to_owned(),
             M::ExchangeAsked { from, to, kind } => format!("ERK{from}|{to}|{kind}"),
             M::TradeItem { mine, item } => format!("E{}KO{}", if *mine { 'M' } else { 'm' }, item.write()),
             M::TradeKamas { mine, kamas } => format!("E{}KG{kamas}", if *mine { 'M' } else { 'm' }),
@@ -1800,6 +1809,7 @@ impl ServerMessage {
             M::House(text) => format!("h{text}"),
             M::Code(text) => format!("K{text}"),
             M::GuildHouses(list) => format!("gIH{list}"),
+            M::GuildPaddocks(list) => format!("gIE{list}"),
             M::GuildCollectorAttackers(text) => format!("gITp{text}"),
             M::GuildCollectorDefenders(text) => format!("gITP{text}"),
             M::GuildCollectorAlert(text) => format!("gA{text}"),

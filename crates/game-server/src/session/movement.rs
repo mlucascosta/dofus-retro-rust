@@ -81,7 +81,7 @@ impl Session {
             self.direction,
             world.presence.morph_of(c.id.0).map_or_else(|| figure(c), SpriteId),
             c.colors,
-            &[],
+            &worn_looks(&c.name, world.inventories),
         );
         if let Some(look) = super::mount::rider_look(world, &name) {
             actor.set_mount(&look);

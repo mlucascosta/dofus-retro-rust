@@ -79,7 +79,11 @@ pub fn connected_ticks(now_ms: u64, world: &mut World) {
             continue;
         };
         let messages = if fight.placement_over(now_ms) {
-            fight.start_on_time()
+            let mut started = fight.start_on_time();
+            if let Some(grid) = world.maps.grid(fight.map) {
+                started.extend(fight.play_opening(&grid, &world.spells.table));
+            }
+            started
         } else if fight.turn_over(now_ms) {
             match world.maps.grid(fight.map) {
                 Some(grid) => fight.pass_on_time(&grid, &world.spells.table),
@@ -216,11 +220,19 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             let from_collector = spoils.iter().flat_map(|s| s.items.iter()).find(|(h, _)| *h == hero);
             // the quest condition of a drop of action 4 is `QE==`: it holds unless the quest is in progress (spec 41 §26)
             let (open, _) = world.quest_books.states(me);
+            // the other conditions of the drops ask about the bag and about who holds the subarea of the map
+            let bag: std::collections::BTreeSet<u32> = world.inventories.of(&owner).iter().map(|i| i.model).collect();
+            let owns = |model: u32| bag.contains(&model);
+            let env = crate::fight::DropEnv {
+                owns: Some(&owns),
+                side: world.presence.map_subareas.get(&fight.map).map(|s| world.presence.conquest.side_of(*s)),
+            };
             for (model, quantity) in fight
                 .items_for_hunter(
                     hero,
                     |quest| !open.contains(&quest),
                     world.gathering.jobs.level(me.0, crate::fight::HUNTER_JOB),
+                    &env,
                 )
                 .into_iter()
                 .chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
@@ -665,6 +677,7 @@ impl Session {
             f.with_summon_sheets(world.monsters.sheets())
                 .with_challenges(world.fight_challenges)
                 .with_challenge_table(world.presence.catalog.challenge_table())
+                .with_initiative_order(world.fight_by_initiative)
         }) else {
             return nothing;
         };
@@ -733,6 +746,7 @@ impl Session {
                     f.with_summon_sheets(world.monsters.sheets())
                         .with_challenges(world.fight_challenges)
                         .with_challenge_table(world.presence.catalog.challenge_table())
+                        .with_initiative_order(world.fight_by_initiative)
                 })
         else {
             return Vec::new();
@@ -778,8 +792,12 @@ impl Session {
         if let Some(id) = self.fight.filter(|_| ready) {
             super::fight_watch::refresh_known_spells(world, id);
         }
-        let messages =
+        let grid = self.grid.clone();
+        let mut messages =
             self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
+        if let (Some(grid), Some(fight)) = (grid, self.fight.and_then(|id| world.fights.get_mut(id))) {
+            messages.extend(fight.play_opening(&grid, &world.spells.table));
+        }
         self.tell_others(&messages, world);
         self.mark_turn(world);
         Reply { messages, close: false }

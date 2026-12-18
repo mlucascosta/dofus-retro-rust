@@ -629,6 +629,16 @@ mod table_tests {
     }
 
     #[test]
+    fn the_woodcutter_and_the_miner_resources_come_back_after_six_to_ten_seconds() {
+        let t = GatherTable::parse("6:2:1:0:303:10:6000:10000\n24:24:17:0:312:10:6000:10000\n", TOOLS, ANIMS, XP)
+            .expect("rows read");
+        for (skill, object, job) in [(6, 1, 2), (24, 17, 24)] {
+            let s = t.skill(skill, object).expect("row");
+            assert_eq!((s.job, s.respawn_min, s.respawn_max), (job, RESPAWN_MIN_MS, RESPAWN_MAX_MS));
+        }
+    }
+
+    #[test]
     fn a_job_tool_is_a_type_or_no_check_and_a_missing_job_is_none() {
         let t = table();
         assert_eq!(t.job_tool(7), Some(&JobTool::Kind(19)));

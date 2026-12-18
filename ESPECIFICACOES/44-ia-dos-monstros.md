@@ -2713,3 +2713,9 @@ mínimo; IA 20 com inimigo longe).
 - **IA 20 com inimigo longe.** Quando o inimigo não está ao lado depois de andar, o ataque (feitiço 949) vai a uma célula do caminho até ele: das duas primeiras casas do caminho guloso (a de menor distância ao inimigo a cada passo), a última que não é a do inimigo nem uma glifo do monstro; sem nenhuma, a casa vizinha na direção do inimigo (nada se ocupada). **Nossa:** o caminho é o guloso de quatro direções, não o `getShortestPathBetween` do jogo.
 - **Passo da armadilha (IA 2 e IA 3, fase 6).** Com feitiço de armadilha (tipo 5) e um inimigo, as casas que o jogo lista ao redor do inimigo (livres, andáveis, sem armadilha, e as vizinhas livres delas) menos as vizinhas do monstro e a do inimigo; sorteia-se uma e tenta-se cada armadilha nela; se lançou, grava `(2, 2)`. As casas com armadilha já ficam de fora da lista (`cells_around`). O buff de inimigo (132) segue de fora.
 - Testes: `ai/ia110_121_tests.rs`, `ai/glyphs_tests.rs` e `ai/tests.rs`.
+
+## 96. Buff de inimigo na fase 6 (T297, 18/12/2026)
+
+- A IA do coletor (modelo 7) já estava feita em `fight/ai/ia7.rs`; o que faltava de S9 era só o buff de inimigo.
+- **Fase 6 (IA 2 e IA 3), antes da armadilha.** Com feitiço de tipo 2 e um inimigo vivo: para cada inimigo (na ordem dos lutadores) e cada feitiço de tipo 2, o feitiço com o efeito 132 pula o inimigo que tem mais de 2 buffs postos pelo time do monstro ou no máximo 1 posto por outro. Senão anda até o alcance (`move_to_cast`; estado fase 2, contagem 3), ou, se já alcança, lança (fase 0, contagem 5) e a fase acaba. Sem nada, segue a armadilha e depois a caminhada (§95). `Fight::ia2_enemy_buff`.
+- **Nosso.** O tempo de espera que o jogo guarda no estado (`pm * 200` e outros) não conta, como nas outras fases. Testes: `ai/tests.rs` (lança antes da armadilha; 132 pula com 1 buff e com mais de 2 do time do monstro).

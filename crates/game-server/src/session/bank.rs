@@ -6,6 +6,9 @@ use super::*;
 use super::dialog::im_message;
 use crate::bank::{open_cost, owner as bank_owner, Opening};
 
+/// The dishonor from which the game turns a character away from the bank.
+const BANK_DISHONOR_LIMIT: u32 = 1;
+
 /// What the account of the selected character needs: its bag owner, its bank owner and its account name.
 struct Who {
     id: CharacterId,
@@ -49,6 +52,11 @@ impl Session {
         let Some(who) = self.who(world) else {
             return reply;
         };
+        // the game turns a dishonored character away from the bank (`Im183`)
+        if world.characters.get(who.id).is_some_and(|c| c.standing.dishonor >= BANK_DISHONOR_LIMIT) {
+            reply.messages.push(im_message("183", None));
+            return reply;
+        }
         let busy = self.bank
             || self.fight.is_some()
             || self.shop.is_some()
@@ -244,6 +252,15 @@ mod tests {
         );
         assert_eq!(kamas_of(&realm), 5);
         assert_eq!(realm.handle(&mut s, "EV").messages, vec![ServerMessage::ExchangeEnded(String::new())]);
+    }
+
+    #[test]
+    fn a_dishonored_character_is_turned_away_from_the_bank() {
+        let (mut realm, mut s) = banker(5);
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.characters.get_mut(id).unwrap().standing.dishonor = 1;
+        let opened = open(&mut realm, &mut s);
+        assert_eq!(opened, vec![ServerMessage::DialogEnded, im_message("183", None)]);
     }
 
     #[test]

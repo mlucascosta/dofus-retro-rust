@@ -550,11 +550,20 @@ pub fn row_click(w: &mut Window, game: &mut GameState, row: usize, column: u8) -
     }
 }
 
-/// A click on the "+" of the base stat with this number, in the window drawn from the pack.
+/// What one spend on the base stat with this number takes from the capital, from the table of the breed. Without a
+/// line for it (no table in the pack) one point is enough, as the server does when it has no table either.
+pub fn raise_cost(game: &GameState, panel: &InventoryPanel, number: u8) -> i64 {
+    let base = panel.stats.iter().find(|l| l.stat.number() == number).map_or(0, |l| l.base);
+    game.boost_costs.step(game.breed, number, base).map_or(1, |(cost, _)| cost)
+}
+
+/// A click on the "+" of the base stat with this number, in the window drawn from the pack: it only goes when the
+/// capital pays the cost of the point.
 pub fn raise_click(game: &GameState, number: u8) -> WindowOutput {
     let capital = game.stats.as_ref().and_then(|s| s.capital()).unwrap_or(0);
+    let cost = raise_cost(game, &inventory_panel(game, None), number);
     match BaseStat::from_number(number) {
-        Some(b) if capital > 0 => {
+        Some(b) if capital >= cost && capital > 0 => {
             WindowOutput { open: None, close: false, requests: vec![Request::Send(C::BoostStat(b))] }
         }
         _ => WindowOutput::default(),
@@ -733,6 +742,7 @@ pub fn window_fills(
             set(Role::Tab(t), if t == w.tab { Fill::Pressed } else { Fill::Released });
         }
         if w.tab != 0 {
+            set(Role::ItemList(0), Fill::ItemRows(guild_tab_rows(w.tab, w.selected, game)));
             return;
         }
         let rows: Vec<ItemRow> = g
@@ -999,7 +1009,7 @@ pub fn window_fills(
         // the base, and what equipment and effects add in parentheses
         let number = line.stat.number();
         set(Role::Value(number), Fill::Text(texts::stat_parts("", line.base, line.total - line.base)));
-        if capital <= 0 {
+        if capital <= 0 || capital < raise_cost(game, &panel, number) {
             set(Role::Raise(number), Fill::Hidden);
         }
     }
@@ -1069,7 +1079,7 @@ pub fn shop_row(game: &GameState, row: usize) -> Option<ShopRow> {
 /// them (or, on my own row, leaves the guild).
 pub fn guild_member_click(w: &mut Window, game: &GameState, row: usize, action: bool) -> WindowOutput {
     if w.tab != 0 {
-        return WindowOutput::default();
+        return guild_tab_click(w, game, row, action);
     }
     let Some(m) = game.guild.as_ref().and_then(|g| g.members.get(row)) else {
         w.selected = None;
@@ -1081,6 +1091,104 @@ pub fn guild_member_click(w: &mut Window, game: &GameState, row: usize, action: 
     }
     w.selected = Some(row);
     WindowOutput::default()
+}
+
+/// The boosts the panel lets the guild spend points on, in order: the letter the server knows each one by.
+const GUILD_BOOSTS: [char; 4] = ['k', 'o', 'p', 'x'];
+
+/// The rows of a tab of the guild window that is not the members (1 boosts, 2 collectors, 3 paddocks, 4 houses). The
+/// picked row shows its action at the right end.
+pub fn guild_tab_rows(tab: u8, picked: Option<usize>, game: &GameState) -> Vec<crate::template::ItemRow> {
+    let panels = &game.guild_panels;
+    let mut rows: Vec<(String, &str)> = Vec::new();
+    match tab {
+        1 => match &panels.boosts {
+            Some(b) => {
+                rows.push((texts::guild_boost_points(b.points), ""));
+                rows.push((
+                    texts::guild_boost_collectors(b.collectors_placed, b.collectors_allowed),
+                    texts::GUILD_ACTION_RAISE,
+                ));
+                rows.push((texts::guild_boost_pods(b.pods), texts::GUILD_ACTION_RAISE));
+                rows.push((texts::guild_boost_prospecting(b.prospecting), texts::GUILD_ACTION_RAISE));
+                rows.push((texts::guild_boost_wisdom(b.wisdom), texts::GUILD_ACTION_RAISE));
+            }
+            None => rows.push((texts::GUILD_NO_BOOSTS.to_owned(), "")),
+        },
+        2 if panels.collectors.is_empty() => rows.push((texts::GUILD_NO_COLLECTORS.to_owned(), "")),
+        2 => rows.extend(panels.collectors.iter().map(|c| {
+            (
+                texts::guild_collector_row(&c.placed_by, &c.map, c.coordinates.0, c.coordinates.1),
+                texts::GUILD_ACTION_REMOVE,
+            )
+        })),
+        3 if panels.paddocks.is_empty() => rows.push((texts::GUILD_NO_PADDOCKS.to_owned(), "")),
+        3 => rows.extend(
+            panels
+                .paddocks
+                .iter()
+                .map(|p| (texts::guild_paddock_row(p.map, p.mounts, p.capacity), texts::GUILD_ACTION_GO)),
+        ),
+        4 if game.guild_houses.houses.is_empty() => rows.push((texts::GUILD_NO_HOUSES.to_owned(), "")),
+        4 => rows.extend(
+            game.guild_houses
+                .houses
+                .iter()
+                .map(|h| (texts::guild_house_row(&h.owner, &h.coordinates), texts::GUILD_ACTION_GO)),
+        ),
+        _ => {}
+    }
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, (name, action))| {
+            let on = picked == Some(i);
+            crate::template::ItemRow {
+                pieces: Vec::new(),
+                name,
+                right: if on { action.to_owned() } else { String::new() },
+                selected: on,
+            }
+        })
+        .collect()
+}
+
+/// What asking for the content of a tab of the guild window sends (the server answers each with its own list).
+pub fn guild_tab_requests(tab: u8) -> Vec<C> {
+    let what = match tab {
+        0 => 'M',
+        1 => 'B',
+        2 => 'T',
+        3 => 'E',
+        4 => 'H',
+        _ => return Vec::new(),
+    };
+    vec![C::GuildInfo(what)]
+}
+
+/// A click on a row of a tab of the guild window that is not the members: picks the row; on the right end of the
+/// picked row, does its action (spend a boost point, take a collector off, go to a paddock or to a house).
+pub fn guild_tab_click(w: &mut Window, game: &GameState, row: usize, action: bool) -> WindowOutput {
+    let valid = guild_tab_rows(w.tab, None, game).len();
+    if row >= valid {
+        w.selected = None;
+        return WindowOutput::default();
+    }
+    let panels = &game.guild_panels;
+    let request = if action && w.selected == Some(row) {
+        match w.tab {
+            1 if row >= 1 && panels.boosts.as_ref().is_some_and(|b| b.points > 0) => {
+                GUILD_BOOSTS.get(row - 1).map(|c| C::GuildBoost(*c))
+            }
+            2 => panels.collectors.get(row).map(|c| C::GuildRemoveCollector(c.id)),
+            3 => panels.paddocks.get(row).map(|p| C::GuildPaddockTeleport(p.map)),
+            4 => game.guild_houses.houses.get(row).map(|h| C::GuildHouseTeleport(h.house)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    w.selected = Some(row);
+    WindowOutput { requests: request.into_iter().map(Request::Send).collect(), ..Default::default() }
 }
 
 /// A click on a row of the friends list drawn from the pack: picks the entry, or, on its remove button, asks to take

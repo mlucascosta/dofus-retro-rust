@@ -6,6 +6,9 @@
 use super::*;
 use crate::pvp::{self, Asked, PvpKind};
 
+/// The super area where a duel asked of a dishonored character becomes an attack (the game's rule).
+const DUEL_AGGRESSION_SUPER_AREA: u32 = 3;
+
 impl Session {
     /// True when the character cannot take a duel or an attack now: in a fight, in a dialog, a shop, the bank, a craft, the
     /// stable, a collection or an open trade.
@@ -34,6 +37,11 @@ impl Session {
         if target == me.0 || world.presence.moderation.blocked(Block::Fights) {
             return Reply::default(); // `BLOCKFIGHT` takes the asking in silence
         }
+        if world.quest_books.super_area_of(map) == Some(DUEL_AGGRESSION_SUPER_AREA)
+            && world.characters.get(CharacterId(target)).is_some_and(|c| c.standing.dishonor > 0)
+        {
+            return self.aggress_by_duel(target, world);
+        }
         let refused = |why| Reply { messages: vec![pvp::duel_refused(me.0, why)], close: false };
         if !Self::pvp_alive(world, me) || self.pvp_busy(world) || world.presence.duels.busy(me.0) {
             return refused('o');
@@ -55,6 +63,36 @@ impl Session {
         let asked = pvp::duel_asked(me.0, target);
         world.presence.send_to_map(map, self.link, asked.clone());
         Reply { messages: vec![asked], close: false }
+    }
+
+    /// A duel asked of a dishonored character in a super area where the game turns it into an attack: the fight of an
+    /// aggression starts at once, with no answer to wait for, and with no dishonor or wings for the asker. It starts only
+    /// when the asker is alive and free, and the target is on the map, free, alive, of another side, and neither is a
+    /// ghost; otherwise nothing happens.
+    fn aggress_by_duel(&mut self, target: i64, world: &mut World) -> Reply {
+        let (Some(me), Some((map, _))) = (self.selected, self.place) else {
+            return Reply::default();
+        };
+        let victim = CharacterId(target);
+        let free =
+            |id: CharacterId| Self::pvp_alive(world, id) && world.characters.get(id).is_some_and(|c| c.energy != 0);
+        if !free(me) || self.pvp_busy(world) || !free(victim) {
+            return Reply::default();
+        }
+        let Some(conn) = world.presence.find_on_map(map, victim) else {
+            return Reply::default();
+        };
+        if world.fights.find_by_hero(target).is_some() || world.presence.trades.busy(conn) {
+            return Reply::default();
+        }
+        let sides =
+            (world.characters.get(me).map(|c| c.standing.side), world.characters.get(victim).map(|c| c.standing.side));
+        if !matches!(sides, (Some(mine), Some(theirs)) if pvp::may_aggress(mine, theirs)) {
+            return Reply::default();
+        }
+        let started = pvp::aggression_started(me.0, target);
+        world.presence.send_to_map(map, self.link, started.clone());
+        self.start_pvp(PvpKind::Aggression, me.0, target, vec![started], world)
     }
 
     /// `GA901<id>`: the character accepts the duel `from` asked of it. The map hears `GA;901` and the fight starts at once:
@@ -549,6 +587,31 @@ mod tests {
         let id = realm.fights.find_by_hero(1).expect("the fight");
         assert_eq!(realm.fights.get(id).unwrap().pvp, Some(PvpKind::Aggression));
         assert_eq!(realm.fights.find_by_hero(2), Some(id));
+    }
+
+    #[test]
+    fn a_duel_asked_of_a_dishonored_character_in_that_super_area_is_an_attack_at_once() {
+        let (mut realm, mut s, _rx) = trio();
+        let map = realm.start.0;
+        // no dishonor: the asking is a duel, waiting for an answer
+        side(&mut realm, 2, 1, 0);
+        realm.quest_books.set_positions(std::collections::BTreeMap::from([(map, (0, 0, DUEL_AGGRESSION_SUPER_AREA))]));
+        realm.handle(&mut s[0], "GA9002");
+        assert!(realm.fights.find_by_hero(1).is_none(), "a plain duel waits");
+        realm.handle(&mut s[0], "GA902");
+        // another super area: a plain duel too
+        realm.characters.get_mut(CharacterId(2)).unwrap().standing.dishonor = 1;
+        realm.quest_books.set_positions(std::collections::BTreeMap::from([(map, (0, 0, 0))]));
+        realm.handle(&mut s[0], "GA9002");
+        assert!(realm.fights.find_by_hero(1).is_none());
+        realm.handle(&mut s[0], "GA902");
+        // dishonored target, in that super area: the fight of an aggression, and nothing on the asker's honor
+        realm.quest_books.set_positions(std::collections::BTreeMap::from([(map, (0, 0, DUEL_AGGRESSION_SUPER_AREA))]));
+        let reply = realm.handle(&mut s[0], "GA9002").messages;
+        assert_eq!(reply[0], action(906, 1, 2));
+        let id = realm.fights.find_by_hero(1).expect("the fight");
+        assert_eq!(realm.fights.get(id).unwrap().pvp, Some(PvpKind::Aggression));
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().standing.dishonor, 0);
     }
 
     #[test]

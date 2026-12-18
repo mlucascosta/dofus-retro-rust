@@ -93,6 +93,9 @@ pub struct Mount {
     pub fecundated: Option<i64>,
     /// The mate of the gestation.
     pub couple: Option<u32>,
+    /// The cell the mount stands on while it walks in the pen; None before it walked (it starts on the cell of the paddock).
+    /// Kept in memory only: a restart puts the mounts back on their start cell.
+    pub pen_cell: Option<i32>,
 }
 
 /// What riding (or getting off) did.
@@ -133,6 +136,7 @@ impl Mount {
             raising: false,
             fecundated: None,
             couple: None,
+            pen_cell: None,
         }
     }
 
@@ -293,6 +297,7 @@ impl Mount {
             raising: r.raising,
             fecundated: (r.fecundated >= 0).then_some(r.fecundated),
             couple: u32::try_from(r.couple).ok(),
+            pen_cell: None,
         }
     }
 

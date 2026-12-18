@@ -984,7 +984,7 @@ impl RestUi {
             .filter(|(who, ..)| *who == fighter)
             .map(|(_, effect, fields)| {
                 let template = rec.lang.effect_texts.get(effect).cloned().unwrap_or_default();
-                let turns = fields.get(4).and_then(|t| t.parse::<i64>().ok());
+                let turns = fields.get(crate::fight::EFFECT_TURNS).and_then(|t| t.parse::<i64>().ok());
                 texts::fighter_effect(&texts::effect_text(&template, *effect, fields), turns)
             })
             .collect()

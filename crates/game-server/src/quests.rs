@@ -240,6 +240,11 @@ impl QuestBooks {
     }
 
     /// Gives the world position of every map (x, y, super-area) so a `DiscoverAt` objective can be met.
+    /// The super area of a map, when the positions know it.
+    pub fn super_area_of(&self, map: u32) -> Option<u32> {
+        self.positions.get(&map).map(|p| p.2)
+    }
+
     pub fn set_positions(&mut self, positions: BTreeMap<u32, (i32, i32, u32)>) {
         self.positions = positions;
     }

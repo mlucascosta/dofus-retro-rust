@@ -14,6 +14,7 @@ pub(super) const SERVER: ServerId = ServerId(601);
 pub(super) struct Realm {
     /// The fights draw a challenge (off by default: the fight tests count on the plain rewards).
     pub(super) challenges: bool,
+    pub(super) by_initiative: bool,
     pub(super) characters: Characters,
     pub(super) maps: MapIndex,
     pub(super) npcs: Npcs,
@@ -79,6 +80,7 @@ impl Realm {
             clock_ms: 0,
             now: 0,
             challenges: false,
+            by_initiative: false,
         }
     }
 
@@ -113,6 +115,7 @@ impl Realm {
             quest_books: &self.quest_books,
             clock_ms: self.clock_ms,
             fight_challenges: self.challenges,
+            fight_by_initiative: self.by_initiative,
         };
         s.handle(line, &mut world, &mut self.store)
     }
@@ -287,6 +290,7 @@ pub(super) fn world_of(realm: &mut Realm) -> World<'_> {
         quest_books: &realm.quest_books,
         clock_ms: realm.clock_ms,
         fight_challenges: realm.challenges,
+        fight_by_initiative: realm.by_initiative,
     }
 }
 

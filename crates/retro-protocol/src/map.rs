@@ -223,6 +223,14 @@ impl Actor {
         *field = format!("{side},0,{grade},{level_and_id}{}", if dishonored { ",1" } else { "" });
     }
 
+    /// Writes the walking speed of a character actor (a ghost is slower: `-40`). It is the field before the mount look.
+    pub fn set_speed(&mut self, speed: i32) {
+        let Some(i) = self.fields.len().checked_sub(4) else { return };
+        if self.kind().is_some_and(|k| matches!(k, ActorKind::Character { .. })) {
+            self.fields[i] = speed.to_string();
+        }
+    }
+
     /// Writes the look of the mount the character rides (empty: on foot) in the mount field of a character actor.
     pub fn set_mount(&mut self, look: &str) {
         let Some(i) = self.fields.len().checked_sub(3) else { return };

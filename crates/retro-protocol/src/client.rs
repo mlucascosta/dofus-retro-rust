@@ -430,6 +430,10 @@ pub enum ClientMessage {
     ZaapiUse(u32),
     /// `Wv`: closes the list of the zaapi (spec 41, section 24).
     ZaapiLeave,
+    /// `Wp<map>`: travels to the prism of that map from the menu of the prisms.
+    PrismUse(u32),
+    /// `Ww`: closes the menu of the prisms.
+    PrismLeave,
     /// `AB<stat>`: spends capital on a base stat.
     BoostStat(crate::inventory::BaseStat),
     /// `SB<spell>`: spends spell points to raise a spell one level.
@@ -712,6 +716,10 @@ impl ClientMessage {
             Some(M::ExchangeLeave)
         } else if t == "Wv" {
             Some(M::ZaapiLeave)
+        } else if t == "Ww" {
+            Some(M::PrismLeave)
+        } else if let Some(r) = t.strip_prefix("Wp") {
+            Some(M::PrismUse(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("Wu") {
             Some(M::ZaapiUse(r.parse().ok()?))
         } else if t == "WV" {
@@ -1102,6 +1110,8 @@ impl ClientMessage {
             M::ZaapLeave => "WV".to_owned(),
             M::ZaapiUse(map) => format!("Wu{map}"),
             M::ZaapiLeave => "Wv".to_owned(),
+            M::PrismLeave => "Ww".to_owned(),
+            M::PrismUse(map) => format!("Wp{map}"),
             M::DialogStart(id) => format!("DC{id}"),
             M::DialogAnswer { question, answer } => format!("DR{question}|{answer}"),
             M::DialogEnd => "DV".to_owned(),

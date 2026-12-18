@@ -145,6 +145,9 @@ impl Fight {
     /// character is ready and when the placement time is up (spec 41 §19).
     pub(super) fn start_messages(&mut self) -> Vec<ServerMessage> {
         self.started = true;
+        if self.by_initiative {
+            self.draw_order();
+        }
         if self.start_cells.is_empty() {
             self.start_cells = self.fighters.iter().map(|f| (f.id, f.cell)).collect();
         }
@@ -155,6 +158,7 @@ impl Fight {
         if let Some(first) = self.order.first().copied() {
             messages.extend(self.challenges_turn_start(first));
             messages.push(ServerMessage::TurnStarted { id: first, time_ms: TURN_MS });
+            self.opening_pending = !self.heroes.contains(&first);
         }
         messages
     }

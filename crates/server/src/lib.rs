@@ -164,12 +164,17 @@ pub fn build_game(
         presence.chests = game_server::chests::Chests::load(tables.gather.as_deref())
             .map_err(|e| format!("chests: {e}"))?
             .with_rows(&loaded.chest_rows);
-        presence.merchants = game_server::persist::merchants_from_rows(&loaded.merchant_rows);
+        presence.merchants = game_server::persist::merchants_from_rows(&loaded.merchant_rows)
+            .load_banned(tables.gather.as_deref())
+            .map_err(|e| format!("merchants: {e}"))?;
         presence.markets = game_server::markets::Markets::load(tables.gather.as_deref())
             .map_err(|e| format!("markets: {e}"))?
             .with_rows(&loaded.market_rows);
         presence.catalog = catalog;
         presence.arm_bandits(&game.monsters);
+        if let Some(last) = loaded.bandit_last {
+            presence.bandits.restore(last);
+        }
         presence.arm_boss(&game.monsters);
     }
     let gather = tables.gather.as_deref();

@@ -463,3 +463,68 @@ fn the_quest_tracker_shows_the_quest_its_step_and_its_marks() {
 }
 
 const TRACKER_X: f32 = 742.0 - 340.0;
+
+fn requests(out: Vec<Request>) -> Vec<Request> {
+    out
+}
+
+#[test]
+fn the_main_menu_leaves_the_way_each_button_says() {
+    let Some(mut rec) = real_pack() else { return };
+    for (key, expected) in [
+        ("disconnect", vec![Request::Disconnect]),
+        ("change", vec![Request::Send(C::SwitchCharacter)]),
+        ("quit", vec![Request::Quit]),
+        ("cancel", vec![]),
+    ] {
+        let mut w = world(&mut rec);
+        w.ui.help.ask(Prompt::of(Screen::AskMainMenu, ""));
+        let r = w.rect(Screen::AskMainMenu, key);
+        let out = requests(w.ui.event(Event::Click { x: r.0 + r.2 / 2.0, y: r.1 + r.3 / 2.0 }, &mut w.game));
+        assert_eq!(out, expected, "{key}");
+        assert!(!w.ui.help.is_open(Screen::AskMainMenu), "{key} closes the menu");
+        assert!(w.ui.help.exits.is_empty());
+    }
+}
+
+#[test]
+fn the_secret_answer_goes_with_the_deletion_of_the_character() {
+    let Some(mut rec) = real_pack() else { return };
+    let mut w = world(&mut rec);
+    w.ui.help.ask(Prompt::secret(42));
+    // an empty answer sends nothing and the question stays
+    assert!(w.press(Screen::AskSecret, "ok").is_empty());
+    assert!(w.ui.help.is_open(Screen::AskSecret));
+    w.type_text("azul");
+    assert_eq!(
+        w.press(Screen::AskSecret, "ok"),
+        vec![C::DeleteCharacter { id: retro_protocol::ids::CharacterId(42), answer: "azul".into() }]
+    );
+    assert!(!w.ui.help.is_open(Screen::AskSecret));
+}
+
+#[test]
+fn the_custom_key_is_the_last_one_pressed_and_two_slots_do_not_share_it() {
+    let Some(mut rec) = real_pack() else { return };
+    let mut w = world(&mut rec);
+    w.ui.help.ask(Prompt::shortcut("slot1", ""));
+    assert!(w.ui.help.wants_keys());
+    w.type_text("q");
+    w.type_text("w");
+    // a character with no key does not count
+    w.type_text("\u{e9}");
+    assert_eq!(w.ui.help.prompt.as_ref().unwrap().input, "W");
+    assert!(w.press(Screen::AskShortcut, "ok").is_empty());
+    assert_eq!(w.ui.help.keys.get("slot1").map(String::as_str), Some("W"));
+    // another slot cannot take the same key: the question stays
+    w.ui.help.ask(Prompt::shortcut("slot2", ""));
+    w.type_text("w");
+    assert!(w.press(Screen::AskShortcut, "ok").is_empty());
+    assert!(w.ui.help.is_open(Screen::AskShortcut));
+    assert!(!w.ui.help.keys.contains_key("slot2"));
+    // "none" clears the key and the slot goes back to having none
+    w.ui.help.ask(Prompt::shortcut("slot1", "W"));
+    assert!(w.press(Screen::AskShortcut, "none").is_empty());
+    assert!(w.press(Screen::AskShortcut, "ok").is_empty());
+    assert!(!w.ui.help.keys.contains_key("slot1"));
+}

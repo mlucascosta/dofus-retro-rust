@@ -849,12 +849,13 @@ fn the_guild_window_lists_members_kicks_and_leaves() {
     assert_eq!(rows[0].right, "Sair");
     assert_eq!(click(&mut ui, &mut game, right, 0.0), [C::GuildKick("Quadrado".into())]);
 
-    // another tab: no member list, no kicking
+    // another tab: it asks the server for its content, there is no member list and no kicking
     let tab = layout.widget(Role::Tab(1)).unwrap();
-    assert_eq!(sent(&ui.event(Event::Click { x: tab.x + 5.0, y: tab.y + 5.0 }, &mut game)), []);
+    assert_eq!(sent(&ui.event(Event::Click { x: tab.x + 5.0, y: tab.y + 5.0 }, &mut game)), [C::GuildInfo('B')]);
     assert_eq!(click(&mut ui, &mut game, right, 0.0), []);
     let f = fills(&ui, &game, &mut rec);
-    assert!(f.get(layout.path(Role::ItemList(0)).unwrap()).is_empty());
+    let Some(Fill::ItemRows(rows)) = f.get(layout.path(Role::ItemList(0)).unwrap()).first() else { panic!("rows") };
+    assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), [retro_game::texts::GUILD_NO_BOOSTS]);
 
     // an invitation is asked in the reserve panel, not in the template
     assert!(retro_game::windows::from_pack_now(Kind::Guild, &game));

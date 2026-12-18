@@ -1010,6 +1010,47 @@ fn ia_2_and_ia_3_set_a_trap_on_a_free_cell_around_the_foe_in_phase_6() {
 }
 
 #[test]
+fn ia_2_casts_a_type_2_spell_on_the_foe_in_phase_6_before_any_trap() {
+    let (g, mut fight) = started();
+    let table = SpellTable::parse("31:1:2:0:8:0:100,4,4,0,100,0d0+0\n30:1:2:0:8:0:100,4,4,0,100,0d0+0\n")
+        .unwrap()
+        .with_types("31:2\n30:5\n")
+        .unwrap();
+    let near = cells().into_iter().find(|&c| g.distance(200, c) == 3).unwrap();
+    set_cell(&mut fight, MONSTER, near);
+    ia_2_monster(&mut fight, vec![(30, 1), (31, 1)], 6, 3);
+    let state = fight.ia2_enemy_buff(&g, &table, MONSTER, 1, &mut Vec::new());
+    assert_eq!(state, Some((0, 5)), "cast: phase 0, count 5");
+    assert_eq!(fight.launches(MONSTER, 31).len(), 1);
+    assert_eq!(fight.launches(MONSTER, 30).len(), 0, "the trap waits for the next step");
+}
+
+#[test]
+fn an_unbewitch_enemy_buff_skips_a_foe_with_one_buff_or_with_more_than_two_of_the_monsters_team() {
+    let (g, mut fight) = started();
+    let table = SpellTable::parse("32:1:2:0:8:0:132,1,1,0,100,0d0+0\n").unwrap().with_types("32:2\n").unwrap();
+    let near = cells().into_iter().find(|&c| g.distance(200, c) == 3).unwrap();
+    set_cell(&mut fight, MONSTER, near);
+    ia_2_monster(&mut fight, vec![(32, 1)], 6, 3);
+    // one buff of the foe's own side: at most 1 enemy buff, skipped
+    fight.add_buff(1, 1, 101, 1, 3, 5);
+    assert_eq!(fight.ia2_enemy_buff(&g, &table, MONSTER, 1, &mut Vec::new()), None);
+    // two: it goes
+    fight.add_buff(1, 1, 101, 1, 3, 5);
+    assert_eq!(fight.ia2_enemy_buff(&g, &table, MONSTER, 1, &mut Vec::new()), Some((0, 5)));
+    // three buffs put by the monster's own team: skipped (more than 2)
+    let (g, mut fight) = started();
+    set_cell(&mut fight, MONSTER, near);
+    ia_2_monster(&mut fight, vec![(32, 1)], 6, 3);
+    for _ in 0..3 {
+        fight.add_buff(1, MONSTER, 101, 1, 3, 5);
+    }
+    fight.add_buff(1, 1, 101, 1, 3, 5);
+    fight.add_buff(1, 1, 101, 1, 3, 5);
+    assert_eq!(fight.ia2_enemy_buff(&g, &table, MONSTER, 1, &mut Vec::new()), None);
+}
+
+#[test]
 fn a_monster_with_no_trap_spell_does_not_try_one() {
     let (g, mut fight) = started();
     let table = SpellTable::parse("").unwrap();

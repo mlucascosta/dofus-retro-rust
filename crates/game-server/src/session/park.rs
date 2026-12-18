@@ -80,7 +80,7 @@ impl Session {
             .raising_ids(map)
             .into_iter()
             .filter_map(|id| mounts.get(id))
-            .map(|m| ActorChange::Enter(breeding::pen_actor(m, paddock.mount_cell)))
+            .map(|m| ActorChange::Enter(breeding::pen_actor(m, m.pen_cell.unwrap_or(paddock.mount_cell))))
             .collect()
     }
 
@@ -332,6 +332,7 @@ impl Session {
                 }
                 if let Some(m) = world.inventories.mounts_mut().get_mut(number) {
                     m.raising = true;
+                    m.pen_cell = None;
                     out.push(ServerMessage::PenEntry { kind: '+', text: m.packet(now) });
                 }
                 out.push(ServerMessage::StableEntry { kind: '-', text: number.to_string() });

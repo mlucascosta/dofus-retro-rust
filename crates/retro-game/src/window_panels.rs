@@ -506,6 +506,15 @@ pub struct Collector {
 pub struct GuildPanels {
     pub boosts: Option<GuildBoosts>,
     pub collectors: Vec<Collector>,
+    pub paddocks: Vec<GuildPaddock>,
+}
+
+/// One paddock of the guild (`gIE`): the map number, the mounts in it and how many it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildPaddock {
+    pub map: u32,
+    pub mounts: u32,
+    pub capacity: u32,
 }
 
 impl GuildPanels {
@@ -537,6 +546,21 @@ impl GuildPanels {
                             placed_by: who,
                             map: (*place.first()?).to_owned(),
                             coordinates: (place.get(1)?.parse().ok()?, place.get(2)?.parse().ok()?),
+                        })
+                    })
+                    .collect();
+                true
+            }
+            S::GuildPaddocks(text) => {
+                self.paddocks = text
+                    .trim_start_matches('+')
+                    .split('|')
+                    .filter_map(|row| {
+                        let f: Vec<&str> = row.split(';').collect();
+                        Some(GuildPaddock {
+                            map: f.first()?.parse().ok()?,
+                            mounts: f.get(1).and_then(|x| x.parse().ok()).unwrap_or(0),
+                            capacity: f.get(2).and_then(|x| x.parse().ok()).unwrap_or(0),
                         })
                     })
                     .collect();

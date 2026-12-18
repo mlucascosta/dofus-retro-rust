@@ -2782,3 +2782,52 @@ pub fn player_auction_too_many() -> &'static str {
 pub fn player_auction_confirm(price: u32) -> String {
     format!("Preço fixado em {price} kamas: confirme a troca para pôr o objeto na fila.")
 }
+
+// ------------------------------------------------------------ the tabs of the guild window
+
+pub const GUILD_ACTION_RAISE: &str = "Aumentar";
+pub const GUILD_ACTION_REMOVE: &str = "Retirar";
+pub const GUILD_ACTION_GO: &str = "Ir";
+
+pub fn guild_boost_points(points: u32) -> String {
+    format!("Pontos de bônus: {points}")
+}
+
+pub fn guild_boost_collectors(placed: u32, allowed: u32) -> String {
+    format!("Coletores: {placed} de {allowed}")
+}
+
+pub fn guild_boost_pods(value: u32) -> String {
+    format!("Peso transportável do coletor: {value}")
+}
+
+pub fn guild_boost_prospecting(value: u32) -> String {
+    format!("Prospecção do coletor: {value}")
+}
+
+pub fn guild_boost_wisdom(value: u32) -> String {
+    format!("Sabedoria do coletor: {value}")
+}
+
+pub const GUILD_NO_BOOSTS: &str = "Os bônus da guilda ainda não chegaram.";
+pub const GUILD_NO_COLLECTORS: &str = "A guilda não tem coletores.";
+pub const GUILD_NO_PADDOCKS: &str = "A guilda não tem cercados.";
+pub const GUILD_NO_HOUSES: &str = "A guilda não tem casas.";
+
+pub fn guild_collector_row(placed_by: &str, map: &str, x: i32, y: i32) -> String {
+    format!("{placed_by}: mapa {map} [{x},{y}]")
+}
+
+pub fn guild_paddock_row(map: u32, mounts: u32, capacity: u32) -> String {
+    format!("Cercado do mapa {map}: {mounts} de {capacity}")
+}
+
+// ------------------------------------------------------------ the account questions
+
+/// The question that asks the answer to the secret question before a character of high level is erased.
+pub const ASK_SECRET_DELETE: &str = "Responda à pergunta secreta para apagar o personagem.";
+
+/// The file where the client keeps the equipment sets and the custom keys could not be written.
+pub fn store_error(e: &dyn std::fmt::Display) -> String {
+    format!("Não foi possível guardar os jogos de equipamento e os atalhos: {e}")
+}

@@ -435,8 +435,13 @@ fn zaaps_step(dumps: &[PathBuf], scripts: &Path, out: Option<&Path>) -> Result<(
         format!("zaaps: {} error(s), nothing written for zaapi", errors.len())
     })?;
     println!("zaaps: {zaapi} zaapi");
+    let (no_merchant_text, no_merchant) = zaaps::no_merchant_maps(&script);
+    println!("zaaps: {no_merchant} maps that forbid merchants");
     if let Some(out) = out {
-        write_files(out, &[("zaaps.txt", &files.text), ("zaapi.txt", &zaapi_text)])?;
+        write_files(
+            out,
+            &[("zaaps.txt", &files.text), ("zaapi.txt", &zaapi_text), ("mapas-sem-comerciante.txt", &no_merchant_text)],
+        )?;
         println!("zaaps: written to {}", out.display());
     }
     Ok(())

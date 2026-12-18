@@ -145,9 +145,25 @@ impl Session {
         world.presence.leave_fight(me);
         self.fight = None;
         self.pending = None;
+        // who still has energy after paying goes to its save point, as the game does at the end of a left fight
+        let alive = !paid.is_empty() && world.characters.get(CharacterId(me)).is_some_and(|c| c.energy != energy::DEAD);
+        let warp = alive
+            .then(|| world.characters.save_point_or(CharacterId(me), world.start_of(CharacterId(me))))
+            .flatten()
+            .filter(|p| world.maps.get(p.0).is_some());
+        if let Some(place) = warp {
+            world.places.lock().unwrap_or_else(|p| p.into_inner()).insert(CharacterId(me), place);
+        }
         self.follow_table(CharacterId(me), world);
         let mut messages = vec![left];
         messages.extend(paid);
+        if let Some((map, entry)) = warp.and_then(|p| world.maps.get(p.0).map(|e| (p.0, e))) {
+            messages.push(ServerMessage::MapData {
+                map: MapId(map),
+                data: MapDate(entry.date.clone()),
+                key: MapKey(entry.key.clone()),
+            });
+        }
         Reply { messages, close: false }
     }
 }
@@ -479,6 +495,29 @@ mod tests {
         let (mut realm, mut s, _rx) = duel();
         realm.handle(&mut s[0], "GQ");
         assert_eq!(realm.characters.get(CharacterId(1)).unwrap().energy, crate::energy::MAX_ENERGY);
+    }
+
+    #[test]
+    fn the_one_that_cancels_an_attack_with_energy_left_goes_to_its_save_point() {
+        let (mut realm, mut s, _rx) = trio();
+        side(&mut realm, 1, 1);
+        side(&mut realm, 2, 2);
+        let here = s[0].place.unwrap().0;
+        let save = here + 1000;
+        let grid = realm.maps.grid(here).unwrap();
+        realm.maps = MapIndex::with(&[(here, "synthetic", "ab"), (save, "synthetic", "cd")]);
+        realm.maps.set_grid(here, grid.clone());
+        realm.maps.set_grid(save, grid);
+        realm.characters.set_save_point(CharacterId(1), (save, 300));
+        realm.handle(&mut s[0], "GA9062");
+        let reply = realm.handle(&mut s[0], "GQ").messages;
+        assert!(reply.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == save)), "{reply:?}");
+        assert_eq!(s[0].place, Some((save, 300)));
+        // a duel costs nothing and warps nobody
+        let (mut realm, mut s, _rx) = duel();
+        realm.characters.set_save_point(CharacterId(1), (save, 300));
+        let reply = realm.handle(&mut s[0], "GQ").messages;
+        assert!(!reply.iter().any(|m| matches!(m, ServerMessage::MapData { .. })), "{reply:?}");
     }
 
     #[test]

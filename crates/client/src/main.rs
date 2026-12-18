@@ -262,6 +262,10 @@ fn main() -> ExitCode {
     };
     let mut app = App::new(resources, o.login.clone(), player());
     app.client_dir = o.client.clone();
+    // what the client keeps for itself (equipment sets, custom keys): next to the other settings of the user
+    if let Some(home) = std::env::var_os("HOME") {
+        app.use_store(std::path::Path::new(&home).join(".retro-client").join("client-store.json"));
+    }
     app.ui.account = o.account.clone();
     app.ui.password = o.password.clone();
     app.ui.preferred_server = o.server.map(retro_protocol::ids::ServerId);

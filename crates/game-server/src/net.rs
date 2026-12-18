@@ -156,7 +156,17 @@ impl Shared {
 /// Brings back the monster groups whose respawn time came, and tells the players of their maps (see `respawn_groups`).
 fn respawn_tick(shared: &Shared) {
     let mut presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    respawn_groups(shared.clock.secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+    let due = respawn_groups(shared.clock.secs(), &shared.monsters, &shared.maps, &shared.npcs, &mut presence);
+    // a bandit pop is written, so a restart does not draw its wait again
+    let popped = presence.bandits.active().is_some_and(|map| due.iter().any(|&(m, _)| m == map));
+    let last = presence.bandits.last_ms();
+    drop(presence);
+    if popped {
+        let store = shared.characters.lock().unwrap_or_else(|p| p.into_inner()).store().cloned();
+        if let Some(Err(error)) = store.map(|s| s.put_bandit_last(last)) {
+            eprintln!("game-server: the bandit pop was not written: {error}");
+        }
+    }
 }
 
 /// Brings the objects of the maps whose change is due (a gathering ends, an object is ready again), and tells the
@@ -185,6 +195,17 @@ fn breeding_tick(shared: &Shared) {
     let changed = crate::breeding::tick(inventories.mounts_mut(), &mut schedule, now, &mut |lo, hi| rng.range(lo, hi));
     if !changed.is_empty() {
         crate::persist::save_paddocks_of(characters.store(), inventories.mounts());
+    }
+    let walked = crate::breeding::walk_pens(
+        inventories.mounts_mut(),
+        &mut schedule,
+        now,
+        &|map| shared.maps.grid(map),
+        &|map| shared.paddocks.get(map).map(|p| (p.mount_cell, p.door)),
+        &mut |lo, hi| rng.range(lo, hi),
+    );
+    for (map, notice) in walked {
+        presence.send_to_map(map, None, notice);
     }
     let left = std::mem::take(&mut schedule.left);
     if !left.is_empty() {
@@ -306,6 +327,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         quest_books: &shared.quest_books,
         clock_ms: shared.clock.millis(),
         fight_challenges: true,
+        fight_by_initiative: true,
     };
     f(&mut world, &mut tickets)
 }

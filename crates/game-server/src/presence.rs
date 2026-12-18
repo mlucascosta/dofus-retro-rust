@@ -213,6 +213,22 @@ impl Presence {
         self.change_actor(character, |actor| write_title(actor, title));
     }
 
+    /// What `character` wears now (the accessories as in `GM`: weapon, hat, cloak, pet, shield): the actor kept for the
+    /// entries takes it, and the map hears `Oa<character>|<accessories>`, the character itself too.
+    pub fn wear(&mut self, character: CharacterId, accessories: &str) {
+        let found = self.links.values_mut().find_map(|link| {
+            let on = link.on_map.as_mut().filter(|on| on.character == character)?;
+            if let Some(field) = on.actor.fields.get_mut(12) {
+                *field = accessories.to_owned();
+            }
+            Some(on.map)
+        });
+        if let Some(map) = found {
+            let message = ServerMessage::ActorAccessories { actor: character.0, accessories: accessories.to_owned() };
+            self.send_to_map(map, None, message);
+        }
+    }
+
     /// The title `character` shows (0: none).
     pub fn title_of(&self, character: i64) -> u32 {
         self.titles.get(&character).copied().unwrap_or(0)
@@ -617,6 +633,24 @@ mod tests {
         let (tx, rx) = channel();
         p.open(conn, tx);
         rx
+    }
+
+    #[test]
+    fn what_a_character_wears_goes_to_the_map_and_to_the_next_entry() {
+        let mut p = Presence::default();
+        let (rx1, rx2) = (open(&mut p, 1), open(&mut p, 2));
+        let a = actor(1, 100, "Bow");
+        p.enter(1, 5, CharacterId(1), a.clone());
+        p.enter(2, 5, CharacterId(2), actor(2, 101, "Belle"));
+        while rx1.try_recv().is_ok() || rx2.try_recv().is_ok() {}
+        p.wear(CharacterId(1), "1a,,,,2b");
+        let said = ServerMessage::ActorAccessories { actor: 1, accessories: "1a,,,,2b".into() };
+        assert_eq!(rx1.try_recv().unwrap(), said, "the wearer hears it too");
+        assert_eq!(rx2.try_recv().unwrap(), said);
+        // the next to enter sees the new look of the first one
+        let (_rx3, seen) = (open(&mut p, 3), p.enter(3, 5, CharacterId(3), actor(3, 102, "Chris")));
+        let first = seen.iter().find(|x| x.write().contains(";Bow;")).unwrap();
+        assert_eq!(first.accessories(), vec![Some(0x1a), None, None, None, Some(0x2b)]);
     }
 
     fn enter_message(a: &Actor) -> ServerMessage {

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 14;
+pub const FORMAT: u32 = 15;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
@@ -270,6 +270,8 @@ pub struct State {
     pub enemies: Vec<(String, Vec<String>)>,
     /// The banned accounts and the second the ban ends (`None`: never).
     pub bans: Vec<(String, Option<u64>)>,
+    /// The millisecond (since the epoch) the bandit group popped last; `None` when it never popped here (format 15).
+    pub bandit_last: Option<i64>,
 }
 
 fn db_err(what: &str, e: impl std::fmt::Display) -> String {
@@ -277,6 +279,7 @@ fn db_err(what: &str, e: impl std::fmt::Display) -> String {
 }
 
 const NEXT_CHARACTER: &str = "next_character";
+const BANDIT_LAST: &str = "bandit_last";
 
 /// Raises the counter of character numbers to at least `at_least`, inside the transaction `tx`.
 fn raise_next_character(tx: &redb::WriteTransaction, at_least: u64) -> Result<(), String> {
@@ -971,6 +974,15 @@ impl Store {
             Some(v) => decode_counter(v.value())?,
             None => 1,
         };
+        state.bandit_last = match meta.get(BANDIT_LAST).map_err(|e| db_err("meta", e))? {
+            Some(v) => {
+                let (mut r, _) = Reader::new("meta", v.value(), NEWEST)?;
+                let ms = r.i64()?;
+                r.done("meta")?;
+                Some(ms)
+            }
+            None => None,
+        };
         let after_last = state.players.characters.iter().map(|c| c.number + 1).max().unwrap_or(1);
         state.next_character = stored.max(after_last);
         Ok(state)
@@ -1267,6 +1279,25 @@ impl Store {
         let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
         let new = rows.iter().map(|(a, until)| (a.clone(), encode_ban(*until))).collect();
         let changed = sync_texts(&tx, "bans", BANS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Notes the millisecond the bandit group popped last (spec 49 §17). Returns whether the number changed.
+    pub fn put_bandit_last(&self, ms: i64) -> Result<bool, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let mut w = Writer::new(NEWEST);
+        w.i64(ms);
+        let bytes = w.finish();
+        let changed = {
+            let mut meta = tx.open_table(META).map_err(|e| db_err("meta", e))?;
+            let same =
+                meta.get(BANDIT_LAST).map_err(|e| db_err("meta", e))?.is_some_and(|v| v.value() == bytes.as_slice());
+            if !same {
+                meta.insert(BANDIT_LAST, bytes.as_slice()).map_err(|e| db_err("meta", e))?;
+            }
+            !same
+        };
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
     }
@@ -1978,6 +2009,17 @@ mod tests {
         assert_eq!(again.load().unwrap().players, sample());
         drop(again);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_last_bandit_pop_is_written_once_and_read_back() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.load().unwrap().bandit_last, None);
+        assert!(store.put_bandit_last(1_700_000_000_000).unwrap());
+        assert!(!store.put_bandit_last(1_700_000_000_000).unwrap(), "the same instant is not written again");
+        assert_eq!(store.load().unwrap().bandit_last, Some(1_700_000_000_000));
+        assert!(store.put_bandit_last(1_700_000_100_000).unwrap());
+        assert_eq!(store.load().unwrap().bandit_last, Some(1_700_000_100_000));
     }
 
     #[test]

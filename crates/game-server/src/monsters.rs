@@ -133,14 +133,17 @@ pub const WANTED_RESPAWN_MS: u64 = 600_000;
 /// One drop of a monster grade (`drops.txt`, from the drop table of the game dump): the item model, the action (-1
 /// always, -2 once per fight, 1 by the hunter job, 4 by a quest condition, the others need a condition the server does
 /// not read yet), the prospection ceil (the drop needs a prospection at least this high), the chance in thousandths of a
-/// percent (0.001 % is 1) and the condition (the quest number of action 4, the hunter level of action 1, else 0).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// percent (0.001 % is 1) and the condition: the quest number of action 4, the hunter level of action 1, the side of
+/// action 3, the object of action 6, else 0. `list` holds the maps of actions 2 and 7 and the two bounds of the
+/// quantity of action 8.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DropRule {
     pub model: u32,
     pub action: i32,
     pub ceil: u32,
     pub chance: u32,
     pub condition: u32,
+    pub list: Vec<u32>,
 }
 
 /// The real sheet of one monster grade (`monstros-fichas.txt`): level, life, AP, MP, initiative, the seven resistances
@@ -738,7 +741,8 @@ impl Table {
 
     /// Reads `drops.txt`: `monster:item:action:condition:ceil:chance-grade1,...,chance-grade5` (chances in percent; the
     /// generator writes it). Each grade 1 to 5 with a sheet and a chance above zero gets the rule. The condition is read
-    /// only as the quest number of action 4 (0 when it is not a number). A bad line is refused with its number.
+    /// as a number for actions 1, 3, 4 and 6 (0 when it is not one) and as a list of numbers for actions 2, 7 and 8.
+    /// A bad line is refused with its number.
     pub fn with_drops(mut self, text: &str) -> Result<Table, String> {
         for (number_of, line) in text.lines().enumerate() {
             let line = line.trim();
@@ -754,7 +758,14 @@ impl Table {
             let model: u32 = number(model, "item", at)?;
             let action: i32 = number(action, "action", at)?;
             let ceil: u32 = number(ceil, "ceil", at)?;
-            let condition: u32 = if matches!(action, 1 | 4) { condition.trim().parse().unwrap_or(0) } else { 0 };
+            let condition_text = condition;
+            let condition: u32 =
+                if matches!(action, 1 | 3 | 4 | 6) { condition.trim().parse().unwrap_or(0) } else { 0 };
+            let list: Vec<u32> = if matches!(action, 2 | 7 | 8) {
+                condition_text.split(',').filter_map(|n| n.trim().parse().ok()).collect()
+            } else {
+                Vec::new()
+            };
             let chances: Vec<&str> = chances.split(',').collect();
             if chances.len() != 5 {
                 return Err(at("five chances, one per grade"));
@@ -769,7 +780,7 @@ impl Table {
                     continue;
                 }
                 if let Some(sheet) = self.sheets.get_mut(&(monster, grade as u8 + 1)) {
-                    sheet.drops.push(DropRule { model, action, ceil, chance, condition });
+                    sheet.drops.push(DropRule { model, action, ceil, chance, condition, list: list.clone() });
                 }
             }
         }
@@ -1696,14 +1707,14 @@ mod tests {
         assert_eq!(
             grade1,
             &vec![
-                DropRule { model: 9101, action: -1, ceil: 100, chance: 1, condition: 0 },
-                DropRule { model: 9102, action: -2, ceil: 120, chance: 2, condition: 0 },
+                DropRule { model: 9101, action: -1, ceil: 100, chance: 1, condition: 0, list: Vec::new() },
+                DropRule { model: 9102, action: -2, ceil: 120, chance: 2, condition: 0, list: Vec::new() },
             ]
         );
         // grade 2: chance 0 is no rule, the 0.5 of grade 3 has no sheet
         assert_eq!(
             table.sheets[&(9001, 2)].drops,
-            vec![DropRule { model: 9102, action: -2, ceil: 120, chance: 2, condition: 0 }]
+            vec![DropRule { model: 9102, action: -2, ceil: 120, chance: 2, condition: 0, list: Vec::new() }]
         );
         for bad in [
             "9001:9101:-1::100:1,2,3",

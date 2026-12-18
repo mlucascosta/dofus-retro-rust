@@ -33,7 +33,13 @@ pub struct Fighter {
     pub mp: i64,
     pub dead: bool,
     pub ready: bool,
+    /// A creature summoned in the fight (the map actor of kind -1): it shows on the timeline but does not play a turn
+    /// of its own the way the fighters of the placement do.
+    pub summoned: bool,
 }
+
+/// The place of the turns left in the fields of a lasting effect (`GIE`, after the effect and the fighter).
+pub const EFFECT_TURNS: usize = 4;
 
 /// Why the client does not send a request (the texts for the player are in [`crate::texts`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +143,7 @@ impl FightState {
             mp: 0,
             dead: false,
             ready: false,
+            summoned: false,
         });
         f.cell = cell;
         // a fighter that stands on a cell of a placement list takes the team of that list while the placement lasts: the
@@ -145,6 +152,40 @@ impl FightState {
         if f.team.is_none() || (self.phase == FightPhase::Placement && team.is_some()) {
             f.team = team.or(f.team);
         }
+    }
+
+    /// Marks a fighter as a summoned creature (it came in as the actor of kind -1).
+    pub fn mark_summoned(&mut self, id: i64) {
+        if let Some(f) = self.fighters.get_mut(&id) {
+            f.summoned = true;
+        }
+    }
+
+    /// The effects now on a fighter, with the turns each one has left (None for the ones that do not run out).
+    pub fn effects_of(&self, id: i64) -> Vec<(u32, Option<i64>)> {
+        self.effects_on
+            .iter()
+            .filter(|(who, ..)| *who == id)
+            .map(|(_, effect, fields)| {
+                (*effect, fields.get(EFFECT_TURNS).and_then(|t| t.parse::<i64>().ok()).filter(|t| *t >= 0))
+            })
+            .collect()
+    }
+
+    /// Ends one turn of a fighter: each lasting effect on it loses a turn and the ones with none left are gone (a
+    /// negative number of turns never runs out).
+    fn age_effects(&mut self, id: i64) {
+        self.effects_on.retain_mut(|(who, _, fields)| {
+            if *who != id {
+                return true;
+            }
+            let Some(turns) = fields.get(EFFECT_TURNS).and_then(|t| t.parse::<i64>().ok()) else { return true };
+            if turns < 0 {
+                return true;
+            }
+            fields[EFFECT_TURNS] = (turns - 1).to_string();
+            turns > 1
+        });
     }
 
     /// Cells taken by living fighters, except `except`.
@@ -200,6 +241,7 @@ impl FightState {
                 self.phase = FightPhase::Running;
             }
             S::TurnFinished(id) => {
+                self.age_effects(*id);
                 if self.current == Some(*id) {
                     self.current = None;
                     self.turn_ends_ms = None;
@@ -215,6 +257,7 @@ impl FightState {
                             if let Some(f) = self.fighters.get_mut(id) {
                                 f.dead = true;
                             }
+                            self.effects_on.retain(|(who, ..)| who != id);
                         }
                         FighterTurnState::Alive { id, life, ap, mp, cell, max_life } => {
                             if let Some(c) = cell {
@@ -247,6 +290,7 @@ impl FightState {
                         f.life = (f.life + delta).max(0);
                         if f.life == 0 && f.max_life > 0 {
                             f.dead = true;
+                            self.effects_on.retain(|(who, ..)| *who != target);
                         }
                     }
                 }
@@ -262,15 +306,23 @@ impl FightState {
                 Some(FightAction::Displace { target, cell, .. }) => {
                     self.put(target, i32::from(cell.0));
                 }
-                // buffs, states, armour and unbewitch do not change what this state keeps (life, AP, MP, cell); the sheet comes with `GTM`
+                // a buff stays on the fighter for its turns, the same as the lasting effects of `GIE`
+                Some(FightAction::Buff { effect, target, value, turns, .. }) => {
+                    if let Ok(effect) = u32::try_from(effect) {
+                        let mut fields = vec![value.to_string(), "0".into(), "0".into(), "0".into()];
+                        fields.push(turns.to_string());
+                        self.effects_on.push((target, effect, fields));
+                    }
+                }
+                // the unbewitch takes off every lasting effect of the target
+                Some(FightAction::Unbewitch { target, .. }) => self.effects_on.retain(|(who, ..)| *who != target),
+                // states, armour and the like do not change what this state keeps (life, AP, MP, cell); the sheet comes with `GTM`
                 Some(
                     FightAction::Dodged { .. }
-                    | FightAction::Buff { .. }
                     | FightAction::State { .. }
                     | FightAction::Invisibility { .. }
                     | FightAction::Morph { .. }
                     | FightAction::Armour { .. }
-                    | FightAction::Unbewitch { .. }
                     | FightAction::WeaponStrike { .. }
                     | FightAction::WeaponCritical { .. }
                     | FightAction::WeaponFumble { .. },

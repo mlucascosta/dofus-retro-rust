@@ -191,6 +191,9 @@ pub struct World<'a> {
     pub clock_ms: u64,
     /// The fights against monsters draw a challenge (spec 41 §31); the realm turns it on, most tests leave it off.
     pub fight_challenges: bool,
+    /// The turn order of a fight is drawn by initiative when it starts (spec 41 §38); the realm turns it on, most tests
+    /// leave it off because they play the character first.
+    pub fight_by_initiative: bool,
 }
 
 /// Direction the character looks at when it enters (south-east, the client's default).
@@ -259,6 +262,8 @@ pub struct Session {
     zaap: bool,
     /// List of the zaapi open for the character (spec 41 §24): a trip is answered only while it is open.
     zaapi: bool,
+    /// The menu of the prisms is open for the character (spec 41 §35): a trip is answered only while it is open.
+    prism_menu: bool,
     /// The bank is open for the character (spec 21 §4).
     bank: bool,
     /// The market window open for the character (spec 41 §32), None outside a market.
@@ -367,6 +372,7 @@ impl Session {
             craft_due: None,
             zaap: false,
             zaapi: false,
+            prism_menu: false,
             bank: false,
             market: None,
             stand: None,
@@ -690,6 +696,8 @@ impl Session {
             ClientMessage::ZaapLeave => self.zaap_leave(),
             ClientMessage::ZaapiUse(map) => self.zaapi_use(map, world),
             ClientMessage::ZaapiLeave => self.zaapi_leave(),
+            ClientMessage::PrismUse(map) => self.prism_use(map, world),
+            ClientMessage::PrismLeave => self.prism_leave(),
             ClientMessage::FriendList { enemy } => self.friend_list(enemy, world),
             ClientMessage::FriendAdd { enemy, name } => self.friend_add(enemy, &name, world),
             ClientMessage::FriendAddAccount { enemy, nickname } => self.friend_add_account(enemy, &nickname, world),

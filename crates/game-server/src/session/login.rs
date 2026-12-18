@@ -61,8 +61,36 @@ pub(super) fn figure(c: &Character) -> SpriteId {
     }
 }
 
-/// The body of a character as the others on its map see it: its figure, at its cell.
-pub(super) fn body(c: &Character, cell: i32) -> Actor {
+/// What a character wears that the map shows, as the game orders it: weapon, hat, cloak, pet, shield. The look of an
+/// object is its model, or the model of the object a mimibiote put on it (spec 48 §12b).
+pub(super) fn worn_looks(owner: &str, inventories: &Inventories) -> [Option<u32>; 5] {
+    let mut looks = [None; 5];
+    for item in inventories.of(owner) {
+        let slot = match item.position {
+            Some(inventory::slot::WEAPON) => 0,
+            Some(inventory::slot::HAT) => 1,
+            Some(inventory::slot::CAPE) => 2,
+            Some(inventory::slot::PET) => 3,
+            Some(inventory::slot::SHIELD) => 4,
+            _ => continue,
+        };
+        looks[slot] = Some(crate::mimibiotes::look_of(&item.effects).map_or(item.model, |(_, model)| model));
+    }
+    looks
+}
+
+/// The worn objects of `owner` are told to the map (`Oa`) and kept in the actor the entries show.
+pub(super) fn show_worn(world: &mut World, id: CharacterId) {
+    let Some(name) = world.characters.get(id).map(|c| c.name.clone()) else { return };
+    let text = retro_protocol::map::write_accessories(&worn_looks(&name, world.inventories));
+    world.presence.wear(id, &text);
+}
+
+/// The walking speed field of a ghost (energy 0): slower than a living character, which has 0.
+pub const GHOST_SPEED: i32 = -40;
+
+/// The body of a character as the others on its map see it: its figure, at its cell, with what it wears.
+pub(super) fn body(c: &Character, cell: i32, looks: &[Option<u32>]) -> Actor {
     let mut actor = Actor::character(
         c.id.0,
         &c.name,
@@ -72,10 +100,13 @@ pub(super) fn body(c: &Character, cell: i32) -> Actor {
         ENTRY_DIRECTION,
         figure(c),
         c.colors,
-        &[],
+        looks,
     );
     let standing = &c.standing;
     actor.set_alignment(i64::from(standing.side), i64::from(standing.shown_grade()), standing.shown_dishonor());
+    if c.energy == 0 {
+        actor.set_speed(GHOST_SPEED);
+    }
     actor
 }
 
@@ -83,7 +114,8 @@ pub(super) fn body(c: &Character, cell: i32) -> Actor {
 /// packet comes; the others on its map see its figure change, except the connection of the character.
 pub(super) fn death_messages(world: &World, hero: i64, map: u32, cell: i32) -> Vec<ServerMessage> {
     if let Some(c) = world.characters.get(CharacterId(hero)) {
-        let change = ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]);
+        let change =
+            ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell, &worn_looks(&c.name, world.inventories)))]);
         world.presence.send_to_map(map, world.presence.fight_conn(hero), change);
     }
     vec![ServerMessage::AccountRights("3K".into()), ServerMessage::Dead]
@@ -629,6 +661,11 @@ impl Session {
         let set = world.items.get(current.model).map_or(0, |m| m.set);
         messages.extend(set_window(&owner, set, world.inventories, world.items));
         crate::persist::save(world);
+        if self.fight.is_none() {
+            if let Some(id) = self.selected {
+                show_worn(world, id);
+            }
+        }
         Reply { messages, close: false }
     }
 
@@ -689,7 +726,14 @@ impl Session {
             ServerMessage::AccountRights("6bk".into()),
         ];
         if let Some(conn) = self.link {
-            world.presence.send_to_others(conn, ServerMessage::MapActors(vec![ActorChange::Change(body(c, cell))]));
+            world.presence.send_to_others(
+                conn,
+                ServerMessage::MapActors(vec![ActorChange::Change(body(
+                    c,
+                    cell,
+                    &worn_looks(&c.name, world.inventories),
+                ))]),
+            );
         }
         Reply { messages, close: false }
     }
@@ -829,6 +873,22 @@ mod tests {
         let listed = summary(&female, SERVER);
         assert_eq!((listed.sprite, listed.colors[0]), (SpriteId(91), Color(Some(1))));
         assert_eq!(selected(&female, &Inventories::default()).sprite, SpriteId(91));
+    }
+
+    #[test]
+    fn a_ghost_walks_slower_than_a_living_character() {
+        let mut realm = Realm::new("conta:Bow:2:0:5:-1:-1:-1\n");
+        let id = realm.characters.named("Bow").unwrap().id;
+        let speed = |realm: &Realm| {
+            let c = realm.characters.get(id).unwrap();
+            let fields = body(c, 100, &[None; 5]).fields;
+            fields[fields.len() - 4].clone()
+        };
+        assert_eq!(speed(&realm), "0");
+        realm.characters.set_energy(id, 0);
+        assert_eq!(speed(&realm), "-40");
+        realm.characters.set_energy(id, REVIVE_ENERGY);
+        assert_eq!(speed(&realm), "0");
     }
 
     #[test]

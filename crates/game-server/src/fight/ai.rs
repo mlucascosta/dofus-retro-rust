@@ -1284,6 +1284,7 @@ impl Fight {
             let (ap, mp) = self.fighters.iter().find(|f| f.id == id).map_or((0, 0), |f| (f.ap, f.mp));
             // the phase the step leaves in the state, and the count it leaves
             let (mut next, mut next_count) = (flag, count);
+            let buffed = if flag == 6 { self.ia2_enemy_buff(grid, table, id, n, out) } else { None };
             match flag {
                 1 if ap > 0 => {
                     if self.summon_step(grid, table, id, n, out) {
@@ -1333,6 +1334,10 @@ impl Fight {
                             next_count = 4;
                         }
                     }
+                }
+                // the enemy buff of phase 6 comes before the trap (spec 44 §32)
+                6 if buffed.is_some() => {
+                    (next, next_count) = buffed.unwrap_or((flag, count));
                 }
                 // the trap of phase 6 comes before the walk (spec 44 §32): a cast that goes through ends the phase
                 6 if self.ia2_trap(grid, table, id, n, out) => {
@@ -1385,6 +1390,49 @@ impl Fight {
         let seed = TRAP_SALT ^ ((id as u64) << 32) ^ (u64::from(n) << 8) ^ (self.fighters.len() as u64);
         let cell = cells[(roll(seed, cells.len() as u64) % cells.len() as u64) as usize];
         spells.into_iter().any(|level| self.try_cast_at(grid, table, id, cell, level, n, out))
+    }
+
+    /// The enemy buff step of IA 2 and IA 3, phase 6 (spec 44 §32): for each foe in the fight's order and each spell of type
+    /// 2, a spell with the effect 132 skips a foe that holds more than 2 buffs put by the monster's team or at most 1 put
+    /// by anyone else. Else the monster walks to bring the spell into reach (the state becomes phase 2, count 3) or, when
+    /// it already reaches, casts it (phase 0, count 5). Returns the state to leave, None when nothing was done.
+    pub(super) fn ia2_enemy_buff(
+        &mut self,
+        grid: &Grid,
+        table: &SpellTable,
+        id: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> Option<(u8, u8)> {
+        let spells = self.ia1_spells(table, id, 2);
+        let team = self.fighters.iter().find(|f| f.id == id).map(|f| f.team)?;
+        if spells.is_empty() || self.nearest_foe(grid, id).is_none() {
+            return None;
+        }
+        let foes: Vec<i64> = self.fighters.iter().filter(|f| f.life > 0 && f.team != team).map(|f| f.id).collect();
+        for goal in foes {
+            for &(spell, level) in &spells {
+                let Some(l) = table.level(spell, level) else { continue };
+                if l.effects.iter().any(|e| e.id == 132) {
+                    let holder = self.fighters.iter().find(|f| f.id == goal)?;
+                    let own = holder
+                        .buffs
+                        .iter()
+                        .filter(|b| self.fighters.iter().any(|c| c.id == b.caster && c.team == team))
+                        .count();
+                    if own > 2 || holder.buffs.len() - own <= 1 {
+                        continue;
+                    }
+                }
+                if self.move_to_cast(grid, l, id, goal, n, out) {
+                    return Some((2, 3));
+                }
+                if self.ia1_do(grid, table, id, Ia1Item::Cast { goal, spell, level }, n, out) {
+                    return Some((0, 5));
+                }
+            }
+        }
+        None
     }
 
     /// The turn of IA 1 (spec 44 §27 and §29): the four phases of the game, in steps. A step first repeats the saved

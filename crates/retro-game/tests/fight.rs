@@ -537,3 +537,52 @@ fn a_fighter_that_starts_on_a_cell_of_the_other_side_takes_its_team_from_the_cel
     f.apply(&S::FightCells(vec![(1, CellId(theirs as u16))]), 0);
     assert_eq!(f.fighters[&1].team, Some(0));
 }
+
+fn act(f: &mut FightState, a: FightAction) {
+    let (kind, fields) = a.write();
+    assert!(f.apply(&S::GameAction { action: None, kind, fields }, 0));
+}
+
+#[test]
+fn a_buff_stays_for_its_turns_and_goes_with_the_turn_of_its_target() {
+    let (mut f, ..) = fight(3);
+    f.apply(&S::FightStarted, 0);
+    act(&mut f, FightAction::Buff { effect: 126, caster: 5, target: 5, value: 40, turns: 2 });
+    act(&mut f, FightAction::Buff { effect: 118, caster: 5, target: -9, value: 10, turns: -1 });
+    assert_eq!(f.effects_of(5), vec![(126, Some(2))]);
+    // a negative number of turns is a buff that does not run out
+    assert_eq!(f.effects_of(-9), vec![(118, None)]);
+    // the turn of someone else does not age it
+    f.apply(&S::TurnFinished(-9), 0);
+    assert_eq!(f.effects_of(5), vec![(126, Some(2))]);
+    f.apply(&S::TurnFinished(5), 0);
+    assert_eq!(f.effects_of(5), vec![(126, Some(1))]);
+    f.apply(&S::TurnFinished(5), 0);
+    assert!(f.effects_of(5).is_empty());
+    assert_eq!(f.effects_of(-9), vec![(118, None)]);
+}
+
+#[test]
+fn the_unbewitch_and_the_death_take_the_effects_off() {
+    let (mut f, ..) = fight(3);
+    f.apply(&S::FightStarted, 0);
+    act(&mut f, FightAction::Buff { effect: 126, caster: 5, target: 5, value: 40, turns: 4 });
+    act(&mut f, FightAction::Buff { effect: 119, caster: 5, target: -9, value: 5, turns: 4 });
+    act(&mut f, FightAction::Unbewitch { caster: -9, target: 5 });
+    assert!(f.effects_of(5).is_empty());
+    assert_eq!(f.effects_of(-9).len(), 1);
+    f.apply(&S::FighterStates(vec![alive(-9, 0, 3, 3)]), 0);
+    act(&mut f, FightAction::Life { source: 5, target: -9, delta: -60 });
+    assert!(f.effects_of(-9).is_empty());
+}
+
+#[test]
+fn a_summoned_creature_is_marked() {
+    let (mut f, ..) = fight(3);
+    assert!(!f.fighters[&-9].summoned);
+    f.mark_summoned(-9);
+    assert!(f.fighters[&-9].summoned && !f.fighters[&5].summoned);
+    // an unknown fighter is left alone
+    f.mark_summoned(77);
+    assert!(!f.fighters.contains_key(&77));
+}

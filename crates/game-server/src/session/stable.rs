@@ -17,6 +17,9 @@ const DEFAULT_PADDOCK: u32 = 8743;
 const OTHER_PADDOCK: u32 = 8848;
 const OTHER_PADDOCK_MAP: u32 = 10332;
 
+/// The dishonor from which the game turns a character away from the pen.
+const PEN_DISHONOR_LIMIT: u32 = 5;
+
 /// The text of the effects of the certificate of a mount (spec 52 §5.2).
 pub(crate) fn certificate_effects(owner: &str, mount: &mounts::Mount) -> String {
     format!(
@@ -79,6 +82,14 @@ impl Session {
         let Some(name) = self.selected.and_then(|id| world.characters.get(id)).map(|c| c.name.clone()) else {
             return Vec::new();
         };
+        // the game turns a very dishonored character away from the pen (`Im183`)
+        if self
+            .selected
+            .and_then(|id| world.characters.get(id))
+            .is_some_and(|c| c.standing.dishonor >= PEN_DISHONOR_LIMIT)
+        {
+            return vec![super::dialog::im_message("183", None)];
+        }
         let Some(map) = self.place.map(|(m, _)| action_paddock(m)).filter(|p| world.paddocks.get(*p).is_some()) else {
             return Vec::new();
         };
@@ -315,6 +326,18 @@ mod tests {
         );
         assert_eq!(out.len(), 3, "the mount of another player is not listed: {out:?}");
         assert!(first.starts_with("1:10:"));
+    }
+
+    #[test]
+    fn a_character_with_five_dishonor_is_turned_away_from_the_pen() {
+        let (mut realm, mut s) = stable_realm();
+        let id = realm.characters.named("Bow").unwrap().id;
+        realm.characters.get_mut(id).unwrap().standing.dishonor = 4;
+        assert!(matches!(open(&mut realm, &mut s)[1], ServerMessage::StableOpened(_)));
+        let (mut realm, mut s) = stable_realm();
+        realm.characters.get_mut(id).unwrap().standing.dishonor = 5;
+        let out = open(&mut realm, &mut s);
+        assert_eq!(out, vec![ServerMessage::DialogEnded, super::super::dialog::im_message("183", None)]);
     }
 
     #[test]

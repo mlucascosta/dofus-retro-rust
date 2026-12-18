@@ -300,8 +300,15 @@ fn main() {
                 std::process::exit(1);
             }
         };
-        presence.merchants =
-            game_server::persist::merchants_from_rows(&loaded.merchant_rows).with_public(&loaded.workshops);
+        presence.merchants = match game_server::persist::merchants_from_rows(&loaded.merchant_rows)
+            .load_banned(args.gather.as_deref())
+        {
+            Ok(merchants) => merchants.with_public(&loaded.workshops),
+            Err(e) => {
+                eprintln!("game-server: --gather (merchants): {e}");
+                std::process::exit(1);
+            }
+        };
         presence.markets = match game_server::markets::Markets::load(args.gather.as_deref()) {
             Ok(markets) => markets.with_rows(&loaded.market_rows).with_sale_rows(&loaded.sales),
             Err(e) => {
@@ -321,6 +328,9 @@ fn main() {
         };
         presence.catalog = catalog;
         presence.arm_bandits(&shared.monsters);
+        if let Some(last) = loaded.bandit_last {
+            presence.bandits.restore(last);
+        }
         presence.arm_boss(&shared.monsters);
     }
     shared.gather = match game_server::jobs::GatherTable::load(args.gather.as_deref()) {

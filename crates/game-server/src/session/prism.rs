@@ -14,6 +14,12 @@ use crate::session::zaap::trip_cost;
 /// The dishonor from which the game refuses the menus of the prisms and the zaaps.
 const DISHONOR_LIMIT: u32 = 3;
 
+/// The dishonor from which the game refuses a trip to a prism (`Im183`).
+const PRISM_USE_DISHONOR_LIMIT: u32 = 2;
+
+/// What a trip to a prism costs when the count gives less than one kama (and on the map itself).
+const PRISM_TRIP_MINIMUM: u64 = 100;
+
 /// The lowest level that sets a prism.
 const PLACE_LEVEL: u32 = 10;
 
@@ -41,7 +47,7 @@ impl Session {
     /// `GA512`: `Wp<this map>|<map>;<cost>...` with one entry for each prism of the side (the cost is the trip by the
     /// coordinates of the zaaps, zero on the map itself, and `*` for a prism in a fight). A neutral character or one in a
     /// fight gets nothing, and one with three dishonor or more gets `Im183`.
-    pub(super) fn prism_menu(&self, world: &World) -> Reply {
+    pub(super) fn prism_menu(&mut self, world: &World) -> Reply {
         let (Some(side), Some((map, _))) = (self.prism_side(world), self.place) else {
             return Reply::default();
         };
@@ -60,7 +66,63 @@ impl Session {
             let cost = if prism.map == map { 0 } else { trip_cost(zaap_at(here), zaap_at(there)).max(0) };
             text.push_str(&format!("|{};{cost}", prism.map));
         }
+        self.prism_menu = true;
         Reply { messages: vec![ServerMessage::PrismMenu(text)], close: false }
+    }
+
+    /// `Wp<map>`: a trip to the prism of that map, while the menu is open. The game turns away a character with two
+    /// dishonor or more (`Im183`); the trip costs what the menu showed, but a cost under one (the map itself too) is a
+    /// hundred; without the kamas nothing happens and the menu stays open. The character lands on the cell of the prism,
+    /// pays, and the menu closes (`Ww`). A map without a prism of the side of the character, or with one in a fight, gives
+    /// nothing.
+    pub(super) fn prism_use(&mut self, destination: u32, world: &mut World) -> Reply {
+        let (Some(id), Some((here, _)), true) = (self.selected, self.place, self.prism_menu && self.fight.is_none())
+        else {
+            return Reply::default();
+        };
+        let Some(c) = world.characters.get(id) else { return Reply::default() };
+        if c.standing.dishonor >= PRISM_USE_DISHONOR_LIMIT {
+            return Reply { messages: vec![im_message("183", None)], close: false };
+        }
+        let side = c.standing.side;
+        let Some(prism) = world
+            .presence
+            .conquest
+            .prisms_of_side(side)
+            .into_iter()
+            .find(|p| p.map == destination && !p.fighting)
+            .cloned()
+        else {
+            return Reply::default();
+        };
+        let (from, to) = (
+            world.zaaps.get(here).map_or((0, 0), |z| (z.x, z.y)),
+            world.zaaps.get(prism.map).map_or((0, 0), |z| (z.x, z.y)),
+        );
+        let cost = if prism.map == here { 0 } else { trip_cost(zaap_at(from), zaap_at(to)) };
+        let cost = u64::try_from(cost).ok().filter(|c| *c >= 1).unwrap_or(PRISM_TRIP_MINIMUM);
+        if c.kamas < cost {
+            return Reply::default();
+        }
+        if let Some(c) = world.characters.get_mut(id) {
+            c.kamas -= cost;
+        }
+        let exit = Exit { map: prism.map, cell: prism.cell as i32, side: None };
+        let mut messages = self.change_map(id, exit, world).messages;
+        if let Some(c) = world.characters.get(id) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+        }
+        messages.push(ServerMessage::PrismClosed);
+        self.prism_menu = false;
+        Reply { messages, close: false }
+    }
+
+    /// `Ww` from the client: the menu of the prisms is closed, and the client is told so.
+    pub(super) fn prism_leave(&mut self) -> Reply {
+        if !std::mem::take(&mut self.prism_menu) {
+            return Reply::default();
+        }
+        Reply { messages: vec![ServerMessage::PrismClosed], close: false }
     }
 
     /// `GA912<prism>`: attacks the prism of that number. The checks of the game: the character is alive, free and
@@ -508,6 +570,29 @@ mod tests {
         let (mut realm, mut s) = bow(1);
         realm.characters.get_mut(CharacterId(1)).unwrap().standing.dishonor = 3;
         assert_eq!(realm.handle(&mut s, "GA512").messages, vec![im_message("183", None)]);
+    }
+
+    #[test]
+    fn a_trip_to_a_prism_needs_the_open_menu_the_kamas_and_a_prism_of_the_side() {
+        let (mut realm, mut s) = bow(1);
+        realm.presence.conquest.hold(46, 45, 1, 1002);
+        realm.presence.conquest.hold(47, 45, 2, 10294);
+        realm.characters.get_mut(CharacterId(1)).unwrap().kamas = 150;
+        assert!(realm.handle(&mut s, "Wp1002").messages.is_empty(), "the menu is not open");
+        realm.handle(&mut s, "GA512");
+        assert!(realm.handle(&mut s, "Wp10294").messages.is_empty(), "the prism of the other side");
+        realm.characters.get_mut(CharacterId(1)).unwrap().standing.dishonor = 2;
+        assert_eq!(realm.handle(&mut s, "Wp1002").messages, vec![im_message("183", None)], "two dishonor");
+        realm.characters.get_mut(CharacterId(1)).unwrap().standing.dishonor = 0;
+        realm.characters.get_mut(CharacterId(1)).unwrap().kamas = 99;
+        assert!(realm.handle(&mut s, "Wp1002").messages.is_empty(), "under the hundred of a trip");
+        realm.characters.get_mut(CharacterId(1)).unwrap().kamas = 150;
+        let said = realm.handle(&mut s, "Wp1002").messages;
+        assert_eq!(said.last(), Some(&ServerMessage::PrismClosed), "{said:?}");
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().kamas, 50);
+        assert!(realm.handle(&mut s, "Ww").messages.is_empty(), "the menu closed with the trip");
+        realm.handle(&mut s, "GA512");
+        assert_eq!(realm.handle(&mut s, "Ww").messages, vec![ServerMessage::PrismClosed]);
     }
 
     #[test]

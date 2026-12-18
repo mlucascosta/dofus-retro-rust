@@ -180,6 +180,8 @@ pub struct GameState {
     pub quest_status: BTreeMap<u32, retro_protocol::inventory::QuestStatus>,
     /// The NPC whose action menu is open (its actor number and the actions it offers).
     pub npc_menu: Option<crate::dialog::NpcMenu>,
+    /// The menu of an object that takes more than one skill of the character: the cell and the skills it offers.
+    pub gather_menu: Option<(i32, Vec<u32>)>,
     /// The NPC shop that is open (`18-npc-e-dialogo.md` §5).
     pub shop: Option<crate::dialog::Shop>,
     /// Actions each NPC offers, by NPC number, from the NPC lang (filled on map load; tests set it).
@@ -202,6 +204,9 @@ pub struct GameState {
     pub compass: Option<(i32, i32)>,
     /// Level of the selected character.
     pub level: u32,
+    /// Breed of the selected character (`ASK`), and what a characteristic point costs by breed.
+    pub breed: i32,
+    pub boost_costs: crate::boost_cost::BoostCosts,
     pub shown_path: Vec<i32>,
     pub seed: u64,
     pub sound: SoundDirector,
@@ -273,6 +278,7 @@ impl GameState {
             gathering: None,
             craft: None,
             npc_menu: None,
+            gather_menu: None,
             shop: None,
             npc_actions: BTreeMap::new(),
             dialog: None,
@@ -283,6 +289,8 @@ impl GameState {
             notice_names: BTreeMap::new(),
             compass: None,
             level: 0,
+            breed: 0,
+            boost_costs: Default::default(),
             shown_path: Vec::new(),
             seed,
             sound: SoundDirector::new(seed),
@@ -312,6 +320,9 @@ impl GameState {
                     if let ActorChange::Enter(a) | ActorChange::Change(a) = x {
                         if let (Some(id), Some(c)) = (a.id(), a.cell()) {
                             f.put(id, i32::from(c.0));
+                            if a.kind() == Some(retro_protocol::map::ActorKind::Fighter(-1)) {
+                                f.mark_summoned(id);
+                            }
                         }
                     }
                 }
@@ -379,6 +390,7 @@ impl GameState {
             S::SelectedCharacter(p) => {
                 self.me = Some(p.id.0);
                 self.level = p.level;
+                self.breed = p.breed;
                 let list = retro_protocol::inventory::CarriedItem::read_list(&p.inventory).unwrap_or_default();
                 self.items = list.into_iter().map(|i| (i.id, i)).collect();
             }
@@ -777,7 +789,7 @@ impl GameState {
             | S::GuildHouses(_) => {
                 crate::window_panels::apply(self, m);
             }
-            S::House(_) | S::GuildBoosts(_) | S::GuildCollectors(_) => {
+            S::House(_) | S::GuildBoosts(_) | S::GuildCollectors(_) | S::GuildPaddocks(_) => {
                 crate::window_panels::apply(self, m);
             }
             S::FightList(list) => self.fights.list = list.clone(),
@@ -819,6 +831,7 @@ impl GameState {
         self.my_movement = None;
         self.dialog = None;
         self.npc_menu = None;
+        self.gather_menu = None;
         self.shop = None;
         self.trade = None;
         self.bank = None;
@@ -962,7 +975,13 @@ impl GameState {
         }
         let from = me.cell;
         self.pending_skill = None;
-        // a click on an object the character has a skill for: goes next to it and uses the skill
+        // a click on an object the character has a skill for: goes next to it and uses the skill; an object that
+        // takes more than one opens its menu and the player picks
+        let skills = self.usable_skills(cell);
+        if skills.len() > 1 {
+            self.gather_menu = Some((cell, skills));
+            return vec![];
+        }
         if let Some(skill) = self.usable_skill(cell) {
             return self.go_use(cell, skill);
         }

@@ -665,11 +665,47 @@ pub fn deliver(mounts: &mut Mounts, map: u32, now_ms: i64, roll: &mut dyn FnMut(
 /// How often the mounts out in the pens use an object and look for a mate (milliseconds).
 pub const GRAZE_EVERY_MS: i64 = 30_000;
 
+/// The directions a mount walks in the pen (the four diagonals of the screen), and how many cells it goes at most.
+pub const WALK_DIRECTIONS: [u8; 4] = [1, 3, 5, 7];
+pub const WALK_CELLS: usize = 3;
+
+/// One walk of a mount in the pen: from `from` toward `direction`, up to [`WALK_CELLS`] cells. It stops before a cell that
+/// is off the map or not walkable, before the door of the paddock, and before a cell that holds a breeding object. The
+/// cell it ends on and the movement notice (the path starts on the cell it leaves), or None when it cannot take one step.
+pub fn walk_step(
+    grid: &retro_game::grid::Grid,
+    from: i32,
+    direction: u8,
+    door: i32,
+    objects: &BTreeMap<i32, ParkObject>,
+    action: u32,
+    actor: i64,
+) -> Option<(i32, retro_protocol::ServerMessage)> {
+    use retro_protocol::path::{encode_cell, MovePath};
+    let mut cell = from;
+    let mut path = String::new();
+    for _ in 0..WALK_CELLS {
+        let next = grid.neighbor(cell, direction, false);
+        if next < 0 || next == door || objects.contains_key(&next) || !grid.walkable(next, false) {
+            break;
+        }
+        cell = next;
+        path.push(char::from(b'a' + direction));
+        path.push_str(&encode_cell(retro_protocol::ids::CellId(cell as u16)));
+    }
+    if cell == from {
+        return None;
+    }
+    let notice = MovePath::read(&format!("a{}{path}", encode_cell(retro_protocol::ids::CellId(from as u16)))).ok()?;
+    Some((cell, retro_protocol::ServerMessage::Movement { action, actor, path: notice }))
+}
+
 /// When the server last gave the hour of rest and let the pens work.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Schedule {
     rested_hour: i64,
     grazed_at: i64,
+    walked_at: i64,
     /// The wild mounts that mated and left their pen, not yet told to the map and the owner (the server drains it).
     pub left: Vec<Departure>,
 }
@@ -763,6 +799,39 @@ pub fn tick(
         for (mount, owner) in wild {
             if mounts.get(mount).is_some_and(|m| !m.raising) {
                 schedule.left.push(Departure { map, mount, owner });
+            }
+        }
+    }
+    out
+}
+
+/// The mounts out in the pens each walk a few cells, on the same beat as they graze. `start_and_door` gives, for the paddock
+/// of a map, the cell its mounts start on and its door; `grid_of` the grid of the map; `roll(lo, hi)` draws the direction.
+/// Returns the movement notices with the map that hears each. A mount on a map without a grid or paddock stays.
+pub fn walk_pens(
+    mounts: &mut Mounts,
+    schedule: &mut Schedule,
+    now_ms: i64,
+    grid_of: &dyn Fn(u32) -> Option<retro_game::grid::Grid>,
+    start_and_door: &dyn Fn(u32) -> Option<(i32, i32)>,
+    roll: &mut dyn FnMut(i64, i64) -> i64,
+) -> Vec<(u32, retro_protocol::ServerMessage)> {
+    let mut out = Vec::new();
+    if now_ms - schedule.walked_at < GRAZE_EVERY_MS {
+        return out;
+    }
+    schedule.walked_at = now_ms;
+    for map in mounts.raising_maps() {
+        let (Some(grid), Some((start, door))) = (grid_of(map), start_and_door(map)) else { continue };
+        let objects = mounts.park(map).map(|p| p.objects.clone()).unwrap_or_default();
+        for id in mounts.raising_ids(map) {
+            let Some(mount) = mounts.get_mut(id) else { continue };
+            let direction = WALK_DIRECTIONS[usize::try_from(roll(0, 3)).unwrap_or(0).min(3)];
+            let from = mount.pen_cell.unwrap_or(start);
+            let action = u32::try_from(now_ms / 1000 % 1_000_000).unwrap_or(0);
+            if let Some((cell, notice)) = walk_step(&grid, from, direction, door, &objects, action, i64::from(id)) {
+                mount.pen_cell = Some(cell);
+                out.push((map, notice));
             }
         }
     }

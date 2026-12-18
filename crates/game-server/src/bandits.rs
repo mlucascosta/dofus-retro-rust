@@ -36,6 +36,16 @@ impl Bandits {
         Bandits { maps: monsters.bandit_maps(), last_ms, active: None }
     }
 
+    /// The instant of the last pop (0 or less: never).
+    pub fn last_ms(&self) -> i64 {
+        self.last_ms
+    }
+
+    /// Takes the instant of the last pop the store kept, when it is later than the one the catalog gave.
+    pub fn restore(&mut self, last_ms: i64) {
+        self.last_ms = self.last_ms.max(last_ms);
+    }
+
     /// The map the group stands on, when it stands.
     pub fn active(&self) -> Option<u32> {
         self.active
@@ -67,5 +77,20 @@ impl Bandits {
         if self.active == Some(map) {
             self.active = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_keeps_the_later_pop_so_the_wait_is_not_drawn_again() {
+        let mut state = Bandits { maps: vec![7], last_ms: 1_000, active: None };
+        state.restore(500);
+        assert_eq!(state.last_ms(), 1_000, "an older pop does not take the place");
+        state.restore(2_000_000_000);
+        assert_eq!(state.last_ms(), 2_000_000_000);
+        assert_eq!(state.due(2_000_000_000 + 5 * HOUR_MS), None, "still inside the wait of the stored pop");
     }
 }

@@ -219,7 +219,7 @@ impl ApplicationHandler for Shell {
         let now = self.start.elapsed().as_millis() as u64;
         self.app.step(now);
         self.drive(now);
-        if self.exit_code.is_some() {
+        if self.exit_code.is_some() || self.app.quit {
             el.exit();
             return;
         }

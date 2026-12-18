@@ -246,9 +246,16 @@ impl Window {
                     ..Default::default()
                 },
                 Role::Tab(t) => {
+                    let changed = self.tab != t;
                     self.tab = t;
                     self.selected = None;
-                    WindowOutput::default()
+                    // a tab of the guild asks the server for its content when it is opened
+                    let ask = if self.kind == Kind::Guild && changed {
+                        crate::character::guild_tab_requests(t).into_iter().map(Request::Send).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    WindowOutput { requests: ask, ..Default::default() }
                 }
                 Role::NameInput => {
                     self.input_focus = true;
@@ -561,7 +568,7 @@ pub fn fighter_card(c: &mut Scene, rec: &mut Resources, game: &GameState, f: &Fi
     let mut lines = vec![name, texts::fighter_life(x.life, x.max_life), texts::ap_mp(x.ap, x.mp)];
     for (_, effect, fields) in f.effects_on.iter().filter(|(who, ..)| *who == id) {
         let template = rec.lang.effect_texts.get(effect).cloned().unwrap_or_default();
-        let turns = fields.get(4).and_then(|t| t.parse::<i64>().ok());
+        let turns = fields.get(crate::fight::EFFECT_TURNS).and_then(|t| t.parse::<i64>().ok());
         lines.push(texts::fighter_effect(&texts::effect_text(&template, *effect, fields), turns));
     }
     draw_card(c, lines, (px, py));

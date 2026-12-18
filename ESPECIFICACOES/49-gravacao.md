@@ -283,3 +283,7 @@ resposta à pergunta secreta (texto) e os pontos da conta (número); a versão 3
   (`Store::account_secrets`, `Store::set_account_points`) e só tira quando há o bastante. Nenhum comando soma pontos ainda.
 - Testes: ida e volta no `store` (resposta e pontos gravados, lidos sozinhos, conta que não existe) e, no jogo, apagar com a resposta
   certa, errada e sem resposta guardada, e a compra por pontos (cobra, recusa e não tira nada quando faltam).
+
+## 17. Último aparecimento do bando (T297, formato 15)
+
+O formato passa de 14 para 15 (arquivos mais antigos abrem). A hora (milissegundos desde 1970) do último aparecimento do bando fica na tabela `meta`, na chave `bandit_last` (um `i64`; ausente: nunca apareceu aqui). `Store::put_bandit_last` grava só se mudou; `State::bandit_last` lê. O servidor grava quando o bando aparece (`respawn_tick`) e, ao ligar, `Bandits::restore` fica com a hora mais tarde entre a do arquivo e a da tabela do catálogo, para a espera de 6 a 18 horas não ser sorteada de novo a cada reinício. Teste: `store` (gravar uma vez e ler) e `bandits.rs` (restaurar).

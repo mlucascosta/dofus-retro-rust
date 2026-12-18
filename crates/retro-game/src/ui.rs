@@ -61,6 +61,8 @@ pub enum Request {
     Send(C),
     /// Close the connection (leaving the queue).
     Disconnect,
+    /// Close the connection and the program (the quit of the main menu).
+    Quit,
     /// The rest (map, sound) comes from the game state.
     Game(Output),
 }
@@ -426,6 +428,8 @@ pub struct Ui {
     pub dialog_boxes: std::cell::RefCell<crate::dialog::Boxes>,
     /// Click boxes of the NPC action menu as it was last drawn.
     pub menu_boxes: std::cell::RefCell<Vec<(u32, Widget)>>,
+    /// Click box of each skill of the menu of an object as it was last drawn.
+    pub gather_boxes: std::cell::RefCell<Vec<(u32, Widget)>>,
     /// Click box of the OK button of the new-level box as it was last drawn.
     pub level_up_ok: std::cell::RefCell<Option<Widget>>,
     /// The column of the challenges of a fight is closed (only its button shows).
@@ -448,6 +452,10 @@ pub struct Ui {
     pub rest: crate::rest_ui::RestUi,
     /// The keys that open the screens of the game (the reference shortcuts of the pack) and the place of the browser.
     pub keys: crate::shortcut_keys::KeyMap,
+    /// What the client keeps between sessions (the equipment sets and the custom keys), by character.
+    pub store: crate::client_store::ClientStore,
+    store_for: Option<i64>,
+    store_text: String,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -508,9 +516,13 @@ impl Ui {
         }
         Ui {
             keys,
+            store: Default::default(),
+            store_for: None,
+            store_text: crate::client_store::ClientStore::default().write(),
             pointer: None,
             dialog_boxes: Default::default(),
             menu_boxes: Default::default(),
+            gather_boxes: Default::default(),
             level_up_ok: Default::default(),
             challenges_closed: false,
             challenge_button: Default::default(),
@@ -548,6 +560,44 @@ impl Ui {
             key: None,
             ticket: None,
         }
+    }
+
+    /// Takes the text a past session kept (see [`crate::client_store`]); the character that plays gets its part when
+    /// [`Self::sync_store`] sees who it is.
+    pub fn load_store(&mut self, text: &str) {
+        self.store = crate::client_store::ClientStore::read(text);
+        self.store_text = self.store.write();
+        self.store_for = None;
+    }
+
+    /// Follows the character: when it changes, its sets and keys come in; otherwise what it has now is kept. Returns
+    /// the text to write when something changed since the last time.
+    pub fn sync_store(&mut self, game: &GameState) -> Option<String> {
+        let me = game.me?;
+        if self.store_for != Some(me) {
+            self.store.restore(me, &mut self.items.sets, &mut self.help.keys);
+            self.store_for = Some(me);
+            return None;
+        }
+        self.store.capture(me, &self.items.sets, &self.help.keys);
+        let text = self.store.write();
+        (text != self.store_text).then(|| {
+            self.store_text.clone_from(&text);
+            text
+        })
+    }
+
+    /// What leaving through the main menu asks of the shell.
+    fn exit_requests(&mut self) -> Vec<Request> {
+        self.help
+            .exits
+            .drain(..)
+            .map(|e| match e {
+                crate::help_ui::Exit::Disconnect => Request::Disconnect,
+                crate::help_ui::Exit::ChangeCharacter => Request::Send(C::SwitchCharacter),
+                crate::help_ui::Exit::Quit => Request::Quit,
+            })
+            .collect()
     }
 
     pub fn layout(&self, t: Screen) -> ScreenLayout {
@@ -604,6 +654,15 @@ impl Ui {
                 return Vec::new();
             }
         }
+        if let (Screen::Game, Some((cell, _)), Event::Click { x, y }) = (self.screen, game.gather_menu.clone(), &e) {
+            // the menu of an object takes the click: a skill goes to the object, anything else closes the menu
+            game.gather_menu = None;
+            let picked = self.gather_boxes.borrow().iter().find(|(_, w)| w.contains(*x, *y)).map(|(s, _)| *s);
+            return match picked {
+                Some(skill) => game.use_skill_on(cell, skill).into_iter().map(Request::Game).collect(),
+                None => Vec::new(),
+            };
+        }
         if let (Screen::Game, Some(m), Event::Click { x, y }) = (self.screen, game.npc_menu.clone(), &e) {
             // an open action menu takes the click: an action that is done asks the server, anything else closes it
             game.npc_menu = None;
@@ -640,7 +699,9 @@ impl Ui {
             }
             self.help.sync(game);
             if self.help.takes_click(*x, *y) {
-                return self.help.click(*x, *y, game).into_iter().map(Request::Send).collect();
+                let mut out: Vec<Request> = self.help.click(*x, *y, game).into_iter().map(Request::Send).collect();
+                out.extend(self.exit_requests());
+                return out;
             }
             self.travel.sync(game);
             if self.travel.takes_click(*x, *y) {
@@ -1392,6 +1453,8 @@ impl Ui {
                 }
                 *self.dialog_boxes.borrow_mut() = crate::dialog::draw(&mut c, r, game);
                 *self.menu_boxes.borrow_mut() = crate::dialog::draw_menu(&mut c, r, game);
+                *self.gather_boxes.borrow_mut() = crate::dialog::draw_gather_menu(&mut c, r, game);
+                crate::dialog::draw_gather_bar(&mut c, game);
                 *self.level_up_ok.borrow_mut() = crate::dialog::draw_level_up(&mut c, game);
                 c
             }

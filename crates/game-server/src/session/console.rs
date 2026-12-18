@@ -481,6 +481,9 @@ impl Session {
         for hero in heroes {
             out.extend(fight.set_ready(hero, true));
         }
+        if let (Some(grid), Some(fight)) = (self.grid.clone(), self.fight.and_then(|id| world.fights.get_mut(id))) {
+            out.extend(fight.play_opening(&grid, &world.spells.table));
+        }
         self.tell_others(&out, world);
         self.mark_turn(world);
         out.push(line(0, "The fight was started."));

@@ -147,6 +147,27 @@ fn pairs(table: &Table, name: &str, key: &str, value: &str) -> Result<HashMap<i6
     Ok(table.rows.iter().filter_map(|row| Some((row[k].as_int()?, row[v].as_int()?))).collect())
 }
 
+/// The field of a map that holds its capabilities, and the bit of it that forbids merchants.
+const CAPABILITIES_FIELD: &str = "capabilities";
+const NO_MERCHANT_BIT: i64 = 128;
+
+/// The maps whose script forbids merchants (the `capabilities` bit 128), one map number per line in map order, and how
+/// many there are. A map whose capabilities are not a whole number is left out.
+pub fn no_merchant_maps(script: &Script) -> (String, usize) {
+    let mut maps: Vec<i64> = script
+        .built(MAP_CALL)
+        .filter_map(|b| {
+            let map = b.call.args.first().and_then(Value::as_int)?;
+            let caps = b.fields.get(CAPABILITIES_FIELD).and_then(Value::as_int)?;
+            (caps & NO_MERCHANT_BIT != 0).then_some(map)
+        })
+        .collect();
+    maps.sort_unstable();
+    maps.dedup();
+    let text = maps.iter().map(|m| format!("{m}\n")).collect();
+    (text, maps.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +224,18 @@ mod tests {
         assert_eq!(out.text, "1001:282:-3:5:3\n");
         assert_eq!(out.zaaps, 1);
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn the_capabilities_bit_128_forbids_merchants_and_the_maps_come_in_order() {
+        let source = format!(
+            "{}{}{}",
+            map_file(3000, 10, 0, 0, "map.capabilities = 130"),
+            map_file(1500, 10, 0, 0, "map.capabilities = 128"),
+            map_file(2000, 10, 0, 0, "map.capabilities = 46")
+        );
+        assert_eq!(no_merchant_maps(&script_of(&source)), ("1500\n3000\n".to_owned(), 2));
+        assert_eq!(no_merchant_maps(&script_of(&map_file(1, 10, 0, 0, ""))), (String::new(), 0));
     }
 
     #[test]
