@@ -114,6 +114,10 @@ pub struct GameState {
     pub waypoints: crate::window_panels::Waypoints,
     /// The houses of the guild panel (`gIH`).
     pub guild_houses: crate::window_panels::GuildHouses,
+    /// The house window and the guild panel of the house (`h` packets).
+    pub house: crate::window_panels::HouseInfo,
+    /// The boosts and the collectors of the guild (`gIB`, `gITM`).
+    pub guild_panels: crate::window_panels::GuildPanels,
     /// The document (sign or book) open now (`dCK`, `dV`).
     pub document: crate::extra_panels::Document,
     /// The market window open now (`ECK10`, `ECK11`), None outside one.
@@ -232,6 +236,8 @@ impl GameState {
             mounts: Default::default(),
             waypoints: Default::default(),
             guild_houses: Default::default(),
+            house: Default::default(),
+            guild_panels: Default::default(),
             document: Default::default(),
             market: None,
             stand: None,
@@ -753,6 +759,9 @@ impl GameState {
             | S::StableEntry { .. }
             | S::PenEntry { .. }
             | S::MountDescription(_)
+            | S::MountEquipped(_)
+            | S::MountOff
+            | S::MountName(_)
             | S::MountPanelClosed => {
                 self.mounts.apply(m);
             }
@@ -760,6 +769,9 @@ impl GameState {
                 crate::extra_panels::apply(self, m);
             }
             S::ZaapList(_) | S::ZaapiList(_) | S::ZaapClosed | S::ZaapiClosed | S::ZaapRefused | S::GuildHouses(_) => {
+                crate::window_panels::apply(self, m);
+            }
+            S::House(_) | S::GuildBoosts(_) | S::GuildCollectors(_) => {
                 crate::window_panels::apply(self, m);
             }
             S::FightList(list) => self.fights.list = list.clone(),

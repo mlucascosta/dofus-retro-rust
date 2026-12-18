@@ -432,6 +432,12 @@ pub struct Ui {
     pub challenges_closed: bool,
     /// Box of the challenges button as it was last drawn, in the fight.
     pub challenge_button: std::cell::RefCell<Option<(f32, f32, f32, f32)>>,
+    /// Chat, main menu, options, shortcuts and door code (C18), drawn from their molds.
+    pub menus: crate::menu_ui::MenuUi,
+    /// The item sheet, the bag viewers, the search and the custom sets (C18), drawn from their molds.
+    pub items: crate::items_ui::ItemsUi,
+    /// The artisans, the bench, the guild, house and mount screens (C18), drawn from their molds.
+    pub panels: crate::window_ui::WindowUi,
     layouts: Vec<(Screen, ScreenLayout)>,
     key: Option<String>,
     ticket: Option<Ticket>,
@@ -465,7 +471,13 @@ impl Ui {
             layouts.push((t, l));
         }
         let mut window_layouts = Vec::new();
+        let mut menus = crate::menu_ui::MenuUi::default();
+        let mut items = crate::items_ui::ItemsUi::default();
+        let mut panels = crate::window_ui::WindowUi::default();
         if let Some(r) = rec {
+            menus = crate::menu_ui::MenuUi::from_pack(r);
+            items = crate::items_ui::ItemsUi::from_pack(r);
+            panels = crate::window_ui::WindowUi::from_pack(r);
             for (kind, t) in ui_roles::WINDOWS {
                 if let Some(l) = ScreenLayout::window_from_pack(r, t) {
                     window_layouts.push((*kind, l));
@@ -480,6 +492,9 @@ impl Ui {
             challenges_closed: false,
             challenge_button: Default::default(),
             window_layouts,
+            menus,
+            items,
+            panels,
             screen: Screen::Input,
             account: String::new(),
             password: String::new(),
@@ -585,6 +600,19 @@ impl Ui {
                 _ => vec![],
             };
         }
+        if let (Screen::Game, Event::Click { x, y }) = (self.screen, &e) {
+            self.panels.sync(game);
+            if self.panels.takes_click(*x, *y) {
+                return self.panels.click(*x, *y, game).into_iter().map(Request::Send).collect();
+            }
+            if self.items.takes_click(*x, *y) {
+                return self.items.click(*x, *y, game).into_iter().map(Request::Send).collect();
+            }
+            if self.menus.takes_click(*x, *y) {
+                let actions = self.menus.click(*x, *y);
+                return self.menu_requests(actions, game);
+            }
+        }
         if self.screen == Screen::Game {
             if let Some(w) = &mut self.window {
                 let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
@@ -598,6 +626,32 @@ impl Ui {
                     }
                     return out.requests;
                 }
+            }
+        }
+        if self.screen == Screen::Game && self.panels.wants_keys() {
+            match e {
+                Event::Text(c) => {
+                    self.panels.type_char(c);
+                    return Vec::new();
+                }
+                Event::Backspace => {
+                    self.panels.backspace();
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
+        if self.screen == Screen::Game && self.items.wants_keys() {
+            match e {
+                Event::Text(c) => {
+                    self.items.type_char(c);
+                    return Vec::new();
+                }
+                Event::Backspace => {
+                    self.items.backspace();
+                    return Vec::new();
+                }
+                _ => {}
             }
         }
         match (self.screen, e) {
@@ -651,6 +705,47 @@ impl Ui {
             // (taken at the top)
             (_, Event::Pointer { .. }) => vec![],
         }
+    }
+
+    /// Opens a screen of the menus (or closes it when it is open): main menu, options, shortcuts, door code.
+    pub fn toggle_menu(&mut self, kind: crate::menus::Kind) {
+        self.menus.toggle(kind);
+    }
+
+    /// Opens an item screen (or closes it when it is open): the bag viewer, the search, the custom sets.
+    pub fn toggle_items(&mut self, screen: crate::items_ui::Screen) {
+        self.items.toggle(screen);
+    }
+
+    /// Opens an artisan, guild, house or mount screen (or closes it when it is open).
+    pub fn toggle_panel(&mut self, screen: crate::window_ui::Screen) {
+        self.panels.toggle(screen);
+    }
+
+    /// What the shell does with the actions of a menu screen: a chat filter turns the channel on or off, an emote
+    /// goes to the server, the quit button leaves; the rest (options, keys) is state the screens keep.
+    fn menu_requests(&mut self, actions: Vec<crate::menus::Action>, game: &mut GameState) -> Vec<Request> {
+        use crate::menus::Action;
+        let mut out = Vec::new();
+        for a in actions {
+            match a {
+                Action::Filter { filter, on } => {
+                    let channel = match filter {
+                        4 => '%',
+                        5 => '!',
+                        6 => '?',
+                        7 => ':',
+                        8 => '^',
+                        _ => continue,
+                    };
+                    out.extend(game.set_channel(on, channel).into_iter().map(Request::Game));
+                }
+                Action::Emote(n) => out.push(Request::Send(C::UseEmote(n))),
+                Action::Quit => out.push(Request::Disconnect),
+                _ => {}
+            }
+        }
+        out
     }
 
     fn game_click(&mut self, x: f32, y: f32, game: &mut GameState) -> Vec<Request> {
@@ -896,6 +991,9 @@ impl Ui {
     /// One server message (login or game).
     pub fn message(&mut self, m: &S, game: &mut GameState) -> Vec<Request> {
         let mut out = Vec::new();
+        let at_ms = self.started.elapsed().as_millis() as u64;
+        self.items.message(m, at_ms);
+        self.panels.message(m, game);
         // the shop window follows the exchange: the server opens and closes it
         match m {
             S::ExchangeStarted { kind, .. } if *kind == retro_protocol::inventory::EXCHANGE_NPC_SHOP => {
@@ -1052,6 +1150,19 @@ impl Ui {
                 if !self.game_bar_from_pack(&mut c, game, r) {
                     self.game_panel(&mut c, game, r);
                 }
+                self.menus.draw(&mut c, r, game);
+                let inventory =
+                    self.window.as_ref().filter(|w| w.kind == crate::windows::Kind::Inventory).and_then(|w| {
+                        let origin = self.window_layouts.iter().find(|(k, _)| *k == w.kind)?.1.template?.1;
+                        Some((origin, w.picked_item))
+                    });
+                let exchange = self.window.as_ref().is_some_and(|w| {
+                    use crate::windows::Kind;
+                    matches!(w.kind, Kind::Shop | Kind::Trade | Kind::Bank | Kind::Craft)
+                });
+                let now_ms = self.started.elapsed().as_millis() as u64;
+                self.items.draw(&mut c, r, game, crate::items_ui::Context { now_ms, exchange, inventory });
+                self.panels.draw(&mut c, r, game);
                 if let Some(w) = &self.window {
                     let layout = self.window_layouts.iter().find(|(k, _)| *k == w.kind).map(|(_, l)| l);
                     let layout = layout.filter(|_| crate::windows::from_pack_now(w.kind, game));
@@ -1307,6 +1418,10 @@ impl Ui {
         let Some((name, origin)) = l.template else { return false };
         let mut f = Fills::default();
         l.fixed_fills(&mut f);
+        // the chat mold is drawn on its own by the menus, with the filters of the chat box
+        if self.menus.draws_chat() {
+            f.set("_cChat", Fill::Hidden);
+        }
         let mut set = |r: Role, x: Fill| {
             for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
                 f.set(p, x.clone());

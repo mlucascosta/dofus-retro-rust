@@ -395,7 +395,121 @@ pub fn house_buy() -> C {
     C::HouseBuy
 }
 
+// ---------------------------------------------------------------- house, guild panels
+
+/// The panel of a house of the guild (`hG<house>[;<guild>;<emblem>;<rights>]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HouseGuildPanel {
+    pub house: u32,
+    pub guild: String,
+    pub emblem: String,
+    pub rights: u32,
+}
+
+/// What the server said about the house the character stands at (`h` packets, spec 54): the sale or purchase window
+/// (`hCK<house>|<price>`, closed by `hV`) and the guild panel of the house.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HouseInfo {
+    /// The house and its price, while its window is open.
+    pub open: Option<(u32, i64)>,
+    pub panel: Option<HouseGuildPanel>,
+}
+
+impl HouseInfo {
+    pub fn apply(&mut self, message: &S) -> bool {
+        let S::House(text) = message else { return false };
+        if let Some(r) = text.strip_prefix("CK").or_else(|| text.strip_prefix("SK")) {
+            if let Some((house, price)) = r.split_once('|') {
+                if let (Ok(h), Ok(p)) = (house.parse(), price.parse()) {
+                    self.open = Some((h, p));
+                }
+            }
+        } else if text == "V" {
+            self.open = None;
+        } else if let Some(r) = text.strip_prefix('G') {
+            let f: Vec<&str> = r.split(';').collect();
+            self.panel = f.first().and_then(|h| h.parse().ok()).map(|house| HouseGuildPanel {
+                house,
+                guild: f.get(1).map_or_else(String::new, |x| (*x).to_owned()),
+                emblem: f.get(2).map_or_else(String::new, |x| (*x).to_owned()),
+                rights: f.get(3).and_then(|x| x.parse().ok()).unwrap_or(0),
+            });
+        }
+        true
+    }
+}
+
+/// The boosts panel of the guild (`gIB`): collectors allowed and placed, level, pods, prospecting, wisdom and the points
+/// left.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GuildBoosts {
+    pub collectors_allowed: u32,
+    pub collectors_placed: u32,
+    pub pods: u32,
+    pub prospecting: u32,
+    pub wisdom: u32,
+    pub points: u32,
+}
+
+/// One collector of the guild (`gITM`): its number, who put it, the map in base 36 and the coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collector {
+    pub id: i64,
+    pub placed_by: String,
+    pub map: String,
+    pub coordinates: (i32, i32),
+}
+
+/// What the server said about the guild panels besides the members and the houses.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GuildPanels {
+    pub boosts: Option<GuildBoosts>,
+    pub collectors: Vec<Collector>,
+}
+
+impl GuildPanels {
+    pub fn apply(&mut self, message: &S) -> bool {
+        match message {
+            S::GuildBoosts(text) => {
+                let f: Vec<u32> = text.split('|').map(|x| x.parse().unwrap_or(0)).collect();
+                let at = |i: usize| f.get(i).copied().unwrap_or(0);
+                self.boosts = Some(GuildBoosts {
+                    collectors_allowed: at(0),
+                    collectors_placed: at(1),
+                    pods: at(4),
+                    prospecting: at(5),
+                    wisdom: at(6),
+                    points: at(8),
+                });
+                true
+            }
+            S::GuildCollectors(text) => {
+                self.collectors = text
+                    .trim_start_matches('+')
+                    .split('|')
+                    .filter_map(|row| {
+                        let f: Vec<&str> = row.split(';').collect();
+                        let who = f.get(1)?.split(',').nth(2).unwrap_or("").to_owned();
+                        let place: Vec<&str> = f.get(2)?.split(',').collect();
+                        Some(Collector {
+                            id: f.first()?.parse().ok()?,
+                            placed_by: who,
+                            map: (*place.first()?).to_owned(),
+                            coordinates: (place.get(1)?.parse().ok()?, place.get(2)?.parse().ok()?),
+                        })
+                    })
+                    .collect();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Keeps in the game state what these windows show; true when the message was about them.
 pub fn apply(game: &mut GameState, message: &S) -> bool {
-    game.waypoints.apply(message) || game.guild_houses.apply(message)
+    game.waypoints.apply(message)
+        || game.guild_houses.apply(message)
+        || game.house.apply(message)
+        || game.guild_panels.apply(message)
 }

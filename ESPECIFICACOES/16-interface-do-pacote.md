@@ -272,6 +272,85 @@ Falta ligar: o desenho dessas telas no `Ui` (hoje as tabelas, o leiaute e os pre
 os moldes reais; o `Ui` ainda usa o chat e a barra do `UI_Banner`), a gravação das opções e dos atalhos, e os pacotes de
 chat (S5b). Testes: `retro-game/tests/menus.rs` (estados sempre; moldes reais com `DOFUS_RETRO_DADOS`).
 
+### 8.1 Desenhadas no `Ui` (T275, 18/12/2026)
+
+`retro_game::menu_ui::MenuUi` (campo `Ui::menus`) junta o estado de cada tela de `menus` (`ChatBox`, `Options`, `MainMenu`,
+`ShortcutsWindow`, `KeyCode`, `SlotBar`) com o leiaute medido do molde e desenha tudo por `template::draw`, sem lógica de
+pixel: o `Ui::scene` só empurra os itens na lista de desenho. O **chat** é desenhado sozinho no lugar do `_cChat` do
+`UI_Banner` (a cópia do banner fica escondida), com as linhas que os filtros deixam passar (`line_filter`: canal da linha,
+aviso do jogo é informação), o ícone `FilterIcon0` sobre o filtro 0 e o painel `Smileys` quando aberto. As outras telas são
+**janelas empilhadas** (`Ui::toggle_menu(Kind)`): ficam centradas, menu principal no canto de cima à direita, barra de
+atalhos acima do banner; o menu principal põe seus 5 ícones sobre os botões, e o código da porta, seus 10 símbolos. Um
+clique dentro de uma tela vai ao estado dela (`MenuUi::click`) e o que sai de lá vira pedido: filtro 4 a 8 liga ou desliga o
+canal (`C::Channel`), emote vai por `C::UseEmote`, sair vira `Request::Disconnect`, fechar fecha, "opções" troca o menu pelas
+opções. Teste: `retro-game/tests/menu_ui.rs` (pacote real; confere os textos da lista de desenho e o estado depois do clique,
+sem janela e sem imagem). **Falta:** os moldes de parte (linha de atalhos, quadros da barra, células do código, aviso de
+linha, `ChatFilters`, linha de efeitos), escolha por célula nas grades de smiley e emote, e a gravação de opções e atalhos.
+
+### 8.2 Inventário, ficha de item e jogos de equipamento no `Ui` (T276, 18/12/2026)
+
+`retro_game::items_ui::ItemsUi` (campo `Ui::items`, `Ui::toggle_items`) desenha por `template::draw` e liga ao estado do cliente
+(mochila, itens vestidos, efeitos do item, lang) as telas abaixo; um clique volta ao modelo de estado e vira pedido
+(`MoveItem`, `UseItem`). Quais controles são quais foi lido dos nomes do pacote e **falta o autor conferir**.
+
+- **Ficha** (`UI_ItemViewer`, e os moldes `ItemViewerLite` e `ItemViewerBigLite` como variantes de janela): nome, tipo, nível,
+  descrição, ícone, botão de ação (equipar, desequipar, usar, pelo `InventoryPanel`), três abas. Efeitos: o painel
+  `ItemViewerEffects` com uma linha por efeito (`effect_lines`: id e valores em hexadecimal, texto do idioma de efeitos);
+  características e condições: uma linha de `ItemViewerItem` por item (o cliente não guarda condições do item). Preço, barra
+  de etéreo e marca de duas mãos ficam escondidos (só loja os preenche). Dentro da janela do inventário, o molde `ItemViewer`
+  é desenhado sobre o visor vazio, com o item escolhido, e o contorno do encaixe onde o item vai (`UI_InventoryContainerHighlight`;
+  a variante `TripleFramerate` quando já há outro item lá, que seria trocado).
+- **Visor da mochila** (`GridInventoryViewer` em grade e `ListInventoryViewer` em lista): botões de filtro por tipo (a tabela
+  `group_of` leva o número do tipo do lang a equipamento, outros, recursos, pedra de alma, runas, cartas ou missão; o sétimo
+  botão sem nome foi lido como missão), célula com fundo (`UI_InventoryGridBackground`, ou `UI_ExchangeGridBackground` com uma
+  troca aberta) e destaque no escolhido, linhas pelo molde `ListInventoryViewerItemNoPrice`, `KamaSymbol` e `PlayerWeight` pela
+  carga. O primeiro clique numa célula escolhe, o segundo veste ou usa.
+- **Busca** (`UI_InventorySearch`): campo de texto com o teclado, lista dos itens (vestidos também) cujo nome tem o texto, botão
+  de ver abre a ficha.
+- **Jogos de equipamento** (`UI_CustomSet`, `UI_CustomSetEdit` e os 3 `UI_CustomSetContainer*`): dez lugares; salvar guarda o que
+  está vestido (posição e modelo), carregar pede `MoveItem` para cada peça que não está no lugar, editar muda nome e ícone
+  (uma das peças), apagar esvazia o lugar. **Falta gravar** os jogos (hoje só na memória do cliente).
+- **Aviso de item ganho** (`UI_ItemFound`): aparece 4 s depois de `OAKO`.
+
+Também nesta volta: o `Ui` desenha a linha de atalhos pelo molde `UI_ShortcutsItem` (descrição e as duas teclas nos botões), os
+quadros da barra de atalhos (`UI_ShortcutsPanelContainer*`, destaque no último usado) e as células do código da porta
+(`UI_KeyCode*`, cursor e último símbolo). Testes: `retro-game/tests/items_ui.rs` (pacote real; lista de desenho, sem janela e
+sem imagem). **Falta:** `UI_Gifts` e `UI_GiftsSprite`, `UI_ChooseItemSkin`, `LivingItemsViewer`, `BuffViewer`, os seletores e o
+`UI_MakeMimibiote`.
+
+### 8.3 Ofício, bancada, guilda, casa e montaria no `Ui` (T277, 18/12/2026)
+
+`retro_game::window_ui::WindowUi` (campo `Ui::panels`, `Ui::toggle_panel`) desenha por `template::draw` e liga ao estado do cliente
+as telas abaixo; um clique volta ao modelo de estado e vira pedido. Quais controles são quais foi lido dos nomes do pacote e
+**falta o autor conferir**. As telas que o servidor abre (casa, estábulo, descrição de montaria, venda do cercado, fim da troca)
+abrem e fecham por `WindowUi::message`; as outras, por `toggle_panel`.
+
+- **Artesãos** (`UI_CrafterList`, linha `CraferListItem`, `UI_CrafterCard`): as linhas do livro (`EJ`, guardadas em `GameState::book`)
+  na grade, uma por artesão (nome, nível, ofício, mapa, na oficina, opções, vagas); o combo anda pelos ofícios do livro; o primeiro
+  clique numa linha a escolhe e o segundo abre o cartão, com as três condições do serviço (bits 1, 2 e 4 das opções) nos botões.
+- **Receita** (`CraftViewerCraftItem`): a receita da bancada aberta (`CraftPanel`), ícone do item feito e um quadro por ingrediente.
+- **Bancada com jogador** (`UI_SecureCraft`, arte de célula `UI_SecureCraftGrid*`) e **forjamagia** (`UI_ForgemagusCraft`, arte de
+  quadro `UI_ForgemagusContainer*`): o que está na bancada (`craft` ou a troca), a mochila em grade, o que o outro pôs; clique na
+  mochila põe 1 (`EMO+`), clique no que está na bancada tira (`EMO-`), pronto é `EK`, fechar é `EV`; a forjamagia tem item, runa e
+  assinatura em quadros e o botão de limpar tira tudo.
+- **Guilda:** `UI_CreateGuild` (nome digitado, lista de 16 brasões por aba de fundo e de símbolo, cor pelo seletor, `Emblem` sobre o
+  brasão; criar manda `gC` só com nome de 3 letras ou mais e fundo e símbolo escolhidos), `UI_GuildMemberInfos` (cargo, parte da
+  experiência de 10 em 10 até 90 e os 12 direitos da spec 53 §1.2, o líder já vem com todos; modificar manda `gP`),
+  `UI_GuildHouseRights` (os 8 bits da spec 54 §1.9 em 4 grupos; validar manda `hG<número>`) e `UI_TaxCollectorStorage` (os coletores
+  da guilda, lidos de `gITM` em `GameState::guild_panels`, na lista da esquerda e a mochila na da direita; recolher manda `gF`).
+- **Casa:** `UI_HouseSale` (aberta por `hCK`/`hSK`, fechada por `hV`; dígitos do preço; validar, cancelar e fechar pelas respostas de
+  `window_panels::on_house_sale`) sobre `UI_HouseIndoor`, que não tem nenhum componente no pacote.
+- **Montaria:** `UI_Mount` (a montaria vestida, de `Re+`: nome, nível, barras de energia, experiência, maturidade e amor; montar
+  `Rr`, renomear `Rn`, parte da experiência `Rx`), `UI_MountStorage` (estábulo e cercado, cada montaria pela linha
+  `MountStorageMountItem`; para o cercado `Efp`, para o estábulo `Efg`), `UI_MountParkSale` (preço; `Rs` ou `Rv`),
+  `UI_MountViewer` (a descrição de `Rd`) e `UI_MountAncestorsViewer` (desenhado, sem os antepassados: o cliente não os guarda).
+- **Estado novo no cliente:** `window_panels::HouseInfo` (`h`), `GuildPanels` (`gITM`, `gIB`) e `mount_panels::MountState::equipped`
+  com `mount_panels::sheet` (lê o pacote da montaria).
+
+Testes: `retro-game/tests/window_ui.rs` (pacote real; lista de desenho e estado depois do clique, sem janela e sem imagem). **Falta:**
+os 3 `UI_StatsJobContainer*`, as abas de bônus, coletores, cercados e casas de `UI_Guild`, o cartão da montaria no estábulo, o
+conteúdo do baú do coletor, o seletor de cor do brasão de verdade (hoje o clique escolhe pela posição) e a tecla de abrir cada tela.
+
 ## 9. Janela de conquista (`retro_game::conquest`, 18/12/2026)
 
 O molde `UI_Conquest` (742 × 432, a janela marrom em 492,28) tem os controles `_btnTabStats`, `_btnTabZones`,

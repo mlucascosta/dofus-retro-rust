@@ -41,6 +41,46 @@ pub struct MountState {
     pub viewed: Option<String>,
     /// The sale panel is shown (a paddock the character owns, until `Rv`).
     pub sale_open: bool,
+    /// The mount worn (`Re+`), as its packet; none after `Re-`.
+    pub equipped: Option<String>,
+}
+
+/// What the sheet of a mount shows, read from its packet (`<number>:<color>:<ancestors>:<abilities>:<name>:<sex>:
+/// <experience>,<floor>,<ceiling>:<level>:...:<maturity>,<max>:<energy>,<max>:<state>:<love>,<max>:...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountSheet {
+    pub id: u32,
+    pub name: String,
+    pub level: u32,
+    /// Experience now, where the level starts and where the next one starts.
+    pub experience: (i64, i64, i64),
+    pub maturity: (i64, i64),
+    pub energy: (i64, i64),
+    pub love: (i64, i64),
+}
+
+fn pair(field: Option<&&str>) -> (i64, i64) {
+    let mut n = field.map_or("", |f| *f).split(',').map(|x| x.parse().unwrap_or(0));
+    (n.next().unwrap_or(0), n.next().unwrap_or(0))
+}
+
+/// Reads the packet of a mount; none when it has no number.
+pub fn sheet(packet: &str) -> Option<MountSheet> {
+    let f: Vec<&str> = packet.split(':').collect();
+    let exp: Vec<i64> = f.get(6)?.split(',').map(|x| x.parse().unwrap_or(0)).collect();
+    Some(MountSheet {
+        id: f.first()?.parse().ok()?,
+        name: (*f.get(4)?).to_owned(),
+        level: f.get(7).and_then(|x| x.parse().ok()).unwrap_or(0),
+        experience: (
+            exp.first().copied().unwrap_or(0),
+            exp.get(1).copied().unwrap_or(0),
+            exp.get(2).copied().unwrap_or(0),
+        ),
+        maturity: pair(f.get(12)),
+        energy: pair(f.get(13)),
+        love: pair(f.get(15)),
+    })
 }
 
 /// The number a mount packet starts with.
@@ -65,6 +105,17 @@ impl MountState {
             S::PenEntry { text, .. } => self.pen.push(text.clone()),
             S::MountDescription(text) => self.viewed = Some(text.clone()),
             S::MountPanelClosed => self.sale_open = false,
+            S::MountEquipped(text) => self.equipped = Some(text.clone()),
+            S::MountOff => self.equipped = None,
+            S::MountName(name) => {
+                if let Some(p) = self.equipped.as_mut() {
+                    let mut f: Vec<&str> = p.split(':').collect();
+                    if f.len() > 4 {
+                        f[4] = name;
+                        *p = f.join(":");
+                    }
+                }
+            }
             _ => return false,
         }
         true

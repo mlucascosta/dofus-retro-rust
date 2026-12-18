@@ -1888,3 +1888,154 @@ pub const TEMPORIS_GENERAL: &str = "Geral";
 pub const TEMPORIS_DROP: &str = "Drops";
 pub const TEMPORIS_CHALLENGE: &str = "Desafios";
 pub const TEMPORIS_DOFUS: &str = "Dofus";
+
+// ---------------------------------------------------------------- item sheet, bag filters, custom sets (C18)
+
+/// The action button of the item sheet.
+pub const ITEM_WEAR: &str = "Equipar";
+pub const ITEM_TAKE_OFF: &str = "Desequipar";
+pub const ITEM_USE: &str = "Usar";
+/// The sheet's conditions tab has nothing to list (the client holds no conditions of an item).
+pub const NO_CONDITIONS: &str = "Nenhuma condição";
+/// The sheet's characteristics tab.
+pub fn item_kind_row(kind: &str) -> String {
+    format!("Tipo: {kind}")
+}
+/// The search window.
+pub const ITEM_SEARCH_TITLE: &str = "Nome do item";
+pub fn item_search_count(n: usize) -> String {
+    format!("{n} item(ns) encontrado(s)")
+}
+/// The custom sets window: its title, the default name of a new set, and what a free place says.
+pub const CUSTOM_SET_TITLE: &str = "Jogos de equipamento";
+pub const CUSTOM_SET_EDIT_TITLE: &str = "Nome do jogo";
+pub const CUSTOM_SET_ICON: &str = "Ícone";
+pub fn custom_set_default_name(n: usize) -> String {
+    format!("Jogo {n}")
+}
+/// What shows when an item is picked up from the ground or won.
+pub fn item_found(name: &str, quantity: u32) -> String {
+    if quantity > 1 {
+        format!("Você obteve {quantity} x {name}")
+    } else {
+        format!("Você obteve {name}")
+    }
+}
+
+// ---------------------------------------------------------------- job, guild, house and mount windows (C18)
+
+/// The list of artisans and the card of one.
+pub const CRAFTERS_JOB: &str = "Ofício";
+pub const CRAFTER_CARD_TITLE: &str = "Artesão";
+pub const CRAFTER_NAME: &str = "Nome";
+pub const CRAFTER_LEVEL: &str = "Nível";
+pub const CRAFTER_MAP: &str = "Mapa";
+pub const CRAFTER_WORKSHOP: &str = "Na oficina";
+pub const CRAFTER_PLACES: &str = "Vagas";
+pub const CRAFTER_OPTIONS: &str = "Condições do serviço";
+pub const CRAFTER_NOT_FREE: &str = "Serviço pago";
+pub const CRAFTER_FREE_IF_FAILED: &str = "Grátis se falhar";
+pub const CRAFTER_RESOURCES_NEEDED: &str = "Traga os recursos";
+pub const CRAFTER_MESSAGE: &str = "Mensagem";
+pub const CRAFTER_LOCATE: &str = "Localizar";
+pub const CLOSE_BUTTON: &str = "Fechar";
+pub const YES: &str = "Sim";
+pub const NO: &str = "Não";
+pub fn crafter_map(map: &str) -> String {
+    format!("Mapa {map}")
+}
+/// The recipe card.
+pub fn recipe_card(ingredients: usize) -> String {
+    format!("{ingredients} ingrediente(s)")
+}
+/// The craft with a player, the forgemagus bench.
+pub const SECURE_CRAFT_TITLE: &str = "Fabricação com um artesão";
+pub const SECURE_CRAFT_READY: &str = "Pronto";
+pub const SECURE_CRAFT_PAY: &str = "Pagar";
+pub const SECURE_CRAFT_PAY_IF_SUCCESS: &str = "Pagar se der certo";
+pub const FORGE_TITLE: &str = "Forjamagia";
+pub const FORGE_ITEM: &str = "Item";
+pub const FORGE_RUNE: &str = "Runa";
+pub const FORGE_MAKE: &str = "Forjar";
+pub const FORGE_CLEAR: &str = "Limpar";
+/// The creation of a guild.
+pub const GUILD_NAME: &str = "Nome da guilda";
+pub const GUILD_EMBLEM: &str = "Brasão";
+pub const GUILD_COLORS: &str = "Cores";
+pub const GUILD_BACK: &str = "Fundo";
+pub const GUILD_SYMBOL: &str = "Símbolo";
+pub const GUILD_CREATE: &str = "Criar";
+/// The card of a member: caption, rank, share, and the twelve rights in the order of the rows.
+pub const MEMBER_NAME: &str = "Nome";
+pub const MEMBER_RANK: &str = "Cargo";
+pub const MEMBER_SHARE: &str = "Parte da experiência";
+pub const MEMBER_RIGHTS: &str = "Direitos";
+pub const MEMBER_MODIFY: &str = "Modificar";
+pub const MEMBER_RIGHT_NAMES: [&str; 12] = [
+    "Gerir os bônus",
+    "Gerir os direitos",
+    "Convidar",
+    "Expulsar",
+    "Gerir a experiência de todos",
+    "Gerir a própria experiência",
+    "Gerir os cargos",
+    "Pôr coletor",
+    "Coletar nos coletores",
+    "Usar os cercados",
+    "Arrumar os cercados",
+    "Gerir as montarias dos outros",
+];
+pub fn member_rank(rank: u32) -> String {
+    format!("{rank}º")
+}
+pub fn member_share(share: u32) -> String {
+    format!("{share}%")
+}
+/// The chest of the collectors.
+pub const COLLECTOR_TAKE: &str = "Recolher";
+pub fn collector_row(placed_by: &str, x: i32, y: i32) -> String {
+    format!("[{x}, {y}] {placed_by}")
+}
+/// The rights of a house of the guild: title, text, the four groups and their eight rows.
+pub const HOUSE_RIGHTS_TITLE: &str = "Direitos da casa";
+pub const HOUSE_RIGHTS_TEXT: &str = "Escolha o que os membros da guilda e os de fora podem fazer na casa.";
+pub const HOUSE_RIGHT_GROUPS: [&str; 4] = ["Brasão", "Entrada", "Baús", "Teleporte e repouso"];
+pub const HOUSE_RIGHT_ROWS: [&str; 8] = [
+    "Mostrar o brasão aos membros",
+    "Mostrar o brasão aos outros",
+    "Membros entram sem código",
+    "Ninguém de fora entra pelo código",
+    "Membros abrem os baús sem código",
+    "Baús proibidos aos de fora",
+    "Membros se teleportam para a casa",
+    "Repouso",
+];
+/// The sale of a house and of a paddock.
+pub const SALE_PRICE: &str = "Preço";
+pub fn house_sale_text(house: u32, price: i64) -> String {
+    if price > 0 {
+        format!("Casa {house} à venda por {price} kamas.")
+    } else {
+        format!("Casa {house} fora de venda. Digite um preço para vendê-la.")
+    }
+}
+pub const PADDOCK_SALE_TEXT: &str = "Digite o preço de venda do cercado.";
+/// The mount sheet and the stable.
+pub const MOUNT_NAME: &str = "Nome";
+pub const MOUNT_ENERGY: &str = "Energia";
+pub const MOUNT_EXPERIENCE: &str = "Experiência";
+pub const MOUNT_MATURITY: &str = "Maturidade";
+pub const MOUNT_LOVE: &str = "Amor";
+pub const MOUNT_SHARE: &str = "Experiência para a montaria";
+pub const MOUNT_NONE: &str = "Nenhuma montaria";
+pub const MOUNT_STABLE: &str = "Estábulo";
+pub const MOUNT_PEN: &str = "Cercado";
+pub const MOUNT_TO_PEN: &str = "Para o cercado";
+pub const MOUNT_TO_STABLE: &str = "Para o estábulo";
+pub const MOUNT_RIDE: &str = "Montar";
+pub fn mount_level(n: u32) -> String {
+    format!("Nível {n}")
+}
+pub fn mount_row(name: &str, level: u32) -> String {
+    format!("{name} ({level})")
+}

@@ -103,6 +103,8 @@ pub enum Control {
     NoCode,
     Display,
     Question,
+    /// The line the eight cells of the typed code sit in.
+    CodeLine,
     /// Mobile shortcut bar: a slot (1 to 14), a tab (0 spells, 1 items), the slot of the close-combat weapon.
     Slot(u8),
     SlotTab(u8),
@@ -222,6 +224,7 @@ pub const KEY_CODE: MenuScreen = MenuScreen {
         (Control::Close, "_btnClose"),
         (Control::Display, "Rectangle#0"),
         (Control::Question, "TextArea#0"),
+        (Control::CodeLine, "StylizedRectangle#1"),
     ],
     hidden: &[],
 };
@@ -798,6 +801,17 @@ pub enum ShortcutRow {
     Action(String),
 }
 
+/// A row of the page of the shortcuts list, as the row mold shows it: a heading, or the description with the main and the
+/// second key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShortcutLine {
+    pub heading: bool,
+    pub name: String,
+    pub main: String,
+    pub alt: String,
+    pub selected: bool,
+}
+
 /// The shortcuts window: the keyboard, the list grouped as the lang orders it, and the keys bound now.
 #[derive(Debug, Clone)]
 pub struct ShortcutsWindow {
@@ -954,6 +968,25 @@ impl ShortcutsWindow {
         self.scroll = self.scroll.saturating_add_signed(rows).min(most);
     }
 
+    /// The rows of the page the list box shows, from the scroll on.
+    pub fn page_rows(&self, list: Rect) -> Vec<ShortcutLine> {
+        self.rows
+            .iter()
+            .skip(self.scroll)
+            .take(Options::page(list))
+            .map(|r| match r {
+                ShortcutRow::Heading(t) => ShortcutLine { heading: true, name: t.clone(), ..ShortcutLine::default() },
+                ShortcutRow::Action(n) => ShortcutLine {
+                    heading: false,
+                    name: self.description(n).to_owned(),
+                    main: self.key_text(n, 0),
+                    alt: self.key_text(n, 1),
+                    selected: self.capturing.as_ref().is_some_and(|(a, _)| a == n),
+                },
+            })
+            .collect()
+    }
+
     /// The lines of the list box (heading or description, with the main key at the right end).
     pub fn fills(&self, layout: &MenuLayout) -> Fills {
         let mut f = layout.base_fills();
@@ -991,6 +1024,8 @@ pub const CODE_LENGTH: usize = 8;
 pub struct KeyCode {
     digits: [Option<u8>; CODE_LENGTH],
     pub cursor: usize,
+    /// The symbol pressed last (its cell is drawn highlighted).
+    pub last: Option<u8>,
 }
 
 impl KeyCode {
@@ -1005,6 +1040,7 @@ impl KeyCode {
             return;
         }
         self.digits[self.cursor] = Some(digit);
+        self.last = Some(digit);
         self.cursor = (self.cursor + 1).min(CODE_LENGTH - 1);
     }
 
@@ -1061,6 +1097,8 @@ impl KeyCode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SlotBar {
     pub tab: u8,
+    /// The slot used last (its frame is drawn highlighted).
+    pub used: Option<u8>,
 }
 
 impl SlotBar {
@@ -1070,7 +1108,10 @@ impl SlotBar {
                 self.tab = t;
                 Vec::new()
             }
-            Control::Slot(slot) => vec![Action::UseSlot { tab: self.tab, slot }],
+            Control::Slot(slot) => {
+                self.used = Some(slot);
+                vec![Action::UseSlot { tab: self.tab, slot }]
+            }
             _ => Vec::new(),
         }
     }
