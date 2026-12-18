@@ -22,6 +22,35 @@ fn coordinates(world: &World, map: u32) -> (i32, i32) {
     world.zaaps.get(map).map_or((0, 0), |z| (z.x, z.y))
 }
 
+/// The coordinates of a map when the zaaps know it, None otherwise.
+pub(super) fn known_coordinates(world: &World, map: u32) -> Option<(i32, i32)> {
+    world.zaaps.get(map).map(|z| (z.x, z.y))
+}
+
+/// The most defenders a collector takes: the size of a team in a fight (the game asks the map, which gives up to eight).
+const MAX_DEFENDERS: usize = 8;
+
+/// The text of the defenders list (`gITP` after the tag, spec 53 §5.5): `+<collector>` and, for each defender, `|<id in base
+/// 36>;<name>;<figure>;<level>;<three colors in base 36>;`.
+fn defenders_text(world: &World, number: u32, actor: i64) -> String {
+    let mut text = format!("+{actor}");
+    for who in world.presence.collectors.defenders(number) {
+        let Some(c) = world.characters.get(CharacterId(*who)) else { continue };
+        let color = |i: usize| c.colors[i].0.map_or_else(|| "-1".to_owned(), |v| guilds::to_base36(u64::from(v)));
+        text.push_str(&format!(
+            "|{};{};{};{};{};{};{};",
+            guilds::to_base36(*who as u64),
+            c.name,
+            super::login::figure(c).0,
+            c.level,
+            color(0),
+            color(1),
+            color(2)
+        ));
+    }
+    text
+}
+
 /// The panel of the collectors of a guild (`gITM`).
 pub(super) fn collector_panel(world: &World, guild: u32) -> Option<ServerMessage> {
     let guild = world.presence.guilds.get(guild)?;
@@ -91,6 +120,10 @@ impl Session {
             Err(PlaceRefusal::Wait(minutes)) => return info("1167", Some(minutes.to_string())),
             Ok(()) => {}
         }
+        let subareas = &world.presence.map_subareas;
+        if world.presence.collectors.subarea_taken(guild_id, map, |m| subareas.get(&m).copied()) {
+            return info("1168", Some("1".into()));
+        }
         let Some(placer) = world.characters.get_mut(me) else {
             return Reply::default();
         };
@@ -125,6 +158,32 @@ impl Session {
         crate::persist::save(world);
         crate::persist::save_guilds(world);
         Reply { messages, close: false }
+    }
+
+    /// `gTJ<id>` and `gTV<id>`: a member offers to defend a collector of the guild in a fight, or withdraws (spec 53 §5.5).
+    /// The guild hears the new list of defenders. Putting the defenders in the fight is not ported.
+    pub(super) fn collector_defence(&mut self, join: bool, actor: i64, world: &mut World) -> Reply {
+        let Some(me) = self.selected else { return Reply::default() };
+        let Some(guild) = world.presence.guilds.of(me).map(|g| g.id) else { return Reply::default() };
+        let Some(number) = world.presence.collectors.by_actor(actor).filter(|c| c.guild == guild).map(|c| c.number)
+        else {
+            return Reply::default();
+        };
+        if join {
+            let busy =
+                self.fight.is_some() || self.talk.is_some() || self.shop.is_some() || self.bank || self.craft.is_some();
+            if busy || !world.presence.collectors.join_defence(number, me.0, MAX_DEFENDERS) {
+                return Reply::default();
+            }
+        } else if !world.presence.collectors.leave_defence(number, me.0) {
+            return Reply::default();
+        }
+        let list = defenders_text(world, number, actor);
+        let message = ServerMessage::GuildCollectorDefenders(list);
+        for member in online_members(world, guild, Some(me)) {
+            world.presence.send_to_player(member, message.clone());
+        }
+        Reply { messages: vec![message], close: false }
     }
 
     /// `gF<id>`: takes a collector of the guild off its map (spec 53 §3.3).
@@ -851,7 +910,7 @@ mod tests {
         assert!(s1.fight.is_some() && realm.presence.collectors.is_fighting(0));
         let fight = realm.fights.get(s1.fight.unwrap()).unwrap();
         let foe = fight.fighters.iter().find(|f| f.team == 1).unwrap();
-        assert_eq!((foe.max_life, foe.max_ap, foe.max_mp, foe.template, foe.ia), (300, 0, 0, None, 0));
+        assert_eq!((foe.max_life, foe.max_ap, foe.max_mp, foe.template, foe.ia), (300, 0, 0, None, 7), "model 7");
         let ServerMessage::MapActors(lines) = fight.gm_packet() else { panic!() };
         let text: Vec<String> = lines.iter().map(|l| format!("{l:?}")).collect();
         assert!(text.iter().any(|l| l.contains("-6;6000^100;3;1;2;4;1;1;1;1;1;1;1;300;0;0;1")), "{text:?}");

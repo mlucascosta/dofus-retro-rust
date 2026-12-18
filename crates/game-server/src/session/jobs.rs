@@ -206,6 +206,17 @@ impl Session {
         let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
             return Reply::default();
         };
+        // a full bag refuses the gathering and says so (spec 45 §13.5)
+        if let Some(c) = world.characters.get(id) {
+            if let ServerMessage::Pods { used, max } = pods_of(c, world.items, &*world.inventories) {
+                if used >= max {
+                    return Reply {
+                        messages: vec![ServerMessage::ServerNotice(super::merchant::texts::BAG_FULL.into())],
+                        close: false,
+                    };
+                }
+            }
+        }
         let who = Gatherer { character: id.0, owner: &owner, map };
         let env = Env { table: world.gather, maps: world.maps, items: world.items, inventories: &*world.inventories };
         let hour = gather::server_hour(world.clock_ms);
@@ -219,6 +230,20 @@ impl Session {
             }
         }
         Reply { messages, close: false }
+    }
+}
+
+impl Session {
+    /// `JO<place>|<options>|<slots>`: the player sets the options and the public places of a job; the answer is the `JO`
+    /// of what was kept. A place with no job answers nothing (spec 45 §15).
+    pub(super) fn job_options(&mut self, position: u32, options: u32, slots: u32, world: &mut World) -> Reply {
+        let Some(id) = self.selected else {
+            return Reply::default();
+        };
+        match world.gathering.jobs.set_options(id.0, position, options, slots) {
+            Some(message) => Reply { messages: vec![message], close: false },
+            None => Reply::default(),
+        }
     }
 }
 
@@ -308,6 +333,8 @@ mod tests {
             realm.clock_ms = now;
             let messages = realm.handle(&mut s, &format!("GA500{};124", 200 + i)).messages;
             assert_eq!(action_duration(&messages), 6_500, "hour {hour}: the chance is 100 and the time is halved");
+            // the fishing ends before the next one starts: a character gathers one at a time
+            tick(&mut realm, now + 6_500);
         }
     }
 

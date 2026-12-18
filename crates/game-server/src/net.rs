@@ -112,6 +112,8 @@ pub struct Shared {
     pub quest_books: crate::quests::QuestBooks,
     /// The objects of the maps, their queue, and the jobs of the characters (spec 45 §12). Locked after the others.
     pub gathering: Mutex<crate::gather::Gathering>,
+    /// When the mounts last rested and the pens last worked (spec 52 §7.5).
+    pub breeding: Mutex<crate::breeding::Schedule>,
 }
 
 impl Shared {
@@ -146,6 +148,7 @@ impl Shared {
             banks: Default::default(),
             quest_books: Default::default(),
             gathering: Mutex::new(crate::gather::Gathering::default()),
+            breeding: Mutex::new(crate::breeding::Schedule::default()),
         }
     }
 }
@@ -168,6 +171,26 @@ fn gather_tick(shared: &Shared) {
     };
     crate::gather::tick(shared.clock.millis(), &shared.gather, &mut gathering, &mut inventories, &presence, &sheet);
     gathering.doors.tick(&presence, &shared.maps, shared.clock.millis());
+}
+
+/// The hour of rest of the mounts and the work of the pens of the paddocks (spec 52 §7.5); the maps are told of the
+/// breeding objects that wore. Locks in the order of `connection`: presence, then the bags.
+fn breeding_tick(shared: &Shared) {
+    let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut inventories = shared.inventories.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut schedule = shared.breeding.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = i64::try_from(shared.clock.millis()).unwrap_or(i64::MAX);
+    let mut rng = crate::item_roll::ItemRng::seeded(now as u64);
+    let changed = crate::breeding::tick(inventories.mounts_mut(), &mut schedule, now, &mut |lo, hi| rng.range(lo, hi));
+    for (map, cell, object) in changed {
+        let rest = vec![object.model.to_string(), "1".into(), object.durability.to_string(), object.max.to_string()];
+        let notice = retro_protocol::ServerMessage::GroundObject(retro_protocol::map::GroundObject {
+            placed: true,
+            cell: retro_protocol::ids::CellId(cell as u16),
+            rest,
+        });
+        presence.send_to_map(map, None, notice);
+    }
 }
 
 /// Closes the server when the console asked for it (`EXIT`, or a `SHUTDOWN` whose countdown ran out): the state of the
@@ -202,6 +225,7 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
         respawn_tick(&clock);
         gather_tick(&clock);
         fight_tick(&clock);
+        breeding_tick(&clock);
         restart_tick(&clock);
     });
     for stream in listener.incoming().flatten() {

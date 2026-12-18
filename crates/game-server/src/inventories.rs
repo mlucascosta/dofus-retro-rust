@@ -197,7 +197,8 @@ impl Inventories {
                 return m.effects.clone();
             }
             let seed = salt ^ u64::from(self.next_id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            crate::item_roll::roll_effects(m.kind, &m.effects, perfect, &mut crate::item_roll::ItemRng::seeded(seed))
+            let mut rng = crate::item_roll::ItemRng::seeded(seed);
+            crate::item_roll::new_effects(model, m.kind, &m.effects, perfect, salt, &mut rng)
         });
         self.add(owner, model, quantity, &effects)
     }

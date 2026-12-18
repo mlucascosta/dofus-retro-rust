@@ -1839,3 +1839,18 @@ pub fn wedding_priest_done() -> &'static str {
 pub fn wedding_already_married(name: &str) -> String {
     format!("{name} já é casado(a)!")
 }
+
+/// The guild bought too soon after it was founded to buy a mount paddock.
+pub fn park_buy_wait() -> &'static str {
+    "A guilda precisa esperar um pouco antes de comprar um cercado."
+}
+
+/// The paddock still has mounts, so it cannot be put up for sale.
+pub fn park_not_empty() -> &'static str {
+    "O cercado precisa estar vazio para ser vendido."
+}
+
+/// The old owner of a paddock is told it was bought.
+pub fn park_sold(price: u64) -> String {
+    format!("O seu cercado foi vendido por {price} kamas.")
+}

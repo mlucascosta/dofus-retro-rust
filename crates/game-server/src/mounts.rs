@@ -86,6 +86,12 @@ pub struct Mount {
     pub equipped: bool,
     /// The map of the paddock whose stable holds the mount (spec 52 §5); None when carried or in a certificate.
     pub stable: Option<u32>,
+    /// The mount is out in the pen of the paddock of `stable`, breeding (spec 52 §7), not in its stable.
+    pub raising: bool,
+    /// The milliseconds of the date the gestation began (the mount is a pregnant female), None without one.
+    pub fecundated: Option<i64>,
+    /// The mate of the gestation.
+    pub couple: Option<u32>,
 }
 
 /// What riding (or getting off) did.
@@ -123,6 +129,9 @@ impl Mount {
             capacities: Vec::new(),
             equipped: false,
             stable: None,
+            raising: false,
+            fecundated: None,
+            couple: None,
         }
     }
 
@@ -213,6 +222,12 @@ impl Mount {
         )
     }
 
+    /// The packet of the mount with its own gestation date.
+    pub fn packet(&mut self, now: i64) -> String {
+        let date = self.fecundated.unwrap_or(-1);
+        self.parse(now, date)
+    }
+
     /// Rides or gets off (spec 52 §2.5, steps 2 to 6). `riding` is the state now.
     pub fn toggle(&mut self, riding: bool) -> Ride {
         if !riding && self.mountable() == 0 {
@@ -254,6 +269,9 @@ impl Mount {
             capacities: r.capacities.clone(),
             equipped: r.equipped,
             stable: r.stable,
+            raising: r.raising,
+            fecundated: (r.fecundated >= 0).then_some(r.fecundated),
+            couple: u32::try_from(r.couple).ok(),
         }
     }
 
@@ -279,6 +297,9 @@ impl Mount {
             capacities: self.capacities.clone(),
             equipped: self.equipped,
             stable: self.stable,
+            raising: self.raising,
+            fecundated: self.fecundated.unwrap_or(-1),
+            couple: self.couple.map_or(-1, i64::from),
         }
     }
 }
@@ -308,11 +329,13 @@ pub fn fight_share(xp: u64, share: u32, character_level: u32, mount_level: u32) 
 pub struct Mounts {
     all: BTreeMap<u32, Mount>,
     riding: BTreeSet<String>,
+    /// What the players changed in each paddock, by map (spec 52 §7); not stored yet.
+    parks: BTreeMap<u32, crate::breeding::ParkState>,
 }
 
 impl Mounts {
     pub fn from_rows(rows: &[store::MountRow]) -> Self {
-        Mounts { all: rows.iter().map(|r| (r.id, Mount::from_row(r))).collect(), riding: BTreeSet::new() }
+        Mounts { all: rows.iter().map(|r| (r.id, Mount::from_row(r))).collect(), ..Mounts::default() }
     }
 
     pub fn rows(&self) -> Vec<store::MountRow> {
@@ -338,12 +361,70 @@ impl Mounts {
 
     /// The mounts of `owner` in the stable of the paddock of `map`, by number.
     pub fn stabled(&self, owner: &str, map: u32) -> Vec<&Mount> {
-        self.all.values().filter(|m| m.owner == owner && m.stable == Some(map)).collect()
+        self.all.values().filter(|m| m.owner == owner && m.stable == Some(map) && !m.raising).collect()
     }
 
-    /// Whether a mount is a certificate's: neither carried, nor in a stable.
+    /// The mounts of `owner` out in the pen of the paddock of `map`, by number.
+    pub fn raised(&self, owner: &str, map: u32) -> Vec<&Mount> {
+        self.all.values().filter(|m| m.owner == owner && m.stable == Some(map) && m.raising).collect()
+    }
+
+    /// The numbers of every mount out in the pen of the paddock of `map`.
+    pub fn raising_ids(&self, map: u32) -> Vec<u32> {
+        self.all.values().filter(|m| m.stable == Some(map) && m.raising).map(|m| m.id).collect()
+    }
+
+    /// How many mounts of anybody are in the paddock of `map`, in its stable or out in its pen.
+    pub fn in_park(&self, map: u32) -> usize {
+        self.all.values().filter(|m| m.stable == Some(map)).count()
+    }
+
+    /// What the players changed in the paddock of `map` (nothing before the first change).
+    pub fn park(&self, map: u32) -> Option<&crate::breeding::ParkState> {
+        self.parks.get(&map)
+    }
+
+    /// How many paddocks the guild owns.
+    pub fn parks_of_guild(&self, guild: u32) -> usize {
+        self.parks.values().filter(|p| p.guild == Some(guild)).count()
+    }
+
+    /// The maps whose paddock has a pen with mounts out in it.
+    pub fn raising_maps(&self) -> Vec<u32> {
+        let maps: BTreeSet<u32> = self.all.values().filter(|m| m.raising).filter_map(|m| m.stable).collect();
+        maps.into_iter().collect()
+    }
+
+    pub fn park_mut(&mut self, map: u32) -> &mut crate::breeding::ParkState {
+        self.parks.entry(map).or_default()
+    }
+
+    /// The mounts the paddocks hold, to give each one the hour of rest.
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Mount> {
+        self.all.values_mut()
+    }
+
+    /// Whether a mount is a certificate's: neither carried, nor in a stable (and not a wild father that left a pen).
     pub fn in_certificate(&self, id: u32) -> bool {
-        self.all.get(&id).is_some_and(|m| !m.equipped && m.stable.is_none())
+        self.all.get(&id).is_some_and(|m| !m.equipped && m.stable.is_none() && !m.owner.is_empty())
+    }
+
+    /// The numbers of every mount of the paddock of `map`, in its stable or out in its pen.
+    pub fn in_park_ids(&self, map: u32) -> Vec<u32> {
+        self.all.values().filter(|m| m.stable == Some(map)).map(|m| m.id).collect()
+    }
+
+    /// Two different mounts at once.
+    pub fn get_two_mut(&mut self, a: u32, b: u32) -> Option<[&mut Mount; 2]> {
+        let (mut first, mut second) = (None, None);
+        for (id, m) in &mut self.all {
+            if *id == a {
+                first = Some(m);
+            } else if *id == b {
+                second = Some(m);
+            }
+        }
+        Some([first?, second?])
     }
 
     pub fn next_id(&self) -> u32 {

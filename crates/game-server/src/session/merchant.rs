@@ -13,6 +13,8 @@ pub mod texts {
     pub const NO_ARTISAN: &str = "Nenhum artesão com oficina pública encontrado para este ofício.";
     pub const OBVI_TYPE: &str = "Este equipamento não aceita um obvijevan.";
     pub const OBVI_EMPTY: &str = "Não há obvijevan neste objeto.";
+    pub const PET_ONE_ONLY: &str = "Você só pode comprar um mascote por vez.";
+    pub const BAG_FULL: &str = "Você carrega peso demais para colher ou pescar.";
 }
 
 /// The stand window the character has open.

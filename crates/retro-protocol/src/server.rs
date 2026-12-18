@@ -588,6 +588,8 @@ pub enum ServerMessage {
     BankCostRefused(u64),
     /// `M112`: the character is dead (its energy is gone, spec 41 §23).
     Dead,
+    /// `IH<list>`: the phoenix statues a ghost can go to, as `x;y` separated by `|`; empty when the ghost is back.
+    PhoenixList(String),
     /// `cMK...`: chat message.
     Chat(ChatMessage),
     /// `cMEf<name>`: the private message to this name was not delivered (no character of that name is in the game).
@@ -668,6 +670,14 @@ pub enum ServerMessage {
     MountRiding(bool),
     /// `Rd<mount>`: the description of a mount.
     MountDescription(String),
+    /// `Rv`: the panel of the sale of the paddock closes.
+    MountPanelClosed,
+    /// `Ef<kind><text>`: a mount goes out to the pen of the paddock (`+`, with its packet) or comes back (`-`, the text is
+    /// its number).
+    PenEntry {
+        kind: char,
+        text: String,
+    },
     /// `Rp<owner>;<price>;<size>;<most objects>;<guild>;<emblem>`: the mount paddock of the map.
     PaddockNotice(String),
     /// `ZS<side>`: the alignment side of the character (0 neutral, 1 and 2 the two cities).
@@ -932,6 +942,10 @@ impl ServerMessage {
             Some(M::QuestStatus(QuestStatus::read(r)?))
         } else if let Some(r) = t.strip_prefix("ECK16|") {
             Some(M::StableOpened(r.to_owned()))
+        } else if t == "Rv" {
+            Some(M::MountPanelClosed)
+        } else if let Some(r) = t.strip_prefix("Ef").filter(|r| r.starts_with(['+', '-'])) {
+            Some(M::PenEntry { kind: r.chars().next()?, text: r[1..].to_owned() })
         } else if let Some(r) = t.strip_prefix("Ee").filter(|r| r.starts_with(['+', '~', '-'])) {
             Some(M::StableEntry { kind: r.chars().next()?, text: r[1..].to_owned() })
         } else if let Some(r) = t.strip_prefix("ECK") {
@@ -1038,6 +1052,8 @@ impl ServerMessage {
             Some(M::ItemDestroyRefused)
         } else if t == "M112" {
             Some(M::Dead)
+        } else if let Some(r) = t.strip_prefix("IH") {
+            Some(M::PhoenixList(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("M110|") {
             Some(M::BankCostRefused(r.parse().ok()?))
         } else if let Some(r) = t.strip_prefix("OR") {
@@ -1773,6 +1789,8 @@ impl ServerMessage {
             M::ExchangeStarted { kind, target: None } => format!("ECK{kind}"),
             M::StableOpened(t) => format!("ECK16|{t}"),
             M::StableEntry { kind, text } => format!("Ee{kind}{text}"),
+            M::PenEntry { kind, text } => format!("Ef{kind}{text}"),
+            M::MountPanelClosed => "Rv".to_owned(),
             M::CraftStarted { kind, slots, skill } => format!("ECK{kind}|{slots};{skill}"),
             M::CraftResult(r) => format!("Ec{}", r.write()),
             M::MarketOpened { kind, info } => format!("ECK{kind}|{info}"),
@@ -1837,6 +1855,7 @@ impl ServerMessage {
             M::ActorAccessories { actor, accessories } => format!("Oa{actor}|{accessories}"),
             M::ItemDestroyRefused => "OdE".to_owned(),
             M::Dead => "M112".to_owned(),
+            M::PhoenixList(list) => format!("IH{list}"),
             M::BankCostRefused(cost) => format!("M110|{cost}"),
             M::Info { code, params } => match params {
                 Some(p) => format!("Im{code};{p}"),

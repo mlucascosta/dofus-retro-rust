@@ -6,13 +6,9 @@ use super::*;
 use crate::mounts::{self, Ride};
 use retro_protocol::inventory::slot;
 
-fn clock() -> i64 {
-    super::pet::unix_ms()
-}
-
 pub(super) fn text(world: &mut World, owner: &str) -> Option<String> {
-    let now = clock();
-    world.inventories.mounts_mut().equipped_of_mut(owner).map(|m| m.parse(now, -1))
+    let now = super::pet::now(world);
+    world.inventories.mounts_mut().equipped_of_mut(owner).map(|m| m.packet(now))
 }
 
 /// The messages after the state of the character changed: the sheet again.
@@ -125,9 +121,9 @@ impl Session {
         if id == 0 || self.selected.is_none() {
             return Reply::default();
         }
-        let now = clock();
+        let now = super::pet::now(world);
         let Some(mount) = world.inventories.mounts_mut().get_mut(id) else { return Reply::default() };
-        Reply { messages: vec![ServerMessage::MountDescription(mount.parse(now, -1))], close: false }
+        Reply { messages: vec![ServerMessage::MountDescription(mount.packet(now))], close: false }
     }
 
     /// `Rf`: sets the equipped mount free.

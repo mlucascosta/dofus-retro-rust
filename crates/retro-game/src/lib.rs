@@ -31,6 +31,7 @@ pub mod inventory_panel;
 pub mod logical;
 pub mod market;
 pub mod menus;
+pub mod mount_panels;
 pub mod particles;
 pub mod pathfinding;
 pub mod quest_journal;

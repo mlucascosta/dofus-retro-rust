@@ -1444,6 +1444,7 @@ impl Fight {
             ia22::IA_22 => self.ia22_turn(grid, table, id, n, out),
             glyphs::DISCIPLE_IA => self.disciple_turn(grid, table, id, n, out),
             glyphs::IA_20 => self.ia20_turn(grid, table, id, n, out),
+            crate::fight::collector::COLLECTOR_IA => self.ia7_turn(grid, table, id, n, out),
             ia110_121::FIRST_IA_110..=ia110_121::LAST_IA_121 => self.ia110_121_turn(grid, table, id, n, out),
             _ => {}
         }
@@ -1865,6 +1866,9 @@ mod ia17_tests;
 mod ia22;
 #[cfg(test)]
 mod ia22_tests;
+mod ia7;
+#[cfg(test)]
+mod ia7_tests;
 mod kraken;
 #[cfg(test)]
 mod kraken_tests;

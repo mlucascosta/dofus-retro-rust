@@ -10,6 +10,33 @@ pub(super) fn route(mine: Vec<ServerMessage>, other: ConnId, theirs: Vec<ServerM
     Reply { messages: mine, close: false }
 }
 
+/// The energy a stay in a tavern gives (spec 41 §15, item 7), counted when the character enters a map: a character with
+/// energy left but not full starts the stay when it enters a tavern map, and ends it on the next map it enters, with the
+/// energy of the seconds it stayed and `Im092;<energy>` (the sheet follows). Nothing for a ghost or a dead character.
+pub(super) fn tavern_visit(world: &mut World, id: CharacterId, map: u32) -> Vec<ServerMessage> {
+    let Some(energy) = world.characters.get(id).map(|c| c.energy) else { return Vec::new() };
+    if energy <= 0 || energy >= crate::energy::MAX_ENERGY {
+        return Vec::new();
+    }
+    match world.characters.tavern_since(id) {
+        None if crate::energy::is_tavern(map) => {
+            world.characters.set_tavern(id, Some(world.clock_ms));
+            Vec::new()
+        }
+        None => Vec::new(),
+        Some(since) => {
+            let gain = crate::energy::tavern_gain(energy, since, world.clock_ms);
+            world.characters.set_energy(id, energy + gain);
+            world.characters.set_tavern(id, None);
+            let Some(c) = world.characters.get(id) else { return Vec::new() };
+            vec![
+                ServerMessage::Info { code: "092".to_owned(), params: Some(gain.to_string()) },
+                ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
+            ]
+        }
+    }
+}
+
 impl Session {
     /// `GI`: the character stands on its cell (as an actor), with the characters already on the map; the others on the
     /// map get its entry. Then the map content is complete.
@@ -41,6 +68,7 @@ impl Session {
         if let Some(reply) = self.rejoin(id, &name, stats, world) {
             return reply;
         }
+        let tavern = tavern_visit(world, id, map);
         let Some(c) = world.characters.get(id) else {
             return Reply::default();
         };
@@ -69,7 +97,8 @@ impl Session {
             ServerMessage::MapActors(changes),
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
         ];
-        messages.extend(world.paddocks.notice(map).map(ServerMessage::PaddockNotice));
+        messages.extend(tavern);
+        messages.extend(Self::paddock_notice(world, map));
         messages.extend(self.house_notices(map, world));
         messages.push(ServerMessage::MapComplete);
         let objects = gather::map_states(world.gathering, world.maps, map);

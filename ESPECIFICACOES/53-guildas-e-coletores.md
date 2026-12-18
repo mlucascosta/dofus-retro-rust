@@ -188,7 +188,7 @@ dele entre os atores.
 ### 3.6 Pendências desta seção
 
 - Recolher: feito na §4.
-- Atacar o coletor: feito na §5; defender (`gITJ`/`gITV`, defensores no time 1) fica pendente (§5.5).
+- Atacar o coletor: feito na §5; defender: a lista de defensores (`gTJ`/`gTV`, `gITP`) está feita na §5.5, falta pô-los no time 1 ao começar a luta.
 - Mapas em que o jogo não aceita coletor: os de arena entraram (§6.2); os sem pontos de início de luta, os marcados e o
   limite por subárea não estão nos dados daqui.
 - A assinatura do jogador (o jogo recusa sem ela) não existe aqui.
@@ -319,4 +319,21 @@ com zeros e o coletor não muda.
 
 - O importador escrever `C` para a ação de criar guilda dos diálogos.
 - O texto mostrado a quem abre o painel sem o item.
-- Os mapas sem pontos de início, os marcados sem coletor e o limite por subárea.
+- Os mapas sem pontos de início e os marcados sem coletor. O limite por subárea tem a regra e o carregador (§6.5); falta o dado de subárea no pacote.
+
+### 6.5 Limite por subárea, defensores, IA e cercado da guilda (18/12)
+
+- **Subárea.** Depois da espera, o jogo recusa o coletor com `Im1168;1` quando a guilda já tem outro na mesma subárea do
+  mapa. O servidor tem a regra (`Collectors::subarea_taken`) e o carregador do mapa para a subárea (`load_map_subareas`, lê o
+  `lang` do pacote); sem esse dado (hoje o caso) a regra nunca recusa.
+- **Defensores (`gTJ<id>`, `gTV<id>`).** Quem tem guilda e está livre (fora de luta, conversa, loja, banco, oficina) entra na
+  lista de defensores de um coletor da guilda que está em luta, até oito (o tamanho do time); sai com `gTV`. Entrar duas vezes
+  não vale. A lista some quando a luta acaba. A guilda recebe `gITP+<coletor>|<id36>;<nome>;<figura>;<nível>;<cores em base
+  36>;` a cada mudança. Pendente: pôr os defensores no time 1 ao começar a luta.
+- **IA do coletor (modelo 7).** Sete passos por turno, numa fase que sobe um a cada passo com inimigo: fase 0 usa um dos feitiços
+  de reforço (461, 451 a 454) em si e fica na fase enquanto restar outro; fase 1 usa 460 num inimigo a até doze casas com mais
+  de um efeito; fase 2 usa o primeiro ataque (458, 456, 457, 462) que alcança o inimigo mais perto (458, a pedra, só onde
+  atinge dois ou mais); fase 3 usa 459 em si; fase 4 foge dos inimigos. Sem inimigo, foge e a fase não sobe. Aqui não há andar
+  até o alcance e o inimigo do debuff é o primeiro da ordem de luta.
+- **`gf<mapa>`.** Teleporte ao cercado da guilda: sem guilda ou cercado de outra guilda, `Im1135`; sem o item de modelo 9035,
+  `Im1159`; com ele, gasta um (`Im022;1~9035`) e vai à casa do cercado. Em luta ou ocupado, nada.

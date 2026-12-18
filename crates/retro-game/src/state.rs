@@ -108,6 +108,8 @@ pub struct GameState {
     pub wings_cost: Option<u32>,
     /// What the server said about the conquest (`Cb`, `CB`, `CW`, `CIJ`).
     pub conquest: ConquestState,
+    /// The stable, the pen and the sale panel of the mounts (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`).
+    pub mounts: crate::mount_panels::MountState,
     /// The market window open now (`ECK10`, `ECK11`), None outside one.
     pub market: Option<crate::market::MarketState>,
     /// The stand window open now: the own one (`ECK6`) or the one of a merchant (`ECK4`), None outside one.
@@ -221,6 +223,7 @@ impl GameState {
             side: 0,
             wings_cost: None,
             conquest: ConquestState::default(),
+            mounts: Default::default(),
             market: None,
             stand: None,
             merchant_tax: None,
@@ -737,6 +740,13 @@ impl GameState {
             S::ConquestBonus { world, rank } => self.conquest.bonus = Some((*world, *rank)),
             S::ConquestWorld(text) => self.conquest.record_world(text),
             S::PrismState(text) => self.conquest.prism = Some(text.clone()),
+            S::StableOpened(_)
+            | S::StableEntry { .. }
+            | S::PenEntry { .. }
+            | S::MountDescription(_)
+            | S::MountPanelClosed => {
+                self.mounts.apply(m);
+            }
             S::FightList(list) => self.fights.list = list.clone(),
             S::FightDetails(details) => self.fights.details = Some(details.clone()),
             S::FightOption { on, option, owner } => self.fights.set(*owner, *option, *on),

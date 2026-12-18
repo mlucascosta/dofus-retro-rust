@@ -9,6 +9,8 @@
 pub mod alignment;
 pub mod bank;
 pub mod boost;
+pub mod breeding;
+pub mod breeds;
 pub mod catalogs;
 pub mod cell_actions;
 pub mod characters;

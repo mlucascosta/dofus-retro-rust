@@ -492,6 +492,33 @@ pub fn resurrect(state: &mut PetState, now: i64) {
     state.last_meal = now;
 }
 
+/// The item an NPC takes with a ghost pet to bring it back (spec 52 §1.8).
+pub const RESURRECTION_ITEM: u32 = 8012;
+
+/// The resurrection of a ghost pet in the bag of `owner` (spec 52 §1.8): one resurrection item is spent, the object goes
+/// back to the living model with one life point, no corpulence and a fresh meal, and its effects show it. Returns the
+/// object as it is now, or None when `ghost` is not a ghost pet of the bag or no resurrection item is there.
+pub fn resurrect_ghost(
+    inventories: &mut crate::inventories::Inventories,
+    owner: &str,
+    ghost: u32,
+    now: i64,
+) -> Option<retro_protocol::inventory::CarriedItem> {
+    let state = inventories.pet(ghost).cloned()?;
+    let item = inventories.of(owner).into_iter().find(|i| i.id == ghost)?;
+    if item.model == state.model || state.life > 0 {
+        return None;
+    }
+    let payment = inventories.of(owner).into_iter().find(|i| i.model == RESURRECTION_ITEM)?;
+    inventories.take(owner, payment.id, 1);
+    let mut state = state;
+    resurrect(&mut state, now);
+    let effects = show(&item.effects, &state);
+    inventories.set_pet(ghost, state.clone());
+    inventories.set_model(owner, ghost, state.model);
+    inventories.set_effects(owner, ghost, &effects)
+}
+
 /// The soul entry for `monster` with `count` souls.
 fn soul_entry(monster: u32, count: i64) -> String {
     format!("{:x}#{monster:x}#0#{count:x}", effect::SOUL)

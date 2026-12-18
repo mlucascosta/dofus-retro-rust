@@ -165,3 +165,45 @@ fn the_mounts_keep_the_equipped_one_by_owner_and_who_rides() {
     let rows = all.rows();
     assert_eq!(Mounts::from_rows(&rows).rows(), rows);
 }
+
+#[test]
+fn the_breeding_fields_are_kept_in_the_row() {
+    let mut m = Mount::new(5, "Bow", 10, 1, false);
+    m.stable = Some(7);
+    m.raising = true;
+    m.fecundated = Some(1_700_000_000_000);
+    m.couple = Some(6);
+    let row = m.to_row();
+    assert_eq!((row.raising, row.fecundated, row.couple), (true, 1_700_000_000_000, 6));
+    assert_eq!(Mount::from_row(&row), m);
+    let plain = Mount::new(6, "Bow", 10, 0, false).to_row();
+    assert_eq!((plain.raising, plain.fecundated, plain.couple), (false, -1, -1));
+    assert_eq!((Mount::from_row(&plain).fecundated, Mount::from_row(&plain).couple), (None, None));
+}
+
+#[test]
+fn the_stable_the_pen_and_the_certificate_are_three_different_places() {
+    let mut all = Mounts::default();
+    let mut stabled = Mount::new(1, "Bow", 10, 0, false);
+    stabled.stable = Some(7);
+    let mut penned = Mount::new(2, "Bow", 10, 0, false);
+    penned.stable = Some(7);
+    penned.raising = true;
+    let certificate = Mount::new(3, "Bow", 10, 0, false);
+    for m in [stabled, penned, certificate] {
+        all.insert(m);
+    }
+    assert_eq!(all.stabled("Bow", 7).iter().map(|m| m.id).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(all.raised("Bow", 7).iter().map(|m| m.id).collect::<Vec<_>>(), vec![2]);
+    assert_eq!((all.raising_ids(7), all.in_park(7), all.raising_maps()), (vec![2], 2, vec![7]));
+    assert_eq!((all.in_certificate(1), all.in_certificate(2), all.in_certificate(3)), (false, false, true));
+}
+
+#[test]
+fn a_guild_counts_the_paddocks_it_owns() {
+    let mut all = Mounts::default();
+    all.park_mut(7).guild = Some(2);
+    all.park_mut(8).guild = Some(2);
+    all.park_mut(9).guild = Some(3);
+    assert_eq!((all.parks_of_guild(2), all.parks_of_guild(3), all.parks_of_guild(4)), (2, 1, 0));
+}

@@ -90,8 +90,22 @@ impl Paddocks {
     /// The notice of the paddock of `map` (spec 52 §3.3), None when the map has none: owner (0: none kept), price,
     /// size, most objects, and the empty guild fields.
     pub fn notice(&self, map: u32) -> Option<String> {
+        self.notice_for(map, None, None)
+    }
+
+    /// The notice of the paddock of `map` with what the players changed (spec 52 §7.1): the owner, the asking price, and the
+    /// name and emblem of the guild that owns it.
+    pub fn notice_for(
+        &self,
+        map: u32,
+        state: Option<&crate::breeding::ParkState>,
+        guild: Option<&crate::guilds::Guild>,
+    ) -> Option<String> {
         let p = self.get(map)?;
-        Some(format!("0;{};{};{};;", p.base_price, p.size, p.most_objects))
+        let owner = state.and_then(|s| s.owner).map_or(0, |id| id.0);
+        let price = state.map_or(p.base_price, |s| s.price_or(p.base_price));
+        let guild = guild.map_or_else(|| ";".to_owned(), |g| format!("{};{}", g.name, g.emblem));
+        Some(format!("{owner};{price};{};{};{guild}", p.size, p.most_objects))
     }
 }
 

@@ -789,3 +789,25 @@ espaços entra; dois pacotes passam juntos da bolsa mas cada um é cortado à bo
 tirar parte avisa `+` com a sobra, tirar tudo avisa `-`; sem receita os ingredientes saem da bolsa e a resposta é `EI`;
 faltando o segundo de três ingredientes, o primeiro sai e o terceiro fica; `EK` não responde antes de 500 ms e responde
 no primeiro ciclo depois; pôr ingrediente durante a espera é ignorado; `EV` na espera cancela.
+
+## 19. Uma colheita por vez, bolsa cheia, fuso e opções de ofício `JO` (T270)
+
+- **Uma colheita por vez (fecha §13.4).** A referência deixa a segunda começar; o jogo oficial não deixa o personagem agir
+  em dois lugares. Seguimos o segundo: com uma colheita ou pesca em curso, `GA500` de novo não responde nada (como
+  qualquer recusa) até o fim da primeira. O estado é `Gathering::busy` (por personagem); sai no fim da ação, mesmo quando a
+  tabela perdeu a perícia.
+- **Bolsa cheia (fecha §13.5, no sentido da fonte da comunidade).** Com o peso carregado no máximo ou acima (`Ow`),
+  `GA500` não começa e o personagem lê o aviso de peso (`texts::BAG_FULL`, em `session/merchant.rs`). A recompensa de uma
+  colheita já em curso entra sempre (a referência não checa).
+- **Fuso da hora da pesca (§11, pendência 1).** `server_hour_in(relógio, deslocamento)` dá a hora do dia no fuso; a
+  constante `SERVER_UTC_OFFSET_HOURS` (0, UTC) é o fuso do servidor até o autor dizer outro. O jogo lê o relógio da máquina.
+- **`JO<vaga>|<opções>|<vagas>` do cliente.** O jogo grava as opções do ofício na vaga (bits 1, 2 e 4) e as vagas públicas, e
+  responde com o `JO` do que ficou (`JobBook::set_options`). Vaga sem ofício: sem resposta. Só os três bits contam. As
+  opções vivem na memória (não gravam no arquivo de personagens, ver spec 49) e voltam em cada `JO` do login e da subida de
+  nível.
+- **Não portado, sem dado:** peixe raro (0,5% da comunidade; o dado declara a constante e não a usa), distância da vara
+  (o caminho antigo do jogo, sem tabela de distâncias por vara) e tempos de reaparecimento de lenhador e mineiro
+  (§6, a confirmar no jogo oficial).
+- **Testes:** `JobBook::set_options` (mantém opções e vagas, vaga e personagem inexistentes), `JO` pela sessão (bits,
+  resposta, vaga sem ofício), segunda colheita recusada e liberada no fim, bolsa cheia, fuso nos dois sentidos.
+

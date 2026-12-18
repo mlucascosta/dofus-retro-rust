@@ -1159,3 +1159,103 @@ fn class_pieces_worn_on_the_armour_positions_give_the_spell_changes_and_a_spell_
     );
     assert_eq!(hero_of(&c, &worn_bonus(&c, &realm.inventories, &realm.items)).class_mods, mods);
 }
+
+#[test]
+fn the_ghost_is_told_where_the_statues_are_and_the_one_brought_back_is_told_there_are_none() {
+    let (mut realm, id, _, mut s1) = lost_group_fight_from(30, None);
+    let asked = realm.handle(&mut s1, "F").messages;
+    assert!(asked.contains(&ServerMessage::PhoenixList(energy::PHOENIX_LIST.to_owned())), "{asked:?}");
+    realm.characters.get_mut(id).unwrap().energy = 0;
+    let (mut statue, _, _) = walking();
+    statue.maps = MapIndex::with(&[(8534, "synthetic", "")]);
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    statue.presence.open(1, tx1);
+    let sid = statue.characters.named("Bow").unwrap().id;
+    statue.characters.set_energy(sid, 0);
+    statue.places.lock().unwrap().insert(sid, (8534, 252));
+    let mut s2 = log_in(&mut statue, 1);
+    statue.handle(&mut s2, "GI");
+    let back = statue.handle(&mut s2, "GA500252;0").messages;
+    assert!(back.contains(&ServerMessage::PhoenixList(String::new())), "{back:?}");
+}
+
+/// A realm with Bow at 5000 energy in a tavern map (465), with a second map (10300) to leave to.
+fn tavern_realm() -> (Realm, Session, CharacterId) {
+    let (mut realm, _, _) = walking();
+    realm.maps = MapIndex::with(&[(465, "synthetic", ""), (10300, "synthetic", "")]);
+    let (tx1, _rx1) = std::sync::mpsc::channel();
+    realm.presence.open(1, tx1);
+    let id = realm.characters.named("Bow").unwrap().id;
+    realm.characters.set_energy(id, 5000);
+    realm.places.lock().unwrap().insert(id, (465, 300));
+    let mut s = log_in(&mut realm, 1);
+    realm.handle(&mut s, "GI");
+    (realm, s, id)
+}
+
+#[test]
+fn a_stay_in_a_tavern_gives_one_energy_a_second_when_the_character_leaves_for_another_map() {
+    let (mut realm, mut s, id) = tavern_realm();
+    assert!(realm.characters.tavern_since(id).is_some(), "the stay starts on the tavern map");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 5000);
+    realm.clock_ms += 90_000;
+    s.place = Some((10300, 300));
+    let left = realm.handle(&mut s, "GI").messages;
+    assert!(left.contains(&ServerMessage::Info { code: "092".into(), params: Some("90".into()) }), "{left:?}");
+    assert_eq!(realm.characters.get(id).unwrap().energy, 5090);
+    assert_eq!(realm.characters.tavern_since(id), None, "the stay is over");
+}
+
+#[test]
+fn a_ghost_and_a_full_character_earn_nothing_in_a_tavern() {
+    for energy in [0, energy::MAX_ENERGY] {
+        let (mut realm, mut s, id) = tavern_realm();
+        realm.characters.set_energy(id, energy);
+        realm.characters.set_tavern(id, None);
+        realm.handle(&mut s, "GI");
+        assert_eq!(realm.characters.tavern_since(id), None, "energy {energy}");
+    }
+}
+
+#[test]
+fn an_object_with_the_energy_effect_gives_energy_up_to_the_maximum_and_is_spent() {
+    let (mut realm, _, _) = walking();
+    let mut s = enter(&mut realm);
+    let id = s.selected.unwrap();
+    let name = realm.characters.get(id).unwrap().name.clone();
+    realm.characters.set_energy(id, 9800);
+    let item = realm.inventories.give(&name, 9003, 2, &format!("{:x}#c8#0#0#0d0+200", 139));
+    let said = realm.handle(&mut s, &format!("OU{item}")).messages;
+    assert_eq!(said[0], ServerMessage::ItemQuantity { id: item, quantity: 1 });
+    assert_eq!(said.last(), Some(&ServerMessage::Info { code: "07".into(), params: Some("200".into()) }));
+    assert_eq!(realm.characters.get(id).unwrap().energy, energy::MAX_ENERGY);
+    assert!(realm.handle(&mut s, &format!("OU{item}")).messages.is_empty(), "full energy keeps the object");
+}
+
+#[test]
+fn class_three_fights_with_a_prospection_of_120_and_the_others_with_100() {
+    let (realm, _, _) = walking();
+    let mut c = realm.characters.named("Bow").unwrap().clone();
+    c.breed = BreedId(3);
+    assert_eq!(hero_of(&c, &Bonus::default()).prospecting, 120);
+    c.breed = BreedId(1);
+    assert_eq!(hero_of(&c, &Bonus::default()).prospecting, 100);
+}
+
+#[test]
+fn a_point_of_vitality_of_class_eleven_gives_two_life_for_one_capital_point() {
+    let (mut realm, _, _) = walking();
+    let mut s = enter(&mut realm);
+    let id = s.selected.unwrap();
+    {
+        let c = realm.characters.get_mut(id).unwrap();
+        c.breed = BreedId(11);
+        c.grant_level_points(1);
+    }
+    let before = hero_of(realm.characters.get(id).unwrap(), &Bonus::default()).max_life;
+    let capital = realm.characters.get(id).unwrap().capital;
+    assert!(!realm.handle(&mut s, "AB11").messages.is_empty());
+    let c = realm.characters.get(id).unwrap();
+    assert_eq!(hero_of(c, &Bonus::default()).max_life, before + 2);
+    assert_eq!(c.capital, capital - 1, "one capital point is spent");
+}

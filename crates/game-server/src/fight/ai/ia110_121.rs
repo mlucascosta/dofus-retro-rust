@@ -64,7 +64,105 @@ impl Fight {
     ) -> bool {
         let (Some(goal), Some((s, lv))) = (target, self.spell_of(id, spell)) else { return false };
         let Some(l) = table.level(s, lv) else { return false };
+        if let Some(walked) = self.retreat_for_min_range(grid, l, id, goal, n, out) {
+            return walked;
+        }
         self.move_to_cast(grid, l, id, goal, n, out)
+    }
+
+    /// The retreat of the game's "move to attack" (spec 44 §91, pending 4): a foe nearer than the minimum range of the
+    /// spell (and not next to the monster) makes it look, from its cell and up to 30 times, for a neighbour farther from
+    /// the foe that lets the spell reach, and walk there. `Some(walked)` when a cell was found (the game then does not
+    /// go on to the normal walk, walked or not); None when the normal walk goes on. Ours: a neighbour must also be
+    /// walkable and free, and the walk must fit the MP.
+    pub(super) fn retreat_for_min_range(
+        &mut self,
+        grid: &Grid,
+        l: &SpellLevel,
+        id: i64,
+        goal: i64,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> Option<bool> {
+        let me = self.fighters.iter().find(|f| f.id == id)?;
+        let (from, mp) = (me.cell, me.mp);
+        let target = self.cell_of(goal);
+        let mut dist = grid.distance(from, target);
+        if mp <= 0 || l.min_range <= 1 || dist >= l.min_range || dist == 1 || self.reach_ok(grid, id, from, target, l) {
+            return None;
+        }
+        let taken: HashSet<i32> = self.fighters.iter().filter(|f| f.life > 0).map(|f| f.cell).collect();
+        let mut temp = from;
+        for _ in 0..30 {
+            let next = [1u8, 3, 5, 7].into_iter().map(|d| grid.neighbor(temp, d, true)).find(|&c| {
+                c >= 0
+                    && grid.walkable(c, true)
+                    && !taken.contains(&c)
+                    && grid.distance(c, target) > dist
+                    && self.reach_ok(grid, id, c, target, l)
+            });
+            if let Some(c) = next {
+                temp = c;
+                dist = grid.distance(c, target);
+            }
+            if dist >= l.min_range {
+                break;
+            }
+        }
+        if temp == from || !self.reach_ok(grid, id, temp, target, l) {
+            return None;
+        }
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, goal), max_steps: None };
+        let path = find_path(grid, from, temp, &options).filter(|p| p.len() <= mp as usize);
+        Some(path.is_some_and(|p| self.walk_steps(grid, id, n, out, p)))
+    }
+
+    /// The game's "step in front of the foe" (spec 44 §91, pending 3): the monster walks toward the free cell, on one of
+    /// the four straight lines through the foe and within `dist` of it, nearest to the monster (the first found keeps a
+    /// tie), and stops on the first cell of its path that is in line with the foe. Nothing happens when it has no MP, is
+    /// next to the foe, or no such cell is reachable. Ours: a line stops at the first cell that is not walkable or is
+    /// taken, and the game's glyph check on the cells is not made. True when it walked.
+    pub(super) fn move_in_front(
+        &mut self,
+        grid: &Grid,
+        id: i64,
+        foe: i64,
+        dist: i32,
+        n: u32,
+        out: &mut Vec<ServerMessage>,
+    ) -> bool {
+        let Some(me) = self.fighters.iter().find(|f| f.id == id) else { return false };
+        let (from, mp) = (me.cell, me.mp);
+        let target = self.cell_of(foe);
+        if mp <= 0 || grid.distance(from, target) == 1 {
+            return false;
+        }
+        let taken: HashSet<i32> = self.fighters.iter().filter(|f| f.life > 0).map(|f| f.cell).collect();
+        let mut goal: Option<(i32, i32)> = None;
+        for d in [1u8, 3, 5, 7] {
+            let mut cell = target;
+            for _ in 0..dist {
+                cell = grid.neighbor(cell, d, true);
+                if cell < 0 || !grid.walkable(cell, true) || taken.contains(&cell) {
+                    break;
+                }
+                let away = grid.distance(from, cell);
+                if goal.is_none_or(|(best, _)| away < best) {
+                    goal = Some((away, cell));
+                }
+            }
+        }
+        let Some((_, goal)) = goal else { return false };
+        let options = PathOptions { in_fight: true, occupied: self.occupied(id, foe), max_steps: None };
+        let Some(path) = find_path(grid, from, goal, &options) else { return false };
+        let mut steps = Vec::new();
+        for c in path.into_iter().take(mp as usize) {
+            steps.push(c);
+            if sight::straight_direction(grid, c, target).is_some() {
+                break;
+            }
+        }
+        self.walk_steps(grid, id, n, out, steps)
     }
 
     /// The walk away from the foes (spec 44 §14): true when it walked.
@@ -215,10 +313,19 @@ impl Fight {
                 }
             }
             (112, 1) => {
-                // when the cast does not happen the game steps in front of the foe: not ported (spec 44 §91, pending 3)
-                if self.spell_of(id, 434).is_some() && foe.is_some() && self.dp_cast(grid, table, id, foe, 434, n, out)
-                {
-                    m.next(1, 3, 1500);
+                if self.spell_of(id, 434).is_some() && foe.is_some() {
+                    if self.dp_cast(grid, table, id, foe, 434, n, out) {
+                        m.next(1, 3, 1500);
+                    } else if let (Some(enemy), Some(range)) = (foe, self.max_range_of(table, id, 434)) {
+                        // not cast: out of its line, the game steps in front of the foe and starts again (spec 44 §91)
+                        let (mine, theirs) = (self.cell_of(id), self.cell_of(enemy));
+                        let in_line = mine == theirs
+                            || (sight::straight_direction(grid, mine, theirs).is_some()
+                                && grid.distance(mine, theirs) <= range);
+                        if !in_line && self.move_in_front(grid, id, enemy, range, n, out) {
+                            m.next(0, 4, 1500);
+                        }
+                    }
                 }
             }
             (112, 2) => {
@@ -527,7 +634,13 @@ impl Fight {
         }
     }
 
-    /// class 8's phase 3 (spec 44 §91): the cut. The step in front of the foe is not ported.
+    /// The longest reach of the spell `spell` of the fighter `id` at its level; None for a spell it does not have.
+    fn max_range_of(&self, table: &SpellTable, id: i64, spell: u32) -> Option<i32> {
+        let (s, lv) = self.spell_of(id, spell)?;
+        Some(table.level(s, lv)?.max_range)
+    }
+
+    /// class 8's phase 3 (spec 44 §91): the cut; out of reach on a line the game steps in front of the foe.
     #[allow(clippy::too_many_arguments)] // the fight's usual arguments and the cast's own
     fn class8_cut(
         &mut self,
@@ -553,6 +666,10 @@ impl Fight {
                         && grid.distance(mine, theirs) <= l.max_range);
                 if !in_line && self.dp_walk(grid, table, id, foe, 150, n, out) {
                     m.next(2, 2, 1750);
+                    return;
+                }
+                if in_line && self.move_in_front(grid, id, enemy, l.max_range, n, out) {
+                    m.next(2, 2, 2000);
                     return;
                 }
             }

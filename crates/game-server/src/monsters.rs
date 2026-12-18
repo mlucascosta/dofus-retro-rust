@@ -121,9 +121,9 @@ pub const WANTED_STAND_INS: [(u32, u32, i32); 12] = [
 pub const WANTED_RESPAWN_MS: u64 = 600_000;
 
 /// One drop of a monster grade (`drops.txt`, from the drop table of the game dump): the item model, the action (-1
-/// always, -2 once per fight, 4 by a quest condition, the others need a job or a condition the server does not read
-/// yet), the prospection ceil (the drop needs a prospection at least this high), the chance in thousandths of a
-/// percent (0.001 % is 1) and the condition (the quest number of action 4, else 0).
+/// always, -2 once per fight, 1 by the hunter job, 4 by a quest condition, the others need a condition the server does
+/// not read yet), the prospection ceil (the drop needs a prospection at least this high), the chance in thousandths of a
+/// percent (0.001 % is 1) and the condition (the quest number of action 4, the hunter level of action 1, else 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DropRule {
     pub model: u32,
@@ -245,6 +245,8 @@ pub struct Monsters {
 struct Counts {
     random: usize,
     fixed: usize,
+    /// The guard groups of the factions, after the fixed ones (spec 46 §6.18, P-A1).
+    guards: usize,
 }
 
 /// One group of a map in one generation: its id, cell, direction, members (monster, grade, sheet) and the actor the
@@ -272,7 +274,39 @@ impl Group {
 /// The candidates a random group draws from: the neutral ones, in file order (the game draws no other alignment for
 /// a random group, spec 46 §6.18).
 fn neutral_candidates(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>) -> Vec<(u32, u8)> {
-    map.candidates.iter().copied().filter(|key| templates.get(key).is_some_and(|t| t.align == NEUTRAL)).collect()
+    aligned_candidates(map, templates, NEUTRAL)
+}
+
+/// The alignment of the guards of the two factions, in the order the game spawns them: Bontarian, then Brakmarian.
+const GUARD_ALIGNMENTS: [i32; 2] = [1, 2];
+
+/// The candidates of a map with the alignment `align`, in file order.
+fn aligned_candidates(map: &MapMonsters, templates: &BTreeMap<(u32, u8), Template>, align: i32) -> Vec<(u32, u8)> {
+    map.candidates.iter().copied().filter(|key| templates.get(key).is_some_and(|t| t.align == align)).collect()
+}
+
+/// The faction guard groups of a map (spec 46 §6.18, P-A1). After the neutral groups the game spawns one group of
+/// Bontarian guards and one of Brakmarian guards from the candidates of that alignment, each only while the map is below
+/// its group limit (the fixed groups count twice, as for the random ones) and only when the map has such a candidate.
+fn guard_alignments(
+    map: &MapMonsters,
+    templates: &BTreeMap<(u32, u8), Template>,
+    random: usize,
+    fixed: usize,
+) -> Vec<i32> {
+    let limit = usize::try_from(map.groups).unwrap_or(0);
+    let mut held = random + 2 * fixed;
+    let mut guards = Vec::new();
+    for align in GUARD_ALIGNMENTS {
+        if held >= limit {
+            break;
+        }
+        if !aligned_candidates(map, templates, align).is_empty() {
+            guards.push(align);
+            held += 1;
+        }
+    }
+    guards
 }
 
 /// The fixed groups of a map that are placed: a member keeps the grades that have a sheet, and a member or a group
@@ -573,7 +607,7 @@ impl Table {
             let model: u32 = number(model, "item", at)?;
             let action: i32 = number(action, "action", at)?;
             let ceil: u32 = number(ceil, "ceil", at)?;
-            let condition: u32 = if action == 4 { condition.trim().parse().unwrap_or(0) } else { 0 };
+            let condition: u32 = if matches!(action, 1 | 4) { condition.trim().parse().unwrap_or(0) } else { 0 };
             let chances: Vec<&str> = chances.split(',').collect();
             if chances.len() != 5 {
                 return Err(at("five chances, one per grade"));
@@ -750,8 +784,10 @@ impl Monsters {
                 continue;
             }
             let fixed = placed_fixed(map, &table.sheets).len();
-            let counts = Counts { random: random_count(map, &table.templates, fixed), fixed };
-            if counts.random + counts.fixed > 0 {
+            let random = random_count(map, &table.templates, fixed);
+            let guards = guard_alignments(map, &table.templates, random, fixed).len();
+            let counts = Counts { random, fixed, guards };
+            if counts.random + counts.fixed + counts.guards > 0 {
                 by_map.insert(map.map, counts);
             }
         }
@@ -824,6 +860,32 @@ impl Monsters {
             let members = members.into_iter().map(|(m, _, g, s)| (m, g, s)).collect();
             groups.push(Group { id, cell, direction, members, actor });
         }
+        // the guards of the factions come last: one group of each faction the map has candidates for
+        let guards = guard_alignments(pack, &self.table.templates, counts.random, counts.fixed);
+        for (i, align) in guards.into_iter().enumerate() {
+            let pool = aligned_candidates(pack, &self.table.templates, align);
+            let size = group_size(&mut rng, pack.min_size, pack.max_size);
+            let members: Vec<(u32, &Template, u8, Sheet)> = (0..size)
+                .filter_map(|_| {
+                    let (monster, grade) = pool[rng.below(pool.len())];
+                    let t = self.table.templates.get(&(monster, grade))?;
+                    self.table.sheets.get(&(monster, grade)).map(|s| (monster, t, grade, s.clone()))
+                })
+                .collect();
+            if cells.is_empty() {
+                break;
+            }
+            let cell = cells.remove(rng.below(cells.len()));
+            let direction = if map == 11095 { 3 } else { (rng.below(4) * 2 + 1) as u8 };
+            if members.is_empty() {
+                continue;
+            }
+            let shown: Vec<(u32, &Template, u8)> = members.iter().map(|(m, t, g, _)| (*m, *t, *g)).collect();
+            let id = group_id(counts.random + counts.fixed + i);
+            let actor = Actor::read(&group_item(id, cell, direction, &shown));
+            let members = members.into_iter().map(|(m, _, g, s)| (m, g, s)).collect();
+            groups.push(Group { id, cell, direction, members, actor });
+        }
         groups
     }
 
@@ -843,6 +905,7 @@ impl Monsters {
         let k = usize::try_from(GROUP_ID - group).ok()?;
         // A fixed group whose map line leaves the cell to the draw (`-1`) draws it like a random one.
         let drawn = k < counts.random
+            || k >= counts.random + counts.fixed
             || self
                 .table
                 .maps
@@ -900,7 +963,7 @@ impl Monsters {
 
     /// How many groups `map` is given: its random groups and its fixed groups (none for a map without any).
     pub fn count(&self, map: u32) -> usize {
-        self.by_map.get(&map).map_or(0, |c| c.random + c.fixed)
+        self.by_map.get(&map).map_or(0, |c| c.random + c.fixed + c.guards)
     }
 
     /// How many seconds group `group` of `map` waits after its fight was won, for the generation fought: a fixed group's
@@ -1056,13 +1119,34 @@ mod tests {
         let maps = "5001:3:3:-1:8:9001,1|9003,1\n5002:2:1:-1:4:9003,1|9004,1\n";
         let table = Table::parse(templates, maps).unwrap().with_sheets(sheets).unwrap();
         let monsters = Monsters::place(&table, &index(), &Npcs::default());
-        assert_eq!((monsters.count(5001), monsters.count(5002)), (3, 0), "no neutral candidate, no group");
+        // 5002 has no neutral candidate, but the faction guards of the map (one group each) still come
+        assert_eq!((monsters.count(5001), monsters.count(5002)), (3, 2), "no neutral candidate, only the guards");
         for generation in 0..4 {
             for k in 0..3 {
                 let group = monsters.group(5001, k, generation, &index(), &Npcs::default()).expect("a group");
                 assert!(group.members.iter().all(|(monster, _, _)| *monster == 9001), "only neutral monsters");
             }
         }
+    }
+
+    #[test]
+    fn a_map_without_neutral_candidates_gets_one_guard_group_of_each_faction_and_the_limit_holds_them() {
+        // P-A1: after the neutral groups the game spawns a Bontarian and a Brakmarian guard group, while the map is
+        // below its limit. Neutral groups fill the limit first, so they leave no room.
+        let templates = "9001:1:7001:100:a1120a:-1:501c1c:3\n9003:1:7003:100:a1120a:-1:501c1c:3:0:1\n\
+            9004:1:7004:100:a1120a:-1:501c1c:3:0:2\n";
+        let sheets = "9001:1:3:50:6:3:10:1,2,3,4,5,6,7:\n9003:1:3:50:6:3:10:1,2,3,4,5,6,7:\n\
+            9004:1:3:50:6:3:10:1,2,3,4,5,6,7:\n";
+        let maps = "5001:3:1:-1:3:9003,1|9004,1\n5002:1:1:-1:3:9001,1|9003,1|9004,1\n";
+        let table = Table::parse(templates, maps).unwrap().with_sheets(sheets).unwrap();
+        let monsters = Monsters::place(&table, &index(), &Npcs::default());
+        assert_eq!(monsters.count(5001), 2, "one group of each faction");
+        let first = monsters.group(5001, 0, 0, &index(), &Npcs::default()).expect("the Bontarian guards");
+        let second = monsters.group(5001, 1, 0, &index(), &Npcs::default()).expect("the Brakmarian guards");
+        assert!(first.members.iter().all(|(monster, ..)| *monster == 9003), "Bontarian candidates only");
+        assert!(second.members.iter().all(|(monster, ..)| *monster == 9004), "Brakmarian candidates only");
+        assert_ne!(first.cell, second.cell);
+        assert_eq!(monsters.count(5002), 1, "the neutral group takes the one place of the limit");
     }
 
     #[test]

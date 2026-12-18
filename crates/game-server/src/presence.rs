@@ -54,6 +54,8 @@ pub struct Presence {
     pub markets: crate::markets::Markets,
     /// The twelve catalog files (spec 46 §30). Loaded, and not applied to play yet.
     pub catalog: crate::catalogs::Catalog,
+    /// The subarea of each map (spec 53 §6.2); empty without the data, and then no limit per subarea applies.
+    pub map_subareas: BTreeMap<u32, u32>,
     /// The stands of the characters and the merchants on the maps (spec 41 §33).
     pub merchants: crate::merchants::Merchants,
     /// The shortcut bars of the characters (spec 41 §33).

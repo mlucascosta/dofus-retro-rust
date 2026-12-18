@@ -20,8 +20,9 @@ use std::path::Path;
 pub const FORMAT: u32 = 10;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
-/// character); version 3 ends with the map of the paddock whose stable holds the mount.
-const MOUNT_VERSION: u8 = 3;
+/// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
+/// is out in the pen, the date of the gestation and the number of the mate.
+const MOUNT_VERSION: u8 = 4;
 /// Version 1 of a character record had no administration group; version 2 ends with it; version 3 adds the percent of
 /// the experience given to the mount; version 4 adds the quest book (spec 41 §26); version 5 adds the raised spell levels (spec 41 §4l); version 6 adds the base points bought with capital; version 7 adds the points not spent yet.
 const CHARACTER_VERSION: u8 = 8;
@@ -167,6 +168,12 @@ pub struct MountRow {
     pub equipped: bool,
     /// The map of the paddock whose stable holds the mount (spec 52 §5); None when it is carried or in a certificate.
     pub stable: Option<u32>,
+    /// The mount is out in the pen of the paddock of `stable` (breeding), not in its stable (spec 52 §7).
+    pub raising: bool,
+    /// The milliseconds of the date the gestation began, -1 for none.
+    pub fecundated: i64,
+    /// The number of the mate of the gestation, -1 for none.
+    pub couple: i64,
 }
 
 /// What belongs to the players: everything a player action can change.
@@ -631,6 +638,7 @@ fn encode_mount(m: &MountRow) -> Vec<u8> {
     w.option(m.stable, |w, v| {
         w.u32(v);
     });
+    w.u8(u8::from(m.raising)).i64(m.fecundated).i64(m.couple);
     w.finish()
 }
 
@@ -659,6 +667,7 @@ fn decode_mount_with_old_share(bytes: &[u8]) -> Result<(MountRow, u32), String> 
     let equipped = r.u8()? != 0;
     let old_share = if version < 2 { r.u32()? } else { 0 };
     let stable = if version >= 3 { r.option(|r| r.u32())? } else { None };
+    let (raising, fecundated, couple) = if version >= 4 { (r.u8()? != 0, r.i64()?, r.i64()?) } else { (false, -1, -1) };
     r.done("mounts")?;
     let row = MountRow {
         id,
@@ -681,6 +690,9 @@ fn decode_mount_with_old_share(bytes: &[u8]) -> Result<(MountRow, u32), String> 
         capacities,
         equipped,
         stable,
+        raising,
+        fecundated,
+        couple,
     };
     Ok((row, old_share))
 }
@@ -1155,6 +1167,9 @@ mod tests {
                 capacities: vec![1, 8],
                 equipped: true,
                 stable: Some(8743),
+                raising: true,
+                fecundated: 1_700_000_000_000,
+                couple: 6,
             }],
             pets: vec![PetRow {
                 item: 1,
@@ -1515,6 +1530,7 @@ mod tests {
         let mut worn = sample().mounts[0].clone();
         worn.owner = carrier.name.clone();
         worn.stable = None;
+        (worn.raising, worn.fecundated, worn.couple) = (false, -1, -1);
         let mut stabled = worn.clone();
         stabled.id = worn.id + 1;
         stabled.owner = other.name.clone();
@@ -1538,6 +1554,7 @@ mod tests {
                 let mut table = tx.open_table(MOUNTS).unwrap();
                 for (row, share) in [(&worn, 45u32), (&stabled, 60)] {
                     let mut old = encode_mount(row);
+                    old.truncate(old.len() - 17); // the version 4 tail: raising, gestation date, mate
                     old.pop(); // a version 1 record has no stable (a missing one is a single byte)
                     old.extend_from_slice(&share.to_le_bytes());
                     old[0] = 1;

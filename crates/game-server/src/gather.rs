@@ -15,7 +15,7 @@ use retro_protocol::ids::{CellId, CharacterId};
 use retro_protocol::inventory::{slot, JobProgress, JobSkill, JobSkills};
 use retro_protocol::map::{InteractiveState, ACTION_SKILL_USE};
 use retro_protocol::ServerMessage;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The top level of a job (spec 45 §13.2).
 pub const MAX_JOB_LEVEL: u32 = 100;
@@ -36,6 +36,10 @@ struct Job {
     xp: u64,
     /// The place of the job in the character's list (`JO`, spec 45 §15).
     slot: u32,
+    /// The options of the job (`JO`, spec 45 §15): bit 1, 2 and 4.
+    options: u32,
+    /// The public places of the job (`JO`).
+    public_slots: u32,
 }
 
 /// Whether a job is a magic one (spec 45 §15): its place is among 3, 4 and 5, the others among 0, 1 and 2.
@@ -69,11 +73,11 @@ impl JobBook {
     /// so this is how a job gets there.
     pub fn learn(&mut self, character: i64, job: u32, level: u32, xp: u64) {
         let known = self.jobs.entry(character).or_default();
-        let slot = match known.get(&job) {
-            Some(j) => j.slot,
-            None => free_slot(known, job),
+        let (slot, options, public_slots) = match known.get(&job) {
+            Some(j) => (j.slot, j.options, j.public_slots),
+            None => (free_slot(known, job), 0, 0),
         };
-        known.insert(job, Job { level, xp, slot });
+        known.insert(job, Job { level, xp, slot, options, public_slots });
     }
 
     /// Takes a job away from a character; false when it did not know it.
@@ -108,11 +112,21 @@ impl JobBook {
         Some(Gain { progress: progress(table, job, *entry), levelled: entry.level != before })
     }
 
-    /// The `JO` packet of a job the character knows (spec 45 §15): its place, with no options and no public places
-    /// (the game's defaults; options are not kept, pending). None for a job the character does not know.
+    /// The `JO` packet of a job the character knows (spec 45 §15): its place, its options and its public places (0 and 0
+    /// until the player sets them). None for a job the character does not know.
     pub fn options_message(&self, character: i64, job: u32) -> Option<ServerMessage> {
         let entry = self.jobs.get(&character)?.get(&job).filter(|j| j.level > 0)?;
-        Some(ServerMessage::JobOptions { position: entry.slot, options: 0, slots: 0 })
+        Some(ServerMessage::JobOptions { position: entry.slot, options: entry.options, slots: entry.public_slots })
+    }
+
+    /// `JO` from the client (spec 45 §15): keeps the options (only bits 1, 2 and 4 count) and the public places of the
+    /// job in the place `position`, and answers the packet with what was kept. None when no job of the character is
+    /// there. The options live in memory only (spec 45 §15, pending).
+    pub fn set_options(&mut self, character: i64, position: u32, options: u32, slots: u32) -> Option<ServerMessage> {
+        let entry = self.jobs.get_mut(&character)?.values_mut().find(|j| j.slot == position && j.level > 0)?;
+        entry.options = options & 7;
+        entry.public_slots = slots;
+        Some(ServerMessage::JobOptions { position, options: entry.options, slots })
     }
 
     /// Forgets the jobs of a deleted character.
@@ -175,6 +189,8 @@ pub struct Gathering {
     pub doors: crate::doors::Doors,
     /// The fishings in progress, by map and cell: whether each one works, decided when it starts (spec 45 §14).
     fishing: HashMap<(u32, i32), bool>,
+    /// The characters with a gathering in progress: a second one is refused until the first ends (spec 45 §13.4).
+    busy: HashSet<i64>,
 }
 
 /// The read-only tables a gathering uses.
@@ -247,8 +263,18 @@ pub fn is_ready_at(g: &mut Gathering, maps: &MapIndex, map: u32, cell: i32) -> b
 /// The hour of the day (0 to 23) of a server clock reading in milliseconds, in UTC (spec 45 §14, pending 1). It is the
 /// hour a fishing uses for its chance.
 pub fn server_hour(clock_ms: u64) -> u32 {
-    ((clock_ms / 3_600_000) % 24) as u32
+    server_hour_in(clock_ms, SERVER_UTC_OFFSET_HOURS)
 }
+
+/// The hour of the day at `offset` hours from UTC (the time zone of the server, spec 45 §11 pending 1).
+pub fn server_hour_in(clock_ms: u64, offset: i32) -> u32 {
+    let hours = (clock_ms / 3_600_000) as i64 + i64::from(offset);
+    hours.rem_euclid(24) as u32
+}
+
+/// The time zone the hours of the fishing luck follow, in hours from UTC: the game reads the clock of the machine, so
+/// the zone is the one of the host. Ours is UTC until the author names another.
+pub const SERVER_UTC_OFFSET_HOURS: i32 = 0;
 
 /// Starts a gathering of the object of `cell` with `skill` (`GA500`). Returns the packets for everyone on the map, in
 /// order: the object goes to locked, then the actor's action. None (nothing is sent) when any check fails: the place
@@ -264,6 +290,9 @@ pub fn start(
     hour: u32,
 ) -> Option<Vec<ServerMessage>> {
     ensure_loaded(g, env.maps, who.map);
+    if g.busy.contains(&who.character) {
+        return None;
+    }
     let object = g.objects.get(who.map, cell)?;
     let animation = env.table.animation(object.graphic)?;
     let gs = env.table.skill(skill, animation.object)?;
@@ -282,6 +311,7 @@ pub fn start(
     if let Some(works) = works {
         g.fishing.insert((who.map, cell), works);
     }
+    g.busy.insert(who.character);
     g.objects.set_phase(who.map, cell, Phase::Locked);
     g.objects.timers.schedule(
         now + duration,
@@ -382,6 +412,7 @@ fn harvest(
     presence: &Presence,
     sheet: Sheet,
 ) {
+    g.busy.remove(&character);
     let (Some(gs), Some(graphic)) = (table.skill(skill, object), g.objects.get(map, cell).map(|o| o.graphic)) else {
         return;
     };

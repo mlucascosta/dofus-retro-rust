@@ -87,6 +87,16 @@ pub fn wear_resistance(effects: &str) -> ResistanceWear {
 /// Item types the game creates by their own rules (pets, certificates, soul stones, breeding and living items,
 /// quests): their text stays the one of the model (spec 48 §11).
 const OWN_RULES_TYPES: [u32; 8] = [18, 24, 77, 83, 85, 93, 97, 113];
+/// The certificates of the twelve class doubles: a new one carries the date it was made (effect 805).
+pub const CLASS_DOUBLE_CERTIFICATES: std::ops::RangeInclusive<u32> = 10289..=10300;
+/// The one extra model that gets the date text of a certificate, of the type of the quest objects.
+const DATED_EXTRA: u32 = 6653;
+/// The models of the incarnation weapons: a new one starts with its incarnation level text (effect 962) at 1.
+pub const INCARNATION_WEAPONS: [u32; 9] = [9544, 9545, 9546, 9547, 9548, 10125, 10126, 10127, 10133];
+/// The quest object type the dated certificates belong to.
+const QUEST_KIND: u32 = 24;
+/// The text of the level of an incarnation weapon: effect 962 at level 1.
+const INCARNATION_LEVEL: &str = "3c2#3c2#0#1";
 /// Class item sets: the object keeps the effect text of the model, with no roll (spec 48 §9).
 pub const CLASS_ITEM_SETS: std::ops::RangeInclusive<u32> = 81..=92;
 
@@ -249,6 +259,40 @@ pub fn roll_effects(kind: u32, base: &str, perfect: bool, rng: &mut ItemRng) -> 
     out.join(",")
 }
 
+/// `325#<year>#<month and day>#<hour and minute>`, each number in hexadecimal: the date text of a dated certificate, with
+/// the month counted from 0 and the month and day written as one number (`month * 100 + day`), and the hour and minute
+/// as one number too (`hour * 100 + minute`). UTC, from the server clock in milliseconds.
+fn date_text(clock_ms: u64) -> String {
+    let (year, month, day) = crate::chat::civil_date(clock_ms);
+    let minutes = clock_ms / 60_000;
+    let (hour, minute) = ((minutes / 60) % 24, minutes % 60);
+    format!("325#{year:x}#{:x}#{:x}", month * 100 + day, hour * 100 + minute)
+}
+
+/// The effect text of a new object of the model `model` and the type `kind`, the one `Inventories::create` writes: the
+/// certificates of the class doubles get their date (spec 48 §9, `clock_ms` the server clock), an incarnation weapon gets its
+/// level text after its kept effects, and every other model is rolled by `roll_effects`.
+pub fn new_effects(model: u32, kind: u32, base: &str, perfect: bool, clock_ms: u64, rng: &mut ItemRng) -> String {
+    if kind == QUEST_KIND && (CLASS_DOUBLE_CERTIFICATES.contains(&model) || model == DATED_EXTRA) {
+        return date_text(clock_ms);
+    }
+    let rolled = roll_effects(kind, base, perfect, rng);
+    if !INCARNATION_WEAPONS.contains(&model) {
+        return rolled;
+    }
+    // the level text goes after the kept effects (those with a die: `id#min#max#0#die`) and before the rolled stats
+    let mut parts: Vec<&str> = rolled.split(',').filter(|p| !p.is_empty()).collect();
+    let kept = parts
+        .iter()
+        .take_while(|p| {
+            let id = p.split('#').next().and_then(|id| i64::from_str_radix(id, 16).ok());
+            id == Some(RESISTANCE) || (id.is_some_and(|id| WEAPON_EFFECTS.contains(&id)) && !p.contains("#0#0#0d0+"))
+        })
+        .count();
+    parts.insert(kept, INCARNATION_LEVEL);
+    parts.join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +411,36 @@ mod tests {
         let a = roll_effects(9, "7b#1#a#0#1d10+0,7e#1#a#0#1d10+0", false, &mut ItemRng::seeded(99));
         let b = roll_effects(9, "7b#1#a#0#1d10+0,7e#1#a#0#1d10+0", false, &mut ItemRng::seeded(99));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_dated_certificate_carries_the_date_it_was_made() {
+        // 2026-12-17 13:45 UTC: year 0x7ea, month 11 (counted from 0) and day 17 as 1117 = 0x45d, 13:45 as 1345 = 0x541
+        let ms = 1_797_515_100_000_u64;
+        assert_eq!(civil_date_of(ms), (2026, 11, 17));
+        assert_eq!(new_effects(10290, 24, "", false, ms, &mut rng()), "325#7ea#45d#541");
+        assert_eq!(new_effects(6653, 24, "", false, ms, &mut rng()), "325#7ea#45d#541");
+        assert_eq!(
+            new_effects(10290, 9, "7b#1#1#0#0d0+1", false, ms, &mut rng()),
+            "7b#1#0#0#0d0+1",
+            "only the quest type"
+        );
+        assert_eq!(new_effects(10301, 24, "7b#1#1#0#0d0+1", false, ms, &mut rng()), "7b#1#1#0#0d0+1", "another model");
+    }
+
+    fn civil_date_of(ms: u64) -> (u32, u32, u32) {
+        crate::chat::civil_date(ms)
+    }
+
+    #[test]
+    fn an_incarnation_weapon_starts_at_level_1_after_its_kept_effects_and_before_its_stats() {
+        let base = "64#1#5#0#1d5+0,7b#a#a#0#0d0+10";
+        let text = new_effects(9544, 1, base, false, 0, &mut rng());
+        let parts: Vec<&str> = text.split(',').collect();
+        assert_eq!(parts[0], "64#1#5#0#1d5+0", "kept effect first: {text}");
+        assert_eq!(parts[1], "3c2#3c2#0#1", "{text}");
+        assert!(parts[2].starts_with("7b#"), "{text}");
+        let plain = new_effects(9549, 1, base, false, 0, &mut rng());
+        assert!(!plain.contains("3c2#3c2"), "another weapon has no level text");
     }
 }

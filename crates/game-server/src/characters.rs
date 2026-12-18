@@ -95,7 +95,7 @@ pub struct Character {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Characters(Vec<Character>, StoreHandle, i64, HashMap<CharacterId, Regen>);
+pub struct Characters(Vec<Character>, StoreHandle, i64, HashMap<CharacterId, Regen>, HashMap<CharacterId, u64>);
 
 /// Milliseconds for one life point outside a fight, standing (spec 41 §15b).
 pub const REGEN_STANDING_MS: u64 = 2000;
@@ -225,7 +225,7 @@ impl Characters {
             });
         }
         let next = out.len() as i64 + 1;
-        Ok(Characters(out, StoreHandle::default(), next, HashMap::new()))
+        Ok(Characters(out, StoreHandle::default(), next, HashMap::new(), HashMap::new()))
     }
 
     /// Every character, in the order of the file.
@@ -263,7 +263,7 @@ impl Characters {
             })
             .collect();
         let next = (next as i64).max(characters.iter().map(|c| c.id.0 + 1).max().unwrap_or(1));
-        Characters(characters, StoreHandle::new(store), next, HashMap::new())
+        Characters(characters, StoreHandle::new(store), next, HashMap::new(), HashMap::new())
     }
 
     /// Writes to `store` from now on (the characters given as text have none).
@@ -297,6 +297,20 @@ impl Characters {
         let c = self.0.iter_mut().find(|c| c.id == id)?;
         c.life = Some(life);
         Some(life)
+    }
+
+    /// The visit of a character to a tavern map (spec 41 §15, item 7): `Some(ms)` is the server clock when it came in,
+    /// None when it is not in one. Not kept in the file.
+    pub fn tavern_since(&self, id: CharacterId) -> Option<u64> {
+        self.4.get(&id).copied()
+    }
+
+    /// Starts (`Some`) or ends (`None`) the tavern visit of a character.
+    pub fn set_tavern(&mut self, id: CharacterId, since: Option<u64>) {
+        match since {
+            Some(ms) => self.4.insert(id, ms),
+            None => self.4.remove(&id),
+        };
     }
 
     /// The life regeneration of a character, None before the first count.

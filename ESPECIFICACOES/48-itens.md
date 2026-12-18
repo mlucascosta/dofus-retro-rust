@@ -253,3 +253,17 @@ relógio do servidor misturado com o próximo número de objeto.
 2. O texto de resistência (812) só vale para armas. A luta perdida gasta um e, em zero, a arma some (spec 41 §15).
 3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
 4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.
+
+## 12. Certificado datado e arma de encarnação (T270)
+
+- **Certificado de duplo de classe (modelos 10289 a 10300 e 6653, tipo 24).** O objeto novo não tem característica nenhuma, só o texto
+  de data da criação: `325#<ano>#<mês*100+dia>#<hora*100+minuto>`, tudo em hexadecimal, com o mês contado de 0, no relógio do
+  servidor em UTC (`item_roll::new_effects`). O resto do tipo 24 segue com o texto do modelo.
+- **Arma de encarnação (modelos 9544 a 9548, 10125 a 10127 e 10133).** É sorteada como uma arma comum, e o texto do nível
+  da encarnação, `3c2#3c2#0#1` (nível 1), entra depois dos efeitos que ficam (arma e a resistência) e antes das
+  características sorteadas. A referência também guarda um segundo contador (1000, sem texto): não tem texto, não entra.
+- **Quem chama:** `Inventories::create`, a função única de criação (§10), passa o modelo e o relógio.
+- **Segue de fora:** certificado de montaria (tipo 97, a referência sorteia as características do modelo; o texto
+  guardado do modelo fica até o certificado ter o estado da montaria, spec 52), pedra da alma e a tabela de ações de objeto.
+- **Testes:** data do certificado (ano, mês de 0, dia, hora), só o tipo 24, e a ordem do texto da arma de encarnação.
+

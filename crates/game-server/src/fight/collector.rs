@@ -3,6 +3,9 @@
 use super::*;
 use crate::monsters::{Look, Reward, Sheet};
 
+/// The AI number of the collector's fighter (model 7): the game gives it by fighter type, not by monster template.
+pub(super) const COLLECTOR_IA: u8 = 7;
+
 /// The collector a fight is against: what its fighter line and the end of the fight need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectorFoe {
@@ -60,7 +63,7 @@ pub fn collector_sheet(level: u32, spells: Vec<(u32, u8)>) -> Sheet {
         spells,
         reward: Reward::default(),
         drops: Vec::new(),
-        ia: 0,
+        ia: COLLECTOR_IA,
     }
 }
 

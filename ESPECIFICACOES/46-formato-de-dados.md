@@ -976,7 +976,7 @@ monstro sair com erro, como já acontece com a IA ou com as cores (§6.10).
 O alinhamento vale só para o sorteio aleatório.
 
 **Pendências desta volta**
-- **P-A1 (pendente).** O jogo também cria grupos de guarda bontariano e brakmariano (um grupo de cada, tirado dos
+- **P-A1 (feito em 18/12).** Depois dos grupos neutros o servidor cria um grupo de guarda bontariano e um brakmariano, dos candidatos de alinhamento 1 e 2 do mapa, cada um só abaixo do limite de grupos (o fixo conta dobrado); ids depois dos fixos (`monsters::guard_alignments`). Como o neutro enche o limite, a guarda só aparece em mapa sem candidato neutro. Texto antigo:  O jogo também cria grupos de guarda bontariano e brakmariano (um grupo de cada, tirado dos
   candidatos de alinhamento 1 e 2 do mapa), além dos grupos neutros. O servidor ainda não cria esses grupos: o formato
   não diz quais mapas têm guarda, e a guarda também passa pelo limite de grupos do mapa, que só fica
   completo com o grupo fixo (§6.19). Fica para depois.

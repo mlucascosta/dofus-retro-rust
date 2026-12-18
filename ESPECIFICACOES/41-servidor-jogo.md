@@ -697,7 +697,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   Cada vencedor é conferido com as suas próprias missões (`quest_books.states`). Teste de rede `character_plays_quest_34_...` (e a 30):
   bolsa vazia, vence o procurado antes de começar a missão, recebe o troféu pelo drop, depois começa e entrega. Em `drops.txt` há 19
   linhas de ação 4 (condições 29 a 35, 115 a 119, 231 e 999, esta última de missão que não existe: cai sempre).
-- Não feito: drops por profissão (ação 1, modelo do caçador; nível de caçador vem na coluna `level` do dump), drops com condição (ações 2, 3 e 5 a 9), taxa de drop do servidor,
+- Drops por profissão (ação 1, feito em 18/12): o caçador (ofício 41) com nível igual ou maior que o da `condition` da linha; `Fight::items_for_hunter`. O importador ainda precisa escrever o nível (coluna `level` do dump) na `condition`; vazio vale 0.
+- Não feito: drops com condição (ações 2, 3 e 5 a 9), taxa de drop do servidor,
   prospecção por atributo, semente com o id do grupo do mapa.
 
 ### 4s. Efeitos de característica na ficha (volta 114)
@@ -763,8 +764,14 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   preço, outro NPC e segunda loja recusados, comprar com kamas (cobra e põe no saco), sem kamas ou sem preço (recusa e nada
   muda), vender (preço/10 por unidade, objeto some ou perde unidades), vestido e quantidade zero recusados, fechar.
 - Não feito: prova real com o cliente. O roteiro do cliente headless (`--script`) só tem passos de item
-  (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: outras moedas (`currency` fica
-  vazio), preço que muda com a hora ou com o personagem, vender só o que a loja aceita.
+  (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: preço que muda com a hora ou com o
+  personagem, vender só o que a loja aceita, moeda em pontos de conta (T270, abaixo).
+- **Preço e moeda por oferta (T270).** Uma entrada de `lojas.txt` pode ser `modelo@preço` ou `modelo@preço@moeda`
+  (moeda positiva = modelo de item pago da bolsa, nunca o vestido; -1 kamas; -2 pontos da conta; preço vazio = o da tabela).
+  O `EL` mostra o preço e a moeda de item da oferta; `EB` cobra do mesmo jeito. Item como moeda sem quantidade bastante na
+  bolsa: `EBE` e nada sai. Pontos: o servidor não guarda pontos de conta, a oferta mostra-se e a compra é recusada.
+  Quantidade acima de 100000: sem resposta (como o jogo). Mascote (tipo 18) em quantidade maior que 1: aviso
+  `texts::PET_ONE_ONLY` e nada muda. Testes em `session/shop.rs` e `shops.rs`.
 
 ### 4v. Troca entre jogadores (volta 119)
 
@@ -1275,6 +1282,10 @@ Pendências desta seção:
 8. Diferença entre fontes: a comunidade diz que a perda cresce com o nível de combate e com o nível de alinhamento; o código
    de referência só usa o nível. Seguimos o código: o alinhamento não existe no servidor ainda.
 9. Honra: o jogo tira honra em luta contra outro personagem. As lutas do servidor são contra grupo, então nada se aplica.
+
+Estado em 18/12 (volta T268): as pendências 1 a 9 estão fechadas pelas §22, §23 e §36 (morto e fantasma, ponto de salvamento,
+desgaste da arma, mascote pelo `pet_loses_fight`, recuperação na taverna e por objeto, honra pela §29); a pendência 6 fica
+como escolha nossa (a perda no fim da luta, sem regra que dependa do instante) e a 8 como diferença entre fontes (seguimos o código).
 
 Testes desta seção:
 
@@ -2281,3 +2292,45 @@ lado ao deixar a guilda de alinhamento. (e) Desenho do molde `UI_Conquest` no `U
 
 **Testes.** Unidade, um por pacote e regra: protocolo (`tests/messages.rs`: os cinco pedidos, `Wp`, `GF`), `session/prism.rs` (lista com custo, neutro e desonra, ataque passa e recusas), `session/wedding.rs` (sim, os dois sim, não, já casado, ninguém na célula), `session/fight_marks.rs` (alvo do desafio, fora de luta, marca da equipe), `session/cell_action.rs` (passo com kamas e aviso, teletransporte, célula sem regra, alavanca por perícia, ocupado), `cell_actions.rs`, `marriages.rs`, `conquest.rs`.
 
+## 36. Valores de base por classe e energia: taverna, objeto, roteiro e estátuas (volta T268)
+
+Regras do jogo de referência, conferidas no código de referência (leitura). Fecha o que a §15 deixava em aberto.
+
+1. Base por classe. A prospecção base é 120 para a classe 3 e 100 para as outras (`breeds::base_prospecting`, usada em
+   `hero_of`). Um ponto de capital em vitalidade dá 2 de vitalidade para a classe 11 e 1 para as outras
+   (`breeds::vitality_gain`); o custo de capital é 1 nas duas, e a vida máxima sobe o mesmo tanto. A iniciativa fora da
+   luta é `(vida máxima - 55) / 4 + objetos + força + inteligência + sorte + agilidade`, com divisor 8 para a classe 11, vezes a
+   parte da vida que resta, nunca abaixo de zero (`breeds::initiative`). O resto da base (6 PA, 7 a partir do nível 100, 3 PM,
+   1000 pods, nascimento e feitiços de início por classe) já estava na §3 e na §4l.
+2. Taverna. Quem tem energia acima de zero e abaixo do máximo, ao entrar num mapa de taverna (19 mapas, `energy::is_tavern`),
+   começa a estada; no mapa seguinte que o personagem entrar, a estada acaba e a energia sobe 1 por segundo passado, até o
+   máximo. O servidor manda `Im092;<ganho>` e a ficha. Fantasma, morto e personagem com energia cheia não começam estada. A
+   estada não vai para o arquivo.
+3. Objeto de energia. O efeito 139 de um objeto da bolsa sobe a energia pelo valor do efeito (fixo, ou sorteado entre o mínimo e
+   o máximo), até o máximo; gasta um objeto; responde com a mudança do objeto, a ficha, os pods e `Im07;<valor>`. Com energia
+   cheia nada acontece e nada é gasto.
+4. Roteiro. O passo `energy:<min>[:<max>]` (ação 21 de script do jogo) soma energia do mesmo modo e manda a ficha.
+5. Estátuas. O fantasma recebe `IH<lista>` com as estátuas de fênix (as coordenadas `x;y` do jogo, `energy::PHOENIX_LIST`); quem
+   volta à vida recebe `IH` vazio. `retro-protocol` ganha `ServerMessage::PhoenixList`.
+
+Pendências desta seção:
+
+1. Lentidão de fantasma (-40): o servidor não tem velocidade de andar; só entra com ela.
+2. Cemitério: o jogo manda o fantasma ao cemitério da área; o servidor não tem dado de área. O fantasma fica onde morreu.
+3. Lista de estátuas do Incarnam: o jogo manda só a estátua do Incarnam (`1;5`) a quem está na superárea 3; o servidor manda
+   a lista inteira a todos (sem área do mapa em `World`).
+4. Iniciativa: a função existe, mas o personagem joga sempre primeiro nas lutas contra monstros (§18), então ela não entra na
+   ordem. A ficha `As` também não carrega a iniciativa.
+5. Vida base: o jogo carrega a vida com 55 e a recalcula com 50 ao subir de nível; seguimos 50 (a §3).
+
+Testes desta seção:
+
+- `energy.rs`: mapa de taverna conhecido; ganho de 1 por segundo com teto; soma de energia com teto; a lista tem 15 estátuas.
+- `breeds.rs`: prospecção 120 e 100; vitalidade 2 e 1; iniciativa pela vida que resta e com divisor 8; piso em zero e caso sem
+  parte de vida.
+- `scripts.rs`: o passo `energy` lê valor fixo e faixa e recusa texto.
+- `session/`, com clientes sintéticos: a estada em taverna soma 1 por segundo ao sair para outro mapa (`Im092`); fantasma e
+  personagem cheio não começam estada; o objeto com efeito 139 sobe a energia até o máximo e se gasta, e cheio não se gasta; o
+  fantasma recebe `IH` com a lista e a volta à vida recebe `IH` vazio; a classe 3 luta com prospecção 120 e a 1 com 100; um
+  ponto de vitalidade da classe 11 dá 2 de vida por 1 de capital; o passo de roteiro `energy` sobe a energia e manda a ficha.
+- `retro-protocol`: `IH<lista>` e `IH` vazio vão e voltam.

@@ -292,6 +292,15 @@ impl Session {
                         &crate::quests::Reward { xp: *xp, ..Default::default() },
                     ));
                 }
+                Step::Energy { min, max } => {
+                    let Some(energy) = world.characters.get(id).map(|c| c.energy) else { continue };
+                    let mut rng = crate::item_roll::ItemRng::seeded(world.clock_ms ^ id.0 as u64);
+                    let value = if *max > *min { rng.range(*min, *max) } else { *min };
+                    world.characters.set_energy(id, crate::energy::raised(energy, value));
+                    if let Some(c) = world.characters.get(id) {
+                        messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+                    }
+                }
                 Step::Teleport { map, cell } => {
                     moved = Some((*map, *cell));
                     break;
@@ -839,6 +848,21 @@ mod tests {
         assert_eq!(moved.first(), Some(&ServerMessage::DialogEnded), "{moved:?}");
         assert!(moved.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{moved:?}");
         assert_eq!(realm.place_of(1), Some((1002, 300)));
+    }
+
+    #[test]
+    fn a_script_energy_step_adds_energy_up_to_the_maximum_and_sends_the_sheet() {
+        let (mut realm, mut s) = teaching();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("7004|-|0|ask:9300:9301\n7004|-|9301|energy:700;end\n").unwrap();
+        realm.characters.set_energy(CharacterId(1), 9500);
+        realm.handle(&mut s, "DC-1");
+        let said = realm.handle(&mut s, "DR9300|9301").messages;
+        assert!(
+            said.iter().any(|m| matches!(m, ServerMessage::Stats(st) if st.energy() == Some((10_000, 10_000)))),
+            "{said:?}"
+        );
+        assert_eq!(realm.characters.get(CharacterId(1)).unwrap().energy, 10_000);
     }
 
     /// The key door of a dungeon with two keys: the answer that spends them is offered only to a bag that holds both, takes

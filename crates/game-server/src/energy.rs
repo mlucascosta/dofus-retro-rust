@@ -29,9 +29,60 @@ pub fn is_valid(energy: i64) -> bool {
     (DEAD..=MAX_ENERGY).contains(&energy)
 }
 
+/// The tavern maps: a character that stays in one earns energy with the time (spec 41 §15, item 7).
+const TAVERNS: [u32; 19] =
+    [10354, 7573, 7572, 7574, 465, 463, 6064, 461, 462, 5867, 6197, 6021, 6044, 8196, 6055, 8195, 1905, 1907, 6049];
+
+/// Whether `map` is a tavern map.
+pub fn is_tavern(map: u32) -> bool {
+    TAVERNS.contains(&map)
+}
+
+/// The energy a visit to a tavern gives: one point for each second since `since_ms`, and no more than what is missing
+/// to the maximum.
+pub fn tavern_gain(energy: i64, since_ms: u64, now_ms: u64) -> i64 {
+    let seconds = i64::try_from(now_ms.saturating_sub(since_ms) / 1000).unwrap_or(i64::MAX);
+    seconds.min((MAX_ENERGY - energy).max(0))
+}
+
+/// The energy after an object or a script action adds `gain` to it: never over the maximum.
+pub fn raised(energy: i64, gain: i64) -> i64 {
+    (energy + gain).min(MAX_ENERGY)
+}
+
+/// The statues of the phoenix, as the game lists them to a ghost (`IH`): the map coordinates, `x;y` separated by `|`.
+pub const PHOENIX_LIST: &str =
+    "-11;-54|2;-12|-41;-17|5;-9|25;-4|36;5|12;12|10;19|-10;13|-14;31|-43;0|-60;-3|-58;18|24;-43|27;-33";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tavern_map_is_known_and_another_is_not() {
+        assert!(is_tavern(10354));
+        assert!(is_tavern(6049));
+        assert!(!is_tavern(10300));
+    }
+
+    #[test]
+    fn a_tavern_visit_gives_one_energy_for_each_second_up_to_the_maximum() {
+        assert_eq!(tavern_gain(5000, 1_000, 61_000), 60);
+        assert_eq!(tavern_gain(5000, 1_000, 1_999), 0);
+        assert_eq!(tavern_gain(9990, 0, 600_000), 10);
+        assert_eq!(tavern_gain(MAX_ENERGY, 0, 600_000), 0);
+    }
+
+    #[test]
+    fn an_energy_gain_stops_at_the_maximum() {
+        assert_eq!(raised(9000, 500), 9500);
+        assert_eq!(raised(9900, 500), MAX_ENERGY);
+    }
+
+    #[test]
+    fn the_phoenix_list_has_the_fifteen_statues() {
+        assert_eq!(PHOENIX_LIST.split('|').count(), 15);
+    }
 
     #[test]
     fn a_lost_fight_takes_ten_for_each_level() {

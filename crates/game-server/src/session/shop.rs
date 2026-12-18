@@ -1,11 +1,46 @@
 //! NPC shops: open, buy and sell.
 
 use super::*;
+use crate::shops::Currency;
 
 /// `DQ` of a question of the dialog table: its parameters and the answers it offers. None for a question not in the table.
 /// Writes the objects and the characters after a purchase or a sale; a write that fails is printed, the answer stays.
 pub(super) fn save_shop(world: &World) {
     crate::persist::save(world);
+}
+
+/// The most the game lets one purchase ask for.
+const MAX_BUY: u32 = 100_000;
+
+/// Takes `count` objects of the model `currency` out of the bag of `owner` (never the worn ones), when the bag has that
+/// many; the packets of what went (`OR` or `OQ`). None, and nothing taken, when it has fewer.
+fn pay_with_item(world: &mut World, owner: &str, currency: u32, count: u64) -> Option<Vec<ServerMessage>> {
+    let stacks: Vec<(u32, u32)> = world
+        .inventories
+        .of(owner)
+        .into_iter()
+        .filter(|i| i.model == currency && i.position.is_none())
+        .map(|i| (i.id, i.quantity))
+        .collect();
+    if stacks.iter().map(|(_, q)| u64::from(*q)).sum::<u64>() < count {
+        return None;
+    }
+    let mut left = count;
+    let mut messages = Vec::new();
+    for (id, quantity) in stacks {
+        if left == 0 {
+            break;
+        }
+        let take = u32::try_from(left.min(u64::from(quantity))).unwrap_or(quantity);
+        let rest = world.inventories.take(owner, id, take)?;
+        messages.push(if rest == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: rest }
+        });
+        left -= u64::from(take);
+    }
+    Some(messages)
 }
 
 impl Session {
@@ -40,12 +75,16 @@ impl Session {
             .items(model)
             .iter()
             .filter_map(|&item| {
-                let price = world.items.get(item)?.price;
+                let table = world.items.get(item)?.price;
+                let offer = world.shops.offer(model, item)?;
                 Some(ShopOffer {
                     model: item,
                     effects: String::new(),
-                    currency: None,
-                    price: i64::from(price),
+                    currency: match offer.currency {
+                        Currency::Item(currency) => Some(currency),
+                        _ => None,
+                    },
+                    price: i64::from(offer.price.unwrap_or(table)),
                     rest: ";".into(),
                 })
             })
@@ -73,25 +112,51 @@ impl Session {
         let Some(id) = self.selected else {
             return refused;
         };
-        let unit = world.items.get(model).map(|m| u64::from(m.price));
-        let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
-        let sold_here = world.shops.items(npc).contains(&model);
-        let (Some(total), true, true) = (total, sold_here, quantity > 0) else {
-            return refused;
-        };
-        let Some(c) = world.characters.get_mut(id) else {
-            return refused;
-        };
-        if c.kamas < total {
-            return refused;
+        // the game answers nothing to a quantity above 100000, and one pet at a time (spec 41 §4t)
+        if quantity > MAX_BUY {
+            return Reply::default();
         }
-        c.kamas -= total;
+        if quantity > 1 && world.items.get(model).is_some_and(|m| m.kind == crate::pets::PET_KIND) {
+            return Reply {
+                messages: vec![ServerMessage::ServerNotice(super::merchant::texts::PET_ONE_ONLY.into())],
+                close: false,
+            };
+        }
+        let table = world.items.get(model).map(|m| m.price);
+        let offer = world.shops.offer(npc, model);
+        let unit = table.zip(offer).map(|(t, o)| u64::from(o.price.unwrap_or(t)));
+        let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
+        let (Some(total), Some(offer), true) = (total, offer, quantity > 0) else {
+            return refused;
+        };
+        let Some(c) = world.characters.get(id) else {
+            return refused;
+        };
         let owner = c.name.clone();
+        let mut messages = Vec::new();
+        match offer.currency {
+            Currency::Kamas => {
+                if c.kamas < total {
+                    return refused;
+                }
+            }
+            // the server keeps no points of the account: such an offer cannot be paid
+            Currency::Points => return refused,
+            Currency::Item(currency) => match pay_with_item(world, &owner, currency, total) {
+                Some(taken) => messages = taken,
+                None => return refused,
+            },
+        }
+        if offer.currency == Currency::Kamas {
+            if let Some(c) = world.characters.get_mut(id) {
+                c.kamas -= total;
+            }
+        }
         let object = world.inventories.create(world.items, &owner, model, quantity, false, world.clock_ms);
         let Some(item) = world.inventories.of(&owner).into_iter().find(|i| i.id == object) else {
             return refused;
         };
-        let mut messages = vec![ServerMessage::ItemsAdded(vec![item])];
+        messages.push(ServerMessage::ItemsAdded(vec![item]));
         if let Some(c) = world.characters.get(id) {
             messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
             messages.push(pods_of(c, world.items, world.inventories));

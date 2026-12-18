@@ -199,6 +199,9 @@ fn more_messages_seen_on_the_game_server() {
     assert_eq!(server_back("ECK16|~"), S::StableOpened("~".into()));
     assert_eq!(server_back("Ee+5:10:x"), S::StableEntry { kind: '+', text: "5:10:x".into() });
     assert_eq!(server_back("Ee-5"), S::StableEntry { kind: '-', text: "5".into() });
+    assert_eq!(server_back("Ef+5:10:x"), S::PenEntry { kind: '+', text: "5:10:x".into() });
+    assert_eq!(server_back("Ef-5"), S::PenEntry { kind: '-', text: "5".into() });
+    assert_eq!(server_back("Rv"), S::MountPanelClosed);
     assert_eq!(server_back("ZS0"), S::AlignmentSide(0));
     assert_eq!(server_back("al|0;0|512;1|513;-1"), S::SubareaSides(vec![(0, 0), (512, 1), (513, -1)]));
     assert_eq!(server_back("am512|1|1"), S::SubareaSide { subarea: 512, side: 1, n: 1 });
@@ -225,6 +228,8 @@ fn more_messages_seen_on_the_game_server() {
 fn the_death_and_the_ghost_request_are_read_and_written_as_the_game_has_them() {
     assert_eq!(server_back("M112"), S::Dead);
     assert_eq!(server_back("AR3K"), S::AccountRights("3K".into()));
+    assert_eq!(server_back("IH2;-12|5;-9"), S::PhoenixList("2;-12|5;-9".into()));
+    assert_eq!(server_back("IH"), S::PhoenixList(String::new()));
     assert_eq!(C::read("F", ClientPhase::Normal).unwrap(), C::Release);
     assert_eq!(C::Release.write(), "F");
 }
@@ -249,6 +254,14 @@ fn the_mount_messages_read_and_write_back() {
     assert_eq!(client_back("Rx25", phase), C::MountShare(25));
     assert_eq!(client_back("RnBig Rex", phase), C::MountRename("Big Rex".into()));
     assert_eq!(client_back("Rd12", phase), C::MountDescribe(12));
+    assert_eq!(client_back("Rb", phase), C::MountBuyPark);
+    assert_eq!(client_back("Rv", phase), C::MountClosePanel);
+    assert_eq!(client_back("Rp12", phase), C::MountDescribeInPark(12));
+    assert_eq!(C::read("Rp12|3", phase).unwrap(), C::MountDescribeInPark(12), "the tail of the pen is not kept");
+    assert_eq!(client_back("Rs500000", phase), C::MountSellPark(500_000));
+    assert_eq!(client_back("Ro321", phase), C::MountRemoveObject(321));
+    assert_eq!(client_back("Efp9", phase), C::PenMove { action: 'p', id: 9 });
+    assert_eq!(client_back("Efg9", phase), C::PenMove { action: 'g', id: 9 });
 }
 
 #[test]

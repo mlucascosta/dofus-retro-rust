@@ -198,6 +198,24 @@ fn a_resurrection_makes_a_new_pet_with_one_life_point() {
 }
 
 #[test]
+fn the_ghost_pet_comes_back_for_one_resurrection_item() {
+    use crate::inventories::Inventories;
+    let mut inventories = Inventories::default();
+    let ghost = inventories.give("Bow", 7001, 1, "");
+    inventories.set_pet(ghost, PetState { life: 0, corpulence: -3, meals: 4, ..PetState::new(7000, 0) });
+    assert!(resurrect_ghost(&mut inventories, "Bow", ghost, 99).is_none(), "no resurrection item in the bag");
+    let potion = inventories.give("Bow", RESURRECTION_ITEM, 2, "");
+    let item = resurrect_ghost(&mut inventories, "Bow", ghost, 99).expect("it comes back");
+    assert_eq!(item.model, 7000);
+    assert!(item.effects.contains("#1#0#1"), "the life shown is 1: {}", item.effects);
+    let state = inventories.pet(ghost).unwrap();
+    assert_eq!((state.life, state.corpulence, state.meals, state.last_meal), (1, 0, 0, 99));
+    assert_eq!(inventories.of("Bow").iter().find(|i| i.id == potion).unwrap().quantity, 1, "one item was spent");
+    assert!(resurrect_ghost(&mut inventories, "Bow", ghost, 99).is_none(), "a living pet is not resurrected");
+    assert!(resurrect_ghost(&mut inventories, "Bow", 999, 99).is_none(), "an object that is not a pet");
+}
+
+#[test]
 fn souls_are_counted_by_monster_and_give_points_by_the_quantity_of_each() {
     let t = template(7003); // gain 1, ceiling 100; 7c: monster 31 needs 5, monster 32 needs 2
     let text = eat_souls(&t, "", &[(31, 7), (32, 5), (99, 3)]);

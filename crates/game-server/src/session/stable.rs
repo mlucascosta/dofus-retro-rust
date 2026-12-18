@@ -44,12 +44,12 @@ fn action_paddock(map: u32) -> u32 {
 
 fn entry(mount: &mut mounts::Mount, now: i64) -> ServerMessage {
     let kind = if mount.size == 50 { '~' } else { '+' };
-    ServerMessage::StableEntry { kind, text: mount.parse(now, -1) }
+    ServerMessage::StableEntry { kind, text: mount.packet(now) }
 }
 
 impl Session {
     /// The paddock whose stable a move works on: the one of the map of the character, or the fixed one (spec 52 §5.4).
-    fn stable_paddock(&self, world: &World) -> Option<u32> {
+    pub(super) fn stable_paddock(&self, world: &World) -> Option<u32> {
         let map = self.place?.0;
         if world.paddocks.get(map).is_some() {
             return Some(map);
@@ -65,13 +65,19 @@ impl Session {
         let Some(map) = self.place.map(|(m, _)| action_paddock(m)).filter(|p| world.paddocks.get(*p).is_some()) else {
             return Vec::new();
         };
-        let now = super::pet::unix_ms();
+        let now = super::pet::now(world);
+        let births = self.park_births(world, map, &name);
         let ids: Vec<u32> = world.inventories.mounts().stabled(&name, map).iter().map(|m| m.id).collect();
+        let pen: Vec<u32> = world.inventories.mounts().raised(&name, map).iter().map(|m| m.id).collect();
+        let raising: Vec<String> = pen
+            .into_iter()
+            .filter_map(|id| world.inventories.mounts_mut().get_mut(id).map(|m| m.packet(now)))
+            .collect();
         let mut grown = Vec::new();
         let mut young = Vec::new();
         for id in ids {
             if let Some(m) = world.inventories.mounts_mut().get_mut(id) {
-                let packet = m.parse(now, -1);
+                let packet = m.packet(now);
                 if m.size == 50 {
                     young.push(packet);
                 } else {
@@ -80,7 +86,8 @@ impl Session {
             }
         }
         self.stable = true;
-        let mut out = vec![ServerMessage::StableOpened(format!("{}~", grown.join(";")))];
+        let mut out = vec![ServerMessage::StableOpened(format!("{}~{}", grown.join(";"), raising.join(";")))];
+        out.extend(births);
         out.extend(young.into_iter().map(|text| ServerMessage::StableEntry { kind: '~', text }));
         out
     }
@@ -92,7 +99,7 @@ impl Session {
         }
         let (Some(cid), Some(map)) = (self.selected, self.stable_paddock(world)) else { return Reply::default() };
         let Some(owner) = world.characters.get(cid).map(|c| c.name.clone()) else { return Reply::default() };
-        let now = super::pet::unix_ms();
+        let now = super::pet::now(world);
         let info = |code: &str| ServerMessage::Info { code: code.into(), params: None };
         let full = world.inventories.mounts().stabled(&owner, map).len() >= mounts::STABLE_SIZE;
         let mut out = Vec::new();
@@ -122,7 +129,7 @@ impl Session {
                     .inventories
                     .mounts_mut()
                     .get_mut(number)
-                    .filter(|m| m.owner == owner && m.stable == Some(map))
+                    .filter(|m| m.owner == owner && m.stable == Some(map) && !m.raising)
                 else {
                     return Reply::default();
                 };
@@ -138,8 +145,11 @@ impl Session {
                 out.push(ServerMessage::StableEntry { kind: '-', text: number.to_string() });
             }
             'g' => {
-                let in_stable =
-                    world.inventories.mounts().get(number).is_some_and(|m| m.owner == owner && m.stable == Some(map));
+                let in_stable = world
+                    .inventories
+                    .mounts()
+                    .get(number)
+                    .is_some_and(|m| m.owner == owner && m.stable == Some(map) && !m.raising);
                 if !in_stable {
                     return Reply { messages: vec![info("1104")], close: false };
                 }

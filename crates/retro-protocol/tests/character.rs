@@ -372,6 +372,14 @@ fn item_ids_are_hexadecimal_in_the_lists_and_decimal_in_the_move_message() {
 }
 
 #[test]
+fn guild_paddock_teleport_and_collector_defence_messages_round_trip() {
+    assert_eq!(client_back("gf3002"), C::GuildPaddockTeleport(3002));
+    assert_eq!(client_back("JO1|5|3"), C::JobOptions { position: 1, options: 5, slots: 3 });
+    assert_eq!(client_back("gTJ-10001"), C::GuildCollectorDefence { join: true, collector: -10001 });
+    assert_eq!(client_back("gTV-10001"), C::GuildCollectorDefence { join: false, collector: -10001 });
+}
+
+#[test]
 fn house_and_code_messages_round_trip() {
     assert_eq!(client_back("hB"), C::HouseBuy);
     assert_eq!(client_back("hS90000"), C::HouseSell(90000));

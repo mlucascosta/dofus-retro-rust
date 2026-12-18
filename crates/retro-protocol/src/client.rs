@@ -222,6 +222,19 @@ pub enum ClientMessage {
     HouseGuild(String),
     /// `gh<house>`: goes to a guild house.
     GuildHouseTeleport(u32),
+    /// `gf<map>`: goes to a paddock of the guild.
+    GuildPaddockTeleport(u32),
+    /// `JO<place>|<options>|<slots>`: sets the options of the job in this place (bits 1, 2 and 4) and its public slots.
+    JobOptions {
+        position: u32,
+        options: u32,
+        slots: u32,
+    },
+    /// `gTJ<collector>` (true) or `gTV<collector>` (false): offers to defend a collector in a fight, or withdraws.
+    GuildCollectorDefence {
+        join: bool,
+        collector: i64,
+    },
     /// `GA507<skill>`: a skill of the panel inside the house.
     HousePanel(u32),
     /// `KV`: closes the code window.
@@ -424,6 +437,22 @@ pub enum ClientMessage {
     MountRelease,
     /// `Rc`: castrates the mount.
     MountCastrate,
+    /// `Rb`: buys the paddock of the map.
+    MountBuyPark,
+    /// `Rp<mount>`: asks for the description of a mount of the paddock (the same answer as `Rd`).
+    MountDescribeInPark(u32),
+    /// `Rs<price>`: puts the paddock of the map up for sale at the price (0 takes it off the sale).
+    MountSellPark(u32),
+    /// `Rv`: the panel of the sale of the paddock closes.
+    MountClosePanel,
+    /// `Ro<cell>`: takes the breeding object off a cell of the paddock.
+    MountRemoveObject(i32),
+    /// `Ef<action><number>`: moves a mount between the stable and the pen of the paddock (`p` to the pen, `g` back to the
+    /// stable).
+    PenMove {
+        action: char,
+        id: u32,
+    },
     /// `Er<action><number>`: moves a mount between the certificate, the stable and the equipped place (`C`, `c`, `g`,
     /// `p`); the number is the item or the mount.
     StableMove {
@@ -515,6 +544,19 @@ impl ClientMessage {
             Some(M::HouseGuild(r.to_owned()))
         } else if let Some(r) = t.strip_prefix("gh") {
             Some(M::GuildHouseTeleport(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("gf") {
+            Some(M::GuildPaddockTeleport(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("JO") {
+            let mut f = r.split('|');
+            Some(M::JobOptions {
+                position: f.next()?.parse().ok()?,
+                options: f.next()?.parse().ok()?,
+                slots: f.next()?.parse().ok()?,
+            })
+        } else if let Some(r) = t.strip_prefix("gTJ") {
+            Some(M::GuildCollectorDefence { join: true, collector: r.parse().ok()? })
+        } else if let Some(r) = t.strip_prefix("gTV") {
+            Some(M::GuildCollectorDefence { join: false, collector: r.parse().ok()? })
         } else if let Some(r) = t.strip_prefix("GA507") {
             Some(M::HousePanel(r.parse().ok()?))
         } else if t == "KV" {
@@ -671,6 +713,19 @@ impl ClientMessage {
             Some(M::MountRelease)
         } else if t == "Rc" {
             Some(M::MountCastrate)
+        } else if t == "Rb" {
+            Some(M::MountBuyPark)
+        } else if t == "Rv" {
+            Some(M::MountClosePanel)
+        } else if let Some(r) = t.strip_prefix("Rp") {
+            Some(M::MountDescribeInPark(r.split('|').next()?.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("Rs") {
+            Some(M::MountSellPark(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("Ro") {
+            Some(M::MountRemoveObject(r.parse().ok()?))
+        } else if let Some(r) = t.strip_prefix("Ef") {
+            let action = r.chars().next().filter(|c| matches!(c, 'g' | 'p'))?;
+            Some(M::PenMove { action, id: r[1..].parse().ok()? })
         } else if let Some(r) = t.strip_prefix("Er") {
             let action = r.chars().next().filter(|c| matches!(c, 'C' | 'c' | 'g' | 'p'))?;
             Some(M::StableMove { action, id: r[1..].parse().ok()? })
@@ -936,6 +991,9 @@ impl ClientMessage {
             M::HouseExpel(id) => format!("hQ{id}"),
             M::HouseGuild(text) => format!("hG{text}"),
             M::GuildHouseTeleport(id) => format!("gh{id}"),
+            M::GuildPaddockTeleport(map) => format!("gf{map}"),
+            M::JobOptions { position, options, slots } => format!("JO{position}|{options}|{slots}"),
+            M::GuildCollectorDefence { join, collector } => format!("gT{}{collector}", if *join { 'J' } else { 'V' }),
             M::HousePanel(skill) => format!("GA507{skill}"),
             M::CodeClose => "KV".to_owned(),
             M::CodeEnter(code) => format!("KK0|{code}"),
@@ -1005,6 +1063,12 @@ impl ClientMessage {
             M::MountRide => "Rr".to_owned(),
             M::MountRelease => "Rf".to_owned(),
             M::StableMove { action, id } => format!("Er{action}{id}"),
+            M::PenMove { action, id } => format!("Ef{action}{id}"),
+            M::MountBuyPark => "Rb".to_owned(),
+            M::MountDescribeInPark(id) => format!("Rp{id}"),
+            M::MountSellPark(price) => format!("Rs{price}"),
+            M::MountClosePanel => "Rv".to_owned(),
+            M::MountRemoveObject(cell) => format!("Ro{cell}"),
             M::MountCastrate => "Rc".to_owned(),
             M::MountShare(n) => format!("Rx{n}"),
             M::MountRename(name) => format!("Rn{name}"),

@@ -2689,3 +2689,20 @@ invocação de alcance 0 lançada na própria casa; busca do inimigo (invocaçã
 
 **Falta.** Nada dos 25 modelos. Seguem os pontos dos §88 a §91 (IA 110 a 121 com invocador nulo, ficar em frente do alvo, recuo por alcance
 mínimo; IA 20 com inimigo longe).
+
+## 94. IA 110 a 121: ficar em frente do alvo e recuo por alcance mínimo (T270)
+
+- **Ficar em frente (`move_in_front`, fecha a pendência 3 do §91).** O monstro com PM e fora da casa vizinha ao alvo escolhe,
+  nas quatro retas que passam pelo alvo, até o alcance do feitiço, a casa livre mais perto de si (a primeira ganha o empate;
+  uma reta para na primeira casa não andável ou ocupada) e anda o caminho mais curto até ela, na conta dos PM, parando na
+  primeira casa em reta com o alvo. Ours: não há a checagem de glifo do jogo nas casas.
+- **Onde entra.** Classe 11, fase 1: o 434 não foi lançado, o alvo não está em reta dentro do alcance e o passo andou:
+  `próxima(0,4,1500)`. Classe 8, fase 3: o 150 não foi lançado e o alvo já está em reta: se o passo andou, `próxima(2,2,2000)`.
+- **Recuo (`retreat_for_min_range`, fecha a pendência 4 do §91, só nos IA 110 a 121).** O alvo mais perto que o alcance mínimo do
+  feitiço (e não vizinho, e sem poder lançar da casa de agora): até 30 vezes o monstro procura um vizinho mais longe do alvo de
+  onde o feitiço alcança, e anda até a casa achada (cabendo nos PM), sem seguir para o andar comum. Ours: o vizinho tem de ser
+  andável e livre. O andar comum do §17 dos outros modelos (IA 102) segue sem recuo.
+- **Falta:** passos que leem o invocador nulo (o jogo falha, indefinido), invocação das classes 10 e 5, IA 20 com inimigo longe e
+  o passo que evita armadilha.
+- **Testes** (`ai/ia110_121_tests.rs`): passo para a reta, sem passo ao lado do alvo ou sem PM, recuo até o alcance mínimo.
+

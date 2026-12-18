@@ -36,8 +36,10 @@ mod login;
 mod market;
 mod merchant;
 mod mount;
+
 mod movement;
 mod object;
+mod park;
 mod party;
 mod pet;
 mod prism;
@@ -472,6 +474,12 @@ impl Session {
             ClientMessage::MountDescribe(id) => self.mount_describe(id, world),
             ClientMessage::MountRelease => self.mount_release(world),
             ClientMessage::StableMove { action, id } => self.stable_move(action, id, world),
+            ClientMessage::PenMove { action, id } => self.pen_move(action, id, world),
+            ClientMessage::MountBuyPark => self.park_buy(world),
+            ClientMessage::MountSellPark(price) => self.park_sell(price, world),
+            ClientMessage::MountClosePanel => self.park_close_panel(),
+            ClientMessage::MountRemoveObject(cell) => self.park_remove_object(cell, world),
+            ClientMessage::MountDescribeInPark(id) => self.mount_describe(id, world),
             ClientMessage::MountCastrate => self.mount_castrate(world),
             ClientMessage::DialogEnd => {
                 // the character leaves a dialog it is in: the server answers `DV` (and says nothing when there is none)
@@ -605,6 +613,9 @@ impl Session {
             ClientMessage::HouseExpel(who) => self.house_expel(who, world),
             ClientMessage::HouseGuild(text) => self.house_guild(&text, world),
             ClientMessage::GuildHouseTeleport(house) => self.guild_house_teleport(house, world),
+            ClientMessage::GuildPaddockTeleport(map) => self.guild_paddock_teleport(map, world),
+            ClientMessage::JobOptions { position, options, slots } => self.job_options(position, options, slots, world),
+            ClientMessage::GuildCollectorDefence { join, collector } => self.collector_defence(join, collector, world),
             ClientMessage::HousePanel(skill) => self.house_panel(skill, world),
             ClientMessage::CodeClose => self.code_close(),
             ClientMessage::CodeEnter(code) => self.code_enter(&code, world),

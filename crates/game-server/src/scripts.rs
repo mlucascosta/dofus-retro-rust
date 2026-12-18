@@ -51,6 +51,8 @@ pub enum Step {
     Take { model: u32, count: u32 },
     /// Gives experience points.
     Xp(u64),
+    /// Adds energy, a fixed `min` or a roll from `min` to `max` (the game's script action 21); `max` 0 means fixed.
+    Energy { min: i64, max: i64 },
     /// Ends the dialog and moves the character to a map and cell; the run stops here.
     Teleport { map: u32, cell: i32 },
     /// Like `Ask`, with the name of the character as the one parameter of the question.
@@ -208,6 +210,11 @@ fn parse_steps(text: &str) -> Result<Rule, String> {
             ["obj", q, o] => Step::Complete { quest: number(q)?, objective: number(o)? },
             ["take", m, n] => Step::Take { model: number(m)?, count: number(n)? },
             ["xp", n] => Step::Xp(n.parse().map_err(|_| format!("{n} is not a number"))?),
+            ["energy", a] => Step::Energy { min: a.parse().map_err(|_| format!("{a} is not a number"))?, max: 0 },
+            ["energy", a, b] => Step::Energy {
+                min: a.parse().map_err(|_| format!("{a} is not a number"))?,
+                max: b.parse().map_err(|_| format!("{b} is not a number"))?,
+            },
             ["tp", m, c] => {
                 Step::Teleport { map: number(m)?, cell: c.parse().map_err(|_| format!("{c} is not a number"))? }
             }
@@ -365,6 +372,14 @@ mod tests {
         assert_eq!(rule.otherwise, vec![Step::Ask { question: 3666, answers: vec![] }, Step::End]);
         let scripts = Scripts::parse("8|-|3286|tp:10302:296\n").unwrap();
         assert_eq!(scripts.pick(8, 3286, |_| true).unwrap().steps, vec![Step::Teleport { map: 10302, cell: 296 }]);
+    }
+
+    #[test]
+    fn the_energy_step_reads_a_fixed_value_or_a_range() {
+        let scripts = Scripts::parse("9|-|-|energy:500\n10|-|-|energy:100:300\n").unwrap();
+        assert_eq!(scripts.pick(9, 0, |_| true).unwrap().steps, vec![Step::Energy { min: 500, max: 0 }]);
+        assert_eq!(scripts.pick(10, 0, |_| true).unwrap().steps, vec![Step::Energy { min: 100, max: 300 }]);
+        assert!(Scripts::parse("9|-|-|energy:x\n").is_err());
     }
 
     #[test]

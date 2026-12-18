@@ -388,3 +388,75 @@ Pendências desta volta:
   está nas condições do modelo da poção, e só fora de luta) é a da seção 1.7 e o menu de uso a reaproveitará.
 - P-M6 (a energia cair ao entrar em luta com cansaço alto) e P-M2 (o descanso do cansaço) seguem pendentes: não foram lidos
   nesta rodada com o rigor das outras regras, e a luta e o relógio de montarias não existem aqui.
+
+## 7. Criação, cercados e os pacotes `R` restantes (S15, 18/12)
+
+Com esta seção os 11 pacotes `R` existem (`Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`). Código:
+`game_server::breeding` (regras puras, testadas com sorteios fixos), `session/park.rs` (pacotes), `mounts` (estado) e
+`retro_game::mount_panels` (modelo do cliente). Textos de jogador em `retro_game::texts`.
+
+### 7.1 Pacotes
+
+- `Rb` (comprar o cercado do mapa): recusa, nesta ordem, `Im197` (preço 0, não está à venda), `Im1135` (sem guilda), `Im198` (não
+  é o líder), aviso de espera (guilda com até uma hora de vida), `Im1103` (limite de cercados: nível da guilda ÷ 10), `Im182`
+  (kamas). Dá certo: tira os kamas, paga ao dono antigo no banco da conta dele, passa dono e guilda, o preço volta a 0 (fora
+  de venda) e o aviso `Rp` novo vai a todos do mapa.
+- `Rs<preço>` (pôr à venda ou tirar): só do dono e só com o cercado sem montarias (aviso próprio); `Im194` sem dono, `Im195` quem
+  não é o dono. O aviso `Rp` novo vai ao mapa.
+- `Rv`: o servidor responde `Rv` e o painel de venda fecha.
+- `Ro<célula>` (tirar o objeto de criação): sem guilda a resposta é vazia; sem o direito de cercados `Im193`. O objeto volta ao
+  inventário com o efeito de durabilidade (`32c####` + durabilidade em hexadecimal) e o servidor manda `GDO+` de remoção da
+  célula.
+- `Rp<número>` (do cliente, com cauda `|…` ignorada): descreve uma montaria do cercado como `Rd`.
+- `Ef`: com o estábulo aberto, `Efp<número>` leva a montaria do estábulo ao cercado e `Efg<número>` a traz de volta; a resposta
+  é `Ef+<pacote>` ou `Ef-<número>`. O cercado cheio dá `Im1107` (o limite é o tamanho do cercado; o estábulo tem o seu).
+
+### 7.2 Objetos de criação
+
+Cada modelo é de um tipo: maturidade, resistência, energia, amor, serenidade ou calma (faixas em `breeding::kind_of`). A montaria
+só usa o objeto se não estiver no limite de cansaço (240) nem pronta para cruzar. Cada uso gasta 1 de durabilidade (alguns modelos não
+gastam), dá o efeito do tipo multiplicado pelo fator de cansaço (`fatigue_factor`, 1,0 até 160 e subindo até 3,0; 0 no limite),
+soma 1 de cansaço e puxa a serenidade em 2 (para baixo no macho, para cima na fêmea). Maturidade só vale com a serenidade perto de 0
+e faz o filhote crescer ao chegar perto do máximo; resistência só com serenidade abaixo de 0; amor só acima de 0. A capacidade
+correspondente soma 1 ao ganho. `ParkState::place` guarda as recusas de pôr o objeto (sem guilda, sem direito, célula errada ou
+ocupada, cercado cheio).
+
+### 7.3 Cansaço, descanso e o relógio
+
+A cada hora toda montaria perde 10 de cansaço (`rest_hour`, `rest_all`; resolve P-M2 e P-C5). O servidor, a cada 30 s, deixa cada
+montaria de cada cercado usar um objeto sorteado e cruza as que podem (`breeding::tick`), e manda a durabilidade nova ao mapa. O
+estado de movimento é aproximado: no jogo a montaria anda pelo cercado e usa o objeto da célula vizinha; aqui o sorteio faz esse papel.
+
+### 7.4 Pareamento, gestação e filhotes
+
+Fêmea e macho de sexos diferentes, ambos prontos (nível, amor e resistência altos, reprodução abaixo de 20 e não castrados)
+cruzam: cada um paga 500 de amor e de resistência, a fêmea guarda a data e o par, o macho conta a reprodução na hora e a fêmea no
+parto. O parto vem depois de `gestation_hours` (média entre 36 e 12 horas pela geração); passada uma semana do prazo a ninhada é
+perdida. A ninhada é de 1 ou 2 (a capacidade de reprodução soma 1 por pai). A cor do filhote vem da tabela de cruzamentos
+(`CROSSINGS`) ou de um ancestral sorteado; os ancestrais são os 14 da mãe e do pai embaralhados em geração; o filhote nasce com
+tamanho 50, nível 1 e serenidade 5000, no estábulo do cercado, e pode ganhar uma capacidade sorteada ou herdada. O macho ou a
+fêmea selvagem some depois do parto. Os filhotes são contados ao abrir o estábulo (`Im1111` com a quantidade, `Im1105`, `Im1112`).
+Resolve P-S5 e a parte de gestação de P-C2.
+
+### 7.5 Persistência
+
+A montaria guarda no banco (formato de montaria versão 4) se está criando, a data da gestação e a companheira. O estado do
+cercado (dono, guilda, preço, objetos) fica **só em memória**: reinício do servidor volta ao estado da tabela.
+
+### 7.6 Ressurreição do familiar
+
+`pets::resurrect_ghost` gasta um item de ressurreição (modelo 8012) do saco, volta o modelo vivo, 1 de vida, corpulência 0 e refeição
+nova, e devolve o objeto com os efeitos. A troca com o NPC (P-F2) ainda não chama a regra.
+
+### 7.7 Cliente
+
+`retro_game::mount_panels` (`UI_Mount`, `UI_MountStorage`, `UI_MountParkSale`, `UI_MountViewer`, `UI_MountAncestorsViewer`): estado do
+estábulo e do cercado (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) em `GameState::mounts` e os cliques que viram pacotes (`Efp`/`Efg`, `Rs`,
+`Rv`, `Rb`, `Rp`, `Ro`). O desenho não entra.
+
+### 7.8 Pendências
+
+- P-C2b: pôr o objeto de criação no cercado depende do uso de item (`OU`), que o servidor não tem; só a regra existe.
+- P-C4: as montarias do cercado como atores do mapa (`GM`), a posição e o caminho no cercado, e o `Im0111` com as coordenadas.
+- P-C6: guardar o estado do cercado (dono, preço, objetos) no banco.
+- P-F2: ligar a troca do fantasma com o NPC a `resurrect_ghost`.

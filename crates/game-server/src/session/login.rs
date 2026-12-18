@@ -228,7 +228,7 @@ pub(super) fn pods_of(c: &Character, items: &ItemTable, inventories: &Inventorie
 
 impl Session {
     /// `AB<stat>` (spec 17 §1, spec 42 §3): spends characteristic points on a base stat and answers a new sheet. Vitality
-    /// costs one point for one (not for the class 11). The other stats follow the tiers of `custos-capital.txt` (spec 46
+    /// costs one point for one (two for the class 11, spec 41 §3d). The other stats follow the tiers of `custos-capital.txt` (spec 46
     /// §6.21): the cost and the gain of the tier of the stat's base value; without the table, or without the points, or in
     /// a fight, nothing comes back.
     pub(super) fn boost_stat(&mut self, stat: retro_protocol::inventory::BaseStat, world: &mut World) -> Reply {
@@ -238,7 +238,7 @@ impl Session {
         let Some(c) = world.characters.get_mut(id) else {
             return Reply::default();
         };
-        let class11 = c.breed.0 == 11;
+        let gain = crate::breeds::vitality_gain(c.breed.0);
         if self.fight.is_some() {
             return Reply::default();
         }
@@ -257,16 +257,13 @@ impl Session {
             let worn = worn_bonus(c, world.inventories, world.items);
             return Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false };
         }
-        if class11 {
-            return Reply::default();
-        }
         if c.capital < crate::formulas::VITALITY_COST {
             return Reply::default();
         }
         c.capital -= crate::formulas::VITALITY_COST;
-        c.vitality += 1;
+        c.vitality += gain as u32;
         // the life now rises with the life at most, as the game's boost does
-        c.life = c.life.map(|life| life + 1);
+        c.life = c.life.map(|life| life + gain);
         let c = &*c;
         let worn = worn_bonus(c, world.inventories, world.items);
         Reply { messages: vec![ServerMessage::Stats(sheet(c, &worn))], close: false }
@@ -424,13 +421,19 @@ impl Session {
         let Some(object) = world.inventories.of(&owner).into_iter().find(|i| i.id == id && i.position.is_none()) else {
             return Reply::default();
         };
-        // the life effect: `6e#<min>#<max>#...` (hex); a fixed value when the maximum is 0, else a roll between them
-        let Some((min, max)) = object.effects.split(',').find_map(|e| {
-            let mut f = e.split('#');
-            (i64::from_str_radix(f.next()?, 16).ok()? == 110).then_some(())?;
-            let min = i64::from_str_radix(f.next()?, 16).ok()?;
-            Some((min, f.next().and_then(|m| i64::from_str_radix(m, 16).ok()).unwrap_or(0)))
-        }) else {
+        // an effect: `<code>#<min>#<max>#...` (hex); a fixed value when the maximum is 0, else a roll between them
+        let effect = |code: i64| {
+            object.effects.split(',').find_map(|e| {
+                let mut f = e.split('#');
+                (i64::from_str_radix(f.next()?, 16).ok()? == code).then_some(())?;
+                let min = i64::from_str_radix(f.next()?, 16).ok()?;
+                Some((min, f.next().and_then(|m| i64::from_str_radix(m, 16).ok()).unwrap_or(0)))
+            })
+        };
+        if let Some((min, max)) = effect(139) {
+            return self.use_energy_item(cid, id, (min, max), world);
+        }
+        let Some((min, max)) = effect(110) else {
             return Reply::default();
         };
         let Some(max_life) =
@@ -458,6 +461,34 @@ impl Session {
             messages.push(pods_of(c, world.items, world.inventories));
         }
         messages.push(ServerMessage::Info { code: "01".into(), params: Some(points.to_string()) });
+        crate::persist::save(world);
+        Reply { messages, close: false }
+    }
+
+    /// The energy effect (139) of a consumable (spec 41 §15, item 7): the energy rises by the value of the effect, at most
+    /// to the maximum, one object is spent, and the server answers with the object change, the sheet and `Im07;<value>`.
+    /// Nothing is answered, and nothing is spent, when the energy is already full.
+    fn use_energy_item(&mut self, cid: CharacterId, id: u32, (min, max): (i64, i64), world: &mut World) -> Reply {
+        let Some((owner, energy)) = world.characters.get(cid).map(|c| (c.name.clone(), c.energy)) else {
+            return Reply::default();
+        };
+        if energy == energy::MAX_ENERGY {
+            return Reply::default();
+        }
+        let mut rng = crate::item_roll::ItemRng::seeded(world.clock_ms ^ u64::from(id));
+        let value = if max > min { rng.range(min, max) } else { min };
+        let Some(left) = world.inventories.take(&owner, id, 1) else { return Reply::default() };
+        world.characters.set_energy(cid, energy::raised(energy, value));
+        let mut messages = vec![if left == 0 {
+            ServerMessage::ItemRemoved(id)
+        } else {
+            ServerMessage::ItemQuantity { id, quantity: left }
+        }];
+        if let Some(c) = world.characters.get(cid) {
+            messages.push(ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))));
+            messages.push(pods_of(c, world.items, world.inventories));
+        }
+        messages.push(ServerMessage::Info { code: "07".into(), params: Some(value.to_string()) });
         crate::persist::save(world);
         Reply { messages, close: false }
     }
@@ -622,8 +653,11 @@ impl Session {
         let Some(c) = world.characters.get(id) else {
             return Reply::default();
         };
+        // a ghost is told where the phoenix statues are, and the one that is back is told there are none
+        let statues = if c.energy == 0 { energy::PHOENIX_LIST } else { "" };
         let messages = vec![
             ServerMessage::Stats(sheet(c, &worn_bonus(c, world.inventories, world.items))),
+            ServerMessage::PhoenixList(statues.to_owned()),
             ServerMessage::AccountRights("6bk".into()),
         ];
         if let Some(conn) = self.link {

@@ -82,3 +82,50 @@ fn the_class8_casts_its_cut_on_the_foe_in_reach() {
     fight.ia110_121_turn(&g, &table, MONSTER, 1, &mut out);
     assert_eq!(count(&fight, 150), 6, "phase 3 cuts and goes back to phase 3 while the 6 AP pay");
 }
+
+#[test]
+fn a_monster_off_the_lines_of_its_foe_steps_in_front_of_it_and_stops_on_the_first_cell_in_line() {
+    let (g, mut fight, _table) = ia110_121(112);
+    let hero = fight.fighters.iter().find(|f| f.id != MONSTER && f.life > 0).map(|f| f.id).unwrap();
+    let hero_cell = fight.cell_of(hero);
+    let off = along(&g, along(&g, hero_cell, 3, 3), 1, 1);
+    set_cell(&mut fight, MONSTER, off);
+    assert!(sight::straight_direction(&g, off, hero_cell).is_none(), "the test cell is off the lines");
+    let mut out = Vec::new();
+    assert!(fight.move_in_front(&g, MONSTER, hero, 8, 1, &mut out), "it walked");
+    let now = fight.cell_of(MONSTER);
+    assert_ne!(now, off);
+    assert!(sight::straight_direction(&g, now, hero_cell).is_some(), "now in line with the foe");
+}
+
+#[test]
+fn a_monster_next_to_its_foe_or_without_mp_does_not_step_in_front() {
+    let (g, mut fight, _table) = ia110_121(112);
+    let hero = fight.fighters.iter().find(|f| f.id != MONSTER && f.life > 0).map(|f| f.id).unwrap();
+    let hero_cell = fight.cell_of(hero);
+    set_cell(&mut fight, MONSTER, along(&g, hero_cell, 3, 1));
+    let mut out = Vec::new();
+    assert!(!fight.move_in_front(&g, MONSTER, hero, 8, 1, &mut out), "next to the foe");
+    set_cell(&mut fight, MONSTER, along(&g, along(&g, hero_cell, 3, 3), 1, 1));
+    set_mp_ap(&mut fight, MONSTER, 0, 6);
+    assert!(!fight.move_in_front(&g, MONSTER, hero, 8, 1, &mut out), "no MP");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_foe_nearer_than_the_minimum_range_makes_the_monster_back_away_to_a_cell_that_lets_it_cast() {
+    let (g, mut fight, _) = ia110_121(120);
+    let table = SpellTable::parse("150:1:1:3:8:0:100,4,4,0,100,1d1+0\n").unwrap().with_types("150:0\n").unwrap();
+    let hero = fight.fighters.iter().find(|f| f.id != MONSTER && f.life > 0).map(|f| f.id).unwrap();
+    let hero_cell = fight.cell_of(hero);
+    let start = along(&g, hero_cell, 3, 2);
+    set_cell(&mut fight, MONSTER, start);
+    set_mp_ap(&mut fight, MONSTER, 3, 6);
+    let level = table.level(150, 1).unwrap();
+    let mut out = Vec::new();
+    let walked = fight.retreat_for_min_range(&g, level, MONSTER, hero, 1, &mut out);
+    assert_eq!(walked, Some(true));
+    assert!(g.distance(fight.cell_of(MONSTER), hero_cell) >= 3, "back at the minimum range");
+    // a monster already at the range, or a spell with no minimum, does not retreat
+    assert_eq!(fight.retreat_for_min_range(&g, level, MONSTER, hero, 1, &mut out), None);
+}

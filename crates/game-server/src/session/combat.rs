@@ -204,7 +204,11 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             // the quest condition of a drop of action 4 is `QE==`: it holds unless the quest is in progress (spec 41 §26)
             let (open, _) = world.quest_books.states(me);
             for (model, quantity) in fight
-                .items_for(hero, |quest| !open.contains(&quest))
+                .items_for_hunter(
+                    hero,
+                    |quest| !open.contains(&quest),
+                    world.gathering.jobs.level(me.0, crate::fight::HUNTER_JOB),
+                )
                 .into_iter()
                 .chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
             {
@@ -481,7 +485,7 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
         max_life,
         ap,
         mp: START_MP + worn.mp,
-        prospecting: i64::from(fight::PROSPECTION) + worn.prospecting,
+        prospecting: crate::breeds::base_prospecting(c.breed.0) + worn.prospecting,
         stats,
         class_mods: worn.class_mods.clone(),
         weapon: worn.weapon.clone(),

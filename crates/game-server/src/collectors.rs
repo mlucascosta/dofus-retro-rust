@@ -121,6 +121,18 @@ pub enum PlaceRefusal {
     Wait(u64),
 }
 
+/// Reads the subarea of each map from the language file of the pack (the `lang` JSON): map to subarea. No path or no file
+/// means no subarea data, and then the one-per-subarea limit never refuses (spec 53 §6.2).
+pub fn load_map_subareas(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, u32>, String> {
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(BTreeMap::new());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lang = retro_data::destination::lang_from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let maps = retro_data::typed_lang::Maps::read(&lang);
+    Ok(maps.maps.values().map(|m| (m.id, m.subarea)).collect())
+}
+
 /// The collectors of the server and the maps that must wait.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Collectors {
@@ -133,6 +145,8 @@ pub struct Collectors {
     log: HashMap<u32, Vec<(u32, u32)>>,
     /// The collectors in a fight (spec 53 §5), with the millisecond its placement began; not stored.
     fighting: HashMap<u32, u64>,
+    /// The characters that offered to defend each collector in a fight (spec 53 §5.5), in the order they joined; not stored.
+    defenders: HashMap<u32, Vec<i64>>,
 }
 
 impl Collectors {
@@ -163,8 +177,36 @@ impl Collectors {
             }
             None => {
                 self.fighting.remove(&number);
+                self.defenders.remove(&number);
             }
         }
+    }
+
+    /// A character offers to defend the collector `number` (`gTJ`, spec 53 §5.5). Refused (false) when the collector is
+    /// not in a fight, the team is full (`max_team` defenders) or the character is already on the list.
+    pub fn join_defence(&mut self, number: u32, who: i64, max_team: usize) -> bool {
+        if !self.is_fighting(number) {
+            return false;
+        }
+        let list = self.defenders.entry(number).or_default();
+        if list.len() >= max_team || list.contains(&who) {
+            return false;
+        }
+        list.push(who);
+        true
+    }
+
+    /// A character withdraws from the defence of the collector `number` (`gTV`); whether it was on the list.
+    pub fn leave_defence(&mut self, number: u32, who: i64) -> bool {
+        let Some(list) = self.defenders.get_mut(&number) else { return false };
+        let before = list.len();
+        list.retain(|d| *d != who);
+        list.len() != before
+    }
+
+    /// The characters that offered to defend the collector `number`, in the order they joined.
+    pub fn defenders(&self, number: u32) -> &[i64] {
+        self.defenders.get(&number).map_or(&[], Vec::as_slice)
     }
 
     /// Writes an entry of the log of the collector: one per model, the last value wins.
@@ -232,6 +274,13 @@ impl Collectors {
             }
         }
         Ok(())
+    }
+
+    /// Whether `guild` already has a collector in the subarea of `map` (spec 53 §6.2): the game allows one collector of a
+    /// guild per subarea. `subarea_of` gives the subarea of a map; a map it does not know has none and is never refused.
+    pub fn subarea_taken(&self, guild: u32, map: u32, subarea_of: impl Fn(u32) -> Option<u32>) -> bool {
+        let Some(subarea) = subarea_of(map) else { return false };
+        self.of_guild(guild).any(|c| subarea_of(c.map) == Some(subarea))
     }
 
     /// Puts a collector (the checks are `may_place`'s) and starts the wait of the map. Returns it.
@@ -306,6 +355,7 @@ impl Collectors {
             exchanging: HashSet::new(),
             log: HashMap::new(),
             fighting: HashMap::new(),
+            defenders: HashMap::new(),
         }
     }
 
@@ -398,6 +448,37 @@ mod tests {
         // 1_000_000 ms is when it was put; 30 minutes is the wait for level 3
         assert_eq!(all.may_place(1, 3, 2, 7411, 1_000_000 + 60_000), Err(PlaceRefusal::Wait(29)));
         assert_eq!(all.may_place(1, 3, 2, 7411, 1_000_000 + 30 * 60_000), Ok(()));
+    }
+
+    #[test]
+    fn a_guild_has_one_collector_per_subarea_and_a_map_without_subarea_data_is_never_refused() {
+        let subareas: BTreeMap<u32, u32> = [(7411, 1), (7412, 1), (7413, 2)].into();
+        let of = |m: u32| subareas.get(&m).copied();
+        let mut all = Collectors::default();
+        all.place(collector(1, 7411, 1));
+        assert!(all.subarea_taken(1, 7412, of), "same guild, same subarea");
+        assert!(!all.subarea_taken(1, 7413, of), "another subarea");
+        assert!(!all.subarea_taken(2, 7412, of), "another guild");
+        assert!(!all.subarea_taken(1, 9999, of), "a map with no subarea data");
+        assert!(!all.subarea_taken(1, 7412, |_| None), "no subarea data at all");
+    }
+
+    #[test]
+    fn defenders_join_a_collector_in_a_fight_up_to_the_team_and_leave_or_are_cleared_with_the_fight() {
+        let mut all = Collectors::default();
+        all.place(collector(0, 7411, 1));
+        assert!(!all.join_defence(0, 5, 2), "a collector out of a fight has no defence");
+        all.set_fighting(0, Some(10));
+        assert!(all.join_defence(0, 5, 2));
+        assert!(!all.join_defence(0, 5, 2), "once only");
+        assert!(all.join_defence(0, 6, 2));
+        assert!(!all.join_defence(0, 7, 2), "the team is full");
+        assert_eq!(all.defenders(0), &[5, 6]);
+        assert!(all.leave_defence(0, 5));
+        assert!(!all.leave_defence(0, 5), "not on the list any more");
+        assert_eq!(all.defenders(0), &[6]);
+        all.set_fighting(0, None);
+        assert!(all.defenders(0).is_empty(), "the fight is over");
     }
 
     #[test]

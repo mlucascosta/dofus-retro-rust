@@ -228,7 +228,7 @@ acaba (o último membro saiu), todas as casas dela deixam a guilda.
 ### 3.6 Pendências desta seção
 
 1. O jogo deixa qualquer membro de guilda numa casa pôr a casa na guilda e mudar os direitos; aqui só o dono. O autor decide.
-2. A coordenada do mapa na lista (3.3) e o apelido do dono dependem de dados que o servidor daqui ainda não tem.
+2. A lista (3.3) agora traz a coordenada do mapa de dentro da casa quando um zaap a conhece (18/12); sem zaap fica vazia. O apelido do dono é o nome da conta, que é o apelido aqui.
 3. O direito de repouso (256) fica guardado e não faz nada, como no jogo.
 4. Quando a guilda perde membros e fica com menos de 10, a casa só sai dela quando alguém vê o mapa da porta (1.8), como no jogo.
 5. O jogo, ao sair um membro, solta a casa dele se a guilda tem qualquer casa; aqui solta a casa dele quando ela é da guilda.

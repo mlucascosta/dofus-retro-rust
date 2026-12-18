@@ -458,6 +458,9 @@ const CRITICAL_SALT: u64 = 0xC217_0000_0000_0002;
 /// The salt of the draw of the summon cell (spec 44 §37): the draw is not the failure or the critical.
 const SUMMON_CELL_SALT: u64 = 0x5C3E_0000_0000_0003;
 
+/// The hunter job: its drops (action 1) come only for a character that knows it at the level they ask for.
+pub const HUNTER_JOB: u32 = 41;
+
 /// Salt of the draws of the collector's share of a fight (spec 53), apart from the others.
 const COLLECTOR_SALT: u64 = 0xC011_EC70_0000_0006;
 
@@ -1049,8 +1052,13 @@ impl Fight {
         let unit = (roll(self.seed, COLLECTOR_SALT) % 1_000_000) as f64 / 1_000_000.0;
         let kamas = ((unit * ((low as f64 + 1.0) - high as f64)) as i64 + high as i64).max(0) as u64;
         let total_prospecting: i64 = self.prospects.iter().map(|(_, p)| *p).sum::<i64>().max(0);
-        let items =
-            self.roll_items(roll(self.seed, COLLECTOR_SALT + 1), total_prospecting, u64::from(prospecting), |_| false);
+        let items = self.roll_items(
+            roll(self.seed, COLLECTOR_SALT + 1),
+            total_prospecting,
+            u64::from(prospecting),
+            |_| false,
+            0,
+        );
         (xp / 10, kamas, items)
     }
 
@@ -1069,24 +1077,45 @@ impl Fight {
     /// A drop of action 4 comes whenever `quest_holds` says its quest condition holds (no roll, no chance, as the
     /// reference does: its ceil still has to be within the prospection).
     pub fn items_for(&self, hero: i64, quest_holds: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
+        self.items_for_hunter(hero, quest_holds, 0)
+    }
+
+    /// [`Fight::items_for`] for a character whose hunter job (job 41) has level `hunter_level` (0 for a character that does
+    /// not know the job). A drop of action 1 is rolled like the others, but only for a character that knows the job at a
+    /// level at least the one the drop asks for (its `condition`, spec 41 §4r).
+    pub fn items_for_hunter(&self, hero: i64, quest_holds: impl Fn(u32) -> bool, hunter_level: u32) -> Vec<(u32, u32)> {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
         let prospecting = self.prospects.iter().find(|(id, _)| *id == hero).map_or(0, |(_, p)| *p);
         let seed = if self.heroes.first() == Some(&hero) { self.seed } else { roll(self.seed, hero as u64) };
         let factor = u64::try_from(prospecting.max(100)).unwrap_or(100) * u64::from(100 + self.challenge_drop()) / 100;
-        self.roll_items(seed, prospecting, factor, quest_holds)
+        self.roll_items(seed, prospecting, factor, quest_holds, hunter_level)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
     /// `factor` over 100.
-    fn roll_items(&self, seed: u64, ceiling: i64, factor: u64, quest_holds: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
+    fn roll_items(
+        &self,
+        seed: u64,
+        ceiling: i64,
+        factor: u64,
+        quest_holds: impl Fn(u32) -> bool,
+        hunter_level: u32,
+    ) -> Vec<(u32, u32)> {
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
         let mut index = 0u64;
         for rules in &self.drops {
             for rule in rules {
-                if !matches!(rule.action, -1 | -2 | 4) || i64::from(rule.ceil) > ceiling || once.contains(&rule.model) {
+                if !matches!(rule.action, -1 | -2 | 1 | 4)
+                    || i64::from(rule.ceil) > ceiling
+                    || once.contains(&rule.model)
+                {
+                    continue;
+                }
+                // a drop of the hunter job: only for a hunter of the level it asks for
+                if rule.action == 1 && (hunter_level == 0 || hunter_level < rule.condition) {
                     continue;
                 }
                 if rule.action == 4 {
@@ -1446,6 +1475,21 @@ mod tests {
         let mut never = fight.clone();
         never.drops = vec![vec![rule(9102, -1, 100, 0)]];
         assert!(never.items_won().is_empty());
+    }
+
+    #[test]
+    fn a_drop_of_action_1_comes_only_to_a_hunter_of_the_level_it_asks_for() {
+        use crate::monsters::DropRule;
+        // Invented item 9108, a sure drop of the hunter job from level 20.
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        fight.drops = vec![vec![DropRule { model: 9108, action: 1, ceil: 100, chance: 100_000, condition: 20 }]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        assert!(fight.items_for(1, |_| false).is_empty(), "no hunter job");
+        assert!(fight.items_for_hunter(1, |_| false, 0).is_empty(), "level 0 is no job");
+        assert!(fight.items_for_hunter(1, |_| false, 19).is_empty(), "a level too low");
+        assert_eq!(fight.items_for_hunter(1, |_| false, 20), vec![(9108, 1)]);
     }
 
     #[test]

@@ -37,6 +37,14 @@ fn close_code() -> ServerMessage {
     ServerMessage::Code("V".to_owned())
 }
 
+/// One entry of the houses list of the guild panel (spec 54 §3.3): the house, the nickname of the owner (the account
+/// name of the owner here), the coordinates of the map inside the house (empty when the map has none known) and the
+/// rights.
+pub(super) fn guild_house_entry(id: u32, owner: &str, coordinates: Option<(i32, i32)>, rights: u32) -> String {
+    let place = coordinates.map(|(x, y)| format!("{x},{y}")).unwrap_or_default();
+    format!("{id};{owner};{place};0;{rights}")
+}
+
 /// The houses of the guild with their rights above zero, as the guild panel lists them (spec 54 §3.3).
 pub(super) fn guild_house_list(world: &World, guild: u32) -> String {
     let entries: Vec<String> = world
@@ -46,7 +54,10 @@ pub(super) fn guild_house_list(world: &World, guild: u32) -> String {
         .into_iter()
         .filter_map(|id| {
             let state = world.presence.houses.state(id)?;
-            (state.rights > 0).then(|| format!("{id};{};;0;{}", state.owner.as_deref().unwrap_or(""), state.rights))
+            let inside = world.presence.houses.get(id).map(|def| def.inside.0)?;
+            let coordinates = super::collector::known_coordinates(world, inside);
+            (state.rights > 0)
+                .then(|| guild_house_entry(id, state.owner.as_deref().unwrap_or(""), coordinates, state.rights))
         })
         .collect();
     format!("+{}", entries.join("|"))
@@ -915,6 +926,12 @@ mod tests {
         );
         realm.presence.houses.update(1, |s| s.rights = houses::GUILD_NO_CODE | houses::GUILD_TELEPORT);
         assert_eq!(realm.handle(&mut a, "gIH").messages, vec![ServerMessage::GuildHouses("+1;ana;;0;136".into())]);
+    }
+
+    #[test]
+    fn a_house_entry_of_the_guild_list_carries_the_coordinates_of_the_map_inside() {
+        assert_eq!(guild_house_entry(7, "ana", Some((-3, 12)), 136), "7;ana;-3,12;0;136");
+        assert_eq!(guild_house_entry(7, "ana", None, 136), "7;ana;;0;136", "a map with no known coordinates");
     }
 
     #[test]
