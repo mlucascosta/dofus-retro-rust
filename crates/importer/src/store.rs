@@ -28,12 +28,24 @@ impl Table {
 pub struct Store {
     wanted: Vec<String>,
     tables: HashMap<String, Table>,
+    /// The table as it was when its last `DROP TABLE` came: a later dump file that rebuilds a table can be read against
+    /// what was there before (empty when the table did not exist).
+    previous: HashMap<String, Table>,
 }
 
 impl Store {
     /// An empty store that keeps the tables named in `wanted`.
     pub fn new(wanted: &[&str]) -> Store {
-        Store { wanted: wanted.iter().map(|s| s.to_string()).collect(), tables: HashMap::new() }
+        Store {
+            wanted: wanted.iter().map(|s| s.to_string()).collect(),
+            tables: HashMap::new(),
+            previous: HashMap::new(),
+        }
+    }
+
+    /// The table as it stood before the last `DROP TABLE` of it, if the table is kept and was dropped.
+    pub fn before_drop(&self, name: &str) -> Option<&Table> {
+        self.previous.get(name)
     }
 
     /// The table, if it was kept and the dump defined it.
@@ -88,7 +100,8 @@ impl Store {
                 self.tables.insert(table, Table { columns, rows: Vec::new() });
             }
             Statement::Drop { table } if self.keeps(&table) => {
-                self.tables.remove(&table);
+                let old = self.tables.remove(&table).unwrap_or_default();
+                self.previous.insert(table, old);
             }
             _ => {}
         }

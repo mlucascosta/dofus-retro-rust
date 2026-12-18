@@ -79,6 +79,62 @@ impl Morph {
     }
 }
 
+impl Morph {
+    /// The spell list of the morph (`spell;level;place` entries separated by `,`) as the bar shows it. A place is one
+    /// letter of the base 64 alphabet (`_` for no place, so the spell is left out) or, when it has more than one
+    /// character or its letter is past 30, a decimal number; an entry that does not read is left out.
+    pub fn spell_list(&self) -> Vec<crate::spells::Starting> {
+        const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        let mut out = Vec::new();
+        for entry in self.spells.split(',') {
+            let f: Vec<&str> = entry.split(';').collect();
+            let (Some(spell), Some(level), Some(place)) = (
+                f.first().and_then(|x| x.parse::<u32>().ok()),
+                f.get(1).and_then(|x| x.parse::<u8>().ok()),
+                f.get(2).filter(|x| !x.is_empty()),
+            ) else {
+                continue;
+            };
+            let letter = place.chars().next().and_then(|c| ALPHABET.find(c));
+            if letter == Some(63) {
+                continue;
+            }
+            let place = if place.len() > 1 || letter.is_none_or(|p| p > 30) {
+                place.parse::<u8>().ok()
+            } else {
+                letter.map(|p| p as u8)
+            };
+            if let Some(place) = place {
+                out.push(crate::spells::Starting { spell, level, place });
+            }
+        }
+        out
+    }
+
+    /// The stat sheet the morph imposes, when the row has a list of twelve numbers.
+    pub fn imposed_stats(&self) -> Option<crate::characters::MorphStats> {
+        let n = self.stats()?;
+        let [life, ap, mp, vitality, wisdom, strength, intelligence, chance, agility, initiative, own, dungeon] = n[..]
+        else {
+            return None;
+        };
+        Some(crate::characters::MorphStats {
+            life,
+            ap,
+            mp,
+            vitality,
+            wisdom,
+            strength,
+            intelligence,
+            chance,
+            agility,
+            initiative,
+            own_stats: own == 1,
+            dungeon: dungeon == 1,
+        })
+    }
+}
+
 /// One heroic group. `group` is `monster,level,level` parts separated by `;`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeroicGroup {
@@ -369,7 +425,8 @@ pub fn parse_object_actions(text: &str) -> Result<BTreeMap<u32, Vec<ObjectAction
             return Err(bad(n, "three fields expected"));
         };
         let Some(template) = positive(template) else { return Err(bad(n, "template is out of range")) };
-        if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_digit() || c == ';') {
+        // `-1` is the empty effect of the reference: the row exists and no step comes from it.
+        if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_digit() || matches!(c, ';' | '-')) {
             return Err(bad(n, "type does not read"));
         }
         rows_out.entry(template).or_default().push(ObjectAction {
@@ -471,6 +528,23 @@ pub fn parse_market_seeds(text: &str) -> Result<Vec<MarketSeed>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_spell_list_of_a_morph_reads_letters_digits_and_leaves_out_the_placeless() {
+        let m = Morph { id: 1, gfx: 1, spells: "10;1;b,11;2;_,12;3;126,13;1;F,x;1;a,14;1;".into(), args: "0".into() };
+        let got: Vec<(u32, u8, u8)> = m.spell_list().iter().map(|s| (s.spell, s.level, s.place)).collect();
+        assert_eq!(got, vec![(10, 1, 1), (12, 3, 126)], "no place, a letter past 30 and a bad id are left out");
+    }
+
+    #[test]
+    fn the_stat_list_of_a_morph_needs_twelve_numbers() {
+        let m = Morph { id: 1, gfx: 1, spells: String::new(), args: "1@10,9,5,20,0,30,40,50,60,7,1,0".into() };
+        let s = m.imposed_stats().expect("twelve numbers");
+        assert_eq!((s.life, s.ap, s.mp, s.vitality, s.strength, s.agility, s.initiative), (10, 9, 5, 20, 30, 60, 7));
+        assert!(s.own_stats && !s.dungeon);
+        assert_eq!(Morph { args: "1@1,2,3".into(), ..m.clone() }.imposed_stats(), None);
+        assert_eq!(Morph { args: "0".into(), ..m }.imposed_stats(), None);
+    }
+
     use super::*;
 
     #[test]
@@ -542,6 +616,12 @@ mod tests {
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[1].args, "a:b");
         assert!(parse_object_actions("281:go:1\n").is_err());
+    }
+
+    #[test]
+    fn the_empty_effect_type_of_the_reference_reads() {
+        let rows = parse_object_actions("7124:-1:Empty effect\n").expect("parses");
+        assert_eq!(rows.get(&7124).expect("template 7124")[0].kind, "-1");
     }
 
     #[test]

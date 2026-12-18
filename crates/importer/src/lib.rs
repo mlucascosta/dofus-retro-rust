@@ -2,8 +2,10 @@
 //! (see spec 46, section 6).
 
 pub mod catalogs;
+pub mod check;
 pub mod chests;
 pub mod data_dir;
+pub mod drops;
 pub mod dungeons;
 pub mod experience;
 pub mod gathering;

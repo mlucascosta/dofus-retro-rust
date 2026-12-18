@@ -51,6 +51,7 @@ mod pet;
 mod prism;
 mod pvp;
 mod quests;
+mod scenario;
 mod shop;
 mod stable;
 #[cfg(test)]
@@ -246,6 +247,10 @@ pub struct Session {
     next_action: u32,
     /// The document the character is reading (its link can start a quest), None when none is open.
     document: Option<u32>,
+    /// The scripted scene being played (it ends with `TV`), None when none is.
+    scene: Option<scenario::Scene>,
+    /// The scenes of the smith the character is talking to: the dice and the chest, None when it talks to no smith.
+    smith: Option<(u32, u32)>,
     /// Question on screen of the dialog with an NPC, None when no dialog is open.
     talk: Option<u32>,
     /// The NPC model whose script asked the question on screen and the answers it offers (spec 41 §4h2).
@@ -364,6 +369,8 @@ impl Session {
             pending: None,
             next_action: 1,
             document: None,
+            scene: None,
+            smith: None,
             talk: None,
             script: None,
             shop: None,
@@ -678,6 +685,9 @@ impl Session {
             ClientMessage::ChallengeTarget(challenge) => self.challenge_target(challenge, world),
             ClientMessage::FlagCell(cell) => self.flag_cell(cell, world),
             ClientMessage::DocumentClose => self.document_close(),
+            ClientMessage::TutorialDone { success, cell, orientation } => {
+                self.scene_done(success, cell, orientation, world)
+            }
             ClientMessage::DocumentQuest(quest) => self.document_quest(quest, world),
             ClientMessage::HouseBuy => self.house_buy(world),
             ClientMessage::HouseSell(price) => self.house_sell(price, world),

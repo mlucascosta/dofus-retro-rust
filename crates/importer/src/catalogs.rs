@@ -72,8 +72,10 @@ fn whole(value: &Value) -> Option<i64> {
     }
 }
 
-/// Comma-separated integers, or empty. Anything else is refused.
+/// Comma-separated integers, or empty. Anything else is refused. Empty items at the end are dropped, as the reference's
+/// split drops them (`8,71,` is `8,71`).
 fn id_list(raw: &str) -> Option<String> {
+    let raw = raw.trim_end_matches(',');
     if raw.is_empty() {
         return Some(String::new());
     }
@@ -193,8 +195,9 @@ pub fn morphs(store: &Store) -> Result<FileOut, Vec<String>> {
             out.warnings.push(format!("{MORPHS}: a row does not read, left out"));
             continue;
         };
-        let spells = text_of(&row[at[2]]);
-        let args = text_of(&row[at[3]]);
+        // The dump keeps a line break or a space at the end of some texts; the reference never looks at the end.
+        let spells = text_of(&row[at[2]]).trim().to_string();
+        let args = text_of(&row[at[3]]).trim().to_string();
         if id <= 0 || !plain(&spells, spell_ok) || !plain(&args, spell_ok) {
             out.warnings.push(format!("{MORPHS}: id {id} has a field that does not read, left out"));
             continue;
@@ -285,8 +288,12 @@ pub fn object_actions(store: &Store) -> Result<FileOut, Vec<String>> {
             continue;
         };
         let kind = text_of(&row[at[1]]);
-        let args = text_of(&row[at[2]]);
-        if template <= 0 || kind.is_empty() || !plain(&kind, |c| c.is_ascii_digit() || c == ';') || args.contains('\n')
+        // A line break left at the end of the arguments is dropped. The type `-1` is the reference's empty effect.
+        let args = text_of(&row[at[2]]).trim_end().to_string();
+        if template <= 0
+            || kind.is_empty()
+            || !plain(&kind, |c| c.is_ascii_digit() || matches!(c, ';' | '-'))
+            || args.contains('\n')
         {
             out.warnings.push(format!("{OBJECT_ACTIONS}: template {template} does not read, left out"));
             continue;
@@ -308,7 +315,7 @@ pub fn schemas(store: &Store) -> Result<FileOut, Vec<String>> {
             out.warnings.push(format!("{SCHEMAS}: a row does not read, left out"));
             continue;
         };
-        let places = text_of(&row[at[1]]);
+        let places = text_of(&row[at[1]]).trim().to_string();
         let ok = places
             .split('|')
             .all(|team| team.is_empty() || (team.chars().count() % 2 == 0 && team.chars().all(path_symbol)));
@@ -518,6 +525,40 @@ mod tests {
             store.apply(statement).unwrap();
         }
         store
+    }
+
+    #[test]
+    fn a_list_with_a_comma_at_its_end_reads_as_the_reference_splits_it() {
+        let sql =
+            "CREATE TABLE `extra_monster` (`idMob` int, `name` text, `superArea` text, `subArea` text, `chances` int);
+            INSERT INTO `extra_monster` VALUES (2416, 'x', '', '8,71,', -1);";
+        let out = extras(&store_of(sql, &[EXTRAS])).expect("converts");
+        assert_eq!(out.text, "2416::8,71:-1\n");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn morph_and_schema_texts_lose_the_line_break_or_space_the_dump_leaves_at_their_end() {
+        let sql = "CREATE TABLE `full_morphs` (`id` int, `name` text, `gfxId` int, `spells` text, `args` text);
+            INSERT INTO `full_morphs` VALUES (7, 'x', 8032, '1561;1;b,1562;1;c\r\n', '0');
+            INSERT INTO `full_morphs` VALUES (12, 'x', 1313, '1525;1;b,1527;1;c ', '1@90,6,3');";
+        let out = morphs(&store_of(sql, &[MORPHS])).expect("converts");
+        assert_eq!(out.text, "7:8032:1561;1;b,1562;1;c:0\n12:1313:1525;1;b,1527;1;c:1@90,6,3\n");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let sql = "CREATE TABLE `schemafights` (`id` int, `places` text);
+            INSERT INTO `schemafights` VALUES (34, 'cWcI|gfgt\r\n');";
+        let out = schemas(&store_of(sql, &[SCHEMAS])).expect("converts");
+        assert_eq!(out.text, "34:cWcI|gfgt\n");
+    }
+
+    #[test]
+    fn the_empty_effect_type_and_a_line_break_in_the_arguments_are_kept() {
+        let sql = "CREATE TABLE `objectsactions` (`template` int, `type` text, `args` text);
+            INSERT INTO `objectsactions` VALUES (7124, '-1', 'Empty effect');
+            INSERT INTO `objectsactions` VALUES (10241, '25', 'true;1;1187,100,120\r\n');";
+        let out = object_actions(&store_of(sql, &[OBJECT_ACTIONS])).expect("converts");
+        assert_eq!(out.text, "7124:-1:Empty effect\n10241:25:true;1;1187,100,120\n");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     }
 
     #[test]

@@ -23,6 +23,12 @@ pub struct MonsterFiles {
     pub rewards: String,
     pub monsters: usize,
     pub grades: usize,
+    /// Monsters with no readable grade: the reference builds an empty template for them, which no fight can use, and the
+    /// files write monsters by grade.
+    pub no_grades: usize,
+    /// Non-empty grade items the reference cannot read either (a placeholder without resistances, a missing stats or spells
+    /// item, a resistance or stat that is not a number): its grade is left out there too.
+    pub unreadable_grades: usize,
     pub warnings: Vec<String>,
     /// The number each written grade got in the files, by `(monster, grade)` where the grade is the item number of the
     /// dump (from 1). The monster groups of the maps name grades this way (spec 46 §6.14).
@@ -212,9 +218,12 @@ fn write_monster(out: &mut MonsterFiles, monster: &Monster, spell_levels: &HashS
                 ));
                 out.rewards.push_str(&format!("{id}:{number}:{}:{}:{}\n", grade.xp, monster.kamas.0, monster.kamas.1));
             }
-            Err(reason) => {
+            Err(left) => {
                 if item.contains('@') {
-                    out.warnings.push(format!("monster {id} item {}: left out: {reason}", index + 1));
+                    out.warnings.push(format!("monster {id} item {}: left out: {}", index + 1, left.reason));
+                }
+                if left.expected && !item.is_empty() {
+                    out.unreadable_grades += 1;
                 }
             }
         }
@@ -222,6 +231,8 @@ fn write_monster(out: &mut MonsterFiles, monster: &Monster, spell_levels: &HashS
     out.grades += written;
     if written > 0 {
         out.monsters += 1;
+    } else {
+        out.no_grades += 1;
     }
 }
 
@@ -237,13 +248,40 @@ struct Grade {
     xp: i64,
 }
 
+/// Why a grade item is left out. `expected` is true when the reference cannot read the item either, so its grade is
+/// left out there too; it is false for an item the reference reads and the files cannot hold yet.
+struct Left {
+    reason: String,
+    expected: bool,
+}
+
+impl From<String> for Left {
+    fn from(reason: String) -> Left {
+        Left { reason, expected: true }
+    }
+}
+
+impl From<&str> for Left {
+    fn from(reason: &str) -> Left {
+        Left::from(reason.to_string())
+    }
+}
+
+/// Whether the reference reads the short form of resistance (`a,b;dodge;dodge`): two numbers in the first entry, then
+/// two more entries that are numbers. The seven-value files cannot hold it (P-M5).
+fn short_form_reads(items: &[&str]) -> bool {
+    let mut first = items.first().map_or(Vec::new(), |t| t.split(',').collect::<Vec<_>>()).into_iter();
+    let numbers = |t: Option<&str>| t.is_some_and(|t| t.trim().parse::<i64>().is_ok());
+    numbers(first.next()) && numbers(first.next()) && numbers(items.get(1).copied()) && numbers(items.get(2).copied())
+}
+
 /// Reads grade item `index` (0-based). `Err` leaves the grade out, with the reason; `Ok` carries the warnings about the
 /// values that fell back to the reference's defaults.
 fn read_grade(
     monster: &Monster,
     index: usize,
     spell_levels: &HashSet<(i64, i64)>,
-) -> Result<(Grade, Vec<String>), String> {
+) -> Result<(Grade, Vec<String>), Left> {
     let id = monster.id;
     let item_of = |list: &[String]| list.get(index).cloned();
     let grade_item = item_of(&monster.grades).ok_or("no grade item")?;
@@ -252,10 +290,18 @@ fn read_grade(
     let resist_text = parts.next().ok_or("no resistances after @")?;
     let resist_items: Vec<&str> = resist_text.split(';').collect();
     if resist_items.len() <= 3 {
-        return Err(format!("resistances in the short form ({} entries), pending P-M5", resist_items.len()));
+        if short_form_reads(&resist_items) {
+            return Err(Left {
+                reason: format!("resistances in the short form ({} entries), pending P-M5", resist_items.len()),
+                expected: false,
+            });
+        }
+        let reason =
+            format!("resistances in the short form ({} entries) that the reference cannot read", resist_items.len());
+        return Err(reason.into());
     }
     if resist_items.len() < 7 {
-        return Err(format!("{} resistances, needs 7", resist_items.len()));
+        return Err(format!("{} resistances, needs 7", resist_items.len()).into());
     }
     let mut resistances = [0; 7];
     for (slot, text) in resistances.iter_mut().zip(&resist_items) {
@@ -265,7 +311,7 @@ fn read_grade(
     let stat_item = item_of(&monster.stats).ok_or("no stats item")?;
     let stat_values: Vec<&str> = stat_item.split(',').collect();
     if stat_values.len() < 5 {
-        return Err(format!("stats has {} values, needs 5", stat_values.len()));
+        return Err(format!("stats has {} values, needs 5", stat_values.len()).into());
     }
     let mut stats = [0; 5];
     for (slot, text) in stats.iter_mut().zip(&stat_values) {
@@ -523,7 +569,7 @@ mod tests {
             "{CREATE}\n{}",
             row(
                 9013,
-                "2@1;5;5;-9;-9;5;3|3@1;2",
+                "2@1;5;5;-9;-9;5;3|3@1,2;3;4",
                 "0,0,0,0,0|0,0,0,0,0",
                 "-1|-1",
                 "100|130",
@@ -535,6 +581,31 @@ mod tests {
         let files = convert_sql(&sql).expect("converts");
         assert_eq!(files.grades, 1);
         assert!(files.warnings.iter().any(|w| w.contains("pending P-M5")), "{:?}", files.warnings);
+        assert_eq!(files.unreadable_grades, 0, "the reference reads this form, so it is not an expected skip");
+    }
+
+    #[test]
+    fn grade_items_the_reference_cannot_read_and_monsters_without_grades_are_counted_as_expected() {
+        // Monster 9020: a short form the reference cannot read, a placeholder and a seven-value grade. Monster 9021 has
+        // no grade item at all.
+        let sql = format!(
+            "{CREATE}\n{}{}",
+            row(
+                9020,
+                "2@1;5;5;-9;-9;5;3|3@1;2|1@|4@1;5;5;-9;-9;5;3",
+                "0,0,0,0,0|0,0,0,0,0|0,0,0,0,0|0,0,0,0,0",
+                "-1|-1|-1|-1",
+                "100|130|1|160",
+                "5;2|5;2|5;2|5;2",
+                "265|285|1|305",
+                "0|0|0|0"
+            ),
+            row(9021, "", "", "", "", "", "", "")
+        );
+        let files = convert_sql(&sql).expect("converts");
+        assert_eq!((files.monsters, files.grades), (1, 2));
+        assert_eq!(files.unreadable_grades, 2);
+        assert_eq!(files.no_grades, 1);
     }
 
     #[test]

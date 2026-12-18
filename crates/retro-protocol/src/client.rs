@@ -101,6 +101,13 @@ pub enum ClientMessage {
     DocumentQuest(u32),
     /// `dV`: closes the document being read.
     DocumentClose,
+    /// `TV<0|1>|<cell>|<orientation>`: the scripted scene ended (1: it was played to the end), and where the character
+    /// stands after it.
+    TutorialDone {
+        success: bool,
+        cell: i32,
+        orientation: u8,
+    },
     /// `GKE<action>|<cell>`: the action was interrupted on the cell.
     ActionInterrupted {
         action: u32,
@@ -912,6 +919,16 @@ impl ClientMessage {
             M::Release
         } else if let Some(r) = t.strip_prefix("GA034") {
             M::DocumentQuest(num(t, r, "quest")?)
+        } else if let Some(r) = t.strip_prefix("TV") {
+            let parts: Vec<&str> = r.split('|').collect();
+            let [success, cell, orientation] = parts[..] else {
+                return Err(ProtocolError::malformed(t, "TV needs a result, a cell and an orientation"));
+            };
+            M::TutorialDone {
+                success: success == "1",
+                cell: num(t, cell, "cell")?,
+                orientation: num(t, orientation, "orientation")?,
+            }
         } else if t == "dV" {
             M::DocumentClose
         } else if let Some(r) = t.strip_prefix("GA500") {
@@ -1014,6 +1031,7 @@ impl ClientMessage {
             M::UseSkill { cell, skill } => format!("GA500{cell};{skill}"),
             M::DocumentQuest(quest) => format!("GA034{quest}"),
             M::DocumentClose => "dV".to_owned(),
+            M::TutorialDone { success, cell, orientation } => format!("TV{}|{cell}|{orientation}", u8::from(*success)),
             M::ActionInterrupted { action, cell } => format!("GKE{action}|{cell}"),
             M::PrismMenu => "GA512".to_owned(),
             M::WeddingAnswer(true) => "GA6181".to_owned(),

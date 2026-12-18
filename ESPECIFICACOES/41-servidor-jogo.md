@@ -2447,3 +2447,13 @@ objeto que não é da bolsa; pegar ao andar e juntar à pilha; quem entra recebe
 **Desvios.** Empate de iniciativa dentro do time segue a ordem da lista (a referência pega o último do mapa de lutadores). A hora de `fL` é em UTC (a referência soma o fuso da máquina). O atraso da vez do monstro segue sem porte (sem cliente real não há como conferir a ordem dos pacotes). Chapéu e capa com visual vivo (efeito 970) saem só com o modelo ou com a aparência do mimibiote.
 
 **Testes.** `fight/mod.rs` (times que alternam, ordem refeita só quando pedido), `fight/clock.rs` (início real e anotado uma vez), `session/fight_options.rs` (ponto de salvamento de quem cancela, duelo sem aviso), `presence.rs` (`Oa` e a próxima entrada), `session/account.rs` (modelo vestido, aparência do mimibiote).
+
+## 41. Reconexão conferida e o atraso da vez do monstro (volta T301)
+
+**Referência.** Na reconexão para a luta o servidor manda o pacote de time (`Gt`), os estados e, na ordem dos buffs, a ação 149 (morfo) e a 150 (invisibilidade) antes do `GIE` de cada um; na colocação, lugares e estados de carregado e carregador. Nosso código já fazia tudo isso desde a T133 (`Fight::rejoin`, `resent_buffs`, `team_packet`, `placement_states`); a lista "o que falta" estava velha. O relógio da vez volta com o tempo que resta (`turn_time_left`).
+
+**Atraso da vez do monstro, sem porte.** Na referência o único atraso de 2.100 ms antes da vez seguinte depende de `onAction` verdadeiro, e toda chamada passa falso: nunca vale. O atraso que o jogador vê é o espaçamento por passo da IA: 250 ms antes do primeiro passo, 100 ms de espera enquanto há ação em curso, o tempo de cada passo (cada IA calcula o seu) e 1.000 ms ao zerar PA e PM. O motor joga a vez do monstro numa chamada só; pôr esse espaçamento pede um escalonador de pacotes no servidor e um cliente real para conferir a ordem.
+
+**Morfo completo.** Ver §30 e §33 de 46 (`Character::full_morph`, `hero_of` e `sheet` leem a ficha imposta).
+
+**Testes.** `catalog_actions.rs` (troca e volta dos feitiços, ficha imposta e volta, fantasma), `catalogs.rs` (lista de feitiços e doze características).

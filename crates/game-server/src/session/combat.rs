@@ -547,6 +547,9 @@ pub(super) fn recover_life(world: &mut World, id: CharacterId) -> i64 {
 /// The sheet of the character for a fight or the map: its life now (after the last fight, full at first), its life at
 /// most, its AP, MP and prospection with what the worn objects give.
 pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
+    if let Some(m) = morph_stats(c) {
+        return morph_hero(c, m);
+    }
     let level = i64::from(c.level.max(1));
     // Vitality adds to the life at most, as the game does (its fighter: base life plus the vitality stat).
     let max_life = START_LIFE + 5 * (level - 1) + worn.life + worn.traits[1] + i64::from(c.vitality);
@@ -572,6 +575,36 @@ pub(super) fn hero_of(c: &Character, worn: &Bonus) -> Hero {
         class_mods: worn.class_mods.clone(),
         weapon: worn.weapon.clone(),
         line: fighter_line(c, worn, level, life),
+    }
+}
+
+/// The stats a full morph imposes on the character, when it wears one whose sheet replaces its own.
+pub(super) fn morph_stats(c: &Character) -> Option<&crate::characters::MorphStats> {
+    c.full_morph.as_ref()?.stats.as_ref().filter(|m| m.own_stats)
+}
+
+/// The sheet of a character in a full morph (spec 46 §30): the life, points and characteristics of the morph's list, no
+/// worn object, no weapon, 100 of prospecting; the initiative adds the characteristics to the list's own number.
+fn morph_hero(c: &Character, m: &crate::characters::MorphStats) -> Hero {
+    let none = Bonus::default();
+    let life = c.life.unwrap_or(m.life).min(m.life);
+    let mut stats = none.stats.clone();
+    for (effect, value) in
+        [(118, m.strength), (124, m.wisdom), (126, m.intelligence), (123, m.chance), (119, m.agility)]
+    {
+        stats.add(effect, value);
+    }
+    stats.add(174, m.initiative + m.strength + m.wisdom + m.intelligence + m.chance + m.agility);
+    Hero {
+        life,
+        max_life: m.life,
+        ap: m.ap,
+        mp: m.mp,
+        prospecting: 100,
+        stats,
+        class_mods: Vec::new(),
+        weapon: None,
+        line: fighter_line(c, &none, i64::from(c.level.max(1)), life),
     }
 }
 

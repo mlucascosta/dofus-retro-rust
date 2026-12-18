@@ -47,6 +47,33 @@ pub(crate) fn valid_name(name: &str) -> bool {
     !BANNED_IN_NAMES.iter().any(|word| lower.contains(word))
 }
 
+/// The stats a full morph imposes (the numbers of the morph's list, in the order of the table).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphStats {
+    pub life: i64,
+    pub ap: i64,
+    pub mp: i64,
+    pub vitality: i64,
+    pub wisdom: i64,
+    pub strength: i64,
+    pub intelligence: i64,
+    pub chance: i64,
+    pub agility: i64,
+    pub initiative: i64,
+    /// The sheet is the morph's alone: the worn objects count for nothing while it lasts.
+    pub own_stats: bool,
+    /// The morph ends with the first fight that ends in a dungeon.
+    pub dungeon: bool,
+}
+
+/// A full morph worn by a character: the spell list it shows in place of the class's and the stats it imposes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullMorph {
+    pub id: u32,
+    pub spells: Vec<crate::spells::Starting>,
+    pub stats: Option<MorphStats>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Character {
     pub id: CharacterId,
@@ -92,6 +119,8 @@ pub struct Character {
     pub mount_share: u32,
     /// The alignment, honor, dishonor and wings (spec 41 §28). Neutral for a line, which does not keep them.
     pub standing: Standing,
+    /// The full morph the character wears (spec 46 §30): its own spell list and stat sheet while it lasts. Kept in memory.
+    pub full_morph: Option<FullMorph>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -222,6 +251,7 @@ impl Characters {
                 group,
                 mount_share: 0,
                 standing: Standing::default(),
+                full_morph: None,
             });
         }
         let next = out.len() as i64 + 1;
@@ -259,6 +289,7 @@ impl Characters {
                 group: row.group,
                 mount_share: row.mount_share,
                 standing: Standing::of_row(row.alignment),
+                full_morph: None,
                 jobs: jobs.iter().find(|(number, _)| *number == row.number).map(|(_, j)| j.clone()).unwrap_or_default(),
             })
             .collect();
@@ -411,6 +442,7 @@ impl Characters {
             group: -1,
             mount_share: 0,
             standing: Standing::default(),
+            full_morph: None,
         };
         if let Some(store) = self.1.get() {
             store.put_character(&row_of(&character, None)).map_err(|error| {
@@ -528,6 +560,9 @@ impl Character {
     /// The spells of the class at the level of the character (the starting ones and those learned on the way up), with
     /// the grades raised by spell points (spec 41 §4l).
     pub fn known_spells(&self, classes: &crate::spells::ClassSpells) -> Vec<crate::spells::Starting> {
+        if let Some(morph) = &self.full_morph {
+            return morph.spells.clone();
+        }
         let raised = |spell| self.spell_levels.iter().find(|(s, _)| *s == spell).map(|(_, level)| *level);
         let base = classes.at_level(self.breed.0, self.level);
         base.iter().map(|k| crate::spells::Starting { level: raised(k.spell).unwrap_or(k.level), ..*k }).collect()

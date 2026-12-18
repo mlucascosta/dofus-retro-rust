@@ -675,6 +675,7 @@ fn the_sheet_of_a_character_grows_with_its_level_and_keeps_its_life_after_a_figh
         group: -1,
         mount_share: 0,
         standing: Default::default(),
+        full_morph: None,
         jobs: Vec::new(),
     };
     let none = Bonus::default();
@@ -986,6 +987,7 @@ fn bought_intelligence(intelligence: u32) -> Character {
         group: -1,
         mount_share: 0,
         standing: Default::default(),
+        full_morph: None,
         jobs: Vec::new(),
     }
 }

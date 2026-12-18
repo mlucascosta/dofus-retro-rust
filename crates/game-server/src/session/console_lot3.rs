@@ -422,9 +422,14 @@ impl Session {
             return say(texts::admin_morph_invalid());
         };
         let Some(me) = self.selected else { return Vec::new() };
-        let own = Self::own_figure(world, me);
-        world.presence.show_morph(me, Some(figure), own);
-        say(texts::admin_full_morphed())
+        // a number the morphs table has is a full morph (figure, spells and stats); any other number is a figure
+        let mut out = super::catalog_actions::wear_full_morph(world, me, figure);
+        if out.is_empty() {
+            let own = Self::own_figure(world, me);
+            world.presence.show_morph(me, Some(figure), own);
+        }
+        out.extend(say(texts::admin_full_morphed()));
+        out
     }
 
     /// `UNFULLMORPH [name]`: the character (or the speaker) shows its own figure.
@@ -432,6 +437,9 @@ impl Session {
         let Some((target, name)) = self.target_or_self(words.get(1), world) else { return Vec::new() };
         let own = Self::own_figure(world, target);
         world.presence.show_morph(target, None, own);
+        if let Some(c) = world.characters.get_mut(target) {
+            c.full_morph = None;
+        }
         say(&texts::admin_unfull_morphed(&name))
     }
 

@@ -1658,6 +1658,11 @@ pub fn parse_table_with(text: &str, hints: &GenericHints) -> Result<Vec<Quest>, 
                         x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
                         y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
                     },
+                    // an escort the table gives the world coordinate of (the destination is data, not a guess)
+                    ("escort", [x, y]) => ObjectiveKind::Escort {
+                        x: x.parse::<i32>().map_err(|_| at("x is not a number"))?,
+                        y: y.parse::<i32>().map_err(|_| at("y is not a number"))?,
+                    },
                     ("later", ["0"]) => generic_stand_in(objective).unwrap_or(ObjectiveKind::Generic),
                     ("later", ["5"]) => area_stand_in(objective).unwrap_or(ObjectiveKind::Later),
                     // talk (1), show (2) and deliver (3) with no NPC or item in the dump: met like a generic one, by the
@@ -2737,6 +2742,18 @@ mod tests {
         assert!(matches!(kinds[0], ObjectiveKind::DiscoverAny(maps) if maps.contains(&741)));
         assert!(matches!(kinds[1], ObjectiveKind::DiscoverAny(maps) if maps.len() == 6 && maps.contains(&1048)));
         assert!(matches!(kinds[2], ObjectiveKind::DiscoverAny(maps) if maps.contains(&7470)));
+    }
+
+    #[test]
+    fn an_escort_with_a_coordinate_in_the_table_needs_no_language_hint() {
+        let text = "Q1:0:\nS1:0:0::\nO7:escort:7:-18\nO8:later:10\n";
+        let mut hints = GenericHints::default();
+        hints.escorts.insert(7, Some((1, 1)));
+        let quests = parse_table_with(text, &hints).expect("file");
+        let kinds: Vec<_> = quests[0].steps[0].objectives.iter().map(|o| o.kind).collect();
+        // the table coordinate wins over the language hint; the escort with none keeps the old fallback
+        assert_eq!(kinds, vec![ObjectiveKind::Escort { x: 7, y: -18 }, ObjectiveKind::Later]);
+        assert!(parse_table("Q1:0:\nS1:0:0::\nO7:escort:x:2\n").is_err());
     }
 
     /// The Incarnam and Astrub discover objectives with no field in the pack are 13 (the table of spec 41 section 26):

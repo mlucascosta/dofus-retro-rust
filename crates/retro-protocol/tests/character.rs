@@ -429,6 +429,9 @@ fn document_messages_open_close_and_start_the_quest() {
     assert_eq!(S::DocumentOpen { id: 70, date: "0706251122".into() }.write(), "dCK70_0706251122");
     assert_eq!(server_back("dV"), S::DocumentClosed);
     assert_eq!(client_back("dV"), C::DocumentClose);
+    assert_eq!(server_back("TC94|7001010000"), S::TutorialStart { id: 94, date: "7001010000".into() });
+    assert_eq!(client_back("TV1|237|3"), C::TutorialDone { success: true, cell: 237, orientation: 3 });
+    assert_eq!(client_back("TV0|10|1"), C::TutorialDone { success: false, cell: 10, orientation: 1 });
     assert_eq!(client_back("GA03434"), C::DocumentQuest(34));
 }
 

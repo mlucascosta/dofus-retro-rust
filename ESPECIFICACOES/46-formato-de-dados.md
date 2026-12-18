@@ -426,10 +426,12 @@ Fonte: a tabela de feitiços do dump. Cada linha traz o id, o sprite, o texto do
 crítica separadas por `:`), o tipo, os dois textos de estado (lançador precisa ter / não pode ter) e seis textos de
 nível. Um nível `-1` nos níveis 5 e 6 quer dizer que o nível não existe; nos níveis 1 a 4 é erro.
 
-Texto de nível: 20 campos no mínimo, separados por `,`. Os campos 0 a 16 são lidos pela posição. O campo 16 tem de
-ser `-1`. Os dois últimos campos são o nível de personagem exigido (não escrito, P-S1) e a flag de fim de turno. O que
-fica entre o 16 e o fim é uma lista que o importador não lê. Texto que não tem essa forma não é erro: o nível é deixado
-de fora e listado no relatório (P-S6).
+Texto de nível: 20 campos no mínimo, separados por `,`. Os campos 0 a 15 são lidos pela posição, e o 19 é a flag de fim de turno, também pela
+posição (a referência lê assim, qualquer que seja o tamanho do texto). O penúltimo campo é o nível de personagem exigido (escrito em
+`feiticos-nivel.txt`, P-S1, T302). Os campos 11 e 16 e o que fica entre o 16 e o fim não são lidos (T303: o campo 16 não precisa mais ser `-1`; um
+texto com vírgula dentro dos efeitos é lido deslocado, exatamente como a referência o lê). PA que não é número vale 6, como na referência. Texto
+que a própria referência não consegue ler (menos de 20 campos, ou um número de alcance, taxa, limite, recarga ou nível que não é número) deixa o nível
+vazio lá também: não é erro, o nível é deixado de fora e contado como salto esperado (P-S6).
 
 | Índice | Conteúdo | Vai para |
 |---|---|---|
@@ -525,14 +527,14 @@ os leitores do servidor sobre a saída e recusa se algum falhar.
 
 ### 6.9 Pendências
 
-- **P-S1.** O nível exigido do personagem (índice 18 do texto de nível) não tem campo em §1.1. Decidir se entra em
-  `feiticos.txt` como campo novo no fim da linha (§2.2 permite) ou se fica de fora.
+- **P-S1 (resolvida, T302).** O nível exigido do personagem (penúltimo campo do texto de nível) sai em `feiticos-nivel.txt`, uma linha
+  `feitiço:grau:nível` por nível escrito (a tabela que o servidor já lia; `SB` recusa o grau que o personagem ainda não alcança).
 - **P-S2.** Achar a tabela que liga classe a feitiço, para escrever `feiticos-classe.txt`.
 - **P-S3 (resolvida).** Experiência: a curva do personagem é lida da tabela literal dos dados de script, sem fórmula (§6.11).
-- **P-S4.** Drops, grupos de mapa e perícias de coleta (§1.1 e §1.3) não estão nesta rodada. Serão voltas próprias.
-- **P-S6.** Níveis com texto de forma desconhecida (campo 16 diferente de `-1`, ou menos de 20 campos) são deixados
-  de fora e listados no relatório. No dump de referência do laboratório são 57 níveis, em que os efeitos têm vírgula
-  entre grupos. Decidir se a forma passa a ser lida ou se esses feitiços ficam fora.
+- **P-S4 (resolvida, T302).** Grupos de mapa e perícias de coleta saíram nas voltas próprias; os drops saem agora em `drops.txt` (§34).
+- **P-S6 (resolvida, T303).** Os 57 níveis do dump, em que os efeitos têm vírgula entre grupos, passam a ser lidos pela posição, como a
+  referência os lê. Só fica de fora o nível que a própria referência não lê (menos de 20 campos, ou número que não lê), contado como
+  salto esperado; no dump real não há nenhum.
 - **P-S7.** Tipo negativo do feitiço (há `-1` e `-2` no dump) é tratado como "sem tipo". O código de referência guarda o
   tipo mas nenhuma regra desta tabela o lê. Confirmar.
 - **P-S8 (resolvida).** O formato aceita sprite negativo (`-1` = lançamento sem animação) e efeito de id negativo (um
@@ -1253,6 +1255,7 @@ O<objetivo>:talk:<npc>
 O<objetivo>:bring:<npc>:<modelo>:<qtd>
 O<objetivo>:defeat:<monstro>:<qtd>
 O<objetivo>:discover[:<x>:<y>]
+O<objetivo>:escort:<x>:<y>
 O<objetivo>:later:<tipo>
 ```
 
@@ -1301,7 +1304,7 @@ O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 
 Amostra sintética de `monstros-extras.txt`: `253::4,5:-1`.
 
-Como o jogo aplica cada uma está em §32. Ainda de fora: nível exigido do feitiço (P-S1, §6.9), drops de perícia (P-S4), gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump fica para a fase de jogar.
+Como o jogo aplica cada uma está em §32. Ainda de fora: gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump saiu na T302 (§34).
 
 ## 31. Posição e subárea dos mapas (volta T283)
 
@@ -1354,11 +1357,69 @@ também antes da tabela de monstros (`Table::with_catalog`), porque três tabela
   do tipo dela (0 duelo, 1 agressão, 4 monstros, 5 coletor) cuja condição vale, na ordem da tabela: 0 e 2 teletransporte, 4 kamas,
   5 objetos, 7 ponto de salvamento, 24 e 25 morfo e volta, 40 e 42 começa e adianta missão. Número fora dessa lista não faz nada.
 - **Ação de objeto (`acoes-objeto.txt`).** `OU` de um modelo que tem linhas roda os tipos delas (separados por `;`, argumentos por `|`):
-  0 teletransporte, 1 ponto de salvamento, 2 kamas, 26 objetos; gasta um objeto. Os outros tipos não fazem nada ainda; o consumível
-  sem linha segue pelo efeito de vida e energia do próprio objeto.
-- **Morfos (`morfos.txt`).** A ação 24 (`morfo <id>`) troca a figura do personagem pela do morfo (`Presence::show_morph`, guardada em
-  memória, vale na entrada do mapa e avisa o mapa); a 25 devolve a própria. A lista de feitiços e as características do morfo não valem.
+  0 teletransporte, 1 ponto de salvamento, 2 kamas, 26 objetos; gasta um objeto. Desde a T302 também 6 (aprende o feitiço, no grau 6 no
+  mapa 10129 e no 1 nos outros; recusa o feitiço que não existe ou que já se sabe), 9 (esquece um ofício; recusa o que não se sabe, `Im149<ofício>`
+  e `JR<ofício>`), 13 (aprende o emote; recusa o conhecido), 14 (aprende o ofício, com as regras do mestre de ofício, e o 27 pede o objeto 966 na bolsa)
+  e 24 (teletransporta só quem tem lado e só para mapa cuja subárea o lado detém). Recusa não gasta o objeto e para os tipos seguintes. Os tipos 22
+  e 23 (prisma) são atendidos antes da tabela (`prism_place`, `prism_recall`). O 25 (grupo de monstros) não é lido: a referência lê o grupo depois
+  de um `@` que nenhuma das 50 linhas do pacote traz. Os outros tipos não fazem nada ainda; o consumível sem linha segue pelo efeito de vida e energia
+  do próprio objeto.
+- **Morfos (`morfos.txt`).** A ação 24 (`morfo <id>`) é o morfo completo (T301, `catalog_actions::wear_full_morph`): troca a figura do personagem pela do morfo (`Presence::show_morph`, guardada em
+  memória, vale na entrada do mapa e avisa o mapa), guarda no personagem (`Character::full_morph`) a lista de feitiços do morfo (`Morph::spell_list`: o lugar é uma letra do alfabeto de 64, `_` sem lugar, ou número decimal quando tem mais de um caractere ou a letra passa de 30) e, quando a linha tem as doze características (`Morph::imposed_stats`: vida, PA, PM, vitalidade, sabedoria, terra, fogo, água, ar, iniciativa, marca de ficha própria, marca de masmorra), a ficha imposta; manda `SL` e `As` novos. Com a ficha própria os objetos não contam, a vida fica cheia, a iniciativa soma as características e a prospecção é 100. Fantasma recusa com `Im1185`. A 25 e `UNFULLMORPH` devolvem figura, feitiços (a lista da classe nunca foi tocada) e ficha. O morfo fica só na memória (a referência o grava no personagem) e a marca de masmorra não encerra o morfo no fim da luta ainda; ficha com marca 0 não muda a ficha.
 
-Dentro da pasta do pacote falta ainda: pacote do tutorial `T` (`tutorial.txt`) e a semente de anúncios (`anuncios-mercado.txt`, vazia no
-dump). As ações `W` (casar) e `D` (divórcio) do sacerdote vêm do gerador de diálogos: o tipo 102 da resposta vira `W` e o 103 vira `D`
+Dentro da pasta do pacote falta ainda a semente de anúncios (`anuncios-mercado.txt`, vazia no dump; o campo do objeto aponta para um objeto
+guardado que o laboratório não importa, então não há como pôr a linha no mercado). O pacote `T` ficou como cena de roteiro (§34). As ações `W` (casar) e `D` (divórcio) do sacerdote vêm do gerador de diálogos: o tipo 102 da resposta vira `W` e o 103 vira `D`
 (`acao_resposta` de `gerar_tabelas_servidor.py`); o pacote só as tem depois de gerar `dialogos.txt` de novo.
+
+## 34. Drops, nível exigido, checagem de contagem e cena de roteiro (volta T302)
+
+**`feiticos-nivel.txt`.** `retro-importer --only spells` grava `feitiço:grau:nível`, o nível de personagem que o grau pede (o penúltimo campo do
+texto do grau), uma linha para cada grau escrito em `feiticos.txt`. O servidor já a lia (`SpellTable::with_required_levels`).
+
+**`drops.txt`.** `retro-importer --only drops` (precisa de `--dump`; lê também a tabela de monstros e a de modelos de item) grava
+`monstro:objeto:ação:condição:teto:chance1,...,chance5`, uma linha por monstro com ficha e por objeto com modelo; as linhas próprias do
+monstro vêm antes das do monstro 0 (valem para todos). Ação `-1` sempre, `-2` uma vez por luta, as outras com a condição depois de `:`. Uma
+linha repetida (mesmo monstro e objeto) vale a última. Quando um arquivo posterior do dump refaz a tabela (`DROP TABLE`), a linha de ação 1 com
+nível 0 (que não é de caçador) volta à ação de antes do refazer, ou vira sorteio comum (`-1`) se for nova. A tabela de antes é guardada pelo
+leitor (`Store::before_drop`). No dump real: 3.987 linhas lidas, 3.950 mantidas (2 sem modelo de item, 35 de monstro sem ficha), 22.822 linhas
+escritas, 3.804 corrigidas pelo refazer. Todas as linhas do arquivo do pacote que a Rust escreve são iguais; o pacote tem 581 linhas a mais, todas
+de monstros sem ficha na Rust (ver abaixo).
+
+**`--check`.** `retro-importer --dump ... [--scripts ...] --check` lê as mesmas tabelas e imprime, para cada tabela do dump com arquivo de uma linha
+por linha, quantas linhas leu, quantas escreveu e se perdeu alguma (`check: <tabela> read N written M ok|DROPS k`), e no fim as que perdem. Não
+conta as regras de item (o arquivo guarda só o item que tem regra), as receitas (duas tabelas juntas) nem as tabelas de script. Desde a T303 a
+linha traz também os **saltos esperados** (`expected skips N (motivo)`): linhas que a própria referência deixa de fora, que não contam como perda.
+No fim da T302 o dump real tinha 10 tabelas com perda; a T303 achou a causa de cada uma (§35). Estado atual: nenhuma tabela perde linhas.
+Comparação com o pacote em §35.
+
+**Cena de roteiro (`TC`, `TV`).** O servidor manda `TC<cena>|<data>`; o cliente toca a cena e responde `TV<0 ou 1>|<casa>|<direção>`; o servidor põe o
+personagem na casa e, se foi até o fim, segue o roteiro. O jogo de referência só inicia cena por roteiro (a chamada do tutorial de começo de jogo
+está comentada): o roteiro dos quatro ferreiros das masmorras (modelos 1278 a 1281). `DC` neles manda a pergunta 7674 com as respostas 7695 e 7696; a
+7695 acaba o diálogo e toca a cena dos dados (94 a 97); dado ganho dá o objeto 11525, `Im0207` e toca a cena do baú (98 a 101); baú ganho leva o
+personagem ao mapa 1113, casa 199. A 7696 leva ao mesmo mapa sem cena. Cena não ganha não leva a lugar nenhum. Código: `session/scenario.rs`.
+
+## 35. Perdas do `--check`: causa de cada tabela (volta T303)
+
+No dump real (9 arquivos de `db-init`, em ordem) a T302 mostrava 10 tabelas que perdiam linhas. Cada uma foi lida contra o que a referência faz com a tabela;
+o importador passa a guardar tudo o que a referência guarda, e o que a referência também deixa de fora vira **salto esperado** na saída do `--check`,
+com o motivo. Resultado do `--check` depois da volta: nenhuma tabela perde linhas; três têm saltos esperados.
+
+| Tabela | Causa | Resultado |
+|---|---|---|
+| sorts levels (57) | o importador exigia `-1` no campo 16; a referência não lê esse campo e lê o nível pela posição, com a vírgula deslocando os campos (e PA que não lê vale 6) | corrigido: 10.915 de 10.915 |
+| monsters (39) | monstros com a lista de graus vazia: a referência cria um modelo vazio que nenhuma luta usa, e os arquivos escrevem monstros por grau | salto esperado: 39 |
+| monsters grades (130) | 94 itens de grau sem `@` (marcador), 22 sem item de ficha, 11 sem item de feitiço e 3 de forma curta que a referência também não lê (`1@`): a referência deixa o grau de fora | salto esperado: 130 (a forma curta que a referência lê, P-M5, continua pendente e **não** é salto esperado; não há caso no dump) |
+| drops (37) | 2 de objeto sem modelo (a referência também pula) e 35 de monstro sem grau (modelo vazio, ver acima) | salto esperado: 37 |
+| pets (1) | o ganho de um familiar tem um terceiro campo depois de `|` (`d6|368#369|757`); a referência lê só os dois primeiros | corrigido: o terceiro campo sai da linha escrita, porque o leitor do servidor o recusa |
+| world_base_trunks (12) | o importador recusava número menor que 1; a referência aceita qualquer número, e o dump tem os baús de número -1 a -12, sem casa | corrigido: o importador escreve o número como está; o leitor do servidor guarda o número negativo como seu complemento de dois (nunca colide com os que o jogo cria) |
+| extra_monster (1) | lista de subáreas com vírgula no fim (`8,71,`); a referência corta o item vazio do fim | corrigido: o item vazio do fim é descartado em toda lista de números |
+| full_morphs (4) | quebra de linha ou espaço no fim do texto de feitiços (ids 7, 8, 9 e 12) | corrigido: o texto é aparado |
+| objectsactions (23) | 22 linhas de tipo `-1` (efeito vazio da referência) e 1 com quebra de linha nos argumentos | corrigido: o tipo `-1` é aceito (o leitor do servidor também; nenhum passo sai dele, e o objeto continua pelos efeitos próprios) e a quebra de linha do fim é aparada |
+| schemafights (1) | quebra de linha no fim do código de casas (id 34) | corrigido: o texto é aparado |
+
+**Comparação com o pacote do servidor** (arquivos regenerados em pasta própria, sem a linha de cabeçalho `#` do pacote): só ganham linhas, sem perder nenhuma,
+`acoes-objeto.txt` (1.132 → 1.155), `baus.txt` (331 → 343), `esquemas-luta.txt` (81 → 82), `familiares.txt` (137 → 138), `monstros-extras.txt` (317 → 318) e
+`morfos.txt` (22 → 26). Mudam de forma (a Rust escreve o formato da spec, o pacote o do conversor em Python) `feiticos.txt`, `feiticos-criticos.txt`,
+`feiticos-alvos.txt`, `feiticos-nivel.txt` (10.805 → 10.915), `monstros.txt`, `monstros-fichas.txt` e `monstros-recompensas.txt` (6.825 graus), `drops.txt`
+(23.403 → 22.822) e `grupos-mapas.txt` (4.742 → 5.031). O `feiticos-classe.txt` sai vazio na Rust (P-S2) e o `masmorras.txt` do pacote tem edições
+de voltas seguintes: não se substituem. `mercados.txt`, `experiencia.txt` e `feiticos-tipos.txt` têm os mesmos dados e só perdem o cabeçalho.

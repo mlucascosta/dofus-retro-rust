@@ -6,15 +6,15 @@
 
 use importer::scripts::Script;
 use importer::{
-    catalogs, chests, data_dir, dungeons, experience, gathering, groups, houses, items, monsters, paddocks, pets,
-    recipes, spells, store, zaaps,
+    catalogs, check, chests, data_dir, drops, dungeons, experience, gathering, groups, houses, items, monsters,
+    paddocks, pets, recipes, spells, store, zaaps,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST]";
+const USAGE: &str = "usage: retro-importer [--dump FILE ...] [--scripts INIT_FILE] [--out DIR] [--only LIST] [--check]";
 
 /// Every table the importer knows, and the input each one needs.
 const TABLES: &[&str] = &[
@@ -23,6 +23,7 @@ const TABLES: &[&str] = &[
     "groups",
     "experience",
     "gathering",
+    "drops",
     "recipes",
     "items",
     "zaaps",
@@ -40,6 +41,8 @@ struct Options {
     scripts: Option<PathBuf>,
     out: Option<PathBuf>,
     only: Vec<String>,
+    /// Also compare the rows read from the dump with the lines written, table by table.
+    check: bool,
 }
 
 fn needs_dump(table: &str) -> bool {
@@ -48,6 +51,7 @@ fn needs_dump(table: &str) -> bool {
         "spells"
             | "monsters"
             | "groups"
+            | "drops"
             | "recipes"
             | "items"
             | "zaaps"
@@ -74,9 +78,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--dump" => options.dumps.push(PathBuf::from(value("--dump")?)),
             "--scripts" => options.scripts = Some(PathBuf::from(value("--scripts")?)),
             "--out" => options.out = Some(PathBuf::from(value("--out")?)),
+            "--check" => options.check = true,
             "--only" => options.only.extend(value("--only")?.split(',').map(|s| s.trim().to_string())),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
+    }
+    if options.check && options.dumps.is_empty() {
+        return Err(format!("--check needs --dump\n{USAGE}"));
     }
     if options.dumps.is_empty() && options.scripts.is_none() {
         return Err(format!("no dump or scripts folder given\n{USAGE}"));
@@ -126,7 +134,7 @@ fn spells_step(converted: &Result<spells::SpellFiles, Vec<String>>, out: Option<
         }
     };
     for skipped in &files.skipped {
-        println!("spells: left out (pending, spec 46 P-S6): {skipped}");
+        println!("spells: left out (the reference cannot read it either): {skipped}");
     }
     println!(
         "spells: {} spells, {} levels (feiticos.txt {} lines, feiticos-criticos.txt {}, feiticos-alvos.txt {}, feiticos-tipos.txt {})",
@@ -146,6 +154,7 @@ fn spells_step(converted: &Result<spells::SpellFiles, Vec<String>>, out: Option<
                 ("feiticos-criticos.txt", &files.criticos),
                 ("feiticos-alvos.txt", &files.alvos),
                 ("feiticos-tipos.txt", &files.tipos),
+                ("feiticos-nivel.txt", &files.niveis),
                 ("feiticos-classe.txt", ""),
             ],
         )?;
@@ -205,6 +214,32 @@ fn monsters_step(
         println!("monsters: written to {}", out.display());
     }
     Ok(files)
+}
+
+/// Writes the drops (spec 46 P-S4): the objects that have a model and the monsters that have a sheet are the ones kept.
+fn drops_step(store: &store::Store, monsters: &monsters::MonsterFiles, out: Option<&Path>) -> Result<(), String> {
+    let items = store.table(items::ITEM_TABLE).ok_or("drops: the dump has no item table, so the models are unknown")?;
+    let at = items.column(items::ITEM_TABLE, "id")?;
+    let models: HashSet<i64> = items.rows.iter().filter_map(|row| row[at].as_int()).collect();
+    let sheets: HashSet<i64> = monsters.grade_numbers.keys().map(|(monster, _)| *monster).collect();
+    let files = drops::convert(store, &models, &sheets).map_err(|errors| {
+        for e in &errors {
+            eprintln!("drops: {e}");
+        }
+        format!("drops: {} error(s), nothing written for drops", errors.len())
+    })?;
+    for warning in &files.warnings {
+        println!("drops: {warning}");
+    }
+    println!(
+        "drops: {} drops, {} left out for an object without a model, {} for a monster without a sheet, {} put right after the rebuild of the table",
+        files.lines, files.no_model, files.no_sheet, files.corrected
+    );
+    if let Some(out) = out {
+        write_files(out, &[("drops.txt", &files.text)])?;
+        println!("drops: written to {}", out.display());
+    }
+    Ok(())
 }
 
 /// Writes the workshop recipes (spec 46 §10) from the job and recipe tables of the dump.
@@ -517,12 +552,16 @@ fn run(options: &Options) -> Result<(), String> {
         }
     };
 
-    if wants("spells") || wants("monsters") || wants("groups") {
+    if wants("spells") || wants("monsters") || wants("groups") || wants("drops") {
         // The monsters check their spell pairs against the spell table, so both tables are read for them. The groups
         // name the grades of the monsters, so the monster table is read for them too.
         let mut names = vec![spells::SPELL_TABLE];
-        if wants("monsters") || wants("groups") {
+        if wants("monsters") || wants("groups") || wants("drops") {
             names.push(monsters::MONSTER_TABLE);
+        }
+        if wants("drops") {
+            names.push(drops::DROP_TABLE);
+            names.push(items::ITEM_TABLE);
         }
         if wants("groups") {
             names.push(groups::FIX_TABLE);
@@ -533,7 +572,7 @@ fn run(options: &Options) -> Result<(), String> {
         if wants("spells") {
             report(spells_step(&converted, out));
         }
-        let monster_files = if wants("monsters") || wants("groups") {
+        let monster_files = if wants("monsters") || wants("groups") || wants("drops") {
             match monsters_step(&store, &converted, out, wants("monsters")) {
                 Ok(files) => Some(files),
                 Err(e) => {
@@ -544,6 +583,12 @@ fn run(options: &Options) -> Result<(), String> {
         } else {
             None
         };
+        if wants("drops") {
+            report(match &monster_files {
+                Some(files) => drops_step(&store, files, out),
+                None => Err("drops: the monster table has errors, so the sheets cannot be listed".into()),
+            });
+        }
         if wants("groups") {
             match (monster_files, respawn) {
                 (Some(files), Ok((times, notes))) => {
@@ -607,6 +652,11 @@ fn run(options: &Options) -> Result<(), String> {
         }
     }
 
+    if options.check {
+        let store = store::load(&options.dumps, &check::tables())?;
+        print!("{}", check::report(&check::counts(&store)));
+    }
+
     if refused == 0 {
         Ok(())
     } else {
@@ -645,7 +695,7 @@ mod tests {
         let dumps = parse_args(&args(&["--dump", "game.sql"])).expect("parses");
         assert_eq!(
             dumps.only,
-            ["spells", "monsters", "recipes", "items", "pets", "paddocks", "houses", "chests", "catalogs"]
+            ["spells", "monsters", "drops", "recipes", "items", "pets", "paddocks", "houses", "chests", "catalogs"]
         );
         let scripts = parse_args(&args(&["--scripts", "scripts"])).expect("parses");
         assert_eq!(scripts.only, ["experience", "gathering", "dungeons"]);
@@ -658,6 +708,7 @@ mod tests {
                 "groups",
                 "experience",
                 "gathering",
+                "drops",
                 "recipes",
                 "items",
                 "zaaps",
@@ -672,11 +723,17 @@ mod tests {
     }
 
     #[test]
+    fn the_check_flag_needs_a_dump() {
+        assert!(parse_args(&args(&["--scripts", "s", "--check"])).is_err());
+        assert!(parse_args(&args(&["--dump", "d", "--check"])).expect("parses").check);
+    }
+
+    #[test]
     fn a_table_without_its_input_is_a_usage_error() {
         assert!(parse_args(&args(&["--scripts", "s", "--only", "monsters"])).is_err());
         assert!(parse_args(&args(&["--scripts", "s", "--only", "groups"])).is_err());
         assert!(parse_args(&args(&["--dump", "d", "--only", "gathering"])).is_err());
-        assert!(parse_args(&args(&["--dump", "d", "--only", "drops"])).is_err());
+        assert!(parse_args(&args(&["--dump", "d", "--only", "bogus"])).is_err());
         assert!(parse_args(&args(&["--scripts", "s", "--only", "recipes"])).is_err(), "recipes need a dump");
         assert!(parse_args(&args(&[])).is_err());
     }

@@ -589,6 +589,8 @@ pub enum ServerMessage {
         options: u32,
         slots: u32,
     },
+    /// `JR<job>`: the character forgot the job.
+    JobForgotten(u32),
     /// `OT` / `OT<job>`: the job tool in hand changed (`None`: no job tool in hand).
     JobTool(Option<u32>),
     /// `Oa<actor>|<accessories>`: what the actor wears changed (the accessories as in `GM`, as they came).
@@ -775,6 +777,11 @@ pub enum ServerMessage {
     },
     /// `dV`: the document is closed.
     DocumentClosed,
+    /// `TC<id>|<date>`: starts the scripted scene `id` on the client (the date is the one the scene is drawn at).
+    TutorialStart {
+        id: u32,
+        date: String,
+    },
     /// `WC<save map>[|<map>;<cost>...]`: the list of the zaaps, its first map the save point (spec 41, section 24).
     ZaapList(String),
     /// `WV`: the list of the zaaps is closed (spec 41, section 24).
@@ -1111,6 +1118,8 @@ impl ServerMessage {
                 options: options.parse().ok()?,
                 slots: slots.parse().ok()?,
             })
+        } else if let Some(r) = t.strip_prefix("JR") {
+            Some(M::JobForgotten(r.parse().ok()?))
         } else if t == "OT" {
             Some(M::JobTool(None))
         } else if let Some(r) = t.strip_prefix("OT") {
@@ -1527,6 +1536,11 @@ impl ServerMessage {
                 id: id.parse().map_err(|_| ProtocolError::malformed(t, "dCK without id"))?,
                 date: date.to_owned(),
             }
+        } else if let Some((id, date)) = t.strip_prefix("TC").and_then(|r| r.split_once('|')) {
+            M::TutorialStart {
+                id: id.parse().map_err(|_| ProtocolError::malformed(t, "TC without id"))?,
+                date: date.to_owned(),
+            }
         } else if t == "dV" {
             M::DocumentClosed
         } else if t == "Wv" {
@@ -1779,6 +1793,7 @@ impl ServerMessage {
             M::ChallengeResult { challenge, met } => format!("Gd{}{challenge}", if *met { "OK" } else { "KO" }),
             M::DocumentOpen { id, date } => format!("dCK{id}_{date}"),
             M::DocumentClosed => "dV".to_owned(),
+            M::TutorialStart { id, date } => format!("TC{id}|{date}"),
             M::ZaapList(list) => format!("WC{list}"),
             M::ZaapClosed => "WV".to_owned(),
             M::ZaapRefused => "WUE".to_owned(),
@@ -1921,6 +1936,7 @@ impl ServerMessage {
             }
             M::PublicCraftsman { on, job, rest } => format!("EW{}{job}|{rest}", if *on { '+' } else { '-' }),
             M::JobOptions { position, options, slots } => format!("JO{position}|{options}|{slots}"),
+            M::JobForgotten(job) => format!("JR{job}"),
             M::JobTool(None) => "OT".to_owned(),
             M::JobTool(Some(job)) => format!("OT{job}"),
             M::ActorAccessories { actor, accessories } => format!("Oa{actor}|{accessories}"),

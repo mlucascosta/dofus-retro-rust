@@ -31,7 +31,8 @@ pub fn convert(store: &Store) -> Result<ChestFiles, Vec<String>> {
             out.warnings.push(format!("{CHEST_TABLE} has a row with a number that does not read: left out"));
             continue;
         };
-        if id <= 0 || house < 0 || map < 0 {
+        // The reference accepts any number: the dump holds negative ones, for the chests that belong to no house.
+        if id == 0 || house < 0 || map < 0 {
             out.warnings.push(format!("chest {id}: a value is out of range, left out"));
             continue;
         }
@@ -72,6 +73,16 @@ mod tests {
         assert_eq!(out.lines, 2);
         assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
         assert!(out.warnings.iter().any(|w| w.contains("chest 1") && w.contains("twice")));
+    }
+
+    #[test]
+    fn a_negative_number_is_kept_as_the_reference_keeps_it() {
+        let sql = "CREATE TABLE `world_base_trunks` (`id` int, `id_house` int, `mapid` int, `cellid` int);
+            INSERT INTO `world_base_trunks` VALUES (-12, 0, 7923, 212);
+            INSERT INTO `world_base_trunks` VALUES (3, 7, 900, 310);";
+        let out = convert(&store_of(sql)).expect("converts");
+        assert_eq!(out.text, "-12:0:7923:212\n3:7:900:310\n");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     }
 
     #[test]

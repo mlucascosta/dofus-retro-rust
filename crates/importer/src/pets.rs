@@ -27,22 +27,31 @@ fn text(value: &Value) -> String {
     value.to_text().unwrap_or_default().trim().to_owned()
 }
 
-/// A list of numbers (with `#`), characteristics in hexadecimal and the soul pairs: the shape the server reads.
-fn gains_read(kind: i64, text: &str) -> bool {
+/// The gains as the server reads them: `effect|list` parts joined by `;`, the effect in hexadecimal, the list of numbers
+/// (with `#`), or of soul pairs for the type 1. The reference reads only the first two `|` fields of a part and ignores
+/// what follows, so the extra fields are dropped here: the server's reader refuses them. `None` when a part does not read.
+fn gains_read(kind: i64, text: &str) -> Option<String> {
     if kind == 0 {
-        return true;
+        return Some(text.to_owned());
     }
-    text.split(';').all(|part| {
-        let Some((effect, list)) = part.split_once('|') else { return false };
-        u32::from_str_radix(effect, 16).is_ok()
+    let mut parts = Vec::new();
+    for part in text.split(';') {
+        let mut fields = part.split('|');
+        let (effect, list) = (fields.next()?, fields.next()?);
+        let reads = u32::from_str_radix(effect, 16).is_ok()
             && list.split('#').all(|item| {
                 if kind == 1 {
                     item.split_once(',').is_some_and(|(m, q)| m.parse::<u32>().is_ok() && q.parse::<u32>().is_ok())
                 } else {
                     item.parse::<u32>().is_ok()
                 }
-            })
-    })
+            });
+        if !reads {
+            return None;
+        }
+        parts.push(format!("{effect}|{list}"));
+    }
+    Some(parts.join(";"))
 }
 
 /// Writes the file. A missing table or column refuses everything.
@@ -68,11 +77,11 @@ pub fn convert(store: &Store) -> Result<PetFiles, Vec<String>> {
             continue;
         };
         let gap = text(&row[at[2]]);
-        let gains = text(&row[at[3]]);
-        if kind > 3 || !gains_read(i64::from(kind), &gains) || gap.contains(':') {
+        let Some(gains) = gains_read(i64::from(kind), &text(&row[at[3]])).filter(|_| kind <= 3 && !gap.contains(':'))
+        else {
             out.warnings.push(format!("pet {model}: the type or the gains do not read, left out"));
             continue;
-        }
+        };
         if !seen.insert(model) {
             out.warnings.push(format!("pet {model}: given twice, the first one is kept"));
             continue;
@@ -116,6 +125,13 @@ mod tests {
         assert_eq!(out.lines, 4);
         assert_eq!(out.warnings.len(), 3, "{:?}", out.warnings);
         assert!(out.warnings.iter().any(|w| w.contains("7000") && w.contains("twice")));
+    }
+
+    #[test]
+    fn a_part_with_a_third_field_keeps_its_first_two_as_the_reference_reads_it() {
+        assert_eq!(gains_read(2, "77|301#367;d6|368#369|757").as_deref(), Some("77|301#367;d6|368#369"));
+        assert_eq!(gains_read(2, "77|301;d6"), None);
+        assert_eq!(gains_read(0, "").as_deref(), Some(""));
     }
 
     #[test]

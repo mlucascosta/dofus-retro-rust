@@ -238,7 +238,17 @@ pub(super) fn facts_of(
 /// points, its kamas, and the equipment part of each stat.
 pub(super) fn sheet(c: &Character, worn: &Bonus) -> Stats {
     let hero = hero_of(c, worn);
-    Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, i64::try_from(c.kamas).unwrap_or(i64::MAX))
+    let kamas = i64::try_from(c.kamas).unwrap_or(i64::MAX);
+    if let Some(m) = super::combat::morph_stats(c) {
+        // the sheet of a full morph: its own points and characteristics, no object counted (strength, vitality, wisdom,
+        // chance, agility, intelligence)
+        return Stats::minimal((hero.life, hero.max_life), hero.ap, hero.mp, kamas)
+            .with_energy(c.energy, energy::MAX_ENERGY)
+            .with_points(i64::from(c.capital), i64::from(c.spell_points))
+            .with_alignment(&c.standing.sheet())
+            .with_base_traits(&[m.strength, m.vitality, m.wisdom, m.chance, m.agility, m.intelligence]);
+    }
+    Stats::minimal((hero.life, hero.max_life), base_ap(c), START_MP, kamas)
         .with_energy(c.energy, energy::MAX_ENERGY)
         .with_equipment(&worn.equipment())
         .with_points(i64::from(c.capital), i64::from(c.spell_points))
@@ -865,6 +875,7 @@ mod tests {
             group: -1,
             mount_share: 0,
             standing: Default::default(),
+            full_morph: None,
             jobs: Vec::new(),
         };
         let female = Character { gender: 1, ..male.clone() };
@@ -1735,6 +1746,7 @@ mod tests {
             group: -1,
             mount_share: 0,
             standing: Default::default(),
+            full_morph: None,
             jobs: Vec::new(),
         };
         let worn = Bonus::default();

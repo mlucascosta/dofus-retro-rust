@@ -70,7 +70,9 @@ impl Chests {
                 return Err(bad("four fields expected"));
             }
             let unsigned = |s: &str, name: &str| s.parse::<u32>().map_err(|_| bad(&format!("{name} is not a number")));
-            let id = unsigned(f[0], "number")?;
+            // The dump has negative numbers (chests of no house); they are kept as their two's complement, a number the
+            // game never makes (it counts up from the biggest small number, see `create`).
+            let id = f[0].parse::<i32>().map_err(|_| bad("number is not a number"))? as u32;
             let chest = Chest {
                 house: unsigned(f[1], "house")?,
                 map: unsigned(f[2], "map")?,
@@ -164,7 +166,7 @@ impl Chests {
 
     /// Makes a chest the game did not have in its table (spec 54 §2.3): the next number after the biggest.
     pub fn create(&mut self, house: u32, map: u32, cell: i32, owner: Option<String>) -> u32 {
-        let id = self.table.keys().next_back().map_or(1, |last| last + 1);
+        let id = self.table.keys().rev().find(|id| **id <= i32::MAX as u32).map_or(1, |last| last + 1);
         self.table.insert(id, Chest { house, map, cell, owner, key: crate::houses::NO_CODE.to_owned(), kamas: 0 });
         id
     }
@@ -201,6 +203,14 @@ mod tests {
         assert!(Chests::parse("1:2:3").is_err());
         assert!(Chests::parse("1:2:3:x").unwrap_err().contains("line 1"));
         assert!(Chests::parse("1:2:3:4\n1:2:3:4").unwrap_err().contains("line 2"));
+    }
+
+    #[test]
+    fn a_negative_number_of_the_table_reads_and_does_not_disturb_the_numbers_the_game_makes() {
+        let mut chests = Chests::parse("-1:0:7348:245\n2:7:1002:310\n").unwrap();
+        assert_eq!(chests.at(7348, 245), Some(-1i32 as u32));
+        assert_eq!(chests.create(7, 1002, 320, None), 3);
+        assert!(Chests::parse("-1:0:7348:245\n-1:0:7348:246\n").unwrap_err().contains("line 2"));
     }
 
     #[test]

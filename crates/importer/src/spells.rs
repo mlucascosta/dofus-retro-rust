@@ -7,7 +7,7 @@
 //!
 //! Where the dump's text does not fit the rules of the reference code, the importer follows the reference: an empty
 //! AP is 6, a target that is not a number is 0, and a flag is true only when its text is `true`. A level text whose
-//! shape this module does not read is left out and reported; it is not guessed (spec 46, P-S6).
+//! shape the reference cannot read either is left out and reported as an expected skip (spec 46, P-S6).
 
 use crate::sql::Value;
 use crate::store::{Store, Table};
@@ -29,10 +29,13 @@ const COLUMN_LEVELS: [&str; 6] = ["lvl1", "lvl2", "lvl3", "lvl4", "lvl5", "lvl6"
 /// Fields a level text has at least: the fixed fields 0 to 16, one list field, the character level and the flag.
 const MIN_LEVEL_FIELDS: usize = 20;
 
+/// The field the reference reads for "the failure ends the turn": by position, whatever the length of the text.
+const END_TURN_FIELD: usize = 19;
+
 /// The text of a level that does not exist (also the "no" value of a field that is not used).
 const ABSENT: &str = "-1";
 
-/// AP of a level whose AP field is empty, as the reference reads it.
+/// AP of a level whose AP field is empty or not a number, as the reference reads it.
 const DEFAULT_AP: i64 = 6;
 
 /// The four spell files, with the counts that go in the report and the levels left out.
@@ -42,9 +45,11 @@ pub struct SpellFiles {
     pub criticos: String,
     pub alvos: String,
     pub tipos: String,
+    /// `spell:level:character level` for every written level (`feiticos-nivel.txt`, spec 46 P-S1).
+    pub niveis: String,
     pub spells: usize,
     pub levels: usize,
-    /// Levels whose text does not have the shape this module reads. They are not in the files.
+    /// Levels the reference cannot read either (its level stays empty there). They are not in the files.
     pub skipped: Vec<String>,
 }
 
@@ -67,6 +72,8 @@ struct Level {
     cooldown: i64,
     area: String,
     failure_ends_turn: bool,
+    /// The character level the level asks for.
+    required_level: i64,
 }
 
 /// Targets of a spell: the normal list and the critical list, one number per effect, joined by `,`.
@@ -76,8 +83,8 @@ struct Targets {
     critical: String,
 }
 
-/// Why a level text was not read: its shape is not one this module reads (it is left out and reported), or one of
-/// its values is wrong (an error).
+/// Why a level text was not read: the reference cannot read it either, so it is left out and counted as an expected
+/// skip (`Shape`), or one of its values is wrong (an error).
 #[derive(Debug, PartialEq)]
 enum LevelProblem {
     Shape(String),
@@ -225,6 +232,7 @@ pub fn convert(store: &Store) -> Result<SpellFiles, Vec<String>> {
                 flag(level.line_of_sight),
                 level.effects
             ));
+            out.niveis.push_str(&format!("{id}:{level_number}:{}\n", level.required_level));
             out.criticos.push_str(&format!(
                 "{id}:{level_number}:{}:{}:{}:{sprite}:{sprite_infos}:{}:{}\n",
                 level.critical_rate,
@@ -270,9 +278,11 @@ fn flag(value: bool) -> u8 {
     u8::from(value)
 }
 
-/// Parses a level text. Fields 0 to 16 are read by position. The field list that follows field 16 may hold `,` or
-/// `;` inside it, so the character level and the end-of-turn flag are the last two fields. Field 11 and the list are
-/// not read. The character level is checked as a number and not written (spec 46, P-S1).
+/// Parses a level text. Fields 0 to 15 and the end-of-turn flag (field 19) are read by position, the character level
+/// is the second to last field. Fields 11 and 16 and the list are not read, so a text whose effects hold a `,` still
+/// reads, shifted, exactly as the reference reads it. A text the reference cannot read (too few fields, a number that
+/// is not one) is a `Shape` problem: the reference leaves that level empty too. The character level is written to
+/// `feiticos-nivel.txt` (spec 46, P-S1).
 fn parse_level(text: &str) -> Result<Level, LevelProblem> {
     let fields: Vec<&str> = text.split(',').map(str::trim).collect();
     if fields.len() < MIN_LEVEL_FIELDS {
@@ -281,30 +291,38 @@ fn parse_level(text: &str) -> Result<Level, LevelProblem> {
             fields.len()
         )));
     }
-    if fields[16] != ABSENT {
-        return Err(LevelProblem::Shape(format!("field 16 is {:?}, expected -1", fields[16])));
-    }
-    let num = |text: &str, what: &str| number(text, what).map_err(LevelProblem::Value);
+    // The reference reads the numbers one after the other with a plain integer parse; the first that fails leaves the
+    // level empty (it is null there too). Field 16 is not read at all.
+    let reads = |text: &str, what: &str| number(text, what).map_err(LevelProblem::Shape);
     let last = fields.len() - 1;
-    num(fields[last - 1], "character level")?;
-    let ap = if fields[2].is_empty() { DEFAULT_AP } else { num(fields[2], "AP")? };
+    // An AP that does not read keeps the default, as in the reference.
+    let ap = number(fields[2], "AP").unwrap_or(DEFAULT_AP);
+    let min_range = reads(fields[3], "minimum range")?;
+    let max_range = reads(fields[4], "maximum range")?;
+    let critical_rate = reads(fields[5], "critical rate")?;
+    let failure_rate = reads(fields[6], "failure rate")?;
+    let per_turn = reads(fields[12], "per turn")?;
+    let per_target = reads(fields[13], "per target")?;
+    let cooldown = reads(fields[14], "cooldown")?;
+    let required_level = reads(fields[last - 1], "character level")?;
     Ok(Level {
         effects: effects(fields[0])?,
         critical_effects: effects(fields[1])?,
         ap,
-        min_range: num(fields[3], "minimum range")?,
-        max_range: num(fields[4], "maximum range")?,
-        critical_rate: num(fields[5], "critical rate")?,
-        failure_rate: num(fields[6], "failure rate")?,
+        min_range,
+        max_range,
+        critical_rate,
+        failure_rate,
         line_only: boolean(fields[7]),
         line_of_sight: boolean(fields[8]),
         empty_cell: boolean(fields[9]),
         modifiable_range: boolean(fields[10]),
-        per_turn: num(fields[12], "per turn")?,
-        per_target: num(fields[13], "per target")?,
-        cooldown: num(fields[14], "cooldown")?,
+        per_turn,
+        per_target,
+        cooldown,
         area: if fields[15].is_empty() { "-".to_string() } else { fields[15].to_string() },
-        failure_ends_turn: boolean(fields[last]),
+        failure_ends_turn: boolean(fields[END_TURN_FIELD]),
+        required_level,
     })
 }
 
@@ -478,6 +496,16 @@ mod tests {
     }
 
     #[test]
+    fn the_character_level_a_level_asks_for_goes_to_the_level_file() {
+        let plain = level("100;2;6;-1;0;0;1d5+1", "-1", "4", 1, 1, "Pa", NONE);
+        let asks = plain.replace(",0,true", ",25,true");
+        let store =
+            store_of(&table_sql(9001, "-1", "0,0,0", [&plain, &asks, &asks, &asks, ABSENT, ABSENT], "4;5:6;7", 3));
+        let files = convert(&store).unwrap();
+        assert_eq!(files.niveis, "9001:1:0\n9001:2:25\n9001:3:25\n9001:4:25\n");
+    }
+
+    #[test]
     fn critical_and_target_files_follow_the_level_fields() {
         let lvl = level(
             "100;2;6;-1;0;0;1d5+1",
@@ -585,26 +613,51 @@ mod tests {
     }
 
     #[test]
-    fn level_text_of_an_unknown_shape_is_left_out_and_reported_not_an_error() {
-        // Field 16 is not -1, so the text is not one this module reads.
-        let odd = "-1,-1,1,0,0,20,50,false,false,false,false,0,0,0,0,-,5,18; 19,0,true".to_string();
+    fn a_level_the_reference_cannot_read_is_an_expected_skip_not_an_error() {
+        // A text with too few fields, and a text whose minimum range is not a number: the reference leaves both empty.
+        let short = "-1,-1,1,0,0,20,50,false,false,false,false,0,0,0,0,-,5,0,true".to_string();
+        let ranged = level("-1", "-1", "1", 0, 0, "-", NONE).replace(",1,0,0,20,", ",1,5;2,0,20,");
         let ok = level("-1", "-1", "1", 0, 0, "-", NONE);
-        let store = store_of(&table_sql(9009, "-1", "0,0,0", [&odd, &ok, &ok, &ok, ABSENT, ABSENT], "0", 0));
+        let store = store_of(&table_sql(9009, "-1", "0,0,0", [&short, &ranged, &ok, &ok, ABSENT, ABSENT], "0", 0));
         let files = convert(&store).unwrap();
-        assert_eq!(files.levels, 3);
-        assert_eq!(files.skipped.len(), 1, "{:?}", files.skipped);
+        assert_eq!(files.levels, 2);
+        assert_eq!(files.skipped.len(), 2, "{:?}", files.skipped);
         assert!(files.skipped[0].starts_with("spell 9009 level 1:"), "{:?}", files.skipped);
+        assert!(files.skipped[1].contains("minimum range"), "{:?}", files.skipped);
     }
 
     #[test]
-    fn a_bad_number_is_an_error_that_names_the_spell_and_the_level() {
-        let bad = level("100;2;6;-1;0;0;1d5+1", "-1", "x", 1, 1, "Pa", NONE);
+    fn a_comma_inside_the_effects_shifts_the_fields_as_the_reference_reads_them() {
+        // Field 16 is not read: here it holds the area's neighbour, and the text still reads, fixed by position.
+        let shifted =
+            "108;10;-1;-1;0;0;0d0+10,-1, 3, 0, 0, 0, 100, false, false, false, false, 0, 4, 0, 0, Xb, 8,1, 0, true";
+        let ok = level("-1", "-1", "1", 0, 0, "-", NONE);
+        let store = store_of(&table_sql(9011, "-1", "0,0,0", [shifted, &ok, &ok, &ok, ABSENT, ABSENT], "0", 0));
+        let files = convert(&store).unwrap();
+        assert_eq!(files.levels, 4);
+        assert!(files.skipped.is_empty(), "{:?}", files.skipped);
+        assert_eq!(files.niveis.lines().next(), Some("9011:1:0"));
+        assert!(files.feiticos.starts_with("9011:1:3:0:0:0:108,10,-1,-1,0,0,0d0+10\n"), "{}", files.feiticos);
+    }
+
+    #[test]
+    fn a_bad_effect_is_an_error_that_names_the_spell_and_the_level() {
+        let bad = level("100;2;6;0", "-1", "1", 1, 1, "Pa", NONE);
         let ok = level("-1", "-1", "1", 0, 0, "-", NONE);
         let store = store_of(&table_sql(9002, "-1", "0,0,0", [&bad, &ok, &ok, &ok, ABSENT, ABSENT], "0", 0));
         let errors = convert(&store).unwrap_err();
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("spell 9002 level 1:"), "{}", errors[0]);
-        assert!(errors[0].contains("AP"), "{}", errors[0]);
+        assert!(errors[0].contains("expected 6 or 7"), "{}", errors[0]);
+    }
+
+    #[test]
+    fn an_ap_that_is_not_a_number_is_six_as_in_the_reference() {
+        let odd = level("-1", "-1", "97;31;50", 0, 0, "-", NONE);
+        let ok = level("-1", "-1", "1", 0, 0, "-", NONE);
+        let store = store_of(&table_sql(9013, "-1", "0,0,0", [&odd, &ok, &ok, &ok, ABSENT, ABSENT], "0", 0));
+        let files = convert(&store).unwrap();
+        assert_eq!(files.feiticos.lines().next(), Some("9013:1:6:0:0:0:-"));
     }
 
     #[test]

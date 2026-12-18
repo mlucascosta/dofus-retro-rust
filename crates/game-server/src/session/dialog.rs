@@ -106,6 +106,24 @@ pub(super) fn job_refusal(jobs: &JobBook, character: i64, job: u32) -> Option<Jo
     None
 }
 
+/// The character learns `job` at level 1 (the rules were checked by the caller): `Im02;<job>`, the skills of the job
+/// (`JS`), its progress (`JX`), its options (`JO`) and `OT<job>` when the weapon in hand is its tool.
+pub(super) fn learn_job_messages(world: &mut World, id: CharacterId, owner: &str, job: u32) -> Vec<ServerMessage> {
+    world.gathering.jobs.learn(id.0, job, 1, 0);
+    let mut messages = vec![im_message("02", Some(job.to_string()))];
+    if let Some(skills) = gather::job_skill_list(job, 1) {
+        messages.push(ServerMessage::JobSkills(vec![skills]));
+    }
+    if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id.0, job, 0) {
+        messages.push(ServerMessage::JobProgress(vec![gain.progress]));
+    }
+    messages.extend(world.gathering.jobs.options_message(id.0, job));
+    if job_tool_in_hand(world, owner, job) {
+        messages.push(ServerMessage::JobTool(Some(job)));
+    }
+    messages
+}
+
 /// Whether the weapon in hand is the tool of `job` (the same check the gathering makes).
 pub(super) fn job_tool_in_hand(world: &World, owner: &str, job: u32) -> bool {
     let Some(rule) = world.gather.job_tool(job).and_then(|tool| tool.rule()) else {
@@ -160,6 +178,9 @@ impl Session {
             .find(|npc| npc.id() == Some(actor))
             .and_then(|npc| npc.name().parse::<u32>().ok());
         self.script = None;
+        if let Some(reply) = self.smith_start(actor, model) {
+            return reply;
+        }
         if let Some(npc) = model.filter(|m| world.dialogs.scripts.has(*m)) {
             if let Some(reply) = self.script_start(actor, npc, world) {
                 return reply;
@@ -415,6 +436,11 @@ impl Session {
     /// teleport ends it and changes the map. A complex action not done yet ends it too, as does an answer that the
     /// question on screen does not offer.
     pub(super) fn dialog_answer(&mut self, question: u32, answer: u32, world: &mut World) -> Reply {
+        if let Some(smith) = self.smith.take() {
+            if self.talk == Some(question) {
+                return self.smith_answer(smith, answer, world);
+            }
+        }
         if let Some((npc, answers)) = self.script.take() {
             let offered = self.talk == Some(question) && answers.contains(&answer);
             self.talk = None;
@@ -644,18 +670,7 @@ impl Session {
                 };
             }
         }
-        world.gathering.jobs.learn(id.0, job, 1, 0);
-        let mut messages = vec![im_message("02", Some(job.to_string()))];
-        if let Some(skills) = gather::job_skill_list(job, 1) {
-            messages.push(ServerMessage::JobSkills(vec![skills]));
-        }
-        if let Some(gain) = world.gathering.jobs.add_xp(world.gather, id.0, job, 0) {
-            messages.push(ServerMessage::JobProgress(vec![gain.progress]));
-        }
-        messages.extend(world.gathering.jobs.options_message(id.0, job));
-        if job_tool_in_hand(world, &owner, job) {
-            messages.push(ServerMessage::JobTool(Some(job)));
-        }
+        let messages = learn_job_messages(world, id, &owner, job);
         self.dialog_next(success, messages, world)
     }
 
