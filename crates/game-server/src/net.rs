@@ -223,6 +223,20 @@ fn breeding_tick(shared: &Shared) {
     }
 }
 
+/// One tick of the patrol of every walking NPC (spec 31 §24): each NPC with a route takes one step toward the next
+/// cell of its route, and the players of its map are told of the movement. Locks in the order of `connection`:
+/// presence, then the bags.
+fn escort_patrol_tick(shared: &Shared) {
+    let presence = shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let walked = presence.escorts.patrol_tick(|map| shared.maps.grid(map));
+    drop(presence);
+    for (map, notices) in walked {
+        for notice in notices {
+            shared.presence.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).send_to_map(map, None, notice);
+        }
+    }
+}
+
 /// Closes the server when the console asked for it (`EXIT`, or a `SHUTDOWN` whose countdown ran out): the state of the
 /// players is written first.
 fn restart_tick(shared: &Shared) {
@@ -256,6 +270,7 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
         gather_tick(&clock);
         fight_tick(&clock);
         breeding_tick(&clock);
+        escort_patrol_tick(&clock);
         restart_tick(&clock);
     });
     for stream in listener.incoming().flatten() {

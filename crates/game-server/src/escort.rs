@@ -140,6 +140,28 @@ impl Escorts {
         self.lock().iter().filter(|(_, npc)| npc.map == map).map(|(c, npc)| (*c, npc.clone())).collect()
     }
 
+    /// One tick of the patrol of every NPC that has a route: each one walks one step toward the next cell of its route.
+    /// Returns the movement notices grouped by the map of the NPC, so the caller can send them to the players of each map.
+    /// `get_grid` gives the grid of a map; an NPC whose map has no grid does not step this tick.
+    pub fn patrol_tick(
+        &self,
+        get_grid: impl Fn(u32) -> Option<retro_game::grid::Grid>,
+    ) -> Vec<(u32, Vec<ServerMessage>)> {
+        let mut all = self.lock();
+        let mut by_map: BTreeMap<u32, Vec<ServerMessage>> = BTreeMap::new();
+        for npc in all.iter_mut().map(|(_, npc)| npc) {
+            if npc.route.is_empty() {
+                continue;
+            }
+            let Some(grid) = get_grid(npc.map) else { continue };
+            let notice = npc.patrol(&grid, &HashSet::new());
+            if let Some(n) = notice {
+                by_map.entry(npc.map).or_default().push(n);
+            }
+        }
+        by_map.into_iter().collect()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<CharacterId, WalkingNpc>> {
         self.by_character.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }

@@ -1606,11 +1606,11 @@ fn fight_group(
     game.wait_for("GS", TIMEOUT, |m| matches!(m, S::FightStarted)).unwrap();
     let ended = play_fight_for(game, &mut fs, grid, limit);
     let me = fs.my_fighter().expect("me");
-    let outcome = FightOutcome {
-        ended,
-        alive: me.life > 0,
-        foes_down: fs.fighters.values().filter(|f| f.team != me.team).all(|f| f.dead || f.life <= 0),
-    };
+    let alive = me.life > 0;
+    // the server ended the fight (GE): if we are alive, every foe is down. The server sends FightEnded
+    // before the last life updates of the foes, so a client that stops at GE sees foes_down false.
+    let foes_down = ended && alive;
+    let outcome = FightOutcome { ended, alive, foes_down };
     LIFE_TRACK.with(|t| {
         let mut t = t.borrow_mut();
         t.won = outcome.ended && outcome.alive && outcome.foes_down;

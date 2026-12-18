@@ -149,6 +149,22 @@ impl Session {
                 None => return Reply::default(),
             },
             'H' => ServerMessage::GuildHouses(super::house::guild_house_list(world, guild.id)),
+            'E' => {
+                // the paddocks of this guild (spec 53 §2.4): `+<map>;<mounts>;<capacity>|...`, or `null`
+                let guild_id = guild.id;
+                let mounts = world.inventories.mounts();
+                let mut entries = Vec::new();
+                for (map, paddock) in world.paddocks.iter() {
+                    if mounts.park(map).and_then(|p| p.guild) == Some(guild_id) {
+                        entries.push(format!("{};{};{}", map, mounts.in_park(map), paddock.size));
+                    }
+                }
+                if entries.is_empty() {
+                    ServerMessage::GuildPaddocks("null".into())
+                } else {
+                    ServerMessage::GuildPaddocks(format!("+{}", entries.join("|")))
+                }
+            }
             _ => return Reply::default(),
         };
         Self::guild_reply(vec![message])
@@ -482,6 +498,38 @@ mod tests {
         assert_eq!(rows[0].name(), "Bow");
         let ServerMessage::GuildGeneral { valid, level, .. } = only(realm.handle(&mut s2, "gIG")) else { panic!() };
         assert_eq!((valid, level), (false, 1));
+    }
+
+    #[test]
+    fn the_paddocks_of_the_guild_are_listed_over_g_ie() {
+        let (mut realm, mut s1, mut s2, ..) = heroes();
+        realm.handle(&mut s1, "gC9|7|12|0|Bloco Velho");
+        realm.handle(&mut s1, "gJRBelle");
+        realm.handle(&mut s2, "gJK1");
+        let guild_id = realm.presence.guilds.of(CharacterId(1)).unwrap().id;
+        realm.paddocks.insert(
+            7411,
+            crate::paddocks::Paddock {
+                cell: 300,
+                size: 20,
+                base_price: 800000,
+                mount_cell: 60,
+                door: 70,
+                object_cells: Vec::new(),
+                most_objects: 5,
+            },
+        );
+        realm.inventories.mounts_mut().park_mut(7411).guild = Some(guild_id);
+        let ServerMessage::GuildPaddocks(text) = only(realm.handle(&mut s1, "gIE")) else { panic!() };
+        assert_eq!(text, "+7411;0;20");
+    }
+
+    #[test]
+    fn the_paddocks_of_the_guild_are_null_when_none() {
+        let (mut realm, mut s1, ..) = heroes();
+        realm.handle(&mut s1, "gC9|7|12|0|Bloco Velho");
+        let ServerMessage::GuildPaddocks(text) = only(realm.handle(&mut s1, "gIE")) else { panic!() };
+        assert_eq!(text, "null");
     }
 
     #[test]

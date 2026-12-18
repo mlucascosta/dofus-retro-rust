@@ -79,6 +79,17 @@ impl Paddocks {
         self.0.get(&map)
     }
 
+    /// All paddocks, by map.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &Paddock)> + '_ {
+        self.0.iter().map(|(map, p)| (*map, p))
+    }
+
+    /// Adds one paddock (used by tests).
+    #[cfg(test)]
+    pub fn insert(&mut self, map: u32, paddock: Paddock) {
+        self.0.insert(map, paddock);
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }

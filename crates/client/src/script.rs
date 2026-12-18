@@ -1204,7 +1204,11 @@ impl Script {
                 self.fight_won = None;
                 self.last_try_ms = None;
                 if !won {
-                    return Outcome::Failed(format!("{goal:?}: lost"));
+                    // the character died and will respawn: keep trying the collection instead of aborting the
+                    // tutorial; a level 1 character loses the first fight against the two-monster group and the
+                    // script must not stop on the first defeat (spec 41, death and respawn)
+                    self.log.push(format!("     fight of {goal:?} lost: keeps trying"));
+                    return Outcome::Running;
                 }
                 let on_target = std::mem::take(&mut self.on_target);
                 if let Goal::Collect { item, .. } = goal {
